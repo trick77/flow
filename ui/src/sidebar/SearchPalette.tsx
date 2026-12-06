@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -9,13 +10,19 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
+import { listArchivedSessions } from "../api";
 import type { Project, SessionSummary } from "../api/types.gen";
-import { formatNumber } from "../i18n/format";
+import { formatDateTime, formatNumber } from "../i18n/format";
 import { AgentIcon } from "../shell/AgentIcon";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { Icon } from "../shell/Icon";
 import { NARROW, useMediaQuery } from "../shell/useMediaQuery";
-import { searchProjects, searchSessions, type Part } from "./search";
+import {
+  ARCHIVED_LIMIT,
+  searchProjects,
+  searchSessions,
+  type Part,
+} from "./search";
 import { statusClass, statusKey } from "./status";
 
 // The recap snippet's width on a narrow screen (search.ts snippet).
@@ -43,13 +50,16 @@ export function Marked({ parts }: { parts: Part[] }) {
 // SearchPalette is the session search: a modal over the app with one input
 // and the matching sessions. Up and Down move, Enter opens, Escape or a click
 // beside it closes; focus stays inside while it is open and goes back to
-// where it was when it closes. measure is the list content's height, a
+// where it was when it closes. With onOpenArchived it also loads the archived
+// sessions once and lists the matching ones below the others; one of them
+// opens the archived page filtered by the query. measure is the list content's height, a
 // seam for tests (jsdom lays nothing out).
 export function SearchPalette({
   sessions,
   projects,
   onSelect,
   onNewSession,
+  onOpenArchived,
   onClose,
   measure = contentHeight,
 }: {
@@ -58,6 +68,9 @@ export function SearchPalette({
   onSelect: (id: string) => void;
   // Starts a new session in a project; without it no project is listed.
   onNewSession?: (projectId: string) => void;
+  // Opens the archived page with the query as its filter, at the session id
+  // when one was chosen; without it no archived session is listed.
+  onOpenArchived?: (query: string, id?: string) => void;
   onClose: () => void;
   measure?: (el: HTMLElement) => number;
 }) {
@@ -67,11 +80,32 @@ export function SearchPalette({
   const listId = `${id}-list`;
   const optionId = (i: number) => `${id}-opt-${i}`;
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  // The active option by its key, not its place: the archived matches arrive
+  // later and move the projects below them.
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   const [height, setHeight] = useState<number>();
   const dialog = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  // The archived sessions, loaded on the first query; a failed load lists
+  // none.
+  const [archived, setArchived] = useState<readonly SessionSummary[]>([]);
+  const [asked, setAsked] = useState(false);
+  const wantsArchived = onOpenArchived !== undefined && asked;
+
+  useEffect(() => {
+    if (!wantsArchived) return;
+    let live = true;
+    listArchivedSessions().then(
+      (list) => {
+        if (live) setArchived(list.items);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [wantsArchived]);
 
   const names = useMemo(
     () => new Map(projects.map((p) => [p.id, p.name])),
@@ -95,6 +129,29 @@ export function SearchPalette({
       ),
     [sessions, names, query, narrow],
   );
+  // An archived session's project: "Other" for a gone one, as on the
+  // archived page, so both find the same.
+  const archivedProject = useCallback(
+    (pid: string) => names.get(pid) ?? t("otherProjects"),
+    [names, t],
+  );
+  // The archived matches: only for a query, never the recent list.
+  const { items: archivedAll, total: archivedTotal } = useMemo(
+    () =>
+      query.trim() === ""
+        ? { items: [], total: 0 }
+        : searchSessions(
+            archived,
+            archivedProject,
+            query,
+            narrow ? NARROW_RECAP : undefined,
+          ),
+    [archived, archivedProject, query, narrow],
+  );
+  const archivedHits = archivedAll.slice(0, ARCHIVED_LIMIT);
+  // More archived matches than listed: one more option opens them all.
+  const archivedMore = archivedTotal - archivedHits.length;
+  const archivedCount = archivedHits.length + (archivedMore > 0 ? 1 : 0);
   // Projects to start a session in, after the sessions: the matching ones,
   // or every one while there is no session to list.
   const projectHits = useMemo(
@@ -104,8 +161,15 @@ export function SearchPalette({
         : [],
     [onNewSession, projects, query, sessions.length],
   );
-  const count = results.length + projectHits.length;
-  const current = Math.min(active, Math.max(count - 1, 0));
+  const count = results.length + archivedCount + projectHits.length;
+  const keys = [
+    ...results.map((r) => `s-${r.session.id}`),
+    ...archivedHits.map((r) => `a-${r.session.id}`),
+    ...(archivedMore > 0 ? ["a-more"] : []),
+    ...projectHits.map((p) => `p-${p.projectId}`),
+  ];
+  const current = Math.max(activeKey ? keys.indexOf(activeKey) : 0, 0);
+  const setActive = (i: number) => setActiveKey(keys[i] ?? null);
 
   // Focus moves in on open and back to the trigger on close.
   useEffect(() => {
@@ -126,7 +190,7 @@ export function SearchPalette({
     fit();
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
-  }, [results, measure]);
+  }, [results, archivedCount, projectHits.length, measure]);
 
   const activeId = count > 0 ? optionId(current) : undefined;
   // The active option stays in view.
@@ -138,8 +202,11 @@ export function SearchPalette({
 
   const choose = (i: number) => {
     const r = results[i];
-    const p = projectHits[i - results.length];
+    const a = i - results.length;
+    const p = projectHits[a - archivedCount];
     if (r) onSelect(r.session.id);
+    else if (a >= 0 && a < archivedCount && onOpenArchived)
+      onOpenArchived(query.trim(), archivedHits[a]?.session.id);
     else if (p && onNewSession) onNewSession(p.projectId);
     else return;
     onClose();
@@ -183,6 +250,8 @@ export function SearchPalette({
   };
 
   const typed = query.trim() !== "";
+  // Hits below the sessions: archived ones and projects.
+  const others = archivedCount + projectHits.length;
   return (
     <div
       className="pal-scrim"
@@ -223,14 +292,15 @@ export function SearchPalette({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              setActive(0);
+              setActiveKey(null);
+              if (e.target.value.trim() !== "") setAsked(true);
             }}
           />
           <kbd className="pal-kbd">{t("searchEsc")}</kbd>
         </div>
         <div className="pal-body" style={{ height }}>
           <div ref={content} className="pal-content">
-            {(results.length > 0 || projectHits.length === 0 || !typed) && (
+            {(results.length > 0 || others === 0 || !typed) && (
               <div className="pal-h" aria-hidden="true">
                 {!typed
                   ? t("searchRecent")
@@ -245,7 +315,7 @@ export function SearchPalette({
                       })}
               </div>
             )}
-            {results.length === 0 && (!typed || projectHits.length === 0) && (
+            {results.length === 0 && (!typed || others === 0) && (
               <p className="pal-empty" role="status">
                 {typed ? t("searchNone") : t("searchNoSessions")}
               </p>
@@ -301,13 +371,91 @@ export function SearchPalette({
                   </span>
                 </li>
               ))}
+              {archivedCount > 0 && (
+                <li className="pal-h pal-h-in" role="presentation">
+                  {t("searchArchived")}
+                </li>
+              )}
+              {archivedHits.map((r, j) => {
+                const i = results.length + j;
+                return (
+                  <li
+                    key={`a-${r.session.id}`}
+                    id={optionId(i)}
+                    role="option"
+                    aria-selected={i === current}
+                    className="pal-opt"
+                    onMouseMove={() => i !== current && setActive(i)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => choose(i)}
+                  >
+                    <ProjectBadge
+                      project={byId.get(r.session.projectId)}
+                      name={archivedProject(r.session.projectId)}
+                    />
+                    <span className="pal-main">
+                      <span className="pal-title">
+                        <Marked parts={r.title} />
+                      </span>
+                      <span className="pal-sub">
+                        <span className="pal-proj">
+                          <Marked parts={r.project} />
+                        </span>
+                        <Icon name="branch" />
+                        <span className="pal-branch" title={r.session.branch}>
+                          <Marked parts={r.branch} />
+                        </span>
+                      </span>
+                      {r.recap && (
+                        <span className="pal-recap">
+                          <Marked parts={r.recap} />
+                        </span>
+                      )}
+                    </span>
+                    <span className="pal-right">
+                      {r.session.archivedAt && (
+                        <span className="pal-at">
+                          {t("searchArchivedAt", {
+                            at: formatDateTime(new Date(r.session.archivedAt)),
+                          })}
+                        </span>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+              {archivedMore > 0 &&
+                (() => {
+                  const i = results.length + archivedHits.length;
+                  return (
+                    <li
+                      key="a-more"
+                      id={optionId(i)}
+                      role="option"
+                      aria-selected={i === current}
+                      className="pal-opt pal-more"
+                      onMouseMove={() => i !== current && setActive(i)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => choose(i)}
+                    >
+                      <span className="pal-main">
+                        <span className="pal-title">
+                          {t("searchArchivedMore", {
+                            count: archivedMore,
+                            n: formatNumber(archivedMore),
+                          })}
+                        </span>
+                      </span>
+                    </li>
+                  );
+                })()}
               {projectHits.length > 0 && (
                 <li className="pal-h pal-h-in" role="presentation">
                   {t("searchProjects")}
                 </li>
               )}
               {projectHits.map((p, j) => {
-                const i = results.length + j;
+                const i = results.length + archivedCount + j;
                 const name = names.get(p.projectId) ?? "";
                 return (
                   <li

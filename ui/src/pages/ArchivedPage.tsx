@@ -83,25 +83,34 @@ function ArchivedRecap({
 // only: an archived session does not open (its view is not made for one).
 // Loaded when the page opens and again whenever rev changes: the app bumps
 // it on every session.removed of its stream and when an archive it sent on
-// the way here has ended.
+// the way here has ended. From the search: initialQuery is the filter it
+// opens with, focusId the row it scrolls to, marks and opens the recap of.
 export function ArchivedPage({
   projects,
   rev = 0,
+  initialQuery = "",
+  focusId,
   nav,
   onBack,
 }: {
   projects: Project[];
   rev?: number;
+  initialQuery?: string;
+  focusId?: string;
   nav: ReactNode;
   onBack?: () => void;
 }) {
   const { t } = useTranslation("projects");
   const [items, setItems] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   // The rows whose recap is open in full, by session id: kept across filtering
   // and reloads.
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [open, setOpen] = useState<ReadonlySet<string>>(
+    () => new Set(focusId ? [focusId] : []),
+  );
+  const focusRow = useRef<HTMLLIElement>(null);
+  const loaded = items !== null;
   const toggle = (id: string) =>
     setOpen((cur) => {
       const next = new Set(cur);
@@ -131,6 +140,11 @@ export function ArchivedPage({
       live = false;
     };
   }, [rev]);
+
+  // The row from the search comes into view once the list is there.
+  useEffect(() => {
+    if (loaded) focusRow.current?.scrollIntoView?.({ block: "center" });
+  }, [loaded]);
 
   const byId = new Map(projects.map((p) => [p.id, p]));
   const words = terms(query);
@@ -195,7 +209,14 @@ export function ArchivedPage({
                 return (
                   <li
                     key={s.id}
-                    className={isOpen ? "arch-row open" : "arch-row"}
+                    ref={s.id === focusId ? focusRow : undefined}
+                    className={[
+                      "arch-row",
+                      isOpen && "open",
+                      s.id === focusId && "hit",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                   >
                     <span className="arch-proj">
                       <ProjectBadge project={byId.get(s.projectId)} />

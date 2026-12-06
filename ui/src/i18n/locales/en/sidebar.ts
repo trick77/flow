@@ -29,6 +29,11 @@ export const sidebar = {
   searchNoSessions: "No sessions yet.",
   // The palette's projects, each starting a new session in it.
   searchProjects: "Projects",
+  // The palette's archived matches; one opens the archived page.
+  searchArchived: "Archived",
+  searchArchivedAt: "Archived {{at}}",
+  searchArchivedMore_one: "{{n}} more in Archived",
+  searchArchivedMore_other: "{{n}} more in Archived",
   groupLabel: "Group sessions",
   groupByStatus: "By status",
   groupByProject: "By project",

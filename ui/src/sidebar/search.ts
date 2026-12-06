@@ -21,6 +21,8 @@ export interface SearchResult {
 export const RECENT_LIMIT = 8;
 // How many matches it lists at most.
 export const MATCH_LIMIT = 50;
+// How many archived matches it lists below them.
+export const ARCHIVED_LIMIT = 8;
 
 // terms splits a query into lowercase words; an empty query has none.
 export function terms(query: string): string[] {

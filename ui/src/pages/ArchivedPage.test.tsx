@@ -89,6 +89,40 @@ describe("ArchivedPage", () => {
     expect(within(list).queryByRole("link")).toBeNull();
   });
 
+  it("opens from the search with its query and at its session", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, {
+        items: [
+          { ...s("one", "pa", "2026-11-20T09:00:00Z"), recap: "Long recap." },
+          s("two", "pa", "2026-11-26T09:00:00Z"),
+          s("three", "pa", "2026-11-25T09:00:00Z"),
+        ],
+      }),
+    });
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    render(
+      <ArchivedPage
+        projects={[proj("pa", "alpha")]}
+        initialQuery="title one"
+        focusId="one"
+        nav={<span>nav</span>}
+      />,
+    );
+    const list = await screen.findByRole("list", { name: en.archived });
+    expect(
+      screen.getByRole("textbox", { name: en.archivedFilterLabel }),
+    ).toHaveValue("title one");
+    const rows = within(list).getAllByRole("listitem");
+    expect(
+      rows.map((r) => r.querySelector(".arch-title")?.textContent),
+    ).toEqual(["Title one"]);
+    expect(rows[0]).toHaveClass("arch-row", "hit", "open");
+    expect(scroll).toHaveBeenCalledWith({ block: "center" });
+    // @ts-expect-error jsdom has none: the test's own goes again.
+    delete Element.prototype.scrollIntoView;
+  });
+
   it("reads the list again when a session is removed", async () => {
     const calls = routeFetch({
       "GET /api/sessions": [
