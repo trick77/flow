@@ -1,0 +1,549 @@
+package sessions
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdclient"
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/metering"
+	"github.com/trick77/flow/internal/projects"
+)
+
+// The child-session rules: flowd raises a session's create_session, send_message, get_status, list_sessions
+// and wait_for_sessions calls on its control stream, and Flow decides them here. A session starts sessions in its
+// own project, one level deep (a started session starts or manages none), at most MaxChildren not archived at a
+// time, never above its own permission mode; an orchestrator's started session runs on the composition's
+// implementer.
+
+const (
+	// defaultMaxChildren is MaxChildren when 0.
+	defaultMaxChildren = 5
+	// childWaitTick is how often a child.wait reads its sessions' rows besides the hub's session.updated: the hub
+	// drops events when a subscriber's buffer is full.
+	childWaitTick = 2 * time.Second
+	// childWaitDefault and childWaitMax bound a child.wait's timeout in seconds (the tool server's waitDefault and
+	// waitMax).
+	childWaitDefault = 120
+	childWaitMax     = 600
+)
+
+// GoControl runs RunControl in the background, held for WaitControl.
+func (s *Service) GoControl(ctx context.Context) { s.controlling.Go(func() { s.RunControl(ctx) }) }
+
+// WaitControl waits for the RunControl that GoControl started and every request it runs to return (after their ctx
+// ended): no write of them lands after the database closed.
+func (s *Service) WaitControl() { s.controlling.Wait() }
+
+// RunControl reads flowd's control stream until ctx ends and decides each request in its own goroutine. A sandbox
+// that does not run, a stream that fails and a flowd that predates the route are asked again ever more rarely (as a
+// follower does), at once when the sandbox changes; a round that yielded a request starts the wait afresh.
+func (s *Service) RunControl(ctx context.Context) {
+	retry := cmp.Or(s.Retry, 2*time.Second)
+	maxRetry := cmp.Or(s.MaxRetry, 30*time.Second)
+	changes, unsubscribe := SandboxChanges(s.Hub)
+	defer unsubscribe()
+	wait := retry
+	for ctx.Err() == nil {
+		DrainChanges(changes) // only changes after this look count
+		got, unsupported := false, false
+		api, err := s.Sandboxes.Warm(ctx)
+		switch {
+		case err == nil:
+			for r, err := range api.Control(ctx) {
+				if err != nil {
+					unsupported = errors.Is(err, flowdclient.ErrUnsupported)
+					if ctx.Err() == nil && !unsupported {
+						s.Log.Debug("control stream", "err", err)
+					}
+					break
+				}
+				got = true
+				s.dispatch(ctx, api, r)
+			}
+		case !NotRunning(err) && ctx.Err() == nil:
+			s.Log.Warn("control: reaching the sandbox", "err", err)
+		}
+		if got {
+			wait = retry
+		}
+		next := wait
+		wait = min(wait*2, maxRetry)
+		if unsupported {
+			next = maxRetry
+		}
+		WaitForSandbox(ctx, changes, next)
+	}
+}
+
+// dispatch runs one request in its own goroutine and replies on the api it was read from. A request flowd sends
+// again on a new stream while its first run is still going starts nothing.
+func (s *Service) dispatch(ctx context.Context, api flowdproto.API, r flowdproto.ControlRequest) {
+	s.mu.Lock()
+	if s.inflight[r.ID] {
+		s.mu.Unlock()
+		return
+	}
+	if s.inflight == nil {
+		s.inflight = map[string]bool{}
+	}
+	s.inflight[r.ID] = true
+	s.mu.Unlock()
+	s.controlling.Go(func() {
+		defer func() {
+			s.mu.Lock()
+			delete(s.inflight, r.ID)
+			s.mu.Unlock()
+		}()
+		reply := s.decide(ctx, r)
+		// Not pending: the caller left. Unavailable: flowd sends the request again on its next stream.
+		if err := api.ReplyControl(ctx, reply); err != nil && ctx.Err() == nil &&
+			!errors.Is(err, flowdproto.ErrNotPending) && !errors.Is(err, flowdproto.ErrUnavailable) {
+			s.Log.Warn("control: replying", "request", r.ID, "kind", r.Kind, "err", err)
+		}
+	})
+}
+
+// decide answers one request: its data, or a refusal whose Data is one sentence for the agent as a JSON string (the
+// tool server prints "code: detail").
+func (s *Service) decide(ctx context.Context, r flowdproto.ControlRequest) flowdproto.ControlReply {
+	out, err := s.control(ctx, r)
+	if err == nil {
+		raw, merr := json.Marshal(out)
+		if merr == nil {
+			return flowdproto.ControlReply{ID: r.ID, Data: raw}
+		}
+		err = merr
+	}
+	code, detail := apitypes.ErrorCodeInternal, "Flow could not decide the request."
+	var ae *apitypes.Error
+	if errors.As(err, &ae) {
+		code, detail = ae.Code, cmp.Or(ae.Detail, ae.Field)
+	} else if ctx.Err() == nil {
+		s.Log.Error("control", "request", r.ID, "kind", r.Kind, "session", r.Session, "err", err)
+	}
+	raw, _ := json.Marshal(detail) // a string always marshals
+	return flowdproto.ControlReply{ID: r.ID, Error: string(code), Data: raw}
+}
+
+// control decides one request by its kind.
+func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (any, error) {
+	switch r.Kind {
+	case flowdproto.ControlChildCreate, flowdproto.ControlChildSend, flowdproto.ControlChildStatus,
+		flowdproto.ControlChildList, flowdproto.ControlChildWait:
+	default:
+		return nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, string(r.Kind)+" is not decided by Flow yet")
+	}
+	caller, err := s.childCaller(ctx, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	switch r.Kind {
+	case flowdproto.ControlChildCreate:
+		var in flowdproto.ChildCreate
+		if err := decodeData(r.Data, &in); err != nil {
+			return nil, err
+		}
+		return s.childCreate(ctx, r.ID, caller, in)
+	case flowdproto.ControlChildSend:
+		var in flowdproto.ChildSend
+		if err := decodeData(r.Data, &in); err != nil {
+			return nil, err
+		}
+		return s.childSend(ctx, r.ID, caller, in)
+	case flowdproto.ControlChildStatus:
+		var in flowdproto.ChildRef
+		if err := decodeData(r.Data, &in); err != nil {
+			return nil, err
+		}
+		target, err := s.childTarget(ctx, caller, in.Session)
+		if err != nil {
+			return nil, err
+		}
+		return s.childInfo(ctx, target)
+	case flowdproto.ControlChildList:
+		list, err := s.Store.Children(ctx, caller.ID)
+		if err != nil {
+			return nil, err
+		}
+		out := []flowdproto.ChildInfo{}
+		for _, se := range list {
+			info, err := s.childInfo(ctx, se)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, info)
+		}
+		return out, nil
+	default: // ControlChildWait
+		var in flowdproto.ChildWait
+		if err := decodeData(r.Data, &in); err != nil {
+			return nil, err
+		}
+		return s.childWait(ctx, caller, in)
+	}
+}
+
+// decodeData reads a request's data; invalid_request when it does not fit.
+func decodeData(raw json.RawMessage, v any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return apitypes.Fail(apitypes.ErrorCodeInvalidRequest, "the arguments cannot be read")
+	}
+	return nil
+}
+
+// childCaller is the session a request came from, if it may start or manage sessions: it exists, is not archived and
+// was not started by another session itself.
+func (s *Service) childCaller(ctx context.Context, id string) (Session, error) {
+	se, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return Session{}, apitypes.Fail(apitypes.ErrorCodeNotFound, "no session "+id)
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	if se.ArchivedAt != nil {
+		return Session{}, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "this session is archived")
+	}
+	if se.ParentID != nil {
+		return Session{}, apitypes.Fail(apitypes.ErrorCodeForbidden, "a started session cannot start or manage sessions")
+	}
+	return se, nil
+}
+
+// childTarget is a session the caller started, in its project; a foreign and a missing id get the same answer.
+func (s *Service) childTarget(ctx context.Context, caller Session, id string) (Session, error) {
+	se, err := s.Store.Get(ctx, id)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return Session{}, err
+	}
+	if err != nil || se.ParentID == nil || *se.ParentID != caller.ID || se.ProjectID != caller.ProjectID {
+		return Session{}, apitypes.Fail(apitypes.ErrorCodeNotFound, "no session "+id+" started by this session")
+	}
+	return se, nil
+}
+
+// childInfo is what a parent is told of a session it started.
+func (s *Service) childInfo(ctx context.Context, se Session) (flowdproto.ChildInfo, error) {
+	repos, err := s.repoNames(ctx, se.ID)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	return flowdproto.ChildInfo{Session: se.ID, Title: se.Title, Repos: repos, Mode: event.PermissionMode(se.Mode),
+		Status: event.SessionStatus(se.Status), LastText: se.LastText}, nil
+}
+
+// repoNames are the full names of the repositories of a session's worktrees, in their order.
+func (s *Service) repoNames(ctx context.Context, id string) ([]string, error) {
+	wts, err := s.Store.Worktrees(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, w := range wts {
+		r, err := s.Projects.Repo(ctx, w.RepoID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r.FullName)
+	}
+	return out, nil
+}
+
+// refuse is an invalid_request with one sentence for the agent.
+func refuse(format string, args ...any) error {
+	return apitypes.Fail(apitypes.ErrorCodeInvalidRequest, fmt.Sprintf(format, args...))
+}
+
+// childCreate starts a session for caller; reqID is the request's id, the first message's clientId, so a request
+// flowd sends again answers the session it made.
+func (s *Service) childCreate(ctx context.Context, reqID string, caller Session, in flowdproto.ChildCreate) (
+	flowdproto.ChildInfo, error) {
+	defer s.Lock("children-" + caller.ID)()
+	if se, err := s.Store.ByClientID(ctx, reqID); err == nil {
+		if se.ParentID == nil || *se.ParentID != caller.ID {
+			return flowdproto.ChildInfo{}, refuse("request id %s is taken", reqID)
+		}
+		return s.childInfo(ctx, se)
+	} else if !errors.Is(err, ErrNotFound) {
+		return flowdproto.ChildInfo{}, err
+	}
+	children, err := s.Store.Children(ctx, caller.ID)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	limit := cmp.Or(s.MaxChildren, defaultMaxChildren)
+	if len(children) >= limit {
+		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions,
+			fmt.Sprintf("at most %d started sessions at a time", limit))
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		return flowdproto.ChildInfo{}, refuse("a title is required")
+	}
+	if strings.TrimSpace(in.Prompt) == "" {
+		return flowdproto.ChildInfo{}, refuse("a prompt is required")
+	}
+	// Never above the caller's mode as it is now; the caller's mode is the cap the started session keeps.
+	mode := cmp.Or(in.Mode, event.PermissionMode(caller.Mode))
+	if ModeRank(mode) < 0 {
+		return flowdproto.ChildInfo{}, refuse("unknown mode %s", mode)
+	}
+	if ModeRank(mode) > ModeRank(event.PermissionMode(caller.Mode)) {
+		mode = event.PermissionMode(caller.Mode)
+	}
+	create := apitypes.SessionCreate{ProjectID: caller.ProjectID, Mode: apitypes.PermissionMode(mode), Title: in.Title,
+		Message: &apitypes.MessageCreate{ClientID: reqID, Text: in.Prompt}}
+	switch {
+	case rowRole(caller) == apitypes.SessionRoleOrchestrator:
+		if in.Provider != "" || in.Model != "" {
+			return flowdproto.ChildInfo{}, refuse("leave provider and model out: a session started here runs on " +
+				"the implementer's model")
+		}
+		create.Provider, create.Model, create.Effort = implementer()
+		create.ClaudeAuth = apitypes.ClaudeAuth(caller.ClaudeAuth)
+	case in.Model == apitypes.Orchestrated:
+		return flowdproto.ChildInfo{}, refuse("a started session cannot orchestrate")
+	default:
+		create.Provider = cmp.Or(apitypes.Provider(in.Provider), apitypes.Provider(caller.Provider))
+		if string(create.Provider) == caller.Provider {
+			create.Model = cmp.Or(in.Model, caller.Model)
+			create.Effort = apitypes.Effort(rowEffort(caller))
+			create.ClaudeAuth = apitypes.ClaudeAuth(caller.ClaudeAuth)
+		} else {
+			create.Model = cmp.Or(in.Model, defaultModel(create.Provider))
+		}
+	}
+	create.RepoIds, err = s.childRepos(ctx, caller, in.Repos)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	created, err := s.create(ctx, create, &parentLink{ID: caller.ID, ModeCap: caller.Mode})
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	child, err := s.Store.Get(ctx, created.Summary.ID)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	s.Publish(ctx, child.ID)
+	info, err := s.childInfo(ctx, child)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	// The parent's log tells the owner what it started; the create stands without it.
+	if _, err := s.Command(ctx, caller.ID, "child-"+child.ID, event.CmdChildStart, event.ChildStart{
+		Session: child.ID, Title: child.Title, Repos: info.Repos, Mode: event.PermissionMode(child.Mode)}); err != nil {
+		s.Log.Warn("control: telling the parent of its started session", "session", caller.ID, "child", child.ID,
+			"err", err)
+	}
+	return info, nil
+}
+
+// childRepos resolves the repositories a create names, by id, full name (owner/name) or bare name, against the
+// caller's project; none named: the repositories of the caller's worktrees.
+func (s *Service) childRepos(ctx context.Context, caller Session, names []string) ([]string, error) {
+	if len(names) == 0 {
+		wts, err := s.Store.Worktrees(ctx, caller.ID)
+		if err != nil {
+			return nil, err
+		}
+		var ids []string
+		for _, w := range wts {
+			if !slices.Contains(ids, w.RepoID) {
+				ids = append(ids, w.RepoID)
+			}
+		}
+		return ids, nil
+	}
+	repos, err := s.Projects.Repos(ctx, caller.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, name := range names {
+		var hits []projects.Repo
+		for _, r := range repos {
+			if r.ID == name || r.FullName == name || path.Base(r.FullName) == name {
+				hits = append(hits, r)
+			}
+		}
+		switch {
+		case len(hits) == 0:
+			return nil, refuse("no repository %s in this project", name)
+		case len(hits) > 1:
+			return nil, refuse("repository %s is ambiguous: name it as owner/name", name)
+		}
+		if !slices.Contains(ids, hits[0].ID) {
+			ids = append(ids, hits[0].ID)
+		}
+	}
+	return ids, nil
+}
+
+// childSend sends a message to a session the caller started, queued behind a running turn; reqID is its message id.
+func (s *Service) childSend(ctx context.Context, reqID string, caller Session, in flowdproto.ChildSend) (any, error) {
+	target, err := s.childTarget(ctx, caller, in.Session)
+	if err != nil {
+		return nil, err
+	}
+	if field, ok := ValidMessage(reqID, in.Text); !ok {
+		return nil, refuse("the message's %s is blank or too long", field)
+	}
+	if target.ArchivedAt != nil {
+		return nil, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "session "+target.ID+" is archived")
+	}
+	if _, err := s.Command(ctx, target.ID, reqID, event.CmdMessageSend, event.MessageSend{MessageID: reqID,
+		Text: in.Text, Origin: event.MessageOriginParentSession, FromSession: caller.ID,
+		WhenBusy: event.WhenBusyQueue}); err != nil {
+		return nil, err
+	}
+	return struct{}{}, nil
+}
+
+// childWait answers once one (Any) or all of the named sessions are ready (childReady), at the timeout, or when ctx
+// ends: the info of every named session, in the order given. The wait is recorded as a metering wait.
+func (s *Service) childWait(ctx context.Context, caller Session, in flowdproto.ChildWait) ([]flowdproto.ChildInfo,
+	error) {
+	if len(in.Sessions) == 0 {
+		return nil, refuse("name at least one session")
+	}
+	timeout := in.TimeoutSeconds
+	switch {
+	case timeout <= 0:
+		timeout = childWaitDefault
+	case timeout > childWaitMax:
+		timeout = childWaitMax
+	}
+	startedAt := time.Now()
+	// Subscribed before the first read: a change between the read and the subscription is not missed.
+	var updates <-chan apitypes.AppEvent
+	if s.Hub != nil {
+		if ch, unsubscribe, ok := s.Hub.Subscribe(""); ok {
+			defer unsubscribe()
+			updates = ch
+		}
+	}
+	for _, id := range in.Sessions {
+		if _, err := s.childTarget(ctx, caller, id); err != nil {
+			return nil, err
+		}
+	}
+	deadline := time.NewTimer(time.Duration(timeout) * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(cmp.Or(s.childWaitTick, childWaitTick))
+	defer tick.Stop()
+	last := map[string]flowdproto.ChildInfo{}
+	var out []flowdproto.ChildInfo
+	for {
+		infos, ready, err := s.childLook(ctx, in.Sessions, last)
+		if err != nil {
+			return nil, err
+		}
+		out = infos
+		if ready > 0 && (in.Any || ready == len(in.Sessions)) {
+			break
+		}
+		if !waitChange(ctx, deadline.C, tick.C, updates, in.Sessions) {
+			break
+		}
+	}
+	s.recordChildWait(ctx, caller, startedAt)
+	return out, nil
+}
+
+// waitChange waits until one of the sessions may have changed (a session.updated of one, the tick): true; or until
+// the deadline or ctx's end: false.
+func waitChange(ctx context.Context, deadline, tick <-chan time.Time, updates <-chan apitypes.AppEvent,
+	ids []string) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-deadline:
+			return false
+		case <-tick:
+			return true
+		case e, ok := <-updates:
+			if !ok {
+				updates = nil // the hub closed: the tick alone
+				continue
+			}
+			if slices.Contains(ids, e.SessionID) {
+				return true
+			}
+		}
+	}
+}
+
+// childLook reads the named sessions: their info, in order, and how many are ready. last holds each one's info as
+// last read, for a session deleted since.
+func (s *Service) childLook(ctx context.Context, ids []string, last map[string]flowdproto.ChildInfo) (
+	[]flowdproto.ChildInfo, int, error) {
+	quiet := cmp.Or(s.doneQuiet, doneQuiet)
+	now := s.now()
+	out := make([]flowdproto.ChildInfo, 0, len(ids))
+	ready := 0
+	for _, id := range ids {
+		se, err := s.Store.Get(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			ready++
+			info, ok := last[id]
+			if !ok {
+				info = flowdproto.ChildInfo{Session: id, Repos: []string{}}
+			}
+			out = append(out, info)
+			continue
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		info, err := s.childInfo(ctx, se)
+		if err != nil {
+			return nil, 0, err
+		}
+		last[id] = info
+		out = append(out, info)
+		if childReady(se, now, quiet) {
+			ready++
+		}
+	}
+	return out, ready, nil
+}
+
+// childReady reports whether a parent waiting on the session wakes up for it: archived, failed, waiting for the
+// owner, or done for at least quiet (a queued message starts the next turn within it).
+func childReady(se Session, now time.Time, quiet time.Duration) bool {
+	switch {
+	case se.ArchivedAt != nil:
+		return true
+	case se.Status == string(event.SessionStatusFailed) || waitsForOwner(se.Status):
+		return true
+	case se.Status == string(event.SessionStatusDone):
+		return !now.Before(se.StatusAt.Add(quiet))
+	}
+	return false
+}
+
+// recordChildWait records a finished child.wait; a failure is logged.
+func (s *Service) recordChildWait(ctx context.Context, caller Session, startedAt time.Time) {
+	if s.RecordWait == nil {
+		return
+	}
+	id := caller.ID
+	if err := s.RecordWait(context.WithoutCancel(ctx), metering.Wait{SessionID: &id, ProjectID: caller.ProjectID,
+		Reason: metering.WaitStartedSessions, StartedAt: startedAt, EndedAt: time.Now()}); err != nil {
+		s.Log.Warn("control: recording a wait", "session", caller.ID, "err", err)
+	}
+}

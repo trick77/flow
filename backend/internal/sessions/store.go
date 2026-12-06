@@ -1,6 +1,7 @@
 // Package sessions is Flow's side of sessions: creation with worktrees, following every session's event log through
 // flowd and mirroring its status into the database (owner: sessions area, docs/ownership.md). The child-session
-// rules are designed, not built: of them only a stored mode_cap is enforced (mode_above_cap).
+// rules are decided here (children.go: flowd's control stream); the reports a started session sends its parent are
+// not built yet.
 package sessions
 
 import (
@@ -44,6 +45,9 @@ type Mirror struct {
 	Effort  string
 	Mode    string
 	ModeCap string
+	// LastText is written as last_text when SetLastText (an empty one too).
+	LastText    string
+	SetLastText bool
 }
 
 // Patch is what the owner changes on a session row directly; "" keeps a field. A title is the owner's (title_source
@@ -60,6 +64,8 @@ type Store interface {
 	Get(ctx context.Context, id string) (Session, error)
 	// ByClientID is the session created with this message clientId (ErrNotFound: none).
 	ByClientID(ctx context.Context, clientID string) (Session, error)
+	// Children lists the sessions not archived that this session started (parent_id), oldest first.
+	Children(ctx context.Context, parentID string) ([]Session, error)
 	// Create inserts the session and its worktrees; ErrClientIDTaken when a session holds its ClientID.
 	Create(ctx context.Context, s Session, worktrees []Worktree) error
 	// Update writes only the patch's fields, so it cannot undo a mirror written meanwhile. Settled true on a session

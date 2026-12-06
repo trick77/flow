@@ -152,6 +152,22 @@ func TestLoad_sessionSettleDays(t *testing.T) {
 	}
 }
 
+// The started-session limit: 5 by default, 1 to 50, anything else fails the start.
+func TestLoad_maxChildSessions(t *testing.T) {
+	for value, want := range map[string]int{"": 5, "1": 1, "12": 12, "50": 50} {
+		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_MAX_CHILD_SESSIONS": value})))
+		if err != nil || cfg.MaxChildSessions != want {
+			t.Errorf("%q: %d, %v, want %d", value, cfg.MaxChildSessions, err, want)
+		}
+	}
+	for _, value := range []string{"0", "51", "-1", "five"} {
+		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_MAX_CHILD_SESSIONS": value}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_MAX_CHILD_SESSIONS") {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+}
+
 // The host idle stop: 60 minutes by default, 0 turns it off, a negative or unparsable value fails the start.
 func TestLoad_sessionIdleStop(t *testing.T) {
 	for value, want := range map[string]time.Duration{"": time.Hour, "0": 0, "15m": 15 * time.Minute, "2h": 2 * time.Hour} {

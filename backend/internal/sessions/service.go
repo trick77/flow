@@ -128,6 +128,13 @@ type Service struct {
 	// RecapQuiet is how long a session stays quiet before its turns are recapped (0: DefaultRecapQuiet); RecapTick is
 	// how often RunRecap looks (0: DefaultRecapTick).
 	RecapQuiet, RecapTick time.Duration
+	// MaxChildren is how many sessions one session may have started and not yet archived
+	// (BACKEND_MAX_CHILD_SESSIONS); 0: defaultMaxChildren.
+	MaxChildren int
+	// RecordWait records a child.wait as a metering wait (metering.Recorder.RecordWait); nil: not recorded.
+	RecordWait func(ctx context.Context, w metering.Wait) error
+	// childWaitTick overrides the const of the same name (tests); 0: the const.
+	childWaitTick time.Duration
 
 	// settling holds RunSettle started by GoSettle (WaitSettle waits for it).
 	settling sync.WaitGroup
@@ -135,6 +142,8 @@ type Service struct {
 	idling sync.WaitGroup
 	// recapping holds RunRecap started by GoRecap (WaitRecap waits for it).
 	recapping sync.WaitGroup
+	// controlling holds RunControl started by GoControl and the control requests it runs (WaitControl waits for them).
+	controlling sync.WaitGroup
 	// titling holds the background title calls (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
 	// recovering holds the read-backs of the sessions' schedules after Start (tests wait for them); recoverOne lets
@@ -177,6 +186,9 @@ type Service struct {
 	// full budget.
 	recapBusy  map[string]bool
 	recapFails map[string]recapFail
+	// inflight holds the control requests a run is under way for, by request id: flowd sends an unanswered one again
+	// on every new stream. An entry goes when its run replied.
+	inflight map[string]bool
 
 	// toolSets is, per session, the tool set "session tools" last logged: init comes with every turn, the line only
 	// on a change. Dropped when the session's follower ends.
@@ -328,6 +340,23 @@ func ValidAttachmentName(name string) bool {
 // Create makes a session: its row and worktrees, the host in the sandbox, and its first turn when a message is
 // given.
 func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apitypes.Session, error) {
+	return s.create(ctx, in, nil)
+}
+
+// parentLink makes create start a session for another session (child.create); nil is the owner's create.
+type parentLink struct {
+	ID      string // the starting session
+	ModeCap string // its mode at the time: the started session never goes above it
+}
+
+// create is Create, for the owner (parent nil) or for a session starting another one. A started session's row holds
+// its parent and mode cap, its title is the parent's (title source parent), its role is always standard, and its
+// first message names the parent as its origin.
+func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent *parentLink) (apitypes.Session, error) {
+	// A started session never orchestrates: one level deep.
+	if parent != nil && in.Model == apitypes.Orchestrated {
+		return apitypes.Session{}, apitypes.Invalid("model")
+	}
 	if !slices.Contains(event.ProviderValues, event.Provider(in.Provider)) {
 		return apitypes.Session{}, apitypes.Invalid("provider")
 	}
@@ -423,7 +452,10 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	}
 	// Only a derived title may be replaced by the helper model's (HelperTitle).
 	source := "derived"
-	if title != "" {
+	switch {
+	case title != "" && parent != nil:
+		source = "parent"
+	case title != "":
 		source = "owner"
 	}
 	if title == "" && in.Message != nil {
@@ -440,6 +472,11 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 		Model: model, Effort: effort, Role: role, Mode: mode, Status: string(event.SessionStatusIdle)}
 	if in.Message != nil {
 		se.ClientID = in.Message.ClientID
+	}
+	origin, from := event.MessageOriginUser, ""
+	if parent != nil {
+		se.ParentID, se.ModeCap = &parent.ID, parent.ModeCap
+		origin, from = event.MessageOriginParentSession, parent.ID
 	}
 	if in.Provider == apitypes.ProviderClaude {
 		se.ClaudeAuth = string(apitypes.ClaudeAuthSubscriptionToken)
@@ -504,7 +541,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 	// A held message is the browser's to send, once its images are in the new session's sandbox.
 	if in.Message != nil && !in.HoldMessage {
 		if _, err := s.Command(ctx, se.ID, in.Message.ClientID, event.CmdMessageSend, event.MessageSend{
-			MessageID: in.Message.ClientID, Text: in.Message.Text, Origin: event.MessageOriginUser}); err != nil {
+			MessageID: in.Message.ClientID, Text: in.Message.Text, Origin: origin, FromSession: from}); err != nil {
 			return undo(err)
 		}
 	}
@@ -2351,6 +2388,10 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			if p, err := e.Payload(); err == nil {
 				m.Status = string(p.(*event.SessionStatusChanged).Status)
 				publish = true
+				// The open turn stopped to wait for the owner: what it said so far is what its parent is told.
+				if m.Status != status && ns.lastText != "" && waitsForOwner(m.Status) {
+					m.LastText, m.SetLastText = cut(ns.lastText), true
+				}
 			}
 		case event.KindTurnStarted:
 			m.TurnStarted, publish = true, true
@@ -2359,6 +2400,8 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			ns.dropDone() // the next queued turn: the session is not finished
 		case event.KindTurnEnded:
 			m.TurnEnded, m.Unseen, publish = true, true, true
+			// The turn's text is still there: note clears it only at the done or failed status after this event.
+			m.LastText, m.SetLastText = cut(ns.lastText), true
 			if p, err := e.Payload(); err == nil {
 				te := p.(*event.TurnEnded)
 				ns.lost = te.Outcome == event.TurnOutcomeLost
@@ -2598,6 +2641,21 @@ func noteFor(status string, secret, lost bool) string {
 		}
 	}
 	return ""
+}
+
+// lastTextMax bounds a session's stored last_text: a parent reads it in a tool result.
+const lastTextMax = 16 << 10
+
+// cut is a last text as stored: at most lastTextMax bytes, cut at a rune boundary.
+func cut(s string) string { return apitypes.CutBytes(s, lastTextMax) }
+
+// waitsForOwner reports whether a status is one that waits for the owner: approval, question or plan.
+func waitsForOwner(status string) bool {
+	switch event.SessionStatus(status) {
+	case event.SessionStatusApproval, event.SessionStatusQuestion, event.SessionStatusPlan:
+		return true
+	}
+	return false
 }
 
 // waiting reports whether a note is about a session waiting for the owner.
