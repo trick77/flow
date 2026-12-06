@@ -1242,8 +1242,18 @@ describe("Sidebar", () => {
       setList((l) => l.filter((x) => x.id !== id));
       setNotice(
         withUndo
-          ? { text: "Archived", undo: () => setNotice(null) }
-          : { text: "That did not work.", error: true },
+          ? {
+              title: "Archived",
+              body: "Tidy seen",
+              icon: "archive",
+              undo: () => setNotice(null),
+            }
+          : {
+              title: "That did not work",
+              body: "The sandbox is not running.",
+              icon: "alert",
+              error: true,
+            },
       );
     };
     return (

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError, archiveSession, errorCode, updateSession } from "../api";
 import { archiveSessionPath, checkArchive } from "../api/client";
 import type { ArchiveCheck, SessionUpdate } from "../api/types.gen";
+import type { IconName } from "../shell/Icon";
 import type { SessionPatch, SessionsState } from "./useSessions";
 
 // ArchiveAsk is an archive that waits for the owner's confirm: what it would
@@ -32,15 +33,22 @@ export function wouldLose(err: unknown): ArchiveCheck | null | undefined {
   return err.archiveCheck ?? null;
 }
 
-// Notice is the toast after a row's action: what was done, an undo while it
-// can be taken back, or an error.
+// Notice is the toast after a row's action: its title says what was done
+// (or that it failed), body the session's title (or why it failed), icon
+// the action's; an undo while it can be taken back. An error stays until
+// dismissed.
 export interface Notice {
-  text: string;
+  title: string;
+  body: string;
+  icon: IconName;
   undo?: () => void;
   error?: boolean;
+  // Which showing this is: a new one re-enters.
+  seq?: number;
 }
 
-// How long a notice shows, and how long an archive waits for an undo.
+// How long a notice shows, and how long an archive waits for an undo. An
+// error notice has no time: it stays until dismissed.
 export const NOTICE_MS = 5000;
 
 // archiveOnLeave sends a pending archive as the page goes away: a plain
@@ -67,7 +75,8 @@ function archiveOnLeave(sessionId: string, drop: boolean) {
 // asking for the owner's confirm, which then sends it with drop; a failed
 // check is an error notice and archives nothing. One notice at a time:
 // an error of a request that ended waits for the notice up to end, it never
-// cuts another one's undo short.
+// cuts another one's undo short. An error notice stays until dismissed or
+// replaced by the owner's next action.
 export function useSessionActions(
   s: Pick<SessionsState, "sessions" | "patch" | "apply" | "hide" | "unhide">,
 ): {
@@ -104,6 +113,12 @@ export function useSessionActions(
   const up = useRef(false);
   const owner = useRef<object | null>(null);
   const queued = useRef<string[]>([]);
+  // The sentence of the error notice up (null: none): the same error again
+  // is not queued behind it.
+  const shown = useRef<string | null>(null);
+  // Counts the showings: each one gets the next.
+  const showings = useRef(0);
+  const nextSeq = () => ++showings.current;
   const latest = useRef(sessions);
   useEffect(() => {
     latest.current = sessions;
@@ -114,8 +129,16 @@ export function useSessionActions(
     timer.current = undefined;
   };
 
-  const failed = (err: unknown) =>
-    t("actionFailed", { error: t(errorCode(err), { ns: "errors" }) });
+  // failed is the sentence that says why a request failed.
+  const failed = (err: unknown) => t(errorCode(err), { ns: "errors" });
+
+  // failure is the error notice for such a sentence.
+  const failure = (sentence: string): Notice => ({
+    title: t("actionFailed"),
+    body: sentence,
+    icon: "alert",
+    error: true,
+  });
 
   // commit sends the pending archive; leaving: the page goes away. Settles
   // when the request ended.
@@ -159,29 +182,38 @@ export function useSessionActions(
     stopTimer();
     up.current = false;
     owner.current = null;
+    shown.current = null;
     const next = queued.current.shift();
     if (next === undefined) setNotice(null);
-    else display({ text: next, error: true });
+    else display(failure(next));
   }
 
   // display shows a notice until the time is up, which commits an archive
-  // offered with it.
+  // offered with it. An error notice has no time: it stays until dismissed
+  // or replaced, and no archive waits behind it (an action commits before
+  // its notice, and whatever ends a notice commits or drops its archive).
   function display(n: Notice, by: object | null = null) {
     stopTimer();
     up.current = true;
     owner.current = by;
+    shown.current = n.error ? n.body : null;
+    // The same error waiting would show it again after this one.
+    if (n.error) queued.current = queued.current.filter((q) => q !== n.body);
     const undo = n.undo;
+    const seq = nextSeq();
     setNotice(
       undo
         ? {
             ...n,
+            seq,
             undo: () => {
               undo();
               end();
             },
           }
-        : n,
+        : { ...n, seq },
     );
+    if (n.error) return;
     timer.current = setTimeout(() => {
       timer.current = undefined;
       void commit();
@@ -197,12 +229,20 @@ export function useSessionActions(
   }
 
   // report shows a finished request's failure after the notice up; by is
-  // the action that sent it, whose own notice it replaces.
+  // the action that sent it, whose own notice it replaces. Identical
+  // errors do not stack: the same sentence as the error up announces that
+  // notice again (a new showing), one already waiting is dropped (it shows
+  // later).
   function report(err: unknown, by: object | null = null) {
-    const text = failed(err);
+    const sentence = failed(err);
     if (up.current && (by === null || owner.current !== by)) {
-      queued.current.push(text);
-    } else display({ text, error: true });
+      if (sentence === shown.current) {
+        const seq = nextSeq();
+        setNotice((n) => (n ? { ...n, seq } : n));
+      } else if (!queued.current.includes(sentence)) {
+        queued.current.push(sentence);
+      }
+    } else display(failure(sentence));
   }
 
   // change applies fields at once and sends update; a failure puts the
@@ -229,13 +269,17 @@ export function useSessionActions(
     return before;
   };
 
+  const title = (sessionId: string) =>
+    latest.current.find((x) => x.id === sessionId)?.title ?? "";
+
   // flag pins or settles: the server clears the other flag when it sets
   // one (a settled session is not pinned, a pinned one not settled).
+  // heading is the notice's title.
   const flag = (
     sessionId: string,
     key: "pinned" | "settled",
     on: boolean,
-    text: string,
+    heading: string,
   ) => {
     void commit();
     const other = key === "pinned" ? "settled" : "pinned";
@@ -252,7 +296,9 @@ export function useSessionActions(
     }
     act(
       {
-        text,
+        title: heading,
+        body: title(sessionId),
+        icon: key === "pinned" ? "pin" : on ? "check" : "reload",
         undo: () => {
           if (Object.keys(back).length > 0) change(sessionId, back, back);
         },
@@ -261,17 +307,12 @@ export function useSessionActions(
     );
   };
 
-  const title = (sessionId: string) =>
-    latest.current.find((x) => x.id === sessionId)?.title ?? "";
-
   const pin = (sessionId: string, pinned: boolean) =>
     flag(
       sessionId,
       "pinned",
       pinned,
-      t(pinned ? "noticePinned" : "noticeUnpinned", {
-        title: title(sessionId),
-      }),
+      t(pinned ? "noticePinned" : "noticeUnpinned"),
     );
 
   const settle = (sessionId: string, settled: boolean) =>
@@ -279,18 +320,18 @@ export function useSessionActions(
       sessionId,
       "settled",
       settled,
-      t(settled ? "noticeSettled" : "noticeUnsettled", {
-        title: title(sessionId),
-      }),
+      t(settled ? "noticeSettled" : "noticeUnsettled"),
     );
 
   // offer hides the row and offers the undo; the archive waits for its time.
   const offer = (sessionId: string, drop: boolean) => {
-    const text = t("noticeArchived", { title: title(sessionId) });
+    const body = title(sessionId);
     hide(sessionId);
     // act sends the archive pending before this one; this one waits.
     act({
-      text,
+      title: t("noticeArchived"),
+      body,
+      icon: "archive",
       undo: () => {
         if (pending.current?.id === sessionId) pending.current = null;
         unhide(sessionId);
@@ -371,6 +412,7 @@ export function useSessionActions(
     up.current = false;
     owner.current = null;
     queued.current = [];
+    shown.current = null;
     setNotice(null);
   }
   const leaveRef = useRef(leave);

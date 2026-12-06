@@ -325,26 +325,26 @@
   position: relative;
 }
 
-/* The toast after a row's action (mock: .toast; the popover surface):
-   floating bottom right, on narrow screens at the top below the header,
-   over the drawer (50) and its scrim, under the search palette (60). */
+/* The toast after a row's action: the action's icon in a tile (red for an
+   error), a title line, the full text below it wrapped (never cut), the
+   Undo under the text and the close button at the right. Floating bottom
+   right, on narrow screens at the top below the header, over the drawer
+   (50) and its scrim, under the search palette (60). */
 .sb-toast {
   position: fixed;
   right: 20px;
   bottom: 20px;
   z-index: 58;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 10px;
   width: 360px;
   max-width: calc(100vw - 40px);
-  min-height: 48px;
-  padding: 8px 8px 8px 14px;
-  border: 1px solid var(--color-border-strong);
+  padding: 12px 14px;
+  border: 1px solid #454540;
   border-radius: 12px;
-  background: var(--color-popover);
+  background: #363632;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
-  color: var(--color-ink-bright);
   font-size: 0.875rem;
   animation: sb-toast-in 0.18s ease-out;
 }
@@ -369,41 +369,79 @@
     animation: none;
   }
 }
-.sb-toast.is-error {
-  color: var(--color-danger);
+.sb-toast .tile {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #2c2c29;
+  color: #d8d5cc;
 }
-.sb-toast .tx {
+.sb-toast .tile svg {
+  width: 17px;
+  height: 17px;
+}
+.sb-toast.is-error .tile {
+  background: rgba(217, 83, 79, 0.16);
+  color: #ec8f8b;
+}
+.sb-toast .text {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.sb-toast button {
-  flex: 0 0 auto;
-  border-radius: 8px;
+.sb-toast .tt {
+  font-weight: 500;
+  line-height: 19px;
+  color: #ecece6;
+  overflow-wrap: anywhere;
+}
+.sb-toast .tx {
+  margin-top: 2px;
+  font-size: 0.8125rem;
+  line-height: 18px;
+  color: #a29f96;
+  overflow-wrap: anywhere;
+  /* A very long text scrolls, it is never cut. */
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.sb-toast .acts {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
 }
 .sb-toast .undo {
-  height: 28px;
-  padding: 0 12px;
-  background: var(--color-ink-bright);
-  color: var(--color-bg);
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #fff;
+  color: #1d1d1b;
   font-size: 0.8125rem;
   font-weight: 500;
 }
 .sb-toast .undo:hover {
-  background: #fff;
+  background: #e8e6dc;
 }
+/* The close button's target is 28px; the negative margin keeps its 15px
+   icon where it sits. */
 .sb-toast .close {
+  flex: 0 0 auto;
   display: grid;
   place-items: center;
   width: 28px;
   height: 28px;
-  color: var(--color-muted);
+  margin: -6px -6px 0 0;
+  border-radius: 8px;
+  color: #8f8b82;
 }
 .sb-toast .close:hover {
   background: rgba(255, 255, 255, 0.08);
-  color: var(--color-ink-bright);
+  color: #fff;
+}
+.sb-toast .close svg {
+  width: 15px;
+  height: 15px;
 }
 /* A settled session: out of the main list, its title quiet. */
 .srow.settled .s-title {

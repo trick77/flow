@@ -33,6 +33,22 @@ const answer = (c: FetchCall) =>
     lastSeq: 0,
   });
 
+// The error notice of a request the sandbox could not take.
+const failure = {
+  title: en.actionFailed,
+  body: resources.en.errors.sandbox_unavailable,
+  icon: "alert",
+  error: true,
+};
+
+// The notice of an archive with its undo.
+const archived = (id: string) => ({
+  title: en.noticeArchived,
+  body: `Title ${id}`,
+  icon: "archive",
+  undo: expect.any(Function) as unknown,
+});
+
 const last = <T>(list: readonly T[]): T | undefined => list[list.length - 1];
 
 // Promise callbacks (fetch answers) run inside act.
@@ -97,7 +113,11 @@ describe("useSessionActions", () => {
         body: { pinned: true },
       }),
     ]);
-    expect(result.current.actions.notice?.text).toBe("Pinned: Title a");
+    expect(result.current.actions.notice).toMatchObject({
+      title: en.noticePinned,
+      body: "Title a",
+      icon: "pin",
+    });
     await flush();
     // The notice goes after its time.
     act(() => vi.advanceTimersByTime(NOTICE_MS));
@@ -109,7 +129,11 @@ describe("useSessionActions", () => {
     act(() => result.current.actions.settle("b", true));
     expect(one("b")).toMatchObject({ settled: true, pinned: false });
     expect(last(sent("PATCH"))?.body).toEqual({ settled: true });
-    expect(result.current.actions.notice?.text).toBe("Marked done: Title b");
+    expect(result.current.actions.notice).toMatchObject({
+      title: en.noticeSettled,
+      body: "Title b",
+      icon: "check",
+    });
     await flush();
     act(() => result.current.actions.notice?.undo?.());
     expect(one("b")).toMatchObject({ settled: false, pinned: true });
@@ -131,16 +155,14 @@ describe("useSessionActions", () => {
     const notice = result.current.actions.notice;
     expect(notice?.error).toBe(true);
     expect(notice?.undo).toBeUndefined();
-    expect(notice?.text).toBe(
-      `That did not work. ${resources.en.errors.sandbox_unavailable}`,
-    );
+    expect(notice).toMatchObject(failure);
   });
 
   it("hides an archived row at once and sends the archive only after the wait", async () => {
     const { result, one, sent } = await setup();
     await archiveNow(result, "a");
     expect(one("a")).toBeUndefined();
-    expect(result.current.actions.notice?.text).toBe("Archived: Title a");
+    expect(result.current.actions.notice).toMatchObject(archived("a"));
     act(() => vi.advanceTimersByTime(NOTICE_MS - 1));
     expect(sent("DELETE")).toHaveLength(0);
     act(() => vi.advanceTimersByTime(1));
@@ -170,7 +192,11 @@ describe("useSessionActions", () => {
     await archiveNow(result, "a");
     act(() => result.current.actions.pin("b", false));
     expect(sent("DELETE")).toHaveLength(1);
-    expect(result.current.actions.notice?.text).toBe("Unpinned: Title b");
+    expect(result.current.actions.notice).toMatchObject({
+      title: en.noticeUnpinned,
+      body: "Title b",
+      icon: "pin",
+    });
     await flush();
     expect(one("a")).toBeUndefined();
     // The first notice's timer is gone: the second's runs its full time.
@@ -201,10 +227,7 @@ describe("useSessionActions", () => {
     act(() => vi.advanceTimersByTime(NOTICE_MS));
     await flush();
     expect(one("b")).toBeDefined();
-    expect(result.current.actions.notice).toMatchObject({ error: true });
-    expect(result.current.actions.notice?.text).toContain(
-      en.actionFailed.split("{{")[0].trim(),
-    );
+    expect(result.current.actions.notice).toMatchObject(failure);
   });
 
   it("sends a pending archive with keepalive when the page goes", async () => {
@@ -254,7 +277,7 @@ describe("useSessionActions", () => {
     await flush();
     // a is back, b's notice is still up and b is not sent early.
     expect(one("a")).toBeDefined();
-    expect(result.current.actions.notice?.text).toBe("Archived: Title b");
+    expect(result.current.actions.notice).toMatchObject(archived("b"));
     expect(result.current.actions.notice?.undo).toBeDefined();
     expect(sent("DELETE")).toHaveLength(1);
     // Its own time still holds: not cut short, not restarted.
@@ -263,12 +286,12 @@ describe("useSessionActions", () => {
     // b's undo still works; a's error shows once b's notice ends.
     act(() => result.current.actions.notice?.undo?.());
     expect(one("b")).toBeDefined();
-    expect(result.current.actions.notice).toMatchObject({ error: true });
-    expect(result.current.actions.notice?.text).toBe(
-      `That did not work. ${resources.en.errors.sandbox_unavailable}`,
-    );
+    expect(result.current.actions.notice).toMatchObject(failure);
+    // The error stays until dismissed.
     act(() => vi.advanceTimersByTime(NOTICE_MS * 2));
     expect(sent("DELETE")).toHaveLength(1);
+    expect(result.current.actions.notice).toMatchObject(failure);
+    act(() => result.current.actions.dismiss());
     expect(result.current.actions.notice).toBeNull();
   });
 
@@ -281,13 +304,15 @@ describe("useSessionActions", () => {
     await flush();
     // The pin is taken back; b's archive still waits for its undo.
     expect(one("a")?.pinned).toBe(false);
-    expect(result.current.actions.notice?.text).toBe("Archived: Title b");
+    expect(result.current.actions.notice).toMatchObject(archived("b"));
     expect(sent("DELETE")).toHaveLength(0);
     act(() => vi.advanceTimersByTime(NOTICE_MS));
     expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/b"]);
-    expect(result.current.actions.notice).toMatchObject({ error: true });
+    expect(result.current.actions.notice).toMatchObject(failure);
     await flush();
     act(() => vi.advanceTimersByTime(NOTICE_MS));
+    expect(result.current.actions.notice).toMatchObject(failure);
+    act(() => result.current.actions.dismiss());
     expect(result.current.actions.notice).toBeNull();
   });
 
@@ -367,7 +392,7 @@ describe("useSessionActions", () => {
     act(() => result.current.actions.confirmArchive());
     expect(result.current.actions.asking).toBeNull();
     expect(one("a")).toBeUndefined();
-    expect(result.current.actions.notice?.text).toBe("Archived: Title a");
+    expect(result.current.actions.notice).toMatchObject(archived("a"));
     act(() => vi.advanceTimersByTime(NOTICE_MS));
     expect(sent("DELETE").map((c) => c.url)).toEqual([
       "/api/sessions/a?drop=true",
@@ -384,10 +409,7 @@ describe("useSessionActions", () => {
     expect(result.current.actions.asking).toBeNull();
     expect(result.current.actions.checking).toBeNull();
     expect(one("a")).toBeDefined();
-    expect(result.current.actions.notice).toMatchObject({ error: true });
-    expect(result.current.actions.notice?.text).toBe(
-      `That did not work. ${resources.en.errors.sandbox_unavailable}`,
-    );
+    expect(result.current.actions.notice).toMatchObject(failure);
     act(() => vi.advanceTimersByTime(NOTICE_MS));
     expect(sent("DELETE")).toHaveLength(0);
   });
@@ -450,6 +472,199 @@ describe("useSessionActions", () => {
     // The stale answer opens nothing and hides nothing.
     expect(result.current.actions.asking).toBeNull();
     expect(one("a")).toBeDefined();
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("keeps an error notice up until it is dismissed", async () => {
+    const { result } = await setup({
+      "PATCH /api/sessions/a": json(503, { code: "sandbox_unavailable" }),
+    });
+    act(() => result.current.actions.pin("a", true));
+    await flush();
+    expect(result.current.actions.notice).toMatchObject(failure);
+    act(() => vi.advanceTimersByTime(NOTICE_MS));
+    expect(result.current.actions.notice).toMatchObject(failure);
+    act(() => vi.advanceTimersByTime(NOTICE_MS * 10));
+    expect(result.current.actions.notice).toMatchObject(failure);
+    act(() => result.current.actions.dismiss());
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("shows an error queued behind an error once it is dismissed", async () => {
+    const { result } = await setup({
+      "PATCH /api/sessions/b": json(503, { code: "sandbox_unavailable" }),
+    });
+    const release = hold("PATCH /api/sessions/a");
+    act(() => result.current.actions.pin("a", true));
+    // b's own failure replaces b's notice.
+    act(() => result.current.actions.pin("b", false));
+    await flush();
+    expect(result.current.actions.notice).toMatchObject(failure);
+    // a's failure waits behind it.
+    release(json(409, { code: "conflict" }));
+    await flush();
+    expect(result.current.actions.notice).toMatchObject(failure);
+    act(() => vi.advanceTimersByTime(NOTICE_MS * 10));
+    expect(result.current.actions.notice).toMatchObject(failure);
+    act(() => result.current.actions.dismiss());
+    expect(result.current.actions.notice).toMatchObject({
+      ...failure,
+      body: resources.en.errors.conflict,
+    });
+    act(() => result.current.actions.dismiss());
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("lets a row action replace an error notice, its queued errors shown after", async () => {
+    const { result } = await setup({
+      "PATCH /api/sessions/b": json(503, { code: "sandbox_unavailable" }),
+    });
+    const release = hold("PATCH /api/sessions/a");
+    act(() => result.current.actions.pin("a", true));
+    act(() => result.current.actions.pin("b", false));
+    await flush();
+    release(json(409, { code: "conflict" }));
+    await flush();
+    expect(result.current.actions.notice).toMatchObject(failure);
+    // The owner's next action takes the error's place.
+    await archiveNow(result, "a");
+    expect(result.current.actions.notice).toMatchObject(archived("a"));
+    // The error that waited is not lost: it shows once the archive's ends.
+    act(() => vi.advanceTimersByTime(NOTICE_MS));
+    expect(result.current.actions.notice).toMatchObject({
+      ...failure,
+      body: resources.en.errors.conflict,
+    });
+  });
+
+  it("sends a waiting archive with the next row action, before that action's request fails", async () => {
+    const { result, sent } = await setup({
+      "PATCH /api/sessions/b": json(503, { code: "sandbox_unavailable" }),
+    });
+    await archiveNow(result, "a");
+    expect(sent("DELETE")).toHaveLength(0);
+    act(() => result.current.actions.pin("b", false));
+    // The pin sends a's archive at once, ahead of its own request.
+    expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/a"]);
+    await flush();
+    // The pin's failure comes up with nothing left waiting.
+    expect(result.current.actions.notice).toMatchObject(failure);
+    expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/a"]);
+    let waited: boolean | undefined;
+    await act(async () => {
+      waited = await result.current.actions.flush();
+    });
+    expect(waited).toBe(false);
+    act(() => vi.advanceTimersByTime(NOTICE_MS * 10));
+    expect(sent("DELETE")).toHaveLength(1);
+  });
+
+  it("shows the same error of several rows once", async () => {
+    const down = json(503, { code: "sandbox_unavailable" });
+    const { result } = await setup(
+      {
+        "PATCH /api/sessions/a": down,
+        "PATCH /api/sessions/b": down,
+        "PATCH /api/sessions/c": down,
+      },
+      [s("a"), s("b"), s("c")],
+    );
+    act(() => result.current.actions.pin("a", true));
+    act(() => result.current.actions.pin("b", true));
+    act(() => result.current.actions.pin("c", true));
+    await flush();
+    expect(result.current.actions.notice).toMatchObject(failure);
+    act(() => result.current.actions.dismiss());
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("gives each notice it shows a new seq", async () => {
+    const { result } = await setup();
+    const seqs: number[] = [];
+    const seen = () => {
+      const seq = result.current.actions.notice?.seq;
+      expect(seq).toBeDefined();
+      seqs.push(seq as number);
+    };
+    act(() => result.current.actions.pin("a", true));
+    seen();
+    await flush();
+    act(() => result.current.actions.settle("a", true));
+    seen();
+    await flush();
+    await archiveNow(result, "b");
+    seen();
+    expect(new Set(seqs).size).toBe(3);
+    expect([...seqs].sort((x, y) => x - y)).toEqual(seqs);
+  });
+
+  it("announces the error up again when a later action fails the same way", async () => {
+    const { result } = await setup({
+      "PATCH /api/sessions/a": json(503, { code: "sandbox_unavailable" }),
+    });
+    const release = hold("PATCH /api/sessions/b");
+    act(() => result.current.actions.pin("b", false));
+    act(() => result.current.actions.pin("a", true));
+    await flush();
+    const first = result.current.actions.notice;
+    expect(first).toMatchObject(failure);
+    release(json(503, { code: "sandbox_unavailable" }));
+    await flush();
+    const again = result.current.actions.notice;
+    expect(again).toMatchObject(failure);
+    expect(again?.seq).toBeGreaterThan(first?.seq ?? Infinity);
+    // Nothing queued behind it.
+    act(() => result.current.actions.dismiss());
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("queues no copy of the error up, still queues a different one", async () => {
+    const { result } = await setup(
+      {
+        "PATCH /api/sessions/b": json(503, { code: "sandbox_unavailable" }),
+        "PATCH /api/sessions/c": answer,
+      },
+      [s("a"), s("b"), s("c")],
+    );
+    const releaseA = hold("PATCH /api/sessions/a");
+    const releaseC = hold("PATCH /api/sessions/c");
+    act(() => result.current.actions.pin("a", true));
+    act(() => result.current.actions.pin("c", true));
+    act(() => result.current.actions.pin("b", true));
+    await flush();
+    expect(result.current.actions.notice).toMatchObject(failure);
+    // The same sentence again: announced again, not queued; another one:
+    // queued.
+    releaseA(json(503, { code: "sandbox_unavailable" }));
+    releaseC(json(409, { code: "conflict" }));
+    await flush();
+    expect(result.current.actions.notice).toMatchObject(failure);
+    act(() => result.current.actions.dismiss());
+    expect(result.current.actions.notice).toMatchObject({
+      ...failure,
+      body: resources.en.errors.conflict,
+    });
+    act(() => result.current.actions.dismiss());
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("shows reopening with its own icon", async () => {
+    const { result } = await setup({}, [s("a", { settled: true })]);
+    act(() => result.current.actions.settle("a", false));
+    expect(result.current.actions.notice).toMatchObject({
+      title: en.noticeUnsettled,
+      body: "Title a",
+      icon: "reload",
+    });
+  });
+
+  it("still ends a notice that is no error after its time, sending its archive", async () => {
+    const { result, sent } = await setup();
+    await archiveNow(result, "a");
+    act(() => vi.advanceTimersByTime(NOTICE_MS - 1));
+    expect(result.current.actions.notice).toMatchObject(archived("a"));
+    act(() => vi.advanceTimersByTime(1));
+    expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/a"]);
     expect(result.current.actions.notice).toBeNull();
   });
 
