@@ -19,7 +19,7 @@ const (
 var approved = map[string]int{
 	"list_projects":  194,
 	"request_secret": 350,
-	"preview":        422,
+	"preview":        423,
 }
 
 func TestToolTextBudget(t *testing.T) {

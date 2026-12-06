@@ -10,7 +10,7 @@ import (
 // The preferences part of the system prompt: nothing without a preference; with a language, one section that is the
 // whole language instruction (Claude Code's own language key is not set): the language to answer in, and the scope
 // (the plan file and the presented plan included, a subagent's draft is translated, English only for briefs and
-// messages to other agents, the repository and GitHub keep their language); German
+// messages to other agents and sessions, the repository and GitHub keep their language); German
 // keeps the umlauts and uses du, the Swiss variant also forbids the sharp s. The same text for the same preferences.
 func TestOwnerPrompt_language(t *testing.T) {
 	if got := OwnerPrompt(flowdproto.Preferences{}); got != "" {
@@ -25,7 +25,7 @@ func TestOwnerPrompt_language(t *testing.T) {
 	}
 	for _, scope := range []string{"the plan file and the plan you present included",
 		"A subagent's draft: translate it before presenting",
-		"Briefs and messages to other agents: English", "Repository and GitHub content keeps the repository's " +
+		"Briefs and messages to other agents and sessions: English", "Repository and GitHub content keeps the repository's " +
 			"language and conventions: code, comments, docs, commits, branches, PRs, issues, reviews"} {
 		if !strings.Contains(en, scope) {
 			t.Errorf("the language scope leaves out %q", scope)

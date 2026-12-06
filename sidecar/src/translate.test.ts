@@ -1970,7 +1970,7 @@ describe("permission callback", () => {
     ).toEqual({
       behavior: "deny",
       message:
-        "Declined. Continue without it or stop; do not ask for it in chat.",
+        "The secret request was declined. Continue without it or stop; do not ask for it in chat.",
     });
     expect(
       permissionResult(r, {
@@ -1981,7 +1981,7 @@ describe("permission callback", () => {
     ).toEqual({
       behavior: "deny",
       message:
-        "not now\n\nDeclined. Continue without it or stop; do not ask for it in chat.",
+        "not now\n\nThe secret request was declined. Continue without it or stop; do not ask for it in chat.",
     });
 
     const other = req(
