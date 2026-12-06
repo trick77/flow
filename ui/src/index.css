@@ -415,31 +415,34 @@ svg.i {
   line-height: 16px;
   white-space: nowrap;
 }
-/* The agent of a session: CC filled, OC outlined, OR (orchestrated) outlined
-   in the accent. */
-.prov {
+/* The agent of a session as its mark, muted like the row's time: one tone
+   for every agent, orchestrated included. Anthropic's mark is filled and a
+   pixel smaller, so it weighs as much as the line marks. */
+.agent {
   display: inline-grid;
+  flex: none;
   place-items: center;
-  height: 15px;
-  min-width: 20px;
-  padding: 0 3px;
-  border-radius: 4px;
-  font-family: var(--font-mono);
-  font-size: 0.5625rem;
-  letter-spacing: 0.04em;
-  line-height: 1;
-}
-.prov-cc {
-  background: var(--color-track);
-  color: var(--color-ink-warm);
-}
-.prov-oc {
-  border: 1px solid var(--color-border-strong);
+  width: 14px;
+  height: 14px;
   color: var(--color-muted);
 }
-.prov-or {
-  border: 1px solid var(--color-accent);
-  color: var(--color-accent-strong);
+.agent > span[aria-hidden] {
+  display: contents;
+}
+.agent svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.agent svg.agent-fill {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+  stroke: none;
 }
 .status {
   display: inline-flex;

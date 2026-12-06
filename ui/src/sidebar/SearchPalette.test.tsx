@@ -97,7 +97,7 @@ describe("SearchPalette", () => {
     expect(within(opts[1]).getByText("Approval")).toBeInTheDocument();
   });
 
-  it("marks an orchestrated session OR, a standard one by its agent", () => {
+  it("marks an orchestrated session with the hub, a standard one by its agent", () => {
     palette({
       sessions: [
         s("o", "Lead", "2026-11-27T10:00:00Z", { role: "orchestrator" }),
@@ -105,12 +105,12 @@ describe("SearchPalette", () => {
       ],
     });
     const [lead, worker] = options();
-    expect(within(lead).getByText("OR")).toHaveAttribute("aria-hidden", "true");
-    expect(within(lead).getByTitle("Orchestrated")).toHaveClass("prov-or");
+    expect(within(lead).getByText("Orchestrated")).toHaveClass("sr");
+    expect(within(lead).getByTitle("Orchestrated")).toHaveClass("agent-or");
     expect(lead).toHaveAccessibleName(expect.stringContaining("Orchestrated"));
-    expect(within(lead).queryByText("CC")).toBeNull();
-    expect(within(worker).getByText("CC")).toBeInTheDocument();
-    expect(within(worker).getByTitle("Claude Code")).toHaveClass("prov-cc");
+    expect(within(lead).queryByText("Claude Code")).toBeNull();
+    expect(within(worker).getByText("Claude Code")).toHaveClass("sr");
+    expect(within(worker).getByTitle("Claude Code")).toHaveClass("agent-cc");
   });
 
   it("shows a session branch without Flow's prefix, finds it by the full name", () => {
@@ -417,11 +417,11 @@ describe("Sidebar search", () => {
     const row = screen.getByRole("button", { name: /Persist sidebar width/ });
     expect(within(row).getByText("HA")).toBeInTheDocument();
     expect(within(row).getByText("· 2 repos")).toBeInTheDocument();
-    expect(within(row).getByText("OC")).toHaveAttribute("aria-hidden", "true");
-    expect(within(row).getByTitle("OpenCode")).toHaveClass("prov-oc");
+    expect(within(row).getByText("OpenCode")).toHaveClass("sr");
+    expect(within(row).getByTitle("OpenCode")).toHaveClass("agent-oc");
     const other = screen.getByRole("button", { name: /Fix flaky/ });
     expect(within(other).getByText("RI")).toBeInTheDocument();
     expect(within(other).queryByText(/repo/)).toBeNull();
-    expect(within(other).getByTitle("Claude Code")).toHaveClass("prov-cc");
+    expect(within(other).getByTitle("Claude Code")).toHaveClass("agent-cc");
   });
 });

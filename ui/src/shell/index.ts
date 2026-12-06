@@ -1,7 +1,7 @@
 // The app shell: header with session toggles, the divider, Projects and
 // Settings; view switching without a router. Strings: shell namespace.
 // Owner: shell and sidebar area (docs/ownership.md).
-export { AgentPill, useAgentName } from "./AgentPill";
+export { AgentIcon, useAgentName } from "./AgentIcon";
 export { AccountContext, AuthGate, SignIn, type Account } from "./AuthGate";
 export {
   BADGE_COLORS,

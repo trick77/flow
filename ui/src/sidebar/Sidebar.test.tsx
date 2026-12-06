@@ -167,7 +167,7 @@ describe("Sidebar", () => {
     expect(container.querySelectorAll(".srow.unseen")).toHaveLength(1);
   });
 
-  it("marks an orchestrated session OR, a standard one by its agent", () => {
+  it("marks an orchestrated session with the hub, a standard one by its agent", () => {
     renderSidebar({
       sessions: [
         s({ id: "o", title: "Lead", role: "orchestrator" }),
@@ -175,13 +175,13 @@ describe("Sidebar", () => {
       ],
     });
     const lead = screen.getByRole("button", { name: /Lead/ });
-    expect(within(lead).getByText("OR")).toHaveAttribute("aria-hidden", "true");
-    expect(within(lead).getByTitle("Orchestrated")).toHaveClass("prov-or");
+    expect(within(lead).getByText("Orchestrated")).toHaveClass("sr");
+    expect(within(lead).getByTitle("Orchestrated")).toHaveClass("agent-or");
     expect(lead).toHaveAccessibleName(expect.stringContaining("Orchestrated"));
-    expect(within(lead).queryByText("CC")).toBeNull();
+    expect(within(lead).queryByText("Claude Code")).toBeNull();
     const worker = screen.getByRole("button", { name: /Worker/ });
-    expect(within(worker).getByText("CC")).toBeInTheDocument();
-    expect(within(worker).getByTitle("Claude Code")).toHaveClass("prov-cc");
+    expect(within(worker).getByText("Claude Code")).toHaveClass("sr");
+    expect(within(worker).getByTitle("Claude Code")).toHaveClass("agent-cc");
   });
 
   it("switches the grouping with clicks and arrow keys", () => {

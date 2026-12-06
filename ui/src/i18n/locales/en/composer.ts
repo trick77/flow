@@ -125,8 +125,6 @@ export const composer = {
   retry: "Try again",
   claudeAuth: "Claude credential",
   claudeAuthOf: "Claude credential: {{auth}}",
-  // Before the model in the model picker (wide screens only).
-  agentPrefix: "{{agent}} · ",
   authSubscriptionToken: "Subscription token",
   authSubscriptionLogin: "Subscription login",
   authApiKey: "API key",
