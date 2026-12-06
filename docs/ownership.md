@@ -18,7 +18,8 @@ below. A change to a contract or a shared file goes through the coordinator.
 - `backend/cmd/flowd/main.go` (subcommands `host`, `term`, `job`, `mcp`, `git-credential`; the make shim: designed, not built; each area
   hands the coordinator a `Run(ctx, args)` entry point in its own package)
 - `backend/internal/layout`, `flowdproto`, `hostproto`, `event`, `apitypes`, `sandbox` (interfaces), `contractgen`,
-  `config` (new `BACKEND_*` settings: `BACKEND_GATE_CONCURRENCY` and `BACKEND_MAX_CHILD_SESSIONS`, read by no code yet; the sealing key, …)
+  `config` (new `BACKEND_*` settings: `BACKEND_MAX_CHILD_SESSIONS`, read by sessions; `BACKEND_GATE_CONCURRENCY`,
+  read by no code yet; the sealing key, …)
 - `docs/architecture.md`, `docs/events.md`, `docs/ownership.md`, `AGENTS.md`; `docs/schema.md` is generated
 
 Dependencies the coordinator adds when an area starts (vetted: stars, last commit 2026-11): `github.com/trick77/ship/kit/auth`
@@ -36,7 +37,7 @@ is added before code imports it.
 | GitHub App and credentials | `internal/github`, `internal/credentials` | `httpapi.Connections`, `credentials.Store`, `Sealer`, `GitHub` (github implements it) | profile |
 | projects | `internal/projects` | `httpapi.Projects`, `projects.Store` | sandboxes |
 | sandboxes and Incus | `internal/sandboxes`, `internal/sandbox/incus`, `deploy/` (host setup and teardown, base image, dev run), the sandbox network (`config/network.go`) | `httpapi.Sandboxes` (global: the one sandbox), `sandboxes.Store`, `sandboxes.Manager.Address` (the sandbox's fixed address), `sandbox.Runtime` | flowdproto, credentials.Sealer |
-| sessions | `internal/sessions`, `internal/gate` | `httpapi.Sessions`, `sessions.Store`, control requests (child tools, gate; designed, not built) | flowdproto, projects, sandboxes, helper |
+| sessions | `internal/sessions`, `internal/gate` | `httpapi.Sessions`, `sessions.Store`, control requests (child tools; gate: designed, not built) | flowdproto, projects, sandboxes, helper |
 | timeline API | `internal/timeline` | `httpapi.Timeline` (SSE by seq, log pages, commands) | flowdproto, sessions.Store |
 | review | `internal/review` | `httpapi.Review` | flowdproto, github |
 | terminal backend | `internal/terminals` | `httpapi.Terminals` | flowdproto |
@@ -72,7 +73,7 @@ the sessions service (one per server):
 | `RecordCheckRun`, `RecordWait` reason `check_queue` (position, holder session and repo) | sessions (`internal/gate`; designed, not built: no caller yet) | a gate run ends; a queued run gets its slot |
 | `RecordWait` `sandbox_start` / `sandbox_resume` | sandboxes and Incus | a session waited for its sandbox to start or resume |
 | `RecordWait` `rate_limit` / `provider_retry` | flowd Claude adapter host, OpenCode adapter (via an event Flow can follow, or `notice` params) | a rate limit or retry ends |
-| `RecordWait` `started_sessions` | sessions | a parent waited for its started sessions |
+| `RecordWait` `started_sessions` | sessions (`child.wait`) | a parent's `wait_for_sessions` ends |
 | `RecordWait` `credential_renewal`, `RecordCounter` `credential_renewal_failure` | GitHub App and credentials | a renewal held a session up / failed |
 | `RecordHelperCall` | helper-model tasks | every llmwire call |
 | `RecordPullRequest` opened / reopened / merged / closed, `Seq` set when read from `pull_requests.updated` | sessions or github | every state change; an `opened` counts once per session, repo and number, whoever records it first, and a second is dropped without error; a repeat of the same id or event is a no-op |
@@ -106,7 +107,7 @@ the code they cover; fakes for other areas' interfaces: `flowdfake`, `sandboxfak
 | flowd runtime (eventlog, units, client, MCP, terminals) | skeleton step 4 |
 | flowd Claude adapter host; sidecar | eventlog |
 | flowd OpenCode adapter | host |
-| sessions (+ gate, child rules: designed, not built) | projects, sandboxes interfaces |
+| sessions (+ child rules; gate: designed, not built) | projects, sandboxes interfaces |
 | timeline API; review; terminal backend; preview | flowdproto (fake until flowd runtime lands) |
 | helper-model tasks | — |
 | UI shell/sidebar, timeline, composer, panel, terminal, pages, API client | API client first (types exist), rest in parallel against `flowdfake` demo |
