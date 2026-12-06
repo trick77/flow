@@ -204,9 +204,9 @@ Settings → Applications → Authorized GitHub Apps.
 
 ## Helper model
 
-Optional. Flow names a new session with a short title from a small model through llmwire
-(`github.com/trick77/toolkit/llmwire`), never through Anthropic. Without a model a session's title stays its first
-message's first line.
+Optional. A small model through llmwire (`github.com/trick77/toolkit/llmwire`), never through Anthropic, names a new
+session with a short title and writes each session's recap. `BACKEND_HELPER_MODEL` turns on both; there is no
+separate switch. Without a model a session's title stays its first message's first line and no session gets a recap.
 
 | Setting | Value |
 |---|---|
@@ -227,11 +227,21 @@ LLMWIRE_ZAI_API_KEY set in the environment (provider zai)`). The old names `BACK
 model's provider, `BACKEND_<PROVIDER>_API_KEY` are refused, not read: the start fails naming the `LLMWIRE_` variable
 to set instead. The start-up log says `helper model on` with model, provider and the key's variable (never the key)
 once the helper is attached to the sessions, `helper model off` without a model, or `helper model not used` without
-Incus; llmwire adds its own `llmwire client` line with the host. What leaves the server: the first 2000 characters
-of each new session's first message, with Flow's fixed instruction to name it, to that provider (or the gateway),
-once per session (one attempt, 20 s). No repository content, no credential, nothing else of the session. Every call is a row in `metering_helper_calls` (tokens; cost at
-llmwire's list rate where it has one), except one still running when the server shuts down: Flow ends it, waits up
-to 5 s, and writes no row for it.
+Incus; llmwire adds its own `llmwire client` line with the host.
+
+What leaves the server, always with Flow's fixed instruction, to that provider (or the gateway):
+- Title: the first 2000 characters of each new session's first message, once per session.
+- Recap: the session title, the session's earlier recap entries, and what happened since the last entry: the
+  owner's messages (also a parent session's message to its child), the agent's last reply of each turn, counts of
+  commits per repository, pull request titles and states. Each text is cut to 1500 characters, one call's material
+  to 12'000. Never tool output, file contents, thinking, subagent text or attachments. Secrets entered through a
+  secret request never reach an event, and the host masks known secrets in content events (docs/architecture.md,
+  "Session secrets"). A recap call runs once a session with a finished turn has been quiet for 15 minutes (an
+  archived one at once), checked every minute while the sandbox is warm.
+
+No repository content, no credential, nothing else of the session. One attempt per call, 20 s. Every call is a row in
+`metering_helper_calls` with its task (`title`, `recap`; tokens; cost at llmwire's list rate where it has one),
+except one still running when the server shuts down: Flow ends it, waits up to 5 s, and writes no row for it.
 
 Push notifications: with push on (`BACKEND_SEAL_KEY` set), the server posts to the push service of each subscribed
 browser (Google, Mozilla, Apple, Microsoft hosts). The payload (session title, project name, one fixed sentence) is
