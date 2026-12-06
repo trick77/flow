@@ -47,7 +47,7 @@ func shellRigWith(t *testing.T, timeout time.Duration, exe string) *rig {
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "demo", Provider: event.ProviderClaude,
 		Model: "claude-opus-5-5", Mode: event.PermissionModeAsk, ModeCap: event.PermissionModeAuto}, Dir: dir}
 	var err error
-	h, err = host.New(host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "1.2.3", Log: log})
+	h, err = openHost(t, host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "1.2.3", Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +89,7 @@ func toolRows(t *testing.T, evs []event.Event, id string) (start event.ToolStart
 // A user command runs without a sidecar and outside any turn: its tool rows are the user's, it never sees the Claude
 // credential, and what it printed goes to Claude Code ahead of the next message, which the log keeps as written.
 func TestShell_runsWithoutSidecarAndHandsItsOutputOn(t *testing.T) {
+	t.Parallel()
 	r := shellRig(t, 0)
 	r.shell("sh1", "echo out; echo err >&2; env; exit 3")
 	evs := r.waitKind(event.KindToolFinished, 1)
@@ -135,6 +136,7 @@ func TestShell_runsWithoutSidecarAndHandsItsOutputOn(t *testing.T) {
 
 // The user commands' context goes before the text of a message with attachments, and the attachments stay with it.
 func TestShell_contextKeepsAttachments(t *testing.T) {
+	t.Parallel()
 	r := shellRig(t, 0)
 	r.shell("sh1", "echo out")
 	r.waitKind(event.KindToolFinished, 1)
@@ -237,6 +239,7 @@ func TestShell_interruptWithoutTurnAndTimeout(t *testing.T) {
 
 // Output past the bound keeps its head and tail.
 func TestShell_outputBounded(t *testing.T) {
+	t.Parallel()
 	r := shellRig(t, 0)
 	r.shell("sh1", "echo first; head -c 200000 /dev/zero | tr '\\0' x; echo; echo last")
 	evs := r.waitKind(event.KindToolFinished, 1)
@@ -275,6 +278,7 @@ func TestShell_shellsStopLeavesTheTurn(t *testing.T) {
 // The context of a message that never reached Claude Code goes with the next one: the sidecar did not start, then
 // it died before it took the message.
 func TestShell_contextSurvivesAMessageNotRun(t *testing.T) {
+	t.Parallel()
 	exe := filepath.Join(t.TempDir(), "sidecar")
 	r := shellRigWith(t, 0, exe)
 	r.shell("sh1", "echo kept")
@@ -304,6 +308,7 @@ func TestShell_contextSurvivesAMessageNotRun(t *testing.T) {
 
 // The context waiting for the next message is bounded: the oldest commands go whole, one line says how many.
 func TestShell_pendingContextBounded(t *testing.T) {
+	t.Parallel()
 	r := shellRig(t, 0)
 	for i := range 6 {
 		id := "sh" + strconv.Itoa(i)
@@ -409,6 +414,7 @@ func TestShell_contextBackAfterPassthroughThenRefusal(t *testing.T) {
 // A stop that meets a command which already exited is no kill: the command ended on its own (ok, exit 0). Commands
 // race stops here; whichever wins, a row says interrupted only with the signal's exit status.
 func TestShell_stopAfterExitIsNoKill(t *testing.T) {
+	t.Parallel()
 	r := shellRig(t, 0)
 	n := 0
 	for round := range 10 {
@@ -488,6 +494,7 @@ func groupGone(pgid int) bool {
 // does) is finished detached, its output already with the agent; a stop of the shells ends that process and a final
 // row says so, interrupted, with the first row's output and result.
 func TestShell_detachedKilledByShellsStop(t *testing.T) {
+	t.Parallel()
 	r := shellRig(t, 0)
 	pidFile := filepath.Join(t.TempDir(), "pgid")
 	r.shell("sh1", "echo $$ > "+pidFile+"; echo first; sleep 30 & exit 0")
@@ -682,6 +689,7 @@ func TestShell_plainCommandOneRow(t *testing.T) {
 // The first row of a detached command has what the command printed last, also when it still sat in the pipe when
 // the command exited.
 func TestShell_detachedFirstRowHasTheTail(t *testing.T) {
+	t.Parallel()
 	for i := range 5 {
 		r := shellRig(t, 0)
 		id := "sh" + strconv.Itoa(i)
@@ -700,6 +708,7 @@ func TestShell_detachedFirstRowHasTheTail(t *testing.T) {
 
 // When the host stops, a detached row gets no final row: the host writes nothing more.
 func TestShell_detachedNoFinalRowAfterHostStop(t *testing.T) {
+	t.Parallel()
 	r := shellRig(t, 0)
 	pidFile := filepath.Join(t.TempDir(), "pgid")
 	r.shell("sh1", "echo $$ > "+pidFile+"; sleep 30 >/dev/null 2>&1 & exit 0")

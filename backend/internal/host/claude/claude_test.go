@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -116,7 +117,7 @@ func newRig(t *testing.T, o opts) *rig {
 		ClaudeAuth: o.auth, Model: "claude-opus-5-5", Mode: event.PermissionModeAsk, ModeCap: event.PermissionModeAuto},
 		Dir: dir}
 	var err error
-	h, err = host.New(host.Config{Spec: spec, LogPath: o.logPath, Adapter: a, Version: "1.2.3", Log: log})
+	h, err = openHost(t, host.Config{Spec: spec, LogPath: o.logPath, Adapter: a, Version: "1.2.3", Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +126,20 @@ func newRig(t *testing.T, o opts) *rig {
 	go func() { r.done <- h.Pump(ctx) }()
 	t.Cleanup(func() { r.stop() })
 	return r
+}
+
+// openHost is host.New for a test rig. A test that reopens a log after its host stopped can meet a command a
+// parallel test forks still holding the previous host's log (and its lock) from fork to exec, which a host in its
+// own process never meets. That refusal is retried for a moment; any other error is final.
+func openHost(t *testing.T, cfg host.Config) (*host.Host, error) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		h, err := host.New(cfg)
+		if !errors.Is(err, eventlog.ErrLocked) || time.Now().After(deadline) {
+			return h, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // stop ends the host as Run does on ctx; it returns how long the adapter took.
@@ -299,6 +314,7 @@ func raw(t *testing.T, v any) string {
 // The start line on the first start creates the session; after the sidecar ended between turns, and after a host
 // restart, it resumes, with the current settings and the cost of the earlier turns.
 func TestStartLine_firstStartAndResume(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "hello")
 	r.waitKind(event.KindTurnEnded, 1)
@@ -407,6 +423,7 @@ func TestTurn_toolAndPermission(t *testing.T) {
 }
 
 func TestTurn_interrupt(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "wait")
 	r.waitCmds("message.send", 1)
@@ -422,6 +439,7 @@ func TestTurn_interrupt(t *testing.T) {
 
 // The stop of one task reaches the sidecar with its task id, during a turn.
 func TestTurn_taskStopPassesTaskID(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "wait")
 	r.waitCmds("message.send", 1)
@@ -484,6 +502,7 @@ func TestCrash_midTurn(t *testing.T) {
 // The sidecar dies in a turn Claude Code began by itself: the turn fails as adapter_exited, or ends interrupted
 // after an interrupt, and no message is reported as not run: the owner sent none.
 func TestCrash_inProviderTurn(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		text    string
 		outcome event.TurnOutcome
@@ -493,6 +512,7 @@ func TestCrash_inProviderTurn(t *testing.T) {
 		{"self-interrupt", event.TurnOutcomeInterrupted, ""},
 	} {
 		t.Run(c.text, func(t *testing.T) {
+			t.Parallel()
 			r := newRig(t, opts{})
 			r.send("m1", c.text)
 			evs := r.waitKind(event.KindTurnStarted, 2)
@@ -527,6 +547,7 @@ func TestCrash_inProviderTurn(t *testing.T) {
 
 // A sidecar that cannot start fails the turn; the host lives on.
 func TestStart_failureFailsTheTurn(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{argv: []string{filepath.Join(t.TempDir(), "no-node")}})
 	r.send("m1", "hello")
 	evs := r.waitKind(event.KindTurnEnded, 1)
@@ -539,6 +560,7 @@ func TestStart_failureFailsTheTurn(t *testing.T) {
 
 // A sidecar that refuses its start line is stopped; the turn fails instead of hanging.
 func TestStart_refusedStartLine(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{flags: []string{"refuse-start"}})
 	r.send("m1", "wait")
 	evs := r.waitKind(event.KindTurnEnded, 1)
@@ -579,6 +601,7 @@ func (r *rig) waitJournal(s string) {
 
 // The provider's init is logged once as the resume marker: a turn interrupted before any output still resumes.
 func TestInit_marksResume(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "wait")
 	r.waitKind(event.KindNotice, 1)
@@ -598,6 +621,7 @@ func TestInit_marksResume(t *testing.T) {
 
 // An exiting sidecar's last stderr lines still reach the journal.
 func TestStderr_lastWordsKept(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "lastwords")
 	r.waitKind(event.KindTurnEnded, 1)
@@ -607,6 +631,7 @@ func TestStderr_lastWordsKept(t *testing.T) {
 
 // The stop bounds let the sidecar's own orderly shutdown (its interrupt grace) finish first.
 func TestStopBounds(t *testing.T) {
+	t.Parallel()
 	cfg := claude.New(claude.Config{}).Config()
 	if cfg.ShutdownWait <= claude.SidecarInterruptGrace || cfg.ShutdownWait+cfg.KillWait != claude.StopLimit ||
 		claude.StopLimit >= 90*time.Second {
@@ -616,6 +641,7 @@ func TestStopBounds(t *testing.T) {
 
 // The sidecar floods stdout and reads no stdin while the host writes commands: nothing blocks, nothing is lost.
 func TestFlood_noDeadlock(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "flood")
 	const n = 1500
@@ -648,6 +674,7 @@ func TestFlood_noDeadlock(t *testing.T) {
 
 // Lines that are no draft are refused and journalled; the log stays readable and gapless.
 func TestMalformedDrafts(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "malformed")
 	evs := r.waitKind(event.KindTurnEnded, 1)
@@ -675,6 +702,7 @@ func TestMalformedDrafts(t *testing.T) {
 // A request draft or a turn.ended that cannot be read would leave the session waiting for good: the request is
 // answered no, the turn ends as failed.
 func TestMalformedDrafts_requestAndTurnEnd(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "badend")
 	evs := r.waitKind(event.KindTurnEnded, 1)
@@ -721,6 +749,7 @@ func TestShutdown_whenIdle(t *testing.T) {
 
 // host.shutdown now: the host ends the turn itself, the sidecar is interrupted and told to stop now.
 func TestShutdown_immediate(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{})
 	r.send("m1", "wait")
 	r.waitCmds("message.send", 1)
@@ -766,6 +795,7 @@ func TestShutdown_bounded(t *testing.T) {
 
 // Only the chosen mode's credential reaches the sidecar; stray provider variables of the host never do.
 func TestEnvironment_allowList(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{auth: event.ClaudeAuthSubscriptionToken})
 	r.send("m1", "hello")
 	r.waitKind(event.KindTurnEnded, 1)
@@ -809,6 +839,7 @@ func TestEnvironment_allowList(t *testing.T) {
 }
 
 func TestEnv_perMode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		auth event.ClaudeAuth
 		want string
@@ -848,6 +879,7 @@ func TestEnv_perMode(t *testing.T) {
 }
 
 func TestRecord_flag(t *testing.T) {
+	t.Parallel()
 	rec := filepath.Join(t.TempDir(), layout.SDKRecording)
 	r := newRig(t, opts{record: rec})
 	r.send("m1", "hello")
@@ -873,6 +905,7 @@ func TestRecord_flag(t *testing.T) {
 
 // stderr goes to the journal up to its cap and is drained beyond it.
 func TestStderr_capped(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, opts{stderrCap: 64 << 10})
 	r.send("m1", "noisy")
 	evs := r.waitKind(event.KindTurnEnded, 1)
@@ -898,6 +931,7 @@ func TestStderr_capped(t *testing.T) {
 // directory, it gets a note naming each repository's directory; working in its first worktree after another was
 // added, also that one as an additional directory (it lies outside the working directory).
 func TestStartSpec_worktreeLayout(t *testing.T) {
+	t.Parallel()
 	const dir = "/home/flow/work/.sessions/fix"
 	api := event.WorktreeAdded{Repo: "acme/api", Branch: "flow/fix", Path: dir + "/api", BaseRef: "origin/main",
 		BaseSHA: "abc"}
@@ -934,6 +968,7 @@ func TestStartSpec_worktreeLayout(t *testing.T) {
 // A session with the flow MCP server is told it exists (Claude Code defers MCP tools until the model searches for
 // them), after the layout note; one without the server is not.
 func TestStartSpec_mcpNote(t *testing.T) {
+	t.Parallel()
 	const dir = "/home/flow/work/.sessions/fix"
 	wts := []event.WorktreeAdded{{Repo: "acme/api", Branch: "flow/fix", Path: dir + "/api", BaseRef: "origin/main"},
 		{Repo: "acme/web", Branch: "flow/fix", Path: dir + "/web", BaseRef: "origin/main"}}
@@ -959,6 +994,7 @@ func TestStartSpec_mcpNote(t *testing.T) {
 
 // The start line names the attachments directory the sidecar reads a message's images from; none, no key.
 func TestStartLine_attachmentsDir(t *testing.T) {
+	t.Parallel()
 	const dir = "/srv/flow-work/sessions/" + sid + "/attachments"
 	line, err := claude.StartLine("s1", claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", AttachmentsDir: dir},
 		adapterkit.AgentState{}))
@@ -980,6 +1016,7 @@ func TestStartLine_attachmentsDir(t *testing.T) {
 // The flow MCP server's environment names the session and its project; a session without a project gets the
 // session's only. Tool list and note are the same either way.
 func TestStartSpec_mcpEnv(t *testing.T) {
+	t.Parallel()
 	const exe = "/opt/flow/releases/1.2.3/flowd"
 	s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, MCPToken: "tok", ProjectID: "p1"},
 		adapterkit.AgentState{})
@@ -999,6 +1036,7 @@ func TestStartSpec_mcpEnv(t *testing.T) {
 // attribution: then the key is absent and Claude Code's default applies. Nothing else: the agent language is in the
 // owner's text only, never Claude Code's language key. Same bytes at every start.
 func TestSettingsLayer(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		s    claude.Session
@@ -1022,6 +1060,7 @@ func TestSettingsLayer(t *testing.T) {
 
 // The owner's text travels in its own field beside the environment note, never merged into it.
 func TestStartSpec_ownerPromptBesideTheNote(t *testing.T) {
+	t.Parallel()
 	const dir = "/home/flow/work/.sessions/fix"
 	wts := []event.WorktreeAdded{{Repo: "acme/api", Branch: "flow/fix", Path: dir + "/api", BaseRef: "origin/main"},
 		{Repo: "acme/web", Branch: "flow/fix", Path: dir + "/web", BaseRef: "origin/main"}}
@@ -1039,6 +1078,7 @@ func TestStartSpec_ownerPromptBesideTheNote(t *testing.T) {
 // An orchestrator session's start line carries its role text, its subagents' definitions with the spec's models and
 // efforts, and the policy for every other subagent.
 func TestStartSpec_orchestratorRole(t *testing.T) {
+	t.Parallel()
 	s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", Role: claude.RoleOrchestrator,
 		Agents: []flowdproto.AgentSpec{{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium},
 			{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortHigh}}}, adapterkit.AgentState{})
@@ -1074,6 +1114,7 @@ func TestStartSpec_orchestratorRole(t *testing.T) {
 // The real sidecar (sidecar/dist) accepts the start line and speaks the protocol. No message is sent, so the SDK's
 // query never runs and Claude Code is never started; claudeExecutable points nowhere besides.
 func TestRealSidecar_acceptsTheStartLine(t *testing.T) {
+	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "sidecar"))
 	if err != nil {
 		t.Fatal(err)
@@ -1142,6 +1183,7 @@ func TestRealSidecar_acceptsTheStartLine(t *testing.T) {
 // its own: a host that dropped the announcement for a turn of the owner's must not close that turn with it. The end
 // of the owner's turn before it carries no mark.
 func TestCrash_providerTurnEndIsMarked(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	env, _ := claude.Env(baseEnviron(), "")
 	a := claude.New(claude.Config{
@@ -1264,6 +1306,7 @@ func kindIs(k event.EventKind) func(event.EventDraft) bool {
 // marked end, and the owner's turn stays open. The adapter must agree: when the sidecar then dies, the owner's
 // message is reported as not run and its turn fails.
 func TestCrash_afterStrayProviderEnd(t *testing.T) {
+	t.Parallel()
 	r := newAdapterRun(t)
 	r.send("m1", "announce")
 	r.until(kindIs(event.KindTurnStarted))
@@ -1337,6 +1380,7 @@ func taskEnds(t *testing.T, drafts []event.EventDraft) map[string]event.EventDra
 // itself gets the end the sidecar would have written; an ambient task and one that reported its own end get none,
 // and nor does any after the sidecar wrote them itself.
 func TestCrash_backgroundTasksEnded(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		text string
 		// want: the synthetic ends, by task id, whoever wrote them (the sidecar's own pass through unchanged).
@@ -1347,6 +1391,7 @@ func TestCrash_backgroundTasksEnded(t *testing.T) {
 		{"tasks-reported", []string{"bash_1", "bash_2"}},
 	} {
 		t.Run(c.text, func(t *testing.T) {
+			t.Parallel()
 			r := newAdapterRun(t)
 			r.send("m1", c.text)
 			got := r.until(kindIs(event.KindTurnEnded))
