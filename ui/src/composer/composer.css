@@ -37,10 +37,11 @@ button.picker:hover,
   color: var(--color-ink);
 }
 /* The CC pill's fill is the hover's own: a mix of track and ink keeps it
-   apart from the hovered or open button. */
+   apart from the hovered or open button, its ink text above 4.5:1. */
 button.picker:hover .prov-cc,
 .picker[aria-expanded="true"] .prov-cc {
-  background: color-mix(in srgb, var(--color-track) 78%, var(--color-ink));
+  background: color-mix(in srgb, var(--color-track) 86%, var(--color-ink));
+  color: var(--color-ink);
 }
 .picker svg.i {
   flex-shrink: 0;
@@ -52,13 +53,29 @@ button.picker:hover .prov-cc,
   flex-shrink: 0;
   margin-right: 1px;
 }
+/* Agent and model: short of room, the agent name is cut first, down to a
+   few letters, then the model. The dot sits before the model, outside the
+   agent's cut, so it is never stray or half cut. */
 .picker .pick-label {
+  display: flex;
+  min-width: 0;
+}
+/* Shrink is weighted by width: a smaller factor still takes a fraction of a
+   pixel off the model, enough for its ellipsis. */
+.picker .pick-agent {
+  flex: 0 1000000 auto;
+  min-width: 2.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.picker .pick-model {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 /* The dot between agent and model, spaced like the effort's below. */
-.picker .pick-agent::after {
+.picker .pick-agent + .pick-model::before {
   content: "·";
   margin: 0 5px;
 }
@@ -98,6 +115,7 @@ button.picker:disabled:hover {
 }
 button.picker:disabled:hover .prov-cc {
   background: var(--color-track);
+  color: var(--color-ink-warm);
 }
 .pop-note {
   margin-top: -4px;
@@ -673,6 +691,9 @@ button.picker:disabled:hover .prov-cc {
   .picker .pick-sub,
   .picker .mode-t {
     display: none;
+  }
+  .picker .pick-agent + .pick-model::before {
+    content: none;
   }
   /* .composer: index.css's .comp-bar loads after this file and would win. */
   .composer .comp-bar {
