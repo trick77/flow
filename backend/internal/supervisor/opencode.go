@@ -478,8 +478,8 @@ func openCodeArgv() []string {
 
 // openCodeProps are the systemd properties of that unit: the key files, Flow's OpenCode config (OpenCodeConfig), the
 // home volume's config and data directories (the owner's OpenCode config, logins and caches), the locations of gh, go
-// and npm a Claude session's environment names (claude.Env), so those tools behave alike under both agents, and the
-// home directory to run in.
+// and npm a Claude session's environment names (claude.Env), so those tools behave alike under both agents, the home
+// directory to run in, and the agent's rootless Docker daemon when the image runs one (agentDockerEnv).
 // The key file is optional (a leading -): systemd reads the EnvironmentFiles again on every automatic restart, and
 // flowd removes the key file as soon as the last key is gone, while a stop can still be held back for a running turn:
 // the unit must come back for that turn instead of failing on a file that is not there. Restart=always because, unlike
@@ -489,7 +489,7 @@ func openCodeArgv() []string {
 // OpenCode agent's shell commands (builds, tests) are this unit's children and would inherit it, so under memory
 // pressure the kernel would kill Claude sessions' processes first.
 func (s *Supervisor) openCodeProps() []string {
-	return []string{
+	props := []string{
 		"EnvironmentFile=-" + s.p(layout.ProviderEnv),
 		"EnvironmentFile=" + s.p(layout.OpenCodeEnv),
 		"Environment=OPENCODE_CONFIG=" + openCodeConfigPath,
@@ -505,6 +505,11 @@ func (s *Supervisor) openCodeProps() []string {
 		"RestartSec=2",
 		"StartLimitIntervalSec=0",
 	}
+	// The agent's rootless Docker daemon, when the image runs one.
+	for _, kv := range s.agentDockerEnv() {
+		props = append(props, "Environment="+kv)
+	}
+	return props
 }
 
 // openCodeBusy reports whether an OpenCode session runs a turn. It answers true when it cannot tell: a listing that

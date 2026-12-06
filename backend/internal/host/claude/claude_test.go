@@ -935,6 +935,26 @@ func TestEnv_perMode(t *testing.T) {
 	}
 }
 
+// The rootless Docker daemon's variables pass when the unit has them; a name outside the allow-list still drops.
+func TestEnv_dockerVars(t *testing.T) {
+	t.Parallel()
+	env, _ := claude.Env([]string{"XDG_RUNTIME_DIR=/run/user/65532", "DOCKER_HOST=unix:///run/user/65532/docker.sock",
+		"UNKNOWN_VAR=x"}, event.ClaudeAuthSubscriptionLogin)
+	if !slices.Contains(env, "XDG_RUNTIME_DIR=/run/user/65532") ||
+		!slices.Contains(env, "DOCKER_HOST=unix:///run/user/65532/docker.sock") {
+		t.Errorf("rootless Docker variables dropped: %v", env)
+	}
+	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "UNKNOWN_VAR=") }) {
+		t.Errorf("unknown variable passed: %v", env)
+	}
+	env, _ = claude.Env([]string{"PATH=/bin"}, event.ClaudeAuthSubscriptionLogin)
+	if slices.ContainsFunc(env, func(kv string) bool {
+		return strings.HasPrefix(kv, "XDG_RUNTIME_DIR=") || strings.HasPrefix(kv, "DOCKER_HOST=")
+	}) {
+		t.Errorf("Docker variables without the unit having them: %v", env)
+	}
+}
+
 func TestRecord_flag(t *testing.T) {
 	t.Parallel()
 	rec := filepath.Join(t.TempDir(), layout.SDKRecording)

@@ -184,6 +184,10 @@ func New(o Options) *Supervisor {
 	s.dockerSock = s.p(dockerSocket)
 	s.rootlessSock = s.p(layout.AgentDockerSock)
 	s.killProcs, s.procs = s.killSessionProcs, defaultProcKill()
+	if r, ok := s.o.Run.(ExecRunner); ok && r.AgentEnv == nil {
+		r.AgentEnv = s.agentDockerEnv
+		s.o.Run = r
+	}
 	return s
 }
 
