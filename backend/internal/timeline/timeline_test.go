@@ -255,40 +255,55 @@ func TestStream_catchUpReplyAndRedial(t *testing.T) {
 	defer resp.Body.Close()
 	frames := make(chan ssewire.Frame, 100)
 	go func() { _ = ssewire.Parse(resp.Body, func(f ssewire.Frame) bool { frames <- f; return true }) }()
-	// next returns the next durable event. Every stream.caught_up on the way (one per dial, no id) must name the last
-	// durable seq sent before it: it comes after the replay.
+	// read returns the next frame's event, and whether it is a stream.caught_up. Every one (one per dial, no id) must
+	// name the last durable seq sent before it: it comes after the replay.
 	var lastSeq int64 = 1
 	var caughtUp []int64
+	read := func() (event.Event, bool) {
+		select {
+		case f := <-frames:
+			var e event.Event
+			_ = json.Unmarshal([]byte(f.Data), &e)
+			if e.Kind == event.KindStreamCaughtUp {
+				p, _ := e.Payload()
+				c, _ := p.(*event.StreamCaughtUp)
+				if f.Event != "flow" || f.ID != "" || c == nil || c.Seq != lastSeq {
+					t.Errorf("caught up frame %+v after seq %d", f, lastSeq)
+				}
+				caughtUp = append(caughtUp, lastSeq)
+				return e, true
+			}
+			if f.Event != "flow" || f.ID == "" {
+				t.Errorf("frame %+v", f)
+			}
+			lastSeq = e.Seq
+			return e, false
+		case <-ctx.Done():
+			t.Fatal("stream stalled")
+		}
+		return event.Event{}, false
+	}
+	// next returns the next durable event.
 	next := func() event.Event {
 		for {
-			select {
-			case f := <-frames:
-				var e event.Event
-				_ = json.Unmarshal([]byte(f.Data), &e)
-				if e.Kind == event.KindStreamCaughtUp {
-					p, _ := e.Payload()
-					c, _ := p.(*event.StreamCaughtUp)
-					if f.Event != "flow" || f.ID != "" || c == nil || c.Seq != lastSeq {
-						t.Errorf("caught up frame %+v after seq %d", f, lastSeq)
-					}
-					caughtUp = append(caughtUp, lastSeq)
-					continue
-				}
-				if f.Event != "flow" || f.ID == "" {
-					t.Errorf("frame %+v", f)
-				}
-				lastSeq = e.Seq
+			if e, caught := read(); !caught {
 				return e
-			case <-ctx.Done():
-				t.Fatal("stream stalled")
 			}
-			return event.Event{}
 		}
+	}
+	// The headers come before the first dial: a message posted before it would be in its replay, and the break could
+	// cut that dial before its stream.caught_up. What the session's start logged (worktree.added) may come first.
+	var seqs []int64
+	for {
+		e, caught := read()
+		if caught {
+			break
+		}
+		seqs = append(seqs, e.Seq)
 	}
 	if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"m1","text":"go"}`); c != http.StatusAccepted {
 		t.Fatalf("message: %d", c)
 	}
-	var seqs []int64
 	var req0 string
 	for req0 == "" {
 		e := next()
