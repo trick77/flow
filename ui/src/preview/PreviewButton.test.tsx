@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Preview } from "../api/types.gen";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { PreviewAskNotice, PreviewButton } from "./PreviewButton";
 import { PreviewProvider } from "./PreviewContext";
 import { PreviewRequestsDialog } from "./PreviewRequests";
@@ -99,8 +100,11 @@ beforeAll(() => {
 beforeEach(() => {
   vi.useFakeTimers();
   hidden = false;
+  // Failures and the ask's notice show in the app's notices.
+  render(<Notifications />);
 });
 afterEach(() => {
+  act(() => resetNotices());
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -392,10 +396,10 @@ describe("PreviewButton", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /:8081/ }));
     await flush();
     expect(win.close).toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent(en.openFailed);
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      resources.en.errors.session_archived,
-    );
+    const alerts = screen.getAllByRole("alert");
+    const refused = alerts[alerts.length - 1];
+    expect(refused).toHaveTextContent(en.openFailed);
+    expect(refused).toHaveTextContent(resources.en.errors.session_archived);
   });
 
   it("checks the typed port, adds it, opens it inside the submit", async () => {
@@ -436,7 +440,7 @@ describe("PreviewButton", () => {
     }
     expect(open).not.toHaveBeenCalled();
     fireEvent.change(field, { target: { value: "8080" } });
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(field).toHaveAttribute("aria-invalid", "false");
     // Arrows in the field stay in the field.
     act(() => field.focus());
     fireEvent.keyDown(field, { key: "ArrowDown" });
@@ -628,13 +632,39 @@ describe("PreviewAskNotice", () => {
     await flush();
     const notices = screen.getAllByRole("status");
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toHaveClass("confirm", "hdr-confirm", "pv-notice");
+    expect(notices[0]).toHaveClass("sb-toast");
     expect(notices[0]).toHaveTextContent(
       en.needsSandboxFor.replace("{{target}}", "/web/a.html"),
     );
+    // It waits for the owner.
+    await tick(10_000);
+    expect(screen.getByRole("status")).toBe(notices[0]);
     fireEvent.click(
-      within(notices[0]).getByRole("button", { name: en.dismiss }),
+      within(notices[0]).getByRole("button", {
+        name: resources.en.sidebar.dismiss,
+      }),
     );
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("stays off the stack while its session is not shown", async () => {
+    serve(list([]));
+    const tree = (shown: boolean) => (
+      <PreviewProvider sessionId="s1" enabled={false} ask={{ port: 3000 }}>
+        <PreviewAskNotice sessionId="s1" shown={shown} />
+      </PreviewProvider>
+    );
+    const { rerender } = render(tree(false));
+    await flush();
+    expect(screen.queryByRole("status")).toBeNull();
+    rerender(tree(true));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      en.needsSandboxFor.replace(
+        "{{target}}",
+        en.port.replace("{{port}}", "3000"),
+      ),
+    );
+    rerender(tree(false));
     expect(screen.queryByRole("status")).toBeNull();
   });
 });

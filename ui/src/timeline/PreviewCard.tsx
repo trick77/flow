@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { ErrorCode } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
+import { clear, show } from "../notify";
 import {
   openPreview,
   portStatus,
@@ -13,8 +13,6 @@ import type { PreviewItem } from "./fold";
 
 // MAX_FILES: file buttons on a card; the rest are in the header's list.
 export const MAX_FILES = 6;
-
-type Failure = ErrorCode | "popupBlocked";
 
 // useWatchPorts tells the session's poll that a card with a port is on
 // screen (in view where the browser can tell, mounted where it cannot): the
@@ -58,7 +56,6 @@ export function PreviewCard({
 }) {
   const { t } = useTranslation("timeline");
   const session = usePreviewSession();
-  const [failed, setFailed] = useState<Failure | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const hasPorts = item.ports.length > 0;
   const root = useWatchPorts(hasPorts);
@@ -70,11 +67,22 @@ export function PreviewCard({
   }, [hasPorts, refresh]);
 
   // Inside the click: openPreview opens the tab before its await.
+  // The session's opens share one notice slot: another open takes the old
+  // failure down.
   const open = (port: number, to?: string) => {
-    setFailed(null);
+    const slot = `preview-open-${sessionId}`;
+    clear(slot);
     void openPreview(sessionId, port, to).then((r) => {
       if (r === "opened") return;
-      setFailed(r === "blocked" ? "popupBlocked" : r);
+      show(slot, {
+        title: t("actionFailed", { ns: "sidebar" }),
+        body:
+          r === "blocked"
+            ? t("popupBlocked", { ns: "preview" })
+            : `${t("openFailed", { ns: "preview" })} ${t(r, { ns: "errors" })}`,
+        icon: "alert",
+        error: true,
+      });
     });
   };
   const copy = (url: string) => {
@@ -158,13 +166,6 @@ export function PreviewCard({
               </button>
             )}
           </div>
-        )}
-        {failed && (
-          <p className="pv-card-err" role="alert">
-            {failed === "popupBlocked"
-              ? t("popupBlocked", { ns: "preview" })
-              : `${t("openFailed", { ns: "preview" })} ${t(failed, { ns: "errors" })}`}
-          </p>
         )}
       </div>
     </div>

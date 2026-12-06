@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import type { Profile } from "../api/types.gen";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { installPush, type FakePush } from "../test/fakePush";
 import { json, routeFetch, type Answer } from "../test/routeFetch";
 import { NotificationsSection } from "./NotificationsSection";
@@ -26,7 +27,16 @@ afterEach(() => {
   push = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  act(() => resetNotices());
 });
+
+// view is the section with the notices an action puts up.
+const view = (p: Profile) => (
+  <>
+    <NotificationsSection initial={p} />
+    <Notifications />
+  </>
+);
 
 async function renderSection(
   routes: Record<string, Answer | Answer[]>,
@@ -34,10 +44,16 @@ async function renderSection(
 ) {
   const calls = routeFetch(routes);
   await act(async () => {
-    render(<NotificationsSection initial={p} />);
+    render(view(p));
   });
   return calls;
 }
+
+// lastAlert is the newest error notice.
+const lastAlert = () => {
+  const all = screen.getAllByRole("alert");
+  return all[all.length - 1];
+};
 
 const button = (name: string) => screen.getByRole("button", { name });
 const noButton = (name: string) => screen.queryByRole("button", { name });
@@ -98,12 +114,12 @@ describe("NotificationsSection", () => {
       ],
     });
     await act(async () => fireEvent.click(button(en.sendTest)));
-    expect(screen.getByRole("alert")).toHaveTextContent(en.testRefused);
+    expect(lastAlert()).toHaveTextContent(en.testRefused);
     expect(calls[1].body).toEqual({ endpoint: "https://push.example/ep-1" });
     await act(async () => fireEvent.click(button(en.sendTest)));
-    expect(screen.getByRole("alert")).toHaveTextContent(errors.internal);
+    expect(lastAlert()).toHaveTextContent(errors.internal);
     await act(async () => fireEvent.click(button(en.sendTest)));
-    expect(screen.getByRole("alert")).toHaveTextContent(en.testGone);
+    expect(lastAlert()).toHaveTextContent(en.testGone);
     expect(screen.getByText(en.deviceOff)).toBeInTheDocument();
     expect(button(en.turnOn)).toBeInTheDocument();
   });
@@ -227,7 +243,7 @@ describe("NotificationsSection", () => {
     routeFetch({
       "GET /api/push": () => new Promise(() => {}) as unknown as Response,
     });
-    render(<NotificationsSection initial={profile} />);
+    render(view(profile));
     expect(screen.getByText(en.device)).toBeInTheDocument();
     expect(screen.queryByText(en.deviceOff)).toBeNull();
   });
@@ -286,6 +302,7 @@ describe("NotificationsSection", () => {
     });
     await act(async () => fireEvent.click(system));
     expect(system).not.toBeChecked();
-    expect(screen.queryByRole("alert")).toBeNull();
+    // The save went through: no second error beside the first.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 });

@@ -12,6 +12,7 @@ import { createPreviewTicket, openPreview as addPort } from "../api";
 import { readPreviewLog } from "../api/client";
 import type { ErrorCode, Preview } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
+import { clear, show } from "../notify";
 import {
   openInTab,
   openPreview,
@@ -105,8 +106,6 @@ export function useColdRequests(sessionId: string, enabled: boolean): boolean {
   return enabled && read?.sessionId === sessionId && read.any;
 }
 
-type Failure = ErrorCode | "popupBlocked" | "portInvalid";
-
 // PreviewPopup is the list of targets under its button (anchor): a row per
 // file and port opens it in a new tab, the port field opens a port by
 // number. Up and Down move between the rows; Escape, a click outside and an
@@ -130,7 +129,8 @@ export function PreviewPopup({
 }) {
   const { t } = useTranslation("preview");
   const root = useRef<HTMLDivElement>(null);
-  const [failed, setFailed] = useState<Failure | null>(null);
+  // invalid: the port field holds no port; its message is a notice.
+  const [invalid, setInvalid] = useState(false);
   const [portText, setPortText] = useState("");
   const [busy, setBusy] = useState(false);
   // The Requests dialog: under the session's provider it is the provider's
@@ -203,13 +203,29 @@ export function PreviewPopup({
     items[(i + step + items.length) % items.length].focus();
   };
 
+  // One notice slot for the session's opens: another open takes the old
+  // failure down.
+  const slot = `preview-open-${sessionId}`;
+  const fail = (body: string) =>
+    show(slot, {
+      title: t("actionFailed", { ns: "sidebar" }),
+      body,
+      icon: "alert",
+      error: true,
+    });
   // done takes an open's result: the opened tab ends the list.
   const done = (r: OpenResult) => {
     if (r === "opened") close();
-    else setFailed(r === "blocked" ? "popupBlocked" : r);
+    else
+      fail(
+        r === "blocked"
+          ? t("popupBlocked")
+          : `${t("openFailed")} ${t(r, { ns: "errors" })}`,
+      );
   };
   const open = (port: number, to?: string) => {
-    setFailed(null);
+    clear(slot);
+    setInvalid(false);
     void openPreview(sessionId, port, to).then(done);
   };
 
@@ -217,12 +233,14 @@ export function PreviewPopup({
   // session's and asks for its ticket.
   const openByNumber = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    clear(slot);
     const port = parsePort(portText);
     if (port === null) {
-      setFailed("portInvalid");
+      setInvalid(true);
+      fail(t("portInvalid"));
       return;
     }
-    setFailed(null);
+    setInvalid(false);
     setBusy(true);
     void openInTab(() =>
       addPort(sessionId, port).then(() => createPreviewTicket(sessionId, port)),
@@ -236,7 +254,6 @@ export function PreviewPopup({
     });
   };
 
-  const invalid = failed === "portInvalid";
   if (requests) {
     return <PreviewRequests sessionId={sessionId} onClose={close} />;
   }
@@ -361,26 +378,16 @@ export function PreviewPopup({
           aria-label={t("portField")}
           placeholder={t("portPlaceholder")}
           aria-invalid={invalid}
-          aria-describedby={failed ? "pv-err" : undefined}
           value={portText}
           onChange={(e) => {
             setPortText(e.target.value);
-            if (invalid) setFailed(null);
+            setInvalid(false);
           }}
         />
         <button type="submit" className="btn sm" disabled={busy}>
           {t("openPort")}
         </button>
       </form>
-      {failed && (
-        <p className="pv-err" id="pv-err" role="alert">
-          {failed === "portInvalid"
-            ? t("portInvalid")
-            : failed === "popupBlocked"
-              ? t("popupBlocked")
-              : `${t("openFailed")} ${t(failed, { ns: "errors" })}`}
-        </p>
-      )}
     </div>
   );
 }
@@ -414,34 +421,42 @@ export function PreviewButton({
   return <PreviewMenuButton key="cold" sessionId={sessionId} targets={null} />;
 }
 
-// PreviewAskNotice is the one line under the session header that stands in
-// for the header's list while it was asked for and the sandbox does not
-// run: which target, and why it does not open. Gone once the sandbox runs
-// (the list opens then) or on Dismiss. The session view renders it once,
-// on every width.
-export function PreviewAskNotice({ sessionId }: { sessionId: string }) {
+// PreviewAskNotice puts up the notice that stands in for the header's list
+// while it was asked for and the sandbox does not run: which target, and
+// why it does not open. It waits for the owner; gone once the sandbox runs
+// (the list opens then), on its close, or while the session is not shown
+// (shown). The session view renders it once, on every width.
+export function PreviewAskNotice({
+  sessionId,
+  shown = true,
+}: {
+  sessionId: string;
+  shown?: boolean;
+}) {
   const { t } = useTranslation("preview");
   const shared = usePreviewSession();
   const notice = shared?.sessionId === sessionId ? shared.notice : null;
-  if (!shared || !notice) return null;
+  const dismiss = shared?.dismissNotice;
   const target =
-    notice.ask &&
+    notice?.ask &&
     (notice.ask.to ?? t("port", { port: String(notice.ask.port) }));
-  const text = target ? t("needsSandboxFor", { target }) : t("needsSandbox");
-  return (
-    <div className="confirm hdr-confirm pv-notice" role="status">
-      <span className="pv-notice-t" title={text}>
-        {text}
-      </span>
-      <button
-        type="button"
-        className="btn sm ghost"
-        onClick={() => shared.dismissNotice()}
-      >
-        {t("dismiss")}
-      </button>
-    </div>
-  );
+  const text =
+    notice === null
+      ? null
+      : target
+        ? t("needsSandboxFor", { target })
+        : t("needsSandbox");
+  useEffect(() => {
+    if (text === null || !shown || dismiss === undefined) return;
+    const id = `preview-ask:${sessionId}`;
+    show(
+      id,
+      { title: text, body: "", icon: "external" },
+      { ms: null, onDismiss: dismiss },
+    );
+    return () => clear(id);
+  }, [text, shown, dismiss, sessionId]);
+  return null;
 }
 
 // PreviewMenuButton is the Preview chip and its list; without targets (the

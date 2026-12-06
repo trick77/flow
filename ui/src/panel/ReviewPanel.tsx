@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 
 import { sandboxStartable } from "../api";
@@ -10,6 +10,7 @@ import type {
   Worktree,
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
+import { clear, show } from "../notify";
 import { openPreview, previewsOn, usePreviewSession } from "../preview";
 import { shortBranch } from "../shell/branch";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
@@ -70,29 +71,28 @@ function htmlPage(file: DiffFile): boolean {
 // files preview (port 0), signed in.
 function OpenPage({ sessionId, to }: { sessionId: string; to: string }) {
   const { t } = useTranslation("panel");
-  const [failed, setFailed] = useState<string | null>(null);
+  // The session's opens share one notice slot: another open takes the old
+  // failure down.
   const open = () => {
-    setFailed(null);
+    const slot = `preview-open-${sessionId}`;
+    clear(slot);
     void openPreview(sessionId, 0, to).then((r) => {
       if (r === "opened") return;
-      setFailed(
-        r === "blocked"
-          ? t("popupBlocked", { ns: "preview" })
-          : `${t("openFailed", { ns: "preview" })} ${t(r, { ns: "errors" })}`,
-      );
+      show(slot, {
+        title: t("actionFailed", { ns: "sidebar" }),
+        body:
+          r === "blocked"
+            ? t("popupBlocked", { ns: "preview" })
+            : `${t("openFailed", { ns: "preview" })} ${t(r, { ns: "errors" })}`,
+        icon: "alert",
+        error: true,
+      });
     });
   };
   return (
-    <>
-      <button type="button" className="btn sm dfile-open" onClick={open}>
-        {t("openPage")}
-      </button>
-      {failed && (
-        <span className="dfile-err" role="alert">
-          {failed}
-        </span>
-      )}
-    </>
+    <button type="button" className="btn sm dfile-open" onClick={open}>
+      {t("openPage")}
+    </button>
   );
 }
 

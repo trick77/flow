@@ -22,6 +22,7 @@ import type {
 import { resources } from "./i18n/resources";
 import { FakeWebSocket } from "./terminal/fakeSocket";
 import { FakeEventSource } from "./test/fakeEventSource";
+import { resetNotices } from "./notify";
 import { AccountContext } from "./shell/AuthGate";
 import { installPush, workerMessage } from "./test/fakePush";
 import { fixtureLines, mk } from "./test/flowEvents";
@@ -283,6 +284,20 @@ async function doneStream(): Promise<FakeEventSource> {
 // own reset of the address, before its unmount, writes the view there
 // again: each test starts on "/" once the one before is gone.
 beforeEach(() => window.history.replaceState(null, "", "/"));
+
+// The notice stack outlives a test's render: each test starts with none.
+afterEach(() => act(() => resetNotices()));
+
+// notice is the stack's one notice that says text.
+function notice(text: string): HTMLElement {
+  const hits = [...document.querySelectorAll<HTMLElement>(".sb-toast")].filter(
+    (el) => el.textContent?.includes(text),
+  );
+  if (hits.length !== 1) {
+    throw new Error(`${hits.length} notices say ${text}`);
+  }
+  return hits[0];
+}
 
 describe("App", () => {
   beforeEach(() => {
@@ -867,9 +882,8 @@ describe("App", () => {
     expect(
       screen.queryByRole("button", { name: en.shell.startSandbox }),
     ).toBeNull();
-    expect(screen.getByTitle(en.shell.sandboxChipSetup)).toHaveClass(
-      "tone-busy",
-    );
+    // The sandbox notice in the stack says the same, as a status.
+    expect(notice(en.shell.sandboxChipSetup)).toHaveAttribute("role", "status");
     const app = FakeEventSource.forUrl("/api/events")[0];
     act(() => {
       app.emit("app", {
@@ -881,9 +895,12 @@ describe("App", () => {
     expect(
       screen.getByRole("button", { name: en.shell.startSandbox }),
     ).toBeVisible();
-    expect(screen.getByTitle(en.shell.sandboxChipSetupStale)).toHaveClass(
-      "tone-failed",
-    );
+    // Left behind, the notice offers a start of its own.
+    expect(
+      within(notice(en.shell.sandboxChipSetupStale)).getByRole("button", {
+        name: en.sidebar.sandboxStart,
+      }),
+    ).toBeVisible();
     act(() => {
       app.emit("app", {
         kind: "sandbox.updated",
@@ -1100,8 +1117,8 @@ describe("App", () => {
     await header();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.queryByText(en.shell.archiveUnchecked)).toBeNull();
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent(en.shell.archiveCheckFailed);
+    const alert = notice(en.shell.archiveCheckFailed);
+    expect(alert).toHaveAttribute("role", "alert");
     expect(alert).toHaveTextContent(en.errors.sandbox_unavailable);
     expect(server.calls.filter((c) => c.startsWith("DELETE"))).toHaveLength(0);
   });
@@ -1957,7 +1974,11 @@ describe("App", () => {
     await rowAction("Persist the sidebar width", en.sidebar.archiveRow);
     // Dismissing the notice sends the archive.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: en.sidebar.dismiss }));
+      fireEvent.click(
+        within(notice(en.sidebar.noticeArchived)).getByRole("button", {
+          name: en.sidebar.dismiss,
+        }),
+      );
     });
     expect(server.calls).toContain("DELETE /api/sessions/s-done");
     expect(
@@ -2242,8 +2263,9 @@ describe("App", () => {
     const field = screen.getByRole("textbox", { name: en.shell.renameLabel });
     fireEvent.change(field, { target: { value: "Other" } });
     fireEvent.blur(field);
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(en.shell.renameFailed);
+    await waitFor(() => notice(en.shell.renameFailed));
+    const alert = notice(en.shell.renameFailed);
+    expect(alert).toHaveAttribute("role", "alert");
     expect(alert).toHaveTextContent(en.errors.not_implemented);
     expect(
       screen.getByRole("heading", {
@@ -2251,8 +2273,10 @@ describe("App", () => {
         name: "Persist the sidebar width",
       }),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: en.shell.dismiss }));
-    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(
+      within(alert).getByRole("button", { name: en.sidebar.dismiss }),
+    );
+    expect(document.querySelector(".sb-toast")).toBeNull();
   });
 
   it("hands a waiting question to the composer", async () => {
@@ -3462,15 +3486,19 @@ describe("App: a first message with images", () => {
     expect(screen.queryByText(en.composer.firstSending)).toBeNull();
     expect(unloadAsked()).toBe(false);
     expect(stripNames()).toEqual(["a.png", "b.png"]);
-    expect(
-      screen.getByText(en.errors.sandbox_unavailable, { selector: "p" }),
-    ).toBeInTheDocument();
+    const failure = () =>
+      screen.queryByText(en.errors.sandbox_unavailable, {
+        selector: ".sb-toast .tx",
+      });
+    expect(failure()).toBeInTheDocument();
     // Nothing was sent: no echo.
     expect(bubbles()).toHaveLength(0);
     expect(net).not.toContain("POST messages");
 
     fireEvent.keyDown(composerBox()!, { key: "Enter" });
     await waitFor(() => expect(composerBox()).toHaveValue(""));
+    // The send took the failure's notice down.
+    expect(failure()).toBeNull();
     expect(sent).toHaveLength(1);
     expect((sent[0] as { clientId: string }).clientId).toBe(clientId);
     const es = FakeEventSource.forUrl("/api/sessions/s-new/events")[0];

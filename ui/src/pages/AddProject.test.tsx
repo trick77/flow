@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { GitHubRepo, Project } from "../api/types.gen";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { connections, json, routeFetch } from "../test/routeFetch";
 import { AddProject } from "./AddProject";
 import { GitHubRow } from "./GitHubRow";
@@ -31,7 +32,12 @@ const flush = () => act(async () => {});
 async function renderForm() {
   const onCreated = vi.fn();
   const onClose = vi.fn();
-  render(<AddProject onClose={onClose} onCreated={onCreated} />);
+  render(
+    <>
+      <AddProject onClose={onClose} onCreated={onCreated} />
+      <Notifications />
+    </>,
+  );
   await flush();
   return { onCreated, onClose };
 }
@@ -51,6 +57,7 @@ const chips = () =>
     .map((li) => li.textContent);
 
 afterEach(() => {
+  act(() => resetNotices());
   vi.unstubAllGlobals();
   vi.useRealTimers();
   forgetDeviceFlow();

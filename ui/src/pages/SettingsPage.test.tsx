@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { AgentCatalog, ApiKey, Profile } from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import {
   instructionBytes,
   normaliseInstructions,
@@ -147,12 +148,21 @@ async function renderPage() {
 const row = (name: string) => screen.getByRole("group", { name });
 const form = (name: string) => within(screen.getByRole("form", { name }));
 
+// newestAlert is the failure told last.
+const newestAlert = () => {
+  const all = screen.getAllByRole("alert");
+  return all[all.length - 1];
+};
+
 beforeEach(() => {
   resetCatalog();
+  // An action's outcome is told in the notices.
+  render(<Notifications />);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  act(() => resetNotices());
 });
 
 describe("SettingsPage", () => {
@@ -283,7 +293,7 @@ describe("SettingsPage", () => {
     });
     await save();
     expect(screen.getByText(en.saved)).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(form(en.profile).queryByRole("alert")).toBeNull();
     expect(
       form(en.profile).getByRole("button", { name: en.save }),
     ).toBeDisabled();
@@ -291,7 +301,6 @@ describe("SettingsPage", () => {
     fireEvent.change(screen.getByLabelText(en.gitEmail), {
       target: { value: "" },
     });
-    expect(screen.queryByText(en.saved)).toBeNull();
     await save();
     expect(screen.getByText(en.identityHalf)).toBeInTheDocument();
   });
@@ -323,7 +332,7 @@ describe("SettingsPage", () => {
       },
     });
     expect(box).toBeChecked();
-    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(screen.getByText(en.saved)).toBeInTheDocument();
     expect(agent.getByRole("button", { name: en.save })).toBeDisabled();
   });
 
@@ -352,7 +361,7 @@ describe("SettingsPage", () => {
       claudeAttribution: false,
     });
     expect(select).toHaveValue("de-CH");
-    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(screen.getByText(en.saved)).toBeInTheDocument();
   });
 
   it("leaves the stored default model alone when saving another field", async () => {
@@ -372,7 +381,7 @@ describe("SettingsPage", () => {
     });
     expect(calls[calls.length - 1].body).not.toHaveProperty("defaultModel");
     expect(agent.getByLabelText(en.defaultModel)).toHaveValue("sonnet");
-    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(screen.getByText(en.saved)).toBeInTheDocument();
   });
 
   it("saves the default model, first field of the agent form", async () => {
@@ -411,7 +420,7 @@ describe("SettingsPage", () => {
       },
     });
     expect(select).toHaveValue("sonnet");
-    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(screen.getByText(en.saved)).toBeInTheDocument();
     expect(agent.getByRole("button", { name: en.save })).toBeDisabled();
     // An orchestrated default shows what it is made of.
     expect(agent.queryByLabelText(en.compositionLabel)).toBeNull();
@@ -427,10 +436,10 @@ describe("SettingsPage", () => {
     await save();
     expect(calls[calls.length - 1].body).toMatchObject({ defaultModel: "" });
     expect(select).toHaveValue("");
-    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(screen.getByText(en.saved)).toBeInTheDocument();
   });
 
-  it("clears a save error once the language or the attribution changes", async () => {
+  it("says in a notice why a save of the language or the attribution was refused", async () => {
     serve(
       profile,
       [],
@@ -451,13 +460,39 @@ describe("SettingsPage", () => {
       });
     fireEvent.change(select, { target: { value: "de" } });
     await save();
-    expect(agent.getByRole("alert")).toHaveTextContent(errors.invalid_request);
-    fireEvent.change(select, { target: { value: "en" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(errors.invalid_request);
     expect(agent.queryByRole("alert")).toBeNull();
-    await save();
-    expect(agent.getByRole("alert")).toHaveTextContent(errors.internal);
     fireEvent.click(box);
+    await save();
+    expect(newestAlert()).toHaveTextContent(errors.internal);
     expect(agent.queryByRole("alert")).toBeNull();
+  });
+
+  it("takes a refused save's notice down when the next save goes through", async () => {
+    serve(
+      profile,
+      [],
+      [
+        json(500, { code: "internal" }),
+        json(200, { ...profile, agentLanguage: "de" }),
+      ],
+    );
+    await renderPage();
+    const agent = form(en.agent);
+    const save = () =>
+      act(async () => {
+        fireEvent.click(agent.getByRole("button", { name: en.save }));
+      });
+    fireEvent.change(agent.getByLabelText(en.agentLanguage), {
+      target: { value: "de" },
+    });
+    await save();
+    expect(screen.getByRole("alert")).toHaveTextContent(errors.internal);
+    await save();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByText(en.saved, { selector: ".sb-toast .tt" }),
+    ).toBeInTheDocument();
   });
 
   it("counts like the backend: CRLF as LF, trimmed, bytes of UTF-8", () => {
@@ -514,7 +549,7 @@ describe("SettingsPage", () => {
       fireEvent.click(save);
     });
     expect(area).toHaveValue("Commit in small steps.");
-    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(screen.getByText(en.saved)).toBeInTheDocument();
     expect(save).toBeDisabled();
     // Typed in front again, the mark alone does not make the text dirty.
     fireEvent.change(area, {
@@ -566,7 +601,7 @@ describe("SettingsPage", () => {
       agentInstructions: "Line one\nLine two\n",
     });
     expect(area).toHaveValue("Line one\nLine two");
-    expect(agent.getByText(en.saved)).toBeInTheDocument();
+    expect(screen.getByText(en.saved)).toBeInTheDocument();
     expect(save).toBeDisabled();
   });
 
@@ -647,7 +682,7 @@ describe("SettingsPage", () => {
         }),
       );
     });
-    expect(within(r).getByRole("alert")).toHaveTextContent(errors.not_found);
+    expect(screen.getByRole("alert")).toHaveTextContent(errors.not_found);
     fireEvent.click(within(r).getByRole("button", { name: en.remove }));
     await act(async () => {
       fireEvent.click(
@@ -824,7 +859,7 @@ describe("SettingsPage", () => {
       });
       expect(input).toHaveValue("jan/agent-config");
       expect(agent.getByText(en.configSyncing)).toBeInTheDocument();
-      expect(agent.getByText(en.saved)).toBeInTheDocument();
+      expect(screen.getByText(en.saved)).toBeInTheDocument();
       fireEvent.change(input, { target: { value: "" } });
       current = profile;
       await save();
@@ -864,7 +899,7 @@ describe("SettingsPage", () => {
         fireEvent.submit(input.closest("form")!);
       });
       expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
-      expect(agent.queryByText(en.saved)).toBeNull();
+      expect(screen.queryByText(en.saved)).toBeNull();
     });
 
     it.each([
@@ -955,9 +990,8 @@ describe("SettingsPage", () => {
       await act(async () => {
         fireEvent.click(syncNow());
       });
-      expect(form(en.agent).getByRole("alert")).toHaveTextContent(
-        errors.conflict,
-      );
+      expect(screen.getByRole("alert")).toHaveTextContent(errors.conflict);
+      expect(form(en.agent).queryByRole("alert")).toBeNull();
       expect(syncNow()).toBeEnabled();
     });
 

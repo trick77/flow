@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, getPushConfig, sendTestPush, updateProfile } from "../api";
 import type { ErrorCode, Profile, PushConfig } from "../api/types.gen";
+import { clear, notify, show } from "../notify";
 import { Icon } from "../shell/Icon";
 import {
   currentEndpoint,
@@ -45,10 +46,14 @@ type Config =
   | { kind: "failed"; code: ErrorCode }
   | { kind: "ready"; config: PushConfig };
 
-// Notice is the last device action's outcome shown under the buttons.
-type Notice =
-  | { kind: "dismissed" | "sent" | "gone" | "refused" }
-  | { kind: "failed"; code: ErrorCode };
+// failed puts a refused action's sentence up as an error notice in the
+// action's slot; the action clears it when tried again.
+function failed(slot: string, title: string, body: string) {
+  show(slot, { title, body, icon: "alert", error: true });
+}
+
+// This browser's on, off and test share one slot.
+const DEVICE_SLOT = "push-device";
 
 type Busy = "on" | "off" | "test" | null;
 
@@ -82,7 +87,10 @@ function Device() {
     support === "supported" ? Notification.permission : "default",
   );
   const [busy, setBusy] = useState<Busy>(null);
-  const [notice, setNotice] = useState<Notice>();
+  // The notice of the last dismissed permission prompt.
+  const hint = useRef<string | null>(null);
+  const fail = (body: string) =>
+    failed(DEVICE_SLOT, t("actionFailed", { ns: "sidebar" }), body);
 
   useEffect(() => {
     let live = true;
@@ -129,7 +137,10 @@ function Device() {
 
   const turnOn = () => {
     setBusy("on");
-    setNotice(undefined);
+    clear(DEVICE_SLOT);
+    // A dismissed prompt's hint goes with the next try.
+    if (hint.current !== null) clear(hint.current);
+    hint.current = null;
     // enablePush asks for permission before anything else is awaited.
     enablePush(publicKey)
       .then(
@@ -140,29 +151,34 @@ function Device() {
         (err: unknown) => {
           if (err instanceof PushPermissionError) {
             setPermission(err.permission);
-            if (err.permission !== "denied") setNotice({ kind: "dismissed" });
+            if (err.permission !== "denied")
+              hint.current = notify({
+                title: t("dismissed"),
+                body: "",
+                icon: "info",
+              });
             return;
           }
-          setNotice({ kind: "failed", code: errorCode(err) });
+          fail(t(errorCode(err), { ns: "errors" }));
         },
       )
       .finally(() => setBusy(null));
   };
   const test = (e: string) => {
     setBusy("test");
-    setNotice(undefined);
+    clear(DEVICE_SLOT);
     sendTestPush(e)
       .then(
-        () => setNotice({ kind: "sent" }),
+        () => notify({ title: t("testSent"), body: "", icon: "check" }),
         (err: unknown) => {
           const code = errorCode(err);
           if (code === "not_found") {
             setEndpoint(null);
-            setNotice({ kind: "gone" });
+            fail(t("testGone"));
           } else if (code === "upstream") {
-            setNotice({ kind: "refused" });
+            fail(t("testRefused"));
           } else {
-            setNotice({ kind: "failed", code });
+            fail(t(code, { ns: "errors" }));
           }
         },
       )
@@ -170,11 +186,11 @@ function Device() {
   };
   const turnOff = () => {
     setBusy("off");
-    setNotice(undefined);
+    clear(DEVICE_SLOT);
     disablePush()
       .then(
         () => setEndpoint(null),
-        (err: unknown) => setNotice({ kind: "failed", code: errorCode(err) }),
+        (err: unknown) => fail(t(errorCode(err), { ns: "errors" })),
       )
       .finally(() => setBusy(null));
   };
@@ -234,31 +250,6 @@ function Device() {
         )}
       </div>
       {!on && blocked !== null && <span className="hint">{blocked}</span>}
-      {notice?.kind === "sent" && (
-        <span className="form-status ok" role="status">
-          {t("testSent")}
-        </span>
-      )}
-      {notice?.kind === "dismissed" && !on && blocked === null && (
-        <span className="hint" role="status">
-          {t("dismissed")}
-        </span>
-      )}
-      {notice?.kind === "gone" && (
-        <span className="err" role="alert">
-          {t("testGone")}
-        </span>
-      )}
-      {notice?.kind === "refused" && (
-        <span className="err" role="alert">
-          {t("testRefused")}
-        </span>
-      )}
-      {notice?.kind === "failed" && (
-        <span className="err" role="alert">
-          {t(notice.code, { ns: "errors" })}
-        </span>
-      )}
     </div>
   );
 }
@@ -267,16 +258,19 @@ function Device() {
 function KindSwitches({ initial }: { initial: Profile }) {
   const { t } = useTranslation("notifications");
   const [kinds, setKinds] = useState(() => kindsOf(initial));
-  const [failure, setFailure] = useState<ErrorCode>();
-
   const toggle = (field: Kind, value: boolean) => {
+    const slot = `push-kind-${field}`;
+    clear(slot);
     setKinds((k) => ({ ...k, [field]: value }));
-    setFailure(undefined);
     updateProfile({ [field]: value }).then(
       (p) => setKinds(kindsOf(p)),
       (err: unknown) => {
         setKinds((k) => ({ ...k, [field]: !value }));
-        setFailure(errorCode(err));
+        failed(
+          slot,
+          t("actionFailed", { ns: "sidebar" }),
+          t(errorCode(err), { ns: "errors" }),
+        );
       },
     );
   };
@@ -301,11 +295,6 @@ function KindSwitches({ initial }: { initial: Profile }) {
           </span>
         </label>
       ))}
-      {failure && (
-        <p className="page-error" role="alert">
-          {t(failure, { ns: "errors" })}
-        </p>
-      )}
     </div>
   );
 }

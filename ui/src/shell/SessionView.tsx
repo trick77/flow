@@ -37,6 +37,7 @@ import type { FailedDraft } from "../composer/attachments";
 import type { SendOutcome } from "../composer/Composer";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
 import { formatNumber } from "../i18n/format";
+import { clear, show } from "../notify";
 import {
   PreviewAskNotice,
   PreviewButton,
@@ -855,10 +856,13 @@ export function SessionView({
   const composerInput = useRef<HTMLTextAreaElement>(null);
   // A rename under way shows at once; a refusal puts the old title back.
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [renameError, setRenameError] = useState<ErrorCode | null>(null);
+  // A rename and an archive check each hold one notice slot: another try
+  // takes the old failure down.
+  const renameSlot = `session-rename-${session.id}`;
+  const archiveCheckSlot = `session-archive-check-${session.id}`;
   const rename = (title: string) => {
+    clear(renameSlot);
     setRenaming(title);
-    setRenameError(null);
     updateSession(session.id, { title }).then(
       (s) => {
         setRenaming(null);
@@ -866,7 +870,12 @@ export function SessionView({
       },
       (err: unknown) => {
         setRenaming(null);
-        setRenameError(errorCode(err));
+        show(renameSlot, {
+          title: t("actionFailed", { ns: "sidebar" }),
+          body: `${t("renameFailed")} ${t(errorCode(err), { ns: "errors" })}`,
+          icon: "alert",
+          error: true,
+        });
       },
     );
   };
@@ -924,6 +933,7 @@ export function SessionView({
       if (archiveAsk !== undefined) onCancelArchive?.();
       return;
     }
+    clear(archiveCheckSlot);
     setChecking(true);
     checkArchive(session.id).then(
       (check) => {
@@ -935,7 +945,12 @@ export function SessionView({
       // archived.
       (err: unknown) => {
         setChecking(false);
-        setFailed(errorCode(err));
+        show(archiveCheckSlot, {
+          title: t("actionFailed", { ns: "sidebar" }),
+          body: `${t("archiveCheckFailed")} ${t(errorCode(err), { ns: "errors" })}`,
+          icon: "alert",
+          error: true,
+        });
       },
     );
   };
@@ -1112,41 +1127,13 @@ export function SessionView({
               </>
             }
           />
-          <PreviewAskNotice sessionId={session.id} />
+          <PreviewAskNotice sessionId={session.id} shown={!hidden} />
           <PreviewRequestsDialog sessionId={session.id} />
           <RecapBar
             key={session.id}
             session={session}
             pinned={Boolean(downState)}
           />
-          {renameError && (
-            <div className="confirm hdr-confirm" role="alert">
-              {t("renameFailed")} {t(renameError, { ns: "errors" })}
-              <div className="row-inline">
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  onClick={() => setRenameError(null)}
-                >
-                  {t("dismiss")}
-                </button>
-              </div>
-            </div>
-          )}
-          {failed && !asking && (
-            <div className="confirm hdr-confirm" role="alert">
-              {t("archiveCheckFailed")} {t(failed, { ns: "errors" })}
-              <div className="row-inline">
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  onClick={() => setFailed(null)}
-                >
-                  {t("dismiss")}
-                </button>
-              </div>
-            </div>
-          )}
           {asking && (
             <ArchiveConfirm
               title={session.title}

@@ -8,11 +8,20 @@ import type {
 } from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import type { Answer } from "../sidebar/useSessions";
 import { ProjectsPage } from "./ProjectsPage";
 
 const en = resources.en.projects;
 const errors = resources.en.errors;
+// A failure notice's title, ahead of its why.
+const failedTitle = resources.en.sidebar.actionFailed;
+
+// newestAlert is the failure told last.
+const newestAlert = () => {
+  const all = screen.getAllByRole("alert");
+  return all[all.length - 1];
+};
 
 function project(over: Partial<Project> = {}, setup?: ProjectSetup): Project {
   return {
@@ -115,10 +124,13 @@ function renderPage(
 beforeEach(() => {
   resetCatalog();
   serve([]);
+  // An action's failure is told in the notices.
+  render(<Notifications />);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  act(() => resetNotices());
 });
 
 describe("ProjectsPage", () => {
@@ -375,11 +387,11 @@ describe("ProjectsPage", () => {
       const { events } = renderPage([project()]);
       await openEditor();
       await addByName("cli/cli");
-      expect(screen.getByRole("alert")).toHaveTextContent(errors.conflict);
+      expect(newestAlert()).toHaveTextContent(errors.conflict);
       await addByName("cli/cli");
-      expect(screen.getByRole("alert")).toHaveTextContent(en.invalidRepos);
+      expect(newestAlert()).toHaveTextContent(en.invalidRepos);
       await addByName("cli/cli");
-      expect(screen.getByRole("alert")).toHaveTextContent(errors.sandbox_busy);
+      expect(newestAlert()).toHaveTextContent(errors.sandbox_busy);
       expect(events).toEqual([]);
     });
 
@@ -484,7 +496,7 @@ describe("ProjectsPage", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(
         errors.sandbox_unavailable,
       );
-      expect(screen.getByRole("alert")).toHaveClass("pcard-err");
+      expect(screen.getByRole("alert")).toHaveClass("sb-toast");
       expect(action).toBeDisabled();
       expect(events).toEqual([]);
       expect(calls).toEqual(["GET /api/connections", "GET /api/projects/p1"]);
@@ -507,7 +519,7 @@ describe("ProjectsPage", () => {
             screen.getByRole("button", { name: en.repoRemoveAction }),
           );
         });
-        expect(screen.getByRole("alert")).toHaveTextContent(text);
+        expect(newestAlert()).toHaveTextContent(text);
       }
       // Only the two reads went on; no removal.
       expect(events.map((e) => e.project)).toEqual([project(), project()]);
@@ -886,10 +898,18 @@ describe("ProjectsPage", () => {
     await act(async () => {
       fireEvent.submit(input);
     });
-    expect(screen.getByRole("alert").textContent).toBe(errors.internal);
+    // Not the name's fault: a notice, the field left alone.
+    expect(screen.getByRole("alert").textContent).toBe(
+      failedTitle + errors.internal,
+    );
+    expect(input).not.toHaveAttribute("aria-invalid");
     fireEvent.change(input, { target: { value: "   " } });
     fireEvent.submit(input);
-    expect(screen.getByRole("alert").textContent).toBe(en.invalidName);
+    expect(
+      within(screen.getByRole("form", { name: "New name of apps" })).getByRole(
+        "alert",
+      ).textContent,
+    ).toBe(en.invalidName);
   });
 
   describe("default model", () => {
@@ -1004,7 +1024,7 @@ describe("ProjectsPage", () => {
     });
 
     it("shows the stored model again and says why a save is refused", async () => {
-      serve([json(500, { code: "internal" }), json(200, project())]);
+      serve([json(500, { code: "internal" })]);
       await act(async () => {
         renderPage([project({ defaultModel: "sonnet" })]);
       });
@@ -1013,17 +1033,17 @@ describe("ProjectsPage", () => {
       });
       expect(select()).toHaveValue("sonnet");
       const alert = screen.getByRole("alert");
-      expect(alert.textContent).toBe(errors.internal);
-      // Its own line, right below the facts.
-      expect(alert.previousElementSibling?.tagName).toBe("DL");
-      // The next change clears it.
-      await act(async () => {
-        fireEvent.change(select(), { target: { value: "" } });
-      });
-      expect(screen.queryByRole("alert")).toBeNull();
+      expect(alert).toHaveTextContent(errors.internal);
+      // A notice, not a line in the card.
+      expect(alert).toHaveClass("sb-toast");
+      expect(
+        within(screen.getByRole("article", { name: "apps" })).queryByRole(
+          "alert",
+        ),
+      ).toBeNull();
     });
 
-    it("keeps its error apart from the card's other one", async () => {
+    it("tells its failure and the card's other one apart", async () => {
       serve([
         json(500, { code: "internal" }),
         json(409, { code: "sandbox_busy" }),
@@ -1035,20 +1055,13 @@ describe("ProjectsPage", () => {
       await act(async () => {
         fireEvent.change(select(), { target: { value: "opus" } });
       });
-      // A retry of the setup does not clear the model's error.
+      // A retry of the setup does not take the model's notice down.
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: en.retrySetup }));
       });
       expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
-        errors.internal,
-        errors.sandbox_busy,
-      ]);
-      // A model change clears its own error only.
-      await act(async () => {
-        fireEvent.change(select(), { target: { value: "opus" } });
-      });
-      expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
-        errors.sandbox_busy,
+        failedTitle + errors.internal,
+        failedTitle + errors.sandbox_busy,
       ]);
     });
 

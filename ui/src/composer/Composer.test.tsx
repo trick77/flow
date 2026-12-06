@@ -1,7 +1,14 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 import { formatCompact } from "../i18n/format";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { mk } from "../test/flowEvents";
 import { foldEvents } from "../timeline/fold";
 import { emptyStream, reduceStream } from "../timeline/state";
@@ -23,6 +30,15 @@ const sending = (shown: boolean) =>
 const PNG_SIG = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
 ]);
+
+// Failures show in the app's notices: the stack is on the page in every
+// test, emptied after it.
+beforeEach(() => {
+  render(<Notifications />);
+});
+afterEach(() => {
+  act(() => resetNotices());
+});
 
 function reply(status: number, body?: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -186,7 +202,9 @@ describe("Composer", () => {
     expect(onSend.mock.calls[1][0].messageId).toBe(
       "0193a8f2-0000-7000-8000-000000000003",
     );
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(box).toHaveValue(""));
+    // The retry took the old error down and went through: none is left.
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says a failure found no box when the composer is gone", async () => {
@@ -982,9 +1000,10 @@ describe("Composer attachments", () => {
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(c.attachTooMany);
     expect(thumbs()).toHaveLength(10);
-    // The next remove clears the error.
+    // Told once: a remove adds no second error.
     fireEvent.click(screen.getByRole("button", { name: removeName("0.png") }));
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(thumbs()).toHaveLength(9);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 
   it("keeps a message with an image out of onSend: locked box, upload first", async () => {
@@ -1298,6 +1317,7 @@ describe("Composer attachments", () => {
       attachments: [stored(ia.id, "a.png"), stored(ib.id, "b.png")],
     });
     expect(thumbs()).toEqual([]);
+    // The send took the loaded error down and went through: none is left.
     expect(screen.queryByRole("alert")).toBeNull();
     expect(taken).toHaveBeenCalledTimes(1);
   });

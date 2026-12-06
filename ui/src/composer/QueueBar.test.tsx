@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -7,6 +8,7 @@ import {
 } from "@testing-library/react";
 
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { QueueBar } from "./QueueBar";
 
 const en = resources.en;
@@ -17,7 +19,10 @@ describe("QueueBar", () => {
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    act(() => resetNotices());
+  });
 
   const queue = [
     { messageId: "m1", text: "Then open a draft PR" },
@@ -198,7 +203,12 @@ describe("QueueBar", () => {
         status: 501,
       }),
     );
-    render(<QueueBar sessionId="s1" queue={queue.slice(0, 1)} />);
+    render(
+      <>
+        <QueueBar sessionId="s1" queue={queue.slice(0, 1)} />
+        <Notifications />
+      </>,
+    );
     const sendNow = screen.getByRole("button", { name: en.composer.sendNow });
     fireEvent.click(sendNow);
     expect(await screen.findByRole("alert")).toHaveTextContent(

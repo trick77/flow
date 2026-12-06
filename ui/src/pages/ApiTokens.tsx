@@ -10,6 +10,7 @@ import {
 } from "../api";
 import type { ApiToken, ErrorCode } from "../api/types.gen";
 import { formatDate, formatDateTime } from "../i18n/format";
+import { clear, show } from "../notify";
 import { Icon } from "../shell";
 import { copyText } from "./clipboard";
 
@@ -27,8 +28,6 @@ const expiryKeys: Record<
   0: "tokenExpiresNever",
 };
 const EXPIRIES: readonly Expiry[] = [30, 90, 0];
-
-type Failure = { field?: string; code: ErrorCode };
 
 type Listed =
   | { kind: "loading" }
@@ -49,7 +48,8 @@ export function ApiTokens() {
   const [name, setName] = useState("");
   const [expiry, setExpiry] = useState<Expiry>(90);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<Failure>();
+  // The field the server refused, marked invalid; why goes to the notices.
+  const [invalid, setInvalid] = useState<string>();
   const [created, setCreated] = useState<Created | null>(null);
 
   useEffect(() => {
@@ -69,8 +69,11 @@ export function ApiTokens() {
 
   const create = (e: FormEvent) => {
     e.preventDefault();
+    // One notice slot for the create: another try takes the old failure
+    // down.
+    clear("token-create");
     setBusy(true);
-    setFailure(undefined);
+    setInvalid(undefined);
     setCreated(null);
     createApiToken(name, expiry).then(
       (answer) => {
@@ -84,9 +87,18 @@ export function ApiTokens() {
         setBusy(false);
       },
       (err: unknown) => {
-        setFailure({
-          field: err instanceof ApiError ? err.field : undefined,
-          code: errorCode(err),
+        const field = err instanceof ApiError ? err.field : undefined;
+        setInvalid(field);
+        show("token-create", {
+          title: t("actionFailed", { ns: "sidebar" }),
+          body:
+            field === "name"
+              ? t("invalidTokenName")
+              : field === "expiresInDays"
+                ? t("invalidTokenExpiry")
+                : t(errorCode(err), { ns: "errors" }),
+          icon: "alert",
+          error: true,
         });
         setBusy(false);
       },
@@ -114,10 +126,10 @@ export function ApiTokens() {
             maxLength={MAX_NAME}
             placeholder={t("tokenNamePlaceholder")}
             value={name}
-            aria-invalid={failure?.field === "name" || undefined}
+            aria-invalid={invalid === "name" || undefined}
             onChange={(e) => {
               setName(e.target.value);
-              if (failure?.field === "name") setFailure(undefined);
+              if (invalid === "name") setInvalid(undefined);
             }}
           />
         </div>
@@ -127,7 +139,7 @@ export function ApiTokens() {
             id="token-expires"
             className="input select"
             value={expiry}
-            aria-invalid={failure?.field === "expiresInDays" || undefined}
+            aria-invalid={invalid === "expiresInDays" || undefined}
             onChange={(e) => setExpiry(Number(e.target.value) as Expiry)}
           >
             {EXPIRIES.map((d) => (
@@ -145,15 +157,6 @@ export function ApiTokens() {
           {busy ? t("tokenCreating") : t("tokenCreate")}
         </button>
       </form>
-      {failure && (
-        <p className="page-error" role="alert">
-          {failure.field === "name"
-            ? t("invalidTokenName")
-            : failure.field === "expiresInDays"
-              ? t("invalidTokenExpiry")
-              : t(failure.code, { ns: "errors" })}
-        </p>
-      )}
       {created && (
         <CreatedPanel created={created} onDone={() => setCreated(null)} />
       )}
@@ -263,7 +266,6 @@ function TokenRow({
   const { t } = useTranslation("settings");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<ErrorCode>();
 
   const expires = token.expiresAt ? new Date(token.expiresAt) : undefined;
   const expired = expires !== undefined && expires.getTime() <= now;
@@ -276,12 +278,18 @@ function TokenRow({
   };
 
   const revoke = () => {
+    const slot = `token-revoke-${token.id}`;
+    clear(slot);
     setBusy(true);
-    setFailure(undefined);
     deleteApiToken(token.id).then(
       () => onRemoved(token.id),
       (err: unknown) => {
-        setFailure(errorCode(err));
+        show(slot, {
+          title: t("actionFailed", { ns: "sidebar" }),
+          body: t(errorCode(err), { ns: "errors" }),
+          icon: "alert",
+          error: true,
+        });
         setConfirming(false);
         setBusy(false);
       },
@@ -314,10 +322,7 @@ function TokenRow({
               type="button"
               className="btn sm ghost"
               disabled={busy}
-              onClick={() => {
-                setFailure(undefined);
-                setConfirming(true);
-              }}
+              onClick={() => setConfirming(true)}
             >
               {t("tokenRevoke")}
             </button>
@@ -345,11 +350,6 @@ function TokenRow({
             </button>
           </div>
         </div>
-      )}
-      {failure && (
-        <p className="page-error" role="alert">
-          {t(failure, { ns: "errors" })}
-        </p>
       )}
     </div>
   );

@@ -99,12 +99,6 @@
 .pv-input[aria-invalid="true"] {
   border-color: var(--color-danger);
 }
-.pv-err {
-  margin: 0 14px 8px;
-  color: var(--color-danger);
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
 /* The timeline's preview card (a .card): a row per port, the file
    buttons below. */
 .pv-card-b {
@@ -136,18 +130,6 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-.pv-card-err {
-  margin: 0;
-  color: var(--color-danger);
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
-/* A preview address in the agent's text that did not open: why, after it. */
-.pv-link-err {
-  margin-left: 6px;
-  color: var(--color-danger);
-  font-size: 0.75rem;
-}
 /* Nothing to open yet: the button is muted, without its dot and count. */
 .pv-btn.pv-btn-idle {
   color: var(--color-muted);
@@ -167,24 +149,6 @@
   color: var(--color-ink-warm);
   font-size: 0.75rem;
   line-height: 1rem;
-}
-/* The list was asked for while the sandbox does not run: one line under
-   the session header (a .confirm.hdr-confirm), a long target cut short. */
-.confirm.pv-notice {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.pv-notice-t {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pv-notice .btn {
-  flex: 0 0 auto;
 }
 /* The Requests dialog: a table of the session's preview requests over a
    scrim, newest at the bottom. */

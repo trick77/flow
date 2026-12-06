@@ -27,6 +27,7 @@ import type {
   Sandbox,
 } from "../api/types.gen";
 import { formatDate, formatNumber } from "../i18n/format";
+import { clear, show } from "../notify";
 import { BADGE_COLORS, badgeColor, Icon, projectBadge } from "../shell";
 import { useSandboxStep } from "../shell/sandboxStep";
 import type { Answer } from "../sidebar/useSessions";
@@ -200,6 +201,19 @@ function ColorPicker({
   );
 }
 
+// useFailed puts up a failed action's notice in the action's slot, body
+// saying why. The action clears its slot when it is tried again.
+function useFailed(): (slot: string, body: string) => void {
+  const { t } = useTranslation("projects");
+  return (slot, body) =>
+    show(slot, {
+      title: t("actionFailed", { ns: "sidebar" }),
+      body,
+      icon: "alert",
+      error: true,
+    });
+}
+
 // ProjectCard is one project: its repositories, its setup state and what can
 // be done with it now. Delete asks first. The name is renamed in place, the
 // repositories edited in place, the default model and the badge colour
@@ -222,7 +236,7 @@ function ProjectCard({
   // sending: this card's own request is under way.
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [failed, setFailed] = useState<ErrorCode | null>(null);
+  const failed = useFailed();
   const setup = project.setup.state;
   const setupFailed = setup === "failed";
   // retried: a retry was accepted; its button stays off until the stream
@@ -255,14 +269,20 @@ function ProjectCard({
       ? stepOf(sandbox)
       : null;
 
-  const run = (call: () => Promise<void>) => {
+  const run = (slot: string, call: () => Promise<void>) => {
+    clear(slot);
     setSending(true);
-    setFailed(null);
     setConfirm(false);
     call().then(
       () => setSending(false),
       (err: unknown) => {
-        setFailed(errorCode(err));
+        const code = errorCode(err);
+        failed(
+          slot,
+          code === "project_has_sessions" && open > 0
+            ? t("openSessions", { count: open, n: formatNumber(open) })
+            : t(code, { ns: "errors" }),
+        );
         setSending(false);
       },
     );
@@ -270,9 +290,11 @@ function ProjectCard({
   // The answer is no setup state to show: project.updated on the stream
   // brings the one the retry starts.
   const retry = () =>
-    run(() => retrySetup(project.id).then(() => setRetried(true)));
+    run(`project-retry-${project.id}`, () =>
+      retrySetup(project.id).then(() => setRetried(true)),
+    );
   const remove = () =>
-    run(() =>
+    run(`project-delete-${project.id}`, () =>
       deleteProject(project.id).then(() =>
         onEvent({ kind: "project.removed", projectId: project.id }),
       ),
@@ -284,9 +306,8 @@ function ProjectCard({
   // stream keeps it current). One request at a time: when its answer comes
   // and the owner has picked another meanwhile, that one is sent next; only
   // the last answer is handed on. A refusal ends the chain, shows the stored
-  // value again and says why, in a line of its own.
+  // value again and says why in a notice.
   const [wantedModel, setWantedModel] = useState<string | null>(null);
-  const [modelFailed, setModelFailed] = useState<ErrorCode | null>(null);
   const wanted = useRef<string | null>(null);
   const inFlight = useRef(false);
   // stored is the default the list holds now, read when a request is sent.
@@ -294,7 +315,9 @@ function ProjectCard({
   useEffect(() => {
     stored.current = project.defaultModel;
   }, [project.defaultModel]);
+  const modelSlot = `project-model-${project.id}`;
   const sendModel = (v: string) => {
+    clear(modelSlot);
     inFlight.current = true;
     const was = stored.current;
     updateProject(project.id, { defaultModel: v }).then(
@@ -318,12 +341,11 @@ function ProjectCard({
         inFlight.current = false;
         wanted.current = null;
         setWantedModel(null);
-        setModelFailed(errorCode(err));
+        failed(modelSlot, t(errorCode(err), { ns: "errors" }));
       },
     );
   };
   const chooseModel = (v: string) => {
-    setModelFailed(null);
     wanted.current = v;
     setWantedModel(v);
     if (!inFlight.current) sendModel(v);
@@ -333,8 +355,7 @@ function ProjectCard({
   // shows at once (swatch and badge), arrow keys step from it, one request
   // at a time and the latest choice sent after it, never the same value
   // twice in a row. A refused request with a newer choice waiting sends that
-  // one; with none, the stored colour shows again and the line the default
-  // model uses says why.
+  // one; with none, the stored colour shows again and a notice says why.
   const storedColorOf = (p: Project): ProjectColor => p.color ?? "auto";
   const [wantedColor, setWantedColor] = useState<ProjectColor | null>(null);
   const wantedC = useRef<ProjectColor | null>(null);
@@ -343,7 +364,9 @@ function ProjectCard({
   useEffect(() => {
     storedColor.current = project.color ?? "auto";
   }, [project.color]);
+  const colorSlot = `project-color-${project.id}`;
   const sendColor = (c: ProjectColor) => {
+    clear(colorSlot);
     colorInFlight.current = true;
     const was = storedColor.current;
     updateProject(project.id, { color: c }).then(
@@ -372,13 +395,12 @@ function ProjectCard({
         colorInFlight.current = false;
         wantedC.current = null;
         setWantedColor(null);
-        setModelFailed(errorCode(err));
+        failed(colorSlot, t(errorCode(err), { ns: "errors" }));
       },
     );
   };
   const chooseColor = (c: ProjectColor) => {
     if (c === (wantedC.current ?? storedColor.current)) return;
-    setModelFailed(null);
     wantedC.current = c;
     setWantedColor(c);
     if (!colorInFlight.current) sendColor(c);
@@ -494,11 +516,6 @@ function ProjectCard({
           />
         </dd>
       </dl>
-      {modelFailed && (
-        <p className="pcard-err" role="alert">
-          {t(modelFailed, { ns: "errors" })}
-        </p>
-      )}
       {setupFailed && (
         <p className="pcard-err">
           {failedRepos.length > 0
@@ -507,13 +524,6 @@ function ProjectCard({
         </p>
       )}
       {showLog && <SetupLog project={setupOf} live={setupRunning} />}
-      {failed && (
-        <p className="pcard-err" role="alert">
-          {failed === "project_has_sessions" && open > 0
-            ? t("openSessions", { count: open, n: formatNumber(open) })
-            : t(failed, { ns: "errors" })}
-        </p>
-      )}
       {stepText ? (
         <p className="pcard-busy">{stepText}</p>
       ) : (
@@ -612,7 +622,15 @@ function RepoEditor({
   const uid = useId();
   const [source, setSource] = useGitHubSource();
   const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState<RepoFailure | null>(null);
+  const notifyFailed = useFailed();
+  // Adds, removals and their questions share one notice slot: the next one
+  // takes the old failure down.
+  const reposSlot = `project-repos-${project.id}`;
+  const failed = (f: RepoFailure) =>
+    notifyFailed(
+      reposSlot,
+      typeof f === "string" ? t(f) : t(f.code, { ns: "errors" }),
+    );
   // removing: the id of the repository whose removal is asked about.
   const [removing, setRemoving] = useState<string | null>(null);
   // listFailed: the picker's list failed (not a lost connection); adding by
@@ -630,8 +648,8 @@ function RepoEditor({
 
   const add = (r: ChosenRepo) => {
     if (sending) return;
+    clear(reposSlot);
     setSending(true);
-    setFailed(null);
     setRemoving(null);
     const was = project.repos;
     addProjectRepo(project.id, { fullName: r.fullName }).then(
@@ -648,7 +666,7 @@ function RepoEditor({
       (err: unknown) => {
         setSending(false);
         const f = repoFailure(err);
-        setFailed(f);
+        failed(f);
         // The server found no connection after all: adding by name it is.
         if (f === "notFoundPublic" && connected) {
           setListFailed(false);
@@ -672,8 +690,8 @@ function RepoEditor({
       (x) => repoKey(x.fullName) === repoKey(fullName),
     );
     if (!r) return;
+    clear(reposSlot);
     const n = ++asking.current;
-    setFailed(null);
     setRemoving(r.id);
     setFresh({ state: "loading" });
     const was = project.repos;
@@ -693,7 +711,7 @@ function RepoEditor({
       (err: unknown) => {
         if (n !== asking.current) return;
         setFresh({ state: "failed" });
-        setFailed(repoFailure(err));
+        failed(repoFailure(err));
       },
     );
   };
@@ -703,8 +721,8 @@ function RepoEditor({
   };
   const remove = (repo: ProjectRepo) => {
     asking.current++;
+    clear(reposSlot);
     setSending(true);
-    setFailed(null);
     setRemoving(null);
     const was = project.repos;
     removeProjectRepo(project.id, repo.id).then(
@@ -720,7 +738,7 @@ function RepoEditor({
       },
       (err: unknown) => {
         setSending(false);
-        setFailed(repoFailure(err));
+        failed(repoFailure(err));
       },
     );
   };
@@ -790,13 +808,6 @@ function RepoEditor({
           </div>
         </div>
       )}
-      {failed && (
-        <p className="pcard-err" role="alert">
-          {typeof failed === "string"
-            ? t(failed)
-            : t(failed.code, { ns: "errors" })}
-        </p>
-      )}
       <div className="row-inline pcard-repos-foot">
         <button
           type="button"
@@ -811,7 +822,7 @@ function RepoEditor({
   );
 }
 
-type RenameFailure = "invalidName" | "nameTaken" | { code: ErrorCode };
+type RenameFailure = "invalidName" | "nameTaken";
 
 // RenameForm asks for a project's new name: Enter or Save sends it, Escape or
 // Cancel leaves the name as it is. An unchanged name sends nothing. onDone
@@ -827,7 +838,10 @@ function RenameForm({
   const { t } = useTranslation("projects");
   const [name, setName] = useState(project.name);
   const [sending, setSending] = useState(false);
+  // A refused name, shown at the field; any other failure goes to the
+  // notices.
   const [failed, setFailed] = useState<RenameFailure | null>(null);
+  const failedOther = useFailed();
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const next = name.trim();
@@ -839,6 +853,8 @@ function RenameForm({
       setFailed("invalidName");
       return;
     }
+    const slot = `project-rename-${project.id}`;
+    clear(slot);
     setSending(true);
     setFailed(null);
     const was = project.name;
@@ -849,7 +865,7 @@ function RenameForm({
         if (err instanceof ApiError && err.field === "name") {
           setFailed(err.code === "conflict" ? "nameTaken" : "invalidName");
         } else {
-          setFailed({ code: errorCode(err) });
+          failedOther(slot, t(errorCode(err), { ns: "errors" }));
         }
       },
     );
@@ -893,9 +909,7 @@ function RenameForm({
       </div>
       {failed && (
         <p className="pcard-err" role="alert">
-          {typeof failed === "string"
-            ? t(failed)
-            : t(failed.code, { ns: "errors" })}
+          {t(failed)}
         </p>
       )}
     </form>

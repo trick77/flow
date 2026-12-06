@@ -2,13 +2,13 @@ import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, removeQueued, sendQueuedNow } from "../api";
-import type { ErrorCode } from "../api/types.gen";
 import type {
   Attachment,
   MessageOrigin,
   ReportOutcome,
 } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
+import { clear, show } from "../notify";
 import { Icon } from "../shell/Icon";
 import { useFormatDuration } from "../timeline/time";
 
@@ -53,7 +53,6 @@ export function QueueBar({
   // Messages an action is under way or done for: their buttons stay off
   // until the stream drops them from the queue.
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
-  const [error, setError] = useState<ErrorCode | null>(null);
   // The message whose interrupt waits for a confirmation, with how long the
   // tool had run when it was asked.
   const [confirming, setConfirming] = useState<{
@@ -75,15 +74,23 @@ export function QueueBar({
     messageId: string,
     call: (sessionId: string, messageId: string) => Promise<void>,
   ) => {
+    // One notice slot per queued message: another try takes the old
+    // failure down.
+    const slot = `queue-${sessionId}-${messageId}`;
+    clear(slot);
     setBusy((b) => new Set(b).add(messageId));
-    setError(null);
     call(sessionId, messageId).catch((err: unknown) => {
       setBusy((b) => {
         const next = new Set(b);
         next.delete(messageId);
         return next;
       });
-      setError(errorCode(err));
+      show(slot, {
+        title: t("actionFailed", { ns: "sidebar" }),
+        body: t(errorCode(err), { ns: "errors" }),
+        icon: "alert",
+        error: true,
+      });
     });
   };
 
@@ -179,11 +186,6 @@ export function QueueBar({
           </Fragment>
         );
       })}
-      {error && (
-        <p className="comp-error queue-error" role="alert">
-          {t(error, { ns: "errors" })}
-        </p>
-      )}
     </div>
   );
 }
