@@ -66,8 +66,8 @@ func TestAttachHelper(t *testing.T) {
 	svc := &sessions.Service{}
 	on := config.Helper{Model: "glm-5.3-flash"}
 	if err := attachHelper(svc, on, envMap(map[string]string{"LLMWIRE_ZAI_API_KEY": secret}), nil, log); err != nil ||
-		svc.Titles == nil {
-		t.Fatalf("on: %v, titles %v", err, svc.Titles)
+		svc.Titles == nil || svc.Recaps == nil {
+		t.Fatalf("on: %v, titles %v, recaps %v", err, svc.Titles, svc.Recaps)
 	}
 	out := buf.String()
 	for _, want := range []string{`msg="helper model on"`, "model=glm-5.3-flash", "provider=zai",
@@ -86,9 +86,9 @@ func TestAttachHelper(t *testing.T) {
 		buf.Reset()
 		svc := &sessions.Service{}
 		err := attachHelper(svc, h, envMap(nil), nil, log)
-		if svc.Titles != nil || (err == nil) != (h.Model == "") || buf.Len() != 0 ||
+		if svc.Titles != nil || svc.Recaps != nil || (err == nil) != (h.Model == "") || buf.Len() != 0 ||
 			(err != nil && !strings.Contains(err.Error(), "LLMWIRE_ZAI_API_KEY")) {
-			t.Errorf("%s: %v, titles %v, logged %q", name, err, svc.Titles, buf.String())
+			t.Errorf("%s: %v, titles %v, recaps %v, logged %q", name, err, svc.Titles, svc.Recaps, buf.String())
 		}
 	}
 	// A provider that takes no key has no variable that is read.
