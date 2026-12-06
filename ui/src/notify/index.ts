@@ -1,5 +1,6 @@
 // App-wide notices: a stack bottom right any UI part feeds through show,
-// clear or notify. Strings: sidebar namespace (Undo, dismiss).
+// clear or notify. Strings: notify namespace (Undo, Dismiss, a failure's
+// title).
 export { Notifications, type Channel } from "./Notifications";
 export {
   clear,
@@ -12,4 +13,5 @@ export {
   type NoticeAction,
   type NoticeView,
 } from "./store";
+export { useOwnedSlots } from "./useOwnedSlots";
 export { useSandboxNotice } from "./useSandboxNotice";

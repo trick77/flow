@@ -79,7 +79,7 @@ function OpenPage({ sessionId, to }: { sessionId: string; to: string }) {
     void openPreview(sessionId, 0, to).then((r) => {
       if (r === "opened") return;
       show(slot, {
-        title: t("actionFailed", { ns: "sidebar" }),
+        title: t("actionFailed", { ns: "notify" }),
         body:
           r === "blocked"
             ? t("popupBlocked", { ns: "preview" })

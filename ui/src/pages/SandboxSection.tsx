@@ -175,7 +175,7 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
       () => setSending(false),
       (err: unknown) => {
         show("sandbox-action", {
-          title: t("actionFailed", { ns: "sidebar" }),
+          title: t("actionFailed", { ns: "notify" }),
           body: t(errorCode(err), { ns: "errors" }),
           icon: "alert",
           error: true,

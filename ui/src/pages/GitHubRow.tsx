@@ -172,7 +172,7 @@ export function GitHubRow({
       },
       (err: unknown) => {
         show("github-disconnect", {
-          title: t("actionFailed", { ns: "sidebar" }),
+          title: t("actionFailed", { ns: "notify" }),
           body: t(errorCode(err), { ns: "errors" }),
           icon: "alert",
           error: true,
@@ -182,7 +182,11 @@ export function GitHubRow({
       },
     );
   };
-  const connect = () => device.start();
+  // A new connect is another try: the old disconnect failure goes.
+  const connect = () => {
+    clear("github-disconnect");
+    device.start();
+  };
 
   const sep = t("githubSeparator");
   let description: string;

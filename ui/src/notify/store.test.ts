@@ -58,6 +58,18 @@ describe("notice store", () => {
     expect(result.current).toHaveLength(0);
   });
 
+  it("moves a slot to the end on a new showing, keeps its place otherwise", () => {
+    const { result } = renderHook(() => useNotices());
+    act(() => {
+      show("a", { ...pinned, seq: 1 });
+      show("b", failed);
+    });
+    act(() => show("a", { ...pinned, title: "Still pinned", seq: 1 }));
+    expect(titles(result)).toEqual(["Still pinned", "That did not work"]);
+    act(() => show("a", { ...pinned, seq: 2 }));
+    expect(titles(result)).toEqual(["That did not work", "Pinned"]);
+  });
+
   it("calls onDismiss instead of clearing when one is given", () => {
     const { result } = renderHook(() => useNotices());
     const onDismiss = vi.fn();

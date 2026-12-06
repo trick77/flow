@@ -400,6 +400,16 @@ describe("PreviewButton", () => {
     const refused = alerts[alerts.length - 1];
     expect(refused).toHaveTextContent(en.openFailed);
     expect(refused).toHaveTextContent(resources.en.errors.session_archived);
+    // Closing the notice is no press outside the list: it stays open.
+    const close = within(refused).getByRole("button", {
+      name: resources.en.notify.dismiss,
+    });
+    fireEvent.mouseDown(close);
+    fireEvent.click(close);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByRole("menu", { name: en.listLabel }),
+    ).toBeInTheDocument();
   });
 
   it("checks the typed port, adds it, opens it inside the submit", async () => {
@@ -435,11 +445,16 @@ describe("PreviewButton", () => {
     for (const bad of ["0", "65536", "abc", ""]) {
       fireEvent.change(field, { target: { value: bad } });
       fireEvent.click(submit);
-      expect(screen.getByRole("alert")).toHaveTextContent(en.portInvalid);
+      // Said at the field, not in the notices.
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(en.portInvalid);
+      expect(alert.closest(".sb-toast")).toBeNull();
       expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(field).toHaveAttribute("aria-describedby", alert.id);
     }
     expect(open).not.toHaveBeenCalled();
     fireEvent.change(field, { target: { value: "8080" } });
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(field).toHaveAttribute("aria-invalid", "false");
     // Arrows in the field stay in the field.
     act(() => field.focus());
@@ -641,7 +656,7 @@ describe("PreviewAskNotice", () => {
     expect(screen.getByRole("status")).toBe(notices[0]);
     fireEvent.click(
       within(notices[0]).getByRole("button", {
-        name: resources.en.sidebar.dismiss,
+        name: resources.en.notify.dismiss,
       }),
     );
     expect(screen.queryByRole("status")).toBeNull();

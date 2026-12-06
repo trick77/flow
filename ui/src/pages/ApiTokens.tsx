@@ -90,7 +90,7 @@ export function ApiTokens() {
         const field = err instanceof ApiError ? err.field : undefined;
         setInvalid(field);
         show("token-create", {
-          title: t("actionFailed", { ns: "sidebar" }),
+          title: t("actionFailed", { ns: "notify" }),
           body:
             field === "name"
               ? t("invalidTokenName")
@@ -285,7 +285,7 @@ function TokenRow({
       () => onRemoved(token.id),
       (err: unknown) => {
         show(slot, {
-          title: t("actionFailed", { ns: "sidebar" }),
+          title: t("actionFailed", { ns: "notify" }),
           body: t(errorCode(err), { ns: "errors" }),
           icon: "alert",
           error: true,

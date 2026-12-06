@@ -3,9 +3,10 @@ import { useSyncExternalStore } from "react";
 import type { IconName } from "../shell/Icon";
 
 // The app's notices, bottom right: any part of the UI puts one up. A slot
-// (id) holds one notice; showing into a taken slot replaces it in place, so
-// a channel with its own queue (a row's actions) keeps one place in the
-// stack. Timers live here, not in a component: a notice ends on time with
+// (id) holds one notice; showing into a taken slot replaces it in place
+// while it is the same showing (seq), so a channel with its own queue (a
+// row's actions) keeps one place in the stack; a new showing moves to the
+// end. Timers live here, not in a component: a notice ends on time with
 // the stack unmounted too.
 
 // NoticeAction is an extra button on a notice, styled like Undo.
@@ -108,9 +109,15 @@ function put(
     entries = [...entries, entry];
     arm(entry);
   } else {
-    entries = entries.map((e) => (e === old ? entry : e));
+    const again = (old.notice.seq ?? 0) !== (n.seq ?? 0);
+    // A new showing is news: it goes to the end of the stack (newest),
+    // where it shows even with older ones waiting. The same showing stays
+    // in place.
+    entries = again
+      ? [...entries.filter((e) => e !== old), entry]
+      : entries.map((e) => (e === old ? entry : e));
     // A new showing or another time starts the clock again.
-    if ((old.notice.seq ?? 0) !== (n.seq ?? 0) || old.ms !== ms) arm(entry);
+    if (again || old.ms !== ms) arm(entry);
   }
   emit();
 }

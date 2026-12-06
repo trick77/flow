@@ -3,6 +3,7 @@ import { composer } from "./locales/en/composer";
 import { errors } from "./locales/en/errors";
 import { logs } from "./locales/en/logs";
 import { notifications } from "./locales/en/notifications";
+import { notify } from "./locales/en/notify";
 import { panel } from "./locales/en/panel";
 import { preview } from "./locales/en/preview";
 import { projects } from "./locales/en/projects";
@@ -22,6 +23,7 @@ export const resources = {
     errors,
     logs,
     notifications,
+    notify,
     panel,
     preview,
     projects,
@@ -39,6 +41,7 @@ export const namespaces = [
   "errors",
   "logs",
   "notifications",
+  "notify",
   "panel",
   "preview",
   "projects",

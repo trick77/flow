@@ -19,7 +19,7 @@ import type {
   Project,
   Session,
 } from "../api/types.gen";
-import { clear, show } from "../notify";
+import { clear, show, useOwnedSlots } from "../notify";
 import { AgentPill, useAgentName } from "../shell/AgentPill";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
@@ -148,7 +148,7 @@ export function NewSession({
   useEffect(() => {
     if (attachError === null) return;
     show(ATTACH_SLOT, {
-      title: t("actionFailed", { ns: "sidebar" }),
+      title: t("actionFailed", { ns: "notify" }),
       body: t(attachError),
       icon: "alert",
       error: true,
@@ -165,6 +165,7 @@ export function NewSession({
   };
   const removeFile = (id: string) => {
     draftId.current = null;
+    clear(ATTACH_SLOT);
     attach.remove(id);
   };
   const drop = useAttachDrop(!busy, addFiles);
@@ -190,6 +191,8 @@ export function NewSession({
   useEffect(() => {
     if (picks > 0) textarea.current?.focus({ preventScroll: true });
   }, [picks]);
+  // The form's failures go with it.
+  useOwnedSlots(START_SLOT, ATTACH_SLOT);
 
   // Each time it shows again, the catalog is asked again: a credential may
   // have been added in Settings meanwhile (the mount asks by itself).
@@ -202,6 +205,16 @@ export function NewSession({
   const project =
     projects.find((p) => p.id === projectId) ??
     defaultProject(projects, prefs, currentProjectId);
+  // Another project is another draft: the old start's and images' failures
+  // go.
+  const shownProject = project?.id;
+  const lastProject = useRef(shownProject);
+  useEffect(() => {
+    if (lastProject.current === shownProject) return;
+    lastProject.current = shownProject;
+    clear(START_SLOT);
+    clear(ATTACH_SLOT);
+  }, [shownProject]);
   const catalog: AgentCatalog | undefined =
     catalogState.state === "ready" ? catalogState.catalog : undefined;
   const picked = model ? parseChoiceKey(model) : undefined;
@@ -370,7 +383,7 @@ export function NewSession({
       },
       (err: unknown) => {
         show(START_SLOT, {
-          title: t("actionFailed", { ns: "sidebar" }),
+          title: t("actionFailed", { ns: "notify" }),
           body: t(errorCode(err), { ns: "errors" }),
           icon: "alert",
           error: true,

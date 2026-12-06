@@ -15,7 +15,7 @@ import { ProjectsPage } from "./ProjectsPage";
 const en = resources.en.projects;
 const errors = resources.en.errors;
 // A failure notice's title, ahead of its why.
-const failedTitle = resources.en.sidebar.actionFailed;
+const failedTitle = resources.en.notify.actionFailed;
 
 // newestAlert is the failure told last.
 const newestAlert = () => {

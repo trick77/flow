@@ -207,7 +207,7 @@ function useFailed(): (slot: string, body: string) => void {
   const { t } = useTranslation("projects");
   return (slot, body) =>
     show(slot, {
-      title: t("actionFailed", { ns: "sidebar" }),
+      title: t("actionFailed", { ns: "notify" }),
       body,
       icon: "alert",
       error: true,

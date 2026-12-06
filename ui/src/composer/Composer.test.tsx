@@ -207,6 +207,22 @@ describe("Composer", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("takes a session's send failure down when it shows another session", async () => {
+    fetchMock.mockResolvedValueOnce(reply(409, { code: "session_archived" }));
+    const onSend = sending(true);
+    const { rerender } = render(
+      <Composer sessionId="s1" running={false} onSend={onSend} />,
+    );
+    const box = screen.getByLabelText(en.composer.placeholder);
+    fireEvent.change(box, { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: en.composer.send }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      en.errors.session_archived,
+    );
+    rerender(<Composer sessionId="s2" running={false} onSend={onSend} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says a failure found no box when the composer is gone", async () => {
     let answer: (r: Response) => void = () => {};
     fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
@@ -1000,10 +1016,10 @@ describe("Composer attachments", () => {
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(c.attachTooMany);
     expect(thumbs()).toHaveLength(10);
-    // Told once: a remove adds no second error.
+    // A remove changes the images: the refusal goes, none is told again.
     fireEvent.click(screen.getByRole("button", { name: removeName("0.png") }));
     expect(thumbs()).toHaveLength(9);
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps a message with an image out of onSend: locked box, upload first", async () => {

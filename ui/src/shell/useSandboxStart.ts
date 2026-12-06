@@ -4,7 +4,7 @@ import { errorCode, sandboxAction } from "../api";
 import type { ErrorCode } from "../api/types.gen";
 
 // startingFor is the sandbox state (its key) a start was asked from, shared
-// by every Start button: the sidebar's line, the session's notice and the
+// by every Start button: the sandbox notice, the session's notice and the
 // review panel show at once, and a second button would send a second start
 // that the bring-up's lock refuses (sandbox_busy).
 let startingFor: string | null = null;

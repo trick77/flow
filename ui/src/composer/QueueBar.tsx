@@ -8,7 +8,7 @@ import type {
   ReportOutcome,
 } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
-import { clear, show } from "../notify";
+import { clear, show, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
 import { useFormatDuration } from "../timeline/time";
 
@@ -30,6 +30,10 @@ const LONG_TOOL_MS = 60_000;
 function toolAge(since?: string): number {
   return since ? Date.now() - Date.parse(since) : NaN;
 }
+
+// queueSlot is the notice slot of a queued message's failed action.
+const queueSlot = (sessionId: string, messageId: string) =>
+  `queue-${sessionId}-${messageId}`;
 
 // QueueBar lists the messages waiting while a turn runs, above the composer,
 // as muted bubbles on the user's side: Interrupt & send interrupts the turn
@@ -68,6 +72,9 @@ export function QueueBar({
   ) {
     setConfirming(null);
   }
+  // A queued message's failure goes with the bar, or with the message
+  // when it leaves the queue.
+  useOwnedSlots(...queue.map((q) => queueSlot(sessionId, q.messageId)));
   if (queue.length === 0) return null;
 
   const act = (
@@ -76,7 +83,7 @@ export function QueueBar({
   ) => {
     // One notice slot per queued message: another try takes the old
     // failure down.
-    const slot = `queue-${sessionId}-${messageId}`;
+    const slot = queueSlot(sessionId, messageId);
     clear(slot);
     setBusy((b) => new Set(b).add(messageId));
     call(sessionId, messageId).catch((err: unknown) => {
@@ -86,7 +93,7 @@ export function QueueBar({
         return next;
       });
       show(slot, {
-        title: t("actionFailed", { ns: "sidebar" }),
+        title: t("actionFailed", { ns: "notify" }),
         body: t(errorCode(err), { ns: "errors" }),
         icon: "alert",
         error: true,

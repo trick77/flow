@@ -94,7 +94,9 @@
   gap: 8px;
   margin-top: 8px;
 }
-.sb-toast .undo {
+/* Undo and the other actions look alike; only Undo is a focus target. */
+.sb-toast .undo,
+.sb-toast .act {
   padding: 4px 10px;
   border-radius: 8px;
   background: #fff;
@@ -102,7 +104,8 @@
   font-size: 0.8125rem;
   font-weight: 500;
 }
-.sb-toast .undo:hover {
+.sb-toast .undo:hover,
+.sb-toast .act:hover {
   background: #e8e6dc;
 }
 /* The close button's target is 28px; the negative margin keeps its 15px

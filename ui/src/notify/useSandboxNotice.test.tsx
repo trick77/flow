@@ -82,6 +82,20 @@ describe("useSandboxNotice", () => {
     expect(slot()).toBeNull();
   });
 
+  it("keeps saying running while idle news (a step's text) comes after it", () => {
+    vi.useFakeTimers();
+    const { again } = mount({ state: "warm", busy: true, step: "env" });
+    again({ state: "warm", step: "env" });
+    expect(slot()).toHaveTextContent(enShell.sandboxChipWarm);
+    act(() => vi.advanceTimersByTime(NOTICE_MS / 2));
+    again({ state: "warm" });
+    expect(slot()).toHaveTextContent(enShell.sandboxChipWarm);
+    act(() => vi.advanceTimersByTime(NOTICE_MS / 2 - 1));
+    expect(slot()).toHaveTextContent(enShell.sandboxChipWarm);
+    act(() => vi.advanceTimersByTime(1));
+    expect(slot()).toBeNull();
+  });
+
   it("shows nothing for a sandbox running idle on load", () => {
     mount({ state: "warm" });
     expect(toasts()).toHaveLength(0);
@@ -118,7 +132,7 @@ describe("useSandboxNotice", () => {
       "POST /api/sandbox/start",
     ]);
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(en.actionFailed);
+    expect(alert).toHaveTextContent(resources.en.notify.actionFailed);
     expect(alert).toHaveTextContent(resources.en.errors.sandbox_busy);
     // The start is over: Start again.
     expect(
@@ -128,7 +142,11 @@ describe("useSandboxNotice", () => {
 
   it("stays away once dismissed until the state changes", () => {
     const { again } = mount({ state: "stopped" });
-    fireEvent.click(within(slot()!).getByRole("button", { name: en.dismiss }));
+    fireEvent.click(
+      within(slot()!).getByRole("button", {
+        name: resources.en.notify.dismiss,
+      }),
+    );
     expect(slot()).toBeNull();
     again({ state: "stopped" });
     expect(slot()).toBeNull();

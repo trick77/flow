@@ -1558,7 +1558,7 @@ describe("App", () => {
       }),
     ).toBeInTheDocument();
     expect(server.calls).toContain("DELETE /api/sessions/s2");
-    expect(screen.queryByRole("button", { name: en.sidebar.undo })).toBeNull();
+    expect(screen.queryByRole("button", { name: en.notify.undo })).toBeNull();
     await screen.findByText(en.projects.archivedEmpty);
     expect(archivedGets).toBe(1);
     // Sent: the page reads its list again and shows it.
@@ -1679,7 +1679,7 @@ describe("App", () => {
     expect(screen.getByLabelText(en.composer.placeholder)).toHaveValue(
       "half a message",
     );
-    fireEvent.click(screen.getByRole("button", { name: en.sidebar.undo }));
+    fireEvent.click(screen.getByRole("button", { name: en.notify.undo }));
     // The same view: a remount would have lost the draft and the stream.
     expect(
       within(nav).getByRole("button", { name: /Persist the sidebar width/ }),
@@ -1976,7 +1976,7 @@ describe("App", () => {
     await act(async () => {
       fireEvent.click(
         within(notice(en.sidebar.noticeArchived)).getByRole("button", {
-          name: en.sidebar.dismiss,
+          name: en.notify.dismiss,
         }),
       );
     });
@@ -2033,7 +2033,7 @@ describe("App", () => {
     expect(
       within(sessionList()).queryByRole("button", { name: /Second one/ }),
     ).toBeNull();
-    expect(screen.getByRole("button", { name: en.sidebar.undo })).toBeVisible();
+    expect(screen.getByRole("button", { name: en.notify.undo })).toBeVisible();
     // Sent with drop once it is flushed (the archived page sends it at once).
     await act(async () => {
       fireEvent.click(
@@ -2274,7 +2274,7 @@ describe("App", () => {
       }),
     ).toBeInTheDocument();
     fireEvent.click(
-      within(alert).getByRole("button", { name: en.sidebar.dismiss }),
+      within(alert).getByRole("button", { name: en.notify.dismiss }),
     );
     expect(document.querySelector(".sb-toast")).toBeNull();
   });
@@ -2866,7 +2866,7 @@ describe("App notifications", () => {
     expect(
       within(list).queryByRole("button", { name: /Third one/ }),
     ).toBeNull();
-    expect(screen.getByRole("button", { name: en.sidebar.undo })).toBeVisible();
+    expect(screen.getByRole("button", { name: en.notify.undo })).toBeVisible();
     act(() => workerMessage({ type: "flow:navigate", url: "/?session=s3" }));
     expect(
       await screen.findByRole("heading", { level: 2, name: "Third one" }),

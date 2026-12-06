@@ -165,7 +165,7 @@ export function AddProject({
       const f = fieldError(err);
       if ("code" in f) {
         show("project-create", {
-          title: t("actionFailed", { ns: "sidebar" }),
+          title: t("actionFailed", { ns: "notify" }),
           body: t(f.code, { ns: "errors" }),
           icon: "alert",
           error: true,

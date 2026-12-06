@@ -13,9 +13,10 @@ import { resources } from "../i18n/resources";
 import { AccountContext } from "../shell/AuthGate";
 import { RECAP_CARD_DELAY } from "./RecapCard";
 import { Sidebar } from "./Sidebar";
-import { Notifications, resetNotices, type Notice } from "../notify";
+import { Notifications, resetNotices, show, type Notice } from "../notify";
 
 const en = resources.en.sidebar;
+const enNotify = resources.en.notify;
 
 const NOW = new Date("2026-11-27T14:00:00Z");
 const ago = (min: number) =>
@@ -1143,12 +1144,16 @@ describe("Sidebar", () => {
 
   // Live keeps the sessions and the toast as the app does: an action takes
   // the row out (archive) and leaves a notice, with or without an Undo.
+  // checked: an archive leaves only after a later check answers, as the
+  // app's does.
   function Live({
     withUndo,
     drawer = false,
+    checked = false,
   }: {
     withUndo: boolean;
     drawer?: boolean;
+    checked?: boolean;
   }) {
     const [list, setList] = useState(sessions);
     const [notice, setNotice] = useState<Notice | null>(null);
@@ -1180,7 +1185,9 @@ describe("Sidebar", () => {
           error={null}
           onPin={(id) => leave(id)}
           onSettle={(id) => leave(id)}
-          onArchive={(id) => leave(id)}
+          onArchive={(id) =>
+            checked ? void Promise.resolve().then(() => leave(id)) : leave(id)
+          }
           narrow={drawer}
           drawerOpen={drawer}
         />
@@ -1195,6 +1202,31 @@ describe("Sidebar", () => {
     );
   }
 
+  it("focuses the row's Undo, not another notice's action, after a keyboard archive", async () => {
+    // A sandbox notice with an action is up first, above the row's.
+    act(() =>
+      show("sandbox", {
+        title: "Sandbox stopped",
+        body: "",
+        icon: "box",
+        actions: [{ label: "Start", run: vi.fn() }],
+      }),
+    );
+    render(<Live withUndo checked />);
+    const archive = within(
+      screen.getByRole("button", { name: /Tidy seen/ })
+        .parentElement as HTMLElement,
+    ).getByRole("button", { name: en.archiveRow });
+    archive.focus();
+    fireEvent.keyDown(archive, { key: "Enter" });
+    fireEvent.click(archive);
+    // The check answers later: the row goes, its notice comes.
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: /Tidy seen/ })).toBeNull();
+    expect(screen.getByRole("button", { name: enNotify.undo })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Start" })).not.toHaveFocus();
+  });
+
   it("moves focus to the toast's Undo after a row's action, else to the nearest row", () => {
     render(<Live withUndo />);
     const wrapOf = (name: RegExp) =>
@@ -1205,7 +1237,7 @@ describe("Sidebar", () => {
     archive.focus();
     fireEvent.click(archive);
     expect(screen.queryByRole("button", { name: /Tidy seen/ })).toBeNull();
-    expect(screen.getByRole("button", { name: en.undo })).toHaveFocus();
+    expect(screen.getByRole("button", { name: enNotify.undo })).toHaveFocus();
     cleanup();
 
     // No Undo: the row button now where the row was.
@@ -1235,13 +1267,15 @@ describe("Sidebar", () => {
     const archive = within(wrap).getByRole("button", { name: en.archiveRow });
     archive.focus();
     fireEvent.click(archive);
-    expect(screen.getByRole("button", { name: en.undo })).not.toHaveFocus();
+    expect(
+      screen.getByRole("button", { name: enNotify.undo }),
+    ).not.toHaveFocus();
     expect(document.activeElement).toHaveClass("srow");
     cleanup();
 
     // Focus on the toast's button goes to a row, not the body, as it leaves.
     render(<Live withUndo />);
-    const close = () => screen.getByRole("button", { name: en.dismiss });
+    const close = () => screen.getByRole("button", { name: enNotify.dismiss });
     const act = () => {
       const row = screen
         .getByRole("navigation", { name: en.listLabel })
@@ -1254,7 +1288,7 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("status")).toBeNull();
     expect(document.activeElement).toHaveClass("srow");
     act();
-    fireEvent.click(screen.getByRole("button", { name: en.undo }));
+    fireEvent.click(screen.getByRole("button", { name: enNotify.undo }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(document.activeElement).toHaveClass("srow");
   });
