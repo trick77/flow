@@ -63,7 +63,6 @@ export function Composer({
   mode,
   modeCap,
   catalog,
-  projectName,
   queue = [],
   toolSince,
   questionId,
@@ -83,9 +82,8 @@ export function Composer({
   // No turn runs, a background task still does: stop ends it. A message
   // sent meanwhile is sent, not queued.
   background?: boolean;
-  // projectName names the project in the note under the box.
-  projectName?: string;
-  // The session's agent, model, effort and permission mode: pickers in the bar.
+  // The session's agent, model, effort and permission mode: pickers in the
+  // row under the box.
   provider?: Provider;
   // An orchestrator's model and effort are fixed by its role.
   role?: SessionRole;
@@ -436,21 +434,6 @@ export function Composer({
         )}
         {drop.dragging && <DropOverlay />}
         <div className="comp-bar">
-          {provider && model && mode && (
-            <SessionPickers
-              sessionId={sessionId}
-              provider={provider}
-              role={role}
-              model={model}
-              effort={effort}
-              mode={mode}
-              modeCap={modeCap}
-              catalog={catalog}
-              turnRunning={running}
-              onUpdated={onUpdated}
-              onError={setSettingsError}
-            />
-          )}
           {attachPicker.input}
           <ComposerActions
             disabled={busy}
@@ -519,6 +502,23 @@ export function Composer({
           </button>
         </div>
       </form>
+      {provider && model && mode && (
+        <div className="comp-under">
+          <SessionPickers
+            sessionId={sessionId}
+            provider={provider}
+            role={role}
+            model={model}
+            effort={effort}
+            mode={mode}
+            modeCap={modeCap}
+            catalog={catalog}
+            turnRunning={running}
+            onUpdated={onUpdated}
+            onError={setSettingsError}
+          />
+        </div>
+      )}
       {firstPending && (
         <p className="comp-note" role="status">
           {t("firstSending")}
@@ -539,9 +539,6 @@ export function Composer({
         <p className="comp-error" role="alert">
           {t("settingsFailed")} {t(settingsError, { ns: "errors" })}
         </p>
-      )}
-      {projectName && (
-        <p className="comp-note">{t("runsIn", { project: projectName })}</p>
       )}
     </div>
   );

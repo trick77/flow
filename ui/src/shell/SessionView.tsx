@@ -1193,7 +1193,6 @@ export function SessionView({
                     mode={session.mode}
                     modeCap={session.modeCap}
                     catalog={catalog}
-                    projectName={projectName}
                     queue={folded.queue}
                     toolSince={oldestCommandStart(folded.runningTools)}
                     questionId={folded.pendingQuestion?.request.requestId}

@@ -5,6 +5,15 @@
   position: relative;
   min-width: 0;
 }
+/* A running session's pickers, in a row under the composer. The inset lines
+   the picker text up with the "+" inside the box. */
+.comp-under {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 6px 0;
+}
 .picker {
   display: inline-flex;
   align-items: center;
@@ -611,6 +620,19 @@ button.picker:disabled:hover {
     position: static;
   }
   .comp-bar .pop.up {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+  }
+  /* The pickers' menus span the row, like the bar's. */
+  .comp-under {
+    position: relative;
+  }
+  .comp-under .pick-wrap {
+    position: static;
+  }
+  .comp-under .pop.up {
     left: 8px;
     right: 8px;
     width: auto;

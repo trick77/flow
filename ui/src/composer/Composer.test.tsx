@@ -349,10 +349,8 @@ describe("Composer", () => {
         provider="claude"
         model="claude-opus-5-5"
         mode="accept_edits"
-        projectName="riptide"
       />,
     );
-    expect(screen.getByText("Runs in riptide")).toBeInTheDocument();
     expect(
       screen.getByRole("img", { name: "Model: Claude Code, claude-opus-5-5" }),
     ).toBeInTheDocument();
@@ -419,6 +417,46 @@ describe("Composer", () => {
         name: "Model: Claude Code, Opus 5.5, effort: Extra high",
       }),
     ).toHaveTextContent("Opus 5.5Extra high");
+  });
+
+  it("puts the pickers in a row under the box, out of its bar", () => {
+    const { container } = render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        provider="claude"
+        model="claude-opus-5-5"
+        mode="ask"
+        catalog={{
+          providers: [
+            {
+              provider: "claude",
+              available: true,
+              models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
+              efforts: ["high"],
+            },
+          ],
+          modes: ["ask", "plan"],
+        }}
+      />,
+    );
+    const form = container.querySelector("form.composer");
+    const under = container.querySelector(".comp-under");
+    expect(form?.nextElementSibling).toBe(under);
+    for (const name of [/^Model:/, /^Permission mode:/]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.closest(".comp-under")).toBe(under);
+      expect(button.closest(".comp-bar")).toBeNull();
+    }
+    expect(screen.queryByText(/Runs in/)).toBeNull();
+    expect(
+      screen.getByPlaceholderText("Describe a task or ask a question"),
+    ).toBeInTheDocument();
+  });
+
+  it("renders no picker row without a session's settings", () => {
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    expect(container.querySelector(".comp-under")).toBeNull();
   });
 
   it("answers the waiting question instead of sending a message", async () => {
