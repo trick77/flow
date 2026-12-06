@@ -1083,6 +1083,10 @@ textarea.input.prose {
 .arch-row + .arch-row {
   border-top: 1px solid var(--color-border);
 }
+/* The row the search opened the page at. */
+.arch-row.hit {
+  box-shadow: inset 3px 0 0 var(--color-accent-strong);
+}
 .arch-proj,
 .arch-branch {
   display: flex;

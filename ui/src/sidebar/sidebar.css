@@ -950,6 +950,14 @@ button.sb-prow:hover {
   min-height: 2.25rem;
   font-size: 0.75rem;
 }
+.pal-at {
+  color: var(--color-muted-2);
+  white-space: nowrap;
+}
+.pal-more .pal-title {
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
 .pal mark {
   background: none;
   color: var(--color-accent-strong);
@@ -958,7 +966,8 @@ button.sb-prow:hover {
   .pal-scrim {
     padding-top: 8vh;
   }
-  .pal-right .status {
+  .pal-right .status,
+  .pal-at {
     display: none;
   }
 }

@@ -95,6 +95,14 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // list again when one has been sent.
   const [flushedRev, setFlushedRev] = useState(0);
   const [view, setView] = useState<View>("session");
+  // How the archived page opens: from the search with its query and the
+  // chosen session. n counts the searches' openings: each starts the page
+  // anew; a plain one keeps a page already open as it is.
+  const [archivedOpen, setArchivedOpen] = useState<{
+    n: number;
+    query?: string;
+    id?: string;
+  }>({ n: 0 });
   // New session mounts on first open and then stays mounted, hidden under
   // the other views: its draft and a start under way survive a look
   // elsewhere. A new key after a start begins the next one empty.
@@ -526,9 +534,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onCloseDrawer={closeDrawer}
             onOpenSettings={() => setView("settings")}
             onOpenProjects={() => setView("projects")}
-            onOpenArchived={() => {
+            onOpenArchived={(target) => {
               // The page shows at once; an archive still waiting for its undo
               // is sent now, and the page reads its list again once it is.
+              setArchivedOpen((cur) =>
+                target ? { n: cur.n + 1, ...target } : { n: cur.n },
+              );
               setView("archived");
               void actions.flush().then((sent) => {
                 if (sent) setFlushedRev((r) => r + 1);
@@ -598,6 +609,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
           {view === "archived" && (
             <ViewBoundary nav={nav}>
               <ArchivedPage
+                key={archivedOpen.n}
+                initialQuery={archivedOpen.query}
+                focusId={archivedOpen.id}
                 projects={projects}
                 rev={removedRev + flushedRev}
                 nav={nav}

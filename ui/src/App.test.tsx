@@ -1417,6 +1417,60 @@ describe("App", () => {
     ).toBeVisible();
   });
 
+  it("opens the archived page from the search, filtered, at the chosen session", async () => {
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [project],
+      calls: [],
+      extra: (url) =>
+        url === "/api/sessions?archived=true"
+          ? new Response(
+              JSON.stringify({
+                items: [
+                  summary({
+                    id: "s-old",
+                    title: "Archived ledger",
+                    archivedAt: "2026-11-25T10:00:00Z",
+                  }),
+                  summary({
+                    id: "s-other",
+                    title: "Archived other",
+                    archivedAt: "2026-11-26T10:00:00Z",
+                  }),
+                ],
+              }),
+            )
+          : undefined,
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Persist the sidebar width",
+    });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const box = screen.getByRole("combobox", { name: en.sidebar.search });
+    fireEvent.change(box, { target: { value: "ledger" } });
+    const [hit] = await screen.findAllByRole("option");
+    expect(hit).toHaveTextContent("Archived ledger");
+    fireEvent.click(hit);
+    const list = await screen.findByRole("list", {
+      name: en.projects.archivedTitle,
+    });
+    expect(
+      screen.getByRole("textbox", { name: en.projects.archivedFilterLabel }),
+    ).toHaveValue("ledger");
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent("Archived ledger");
+    expect(rows[0]).toHaveClass("hit");
+    // The sidebar's own entry keeps the page as it is.
+    fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
+    expect(
+      screen.getByRole("textbox", { name: en.projects.archivedFilterLabel }),
+    ).toHaveValue("ledger");
+  });
+
   const sessionList = () =>
     screen.getByRole("navigation", { name: en.sidebar.listLabel });
   // rowAction clicks a sidebar row's action (the row named by its title).

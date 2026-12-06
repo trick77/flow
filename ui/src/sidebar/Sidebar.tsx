@@ -656,7 +656,8 @@ export function Sidebar({
   onNewSession?: (projectId?: string) => void;
   onOpenProjects?: () => void;
   // The archived sessions' page: the list's last entry (not in the rail).
-  onOpenArchived?: () => void;
+  // From the search: the query as the page's filter, at the chosen session.
+  onOpenArchived?: (target?: { query: string; id?: string }) => void;
   // The server's log page: an item in the account menu (an icon in the
   // rail); logsOpen marks it as the view shown, logUnseen puts the dot on
   // it (and on the avatar).
@@ -798,8 +799,8 @@ export function Sidebar({
       />
     );
   const openArchived = onOpenArchived
-    ? () => {
-        onOpenArchived();
+    ? (target?: { query: string; id?: string }) => {
+        onOpenArchived(target);
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
@@ -1250,7 +1251,7 @@ export function Sidebar({
               <button
                 type="button"
                 className="nav-row arch"
-                onClick={openArchived}
+                onClick={() => openArchived()}
               >
                 <Icon name="archive" />
                 <span>{t("archived")}</span>
@@ -1273,6 +1274,10 @@ export function Sidebar({
             projects={projects}
             onSelect={select}
             onNewSession={startNew}
+            onOpenArchived={
+              openArchived &&
+              ((query, id) => openArchived({ query, ...(id && { id }) }))
+            }
             onClose={() => setSearching(false)}
           />,
           document.body,

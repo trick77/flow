@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Project, SessionSummary } from "../api/types.gen";
-import { formatNumber } from "../i18n/format";
+import { formatDateTime, formatNumber } from "../i18n/format";
+import { json, routeFetch } from "../test/routeFetch";
 import { SearchPalette } from "./SearchPalette";
 import { Sidebar } from "./Sidebar";
 
@@ -332,6 +333,158 @@ describe("SearchPalette", () => {
     measure.mockReturnValue(120);
     fireEvent(window, new Event("resize"));
     expect(body.style.height).toBe("120px");
+  });
+});
+
+describe("SearchPalette archived", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const gone = (
+    id: string,
+    title: string,
+    over: Partial<SessionSummary> = {},
+  ) =>
+    s(id, title, "2026-11-10T10:00:00Z", {
+      archivedAt: "2026-11-12T09:30:00Z",
+      status: "done",
+      ...over,
+    });
+
+  // Lets the archived list's answer land.
+  const settle = () => act(() => Promise.resolve());
+
+  it("lists archived matches after the sessions, before the projects, and opens the archived page at one", async () => {
+    const calls = routeFetch({
+      "GET /api/sessions": json(200, {
+        items: [
+          gone("x", "Old migration rewrite"),
+          gone("y", "Unrelated", { recap: "Moved the migration runner." }),
+        ],
+      }),
+    });
+    const onOpenArchived = vi.fn();
+    const { onClose } = palette({ onOpenArchived, onNewSession: vi.fn() });
+    await settle();
+    // Without a query the archived sessions stay out, not even asked for.
+    expect(calls).toHaveLength(0);
+    expect(options()).toHaveLength(3);
+
+    fireEvent.change(input(), { target: { value: "migration" } });
+    await settle();
+    expect(calls.map((c) => c.url)).toEqual(["/api/sessions?archived=true"]);
+    const opts = options();
+    expect(opts.map((o) => o.querySelector(".pal-title")?.textContent)).toEqual(
+      [
+        "Fix flaky migration test",
+        "Tidy imports",
+        "Old migration rewrite",
+        "Unrelated",
+      ],
+    );
+    expect(screen.getByText("Archived")).toBeInTheDocument();
+    expect(opts[2]).toHaveTextContent(
+      `Archived ${formatDateTime(new Date("2026-11-12T09:30:00Z"))}`,
+    );
+    // Found by its recap: the snippet shows it.
+    expect(opts[3].querySelector(".pal-recap")).toHaveTextContent(
+      "Moved the migration runner.",
+    );
+
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    expect(input()).toHaveAttribute("aria-activedescendant", opts[3].id);
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(onOpenArchived).toHaveBeenCalledWith("migration", "y");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("puts the projects after the archived matches", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, { items: [gone("x", "harbor notes")] }),
+    });
+    const onNewSession = vi.fn();
+    palette({ onOpenArchived: vi.fn(), onNewSession });
+    fireEvent.change(input(), { target: { value: "harbor" } });
+    await settle();
+    const titles = options().map(
+      (o) => o.querySelector(".pal-title")?.textContent,
+    );
+    // The harbor session, the archived one, then the harbor project.
+    expect(titles).toEqual(["Persist sidebar width", "harbor notes", "harbor"]);
+  });
+
+  it("lists the first archived matches and one more option for the rest", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, {
+        items: Array.from({ length: 11 }, (_, i) => gone(`g${i}`, `Gone ${i}`)),
+      }),
+    });
+    const onOpenArchived = vi.fn();
+    palette({ onOpenArchived });
+    fireEvent.change(input(), { target: { value: "gone" } });
+    await settle();
+    const opts = options();
+    expect(opts).toHaveLength(9);
+    expect(opts[8]).toHaveTextContent("3 more in Archived");
+    fireEvent.click(opts[8]);
+    expect(onOpenArchived).toHaveBeenCalledWith("gone", undefined);
+  });
+
+  it("lists no archived session when the list fails", async () => {
+    const calls = routeFetch({ "GET /api/sessions": json(500, {}) });
+    palette({ onOpenArchived: vi.fn() });
+    fireEvent.change(input(), { target: { value: "zzz" } });
+    await settle();
+    expect(screen.getByText("No session matches.")).toBeInTheDocument();
+    expect(screen.queryByText("Archived")).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("asks for no archived sessions without onOpenArchived", async () => {
+    const calls = routeFetch({});
+    palette();
+    fireEvent.change(input(), { target: { value: "migration" } });
+    await settle();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("keeps the active option when the archived matches arrive", async () => {
+    let answer: (r: Response) => void = () => {};
+    routeFetch({
+      "GET /api/sessions": () =>
+        new Promise<Response>((r) => {
+          answer = r;
+        }) as unknown as Response,
+    });
+    const onNewSession = vi.fn();
+    const onOpenArchived = vi.fn();
+    palette({ onOpenArchived, onNewSession });
+    fireEvent.change(input(), { target: { value: "harbor" } });
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    // The harbor project is active, then the archived match lands above it.
+    await act(async () => {
+      answer(json(200, { items: [gone("x", "harbor notes")] }));
+    });
+    await settle();
+    expect(options()).toHaveLength(3);
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(onNewSession).toHaveBeenCalledWith("p2");
+    expect(onOpenArchived).not.toHaveBeenCalled();
+  });
+
+  it("finds an archived session of a gone project as Other, as the archived page does", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, {
+        items: [gone("x", "Lost work", { projectId: "gone" })],
+      }),
+    });
+    palette({ onOpenArchived: vi.fn() });
+    fireEvent.change(input(), { target: { value: "other" } });
+    await settle();
+    const [hit] = options();
+    expect(hit).toHaveTextContent("Lost work");
+    expect(hit.querySelector(".pal-proj")).toHaveTextContent("Other");
   });
 });
 
