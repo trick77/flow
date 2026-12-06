@@ -417,26 +417,31 @@ func (r *systemctlRunner) ran() []Cmd {
 	return slices.Clone(r.cmds)
 }
 
-// The rootless daemon unreachable (socket missing, or a stale one nothing listens on) asks its user unit as root:
-// down with nothing starting it is nothing to remove, any other answer is an error the archive retries.
+// The rootless daemon unreachable (socket missing, a stale one nothing listens on, or one that gives no answer) asks
+// its user unit as root: down with nothing starting it is nothing to remove, any other answer is an error the archive
+// retries. A daemon that answers with an HTTP error asks no unit.
 func TestRemoveSessionContainers_rootlessDown(t *testing.T) {
 	t.Parallel()
 	dirs := []string{layout.SessionDir(testPD, "demo")}
 	wantArgs := []string{"--machine=flow@.host", "--user", "show", "docker.service", "-p", "ActiveState", "-p", "Job"}
 	for _, tc := range []struct {
 		name    string
-		stale   bool
+		sock    string // "" missing, "stale", "hangup" (accepts and closes at once), "http500"
 		out     string
 		runErr  error
 		wantErr bool
+		noQuery bool
 	}{
 		{name: "missing inactive", out: "ActiveState=inactive\nJob=\n"},
 		{name: "missing failed", out: "ActiveState=failed\nJob=\n"},
 		{name: "missing active", out: "ActiveState=active\nJob=\n", wantErr: true},
 		{name: "missing inactive job queued", out: "ActiveState=inactive\nJob=123\n", wantErr: true},
 		{name: "missing systemctl fails", runErr: errors.New("Failed to connect to bus"), wantErr: true},
-		{name: "stale inactive", stale: true, out: "ActiveState=inactive\nJob=\n"},
-		{name: "stale active", stale: true, out: "ActiveState=active\nJob=\n", wantErr: true},
+		{name: "stale inactive", sock: "stale", out: "ActiveState=inactive\nJob=\n"},
+		{name: "stale active", sock: "stale", out: "ActiveState=active\nJob=\n", wantErr: true},
+		{name: "hangup inactive", sock: "hangup", out: "ActiveState=inactive\nJob=\n"},
+		{name: "hangup active", sock: "hangup", out: "ActiveState=active\nJob=\n", wantErr: true},
+		{name: "http 500", sock: "http500", out: "ActiveState=inactive\nJob=\n", wantErr: true, noQuery: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -444,15 +449,27 @@ func TestRemoveSessionContainers_rootlessDown(t *testing.T) {
 			writeDockerUserUnit(t, root)
 			run := &systemctlRunner{out: tc.out, err: tc.runErr}
 			s := New(Options{Root: root, Run: run, Log: slog.New(slog.DiscardHandler)})
-			s.rootlessSock = filepath.Join(root, "missing.sock")
-			if tc.stale {
+			switch tc.sock {
+			case "":
+				s.rootlessSock = filepath.Join(root, "missing.sock")
+			case "stale":
 				s.rootlessSock = staleSocket(t)
+			case "hangup":
+				s.rootlessSock = hangupSocket(t)
+			case "http500":
+				s.rootlessSock = http500Socket(t)
 			}
 			err := s.removeSessionContainers(context.Background(), dirs)
 			if (err != nil) != tc.wantErr {
 				t.Errorf("err %v, want error %v", err, tc.wantErr)
 			}
 			cmds := run.ran()
+			if tc.noQuery {
+				if len(cmds) != 0 {
+					t.Errorf("ran %+v, want no unit query", cmds)
+				}
+				return
+			}
 			if len(cmds) != 1 || cmds[0].AsAgent || !slices.Equal(cmds[0].Args, wantArgs) {
 				t.Errorf("ran %+v, want one systemctl %q as root", cmds, wantArgs)
 			}
@@ -484,6 +501,53 @@ func staleSocket(t *testing.T) string {
 	if err := ln.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return sock
+}
+
+// shortSocket listens on a unix socket below a short temporary directory, closed at the test's end.
+func shortSocket(t *testing.T) (string, net.Listener) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "dk") // unix socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("unix socket: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return sock, ln
+}
+
+// hangupSocket accepts every connection and closes it at once without an answer: a transport failure that is no
+// refused dial.
+func hangupSocket(t *testing.T) string {
+	t.Helper()
+	sock, ln := shortSocket(t)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	return sock
+}
+
+// http500Socket is a daemon that answers every request with HTTP 500.
+func http500Socket(t *testing.T) string {
+	t.Helper()
+	sock, ln := shortSocket(t)
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter,
+		_ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
 	return sock
 }
 
