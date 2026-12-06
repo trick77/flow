@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -380,8 +381,15 @@ func TestRemoveSessionContainers_rootless(t *testing.T) {
 		t.Errorf("rootless removed %v, rootful %v", got, rootful.removed())
 	}
 	s.rootlessSock = filepath.Join(root, "missing.sock")
-	if err := s.removeSessionContainers(context.Background(), dirs); err != nil || len(rootful.removed()) != 0 {
+	if err := s.removeSessionContainers(context.Background(), dirs); !errors.Is(err, fs.ErrNotExist) ||
+		len(rootful.removed()) != 0 {
 		t.Errorf("socket missing: %v, rootful removed %v", err, rootful.removed())
+	}
+	// Rootful: a missing socket is no Docker in the sandbox, nothing to remove.
+	rf := New(Options{Root: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
+	rf.dockerSock = filepath.Join(root, "missing.sock")
+	if err := rf.removeSessionContainers(context.Background(), dirs); err != nil {
+		t.Errorf("rootful socket missing: %v", err)
 	}
 }
 

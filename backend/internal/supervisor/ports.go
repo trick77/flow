@@ -216,7 +216,8 @@ var (
 )
 
 // unitOfCgroup is the unit a /proc/<pid>/cgroup puts the process in: kind session, term or job with the unit's id,
-// opencode, docker (the daemon, docker-proxy, a container's scope), "" for any other (flowd, resolved, ...).
+// opencode, docker (the daemon, docker-proxy, a container's scope; on a rootless image the listener is rootlesskit in
+// the agent's user manager), "" for any other (flowd, resolved, ...).
 func unitOfCgroup(content string) (kind, id string) {
 	for line := range strings.Lines(content) {
 		line = strings.TrimSpace(line)

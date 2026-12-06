@@ -99,13 +99,21 @@ func sessionContainer(c container, dirs ...string) bool {
 }
 
 // removeSessionContainers stops and removes every Docker container of the session at dirs (sessionDirs,
-// sandbox-absolute: the paths Docker sees; sessionContainer), running or not, by ID; volumes stay. No Docker socket
-// (no Docker in the sandbox) is nothing to remove. One that cannot be removed does not keep the others: the failures
-// come back joined. Docker keeps a container's labels and mount paths after the directory is gone, so a retry finds
-// what is left.
+// sandbox-absolute: the paths Docker sees; sessionContainer), running or not, by ID; volumes stay. Without the
+// rootful daemon's socket there is no Docker in the sandbox: nothing to remove. The agent's rootless daemon has no
+// socket activation, so its socket missing means the daemon is not up yet or crashed, with the session's containers
+// possibly still on record and coming back with it (restart policies): an error, so the caller retries. One that
+// cannot be removed does not keep the others: the failures come back joined. Docker keeps a container's labels and
+// mount paths after the directory is gone, so a retry finds what is left.
 func (s *Supervisor) removeSessionContainers(ctx context.Context, dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
 	sock := s.activeDockerSock()
-	if _, err := os.Stat(sock); errors.Is(err, fs.ErrNotExist) || len(dirs) == 0 {
+	if _, err := os.Stat(sock); errors.Is(err, fs.ErrNotExist) {
+		if s.rootlessDocker() {
+			return fmt.Errorf("agent's Docker daemon not up: %w", err)
+		}
 		return nil
 	}
 	cs, err := listContainers(ctx, dockerClient(sock, 5*time.Second), true)

@@ -128,8 +128,8 @@ func TestJournalDocker(t *testing.T) {
 	if _, err := s.Journal(context.Background(), q); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := run.last(t).Args, []string{"_SYSTEMD_USER_UNIT=docker.service", "_UID=65532", "-o", "short-iso",
-		"-n", "20", "--no-pager", "-q", "--since", "2026-12-03 15:04:05 UTC", "--utc"}; !slices.Equal(got, want) {
+	if got, want := run.last(t).Args, []string{"_SYSTEMD_USER_UNIT=docker.service", "_UID=65532", "+",
+		"USER_UNIT=docker.service", "_UID=65532", "-o", "short-iso", "-n", "20", "--no-pager", "-q", "--since", "2026-12-03 15:04:05 UTC", "--utc"}; !slices.Equal(got, want) {
 		t.Errorf("rootless: %q, want %q", got, want)
 	}
 	// Every other source keeps -u on a rootless image.
