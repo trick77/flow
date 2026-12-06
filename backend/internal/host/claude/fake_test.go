@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -232,6 +233,15 @@ func (f *fake) turn(id, text string) (code int, stop bool) {
 		}
 		_, _ = os.Stderr.WriteString("last-words-marker\n")
 		return 0, true
+	case "stderr-holder": // starts a child that inherits only its stderr and outlives it, then dies mid-turn
+		c := exec.Command("/bin/sleep", "60")
+		c.Stderr = os.Stderr
+		if err := c.Start(); err != nil {
+			return 4, true
+		}
+		f.record(map[string]any{"type": "holder", "id": strconv.Itoa(c.Process.Pid)})
+		_, _ = os.Stderr.WriteString("holder-started\n")
+		return 3, true
 	case "noisy":
 		line := strings.Repeat("e", 99) + "\n"
 		for range (2 << 20) / 100 {

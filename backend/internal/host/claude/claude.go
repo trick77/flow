@@ -21,12 +21,17 @@ import (
 // Stop bounds. The sidecar's immediate shutdown interrupts a running turn and waits up to its own grace
 // (sidecar/src/session.ts interruptGraceMs, 30 s) for the turn to end before it closes Claude Code, and its SIGTERM
 // handler awaits that same shutdown; so the host waits past that grace before SIGTERM, then KillWait before SIGKILL.
-// StopLimit is the one total bound, below systemd's default stop timeout (90 s).
+// StopLimit is the bound for a sidecar that holds nothing open, below systemd's default stop timeout (90 s). A
+// process it started that holds its stdout open past the kill adds up to KillWait, one that holds its stderr open up
+// to twice StderrTailWait.
 const (
 	SidecarInterruptGrace = 30 * time.Second
 	DefaultShutdownWait   = SidecarInterruptGrace + 10*time.Second
 	DefaultKillWait       = 5 * time.Second
 	StopLimit             = DefaultShutdownWait + DefaultKillWait
+	// DefaultStderrTailWait: the sidecar's own last stderr lines are read within milliseconds, only a process
+	// holding the pipe reaches the bound.
+	DefaultStderrTailWait = time.Second
 )
 
 // Config wires an Adapter.
@@ -46,8 +51,12 @@ type Config struct {
 	Log   *slog.Logger
 	// ShutdownWait bounds the sidecar's own shutdown after a host.shutdown (DefaultShutdownWait); then SIGTERM, then
 	// after KillWait (DefaultKillWait) SIGKILL to its process group. KillWait also bounds how long the adapter waits
-	// for the rest of the output (stdout, stderr) of a sidecar that exited.
+	// for the rest of the stdout of a sidecar that exited.
 	ShutdownWait, KillWait time.Duration
+	// StderrTailWait (DefaultStderrTailWait) bounds how long the adapter waits for the stderr reader once the sidecar
+	// exited and its stdout ended; past it the process group is killed, the read end closed, and the reader waited
+	// for once more, at most StderrTailWait again.
+	StderrTailWait time.Duration
 	// StderrCap bounds the stderr bytes journalled per sidecar process (default 1 MiB).
 	StderrCap int64
 	// ShellTimeout bounds one user command of bash mode (DefaultShellTimeout).
@@ -73,6 +82,9 @@ func New(cfg Config) *Adapter {
 	}
 	if cfg.KillWait == 0 {
 		cfg.KillWait = DefaultKillWait
+	}
+	if cfg.StderrTailWait == 0 {
+		cfg.StderrTailWait = DefaultStderrTailWait
 	}
 	if cfg.StderrCap == 0 {
 		cfg.StderrCap = 1 << 20
@@ -507,25 +519,22 @@ func (a *Adapter) spawn() (*proc, error) {
 	_ = errW.Close()
 	stdin := inW
 	a.cfg.Log.Info("sidecar started", "pid", cmd.Process.Pid, "resume", st.Resume, "record", a.cfg.RecordPath != "")
-	p := &proc{cmd: cmd, stdin: stdin, stdout: outR, startID: id, session: a.cfg.Session.ID, drafts: make(chan event.EventDraft, 64),
-		exited: make(chan struct{}), quit: make(chan struct{}), inWake: make(chan struct{}, 1), log: a.cfg.Log}
+	p := &proc{cmd: cmd, stdin: stdin, stdout: outR, stderr: errR, startID: id, session: a.cfg.Session.ID, drafts: make(chan event.EventDraft, 64),
+		exited: make(chan struct{}), quit: make(chan struct{}), inWake: make(chan struct{}, 1),
+		stderrDone: make(chan struct{}), tailWait: a.cfg.StderrTailWait, log: a.cfg.Log}
 	p.queue = append(p.queue, line)
-	stderrDone := make(chan struct{})
 	go p.writeLoop()
 	go p.readLoop()
 	go func() {
 		logStderr(errR, a.cfg.StderrCap, a.cfg.Log)
-		close(stderrDone)
+		close(p.stderrDone)
 	}()
 	go func() {
 		p.waitErr = cmd.Wait()
 		close(p.exited)
-		// Its last words are still in the pipe: read them to the end, unless a process it started holds the pipe
-		// open past the bound.
-		select {
-		case <-stderrDone:
-		case <-time.After(a.cfg.KillWait):
-		}
+		// Its last words may still be in the pipe: the reader reads them to the end (reap bounds that and closes the
+		// read end when a process it started holds the pipe); then the read end is closed on every path.
+		<-p.stderrDone
 		_ = errR.Close()
 	}()
 	return p, nil
@@ -533,20 +542,25 @@ func (a *Adapter) spawn() (*proc, error) {
 
 // proc is one running sidecar.
 type proc struct {
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	stdout  *os.File
-	startID string
-	session string
-	log     *slog.Logger
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout *os.File
+	stderr *os.File // read end; reap closes it when a process the sidecar started holds the pipe
+	// tailWait bounds reap's wait for the stderr reader (Config.StderrTailWait).
+	tailWait time.Duration
+	startID  string
+	session  string
+	log      *slog.Logger
 	// shutdown: a host.shutdown went to it.
 	shutdown bool
 	drafts   chan event.EventDraft // closed at the end of stdout
 	exited   chan struct{}         // closed once it exited; waitErr is set then
 	waitErr  error
-	quit     chan struct{} // closed when nobody takes drafts any more
-	quitOnce sync.Once
-	killOnce sync.Once
+	// stderrDone is closed once the stderr reader returned (EOF, or the read end closed).
+	stderrDone chan struct{}
+	quit       chan struct{} // closed when nobody takes drafts any more
+	quitOnce   sync.Once
+	killOnce   sync.Once
 
 	mu      sync.Mutex
 	queue   [][]byte
@@ -702,8 +716,12 @@ func (p *proc) waitFor(d time.Duration, forward func(event.EventDraft)) bool {
 	}
 }
 
-// reap passes on the rest of the output and returns once the sidecar exited and its stdout ended; after wait it
-// kills the group and closes stdout (a process it started may hold the pipe open).
+// reap passes on the rest of the output and returns once the sidecar exited, its stdout ended and its stderr reader
+// returned; after wait it kills the group and closes stdout (a process it started may hold the pipe open). Then it
+// waits for the stderr reader at most the tail wait; past that (a process it started holds stderr open) it kills the
+// group, closes the read end and waits for the reader once more, at most the tail wait again (a reader stuck in a
+// blocked log sink must not hang a stop or the Run loop). Its last stderr lines are thus journalled before a stop
+// or a turn's end returns, even when the host exits right after.
 func (p *proc) reap(wait time.Duration, forward func(event.EventDraft)) {
 	defer p.quitOnce.Do(func() { close(p.quit) })
 	t := time.NewTimer(wait)
@@ -729,6 +747,23 @@ func (p *proc) reap(wait time.Duration, forward func(event.EventDraft)) {
 			}
 			_ = p.stdout.Close()
 		}
+	}
+	st := time.NewTimer(p.tailWait)
+	defer st.Stop()
+	select {
+	case <-p.stderrDone:
+		return
+	case <-st.C:
+	}
+	p.log.Warn("sidecar stderr still open, closed", "wait", p.tailWait)
+	// It exited, yet its stderr is still open: a process of its group holds it, so the group exists and its id is
+	// still its own.
+	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	_ = p.stderr.Close()
+	st.Reset(p.tailWait)
+	select {
+	case <-p.stderrDone:
+	case <-st.C:
 	}
 }
 
