@@ -19,7 +19,7 @@ import type {
 } from "../api/types.gen";
 import { sandboxDot } from "../api";
 import { formatNumber } from "../i18n/format";
-import { AgentIcon } from "../shell/AgentIcon";
+import { AgentPill } from "../shell/AgentPill";
 import { shortBranch } from "../shell/branch";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { SIDEBAR_ID } from "../shell/drawer";
@@ -271,7 +271,7 @@ function SessionRow({
           )}
         </span>
         <span className="s-right">
-          <AgentIcon provider={session.provider} role={session.role} />
+          <AgentPill provider={session.provider} role={session.role} />
         </span>
       </button>
       {handlers && (

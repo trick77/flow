@@ -23,8 +23,6 @@ export interface PickerOption<T extends string> {
   warn?: boolean;
   // A heading shown above the first option of its group.
   group?: string;
-  // Shown before the group's heading (its agent's mark).
-  groupIcon?: ReactNode;
 }
 
 // The search field of a long menu: its accessible name, its placeholder and
@@ -297,7 +295,7 @@ export function Picker<T extends string>({
   // The button's accessible name.
   label: string;
   // A heading at the top of the menu.
-  heading?: ReactNode;
+  heading?: string;
   // A line under the heading (why some options are disabled).
   note?: string;
   // The button cannot open the menu; title says why.
@@ -482,7 +480,6 @@ export function Picker<T extends string>({
                       <>
                         {i > 0 && <div className="pop-sep" role="separator" />}
                         <div className="pop-h" role="presentation">
-                          {o.groupIcon}
                           {o.group}
                         </div>
                       </>

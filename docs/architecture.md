@@ -164,7 +164,7 @@ against targeted escapes.
   continued in `auto` too when the approval names no mode, even if the owner had set another mode in between; Flow's
   own plan card always names a mode, so only an API client reaches this. The card's default for an orchestrator
   session is `auto` within the cap (else as on any session); with two offered modes the card has one continue mode and shows no picker. The new-session form offers
-  the composition as a model entry and sends its id with no effort; a session with the role shows the orchestrated mark (a hub), its
+  the composition as a model entry and sends its id with no effort; a session with the role shows the pill `OR`, its
   model and effort are not offered for change. Start check: the sidecar
   asks the running query for its agents and compares name and description with every subagent the start defined
   (Claude Code has a built-in `Explore` that a name check cannot tell from Flow's); one missing →
