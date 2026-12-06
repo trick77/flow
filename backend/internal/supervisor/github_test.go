@@ -39,6 +39,10 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "isolating git:", err)
 		os.Exit(1)
 	}
+	if os.Geteuid() == 0 {
+		// Test dirs are root's and 0700: the agent user cannot enter them, so tests take the unprivileged path.
+		unprivileged.Store(true)
+	}
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

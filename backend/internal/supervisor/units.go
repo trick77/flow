@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/trick77/flow/internal/flowdproto"
@@ -36,14 +37,35 @@ type Cmd struct {
 // ExecRunner is the Runner on the real machine.
 type ExecRunner struct{}
 
+// unprivileged makes flowd act as if it were not root. Tests only: run as root they cannot let the agent user
+// into their root-owned directories.
+var unprivileged atomic.Bool
+
+// asRoot reports whether flowd runs as root: only then does it start the agent's work as the agent user and chown
+// what it creates for it.
+func asRoot() bool { return !unprivileged.Load() && os.Geteuid() == 0 }
+
+// agentFileUID is the uid the agent's files carry: the agent's when flowd chowns them to it, else flowd's own.
+func agentFileUID() int {
+	if asRoot() {
+		return layout.AgentUID
+	}
+	return os.Geteuid()
+}
+
+// agentCredential is the credential of the agent user with the given supplementary groups.
+func agentCredential(groups []uint32) *syscall.Credential {
+	return &syscall.Credential{Uid: layout.AgentUID, Gid: layout.AgentGID, Groups: groups}
+}
+
 // Run implements Runner.
 func (ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	// The names are flowd's own (git, systemd-run, systemctl); arguments are validated names and paths.
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...) //nolint:gosec // see above
 	cmd.Dir = c.Dir
 	cmd.Env = append(os.Environ(), c.Env...)
-	if c.AsAgent && os.Geteuid() == 0 {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: layout.AgentUID, Gid: layout.AgentGID}}
+	if c.AsAgent && asRoot() {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: agentCredential(nil)}
 		cmd.Env = append(cmd.Env, "HOME="+layout.Home, "USER="+layout.AgentUser)
 	}
 	if c.Limit > 0 {

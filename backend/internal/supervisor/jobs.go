@@ -620,9 +620,8 @@ func asAgent(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	if os.Geteuid() == 0 {
-		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: layout.AgentUID, Gid: layout.AgentGID,
-			Groups: agentGroups()}
+	if asRoot() {
+		cmd.SysProcAttr.Credential = agentCredential(agentGroups())
 	}
 }
 

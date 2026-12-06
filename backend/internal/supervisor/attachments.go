@@ -115,9 +115,9 @@ func countPending(root *os.Root, id string) (n int, has bool, err error) {
 // stageAttachment writes data to the pending file of id: a new file (O_EXCL), chowned through its descriptor and
 // renamed over the name, so a reader sees the old bytes or the new.
 func stageAttachment(root *os.Root, id string, data []byte) error {
-	asRoot := os.Geteuid() == 0
+	privileged := asRoot()
 	for _, dir := range []string{attachmentsRel, pendingRel} {
-		if err := agentDirIn(root, dir, asRoot); err != nil {
+		if err := agentDirIn(root, dir, privileged); err != nil {
 			return err
 		}
 	}
@@ -128,7 +128,7 @@ func stageAttachment(root *os.Root, id string, data []byte) error {
 		return err
 	}
 	err = f.Chmod(0o640)
-	if err == nil && asRoot {
+	if err == nil && privileged {
 		err = f.Chown(layout.AgentUID, layout.AgentGID)
 	}
 	if err == nil {
@@ -148,7 +148,7 @@ func stageAttachment(root *os.Root, id string, data []byte) error {
 
 // agentDirIn makes dir below root a directory with mode 0750, the agent's when flowd is root; a link or anything
 // else at its place is refused.
-func agentDirIn(root *os.Root, dir string, asRoot bool) error {
+func agentDirIn(root *os.Root, dir string, privileged bool) error {
 	if err := root.Mkdir(dir, 0o750); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
@@ -159,7 +159,7 @@ func agentDirIn(root *os.Root, dir string, asRoot bool) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
-	if asRoot {
+	if privileged {
 		if err := root.Lchown(dir, layout.AgentUID, layout.AgentGID); err != nil {
 			return err
 		}

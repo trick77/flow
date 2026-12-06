@@ -434,7 +434,7 @@ func linkMemory(dir, memory string) (string, error) {
 		return memoryCurrent, nil
 	}
 	uid, gid := -1, -1
-	if os.Geteuid() == 0 {
+	if asRoot() {
 		uid, gid = layout.AgentUID, layout.AgentGID
 	}
 	if err := writeOwnedFile(memory, memoryLink(), 0o600, uid, gid); err != nil {
