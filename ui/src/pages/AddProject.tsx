@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError, createProject, errorCode, getConnections } from "../api";
 import type { ErrorCode, Project } from "../api/types.gen";
+import { clear, show } from "../notify";
 import { Icon } from "../shell";
 import { DeviceOutcome, DevicePanel, flowEnded } from "./DevicePanel";
 import { repoKey, repoName, rowState } from "./github";
@@ -151,6 +152,9 @@ export function AddProject({
     if (missing || busy) return;
     setBusy(true);
     setFailure(undefined);
+    // One notice slot for the create: another try takes the old failure
+    // down.
+    clear("project-create");
     createProject({
       name: name.trim(),
       repos: repos.map((r) => r.fullName),
@@ -159,7 +163,16 @@ export function AddProject({
       // added (repoClash), so what is left is a name GitHub does not know.
       // The API's detail is for logs only (openapi.json, Error).
       const f = fieldError(err);
-      setFailure(f);
+      if ("code" in f) {
+        show("project-create", {
+          title: t("actionFailed", { ns: "sidebar" }),
+          body: t(f.code, { ns: "errors" }),
+          icon: "alert",
+          error: true,
+        });
+      } else {
+        setFailure(f);
+      }
       setBusy(false);
       // The server found no connection after all: offer to connect.
       if (
@@ -312,11 +325,6 @@ export function AddProject({
             </span>
           )}
         </div>
-        {failure && "code" in failure && (
-          <p className="page-error" role="alert">
-            {t(failure.code, { ns: "errors" })}
-          </p>
-        )}
         <div className="row-inline">
           <button
             type="submit"

@@ -168,11 +168,6 @@
   flex: 0 0 auto;
   margin-left: 4px;
 }
-.dfile-err {
-  min-width: 0;
-  color: var(--color-danger);
-  font-size: 0.75rem;
-}
 .pill-del {
   background: var(--color-danger-tint);
   color: var(--color-danger);

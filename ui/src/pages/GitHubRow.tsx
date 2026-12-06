@@ -3,12 +3,12 @@ import { useTranslation } from "react-i18next";
 
 import { disconnectGitHub, errorCode, listGitHubInstallations } from "../api";
 import type {
-  ErrorCode,
   GitHubConnection,
   GitHubInstallation,
   GitHubPermissionGap,
 } from "../api/types.gen";
 import { formatDate } from "../i18n/format";
+import { clear, show } from "../notify";
 import { Icon } from "../shell";
 import { DeviceOutcome, DevicePanel, flowEnded } from "./DevicePanel";
 import { rowState, type RowState } from "./github";
@@ -139,7 +139,6 @@ export function GitHubRow({
   const state = shownState(connection, flow);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<ErrorCode>();
   const gaps = useInstallationGaps(connection);
   const gapLine = (account: string, g: GitHubPermissionGap) => {
     const key = permissionKeys[g.permission];
@@ -159,9 +158,11 @@ export function GitHubRow({
     });
   };
 
+  // One notice slot for the disconnect: another try takes the old failure
+  // down.
   const remove = () => {
+    clear("github-disconnect");
     setBusy(true);
-    setFailure(undefined);
     disconnectGitHub().then(
       () => {
         setConfirming(false);
@@ -170,16 +171,18 @@ export function GitHubRow({
         onChanged();
       },
       (err: unknown) => {
-        setFailure(errorCode(err));
+        show("github-disconnect", {
+          title: t("actionFailed", { ns: "sidebar" }),
+          body: t(errorCode(err), { ns: "errors" }),
+          icon: "alert",
+          error: true,
+        });
         setConfirming(false);
         setBusy(false);
       },
     );
   };
-  const connect = () => {
-    setFailure(undefined);
-    device.start();
-  };
+  const connect = () => device.start();
 
   const sep = t("githubSeparator");
   let description: string;
@@ -287,10 +290,7 @@ export function GitHubRow({
                 type="button"
                 className="btn sm ghost"
                 disabled={busy || starting}
-                onClick={() => {
-                  setFailure(undefined);
-                  setConfirming(true);
-                }}
+                onClick={() => setConfirming(true)}
               >
                 {t("disconnect")}
               </button>
@@ -373,11 +373,6 @@ export function GitHubRow({
             </button>
           </div>
         </div>
-      )}
-      {failure && (
-        <p className="page-error" role="alert">
-          {t(failure, { ns: "errors" })}
-        </p>
       )}
     </div>
   );

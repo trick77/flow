@@ -7,9 +7,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 
 import type { AgentCatalog, Profile, Project } from "../api/types.gen";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { resetCatalog } from "./catalog";
 import { resetStartProfile } from "./identity";
 import { NewSession } from "./NewSession";
@@ -108,6 +110,15 @@ function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status });
 }
 
+// withNotices puts the app's notices beside the form: its failures show
+// there.
+const withNotices = (node: ReactNode) => (
+  <>
+    {node}
+    <Notifications />
+  </>
+);
+
 describe("NewSession", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
@@ -125,6 +136,7 @@ describe("NewSession", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    act(() => resetNotices());
   });
 
   // ownerDefault, when set, is the owner's stored default model the profile
@@ -167,10 +179,12 @@ describe("NewSession", () => {
       onOpenProjects: vi.fn(),
     };
     const all = { projects, ...props, ...over };
-    const r = render(<NewSession {...all} />);
+    const r = render(withNotices(<NewSession {...all} />));
     let seq = 0;
     pickIn = (projectId) =>
-      r.rerender(<NewSession {...all} pick={{ projectId, seq: ++seq }} />);
+      r.rerender(
+        withNotices(<NewSession {...all} pick={{ projectId, seq: ++seq }} />),
+      );
     return props;
   }
 
@@ -183,10 +197,10 @@ describe("NewSession", () => {
       onOpenProjects: vi.fn(),
       ...over,
     };
-    const r = render(<NewSession {...props} />);
+    const r = render(withNotices(<NewSession {...props} />));
     return {
       props,
-      rerender: (p: Props) => r.rerender(<NewSession {...p} />),
+      rerender: (p: Props) => r.rerender(withNotices(<NewSession {...p} />)),
     };
   }
 
@@ -852,15 +866,20 @@ describe("NewSession", () => {
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      en.composer.startLostChecking,
+      en.errors.internal,
+    );
+    expect(screen.getByText(en.composer.startLostChecking)).toHaveAttribute(
+      "role",
+      "status",
     );
     expect(onAnswerLost).toHaveBeenCalledTimes(1);
     // No retry while the list is being reloaded.
     expect(startButton()).toBeDisabled();
     act(() => settle());
     await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        en.composer.startLost,
+      expect(screen.getByText(en.composer.startLost)).toHaveAttribute(
+        "role",
+        "status",
       ),
     );
     expect(startButton()).toBeEnabled();
@@ -1486,7 +1505,8 @@ describe("NewSession", () => {
     // A later "+" applies.
     rerender({ ...props, pick: { projectId: "p2", seq: 2 } });
     expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // The refusal was told in a notice; the form keeps no line for it.
+    expect(screen.getByRole("alert").closest(".notify-stack")).not.toBeNull();
   });
 
   it("drops a + pressed while a start runs that then succeeds", async () => {

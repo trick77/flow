@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import type { Preview } from "../api/types.gen";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { PreviewProvider, usePreviewSession } from "../preview";
 import type { PreviewItem } from "./fold";
 import { PreviewCard } from "./PreviewCard";
@@ -70,6 +71,7 @@ function inSession(item: PreviewItem) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  act(() => resetNotices());
 });
 
 describe("PreviewCard", () => {
@@ -192,15 +194,21 @@ describe("PreviewCard", () => {
     expect(screen.getByTestId("list").textContent).toBe("true");
   });
 
-  it("says a blocked tab inline", async () => {
+  it("says a blocked tab in a notice", async () => {
     serve([]);
     vi.stubGlobal(
       "open",
       vi.fn(() => null),
     );
-    render(<PreviewCard item={files(1)} sessionId={ID} />);
+    render(
+      <>
+        <PreviewCard item={files(1)} sessionId={ID} />
+        <Notifications />
+      </>,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Open docs/p0.html" }));
-    expect((await screen.findByRole("alert")).textContent).toBe(
+    const alert = await screen.findByRole("alert");
+    expect(alert.querySelector(".tx")?.textContent).toBe(
       resources.en.preview.popupBlocked,
     );
   });

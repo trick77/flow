@@ -11,8 +11,9 @@ import {
   sandboxStartable,
   type SandboxAction,
 } from "../api";
-import type { ErrorCode, Sandbox, SandboxState } from "../api/types.gen";
+import type { Sandbox, SandboxState } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
+import { clear, show } from "../notify";
 import { Icon } from "../shell";
 import { useSandboxStep } from "../shell/sandboxStep";
 import { SetupLog } from "./SetupLog";
@@ -128,7 +129,6 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
   const { t } = useTranslation("settings");
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [failed, setFailed] = useState<ErrorCode | null>(null);
   const [showLog, setShowLog] = useState(false);
   // While an operation runs, start, stop and rebuild would wait or be
   // refused with sandbox_busy: none is offered. A confirmation open when the
@@ -165,14 +165,21 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
     );
   }
 
+  // The sandbox's actions share one notice slot: another try takes the old
+  // failure down.
   const act = (action: SandboxAction) => {
+    clear("sandbox-action");
     setSending(true);
-    setFailed(null);
     setConfirm(false);
     sandboxAction(action).then(
       () => setSending(false),
       (err: unknown) => {
-        setFailed(errorCode(err));
+        show("sandbox-action", {
+          title: t("actionFailed", { ns: "sidebar" }),
+          body: t(errorCode(err), { ns: "errors" }),
+          icon: "alert",
+          error: true,
+        });
         setSending(false);
       },
     );
@@ -307,11 +314,6 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
               </button>
             </div>
           </div>
-        )}
-        {failed && (
-          <p className="page-error" role="alert">
-            {t(failed, { ns: "errors" })}
-          </p>
         )}
       </div>
     </div>

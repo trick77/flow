@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ApiToken } from "../api/types.gen";
 import { formatDate, formatDateTime } from "../i18n/format";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { ApiTokens } from "./ApiTokens";
 
 const en = resources.en.settings;
@@ -67,7 +68,12 @@ function serve(tokens: ApiToken[] | Response, answers: Response[] = []) {
 }
 
 async function renderTokens() {
-  render(<ApiTokens />);
+  render(
+    <>
+      <ApiTokens />
+      <Notifications />
+    </>,
+  );
   await act(async () => {});
 }
 
@@ -75,6 +81,7 @@ const settle = () => act(async () => {});
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  act(() => resetNotices());
 });
 
 describe("ApiTokens", () => {
@@ -193,7 +200,7 @@ describe("ApiTokens", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a refused name at the form", async () => {
+  it("marks a refused name and says why in a notice", async () => {
     serve([], [json(400, { code: "invalid_request", field: "name" })]);
     await renderTokens();
     const name = screen.getByLabelText(en.tokenName);
@@ -241,7 +248,7 @@ describe("ApiTokens", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("shows a failed revoke in the row", async () => {
+  it("says in a notice why a revoke failed", async () => {
     serve([used], [json(500, { code: "internal" })]);
     await renderTokens();
     const row = screen.getByRole("group", { name: "log-reader" });
@@ -252,7 +259,7 @@ describe("ApiTokens", () => {
       }),
     );
     await settle();
-    expect(within(row).getByRole("alert")).toHaveTextContent(errors.internal);
+    expect(screen.getByRole("alert")).toHaveTextContent(errors.internal);
     expect(
       screen.getByRole("group", { name: "log-reader" }),
     ).toBeInTheDocument();

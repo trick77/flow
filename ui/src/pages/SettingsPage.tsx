@@ -31,6 +31,7 @@ import {
 import { refreshCatalog } from "../composer";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { NotificationsSection } from "../notifications/NotificationsSection";
+import { clear, notify, show } from "../notify";
 import { Icon, type IconName } from "../shell";
 import { ApiTokens } from "./ApiTokens";
 import { DefaultModelField } from "./DefaultModelField";
@@ -305,15 +306,15 @@ function ProfileForm({ initial }: { initial: Profile }) {
   const [name, setName] = useState(initial.gitName);
   const [email, setEmail] = useState(initial.gitEmail);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
+  // Only a field's refusal: any other failure goes to the notices.
   const [failure, setFailure] = useState<Failure>();
 
   const dirty =
     name.trim() !== saved.gitName || email.trim() !== saved.gitEmail;
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    clear("settings-profile-save");
     setBusy(true);
-    setDone(false);
     setFailure(undefined);
     updateProfile({ gitName: name, gitEmail: email }).then(
       (p) => {
@@ -321,10 +322,18 @@ function ProfileForm({ initial }: { initial: Profile }) {
         setName(p.gitName);
         setEmail(p.gitEmail);
         setBusy(false);
-        setDone(true);
+        notify({ title: t("saved"), body: "", icon: "check" });
       },
       (err: unknown) => {
-        setFailure(failureOf(err));
+        const f = failureOf(err);
+        if (f.field === "gitName" || f.field === "gitEmail") setFailure(f);
+        else
+          show("settings-profile-save", {
+            title: t("actionFailed", { ns: "sidebar" }),
+            body: t(f.code, { ns: "errors" }),
+            icon: "alert",
+            error: true,
+          });
         setBusy(false);
       },
     );
@@ -342,10 +351,7 @@ function ProfileForm({ initial }: { initial: Profile }) {
           placeholder={t("gitNamePlaceholder")}
           value={name}
           aria-invalid={failure?.field === "gitName" || undefined}
-          onChange={(e) => {
-            setName(e.target.value);
-            setDone(false);
-          }}
+          onChange={(e) => setName(e.target.value)}
         />
         {failure?.field === "gitName" && (
           <span className="err" role="alert">
@@ -364,10 +370,7 @@ function ProfileForm({ initial }: { initial: Profile }) {
           placeholder={t("gitEmailPlaceholder")}
           value={email}
           aria-invalid={failure?.field === "gitEmail" || undefined}
-          onChange={(e) => {
-            setEmail(e.target.value);
-            setDone(false);
-          }}
+          onChange={(e) => setEmail(e.target.value)}
         />
         {failure?.field === "gitEmail" && (
           <span className="err" role="alert">
@@ -375,22 +378,10 @@ function ProfileForm({ initial }: { initial: Profile }) {
           </span>
         )}
       </div>
-      {failure &&
-        failure.field !== "gitName" &&
-        failure.field !== "gitEmail" && (
-          <p className="page-error" role="alert">
-            {t(failure.code, { ns: "errors" })}
-          </p>
-        )}
       <div className="row-inline">
         <button type="submit" className="btn" disabled={busy || !dirty}>
           {busy ? t("saving") : t("save")}
         </button>
-        {done && !dirty && (
-          <span className="form-status ok" role="status">
-            {t("saved")}
-          </span>
-        )}
         {half && !dirty && (
           <span className="form-status" role="status">
             {t("identityHalf")}
@@ -557,10 +548,10 @@ function AgentForm({
   const [attribution, setAttribution] = useState(saved.claudeAttribution);
   const [repo, setRepo] = useState(saved.configRepo);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
+  // Only a refusal of the instructions or the config repository, shown at
+  // its field: any other failure goes to the notices.
   const [failure, setFailure] = useState<Failure>();
   const [syncBusy, setSyncBusy] = useState(false);
-  const [syncFailure, setSyncFailure] = useState<ErrorCode>();
 
   const bytes = instructionBytes(text);
   const over = bytes > MAX_INSTRUCTIONS;
@@ -572,15 +563,20 @@ function AgentForm({
     attribution !== saved.claudeAttribution ||
     repoDirty;
   const syncNow = () => {
+    clear("settings-sync");
     setSyncBusy(true);
-    setSyncFailure(undefined);
     syncConfigRepo().then(
       (s) => {
         onSync(s);
         setSyncBusy(false);
       },
       (err: unknown) => {
-        setSyncFailure(failureOf(err).code);
+        show("settings-sync", {
+          title: t("actionFailed", { ns: "sidebar" }),
+          body: t(errorCode(err), { ns: "errors" }),
+          icon: "alert",
+          error: true,
+        });
         setSyncBusy(false);
       },
     );
@@ -589,8 +585,8 @@ function AgentForm({
     e.preventDefault();
     // Enter in a text field submits even when Save is disabled.
     if (!dirty || busy || over) return;
+    clear("settings-agent-save");
     setBusy(true);
-    setDone(false);
     setFailure(undefined);
     // The default model only when changed here: the page read it once, and
     // a save of another field must not overwrite one set elsewhere since.
@@ -612,31 +608,26 @@ function AgentForm({
         setRepo(a.configRepo);
         if (p.configSync) onSaved(p.configSync, repoDirty);
         setBusy(false);
-        setDone(true);
+        notify({ title: t("saved"), body: "", icon: "check" });
       },
       (err: unknown) => {
-        setFailure(failureOf(err));
+        // A field with an error of its own keeps it there; any other
+        // failure goes to the notices.
+        const f = failureOf(err);
+        if (f.field === "agentInstructions" || f.field === "configRepo") {
+          setFailure(f);
+        } else {
+          show("settings-agent-save", {
+            title: t("actionFailed", { ns: "sidebar" }),
+            body: t(f.code, { ns: "errors" }),
+            icon: "alert",
+            error: true,
+          });
+        }
         setBusy(false);
       },
     );
   };
-  const edited = () => setDone(false);
-  // The default model, the language and the attribution share the error below the form: a change to any
-  // clears it, as the textarea clears its own.
-  const editedOther = () => {
-    if (
-      failure &&
-      failure.field !== "agentInstructions" &&
-      failure.field !== "configRepo"
-    ) {
-      setFailure(undefined);
-    }
-    edited();
-  };
-  // Fields with an error of their own: the shared error below the form
-  // leaves them out.
-  const ownError =
-    failure?.field === "agentInstructions" || failure?.field === "configRepo";
   return (
     <form onSubmit={submit} aria-label={t("agent")}>
       <DefaultModelField
@@ -645,10 +636,7 @@ function AgentForm({
         hint={t("defaultModelHint")}
         noneLabel={t("defaultModelNone")}
         value={model}
-        onChange={(v) => {
-          setModel(v);
-          editedOther();
-        }}
+        onChange={setModel}
       />
       <div className="field">
         <label htmlFor="agent-language">{t("agentLanguage")}</label>
@@ -657,10 +645,7 @@ function AgentForm({
           className="input select"
           value={language}
           aria-describedby="agent-language-hint"
-          onChange={(e) => {
-            setLanguage(e.target.value as AgentLanguage);
-            editedOther();
-          }}
+          onChange={(e) => setLanguage(e.target.value as AgentLanguage)}
         >
           {AGENT_LANGUAGE_VALUES.map((l) => (
             <option key={l} value={l}>
@@ -688,7 +673,6 @@ function AgentForm({
           onChange={(e) => {
             setText(e.target.value);
             if (failure?.field === "agentInstructions") setFailure(undefined);
-            edited();
           }}
         />
         <div className="field-foot">
@@ -734,7 +718,6 @@ function AgentForm({
           onChange={(e) => {
             setRepo(e.target.value);
             if (failure?.field === "configRepo") setFailure(undefined);
-            edited();
           }}
         />
         <span className="hint" id="agent-config-repo-hint">
@@ -758,21 +741,13 @@ function AgentForm({
             </button>
           </div>
         )}
-        {syncFailure && (
-          <span className="err" role="alert">
-            {t(syncFailure, { ns: "errors" })}
-          </span>
-        )}
       </div>
       <div className="field">
         <label className="check">
           <input
             type="checkbox"
             checked={attribution}
-            onChange={(e) => {
-              setAttribution(e.target.checked);
-              editedOther();
-            }}
+            onChange={(e) => setAttribution(e.target.checked)}
           />
           <span className="box" aria-hidden="true">
             <Icon name="check" />
@@ -783,20 +758,10 @@ function AgentForm({
           </span>
         </label>
       </div>
-      {failure && !ownError && (
-        <p className="page-error" role="alert">
-          {t(failure.code, { ns: "errors" })}
-        </p>
-      )}
       <div className="row-inline">
         <button type="submit" className="btn" disabled={busy || !dirty || over}>
           {busy ? t("saving") : t("save")}
         </button>
-        {done && !dirty && (
-          <span className="form-status ok" role="status">
-            {t("saved")}
-          </span>
-        )}
       </div>
     </form>
   );
@@ -846,8 +811,20 @@ function SecretRow({
   const [confirming, setConfirming] = useState(false);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+  // Only a refused value, shown below its field: any other failure goes to
+  // the notices.
   const [failure, setFailure] = useState<Failure>();
   const inputId = `secret-${kind}${provider ? `-${provider}` : ""}`;
+  // The row's store and removal share one notice slot: the next one takes
+  // the old failure down.
+  const slot = `settings-${inputId}`;
+  const failed = (code: ErrorCode) =>
+    show(slot, {
+      title: t("actionFailed", { ns: "sidebar" }),
+      body: t(code, { ns: "errors" }),
+      icon: "alert",
+      error: true,
+    });
 
   const close = () => {
     setEditing(false);
@@ -855,6 +832,7 @@ function SecretRow({
   };
   const store = (e: FormEvent) => {
     e.preventDefault();
+    clear(slot);
     setBusy(true);
     setFailure(undefined);
     createApiKey({ kind, provider, value }).then(
@@ -867,13 +845,16 @@ function SecretRow({
         setBusy(false);
       },
       (err: unknown) => {
-        setFailure(failureOf(err));
+        const f = failureOf(err);
+        if (f.field === "value") setFailure(f);
+        else failed(f.code);
         setBusy(false);
       },
     );
   };
   const remove = () => {
     if (!stored) return;
+    clear(slot);
     setBusy(true);
     setFailure(undefined);
     deleteApiKey(stored.id).then(
@@ -883,7 +864,7 @@ function SecretRow({
         setBusy(false);
       },
       (err: unknown) => {
-        setFailure({ code: errorCode(err) });
+        failed(errorCode(err));
         setConfirming(false);
         setBusy(false);
       },
@@ -1000,9 +981,7 @@ function SecretRow({
       )}
       {failure && (
         <p className="page-error" role="alert">
-          {failure.field === "value"
-            ? t("invalidSecret", { max: formatNumber(MAX_SECRET) })
-            : t(failure.code, { ns: "errors" })}
+          {t("invalidSecret", { max: formatNumber(MAX_SECRET) })}
         </p>
       )}
     </div>

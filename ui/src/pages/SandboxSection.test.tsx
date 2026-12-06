@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Sandbox } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { json, routeFetch } from "../test/routeFetch";
 import { SandboxSection } from "./SandboxSection";
 
@@ -29,7 +30,10 @@ const withLines = () =>
 const empty = () =>
   json(200, { state: "setup", lines: [], run: "e3b0c44298fc1c14" });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  act(() => resetNotices());
+});
 
 describe("SandboxSection", () => {
   it("shows the state, last use and flowd", () => {
@@ -132,6 +136,7 @@ describe("SandboxSection", () => {
       "POST /api/sandbox/start": json(202, { state: "warm" }),
       "POST /api/sandbox/stop": json(409, { code: "sandbox_busy" }),
     });
+    render(<Notifications />);
     const { rerender } = render(
       <SandboxSection sandbox={{ state: "stopped" }} />,
     );

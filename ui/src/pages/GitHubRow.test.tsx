@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { resources } from "../i18n/resources";
 import type { GitHubConnection } from "../api/types.gen";
+import { Notifications, resetNotices } from "../notify";
 import { GitHubRow } from "./GitHubRow";
 
 // conn is a connection on a server with a GitHub App unless said otherwise.
@@ -68,11 +69,14 @@ function renderRow(connection: Conn) {
   const onConnected = vi.fn();
   const onChanged = vi.fn();
   render(
-    <GitHubRow
-      connection={full(connection)}
-      onConnected={onConnected}
-      onChanged={onChanged}
-    />,
+    <>
+      <GitHubRow
+        connection={full(connection)}
+        onConnected={onConnected}
+        onChanged={onChanged}
+      />
+      <Notifications />
+    </>,
   );
   return {
     row: screen.getByRole("group", { name: en.github }),
@@ -91,6 +95,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  act(() => resetNotices());
   vi.useRealTimers();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(navigator, "clipboard");
@@ -500,9 +505,7 @@ describe("GitHubRow disconnect", () => {
         }),
       );
     });
-    expect(within(row).getByRole("alert")).toHaveTextContent(
-      errors.not_implemented,
-    );
+    expect(screen.getByRole("alert")).toHaveTextContent(errors.not_implemented);
     expect(onChanged).not.toHaveBeenCalled();
   });
 });

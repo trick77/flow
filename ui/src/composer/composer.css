@@ -205,9 +205,6 @@ button.picker:disabled:hover .prov-cc {
   width: 12px;
   height: 12px;
 }
-.queue .queue-error {
-  margin: 0;
-}
 /* Interrupt & send asks first under its bubble; the .queue gap spaces it. */
 .queue .confirm.queue-confirm {
   align-self: flex-end;

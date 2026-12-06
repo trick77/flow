@@ -21,6 +21,7 @@ import type {
 } from "../api/types.gen";
 import type { ContextUsage } from "../contract/events.gen";
 import { formatCompact, formatNumber } from "../i18n/format";
+import { clear, show } from "../notify";
 import { Icon } from "../shell/Icon";
 import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
@@ -51,7 +52,7 @@ export type SendOutcome =
 // Images dropped, pasted or picked go with the next message (not with a
 // shell command or an answer): uploaded on send, then referenced by it.
 // initialDraft is the first message of a session just started with images
-// that the app could not send: it shows in the box with its error.
+// that the app could not send: it shows in the box, its error in a notice.
 export function Composer({
   sessionId,
   running,
@@ -114,7 +115,7 @@ export function Composer({
     outcome: Promise<SendOutcome>,
   ) => boolean;
   // A message of this session whose send failed after the composer that
-  // sent it was gone. Taken (text into the box, its error shown, then
+  // sent it was gone. Taken (text into the box, its error in a notice, then
   // onFailedTaken) only into an empty, idle box in plain mode; until then
   // it waits.
   failedSend?: { messageId: string; text: string; error: ErrorCode };
@@ -132,8 +133,21 @@ export function Composer({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [error, setError] = useState<ErrorCode | null>(null);
-  const [settingsError, setSettingsError] = useState<ErrorCode | null>(null);
+  // One notice slot per action: a new attempt takes its old failure down.
+  const sendSlot = `composer-send-${sessionId}`;
+  const stopSlot = `composer-stop-${sessionId}`;
+  const settingsSlot = `composer-settings-${sessionId}`;
+  // tell puts a failure up as the action's notice; fail with the code's
+  // sentence.
+  const tell = (slot: string, body: string) =>
+    show(slot, {
+      title: t("actionFailed", { ns: "sidebar" }),
+      body,
+      icon: "alert",
+      error: true,
+    });
+  const fail = (slot: string, code: ErrorCode) =>
+    tell(slot, t(code, { ns: "errors" }));
   // One client id per draft: a retry after a lost answer reuses it, so the
   // server acknowledges it as a duplicate instead of sending the message twice.
   // It is renewed after a send succeeds and whenever the text changes.
@@ -157,7 +171,10 @@ export function Composer({
   // A failed send taken into the box; the parent hears of it once. A first
   // message still being sent, or failed and not loaded yet, goes first: it
   // takes the box, the failed send waits for it to be empty again.
-  const [taken, setTaken] = useState<{ messageId: string } | null>(null);
+  const [taken, setTaken] = useState<{
+    messageId: string;
+    error?: ErrorCode;
+  } | null>(null);
   const told = useRef<object | null>(null);
   if (
     failedSend &&
@@ -169,13 +186,13 @@ export function Composer({
     !bashOn &&
     !questionId
   ) {
-    setTaken({ messageId: failedSend.messageId });
+    setTaken({ messageId: failedSend.messageId, error: failedSend.error });
     setText(failedSend.text);
-    setError(failedSend.error);
   }
   useEffect(() => {
     if (taken === null || told.current === taken) return;
     told.current = taken;
+    if (taken.error !== undefined) fail(sendSlot, taken.error);
     // A retry of the same text is the same message.
     draftId.current = taken.messageId;
     draftShell.current = false;
@@ -215,6 +232,21 @@ export function Composer({
   // Images go only with a message: a shell command or an answer carries
   // none. Images attached before a switch stay, but block the send.
   const attach = useAttachments();
+  // A rejected image is told once, in a notice; the same one again is told
+  // again. Another set of images takes it down.
+  const attachSlot = `composer-attach-${sessionId}`;
+  const attachError = attach.error;
+  const dismissAttachError = attach.dismissError;
+  useEffect(() => {
+    if (attachError === null) return;
+    show(attachSlot, {
+      title: t("actionFailed", { ns: "sidebar" }),
+      body: t(attachError),
+      icon: "alert",
+      error: true,
+    });
+    dismissAttachError();
+  }, [attachError, attachSlot, dismissAttachError, t]);
   const attachOn = !bash && !questionId;
   const stranded = attach.items.length > 0 && !attachOn;
   // busy: a send runs, or the first message is still being sent.
@@ -224,6 +256,7 @@ export function Composer({
   // Another set of images is another message.
   const addFiles = (files: File[]) => {
     if (!canAttach || files.length === 0) return;
+    clear(attachSlot);
     renewDraft();
     void attach.add(files);
   };
@@ -235,8 +268,8 @@ export function Composer({
   const send = () => {
     const body = text.trim();
     if (body === "" || busy || attach.busy || stranded) return;
+    clear(sendSlot);
     setSending(true);
-    setError(null);
     const shell = bash;
     if (draftShell.current !== shell) draftId.current = null;
     draftShell.current = shell;
@@ -266,7 +299,7 @@ export function Composer({
           const error = errorCode(err);
           if (alive.current) {
             setText(draft);
-            setError(error);
+            fail(sendSlot, error);
           }
           return { ok: false, error, returned: alive.current };
         },
@@ -302,7 +335,7 @@ export function Composer({
         // A command sent leaves bash mode, as in the CLI.
         if (shell) switchBash(false);
       })
-      .catch((err: unknown) => setError(errorCode(err)))
+      .catch((err: unknown) => fail(sendSlot, errorCode(err)))
       .finally(() => setSending(false));
   };
 
@@ -319,7 +352,7 @@ export function Composer({
     setBashOn(false);
     setText(d.text);
     attach.reset(d.items);
-    setError(d.error);
+    fail(sendSlot, d.error);
   };
   useEffect(() => {
     if (!initialDraft || loaded.current === initialDraft) return;
@@ -329,13 +362,13 @@ export function Composer({
   });
 
   const stop = () => {
+    clear(stopSlot);
     setStopping(true);
-    setError(null);
     interruptTurn(
       sessionId,
       shellStop ? { shells: true } : { background: !running && background },
     )
-      .catch((err: unknown) => setError(errorCode(err)))
+      .catch((err: unknown) => fail(stopSlot, errorCode(err)))
       .finally(() => setStopping(false));
   };
 
@@ -515,7 +548,14 @@ export function Composer({
             catalog={catalog}
             turnRunning={running}
             onUpdated={onUpdated}
-            onError={setSettingsError}
+            onError={(code) => {
+              if (code === null) clear(settingsSlot);
+              else
+                tell(
+                  settingsSlot,
+                  `${t("settingsFailed")} ${t(code, { ns: "errors" })}`,
+                );
+            }}
           />
         </div>
       )}
@@ -525,21 +565,6 @@ export function Composer({
         </p>
       )}
       {stranded && <p className="comp-error">{t("attachStranded")}</p>}
-      {attach.error && (
-        <p className="comp-error" role="alert">
-          {t(attach.error)}
-        </p>
-      )}
-      {error && (
-        <p className="comp-error" role="alert">
-          {t(error, { ns: "errors" })}
-        </p>
-      )}
-      {settingsError && (
-        <p className="comp-error" role="alert">
-          {t("settingsFailed")} {t(settingsError, { ns: "errors" })}
-        </p>
-      )}
     </div>
   );
 }

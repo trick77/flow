@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { PreviewProvider } from "../preview";
 
 import { Markdown, parseBlocks } from "./Markdown";
@@ -153,7 +154,12 @@ describe("Markdown addresses", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    act(() => resetNotices());
   });
+
+  // told is the body of the error notice a failed open put up.
+  const told = async () =>
+    (await screen.findByRole("alert")).querySelector(".tx")?.textContent;
 
   it("links a bare address, its punctuation left out", () => {
     const el = html("See https://example.com/a?b=1. Then (http://x.example).");
@@ -293,13 +299,12 @@ describe("Markdown addresses", () => {
     const { container } = render(
       <PreviewProvider sessionId={ID} enabled={false}>
         <Markdown text={`Open ${url}`} />
+        <Notifications />
       </PreviewProvider>,
     );
     const link = container.querySelector("a");
     fireEvent.click(link!);
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      resources.en.preview.popupBlocked,
-    );
+    expect(await told()).toBe(resources.en.preview.popupBlocked);
     expect(link?.getAttribute("href")).toBe(url);
   });
 
@@ -320,10 +325,11 @@ describe("Markdown addresses", () => {
     const { container } = render(
       <PreviewProvider sessionId={ID} enabled={false}>
         <Markdown text={`Open ${host(5173)}/`} />
+        <Notifications />
       </PreviewProvider>,
     );
     fireEvent.click(container.querySelector("a")!);
-    expect((await screen.findByRole("alert")).textContent).toBe(
+    expect(await told()).toBe(
       `${resources.en.preview.openFailed} ${resources.en.errors.not_found}`,
     );
     expect(tab.close).toHaveBeenCalled();

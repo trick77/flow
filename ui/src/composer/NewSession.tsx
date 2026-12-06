@@ -19,6 +19,7 @@ import type {
   Project,
   Session,
 } from "../api/types.gen";
+import { clear, show } from "../notify";
 import { AgentPill, useAgentName } from "../shell/AgentPill";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
@@ -49,6 +50,11 @@ import { Picker, type PickerOption } from "./Picker";
 import { useStartProfile } from "./identity";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
+
+// The form's notice slots: a new start or another set of images takes the
+// old failure down.
+const START_SLOT = "new-session-start";
+const ATTACH_SLOT = "new-session-attach";
 
 // NewSession starts a session: the project, its repositories (all picked at
 // first), the model, the effort, the permission mode and the first message.
@@ -131,14 +137,29 @@ export function NewSession({
   const [pending, setPending] = useState<Echo | null>(null);
   // checking: the answer was lost and the session list is being reloaded.
   const [checking, setChecking] = useState(false);
-  const [error, setError] = useState<ErrorCode | null>(null);
   const [lost, setLost] = useState(false);
   const draftId = useRef<string | null>(null);
   // Images go with the first message, uploaded once the session exists.
   const attach = useAttachments();
-  // Another set of images is another draft.
+  // A rejected image is told once, in a notice; the same one again is told
+  // again.
+  const attachError = attach.error;
+  const dismissAttachError = attach.dismissError;
+  useEffect(() => {
+    if (attachError === null) return;
+    show(ATTACH_SLOT, {
+      title: t("actionFailed", { ns: "sidebar" }),
+      body: t(attachError),
+      icon: "alert",
+      error: true,
+    });
+    dismissAttachError();
+  }, [attachError, dismissAttachError, t]);
+  // Another set of images is another draft, and takes an old rejection
+  // down.
   const addFiles = (files: File[]) => {
     if (busy || files.length === 0) return;
+    clear(ATTACH_SLOT);
     draftId.current = null;
     void attach.add(files);
   };
@@ -161,7 +182,6 @@ export function NewSession({
     setPickSeen(pick.seq);
     if (!busy) {
       setProjectId(pick.projectId);
-      setError(null);
       setLost(false);
       setPicks((n) => n + 1);
     }
@@ -279,8 +299,8 @@ export function NewSession({
   const start = () => {
     const body = text.trim();
     if (!ready || !project || !choice || !sentMode || body === "") return;
+    clear(START_SLOT);
     setBusy(true);
-    setError(null);
     setLost(false);
     // One client id per draft, kept across retries: the server makes one
     // session per message.clientId, so a retry after a lost answer does not
@@ -349,7 +369,12 @@ export function NewSession({
         onCreated(session, echo, draft);
       },
       (err: unknown) => {
-        setError(errorCode(err));
+        show(START_SLOT, {
+          title: t("actionFailed", { ns: "sidebar" }),
+          body: t(errorCode(err), { ns: "errors" }),
+          icon: "alert",
+          error: true,
+        });
         setBusy(false);
         setPending(null);
         if (!answerLost(err) || !onAnswerLost) return;
@@ -640,15 +665,9 @@ export function NewSession({
             </Picker>
           )}
         </div>
-        {attach.error && (
-          <p className="comp-error" role="alert">
-            {t(attach.error)}
-          </p>
-        )}
-        {error && (
-          <p className="comp-error" role="alert">
-            {t(error, { ns: "errors" })}
-            {lost && <> {checking ? t("startLostChecking") : t("startLost")}</>}
+        {lost && (
+          <p className="comp-note" role="status">
+            {checking ? t("startLostChecking") : t("startLost")}
           </p>
         )}
       </>
