@@ -82,6 +82,17 @@ type Store interface {
 	// Delete removes a session and its worktree rows: only for a creation that failed before the session was
 	// usable.
 	Delete(ctx context.Context, id string) error
+	// RecapDue lists the sessions with a finished turn that no recap entry covers yet (turn_end_seq > recap_seq) and
+	// no turn running (turn_started_at IS NULL), archived ones included: an archived session at once, any other only
+	// when its last activity is not after quietBefore. Longest quiet first.
+	RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, error)
+	// AddRecap moves a session's recap cursor from after to to and, in the same transaction, appends an entry
+	// covering (after, to] when entry is not "" and replaces the recap when recap is not "" (recap_at = now). It
+	// applies only while the cursor still is after (applied false otherwise, nothing written): two runs on the same
+	// delta write once. It works on an archived session too.
+	AddRecap(ctx context.Context, id string, after, to int64, entry, recap string) (applied bool, err error)
+	// RecapEntries lists a session's recap entries, oldest first.
+	RecapEntries(ctx context.Context, sessionID string) ([]RecapEntry, error)
 	Worktrees(ctx context.Context, sessionID string) ([]Worktree, error)
 	UpdateWorktree(ctx context.Context, w Worktree) error
 }

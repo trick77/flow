@@ -2,7 +2,7 @@
 
 # Database schema
 
-27 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+28 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -658,6 +658,29 @@ Checks:
 
 - `CHECK (state IN ('none', 'setup', 'warm', 'stopping', 'stopped', 'failed'))`
 
+## session_recap_entries
+
+Go types:
+
+- `sessions.RecapEntry` (internal/sessions): RecapEntry is one stage of a session in a few sentences, written once and never changed; the entries of a session, oldest first, are what its recap is derived from.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER | no |  | 1 |
+| `session_id` | TEXT | no |  |  |
+| `from_seq` | INTEGER | no |  |  |
+| `to_seq` | INTEGER | no |  |  |
+| `text` | TEXT | no |  |  |
+| `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+Foreign keys:
+
+- `session_id` → `sessions` (`id`), on delete CASCADE
+
+Indexes:
+
+- `session_recap_entries_session` (`session_id`, `to_seq`)
+
 ## session_worktrees
 
 Go types:
@@ -734,6 +757,10 @@ Go types:
 | `pinned` | INTEGER | no | `0` |  |
 | `settled_at` | TEXT | yes |  |  |
 | `unsettled_at` | TEXT | yes |  |  |
+| `recap` | TEXT | no | `''` |  |
+| `recap_seq` | INTEGER | no | `0` |  |
+| `recap_at` | TEXT | yes |  |  |
+| `turn_end_seq` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -1094,6 +1121,14 @@ erDiagram
         TEXT created_at
         TEXT updated_at
     }
+    session_recap_entries {
+        INTEGER id PK
+        TEXT session_id FK
+        INTEGER from_seq
+        INTEGER to_seq
+        TEXT text
+        TEXT created_at
+    }
     session_worktrees {
         TEXT id PK
         TEXT session_id FK
@@ -1142,8 +1177,13 @@ erDiagram
         INTEGER pinned
         TEXT settled_at
         TEXT unsettled_at
+        TEXT recap
+        INTEGER recap_seq
+        TEXT recap_at
+        INTEGER turn_end_seq
     }
     project_repos }o--|| projects : "project_id"
+    session_recap_entries }o--|| sessions : "session_id"
     session_worktrees }o--|| project_repos : "repo_id"
     session_worktrees }o--|| sessions : "session_id"
     sessions }o--o| sessions : "parent_id"

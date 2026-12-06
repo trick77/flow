@@ -28,6 +28,10 @@ type Session struct {
 	Unseen         bool
 	SeenSeq        int64
 	LastSeq        int64
+	TurnEndSeq     int64      // seq of the last mirrored turn.ended; 0: none yet
+	Recap          string     // consolidated recap of all entries; "": none yet
+	RecapSeq       int64      // the log is recapped up to this seq
+	RecapAt        *time.Time // when Recap was last written
 	TurnStartedAt  *time.Time
 	LastActivityAt time.Time
 	ArchivedAt     *time.Time
@@ -44,6 +48,19 @@ type Session struct {
 	ClientID  string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// RecapEntry is one stage of a session in a few sentences, written once and never changed; the entries of a
+// session, oldest first, are what its recap is derived from.
+//
+// Table: session_recap_entries
+type RecapEntry struct {
+	ID        int64
+	SessionID string
+	FromSeq   int64 // first log seq the entry covers
+	ToSeq     int64 // last log seq the entry covers
+	Text      string
+	CreatedAt time.Time
 }
 
 // Worktree is one repository of a session, on the session's branch, with its pull request.

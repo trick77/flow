@@ -1337,3 +1337,180 @@ func TestProjectReady_noResumeAfterAFailedArchive(t *testing.T) {
 		t.Errorf("resume flags %v, want [false false true]", resumes)
 	}
 }
+
+// turn_end_seq follows the mirrored turn.ended and never moves back; a turn cut off by a stop (no seq) leaves it.
+func TestSQL_turnEndSeq(t *testing.T) {
+	r := newRig(t)
+	s := r.svc.Store.(SQL)
+	ctx := t.Context()
+	if err := s.Create(ctx, Session{ID: "s", ProjectID: "p1", Name: "s", Provider: "claude", Model: "m", Mode: "ask",
+		Branch: "b"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name string
+		m    Mirror
+		want int64
+	}{
+		{"turn ended", Mirror{LastSeq: 7, TurnEnded: true}, 7},
+		{"older turn end", Mirror{LastSeq: 5, TurnEnded: true}, 7},
+		{"stopped turn", Mirror{Status: "failed", TurnEnded: true, Unseen: true}, 7},
+		{"no turn end", Mirror{LastSeq: 9, Status: "working"}, 7},
+	} {
+		if err := s.ApplyMirror(ctx, "s", step.m); err != nil {
+			t.Fatal(err)
+		}
+		if se, _ := s.Get(ctx, "s"); se.TurnEndSeq != step.want {
+			t.Errorf("%s: turn_end_seq %d, want %d", step.name, se.TurnEndSeq, step.want)
+		}
+	}
+}
+
+func TestSQL_recapDue(t *testing.T) {
+	r := newRig(t)
+	s := r.svc.Store.(SQL)
+	ctx := t.Context()
+	quiet := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		id      string
+		at      time.Duration // last activity relative to quiet
+		end     int64         // seq of the turn.ended, 0: none
+		start   bool          // a turn runs again
+		recap   bool          // recapped up to the turn's end
+		archive bool
+	}{
+		{id: "quiet", at: -2 * time.Hour, end: 5},
+		{id: "edge", at: 0, end: 4},
+		{id: "active", at: time.Minute, end: 5},
+		{id: "running", at: -3 * time.Hour, end: 5, start: true},
+		{id: "recapped", at: -time.Hour, end: 5, recap: true},
+		{id: "never", at: -5 * time.Hour},
+		{id: "archived", at: time.Hour, end: 5, archive: true},
+		{id: "oldest", at: -4 * time.Hour, end: 3},
+	} {
+		if err := s.Create(ctx, Session{ID: c.id, ProjectID: "p1", Name: c.id, Provider: "claude", Model: "m",
+			Mode: "ask", Branch: "b"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		m := Mirror{LastSeq: c.end, At: quiet.Add(c.at), Status: "working"}
+		if c.end > 0 {
+			m = Mirror{LastSeq: c.end, At: quiet.Add(c.at), Status: "idle", TurnEnded: true}
+		}
+		if err := s.ApplyMirror(ctx, c.id, m); err != nil {
+			t.Fatal(err)
+		}
+		if c.start {
+			if err := s.ApplyMirror(ctx, c.id, Mirror{LastSeq: c.end + 1, At: quiet.Add(c.at), Status: "working",
+				TurnStarted: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.recap {
+			if ok, err := s.AddRecap(ctx, c.id, 0, c.end, "entry", "recap"); !ok || err != nil {
+				t.Fatalf("recap %s: %v %v", c.id, ok, err)
+			}
+		}
+		if c.archive {
+			if err := s.Archive(ctx, c.id, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	due, err := s.RecapDue(ctx, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, se := range due {
+		ids = append(ids, se.ID)
+	}
+	if want := []string{"oldest", "quiet", "edge", "archived"}; !slices.Equal(ids, want) {
+		t.Errorf("due %v, want %v", ids, want)
+	}
+}
+
+func TestSQL_addRecap(t *testing.T) {
+	r := newRig(t)
+	s := r.svc.Store.(SQL)
+	ctx := t.Context()
+	if err := s.Create(ctx, Session{ID: "s", ProjectID: "p1", Name: "s", Provider: "claude", Model: "m", Mode: "ask",
+		Branch: "b"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.Get(ctx, "s")
+	var firstAt time.Time
+	for _, step := range []struct {
+		name         string
+		after, to    int64
+		entry, recap string
+		applied      bool
+		wantSeq      int64
+		wantRecap    string
+		wantEntries  int
+		archive      bool
+	}{
+		{name: "entry and recap", after: 0, to: 5, entry: "first", recap: "R1", applied: true, wantSeq: 5,
+			wantRecap: "R1", wantEntries: 1},
+		{name: "entry only", after: 5, to: 8, entry: "second", applied: true, wantSeq: 8, wantRecap: "R1",
+			wantEntries: 2},
+		{name: "cursor only", after: 8, to: 10, applied: true, wantSeq: 10, wantRecap: "R1", wantEntries: 2},
+		{name: "stale cursor", after: 5, to: 12, entry: "stale", recap: "R2", wantSeq: 10, wantRecap: "R1",
+			wantEntries: 2},
+		{name: "archived", after: 10, to: 11, entry: "third", recap: "R3", applied: true, wantSeq: 11,
+			wantRecap: "R3", wantEntries: 3, archive: true},
+	} {
+		if step.archive {
+			if err := s.Archive(ctx, "s", false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		applied, err := s.AddRecap(ctx, "s", step.after, step.to, step.entry, step.recap)
+		if err != nil || applied != step.applied {
+			t.Errorf("%s: applied %v, %v; want %v", step.name, applied, err, step.applied)
+		}
+		se, _ := s.Get(ctx, "s")
+		entries, _ := s.RecapEntries(ctx, "s")
+		if se.RecapSeq != step.wantSeq || se.Recap != step.wantRecap || len(entries) != step.wantEntries {
+			t.Errorf("%s: recap_seq %d recap %q entries %d", step.name, se.RecapSeq, se.Recap, len(entries))
+		}
+		if se.RecapAt == nil {
+			t.Fatalf("%s: no recap_at", step.name)
+		}
+		switch {
+		case firstAt.IsZero():
+			firstAt = *se.RecapAt
+		case step.recap == "" || !step.applied:
+			if !se.RecapAt.Equal(firstAt) {
+				t.Errorf("%s: recap_at moved without a recap", step.name)
+			}
+		}
+		if !se.UpdatedAt.Equal(before.UpdatedAt) || !se.LastActivityAt.Equal(before.LastActivityAt) {
+			t.Errorf("%s: a recap touched updated_at or last_activity_at", step.name)
+		}
+	}
+	entries, err := s.RecapEntries(ctx, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, fmt.Sprintf("%d-%d %s", e.FromSeq, e.ToSeq, e.Text))
+	}
+	if want := []string{"1-5 first", "6-8 second", "11-11 third"}; !slices.Equal(got, want) {
+		t.Errorf("entries %v, want %v", got, want)
+	}
+	for _, c := range [][2]int64{{11, 11}, {11, 9}} {
+		if applied, err := s.AddRecap(ctx, "s", c[0], c[1], "x", "y"); err == nil || applied {
+			t.Errorf("recap %d..%d: applied %v, err %v", c[0], c[1], applied, err)
+		}
+	}
+	if applied, err := s.AddRecap(ctx, "x", 0, 1, "x", "y"); applied || err != nil {
+		t.Errorf("unknown session: applied %v, err %v", applied, err)
+	}
+	if err := s.Delete(ctx, "s"); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := s.RecapEntries(ctx, "s"); err != nil || entries == nil || len(entries) != 0 {
+		t.Errorf("entries after delete %v, %v", entries, err)
+	}
+}
