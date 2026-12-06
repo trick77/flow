@@ -275,6 +275,22 @@ describe("ChildReportedCard", () => {
     expect(body?.querySelector("strong")).toHaveTextContent("green");
   });
 
+  it("renders the summary's blocks with the answer's styles", () => {
+    const { container } = render(
+      <ChildReportedCard
+        item={reported({
+          summary: "# Done\n\nFixed it.\n\n- one\n- two\n\n1. first\n2. second",
+        })}
+      />,
+    );
+    const body = container.querySelector(".card-b");
+    expect(body).toHaveClass("answer", "report-body");
+    expect(body?.querySelector("h4")).toHaveTextContent("Done");
+    expect(body?.querySelector("p")).toHaveTextContent("Fixed it.");
+    expect(body?.querySelectorAll("ul > li")).toHaveLength(2);
+    expect(body?.querySelectorAll("ol > li")).toHaveLength(2);
+  });
+
   it("has no body without a summary and names an untitled session", () => {
     const { container } = render(
       <ChildReportedCard item={reported({ outcome: "failed" })} />,

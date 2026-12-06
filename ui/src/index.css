@@ -1299,6 +1299,36 @@ svg.i {
 .card .plan-body h4 {
   margin-top: 0.25rem;
 }
+/* A report's summary: an answer's blocks at the card's own font and size;
+   a heading one step up, bold. */
+.answer.report-body {
+  font-family: inherit;
+  font-weight: inherit;
+  font-size: inherit;
+  line-height: 1.5;
+  color: inherit;
+}
+.answer.report-body p,
+.answer.report-body ul,
+.answer.report-body ol,
+.answer.report-body .code-wrap,
+.answer.report-body .tbl {
+  margin: 0.5rem 0;
+}
+.answer.report-body > :first-child {
+  margin-top: 0;
+}
+.answer.report-body > :last-child {
+  margin-bottom: 0;
+}
+.answer.report-body h4 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.answer.report-body > h4:first-child {
+  margin-top: 0;
+}
 .plan-feedback {
   flex-direction: column;
   align-items: stretch;
