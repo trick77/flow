@@ -578,7 +578,8 @@ button.picker:disabled:hover {
   .picker .mode-t {
     display: none;
   }
-  .comp-bar {
+  /* .composer: index.css's .comp-bar loads after this file and would win. */
+  .composer .comp-bar {
     gap: 2px;
   }
   /* With Stop in the bar the number would push Send onto a row of its own:
