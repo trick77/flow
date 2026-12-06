@@ -370,7 +370,7 @@ func (s *Supervisor) mkdirAgent(dir string) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
-	if os.Geteuid() == 0 {
+	if asRoot() {
 		return os.Lchown(dir, layout.AgentUID, layout.AgentGID)
 	}
 	return nil
@@ -387,7 +387,7 @@ func (s *Supervisor) writeSpec(sp host.Spec) error {
 	// The path is layout's, from a session id EnsureSession checked with layout.ValidName.
 	path := s.p(layout.SessionSpecFile(sp.Session.ID))
 	uid, gid := -1, -1
-	if os.Geteuid() == 0 {
+	if asRoot() {
 		uid, gid = layout.AgentUID, layout.AgentGID
 	}
 	return writeOwnedFile(path, string(b), 0o600, uid, gid)

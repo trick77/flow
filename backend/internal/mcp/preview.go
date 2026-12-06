@@ -288,8 +288,8 @@ func (s *server) readSessionSpec() (sessionSpec, bool) {
 	return sp, true
 }
 
-// agentUID is the uid flowd serves files of, the same rule flowd's files route checks (layout.AgentFileUID). A
-// variable so tests can name another.
+// agentUID is the uid flowd serves files of, the same rule as flowd's files route (the supervisor's agentFileUID,
+// which follows layout.AgentFileUID). A variable so tests can name another.
 var agentUID = layout.AgentFileUID
 
 // locate resolves p (relative to the agent's working directory) to the URL path of what flowd's files route serves

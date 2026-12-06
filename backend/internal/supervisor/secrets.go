@@ -60,8 +60,8 @@ func stageSecret(dir, key string, value []byte) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", pending)
 	}
-	asRoot := os.Geteuid() == 0
-	if asRoot {
+	privileged := asRoot()
+	if privileged {
 		if err := root.Lchown(pending, layout.AgentUID, layout.AgentGID); err != nil {
 			return err
 		}
@@ -76,7 +76,7 @@ func stageSecret(dir, key string, value []byte) error {
 		return err
 	}
 	err = f.Chmod(0o600)
-	if err == nil && asRoot {
+	if err == nil && privileged {
 		err = f.Chown(layout.AgentUID, layout.AgentGID)
 	}
 	if err == nil {
@@ -141,7 +141,7 @@ func (s *Supervisor) agentPrivateDir(rel string) (string, error) {
 	if !fi.IsDir() {
 		return "", fmt.Errorf("%s is not a directory", rel)
 	}
-	if os.Geteuid() == 0 {
+	if asRoot() {
 		if err := os.Lchown(p, layout.AgentUID, layout.AgentGID); err != nil {
 			return "", err
 		}

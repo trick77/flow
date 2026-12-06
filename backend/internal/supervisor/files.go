@@ -19,7 +19,7 @@ import (
 // static pages. The first segment of the path names the worktree by its directory name, the rest is the file in it.
 // flowd runs as root while the agent owns the session directory and can rewrite the spec, so nothing here trusts
 // either: the worktree is the layout's path for the session's (validated) project and name, never the spec's path;
-// it must be a real directory, no link, and the agent's (layout.AgentFileUID); every open goes through an os.Root
+// it must be a real directory, no link, and the agent's (agentFileUID); every open goes through an os.Root
 // of it (no way out by .. or a link); and a file is served only when the agent owns it, checked on the opened file.
 // Whatever else is reachable, a root-only file included, answers 404, as do a .git segment, a FIFO or device.
 // Nothing is created.
@@ -37,7 +37,7 @@ func (s *Supervisor) filesRoute(w http.ResponseWriter, r *http.Request) {
 		notFound()
 		return
 	}
-	uid := layout.AgentFileUID()
+	uid := agentFileUID()
 	root, err := openWorktree(s.p(layout.Worktree(sp.Session.ProjectDir, sp.Session.Name, segs[0])), uid)
 	if err != nil {
 		notFound()

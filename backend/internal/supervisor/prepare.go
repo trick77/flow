@@ -60,7 +60,7 @@ func (s *Supervisor) prepare(configPath string) error {
 
 // rootOnly makes the config 0600 (and root's, when flowd is root): it holds the token Flow authenticates with.
 func rootOnly(p string) error {
-	if os.Geteuid() == 0 {
+	if asRoot() {
 		if err := os.Lchown(p, 0, 0); err != nil {
 			return err
 		}
@@ -136,7 +136,7 @@ func (s *Supervisor) ownedDir(p string, mode fs.FileMode, uid, gid int) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("not a directory (%s), left as it is", fi.Mode().Type())
 	}
-	if os.Geteuid() != 0 {
+	if !asRoot() {
 		return nil
 	}
 	if owner(fi) == uid {

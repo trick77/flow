@@ -246,7 +246,7 @@ func (s *Supervisor) rootDir(rel string, mode fs.FileMode) (string, error) {
 	if !fi.IsDir() {
 		return "", fmt.Errorf("%s is not a directory", rel)
 	}
-	if os.Geteuid() == 0 {
+	if asRoot() {
 		if err := os.Lchown(p, 0, 0); err != nil {
 			return "", err
 		}
