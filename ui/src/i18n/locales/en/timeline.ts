@@ -272,12 +272,8 @@ export const timeline = {
   workingNow: "Working…",
   // No turn runs, a background task of an earlier one still does.
   workingLate: "Running in the background",
-  // The running turn's thinking estimate, in place of "Working…".
+  // The running turn thinks, in place of "Working…".
   thinkingNow: "Thinking…",
-  thinkingTokens_one: "↓ {{n}} token",
-  thinkingTokens_other: "↓ {{n}} tokens",
-  thinkingTokensTitle_one: "about {{n}} token received (estimate)",
-  thinkingTokensTitle_other: "about {{n}} tokens received (estimate)",
   // One sentence per notice code (docs/events.md, "Notice codes"). Codes are
   // free-form strings: an unknown one shows noticeUnknown.
   notices: {

@@ -3,13 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
 import { Icon } from "../shell/Icon";
-import {
-  Lines,
-  RunningClock,
-  ThinkingTokens,
-  ToolTarget,
-  useToolVerb,
-} from "./Activity";
+import { Lines, RunningClock, ToolTarget, useToolVerb } from "./Activity";
 import { AttachmentThumbs } from "./Attachments";
 import type {
   FilesItem,
@@ -195,10 +189,9 @@ export function NoticeRow({ item }: { item: NoticeItem }) {
 }
 
 // WorkingIndicator: bouncing dots, the turn's clock and what the open tool
-// does, or, while the agent thinks, "Thinking" and its running token
-// estimate. The turn's one live indication whenever its latest group is not
-// the last item (a text, a card below it). late: no turn runs, a background
-// task of an earlier turn does.
+// does, or, while the agent thinks, "Thinking". The turn's one live
+// indication whenever its latest group is not the last item (a text, a card
+// below it). late: no turn runs, a background task of an earlier turn does.
 export function WorkingIndicator({
   tool,
   thinking,
@@ -226,12 +219,6 @@ export function WorkingIndicator({
         {showThinking
           ? t("thinkingNow")
           : startedAt === undefined && t(late ? "workingLate" : "workingNow")}
-        {showThinking && thinking.tokens !== undefined && (
-          <span className="faint">
-            {t("separator")}
-            <ThinkingTokens tokens={thinking.tokens} />
-          </span>
-        )}
         {tool && (
           <>
             {t("separator")}
