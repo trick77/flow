@@ -13,8 +13,8 @@ import (
 )
 
 // MaxFrame is the largest event frame Next accepts: a frame past it is refused instead of growing the buffer
-// without bound. A var for tests.
-var MaxFrame = 8 << 20
+// without bound. A stream takes it when it opens; a test sets its own stream's limit instead.
+const MaxFrame = 8 << 20
 
 // ErrBadFrame is a frame whose envelope does not decode. Next returns it and the stream stays usable: one bad frame
 // from the server must not end the session's stream. It carries the frame's length, never any of its bytes.
@@ -36,6 +36,16 @@ type Stream struct {
 	body   io.ReadCloser
 	r      *bufio.Reader
 	cancel context.CancelFunc
+	// maxFrame is the largest frame this stream accepts; 0 means MaxFrame (limit).
+	maxFrame int
+}
+
+// limit is the largest frame this stream accepts: its own maxFrame, MaxFrame when none was set.
+func (s *Stream) limit() int {
+	if s.maxFrame == 0 {
+		return MaxFrame
+	}
+	return s.maxFrame
 }
 
 // Events opens the event stream. The stream itself has no deadline (it lives until ctx ends); only the wait for
@@ -69,7 +79,7 @@ func (c *Client) Events(ctx context.Context) (*Stream, error) {
 		cancel()
 		return nil, err
 	}
-	return &Stream{body: resp.Body, r: bufio.NewReader(resp.Body), cancel: cancel}, nil
+	return &Stream{body: resp.Body, r: bufio.NewReader(resp.Body), cancel: cancel, maxFrame: MaxFrame}, nil
 }
 
 // Next returns the next frame with data, skipping the heartbeats and the frames that carry none. It ends with
@@ -94,8 +104,8 @@ func (s *Stream) readLine() (string, error) {
 	for {
 		chunk, err := s.r.ReadSlice('\n')
 		b = append(b, chunk...)
-		if len(b) > MaxFrame {
-			return "", fmt.Errorf("opencode: event frame line over %d bytes", MaxFrame)
+		if len(b) > s.limit() {
+			return "", fmt.Errorf("opencode: event frame line over %d bytes", s.limit())
 		}
 		if err == nil {
 			line := strings.TrimSuffix(string(b), "\n")
@@ -133,8 +143,8 @@ func (s *Stream) frame() (Envelope, bool, error) {
 			data = append(data, '\n')
 		}
 		data = append(data, strings.TrimPrefix(value, " ")...)
-		if len(data) > MaxFrame {
-			return Envelope{}, false, fmt.Errorf("opencode: event frame over %d bytes", MaxFrame)
+		if len(data) > s.limit() {
+			return Envelope{}, false, fmt.Errorf("opencode: event frame over %d bytes", s.limit())
 		}
 	}
 }

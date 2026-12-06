@@ -211,6 +211,7 @@ func resolvedID(t *testing.T, d event.EventDraft) (id, verdict string) {
 // A prompt that reaches this code twice — as its own frame and again from the server's list of pending ones — is
 // shown once: the repeat adds nothing, and a prompt behind the shown one is queued once as well.
 func TestRequests_samePromptNotShownTwice(t *testing.T) {
+	t.Parallel()
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
 	asked := askedFrame(t, "per_1", "make test", "call_1")
@@ -240,6 +241,7 @@ func TestRequests_samePromptNotShownTwice(t *testing.T) {
 // the first "always", and the server's answered frames then settle the second while it still waits, so it is never
 // shown. Later the question tool's form arrives and the owner answers it with an option.
 func TestRequestsRecordedTurn(t *testing.T) {
+	t.Parallel()
 	frames := requestFrames(t)
 	// The file's order: asked(todo.md), asked(hello.txt), replied(todo.md, always), replied(hello.txt, always),
 	// then the form and its answer. Nothing is denied, so the failing shell command prompts nobody.
@@ -355,6 +357,7 @@ func TestRequestsRecordedTurn(t *testing.T) {
 
 // A prompt the answer did not settle waits through the settling and shows at the next frame of the turn.
 func TestRequests_settledPromptShownAfterSettling(t *testing.T) {
+	t.Parallel()
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
 	q.frame(t.Context(), askedFrame(t, "per_1", "uname", ""), true)
@@ -383,6 +386,7 @@ func TestRequests_settledPromptShownAfterSettling(t *testing.T) {
 // A shown prompt the server settles without this code: a rule or another prompt's "always". The owner's view closes
 // it as expired and the waiting one takes its place.
 func TestRequests_shownAnsweredElsewhere(t *testing.T) {
+	t.Parallel()
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
 	if drafts := q.frame(t.Context(), askedFrame(t, "per_1", "uname", ""), true); len(drafts) != 1 {
@@ -426,6 +430,7 @@ func TestRequests_shownAnsweredElsewhere(t *testing.T) {
 
 // A deny carries the owner's note to the agent; a note is only sent with one.
 func TestRequests_denyWithMessage(t *testing.T) {
+	t.Parallel()
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
 	q.frame(t.Context(), askedFrame(t, "per_1", "rm -rf x", ""), true)
@@ -453,6 +458,7 @@ func TestRequests_denyWithMessage(t *testing.T) {
 // Only an explicit allow approves: a reply that names no decision, and one this code does not know, are both a
 // rejection, so a host sending something unexpected can never grant anything.
 func TestRequests_unknownDecisionRejects(t *testing.T) {
+	t.Parallel()
 	for _, decision := range []event.ReplyDecision{"", event.ReplyDecision("maybe")} {
 		t.Run(string(decision), func(t *testing.T) {
 			r := &fakeReplier{}
@@ -474,6 +480,7 @@ func TestRequests_unknownDecisionRejects(t *testing.T) {
 // A question answered with text only sends the text, one answered with an option and a text sends both; one the host
 // answered with neither is withdrawn; a field that takes several values gets the list, the typed text included.
 func TestRequests_questionAnswers(t *testing.T) {
+	t.Parallel()
 	t.Run("free text", func(t *testing.T) {
 		r := &fakeReplier{}
 		q := newRequests(r, nil)
@@ -536,6 +543,7 @@ func TestRequests_questionAnswers(t *testing.T) {
 // The text typed in the composer instead of the options answers the form as a whole: every field the owner left
 // empty takes it, and only a reply with neither answers nor text is the refusal that withdraws the form.
 func TestRequests_composerText(t *testing.T) {
+	t.Parallel()
 	t.Run("text only", func(t *testing.T) {
 		r := &fakeReplier{}
 		q := newRequests(r, nil)
@@ -571,6 +579,7 @@ func TestRequests_composerText(t *testing.T) {
 
 // A tool call the turn does not remember leaves tool and kind to the action and carries no input.
 func TestRequests_unknownToolCall(t *testing.T) {
+	t.Parallel()
 	q := newRequests(&fakeReplier{}, fixtureTools(t))
 	drafts := q.frame(t.Context(), askedFrame(t, "per_1", "ls -la", "call_unknown"), true)
 	if len(drafts) != 1 {
@@ -588,6 +597,7 @@ func TestRequests_unknownToolCall(t *testing.T) {
 // A prompt of a subagent's session names its action: the parent turn's tool memory must not describe it with a tool
 // of its own, even when the subagent's call happens to carry an id the parent turn knows.
 func TestRequests_childPromptToolUnknown(t *testing.T) {
+	t.Parallel()
 	// The parent turn knows this id as its write call.
 	q := newRequests(&fakeReplier{}, fixtureTools(t))
 	e := askedFrameOf(t, "ses_child", "per_1", "edit", "todo.md", "call_00_xdkvEW0c3vMtEaEuqaY32971")
@@ -607,6 +617,7 @@ func TestRequests_childPromptToolUnknown(t *testing.T) {
 // Without a turn nothing may be shown: a prompt is refused and a form withdrawn at once, and the owner seeing
 // nothing is the point.
 func TestRequests_outsideATurn(t *testing.T) {
+	t.Parallel()
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
 	if drafts := q.frame(t.Context(), askedFrame(t, "per_1", "uname", ""), false); len(drafts) != 0 {
@@ -640,6 +651,7 @@ func TestRequests_outsideATurn(t *testing.T) {
 // A form of another kind is nothing the owner is shown, and leaving it open would wait for an answer that cannot
 // come. A form of another session never gets here: the adapter drops it (TestOtherSessionsDropped).
 func TestRequests_formsOfOtherKinds(t *testing.T) {
+	t.Parallel()
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
 	other := frameOf(t, "form.created", map[string]any{"form": map[string]any{"id": "frm_auth",
@@ -660,6 +672,7 @@ func TestRequests_formsOfOtherKinds(t *testing.T) {
 // request settled by it — a permission rejected, a form withdrawn — so nothing hangs, and nothing of the frame is
 // shown to the owner. A frame without a readable id cannot be answered and is dropped.
 func TestRequests_unreadableRequestFrames(t *testing.T) {
+	t.Parallel()
 	t.Run("permission", func(t *testing.T) {
 		r := &fakeReplier{}
 		q := newRequests(r, nil)
@@ -719,6 +732,7 @@ func TestRequests_unreadableRequestFrames(t *testing.T) {
 // A reply the server does not take is tried once more: the first call may have arrived without an answer. Only a
 // second failure tells the owner; the next request waits through a settling reply and shows at once after a failed one.
 func TestRequests_replyRetries(t *testing.T) {
+	t.Parallel()
 	t.Run("one failure is enough", func(t *testing.T) {
 		r := &fakeReplier{fail: 1}
 		q := newRequests(r, nil)
@@ -765,6 +779,7 @@ func TestRequests_replyRetries(t *testing.T) {
 // A new request frame ends what a reply was settling: the server sends its answered frames before a new prompt, so
 // the prompt a tool now waits on is shown at once instead of waiting for a frame that may never come.
 func TestRequests_newRequestEndsSettling(t *testing.T) {
+	t.Parallel()
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
 	q.frame(t.Context(), askedFrame(t, "per_1", "uname", ""), true)
@@ -790,6 +805,7 @@ func TestRequests_newRequestEndsSettling(t *testing.T) {
 // hiding a prompt the tool waits on risks a turn that hangs, while an expiration is the resolution an adapter may
 // write.
 func TestRequests_shownThenSettledWhileSettling(t *testing.T) {
+	t.Parallel()
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
 	q.frame(t.Context(), askedFrame(t, "per_1", "uname", ""), true)
@@ -816,6 +832,7 @@ func TestRequests_shownThenSettledWhileSettling(t *testing.T) {
 // A question always carries arrays: the contract requires them and the UI maps over them, so a field without options
 // must not encode null, and neither must a form without fields.
 func TestRequests_questionArrays(t *testing.T) {
+	t.Parallel()
 	t.Run("free text", func(t *testing.T) {
 		q := newRequests(&fakeReplier{}, nil)
 		drafts := q.frame(t.Context(), questionForm(t, "q0", "Mode", "Which mode?", ""), true)
@@ -843,6 +860,7 @@ func TestRequests_questionArrays(t *testing.T) {
 // A prompt names everything it covers: several resources all reach the one field the owner reads, so no part of what
 // is asked stays hidden.
 func TestRequests_allResources(t *testing.T) {
+	t.Parallel()
 	t.Run("paths", func(t *testing.T) {
 		q := newRequests(&fakeReplier{}, nil)
 		drafts := q.frame(t.Context(), frameOf(t, "permission.asked", map[string]any{"id": "per_1",
@@ -905,6 +923,7 @@ func (r *retryReplier) WithdrawForm(context.Context, string, string) error { ret
 // A retry the server answers as gone counts as delivered: the first attempt reached it and only its answer was lost,
 // so the owner's decision did arrive, and the next prompt waits through the settling as after any success.
 func TestRequests_replyGoneOnRetry(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{404, 409} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			r := &retryReplier{first: os.ErrDeadlineExceeded, second: &APIError{Status: status, Message: "gone"}}
@@ -932,6 +951,7 @@ func TestRequests_replyGoneOnRetry(t *testing.T) {
 // A turn that ends drops what it held without resolving anything: the host expires the shown request itself, and a
 // reply that still arrives names one this code no longer holds.
 func TestRequests_clear(t *testing.T) {
+	t.Parallel()
 	r := &fakeReplier{}
 	q := newRequests(r, nil)
 	q.frame(t.Context(), askedFrame(t, "per_1", "uname", ""), true)
@@ -964,6 +984,7 @@ func secretFrame(sid string) Envelope {
 // owner decides on), and it can never be allowed "always", whatever save offers. A subagent's prompt is the same
 // request, held for the child's session.
 func TestRequests_secret(t *testing.T) {
+	t.Parallel()
 	for _, sid := range []string{requestSID, "ses_child"} {
 		t.Run(sid, func(t *testing.T) {
 			// The turn holds the call under another name: the secret request still names the action.
@@ -992,6 +1013,7 @@ func TestRequests_secret(t *testing.T) {
 // The event's input is the validated name and purpose alone: whatever else the frame's input carries stays out, and
 // a purpose of exactly 1000 characters is taken whole.
 func TestRequests_secretInputNameAndPurposeOnly(t *testing.T) {
+	t.Parallel()
 	purpose := strings.Repeat("ä", 1000)
 	q := newRequests(&fakeReplier{}, nil)
 	drafts := q.frame(t.Context(), Envelope{Type: "permission.asked", SessionID: requestSID,
@@ -1012,6 +1034,7 @@ func TestRequests_secretInputNameAndPurposeOnly(t *testing.T) {
 // from, a child's included, with a note telling the agent how to call request_secret. The server's reply frame for
 // it is our own doing and shows nothing either.
 func TestRequests_secretWithoutName(t *testing.T) {
+	t.Parallel()
 	for _, sid := range []string{requestSID, "ses_child"} {
 		for _, input := range []string{
 			``,
@@ -1061,6 +1084,7 @@ const declinedText = "The owner declined. Continue without it or stop; do not as
 // "Allow always" on a secret is sent as once: no rule is saved, so the next call asks again. The owner's rejection
 // tells the agent not to ask in chat, after the owner's note if there is one; an unknown decision rejects the same way.
 func TestRequests_secretReply(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		decision event.ReplyDecision
