@@ -193,6 +193,7 @@ func serve(logs *logstore.Store) (err error) {
 			svc.WaitIdle()
 			svc.WaitRecap()
 			svc.WaitControl()
+			svc.WaitReports()
 			manager.WaitJanitor()
 			<-previewPushed
 			if !svc.FlushTitles(titleFlushTimeout) {
@@ -418,6 +419,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	if err := svc.Start(ctx); err != nil {
 		return nil, nil, nil, err
 	}
+	// After the control loop: its first pass waits a tick, so the waits flowd sends again hold their reports first.
+	svc.GoReports(ctx)
 	// After Reconcile: a renewal due at start pushes to sandbox rows that are settled.
 	go gh.Run(ctx)
 	svc.GoSettle(ctx)

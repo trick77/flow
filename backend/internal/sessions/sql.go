@@ -18,7 +18,7 @@ type SQL struct{ DB *sql.DB }
 var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, provider, claude_auth, provider_session_id, model,
-	effort, role, mode, mode_cap, branch, status, status_at, unseen, seen_seq, last_seq, turn_end_seq, recap, recap_seq,
+	effort, role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, recap, recap_seq,
 	recap_at, recap_closed, last_text, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
 	pinned, settled_at, unsettled_at, client_id, created_at, updated_at`
 
@@ -28,7 +28,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
-		&s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &s.LastText,
+		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &s.LastText,
 		&turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
 	if parent.Valid {
 		s.ParentID = &parent.String
@@ -267,6 +267,14 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	if m.Status != "" {
 		q += `, status_at = CASE WHEN status = ? THEN status_at ELSE ? END, status = ?`
 		args = append(args, m.Status, at, m.Status)
+		// A status from an event moves status_seq on a change. One written without an event (a turn cut off by a
+		// stop) is not reported: it leaves status_seq and counts the status it replaces as told, so the cut-off is not
+		// reported under that status's seq either.
+		if m.LastSeq > 0 {
+			q, args = q+`, status_seq = CASE WHEN status = ? THEN status_seq ELSE ? END`, append(args, m.Status, m.LastSeq)
+		} else {
+			q += `, reported_seq = max(reported_seq, status_seq)`
+		}
 	}
 	switch {
 	case m.Unseen && m.LastSeq > 0:
@@ -318,6 +326,33 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 		q, args = q+`, last_text = ?`, append(args, m.LastText)
 	}
 	res, err := s.DB.ExecContext(ctx, q+` WHERE id = ?`, append(args, id)...)
+	return affected(res, err, "session "+id)
+}
+
+// Unreported implements Store, oldest status first.
+func (s SQL) Unreported(ctx context.Context) ([]Session, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
+		WHERE archived_at IS NULL AND parent_id IS NOT NULL
+		AND status IN ('done', 'failed', 'approval', 'question', 'plan') AND status_seq > reported_seq
+		ORDER BY status_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Session
+	for rows.Next() {
+		se, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, se)
+	}
+	return out, rows.Err()
+}
+
+// MarkReported implements Store.
+func (s SQL) MarkReported(ctx context.Context, id string, seq int64) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET reported_seq = max(reported_seq, ?) WHERE id = ?`, seq, id)
 	return affected(res, err, "session "+id)
 }
 

@@ -104,9 +104,13 @@ func (s *Service) dispatch(ctx context.Context, api flowdproto.API, r flowdproto
 			delete(s.inflight, r.ID)
 			s.mu.Unlock()
 		}()
-		reply := s.decide(ctx, r)
+		reply, after := s.decide(ctx, r)
 		// Not pending: the caller left. Unavailable: flowd sends the request again on its next stream.
-		if err := api.ReplyControl(ctx, reply); err != nil && ctx.Err() == nil &&
+		err := api.ReplyControl(ctx, reply)
+		if after != nil {
+			after(err == nil && ctx.Err() == nil)
+		}
+		if err != nil && ctx.Err() == nil &&
 			!errors.Is(err, flowdproto.ErrNotPending) && !errors.Is(err, flowdproto.ErrUnavailable) {
 			s.Log.Warn("control: replying", "request", r.ID, "kind", r.Kind, "err", err)
 		}
@@ -114,15 +118,20 @@ func (s *Service) dispatch(ctx context.Context, api flowdproto.API, r flowdproto
 }
 
 // decide answers one request: its data, or a refusal whose Data is one sentence for the agent as a JSON string (the
-// tool server prints "code: detail").
-func (s *Service) decide(ctx context.Context, r flowdproto.ControlRequest) flowdproto.ControlReply {
-	out, err := s.control(ctx, r)
+// tool server prints "code: detail"). after, when not nil, must be called once the reply was sent, with whether it
+// was delivered.
+func (s *Service) decide(ctx context.Context, r flowdproto.ControlRequest) (reply flowdproto.ControlReply,
+	after func(delivered bool)) {
+	out, after, err := s.control(ctx, r)
 	if err == nil {
 		raw, merr := json.Marshal(out)
 		if merr == nil {
-			return flowdproto.ControlReply{ID: r.ID, Data: raw}
+			return flowdproto.ControlReply{ID: r.ID, Data: raw}, after
 		}
 		err = merr
+	}
+	if after != nil {
+		after(false) // a refusal tells nothing of the sessions
 	}
 	code, detail := apitypes.ErrorCodeInternal, "Flow could not decide the request."
 	var ae *apitypes.Error
@@ -132,21 +141,34 @@ func (s *Service) decide(ctx context.Context, r flowdproto.ControlRequest) flowd
 		s.Log.Error("control", "request", r.ID, "kind", r.Kind, "session", r.Session, "err", err)
 	}
 	raw, _ := json.Marshal(detail) // a string always marshals
-	return flowdproto.ControlReply{ID: r.ID, Error: string(code), Data: raw}
+	return flowdproto.ControlReply{ID: r.ID, Error: string(code), Data: raw}, nil
 }
 
-// control decides one request by its kind.
-func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (any, error) {
+// control decides one request by its kind; after as decide's (a child.wait's only).
+func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out any, after func(bool), err error) {
 	switch r.Kind {
 	case flowdproto.ControlChildCreate, flowdproto.ControlChildSend, flowdproto.ControlChildStatus,
 		flowdproto.ControlChildList, flowdproto.ControlChildWait:
 	default:
-		return nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, string(r.Kind)+" is not decided by Flow yet")
+		return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, string(r.Kind)+" is not decided by Flow yet")
 	}
 	caller, err := s.childCaller(ctx, r.Session)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	if r.Kind == flowdproto.ControlChildWait {
+		var in flowdproto.ChildWait
+		if err := decodeData(r.Data, &in); err != nil {
+			return nil, nil, err
+		}
+		return s.childWait(ctx, caller, in)
+	}
+	out, err = s.controlChild(ctx, caller, r)
+	return out, nil, err
+}
+
+// controlChild decides a request of caller's other than a child.wait.
+func (s *Service) controlChild(ctx context.Context, caller Session, r flowdproto.ControlRequest) (any, error) {
 	switch r.Kind {
 	case flowdproto.ControlChildCreate:
 		var in flowdproto.ChildCreate
@@ -170,7 +192,7 @@ func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (any
 			return nil, err
 		}
 		return s.childInfo(ctx, target)
-	case flowdproto.ControlChildList:
+	default: // ControlChildList
 		list, err := s.Store.Children(ctx, caller.ID)
 		if err != nil {
 			return nil, err
@@ -184,12 +206,6 @@ func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (any
 			out = append(out, info)
 		}
 		return out, nil
-	default: // ControlChildWait
-		var in flowdproto.ChildWait
-		if err := decodeData(r.Data, &in); err != nil {
-			return nil, err
-		}
-		return s.childWait(ctx, caller, in)
 	}
 }
 
@@ -414,11 +430,70 @@ func (s *Service) childSend(ctx context.Context, reqID string, caller Session, i
 
 // childWait answers once one (Any) or all of the named sessions are ready (childReady), at the timeout, or when ctx
 // ends: the info of every named session, in the order given. The wait is recorded as a metering wait.
-func (s *Service) childWait(ctx context.Context, caller Session, in flowdproto.ChildWait) ([]flowdproto.ChildInfo,
-	error) {
+//
+// While it runs, the named sessions' reports are held (waitHolds): its answer may tell the parent the same state.
+// after, returned with an answer, must be called once the answer was sent: delivered, the parent has seen every
+// session ready in it, so each is marked reported up to the status it was answered with; then the holds go and the
+// reports run. On an error the holds are gone already.
+func (s *Service) childWait(ctx context.Context, caller Session, in flowdproto.ChildWait) (
+	[]flowdproto.ChildInfo, func(delivered bool), error) {
 	if len(in.Sessions) == 0 {
-		return nil, refuse("name at least one session")
+		return nil, nil, refuse("name at least one session")
 	}
+	// Held before the first read of the rows: a report decided after that read would tell what the answer tells.
+	s.holdReports(in.Sessions)
+	handed := false
+	defer func() {
+		if !handed {
+			s.releaseReports(ctx, in.Sessions, nil)
+		}
+	}()
+	out, seen, err := s.childWaitLoop(ctx, caller, in)
+	if err != nil {
+		return nil, nil, err
+	}
+	handed = true
+	return out, func(delivered bool) {
+		if !delivered {
+			seen = nil
+		}
+		s.releaseReports(ctx, in.Sessions, seen)
+	}, nil
+}
+
+// holdReports counts a child.wait's hold on each named session.
+func (s *Service) holdReports(ids []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.waitHolds == nil {
+		s.waitHolds = map[string]int{}
+	}
+	for _, id := range ids {
+		s.waitHolds[id]++
+	}
+}
+
+// releaseReports marks each session of seen reported up to its seq, then drops the wait's holds on ids and wakes
+// the reports: one held goes out now. A failed mark is logged; the report then tells the state once more.
+func (s *Service) releaseReports(ctx context.Context, ids []string, seen map[string]int64) {
+	for id, seq := range seen {
+		if err := s.Store.MarkReported(context.WithoutCancel(ctx), id, seq); err != nil {
+			s.Log.Warn("control: marking a session told by a wait", "session", id, "err", err)
+		}
+	}
+	s.mu.Lock()
+	for _, id := range ids {
+		if s.waitHolds[id]--; s.waitHolds[id] <= 0 {
+			delete(s.waitHolds, id)
+		}
+	}
+	s.mu.Unlock()
+	s.kickReports()
+}
+
+// childWaitLoop is childWait's wait: the answer, and the StatusSeq of each named session ready in it as read for it.
+func (s *Service) childWaitLoop(ctx context.Context, caller Session, in flowdproto.ChildWait) (
+	[]flowdproto.ChildInfo, map[string]int64, error) {
 	timeout := in.TimeoutSeconds
 	switch {
 	case timeout <= 0:
@@ -437,7 +512,7 @@ func (s *Service) childWait(ctx context.Context, caller Session, in flowdproto.C
 	}
 	for _, id := range in.Sessions {
 		if _, err := s.childTarget(ctx, caller, id); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	deadline := time.NewTimer(time.Duration(timeout) * time.Second)
@@ -446,12 +521,13 @@ func (s *Service) childWait(ctx context.Context, caller Session, in flowdproto.C
 	defer tick.Stop()
 	last := map[string]flowdproto.ChildInfo{}
 	var out []flowdproto.ChildInfo
+	var seen map[string]int64
 	for {
-		infos, ready, err := s.childLook(ctx, in.Sessions, last)
+		infos, ready, readySeqs, err := s.childLook(ctx, in.Sessions, last)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out = infos
+		out, seen = infos, readySeqs
 		if ready > 0 && (in.Any || ready == len(in.Sessions)) {
 			break
 		}
@@ -460,7 +536,7 @@ func (s *Service) childWait(ctx context.Context, caller Session, in flowdproto.C
 		}
 	}
 	s.recordChildWait(ctx, caller, startedAt)
-	return out, nil
+	return out, seen, nil
 }
 
 // waitChange waits until one of the sessions may have changed (a session.updated of one, the tick): true; or until
@@ -487,14 +563,15 @@ func waitChange(ctx context.Context, deadline, tick <-chan time.Time, updates <-
 	}
 }
 
-// childLook reads the named sessions: their info, in order, and how many are ready. last holds each one's info as
-// last read, for a session deleted since.
+// childLook reads the named sessions: their info, in order, how many are ready, and the StatusSeq of each ready one
+// with a row. last holds each one's info as last read, for a session deleted since.
 func (s *Service) childLook(ctx context.Context, ids []string, last map[string]flowdproto.ChildInfo) (
-	[]flowdproto.ChildInfo, int, error) {
+	[]flowdproto.ChildInfo, int, map[string]int64, error) {
 	quiet := cmp.Or(s.doneQuiet, doneQuiet)
 	now := s.now()
 	out := make([]flowdproto.ChildInfo, 0, len(ids))
 	ready := 0
+	seqs := map[string]int64{}
 	for _, id := range ids {
 		se, err := s.Store.Get(ctx, id)
 		if errors.Is(err, ErrNotFound) {
@@ -507,19 +584,20 @@ func (s *Service) childLook(ctx context.Context, ids []string, last map[string]f
 			continue
 		}
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		info, err := s.childInfo(ctx, se)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		last[id] = info
 		out = append(out, info)
 		if childReady(se, now, quiet) {
 			ready++
+			seqs[id] = se.StatusSeq
 		}
 	}
-	return out, ready, nil
+	return out, ready, seqs, nil
 }
 
 // childReady reports whether a parent waiting on the session wakes up for it: archived, failed, waiting for the
