@@ -22,7 +22,7 @@ function readFolds(): Folds {
 
 // useFolds is which sidebar sections and project heads are folded, kept per
 // browser. Keys: section:<SectionId>, project:<projectId>, project:other,
-// settled. byDefault is a key's state until the owner toggles it.
+// settled, idle. byDefault is a key's state until the owner toggles it.
 export function useFolds(): {
   isFolded: (key: string, byDefault?: boolean) => boolean;
   toggle: (key: string, byDefault?: boolean) => void;

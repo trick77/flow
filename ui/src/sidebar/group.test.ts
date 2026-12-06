@@ -1,6 +1,7 @@
 import type { Project, SessionStatus, SessionSummary } from "../api/types.gen";
 import { SESSION_STATUS_VALUES } from "../api/types.gen";
 import {
+  byLastUse,
   countSessions,
   cutRows,
   groupSessions,
@@ -145,6 +146,38 @@ describe("sidebar grouping", () => {
     expect(got.get("pb")).toBe(Date.parse("2026-11-20T10:00:00Z"));
     expect(got.has("pc")).toBe(false);
     expect(got.has("pd")).toBe(false);
+  });
+
+  it("orders projects by last use, else by creation", () => {
+    const p = (id: string, createdAt: string): Project => ({
+      id,
+      name: id,
+      repos: [],
+      setup: { state: "none", repos: [] },
+      createdAt,
+      defaultModel: "",
+    });
+    const used = new Map([
+      ["old", Date.parse("2026-11-20T10:00:00Z")],
+      ["recent", Date.parse("2026-11-26T10:00:00Z")],
+    ]);
+    const got = byLastUse(
+      [
+        p("tie-a", "bad"),
+        p("old", "2026-11-01T00:00:00Z"),
+        p("fresh", "2026-11-25T00:00:00Z"),
+        p("tie-b", "bad"),
+        p("recent", "2026-11-01T00:00:00Z"),
+      ],
+      used,
+    );
+    expect(got.map((x) => x.id)).toEqual([
+      "recent",
+      "fresh",
+      "old",
+      "tie-a",
+      "tie-b",
+    ]);
   });
 
   it("accepts only the two groupings", () => {

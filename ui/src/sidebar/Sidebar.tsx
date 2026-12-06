@@ -1,6 +1,7 @@
 import {
   Fragment,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -26,12 +27,15 @@ import { Icon, type IconName } from "../shell/Icon";
 import { UserMenu } from "../shell/UserMenu";
 import { SandboxLine } from "./SandboxLine";
 import {
+  byLastUse,
   countSessions,
   cutRows,
   isSettled,
   layoutByProject,
   layoutByStatus,
+  lastUse,
   orderSessions,
+  QUIET_LIMIT,
   SECTION_ORDER,
   sectionOf,
   type Row,
@@ -427,44 +431,73 @@ function ProjectHead({
 }
 
 // IdleProjects is the projects without open sessions (none, or all set
-// aside; pinned ones count as open), one line each after the
-// sections: a project a day old and forty never used stay a short, calm
-// list under the work that runs. A click on a line starts a session in it,
-// as its "+" does (the "+" is the keyboard's way).
+// aside; pinned ones count as open), one line each after the sections, most
+// recently used first: a project a day old and forty never used stay a short,
+// calm list under the work that runs. It shows the first QUIET_LIMIT until
+// expanded, and folds like a project head. A click on a line starts a session
+// in it, as its "+" does (the "+" is the keyboard's way).
 function IdleProjects({
   projects,
+  open,
+  onToggle,
+  expanded,
+  onExpand,
   onAdd,
 }: {
   projects: Project[];
+  open: boolean;
+  onToggle: () => void;
+  expanded: boolean;
+  onExpand: () => void;
   onAdd?: (projectId: string) => void;
 }) {
   const { t } = useTranslation("sidebar");
+  const hidden = Math.max(0, projects.length - QUIET_LIMIT);
+  const shown = expanded ? projects : projects.slice(0, QUIET_LIMIT);
   return (
     <section className="sb-section sb-idle" aria-label={t("noSessionsYet")}>
-      <h2 className="sb-section-h">
-        <span>{t("noSessionsYet")}</span>
-        <span className="n">{formatNumber(projects.length)}</span>
-      </h2>
-      <ul className="sb-plist">
-        {projects.map((p) => (
-          <li
-            key={p.id}
-            className={onAdd ? "sb-prow can-add" : "sb-prow"}
-            onClick={
-              onAdd
-                ? (e) => {
-                    if (!(e.target as HTMLElement).closest("button"))
-                      onAdd(p.id);
-                  }
-                : undefined
-            }
-          >
-            <ProjectBadge project={p} />
-            <span className="nm">{p.name}</span>
-            {onAdd && <AddButton project={p} onAdd={onAdd} />}
-          </li>
-        ))}
-      </ul>
+      <FoldHeading
+        label={t("noSessionsYet")}
+        count={projects.length}
+        open={open}
+        onToggle={onToggle}
+      />
+      {open && (
+        <>
+          <ul className="sb-plist">
+            {shown.map((p) => (
+              <li
+                key={p.id}
+                className={onAdd ? "sb-prow can-add" : "sb-prow"}
+                onClick={
+                  onAdd
+                    ? (e) => {
+                        if (!(e.target as HTMLElement).closest("button"))
+                          onAdd(p.id);
+                      }
+                    : undefined
+                }
+              >
+                <ProjectBadge project={p} />
+                <span className="nm">{p.name}</span>
+                {onAdd && <AddButton project={p} onAdd={onAdd} />}
+              </li>
+            ))}
+          </ul>
+          {hidden > 0 && (
+            <button
+              type="button"
+              className="sb-more"
+              aria-expanded={expanded}
+              onClick={onExpand}
+            >
+              {expanded
+                ? t("showLess")
+                : t("showMore", { count: hidden, n: formatNumber(hidden) })}
+            </button>
+          )}
+        </>
+      )}
     </section>
   );
 }
@@ -660,6 +693,7 @@ export function Sidebar({
   const { t } = useTranslation("sidebar");
   const [searching, setSearching] = useState(false);
   const folds = useFolds();
+  const used = useMemo(() => lastUse(sessions), [sessions]);
   // The cut lists the owner expanded, keyed like the folds; not kept.
   const [more, setMore] = useState<Record<string, boolean>>({});
   // The row whose actions its "more" button opened (no hover: touch).
@@ -966,9 +1000,14 @@ export function Sidebar({
         );
       // Idle: no session that is not set aside. A project whose open
       // sessions are all pinned keeps its head (no rows under it).
-      const idle = layout.projects.flatMap((g) =>
-        g.project && g.open === 0 ? [g.project] : [],
+      const idle = byLastUse(
+        layout.projects.flatMap((g) =>
+          g.project && g.open === 0 ? [g.project] : [],
+        ),
+        used,
       );
+      const idleOpen = !folds.isFolded("idle");
+      const idleExpanded = more.idle === true;
       return (
         <>
           {pinnedSection(layout.pinned)}
@@ -990,7 +1029,16 @@ export function Sidebar({
               open ? rows(key, g.sessions, true) : null,
             );
           })}
-          {idle.length > 0 && <IdleProjects projects={idle} onAdd={startNew} />}
+          {idle.length > 0 && (
+            <IdleProjects
+              projects={idle}
+              open={idleOpen}
+              onToggle={() => folds.toggle("idle")}
+              expanded={idleExpanded}
+              onExpand={() => setMore((m) => ({ ...m, idle: !idleExpanded }))}
+              onAdd={startNew}
+            />
+          )}
           {settledSection(layout.settled)}
         </>
       );

@@ -239,6 +239,47 @@ describe("Sidebar", () => {
     expect(props.onNewSession).toHaveBeenLastCalledWith("pa");
   });
 
+  it("lists idle projects last used first, five until expanded, foldable", () => {
+    const names = ["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+    // p4 was worked in last (its session settled), p6 before it; the rest
+    // never were: newest project first.
+    const many = names.map((n, i) => ({
+      ...proj(n, n),
+      createdAt: ago(9000 - i),
+    }));
+    renderSidebar({
+      sessions: [
+        s({ id: "x4", projectId: "p4", settled: true, lastActivityAt: ago(5) }),
+        s({
+          id: "x6",
+          projectId: "p6",
+          settled: true,
+          lastActivityAt: ago(50),
+        }),
+      ],
+      projects: many,
+      grouping: "project",
+    });
+    const idle = screen.getByRole("region", { name: en.noSessionsYet });
+    const shown = () =>
+      within(idle)
+        .queryAllByRole("listitem")
+        .map((li) => li.querySelector(".nm")?.textContent);
+    expect(shown()).toEqual(["p4", "p6", "p7", "p5", "p3"]);
+    expect(idle.querySelector(".sb-section-h .n")).toHaveTextContent("7");
+    fireEvent.click(within(idle).getByRole("button", { name: "Show 2 more" }));
+    expect(shown()).toEqual(["p4", "p6", "p7", "p5", "p3", "p2", "p1"]);
+    fireEvent.click(within(idle).getByRole("button", { name: en.showLess }));
+    expect(shown()).toHaveLength(5);
+    const fold = within(idle).getByRole("button", {
+      name: new RegExp(`^${en.noSessionsYet}`),
+    });
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(within(idle).queryAllByRole("listitem")).toHaveLength(0);
+    expect(within(idle).queryByRole("button", { name: /Show/ })).toBeNull();
+  });
+
   it("keeps the + out of the heading, the project out of its rows", () => {
     renderSidebar({ grouping: "project" });
     const alpha = screen.getByRole("region", { name: "alpha" });
