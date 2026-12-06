@@ -854,6 +854,19 @@ describe("SettingsPage", () => {
       expect(agent.queryByRole("alert")).toBeNull();
     });
 
+    it("sends nothing on Enter in the repository field when nothing changed", async () => {
+      const calls = serve(withRepo, []);
+      await renderPage();
+      const agent = form(en.agent);
+      const input = agent.getByLabelText(en.configRepo);
+      // Enter in a text input submits its form, a disabled Save or not.
+      await act(async () => {
+        fireEvent.submit(input.closest("form")!);
+      });
+      expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
+      expect(agent.queryByText(en.saved)).toBeNull();
+    });
+
     it.each([
       [{ state: "never" }, en.configSyncNever],
       [{ state: "syncing" }, en.configSyncing],
