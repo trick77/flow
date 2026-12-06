@@ -2244,12 +2244,10 @@ describe("App", () => {
     });
     expect(row).toHaveClass("unseen");
     await emitDemo(await doneStream(), 3);
-    await waitFor(
-      () =>
-        expect(server.calls).toContain(
-          'SEEN /api/sessions/s-done/seen {"seq":3}',
-        ),
-      { timeout: 3000 },
+    await waitFor(() =>
+      expect(server.calls).toContain(
+        'SEEN /api/sessions/s-done/seen {"seq":3}',
+      ),
     );
     // Seen, the done row moves from Unseen to Seen: a new element there.
     await waitFor(() =>
@@ -2280,12 +2278,10 @@ describe("App", () => {
     });
     expect(row).toHaveClass("unseen");
     // The stream of a stopped sandbox delivers nothing.
-    await waitFor(
-      () =>
-        expect(server.calls).toContain(
-          'SEEN /api/sessions/s-done/seen {"seq":42}',
-        ),
-      { timeout: 3000 },
+    await waitFor(() =>
+      expect(server.calls).toContain(
+        'SEEN /api/sessions/s-done/seen {"seq":42}',
+      ),
     );
     // Seen, the done row moves from Unseen to Seen: a new element there.
     await waitFor(() =>
@@ -2729,7 +2725,7 @@ describe("App notifications", () => {
     serve({ sessions: two(), projects: [project], calls: [] });
     const { unmount } = render(<App EventSource={FakeEventSource} />);
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
-    expect(document.title).toBe("(2) Flow");
+    await waitFor(() => expect(document.title).toBe("(2) Flow"));
     unmount();
     expect(document.title).toBe("Flow");
   });
