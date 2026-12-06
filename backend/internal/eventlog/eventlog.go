@@ -213,12 +213,22 @@ const indexEvery = 256
 // high seq seeks instead of rescanning.
 type Reader struct {
 	path  string
+	open  func() (*os.File, error)
 	mu    sync.Mutex
 	index []int64 // index[i] is the offset of the line with seq i*indexEvery+1
 }
 
-// NewReader returns a reader of the log at path.
-func NewReader(path string) *Reader { return &Reader{path: path, index: []int64{0}} }
+// NewReader returns a reader of the log at path, opened with os.Open.
+func NewReader(path string) *Reader {
+	return NewReaderOpen(path, func() (*os.File, error) { return os.Open(path) }) //nolint:gosec // caller's path
+}
+
+// NewReaderOpen returns a reader of the log at path (named in logs only) that opens it with open each time it reads:
+// a reader in a directory another user owns supplies one that follows no link. An error open returns that matches
+// os.ErrNotExist is a log not there yet; any other ends Follow and fails Read.
+func NewReaderOpen(path string, open func() (*os.File, error)) *Reader {
+	return &Reader{path: path, open: open, index: []int64{0}}
+}
 
 // PollInterval is how often Follow looks for new lines when nothing wakes it.
 const PollInterval = 250 * time.Millisecond
@@ -249,7 +259,7 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 	for {
 		if f == nil {
 			var err error
-			f, err = os.Open(r.path)
+			f, err = r.open()
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -301,7 +311,7 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 
 // Read returns the events after seq after that are in the log now (at most limit, 0 for all).
 func (r *Reader) Read(after int64, limit int) ([]event.Event, error) {
-	f, err := os.Open(r.path)
+	f, err := r.open()
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

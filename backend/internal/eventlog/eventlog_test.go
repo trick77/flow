@@ -280,6 +280,44 @@ func TestReader_failedRead(t *testing.T) {
 	}
 }
 
+// A reader made with NewReaderOpen opens the log only through its opener: a refusal fails Read and ends Follow at
+// once (no retry), a not-exist error is a log not there yet, and a file it returns is read and followed.
+func TestNewReaderOpen_opensThroughTheOpener(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	w, _, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	_, _ = w.Append(ev(t, event.KindSessionStatus, event.SessionStatusChanged{Status: "idle"}))
+
+	refused := errors.New("refused")
+	calls := 0
+	r := NewReaderOpen(path, func() (*os.File, error) { calls++; return nil, refused })
+	if evs, err := r.Read(0, 0); !errors.Is(err, refused) || evs != nil {
+		t.Errorf("Read through a refusing opener: %v, %v", evs, err)
+	}
+	if err := r.Follow(t.Context(), 0, nil, func(event.Event) bool {
+		t.Error("event from a refused log")
+		return true
+	}, nil); !errors.Is(err, refused) {
+		t.Errorf("Follow through a refusing opener: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("opener called %d times, want 2", calls)
+	}
+
+	absent := NewReaderOpen(path, func() (*os.File, error) { return nil, os.ErrNotExist })
+	if evs, err := absent.Read(0, 0); err != nil || evs != nil {
+		t.Errorf("Read of an absent log: %v, %v", evs, err)
+	}
+
+	ok := NewReaderOpen(path, func() (*os.File, error) { return os.Open(path) })
+	if evs, err := ok.Read(0, 0); err != nil || len(evs) != 1 {
+		t.Errorf("Read through os.Open: %d events, %v", len(evs), err)
+	}
+}
+
 // caughtUp fires once, after the events in the log past the position were yielded, with the last one's seq; later
 // polls and appends do not fire it again.
 func TestFollow_caughtUpOnceAtTheEnd(t *testing.T) {
