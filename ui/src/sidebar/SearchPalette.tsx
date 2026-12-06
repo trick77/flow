@@ -11,7 +11,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Project, SessionSummary } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
-import { AgentPill } from "../shell/AgentPill";
+import { AgentIcon } from "../shell/AgentIcon";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { Icon } from "../shell/Icon";
 import { NARROW, useMediaQuery } from "../shell/useMediaQuery";
@@ -294,7 +294,7 @@ export function SearchPalette({
                     <span className={`status ${statusClass(r.session.status)}`}>
                       {t(statusKey(r.session.status))}
                     </span>
-                    <AgentPill
+                    <AgentIcon
                       provider={r.session.provider}
                       role={r.session.role}
                     />

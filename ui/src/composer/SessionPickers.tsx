@@ -11,7 +11,7 @@ import type {
   SessionRole,
   SessionUpdate,
 } from "../api/types.gen";
-import { AgentPill, useAgentName } from "../shell/AgentPill";
+import { AgentIcon, useAgentName } from "../shell/AgentIcon";
 import { Icon } from "../shell/Icon";
 import { aboveCap, efforts, modelLabel } from "./catalog";
 import { effortKeys, modeHintKey, modeKeys } from "./modes";
@@ -114,13 +114,8 @@ export function SessionPickers({
 
   const modelContent = (
     <>
-      <AgentPill provider={provider} />
-      <span>
-        <span className="long">
-          {t("agentPrefix", { agent: agentName(provider) })}
-        </span>
-        {label}
-      </span>
+      <AgentIcon provider={provider} />
+      <span>{label}</span>
     </>
   );
   const modelName = t("modelOf", { agent: agentName(provider), model: label });
@@ -144,7 +139,7 @@ export function SessionPickers({
           })}
         >
           <span aria-hidden="true">
-            <AgentPill provider={provider} role={role} />
+            <AgentIcon provider={provider} role={role} />
             <span>{orchestratedName}</span>
           </span>
         </span>
@@ -155,7 +150,12 @@ export function SessionPickers({
               ? t("modelEffortOf", { name: modelName, effort: effortLabel })
               : modelName
           }
-          heading={agentName(provider)}
+          heading={
+            <>
+              <AgentIcon provider={provider} decorative />
+              {agentName(provider)}
+            </>
+          }
           value={shownModel}
           options={modelOptions}
           onChange={(m) => m !== shownModel && change({ model: m })}

@@ -310,7 +310,7 @@ describe("SessionPickers", () => {
     const model = screen.getByRole("img", {
       name: "Model: Claude Code, Orchestrated",
     });
-    expect(model).toHaveTextContent("OR");
+    expect(model.querySelector(".agent-or")).not.toBeNull();
     expect(model).toHaveTextContent("Orchestrated");
     fireEvent.click(
       screen.getByRole("button", { name: "Permission mode: Ask" }),
