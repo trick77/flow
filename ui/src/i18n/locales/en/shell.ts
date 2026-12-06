@@ -23,10 +23,11 @@ export const shell = {
   logUnseen: "Unseen warnings",
   // The header's menu button on narrow screens.
   openSidebar: "Open sidebar",
-  // The header's sandbox chip, by Sandbox.state.
+  // The sandbox chip (Projects and Settings headers) and the sidebar's
+  // sandbox line, by Sandbox.state.
   sandboxChipNone: "No sandbox",
   sandboxChipSetup: "Sandbox setting up",
-  sandboxChipWarm: "Sandbox warm",
+  sandboxChipWarm: "Sandbox running",
   sandboxChipStopping: "Sandbox stopping",
   sandboxChipStopped: "Sandbox stopped",
   sandboxChipFailed: "Sandbox failed",

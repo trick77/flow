@@ -108,4 +108,9 @@ export const sidebar = {
   // errors the owner has not seen yet.
   log: "Log",
   logUnseen: "Unseen warnings",
+  // The sandbox line at the foot while the sandbox does not run (its state:
+  // shell namespace). Details and Settings open the Settings page.
+  sandboxStart: "Start",
+  sandboxDetails: "Details",
+  sandboxSettings: "Settings",
 };

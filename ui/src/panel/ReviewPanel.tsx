@@ -282,7 +282,9 @@ function PanelError({
   onRetry: () => void;
 }) {
   const { t } = useTranslation("panel");
-  const { starting, failed, start } = useSandboxStart();
+  const { starting, failed, start } = useSandboxStart(
+    `${sandboxState}:${sandboxBusy}`,
+  );
   if (code !== "sandbox_unavailable") {
     return (
       <div className="rp-empty" role="alert">

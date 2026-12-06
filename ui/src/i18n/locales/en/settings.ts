@@ -110,7 +110,7 @@ export const settings = {
   sandboxUnknown: "The sandbox state is not known yet.",
   sandboxNone: "Not set up",
   sandboxSetup: "Setting up",
-  sandboxWarm: "Warm",
+  sandboxWarm: "Running",
   sandboxStopping: "Stopping",
   sandboxStopped: "Stopped",
   sandboxFailed: "Failed",
