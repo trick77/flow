@@ -129,7 +129,7 @@ func (s *Supervisor) log(id string) *sessionLog {
 	if l, err := s.logReader(id); err == nil {
 		return l
 	}
-	return &sessionLog{r: eventlog.NewReader(s.p(layout.EventLog(id))), status: event.SessionStatusIdle}
+	return &sessionLog{r: s.eventLogReader(id), status: event.SessionStatusIdle}
 }
 
 // logReader is the session's reader, made on first use; callers have checked the id (readSpec). A session whose log
@@ -151,7 +151,7 @@ func (s *Supervisor) logReader(id string) (*sessionLog, error) {
 	if s.logs == nil {
 		s.logs = map[string]*sessionLog{}
 	}
-	l := &sessionLog{r: eventlog.NewReader(s.p(layout.EventLog(id))), status: event.SessionStatusIdle}
+	l := &sessionLog{r: s.eventLogReader(id), status: event.SessionStatusIdle}
 	s.logs[id] = l
 	return l, nil
 }
@@ -766,7 +766,7 @@ func (s *Supervisor) agentCwd(spec host.Spec, logged bool) string {
 		return spec.Cwd
 	}
 	if logged {
-		evs, err := eventlog.NewReader(s.p(layout.EventLog(spec.Session.ID))).Read(0, 1)
+		evs, err := s.eventLogReader(spec.Session.ID).Read(0, 1)
 		if err == nil && len(evs) == 1 && evs[0].Kind == event.KindSessionStarted {
 			var st event.SessionStarted
 			if json.Unmarshal(evs[0].Data, &st) == nil {
@@ -971,7 +971,7 @@ func (s *Supervisor) announceWorktree(ctx context.Context, id string, st flowdpr
 
 // loggedWorktrees names the repositories the session's log holds a worktree.added for.
 func (s *Supervisor) loggedWorktrees(id string) (map[string]bool, error) {
-	evs, err := eventlog.NewReader(s.p(layout.EventLog(id))).Read(0, 0)
+	evs, err := s.eventLogReader(id).Read(0, 0)
 	if err != nil {
 		return nil, err
 	}

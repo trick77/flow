@@ -9,7 +9,9 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 
+	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -185,4 +187,58 @@ func mkdirNoFollow(vol, rel string, parentMode, mode fs.FileMode, last func(*os.
 		cur = next
 	}
 	return nil
+}
+
+// eventLogReader is the reader of session id's event log. The log and its directory are the agent's: the file is
+// opened through openEventLog, never through a link.
+func (s *Supervisor) eventLogReader(id string) *eventlog.Reader {
+	p := s.p(layout.EventLog(id))
+	return eventlog.NewReaderOpen(p, func() (*os.File, error) { return s.openEventLog(id, p) })
+}
+
+// errEventLog marks an event log flowd refuses to read; its text is fixed, never content of the file.
+var errEventLog = errors.New("not a readable event log")
+
+// openEventLog opens the event log p of session id for reading as root: its directory through anchor (no link in
+// any component below the volume), the file itself with O_NOFOLLOW (a link at its name fails the open) and
+// O_NONBLOCK (a FIFO does not block the reader), and only a regular file with one name is returned (a hard link
+// could name any file root can read). A missing file or directory is os.ErrNotExist, a log not there yet.
+func (s *Supervisor) openEventLog(id, p string) (*os.File, error) {
+	root, name, err := s.mustAnchor(p)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	lfi, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if lfi.Mode()&fs.ModeSymlink != 0 {
+		return nil, fmt.Errorf("event log of session %s: %w: a link", id, errEventLog)
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("event log of session %s: %w: a link", id, errEventLog)
+	}
+	if err != nil {
+		return nil, err
+	}
+	refuse := func(class string) (*os.File, error) {
+		_ = f.Close()
+		return nil, fmt.Errorf("event log of session %s: %w: %s", id, errEventLog, class)
+	}
+	fi, err := f.Stat()
+	switch {
+	case err != nil:
+		_ = f.Close()
+		return nil, err
+	case !os.SameFile(lfi, fi):
+		return refuse("replaced while opened")
+	case !fi.Mode().IsRegular():
+		return refuse("not a regular file")
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Nlink != 1 {
+		return refuse("a hard link")
+	}
+	return f, nil
 }
