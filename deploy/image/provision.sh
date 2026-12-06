@@ -80,22 +80,16 @@ printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.do
 	"$ARCH" >/etc/apt/sources.list.d/docker.list
 apt-get update -qq
 apt-get install -y -qq "docker-ce=$DOCKER_APT_VERSION" "docker-ce-cli=$DOCKER_APT_VERSION" \
-	"containerd.io=$CONTAINERD_APT_VERSION" "docker-buildx-plugin=$BUILDX_APT_VERSION" \
-	"docker-compose-plugin=$COMPOSE_APT_VERSION" >/dev/null
-apt-mark hold docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
-# Inside a sandbox (an unprivileged Incus container with security.nesting): containerd's snapshotter gives native
-# overlayfs on the sandbox's root filesystem (spike 4: no fuse-overlayfs or vfs fallback, no warnings). No IPv6:
-# the sandbox has none. The local log driver rotates, so a chatty test container cannot fill the disk.
-install -d -m 0755 /etc/docker
-cat >/etc/docker/daemon.json <<'EOF'
-{
-  "features": { "containerd-snapshotter": true },
-  "ipv6": false,
-  "ip6tables": false,
-  "log-driver": "local"
-}
-EOF
-systemctl enable --quiet docker.service containerd.service
+	"docker-ce-rootless-extras=$DOCKER_APT_VERSION" "containerd.io=$CONTAINERD_APT_VERSION" \
+	"docker-buildx-plugin=$BUILDX_APT_VERSION" "docker-compose-plugin=$COMPOSE_APT_VERSION" >/dev/null
+apt-mark hold docker-ce docker-ce-cli docker-ce-rootless-extras containerd.io docker-buildx-plugin \
+	docker-compose-plugin >/dev/null
+# Docker runs rootless, as the agent user (its own daemon in its systemd user manager, below), not as root with
+# the agent in the docker group: that group is root in the sandbox. The rootful units stay off for good; the
+# packages stay, rootless runs their dockerd and containerd. Both systemctl calls work offline. Without a rootful
+# daemon /var/run/docker.sock does not exist.
+systemctl disable --quiet docker.service docker.socket containerd.service
+systemctl mask --quiet docker.service docker.socket containerd.service
 
 step "agent user $AGENT ($AGENT_UID) and Flow's directories"
 getent group "$AGENT" >/dev/null || groupadd --gid "$AGENT_UID" "$AGENT"
@@ -109,8 +103,6 @@ if ! id "$AGENT" >/dev/null 2>&1; then
 	}
 	printf '%s\n' "$out" | grep -v -e '^$' -e 'outside of the UID_MIN' >&2 || true
 fi
-# The docker group is root in the sandbox (spike 10): accepted, the sandbox is the boundary.
-usermod -aG docker "$AGENT"
 install -d -m 0755 /opt/flow/releases /var/lib/flow
 # /etc/flow holds flowd.json (root 0600, pushed by Flow) and the Claude settings layer, which the agent user's CLI
 # reads: the directory itself must be searchable.
@@ -126,6 +118,66 @@ install -d -m 0755 "$HOME_VOLUME"
 install -d -o "$AGENT" -g "$AGENT" -m 0700 "$CLAUDE_CONFIG"
 install -d -o "$AGENT" -g "$AGENT" -m 0755 "$XDG_CONFIG" "$XDG_DATA" "$AGENT_CONFIG" "$HOME_VOLUME/cache" \
 	"$GO_MOD_CACHE" "$NPM_CACHE" "$GO_BUILD_CACHE" "$LINT_CACHE"
+
+step "rootless Docker for $AGENT"
+# All by files, no running user session: dockerd-rootless-setuptool.sh needs one (and refuses on some kernels).
+# The agent's subordinate ids for the containers' user namespaces.
+usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$AGENT"
+# The daemon as a user unit, started by the agent's user manager. flowd tells a rootless image by this path.
+install -d -m 0755 /etc/systemd/user /etc/systemd/user/default.target.wants
+cat >/etc/systemd/user/docker.service <<'EOF'
+[Unit]
+Description=Docker Application Container Engine (rootless)
+ConditionUser=flow
+
+[Service]
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/dockerd-rootless.sh
+ExecReload=/bin/kill -s HUP $MAINPID
+TimeoutSec=0
+RestartSec=2
+Restart=always
+StartLimitBurst=3
+StartLimitInterval=60s
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+Delegate=yes
+Type=notify
+NotifyAccess=all
+KillMode=mixed
+
+[Install]
+WantedBy=default.target
+EOF
+chmod 0644 /etc/systemd/user/docker.service
+ln -sf /etc/systemd/user/docker.service /etc/systemd/user/default.target.wants/docker.service
+# Linger without logind: this file alone starts user@65532.service at boot (measured), with the daemon in it and
+# its socket at /run/user/65532/docker.sock.
+install -d -m 0755 /var/lib/systemd/linger
+: >"/var/lib/systemd/linger/$AGENT"
+# Inside a sandbox (an unprivileged Incus container with security.nesting): containerd's snapshotter gives native
+# overlayfs on the sandbox's root filesystem (spike 4: no fuse-overlayfs or vfs fallback, no warnings; measured
+# again rootless). No IPv6: the sandbox has none. The local log driver rotates, so a chatty test container cannot
+# fill the disk. Rootless reads the agent's own configuration, not /etc/docker.
+install -d -o "$AGENT" -g "$AGENT" -m 0755 "$HOME_DIR/.config" "$HOME_DIR/.config/docker"
+cat >"$HOME_DIR/.config/docker/daemon.json" <<'EOF'
+{
+  "features": { "containerd-snapshotter": true },
+  "ipv6": false,
+  "ip6tables": false,
+  "log-driver": "local"
+}
+EOF
+chown "$AGENT:$AGENT" "$HOME_DIR/.config/docker/daemon.json"
+# Rootless refuses to publish a port below 1024 ("cannot expose privileged port"); rootful published them, so
+# projects' -p 80:80 keeps working. Settable inside the sandbox (measured).
+install -d -m 0755 /etc/sysctl.d
+cat >/etc/sysctl.d/60-flow-unprivileged-ports.conf <<'EOF'
+# Flow: rootless Docker publishes ports below 1024 too (-p 80:80), as rootful Docker did.
+net.ipv4.ip_unprivileged_port_start=0
+EOF
 
 step "Go $GO_VERSION"
 fetch "https://go.dev/dl/go$GO_VERSION.linux-$ARCH.tar.gz" "$(pinned GO)" go.tar.gz
@@ -212,14 +264,18 @@ install -d -o "$AGENT" -g "$AGENT" -m 0755 "$HOME_DIR/.config" "$HOME_DIR/.confi
 printf 'GOMODCACHE=%s\nGOCACHE=%s\n' "$GO_MOD_CACHE" "$GO_BUILD_CACHE" >"$HOME_DIR/.config/go/env"
 printf 'cache=%s\n' "$NPM_CACHE" >"$HOME_DIR/.npmrc"
 chown "$AGENT:$AGENT" "$HOME_DIR/.config/go/env" "$HOME_DIR/.npmrc"
+# The agent's Docker daemon (XDG_RUNTIME_DIR, DOCKER_HOST) likewise only for the agent's shells: not in
+# /etc/environment or DefaultEnvironment, root's units must not carry the agent's runtime directory; flowd sets the
+# pair for the units it starts.
 cat >/etc/profile.d/flow-environment.sh <<EOF
 # Flow: the sandbox environment for shells that do not come through PAM (incus exec bash -l, terminals); the
-# shared caches only for the agent user ($AGENT_UID).
+# shared caches and the rootless Docker daemon only for the agent user ($AGENT_UID).
 set -a
 . /etc/environment
 set +a
 if [ "\$(id -u)" = $AGENT_UID ]; then
 	export GOMODCACHE=$GO_MOD_CACHE GOCACHE=$GO_BUILD_CACHE GOLANGCI_LINT_CACHE=$LINT_CACHE npm_config_cache=$NPM_CACHE
+	export XDG_RUNTIME_DIR=/run/user/$AGENT_UID DOCKER_HOST=unix:///run/user/$AGENT_UID/docker.sock
 fi
 EOF
 install -d -m 0755 /etc/systemd/journald.conf.d
@@ -253,6 +309,7 @@ first() { env DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1 "$@" 2>&1 | he
 		printf 'browser\t-\t%s\n' "$(basename "$b")"
 	done
 	printf 'docker\t%s\t%s\n' "$DOCKER_VERSION" "$(first docker --version)"
+	printf 'docker-rootless\t%s\t%s\n' "$DOCKER_APT_VERSION" "$(dpkg-query -W -f='${Version}' docker-ce-rootless-extras)"
 	printf 'containerd\t%s\t%s\n' "$CONTAINERD_APT_VERSION" "$(first containerd --version)"
 	printf 'docker-compose\t%s\t%s\n' "$COMPOSE_APT_VERSION" "$(first docker compose version)"
 	printf 'docker-buildx\t%s\t%s\n' "$BUILDX_APT_VERSION" "$(first docker buildx version)"

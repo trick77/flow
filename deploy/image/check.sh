@@ -5,8 +5,10 @@
 #   incus exec --project flow <sandbox> -- systemd-run --quiet --wait --pipe --collect --uid=flow \
 #     -p MemorySwapMax=0 sh /usr/local/share/flow/check.sh </dev/null
 #
-# Each tool must start and report its pinned version (versions.sh beside it); Docker must run a container that
-# reaches the internet through the nested NAT; Chromium must launch headless with its own sandbox and take a
+# Each tool must start and report its pinned version (versions.sh beside it); Docker runs rootless, the agent's own
+# daemon (the agent is not in the docker group, no rootful socket), and must run a container that reaches the
+# internet through the nested NAT and publish a port below 1024; the agent's login shell must point at that daemon;
+# Chromium must launch headless with its own sandbox and take a
 # screenshot, WebKit must launch; a Go program must build with the race detector; npm ci must install. Prints one
 # line per check, exits 1 if any failed. Needs the internet (Docker Hub, the npm registry, example.com).
 #
@@ -90,11 +92,24 @@ fi
 WORK="$(mktemp -d /tmp/flow-image-check.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
-# Who and where: the agent user, in the docker group, with the image's environment. The shared caches come from
-# the agent's own go and npm configuration (not the environment), so they hold in any of its processes.
+# The agent's rootless daemon, whatever started this: flowd sets the pair for its units, profile.d for the agent's
+# login shells, systemd-run --uid neither. The login-shell check below starts from a clean environment.
+DOCKER_RUNTIME_DIR=/run/user/65532
+export XDG_RUNTIME_DIR="$DOCKER_RUNTIME_DIR" DOCKER_HOST="unix://$DOCKER_RUNTIME_DIR/docker.sock"
+
+# Who and where: the agent user, not in the docker group (Docker is rootless), with the image's environment. The
+# shared caches come from the agent's own go and npm configuration (not the environment), so they hold in any of
+# its processes.
 is user "$(id)" "not uid 65532: $(id)" [ "$(id -u)" = 65532 ]
 groups="$(id -nG)"
-is docker-group "member" "flow is not in docker: $groups" sh -c 'id -nG | tr " " "\n" | grep -qx docker'
+is docker-group "not a member" "flow is in docker: $groups" sh -c '! id -nG | tr " " "\n" | grep -qx docker'
+is rootful-socket "absent" "/var/run/docker.sock exists: a rootful daemon" [ ! -e /var/run/docker.sock ]
+# A login shell from a clean environment, as a terminal gets it: profile.d sets the pair.
+for v in "XDG_RUNTIME_DIR=$DOCKER_RUNTIME_DIR" "DOCKER_HOST=unix://$DOCKER_RUNTIME_DIR/docker.sock"; do
+	# shellcheck disable=SC2016 # expanded by the login shell
+	have="$(env -i HOME="$HOME" USER="$(id -un)" PATH=/usr/bin:/bin bash -lc 'printenv "$1"' bash "${v%%=*}" 2>/dev/null)"
+	is login-env "$v" "${v%%=*}=${have:-unset} in a login shell, want ${v#*=}" [ "$have" = "${v#*=}" ]
+done
 for v in PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1; do
 	have="$(printenv "${v%%=*}")"
 	is env "$v" "${v%%=*}=${have:-unset}, want ${v#*=}" [ "$have" = "${v#*=}" ]
@@ -135,11 +150,34 @@ runs ffmpeg ffmpeg -version
 runs imagemagick magick -version
 runs rsvg-convert rsvg-convert --version
 
-# Docker: pull, run, and the container reaches the internet (DNS and HTTPS) through the sandbox's NAT.
+# Docker (the agent's rootless daemon): pull, run, and the container reaches the internet (DNS and HTTPS) through
+# the sandbox's NAT.
 # An image the project already has stays; only one this check pulled is removed again.
 had_alpine=0
 docker image inspect alpine:3 >/dev/null 2>&1 && had_alpine=1
 runs docker-run docker run --rm alpine:3 sh -c 'wget -q -O /dev/null https://example.com && echo "example.com reached from a container"'
+# A published port below 1024 (rootless needs net.ipv4.ip_unprivileged_port_start, else "cannot expose privileged
+# port"), reached from the sandbox: a busybox nc loop behind 127.0.0.1:999, one HTTP response per connection
+# (alpine:3's busybox has no httpd applet).
+low_port() {
+	cid="$(docker run -d --rm -p 127.0.0.1:999:8080 alpine:3 sh -c 'while :; do
+		printf "HTTP/1.0 200 OK\r\n\r\n%s\n" "port 999 reached through a published port" | nc -l -p 8080
+	done')" ||
+		return 1
+	i=0
+	until body="$(curl -fsS --max-time 2 http://127.0.0.1:999/ 2>&1)"; do
+		i=$((i + 1))
+		if [ "$i" -ge 20 ]; then
+			printf '%s\n' "$body"
+			docker rm -f "$cid" >/dev/null 2>&1
+			return 1
+		fi
+		sleep 0.5
+	done
+	docker rm -f "$cid" >/dev/null 2>&1
+	printf '%s\n' "$body"
+}
+runs docker-low-port low_port
 if [ "$had_alpine" = 0 ]; then
 	docker image rm alpine:3 >/dev/null 2>&1 || true
 fi
