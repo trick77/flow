@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -361,8 +362,18 @@ func (s *Supervisor) git(ctx context.Context, dir string, args ...string) (strin
 
 // mkdirAgent creates dir, owned by the agent user when flowd is root. Missing parents (root's) are made traversable
 // but not listable (0711): /run/flow/sessions is gone after every boot, and the agent user must reach its socket
-// directory below it.
+// directory below it. A dir below the work or home volume is made one component at a time from the volume's root
+// (mkdirNoFollow): its parents are the agent's, and a link planted among them is refused, never followed by the
+// mkdir or the chown.
 func (s *Supervisor) mkdirAgent(dir string) error {
+	if vol, rel, ok := s.volumeOf(dir); ok {
+		return mkdirNoFollow(vol, rel, 0o711, 0o750, func(parent *os.Root, name string) error {
+			if asRoot() {
+				return parent.Lchown(name, layout.AgentUID, layout.AgentGID)
+			}
+			return nil
+		})
+	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o711); err != nil { //nolint:gosec // traverse only, see above
 		return err
 	}
@@ -385,7 +396,9 @@ func (s *Supervisor) mkdirAgent(dir string) error {
 
 // writeSpec writes the spec beside the log, readable by the host (the agent user) only. The directory is the
 // agent's: flowd (root) writes a new file and renames it over the spec, so a symlink or hard link the agent planted
-// at the spec's name is replaced, never followed, and the chown goes through the new file's descriptor.
+// at the spec's name is replaced, never followed, and the chown goes through the new file's descriptor. All of it
+// goes through the spec's directory opened without following a link (writeAnchored), so a link in place of the
+// directory or one above it is refused.
 func (s *Supervisor) writeSpec(sp host.Spec) error {
 	b, err := json.MarshalIndent(sp, "", "  ")
 	if err != nil {
@@ -397,7 +410,7 @@ func (s *Supervisor) writeSpec(sp host.Spec) error {
 	if asRoot() {
 		uid, gid = layout.AgentUID, layout.AgentGID
 	}
-	return writeOwnedFile(path, string(b), 0o600, uid, gid)
+	return s.writeAnchored(path, string(b), 0o600, uid, gid)
 }
 
 // EnsureRepo implements flowdproto.API: a missing main checkout is cloned, an existing one fetched (a failed fetch
@@ -506,12 +519,22 @@ func (s *Supervisor) inspect(ctx context.Context, dir string) (checkoutState, er
 
 // clone makes a fresh clone in a temporary directory beside dir (a name no repository can have: leading dot) and
 // moves it into place only once complete; replace allows removing what inspect found replaceable, and only then.
+// The project directory is the agent's: flowd (root) removes never through a link (removeTreeNoFollow) and renames
+// in the project directory opened without following a link (renameAnchored).
 func (s *Supervisor) clone(ctx context.Context, r flowdproto.RepoSpec, dir string, replace bool) error {
 	if err := s.mkdirAgent(filepath.Dir(dir)); err != nil {
 		return err
 	}
 	tmp := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+".clone")
-	if err := os.RemoveAll(tmp); err != nil {
+	tmpRel, err := s.rootRel(tmp)
+	if err != nil {
+		return err
+	}
+	dirRel, err := s.rootRel(dir)
+	if err != nil {
+		return err
+	}
+	if err := removeTreeNoFollow(s.o.Root, tmpRel); err != nil {
 		return err
 	}
 	args := []string{"clone", "--quiet"}
@@ -519,19 +542,19 @@ func (s *Supervisor) clone(ctx context.Context, r flowdproto.RepoSpec, dir strin
 		args = append(args, "--branch", r.DefaultBranch)
 	}
 	if _, err := s.git(ctx, "", append(args, s.o.CloneBase+r.Repo+".git", tmp)...); err != nil {
-		_ = os.RemoveAll(tmp)
+		_ = removeTreeNoFollow(s.o.Root, tmpRel)
 		return err
 	}
 	if err := ctx.Err(); err != nil {
-		_ = os.RemoveAll(tmp)
+		_ = removeTreeNoFollow(s.o.Root, tmpRel)
 		return err
 	}
 	if replace {
-		if err := os.RemoveAll(dir); err != nil {
+		if err := removeTreeNoFollow(s.o.Root, dirRel); err != nil {
 			return err
 		}
 	}
-	return os.Rename(tmp, dir)
+	return s.renameAnchored(tmp, dir)
 }
 
 // addWorktree creates one worktree of the session, a sibling of the others in the session directory, on a fresh
@@ -608,7 +631,12 @@ func (s *Supervisor) dropWorktree(ctx context.Context, checkout, dir string, exi
 		s.o.Log.Debug("removing a failed worktree", "dir", dir, "err", err)
 	}
 	if !existed {
-		if err := os.RemoveAll(dir); err != nil {
+		// The session directory is the agent's: never removed through a link planted on the way.
+		rel, err := s.rootRel(dir)
+		if err == nil {
+			err = removeTreeNoFollow(s.o.Root, rel)
+		}
+		if err != nil {
 			s.o.Log.Warn("removing a failed worktree", "dir", dir, "err", err)
 		}
 	}
@@ -634,7 +662,16 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 	if !layout.ValidName(id) {
 		return sp, invalid("session id %q", id)
 	}
-	b, err := readSpecFile(id, s.p(layout.SessionSpecFile(id)))
+	// A link among the spec's parents is a plain error, never badSpec: nothing is set aside through it.
+	root, name, err := s.mustAnchor(s.p(layout.SessionSpecFile(id)))
+	if errors.Is(err, os.ErrNotExist) {
+		return sp, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
+	}
+	if err != nil {
+		return sp, err
+	}
+	b, err := readSpecFile(id, root, name)
+	_ = root.Close()
 	if err != nil {
 		return sp, err
 	}
@@ -654,13 +691,23 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 // maxSpecSize caps a spec read: flowd's own are a few KiB.
 const maxSpecSize = 1 << 20
 
-// readSpecFile reads the spec at p as root, in a directory the agent owns: a link at its name is not followed
-// (O_NOFOLLOW: writeSpec replaces one, never writes through it), a FIFO does not block the start under the unit lock
-// (O_NONBLOCK), and only a regular file with one name and at most maxSpecSize is read. Anything else planted there
-// is badSpec, so EnsureSession sets it aside (a rename, which moves the link or FIFO itself) and writes a new spec,
-// as writeSpec would replace it anyway.
-func readSpecFile(id, p string) ([]byte, error) {
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // layout path
+// readSpecFile reads the spec name in root (its directory, opened without following a link) as root, in a directory
+// the agent owns: a link at its name is not followed (the name is Lstat-checked and the opened file must be what
+// that found: writeSpec replaces a link, never writes through it), a FIFO does not block the start under the unit
+// lock (O_NONBLOCK), and only a regular file with one name and at most maxSpecSize is read. Anything else planted
+// there is badSpec, so EnsureSession sets it aside (a rename, which moves the link or FIFO itself) and writes a new
+// spec, as writeSpec would replace it anyway.
+func readSpecFile(id string, root *os.Root, rel string) ([]byte, error) {
+	lfi, err := root.Lstat(rel)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
+	case err != nil:
+		return nil, err
+	case lfi.Mode()&fs.ModeSymlink != 0:
+		return nil, badSpec(id, "a link")
+	}
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return nil, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
@@ -673,6 +720,9 @@ func readSpecFile(id, p string) ([]byte, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if !os.SameFile(lfi, fi) {
+		return nil, badSpec(id, "a link")
 	}
 	if !fi.Mode().IsRegular() {
 		return nil, badSpec(id, "not a regular file")
@@ -744,7 +794,7 @@ func (s *Supervisor) agentCwd(spec host.Spec, logged bool) string {
 func (s *Supervisor) setSpecAside(id string, readErr error) error {
 	from := s.p(layout.SessionSpecFile(id))
 	to := fmt.Sprintf("%s.unreadable-%s", from, time.Now().UTC().Format("20060102T150405.000000000Z"))
-	if err := os.Rename(from, to); err != nil {
+	if err := s.renameAnchored(from, to); err != nil {
 		return fmt.Errorf("session %s: spec unreadable (%w), and setting it aside failed: %w", id, readErr, err)
 	}
 	s.o.Log.Warn("session spec unreadable: set aside, the session starts with what flowd can rebuild (its kept "+
