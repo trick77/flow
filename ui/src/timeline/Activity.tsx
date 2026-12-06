@@ -1156,57 +1156,17 @@ function NoteRowView({ row }: { row: NoteRow }) {
   );
 }
 
-// ThoughtRowView is the agent's thinking: its first line on the row, the
-// whole of it on demand.
+// ThoughtRowView is the agent's thinking, shown in full on the row.
 function ThoughtRowView({ row }: { row: ThoughtRow }) {
-  const [open, setOpen] = useState(false);
   return (
     <div className={row.nested ? "trow nested" : "trow"} data-testid={row.key}>
       <TraceIcon spin={false} name="info" />
       <div className="ttext">
-        <Toggle open={open} onToggle={() => setOpen(!open)}>
-          <ThoughtHead row={row} open={open} />
-        </Toggle>
-        {open && (
-          <div className="answer thought">
-            <Markdown text={row.text} />
-          </div>
-        )}
+        <div className="answer thought">
+          <Markdown text={row.text} />
+        </div>
       </div>
     </div>
-  );
-}
-
-// thoughtExcerpt is the thinking's first non-empty line as plain text: its
-// heading, list or quote markers, emphasis and backticks taken off.
-function thoughtExcerpt(text: string): string {
-  let line =
-    text
-      .split("\n")
-      .find((l) => l.trim() !== "")
-      ?.trim() ?? "";
-  for (let prev = ""; prev !== line;) {
-    prev = line;
-    line = line.replace(/^(?:#+|[-*>])\s+/, "");
-  }
-  return line
-    .replace(/\*\*(.+?)\*\*/g, "$1")
-    .replace(/__(.+?)__/g, "$1")
-    .replace(/\*(\S(?:.*?\S)?)\*/g, "$1")
-    .replace(/(^|\W)_(\S(?:.*?\S)?)_(?=\W|$)/g, "$1$2")
-    .replace(/`/g, "");
-}
-
-// ThoughtHead is "Thought" and, folded, the thinking's first line; open, the
-// text below shows that line.
-function ThoughtHead({ row, open }: { row: ThoughtRow; open: boolean }) {
-  const { t } = useTranslation("timeline");
-  if (open) return <Verb text={t("thought")} followed={false} />;
-  return (
-    <>
-      <Verb text={t("thought")} followed />
-      <span>{thoughtExcerpt(row.text)}</span>
-    </>
   );
 }
 

@@ -295,7 +295,7 @@ describe("Timeline", () => {
     expect(pre.textContent).toBe(command);
   });
 
-  it("opens a thought row to the whole thinking, not counted as a step", () => {
+  it("shows a thought row's whole thinking inline, not counted as a step", () => {
     show(
       foldEvents(
         stateOf([
@@ -330,16 +330,9 @@ describe("Timeline", () => {
       screen.getByRole("button", { name: line("Worked for 2s", "1 step") }),
     );
     const r = row("thought:b");
-    // Folded: the first line as plain text, no asterisks or backticks.
-    const toggle = within(r).getByRole("button", {
-      name: /^Thought\s*Finding the store$/,
-    });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(within(r).queryByText(/It sits in db\.go\./)).toBeNull();
-    fireEvent.click(toggle);
-    // Open: the head is the verb alone, the text below shows it all.
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(toggle).toHaveAccessibleName("Thought");
+    // The whole thinking sits on the row: no label, no toggle.
+    expect(within(r).queryByRole("button")).toBeNull();
+    expect(r).not.toHaveTextContent(/Thought/);
     const body = r.querySelector(".answer.thought") as HTMLElement;
     expect(within(body).getByText("store").tagName).toBe("CODE");
     expect(body).toHaveTextContent("Finding the store");

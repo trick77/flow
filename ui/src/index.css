@@ -928,9 +928,9 @@ svg.i {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* A thought opened: read in full, wrapped, smaller and muted. */
+/* A thought: read in full on the row, wrapped, smaller and muted. */
 .ttext > .answer.thought {
-  margin: 6px 0 2px;
+  margin: 0 0 2px;
   font-family: inherit;
   font-size: 0.8125rem;
   line-height: 1.5;
