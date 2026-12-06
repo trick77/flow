@@ -177,6 +177,10 @@ install -d -m 0755 /var/lib/systemd/linger
 # capped by the instance's limits.processes, as inner rootful Docker was.
 install -d -m 0755 "/etc/systemd/system/user-$AGENT_UID.slice.d"
 printf '[Slice]\nTasksMax=infinity\n' >"/etc/systemd/system/user-$AGENT_UID.slice.d/50-flow.conf"
+# The user manager gets only cpu, memory and pids by default: cpuset and io too, so --cpuset-cpus and blkio limits
+# apply as under rootful Docker (measured: no "No cpuset/io" warnings in docker info).
+install -d -m 0755 "/etc/systemd/system/user@$AGENT_UID.service.d"
+printf '[Service]\nDelegate=cpu cpuset io memory pids\n' >"/etc/systemd/system/user@$AGENT_UID.service.d/50-flow.conf"
 # Inside a sandbox (an unprivileged Incus container with security.nesting): containerd's snapshotter gives native
 # overlayfs on the sandbox's root filesystem (spike 4: no fuse-overlayfs or vfs fallback, no warnings; measured
 # again rootless). No IPv6: the sandbox has none. The local log driver rotates, so a chatty test container cannot

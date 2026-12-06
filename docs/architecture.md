@@ -241,7 +241,8 @@ against targeted escapes.
   locale, TZ, TMPDIR, TERM, and the image's unit defaults GOMODCACHE, GOPATH, GOCACHE,
   GOLANGCI_LINT_CACHE, npm_config_cache, PLAYWRIGHT_BROWSERS_PATH, DISABLE_AUTOUPDATER, OPENCODE_DISABLE_AUTOUPDATE;
   layout values fill in what the unit lacks), Flow's own locations set always (`CLAUDE_CONFIG_DIR`,
-  `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`), and the one credential variable of the session's mode.
+  `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`), `XDG_RUNTIME_DIR` and `DOCKER_HOST` (set by flowd only on a
+  rootless image: the agent's Docker socket), and the one credential variable of the session's mode.
   Nothing else passes: no other credential, no cloud-provider switch, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
   `GH_TOKEN` or MCP token. The sidecar spreads this environment into the SDK's `env`, which replaces Claude Code's,
   so it is also what every agent command sees; the host masks that value in the session's events (session secrets,
@@ -918,10 +919,15 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   socket; an older image keeps rootful Docker until its sandbox is rebuilt. Container root is the agent's uid on
   bind mounts, other container uids are sub ids (100000+); native overlayfs with the containerd snapshotter, no
   penalty against rootful (pull 5.98 s vs 5.85 s, measured). Ports below 1024 stay publishable (the image sets
-  `net.ipv4.ip_unprivileged_port_start=0`). `--network host` and host-gateway work (measured): host-gateway goes
-  through rootlesskit's host loopback (`DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false`, `host-gateway-ip`
-  10.0.2.2), so a container reaches sandbox servers, also ones bound to 127.0.0.1; without both it is docker0 inside
-  rootlesskit's namespace and reaches none. `--privileged` containers run inside the agent's user namespace. A
+  `net.ipv4.ip_unprivileged_port_start=0`). `--network host` and host-gateway work (measured). `--network host`
+  is Docker's detached network namespace mode: the container's listener answers on the sandbox's 127.0.0.1 and
+  shows in its socket list. host-gateway goes through rootlesskit's host loopback
+  (`DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false`, `host-gateway-ip` 10.0.2.2), so a container reaches
+  sandbox servers, also ones bound to 127.0.0.1; without both it is docker0 inside rootlesskit's namespace and
+  reaches none. The price: every container, and every `docker build` RUN step, reaches every listener on the
+  sandbox's 127.0.0.1 through 10.0.2.2, which rootful containers on the bridge could not. The two that matter ask
+  for a credential (flowd's 7433 its bearer token, `opencode serve`'s 4096 its password); a session's dev servers
+  bound to loopback are reachable from its own and other sessions' containers. `--privileged` containers run inside the agent's user namespace. A
   published port's listener is `rootlesskit` in the agent's user manager
   (`…/user@65532.service/app.slice/docker.service`), containers sit in
   `…/user@65532.service/user.slice/docker-<id>.scope`. A port Docker publishes is attributed
@@ -968,7 +974,9 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   above the sandbox's. Session units already running keep the quota they started with until their host restarts.
   Processes: sessions, terminals and setup jobs are capped per unit by `TasksMax`, but a `docker run` from a session
   lands in the agent's user slice (`user-65532.slice`), outside every session unit's `TasksMax` (the image lifts
-  the slice's default `TasksMax`, systemd's 33 %, measured 10'813 of 32'768), and the agent can
+  the slice's default `TasksMax`, systemd's 33 %, measured 10'813 of 32'768; its user manager is delegated all of
+  the sandbox's controllers, cpu, cpuset, io, memory, pids, so container limits apply as under rootful Docker), and
+  the agent can
   start units of its own in its user manager (`systemd-run --user`), outside its session unit's limits; the
   instance as a whole, inner Docker and those units included, is capped by
   Incus `limits.processes` (`BACKEND_SANDBOX_PROCESSES`, default 32768: eight sessions at 4096; 0: none; a value
@@ -1159,7 +1167,8 @@ after an archive. A stopped host restarts on the next message with resume and lo
 **What an archive ends.** The session's host unit with everything in it (the agent and every process it started);
 every terminal of the session; for OpenCode, after the session is dropped on serve, the processes in
 `flow-opencode.service` whose working directory lies in the session directory; Docker containers whose compose
-`working_dir` label or a bind mount lies in the session directory, removed by ID. Volumes and networks stay: they
+`working_dir` label or a bind mount lies in the session directory, removed by ID (on a rootless image a daemon that
+is starting keeps the archive pending; one stopped or failed with nothing starting it counts as nothing to remove). Volumes and networks stay: they
 hang on the compose project name, which two sessions of one repository share (see "Ports"). A worktree holding
 root-owned files (a container's bind mount wrote them) is removed by flowd as root. Limits: a process or container
 with no tie to the session directory (a `docker run` without a bind mount there, a process started elsewhere) is not
@@ -1325,7 +1334,7 @@ minutes of the rebuild.
   `MemorySwapMax=0`, `OOMPolicy=continue`) and `BACKEND_SETUP_TIMEOUT` (default 20 min; SIGTERM, 10 s, SIGKILL to the
   group; `RuntimeMaxSec` behind it). Environment (the spec says nothing about setup credentials; decided): what a
   `subscription_login` terminal gets (`claude.Env`: PATH, the caches incl. GOCACHE and GOLANGCI_LINT_CACHE,
-  Playwright, `GH_CONFIG_DIR`; the git identity comes from `/etc/gitconfig`), so git and gh reach GitHub through the helper and hosts file), never a
+  Playwright, `GH_CONFIG_DIR`, on a rootless image `XDG_RUNTIME_DIR` and `DOCKER_HOST`; the git identity comes from `/etc/gitconfig`), so git and gh reach GitHub through the helper and hosts file), never a
   Claude credential or the MCP token. Bash, not the file's own shebang: no executable bit needed. The log keeps
   whole lines only, each cut at 4 KiB, and the first 4 MiB (a closing line counts what was dropped), so line numbers
   never move. At the end the runner writes
