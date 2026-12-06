@@ -22,10 +22,10 @@ func TestSessionNote(t *testing.T) {
 			{"failed", "failed", `"Fix the build" · demo · 4 min · max_turns` + "\nBash: npm run build", KindTurnFailed,
 				false},
 		} {
-			n, ok := SessionNote(tc.what, SessionDetail{ID: "s 1&x", Title: "Fix the build", Project: "demo",
+			n, ok := SessionNote(tc.what, SessionDetail{ID: "s 1&x/y?z", Title: "Fix the build", Project: "demo",
 				Provider: agent.provider, DurationMs: 240000, ErrorCode: "max_turns", Excerpt: "Bash: npm run build"})
-			want := Note{Kind: tc.kind, Title: agent.name + " " + tc.title, Body: tc.body, URL: "/?session=s+1%26x",
-				Tag: "session-s 1&x", Urgent: tc.urgent}
+			want := Note{Kind: tc.kind, Title: agent.name + " " + tc.title, Body: tc.body,
+				URL: "/session/s%201&x%2Fy%3Fz", Tag: "session-s 1&x/y?z", Urgent: tc.urgent}
 			if !ok || text(n) != text(want) || n.Still != nil {
 				t.Errorf("%s/%s: %+v, %v, want %+v", agent.provider, tc.what, n, ok, want)
 			}
@@ -142,17 +142,17 @@ func TestSessionNote_longTitle(t *testing.T) {
 func TestSystemNotes(t *testing.T) {
 	for _, tc := range []struct{ got, want Note }{
 		{SandboxFailedNote(), Note{Kind: KindSystem, Title: "Sandbox failed",
-			Body: "The sandbox could not start or stop. Open Settings to see why.", URL: "/?view=settings",
+			Body: "The sandbox could not start or stop. Open Settings to see why.", URL: "/settings",
 			Tag: "sandbox"}},
 		{SandboxStoppedNote(), Note{Kind: KindSystem, Title: "Sandbox stopped",
-			Body: "The sandbox stopped on its own. Running turns were cut off.", URL: "/?view=settings",
+			Body: "The sandbox stopped on its own. Running turns were cut off.", URL: "/settings",
 			Tag: "sandbox"}},
 		{SetupFailedNote("p1", "dev/alpha", "demo"), Note{Kind: KindSystem, Title: "Setup failed",
-			Body: "dev/alpha in demo", URL: "/?view=projects", Tag: "setup-p1"}},
+			Body: "dev/alpha in demo", URL: "/projects", Tag: "setup-p1"}},
 		{SetupFailedNote("p1", "dev/alpha", ""), Note{Kind: KindSystem, Title: "Setup failed", Body: "dev/alpha",
-			URL: "/?view=projects", Tag: "setup-p1"}},
+			URL: "/projects", Tag: "setup-p1"}},
 		{GitHubLostNote(), Note{Kind: KindSystem, Title: "GitHub connection lost",
-			Body: "Connect GitHub again in Settings.", URL: "/?view=settings", Tag: "github"}},
+			Body: "Connect GitHub again in Settings.", URL: "/settings", Tag: "github"}},
 	} {
 		if text(tc.got) != text(tc.want) || tc.got.Still != nil {
 			t.Errorf("%+v, want %+v", tc.got, tc.want)

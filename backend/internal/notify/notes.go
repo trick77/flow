@@ -51,7 +51,7 @@ type SessionDetail struct {
 
 // SessionNote is the note for a session: what is one of the sessions package's Note* values (false for another).
 // The title names the agent and the event; the body's first line the session's title, project, the turn's duration
-// and error code, its second line the excerpt. Empty parts drop out.
+// and error code, its second line the excerpt. Empty parts drop out. It links to /session/<id>, the id path-escaped.
 func SessionNote(what string, d SessionDetail) (Note, bool) {
 	n, ok := sessionNotes[what]
 	if !ok {
@@ -80,7 +80,7 @@ func SessionNote(what string, d SessionDetail) (Note, bool) {
 	if e := excerpt(d.Excerpt, what == "approval" || what == "secret"); e != "" {
 		body += "\n" + e
 	}
-	return Note{Kind: n.kind, Title: agent + " " + n.title, Body: body, URL: "/?session=" + url.QueryEscape(d.ID),
+	return Note{Kind: n.kind, Title: agent + " " + n.title, Body: body, URL: "/session/" + url.PathEscape(d.ID),
 		Tag: "session-" + d.ID, Urgent: n.kind == KindNeedsYou}, true
 }
 
@@ -163,26 +163,26 @@ func stripMarks(line string) string {
 // SandboxFailedNote is the note for a sandbox that turned failed.
 func SandboxFailedNote() Note {
 	return Note{Kind: KindSystem, Title: "Sandbox failed",
-		Body: "The sandbox could not start or stop. Open Settings to see why.", URL: "/?view=settings", Tag: "sandbox"}
+		Body: "The sandbox could not start or stop. Open Settings to see why.", URL: "/settings", Tag: "sandbox"}
 }
 
 // SandboxStoppedNote is the note for a sandbox that stopped behind Flow's back, cutting its running turns off.
 func SandboxStoppedNote() Note {
 	return Note{Kind: KindSystem, Title: "Sandbox stopped",
-		Body: "The sandbox stopped on its own. Running turns were cut off.", URL: "/?view=settings", Tag: "sandbox"}
+		Body: "The sandbox stopped on its own. Running turns were cut off.", URL: "/settings", Tag: "sandbox"}
 }
 
 // SetupFailedNote is the note for a repository whose setup failed: repo its full name, project its project's name
 // ("" leaves it out).
 func SetupFailedNote(projectID, repo, project string) Note {
-	return Note{Kind: KindSystem, Title: "Setup failed", Body: in(repo, project), URL: "/?view=projects",
+	return Note{Kind: KindSystem, Title: "Setup failed", Body: in(repo, project), URL: "/projects",
 		Tag: "setup-" + projectID}
 }
 
 // GitHubLostNote is the note for a lost GitHub connection.
 func GitHubLostNote() Note {
 	return Note{Kind: KindSystem, Title: "GitHub connection lost", Body: "Connect GitHub again in Settings.",
-		URL: "/?view=settings", Tag: "github"}
+		URL: "/settings", Tag: "github"}
 }
 
 // in appends " in <project>" to s, nothing for no project.
