@@ -11,6 +11,7 @@ import (
 )
 
 func TestWriteProjects(t *testing.T) {
+	t.Parallel()
 	s, _, _ := credSupervisor(t)
 	ctx := context.Background()
 	path := s.p(layout.ProjectsFile)
@@ -70,6 +71,7 @@ func TestWriteProjects(t *testing.T) {
 }
 
 func TestWriteProjectsOwed(t *testing.T) {
+	t.Parallel()
 	s, _, _ := credSupervisor(t)
 	ctx := context.Background()
 	path := s.p(layout.ProjectsFile)

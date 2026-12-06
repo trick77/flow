@@ -56,6 +56,7 @@ func fileBytes(t *testing.T, p string) []byte {
 
 // Refusals write nothing.
 func TestPutAttachment_refusals(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -92,6 +93,7 @@ func TestPutAttachment_refusals(t *testing.T) {
 // A put is pending, a repeat replaces it, a message.send commits it before the host sees it; a later put of the id
 // keeps the committed bytes, and a resend or a second message referencing it is fine.
 func TestAttachment_pendingAndCommit(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if info, err := r.api.PutAttachment(ctx, "s1", "a1", testPNG); err != nil ||
@@ -154,6 +156,7 @@ func TestAttachment_pendingAndCommit(t *testing.T) {
 
 // A message.send referencing an id never uploaded, too many ids or a bad one is refused before the host sees it.
 func TestCommand_attachmentRefusals(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if _, err := r.api.PutAttachment(ctx, "s1", "a1", testPNG); err != nil {
@@ -177,6 +180,7 @@ func TestCommand_attachmentRefusals(t *testing.T) {
 
 // Pending attachments older than AttachmentPendingAge go on the next put and on every stop; committed ones stay.
 func TestAttachment_prune(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	for _, id := range []string{"old", "new", "kept"} {
@@ -221,6 +225,7 @@ func TestAttachment_prune(t *testing.T) {
 
 // A committed attachment stays readable after an archive, with no host and the session's directory gone.
 func TestAttachment_afterArchive(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if _, err := r.api.PutAttachment(ctx, "s1", "a1", testPNG); err != nil {
@@ -247,6 +252,7 @@ func TestAttachment_afterArchive(t *testing.T) {
 
 // A plain stop keeps a fresh pending upload (only the 24 h prune applies).
 func TestAttachment_stopKeepsFreshPending(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if _, err := r.api.PutAttachment(ctx, "s1", "a1", testPNG); err != nil {
@@ -261,6 +267,7 @@ func TestAttachment_stopKeepsFreshPending(t *testing.T) {
 // A session holds at most MaxPendingAttachments unsent uploads; a repeat of one of them is fine, and a commit makes
 // room.
 func TestPutAttachment_pendingLimit(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	for i := range flowdproto.MaxPendingAttachments {
@@ -288,6 +295,7 @@ func TestPutAttachment_pendingLimit(t *testing.T) {
 
 // A message whose attachments' real sizes sum above MaxAttachmentsTotal is refused and nothing moves.
 func TestCommand_attachmentsTotal(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	big := append(bytes.Clone(testPNG), make([]byte, flowdproto.MaxAttachment-len(testPNG))...)
@@ -312,6 +320,7 @@ func TestCommand_attachmentsTotal(t *testing.T) {
 // A link the agent planted at the attachments directory or at a committed file is never followed: a put fails and
 // writes nothing where it points, a read is not found.
 func TestAttachment_plantedLinks(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if _, err := r.api.PutAttachment(ctx, "s1", "a1", testPNG); err != nil {
@@ -363,6 +372,7 @@ func TestAttachment_plantedLinks(t *testing.T) {
 
 // The GET route answers the detected type, nosniff and no-store; the supervisor refuses bad names below HTTP too.
 func TestAttachment_routeAndNames(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if _, err := r.api.PutAttachment(ctx, "s1", "a1", testGIF); err != nil {
@@ -444,6 +454,7 @@ func checkPending(t *testing.T, r *rig, what string, pending, committed []string
 // A message the host refuses moves the attachments it committed back to pending, never ones an earlier message
 // committed; the same message sent again commits them.
 func TestCommand_hostRefusalUncommits(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	for _, id := range []string{"a1", "a2", "a3"} {
@@ -473,6 +484,7 @@ func TestCommand_hostRefusalUncommits(t *testing.T) {
 // A message to a session whose host is down moves the attachments it committed back to pending; sent again once the
 // host runs, it commits them.
 func TestCommand_hostDownUncommits(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	for _, id := range []string{"a1", "a2"} {
@@ -502,6 +514,7 @@ func TestCommand_hostDownUncommits(t *testing.T) {
 // A host that reads the command and drops the connection without a reply may have taken it: the attachments the
 // message committed stay committed, since its turn would fail on a missing file.
 func TestCommand_lostReplyKeepsCommitted(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if _, err := r.api.PutAttachment(ctx, "s1", "a1", testPNG); err != nil {

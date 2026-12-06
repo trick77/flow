@@ -36,6 +36,7 @@ func (u *propUnits) Start(ctx context.Context, unit string, argv, props []string
 // The credentials Flow pushes reach a session's host only through its unit's EnvironmentFile on tmpfs, and only
 // the one of the session's Claude mode.
 func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
+	t.Parallel()
 	root, err := os.MkdirTemp("", "se") // unix socket paths are short
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +192,7 @@ func (b *lockedBuffer) String() string {
 }
 
 func TestEnvQuote(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"plain":         `"plain"`,
 		`a\b"c$d` + "`": `"a\\b\"c\$d\` + "`" + `"`,

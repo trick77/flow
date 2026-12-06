@@ -52,6 +52,7 @@ func cleanupSpec(n int, sessions ...string) flowdproto.JobSpec {
 // directories and claims; a link inside is removed as a link, never followed; another project and another session
 // keep theirs. A second run (the next attempt) finds nothing and ends done as well.
 func TestProjectCleanup_removesTheProjectsWork(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	gone := []string{
@@ -126,6 +127,7 @@ func TestProjectCleanup_removesTheProjectsWork(t *testing.T) {
 
 // A spec whose id, project dir or session ids flowd would never make is refused, nothing started.
 func TestProjectCleanup_refusals(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	bad := []flowdproto.JobSpec{
@@ -173,6 +175,7 @@ func repoCleanupSpec(repo string, n int, sessions ...string) flowdproto.JobSpec 
 // repository and its branch there included; the project's other checkout, a live session's worktree, claim and log,
 // and another project stay. A later attempt finds the checkout gone and ends done as well.
 func TestRepoCleanup_removesOnlyTheOneCheckout(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
@@ -271,6 +274,7 @@ func TestRepoCleanup_removesOnlyTheOneCheckout(t *testing.T) {
 // A checkout a live session still has a worktree of is kept, the job failed with a line that says why; once that
 // session is archived, the next attempt removes it.
 func TestRepoCleanup_refusedWhileAWorktreeIsRegistered(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s2", "live", "trick77/toolkit")); err != nil {
@@ -313,6 +317,7 @@ func TestRepoCleanup_refusedWhileAWorktreeIsRegistered(t *testing.T) {
 // A spec whose id, repository, project dir, limits or session ids flowd would never make is refused, nothing started;
 // the runner refuses such arguments on its own too.
 func TestRepoCleanup_refusals(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	ok := repoCleanupSpec("trick77/toolkit", 1)
@@ -382,8 +387,10 @@ func (r *rig) runRepoCleanup(spec flowdproto.JobSpec) flowdproto.JobState {
 // claim its host working there) loses only what its id names: the live session's worktree, branch, claim, containers
 // and host stay, the archived one's log goes.
 func TestRepoCleanup_nameTakenByALiveSession(t *testing.T) {
+	t.Parallel()
 	for _, claimed := range []bool{true, false} {
 		t.Run(map[bool]string{true: "claimed", false: "unclaimed"}[claimed], func(t *testing.T) {
+			t.Parallel()
 			r := newRig(t)
 			ctx := context.Background()
 			if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
@@ -440,6 +447,7 @@ func TestRepoCleanup_nameTakenByALiveSession(t *testing.T) {
 // A setup worktree a setup job left, and a locked worktree whose directory is gone, keep nothing: the job removes the
 // one, unlocks the other for the prune, and removes the checkout.
 func TestRepoCleanup_dropsLeftoverWorktrees(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit"}); err != nil {
@@ -467,6 +475,7 @@ func TestRepoCleanup_dropsLeftoverWorktrees(t *testing.T) {
 // A checkout git cannot read is judged by the session directories: kept (exit 1) while one holds a worktree of the
 // repository, removed once none does.
 func TestRepoCleanup_brokenCheckout(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit"}); err != nil {
@@ -507,6 +516,7 @@ func TestRepoCleanup_brokenCheckout(t *testing.T) {
 // The repository's kept setup results go with it: added again, the same setup job id runs the script on the new
 // checkout instead of reporting the old result.
 func TestRepoCleanup_setupRunsAgainAfterTheRepositoryIsAddedAgain(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	counter := filepath.Join(t.TempDir(), "count")
@@ -550,8 +560,10 @@ func (u stuckSetupUnits) Stop(ctx context.Context, unit string) error {
 // A setup job of the repository that still runs is stopped before anything goes; one that will not stop fails the
 // cleanup's start with nothing removed.
 func TestRepoCleanup_stopsARunningSetupJob(t *testing.T) {
+	t.Parallel()
 	for _, stuck := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stops", true: "stuck"}[stuck], func(t *testing.T) {
+			t.Parallel()
 			r := newRig(t)
 			ctx := context.Background()
 			if stuck {
@@ -598,6 +610,7 @@ func TestRepoCleanup_stopsARunningSetupJob(t *testing.T) {
 // A worktree no session owns keeps nothing: one the agent made in the project's work directory goes with the
 // checkout, one outside it only loses its registration.
 func TestRepoCleanup_foreignWorktrees(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit"}); err != nil {

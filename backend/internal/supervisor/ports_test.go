@@ -29,6 +29,7 @@ func tcpRow(local, state, inode string) string {
 }
 
 func TestParseProcNetTCP(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		v6   bool
@@ -61,6 +62,7 @@ func TestParseProcNetTCP(t *testing.T) {
 }
 
 func TestSocketInode(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]uint64{"socket:[123]": 123, "socket:[0]": 0, "pipe:[5]": 0, "socket:[x]": 0,
 		"/dev/null": 0} {
 		if got, ok := socketInode(in); got != want || ok != (want != 0) {
@@ -70,6 +72,7 @@ func TestSocketInode(t *testing.T) {
 }
 
 func TestUnitOfCgroup(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string][2]string{
 		"0::/system.slice/flow-session-abc.service\n":                {unitSession, "abc"},
 		"0::/system.slice/flow-session-abc.service/sub/deeper\n":     {unitSession, "abc"},
@@ -98,6 +101,7 @@ func TestUnitOfCgroup(t *testing.T) {
 }
 
 func TestAllowedPort(t *testing.T) {
+	t.Parallel()
 	for _, k := range []string{unitSession, unitTerm, unitJob, unitOpenCode, unitDocker} {
 		if !allowedPort(k, 3000) {
 			t.Errorf("%s on 3000 refused", k)
@@ -153,6 +157,7 @@ func (f *fakeScan) scan() portScan {
 func cg(unit string) string { return "0::/system.slice/" + unit + "\n" }
 
 func TestListenersAttribution(t *testing.T) {
+	t.Parallel()
 	sessDir := layout.SessionDir("proj", "fix-bug")
 	f := &fakeScan{
 		socks: []sock{
@@ -221,6 +226,7 @@ func TestListenersAttribution(t *testing.T) {
 }
 
 func TestListenersDockerUnreachable(t *testing.T) {
+	t.Parallel()
 	f := &fakeScan{
 		socks:  []sock{{3004, 1, false, true}, {3005, 2, false, true}},
 		pids:   map[uint64]int{1: 1, 2: 2},
@@ -236,6 +242,7 @@ func TestListenersDockerUnreachable(t *testing.T) {
 }
 
 func TestSessionOfDir(t *testing.T) {
+	t.Parallel()
 	p := (&fakeScan{claims: map[string]string{"proj/a": "s1", "proj/bad": "Not Valid"}}).scan()
 	for dir, want := range map[string]string{
 		layout.SessionDir("proj", "a"):                    "s1",
@@ -257,6 +264,7 @@ func TestSessionOfDir(t *testing.T) {
 
 // newPortScan reads the claims under the supervisor's root.
 func TestNewPortScanClaims(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s := New(Options{Root: root})
 	claim := filepath.Join(root, layout.SessionClaim("proj", "a"))
@@ -276,6 +284,7 @@ func TestNewPortScanClaims(t *testing.T) {
 }
 
 func TestDockerContainers(t *testing.T) {
+	t.Parallel()
 	dir, err := os.MkdirTemp("", "dk") // a unix socket path must stay short
 	if err != nil {
 		t.Fatal(err)
@@ -311,6 +320,7 @@ func TestDockerContainers(t *testing.T) {
 }
 
 func TestPortCache(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	scans := 0
 	c := &portCache{now: func() time.Time { return now }, scan: func(context.Context) ([]flowdproto.Listener, error) {
@@ -339,6 +349,7 @@ func TestPortCache(t *testing.T) {
 
 // A scan slower than portsCacheFor is fresh from when it ended: the next caller is served from the cache.
 func TestPortCacheSlowScan(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	scans := 0
 	c := &portCache{now: func() time.Time { return now }, scan: func(context.Context) ([]flowdproto.Listener, error) {
@@ -356,6 +367,7 @@ func TestPortCacheSlowScan(t *testing.T) {
 // A caller that goes away mid-scan does not cut the scan short for the others; a scan that ran out of its own time
 // answers its caller only.
 func TestPortCacheScanContext(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	started, finish := make(chan struct{}), make(chan struct{})
 	full := []flowdproto.Listener{{Port: 3000, Session: "s1"}}
@@ -414,6 +426,7 @@ func TestPortCacheScanContext(t *testing.T) {
 
 // A timed-out first scan has no previous list: its own stands, and still holds off the next scan.
 func TestPortCacheFirstScanTimedOut(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	partial := []flowdproto.Listener{{Port: 3000}}
 	scans := 0
@@ -434,6 +447,7 @@ func TestPortCacheFirstScanTimedOut(t *testing.T) {
 
 // Concurrent callers share one scan, and none holds the lock while it runs.
 func TestPortCacheSingleFlight(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	var scans atomic.Int32
 	started, finish := make(chan struct{}), make(chan struct{})
@@ -479,6 +493,7 @@ func TestPortCacheSingleFlight(t *testing.T) {
 
 // The route answers an empty array, never null, behind the token.
 func TestPortsRoute(t *testing.T) {
+	t.Parallel()
 	s := New(Options{Root: t.TempDir()})
 	h := s.Handler("tok")
 	req, _ := http.NewRequest(http.MethodGet, "/v1/ports", nil)

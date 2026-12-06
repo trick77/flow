@@ -12,6 +12,7 @@ import (
 )
 
 func TestWritePreview(t *testing.T) {
+	t.Parallel()
 	s, _, _ := credSupervisor(t)
 	ctx := context.Background()
 	path := s.p(layout.PreviewFile)
@@ -48,6 +49,7 @@ func TestWritePreview(t *testing.T) {
 }
 
 func TestWritePreviewOwed(t *testing.T) {
+	t.Parallel()
 	s, _, _ := credSupervisor(t)
 	ctx := context.Background()
 	path := s.p(layout.PreviewFile)

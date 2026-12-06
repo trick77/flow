@@ -18,6 +18,7 @@ import (
 // The diff covers commits on the branch, uncommitted edits and untracked files against the base the worktree was
 // cut from, summarizes a binary file, leaves ignored files out and never touches the agent's own index.
 func TestDiff(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -137,6 +138,7 @@ func (c *changing) Run(ctx context.Context, cmd Cmd) ([]byte, error) {
 
 // A work tree changing while the diff is read never puts one file's hunks under another's name.
 func TestDiff_oneSnapshot(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {

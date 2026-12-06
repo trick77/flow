@@ -104,6 +104,7 @@ func (f *fakeProcs) supervisor(run Runner) *Supervisor {
 // A process that refuses every signal (EPERM) spares none of the others: each still gets SIGTERM and, stubborn, SIGKILL;
 // the refusal comes back once both passes ran.
 func TestKillOpenCodeProcs_refusedSignalSparesNone(t *testing.T) {
+	t.Parallel()
 	f := newFakeProcs(t)
 	unit := "system.slice/" + layout.OpenCodeUnit
 	dir := "/srv/flow-work/work/p/.sessions/demo"
@@ -127,6 +128,7 @@ func TestKillOpenCodeProcs_refusedSignalSparesNone(t *testing.T) {
 // A threaded sub-cgroup refuses its cgroup.procs (EOPNOTSUPP): skipped, the others are read; the unit's own cgroup
 // refusing it fails the listing.
 func TestCgroupPids_threadedSubCgroup(t *testing.T) {
+	t.Parallel()
 	f := newFakeProcs(t)
 	unit := "system.slice/" + layout.OpenCodeUnit
 	f.add(unit, 101, "/x")
@@ -157,6 +159,7 @@ func TestCgroupPids_threadedSubCgroup(t *testing.T) {
 // The processes of serve's cgroup tree working in the session directory end, a stubborn one by SIGKILL; serve itself,
 // a sibling session sharing the name's prefix and a process outside the tree are never signalled.
 func TestKillOpenCodeProcs(t *testing.T) {
+	t.Parallel()
 	f := newFakeProcs(t)
 	unit := "system.slice/" + layout.OpenCodeUnit
 	dir := "/srv/flow-work/work/p/.sessions/demo"
@@ -187,6 +190,7 @@ func TestKillOpenCodeProcs(t *testing.T) {
 // No cgroup (serve not running) is nothing to end, without asking systemd; a main process systemd cannot name fails
 // before anything is signalled; a session directory of / is refused.
 func TestKillOpenCodeProcs_refusalsAndNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := "/srv/flow-work/work/p/.sessions/demo"
 	f := newFakeProcs(t)

@@ -50,6 +50,7 @@ func journalSupervisor(run Runner) *Supervisor {
 }
 
 func TestJournalUnitNames(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]string{
 		"flowd":       layout.FlowdUnit,
 		"opencode":    layout.OpenCodeUnit,
@@ -78,6 +79,7 @@ func TestJournalUnitNames(t *testing.T) {
 }
 
 func TestJournalArgs(t *testing.T) {
+	t.Parallel()
 	since := time.Date(2026, 12, 3, 15, 4, 5, 0, time.FixedZone("CET", 3600))
 	for _, c := range []struct {
 		lines int
@@ -107,6 +109,7 @@ func TestJournalArgs(t *testing.T) {
 }
 
 func TestJournalLines(t *testing.T) {
+	t.Parallel()
 	for out, want := range map[string][]string{
 		"":                 {},
 		"a\n":              {"a"},
@@ -135,6 +138,7 @@ func TestJournalLines(t *testing.T) {
 }
 
 func TestJournalRoundTrip(t *testing.T) {
+	t.Parallel()
 	run := &journalRunner{out: "one\ntwo\n"}
 	srv := httptest.NewServer(journalSupervisor(run).Handler("tok"))
 	t.Cleanup(srv.Close)

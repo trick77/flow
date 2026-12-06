@@ -93,6 +93,7 @@ func checkStaged(t *testing.T, r *rig, key string, want []byte) {
 // A multi-line value goes through flowdclient and the handler byte for byte into the staging directory, a second
 // put under the key replaces it, and neither the value nor a part of it reaches flowd's log.
 func TestPutSecret_roundTripAndReplace(t *testing.T) {
+	t.Parallel()
 	r, logs := secretRig(t)
 	ctx := context.Background()
 	key := layout.SecretKey("per_ABC1")
@@ -132,6 +133,7 @@ func TestPutSecret_roundTripAndReplace(t *testing.T) {
 
 // Refusals write nothing and quote no value.
 func TestPutSecret_refusals(t *testing.T) {
+	t.Parallel()
 	r, logs := secretRig(t)
 	ctx := context.Background()
 	value := []byte("refused-value-91c2")
@@ -171,6 +173,7 @@ func TestPutSecret_refusals(t *testing.T) {
 // The supervisor itself refuses a name ValidName refuses, below the HTTP layer too (a path value arrives unescaped;
 // an empty or dot segment never reaches the route).
 func TestPutSecret_namesBelowHTTP(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	s := New(Options{Root: r.root, Log: slog.New(slog.DiscardHandler)})
 	refused := func(err error) bool {
@@ -193,6 +196,7 @@ func TestPutSecret_namesBelowHTTP(t *testing.T) {
 
 // A link the agent planted at .pending (its own directory) is refused, and nothing is written where it points.
 func TestPutSecret_plantedLink(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	if err := r.api.PutSecret(ctx, "s1", "k1", []byte("v")); err != nil {
@@ -217,6 +221,7 @@ func TestPutSecret_plantedLink(t *testing.T) {
 // DropSecret removes one staged value and leaves the others and the session's secrets; one that is not there is no
 // error.
 func TestDropSecret(t *testing.T) {
+	t.Parallel()
 	r, _ := secretRig(t)
 	ctx := context.Background()
 	for _, n := range []string{"a", "b"} {
@@ -250,6 +255,7 @@ func TestDropSecret(t *testing.T) {
 // Stopping a session removes its secrets directory, staged values and secrets alike, with remove false and true, and
 // leaves another session's.
 func TestStopSession_removesSecrets(t *testing.T) {
+	t.Parallel()
 	for _, remove := range []bool{false, true} {
 		r, _ := secretRig(t)
 		ctx := context.Background()

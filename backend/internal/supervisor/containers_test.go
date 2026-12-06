@@ -116,6 +116,7 @@ func mountContainer(id, typ, source string) map[string]any {
 // A container belongs to a session by its Compose directory or a bind mount at or below the session directory, by
 // path components; a volume mount alone or a sibling directory sharing the name's prefix is not the session's.
 func TestSessionContainer(t *testing.T) {
+	t.Parallel()
 	dir := "/work/p/.sessions/ab"
 	for _, tc := range []struct {
 		name string
@@ -140,6 +141,7 @@ func TestSessionContainer(t *testing.T) {
 // Archive removes the session's containers (Compose below the session directory, a bind mount of a worktree) and
 // keeps those of another session whose directory shares the name's prefix and those with only a volume there.
 func TestStopWithRemove_removesSessionContainers(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -169,6 +171,7 @@ func TestStopWithRemove_removesSessionContainers(t *testing.T) {
 // went: worktree, branch, session directory. The claim stays (the container still runs on the path), so the retry is
 // not refused as another session's: it still finds the container by its mount, removes it and releases the claim.
 func TestStopWithRemove_containerRemovalFails(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -208,6 +211,7 @@ func TestStopWithRemove_containerRemovalFails(t *testing.T) {
 // Docker reports a bind mount's Source resolved: with the work volume behind a link, a container mounting the
 // resolved session directory is the session's all the same; one of a sibling directory is not.
 func TestRemoveSessionContainers_symlinkedWorkRoot(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -250,6 +254,7 @@ func TestRemoveSessionContainers_symlinkedWorkRoot(t *testing.T) {
 // The archive's failures are ErrCleanupIncomplete as one chain: errors.Is reaches the causes, joined or not, and the
 // top is never a multi-unwrap error (which reads as independent failures).
 func TestCleanupIncomplete_oneChain(t *testing.T) {
+	t.Parallel()
 	a, b := errors.New("a"), errors.New("b")
 	if err := cleanupIncomplete(); err != nil {
 		t.Errorf("no failure = %v", err)
@@ -272,6 +277,7 @@ func TestCleanupIncomplete_oneChain(t *testing.T) {
 
 // The archive's listing reads past the port scan's limit: a sandbox may hold many exited containers.
 func TestListContainers_allReadsPastTheScanLimit(t *testing.T) {
+	t.Parallel()
 	pad := strings.Repeat("x", runningContainersMax)
 	d := newFakeDocker(t, map[string]any{"Id": "big", "Labels": map[string]string{"pad": pad}},
 		mountContainer("bind", "bind", layout.Worktree(testPD, "demo", "toolkit")))
@@ -283,6 +289,7 @@ func TestListContainers_allReadsPastTheScanLimit(t *testing.T) {
 
 // A locked worktree git cannot remove is removed by flowd, unlocked and pruned, so its branch goes too.
 func TestStopWithRemove_lockedWorktreeGitCannotRemove(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -304,6 +311,7 @@ func TestStopWithRemove_lockedWorktreeGitCannotRemove(t *testing.T) {
 
 // A retry that finds a locked worktree's directory already gone unlocks and prunes it as well.
 func TestStopWithRemove_lockedWorktreeAlreadyGone(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -325,6 +333,7 @@ func TestStopWithRemove_lockedWorktreeAlreadyGone(t *testing.T) {
 
 // No Docker socket (no Docker in the sandbox) is nothing to remove.
 func TestRemoveSessionContainers_noSocket(t *testing.T) {
+	t.Parallel()
 	s := New(Options{Root: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
 	if err := s.removeSessionContainers(context.Background(), []string{layout.SessionDir(testPD, "demo")}); err != nil {
 		t.Error(err)

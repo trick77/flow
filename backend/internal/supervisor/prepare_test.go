@@ -20,6 +20,7 @@ import (
 // readable by the agent, also inside a directory a minimal image ships 0700, and so is the OpenCode config; the home
 // volume's directories exist.
 func TestPrepare_settingsAndToken(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	etc := filepath.Join(root, "etc", "flow")
 	if err := os.MkdirAll(etc, 0o700); err != nil {
@@ -84,6 +85,7 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 
 // Something that is not a plain directory where a home directory belongs is left alone, never followed.
 func TestHomeDirs_leaveForeignEntries(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	target := filepath.Join(root, "elsewhere")
 	if err := os.MkdirAll(filepath.Dir(root+layout.XDGData), 0o755); err != nil {
@@ -116,6 +118,7 @@ func TestHomeDirs_leaveForeignEntries(t *testing.T) {
 
 // A work volume attached after flowd started gets its directories at the next push.
 func TestWorkDirs_madeOnPush(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	logged := &lockedBuffer{}
 	s := New(Options{Root: root, Run: ExecRunner{}, Log: slog.New(slog.NewTextHandler(logged, nil))})
@@ -179,6 +182,7 @@ func release(t *testing.T, bundle []byte) (*Supervisor, string) {
 // The bundle Flow pushes is unpacked once into the release, beside flowd, and its archive removed; a bundle
 // pushed into a release that has one never replaces it.
 func TestUnpackSidecar(t *testing.T) {
+	t.Parallel()
 	s, dir := release(t, archive(t,
 		entry{name: "package.json", body: `{"type":"module"}`, typ: tar.TypeReg, mode: 0o644},
 		entry{name: "dist/", typ: tar.TypeDir, mode: 0o755},
@@ -220,6 +224,7 @@ func TestUnpackSidecar(t *testing.T) {
 
 // An archive that would write outside its bundle, or holds what a bundle never has, leaves no bundle behind.
 func TestUnpackSidecar_refusals(t *testing.T) {
+	t.Parallel()
 	for name, entries := range map[string][]entry{
 		"parent path":      {{name: "../evil", body: "x", typ: tar.TypeReg, mode: 0o644}},
 		"absolute symlink": {{name: "l", link: "/etc/passwd", typ: tar.TypeSymlink}},

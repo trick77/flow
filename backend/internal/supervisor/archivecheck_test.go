@@ -28,6 +28,7 @@ func archiveCheck(t *testing.T, r *rig, id string) flowdproto.ArchiveLoss {
 
 // A fresh session loses nothing; one without a spec neither.
 func TestArchiveCheck_clean(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	if _, err := r.api.EnsureSession(context.Background(), sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
 		t.Fatal(err)
@@ -42,6 +43,7 @@ func TestArchiveCheck_clean(t *testing.T) {
 
 // Changed and untracked files count per worktree, commits of the branch's own that no remote holds too.
 func TestArchiveCheck_dirtyAndOwnCommits(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	if _, err := r.api.EnsureSession(context.Background(),
 		sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
@@ -73,6 +75,7 @@ func TestArchiveCheck_dirtyAndOwnCommits(t *testing.T) {
 // A branch merged upstream by rebase (new SHAs on the base, the remote branch deleted) loses nothing: its commit's
 // patch is in the base.
 func TestArchiveCheck_rebaseMergedUpstream(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	if _, err := r.api.EnsureSession(context.Background(), sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
 		t.Fatal(err)
@@ -102,6 +105,7 @@ func TestArchiveCheck_rebaseMergedUpstream(t *testing.T) {
 
 // Files beside the worktrees in the session directory are lost with it.
 func TestArchiveCheck_strayFiles(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	if _, err := r.api.EnsureSession(context.Background(),
 		sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
@@ -119,6 +123,7 @@ func TestArchiveCheck_strayFiles(t *testing.T) {
 
 // A directory another session claims is not this archive's to drop: nothing counts.
 func TestArchiveCheck_claimOfAnotherSession(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	if _, err := r.api.EnsureSession(context.Background(), sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
 		t.Fatal(err)

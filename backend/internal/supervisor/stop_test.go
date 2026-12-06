@@ -28,6 +28,7 @@ func logOf(t *testing.T, r *rig, id string) []event.Event {
 // Stopping a session mid-turn sends the host its shutdown first: the log closes the open request and the turn as
 // interrupted, instead of ending in an open turn that the next start would call lost.
 func TestStopSession_midTurnClosesTheTurn(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -57,6 +58,7 @@ func TestStopSession_midTurnClosesTheTurn(t *testing.T) {
 
 // A session whose spec is gone is still stopped (unit and credential file), not left running.
 func TestStopSession_withoutASpec(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
@@ -87,6 +89,7 @@ func (k *killedAdd) Run(ctx context.Context, c Cmd) ([]byte, error) {
 
 // A worktree add that fails midway leaves no directory a later call would adopt as a finished worktree.
 func TestAddWorktree_failedAddLeavesNothing(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	run := &killedAdd{on: true}
 	s := New(Options{Root: r.root, Run: run, Units: r.units, CloneBase: "file://" + r.base,
@@ -128,6 +131,7 @@ func (m *movingBase) Run(ctx context.Context, c Cmd) ([]byte, error) {
 // The recorded base is the commit the branch was cut from, also when the ref moves right after the add and when an
 // existing worktree is adopted later.
 func TestAddWorktree_baseIsTheCutCommit(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
 	s := New(Options{Root: r.root, Run: &movingBase{t: t, checkout: checkout}, Units: r.units,
@@ -149,6 +153,7 @@ func TestAddWorktree_baseIsTheCutCommit(t *testing.T) {
 
 // mkdirAgent never follows a link planted at its name (flowd chowns as root).
 func TestMkdirAgent_refusesALink(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s := New(Options{Root: root})
 	target := filepath.Join(root, "secret")
@@ -166,6 +171,7 @@ func TestMkdirAgent_refusesALink(t *testing.T) {
 // A worktree the spec recorded while the host was down (a start that failed afterwards) is announced by the next
 // start, not only by the call that made it.
 func TestEnsureSession_announcesWorktreesTheLogLacks(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
