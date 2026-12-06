@@ -83,7 +83,8 @@ import { useSandboxStart } from "./useSandboxStart";
 // SandboxNotice stands in for a session's history while its sandbox does not
 // run: the log lives in the sandbox, so the timeline stays empty until it
 // starts. Start is the Settings page's start; the state that follows comes
-// from the app stream. Mount it with key={state}: a new state ends "starting".
+// from the app stream. Mount it with key={state}: a new state clears its
+// error.
 // While starting, the step that runs (step) is named when one is known.
 function SandboxNotice({
   state,
@@ -97,7 +98,7 @@ function SandboxNotice({
 }) {
   const { t } = useTranslation("shell");
   const stepText = useSandboxStep()(step);
-  const { starting, failed, start } = useSandboxStart();
+  const { starting, failed, start } = useSandboxStart(`${state}:${busy}`);
   const sb = { state, busy };
   const text = sandboxStale(sb)
     ? state === "setup"
@@ -972,10 +973,6 @@ export function SessionView({
             title={renaming ?? session.title}
             onRename={renaming === null ? rename : undefined}
             branch={session.branch}
-            sandbox={sandbox?.state}
-            sandboxBusy={sandboxBusy(sandbox)}
-            sandboxStep={sandbox?.step}
-            sandboxStepRepo={sandbox?.stepRepo}
             repos={repos}
             onOpenRepo={openRepo}
             actions={

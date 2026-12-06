@@ -70,13 +70,14 @@
 .sbx-chip.tone-warm {
   color: var(--color-ink-warm);
 }
-.sbx-chip.tone-warm .chip-dot {
+/* The tones also colour the sidebar's sandbox line (.sb-sandbox). */
+.tone-warm > .chip-dot {
   background: var(--color-success);
 }
-.sbx-chip.tone-busy .chip-dot {
+.tone-busy > .chip-dot {
   background: var(--color-sun);
 }
-.sbx-chip.tone-failed .chip-dot {
+.tone-failed > .chip-dot {
   background: var(--color-danger);
 }
 .repos-wrap {
@@ -140,14 +141,12 @@
 
 /* Tight headers keep the chips' icons and drop their words (mock). */
 @media (max-width: 1180px) {
-  .hdr .sbx-chip .txt,
   .hdr .chip-btn .txt {
     display: none;
   }
 }
 @media (max-width: 1599px) {
   .session-view.panel-open .hdr .branch-chip,
-  .session-view.panel-open .hdr .sbx-chip .txt,
   .session-view.panel-open .hdr .chip-btn .txt {
     display: none;
   }
@@ -165,12 +164,12 @@
   text-overflow: ellipsis;
 }
 /* Who gives way on a short header (owner decision): the project name and
-   the title keep their room; first the sandbox chip's word shrinks away (its
-   dot stays), then the branch chip truncates (and hides on narrow screens),
-   then the repos chip goes. The shrink factors set that order: each tier
-   gives up its room before the next one starts. They are a million apart:
-   a closer ratio hands the next tier a fraction of a pixel, enough for an
-   ellipsis on text that fits (measured, Chromium). */
+   the title keep their room; first the branch chip truncates (and hides on
+   narrow screens), then the repos chip goes. On a page header the sandbox
+   chip's word shrinks away first (its dot stays). The shrink factors set
+   that order: each tier gives up its room before the next one starts. They
+   are a million apart: a closer ratio hands the next tier a fraction of a
+   pixel, enough for an ellipsis on text that fits (measured, Chromium). */
 .hdr .crumb .proj {
   flex: 0 0 auto;
   max-width: min(16rem, 40vw);
@@ -211,13 +210,9 @@
 }
 /* Phones: the title wins; the repositories stay in the panel's tabs. */
 @media (max-width: 420px) {
-  .hdr .sbx-chip,
+  .hdr .sbx-chip .txt,
   .hdr .repos-wrap {
     display: none;
-  }
-  /* A page header has room: the sandbox keeps its dot (the title names it). */
-  .hdr .sbx-chip.pg-chip {
-    display: inline-flex;
   }
 }
 /* Phones: the diff panel toggle and Archive in one menu (SessionView). */

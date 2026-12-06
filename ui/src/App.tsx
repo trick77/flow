@@ -457,6 +457,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onArchive={actions.archive}
             notice={actions.notice}
             onDismissNotice={actions.dismiss}
+            sandbox={sandbox}
           />
         </ErrorBoundary>
         {narrow && drawerOpen && (

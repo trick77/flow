@@ -81,7 +81,7 @@ function Title({
   );
 }
 
-// sandboxKeys name the sandbox's state as the header chip says it.
+// sandboxKeys name the sandbox's state as the chip says it.
 const sandboxKeys = {
   none: "sandboxChipNone",
   setup: "sandboxChipSetup",
@@ -100,21 +100,18 @@ export function sandboxLabelKey(state: SandboxState, busy: boolean) {
   return sandboxKeys[state] ?? "sandboxChipNone";
 }
 
-// SandboxChip is the one sandbox's state, in a session's header and on the
-// Projects and Settings pages; the text hides on tight headers (CSS), the
-// dot and the label stay. On a page header (onPage) the dot stays on phones
-// too; a session header gives that room to the title. While a step runs
-// (step, stepRepo) its title and its spoken text name it after the label.
+// SandboxChip is the one sandbox's state in the Projects and Settings page
+// headers, labelled (a dot alone says nothing); on phones only the dot stays
+// (CSS), its title and spoken text keep the label. While a step runs (step,
+// stepRepo) its title and its spoken text name it after the label.
 export function SandboxChip({
   state,
   busy = false,
-  onPage = false,
   step,
   stepRepo,
 }: {
   state: SandboxState;
   busy?: boolean;
-  onPage?: boolean;
   step?: SandboxStep;
   stepRepo?: string;
 }) {
@@ -126,10 +123,7 @@ export function SandboxChip({
     : label;
   return (
     <span
-      className={
-        `chip sbx-chip tone-${sandboxDot({ state, busy })}` +
-        (onPage ? " pg-chip" : "")
-      }
+      className={`chip sbx-chip tone-${sandboxDot({ state, busy })}`}
       title={full}
     >
       <span className="chip-dot" aria-hidden="true" />
@@ -241,20 +235,17 @@ export function ReposMenu({
   );
 }
 
-// Header: the crumb "project / title", the branch chip, the repos menu and
-// the sandbox chip and, at the right, the session toggles (actions). With
-// onRename the title can be edited in place. On narrow screens the menu
-// button opening the sidebar comes first.
+// Header: the crumb "project / title", the branch chip, the repos menu and,
+// at the right, the session toggles (actions). The sandbox serves every
+// session: its state is in the sidebar, not here. With onRename the title
+// can be edited in place. On narrow screens the menu button opening the
+// sidebar comes first.
 export function Header({
   project,
   title,
   branch,
   actions,
   onRename,
-  sandbox,
-  sandboxBusy,
-  sandboxStep,
-  sandboxStepRepo,
   repos,
   onOpenRepo,
 }: {
@@ -263,12 +254,6 @@ export function Header({
   branch: string;
   actions?: ReactNode;
   onRename?: (title: string) => void;
-  sandbox?: SandboxState;
-  // sandboxBusy: an operation runs on the sandbox now (Sandbox.busy).
-  sandboxBusy?: boolean;
-  // sandboxStep, sandboxStepRepo: the step it runs now (Sandbox.step).
-  sandboxStep?: SandboxStep;
-  sandboxStepRepo?: string;
   // repos: the session's repositories; the menu shows for more than one.
   repos?: RepoEntry[];
   onOpenRepo?: (repoId: string) => void;
@@ -297,14 +282,6 @@ export function Header({
       )}
       {repos && repos.length > 1 && (
         <ReposMenu branch={branch} repos={repos} onOpen={onOpenRepo} />
-      )}
-      {sandbox && (
-        <SandboxChip
-          state={sandbox}
-          busy={sandboxBusy}
-          step={sandboxStep}
-          stepRepo={sandboxStepRepo}
-        />
       )}
       {actions}
     </header>

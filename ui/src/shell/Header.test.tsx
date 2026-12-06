@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { sandboxDot } from "../api";
 import { resources } from "../i18n/resources";
 import { DrawerContext } from "./drawer";
-import { Header } from "./Header";
+import { Header, SandboxChip } from "./Header";
 
 const en = resources.en;
 
@@ -90,51 +90,42 @@ describe("Header", () => {
     expect(onRename).toHaveBeenCalledWith("right name");
   });
 
-  it("shows the sandbox chip for every state", () => {
+  it("names every sandbox state in the chip", () => {
     expect(sandboxDot({ state: "warm" })).toBe("warm");
     expect(sandboxDot({ state: "setup", busy: true })).toBe("busy");
     expect(sandboxDot({ state: "warm", busy: true })).toBe("busy");
     expect(sandboxDot({ state: "stopped" })).toBe("down");
     // A setup with nothing running was left behind: it did not finish.
     expect(sandboxDot({ state: "setup" })).toBe("failed");
-    const { rerender } = render(<Header title="T" branch="b" sandbox="warm" />);
+    const { rerender } = render(<SandboxChip state="warm" />);
     expect(screen.getByTitle(en.shell.sandboxChipWarm)).toHaveClass(
       "tone-warm",
     );
-    rerender(<Header title="T" branch="b" sandbox="setup" sandboxBusy />);
+    rerender(<SandboxChip state="setup" busy />);
     expect(screen.getByTitle(en.shell.sandboxChipSetup)).toHaveClass(
       "tone-busy",
     );
-    rerender(<Header title="T" branch="b" sandbox="setup" />);
+    rerender(<SandboxChip state="setup" />);
     expect(screen.getByTitle(en.shell.sandboxChipSetupStale)).toHaveClass(
       "tone-failed",
     );
-    rerender(<Header title="T" branch="b" sandbox="stopping" />);
+    rerender(<SandboxChip state="stopping" />);
     expect(screen.getByTitle(en.shell.sandboxChipStopStale)).toHaveClass(
       "tone-failed",
     );
-    rerender(<Header title="T" branch="b" sandbox="failed" />);
+    rerender(<SandboxChip state="failed" />);
     expect(screen.getByTitle(en.shell.sandboxChipFailed)).toHaveClass(
       "tone-failed",
     );
-    rerender(<Header title="T" branch="b" sandbox="stopped" />);
+    rerender(<SandboxChip state="stopped" />);
     expect(screen.getByTitle(en.shell.sandboxChipStopped)).toHaveClass(
       "tone-down",
     );
-    rerender(<Header title="T" branch="b" />);
-    expect(screen.queryByTitle(en.shell.sandboxChipFailed)).toBeNull();
   });
 
   it("names the running step in the chip's title and spoken text", () => {
     render(
-      <Header
-        title="T"
-        branch="b"
-        sandbox="setup"
-        sandboxBusy
-        sandboxStep="setup_script"
-        sandboxStepRepo="a/b"
-      />,
+      <SandboxChip state="setup" busy step="setup_script" stepRepo="a/b" />,
     );
     const full = en.shell.sandboxChipWithStep
       .replace("{{label}}", en.shell.sandboxChipSetup)

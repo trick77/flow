@@ -763,9 +763,13 @@ describe("App", () => {
       screen.getByRole("button", { name: en.shell.startSandbox }),
     );
     expect(server.calls).toContain("/api/sandbox/start");
-    expect(screen.getByText(en.shell.sandboxStarting)).toBeVisible();
+    // One start for every Start button: the sidebar's line starts too.
+    expect(screen.getAllByText(en.shell.sandboxStarting)).toHaveLength(2);
     expect(
       screen.queryByRole("button", { name: en.shell.startSandbox }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: en.sidebar.sandboxStart }),
     ).toBeNull();
 
     const app = FakeEventSource.forUrl("/api/events")[0];
@@ -2041,7 +2045,8 @@ describe("App", () => {
     serve(server);
     render(<App EventSource={FakeEventSource} />);
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
-    expect(screen.getByTitle(en.shell.sandboxChipWarm)).toBeInTheDocument();
+    // A running sandbox is the normal case: no chip, no sidebar line.
+    expect(screen.queryByTitle(en.shell.sandboxChipWarm)).toBeNull();
     const toggle = screen.getByRole("button", { name: en.shell.togglePanel });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     // Closed, the panel reads no diff.

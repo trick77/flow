@@ -1,25 +1,50 @@
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { errorCode, sandboxAction } from "../api";
 import type { ErrorCode } from "../api/types.gen";
 
-// useSandboxStart is the Start button of a sandbox that does not run: start
-// asks the server, starting holds until the caller remounts on the next
-// state (from the app stream), failed is the error a refused start gave.
-export function useSandboxStart(): {
+// startingFor is the sandbox state (its key) a start was asked from, shared
+// by every Start button: the sidebar's line, the session's notice and the
+// review panel show at once, and a second button would send a second start
+// that the bring-up's lock refuses (sandbox_busy).
+let startingFor: string | null = null;
+const listeners = new Set<() => void>();
+
+function setStartingFor(key: string | null) {
+  if (startingFor === key) return;
+  startingFor = key;
+  listeners.forEach((l) => l());
+}
+
+function subscribe(l: () => void) {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+}
+
+// useSandboxStart is the Start button of a sandbox that does not run. key
+// names the sandbox's state as the app stream gave it (state:busy): starting
+// holds until it moves on; failed is the error a refused start gave this
+// button.
+export function useSandboxStart(key: string): {
   starting: boolean;
   failed: ErrorCode | null;
   start: () => void;
 } {
-  const [starting, setStarting] = useState(false);
+  const shared = useSyncExternalStore(subscribe, () => startingFor);
   const [failed, setFailed] = useState<ErrorCode | null>(null);
+  // A new state ends the start it was asked from.
+  useEffect(() => {
+    if (startingFor !== null && startingFor !== key) setStartingFor(null);
+  }, [key]);
   const start = () => {
-    setStarting(true);
+    setStartingFor(key);
     setFailed(null);
     sandboxAction("start").catch((err: unknown) => {
       setFailed(errorCode(err));
-      setStarting(false);
+      if (startingFor === key) setStartingFor(null);
     });
   };
-  return { starting, failed, start };
+  return { starting: shared === key, failed, start };
 }

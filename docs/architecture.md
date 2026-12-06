@@ -1125,7 +1125,8 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   sessions' pending cleanups run at the bring-up as after any stop (`sessions.Service.Sweep`).
 - **Sandbox API.** Sandbox state is global: `GET /api/sandbox` plus start, stop, rebuild, setup-log and journal
   below it, no longer `Project.sandbox`; per-project setup status stays on `Project`. The UI's sandbox controls sit
-  in the header chip and Settings, not on the project card.
+  in Settings, not on the project card; the Projects and Settings headers carry its chip, the sidebar's foot a
+  line while it does not run (not a session's header: the sandbox serves every session).
 - **Agent CLI versions** (`internal/harness`, `internal/harnesses`). The image pins Claude Code and OpenCode
   (`deploy/image/versions.sh`), auto-update off. Each flowd reports the image's versions from its inventory in Hello,
   stored on the sandbox row; one older than this release's pins is `outdated`, and Rebuild brings it up. The sandbox
@@ -1220,7 +1221,7 @@ server waits up to 5 s for it before the database closes, and it stores neither 
   sessions and fails with `project_has_sessions` while another is left: a session made after the API's
   count is never lost.
 - `Manager.Setup` records `setup` before its bring-up starts (a new row, or a stopped or failed one; skipped while a
-  bring-up holds the lock). `sandbox.updated` carries the sandbox, so the header chip and Settings follow setup →
+  bring-up holds the lock). `sandbox.updated` carries the sandbox, so the chip, the sidebar and Settings follow setup →
   warm from the app stream alone; the browser never applies an answer's sandbox, which may be older than an event
   already shown. A sandbox row that cannot be read publishes no `sandbox.updated` (never a made-up `none`).
   A change of the reported `step`/`stepRepo`/`stepProject` publishes `sandbox.updated` too, only when it changed; a reload of

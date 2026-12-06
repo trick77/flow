@@ -1,7 +1,8 @@
 import type { Sandbox, SandboxState } from "./types.gen";
 
 // The sandbox's state as the controls read it, one rule for the Settings
-// page, the header chip, the session's notice and the review panel.
+// page, the page chip, the sidebar's line, the session's notice and the
+// review panel.
 type SandboxLike = Pick<Sandbox, "state" | "busy">;
 
 // sandboxBusy: an operation runs on the sandbox now (setup, start, stop,
@@ -33,8 +34,8 @@ export function sandboxStartable(sb?: SandboxLike): boolean {
 // running.
 export type SandboxDot = "warm" | "busy" | "failed" | "down";
 
-// sandboxDot is the one colour rule for the header chip and the Settings
-// page's state pill: in progress while an operation
+// sandboxDot is the one colour rule for the page chip, the sidebar's line
+// and the Settings page's state pill: in progress while an operation
 // runs (busy); a setup or stop with nothing running did not finish and reads
 // as failed.
 export function sandboxDot(sandbox: SandboxLike): SandboxDot {

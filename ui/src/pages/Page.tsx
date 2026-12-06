@@ -46,7 +46,6 @@ export function Page({
             busy={sandboxBusy(sandbox)}
             step={sandbox.step}
             stepRepo={sandbox.stepRepo}
-            onPage
           />
         )}
         {nav}
