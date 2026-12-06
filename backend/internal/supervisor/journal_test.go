@@ -108,6 +108,39 @@ func TestJournalArgs(t *testing.T) {
 	}
 }
 
+// The docker source reads the system unit, or on a rootless image the agent's user unit by its journal fields.
+func TestJournalDocker(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	run := &journalRunner{}
+	s := New(Options{Root: root, Units: janitorUnits{}, Run: run, Log: slog.New(slog.DiscardHandler)})
+	q := flowdproto.JournalQuery{Unit: "docker", Lines: 20}
+	if _, err := s.Journal(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := run.last(t).Args, []string{"-u", "docker.service", "-o", "short-iso", "-n", "20", "--no-pager",
+		"-q"}; !slices.Equal(got, want) {
+		t.Errorf("system unit: %q, want %q", got, want)
+	}
+	writeDockerUserUnit(t, root)
+	since := time.Date(2026, 12, 3, 15, 4, 5, 0, time.UTC)
+	q.Since = since
+	if _, err := s.Journal(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := run.last(t).Args, []string{"_SYSTEMD_USER_UNIT=docker.service", "_UID=65532", "-o", "short-iso",
+		"-n", "20", "--no-pager", "-q", "--since", "2026-12-03 15:04:05 UTC", "--utc"}; !slices.Equal(got, want) {
+		t.Errorf("rootless: %q, want %q", got, want)
+	}
+	// Every other source keeps -u on a rootless image.
+	if _, err := s.Journal(context.Background(), flowdproto.JournalQuery{Unit: "flowd"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(run.last(t).Args, " "); got != "-u flowd.service -o short-iso -n 500 --no-pager -q" {
+		t.Errorf("flowd on rootless: %q", got)
+	}
+}
+
 func TestJournalLines(t *testing.T) {
 	t.Parallel()
 	for out, want := range map[string][]string{
