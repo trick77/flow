@@ -1,11 +1,15 @@
 package helper
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/trick77/toolkit/llmwire"
 
 	"github.com/trick77/flow/internal/metering"
 )
@@ -66,16 +70,26 @@ func TestParseRecap(t *testing.T) {
 		"entry word no colon": {text: "Entry Built it."},
 		"one line": {text: "ENTRY: Fixed the redirect. RECAP: The session fixed it.",
 			entry: "Fixed the redirect.", recap: "The session fixed it.", ok: true},
-		"one line lower case": {text: "entry: Fixed it. recap: Done.", entry: "Fixed it.", recap: "Done.", ok: true},
-		"one line emphasis": {text: "**Entry:** Fixed it. **Recap**: Done.", entry: "Fixed it.", recap: "Done.",
+		// Inline, only the upper-case label counts: a lower-case one is the entry's own prose.
+		"one line lower case": {text: "entry: Fixed it. recap: Done.", entry: "Fixed it. recap: Done.", ok: true},
+		"prose recap in entry": {text: "ENTRY: The owner asked for a session recap: the helper writes it.",
+			entry: "The owner asked for a session recap: the helper writes it.", ok: true},
+		"prose recap then label": {text: "ENTRY: Asked for a recap: done. RECAP: The session added recaps.",
+			entry: "Asked for a recap: done.", recap: "The session added recaps.", ok: true},
+		"one line emphasis": {text: "**Entry:** Fixed it. **RECAP**: Done.", entry: "Fixed it.", recap: "Done.",
 			ok: true},
+		"one line emphasis mixed case": {text: "**Entry:** Fixed it. **Recap**: Done.",
+			entry: "Fixed it. **Recap**: Done.", ok: true},
 		"one line recap first": {text: "RECAP: Done. ENTRY: Fixed it.", entry: "Fixed it.", recap: "Done.", ok: true},
-		"one line recap first mixed case": {text: "Recap: Done. **eNtRy:** Fixed it.", entry: "Fixed it.",
+		"one line recap first emphasis": {text: "Recap: Done. **ENTRY:** Fixed it.", entry: "Fixed it.",
 			recap: "Done.", ok: true},
-		"one line recap first cut": {text: "RECAP: Done. ENTRY: Fixed", cut: true},
-		"one line cut in recap":    {text: "ENTRY: Fixed it. RECAP: Do", cut: true, entry: "Fixed it.", ok: true},
-		"inside a word":            {text: "ENTRY: Fixed the PRECAP: flag.", entry: "Fixed the PRECAP: flag.", ok: true},
-		"recap alone on a line":    {text: "RECAP: Done."},
+		"one line recap first mixed case": {text: "Recap: Done. **eNtRy:** Fixed it."},
+		"one line recap first cut":        {text: "RECAP: Done. ENTRY: Fixed", cut: true},
+		// A cut answer never splits at an inline label: without a line-start RECAP it has no usable entry.
+		"one line cut in recap": {text: "ENTRY: Fixed it. RECAP: Do", cut: true},
+		"cut prose recap":       {text: "ENTRY: Asked for a recap: the hel", cut: true},
+		"inside a word":         {text: "ENTRY: Fixed the PRECAP: flag.", entry: "Fixed the PRECAP: flag.", ok: true},
+		"recap alone on a line": {text: "RECAP: Done."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, ok := parseRecap(tc.text, tc.cut)
@@ -112,24 +126,69 @@ func TestParseRecap_capped(t *testing.T) {
 	}
 }
 
+// A failed call says whether its input is at fault: an unusable, cut, refused or filtered answer is; an outage, a
+// refused key, a rate limit, a timeout or a cancelled call is not.
 func TestRecap_unusable(t *testing.T) {
+	apiErr := func(status int, code string, class error) error {
+		return &llmwire.APIError{StatusCode: status, Code: code, Class: class}
+	}
 	for name, tc := range map[string]struct {
-		chat  *fakeChat
-		class string
+		chat    *fakeChat
+		class   string
+		fault   bool
+		timeout bool
+		cancel  bool
 	}{
-		"missing entry":     {&fakeChat{content: "RECAP: All done."}, "unusable_answer"},
-		"cut without recap": {&fakeChat{content: "ENTRY: Built i", finish: "length"}, "unusable_answer"},
-		"error":             {&fakeChat{err: errors.New("dial: refused")}, "error"},
+		"missing entry":       {chat: &fakeChat{content: "RECAP: All done."}, class: "unusable_answer", fault: true},
+		"no labels":           {chat: &fakeChat{content: "Built it."}, class: "unusable_answer", fault: true},
+		"translated labels":   {chat: &fakeChat{content: "EINTRAG: Gebaut.\nZUSAMMENFASSUNG: Fertig."}, class: "unusable_answer", fault: true},
+		"cut before entry":    {chat: &fakeChat{content: "ENTRY: Built i", finish: "length"}, class: "unusable_answer", fault: true},
+		"filtered answer":     {chat: &fakeChat{content: "", finish: "content_filter"}, class: "content_filter", fault: true},
+		"sensitive answer":    {chat: &fakeChat{content: "ENTRY:", finish: "sensitive"}, class: "content_filter", fault: true},
+		"filtered request":    {chat: &fakeChat{err: apiErr(400, "content_filter", llmwire.ErrBadRequest)}, class: "content_filter", fault: true},
+		"transport error":     {chat: &fakeChat{err: errors.New("dial: refused")}, class: "error"},
+		"server error":        {chat: &fakeChat{err: apiErr(503, "", llmwire.ErrUpstream)}, class: "upstream"},
+		"auth":                {chat: &fakeChat{err: apiErr(401, "", llmwire.ErrAuth)}, class: "auth"},
+		"rate limited":        {chat: &fakeChat{err: &llmwire.RateLimitError{APIError: &llmwire.APIError{StatusCode: 429, Class: llmwire.ErrRateLimited}}}, class: "rate_limited"},
+		"other bad request":   {chat: &fakeChat{err: apiErr(400, "1210", llmwire.ErrBadRequest)}, class: "bad_request"},
+		"timeout":             {chat: &fakeChat{block: true}, class: "timeout", timeout: true},
+		"cancelled by caller": {chat: &fakeChat{block: true}, cancel: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := &fakeMeter{}
-			if res, ok := service(tc.chat, m).Recap(t.Context(), "s1", "p1", recapInput()); ok {
-				t.Fatalf("result %+v", res)
+			s := service(tc.chat, m)
+			ctx := t.Context()
+			if tc.timeout {
+				s.Timeout = 10 * time.Millisecond
+			}
+			if tc.cancel {
+				c, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = c
+			}
+			res, ok := s.Recap(ctx, "s1", "p1", recapInput())
+			if ok || res.InputFault != tc.fault {
+				t.Fatalf("result %+v, ok %v; want input fault %v", res, ok, tc.fault)
+			}
+			if tc.cancel {
+				return // no row once the caller's ctx ended
 			}
 			if row := m.only(t); row.Outcome != metering.HelperError || row.ErrorClass != tc.class {
 				t.Errorf("row %+v, want class %s", row, tc.class)
 			}
 		})
+	}
+	// Nothing left to send is the input's fault too: no call.
+	if res, ok := service(&fakeChat{}, &fakeMeter{}).Recap(t.Context(), "s1", "p1",
+		RecapInput{Delta: []RecapItem{{RecapOwner, " "}}}); ok || !res.InputFault {
+		t.Errorf("empty delta %+v, %v", res, ok)
+	}
+}
+
+// The labels are fixed in English: a model writing in the owner's language must not translate them.
+func TestRecapPrompt_fixedLabels(t *testing.T) {
+	if !strings.Contains(recapPrompt, "The two labels stay exactly ENTRY: and RECAP:, in English") {
+		t.Errorf("prompt %q", recapPrompt)
 	}
 }
 

@@ -32,30 +32,46 @@ const (
 	// recapSmallRunes: a chunk with less owner and agent text than this, and no commit or pull request, is no stage
 	// worth an entry. Its cursor still moves, so the pass does not read the same turns every minute.
 	recapSmallRunes = 200
-	// recapMaxShrink is the highest power of two the budget is divided by after failures.
+	// recapMaxShrink is the highest power of two the budget is divided by after input faults.
 	recapMaxShrink = 3
-	// recapPauseAfter consecutive failures pause a session, for recapPauses in turn.
+	// recapPauseAfter failures of one kind in a row pause a session, for recapPauses in turn.
 	recapPauseAfter = 3
+	// recapStateTTL drops a session's failure state not touched for this long: a deleted session's goes with it.
+	recapStateTTL = 7 * 24 * time.Hour
 )
 
 // recapReadWait bounds one read of a session's log delta (a var: tests shorten it).
 var recapReadWait = 30 * time.Second
 
-// recapPauses are the pauses after recapPauseAfter failures on one cursor. A session that failed through all of them
-// has its first stage skipped by the next run: a stage the model never answers (a content filter) would otherwise
-// hold back every later turn and repeat a paid call for good.
+// recapPauses are the pauses after recapPauseAfter failures on one cursor. A stage the model fails on through all of
+// them for its input (unusable, refused, filtered) is skipped by the next run: it would otherwise hold back every
+// later turn and repeat a paid call for good. A helper outage or an unreadable log stays at the last pause instead:
+// the stage is fine, it must not be lost.
 var recapPauses = []time.Duration{10 * time.Minute, time.Hour, 6 * time.Hour}
 
-// recapSkipAfter is the failure count on one cursor at which the next run skips the first stage.
+// recapSkipAfter is the input fault count on one cursor at which the next run skips the first stage.
 var recapSkipAfter = recapPauseAfter + len(recapPauses)
 
-// recapFail is a session's model failures on the cursor seq since its last recap: n shrinks the next call's budget,
-// until pauses it. Counts on another cursor do not apply.
+// recapFail is a session's failures on the cursor seq since its last recap, each kind counted in a row: input
+// faults shrink the next call's budget and lead to the skip, other helper failures and failed reads only pause.
+// until is the pause, at the last change (for recapStateTTL).
 type recapFail struct {
-	n     int
-	until time.Time
-	seq   int64
+	seq    int64
+	input  int
+	helper int
+	reads  int
+	until  time.Time
+	at     time.Time
 }
+
+// recapFailKind is what failed.
+type recapFailKind int
+
+const (
+	recapInputFault recapFailKind = iota
+	recapHelperFailed
+	recapReadFailed
+)
 
 // recapTurn is one finished turn's items; to is the seq of its turn.ended.
 type recapTurn struct {
@@ -147,9 +163,10 @@ func (s *Service) RecapPass(ctx context.Context) (int, error) {
 	return total, ctx.Err()
 }
 
-// recapPick prunes the failure and busy state to the due list (an archived or deleted session leaves nothing
-// behind) and failures counted on another cursor, and marks busy the due sessions neither busy nor paused, which it
-// returns.
+// recapPick prunes the failure state counted on another cursor than the due one or older than recapStateTTL, and
+// the busy state to the due list, and marks busy the due sessions neither busy nor paused, which it returns. A
+// session that left the due list keeps its failures: the owner's next message takes it out until the next quiet
+// period, and its count must still reach the pause and the skip.
 func (s *Service) recapPick(due []Session) []Session {
 	now := s.now()
 	s.mu.Lock()
@@ -159,7 +176,7 @@ func (s *Service) recapPick(due []Session) []Session {
 		cursor[se.ID] = se.RecapSeq
 	}
 	for id, f := range s.recapFails {
-		if seq, ok := cursor[id]; !ok || seq != f.seq {
+		if seq, ok := cursor[id]; (ok && seq != f.seq) || now.Sub(f.at) > recapStateTTL {
 			delete(s.recapFails, id)
 		}
 	}
@@ -188,19 +205,21 @@ func (s *Service) recapDone(id string) {
 	delete(s.recapBusy, id)
 }
 
-// recapFailures is the session's model failures on cursor seq.
-func (s *Service) recapFailures(id string, seq int64) int {
+// recapFailures is the session's failure state on cursor seq; zero for none or one counted on another cursor.
+func (s *Service) recapFailures(id string, seq int64) recapFail {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if f, ok := s.recapFails[id]; ok && f.seq == seq {
-		return f.n
+		return f
 	}
-	return 0
+	return recapFail{seq: seq}
 }
 
-// recapFailed counts a model failure on cursor seq; from the recapPauseAfter-th on in a row the session pauses, and
-// once it went through every pause the next run skips the stage instead. Nothing reaches the owner.
-func (s *Service) recapFailed(id string, seq int64) {
+// recapFailed counts a failure of kind on cursor seq; from the recapPauseAfter-th of a kind in a row the session
+// pauses. Input faults stop pausing once they went through every pause (the next run skips the stage); the other
+// kinds stay at the last pause. Nothing reaches the owner: one Warn when a pause starts.
+func (s *Service) recapFailed(id string, seq int64, kind recapFailKind, why error) {
+	now := s.now()
 	s.mu.Lock()
 	if s.recapFails == nil {
 		s.recapFails = map[string]recapFail{}
@@ -209,18 +228,41 @@ func (s *Service) recapFailed(id string, seq int64) {
 	if f.seq != seq {
 		f = recapFail{seq: seq}
 	}
-	f.n++
-	f.until = time.Time{}
-	if f.n >= recapPauseAfter && f.n < recapSkipAfter {
-		f.until = s.now().Add(recapPauses[f.n-recapPauseAfter])
+	var n int
+	switch kind {
+	case recapInputFault:
+		f.input++
+		f.helper = 0 // the call itself worked
+		n = f.input
+	case recapHelperFailed:
+		f.helper++
+		n = f.helper
+	case recapReadFailed:
+		f.reads++
+		n = f.reads
+	}
+	f.at, f.until = now, time.Time{}
+	if n >= recapPauseAfter && (kind != recapInputFault || n < recapSkipAfter) {
+		f.until = now.Add(recapPauses[min(n-recapPauseAfter, len(recapPauses)-1)])
 	}
 	s.recapFails[id] = f
 	s.mu.Unlock()
+	attrs := []any{"session", id, "kind", kind.String(), "failures", n, "err", why}
 	if !f.until.IsZero() {
-		s.Log.Warn("session recap paused", "session", id, "failures", f.n, "until", f.until)
+		s.Log.Warn("session recap paused", append(attrs, "until", f.until)...)
 		return
 	}
-	s.Log.Debug("session recap failed", "session", id, "failures", f.n)
+	s.Log.Debug("session recap failed", attrs...)
+}
+
+// recapReadOK ends a row of failed reads; the other counts stay.
+func (s *Service) recapReadOK(id string, seq int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f, ok := s.recapFails[id]; ok && f.seq == seq && f.reads > 0 {
+		f.reads = 0
+		s.recapFails[id] = f
+	}
 }
 
 func (s *Service) recapSucceeded(id string) {
@@ -229,34 +271,51 @@ func (s *Service) recapSucceeded(id string) {
 	delete(s.recapFails, id)
 }
 
-// errRecapNoTurn: the log holds no turn.ended past the cursor up to the row's turn_end_seq.
-var errRecapNoTurn = errors.New("no finished turn in the log past the recap cursor")
+func (k recapFailKind) String() string {
+	switch k {
+	case recapInputFault:
+		return "input"
+	case recapHelperFailed:
+		return "helper"
+	}
+	return "read"
+}
+
+var (
+	// errRecapNoTurn: the log holds no turn.ended past the cursor up to the row's turn_end_seq.
+	errRecapNoTurn = errors.New("no finished turn in the log past the recap cursor")
+	// errRecapNotUsed: the helper gave no usable recap; it logged why.
+	errRecapNotUsed = errors.New("no usable recap")
+)
 
 // recapOne recaps the session's finished turns past its cursor in up to recapMaxChunks calls; the count of entries
 // stored. Nothing is stored once ctx ended: the database closes next, and the call is redone after the restart.
 func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) int {
 	fails := s.recapFailures(se.ID, se.RecapSeq)
-	budget := helper.RecapDeltaRunes / (1 << min(fails, recapMaxShrink))
+	budget := helper.RecapDeltaRunes / (1 << min(fails.input, recapMaxShrink))
 	chunks, err := s.recapRead(ctx, api, se, budget)
-	if errors.Is(err, errRecapNoTurn) {
-		// Nothing up to turn_end_seq can be recapped; without the move the session would be read every pass.
-		if ctx.Err() == nil {
-			s.Log.Warn("session recap: no finished turn in the log, cursor moved", "session", se.ID,
-				"from", se.RecapSeq+1, "to", se.TurnEndSeq)
-			if _, err := s.Store.AddRecap(ctx, se.ID, se.RecapSeq, se.TurnEndSeq, "", ""); err != nil {
-				s.recapStoreFailed(ctx, se.ID, err)
-			}
+	if ctx.Err() != nil {
+		return 0
+	}
+	if errors.Is(err, errRecapNoTurn) || errors.Is(err, flowdproto.ErrNotFound) {
+		// Nothing up to turn_end_seq can ever be read (no turn.ended there, or flowd knows no such session or log);
+		// without the move the session would be read every pass.
+		s.Log.Warn("session recap: nothing readable in the log, cursor moved", "session", se.ID,
+			"from", se.RecapSeq+1, "to", se.TurnEndSeq, "err", err)
+		if _, err := s.Store.AddRecap(ctx, se.ID, se.RecapSeq, se.TurnEndSeq, "", ""); err != nil {
+			s.recapStoreFailed(ctx, se.ID, err)
 		}
+		s.recapSucceeded(se.ID)
 		return 0
 	}
 	if err != nil {
-		// flowd unreachable, the sandbox stopping, the read bound: no fault of the input, the next pass reads again.
-		if ctx.Err() == nil {
-			s.Log.Debug("session recap: reading the log", "session", se.ID, "err", err)
-		}
+		// flowd unreachable, the sandbox stopping, the read bound: no fault of the input. Counted, so a log that
+		// stays unreadable pauses instead of being asked for every minute.
+		s.recapFailed(se.ID, se.RecapSeq, recapReadFailed, err)
 		return 0
 	}
-	skip := fails >= recapSkipAfter
+	s.recapReadOK(se.ID, se.RecapSeq)
+	skip := fails.input >= recapSkipAfter
 	after, recap := se.RecapSeq, se.Recap
 	stored := 0
 	for _, c := range chunks {
@@ -293,7 +352,11 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 			break
 		}
 		if !ok {
-			s.recapFailed(se.ID, after)
+			kind := recapHelperFailed // an outage: the stage is fine, it only waits
+			if res.InputFault {
+				kind = recapInputFault
+			}
+			s.recapFailed(se.ID, after, kind, errRecapNotUsed)
 			break
 		}
 		next := nextRecap(recap, res)
@@ -310,8 +373,8 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 		after = c.to
 	}
 	// Every entry stored moved recap_at, which the UI reloads the entries on. Publish reports an archived session as
-	// removed.
-	if stored > 0 && se.ArchivedAt == nil {
+	// removed again: the sidebar has dropped it already, and the Archived page reloads its list on that frame.
+	if stored > 0 {
 		s.Publish(ctx, se.ID)
 	}
 	return stored

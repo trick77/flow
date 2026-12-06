@@ -2,14 +2,16 @@ package sessions
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"iter"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/helper"
@@ -281,10 +283,14 @@ func TestRecap_quietAndArchived(t *testing.T) {
 	if recapPass(t, r); len(rc.inputs()) != 2 || row(t, r, archived).Recap != "recap 2" {
 		t.Fatalf("archived: calls %d", len(rc.inputs()))
 	}
+	// Out of the sidebar: session.removed again, on which the Archived page reloads its list.
 	select {
 	case e := <-updates:
-		t.Errorf("published %+v", e)
+		if e.Kind != apitypes.AppEventKindSessionRemoved || e.SessionID != archived {
+			t.Errorf("published %+v", e)
+		}
 	default:
+		t.Error("an archived session's entry was not announced")
 	}
 }
 
@@ -417,14 +423,22 @@ func TestRecap_noRecapInAnswer(t *testing.T) {
 	}
 }
 
-// A failed call stores nothing; the next asks with half the budget, the third failure pauses the session until the
-// pause is over, and a success clears the failures.
+// inputFault is a failed call whose input is at fault; helperDown one whose helper failed.
+var (
+	inputFault = func(int, helper.RecapInput) (helper.RecapResult, bool) {
+		return helper.RecapResult{InputFault: true}, false
+	}
+	helperDown = func(int, helper.RecapInput) (helper.RecapResult, bool) { return helper.RecapResult{}, false }
+)
+
+// A call failing for its input stores nothing; the next asks with half the budget, the third failure pauses the
+// session until the pause is over, and a success clears the failures.
 func TestRecap_failures(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
 	fail := true
 	rc.answer = func(_ int, _ helper.RecapInput) (helper.RecapResult, bool) {
 		if fail {
-			return helper.RecapResult{}, false
+			return helper.RecapResult{InputFault: true}, false
 		}
 		return helper.RecapResult{Entry: "entry", Recap: "recap"}, true
 	}
@@ -465,27 +479,93 @@ func TestRecap_failures(t *testing.T) {
 	}
 }
 
-// The pauses grow from ten minutes to six hours; the failure after the last pause pauses no more (the next run skips).
-// A failure on another cursor counts from one.
+// Input faults pause from ten minutes to six hours and then pause no more (the next run skips); helper failures and
+// failed reads stay at six hours. A failure on another cursor counts from one.
 func TestRecap_pauseSteps(t *testing.T) {
 	r, now, _, _ := recapRig(t)
-	want := []time.Duration{0, 0, 10 * time.Minute, time.Hour, 6 * time.Hour, 0}
-	for i, w := range want {
-		r.svc.recapFailed("s1", 4)
-		f := r.svc.recapFails["s1"]
-		if got := f.until.Sub(*now); (w == 0 && !f.until.IsZero()) || (w != 0 && got != w) {
-			t.Errorf("failure %d: pause %v, want %v", i+1, got, w)
+	for _, tc := range []struct {
+		kind recapFailKind
+		want []time.Duration
+	}{
+		{recapInputFault, []time.Duration{0, 0, 10 * time.Minute, time.Hour, 6 * time.Hour, 0}},
+		{recapHelperFailed, []time.Duration{0, 0, 10 * time.Minute, time.Hour, 6 * time.Hour, 6 * time.Hour, 6 * time.Hour}},
+		{recapReadFailed, []time.Duration{0, 0, 10 * time.Minute, time.Hour, 6 * time.Hour, 6 * time.Hour, 6 * time.Hour}},
+	} {
+		id := tc.kind.String()
+		for i, w := range tc.want {
+			r.svc.recapFailed(id, 4, tc.kind, errRecapNotUsed)
+			f := r.svc.recapFails[id]
+			if got := f.until.Sub(*now); (w == 0 && !f.until.IsZero()) || (w != 0 && got != w) {
+				t.Errorf("%s failure %d: pause %v, want %v", id, i+1, got, w)
+			}
 		}
 	}
-	if n := r.svc.recapFailures("s1", 4); n != recapSkipAfter {
-		t.Errorf("failures %d", n)
+	if f := r.svc.recapFailures("input", 4); f.input != recapSkipAfter {
+		t.Errorf("input faults %+v", f)
 	}
-	if n := r.svc.recapFailures("s1", 9); n != 0 {
-		t.Errorf("failures on another cursor %d", n)
+	if f := r.svc.recapFailures("input", 9); f.input != 0 {
+		t.Errorf("failures on another cursor %+v", f)
 	}
-	r.svc.recapFailed("s1", 9)
-	if f := r.svc.recapFails["s1"]; f.n != 1 || f.seq != 9 || !f.until.IsZero() {
+	r.svc.recapFailed("input", 9, recapInputFault, errRecapNotUsed)
+	if f := r.svc.recapFails["input"]; f.input != 1 || f.seq != 9 || !f.until.IsZero() {
 		t.Errorf("another cursor: %+v", f)
+	}
+}
+
+// A helper outage fails through every pause and on without ever shrinking the input or skipping the stage; once the
+// helper answers, the stage is recapped whole.
+func TestRecap_helperDownNeverSkips(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	rc.answer = helperDown
+	text := long(helper.RecapItemRunes)
+	evs, ends := turns(t, 2, text, text, text) // 4504 runes a turn: one chunk at the full budget only
+	id := dueSession(t, r, lg, evs, ends[1], now.Add(-time.Hour))
+	for i := range recapSkipAfter + 3 {
+		recapPass(t, r)
+		in := rc.inputs()
+		if len(in) != i+1 || len(in[i].Delta) != 8 {
+			t.Fatalf("failure %d: calls %d, delta %d", i+1, len(in), len(in[len(in)-1].Delta))
+		}
+		*now = now.Add(7 * time.Hour)
+	}
+	if se := row(t, r, id); se.RecapSeq != 0 {
+		t.Fatalf("cursor moved during an outage: %d", se.RecapSeq)
+	}
+	rc.mu.Lock()
+	rc.answer = nil
+	rc.mu.Unlock()
+	if n := recapPass(t, r); n != 1 || row(t, r, id).RecapSeq != ends[1] {
+		t.Errorf("after the outage stored %d", n)
+	}
+	if _, failing := r.svc.recapFails[id]; failing {
+		t.Error("failures kept after a success")
+	}
+}
+
+// The count survives the session leaving the due list (the owner sends a message) and coming back on the same cursor.
+func TestRecap_failuresSurviveActivity(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	rc.answer = inputFault
+	evs := []event.Event{owner(t, 1, long(300)), turnEnd(t, 2)}
+	id := dueSession(t, r, lg, evs, 2, now.Add(-time.Hour))
+	recapPass(t, r)
+	recapPass(t, r)
+	// The owner works on: a new turn runs, the session is not due.
+	ctx := t.Context()
+	if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: 3, At: *now, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	recapPass(t, r)
+	if f := r.svc.recapFails[id]; f.input != 2 || len(rc.inputs()) != 2 {
+		t.Fatalf("while active: %+v, calls %d", f, len(rc.inputs()))
+	}
+	// Its turn ends before the cursor moved: due again on the same cursor, the third fault pauses.
+	if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: 2, At: now.Add(-time.Hour), TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	recapPass(t, r)
+	if f := r.svc.recapFails[id]; f.input != 3 || f.until.IsZero() {
+		t.Errorf("after coming back: %+v", f)
 	}
 }
 
@@ -496,7 +576,7 @@ func TestRecap_skipStuckStage(t *testing.T) {
 	rc.answer = func(_ int, in helper.RecapInput) (helper.RecapResult, bool) {
 		for _, it := range in.Delta {
 			if strings.HasPrefix(it.Text, "bad") {
-				return helper.RecapResult{}, false
+				return helper.RecapResult{InputFault: true}, false
 			}
 		}
 		return helper.RecapResult{Entry: "good entry", Recap: "good recap"}, true
@@ -533,14 +613,14 @@ func TestRecap_skipStuckStage(t *testing.T) {
 // Failures counted on one cursor do not carry to another: a cursor moved meanwhile asks with the full budget.
 func TestRecap_failuresPerCursor(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
-	rc.answer = func(int, helper.RecapInput) (helper.RecapResult, bool) { return helper.RecapResult{}, false }
+	rc.answer = inputFault
 	text := long(helper.RecapItemRunes)
 	evs, ends := turns(t, 3, text, text) // 3004 runes a turn
 	id := dueSession(t, r, lg, evs, ends[2], now.Add(-time.Hour))
 	recapPass(t, r)
 	recapPass(t, r)
-	if n := r.svc.recapFailures(id, 0); n != 2 {
-		t.Fatalf("failures %d", n)
+	if f := r.svc.recapFailures(id, 0); f.input != 2 {
+		t.Fatalf("failures %+v", f)
 	}
 	if ok, err := r.svc.Store.AddRecap(t.Context(), id, 0, ends[0], "", ""); err != nil || !ok {
 		t.Fatal(ok, err)
@@ -550,8 +630,42 @@ func TestRecap_failuresPerCursor(t *testing.T) {
 	if len(in) != 3 || len(in[2].Delta) != 6 { // both remaining turns: the full budget
 		t.Fatalf("calls %d, delta %d", len(in), len(in[2].Delta))
 	}
-	if f := r.svc.recapFails[id]; f.n != 1 || f.seq != ends[0] {
+	if f := r.svc.recapFails[id]; f.input != 1 || f.seq != ends[0] {
 		t.Errorf("failures %+v", f)
+	}
+}
+
+// State on a cursor the session is no longer due on, and state untouched for a week, is dropped; a session merely
+// not due keeps its own.
+func TestRecap_prune(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	rc.answer = inputFault
+	evs, ends := turns(t, 2, long(300))
+	moved := dueSession(t, r, lg, evs, ends[1], now.Add(-time.Hour))
+	idle := dueSession(t, r, lg, evs, ends[1], now.Add(-time.Hour))
+	recapPass(t, r)
+	if r.svc.recapFails[moved].input != 1 || r.svc.recapFails[idle].input != 1 {
+		t.Fatalf("failures %+v", r.svc.recapFails)
+	}
+	ctx := t.Context()
+	if ok, err := r.svc.Store.AddRecap(ctx, moved, 0, ends[0], "", ""); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := r.svc.Store.ApplyMirror(ctx, idle, Mirror{LastSeq: ends[1] + 1, At: *now, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	rc.answer = nil
+	recapPass(t, r) // moved: dropped, recapped on its new cursor; idle: not due, kept
+	if _, ok := r.svc.recapFails[moved]; ok {
+		t.Errorf("state of another cursor kept: %+v", r.svc.recapFails[moved])
+	}
+	if f, ok := r.svc.recapFails[idle]; !ok || f.input != 1 {
+		t.Fatalf("state of a session not due dropped: %+v", r.svc.recapFails)
+	}
+	*now = now.Add(recapStateTTL + time.Minute)
+	recapPass(t, r)
+	if len(r.svc.recapFails) != 0 || len(r.svc.recapBusy) != 0 {
+		t.Errorf("left behind: %v %v", r.svc.recapFails, r.svc.recapBusy)
 	}
 }
 
@@ -579,26 +693,65 @@ func TestRecap_raced(t *testing.T) {
 	}
 }
 
-// A log flowd cannot read stores nothing and counts as nothing: three failed reads leave no pause and no smaller
-// budget, and the next pass that reads asks with the full budget.
+// warnings counts the Warn lines logged.
+type warnings struct {
+	mu   sync.Mutex
+	msgs []string
+}
+
+func (w *warnings) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelWarn }
+func (w *warnings) Handle(_ context.Context, rec slog.Record) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.msgs = append(w.msgs, rec.Message)
+	return nil
+}
+func (w *warnings) WithAttrs([]slog.Attr) slog.Handler { return w }
+func (w *warnings) WithGroup(string) slog.Handler      { return w }
+
+func (w *warnings) count() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.msgs)
+}
+
+// A log flowd cannot read stores nothing and never shrinks the input; from the third failed read in a row the session
+// pauses, with one Warn. Once the log reads again the stage is asked with the full budget.
 func TestRecap_streamError(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
-	lg.err = errors.New("flowd: unknown session")
+	warns := &warnings{}
+	r.svc.Log = slog.New(warns)
+	lg.err = flowdproto.ErrUnavailable
 	text := long(helper.RecapItemRunes)
 	evs, ends := turns(t, 2, text, text, text) // 4504 runes a turn: one chunk at the full budget only
 	id := dueSession(t, r, lg, evs, ends[1], now.Add(-time.Hour))
-	for range 3 {
+	for range 4 {
 		recapPass(t, r)
 	}
-	if len(rc.inputs()) != 0 || row(t, r, id).RecapSeq != 0 || len(r.svc.recapFails) != 0 || lg.readCount() != 3 {
-		t.Fatalf("calls %d, failures %+v, reads %d", len(rc.inputs()), r.svc.recapFails, lg.readCount())
+	f := r.svc.recapFails[id]
+	if len(rc.inputs()) != 0 || row(t, r, id).RecapSeq != 0 || lg.readCount() != 3 || f.reads != 3 ||
+		f.input != 0 || f.until.Sub(*now) != recapPauses[0] || warns.count() != 1 {
+		t.Fatalf("calls %d, failures %+v, reads %d, warnings %v", len(rc.inputs()), f, lg.readCount(), warns.msgs)
 	}
 	lg.mu.Lock()
 	lg.err = nil
 	lg.mu.Unlock()
+	*now = now.Add(recapPauses[0])
 	recapPass(t, r)
 	if in := rc.inputs(); len(in) != 1 || len(in[0].Delta) != 8 || row(t, r, id).RecapSeq != ends[1] {
 		t.Errorf("after the reads recovered: %+v", in)
+	}
+}
+
+// flowd knowing no such session or log: nothing can ever be read, the cursor moves to the turn end without an entry.
+func TestRecap_logNotFound(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	lg.err = fmt.Errorf("events: %w", flowdproto.ErrNotFound)
+	id := dueSession(t, r, lg, nil, 7, now.Add(-time.Hour))
+	recapPass(t, r)
+	if se := row(t, r, id); se.RecapSeq != 7 || len(rc.inputs()) != 0 || len(entryTexts(t, r, id)) != 0 ||
+		len(r.svc.recapFails) != 0 {
+		t.Errorf("cursor %d, calls %d, failures %v", se.RecapSeq, len(rc.inputs()), r.svc.recapFails)
 	}
 }
 
@@ -655,7 +808,8 @@ func TestRecap_longLogReadsOnlyWhatFits(t *testing.T) {
 	}
 }
 
-// A read cut off by its bound uses the finished turns it got; one that got none stores nothing and counts as nothing.
+// A read cut off by its bound uses the finished turns it got; one that got none stores nothing and counts as a failed
+// read.
 func TestRecap_readBound(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
 	defer func(d time.Duration) { recapReadWait = d }(recapReadWait)
@@ -670,7 +824,7 @@ func TestRecap_readBound(t *testing.T) {
 	if got := row(t, r, part).RecapSeq; got != 2 {
 		t.Errorf("cursor %d", got)
 	}
-	if got := row(t, r, none).RecapSeq; got != 0 || len(r.svc.recapFails) != 0 {
+	if got := row(t, r, none).RecapSeq; got != 0 || len(r.svc.recapFails) != 1 || r.svc.recapFails[none].reads != 1 {
 		t.Errorf("nothing read: cursor %d, failures %v", got, r.svc.recapFails)
 	}
 }
@@ -731,23 +885,5 @@ func TestRecap_off(t *testing.T) {
 	dueSession(t, r, lg, []event.Event{owner(t, 1, long(300)), turnEnd(t, 2)}, 2, now.Add(-time.Hour))
 	if n, err := r.svc.RecapPass(t.Context()); n != 0 || err != nil || lg.readCount() != 0 {
 		t.Errorf("pass %d %v, reads %d", n, err, lg.readCount())
-	}
-}
-
-// A session no longer due leaves no failure state behind.
-func TestRecap_prune(t *testing.T) {
-	r, now, rc, lg := recapRig(t)
-	rc.answer = func(int, helper.RecapInput) (helper.RecapResult, bool) { return helper.RecapResult{}, false }
-	id := dueSession(t, r, lg, []event.Event{owner(t, 1, long(300)), turnEnd(t, 2)}, 2, now.Add(-time.Hour))
-	recapPass(t, r)
-	if r.svc.recapFails[id].n != 1 {
-		t.Fatalf("failures %+v", r.svc.recapFails[id])
-	}
-	if ok, err := r.svc.Store.AddRecap(t.Context(), id, 0, 2, "", ""); err != nil || !ok {
-		t.Fatal(ok, err)
-	}
-	recapPass(t, r)
-	if len(r.svc.recapFails) != 0 || len(r.svc.recapBusy) != 0 {
-		t.Errorf("left behind: %v %v", r.svc.recapFails, r.svc.recapBusy)
 	}
 }
