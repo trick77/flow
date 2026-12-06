@@ -266,13 +266,52 @@ type container struct {
 	Ports  []containerPort   `json:"Ports"`
 	Labels map[string]string `json:"Labels"`
 	Mounts []containerMount  `json:"Mounts"`
+	// NetworkSettings.Networks are the networks the container is attached to, by name, running or not.
+	NetworkSettings struct {
+		Networks map[string]struct {
+			NetworkID string `json:"NetworkID"`
+		} `json:"Networks"`
+	} `json:"NetworkSettings"`
 }
 
-// containerMount is one of a container's mounts; Source is the host (here: sandbox) path of a bind mount.
+// containerMount is one of a container's mounts; Source is the host (here: sandbox) path of a bind mount, Name the
+// volume's name of a volume mount.
 type containerMount struct {
 	Type   string `json:"Type"`
 	Source string `json:"Source"`
+	Name   string `json:"Name"`
 }
+
+// containerInspect is the part of GET /containers/<id>/json the janitor reads: when the container was created and
+// when it last ended (the zero time, 0001-01-01T00:00:00Z, for one never started).
+type containerInspect struct {
+	Created time.Time `json:"Created"`
+	State   struct {
+		FinishedAt time.Time `json:"FinishedAt"`
+	} `json:"State"`
+}
+
+// dockerVolume is one entry of GET /volumes; Mountpoint is where the volume's files lie (local driver: below
+// dockerVolumeRoot).
+type dockerVolume struct {
+	Name       string            `json:"Name"`
+	Labels     map[string]string `json:"Labels"`
+	Mountpoint string            `json:"Mountpoint"`
+}
+
+// dockerVolumeRoot is where Docker's local driver keeps its volumes.
+const dockerVolumeRoot = "/var/lib/docker/volumes"
+
+// dockerNetwork is the part of an entry of GET /networks and of GET /networks/<id> the janitor reads; Containers is
+// filled only by the latter.
+type dockerNetwork struct {
+	ID         string         `json:"Id"`
+	Name       string         `json:"Name"`
+	Containers map[string]any `json:"Containers"`
+}
+
+// anonymousVolume is the label Docker puts on a volume it made for a container's unnamed mount.
+const anonymousVolume = "com.docker.volume.anonymous"
 
 // containerPort is a container's port; PublicPort is the host (here: sandbox) side, 0 when unpublished.
 type containerPort struct {

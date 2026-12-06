@@ -377,6 +377,14 @@ func JobResult(id string) string { return path.Join(JobDir, id+".json") }
 // takes).
 func JobEnvFile(id string) string { return path.Join(SessionEnvDir, "job-"+id+".env") }
 
+// JanitorDir holds the janitor's state: root 0700, on the root filesystem like the Docker objects it tracks, so a
+// rebuild loses both together.
+const JanitorDir = State + "/janitor"
+
+// JanitorDocker (root 0600) is what Docker does not keep: per named volume since when no container references it and
+// the session directory a referencing container belonged to, per network since when no container is attached.
+const JanitorDocker = JanitorDir + "/docker.json"
+
 // SetupScript is a repository's setup script, relative to its main checkout.
 const SetupScript = ".flow/setup.sh"
 

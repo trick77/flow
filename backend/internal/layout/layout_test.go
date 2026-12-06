@@ -39,6 +39,8 @@ func TestPaths(t *testing.T) {
 		JobLog("j1"):                             "/var/lib/flow/jobs/j1.log",
 		JobResult("setup-ship"):                  "/var/lib/flow/jobs/setup-ship.json",
 		JobEnvFile("setup-ship"):                 "/run/flow/session-env/job-setup-ship.env",
+		JanitorDir:                               "/var/lib/flow/janitor",
+		JanitorDocker:                            "/var/lib/flow/janitor/docker.json",
 		SetupWorktree("web-4c5d", "ship"):        "/srv/flow-work/work/web-4c5d/.setup/ship",
 		ProviderEnv:                              "/run/flow/credentials/providers.env",
 		OpenCodeEnv:                              "/run/flow/credentials/opencode.env",
@@ -61,13 +63,14 @@ func TestPaths(t *testing.T) {
 			t.Errorf("%s is on the shared home volume", p)
 		}
 	}
-	// The work survives a rebuild; jobs and the OpenCode drop markers go with the root filesystem.
+	// The work survives a rebuild; jobs, the OpenCode drop markers and the janitor's Docker state go with the root
+	// filesystem.
 	for _, p := range []string{Work, Logs, SessionClaim("p", "s")} {
 		if !strings.HasPrefix(p, WorkVolume+"/") {
 			t.Errorf("%s is not on the work volume", p)
 		}
 	}
-	for _, p := range []string{JobDir, OpenCodeDrop, State} {
+	for _, p := range []string{JobDir, OpenCodeDrop, JanitorDir, JanitorDocker, State} {
 		if strings.HasPrefix(p, WorkVolume) {
 			t.Errorf("%s is on the work volume", p)
 		}
