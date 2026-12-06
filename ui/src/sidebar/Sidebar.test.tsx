@@ -263,8 +263,11 @@ describe("Sidebar", () => {
     expect(row).toHaveTextContent(en.draftNote);
     expect(alpha.querySelectorAll(".srow")[0]).toBe(row);
     expect(draftRow(screen.getByRole("region", { name: "beta" }))).toBeNull();
+    // Back to the draft as it is: no project, which would be a new pick.
     fireEvent.click(row);
-    expect(props.onNewSession).toHaveBeenCalledWith("pa");
+    expect(props.onNewSession).toHaveBeenCalledWith(undefined);
+    // A project with sessions keeps its count.
+    expect(head("alpha").querySelector(".n")).toHaveTextContent("3");
   });
 
   it("lifts an idle draft project out of No open sessions while it is the target", () => {
@@ -281,6 +284,8 @@ describe("Sidebar", () => {
     });
     const gamma = screen.getByRole("region", { name: "gamma" });
     expect(draftRow(gamma)).not.toBeNull();
+    // There for the draft only: no "0" count.
+    expect(head("gamma").querySelector(".n")).toBeNull();
     const idle = screen.getByRole("region", { name: en.noSessionsYet });
     expect(within(idle).getAllByRole("listitem")).toHaveLength(1);
     expect(within(idle).queryByText("gamma")).toBeNull();
@@ -493,6 +498,48 @@ describe("Sidebar", () => {
       within(launcher).getAllByRole("option", { name: /beta/ })[0],
     );
     expect(props.onNewSession).toHaveBeenCalledWith("pb");
+  });
+
+  it("closes the launcher when the search opens", () => {
+    renderSidebar();
+    const btn = screen.getByRole("button", { name: en.newSession });
+    const launcher = () =>
+      screen.queryByRole("dialog", { name: en.launcherLabel });
+    fireEvent.click(btn);
+    expect(launcher()).not.toBeNull();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(launcher()).toBeNull();
+    expect(
+      screen.getByPlaceholderText(en.searchPlaceholder),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.queryByPlaceholderText(en.searchPlaceholder)).toBeNull();
+
+    // The search button too.
+    fireEvent.click(btn);
+    expect(launcher()).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: en.search }));
+    expect(launcher()).toBeNull();
+  });
+
+  it("closes the launcher with the drawer", () => {
+    const { props, rerender } = renderSidebar({
+      narrow: true,
+      drawerOpen: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: en.newSession }));
+    expect(
+      screen.getByRole("dialog", { name: en.launcherLabel }),
+    ).toBeInTheDocument();
+    const at = (drawerOpen: boolean) =>
+      rerender(
+        <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+          <Sidebar {...props} narrow drawerOpen={drawerOpen} />
+        </AccountContext.Provider>,
+      );
+    at(false);
+    at(true);
+    expect(screen.queryByRole("dialog", { name: en.launcherLabel })).toBeNull();
   });
 
   it("starts a plain new session from New session without any project", () => {
