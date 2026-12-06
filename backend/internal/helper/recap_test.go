@@ -64,6 +64,18 @@ func TestParseRecap(t *testing.T) {
 		"cut without recap":   {text: "ENTRY: Built i", cut: true},
 		"no labels":           {text: "Built it."},
 		"entry word no colon": {text: "Entry Built it."},
+		"one line": {text: "ENTRY: Fixed the redirect. RECAP: The session fixed it.",
+			entry: "Fixed the redirect.", recap: "The session fixed it.", ok: true},
+		"one line lower case": {text: "entry: Fixed it. recap: Done.", entry: "Fixed it.", recap: "Done.", ok: true},
+		"one line emphasis": {text: "**Entry:** Fixed it. **Recap**: Done.", entry: "Fixed it.", recap: "Done.",
+			ok: true},
+		"one line recap first": {text: "RECAP: Done. ENTRY: Fixed it.", entry: "Fixed it.", recap: "Done.", ok: true},
+		"one line recap first mixed case": {text: "Recap: Done. **eNtRy:** Fixed it.", entry: "Fixed it.",
+			recap: "Done.", ok: true},
+		"one line recap first cut": {text: "RECAP: Done. ENTRY: Fixed", cut: true},
+		"one line cut in recap":    {text: "ENTRY: Fixed it. RECAP: Do", cut: true, entry: "Fixed it.", ok: true},
+		"inside a word":            {text: "ENTRY: Fixed the PRECAP: flag.", entry: "Fixed the PRECAP: flag.", ok: true},
+		"recap alone on a line":    {text: "RECAP: Done."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, ok := parseRecap(tc.text, tc.cut)
@@ -93,12 +105,10 @@ func TestParseRecap_capped(t *testing.T) {
 	if got := capSentences(strings.Repeat("äöü ", 200), 10); got != "äöü" {
 		t.Errorf("space cut %q", got)
 	}
-	if got := capSentences(strings.Repeat("ä", 700), RecapBytes); got != "" {
-		t.Errorf("uncuttable %q", got)
-	}
+	// Neither: cut at the last rune that fits, never empty.
 	res, ok = parseRecap("ENTRY: Built it.\nRECAP: "+strings.Repeat("ä", 700), false)
-	if !ok || res.Recap != "" {
-		t.Errorf("uncuttable recap %+v, %v", res, ok)
+	if !ok || res.Recap != strings.Repeat("ä", RecapBytes/2) {
+		t.Errorf("recap without a cut point %+v, %v", res, ok)
 	}
 }
 
@@ -161,14 +171,61 @@ func TestRecapMessage(t *testing.T) {
 	}
 }
 
-func TestRecapMessage_lastEntriesOnly(t *testing.T) {
+// entries of 1000 runes each: 16 fit the budget.
+func longEntries(n int) []string {
 	var entries []string
-	for i := 1; i <= 205; i++ {
-		entries = append(entries, fmt.Sprintf("entry %d", i))
+	for i := 1; i <= n; i++ {
+		e := fmt.Sprintf("entry %d ", i)
+		entries = append(entries, e+strings.Repeat("ä", 1000-len([]rune(e))))
 	}
-	msg, ok := recapMessage(RecapInput{Title: "t", Entries: entries, Delta: []RecapItem{{RecapOwner, "go"}}})
-	if !ok || strings.Contains(msg, "entry 5\n") || !strings.Contains(msg, "Entries so far:\n6. entry 6\n") ||
-		!strings.Contains(msg, "\n205. entry 205\n") || strings.Count(msg, ". entry ") != 200 {
+	return entries
+}
+
+func TestRecapMessage_entriesBudget(t *testing.T) {
+	in := RecapInput{Title: "t", Entries: longEntries(20), Recap: "The  session\nso far.",
+		Delta: []RecapItem{{RecapOwner, "go"}}}
+	msg, ok := recapMessage(in)
+	head := "Title: t\n\nRecap so far, covering the earlier entries not listed below:\nThe session so far.\n\n" +
+		"Entries so far:\n5. entry 5 "
+	if !ok || !strings.HasPrefix(msg, head) || strings.Contains(msg, "entry 4 ") ||
+		!strings.Contains(msg, "\n20. entry 20 ") || strings.Count(msg, ". entry ") != 16 {
 		t.Errorf("message %q", msg)
+	}
+	// Left out but no recap yet: the newest entries alone, still numbered from their real index.
+	in.Recap = ""
+	if msg, _ := recapMessage(in); strings.Contains(msg, "Recap so far") ||
+		!strings.Contains(msg, "Entries so far:\n5. entry 5 ") {
+		t.Errorf("message without recap %q", msg)
+	}
+	// All fit: the recap is rebuilt from the entries, the old one stays home.
+	in = RecapInput{Title: "t", Entries: longEntries(16), Recap: "old", Delta: in.Delta}
+	if msg, _ := recapMessage(in); strings.Contains(msg, "Recap so far") ||
+		!strings.Contains(msg, "Entries so far:\n1. entry 1 ") || strings.Count(msg, ". entry ") != 16 {
+		t.Errorf("message all fit %q", msg)
+	}
+}
+
+func TestCapSentences(t *testing.T) {
+	for name, tc := range map[string]struct {
+		s    string
+		n    int
+		want string
+	}{
+		"fits":                  {"短い。", 100, "短い。"},
+		"full-width period":     {"修正しました。テストは通ります！残りは明日？はい", 50, "修正しました。テストは通ります！"},
+		"full-width at the cap": {"修正しました。テスト", 21, "修正しました。"},
+		"no punctuation":        {strings.Repeat("修", 10), 10, "修修修"},
+		"one long word":         {strings.Repeat("x", 50), 10, strings.Repeat("x", 10)},
+		"multi-byte at the cut": {strings.Repeat("ä", 10), 5, "ää"},
+		"four-byte runes":       {strings.Repeat("😀", 5), 9, "😀😀"},
+		"ascii sentence":        {"One. Two. Three", 10, "One. Two."},
+		"space at the cap":      {"abc defgh ijk", 9, "abc defgh"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := capSentences(tc.s, tc.n)
+			if got != tc.want || len(got) > tc.n || !utf8.ValidString(got) {
+				t.Errorf("capSentences = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
