@@ -745,7 +745,7 @@
         "requestId": { "type": "string" },
         "answers": { "type": "array", "items": { "$ref": "#/$defs/Answer" } },
         "text": { "type": "string" },
-        "declined": { "type": "boolean", "description": "The owner declines to answer: no answers, no text. The agent is told so and the turn goes on." }
+        "declined": { "type": "boolean", "description": "The owner declines to answer: no answers, no text. Claude: the agent is told so and the turn goes on. OpenCode: the form is withdrawn and the turn ends." }
       }
     },
     "PlanReplyDecision": { "type": "string", "enum": ["approved", "rejected"] },

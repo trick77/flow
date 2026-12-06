@@ -976,7 +976,8 @@ type QuestionReply struct {
 	RequestID string   `json:"requestId"`
 	Answers   []Answer `json:"answers,omitempty"`
 	Text      string   `json:"text,omitempty"`
-	// The owner declines to answer: no answers, no text. The agent is told so and the turn goes on.
+	// The owner declines to answer: no answers, no text. Claude: the agent is told so and the turn goes on.
+	// OpenCode: the form is withdrawn and the turn ends.
 	Declined bool `json:"declined,omitempty"`
 }
 
