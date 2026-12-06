@@ -4,7 +4,7 @@ import "testing"
 
 // mcpNote goes into every session's system prompt and is paid on every request.
 // No slack: every character costs on every request, so any change in length needs the approved number moved.
-const mcpNoteApproved = 236
+const mcpNoteApproved = 237
 
 func TestMCPNoteBudget(t *testing.T) {
 	t.Parallel()

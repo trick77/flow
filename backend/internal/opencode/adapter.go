@@ -227,6 +227,10 @@ type run struct {
 	openFailed bool
 	// ensured: EnsureSession succeeded once this life; started: the session.started draft was emitted.
 	ensured, started bool
+	// legacyDone: the legacy preferences entry's removal is over (removeLegacy): it succeeded, was refused for good or
+	// failed legacyTries times; until then every turn tries it again. legacyFails counts the failed tries.
+	legacyDone  bool
+	legacyFails int
 	// mode, cap, model and effort are the settings in force: what a create carries, and what a settings.set is
 	// compared against.
 	mode   event.PermissionMode
@@ -3293,10 +3297,14 @@ func (r *run) send(c event.Command) {
 			return
 		}
 		r.ensured = true
-	} else if r.mcpNeedsSync() {
-		// The tool server is not registered (refused, or serve restarted since), or registered after the entry was
-		// last touched: both brought in line before every turn.
-		r.syncMCP()
+	} else {
+		// A legacy entry whose removal failed at adopt is tried again before every turn until it went.
+		r.removeLegacy()
+		if r.mcpNeedsSync() {
+			// The tool server is not registered (refused, or serve restarted since), or registered after the entry
+			// was last touched: both brought in line before every turn.
+			r.syncMCP()
+		}
 	}
 	// Decided here, after the wait for the stream: the frames read during it may have opened a run of the server's
 	// own, or ended the one open before.
@@ -3970,11 +3978,7 @@ func (r *run) adopt() error {
 			return err
 		}
 	}
-	// Sessions created before the key changed still hold the entry under the legacy key: it goes on every adopt. A
-	// removal that fails leaves the turn going, like the one below.
-	if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, legacyOwnerInstructionKey); err != nil {
-		r.a.cfg.Log.Warn("opencode legacy owner instruction not removed", "err", err)
-	}
+	r.removeLegacy()
 	// A session found again must not keep the owner text of an earlier life: with no preferences here, the entry goes.
 	// Nothing asked for that entry to be there, so a removal that fails leaves the turn going: there was nothing to set.
 	if r.a.cfg.OwnerPrompt == "" {
@@ -3999,6 +4003,35 @@ func (r *run) adopt() error {
 	return nil
 }
 
+// legacyTries bounds the failed removals of the legacy entry in one adapter's life.
+const legacyTries = 3
+
+// removeLegacy removes the entry sessions created before the key changed still hold under the legacy key: adopt tries
+// it, and every later turn again until it is over. Over once it succeeded (a 404 counts: the entry is gone), once the
+// server refused it with another 4xx (asking again changes nothing), or after legacyTries failures in this adapter's
+// life. A removal that fails leaves the turn going, like the other removals in adopt; a failure that is tried again
+// warns each time, the last one once with the give-up.
+func (r *run) removeLegacy() {
+	if r.legacyDone {
+		return
+	}
+	err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, legacyOwnerInstructionKey)
+	if err == nil {
+		r.legacyDone = true
+		return
+	}
+	r.legacyFails++
+	var apiErr *APIError
+	if refusedForGood := errors.As(err, &apiErr) && apiErr.Status/100 == 4; refusedForGood ||
+		r.legacyFails >= legacyTries {
+		r.legacyDone = true
+		r.a.cfg.Log.Warn("opencode legacy owner instruction not removed, giving up", "tries", r.legacyFails,
+			"err", err)
+		return
+	}
+	r.a.cfg.Log.Warn("opencode legacy owner instruction not removed", "err", err)
+}
+
 // ownerInstructionKey is the key of the session instruction entry carrying the owner's preferences. The key reaches
 // the model as "api/<key>" (SetInstruction), so it names the preferences, not the person.
 const ownerInstructionKey = "flow-preferences"
@@ -4017,7 +4050,7 @@ const toolsInstruction = "`flow` MCP: `list_projects` when a task spans other re
 // previewSentence is the same in the Claude adapter's note (claude.mcpNote): nothing outside the sandbox opens its
 // loopback, so a dev server or a written file is reached only through the address preview returns.
 const previewSentence = "Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
-	"`preview` and give its address."
+	"`preview` and share its address."
 
 // applyMode switches the session's agent and rules; before the first create the create carries both, so there is
 // nothing to do. Each call leaves the session holding the old and the new side for a moment, so the state in between

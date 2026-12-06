@@ -190,8 +190,10 @@ against targeted escapes.
   An OpenCode session gets the same text, as it is, as its instruction entry `flow-preferences`, set when the adapter
   first makes or finds the session (one with no preferences gets the entry removed, so a session found again holds
   none of an earlier life's). The key reaches the model as `api/<key>`, so it names no person either. Sessions from
-  before the key changed hold the entry under `flow-owner`: the adapter removes that key every time it makes or finds
-  a session (best effort, a failed removal is logged and the turn goes on). Like Claude, an OpenCode session keeps
+  before the key changed hold the entry under `flow-owner`: the adapter removes that key when it first makes or finds
+  the session, and after a failed removal (logged, the turn goes on) again before every later turn. It stops for that
+  adapter's life once a removal succeeded (a 404 counts: the entry is gone), the server refused it with another 4xx,
+  or three tries failed; the give-up is logged once. Like Claude, an OpenCode session keeps
   the preferences it started with.
   A spec that was read but cannot be used (not JSON, not flowd's, a link, FIFO or hard link at its name, over 1 MiB;
   read without following a link or waiting on a FIFO, it lies in the agent's directory) is

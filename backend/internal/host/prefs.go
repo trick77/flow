@@ -20,11 +20,11 @@ var languageInstructions = map[string]string{
 // languageScope keeps the language to the conversation: a person who writes German still works in repositories
 // that are English, and a subagent's draft (written in English between agents) reaches them in their language. The
 // plan file and the presented plan are named because a plan the main agent wrote itself reached the person in
-// English. Only briefs and messages to other agents stay English.
+// English. Only briefs and messages to other agents and sessions stay English.
 const languageScope = "This covers everything you write in the conversation: answers, questions, explanations and " +
 	"plans, the plan file and the plan you present included. A subagent's draft: translate it before presenting. " +
-	"Briefs and messages to other agents: English. Repository and GitHub content keeps the repository's language " +
-	"and conventions: code, comments, docs, commits, branches, PRs, issues, reviews."
+	"Briefs and messages to other agents and sessions: English. Repository and GitHub content keeps the repository's " +
+	"language and conventions: code, comments, docs, commits, branches, PRs, issues, reviews."
 
 // OwnerPrompt is the preferences part of the text appended to the agent's system prompt, from the preferences the
 // session keeps: the language, then the standing instructions, each only when set, empty when nothing is. It holds

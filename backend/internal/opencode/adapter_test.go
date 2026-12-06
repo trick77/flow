@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -156,9 +157,10 @@ type fakeServe struct {
 	agents   []string
 	models   []opencode.Model
 	// instructions are the instruction entries the PUTs attached or replaced, instructionRemovals the keys the DELETEs
-	// removed, both in the order they arrived.
-	instructions        []instructionPost
-	instructionRemovals []string
+	// removed, instructionDeleteTries the keys of every DELETE, refused ones included, all in the order they arrived.
+	instructions           []instructionPost
+	instructionRemovals    []string
+	instructionDeleteTries []string
 	// mcps are the tool server registrations the PUTs carried, in order, refused ones included; mcpStatus refuses them,
 	// mcpStatusFor (when set) the n-th from zero. mcpC gets one value per registration taken; mcpDeletes are the
 	// removals, as name and directory.
@@ -239,8 +241,10 @@ type fakeServe struct {
 	modelRequests        int
 	// instructionStatusFor refuses an instruction call, the count across both kinds from zero.
 	instructionStatusFor func(n int) int
-	instructionRequests  int
-	onInterrupt          func(n int)
+	// legacyDeleteStatus, when set, answers every removal of the legacy entry, outside that count.
+	legacyDeleteStatus  int
+	instructionRequests int
+	onInterrupt         func(n int)
 	// childInterruptStatus refuses another session's interrupt with that status; onChildInterrupt runs after one was
 	// answered.
 	childInterruptStatus map[string]int
@@ -697,7 +701,13 @@ func (f *fakeServe) instruction(w http.ResponseWriter, r *http.Request) {
 func (f *fakeServe) instructionDelete(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.order = append(f.order, "instruction delete")
-	status := f.instructionAnswer()
+	f.instructionDeleteTries = append(f.instructionDeleteTries, pathKey(r.URL.Path))
+	var status int
+	if pathKey(r.URL.Path) == "flow-owner" && f.legacyDeleteStatus != 0 {
+		status = f.legacyDeleteStatus
+	} else {
+		status = f.instructionAnswer()
+	}
 	if status == 0 {
 		f.instructionRemovals = append(f.instructionRemovals, pathKey(r.URL.Path))
 	}
@@ -1431,6 +1441,19 @@ func (f *fakeServe) instructionDeleteKeys() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.instructionRemovals)
+}
+
+// legacyDeletes is how many DELETEs went for the legacy key, refused ones included.
+func (f *fakeServe) legacyDeletes() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, k := range f.instructionDeleteTries {
+		if k == "flow-owner" {
+			n++
+		}
+	}
+	return n
 }
 
 // permissionReplies are the decisions the owner's answers sent, the messages beside them.
@@ -2415,6 +2438,9 @@ func TestOwnerInstruction(t *testing.T) {
 	if got := f.instructionDeleteKeys(); slices.Contains(got, "flow-preferences") {
 		t.Errorf("removals %v after the second turn, want no flow-preferences", got)
 	}
+	if n := f.legacyDeletes(); n != 1 {
+		t.Errorf("%d removals of the legacy entry over two turns, want one", n)
+	}
 }
 
 // Without preferences the entry goes at the first ensure: a session found again must not keep an earlier life's text.
@@ -2432,10 +2458,17 @@ func TestOwnerInstructionRemoved(t *testing.T) {
 	}
 }
 
-// A refused removal of the legacy entry is logged and leaves the turn going: the preferences are still set.
+// A refused removal of the legacy entry is logged and leaves the turn going: the preferences are still set. The next
+// turn tries it again, and once it went, no later turn does.
 func TestLegacyOwnerInstructionRemovalFailure(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
+	f.assistantID = func(n int) string {
+		if n == 0 {
+			return fixtureMessage
+		}
+		return fmt.Sprintf("msg_turn%d", n)
+	}
 	f.instructionStatusFor = func(n int) int {
 		if n == 0 {
 			return http.StatusInternalServerError
@@ -2455,6 +2488,59 @@ func TestLegacyOwnerInstructionRemovalFailure(t *testing.T) {
 	}
 	if !strings.Contains(r.journal.String(), "opencode legacy owner instruction not removed") {
 		t.Errorf("no warning for the refused removal: %s", r.journal.String())
+	}
+	if n := f.legacyDeletes(); n != 1 {
+		t.Errorf("%d removals of the legacy entry after the first turn, want one", n)
+	}
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	if n := f.legacyDeletes(); n != 2 {
+		t.Errorf("%d removals of the legacy entry after the second turn, want the retry", n)
+	}
+	if got := f.instructionDeleteKeys(); !slices.Contains(got, "flow-owner") {
+		t.Errorf("removals %v, want flow-owner after the retry", got)
+	}
+	r.send("m3", "three")
+	r.waitKind(event.KindTurnEnded, 3)
+	if n := f.legacyDeletes(); n != 2 {
+		t.Errorf("%d removals of the legacy entry after the third turn, want none after the success", n)
+	}
+}
+
+// The legacy entry's removal ends for good after a refusal other than 404 (one DELETE over three turns), or after three
+// failures (three DELETEs over five turns); the turns go on either way, and the give-up is logged once.
+func TestLegacyOwnerInstructionRemovalGivesUp(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		status, turns, want int
+	}{
+		{http.StatusMethodNotAllowed, 3, 1},
+		{http.StatusInternalServerError, 5, 3},
+	} {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			f.assistantID = func(n int) string {
+				if n == 0 {
+					return fixtureMessage
+				}
+				return fmt.Sprintf("msg_turn%d", n)
+			}
+			f.legacyDeleteStatus = tc.status
+			r := newRig(t, opts{serve: f, ownerPrompt: ownerPromptText})
+			for i := 1; i <= tc.turns; i++ {
+				r.send(fmt.Sprintf("m%d", i), "go")
+				if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, i)); te.Outcome != event.TurnOutcomeCompleted {
+					t.Errorf("turn %d ended %+v", i, te)
+				}
+			}
+			if n := f.legacyDeletes(); n != tc.want {
+				t.Errorf("%d removals of the legacy entry over %d turns, want %d", n, tc.turns, tc.want)
+			}
+			if n := strings.Count(r.journal.String(), "not removed, giving up"); n != 1 {
+				t.Errorf("give-up logged %d times, want once: %s", n, r.journal.String())
+			}
+		})
 	}
 }
 
@@ -2681,7 +2767,7 @@ func TestMCPInstruction(t *testing.T) {
 	if !strings.Contains(got[0].value, "`flow` MCP") || !strings.Contains(got[0].value, "`list_projects`") ||
 		!strings.Contains(got[0].value, "Never ask for secrets in chat: `request_secret`.") ||
 		!strings.HasSuffix(got[0].value, "Nobody outside this sandbox reaches its localhost: for a dev server or an "+
-			"HTML file, call `preview` and give its address.") {
+			"HTML file, call `preview` and share its address.") {
 		t.Errorf("instruction %q", got[0].value)
 	}
 	if keys := f.instructionDeleteKeys(); slices.Contains(keys, "flow-tools") {

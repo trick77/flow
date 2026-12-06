@@ -20,7 +20,7 @@ import (
 )
 
 const previewDescription = "Returns the address under which a dev server you started (`port`) or files you " +
-	"wrote (`paths`) open outside this sandbox. Give that address, never a localhost or 127.0.0.1 one."
+	"wrote (`paths`) open outside this sandbox. Share that address, never a localhost or 127.0.0.1 one."
 
 const (
 	previewOff = "Previews are not set up on this Flow installation; nothing here can be opened from outside " +
