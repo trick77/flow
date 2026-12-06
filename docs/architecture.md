@@ -120,8 +120,9 @@ against targeted escapes.
   states `mcpServersDelivery: "argv"`: the SDK's coming default `initialize` makes a Claude Code older than 2.1.261,
   which an existing sandbox's image may hold, exit at startup; argv puts the token on the command line, which counts
   as readable inside the sandbox anyway) and its note in `appendSystemPrompt`, `version` (the sidecar sets
-  `CLAUDE_CODE_ENTRYPOINT=flow` and `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` from it), `priorCostUsd` on a
-  resume. All of it is read from the log at each sidecar start, never from the sidecar. `resume`: the first
+  `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` from it; `CLAUDE_CODE_ENTRYPOINT=sdk-ts` it always sets itself),
+  `priorCostUsd` on a resume. All of it is read from the log at each sidecar start, never from the sidecar. `resume`:
+  the first
   `session.started` draft (the SDK's `system/init`) inside a turn is logged once as `notice {provider_session}`, the
   only evidence the provider has the session (the host's own `session.started` proves nothing; the replay, also in
   logs from before the marker, never reports an init). `priorCostUsd` = sum of the reported `turn.ended.costUsd` of
@@ -493,9 +494,11 @@ against targeted escapes.
   `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0`,
   `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1` (no background sessions, agent teams or plugins outside
   Flow's view; workflows, `/loop`, `ScheduleWakeup` and cron stay on, shown in the timeline) and
-  `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` and `CLAUDE_CODE_ENTRYPOINT=flow` (owner's decision; the variable is
-  not documented in [env-vars](https://code.claude.com/docs/en/env-vars), and `flow` is not one of the entrypoint
-  names the CLI knows, so what the CLI does with it is **provisional**).
+  `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` and `CLAUDE_CODE_ENTRYPOINT=sdk-ts` (not documented in
+  [env-vars](https://code.claude.com/docs/en/env-vars)). Set explicitly so a value inherited from the launching
+  process (e.g. `claude-desktop`) never applies; `sdk-ts` and not a Flow name because with an unknown entrypoint
+  (measured with `flow`, Claude Code 2.1.336, 2026-12-06) an API key on the subscriber-included credits fails every
+  turn with `billing_error` "Credit balance is too low", while `sdk-ts` runs.
 
 ### 5. Credentials, one place in flowd
 

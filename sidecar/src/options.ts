@@ -454,7 +454,10 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       CLAUDE_CODE_DISABLE_AGENT_VIEW: "1",
       CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "0",
       CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "1",
-      CLAUDE_CODE_ENTRYPOINT: "flow",
+      // Fixed so no value is inherited from the launching process, and one
+      // Anthropic knows: an unknown entrypoint name is refused for the
+      // subscriber API credits ("Credit balance is too low").
+      CLAUDE_CODE_ENTRYPOINT: "sdk-ts",
       CLAUDE_AGENT_SDK_CLIENT_APP: `flow/${spec.version ?? "dev"}`,
     },
     stderr: st.stderr,

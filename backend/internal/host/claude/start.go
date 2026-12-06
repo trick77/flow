@@ -55,8 +55,8 @@ type StartSpec struct {
 	// Env is added over the sidecar's own environment for Claude Code; the host leaves it empty and controls the
 	// sidecar's process environment instead (Env).
 	Env map[string]string `json:"env,omitempty"`
-	// Version names the Flow release in CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>; the sidecar sets that and
-	// CLAUDE_CODE_ENTRYPOINT=flow itself.
+	// Version names the Flow release in CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>, which the sidecar sets from it;
+	// CLAUDE_CODE_ENTRYPOINT=sdk-ts the sidecar always sets itself.
 	Version string `json:"version,omitempty"`
 	// PriorCostUSD is sent on a resume only: the SDK's cumulative total continues from the session's earlier cost.
 	PriorCostUSD *float64 `json:"priorCostUsd,omitempty"`
