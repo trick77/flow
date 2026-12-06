@@ -612,7 +612,7 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		Version: version.String(), Log: areaLog("sandboxes"), JanitorLog: areaLog("janitor"),
 		Wait: time.Minute, Poll: 200 * time.Millisecond,
 		LockWait: 2 * time.Second, JanitorEvery: time.Duration(cfg.JanitorHours) * time.Hour,
-		SetupTimeout: cfg.SetupTimeout, Session: cfg.Session,
+		SetupTimeout: cfg.SetupTimeout, Session: cfg.Session, JanitorCacheLimit: int64(cfg.JanitorCacheGB) << 30,
 		Flowd: func(arch string) ([]byte, error) {
 			return os.ReadFile(filepath.Join(cfg.FlowdDir, fmt.Sprintf("flowd-linux-%s", arch)))
 		}}

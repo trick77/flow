@@ -101,10 +101,12 @@ type Fake struct {
 	JanitorErr    error
 	// OnJanitor, when set, is called with each Janitor call's options before it answers, outside the fake's lock.
 	OnJanitor func(flowdproto.JanitorOptions)
-	janitors  []flowdproto.JanitorOptions
-	journal   map[string][]string
-	ports     []flowdproto.Listener
-	portHs    map[int]http.Handler
+	// JanitorAnswer, when set, answers each Janitor call instead of JanitorReport, outside the fake's lock.
+	JanitorAnswer func(flowdproto.JanitorOptions) flowdproto.JanitorReport
+	janitors      []flowdproto.JanitorOptions
+	journal       map[string][]string
+	ports         []flowdproto.Listener
+	portHs        map[int]http.Handler
 	// secrets holds PutSecret's values by session id and name (secretKey); secretPuts and secretDrops count calls.
 	secrets     map[string][]byte
 	secretPuts  int
@@ -978,18 +980,23 @@ func (f *Fake) JobLog(_ context.Context, id string, after int) ([]flowdproto.Log
 	return out, nil
 }
 
-// Janitor implements flowdproto.API: calls OnJanitor, records the call and answers JanitorReport (or JanitorErr).
+// Janitor implements flowdproto.API: calls OnJanitor, records the call and answers JanitorAnswer's report, else
+// JanitorReport (or JanitorErr).
 func (f *Fake) Janitor(_ context.Context, o flowdproto.JanitorOptions) (flowdproto.JanitorReport, error) {
 	if f.OnJanitor != nil {
 		f.OnJanitor(o)
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.janitors = append(f.janitors, o)
-	if f.JanitorErr != nil {
-		return flowdproto.JanitorReport{}, f.JanitorErr
+	err, r, answer := f.JanitorErr, f.JanitorReport, f.JanitorAnswer
+	f.mu.Unlock()
+	if err != nil {
+		return flowdproto.JanitorReport{}, err
 	}
-	return f.JanitorReport, nil
+	if answer != nil {
+		return answer(o), nil
+	}
+	return r, nil
 }
 
 // Janitors returns every Janitor call's options, in order.

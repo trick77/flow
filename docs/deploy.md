@@ -34,8 +34,9 @@ A pool made earlier, a btrfs loop file included, keeps working: the setup does n
 
 Known gap: a dir pool has no size limit. The sandbox's Docker images, build caches and worktrees can grow until `/`
 is full, and then the host's Docker, Flow's database and journald fail with it. The janitor prunes old flowd
-releases and Docker's unused images and build cache every `BACKEND_JANITOR_HOURS`: that slows the growth, it caps
-nothing. Where that matters, give the pool a partition of its own with `POOL_PATH` (below), which caps it at the
+releases and Docker's unused images and build cache every `BACKEND_JANITOR_HOURS`, and empties a Go, lint or npm
+build cache grown past `BACKEND_JANITOR_CACHE_GB` while nothing runs in the sandbox: that slows the growth, it caps
+neither Docker nor the worktrees. Where that matters, give the pool a partition of its own with `POOL_PATH` (below), which caps it at the
 partition's size. Watch `/` with the host's usual disk monitoring.
 
 **A partition of its own (the alternative).** On a host with spare partitions the pool can live on a btrfs
@@ -277,7 +278,8 @@ docker image prune -f
 every update leaves one behind otherwise. The sandbox keeps running across Flow's restart; Flow pushes its own flowd
 into it when the versions differ. The old releases pile up inside the sandbox: Flow's janitor removes
 those nothing runs from after each bring-up and, with Docker's old images and build cache, every
-`BACKEND_JANITOR_HOURS` (default 24, 0 off) while the sandbox runs (docs/architecture.md, "Janitor"). Flow's own
+`BACKEND_JANITOR_HOURS` (default 24, 0 off) while the sandbox runs; a build cache past `BACKEND_JANITOR_CACHE_GB`
+(default 10, 0 off) it empties then, or at an hourly retry once nothing runs (docs/architecture.md, "Janitor"). Flow's own
 container logs through Docker's `local` driver (compose.yaml), which rotates them. After a change to `deploy/`, run
 `deploy/host-setup.sh` again (it completes what is missing) and `deploy/sandbox-image.sh` for new base images.
 An installation older than 0.1.26 updates to 0.1.28 first (that release moves the per-project sandboxes into the one

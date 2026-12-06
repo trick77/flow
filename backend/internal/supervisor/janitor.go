@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,16 +30,23 @@ const flowUnits = "flow-*"
 // dockerAge is how old an unused Docker image or build cache entry must be before the janitor prunes it.
 const dockerAge = "until=168h"
 
-// releasesMu and dockerMu keep two Janitor calls from doing the same step at once (one flowd in the sandbox, so one
-// per process). Two locks, not one: a releases call, made under Flow's sandbox lock, must never wait behind a Docker
-// prune of minutes.
-var releasesMu, dockerMu sync.Mutex
+// jobUnits is the unit pattern that lists every job unit (layout.JobUnit).
+const jobUnits = "flow-job-*"
+
+// homeCaches are the home volume's build caches the janitor may empty; nothing else below the home volume.
+var homeCaches = []string{layout.GoModCache, layout.NPMCache, layout.GoBuildCache, layout.LintCache}
+
+// releasesMu, dockerMu and diskMu keep two Janitor calls from doing the same step at once (one flowd in the sandbox,
+// so one per process). Separate locks: a releases call, made under Flow's sandbox lock, must never wait behind a
+// Docker prune of minutes or a cache removal.
+var releasesMu, dockerMu, diskMu sync.Mutex
 
 // Janitor implements flowdproto.API: the releases nothing runs from and the OpenCode session deletes archives left
-// marked (unless o.SkipReleases), Docker's old images, build cache and anonymous volumes (unless o.SkipDocker). Every
+// marked (unless o.SkipReleases), Docker's old images, build cache and anonymous volumes (unless o.SkipDocker), the
+// home volume's build caches over o.CacheLimitBytes while nothing runs in the sandbox (unless o.SkipDisk). Every
 // step is best effort: one that fails is logged and the others run. Flow delivers releases from outside under its
 // sandbox lock and makes the releases call under the same lock, so no release is pushed while the pass decides
-// what to keep; the Docker call it makes without.
+// what to keep; the Docker and cache call it makes without.
 func (s *Supervisor) Janitor(ctx context.Context, o flowdproto.JanitorOptions) (flowdproto.JanitorReport, error) {
 	r := flowdproto.JanitorReport{ReleasesRemoved: []string{}}
 	if !o.SkipReleases {
@@ -52,9 +60,156 @@ func (s *Supervisor) Janitor(ctx context.Context, o flowdproto.JanitorOptions) (
 		r.Docker = s.pruneDocker(ctx)
 		dockerMu.Unlock()
 	}
+	if !o.SkipDisk && o.CacheLimitBytes > 0 {
+		diskMu.Lock()
+		s.pruneCaches(ctx, o.CacheLimitBytes, &r)
+		diskMu.Unlock()
+	}
 	s.o.Log.Info("janitor", "releasesRemoved", r.ReleasesRemoved, "freedBytes", r.FreedBytes, "docker", r.Docker,
-		"openCodeDropped", r.OpenCodeDropped)
+		"openCodeDropped", r.OpenCodeDropped, "cachesEmptied", r.CachesEmptied, "cachesDeferred", r.CachesDeferred)
 	return r, ctx.Err()
+}
+
+// pruneCaches empties every home volume cache (homeCaches) larger than limit, only while the sandbox is quiet
+// (sandboxQuiet): a build that runs reads and writes them. The directory itself, its owner and mode stay. A cache over
+// the limit left for later (the sandbox busy, or its removal failed) goes to r.CachesDeferred.
+func (s *Supervisor) pruneCaches(ctx context.Context, limit int64, r *flowdproto.JanitorReport) {
+	var over []string
+	sizes := map[string]int64{}
+	for _, rel := range homeCaches {
+		if n := dirSize(s.p(rel)); n > limit {
+			over = append(over, rel)
+			sizes[rel] = n
+		}
+	}
+	if len(over) == 0 {
+		return
+	}
+	if !s.sandboxQuiet(ctx) {
+		for _, rel := range over {
+			r.CachesDeferred = append(r.CachesDeferred, path.Base(rel))
+		}
+		return
+	}
+	for _, rel := range over {
+		name := path.Base(rel)
+		if err := s.emptyCache(rel); err != nil {
+			s.o.Log.Warn("janitor: emptying cache", "cache", name, "err", err)
+			r.CachesDeferred = append(r.CachesDeferred, name)
+			continue
+		}
+		r.CachesEmptied = append(r.CachesEmptied, name)
+		r.FreedBytes += sizes[rel]
+	}
+}
+
+// emptyCache removes every entry in the cache directory rel, never through a link (the caches are the agent's).
+// Directories inside are made writable first: Go's module cache keeps them read-only, which stops a removal that
+// lacks root's override.
+func (s *Supervisor) emptyCache(rel string) error {
+	dir := s.p(rel)
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("not a directory")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	// The directory opened must be the one checked: a link swapped in between is refused.
+	if opened, err := root.Lstat("."); err != nil || !os.SameFile(info, opened) {
+		return errors.New("cache directory changed while opened")
+	}
+	f, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, name := range names {
+		if err := makeWritable(root, name); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := removeTreeNoFollow(s.o.Root, path.Join(rel, name)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// makeWritable gives the owner full access to every directory at and below name in root, links not followed: a
+// directory's entries can then be removed. os.Root keeps every change inside the cache.
+func makeWritable(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if err != nil || !info.IsDir() {
+		return nil //nolint:nilerr // not a directory (or gone): removed as it is
+	}
+	// WalkDir visits a directory before it reads it, so the chmod comes first. A part still unreadable is skipped:
+	// the removal reports what is left.
+	return fs.WalkDir(root.FS(), name, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil //nolint:nilerr // see above
+		}
+		if fi, ierr := d.Info(); ierr == nil && fi.Mode().Perm()&0o700 != 0o700 {
+			return root.Chmod(p, fi.Mode().Perm()|0o700)
+		}
+		return nil
+	})
+}
+
+// sandboxQuiet reports whether nothing runs in the sandbox: no session host unit, no job unit and no terminal is
+// active or activating. Any error while asking counts as busy. opencode serve does not count: processes an OpenCode
+// agent left there outlive an idle stop.
+func (s *Supervisor) sandboxQuiet(ctx context.Context) bool {
+	if s.o.Units == nil {
+		return false
+	}
+	busy := func(unit string) bool {
+		st, err := s.o.Units.State(ctx, unit)
+		return err != nil || st == flowdproto.UnitActive || st == flowdproto.UnitActivating
+	}
+	ids, err := s.sessionIDs(ctx)
+	if err != nil {
+		return false
+	}
+	for _, id := range ids {
+		if busy(layout.HostUnit(id)) {
+			return false
+		}
+	}
+	jobs, err := s.o.Units.List(ctx, jobUnits)
+	if err != nil {
+		return false
+	}
+	for _, u := range jobs {
+		if busy(u) {
+			return false
+		}
+	}
+	qctx, cancel := context.WithTimeout(ctx, cleanupWait)
+	defer cancel()
+	terms, err := s.terminals(ctx, qctx)
+	if err != nil {
+		return false
+	}
+	for _, t := range terms {
+		if !t.Exited && (t.Unit == flowdproto.UnitActive || t.Unit == flowdproto.UnitActivating) {
+			return false
+		}
+	}
+	return true
 }
 
 // pruneReleases removes every release directory not in keptReleases. A keep-set that cannot be made whole (the

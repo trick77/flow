@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -104,19 +105,20 @@ func recordLock(r *rig) func() []lockedCall {
 	}
 }
 
-// The daily pass makes the releases call under the project's lock, then the Docker call without it; a stopped sandbox
-// is never started for it.
+// The daily pass makes the releases call under the project's lock, then the Docker and cache call without it; a
+// stopped sandbox is never started for it.
 func TestJanitorPass_dockerWithoutTheLock(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
+	r.m.JanitorCacheLimit = 10 << 30
 	r.d.fake.JanitorReport = flowdproto.JanitorReport{ReleasesRemoved: []string{"0.1.0-abc"}, FreedBytes: 480 << 20}
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	calls := recordLock(r)
 	r.m.JanitorPass(ctx)
-	want := []lockedCall{{o: flowdproto.JanitorOptions{SkipDocker: true}, locked: true},
-		{o: flowdproto.JanitorOptions{SkipReleases: true}, locked: false}}
+	want := []lockedCall{{o: flowdproto.JanitorOptions{SkipDocker: true, SkipDisk: true}, locked: true},
+		{o: flowdproto.JanitorOptions{SkipReleases: true, CacheLimitBytes: 10 << 30}, locked: false}}
 	if got := calls(); !slices.Equal(got, want) {
 		t.Errorf("running: calls %+v, want %+v", got, want)
 	}
@@ -158,7 +160,8 @@ func TestJanitorAfterStart_skipsDockerUnderTheLock(t *testing.T) {
 	}
 	unlock()
 	<-done
-	if got := calls(); !slices.Equal(got, []lockedCall{{o: flowdproto.JanitorOptions{SkipDocker: true}, locked: true}}) {
+	want := []lockedCall{{o: flowdproto.JanitorOptions{SkipDocker: true, SkipDisk: true}, locked: true}}
+	if got := calls(); !slices.Equal(got, want) {
 		t.Errorf("calls %+v", got)
 	}
 	if recs := logged.records(t, "janitor"); len(recs) != 1 || recs[0]["run"] != "start" || recs[0]["area"] != "janitor" {
@@ -174,9 +177,17 @@ func TestJanitorPass_oneRecordPerSandbox(t *testing.T) {
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.d.fake.JanitorReport = flowdproto.JanitorReport{ReleasesRemoved: []string{"a", "b"}, FreedBytes: 960,
-		Docker: "image prune: Total reclaimed space: 0B", OpenCodeDropped: 1}
-	r.m.JanitorPass(ctx)
+	// The releases call answers the releases, the unlocked one Docker and the caches: the record merges both.
+	r.d.fake.JanitorAnswer = func(o flowdproto.JanitorOptions) flowdproto.JanitorReport {
+		if o.SkipReleases {
+			return flowdproto.JanitorReport{FreedBytes: 40, Docker: "image prune: Total reclaimed space: 0B",
+				CachesEmptied: []string{"go-mod"}, CachesDeferred: []string{"npm"}}
+		}
+		return flowdproto.JanitorReport{ReleasesRemoved: []string{"a", "b"}, FreedBytes: 920, OpenCodeDropped: 1}
+	}
+	if deferred, reached := r.m.JanitorPass(ctx); !deferred || !reached {
+		t.Errorf("pass: deferred %v, reached %v", deferred, reached)
+	}
 	recs := logged.records(t, "janitor")
 	if len(recs) != 1 {
 		t.Fatalf("records %+v", recs)
@@ -190,6 +201,11 @@ func TestJanitorPass_oneRecordPerSandbox(t *testing.T) {
 		"freed_bytes":      960.0, "docker": "image prune: Total reclaimed space: 0B", "opencode_dropped": 1.0} {
 		if rec[k] != v {
 			t.Errorf("%s = %v, want %v", k, rec[k], v)
+		}
+	}
+	for k, v := range map[string]string{"caches_emptied": "[go-mod]", "caches_deferred": "[npm]"} {
+		if got := fmt.Sprint(rec[k]); got != v {
+			t.Errorf("%s = %s, want %s", k, got, v)
 		}
 	}
 	if _, ok := rec["duration_ms"]; !ok {
@@ -344,4 +360,54 @@ func TestRunJanitor(t *testing.T) {
 	}
 	cancel()
 	r.m.WaitJanitor()
+}
+
+// A pass that left a cache for later sets off a cache-only call every JanitorRetry until one leaves none; then only
+// the full passes run.
+func TestRunJanitor_retriesDeferredCaches(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	retries := 0
+	r.d.fake.JanitorAnswer = func(o flowdproto.JanitorOptions) flowdproto.JanitorReport {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case !o.SkipReleases: // the releases call
+			return flowdproto.JanitorReport{}
+		case !o.SkipDocker: // the full pass's unlocked call
+			return flowdproto.JanitorReport{CachesDeferred: []string{"go-mod"}}
+		}
+		if retries++; retries < 3 {
+			return flowdproto.JanitorReport{CachesDeferred: []string{"go-mod"}}
+		}
+		return flowdproto.JanitorReport{CachesEmptied: []string{"go-mod"}}
+	}
+	r.m.JanitorEvery, r.m.JanitorDelay, r.m.JanitorRetry = time.Hour, time.Millisecond, 5*time.Millisecond
+	r.m.JanitorCacheLimit = 1 << 30
+	r.m.GoJanitor(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.d.fake.Janitors()) < 5 { // the pass's two calls, three retries
+		if time.Now().After(deadline) {
+			t.Fatalf("janitor calls %+v", r.d.fake.Janitors())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // ten retry intervals: none may follow
+	cancel()
+	r.m.WaitJanitor()
+	got := r.d.fake.Janitors()
+	if len(got) != 5 {
+		t.Fatalf("janitor calls %+v", got)
+	}
+	retry := flowdproto.JanitorOptions{SkipReleases: true, SkipDocker: true, CacheLimitBytes: 1 << 30}
+	for i, o := range got[2:] {
+		if o != retry {
+			t.Errorf("retry %d: %+v, want %+v", i, o, retry)
+		}
+	}
 }

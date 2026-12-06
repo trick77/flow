@@ -18,19 +18,30 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// janitorUnits lists fixed units and answers a fixed state for opencode serve.
+// janitorUnits lists fixed units (byGlob, when set, per glob) and answers a fixed state for opencode serve and per
+// unit in states.
 type janitorUnits struct {
 	Units
 	units    []string
+	byGlob   map[string][]string
 	listErr  error
 	openCode flowdproto.UnitState
+	states   map[string]flowdproto.UnitState
 }
 
-func (u janitorUnits) List(context.Context, string) ([]string, error) { return u.units, u.listErr }
+func (u janitorUnits) List(_ context.Context, glob string) ([]string, error) {
+	if u.byGlob != nil {
+		return u.byGlob[glob], u.listErr
+	}
+	return u.units, u.listErr
+}
 
 func (u janitorUnits) State(_ context.Context, unit string) (flowdproto.UnitState, error) {
 	if unit == layout.OpenCodeUnit {
 		return u.openCode, nil
+	}
+	if st, ok := u.states[unit]; ok {
+		return st, nil
 	}
 	return flowdproto.UnitMissing, nil
 }
@@ -356,5 +367,154 @@ func TestJanitor_route(t *testing.T) {
 	}
 	if left := releasesLeft(t, root); len(left) != 0 {
 		t.Errorf("left %v", left)
+	}
+}
+
+// fillCache puts size bytes into the cache rel below root: a file and, in a read-only directory as Go's module cache
+// keeps them, another; plus a link to target outside the cache. The read-only parts are made writable again at the
+// test's end so the temporary directory can go.
+func fillCache(t *testing.T, root, rel string, size int, target string) {
+	t.Helper()
+	dir := filepath.Join(root, rel)
+	ro := filepath.Join(dir, "mod@v1", "sub")
+	if err := os.MkdirAll(ro, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "top"), make([]byte, size/2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ro, "file.go"), make([]byte, size-size/2), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{ro, filepath.Dir(ro)} {
+		if err := os.Chmod(d, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if target != "" {
+		if err := os.Symlink(target, filepath.Join(dir, "link")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(p, 0o755)
+			}
+			return nil
+		})
+	})
+}
+
+func cacheEntries(t *testing.T, root, rel string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+var cachesOnly = flowdproto.JanitorOptions{SkipReleases: true, SkipDocker: true, CacheLimitBytes: 50}
+
+// A cache over the limit is emptied while nothing runs, read-only directories included; the directory stays with its
+// mode, a link goes as itself and its target stays; a cache under the limit is untouched. opencode serve does not
+// count as running.
+func TestJanitor_emptiesCachesOverTheLimit(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "outside")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fillCache(t, root, layout.GoModCache, 100, target)
+	fillCache(t, root, layout.NPMCache, 10, "")
+	if err := os.Chmod(filepath.Join(root, layout.GoModCache), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	units := janitorUnits{byGlob: map[string][]string{}, openCode: flowdproto.UnitActive}
+	s := New(Options{Root: root, Units: units, Log: slog.New(slog.DiscardHandler)})
+	r, err := s.Janitor(context.Background(), cachesOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.FreedBytes != 100 || !slices.Equal(r.CachesEmptied, []string{"go-mod"}) || r.CachesDeferred != nil {
+		t.Errorf("report %+v", r)
+	}
+	if left := cacheEntries(t, root, layout.GoModCache); len(left) != 0 {
+		t.Errorf("go-mod left %v", left)
+	}
+	if info, err := os.Stat(filepath.Join(root, layout.GoModCache)); err != nil || info.Mode().Perm() != 0o750 {
+		t.Errorf("go-mod directory %v, %v", info, err)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "keep" {
+		t.Errorf("link target %q, %v", b, err)
+	}
+	if left := cacheEntries(t, root, layout.NPMCache); !slices.Equal(left, []string{"mod@v1", "top"}) {
+		t.Errorf("npm left %v", left)
+	}
+}
+
+// Anything running in the sandbox (a session host, a job, a terminal) or a question that fails leaves every cache over
+// the limit for later.
+func TestJanitor_defersCachesWhileBusy(t *testing.T) {
+	for name, units := range map[string]janitorUnits{
+		"session": {byGlob: map[string][]string{layout.HostUnits: {layout.HostUnit("s1")}},
+			states: map[string]flowdproto.UnitState{layout.HostUnit("s1"): flowdproto.UnitActive}},
+		"job": {byGlob: map[string][]string{jobUnits: {layout.JobUnit("j1")}},
+			states: map[string]flowdproto.UnitState{layout.JobUnit("j1"): flowdproto.UnitActivating}},
+		"terminal": {byGlob: map[string][]string{layout.TerminalUnits: {layout.TerminalUnit("t1")}},
+			states: map[string]flowdproto.UnitState{layout.TerminalUnit("t1"): flowdproto.UnitActive}},
+		"units unlisted": {byGlob: map[string][]string{}, listErr: errors.New("systemctl: exit status 1")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			fillCache(t, root, layout.GoModCache, 100, "")
+			fillCache(t, root, layout.GoBuildCache, 100, "")
+			s := New(Options{Root: root, Units: units, Log: slog.New(slog.DiscardHandler)})
+			r, err := s.Janitor(context.Background(), cachesOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.FreedBytes != 0 || r.CachesEmptied != nil ||
+				!slices.Equal(r.CachesDeferred, []string{"go-mod", "go-build"}) {
+				t.Errorf("report %+v", r)
+			}
+			if left := cacheEntries(t, root, layout.GoModCache); !slices.Equal(left, []string{"mod@v1", "top"}) {
+				t.Errorf("go-mod left %v", left)
+			}
+		})
+	}
+	// A unit that has stopped is not running.
+	root := t.TempDir()
+	fillCache(t, root, layout.LintCache, 100, "")
+	units := janitorUnits{byGlob: map[string][]string{layout.HostUnits: {layout.HostUnit("s1")}},
+		states: map[string]flowdproto.UnitState{layout.HostUnit("s1"): flowdproto.UnitInactive}}
+	s := New(Options{Root: root, Units: units, Log: slog.New(slog.DiscardHandler)})
+	if r, err := s.Janitor(context.Background(), cachesOnly); err != nil ||
+		!slices.Equal(r.CachesEmptied, []string{"golangci-lint"}) {
+		t.Errorf("stopped host: %+v, %v", r, err)
+	}
+}
+
+// SkipDisk and a limit of 0 leave the caches alone.
+func TestJanitor_cachesOff(t *testing.T) {
+	root := t.TempDir()
+	fillCache(t, root, layout.GoModCache, 100, "")
+	s := New(Options{Root: root, Units: janitorUnits{byGlob: map[string][]string{}}, Log: slog.New(slog.DiscardHandler)})
+	for _, o := range []flowdproto.JanitorOptions{
+		{SkipReleases: true, SkipDocker: true, SkipDisk: true, CacheLimitBytes: 50},
+		{SkipReleases: true, SkipDocker: true},
+	} {
+		r, err := s.Janitor(context.Background(), o)
+		if err != nil || r.CachesEmptied != nil || r.CachesDeferred != nil || r.FreedBytes != 0 {
+			t.Errorf("%+v: %+v, %v", o, r, err)
+		}
+	}
+	if left := cacheEntries(t, root, layout.GoModCache); !slices.Equal(left, []string{"mod@v1", "top"}) {
+		t.Errorf("go-mod left %v", left)
 	}
 }
