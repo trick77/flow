@@ -260,7 +260,6 @@ func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flow
 		s.startFollow(rctx, f)
 	}
 	s.mu.Unlock()
-	close(r.done)
 	attrs := []any{"job", spec.ID, "repo", spec.Repo, "state", res.State, "commit", res.Commit, "files", res.Files,
 		"ms", time.Since(t0).Milliseconds()}
 	switch {
@@ -273,6 +272,8 @@ func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flow
 		s.publish()
 		s.log().Info("config sync", attrs...)
 	}
+	// After the publish: a caller Sync releases finds a recorded outcome already announced.
+	close(r.done)
 }
 
 // startFollow starts the follow-up f for the profile's repository as it is now. The caller holds mu.
