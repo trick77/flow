@@ -259,6 +259,29 @@ describe("NewSession", () => {
     });
   });
 
+  it("shows the model and mode pickers in the row under the composer", async () => {
+    serve();
+    view();
+    await box();
+    const form = screen.getByRole("form", { name: en.composer.newTitle });
+    const under = document.querySelector(".comp-under") as HTMLElement;
+    expect(under).not.toBeNull();
+    expect(form.contains(under)).toBe(false);
+    expect(form.nextElementSibling).toBe(under);
+    for (const name of [
+      "Model: Claude Code, Opus 5.5",
+      "Permission mode: Plan",
+    ]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.closest(".comp-under")).toBe(under);
+      expect(button.closest(".comp-bar")).toBeNull();
+    }
+    const bar = form.querySelector(".comp-bar") as HTMLElement;
+    expect(
+      within(bar).getByRole("button", { name: startIn("riptide") }),
+    ).toBeInTheDocument();
+  });
+
   it("takes the picked project, repositories, model and mode", async () => {
     serve();
     const props = view({ currentProjectId: "p2" });

@@ -522,99 +522,6 @@ export function NewSession({
           )}
           {drop.dragging && <DropOverlay />}
           <div className="comp-bar">
-            <Picker
-              label={
-                chosenEffort
-                  ? t("modelEffortOf", {
-                      name: modelName,
-                      effort: t(effortKeys[chosenEffort]),
-                    })
-                  : modelName
-              }
-              value={choiceKey(choice.provider.provider, choice.model.id)}
-              options={modelOptions}
-              onChange={setModel}
-              sections={
-                chosenEffort
-                  ? [
-                      {
-                        key: "effort",
-                        heading: t("effort"),
-                        note: t("effortLowered"),
-                        value: chosenEffort,
-                        options: effortOptions,
-                        onChange: (e) => setEffort(e as Effort),
-                      },
-                    ]
-                  : undefined
-              }
-            >
-              {composition ? (
-                <>
-                  <AgentPill
-                    provider={choice.provider.provider}
-                    role="orchestrator"
-                  />
-                  <span>{orchestratedName}</span>
-                </>
-              ) : (
-                <>
-                  <AgentPill provider={choice.provider.provider} />
-                  <span>
-                    <span className="long">
-                      {t("agentPrefix", {
-                        agent: agentName(choice.provider.provider),
-                      })}
-                    </span>
-                    {choice.model.label}
-                  </span>
-                </>
-              )}
-              {chosenEffort && chosenEffort !== "default" && (
-                <span className="pick-sub">{t(effortKeys[chosenEffort])}</span>
-              )}
-            </Picker>
-            {sentMode &&
-              (composition ? (
-                // Fixed, not a disabled picker: its reason must be
-                // reachable, and an open mode menu closes with it.
-                <span
-                  className="picker picker-ro"
-                  role="img"
-                  aria-label={`${t("modeOf", {
-                    mode: t(modeKeys[sentMode].label),
-                  })}. ${t("orchestratedPlans")}`}
-                  title={t("orchestratedPlans")}
-                >
-                  <Icon name="shield" />
-                  <span className="mode-t" aria-hidden="true">
-                    {t(modeKeys[sentMode].label)}
-                  </span>
-                </span>
-              ) : (
-                <Picker
-                  label={t("modeOf", { mode: t(modeKeys[sentMode].label) })}
-                  heading={t("mode")}
-                  value={sentMode}
-                  options={modeOptions}
-                  onChange={setMode}
-                >
-                  <Icon name="shield" />
-                  <span className="mode-t">{t(modeKeys[sentMode].label)}</span>
-                </Picker>
-              ))}
-            {authOptions.length > 1 && chosenAuth && (
-              <Picker
-                label={t("claudeAuthOf", { auth: t(authKeys[chosenAuth]) })}
-                heading={t("claudeAuth")}
-                value={chosenAuth}
-                options={authOptions}
-                onChange={setAuth}
-              >
-                <Icon name="key" />
-                <span>{t(authKeys[chosenAuth])}</span>
-              </Picker>
-            )}
             {attachPicker.input}
             <ComposerActions
               disabled={busy}
@@ -640,6 +547,101 @@ export function NewSession({
             </button>
           </div>
         </form>
+        <div className="comp-under">
+          <Picker
+            label={
+              chosenEffort
+                ? t("modelEffortOf", {
+                    name: modelName,
+                    effort: t(effortKeys[chosenEffort]),
+                  })
+                : modelName
+            }
+            value={choiceKey(choice.provider.provider, choice.model.id)}
+            options={modelOptions}
+            onChange={setModel}
+            sections={
+              chosenEffort
+                ? [
+                    {
+                      key: "effort",
+                      heading: t("effort"),
+                      note: t("effortLowered"),
+                      value: chosenEffort,
+                      options: effortOptions,
+                      onChange: (e) => setEffort(e as Effort),
+                    },
+                  ]
+                : undefined
+            }
+          >
+            {composition ? (
+              <>
+                <AgentPill
+                  provider={choice.provider.provider}
+                  role="orchestrator"
+                />
+                <span>{orchestratedName}</span>
+              </>
+            ) : (
+              <>
+                <AgentPill provider={choice.provider.provider} />
+                <span>
+                  <span className="long">
+                    {t("agentPrefix", {
+                      agent: agentName(choice.provider.provider),
+                    })}
+                  </span>
+                  {choice.model.label}
+                </span>
+              </>
+            )}
+            {chosenEffort && chosenEffort !== "default" && (
+              <span className="pick-sub">{t(effortKeys[chosenEffort])}</span>
+            )}
+          </Picker>
+          {sentMode &&
+            (composition ? (
+              // Fixed, not a disabled picker: its reason must be
+              // reachable, and an open mode menu closes with it.
+              <span
+                className="picker picker-ro"
+                role="img"
+                aria-label={`${t("modeOf", {
+                  mode: t(modeKeys[sentMode].label),
+                })}. ${t("orchestratedPlans")}`}
+                title={t("orchestratedPlans")}
+              >
+                <Icon name="shield" />
+                <span className="mode-t" aria-hidden="true">
+                  {t(modeKeys[sentMode].label)}
+                </span>
+              </span>
+            ) : (
+              <Picker
+                label={t("modeOf", { mode: t(modeKeys[sentMode].label) })}
+                heading={t("mode")}
+                value={sentMode}
+                options={modeOptions}
+                onChange={setMode}
+              >
+                <Icon name="shield" />
+                <span className="mode-t">{t(modeKeys[sentMode].label)}</span>
+              </Picker>
+            ))}
+          {authOptions.length > 1 && chosenAuth && (
+            <Picker
+              label={t("claudeAuthOf", { auth: t(authKeys[chosenAuth]) })}
+              heading={t("claudeAuth")}
+              value={chosenAuth}
+              options={authOptions}
+              onChange={setAuth}
+            >
+              <Icon name="key" />
+              <span>{t(authKeys[chosenAuth])}</span>
+            </Picker>
+          )}
+        </div>
         {attach.error && (
           <p className="comp-error" role="alert">
             {t(attach.error)}
