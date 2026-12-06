@@ -173,6 +173,61 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 	}
 }
 
+// The env file of session, terminal and job units carries the rootless Docker daemon's variables only when the image
+// runs one.
+func TestSessionEnv_rootlessDocker(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
+	read := func(id string) []string {
+		t.Helper()
+		path, err := s.writeSessionEnv(layout.SessionEnvFile(id), flowdproto.SessionSpec{ID: id,
+			Provider: event.ProviderClaude, ClaudeAuth: event.ClaudeAuthSubscriptionLogin})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSpace(string(b)), "\n")
+	}
+	docker := func(l string) bool {
+		return strings.HasPrefix(l, "XDG_RUNTIME_DIR=") || strings.HasPrefix(l, "DOCKER_HOST=")
+	}
+	if lines := read("s-rootful"); slices.ContainsFunc(lines, docker) {
+		t.Errorf("rootful: Docker variables in %v", lines)
+	}
+	writeDockerUserUnit(t, root)
+	lines := read("s-rootless")
+	for _, want := range []string{`XDG_RUNTIME_DIR="/run/user/65532"`, `DOCKER_HOST="unix:///run/user/65532/docker.sock"`} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("rootless: no %s in %v", want, lines)
+		}
+	}
+}
+
+// opencode serve's unit names the rootless Docker daemon only when the image runs one.
+func TestOpenCodeProps_rootlessDocker(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
+	docker := func(p string) bool {
+		return strings.HasPrefix(p, "Environment=XDG_RUNTIME_DIR=") || strings.HasPrefix(p, "Environment=DOCKER_HOST=")
+	}
+	if props := s.openCodeProps(); slices.ContainsFunc(props, docker) {
+		t.Errorf("rootful: Docker variables in %q", props)
+	}
+	writeDockerUserUnit(t, root)
+	props := s.openCodeProps()
+	for _, want := range []string{"Environment=XDG_RUNTIME_DIR=/run/user/65532",
+		"Environment=DOCKER_HOST=unix:///run/user/65532/docker.sock"} {
+		if !slices.Contains(props, want) {
+			t.Errorf("rootless: no %s in %q", want, props)
+		}
+	}
+}
+
 // lockedBuffer is a log destination shared by goroutines.
 type lockedBuffer struct {
 	mu  sync.Mutex

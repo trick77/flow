@@ -34,8 +34,11 @@ type Cmd struct {
 	Limit int
 }
 
-// ExecRunner is the Runner on the real machine.
-type ExecRunner struct{}
+// ExecRunner is the Runner on the real machine. AgentEnv, when set, adds to every AsAgent command what it needs to
+// reach the agent's rootless Docker daemon (New sets it to agentDockerEnv); a command run as root gets none of it.
+type ExecRunner struct {
+	AgentEnv func() []string
+}
 
 // unprivileged makes flowd act as if it were not root. Tests only: run as root they cannot let the agent user
 // into their root-owned directories.
@@ -59,11 +62,14 @@ func agentCredential(groups []uint32) *syscall.Credential {
 }
 
 // Run implements Runner.
-func (ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
+func (r ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	// The names are flowd's own (git, systemd-run, systemctl); arguments are validated names and paths.
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...) //nolint:gosec // see above
 	cmd.Dir = c.Dir
 	cmd.Env = append(os.Environ(), c.Env...)
+	if c.AsAgent && r.AgentEnv != nil {
+		cmd.Env = append(cmd.Env, r.AgentEnv()...)
+	}
 	if c.AsAgent && asRoot() {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: agentCredential(nil)}
 		cmd.Env = append(cmd.Env, "HOME="+layout.Home, "USER="+layout.AgentUser)

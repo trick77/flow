@@ -28,7 +28,9 @@ const MCPTokenVar = "BACKEND_MCP_TOKEN" //nolint:gosec // a variable's name, not
 var passed = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ",
 	"TMPDIR", "TERM",
 	"GOMODCACHE", "GOPATH", "GOCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "PLAYWRIGHT_BROWSERS_PATH", "DISABLE_AUTOUPDATER",
-	"OPENCODE_DISABLE_AUTOUPDATE"}
+	"OPENCODE_DISABLE_AUTOUPDATE",
+	// The agent's rootless Docker daemon: flowd sets both only when the image runs one.
+	"XDG_RUNTIME_DIR", "DOCKER_HOST"}
 
 // defaultPath is systemd's PATH, for a host started without one.
 const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"

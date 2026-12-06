@@ -59,6 +59,11 @@ func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec) (str
 		return "", err
 	}
 	vars = append(vars, [2]string{claude.MCPTokenVar, hex.EncodeToString(tok)})
+	// The agent's rootless Docker daemon, when the image runs one: claude.Env passes both on.
+	for _, kv := range s.agentDockerEnv() {
+		k, v, _ := strings.Cut(kv, "=")
+		vars = append(vars, [2]string{k, v})
+	}
 	var b strings.Builder
 	for _, v := range vars {
 		b.WriteString(v[0] + "=" + envQuote(v[1]) + "\n")
