@@ -170,6 +170,9 @@ export interface SessionsState extends Lists {
   // removedRev counts the stream's session.removed frames: a list of
   // archived sessions reads itself again.
   removedRev: number;
+  // removed holds every session a session.removed (frame or answer) took
+  // away since the page loaded: gone for good, not just missing from a load.
+  removed: ReadonlySet<string>;
   // logRev counts log.recorded frames: an open log page reads the records
   // above its newest. logAlertId is the highest record id among those frames
   // at WARN or ERROR (0: none since the page loaded): the sidebar's dot.
@@ -220,6 +223,11 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
   const [profileRev, setProfileRev] = useState(0);
   const [connectionsRev, setConnectionsRev] = useState(0);
   const [removedRev, setRemovedRev] = useState(0);
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(noneHidden);
+  const addRemoved = useCallback((id: string | undefined) => {
+    if (!id) return;
+    setRemoved((r) => (r.has(id) ? r : new Set(r).add(id)));
+  }, []);
   const [logRev, setLogRev] = useState(0);
   const [logAlertId, setLogAlertId] = useState(0);
   // Kept apart from the lists: a load replaces those, not this.
@@ -290,7 +298,10 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
         if (e.kind === "connections.updated") {
           setConnectionsRev((r) => r + 1);
         }
-        if (e.kind === "session.removed") setRemovedRev((r) => r + 1);
+        if (e.kind === "session.removed") {
+          setRemovedRev((r) => r + 1);
+          addRemoved(e.sessionId);
+        }
         if (e.kind === "log.recorded") {
           const log = logPending.current;
           log.rev += 1;
@@ -318,7 +329,7 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
         setHidden((h) => withoutHidden(h, e));
       },
     });
-  }, [EventSource, reload]);
+  }, [EventSource, reload, addRemoved]);
 
   const setStatus = useCallback(
     (sessionId: string, status: SessionStatus) =>
@@ -331,11 +342,15 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
     [],
   );
 
-  const apply = useCallback((e: Answer) => {
-    during.current?.push({ e, answer: true });
-    setLists((prev) => applyAnswer(prev, e));
-    setHidden((h) => withoutHidden(h, e));
-  }, []);
+  const apply = useCallback(
+    (e: Answer) => {
+      during.current?.push({ e, answer: true });
+      setLists((prev) => applyAnswer(prev, e));
+      setHidden((h) => withoutHidden(h, e));
+      if (e.kind === "session.removed") addRemoved(e.sessionId);
+    },
+    [addRemoved],
+  );
 
   const hide = useCallback(
     (sessionId: string) =>
@@ -410,6 +425,7 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
     unhide,
     hidden: hiddenSessions,
     removedRev,
+    removed,
     logRev,
     logAlertId,
     apply,

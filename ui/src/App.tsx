@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, sendMessage, type EventSourceCtor } from "./api";
-import type { Session, SessionStatus } from "./api/types.gen";
+import type { Session, SessionStatus, SessionSummary } from "./api/types.gen";
 import { NewSession, useKnownCatalog } from "./composer";
 import {
   uploadAll,
@@ -33,7 +33,12 @@ import {
 } from "./shell";
 import { SIDEBAR_ID } from "./shell/drawer";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
-import { ArchiveConfirm, forgetSends, type Echo } from "./shell/SessionView";
+import {
+  ArchiveConfirm,
+  forgetSends,
+  type ArchiveFailure,
+  type Echo,
+} from "./shell/SessionView";
 import {
   lastUse,
   orderSessions,
@@ -68,6 +73,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     unhide,
     hidden,
     removedRev,
+    removed,
     logRev,
     logAlertId,
     reload,
@@ -205,10 +211,33 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     () => sessions.filter(isSettled).sort(byActivity)[0],
     [sessions],
   );
-  const selected =
+  const current =
     sessions.find((s) => s.id === picked) ??
-    hidden.find((s) => s.id === picked) ??
-    (ordered.length > 0 ? ordered[0] : firstAside);
+    hidden.find((s) => s.id === picked);
+  // The open session's project, kept for when it is removed: an archive of
+  // the session on screen (its header's, its row's, another tab's) opens New
+  // session on its project, not another session the owner did not pick
+  // (opening one would also mark it seen). Only a removal counts: a load
+  // that misses the session for a moment moves nobody.
+  const [shown, setShown] = useState<{ id: string; projectId: string }>();
+  if (
+    current &&
+    (shown?.id !== current.id || shown.projectId !== current.projectId)
+  ) {
+    setShown({ id: current.id, projectId: current.projectId });
+  }
+  if (!current && shown && shown.id === picked && removed.has(picked)) {
+    setShown(undefined);
+    if (view === "session") {
+      setNewFor((f) => ({
+        projectId: shown.projectId,
+        seq: (f?.seq ?? 0) + 1,
+      }));
+      setNewOpened(true);
+      setView("new");
+    }
+  }
+  const selected = current ?? (ordered.length > 0 ? ordered[0] : firstAside);
   // Pin the automatic choice so a status change does not switch the view.
   if (selected && picked !== selected.id) setPicked(selected.id);
 
@@ -382,26 +411,89 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     [apply, onSelect, sendFirst],
   );
 
-  const onArchived = useCallback(() => {
-    if (!selectedId) return;
-    apply({ kind: "session.removed", sessionId: selectedId });
-    dropDraft(selectedId);
-  }, [selectedId, apply, dropDraft]);
+  // The header's archive opens New session on the session's project at
+  // once, its row gone, while the server stops and removes it. A refusal
+  // brings it back with what the server said, wherever the owner went.
+  // The session whose header archive is on its way: no way back to it.
+  const [archiving, setArchiving] = useState<string>();
+  // Every session that can still be brought back, for a refusal that
+  // answers late (its callback is the one from when it was sent).
+  const known = useRef(sessionIds);
+  useEffect(() => {
+    known.current = sessionIds;
+  });
+  const onArchiving = useCallback(
+    (s: SessionSummary) => {
+      hide(s.id);
+      setArchiving(s.id);
+      setNewFor((f) => ({ projectId: s.projectId, seq: (f?.seq ?? 0) + 1 }));
+      setNewOpened(true);
+      setView("new");
+    },
+    [hide],
+  );
+  const [archiveFailure, setArchiveFailure] = useState<{
+    sessionId: string;
+    failure: ArchiveFailure;
+  }>();
+  const onArchiveFailed = useCallback(
+    (id: string, failure: ArchiveFailure) => {
+      setArchiving((a) => (a === id ? undefined : a));
+      unhide(id);
+      // Gone meanwhile (archived after all, or removed elsewhere): nothing
+      // to bring back.
+      if (!known.current.includes(id)) return;
+      setArchiveFailure({ sessionId: id, failure });
+      setEchoFor((e) =>
+        e === undefined || e.sessionId === id ? e : undefined,
+      );
+      setPicked(id);
+      setView("session");
+      setDrawerOpen(false);
+    },
+    [unhide],
+  );
+  // Not taken by a view (none rendered) and the owner moved on: it must
+  // not ask unasked when the session opens again later.
+  if (archiveFailure && archiveFailure.sessionId !== picked) {
+    setArchiveFailure(undefined);
+  }
+  const onArchiveFailureTaken = useCallback(
+    () => setArchiveFailure(undefined),
+    [],
+  );
+  const onArchived = useCallback(
+    (id: string) => {
+      setArchiving((a) => (a === id ? undefined : a));
+      apply({ kind: "session.removed", sessionId: id });
+      dropDraft(id);
+    },
+    [apply, dropDraft],
+  );
 
   const nav = <Nav view={view} onNavigate={setView} />;
-  const back = selected ? () => setView("session") : undefined;
+  const back =
+    selected && selected.id !== archiving
+      ? () => setView("session")
+      : undefined;
   const project = projects.find((p) => p.id === selected?.projectId);
   // Open sessions per project, for the Projects page's refusal of a delete.
   const openSessions = useMemo(() => {
+    // Hidden ones count until removed: an archive under way may still fail.
     const n: Record<string, number> = {};
-    for (const s of sessions) n[s.projectId] = (n[s.projectId] ?? 0) + 1;
+    for (const s of [...sessions, ...hidden]) {
+      n[s.projectId] = (n[s.projectId] ?? 0) + 1;
+    }
     return n;
-  }, [sessions]);
+  }, [sessions, hidden]);
   // A project's "+" (projectId) switches New session to that project, as a
   // pick in its project menu does; plain New session keeps what it shows.
   // When each project was last worked in: the new session's project menu
   // lists by it once it is long.
-  const lastUsed = useMemo(() => lastUse(sessions), [sessions]);
+  const lastUsed = useMemo(
+    () => lastUse([...sessions, ...hidden]),
+    [sessions, hidden],
+  );
   const startNew = (projectId?: string) => {
     if (projectId) setNewFor((f) => ({ projectId, seq: (f?.seq ?? 0) + 1 }));
     setNewOpened(true);
@@ -569,6 +661,14 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 onSeen={onSeen}
                 onUpdated={onUpdated}
                 onArchived={onArchived}
+                onArchiving={onArchiving}
+                onArchiveFailed={onArchiveFailed}
+                archiveFailure={
+                  archiveFailure?.sessionId === selected.id
+                    ? archiveFailure.failure
+                    : undefined
+                }
+                onArchiveFailureTaken={onArchiveFailureTaken}
                 archiveAsk={
                   actions.asking?.sessionId === selected.id
                     ? actions.asking.check

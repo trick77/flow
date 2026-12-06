@@ -183,6 +183,13 @@ function ArchiveLoss({ check }: { check: ArchiveCheck | null }) {
   );
 }
 
+// ArchiveFailure is a refused archive: what it would lose (null: not
+// checked) and the error, null when the refusal named a loss.
+export interface ArchiveFailure {
+  check: ArchiveCheck | null;
+  code: ErrorCode | null;
+}
+
 // ArchiveConfirm asks before an archive that would lose work: what it
 // would lose (check), a failure of the last try, Archive and Cancel. A
 // session view that cannot render shows it too, so the session can still go.
@@ -720,6 +727,10 @@ export function SessionView({
   onSeen,
   onUpdated,
   onArchived,
+  onArchiving,
+  onArchiveFailed,
+  archiveFailure,
+  onArchiveFailureTaken,
   archiveAsk,
   onConfirmArchive,
   onCancelArchive,
@@ -766,7 +777,16 @@ export function SessionView({
   createEmulator?: EmulatorFactory;
   onStatus?: (status: SessionStatus) => void;
   // onArchived is told once the session is archived (or found gone).
-  onArchived?: () => void;
+  onArchived?: (sessionId: string) => void;
+  // onArchiving is told when the header's archive is sent, onArchiveFailed
+  // when the server refused it (what it would lose, or the error): the
+  // view may be hidden or gone meanwhile. archiveFailure is such a refusal
+  // for a view mounted again since, shown as its own would be;
+  // onArchiveFailureTaken is told once it is taken.
+  onArchiving?: (session: SessionSummary) => void;
+  onArchiveFailed?: (sessionId: string, failure: ArchiveFailure) => void;
+  archiveFailure?: ArchiveFailure;
+  onArchiveFailureTaken?: () => void;
   // nav is the header's Projects and Settings buttons, after the toggles.
   nav?: ReactNode;
   // hidden keeps the view mounted while a page shows: the composer's draft,
@@ -819,7 +839,7 @@ export function SessionView({
   const failedSend = sends.list.find((s) => s.failed !== undefined);
   const archived = () => {
     forgetSends(session.id);
-    onArchived?.();
+    onArchived?.(session.id);
   };
   useMarkSeen({
     sessionId: session.id,
@@ -853,10 +873,26 @@ export function SessionView({
   const [terminalOpen, setTerminalOpen] = useState(false);
   // The header's archive: asked here only when it would lose work (ask
   // holds what), sent at once otherwise.
-  const [ask, setAsk] = useState<{ check: ArchiveCheck | null } | null>(null);
+  const [ask, setAsk] = useState<{ check: ArchiveCheck | null } | null>(() =>
+    archiveFailure ? { check: archiveFailure.check } : null,
+  );
   const [checking, setChecking] = useState(false);
   const [archiving, setArchiving] = useState(false);
-  const [failed, setFailed] = useState<ErrorCode | null>(null);
+  const [failed, setFailed] = useState<ErrorCode | null>(
+    () => archiveFailure?.code ?? null,
+  );
+  useEffect(() => {
+    if (archiveFailure) onArchiveFailureTaken?.();
+  }, [archiveFailure, onArchiveFailureTaken]);
+  // onScreen: mounted and not hidden. An archive whose check answers after
+  // the owner went elsewhere is sent without taking the owner along.
+  const onScreen = useRef(false);
+  useEffect(() => {
+    onScreen.current = !hidden;
+    return () => {
+      onScreen.current = false;
+    };
+  }, [hidden]);
   const asking = ask !== null || archiveAsk !== undefined;
   const shownCheck = ask !== null ? ask.check : (archiveAsk ?? null);
   // archive sends the archive; drop confirms the loss shown. A refusal that
@@ -864,6 +900,7 @@ export function SessionView({
   const archive = (drop: boolean, check: ArchiveCheck | null) => {
     setArchiving(true);
     setFailed(null);
+    if (onScreen.current) onArchiving?.(session);
     archiveSession(session.id, drop).then(archived, (err: unknown) => {
       const code = errorCode(err);
       if (code === "not_found") {
@@ -872,15 +909,15 @@ export function SessionView({
       }
       setArchiving(false);
       const lose = wouldLose(err);
-      if (lose !== undefined) {
-        setAsk({ check: lose });
-        return;
-      }
-      setAsk({ check });
-      setFailed(code);
+      const failure: ArchiveFailure =
+        lose !== undefined ? { check: lose, code: null } : { check, code };
+      setAsk({ check: failure.check });
+      setFailed(failure.code);
+      onArchiveFailed?.(session.id, failure);
     });
   };
   const toggleAsking = () => {
+    if (archiving) return;
     setFailed(null);
     if (asking) {
       setAsk(null);
@@ -1064,7 +1101,7 @@ export function SessionView({
                       title={t("archive")}
                       aria-expanded={asking}
                       aria-busy={checking || undefined}
-                      disabled={checking}
+                      disabled={checking || archiving}
                       onClick={toggleAsking}
                     >
                       <Icon name="archive" />

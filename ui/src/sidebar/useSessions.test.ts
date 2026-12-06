@@ -68,6 +68,7 @@ describe("useSessions hidden sessions", () => {
     // Gone for good: neither hidden nor listed; the stream's removal counts.
     expect(result.current.hidden).toEqual([]);
     expect(result.current.removedRev).toBe(1);
+    expect([...result.current.removed]).toContain("b");
     act(() =>
       result.current.apply({
         kind: "session.updated",
