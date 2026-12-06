@@ -15,8 +15,26 @@ describe("contextMeter", () => {
       tokens: 152300,
       limit: 367000,
       percent: 41.5,
+      whole: 41,
       tone: "calm",
     });
+  });
+
+  // Rounded down, never below 1: the number never runs ahead of the tone.
+  it("gives the whole percent rounded down, at least 1", () => {
+    expect(contextMeter({ tokens: 8996, limit: 10000 })).toMatchObject({
+      whole: 89,
+      tone: "warn",
+    });
+    expect(contextMeter({ tokens: 7450, limit: 10000 })).toMatchObject({
+      whole: 74,
+      tone: "calm",
+    });
+    expect(contextMeter({ tokens: 199100, limit: 200000 })?.whole).toBe(99);
+    expect(contextMeter({ tokens: 57000, limit: 200000 })?.whole).toBe(28);
+    expect(contextMeter({ tokens: 200000, limit: 200000 })?.whole).toBe(100);
+    expect(contextMeter({ tokens: 1, limit: 200000 })?.whole).toBe(1);
+    expect(contextMeter({ tokens: 500, limit: 400 })?.whole).toBe(100);
   });
 
   it("clamps the fill at 100", () => {

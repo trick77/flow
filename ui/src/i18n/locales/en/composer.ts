@@ -40,7 +40,7 @@ export const composer = {
   attachTotalTooLarge: "Images of one message may total 20 MB at most.",
   // The session's first message and its images are still being sent.
   firstSending: "Sending the first message…",
-  // The context window's fill on the composer's bottom edge.
+  // The context window's ring before the send button.
   contextLabel: "Context window",
   contextUsage: "{{used}} of {{limit}} tokens in context",
   modePlan: "Plan",
