@@ -858,12 +858,22 @@ describe("Composer attachments", () => {
 
   it("adds picked, dropped and pasted images as thumbnails", async () => {
     const { container } = render(<Composer sessionId="s1" running={false} />);
-    const button = screen.getByRole("button", { name: c.attach });
+    const button = screen.getByRole("button", { name: c.actions });
     expect(button).toHaveAttribute("type", "button");
     expect(picker(container)).toHaveAttribute(
       "accept",
       "image/png,image/jpeg,image/gif,image/webp",
     );
+    // The menu's item opens the file dialog and closes the menu.
+    const click = vi
+      .spyOn(HTMLInputElement.prototype, "click")
+      .mockImplementation(() => {});
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("menuitem", { name: c.attach }));
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(click.mock.contexts[0]).toBe(picker(container));
+    expect(screen.queryByRole("menu")).toBeNull();
+    click.mockRestore();
 
     pick(container, [png("a.png"), png("b.png")]);
     await waitFor(() => expect(thumbs()).toEqual(["a.png", "b.png"]));
@@ -1003,12 +1013,12 @@ describe("Composer attachments", () => {
     expect(onFailedTaken).not.toHaveBeenCalled();
   });
 
-  it("sends a plain message the early way with the attach button there", async () => {
+  it("sends a plain message the early way with the actions button there", async () => {
     let answer: (r: Response) => void = () => {};
     fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
     const onSend = sending(true);
     render(<Composer sessionId="s1" running={false} onSend={onSend} />);
-    expect(screen.getByRole("button", { name: c.attach })).toBeEnabled();
+    expect(screen.getByRole("button", { name: c.actions })).toBeEnabled();
     const box = screen.getByLabelText(c.placeholder);
     fireEvent.change(box, { target: { value: "Fix it" } });
     fireEvent.keyDown(box, { key: "Enter" });
@@ -1016,7 +1026,7 @@ describe("Composer attachments", () => {
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(box).toHaveValue("");
     expect(box).toHaveAttribute("readonly");
-    expect(screen.getByRole("button", { name: c.attach })).toBeDisabled();
+    expect(screen.getByRole("button", { name: c.actions })).toBeDisabled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
       clientId: "0193a8f2-0000-7000-8000-000000000001",
@@ -1024,7 +1034,7 @@ describe("Composer attachments", () => {
     });
     answer(reply(202, { messageId: "m", queued: false }));
     await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
-    expect(screen.getByRole("button", { name: c.attach })).toBeEnabled();
+    expect(screen.getByRole("button", { name: c.actions })).toBeEnabled();
   });
 
   it("uploads the images in order, then sends the message referencing them", async () => {
@@ -1141,7 +1151,7 @@ describe("Composer attachments", () => {
     const { container, rerender } = render(
       <Composer sessionId="s1" running={false} questionId="q1" />,
     );
-    expect(screen.queryByRole("button", { name: c.attach })).toBeNull();
+    expect(screen.queryByRole("button", { name: c.actions })).toBeNull();
     const form = container.querySelector("form")!;
     fireEvent.dragEnter(form, files([png("a.png")]));
     expect(screen.queryByText(c.attachDrop)).toBeNull();
@@ -1155,7 +1165,7 @@ describe("Composer attachments", () => {
     fireEvent.change(screen.getByLabelText(c.placeholder), {
       target: { value: "!" },
     });
-    expect(screen.queryByRole("button", { name: c.attach })).toBeNull();
+    expect(screen.queryByRole("button", { name: c.actions })).toBeNull();
     fireEvent.drop(form, files([png("a.png")]));
     expect(thumbs()).toEqual([]);
     expect(urls).not.toHaveBeenCalled();
@@ -1311,7 +1321,7 @@ describe("Composer attachments", () => {
     const box = screen.getByLabelText(c.placeholder);
     expect(box).toHaveAttribute("readonly");
     expect(screen.getByRole("status")).toHaveTextContent(c.firstSending);
-    expect(screen.getByRole("button", { name: c.attach })).toBeDisabled();
+    expect(screen.getByRole("button", { name: c.actions })).toBeDisabled();
     expect(screen.getByRole("button", { name: c.send })).toBeDisabled();
     const form = container.querySelector("form")!;
     fireEvent.dragEnter(form, files([png("a.png")]));

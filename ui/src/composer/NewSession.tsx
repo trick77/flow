@@ -39,10 +39,11 @@ import {
   refreshCatalog,
   useCatalog,
 } from "./catalog";
-import { AttachButton, DropOverlay, useAttachDrop } from "./attachInput";
+import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { useAttachments, type Draft } from "./attachments";
 import "./composer.css";
+import { ComposerActions } from "./ComposerActions";
 import { authKeys, effortKeys, modeHintKey, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
 import { useStartProfile } from "./identity";
@@ -153,6 +154,7 @@ export function NewSession({
     attach.remove(id);
   };
   const drop = useAttachDrop(!busy, addFiles);
+  const attachPicker = useAttachPicker(addFiles);
   // The project draftId was made for: the server knows a start by its
   // client id alone, so another project needs another id.
   const draftProject = useRef<string | null>(null);
@@ -626,7 +628,18 @@ export function NewSession({
                 <span>{t(authKeys[chosenAuth])}</span>
               </Picker>
             )}
-            <AttachButton disabled={busy} onFiles={addFiles} />
+            {attachPicker.input}
+            <ComposerActions
+              disabled={busy}
+              actions={[
+                {
+                  key: "attach",
+                  icon: "image",
+                  label: t("attach"),
+                  onSelect: attachPicker.open,
+                },
+              ]}
+            />
             <span className="grow" />
             <button
               className="send"
