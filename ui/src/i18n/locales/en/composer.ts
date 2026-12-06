@@ -8,6 +8,9 @@ export const composer = {
   stopLabel: "Stop",
   stopBackground: "Stop background work",
   queued: "Queued",
+  // A started session's report: the host delivers it, the owner cannot
+  // send or remove it.
+  queuedReport: "Report · delivered when the turn ends",
   queueLabel: "Queued messages",
   // How many images a queued message carries.
   queuedImages_one: "{{n}} image",

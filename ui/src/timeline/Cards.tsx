@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { modeKeys } from "../composer/modes";
 import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { Lines, RunningClock, ToolTarget, useToolVerb } from "./Activity";
 import { AttachmentThumbs } from "./Attachments";
 import type {
+  ChildReportedItem,
+  ChildStartedItem,
   FilesItem,
   NoticeItem,
   ResumedItem,
@@ -16,6 +19,7 @@ import type {
   UserItem,
 } from "./fold";
 import { Markdown } from "./Markdown";
+import { SessionLink } from "./SessionLink";
 import { WorkingDots } from "./WorkingDots";
 
 export function UserMessage({
@@ -35,7 +39,15 @@ export function UserMessage({
         : null;
   return (
     <div className="u-msg">
-      {from && <div className="u-from">{from}</div>}
+      {from && (
+        <div className="u-from">
+          {item.fromSession !== undefined ? (
+            <SessionLink id={item.fromSession}>{from}</SessionLink>
+          ) : (
+            from
+          )}
+        </div>
+      )}
       <div className="bubble">{item.text}</div>
       {item.attachments && item.attachments.length > 0 && (
         <AttachmentThumbs
@@ -45,6 +57,61 @@ export function UserMessage({
         />
       )}
       <div className="u-meta">{formatTime(new Date(item.ts))}</div>
+    </div>
+  );
+}
+
+export function ChildStartedCard({ item }: { item: ChildStartedItem }) {
+  const { t } = useTranslation("timeline");
+  const sub = [
+    ...(item.mode in modeKeys
+      ? [t(modeKeys[item.mode].label, { ns: "composer" })]
+      : []),
+    ...item.repos,
+  ].join(t("separator"));
+  return (
+    <div className="card">
+      <div className="card-h">
+        <span>{t("childStarted")}</span>
+        <SessionLink id={item.session} className="card-title">
+          {item.title}
+        </SessionLink>
+        {sub !== "" && <span className="card-sub">{sub}</span>}
+      </div>
+    </div>
+  );
+}
+
+const outcomeClass = {
+  done: "st-done",
+  failed: "st-failed",
+  needs_user: "st-question",
+} as const satisfies Record<ChildReportedItem["outcome"], string>;
+
+export function ChildReportedCard({ item }: { item: ChildReportedItem }) {
+  const { t } = useTranslation("timeline");
+  // The outcome comes from the log: an unknown one gets no colour.
+  const cls: string | undefined = outcomeClass[item.outcome];
+  return (
+    <div className="card">
+      <div className="card-h">
+        <span className={cls ? `status ${cls}` : "status"}>
+          {item.outcome === "done"
+            ? t("reportOutcome.done")
+            : item.outcome === "failed"
+              ? t("reportOutcome.failed")
+              : t("reportOutcome.needs_user")}
+        </span>
+        <span>{t("childReported")}</span>
+        <SessionLink id={item.session} className="card-title">
+          {item.title ?? t("startedSession")}
+        </SessionLink>
+      </div>
+      {item.summary !== undefined && item.summary !== "" && (
+        <div className="card-b">
+          <Markdown text={item.summary} />
+        </div>
+      )}
     </div>
   );
 }

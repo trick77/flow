@@ -6,12 +6,14 @@ import type {
   NoticeLevel,
   OpenBlock,
   PermissionDecision,
+  PermissionMode,
   PermissionRequested,
   PlanProposed,
   PlanResolved,
   Provider,
   QuestionAsked,
   QuestionResolved,
+  ReportOutcome,
   ScheduleItem,
   SessionStatus,
   TodoItem,
@@ -201,8 +203,30 @@ export interface UserItem {
   text: string;
   ts: string;
   origin: MessageOrigin;
+  // The sending session for origin parent_session and child_report.
+  fromSession?: string;
   // The images sent along, absent when there are none.
   attachments?: Attachment[];
+}
+
+// This session started another one (child.started).
+export interface ChildStartedItem {
+  type: "child-started";
+  key: string;
+  session: string;
+  title: string;
+  repos: string[];
+  mode: PermissionMode;
+}
+
+// A session this one started reported back (child.reported).
+export interface ChildReportedItem {
+  type: "child-reported";
+  key: string;
+  session: string;
+  title?: string;
+  outcome: ReportOutcome;
+  summary?: string;
 }
 
 // A group of a turn's activity: the tool, gate and task rows between two of
@@ -293,6 +317,8 @@ export interface QueuedMessage {
   text: string;
   origin: MessageOrigin;
   attachments?: Attachment[];
+  // Origin child_report: the report this message delivers.
+  report?: { session: string; title?: string; outcome: ReportOutcome };
 }
 
 export interface FilesItem {
@@ -344,7 +370,9 @@ export type TimelineItem =
   | PlanItem
   | FilesItem
   | ResumedItem
-  | NoticeItem;
+  | NoticeItem
+  | ChildStartedItem
+  | ChildReportedItem;
 
 // The agent thinks right now: the open turn's latest activity is a thinking
 // estimate (Claude's system/thinking_tokens). A marker without data.
@@ -713,6 +741,9 @@ interface Folder {
 // the rest are the same objects as before, so the view skips them.
 function createFolder(): Folder {
   const items: TimelineItem[] = [];
+  // child.reported cards in a row since the last other item: the
+  // child_report message that delivers them makes no bubble of its own.
+  let reportCards = 0;
   // Each turn's groups in order, and its clock: turn.started, turn.ended.
   const groups = new Map<string, FoldItem[]>();
   const turns = new Map<string, TurnInfo>();
@@ -1115,6 +1146,7 @@ function createFolder(): Folder {
     if (thinking && ACTIVITY_KINDS.has(e.kind) && !userShell(e)) {
       thinking = undefined;
     }
+    const itemsBefore = items.length;
     switch (e.kind) {
       case "session.started":
         provider = e.data.provider;
@@ -1131,6 +1163,11 @@ function createFolder(): Folder {
           origin: e.data.origin,
         };
         if (e.data.attachments?.length) m.attachments = e.data.attachments;
+        if (e.data.report !== undefined) {
+          const { session, title, outcome } = e.data.report;
+          m.report = { session, outcome };
+          if (title !== undefined) m.report.title = title;
+        }
         const rest = queue.filter((q) => q.messageId !== m.messageId);
         queue = e.data.front ? [m, ...rest] : [...rest, m];
         break;
@@ -1143,12 +1180,21 @@ function createFolder(): Folder {
         if (queue.some((q) => q.messageId === e.data.messageId)) {
           queue = queue.filter((q) => q.messageId !== e.data.messageId);
         }
+        // A report delivery right after its report cards: the cards
+        // already say who reported and what.
+        if (e.data.origin === "child_report" && reportCards > 0) {
+          reportCards = 0;
+          break;
+        }
         items.push({
           type: "user",
           key: `msg:${e.data.messageId}:${e.seq}`,
           text: e.data.text,
           ts: e.ts,
           origin: e.data.origin,
+          ...(e.data.fromSession !== undefined
+            ? { fromSession: e.data.fromSession }
+            : {}),
           ...(e.data.attachments?.length
             ? { attachments: e.data.attachments }
             : {}),
@@ -1595,11 +1641,37 @@ function createFolder(): Folder {
         touchRow(g);
         break;
       }
+      case "child.started":
+        items.push({
+          type: "child-started",
+          key: `child-started:${e.seq}`,
+          session: e.data.session,
+          title: e.data.title,
+          repos: e.data.repos,
+          mode: e.data.mode,
+        });
+        break;
+      case "child.reported": {
+        const r: ChildReportedItem = {
+          type: "child-reported",
+          key: `child-reported:${e.seq}`,
+          session: e.data.session,
+          outcome: e.data.outcome,
+        };
+        if (e.data.title !== undefined) r.title = e.data.title;
+        if (e.data.summary !== undefined) r.summary = e.data.summary;
+        items.push(r);
+        break;
+      }
       default:
-        // No row: settings, worktrees, started sessions, pull
-        // requests (later areas).
+        // No row: settings, worktrees, the started session's own
+        // session.reported, pull requests (later areas).
         break;
     }
+    // Report cards stand for the delivery that follows them only while
+    // nothing else came in between.
+    if (e.kind === "child.reported") reportCards++;
+    else if (items.length > itemsBefore) reportCards = 0;
   };
 
   const emitRow = (r: ActivityRow): ActivityRow => {

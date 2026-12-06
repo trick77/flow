@@ -582,6 +582,187 @@ describe("foldEvents: questions, plans, the queue", () => {
   });
 });
 
+describe("foldEvents on started sessions", () => {
+  const started = (seq: number) =>
+    mk(
+      "child.started",
+      {
+        session: "c1",
+        title: "Update loom",
+        repos: ["dev/loom"],
+        mode: "accept_edits",
+      },
+      { seq, turn: "t1" },
+    );
+  const reported = (seq: number, session: string, summary?: string) =>
+    mk(
+      "child.reported",
+      {
+        session,
+        outcome: "done",
+        title: `Title ${session}`,
+        ...(summary === undefined ? {} : { summary }),
+      },
+      { seq },
+    );
+  const delivery = (seq: number, id = "r") =>
+    mk(
+      "message.user",
+      {
+        messageId: id,
+        text: "Reported back: done.",
+        origin: "child_report",
+        fromSession: "c1",
+      },
+      { seq },
+    );
+
+  it("makes a card for a started session and for its report", () => {
+    const f = foldGrown([started(1), reported(2, "c1", "All green.")]);
+    expect(f.items).toEqual([
+      {
+        type: "child-started",
+        key: "child-started:1",
+        session: "c1",
+        title: "Update loom",
+        repos: ["dev/loom"],
+        mode: "accept_edits",
+      },
+      {
+        type: "child-reported",
+        key: "child-reported:2",
+        session: "c1",
+        title: "Title c1",
+        outcome: "done",
+        summary: "All green.",
+      },
+    ]);
+  });
+
+  it("leaves a report's optional fields out", () => {
+    const f = foldRaw([
+      mk("child.reported", { session: "c1", outcome: "failed" }, { seq: 1 }),
+    ]);
+    expect(f.items[0]).toEqual({
+      type: "child-reported",
+      key: "child-reported:1",
+      session: "c1",
+      outcome: "failed",
+    });
+  });
+
+  it("makes no row of the started session's own report", () => {
+    const f = foldRaw([
+      mk(
+        "session.reported",
+        { parentSession: "p1", outcome: "done" },
+        { seq: 1 },
+      ),
+    ]);
+    expect(f.items).toEqual([]);
+  });
+
+  it("keeps the sending session of a parent's message", () => {
+    const f = foldRaw([
+      mk(
+        "message.user",
+        {
+          messageId: "m",
+          text: "Also bump it",
+          origin: "parent_session",
+          fromSession: "p1",
+        },
+        { seq: 1 },
+      ),
+    ]);
+    expect(f.items[0]).toMatchObject({
+      type: "user",
+      origin: "parent_session",
+      fromSession: "p1",
+    });
+  });
+
+  it("folds a report delivery into its cards", () => {
+    const q = mk(
+      "message.queued",
+      {
+        messageId: "r",
+        text: "Reported back: done.",
+        origin: "child_report",
+        fromSession: "c1",
+      },
+      { seq: 1 },
+    );
+    const f = foldGrown([
+      q,
+      reported(2, "c1"),
+      reported(3, "c2"),
+      delivery(4),
+      mk("turn.started", { messageId: "r" }, { seq: 5, turn: "t2" }),
+    ]);
+    expect(f.items.map((i) => i.type)).toEqual([
+      "child-reported",
+      "child-reported",
+    ]);
+    expect(f.queue).toEqual([]);
+  });
+
+  it("keeps the bubble of a report without cards before it", () => {
+    const f = foldGrown([delivery(1)]);
+    expect(f.items).toEqual([
+      expect.objectContaining({
+        type: "user",
+        origin: "child_report",
+        fromSession: "c1",
+      }),
+    ]);
+    // Another item between the cards and the delivery: the cards no longer
+    // stand for it.
+    const g = foldGrown([
+      reported(1, "c1"),
+      mk("notice", { code: "context_compacted", level: "info" }, { seq: 2 }),
+      delivery(3),
+    ]);
+    expect(g.items.map((i) => i.type)).toEqual([
+      "child-reported",
+      "notice",
+      "user",
+    ]);
+    // A second delivery after the first has no cards of its own.
+    const h = foldGrown([reported(1, "c1"), delivery(2), delivery(3, "r2")]);
+    expect(h.items.map((i) => i.type)).toEqual(["child-reported", "user"]);
+  });
+
+  it("carries a queued report", () => {
+    const f = foldRaw([
+      mk(
+        "message.queued",
+        {
+          messageId: "r",
+          text: "Reported back: done.",
+          origin: "child_report",
+          fromSession: "c1",
+          report: {
+            session: "c1",
+            outcome: "done",
+            title: "Update loom",
+            summary: "All green.",
+          },
+        },
+        { seq: 1 },
+      ),
+    ]);
+    expect(f.queue).toEqual([
+      {
+        messageId: "r",
+        text: "Reported back: done.",
+        origin: "child_report",
+        report: { session: "c1", title: "Update loom", outcome: "done" },
+      },
+    ]);
+  });
+});
+
 describe("latestPlan", () => {
   it("is the newest plan, open or decided", () => {
     expect(latestPlan(foldEvents(emptyStream).items)).toBeUndefined();

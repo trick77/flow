@@ -24,6 +24,46 @@ describe("QueueBar", () => {
     { messageId: "m/2", text: "And tag it" },
   ];
 
+  it("shows a started session's report without buttons", () => {
+    render(
+      <QueueBar
+        sessionId="s1"
+        queue={[
+          {
+            messageId: "r1",
+            text: "Reported back: done.",
+            origin: "child_report",
+            report: { session: "c1", title: "Update loom", outcome: "done" },
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText(en.composer.queuedReport)).toBeInTheDocument();
+    expect(screen.queryByText(en.composer.queued)).toBeNull();
+    expect(screen.getByText("Update loom")).toHaveClass("q-from");
+    expect(screen.getByText("Reported back: done.")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("keeps both buttons on a message from the parent session", () => {
+    render(
+      <QueueBar
+        sessionId="s1"
+        queue={[
+          { messageId: "p1", text: "Also bump it", origin: "parent_session" },
+        ]}
+      />,
+    );
+    expect(screen.getByText(en.composer.queued)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: en.composer.sendNow }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: en.composer.remove }),
+    ).toBeInTheDocument();
+    expect(document.querySelector(".q-from")).toBeNull();
+  });
+
   it("shows nothing for an empty queue", () => {
     const { container } = render(<QueueBar sessionId="s1" queue={[]} />);
     expect(container).toBeEmptyDOMElement();
