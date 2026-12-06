@@ -89,10 +89,32 @@ func TestUnitOfCgroup(t *testing.T) {
 		"0::/system.slice/dockerd.service\n":                         {"", ""},
 		"0::/user.slice/user-1000.slice/flow-term-x.service.d/other": {"", ""},
 		"": {"", ""},
-
-		// The agent's rootless daemon: a container, and rootlesskit holding a published port.
-		"0::/user.slice/user-65532.slice/user@65532.service/user.slice/docker-0123abcd.scope\n": {unitDocker, ""},
-		"0::/user.slice/user-65532.slice/user@65532.service/app.slice/docker.service\n":         {unitDocker, ""},
+		// The agent's rootless daemon (rootlesskit listens there too) and its containers.
+		"0::" + agentManager + "/app.slice/docker.service\n":           {unitDocker, ""},
+		"0::" + agentManager + "/user.slice/docker-0123abcd.scope\n":   {unitDocker, ""},
+		"0::" + agentManager + "/user.slice/docker-0123abcd.scope/x\n": {unitDocker, ""},
+		"1:name=systemd:/system.slice/flow-session-abc.service\n":      {unitSession, "abc"},
+		// A user unit the agent names like one of flowd's is not that unit.
+		"0::" + agentManager + "/app.slice/flow-session-abc.service\n": {"", ""},
+		"0::" + agentManager + "/app.slice/flow-term-t1.service\n":     {"", ""},
+		"0::" + agentManager + "/app.slice/flow-job-setup-1.service\n": {"", ""},
+		"0::" + agentManager + "/app.slice/flow-opencode.service\n":    {"", ""},
+		"0::" + agentManager + "/flow-session-abc.service\n":           {"", ""},
+		"0::/system.slice/other.service/flow-session-abc.service\n":    {"", ""},
+		"0::/system.slice/other.service/flow-term-t1.service\n":        {"", ""},
+		"0::/system.slice/other.service/flow-job-setup-1.service\n":    {"", ""},
+		"0::/system.slice/other.service/flow-opencode.service\n":       {"", ""},
+		"0::/flow-session-abc.service\n":                               {"", ""},
+		"/system.slice/flow-session-abc.service\n":                     {"", ""},
+		// Docker names anywhere else: not the daemon nor its containers.
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/docker.service\n":         {"", ""},
+		"0::/user.slice/user-1000.slice/user@1000.service/user.slice/docker-0123abcd.scope\n": {"", ""},
+		"0::" + agentManager + "/app.slice/x.service/docker.service\n":                        {"", ""},
+		"0::" + agentManager + "/app.slice/docker-0123abcd.scope\n":                           {"", ""},
+		"0::" + agentManager + "/user.slice/docker.service\n":                                 {"", ""},
+		"0::/system.slice/other.service/docker.service\n":                                     {"", ""},
+		"0::/system.slice/other.service/docker-0123abcd.scope\n":                              {"", ""},
+		"0::/docker.service\n": {"", ""},
 	} {
 		if k, id := unitOfCgroup(in); k != want[0] || id != want[1] {
 			t.Errorf("unitOfCgroup(%q) = %q, %q; want %q", in, k, id, want)
@@ -159,6 +181,9 @@ func (f *fakeScan) scan() portScan {
 }
 
 func cg(unit string) string { return "0::/system.slice/" + unit + "\n" }
+
+// agentManager is the cgroup of the agent's (uid 65532) lingering user manager.
+const agentManager = "/user.slice/user-65532.slice/user@65532.service"
 
 func TestListenersAttribution(t *testing.T) {
 	t.Parallel()

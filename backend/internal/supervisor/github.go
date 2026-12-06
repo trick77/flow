@@ -388,10 +388,19 @@ func (s *Supervisor) serveCredential(ctx context.Context, conn net.Conn) {
 // helper git runs) is in its session's unit.
 var cgroupSessionRE = cgroupUnitRE(strings.TrimSuffix(layout.HostUnit(""), ".service"))
 
-// cgroupUnitRE matches a /proc/<pid>/cgroup line inside the service unit prefix<id>, nested paths below it
+// cgroupLineRE is the head of a /proc/<pid>/cgroup line up to its path ("0::" on cgroup v2), so a pattern built on it
+// matches the path from its start.
+const cgroupLineRE = `^[0-9]+:[^:]*:`
+
+// cgroupSystemUnitRE is the path of a unit the system manager runs. Only that counts: the agent's user manager starts
+// units under any name it is given (systemd-run --user --unit flow-session-<another id>), the system slice holds what
+// root started.
+const cgroupSystemUnitRE = cgroupLineRE + `/system\.slice/`
+
+// cgroupUnitRE matches a /proc/<pid>/cgroup line inside the system service unit prefix<id>, nested paths below it
 // included; the id is the first group (a layout.ValidName still to be checked: the pattern allows a trailing dot).
 func cgroupUnitRE(prefix string) *regexp.Regexp {
-	return regexp.MustCompile(`/` + regexp.QuoteMeta(prefix) + `([a-z0-9][a-z0-9._-]{0,62})\.service(/|$)`)
+	return regexp.MustCompile(cgroupSystemUnitRE + regexp.QuoteMeta(prefix) + `([a-z0-9][a-z0-9._-]{0,62})\.service(/|$)`)
 }
 
 // sessionFromCgroup is the session whose host unit holds the process, "" for any other (a terminal, a setup
