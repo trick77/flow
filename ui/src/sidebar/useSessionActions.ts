@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError, archiveSession, errorCode, updateSession } from "../api";
 import { archiveSessionPath, checkArchive } from "../api/client";
 import type { ArchiveCheck, SessionUpdate } from "../api/types.gen";
-import type { IconName } from "../shell/Icon";
+import { NOTICE_MS, type Notice } from "../notify";
 import type { SessionPatch, SessionsState } from "./useSessions";
 
 // ArchiveAsk is an archive that waits for the owner's confirm: what it would
@@ -33,23 +33,10 @@ export function wouldLose(err: unknown): ArchiveCheck | null | undefined {
   return err.archiveCheck ?? null;
 }
 
-// Notice is the toast after a row's action: its title says what was done
+// A row's action shows its notice in the app's stack: title what was done
 // (or that it failed), body the session's title (or why it failed), icon
-// the action's; an undo while it can be taken back. An error stays until
-// dismissed.
-export interface Notice {
-  title: string;
-  body: string;
-  icon: IconName;
-  undo?: () => void;
-  error?: boolean;
-  // Which showing this is: a new one re-enters.
-  seq?: number;
-}
-
-// How long a notice shows, and how long an archive waits for an undo. An
-// error notice has no time: it stays until dismissed.
-export const NOTICE_MS = 5000;
+// the action's. NOTICE_MS is also how long an archive waits for an undo.
+export { NOTICE_MS };
 
 // archiveOnLeave sends a pending archive as the page goes away: a plain
 // request dies with the page, a keepalive one is delivered.

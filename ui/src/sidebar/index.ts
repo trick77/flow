@@ -3,9 +3,8 @@
 // Owner: shell and sidebar area (docs/ownership.md).
 export { groupSessions, lastUse, orderSessions, sectionOf } from "./group";
 export { Sidebar } from "./Sidebar";
-export { Toast } from "./Toast";
 export { useGrouping } from "./useGrouping";
-export { useSessionActions, type Notice } from "./useSessionActions";
+export { useSessionActions } from "./useSessionActions";
 export {
   useSessions,
   type SessionPatch,
