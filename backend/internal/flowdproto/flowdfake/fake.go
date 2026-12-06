@@ -121,11 +121,16 @@ type Fake struct {
 	files map[string]map[string]string
 	// cleanupFails holds the sessions whose archive fails with ErrCleanupIncomplete (SetCleanupFails).
 	cleanupFails map[string]bool
+	// sessionLogDrops records every DropSessionLog call's session id, in order.
+	sessionLogDrops []string
 }
 
 var _ flowdproto.API = (*Fake)(nil)
 
 type host struct {
+	// released: a StopSession with remove completed since the last start, so the claim on the session directory is
+	// gone and DropSessionLog may remove the log.
+	released bool
 	spec     flowdproto.SessionSpec
 	state    flowdproto.SessionState
 	log      []event.Event
@@ -340,6 +345,7 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 		f.append(h, event.KindSessionResumed, "", event.SessionResumed{Reason: reason, ProviderSessionID: s.ID})
 	}
 	h.state.Unit = flowdproto.UnitActive
+	h.released = false // the start claims the session directory again
 	f.notify()
 	st := h.state
 	st.Started = started
@@ -412,6 +418,7 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	}
 	if remove {
 		h.state.Worktrees = nil
+		h.released = true
 	}
 	f.notify()
 	return nil
@@ -427,6 +434,39 @@ func (f *Fake) SetCleanupFails(sessionID string, fails bool) {
 		f.cleanupFails = map[string]bool{}
 	}
 	f.cleanupFails[sessionID] = fails
+}
+
+// DropSessionLog implements flowdproto.API as flowd does: refused with ErrCleanupIncomplete while the host unit is
+// active or activating, and until a StopSession with remove completed for the session since its last start (the claim
+// still held; SetCleanupFails keeps it held), else the session goes with its log and attachments, and Session, Events
+// and Attachment answer ErrNotFound. An unknown session is ErrNotFound. Every call is recorded (SessionLogDrops),
+// refused ones included.
+func (f *Fake) DropSessionLog(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessionLogDrops = append(f.sessionLogDrops, id)
+	h, ok := f.sessions[id]
+	if !ok {
+		return fmt.Errorf("%w: session log of %s", flowdproto.ErrNotFound, id)
+	}
+	if u := h.state.Unit; u == flowdproto.UnitActive || u == flowdproto.UnitActivating || !h.released {
+		return fmt.Errorf("%w: session log of %s", flowdproto.ErrCleanupIncomplete, id)
+	}
+	delete(f.sessions, id)
+	for k := range f.attachments {
+		if strings.HasPrefix(k, id+"/") {
+			delete(f.attachments, k)
+		}
+	}
+	f.notify()
+	return nil
+}
+
+// SessionLogDrops returns the session ids of every DropSessionLog call so far, in order.
+func (f *Fake) SessionLogDrops() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sessionLogDrops)
 }
 
 // SetArchiveLoss sets what ArchiveCheck answers for a session (nothing lost until set).

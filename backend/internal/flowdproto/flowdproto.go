@@ -75,6 +75,7 @@ const (
 	RoutePreviewLogDrop = "DELETE /v1/sessions/{id}/preview-log"
 	RouteAttachmentPut  = "PUT /v1/sessions/{id}/attachments/{attachment}"
 	RouteAttachmentGet  = "GET /v1/sessions/{id}/attachments/{attachment}"
+	RouteSessionLogDrop = "DELETE /v1/sessions/{id}/log"
 )
 
 // Errors, as the HTTP client maps flowd's error codes; test with errors.Is.
@@ -99,6 +100,7 @@ var (
 	ErrProviderUnavailable = errors.New("flowd: provider unavailable in this sandbox")
 	// ErrCleanupIncomplete: an archive (StopSession with remove) stopped the host, but the session's leftovers
 	// (containers, worktrees, branches, its directory) are not all removed (CodeCleanupIncomplete). Safe to retry.
+	// DropSessionLog answers it too while the archive is not finished (host running, claim still held).
 	ErrCleanupIncomplete = errors.New("flowd: host stopped, session cleanup incomplete")
 )
 
@@ -771,9 +773,15 @@ type API interface {
 	Session(ctx context.Context, id string) (SessionState, error)
 	// StopSession stops the host unit; remove (archive, the owner's drop) also deletes every worktree, dirty or not,
 	// its branch, own commits or not, the session directory, its claim (layout.SessionClaim) and the agent's session
-	// state; events.jsonl, spec.json and the committed attachments stay. A directory another session claims is left alone. On the wire:
-	// DELETE ...?remove=true.
+	// state; events.jsonl, spec.json and the committed attachments stay. A directory another session claims is left
+	// alone. On the wire: DELETE ...?remove=true.
 	StopSession(ctx context.Context, id string, remove bool) error
+	// DropSessionLog removes the session's log directory whole (events.jsonl, spec.json, attachments), after its
+	// archive. ErrCleanupIncomplete, nothing removed, while the host unit is active or the session directory's claim
+	// still names id (the archive's cleanup is not finished: retry it, then this). ErrNotFound when there is no log
+	// directory, which counts as done. Under the same per-session lock as StopSession. On the wire: DELETE
+	// /v1/sessions/{id}/log.
+	DropSessionLog(ctx context.Context, id string) error
 	// ArchiveCheck reports what StopSession's remove would lose now; a session without a spec loses nothing.
 	ArchiveCheck(ctx context.Context, id string) (ArchiveLoss, error)
 	Command(ctx context.Context, c event.Command) (CommandResult, error)

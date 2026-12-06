@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,8 +72,32 @@ func TestStopWithRemove_claimOfAnotherSession(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.root, layout.SessionClaim(testPD, "demo")), []byte("s2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// What the session id names goes all the same: its Claude state, never the other session's.
+	claude := filepath.Join(r.root, layout.ClaudeConfig)
+	own := filepath.Join(claude, "projects", "-cwd", "s1.jsonl")
+	theirs := filepath.Join(claude, "projects", "-cwd", "s2.jsonl")
+	ownEnv := filepath.Join(claude, "session-env", "s1")
+	for _, p := range []string{own, theirs, ownEnv} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := r.api.StopSession(ctx, "s1", true); err != nil {
 		t.Fatalf("archive of a directory another session claims: %v", err)
+	}
+	for _, p := range []string{own, ownEnv} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s kept: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.SessionSpecFile("s1"))); err != nil {
+		t.Errorf("the archived session's spec is gone: %v", err)
+	}
+	if _, err := os.Stat(theirs); err != nil {
+		t.Errorf("the other session's transcript is gone: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))); err != nil {
 		t.Errorf("the other session's worktree is gone: %v", err)
@@ -162,8 +187,9 @@ func TestStopWithRemove_foreignBranch(t *testing.T) {
 }
 
 // Archive drops the session's Claude state (transcript, its directory, session-env) and the SDK recording; a
-// projects directory left empty goes too. The log, the spec and another session's transcript stay.
-func TestStopWithRemove_dropsClaudeState(t *testing.T) {
+// projects directory left empty goes too. The log and the spec stay until DropSessionLog removes the whole log
+// directory. Another session's transcript stays throughout.
+func TestStopWithRemove_dropsClaudeStateAndLog(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	ctx := context.Background()
@@ -198,14 +224,163 @@ func TestStopWithRemove_dropsClaudeState(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{transcript, filepath.Dir(sub), env, sdk, filepath.Dir(alone)} {
-		if _, err := os.Stat(p); err == nil {
-			t.Errorf("%s kept", p)
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s kept: %v", p, err)
 		}
 	}
-	for _, p := range []string{events, filepath.Join(r.root, layout.SessionSpecFile(id)), otherTranscript} {
+	spec := filepath.Join(r.root, layout.SessionSpecFile(id))
+	for _, p := range []string{events, spec, otherTranscript} {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("%s gone: %v", p, err)
 		}
+	}
+	if err := r.api.DropSessionLog(ctx, id); err != nil {
+		t.Fatalf("drop of the log: %v", err)
+	}
+	for _, p := range []string{events, spec, filepath.Join(r.root, layout.SessionLogDir(id))} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s kept: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(otherTranscript); err != nil {
+		t.Errorf("%s gone: %v", otherTranscript, err)
+	}
+}
+
+// failBranchDelete fails git branch -D while fail is set: a removal step that leaves a leftover for the retry.
+type failBranchDelete struct {
+	ExecRunner
+	fail *atomic.Bool
+}
+
+func (f failBranchDelete) Run(ctx context.Context, c Cmd) ([]byte, error) {
+	if f.fail.Load() && c.Name == "git" && len(c.Args) > 1 && c.Args[0] == "branch" && c.Args[1] == "-D" {
+		return nil, errors.New("branch -D refused")
+	}
+	return f.ExecRunner.Run(ctx, c)
+}
+
+// A removal step that fails keeps the claim and the log directory (the retry reads spec.json): DropSessionLog refuses
+// until the retry removed the leftover, then removes the log directory.
+func TestStopWithRemove_failedStepKeepsLogForRetry(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	fail := &atomic.Bool{}
+	fail.Store(true)
+	r.flowdWith(failBranchDelete{fail: fail}, "")
+	if err := r.api.StopSession(ctx, "s1", true); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Fatalf("archive = %v, want ErrCleanupIncomplete", err)
+	}
+	for _, p := range []string{layout.SessionSpecFile("s1"), layout.EventLog("s1")} {
+		if _, err := os.Stat(filepath.Join(r.root, p)); err != nil {
+			t.Errorf("%s gone after a failed step: %v", p, err)
+		}
+	}
+	if err := r.api.DropSessionLog(ctx, "s1"); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Fatalf("drop of the log with the claim held = %v, want ErrCleanupIncomplete", err)
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.SessionSpecFile("s1"))); err != nil {
+		t.Errorf("spec gone after a refused drop: %v", err)
+	}
+	fail.Store(false)
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
+	if got := gitOut(t, checkout, "branch", "--list", "flow/demo"); got != "" {
+		t.Errorf("branch kept after the retry: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.EventLog("s1"))); err != nil {
+		t.Errorf("log gone after the retry: %v", err)
+	}
+	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+		t.Fatalf("drop of the log after the retry: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(r.root, layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("log directory kept after the drop: %v", err)
+	}
+}
+
+// An archive whose session directory another session claims leaves that directory, its claim and the other
+// session's log alone, and keeps its own log directory; DropSessionLog removes that one (keyed by its id), as the
+// claim it does not hold holds nothing back.
+func TestStopWithRemove_claimOfAnotherSessionDropsOwnLog(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	claim := filepath.Join(r.root, layout.SessionClaim(testPD, "demo"))
+	if err := os.WriteFile(claim, []byte("s2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherLog := filepath.Join(r.root, layout.EventLog("s2"))
+	if err := os.MkdirAll(filepath.Dir(otherLog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherLog, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.EventLog("s1"))); err != nil {
+		t.Errorf("the archived session's log is gone: %v", err)
+	}
+	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+		t.Fatalf("drop of the log: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.SessionDir(testPD, "demo"))); err != nil {
+		t.Errorf("the other session's directory is gone: %v", err)
+	}
+	if b, err := os.ReadFile(claim); err != nil || string(b) != "s2\n" { //nolint:gosec // test file
+		t.Errorf("the other session's claim changed: %q %v", b, err)
+	}
+	if _, err := os.Stat(otherLog); err != nil {
+		t.Errorf("the other session's log is gone: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(r.root, layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the archived session's log directory kept: %v", err)
+	}
+}
+
+// After the archive and the drop of its log, a second archive and a second drop answer ErrNotFound and remove
+// nothing else: another session's log and the project's checkout stay.
+func TestStopWithRemove_repeatAfterDroppedLog(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	otherLog := filepath.Join(r.root, layout.EventLog("s2"))
+	if err := os.MkdirAll(filepath.Dir(otherLog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherLog, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.StopSession(ctx, "s1", true); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Fatalf("second archive = %v, want ErrNotFound", err)
+	}
+	if err := r.api.DropSessionLog(ctx, "s1"); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Fatalf("second drop of the log = %v, want ErrNotFound", err)
+	}
+	for _, p := range []string{otherLog, filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s gone: %v", p, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(r.root, layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("log directory back after the repeat: %v", err)
 	}
 }
 
@@ -349,6 +524,166 @@ func TestSession_readsTheLogOnFromTheLastRead(t *testing.T) {
 	s.mu.Unlock()
 	if kept {
 		t.Error("the reader of a removed session stays")
+	}
+}
+
+// An archive without a spec answers ErrNotFound and leaves the log directory. A DropSessionLog that cannot remove it
+// fails, never succeeds or answers ErrNotFound (which the server counts as done); once it can, it removes it, and a
+// repeat answers ErrNotFound.
+func TestDropSessionLog_removalFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes it all the same")
+	}
+	root := t.TempDir()
+	const id = "s1"
+	logDir := filepath.Join(root, layout.SessionLogDir(id))
+	if err := os.MkdirAll(filepath.Join(logDir, "attachments"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logDir, "attachments", "a1"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(logDir, "attachments")
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	s := New(Options{Root: root, Units: newUnits(), Log: slog.New(slog.DiscardHandler)})
+	ctx := context.Background()
+	if err := s.StopSession(ctx, id, true); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Fatalf("archive without a spec = %v, want ErrNotFound", err)
+	}
+	if _, err := os.Stat(filepath.Join(locked, "a1")); err != nil {
+		t.Errorf("archive without a spec removed the attachment: %v", err)
+	}
+	if err := s.DropSessionLog(ctx, id); err == nil || errors.Is(err, flowdproto.ErrNotFound) {
+		t.Fatalf("drop of a log that cannot be removed = %v, want a failure", err)
+	}
+	if err := os.Chmod(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropSessionLog(ctx, id); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if _, err := os.Lstat(logDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("log directory kept: %v", err)
+	}
+	if err := s.DropSessionLog(ctx, id); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Fatalf("repeat = %v, want ErrNotFound", err)
+	}
+}
+
+// A read of the log after the archive makes the reader anew; DropSessionLog forgets it with the log directory.
+func TestDropSessionLog_forgetsTheReader(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const id = "s1"
+	writeSpecFile(t, root, id)
+	s := New(Options{Root: root, Units: newUnits(), Log: slog.New(slog.DiscardHandler)})
+	ctx := context.Background()
+	if err := s.StopSession(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	s.log(id)
+	if err := s.DropSessionLog(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	_, kept := s.logs[id]
+	s.mu.Unlock()
+	if kept {
+		t.Error("a reader made after the archive stays")
+	}
+}
+
+// A read that raced the drop (it read the spec before the removal and reaches the reader after the drop forgot it)
+// gets no reader: none is cached on an absent log directory, the error-returning read answers ErrNotFound as for an
+// unknown session, and the stream's read gets an uncached one.
+func TestDropSessionLog_lateReadCachesNothing(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const id = "s1"
+	writeSpecFile(t, root, id)
+	s := New(Options{Root: root, Units: newUnits(), Log: slog.New(slog.DiscardHandler)})
+	ctx := context.Background()
+	if err := s.StopSession(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropSessionLog(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.logReader(id); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("late read = %v, want ErrNotFound", err)
+	}
+	if l := s.log(id); l == nil {
+		t.Error("the stream's read got no reader")
+	}
+	s.mu.Lock()
+	_, kept := s.logs[id]
+	s.mu.Unlock()
+	if kept {
+		t.Error("a late read cached a reader of a dropped log")
+	}
+	if _, err := s.Session(ctx, id); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("session after the drop = %v, want ErrNotFound", err)
+	}
+}
+
+// An archived session's log, spec and committed attachment stay readable (Session, Events, Attachment); its host
+// running or the claim of its directory still held refuses DropSessionLog with ErrCleanupIncomplete, nothing removed.
+// After the archive the drop removes the log directory and those calls answer ErrNotFound; an unknown id is
+// ErrNotFound.
+func TestDropSessionLog_afterArchive(t *testing.T) {
+	t.Parallel()
+	r, _ := secretRig(t)
+	ctx := context.Background()
+	if _, err := r.api.PutAttachment(ctx, "s1", "a1", testPNG); err != nil {
+		t.Fatal(err)
+	}
+	if err := sendWith(t, r, "m1", "a1"); err != nil {
+		t.Fatal(err)
+	}
+	// The rig's host is running: refused.
+	if err := r.api.DropSessionLog(ctx, "s1"); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Fatalf("drop with the host running = %v, want ErrCleanupIncomplete", err)
+	}
+	// A plain stop keeps the claim: still refused.
+	if err := r.api.StopSession(ctx, "s1", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.DropSessionLog(ctx, "s1"); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Fatalf("drop with the claim held = %v, want ErrCleanupIncomplete", err)
+	}
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatal(err)
+	}
+	readable := func() (sessionErr, eventsErr, attErr error) {
+		_, sessionErr = r.api.Session(ctx, "s1")
+		for _, err := range r.api.Events(ctx, "s1", 0) {
+			eventsErr = err
+			break
+		}
+		_, attErr = r.api.Attachment(ctx, "s1", "a1")
+		return
+	}
+	se, ee, ae := readable()
+	if se != nil || ee != nil || ae != nil {
+		t.Fatalf("after the archive: session %v, events %v, attachment %v", se, ee, ae)
+	}
+	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+		t.Fatalf("drop after the archive: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(r.root, layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("log directory kept: %v", err)
+	}
+	se, ee, ae = readable()
+	for name, err := range map[string]error{"session": se, "events": ee, "attachment": ae} {
+		if !errors.Is(err, flowdproto.ErrNotFound) {
+			t.Errorf("%s after the drop = %v, want ErrNotFound", name, err)
+		}
+	}
+	if err := r.api.DropSessionLog(ctx, "nobody"); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("drop of an unknown session = %v, want ErrNotFound", err)
 	}
 }
 

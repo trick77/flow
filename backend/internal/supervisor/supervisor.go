@@ -60,6 +60,10 @@ type Supervisor struct {
 	envSet flowdproto.Env
 	// dockerSock is the Docker Engine socket an archive removes the session's containers through (below Root).
 	dockerSock string
+	// cachesOver names the home volume caches the janitor last measured over the limit and has not emptied yet (under
+	// diskMu): a busy pass reports them deferred without sizing again. In memory only: after a restart the next pass
+	// sizes.
+	cachesOver []string
 	// envWake is closed (and replaced) by every newer push: the credential helper waits on it.
 	envWake chan struct{}
 	// ghMu serializes writing gh's files; notices holds when a session last got a GitHub notice of a code (mu).
@@ -116,19 +120,37 @@ type sessionLog struct {
 	status  event.SessionStatus
 }
 
-// log is the session's reader, made on first use; callers have checked the id (readSpec).
+// log is logReader for the events stream, which has answered already: a session whose log directory is gone gets a
+// reader of its own, never cached, on a log that is not there (the stream ends with its client).
 func (s *Supervisor) log(id string) *sessionLog {
+	if l, err := s.logReader(id); err == nil {
+		return l
+	}
+	return &sessionLog{r: eventlog.NewReader(s.p(layout.EventLog(id))), status: event.SessionStatusIdle}
+}
+
+// logReader is the session's reader, made on first use; callers have checked the id (readSpec). A session whose log
+// directory is gone is ErrNotFound, as an unknown one, and no reader is cached: a read that raced DropSessionLog (it
+// reads the spec without the unit's lock) must not cache one after the drop forgot it, which would then answer the
+// absent log as empty for good. The look and the insert hold mu, and the drop removes the directory before it forgets
+// the reader under mu, so a reader made before the removal is forgotten after it.
+func (s *Supervisor) logReader(id string) (*sessionLog, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if l, ok := s.logs[id]; ok {
+		return l, nil
+	}
+	if _, err := os.Lstat(s.p(layout.SessionLogDir(id))); errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: session log of %s", flowdproto.ErrNotFound, id)
+	} else if err != nil {
+		return nil, err
+	}
 	if s.logs == nil {
 		s.logs = map[string]*sessionLog{}
 	}
-	l, ok := s.logs[id]
-	if !ok {
-		l = &sessionLog{r: eventlog.NewReader(s.p(layout.EventLog(id))), status: event.SessionStatusIdle}
-		s.logs[id] = l
-	}
-	return l
+	l := &sessionLog{r: eventlog.NewReader(s.p(layout.EventLog(id))), status: event.SessionStatusIdle}
+	s.logs[id] = l
+	return l, nil
 }
 
 // forgetLog drops a session's reader (its session removed); a stream still using it keeps its own reference.
@@ -937,7 +959,10 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 		return st, nil
 	}
 	// From the log, read on from where the last read ended.
-	l := s.log(id)
+	l, err := s.logReader(id)
+	if err != nil {
+		return flowdproto.SessionState{}, err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	evs, err := l.r.Read(l.lastSeq, 0)
@@ -961,10 +986,11 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 // credential running. Only the remove step works from the spec: archive is the owner's drop. An OpenCode session goes
 // from opencode serve with the processes its agent left there, the session's containers go, every worktree goes,
 // dirty or not, with its branch, own commits or not; then the session directory, its claim, Claude's transcripts and
-// session-env and the SDK recording. The log (events.jsonl) and spec.json stay. A directory another session claims
-// is left alone. A terminal that cannot be closed fails the archive before anything goes; a removal step that fails
-// after it does not stop the others, and the archive ends in ErrCleanupIncomplete.
-// Under the unit's lock, as EnsureSession.
+// session-env and the SDK recording. The log directory (events.jsonl, spec.json, committed attachments) stays: the
+// log stays readable, and a retry reads spec.json; DropSessionLog removes it later. A directory another session
+// claims, or one flowd did not make, is left alone; what the session id alone names goes all the same (dropByID). A
+// terminal that cannot be closed fails the archive before anything goes; a removal step that fails after it does not
+// stop the others, and the archive ends in ErrCleanupIncomplete. Under the unit's lock, as EnsureSession.
 func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) error {
 	if !layout.ValidName(id) {
 		return invalid("session id %q", id)
@@ -1010,16 +1036,18 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	// Checked here again before anything goes (specSessionDir).
 	sessionDir, ok := specSessionDir(sp)
 	if !ok {
-		s.o.Log.Warn("session spec names a directory flowd did not make: nothing removed", "session", id,
-			"dir", sp.Dir)
+		s.o.Log.Warn("session spec names a directory flowd did not make: only what the session id names removed",
+			"session", id, "dir", sp.Dir)
+		s.dropByID(ctx, id, sp)
 		return nil
 	}
 	// The directory's claim decides whose work lies there: one another session holds is never touched.
 	claim := s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))
 	if b, err := os.ReadFile(claim); err == nil { //nolint:gosec // layout path
 		if owner := strings.TrimSpace(string(b)); owner != id {
-			s.o.Log.Warn("session directory belongs to another session: nothing removed", "session", id,
-				"dir", sp.Dir, "owner", owner)
+			s.o.Log.Warn("session directory belongs to another session: only what the session id names removed",
+				"session", id, "dir", sp.Dir, "owner", owner)
+			s.dropByID(ctx, id, sp)
 			return nil
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -1084,6 +1112,77 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		s.o.Log.Warn("archive: SDK recording not removed", "session", id, "err", err)
 	}
 	return cleanupIncomplete(errs...)
+}
+
+// DropSessionLog implements flowdproto.API: the session's log directory goes whole (dropLogDir). Refused with
+// ErrCleanupIncomplete, nothing removed, while the host unit is active or activating, or while the claim of the
+// directory the spec names still holds this id: the archive has not finished, and its retry reads spec.json. A spec
+// gone, not flowd's (errBadSpec), or naming a directory flowd did not make or another session claims holds nothing
+// back: no archive retry works from it. A log directory that is not there is ErrNotFound. Under the unit's lock,
+// as StopSession.
+func (s *Supervisor) DropSessionLog(ctx context.Context, id string) error {
+	if !layout.ValidName(id) {
+		return invalid("session id %q", id)
+	}
+	unit := layout.HostUnit(id)
+	defer s.lock(unit)()
+	st, err := s.o.Units.State(ctx, unit)
+	if err != nil {
+		return fmt.Errorf("host unit %s: %w", unit, err)
+	}
+	if st == flowdproto.UnitActive || st == flowdproto.UnitActivating {
+		return cleanupIncomplete(fmt.Errorf("session log of %s: host unit %s", id, st))
+	}
+	sp, err := s.readSpec(id)
+	switch {
+	case err == nil:
+		if _, ok := specSessionDir(sp); ok {
+			claim := s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))
+			b, err := os.ReadFile(claim) //nolint:gosec // layout path
+			switch {
+			case err == nil && strings.TrimSpace(string(b)) == id:
+				return cleanupIncomplete(fmt.Errorf("session log of %s: session directory %s still claimed", id,
+					sp.Dir))
+			case err != nil && !errors.Is(err, os.ErrNotExist):
+				return cleanupIncomplete(fmt.Errorf("session log of %s: claim: %w", id, err))
+			}
+		}
+	case errors.Is(err, flowdproto.ErrNotFound), errors.Is(err, errBadSpec):
+	default:
+		return err
+	}
+	if _, err := os.Lstat(s.p(layout.SessionLogDir(id))); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: session log of %s", flowdproto.ErrNotFound, id)
+	} else if err != nil {
+		return err
+	}
+	if err := s.dropLogDir(id); err != nil {
+		return fmt.Errorf("session log of %s: %w", id, err)
+	}
+	return nil
+}
+
+// dropByID is what an archive that leaves the session directory alone still removes: what the session id alone names
+// and the archive's normal end removes too (the OpenCode session on opencode serve, Claude Code's transcripts and
+// session-env). The preview log, pending attachments, reader and notices are gone already; nothing is found by
+// directory. Best effort, like those steps on the normal path.
+func (s *Supervisor) dropByID(ctx context.Context, id string, sp host.Spec) {
+	if sp.Session.Provider == event.ProviderOpencode {
+		s.dropOpenCodeSession(ctx, id)
+	}
+	s.dropClaudeState(id)
+}
+
+// dropLogDir removes the session's log directory (events.jsonl, spec.json, the SDK recording, attachments). It is
+// the agent's (the host writes there): removed never through a link. A directory already gone is success. Once gone,
+// the session's reader and notice times are forgotten again: a read since the archive may have made them anew.
+func (s *Supervisor) dropLogDir(id string) error {
+	if err := removeTreeNoFollow(s.o.Root, layout.SessionLogDir(id)); err != nil {
+		return err
+	}
+	s.forgetLog(id)
+	s.forgetNotices(id)
+	return nil
 }
 
 // splitBelow splits rel (a slash path, layout's form) into the directory below root and the last name, for

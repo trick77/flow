@@ -187,6 +187,52 @@ func TestArchiveCleanupFails(t *testing.T) {
 	}
 }
 
+// DropSessionLog refuses while the host runs, after a stop without remove (the claim is still held) and while the
+// archive is left incomplete; after the archive it removes the session, which then answers ErrNotFound, as does a
+// repeat and a session never known. Every call is recorded.
+func TestDropSessionLog(t *testing.T) {
+	f := newSession(t)
+	ctx := context.Background()
+	if err := f.DropSessionLog(ctx, sid); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Fatalf("drop with the host running = %v, want ErrCleanupIncomplete", err)
+	}
+	if err := f.StopSession(ctx, sid, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.DropSessionLog(ctx, sid); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Fatalf("drop after a stop without remove = %v, want ErrCleanupIncomplete", err)
+	}
+	f.SetCleanupFails(sid, true)
+	if err := f.StopSession(ctx, sid, true); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Fatalf("archive = %v, want ErrCleanupIncomplete", err)
+	}
+	if err := f.DropSessionLog(ctx, sid); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Fatalf("drop after an incomplete archive = %v, want ErrCleanupIncomplete", err)
+	}
+	f.SetCleanupFails(sid, false)
+	if err := f.StopSession(ctx, sid, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Session(ctx, sid); err != nil {
+		t.Fatalf("session after the archive: %v", err)
+	}
+	if err := f.DropSessionLog(ctx, sid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Session(ctx, sid); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("session after the drop = %v, want ErrNotFound", err)
+	}
+	if err := f.DropSessionLog(ctx, sid); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("repeat = %v, want ErrNotFound", err)
+	}
+	if err := f.DropSessionLog(ctx, "never-known"); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("unknown session = %v, want ErrNotFound", err)
+	}
+	if got := f.SessionLogDrops(); len(got) != 6 {
+		t.Errorf("recorded drops: %v", got)
+	}
+}
+
 // A stop of the background work leaves the open turn running, as the host does; a plain stop then ends it.
 func TestBackgroundStopLeavesTheTurn(t *testing.T) {
 	f := newSession(t)
