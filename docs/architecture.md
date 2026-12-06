@@ -726,11 +726,12 @@ against targeted escapes.
   then sends the reply; the host moves the value to `layout.SecretFile` before the agent hears the allow, then reads
   it once there to mask it in the session's events (session secrets, see 5). The browser's reply route grants no
   secret: the host refuses an allow without the staged value (`request_not_pending`), so only a deny goes that way.
-  The tool then only checks that a regular file is there and answers its path, never opening it; no file (declined,
-  or a call let through without the owner's value) is an error, never a path (fail closed). No session id in its
-  environment: an error. The model uses the value by reference (`"$(cat <path>)"`, a file argument). The file lasts
-  until the session stops; every session of the sandbox runs as the same user, so nothing separates one session's
-  secrets from another's.
+  The tool then only checks that a regular file is there and answers its path plus the handling rules (by reference
+  only, `"$(cat <path>)"` or a file argument; never print it), never opening it. A decline never reaches the tool:
+  the permission step answers it with the owner's note, if any, then the advice to continue without it or stop, not
+  to ask in chat. No file at the tool means a call let through without the owner's value: an error, never a path
+  (fail closed). No session id in its environment: an error. The file lasts until the session stops; every session
+  of the sandbox runs as the same user, so nothing separates one session's secrets from another's.
   The owner's answer never offers "always": every secret is asked for. Claude: `_meta`
   `anthropic/requiresUserInteraction: true`, no `readOnlyHint`; measured on Claude Code 2.1.336 / SDK 0.3.336, the
   permission callback then fires in every mode Flow maps, `bypassPermissions` (full access) included, although the

@@ -181,8 +181,8 @@ func TestToolsList(t *testing.T) {
 		!slices.Equal(schema.Required, []string{"name", "purpose"}) {
 		t.Errorf("inputSchema %s", tl["inputSchema"])
 	}
-	if !strings.Contains(string(tl["description"]), "it never appears in the chat") ||
-		!strings.Contains(string(tl["description"]), "a value of several lines ends in one newline") {
+	if !strings.Contains(string(tl["description"]), "they type it into a field in Flow") ||
+		!strings.Contains(string(tl["description"]), "use it by reference, never print the value") {
 		t.Errorf("description %s", tl["description"])
 	}
 }
@@ -220,17 +220,17 @@ func TestRequestSecret(t *testing.T) {
 	const value = "hunter2-do-not-leak"
 	path := writeSecret(t, root, "s1", "npm-token", value, 0o600)
 	res := callWith(t, s, secretCall("npm-token"))
-	want := "The secret is in " + path + ". Use it by reference; do not print it."
 	switch {
 	case strings.Contains(res.Content[0].Text, value):
 		t.Error("answer carries the secret's content") // never printed
-	case res.IsError != nil || res.Content[0].Text != want:
-		t.Errorf("file present: %+v, want %q", res, want)
+	case res.IsError != nil || !strings.Contains(res.Content[0].Text, path):
+		t.Errorf("file present: %+v, want its path %q", res, path)
 	}
 
 	// No file: the call was let through without the owner's value.
 	res = callWith(t, s, secretCall("db-password"))
-	if res.IsError == nil || !*res.IsError || res.Content[0].Text != secretNotGranted {
+	const notGranted = "No secret was provided. Continue without it or stop; do not ask for it in chat."
+	if res.IsError == nil || !*res.IsError || res.Content[0].Text != notGranted {
 		t.Errorf("file absent: %+v", res)
 	}
 
@@ -248,6 +248,31 @@ func TestRequestSecret(t *testing.T) {
 	res = callWith(t, s, secretCall("other"))
 	if res.IsError == nil || !*res.IsError || res.Content[0].Text != secretNotGranted {
 		t.Errorf("other session's file: %+v", res)
+	}
+}
+
+// The success answer names the file and carries the handling rules.
+func TestRequestSecret_grantedAnswer(t *testing.T) {
+	s, root := secretServer(t, "s1")
+	path := writeSecret(t, root, "s1", "npm-token", "v", 0o600)
+	res := callWith(t, s, secretCall("npm-token"))
+	text := res.Content[0].Text
+	if res.IsError != nil {
+		t.Fatalf("granted: %+v", res)
+	}
+	if strings.Count(text, path) != 2 || !strings.HasPrefix(text, "The secret is in "+path+".") ||
+		!strings.Contains(text, "`\"$(cat "+path+")\"`") {
+		t.Errorf("path not given as result and in the example: %q", text)
+	}
+	for _, rule := range []string{
+		"Never print, echo, log or copy it or any part of it",
+		"never write it into a repository file",
+		"White space around the value was dropped",
+		"If it is gone or the value does not work, call request_secret again; never ask for a secret in chat.",
+	} {
+		if !strings.Contains(text, rule) {
+			t.Errorf("rule %q missing: %q", rule, text)
+		}
 	}
 }
 

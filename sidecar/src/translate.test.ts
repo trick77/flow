@@ -1939,6 +1939,9 @@ describe("permission callback", () => {
         message: "not now",
       }),
     ).toEqual({ behavior: "deny", message: "not now" });
+    expect(
+      permissionResult(r, { requestId: "req_9", decision: "deny" }),
+    ).toEqual({ behavior: "deny", message: "The user denied this action." });
   });
 
   it("a request_secret call is a secret request, allowed once only", () => {
@@ -1964,7 +1967,22 @@ describe("permission callback", () => {
     ).toEqual({ behavior: "allow", updatedInput: input });
     expect(
       permissionResult(r, { requestId: "req_9", decision: "deny" }),
-    ).toMatchObject({ behavior: "deny" });
+    ).toEqual({
+      behavior: "deny",
+      message:
+        "The owner declined. Continue without it or stop; do not ask for it in chat.",
+    });
+    expect(
+      permissionResult(r, {
+        requestId: "req_9",
+        decision: "deny",
+        message: "not now",
+      }),
+    ).toEqual({
+      behavior: "deny",
+      message:
+        "not now\n\nThe owner declined. Continue without it or stop; do not ask for it in chat.",
+    });
 
     const other = req(
       "mcp__flow__list_projects",

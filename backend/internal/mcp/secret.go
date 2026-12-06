@@ -8,19 +8,26 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-const requestSecretDescription = "Ask the owner for a secret (password, token, key, PIN). The " +
-	"owner types it into a field in Flow; it never appears in the chat. On success you get the path of a file " +
-	"holding the value. White space around the value is dropped; a value of several lines ends in one newline. " +
-	"Use it by reference only, e.g. `\"$(cat <path>)\"` inside a command or the path as a " +
-	"tool's file argument. Never print, echo, log or copy the value, never write it into a repository file, and " +
-	"never read the file just to look at it. The file lasts until this session stops; if it is gone, ask again. If " +
-	"the owner declines, continue without it or stop; do not ask for it in chat."
+const requestSecretDescription = "Ask the owner for a secret only they know (a password, token, key or PIN); " +
+	"they type it into a field in Flow. Returns the path of a file holding the value: use it by reference, never " +
+	"print the value."
 
 const (
 	secretBadName    = "The name must be lowercase letters, digits, `.`, `_` or `-`, at most 63 characters."
 	secretNoSession  = "This session cannot receive secrets."
-	secretNotGranted = "No secret was provided." //nolint:gosec // a message, not a credential
+	secretNotGranted = "No secret was provided. Continue without it or stop; do not ask for it in chat." //nolint:gosec // a message, not a credential
 )
+
+// secretGranted is the answer on success: where the value lies and how to handle it, paid for only by a session
+// that calls the tool.
+func secretGranted(path string) string {
+	return "The secret is in " + path + ".\n\n" +
+		"Use the value by reference only, e.g. `\"$(cat " + path + ")\"` in a command or the path as a file " +
+		"argument. Never print, echo, log or copy it or any part of it, never write it into a repository file, " +
+		"never read the file just to look at it. White space around the value was dropped; a value of several " +
+		"lines ends in one newline. The file lasts until this session stops. If it is gone or the value does not " +
+		"work, call request_secret again; never ask for a secret in chat."
+}
 
 // requestSecretTool reports where the owner's value for a secret landed. The tool itself asks nobody: the agent's
 // permission step asks the owner before the call is let through. Flow has flowd stage the value for the request
@@ -34,10 +41,10 @@ func (s *server) requestSecretTool() tool {
 		inputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"name": map[string]any{"type": "string", "description": "A short file name for the secret: " +
+				"name": map[string]any{"type": "string", "description": "File name for the secret: " +
 					"lowercase letters, digits, `.`, `_`, `-`, e.g. `npm-token`."},
 				"purpose": map[string]any{"type": "string", "description": "One sentence the owner reads: what " +
-					"the secret is and what you need it for."},
+					"the secret is and why you need it."},
 			},
 			"required": []string{"name", "purpose"},
 		},
@@ -64,7 +71,7 @@ func (s *server) requestSecretTool() tool {
 			if err != nil || !fi.Mode().IsRegular() {
 				return secretNotGranted, true
 			}
-			return "The secret is in " + path + ". Use it by reference; do not print it.", false
+			return secretGranted(path), false
 		},
 	}
 }
