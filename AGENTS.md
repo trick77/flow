@@ -30,4 +30,3 @@ Self-hosted: runs Claude Code and OpenCode sessions in sandboxes on a Linux serv
 - UI strings only through i18next, one namespace per UI area (`ui/src/i18n/locales/en/<area>.ts`), English only.
   Locale `en-CH`: numbers, dates, times via `ui/src/i18n/format.ts` (1'234.5, 26.11.2026, 14:05).
 - MCP tool text and the MCP note are budgeted per tool (`mcp/budget_test.go`, note tests): a new tool, a higher ceiling or a size beyond its slack only on the owner's word.
-- No README on purpose.
