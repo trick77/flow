@@ -74,6 +74,7 @@ import {
 } from "../timeline/fold";
 import { Header, type RepoEntry } from "./Header";
 import { Icon } from "./Icon";
+import { RecapBar } from "./Recap";
 import { useMarkSeen } from "./useMarkSeen";
 import { useMenu } from "./useMenu";
 import { NARROW, useMediaQuery } from "./useMediaQuery";
@@ -1032,6 +1033,11 @@ export function SessionView({
           />
           <PreviewAskNotice sessionId={session.id} />
           <PreviewRequestsDialog sessionId={session.id} />
+          <RecapBar
+            key={session.id}
+            session={session}
+            pinned={Boolean(downState)}
+          />
           {renameError && (
             <div className="confirm hdr-confirm" role="alert">
               {t("renameFailed")} {t(renameError, { ns: "errors" })}
