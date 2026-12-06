@@ -32,8 +32,8 @@ export function wouldLose(err: unknown): ArchiveCheck | null | undefined {
   return err.archiveCheck ?? null;
 }
 
-// Notice is the line at the sidebar's foot after a row's action: what was
-// done, an undo while it can be taken back, or an error.
+// Notice is the toast after a row's action: what was done, an undo while it
+// can be taken back, or an error.
 export interface Notice {
   text: string;
   undo?: () => void;
