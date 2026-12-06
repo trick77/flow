@@ -928,14 +928,25 @@ svg.i {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* A thought: read in full on the row, wrapped, smaller and muted. */
+/* A thought: read in full on the row, wrapped, smaller and muted. The top
+   margin centres its first line (1.5em) on the icon's box (1.45rem), level
+   with the other rows' text. */
 .ttext > .answer.thought {
-  margin: 0 0 2px;
+  margin: calc((1.45rem - 1.5em) / 2) 0 2px;
   font-family: inherit;
   font-size: 0.8125rem;
   line-height: 1.5;
   color: var(--color-trace-title);
   white-space: normal;
+}
+/* A heading in a thought: bold at the thought's own size, close margins. */
+.ttext > .answer.thought h4 {
+  margin: 0.5rem 0 0.15rem;
+  font-size: inherit;
+  line-height: inherit;
+}
+.ttext > .answer.thought > h4:first-child {
+  margin-top: 0;
 }
 .tsrc {
   flex: 0 0 auto;
@@ -1607,9 +1618,6 @@ svg.i {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.working .faint {
-  color: var(--color-faint);
 }
 .working .what {
   color: var(--color-trace-title);

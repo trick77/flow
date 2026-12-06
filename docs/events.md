@@ -82,7 +82,7 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
 - Exceptions, decided by name in the UI's fold (the events stay in the log and the metering): Claude's
   `command_lifecycle`, `rate_limit_event` (a passing check; refusals and warnings are notices) and the user message
   that is only the interrupt marker (`[Request interrupted by user…]`) get no row; `system/thinking_tokens` becomes
-  one "Thinking" indicator with its `estimated_tokens` while it is the running turn's latest activity. Seen as rows
+  one "Thinking" indicator, on its own, while it is the running turn's latest activity. Seen as rows
   in a real session they were noise, one per message. Claude's task messages are tracked by `task_id`:
   `system/task_started` and `system/task_notification` (the sidecar sets `parentTool` to their `tool_use_id`) go
   onto that tool row, else onto one quiet task row per task (`description`; background as `task_started` said),

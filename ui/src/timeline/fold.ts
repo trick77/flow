@@ -347,9 +347,12 @@ export type TimelineItem =
   | NoticeItem;
 
 // The agent thinks right now: the open turn's latest activity is a thinking
-// estimate (Claude's system/thinking_tokens). A marker only: the estimate's
-// number is not shown.
+// estimate (Claude's system/thinking_tokens). A marker without data.
 export type Thinking = Record<string, never>;
+
+// THINKING is the one marker every fold hands out: the same object, so the
+// memoized items it reaches re-render only when it comes or goes.
+const THINKING: Thinking = {};
 
 export interface Folded {
   items: TimelineItem[];
@@ -1377,11 +1380,7 @@ function createFolder(): Folder {
       }
       case "provider.passthrough": {
         const d = e.data;
-        if (
-          d.provider === "claude" &&
-          d.name === THINKING_TOKENS &&
-          d.rawTruncated !== true
-        ) {
+        if (d.provider === "claude" && d.name === THINKING_TOKENS) {
           thinking = { turn: e.turn };
           break;
         }
@@ -1662,7 +1661,7 @@ function createFolder(): Folder {
       turns.get(thinking.turn)?.running === true &&
       live.length === 0
     ) {
-      out.thinking = {};
+      out.thinking = THINKING;
     }
     const runningTools: ToolRow[] = [];
     for (const row of openTools) {
