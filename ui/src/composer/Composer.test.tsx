@@ -1394,13 +1394,15 @@ describe("Composer attachments", () => {
 
 describe("Composer context meter", () => {
   const c = en.composer;
+  // The ring's circumference: radius 6.5 in its 18x18 viewBox.
+  const RING_C = 2 * Math.PI * 6.5;
   const usage = (used: number, limit: number) =>
     c.contextUsage
       .replace("{{used}}", formatCompact(used))
       .replace("{{limit}}", formatCompact(limit));
 
-  it("shows the context window as a meter with its figures as the title", () => {
-    const { container } = render(
+  it("shows the context window as a ring with its percent before send", () => {
+    render(
       <Composer
         sessionId="s1"
         running={false}
@@ -1408,22 +1410,34 @@ describe("Composer context meter", () => {
       />,
     );
     const meter = screen.getByRole("meter", { name: c.contextLabel });
+    expect(meter).toHaveClass("ctx-ring");
     expect(meter).toHaveAttribute("aria-valuemin", "0");
     expect(meter).toHaveAttribute("aria-valuemax", "367000");
     expect(meter).toHaveAttribute("aria-valuenow", "340000");
     expect(meter).toHaveAttribute("aria-valuetext", usage(340000, 367000));
-    expect(meter).toHaveAttribute("data-tone", "full");
-    expect(meter.style.getPropertyValue("--ctx-fill")).toBe("92.6");
-    expect(meter).not.toHaveAttribute("data-full");
-    expect(container.querySelector(".ctx-hit")).toHaveAttribute(
+    // The figures are the tooltip of the ring inside, not the meter's
+    // description.
+    expect(meter).not.toHaveAttribute("title");
+    expect(meter).toHaveAccessibleDescription("");
+    expect(meter.querySelector(".ctx-ring-in")).toHaveAttribute(
       "title",
       usage(340000, 367000),
     );
-    expect(meter.parentElement).toHaveClass("composer");
-    expect(meter.parentElement?.lastElementChild).toBe(meter);
+    expect(meter).toHaveAttribute("data-tone", "full");
+    // 92.6% shows rounded down.
+    expect(meter).toHaveTextContent(/^92%$/);
+    expect(meter.querySelector(".ctx-ring-fill")).toHaveAttribute(
+      "stroke-dasharray",
+      `${(340000 / 367000) * RING_C} ${RING_C}`,
+    );
+    expect(meter.parentElement).toHaveClass("comp-bar");
+    expect(meter.nextElementSibling).toBe(
+      screen.getByRole("button", { name: c.send }),
+    );
+    expect(meter.previousElementSibling).toHaveClass("grow");
   });
 
-  it("caps aria-valuenow at the limit and marks a full window", () => {
+  it("caps aria-valuenow and the percent at the limit", () => {
     render(
       <Composer
         sessionId="s1"
@@ -1433,8 +1447,24 @@ describe("Composer context meter", () => {
     );
     const meter = screen.getByRole("meter");
     expect(meter).toHaveAttribute("aria-valuenow", "300");
-    expect(meter).toHaveAttribute("data-full");
-    expect(meter.style.getPropertyValue("--ctx-fill")).toBe("100");
+    expect(meter).toHaveTextContent(/^100%$/);
+    expect(meter.querySelector(".ctx-ring-fill")).toHaveAttribute(
+      "stroke-dasharray",
+      `${RING_C} ${RING_C}`,
+    );
+  });
+
+  it("shows 1% for a window that is barely used", () => {
+    render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        context={{ tokens: 40, limit: 10000 }}
+      />,
+    );
+    const meter = screen.getByRole("meter");
+    expect(meter).toHaveAttribute("data-tone", "calm");
+    expect(meter).toHaveTextContent(/^1%$/);
   });
 
   it("has no meter without a limit", () => {

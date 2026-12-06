@@ -3,7 +3,6 @@ import {
   useId,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   type Ref,
@@ -21,7 +20,7 @@ import type {
   SessionRole,
 } from "../api/types.gen";
 import type { ContextUsage } from "../contract/events.gen";
-import { formatCompact } from "../i18n/format";
+import { formatCompact, formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { AttachButton, DropOverlay, useAttachDrop } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
@@ -30,6 +29,10 @@ import "./composer.css";
 import { contextMeter } from "./contextMeter";
 import { QueueBar, type Queued } from "./QueueBar";
 import { SessionPickers, type SettingsPatch } from "./SessionPickers";
+
+// The context ring's radius and circumference in its 18x18 viewBox.
+const RING_R = 6.5;
+const RING_C = 2 * Math.PI * RING_R;
 
 // SendOutcome is how a message's POST ended: returned, its text is back in
 // the box of the composer that sent it.
@@ -97,7 +100,7 @@ export function Composer({
   questionId?: string;
   // A command the owner ran in bash mode still runs: stop kills it.
   shellRunning?: boolean;
-  // The session's context window, shown as the fill on the bottom edge.
+  // The session's context window, shown as a ring before the send button.
   context?: ContextUsage;
   inputRef?: Ref<HTMLTextAreaElement>;
   // A model, effort or mode change the server accepted.
@@ -384,6 +387,14 @@ export function Composer({
         limit: formatCompact(meter.limit),
       })
     : "";
+  const percentText = meter
+    ? formatNumber(meter.whole / 100, { style: "percent" })
+    : "";
+  // The arc is the exact share, clamped to the full circle: a window below
+  // its limit always leaves a gap.
+  const ringFill = meter
+    ? (Math.min(meter.tokens, meter.limit) / meter.limit) * RING_C
+    : 0;
   return (
     <div className="dock-in">
       {!bash && (
@@ -440,6 +451,34 @@ export function Composer({
           )}
           {attachOn && <AttachButton disabled={busy} onFiles={addFiles} />}
           <span className="grow" />
+          {meter && (
+            <span
+              className="ctx-ring"
+              data-tone={meter.tone}
+              role="meter"
+              aria-label={t("contextLabel")}
+              aria-valuemin={0}
+              aria-valuemax={meter.limit}
+              aria-valuenow={Math.min(meter.tokens, meter.limit)}
+              aria-valuetext={meterText}
+            >
+              {/* The tooltip sits inside the meter: on the meter itself it
+                  would repeat the figures as its accessible description. */}
+              <span className="ctx-ring-in" title={meterText}>
+                <svg viewBox="0 0 18 18" aria-hidden="true">
+                  <circle className="ctx-ring-track" cx="9" cy="9" r={RING_R} />
+                  <circle
+                    className="ctx-ring-fill"
+                    cx="9"
+                    cy="9"
+                    r={RING_R}
+                    strokeDasharray={`${ringFill} ${RING_C}`}
+                  />
+                </svg>
+                <span className="ctx-ring-num">{percentText}</span>
+              </span>
+            </span>
+          )}
           {canStop && (
             <button
               className="send stop"
@@ -462,22 +501,6 @@ export function Composer({
             {bash && <span>{t("runLabel")}</span>}
           </button>
         </div>
-        {meter && (
-          <div
-            className="ctx-meter"
-            data-tone={meter.tone}
-            data-full={meter.percent >= 100 ? "" : undefined}
-            role="meter"
-            aria-label={t("contextLabel")}
-            aria-valuemin={0}
-            aria-valuemax={meter.limit}
-            aria-valuenow={Math.min(meter.tokens, meter.limit)}
-            aria-valuetext={meterText}
-            style={{ "--ctx-fill": meter.percent } as CSSProperties}
-          >
-            <span className="ctx-hit" title={meterText} />
-          </div>
-        )}
       </form>
       {firstPending && (
         <p className="comp-note" role="status">

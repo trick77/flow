@@ -566,6 +566,11 @@ button.picker:disabled:hover {
   .comp-bar {
     gap: 2px;
   }
+  /* With Stop in the bar the number would push Send onto a row of its own:
+     the ring alone, its figures stay in the tooltip and the meter's value. */
+  .ctx-ring-num {
+    display: none;
+  }
 }
 
 /* Images attached to the next message: the thumbnails between the input and
@@ -667,56 +672,60 @@ button.picker:disabled:hover {
   color: var(--color-accent);
 }
 
-/* The context window on the composer's bottom edge: a fill from the left over
-   a neutral track. The track covers the border there, so the focus colour
-   (accent, which reads like the red of a full window) stays off this edge. */
-.ctx-meter {
-  position: absolute;
-  inset: -1px;
-  border-radius: 20px;
-  pointer-events: none;
+/* The context window before the send button: a ring that fills clockwise and
+   its percent. Grey, yellow from 75%, red from 90% of the size at which the
+   session compacts. */
+.ctx-ring {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 7px;
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  color: var(--color-ink-warm);
   --ctx-tone: var(--color-muted);
+  cursor: default;
 }
-.ctx-meter[data-tone="warn"] {
+/* The tooltip's target: ring and number, laid out as the meter is. */
+.ctx-ring-in {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+  height: 100%;
+}
+.ctx-ring[data-tone="warn"] {
   --ctx-tone: var(--color-sun);
 }
-.ctx-meter[data-tone="full"] {
+.ctx-ring[data-tone="full"] {
   --ctx-tone: var(--color-danger);
 }
-.ctx-meter::before,
-.ctx-meter::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  border: 1px solid transparent;
+.ctx-ring svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  transform: rotate(-90deg);
 }
-.ctx-meter::before {
-  border-bottom-color: var(--color-border-strong);
+.ctx-ring circle {
+  fill: none;
+  stroke-width: 2.6;
 }
-/* --ctx-fill (a percentage, unitless) maps onto the straight part of the
-   edge, between the 20px corners: the left arc is always filled, so a small
-   value shows. The soft end shrinks to nothing towards 100; a full window
-   drops the mask and fills the right arc too. */
-.ctx-meter::after {
-  --ctx-end: calc(20px + (100% - 40px) * var(--ctx-fill) / 100);
-  --ctx-soft: calc(10px * (100 - var(--ctx-fill)) / 100);
-  border-bottom: 2px solid var(--ctx-tone);
-  mask: linear-gradient(
-    to right,
-    #000 max(20px, calc(var(--ctx-end) - var(--ctx-soft))),
-    transparent var(--ctx-end)
-  );
+.ctx-ring-track {
+  stroke: var(--color-track);
 }
-.ctx-meter[data-full]::after {
-  mask: none;
+/* Butt caps: the arc is exactly the share, below 100% a gap always shows. */
+.ctx-ring-fill {
+  stroke: var(--ctx-tone);
 }
-/* The tooltip's target: the straight part of the edge, a few px tall. */
-.ctx-hit {
-  position: absolute;
-  left: 20px;
-  right: 20px;
-  bottom: -5px;
-  height: 11px;
-  pointer-events: auto;
+/* Wide enough for "100%" (the "%" is wider than a digit, 4ch is not): the
+   ring stays put as digits are added, the slack sits between the number and
+   the send button. */
+.ctx-ring-num {
+  min-width: 5ch;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.ctx-ring[data-tone="warn"] .ctx-ring-num,
+.ctx-ring[data-tone="full"] .ctx-ring-num {
+  color: var(--ctx-tone);
 }
