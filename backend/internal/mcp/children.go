@@ -1,0 +1,349 @@
+package mcp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
+)
+
+// The session tools: each call is relayed to flowd over layout.FlowdSocket as one control request, and Flow decides
+// it. The server keeps no state of its own about started sessions.
+
+const createSessionDescription = "Starts a session in this project for work that runs on its own while you go on; " +
+	"the owner sees it. It cannot start sessions itself. Its report arrives by itself as a message."
+
+const (
+	childUnreachable = "Flow does not answer (flowd_unreachable). Try again later."
+	childNoSession   = "This session cannot start sessions."
+	childBadReply    = "Flow's answer cannot be read."
+	childCreateArgs  = "The arguments do not fit: `title` and `prompt` are non-empty strings, `repos` an array of " +
+		"strings, `provider`, `model` and `mode` strings."
+	childSendArgs   = "The arguments do not fit: `session` and `text` are non-empty strings."
+	childStatusArgs = "The arguments do not fit: `session` is a non-empty string."
+	childWaitArgs   = "The arguments do not fit: `sessions` is a non-empty array of strings, `any` a boolean, " +
+		"`timeout_seconds` an integer."
+	childCreated = "It reports back as a message when its turn ends. Do not poll; end your turn when nothing " +
+		"else is left to do."
+	childSent         = "Sent."
+	childNone         = "No sessions started."
+	childStillWorking = "Still working: wait again, or end your turn and the report arrives by itself."
+)
+
+const (
+	// waitDefault is wait_for_sessions' timeout in seconds when none (or none above 0) is given.
+	waitDefault = 120
+	// waitMax is the longest wait_for_sessions timeout in seconds; Flow takes no more.
+	waitMax = 600
+	// controlHold bounds a control call that does not wait.
+	controlHold = 150 * time.Second
+	// waitSlack is added to a wait's timeout to bound its control call: Flow answers at the timeout, plus the way.
+	waitSlack = 60 * time.Second
+	// dialTimeout bounds reaching flowd.sock.
+	dialTimeout = 5 * time.Second
+)
+
+// control sends one request to flowd and returns Flow's reply. hold bounds the whole call.
+func (s *server) control(kind flowdproto.ControlKind, data any, hold time.Duration) (flowdproto.ControlReply, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return flowdproto.ControlReply{}, err
+	}
+	line, err := json.Marshal(flowdproto.SocketControl{Op: flowdproto.SocketOpControl, Token: s.token,
+		Session: s.sessionID, Kind: kind, Data: raw})
+	if err != nil {
+		return flowdproto.ControlReply{}, err
+	}
+	conn, err := net.DialTimeout("unix", s.socket, dialTimeout)
+	if err != nil {
+		return flowdproto.ControlReply{}, err
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(hold)); err != nil {
+		return flowdproto.ControlReply{}, err
+	}
+	if _, err := conn.Write(append(line, '\n')); err != nil {
+		return flowdproto.ControlReply{}, err
+	}
+	answer, err := bufio.NewReader(io.LimitReader(conn, maxLine+1)).ReadBytes('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || len(answer) == 0) {
+		return flowdproto.ControlReply{}, err
+	}
+	var reply flowdproto.ControlReply
+	if err := json.Unmarshal(answer, &reply); err != nil {
+		return flowdproto.ControlReply{}, err
+	}
+	return reply, nil
+}
+
+// relay sends a control request and turns a refusal or a failure into the tool's error text; ok is false then.
+func (s *server) relay(kind flowdproto.ControlKind, data any, hold time.Duration) (reply flowdproto.ControlReply,
+	text string, ok bool) {
+	if s.token == "" || s.sessionID == "" {
+		return reply, childNoSession, false
+	}
+	reply, err := s.control(kind, data, hold)
+	if err != nil {
+		return reply, childUnreachable, false
+	}
+	if reply.Error != "" {
+		var detail string
+		if json.Unmarshal(reply.Data, &detail) == nil && detail != "" {
+			return reply, reply.Error + ": " + detail, false
+		}
+		return reply, reply.Error, false
+	}
+	return reply, "", true
+}
+
+// decodeArgs decodes the tool's arguments into v as preview does; false when they do not fit.
+func decodeArgs(args json.RawMessage, v any) bool {
+	if len(args) == 0 {
+		return true
+	}
+	d := json.NewDecoder(strings.NewReader(string(args)))
+	d.UseNumber()
+	return d.Decode(v) == nil
+}
+
+// infoLine renders a session as one line: <session> "<title>" status=<status> mode=<mode> repos=<a,b>.
+func infoLine(c flowdproto.ChildInfo) string {
+	l := c.Session + " " + strconv.Quote(c.Title) + " status=" + string(c.Status) + " mode=" + string(c.Mode)
+	if len(c.Repos) > 0 {
+		l += " repos=" + strings.Join(c.Repos, ",")
+	}
+	return l
+}
+
+// infoBlock is infoLine followed by the session's last text, each line indented by two spaces.
+func infoBlock(c flowdproto.ChildInfo) string {
+	b := infoLine(c)
+	if c.LastText == "" {
+		return b
+	}
+	for _, l := range strings.Split(c.LastText, "\n") {
+		b += "\n  " + l
+	}
+	return b
+}
+
+// stillWorking reports whether a session has not yet reached a state wait_for_sessions returns for: done, failed,
+// or waiting for the owner (approval, plan, question).
+func stillWorking(status event.SessionStatus) bool {
+	switch status {
+	case event.SessionStatusIdle, event.SessionStatusWorking, event.SessionStatusQueued:
+		return true
+	}
+	return false
+}
+
+func stringProp(desc string) map[string]any {
+	p := map[string]any{"type": "string"}
+	if desc != "" {
+		p["description"] = desc
+	}
+	return p
+}
+
+func (s *server) createSessionTool() tool {
+	return tool{
+		name:        "create_session",
+		description: createSessionDescription,
+		inputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"title":  stringProp(""),
+				"prompt": stringProp("The first message; the session knows nothing else."),
+				"repos": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+					"description": "Repositories of this project; default yours."},
+				"provider": stringProp(""),
+				"model":    stringProp(""),
+				"mode":     stringProp("Permission mode, never above yours."),
+			},
+			"required": []string{"title", "prompt"},
+		},
+		call: func(_ context.Context, args, _ json.RawMessage) (string, bool) {
+			var a struct {
+				Title    *string  `json:"title"`
+				Prompt   *string  `json:"prompt"`
+				Repos    []string `json:"repos"`
+				Provider string   `json:"provider"`
+				Model    string   `json:"model"`
+				Mode     string   `json:"mode"`
+			}
+			if !decodeArgs(args, &a) || a.Title == nil || *a.Title == "" || a.Prompt == nil || *a.Prompt == "" {
+				return childCreateArgs, true
+			}
+			reply, text, ok := s.relay(flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: *a.Title,
+				Prompt: *a.Prompt, Repos: a.Repos, Provider: event.Provider(a.Provider), Model: a.Model,
+				Mode: event.PermissionMode(a.Mode)}, controlHold)
+			if !ok {
+				return text, true
+			}
+			var info flowdproto.ChildInfo
+			if json.Unmarshal(reply.Data, &info) != nil {
+				return childBadReply, true
+			}
+			return infoLine(info) + "\n" + childCreated, false
+		},
+	}
+}
+
+func (s *server) sendMessageTool() tool {
+	return tool{
+		name:        "send_message",
+		description: "Sends a message to a session you started.",
+		inputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"session": stringProp(""),
+				"text":    stringProp(""),
+			},
+			"required": []string{"session", "text"},
+		},
+		call: func(_ context.Context, args, _ json.RawMessage) (string, bool) {
+			var a struct {
+				Session *string `json:"session"`
+				Text    *string `json:"text"`
+			}
+			if !decodeArgs(args, &a) || a.Session == nil || *a.Session == "" || a.Text == nil || *a.Text == "" {
+				return childSendArgs, true
+			}
+			if _, text, ok := s.relay(flowdproto.ControlChildSend,
+				flowdproto.ChildSend{Session: *a.Session, Text: *a.Text}, controlHold); !ok {
+				return text, true
+			}
+			return childSent, false
+		},
+	}
+}
+
+func (s *server) getStatusTool() tool {
+	return tool{
+		name:        "get_status",
+		description: "Returns the status and last text of a session you started.",
+		inputSchema: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"session": stringProp("")},
+			"required":   []string{"session"},
+		},
+		annotations: map[string]any{"readOnlyHint": true},
+		call: func(_ context.Context, args, _ json.RawMessage) (string, bool) {
+			var a struct {
+				Session *string `json:"session"`
+			}
+			if !decodeArgs(args, &a) || a.Session == nil || *a.Session == "" {
+				return childStatusArgs, true
+			}
+			reply, text, ok := s.relay(flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: *a.Session},
+				controlHold)
+			if !ok {
+				return text, true
+			}
+			var info flowdproto.ChildInfo
+			if json.Unmarshal(reply.Data, &info) != nil {
+				return childBadReply, true
+			}
+			return infoBlock(info), false
+		},
+	}
+}
+
+func (s *server) listSessionsTool() tool {
+	return tool{
+		name:        "list_sessions",
+		description: "Lists the sessions you started, with their status.",
+		inputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		annotations: map[string]any{"readOnlyHint": true},
+		call: func(_ context.Context, _, _ json.RawMessage) (string, bool) {
+			reply, text, ok := s.relay(flowdproto.ControlChildList, struct{}{}, controlHold)
+			if !ok {
+				return text, true
+			}
+			var infos []flowdproto.ChildInfo
+			if len(reply.Data) > 0 && json.Unmarshal(reply.Data, &infos) != nil {
+				return childBadReply, true
+			}
+			if len(infos) == 0 {
+				return childNone, false
+			}
+			lines := make([]string, 0, len(infos))
+			for _, c := range infos {
+				lines = append(lines, infoLine(c))
+			}
+			return strings.Join(lines, "\n"), false
+		},
+	}
+}
+
+func (s *server) waitForSessionsTool() tool {
+	return tool{
+		name: "wait_for_sessions",
+		description: "Blocks until sessions you started are done, failed or need the owner, or the timeout " +
+			"passes. Only for a result needed within this turn. A timeout is a normal result; the sessions go on.",
+		inputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"sessions": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+					"minItems": 1},
+				"any": map[string]any{"type": "boolean",
+					"description": "Return when one is ready; default all."},
+				"timeout_seconds": map[string]any{"type": "integer",
+					"description": "Default " + strconv.Itoa(waitDefault) + ", at most " + strconv.Itoa(waitMax) + "."},
+			},
+			"required": []string{"sessions"},
+		},
+		call: func(_ context.Context, args, _ json.RawMessage) (string, bool) {
+			var a struct {
+				Sessions []string     `json:"sessions"`
+				Any      *bool        `json:"any"`
+				Timeout  *json.Number `json:"timeout_seconds"`
+			}
+			if !decodeArgs(args, &a) || len(a.Sessions) == 0 || slices.Contains(a.Sessions, "") {
+				return childWaitArgs, true
+			}
+			timeout := waitDefault
+			if a.Timeout != nil {
+				n, err := strconv.Atoi(a.Timeout.String())
+				if err != nil {
+					return childWaitArgs, true
+				}
+				switch {
+				case n > waitMax:
+					timeout = waitMax
+				case n > 0:
+					timeout = n
+				}
+			}
+			reply, text, ok := s.relay(flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: a.Sessions,
+				Any: a.Any != nil && *a.Any, TimeoutSeconds: timeout},
+				time.Duration(timeout)*time.Second+waitSlack)
+			if !ok {
+				return text, true
+			}
+			var infos []flowdproto.ChildInfo
+			if len(reply.Data) > 0 && json.Unmarshal(reply.Data, &infos) != nil {
+				return childBadReply, true
+			}
+			lines := make([]string, 0, len(infos)+1)
+			working := false
+			for _, c := range infos {
+				lines = append(lines, infoBlock(c))
+				working = working || stillWorking(c.Status)
+			}
+			if working {
+				lines = append(lines, childStillWorking)
+			}
+			return strings.Join(lines, "\n"), false
+		},
+	}
+}

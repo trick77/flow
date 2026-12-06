@@ -17,13 +17,18 @@ const (
 
 // approved pins each tool's text size as last agreed.
 var approved = map[string]int{
-	"list_projects":  194,
-	"request_secret": 350,
-	"preview":        423,
+	"list_projects":     194,
+	"request_secret":    350,
+	"preview":           423,
+	"create_session":    303,
+	"send_message":      41,
+	"get_status":        58,
+	"list_sessions":     50,
+	"wait_for_sessions": 248,
 }
 
 func TestToolTextBudget(t *testing.T) {
-	s := newServer("/nonexistent", "", "")
+	s := newServer("/nonexistent", "", "", "")
 	perTool := map[string]int{}
 	for _, tl := range s.tools {
 		perTool[tl.name] = len(tl.description) + schemaDescLen(tl.inputSchema)

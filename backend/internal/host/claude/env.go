@@ -6,6 +6,7 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/mcp"
 )
 
 // Credential variables, one per Claude mode (docs/architecture.md, "Credentials"). flowd puts the session's one
@@ -17,7 +18,7 @@ const (
 
 // MCPTokenVar identifies the session to flowd mcp; flowd writes it into the unit's EnvironmentFile, the host hands
 // it to the MCP server's environment only.
-const MCPTokenVar = "BACKEND_MCP_TOKEN" //nolint:gosec // a variable's name, not a credential
+const MCPTokenVar = mcp.TokenVar
 
 // passed are the variables of the host's own environment the sidecar sees, and through it Claude Code and every
 // command it runs: the SDK's env replaces the CLI's environment, and the sidecar fills it from its own. Everything

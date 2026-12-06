@@ -1,14 +1,17 @@
 package mcp
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type reply struct {
@@ -22,7 +25,7 @@ type reply struct {
 // replies, one per output line.
 func exchange(t *testing.T, projectsFile string, lines ...string) []reply {
 	t.Helper()
-	return exchangeWith(t, newServer(projectsFile, "", ""), lines...)
+	return exchangeWith(t, newServer(projectsFile, "", "", ""), lines...)
 }
 
 // exchangeWith feeds the lines to s and returns its replies, one per output line.
@@ -64,7 +67,7 @@ type callResult struct {
 
 func call(t *testing.T, projectsFile, line string) callResult {
 	t.Helper()
-	return callWith(t, newServer(projectsFile, "", ""), line)
+	return callWith(t, newServer(projectsFile, "", "", ""), line)
 }
 
 // callWith sends one tools/call line to s and returns its result.
@@ -139,8 +142,15 @@ func TestToolsList(t *testing.T) {
 	if err := json.Unmarshal(r.Result, &res); err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 3 {
-		t.Fatalf("tools %s", r.Result)
+	var names []string
+	for _, tl := range res.Tools {
+		var name string
+		_ = json.Unmarshal(tl["name"], &name)
+		names = append(names, name)
+	}
+	if !slices.Equal(names, []string{"list_projects", "request_secret", "preview", "create_session", "send_message",
+		"get_status", "list_sessions", "wait_for_sessions"}) {
+		t.Fatalf("tools %v", names)
 	}
 	tl := res.Tools[0]
 	var ann struct {
@@ -191,7 +201,7 @@ func TestToolsList(t *testing.T) {
 func secretServer(t *testing.T, sessionID string) (*server, string) {
 	t.Helper()
 	root := t.TempDir()
-	s := newServer("/nonexistent", sessionID, "")
+	s := newServer("/nonexistent", sessionID, "", "")
 	s.secretFile = func(session, name string) string { return filepath.Join(root, session, name) }
 	return s, root
 }
@@ -355,26 +365,82 @@ func TestListProjects_currentFromEnvironment(t *testing.T) {
 		{"p9", `{"projects":[{"id":"p1","name":"one","repos":[{"fullName":"o/r","defaultBranch":"master"}]},` +
 			`{"id":"p2","name":"two","repos":[]}]}`},
 	} {
-		res := callWith(t, newServer(path, "s1", c.projectID), req)
+		res := callWith(t, newServer(path, "s1", c.projectID, ""), req)
 		if res.IsError != nil || res.Content[0].Text != c.want {
 			t.Errorf("project %q: %+v, want %s", c.projectID, res, c.want)
 		}
 	}
 }
 
-// The server takes session and project from the environment and asks it for nothing else.
+// The server takes session, project and token from the environment and asks it for nothing else.
 func TestServerFromEnv(t *testing.T) {
-	env := map[string]string{SessionIDVar: "s1", ProjectIDVar: "p1", "BACKEND_MCP_TOKEN": "t"}
+	env := map[string]string{SessionIDVar: "s1", ProjectIDVar: "p1", "BACKEND_MCP_TOKEN": "t", "OTHER": "x"}
 	var asked []string
 	s := serverFromEnv("/nonexistent", func(k string) string {
 		asked = append(asked, k)
 		return env[k]
 	})
-	if s.sessionID != "s1" || s.projectID != "p1" {
-		t.Errorf("session %q, project %q", s.sessionID, s.projectID)
+	if s.sessionID != "s1" || s.projectID != "p1" || s.token != "t" {
+		t.Errorf("session %q, project %q, token %q", s.sessionID, s.projectID, s.token)
 	}
-	if !slices.Equal(asked, []string{SessionIDVar, ProjectIDVar}) {
+	if !slices.Equal(asked, []string{SessionIDVar, ProjectIDVar, TokenVar}) {
 		t.Errorf("asked for %v", asked)
+	}
+}
+
+// A tools/call that blocks holds back no later request, and serve returns only once the call has answered.
+func TestSlowCallDoesNotBlock(t *testing.T) {
+	release := make(chan struct{})
+	s := newServer("/nonexistent", "", "", "")
+	s.tools = []tool{{name: "slow", inputSchema: map[string]any{"type": "object"},
+		call: func(context.Context, json.RawMessage, json.RawMessage) (string, bool) {
+			<-release
+			return "slow done", false
+		}}}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	served := make(chan error, 1)
+	go func() {
+		served <- s.serve(context.Background(), inR, outW)
+		_ = outW.Close()
+	}()
+	lines := bufio.NewScanner(outR)
+	readReply := func() reply {
+		t.Helper()
+		if !lines.Scan() {
+			t.Fatalf("no reply: %v", lines.Err())
+		}
+		var r reply
+		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
+			t.Fatalf("output line %q: %v", lines.Text(), err)
+		}
+		return r
+	}
+	if _, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`+"\n"+
+		`{"jsonrpc":"2.0","id":2,"method":"ping"}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if r := readReply(); string(r.ID) != "2" {
+		t.Fatalf("first reply %+v, want the ping's", r)
+	}
+	_ = inW.Close() // input ends while the call still runs
+	select {
+	case err := <-served:
+		t.Fatalf("serve returned (%v) before the call answered", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	r := readReply()
+	var res callResult
+	if string(r.ID) != "1" || json.Unmarshal(r.Result, &res) != nil || len(res.Content) != 1 ||
+		res.Content[0].Text != "slow done" {
+		t.Errorf("call reply %+v", r)
+	}
+	if err := <-served; err != nil {
+		t.Errorf("serve: %v", err)
+	}
+	if lines.Scan() {
+		t.Errorf("extra output %q", lines.Text())
 	}
 }
 
