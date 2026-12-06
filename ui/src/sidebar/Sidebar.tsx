@@ -25,6 +25,7 @@ import { ProjectBadge } from "../shell/ProjectBadge";
 import { SIDEBAR_ID } from "../shell/drawer";
 import { Icon, type IconName } from "../shell/Icon";
 import { useMediaQuery } from "../shell/useMediaQuery";
+import { usePopup } from "../shell/useMenu";
 import { UserMenu } from "../shell/UserMenu";
 import { useRecapCard } from "./RecapCard";
 import { SandboxLine } from "./SandboxLine";
@@ -44,6 +45,7 @@ import {
   type SectionId,
 } from "./group";
 import { RelativeTime } from "./RelativeTime";
+import { ProjectLauncher } from "./ProjectLauncher";
 import { SearchPalette } from "./SearchPalette";
 import { isSearchShortcut, shortcutKey } from "./shortcut";
 import { showsTime, statusClass, statusKey } from "./status";
@@ -758,6 +760,31 @@ export function Sidebar({
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
+  // New session opens the project launcher; without any project there is
+  // nothing to pick, it starts right away (the new session says why).
+  const [launching, setLaunching, launchWrap] = usePopup();
+  const launchButton = useRef<HTMLButtonElement>(null);
+  const canLaunch = startNew !== undefined && projects.length > 0;
+  const onNewClick = () => (canLaunch ? setLaunching((o) => !o) : startNew?.());
+  const launcher = (className: string) =>
+    launching &&
+    canLaunch && (
+      <ProjectLauncher
+        className={className}
+        projects={projects}
+        used={used}
+        initialProjectId={sessions.find((s) => s.id === selectedId)?.projectId}
+        sessions={sessions}
+        onPick={(id) => {
+          setLaunching(false);
+          startNew(id);
+        }}
+        onClose={() => {
+          setLaunching(false);
+          launchButton.current?.focus();
+        }}
+      />
+    );
   const openArchived = onOpenArchived
     ? () => {
         onOpenArchived();
@@ -1125,16 +1152,22 @@ export function Sidebar({
         <>
           <div className="rail-col">
             {startNew && (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t("newSession")}
-                aria-current={newSessionOpen ? "page" : undefined}
-                title={t("newSession")}
-                onClick={() => startNew()}
-              >
-                <Icon name="plus" />
-              </button>
+              <div className="launch-wrap" ref={launchWrap}>
+                <button
+                  ref={launchButton}
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t("newSession")}
+                  aria-current={newSessionOpen ? "page" : undefined}
+                  aria-haspopup={canLaunch ? "dialog" : undefined}
+                  aria-expanded={canLaunch ? launching : undefined}
+                  title={t("newSession")}
+                  onClick={onNewClick}
+                >
+                  <Icon name="plus" />
+                </button>
+                {launcher("rail-launcher")}
+              </div>
             )}
             <button
               type="button"
@@ -1178,20 +1211,25 @@ export function Sidebar({
         </>
       ) : (
         <>
-          <div className="sb-tools">
+          <div className="sb-tools" ref={launchWrap}>
             {startNew && (
               <button
+                ref={launchButton}
                 type="button"
                 className="nav-row"
                 aria-current={newSessionOpen ? "page" : undefined}
-                onClick={() => startNew()}
+                aria-haspopup={canLaunch ? "dialog" : undefined}
+                aria-expanded={canLaunch ? launching : undefined}
+                onClick={onNewClick}
               >
                 <span className="plus-disc" aria-hidden="true">
                   <Icon name="plus" />
                 </span>
                 <span>{t("newSession")}</span>
+                {canLaunch && <Icon name="chevDown" className="new-chev" />}
               </button>
             )}
+            {launcher("tools-launcher")}
           </div>
           <nav className="sb-list" aria-label={t("listLabel")}>
             {error && (

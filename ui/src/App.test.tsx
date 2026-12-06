@@ -82,6 +82,20 @@ function summary(over: Partial<SessionSummary>): SessionSummary {
   };
 }
 
+// newSessionIn clicks the sidebar's New session and picks the project in
+// its launcher; it returns the button.
+function newSessionIn(name: string): HTMLElement {
+  const button = screen.getByRole("button", { name: en.sidebar.newSession });
+  fireEvent.click(button);
+  const launcher = screen.getByRole("dialog", {
+    name: en.sidebar.launcherLabel,
+  });
+  // An option's title is its project's name (its text adds the open
+  // sessions).
+  fireEvent.click(within(launcher).getAllByTitle(name)[0]);
+  return button;
+}
+
 const project: Project = {
   id: "p1",
   name: "scener",
@@ -402,10 +416,7 @@ describe("App", () => {
       }),
     ).toBeInTheDocument();
 
-    const newButton = screen.getByRole("button", {
-      name: en.sidebar.newSession,
-    });
-    fireEvent.click(newButton);
+    const newButton = newSessionIn("scener");
     expect(newButton).toHaveAttribute("aria-current", "page");
     const box = await screen.findByLabelText(en.composer.startPlaceholder);
     expect(screen.getByText(startQuestion("scener"))).toBeInTheDocument();
@@ -464,9 +475,7 @@ describe("App", () => {
     serve(server);
     render(<App EventSource={FakeEventSource} />);
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
-    fireEvent.click(
-      screen.getByRole("button", { name: en.sidebar.newSession }),
-    );
+    newSessionIn("scener");
     const box = await screen.findByLabelText(en.composer.startPlaceholder);
     fireEvent.change(box, { target: { value: "Reply with ok" } });
     await waitFor(() =>
@@ -543,9 +552,7 @@ describe("App", () => {
     serve(server);
     render(<App EventSource={FakeEventSource} />);
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
-    fireEvent.click(
-      screen.getByRole("button", { name: en.sidebar.newSession }),
-    );
+    newSessionIn("scener");
     const box = await screen.findByLabelText(en.composer.startPlaceholder);
     fireEvent.change(box, { target: { value: "Reply with ok" } });
     await waitFor(() =>
@@ -1727,9 +1734,7 @@ describe("App", () => {
     serve({ sessions: [summary({})], projects: [withRepo], calls: [] });
     render(<App EventSource={FakeEventSource} />);
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
-    fireEvent.click(
-      screen.getByRole("button", { name: en.sidebar.newSession }),
-    );
+    newSessionIn("scener");
     fireEvent.change(
       await screen.findByLabelText(en.composer.startPlaceholder),
       { target: { value: "half a task" } },
@@ -1740,9 +1745,7 @@ describe("App", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: en.settings.title }),
     ).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: en.sidebar.newSession }),
-    );
+    newSessionIn("scener");
     expect(screen.getByLabelText(en.composer.startPlaceholder)).toHaveValue(
       "half a task",
     );
@@ -1765,9 +1768,7 @@ describe("App", () => {
     serve(server);
     render(<App EventSource={FakeEventSource} />);
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
-    fireEvent.click(
-      screen.getByRole("button", { name: en.sidebar.newSession }),
-    );
+    newSessionIn("scener");
     const box = await screen.findByLabelText(en.composer.startPlaceholder);
     fireEvent.change(box, { target: { value: "Clamp the width" } });
     fireEvent.keyDown(box, { key: "Enter" });
@@ -1783,9 +1784,7 @@ describe("App", () => {
       screen.getByRole("heading", { level: 2, name: "Second one" }),
     ).toBeInTheDocument();
     // The next New session starts empty.
-    fireEvent.click(
-      screen.getByRole("button", { name: en.sidebar.newSession }),
-    );
+    newSessionIn("scener");
     expect(
       await screen.findByLabelText(en.composer.startPlaceholder),
     ).toHaveValue("");
@@ -2609,9 +2608,7 @@ describe("App: a first message with images", () => {
   async function start(strict = false) {
     render(<App EventSource={FakeEventSource} />, { reactStrictMode: strict });
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
-    fireEvent.click(
-      screen.getByRole("button", { name: en.sidebar.newSession }),
-    );
+    newSessionIn("scener");
     const box = await screen.findByLabelText(en.composer.startPlaceholder);
     const input = document.querySelector<HTMLInputElement>(
       '.view:not([hidden]) form input[type="file"]',
