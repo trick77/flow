@@ -317,50 +317,252 @@ func TestReport_notWarm(t *testing.T) {
 	}
 }
 
-// failingReports fails the first fails child.report commands and records every one's id.
-type failingReports struct {
+// parentReports records every child.report command id per parent; a parent in fail has its sends fail, one in
+// block has its sends wait until release closes (or fail after a bound, counted in stuck).
+type parentReports struct {
 	*flowdfake.Fake
-	mu    sync.Mutex
-	fails int
-	ids   []string
+	mu      sync.Mutex
+	fail    map[string]bool
+	block   map[string]bool
+	release chan struct{}
+	stuck   int
+	sent    map[string][]string
 }
 
-func (f *failingReports) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
-	if c.Kind == event.CmdChildReport {
+func (f *parentReports) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
+	if c.Kind != event.CmdChildReport {
+		return f.Fake.Command(ctx, c)
+	}
+	f.mu.Lock()
+	if f.sent == nil {
+		f.sent = map[string][]string{}
+	}
+	f.sent[c.Session] = append(f.sent[c.Session], c.ID)
+	fail, block := f.fail[c.Session], f.block[c.Session]
+	f.mu.Unlock()
+	if block {
+		bound := time.NewTimer(5 * time.Second)
+		defer bound.Stop()
+		select {
+		case <-f.release:
+		case <-bound.C:
+			f.mu.Lock()
+			f.stuck++
+			f.mu.Unlock()
+			return flowdproto.CommandResult{}, errors.New("held up")
+		}
+	}
+	if fail {
+		return flowdproto.CommandResult{}, errors.New("host gone")
+	}
+	res, err := f.Fake.Command(ctx, c)
+	if err == nil && f.release != nil {
 		f.mu.Lock()
-		f.ids = append(f.ids, c.ID)
-		fail := f.fails > 0
-		f.fails--
-		f.mu.Unlock()
-		if fail {
-			return flowdproto.CommandResult{}, errors.New("host gone")
+		if !f.block[c.Session] {
+			select {
+			case <-f.release:
+			default:
+				close(f.release)
+			}
 		}
+		f.mu.Unlock()
 	}
-	return f.Fake.Command(ctx, c)
+	return res, err
 }
 
-// A failed send leaves the row due; the next pass sends the same command id again.
-func TestReport_failedSendRetried(t *testing.T) {
-	r, par := reportRows(t, "c1")
-	api := &failingReports{Fake: r.sb.api, fails: 2}
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: api}
-	move(t, r, "c1", "failed", 3, "x")
-	goReports(t, r.svc)
-	waitReports(t, r, par, 1)
-	api.mu.Lock()
-	ids := append([]string(nil), api.ids...)
-	api.mu.Unlock()
-	if len(ids) < 3 {
-		t.Fatalf("sent %v", ids)
-	}
-	for _, id := range ids {
-		if id != "report-c1-3" {
-			t.Errorf("sent %v", ids)
-			break
+// sentTo is the child.report ids sent to a parent so far.
+func (f *parentReports) sentTo(par string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.sent[par]...)
+}
+
+// passRig is reportRows with a second parent par2 and its child d1, reports sent through a parentReports, a fake
+// clock at *now, and no loop running: the test drives reportPass itself.
+func passRig(t *testing.T) (*rig, *parentReports, *time.Time) {
+	t.Helper()
+	r, _ := reportRows(t, "c1")
+	par2 := "par2"
+	for _, se := range []Session{
+		{ID: par2, ProjectID: "p1", Name: par2, Provider: "claude", Model: "m", Mode: "auto", Branch: "b2"},
+		{ID: "d1", ProjectID: "p1", ParentID: &par2, Name: "d1", Title: "title d1", Provider: "claude", Model: "m",
+			Mode: "auto", Branch: "b-d1", Status: "working"},
+	} {
+		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
+			t.Fatal(err)
 		}
+	}
+	api := &parentReports{Fake: r.sb.api, fail: map[string]bool{}, block: map[string]bool{}}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: api}
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	r.svc.Now = func() time.Time { return now }
+	return r, api, &now
+}
+
+// A failed send backs its parent off (5 s, doubling, reset on success) and leaves the row due under the same
+// command id; the other parent's report goes out in the same pass, not after the failing one's send.
+func TestReport_backoff(t *testing.T) {
+	r, api, now := passRig(t)
+	ctx := t.Context()
+	move(t, r, "c1", "failed", 3, "x")
+	move(t, r, "d1", "failed", 4, "y")
+	api.fail["par"], api.block["par"] = true, true
+	api.release = make(chan struct{})
+	backoff := map[string]reportBackoff{}
+	if next := r.svc.reportPass(ctx, backoff); next != 5*time.Second {
+		t.Errorf("next %s", next)
+	}
+	if api.stuck != 0 {
+		t.Error("the failing parent's send held up the other parent's")
+	}
+	if got := api.sentTo("par2"); len(got) != 1 || got[0] != "report-d1-4" {
+		t.Errorf("sent to par2 %v", got)
+	}
+	if b, ok := backoff["par"]; !ok || b.delay != 5*time.Second || len(backoff) != 1 {
+		t.Errorf("back-off %+v", backoff)
+	}
+	api.block["par"] = false
+	*now = now.Add(time.Second)
+	if next := r.svc.reportPass(ctx, backoff); next != 4*time.Second || len(api.sentTo("par")) != 1 {
+		t.Errorf("backed off: next %s, sent %v", next, api.sentTo("par"))
+	}
+	*now = now.Add(4 * time.Second)
+	if next := r.svc.reportPass(ctx, backoff); next != 10*time.Second || len(api.sentTo("par")) != 2 {
+		t.Errorf("second failure: next %s, sent %v", next, api.sentTo("par"))
+	}
+	*now = now.Add(10 * time.Second)
+	api.fail["par"] = false
+	if next := r.svc.reportPass(ctx, backoff); next != 0 || len(backoff) != 0 {
+		t.Errorf("after success: next %s, back-off %+v", next, backoff)
+	}
+	got := api.sentTo("par")
+	if len(got) != 3 || got[0] != "report-c1-3" || got[2] != "report-c1-3" {
+		t.Errorf("sent to par %v", got)
 	}
 	if _, rep := seqs(t, r, "c1"); rep != 3 {
 		t.Errorf("reported_seq %d", rep)
+	}
+	if got := api.sentTo("par2"); len(got) != 1 {
+		t.Errorf("par2 told again: %v", got)
+	}
+}
+
+// A parent's back-off goes once it has nothing due: here its child was archived.
+func TestReport_backoffFreed(t *testing.T) {
+	r, api, now := passRig(t)
+	ctx := t.Context()
+	move(t, r, "c1", "failed", 3, "x")
+	api.fail["par"] = true
+	backoff := map[string]reportBackoff{}
+	r.svc.reportPass(ctx, backoff)
+	if _, ok := backoff["par"]; !ok {
+		t.Fatal("no back-off after a failed send")
+	}
+	if err := r.svc.Store.Archive(ctx, "c1", false); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(time.Second)
+	if next := r.svc.reportPass(ctx, backoff); next != 0 || len(backoff) != 0 {
+		t.Errorf("next %s, back-off %+v", next, backoff)
+	}
+}
+
+// A turn cut off by a sandbox stop is reported once the restarted host logs its failed, under that event's seq,
+// exactly once.
+func TestReport_cutOffConfirmed(t *testing.T) {
+	r, api, _ := passRig(t)
+	ctx := t.Context()
+	if err := r.svc.Store.ApplyMirror(ctx, "c1", Mirror{LastSeq: 2, Status: "working", TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.turnCutOff(ctx, row(t, r, "c1"))
+	backoff := map[string]reportBackoff{}
+	r.svc.reportPass(ctx, backoff)
+	if got := api.sentTo("par"); len(got) != 0 {
+		t.Fatalf("cut-off reported: %v", got)
+	}
+	if err := r.svc.Store.ApplyMirror(ctx, "c1", Mirror{LastSeq: 5, Status: "failed", TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.reportPass(ctx, backoff)
+	r.svc.reportPass(ctx, backoff)
+	if got := api.sentTo("par"); len(got) != 1 || got[0] != "report-c1-5" {
+		t.Errorf("sent %v", got)
+	}
+}
+
+// A cut-off the restarted host never confirms (its next status is another) is not reported.
+func TestReport_cutOffNotConfirmed(t *testing.T) {
+	r, api, _ := passRig(t)
+	ctx := t.Context()
+	if err := r.svc.Store.ApplyMirror(ctx, "c1", Mirror{LastSeq: 2, Status: "working", TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.turnCutOff(ctx, row(t, r, "c1"))
+	for _, m := range []Mirror{{LastSeq: 4}, {LastSeq: 5, Status: "idle"}} {
+		if err := r.svc.Store.ApplyMirror(ctx, "c1", m); err != nil {
+			t.Fatal(err)
+		}
+		r.svc.reportPass(ctx, map[string]reportBackoff{})
+	}
+	if got := api.sentTo("par"); len(got) != 0 {
+		t.Errorf("sent %v", got)
+	}
+}
+
+// A turn that waits for the owner before it said anything reports what it waits for, never an earlier turn's text.
+func TestReport_lastTextWaitingNoText(t *testing.T) {
+	r, se, _ := noteRig(t)
+	ctx := t.Context()
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{turnStarted(t, 1), text(t, 2, "turn one"),
+		turnEnded(t, 3, event.TurnOutcomeCompleted), status(t, 4, event.SessionStatusDone), turnStarted(t, 5),
+		status(t, 6, event.SessionStatusQuestion)}}, se, map[string]bool{}, map[string]toolInfo{})
+	got := row(t, r, "s1")
+	if got.LastText != "" {
+		t.Errorf("last_text %q", got.LastText)
+	}
+	if sum := r.svc.reportSummary(ctx, r.sb.api, got); sum != "Waits for the owner: a question." {
+		t.Errorf("summary %q", sum)
+	}
+}
+
+// A plan's report carries the plan the turn proposed, not an earlier turn's.
+func TestReport_lastTextPlan(t *testing.T) {
+	r, se, _ := noteRig(t)
+	ctx := t.Context()
+	plan := func(seq int64, s string) event.Event {
+		return ev(t, seq, 0, event.KindPlanProposed, event.PlanProposed{RequestID: "p", Plan: s})
+	}
+	evs := []event.Event{turnStarted(t, 1), plan(2, "old plan"), turnEnded(t, 3, event.TurnOutcomeCompleted),
+		turnStarted(t, 4), plan(5, "# Plan\n\nstep one"), status(t, 6, event.SessionStatusPlan)}
+	api := scripted{API: r.sb.api, evs: evs}
+	r.svc.mirror(ctx, api, se, map[string]bool{}, map[string]toolInfo{})
+	got := row(t, r, "s1")
+	want := "Waits for the owner: plan approval.\n\n# Plan\n\nstep one"
+	if sum := r.svc.reportSummary(ctx, api, got); sum != want {
+		t.Errorf("summary %q", sum)
+	}
+}
+
+// After a Flow restart mid-turn the follower knows no text of the turn: the turn's end takes it from the log, and
+// a text the turn stored already (at a waiting status) is not blanked.
+func TestMirror_lastTextAfterRestart(t *testing.T) {
+	r, se, _ := noteRig(t)
+	ctx := t.Context()
+	log := []event.Event{turnStarted(t, 1), text(t, 2, "from before")}
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: log}, se, map[string]bool{}, map[string]toolInfo{})
+	log = append(log, turnEnded(t, 3, event.TurnOutcomeCompleted))
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: log}, row(t, r, "s1"), map[string]bool{}, map[string]toolInfo{})
+	if got := row(t, r, "s1").LastText; got != "from before" {
+		t.Errorf("recovered %q", got)
+	}
+	log = append(log, status(t, 4, event.SessionStatusDone), turnStarted(t, 5), text(t, 6, "which one?"),
+		status(t, 7, event.SessionStatusQuestion))
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: log}, row(t, r, "s1"), map[string]bool{}, map[string]toolInfo{})
+	log = append(log, turnEnded(t, 8, event.TurnOutcomeCompleted))
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: log}, row(t, r, "s1"), map[string]bool{}, map[string]toolInfo{})
+	if got := row(t, r, "s1").LastText; got != "which one?" {
+		t.Errorf("stored text blanked: %q", got)
 	}
 }
 
@@ -506,7 +708,7 @@ func TestReport_turnCutOff(t *testing.T) {
 	r.svc.turnCutOff(t.Context(), se)
 	time.Sleep(300 * time.Millisecond)
 	cut, _ := r.svc.Store.Get(t.Context(), "c1")
-	if cut.Status != "failed" || cut.StatusSeq != 2 || cut.ReportedSeq != 2 {
+	if cut.Status != "failed" || cut.StatusSeq != 0 || cut.ReportedSeq != 2 {
 		t.Errorf("row status %s seq %d reported %d", cut.Status, cut.StatusSeq, cut.ReportedSeq)
 	}
 	if n := len(reportsIn(t, r, par)); n != 0 {

@@ -25,7 +25,7 @@ type Session struct {
 	Branch         string
 	Status         string
 	StatusAt       time.Time
-	StatusSeq      int64 // seq of the session.status event that last changed Status; a status without an event leaves it
+	StatusSeq      int64 // seq of the session.status event that last changed Status; 0 after a status without an event
 	ReportedSeq    int64 // the StatusSeq last told the parent, by a report or a wait's answer
 	Unseen         bool
 	SeenSeq        int64

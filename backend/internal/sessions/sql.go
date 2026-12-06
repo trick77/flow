@@ -268,12 +268,17 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 		q += `, status_at = CASE WHEN status = ? THEN status_at ELSE ? END, status = ?`
 		args = append(args, m.Status, at, m.Status)
 		// A status from an event moves status_seq on a change. One written without an event (a turn cut off by a
-		// stop) is not reported: it leaves status_seq and counts the status it replaces as told, so the cut-off is not
-		// reported under that status's seq either.
+		// stop) is not reported by itself: it sets status_seq to 0 and counts the status it replaces as told, so the
+		// cut-off is not reported under that status's seq either. The event that later confirms it (the restarted
+		// host logs the lost turn's failed) finds status_seq 0 and moves it, so the confirmed status is reported once.
+		// SET reads the row as it was in every expression.
 		if m.LastSeq > 0 {
-			q, args = q+`, status_seq = CASE WHEN status = ? THEN status_seq ELSE ? END`, append(args, m.Status, m.LastSeq)
+			q, args = q+`, status_seq = CASE WHEN status = ? AND status_seq > 0 THEN status_seq ELSE ? END`,
+				append(args, m.Status, m.LastSeq)
 		} else {
-			q += `, reported_seq = max(reported_seq, status_seq)`
+			q, args = q+`, status_seq = CASE WHEN status = ? THEN status_seq ELSE 0 END,
+				reported_seq = CASE WHEN status = ? THEN reported_seq ELSE max(reported_seq, status_seq) END`,
+				append(args, m.Status, m.Status)
 		}
 	}
 	switch {
