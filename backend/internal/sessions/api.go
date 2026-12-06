@@ -147,3 +147,31 @@ func (a *API) CheckArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
+
+// Recap is a session's recap with its entries, oldest first, from the database alone.
+func (s *Service) Recap(ctx context.Context, se Session) (apitypes.SessionRecap, error) {
+	rows, err := s.Store.RecapEntries(ctx, se.ID)
+	if err != nil {
+		return apitypes.SessionRecap{}, err
+	}
+	out := apitypes.SessionRecap{Recap: se.Recap, UpdatedAt: se.RecapAt, Entries: []apitypes.RecapEntry{}}
+	for _, e := range rows {
+		out.Entries = append(out.Entries, apitypes.RecapEntry{FromSeq: e.FromSeq, ToSeq: e.ToSeq, Text: e.Text,
+			CreatedAt: e.CreatedAt})
+	}
+	return out, nil
+}
+
+// GetSessionRecap implements httpapi.Sessions.
+func (a *API) GetSessionRecap(w http.ResponseWriter, r *http.Request) {
+	se, ok := a.Service.FromRequest(w, r)
+	if !ok {
+		return
+	}
+	out, err := a.Service.Recap(r.Context(), se)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}

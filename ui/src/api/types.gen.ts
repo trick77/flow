@@ -33,6 +33,25 @@ export interface RepoLoss {
   unpushedCommits: number;
 }
 
+/** One stage of a session in a few sentences. Written once, never changed. */
+export interface RecapEntry {
+  /** First seq of the session's log the entry covers. */
+  fromSeq: number;
+  /** Last seq of the session's log the entry covers. */
+  toSeq: number;
+  text: string;
+  createdAt: string;
+}
+
+export interface SessionRecap {
+  /** "" until the first entry. */
+  recap: string;
+  /** When recap was last written. */
+  updatedAt?: string;
+  /** Oldest first. */
+  entries: RecapEntry[];
+}
+
 export interface Version {
   version: string;
 }
@@ -633,6 +652,13 @@ export interface SessionSummary {
   scheduled?: boolean;
   /** Only on an archived session. */
   archivedAt?: string;
+  /**
+   * What was done in the session, in a few sentences, derived from its recap entries. Absent until the
+   * first one.
+   */
+  recap?: string;
+  /** When recap was last written. */
+  recapAt?: string;
 }
 
 export interface SessionList {
