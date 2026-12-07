@@ -654,13 +654,59 @@ button.picker:disabled:hover .prov-cc {
   background: color-mix(in srgb, var(--color-bash) 85%, white);
 }
 
+/* A new session before its first message: the question and the composer as
+   one group in the upper middle of the page. */
+.new-start {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 16px;
+  scrollbar-gutter: stable both-edges;
+}
+/* The spacer follows the viewport's height, not the group's: the question
+   stays put while the textarea grows or the repo note and notices come and
+   go, which justify-content: center would move. 354px: the header and the
+   idle group (question to the row under the composer) at 1440px width. */
+.new-start__spacer {
+  flex: 0 1 auto;
+  flex-basis: clamp(2rem, calc((100svh - 354px) / 2), 22svh);
+  width: 100%;
+  min-height: 2rem;
+}
+.new-start .empty-start {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 0 24px;
+}
+/* A group taller than a short page scrolls under the composer: the composer
+   and the row under it stay in view at the bottom. */
+.new-start__dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  padding-bottom: 16px;
+  background: var(--color-bg);
+}
+.new-start__comp {
+  width: 100%;
+  max-width: 776px;
+}
+
 @media (max-width: 760px) {
-  /* The stacked sidebar leaves little height: the question moves up. */
-  .tl > .empty-start {
-    margin-top: 4vh;
-  }
-  .tl > .empty-start .big {
+  .new-start .empty-start .big {
     font-size: 1.375rem;
+  }
+  /* The same group at 390px width: the repositories wrap. */
+  .new-start__spacer {
+    flex-basis: clamp(2rem, calc((100svh - 494px) / 2), 22svh);
   }
   .comp-bar {
     flex-wrap: wrap;
@@ -669,7 +715,8 @@ button.picker:disabled:hover .prov-cc {
   .comp-bar .pick-wrap {
     position: static;
   }
-  .comp-bar .pop.up {
+  .comp-bar .pop.up,
+  .comp-bar .pop.down {
     left: 8px;
     right: 8px;
     width: auto;

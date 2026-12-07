@@ -709,60 +709,68 @@ export function NewSession({
         {nav}
       </header>
       <div className="center-body">
-        <div className="timeline">
-          <div className="tl">
-            {pending ? (
-              // Laid out as the session's timeline: the switch to it once
-              // the server answers moves nothing.
-              <>
-                <UserMessage
-                  item={{
-                    type: "user",
-                    key: `echo:${pending.messageId}`,
-                    text: pending.text,
-                    ts: pending.ts,
-                    origin: "user",
-                    ...(pending.attachments
-                      ? { attachments: pending.attachments }
-                      : {}),
-                  }}
-                />
-                <p className="start-pending" role="status" aria-live="polite">
-                  {t("startingSession")}
-                </p>
-              </>
-            ) : (
-              project && (
-                <div className="empty-start">
-                  <p className="big">
-                    <Trans
-                      t={t}
-                      i18nKey="startQuestion"
-                      values={{ project: project.name }}
-                      components={{
-                        name: <span className="empty-start__name" />,
-                      }}
-                    />
-                  </p>
-                  <p>{t("startHint")}</p>
-                  <RepoChoice
-                    repos={project.repos}
-                    picked={repoIds}
-                    disabled={busy}
-                    onToggle={toggleRepo}
-                    onChange={setRepos}
+        {/* One tree in both states, only classes and slots change: the
+            composer keeps its caret, scroll and open menu as the first
+            message docks it, and again when a refusal undocks it. Before
+            the first message the question and the composer form one group
+            in the upper middle. */}
+        <div className={pending ? "timeline" : "new-start"}>
+          {pending ? null : (
+            <div className="new-start__spacer" aria-hidden="true" />
+          )}
+          {pending ? (
+            // Laid out as the session's timeline: the switch to it once the
+            // server answers moves nothing.
+            <div className="tl">
+              <UserMessage
+                item={{
+                  type: "user",
+                  key: `echo:${pending.messageId}`,
+                  text: pending.text,
+                  ts: pending.ts,
+                  origin: "user",
+                  ...(pending.attachments
+                    ? { attachments: pending.attachments }
+                    : {}),
+                }}
+              />
+              <p className="start-pending" role="status" aria-live="polite">
+                {t("startingSession")}
+              </p>
+            </div>
+          ) : (
+            project && (
+              <div className="empty-start">
+                <p className="big">
+                  <Trans
+                    t={t}
+                    i18nKey="startQuestion"
+                    values={{ project: project.name }}
+                    components={{
+                      name: <span className="empty-start__name" />,
+                    }}
                   />
-                  {repoIds.length === 0 && (
-                    <p className="rpick-note" role="alert">
-                      {t("reposNone")}
-                    </p>
-                  )}
-                </div>
-              )
-            )}
-          </div>
-          <div className="dock">
-            <div className="dock-in">{dock}</div>
+                </p>
+                <p>{t("startHint")}</p>
+                <RepoChoice
+                  repos={project.repos}
+                  picked={repoIds}
+                  disabled={busy}
+                  onToggle={toggleRepo}
+                  onChange={setRepos}
+                />
+                {repoIds.length === 0 && (
+                  <p className="rpick-note" role="alert">
+                    {t("reposNone")}
+                  </p>
+                )}
+              </div>
+            )
+          )}
+          <div className={pending ? "dock" : "new-start__dock"}>
+            <div className={pending ? "dock-in" : "new-start__comp"}>
+              {dock}
+            </div>
           </div>
         </div>
       </div>
