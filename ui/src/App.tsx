@@ -138,6 +138,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // newFor: the project a project's "+" asked New session to switch to; seq
   // tells a second ask for the same project from the one already applied.
   const [newFor, setNewFor] = useState<{ projectId: string; seq: number }>();
+  const newSeqRef = useRef(newFor?.seq);
+  useEffect(() => {
+    newSeqRef.current = newFor?.seq;
+  });
   // The first message of the session started last, as sent.
   const [echoFor, setEchoFor] = useState<{ sessionId: string; echo: Echo }>();
   // The client ids of first messages being sent or sent: a start retried
@@ -363,8 +367,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // A new empty project, with New session on it. The project is listed in
   // the same render as the pick: New session falls back to another project
   // for a pick it does not find. One at a time: a double click makes one.
-  // The owner went elsewhere meanwhile: the project is listed, the view
-  // stays.
+  // The owner went elsewhere or picked another project meanwhile: the
+  // project is listed, the view stays.
   const scratching = useRef(false);
   const starting = useRef(false);
   const onBusy = useCallback((busy: boolean) => {
@@ -372,18 +376,33 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   }, []);
   const newScratch = useCallback(async () => {
     // New session drops a pick during a start: made, it would never show.
-    if (scratching.current || starting.current) return;
+    if (starting.current) {
+      // Cleared first: a second ask shows for its full time.
+      clear(SCRATCH_SLOT);
+      show(SCRATCH_SLOT, {
+        title: t("scratchWhileStarting", { ns: "sidebar" }),
+        body: "",
+        icon: "clock",
+      });
+      return;
+    }
+    if (scratching.current) return;
     scratching.current = true;
     clear(SCRATCH_SLOT);
     const atView = viewRef.current;
     const atSession = selectedRef.current;
+    const atPick = newSeqRef.current;
     try {
       const p = await createScratch(
         projects,
         t("scratchName", { ns: "sidebar" }),
       );
       apply({ kind: "project.updated", project: p, projectId: p.id });
-      if (viewRef.current === atView && selectedRef.current === atSession) {
+      if (
+        viewRef.current === atView &&
+        selectedRef.current === atSession &&
+        newSeqRef.current === atPick
+      ) {
         startNew(p.id);
       }
     } catch (err) {
@@ -714,6 +733,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                   <ArchiveConfirm
                     title={titleOf(selected)}
                     check={actions.asking.check}
+                    noRepos={selected.repos.length === 0}
                     onConfirm={actions.confirmArchive}
                     onCancel={actions.cancelArchive}
                   />

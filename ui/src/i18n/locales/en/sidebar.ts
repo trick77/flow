@@ -17,6 +17,8 @@ export const sidebar = {
   launcherScratch: "New scratch project",
   launcherScratchHint: "No repository, an empty folder",
   scratchName: "Scratch",
+  // The notice in its place while a session start runs.
+  scratchWhileStarting: "A session is starting. Try again once it has started.",
   search: "Search sessions",
   // The search button's tooltip, with the platform's shortcut.
   searchTitle: "Search sessions ({{shortcut}})",
@@ -69,6 +71,8 @@ export const sidebar = {
   // A project head's count, as its tooltip.
   sessionCount_one: "{{n}} session",
   sessionCount_other: "{{n}} sessions",
+  // Before each count after a row's branch or project.
+  metaSeparator: "·",
   // After the branch of a session that started others.
   childCount_one: "{{n}} started session",
   childCount_other: "{{n}} started sessions",

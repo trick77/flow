@@ -1,4 +1,4 @@
-import { act, render, renderHook } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 
 import type { TypedEvent } from "../contract/events.gen";
 import { mk } from "../test/flowEvents";
@@ -8,6 +8,7 @@ import { Timeline } from "../timeline/Timeline";
 import type { SendOutcome } from "../composer/Composer";
 import {
   ANSWERED_MS,
+  ArchiveConfirm,
   BRIDGE_MS,
   clearSends,
   forgetSends,
@@ -382,4 +383,27 @@ describe("sends across views", () => {
     act(() => vi.advanceTimersByTime(BRIDGE_MS));
     expect(back.result.current).toEqual({ list: [] });
   });
+});
+
+describe("ArchiveConfirm", () => {
+  it.each([
+    [true, 1, /^1 file in the session folder$/],
+    [true, 2, /^2 files in the session folder$/],
+    [false, 1, /^1 other file in the session folder$/],
+    [false, 2, /^2 other files in the session folder$/],
+  ])(
+    "names the session folder's files (no repository: %s, files: %i)",
+    (noRepos, strayFiles, line) => {
+      render(
+        <ArchiveConfirm
+          title="One"
+          check={{ reachable: true, repos: [], strayFiles }}
+          noRepos={noRepos}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />,
+      );
+      expect(screen.getByRole("listitem")).toHaveTextContent(line);
+    },
+  );
 });

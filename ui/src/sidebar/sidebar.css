@@ -689,22 +689,26 @@ button.sb-prow:hover {
 
 /* "· 4 repos" after the branch of a multi-repository session. */
 .s-branch .s-repos,
-.s-meta .s-repos {
+.s-meta .s-repos,
+.s-branch .s-sep,
+.s-meta .s-sep {
   flex: 0 0 auto;
   overflow: visible;
   color: var(--color-muted-2);
   font-family: var(--font-sans);
   font-size: 0.6875rem;
 }
-.s-branch .s-repos::before,
-.s-meta .s-repos::before {
-  content: "· ";
+/* A space's width (0.211em in the sans font) to its count, not the line's
+   6px gap. */
+.s-branch .s-sep,
+.s-meta .s-sep {
+  margin-right: calc(0.211em - 6px);
 }
 /* Without a branch, or alone on its line, the first count has nothing
    before it. */
-.s-branch.nobranch .s-repos:first-child::before,
-.s-meta.alone .s-repos:first-child::before {
-  content: none;
+.s-branch.nobranch .s-sep:first-child,
+.s-meta.alone .s-sep:first-child {
+  display: none;
 }
 
 /* The clock of a session with prompts scheduled to run later. */

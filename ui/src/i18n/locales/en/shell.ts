@@ -82,6 +82,9 @@ export const shell = {
   archiveUnpushedCommits_other: "{{n}} unpushed commits",
   archiveStrayFiles_one: "{{n}} other file in the session folder",
   archiveStrayFiles_other: "{{n}} other files in the session folder",
+  // A session without a repository: all its files.
+  archiveFiles_one: "{{n}} file in the session folder",
+  archiveFiles_other: "{{n}} files in the session folder",
   archiveUnchecked:
     "The sandbox is stopped: unsaved work in it can't be checked and is deleted.",
   archiveIgnored:

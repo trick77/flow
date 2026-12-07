@@ -134,9 +134,16 @@ function SandboxNotice({
 }
 
 // ArchiveLoss lists what an archive would lose: per repository its changed
-// files and unpushed commits, then the other files of the session folder;
-// null: the sandbox is stopped and nothing could be checked.
-function ArchiveLoss({ check }: { check: ArchiveCheck | null }) {
+// files and unpushed commits, then the other files of the session folder
+// (noRepos: all its files); check null: the sandbox is stopped and nothing
+// could be checked.
+function ArchiveLoss({
+  check,
+  noRepos,
+}: {
+  check: ArchiveCheck | null;
+  noRepos: boolean;
+}) {
   const { t } = useTranslation("shell");
   // Ignored files are never counted (node_modules would always ask): the
   // confirm says they go too.
@@ -150,7 +157,11 @@ function ArchiveLoss({ check }: { check: ArchiveCheck | null }) {
     );
   }
   const count = (
-    key: "archiveChangedFiles" | "archiveUnpushedCommits" | "archiveStrayFiles",
+    key:
+      | "archiveChangedFiles"
+      | "archiveUnpushedCommits"
+      | "archiveStrayFiles"
+      | "archiveFiles",
     n: number,
   ) => t(key, { count: n, n: formatNumber(n) });
   const lines = check.repos.map((r) => {
@@ -167,7 +178,9 @@ function ArchiveLoss({ check }: { check: ArchiveCheck | null }) {
     });
   });
   if (check.strayFiles > 0) {
-    lines.push(count("archiveStrayFiles", check.strayFiles));
+    lines.push(
+      count(noRepos ? "archiveFiles" : "archiveStrayFiles", check.strayFiles),
+    );
   }
   return (
     <>
@@ -189,11 +202,13 @@ function ArchiveLoss({ check }: { check: ArchiveCheck | null }) {
 export function ArchiveConfirm({
   title,
   check,
+  noRepos,
   onConfirm,
   onCancel,
 }: {
   title: string;
   check: ArchiveCheck | null;
+  noRepos: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -205,7 +220,7 @@ export function ArchiveConfirm({
       aria-label={t("archive")}
     >
       {t("confirmArchive", { title })}
-      <ArchiveLoss check={check} />
+      <ArchiveLoss check={check} noRepos={noRepos} />
       <div className="row-inline">
         <button type="button" className="btn sm danger" onClick={onConfirm}>
           {t("confirmArchiveAction")}
@@ -992,6 +1007,7 @@ export function SessionView({
             <ArchiveConfirm
               title={titleOf(session)}
               check={archiveAsk}
+              noRepos={session.repos.length === 0}
               onConfirm={onConfirmArchive}
               onCancel={onCancelArchive}
             />
