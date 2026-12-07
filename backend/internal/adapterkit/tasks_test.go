@@ -107,6 +107,21 @@ func TestTasks(t *testing.T) {
 				want: []string{completed}, count: 0},
 			{start: shell("", true), ok: true, want: []string{startedBg}, count: 1},
 		}},
+		{"start: a newer run stays in the background without the flag", []taskStep{
+			{start: shell("r1", true), ok: true, want: []string{startedBg}, count: 1},
+			{end: &adapterkit.TaskEnd{ID: "t1", Run: "r1", Status: event.TaskEndStatusCompleted}, ok: true,
+				want: []string{completed}, count: 0},
+			{start: shell("r2", false), ok: true, want: []string{startedBg}, count: 1},
+			{start: shell("r3", false), ok: true, want: []string{startedBg}, count: 1},
+		}},
+		{"start: a restart without runs stays in the background", []taskStep{
+			{start: shell("", false), ok: true, want: []string{startedFg}, count: 0},
+			{patch: &adapterkit.TaskPatch{ID: "t1", Background: true}, ok: true,
+				want: []string{`task.updated call1 {"taskId":"t1","background":true}`}, count: 1},
+			{end: &adapterkit.TaskEnd{ID: "t1", Status: event.TaskEndStatusCompleted}, ok: true,
+				want: []string{completed}, count: 0},
+			{start: shell("", false), ok: true, want: []string{startedBg}, count: 1},
+		}},
 		{"patch: unknown task", []taskStep{
 			{patch: &adapterkit.TaskPatch{ID: "nope", Title: "x"}, ok: false, want: []string{}},
 		}},

@@ -359,7 +359,7 @@ func TestBackgroundCount_rule(t *testing.T) {
 			[]event.EventKind{event.KindTaskStarted, event.KindTaskEnded}},
 		{"a new run runs again", []map[string]any{
 			started("a", "r1", map[string]any{"is_backgrounded": true}), notification("a", "r1", "completed"),
-			started("a", "r2", map[string]any{"is_backgrounded": true})}, 1,
+			started("a", "r2", nil)}, 1,
 			[]event.EventKind{event.KindTaskStarted, event.KindTaskEnded, event.KindTaskStarted}},
 		{"patch of an unknown task", []map[string]any{updated("a", "r1", map[string]any{"is_backgrounded": true})},
 			0, nil},
