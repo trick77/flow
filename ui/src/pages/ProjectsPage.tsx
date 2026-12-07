@@ -416,11 +416,15 @@ function ProjectCard({
         </span>
         <div className="nm">
           <h2 className="name">{project.name}</h2>
+          {/* Without repositories the line stays blank, holding its height:
+              the cards of a row keep aligned. */}
           <div className="repo">
-            {t("repoCount", {
-              count: project.repos.length,
-              n: formatNumber(project.repos.length),
-            })}
+            {project.repos.length === 0
+              ? " "
+              : t("repoCount", {
+                  count: project.repos.length,
+                  n: formatNumber(project.repos.length),
+                })}
           </div>
         </div>
         {!renaming && (
@@ -469,17 +473,21 @@ function ProjectCard({
         />
       ) : (
         <div className="prepos-row">
-          <ul
-            className="prepos"
-            aria-label={t("reposIn", { name: project.name })}
-          >
-            {project.repos.map((r) => (
-              <li key={r.id} className="chip">
-                <Icon name="repo" />
-                <span className="mono">{r.fullName}</span>
-              </li>
-            ))}
-          </ul>
+          {project.repos.length === 0 ? (
+            <p className="prepos prepos-empty">{t("reposEmpty")}</p>
+          ) : (
+            <ul
+              className="prepos"
+              aria-label={t("reposIn", { name: project.name })}
+            >
+              {project.repos.map((r) => (
+                <li key={r.id} className="chip">
+                  <Icon name="repo" />
+                  <span className="mono">{r.fullName}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           <button
             type="button"
             className="btn sm ghost"
@@ -581,8 +589,7 @@ function ProjectCard({
   );
 }
 
-type RepoFailure =
-  "invalidRepos" | "notFoundPublic" | "repoLast" | { code: ErrorCode };
+type RepoFailure = "invalidRepos" | "notFoundPublic" | { code: ErrorCode };
 
 // repoFailure is the sentence for a refused add or removal: the field's own
 // where the API names one, else the code's. github_not_connected on an add
@@ -593,17 +600,14 @@ function repoFailure(err: unknown): RepoFailure {
       return "invalidRepos";
     }
     if (err.code === "github_not_connected") return "notFoundPublic";
-    if (err.field === "repoId" && err.code === "invalid_request") {
-      return "repoLast";
-    }
   }
   return { code: errorCode(err) };
 }
 
 // RepoEditor edits a project's repositories in its card: the chips with a
-// remove button (none for the last one; a removal asks first and names the
-// archived sessions it deletes) and a way to add one: the GitHub picker
-// while GitHub is connected, else by name. A pick is sent at once; its
+// remove button (a removal asks first and names the archived sessions it
+// deletes) and a way to add one: the GitHub picker while GitHub is
+// connected, else by name. A pick is sent at once; its
 // answer sets the card's repositories. One request at a time.
 function RepoEditor({
   project,
@@ -636,10 +640,7 @@ function RepoEditor({
     fullName: r.fullName,
     locked: false,
   }));
-  const removable = project.repos.length > 1;
-  const asked = removable
-    ? project.repos.find((r) => r.id === removing)
-    : undefined;
+  const asked = project.repos.find((r) => r.id === removing);
   const connected = source.kind === "connected";
 
   const add = (r: ChosenRepo) => {
@@ -755,7 +756,7 @@ function RepoEditor({
           <RepoPicker
             chosen={chosen}
             onAdd={add}
-            onRemove={removable ? ask : undefined}
+            onRemove={ask}
             onDisconnected={() => {
               setListFailed(false);
               setSource({ kind: "offer", expired: true });
@@ -764,7 +765,7 @@ function RepoEditor({
             labelId={labelId}
           />
         ) : (
-          <RepoChips chosen={chosen} onRemove={removable ? ask : undefined} />
+          <RepoChips chosen={chosen} onRemove={ask} />
         )}
         {(connected ? listFailed : source.kind !== "loading") && (
           <RepoByName

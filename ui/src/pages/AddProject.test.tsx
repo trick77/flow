@@ -76,7 +76,7 @@ describe("AddProject without GitHub on the server", () => {
     expect(screen.getByText(en.ghUnavailable)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: en.ghConnect })).toBeNull();
     expect(submitBtn()).toBeDisabled();
-    expect(screen.getByText(en.needRepos)).toBeInTheDocument();
+    expect(screen.getByText(en.needName)).toBeInTheDocument();
 
     addByName("cli");
     expect(screen.getByRole("alert")).toHaveTextContent(en.byNameInvalid);
@@ -97,6 +97,28 @@ describe("AddProject without GitHub on the server", () => {
       method: "POST",
       url: "/api/projects",
       body: { name: "cli", repos: ["cli/cli", "cli/go-gh"] },
+    });
+    expect(onCreated).toHaveBeenCalledWith(created);
+  });
+
+  it("creates a project without a repository", async () => {
+    const calls = routeFetch({
+      "GET /api/connections": connections({
+        state: "disconnected",
+        available: false,
+      }),
+      "POST /api/projects": json(201, created),
+    });
+    const { onCreated } = await renderForm();
+    fireEvent.change(nameField(), { target: { value: "notes" } });
+    expect(screen.queryByText(en.needName)).toBeNull();
+    await act(async () => {
+      fireEvent.click(submitBtn());
+    });
+    expect(calls[calls.length - 1]).toEqual({
+      method: "POST",
+      url: "/api/projects",
+      body: { name: "notes", repos: [] },
     });
     expect(onCreated).toHaveBeenCalledWith(created);
   });
