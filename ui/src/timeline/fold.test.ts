@@ -261,6 +261,94 @@ describe("foldEvents edge cases", () => {
     ]);
   });
 
+  describe("rate limit warnings", () => {
+    const warn = (
+      utilization?: string,
+      extra: Record<string, string> = {},
+      code = "rate_limit_warning",
+    ) => ({
+      code,
+      level: "warning" as const,
+      params: {
+        rateLimitType: "seven_day",
+        resetsAt: "1796986800",
+        ...(utilization === undefined ? {} : { utilization }),
+        ...extra,
+      },
+    });
+    // The seqs of the notices shown; the first notice has seq 1.
+    const shown = (notices: ReturnType<typeof warn>[]) =>
+      foldGrown(
+        notices.map((n, i) => mk("notice", n, { seq: i + 1 })),
+      ).items.map((i) => Number(i.key.replace("notice:", "")));
+    const used = (...values: string[]) => shown(values.map((u) => warn(u)));
+
+    it("shows the first, then one at 90% and one at 95%", () => {
+      expect(used("0.76", "0.77", "0.89")).toEqual([1]);
+      expect(
+        used("0.76", "0.77", "0.89", "0.90", "0.93", "0.95", "0.99"),
+      ).toEqual([1, 4, 6]);
+    });
+
+    it("shows no lower step after a higher one", () => {
+      expect(used("0.96", "0.97", "0.91", "0.5")).toEqual([1]);
+    });
+
+    it("shows another limit or reset time again", () => {
+      expect(
+        shown([
+          warn("0.76"),
+          warn("0.77", { rateLimitType: "five_hour" }),
+          warn("0.77", { resetsAt: "1797591600" }),
+          warn("0.78"),
+        ]),
+      ).toEqual([1, 2, 3]);
+    });
+
+    it("shows one without a readable utilization once", () => {
+      expect(shown([warn(), warn(), warn("x"), warn("Infinity")])).toEqual([1]);
+    });
+
+    it("shows none below 70%, and the next one above still", () => {
+      expect(used("0.26", "0.69", "0.76", "0.80")).toEqual([3]);
+    });
+
+    it("compares the rounded percent", () => {
+      expect(used("0.886", "0.896", "0.906")).toEqual([1, 2]);
+      expect(used("0.694", "0.695")).toEqual([2]);
+    });
+
+    it("shows every one without a reset time, from 70%", () => {
+      const open = (u?: string) => {
+        const { resetsAt: _, ...params } = warn(u).params;
+        return { ...warn(u), params };
+      };
+      const bare = { code: "rate_limit_warning", level: "warning" as const };
+      const f = foldGrown(
+        [open("0.76"), open("0.76"), open("0.5"), open(), bare, bare].map(
+          (n, i) => mk("notice", n, { seq: i + 1 }),
+        ),
+      );
+      expect(f.items.map((i) => i.key)).toEqual(
+        [1, 2, 4, 5, 6].map((seq) => `notice:${seq}`),
+      );
+    });
+
+    it("takes the surpassed threshold without a readable utilization", () => {
+      const at = (surpassedThreshold: string, u?: string) =>
+        warn(u, { surpassedThreshold });
+      expect(shown([at("0.75"), at("0.9"), at("0.95", "x")])).toEqual([
+        1, 2, 3,
+      ]);
+      expect(shown([at("0.5"), at("0.95", "0.76"), at("0.9")])).toEqual([2, 3]);
+    });
+
+    it("drops no rate_limited", () => {
+      const limited = warn("0.76", {}, "rate_limited");
+      expect(shown([warn("0.76"), limited, limited])).toEqual([1, 2, 3]);
+    });
+  });
+
   it("appends open blocks after the log, without finished ones", () => {
     const s: StreamState = {
       ...stateOf([

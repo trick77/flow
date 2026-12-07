@@ -467,7 +467,7 @@ no sentence depends on them. Codes in use:
 | `context_compacted` | info | sidecar | the CLI compacted the conversation (`trigger`, `preTokens`, `postTokens`) |
 | `context_compaction_failed` | warning | sidecar | a compaction failed (`error`) |
 | `rate_limited` | error / warning | sidecar | a rate limit refused a request or an assistant message failed on one (`rateLimitType`, `resetsAt`, `utilization` or `error`) |
-| `rate_limit_warning` | warning | sidecar | close to a rate limit (`rateLimitType`, `resetsAt`, `utilization`) |
+| `rate_limit_warning` | warning | sidecar | close to a rate limit (`rateLimitType`, `resetsAt`, `utilization`, `surpassedThreshold`); the UI shows, from 70%, the first per limit and reset time, then at 90% and 95% |
 | `api_retry` | warning | sidecar | the CLI retries a failed API call (`attempt`, `maxRetries`, `retryDelayMs`, `errorStatus`, `error`) |
 | `auth_required` | error | sidecar | Claude Code is not signed in or its credential was refused (`error`) |
 | `provider_error` | error | sidecar, host (OpenCode adapter) | any other assistant message error (Claude: `error`); a failed step or execution (OpenCode: `type`, `message`) |

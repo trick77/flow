@@ -1977,6 +1977,27 @@ describe("system messages and signals", () => {
     });
   });
 
+  it("[docs only] a rate limit warning carries the surpassed threshold, if any", () => {
+    const tr = translator();
+    const params = (info: {
+      utilization?: number;
+      surpassedThreshold?: number;
+    }) =>
+      (
+        valid(
+          tr.translate({
+            ...base,
+            type: "rate_limit_event",
+            rate_limit_info: { status: "allowed_warning", ...info },
+          }).drafts,
+        )[0].data as { params: unknown }
+      ).params;
+    expect(params({ surpassedThreshold: 0.75 })).toEqual({
+      surpassedThreshold: "0.75",
+    });
+    expect(params({ utilization: 0.9 })).toEqual({ utilization: "0.9" });
+  });
+
   it("[docs only] an allowed rate-limit status and an unknown subtype pass through", () => {
     const tr = translator();
     const out = valid([
