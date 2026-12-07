@@ -1835,7 +1835,7 @@ describe("Timeline: subagents and tasks across turns", () => {
       name: line("Worked for 5s", "2 steps", "2 running"),
     });
     const working = container.querySelector(".working") as HTMLElement;
-    expect(working).toHaveTextContent(/^Running in the background$/);
+    expect(working).toHaveTextContent(/^1 task runs in the background$/);
     expect(container.querySelector(".tl")?.lastElementChild).toBe(working);
     expect(indications()).toBe(1);
     fireEvent.click(earlier);

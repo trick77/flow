@@ -8,6 +8,7 @@ import {
   ChildStartedCard,
   FilesCard,
   UserMessage,
+  WorkingIndicator,
 } from "./Cards";
 import type {
   ChildReportedItem,
@@ -309,5 +310,21 @@ describe("ChildReportedCard", () => {
     expect(screen.getByText(en.timeline.reportOutcome.needs_user)).toHaveClass(
       "st-question",
     );
+  });
+});
+
+describe("WorkingIndicator", () => {
+  it("names how many background tasks run after the turn", () => {
+    const { rerender } = render(<WorkingIndicator late lateCount={1} />);
+    expect(screen.getByText("1 task runs in the background")).toBeVisible();
+    rerender(<WorkingIndicator late lateCount={3} />);
+    expect(screen.getByText("3 tasks run in the background")).toBeVisible();
+  });
+
+  it("falls back to the plain line without a count, and says working in a turn", () => {
+    const { rerender } = render(<WorkingIndicator late />);
+    expect(screen.getByText(en.timeline.workingLate)).toBeVisible();
+    rerender(<WorkingIndicator lateCount={2} />);
+    expect(screen.getByText(en.timeline.workingNow)).toBeVisible();
   });
 });

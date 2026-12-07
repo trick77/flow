@@ -27,6 +27,7 @@ function s(
     unseen: false,
     repos: [],
     branch: `flow/${id}`,
+    backgroundTasks: 0,
     lastActivityAt: at,
     createdAt: at,
     ...over,

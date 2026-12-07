@@ -19,18 +19,22 @@ import type {
   Provider,
   SessionRole,
 } from "../api/types.gen";
-import type { ContextUsage } from "../contract/events.gen";
+import type { ContextUsage, TurnOrigin } from "../contract/events.gen";
 import { formatCompact, formatNumber } from "../i18n/format";
 import { clear, show, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
+import type { BackgroundTask } from "../timeline/fold";
 import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { uploadAll, useAttachments, type FailedDraft } from "./attachments";
+import { BackgroundChip } from "./BackgroundChip";
 import "./composer.css";
 import { ComposerActions } from "./ComposerActions";
 import { contextMeter } from "./contextMeter";
 import { QueueBar, type Queued } from "./QueueBar";
 import { SessionPickers, type SettingsPatch } from "./SessionPickers";
+
+const noTasks: readonly BackgroundTask[] = [];
 
 // The context ring's radius and circumference in its 18x18 viewBox.
 const RING_R = 6.5;
@@ -69,6 +73,9 @@ export function Composer({
   questionId,
   shellRunning = false,
   context,
+  backgroundTasks = noTasks,
+  turnOpen = false,
+  turnOrigin,
   inputRef,
   onUpdated,
   onSend,
@@ -102,6 +109,12 @@ export function Composer({
   shellRunning?: boolean;
   // The session's context window, shown as a ring before the send button.
   context?: ContextUsage;
+  // The session's running background tasks: a chip left of the ring lists
+  // them. turnOpen: a turn of the session is open, turnOrigin who started it
+  // (OpenCode ignores a task's stop during the owner's turn).
+  backgroundTasks?: readonly BackgroundTask[];
+  turnOpen?: boolean;
+  turnOrigin?: TurnOrigin;
   inputRef?: Ref<HTMLTextAreaElement>;
   // A model, effort or mode change the server accepted.
   onUpdated?: (fields: SettingsPatch) => void;
@@ -491,6 +504,12 @@ export function Composer({
             }
           />
           <span className="grow" />
+          <BackgroundChip
+            sessionId={sessionId}
+            tasks={backgroundTasks}
+            turnOpen={turnOpen}
+            turnOrigin={turnOrigin}
+          />
           {meter && (
             <span
               className="ctx-ring"

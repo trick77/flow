@@ -78,6 +78,7 @@ function summary(over: Partial<SessionSummary>): SessionSummary {
     unseen: false,
     repos: ["scener"],
     branch: "feat/sidebar-width-pref",
+    backgroundTasks: 0,
     lastActivityAt: "2026-11-26T12:52:31Z",
     createdAt: "2026-11-26T12:49:00Z",
     ...over,
@@ -851,7 +852,11 @@ describe("App", () => {
       ].forEach((e) => es.emit("flow", e));
     });
     await batchWindow();
-    expect(screen.getByText(en.timeline.workingLate)).toBeVisible();
+    const late = "1 task runs in the background";
+    expect(screen.getByText(late)).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /^Background tasks:/ }),
+    ).toBeInTheDocument();
     // The agent process went with the sandbox; no event says so.
     act(() => {
       FakeEventSource.forUrl("/api/events")[0].emit("app", {
@@ -859,7 +864,10 @@ describe("App", () => {
         sandbox: { state: "stopped" },
       });
     });
-    expect(screen.queryByText(en.timeline.workingLate)).toBeNull();
+    expect(screen.queryByText(late)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Background tasks:/ }),
+    ).toBeNull();
     fireEvent.click(
       within(screen.getByTestId("turn:t1")).getByRole("button", {
         expanded: false,

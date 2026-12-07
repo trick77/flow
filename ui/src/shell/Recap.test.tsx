@@ -14,6 +14,7 @@ const session = (over: Partial<SessionSummary> = {}): SessionSummary => ({
   unseen: false,
   repos: [],
   branch: "b",
+  backgroundTasks: 0,
   lastActivityAt: "2026-12-05T08:00:00Z",
   createdAt: "2026-12-04T08:00:00Z",
   ...over,

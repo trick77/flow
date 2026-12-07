@@ -502,6 +502,7 @@ export function Timeline({
             thinking={folded.thinking}
             startedAt={folded.turnStartedAt}
             late={late}
+            lateCount={folded.backgroundTasks.length}
           />
         )}
       </div>

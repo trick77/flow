@@ -38,6 +38,7 @@ const s = (
   unseen: false,
   repos: [],
   branch: `branch-${id}`,
+  backgroundTasks: 0,
   lastActivityAt: "2026-11-25T10:00:00Z",
   createdAt: "2026-11-20T10:00:00Z",
   archivedAt,

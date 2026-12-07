@@ -1,0 +1,368 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+
+import { resources } from "../i18n/resources";
+import { json, routeFetch } from "../test/routeFetch";
+import type { BackgroundTask } from "../timeline/fold";
+import { BackgroundChip, STOP_PENDING_MS } from "./BackgroundChip";
+
+const en = resources.en.composer;
+const SEP = " · ";
+const INTERRUPT = "POST /api/sessions/s1/interrupt";
+const OUTPUT = "GET /api/sessions/s1/tasks/sh1/output";
+
+const shell: BackgroundTask = {
+  taskId: "sh1",
+  rowKey: "r1",
+  kind: "shell",
+  label: "Dev server for the preview",
+  command: "npm --prefix ui run dev",
+  startedAt: "2026-12-07T10:00:00Z",
+  hasOutput: true,
+  provider: "claude",
+};
+const review: BackgroundTask = {
+  taskId: "wf1",
+  rowKey: "r2",
+  kind: "workflow",
+  label: "review-changes",
+  startedAt: "2026-12-07T10:10:00Z",
+  activity: { tool: "Read", text: "backend/internal/eventlog/reader.go" },
+  toolUses: 14,
+  hasOutput: false,
+  provider: "claude",
+};
+const second: BackgroundTask = {
+  ...review,
+  taskId: "wf2",
+  rowKey: "r3",
+  label: "lint",
+  activity: undefined,
+  toolUses: undefined,
+};
+const job: BackgroundTask = {
+  taskId: "oc1",
+  rowKey: "r4",
+  kind: "job",
+  label: "opencode job",
+  hasOutput: false,
+  provider: "opencode",
+};
+
+const chip = () => screen.getByRole("button", { name: /^Background tasks:/ });
+
+function open() {
+  fireEvent.click(chip());
+  return screen.getByRole("dialog");
+}
+
+describe("BackgroundChip", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-07T10:12:05Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows nothing while no task runs", () => {
+    const { container } = render(
+      <BackgroundChip sessionId="s1" tasks={[]} turnOpen={false} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("names the tasks by kind and opens their list", () => {
+    render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[shell, review, second]}
+        turnOpen={false}
+      />,
+    );
+    const summary = `1 shell${SEP}2 workflows`;
+    expect(chip()).toHaveAccessibleName(`Background tasks: ${summary}`);
+    // The number alone is for phones (CSS shows one or the other).
+    expect(chip().textContent).toBe(`${summary}3`);
+    expect(chip()).toHaveAttribute("aria-expanded", "false");
+    expect(chip()).toHaveAttribute("aria-haspopup", "dialog");
+
+    const pop = open();
+    expect(chip()).toHaveAttribute("aria-expanded", "true");
+    expect(pop).toHaveTextContent("3 running in the background");
+    const rows = within(pop).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent("ShellDev server for the preview");
+    expect(rows[0]).toHaveTextContent("npm --prefix ui run dev");
+    expect(rows[0]).toHaveTextContent("12m 05s");
+    expect(rows[1]).toHaveTextContent("Workflowreview-changes");
+    expect(rows[1]).toHaveTextContent("Read");
+    expect(rows[1]).toHaveTextContent("backend/internal/eventlog/reader.go");
+    expect(rows[1]).toHaveTextContent("· 14 tool uses");
+    expect(rows[1]).toHaveTextContent("2m 05s");
+  });
+
+  it("stops one task, and all of them one by one", async () => {
+    const calls = routeFetch({ [INTERRUPT]: json(204) });
+    render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[shell, review]}
+        turnOpen={false}
+      />,
+    );
+    const pop = open();
+    const stop = within(pop).getByRole("button", {
+      name: "Stop review-changes",
+    });
+    await act(async () => fireEvent.click(stop));
+    expect(calls.map((c) => c.body)).toEqual([{ taskId: "wf1" }]);
+    expect(stop).toBeDisabled();
+
+    await act(async () =>
+      fireEvent.click(
+        within(pop).getByRole("button", { name: en.bgStopAllAria }),
+      ),
+    );
+    // The one already stopping is not asked again.
+    expect(calls.map((c) => c.body)).toEqual([
+      { taskId: "wf1" },
+      { taskId: "sh1" },
+    ]);
+  });
+
+  it("shows a failed stop and lets it be tried again", async () => {
+    routeFetch({ [INTERRUPT]: json(503, { code: "sandbox_unavailable" }) });
+    render(<BackgroundChip sessionId="s1" tasks={[shell]} turnOpen={false} />);
+    const pop = open();
+    const stop = within(pop).getByRole("button", {
+      name: "Stop Dev server for the preview",
+    });
+    await act(async () => fireEvent.click(stop));
+    expect(within(pop).getByRole("alert")).toHaveTextContent(
+      resources.en.errors.sandbox_unavailable,
+    );
+    expect(stop).toBeEnabled();
+  });
+
+  it("offers no stop for an OpenCode task while a turn is open", async () => {
+    const calls = routeFetch({ [INTERRUPT]: json(204) });
+    const { rerender } = render(
+      <BackgroundChip sessionId="s1" tasks={[job]} turnOpen />,
+    );
+    let pop = open();
+    expect(within(pop).queryByRole("button", { name: /^Stop/ })).toBeNull();
+    expect(
+      within(pop).queryByRole("button", { name: en.bgStopAllAria }),
+    ).toBeNull();
+
+    rerender(<BackgroundChip sessionId="s1" tasks={[job, shell]} turnOpen />);
+    pop = screen.getByRole("dialog");
+    await act(async () =>
+      fireEvent.click(
+        within(pop).getByRole("button", { name: en.bgStopAllAria }),
+      ),
+    );
+    expect(calls.map((c) => c.body)).toEqual([{ taskId: "sh1" }]);
+
+    rerender(<BackgroundChip sessionId="s1" tasks={[job]} turnOpen={false} />);
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Stop opencode job",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("stops an OpenCode task while only a turn the agent began is open", async () => {
+    const calls = routeFetch({ [INTERRUPT]: json(204) });
+    render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[job, shell]}
+        turnOpen
+        turnOrigin="provider"
+      />,
+    );
+    const pop = open();
+    expect(
+      within(pop).getByRole("button", { name: "Stop opencode job" }),
+    ).toBeInTheDocument();
+    await act(async () =>
+      fireEvent.click(
+        within(pop).getByRole("button", { name: en.bgStopAllAria }),
+      ),
+    );
+    expect(calls.map((c) => c.body)).toEqual([
+      { taskId: "oc1" },
+      { taskId: "sh1" },
+    ]);
+  });
+
+  it("forgets a stop once its task left the list", async () => {
+    routeFetch({ [INTERRUPT]: json(204) });
+    const { rerender } = render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[shell, review]}
+        turnOpen={false}
+      />,
+    );
+    const pop = open();
+    const stop = () =>
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Stop review-changes",
+      });
+    await act(async () => fireEvent.click(stop()));
+    expect(stop()).toBeDisabled();
+    rerender(
+      <BackgroundChip sessionId="s1" tasks={[shell]} turnOpen={false} />,
+    );
+    expect(within(pop).getAllByRole("listitem")).toHaveLength(1);
+    // The same id listed again (a new run) has a live stop.
+    rerender(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[shell, review]}
+        turnOpen={false}
+      />,
+    );
+    expect(stop()).toBeEnabled();
+  });
+
+  it("lets a stop the provider did not carry out be tried again after a while", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-07T10:12:05Z"));
+    const calls = routeFetch({ [INTERRUPT]: json(204) });
+    render(<BackgroundChip sessionId="s1" tasks={[review]} turnOpen={false} />);
+    open();
+    const stop = () =>
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Stop review-changes",
+      });
+    await act(async () => {
+      fireEvent.click(stop());
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(stop()).toBeDisabled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STOP_PENDING_MS - 1);
+    });
+    expect(stop()).toBeDisabled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(stop()).toBeEnabled();
+    await act(async () => fireEvent.click(stop()));
+    expect(calls).toHaveLength(2);
+  });
+
+  it("closes on Escape, back to the chip, and on a click outside", () => {
+    render(
+      <div>
+        <button type="button">outside</button>
+        <BackgroundChip sessionId="s1" tasks={[shell]} turnOpen={false} />
+      </div>,
+    );
+    const pop = open();
+    fireEvent.keyDown(within(pop).getAllByRole("button")[0], {
+      key: "Escape",
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(chip()).toHaveFocus();
+
+    open();
+    fireEvent.mouseDown(screen.getByRole("button", { name: "outside" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("goes away with the last task", () => {
+    const { rerender, container } = render(
+      <BackgroundChip sessionId="s1" tasks={[review]} turnOpen={false} />,
+    );
+    open();
+    rerender(<BackgroundChip sessionId="s1" tasks={[]} turnOpen={false} />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(
+      <BackgroundChip sessionId="s1" tasks={[review]} turnOpen={false} />,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens a shell's output and goes back to the list", async () => {
+    routeFetch({
+      [OUTPUT]: json(200, {
+        data: btoa("ready on :5173\n"),
+        offset: 0,
+        size: 15,
+        truncated: false,
+      }),
+    });
+    render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[shell, review]}
+        turnOpen={false}
+      />,
+    );
+    const pop = open();
+    // A workflow has no output to open: its stop is its one button.
+    const workflowRow = within(pop).getAllByRole("listitem")[1];
+    expect(
+      within(workflowRow)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Stop review-changes"]);
+    await act(async () =>
+      fireEvent.click(
+        within(pop).getByRole("button", {
+          name: /Dev server for the preview.*npm/,
+        }),
+      ),
+    );
+    const back = within(pop).getByRole("button", { name: en.bgBack });
+    expect(back).toHaveFocus();
+    expect(
+      within(pop).getByLabelText("Output of Dev server for the preview"),
+    ).toHaveTextContent("ready on :5173");
+    expect(
+      within(pop).getByRole("button", {
+        name: "Stop Dev server for the preview",
+      }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(back);
+    expect(within(pop).getAllByRole("listitem")).toHaveLength(2);
+    expect(
+      within(pop).getByRole("button", {
+        name: /Dev server for the preview.*npm/,
+      }),
+    ).toHaveFocus();
+  });
+
+  it("keeps an open output when its task ends last, saying it ended", async () => {
+    routeFetch({
+      [OUTPUT]: json(200, {
+        data: btoa("bye\n"),
+        offset: 0,
+        size: 4,
+        truncated: false,
+      }),
+    });
+    const { rerender } = render(
+      <BackgroundChip sessionId="s1" tasks={[shell]} turnOpen={false} />,
+    );
+    const pop = open();
+    await act(async () =>
+      fireEvent.click(
+        within(pop).getByRole("button", {
+          name: /Dev server for the preview.*npm/,
+        }),
+      ),
+    );
+    rerender(<BackgroundChip sessionId="s1" tasks={[]} turnOpen={false} />);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Background tasks:/ }),
+    ).toBeNull();
+  });
+});

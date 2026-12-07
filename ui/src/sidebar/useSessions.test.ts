@@ -16,6 +16,7 @@ const s = (id: string): SessionSummary => ({
   unseen: false,
   repos: [],
   branch: "b",
+  backgroundTasks: 0,
   lastActivityAt: "2026-11-26T10:00:00Z",
   createdAt: "2026-11-26T10:00:00Z",
 });

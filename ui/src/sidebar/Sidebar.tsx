@@ -266,6 +266,22 @@ function SessionRow({
               <Icon name="clock" />
             </span>
           )}
+          {session.backgroundTasks > 0 && (
+            <span
+              className="s-bg"
+              role="img"
+              aria-label={t("backgroundTasks", {
+                count: session.backgroundTasks,
+                n: formatNumber(session.backgroundTasks),
+              })}
+              title={t("backgroundTasks", {
+                count: session.backgroundTasks,
+                n: formatNumber(session.backgroundTasks),
+              })}
+            >
+              <Icon name="background" />
+            </span>
+          )}
         </span>
         <span className="s-right">
           <AgentPill provider={session.provider} role={session.role} />

@@ -602,6 +602,25 @@ button.sb-prow:hover {
   color: var(--color-muted-2);
 }
 
+/* The spinning ring of a session whose background tasks still run: the
+   clock's slot, a step brighter. */
+.s-branch .s-bg {
+  display: inline-flex;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+.s-branch .s-bg svg.i {
+  width: 13px;
+  height: 13px;
+  color: var(--color-muted);
+  animation: spin 2.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .s-branch .s-bg svg.i {
+    animation: none;
+  }
+}
+
 /* The search palette: centred over the app, its list as tall as its
    content up to 60% of the viewport, the height change animated. */
 .pal-scrim {

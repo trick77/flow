@@ -42,6 +42,7 @@ const s = (over: Partial<SessionSummary>): SessionSummary => ({
   unseen: false,
   repos: ["a"],
   branch: "b",
+  backgroundTasks: 0,
   lastActivityAt: ago(1),
   createdAt: ago(9000),
   ...over,
@@ -141,6 +142,30 @@ describe("Sidebar", () => {
       "data-session",
       "b1",
     );
+  });
+
+  it("shows a ring on sessions whose background tasks run, status untouched", () => {
+    renderSidebar({
+      sessions: sessions.map((x) =>
+        x.id === "seen"
+          ? { ...x, backgroundTasks: 2 }
+          : x.id === "new"
+            ? { ...x, backgroundTasks: 1 }
+            : x,
+      ),
+    });
+    const two = screen.getByRole("img", { name: "2 background tasks run" });
+    expect(two).toHaveAttribute("title", "2 background tasks run");
+    expect(two).toHaveTextContent("");
+    const row = two.closest("[data-session]") as HTMLElement;
+    expect(row).toHaveAttribute("data-session", "seen");
+    expect(row).not.toHaveTextContent(en.statusWorking);
+    expect(
+      screen.getByRole("img", { name: "1 background task runs" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("img", { name: /background task/ }),
+    ).toHaveLength(2);
   });
 
   it("keeps a seen failed session's status word and colour; only the bold title goes", () => {

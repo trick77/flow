@@ -272,21 +272,32 @@ export function NoticeRow({ item }: { item: NoticeItem }) {
 // WorkingIndicator: bouncing dots, the turn's clock and what the open tool
 // does, or, while the agent thinks, "Thinking". The turn's one live
 // indication whenever its latest group is not the last item (a text, a card
-// below it). late: no turn runs, a background task of an earlier turn does.
+// below it). late: no turn runs, a background task of an earlier turn does;
+// lateCount: how many background tasks run, named when known.
 export function WorkingIndicator({
   tool,
   thinking,
   startedAt,
   late = false,
+  lateCount = 0,
 }: {
   tool?: ToolRow;
   thinking?: Thinking;
   startedAt?: string;
   late?: boolean;
+  lateCount?: number;
 }) {
   const { t } = useTranslation("timeline");
   const verb = useToolVerb();
   const showThinking = thinking !== undefined && tool === undefined;
+  const idle = !late
+    ? t("workingNow")
+    : lateCount > 0
+      ? t("workingLateCount", {
+          count: lateCount,
+          n: formatNumber(lateCount),
+        })
+      : t("workingLate");
   return (
     <div className="working">
       <WorkingDots />
@@ -297,9 +308,7 @@ export function WorkingIndicator({
             {showThinking && t("separator")}
           </>
         )}
-        {showThinking
-          ? t("thinkingNow")
-          : startedAt === undefined && t(late ? "workingLate" : "workingNow")}
+        {showThinking ? t("thinkingNow") : startedAt === undefined && idle}
         {tool && (
           <>
             {t("separator")}
