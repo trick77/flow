@@ -30,10 +30,12 @@ const (
 	// shellDrainWait bounds the wait for the rest of the output once a stop killed the group, or once the processes
 	// a detached command left ended.
 	shellDrainWait = time.Second
-	// shellSettle bounds how long a drain reads on to empty a detached command's pipe before its first row: a process
-	// it left in the background may keep writing faster than the drain reads. shellPipe is the most a pipe holds
-	// (Linux and macOS default): a drain that read that much has all the command wrote before it exited.
+	// shellSettle bounds how long a detached command's first row waits for more output once its pipes were emptied,
+	// and how long a drain reads on to empty a pipe: a process the command left in the background may keep writing.
+	// shellQuiet without new output ends the wait sooner. shellPipe is the most a pipe holds (Linux and macOS
+	// default): a drain that read that much has all the command wrote before it exited.
 	shellSettle = 200 * time.Millisecond
+	shellQuiet  = 20 * time.Millisecond
 	shellPipe   = 64 << 10
 	// shellPath runs every user command; SHELL says the same to what it starts.
 	shellPath = "/bin/bash"
@@ -478,7 +480,8 @@ type shellOutput struct {
 	rOut, rErr     *os.File
 	wOut, wErr     *os.File
 	drained        chan struct{} // closed once both drains returned
-	// outEmpty and errEmpty get a token when that stream's drain emptied its pipe for settle, or returned.
+	// outEmpty and errEmpty get a token when that stream's drain emptied its pipe for settle, and are closed when the
+	// drain returned. Only the drain sends on them.
 	outEmpty, errEmpty chan struct{}
 }
 
@@ -511,7 +514,7 @@ func (o *shellOutput) started() {
 	wg.Add(2)
 	drain := func(dst *headTail, src *os.File, empty chan struct{}) {
 		defer wg.Done()
-		defer signalEmpty(empty) // at EOF the pipe stays empty
+		defer close(empty) // at EOF the pipe stays empty
 		buf := make([]byte, 32*1024)
 		for {
 			n, err := src.Read(buf)
@@ -547,11 +550,34 @@ func (o *shellOutput) collect(res *shellResult) {
 	res.truncated = outCut || errCut
 }
 
-// settle waits until the drains have copied what the exited command left in the pipes: an expired read deadline
-// wakes each drain, which then empties its pipe (emptyPipe) and says so; one at EOF has said so already. Without it
-// the tail the command printed last can still sit in the pipe when its first row is taken. The wait has no limit of
-// its own, as a busy machine may run a drain late; emptyPipe never blocks and is bounded.
+// settle waits until the drains have copied what the exited command left in the pipes, and what a helper that
+// outlives the shell by a moment (`make > >(tee build.log) 2>&1`) still writes: it empties the pipes every shellQuiet
+// until a round brought nothing new, both streams ended, or shellSettle passed. That limit starts once the pipes were
+// emptied first: a drain that a busy machine runs late does not use it up.
 func (o *shellOutput) settle() {
+	o.emptyPipes()
+	end := time.Now().Add(shellSettle)
+	for {
+		seen := o.written()
+		select {
+		case <-o.drained:
+			return
+		case <-time.After(shellQuiet):
+		}
+		o.emptyPipes()
+		if o.written() == seen || !time.Now().Before(end) {
+			return
+		}
+	}
+}
+
+// written is how many bytes the drains have read so far.
+func (o *shellOutput) written() int64 { return o.stdout.written() + o.stderr.written() }
+
+// emptyPipes waits until the drains have copied what is in the pipes: an expired read deadline wakes each drain, which
+// then empties its pipe (emptyPipe) and says so; one at EOF has closed its channel. The wait has no limit of its own,
+// as a busy machine may run a drain late; emptyPipe never blocks and is bounded.
+func (o *shellOutput) emptyPipes() {
 	now := time.Now()
 	if o.rOut.SetReadDeadline(now) == nil {
 		<-o.outEmpty
@@ -639,12 +665,21 @@ type headTail struct {
 	head []byte
 	tail []byte
 	cut  bool
+	n    int64 // bytes written, dropped ones included
+}
+
+// written is how many bytes were written, dropped ones included: the capped buffers alone do not show growth.
+func (w *headTail) written() int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.n
 }
 
 func (w *headTail) Write(b []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	n := len(b)
+	w.n += int64(n)
 	if room := w.max - len(w.head); room > 0 {
 		k := min(room, len(b))
 		w.head = append(w.head, b[:k]...)

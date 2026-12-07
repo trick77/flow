@@ -190,13 +190,17 @@ func TestReader_seeksAndFollows(t *testing.T) {
 	defer cancel()
 	wake := make(chan struct{}, 1)
 	var seen []int64
+	caught := make(chan int64, 1)
 	done := make(chan error, 1)
 	go func() {
 		done <- r.Follow(ctx, 598, wake, func(e event.Event) bool {
 			seen = append(seen, e.Seq)
 			return e.Seq < 602
-		}, nil)
+		}, func(last int64) { caught <- last })
 	}()
+	if last := waittest.Recv(t, "Follow caught up", caught); last != 600 {
+		t.Errorf("caughtUp(%d), want 600", last)
+	}
 	_, _ = w.Append(ev(t, event.KindSessionStatus, event.SessionStatusChanged{Status: "done"}))
 	wake <- struct{}{}
 	_, _ = w.Append(ev(t, event.KindSessionStatus, event.SessionStatusChanged{Status: "done"}))

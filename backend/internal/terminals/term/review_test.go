@@ -81,6 +81,17 @@ func TestClosingAStuckClientWakesThePump(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Registered before Attach returned, and the only client so far: the server's side of the stuck one.
+	var entry *client
+	srv.mu.Lock()
+	attached := len(srv.clients)
+	for c := range srv.clients {
+		entry = c
+	}
+	srv.mu.Unlock()
+	if attached != 1 {
+		t.Fatalf("%d clients after one attach", attached)
+	}
 	fast, err := Attach(ctx, sock, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -116,19 +127,11 @@ func TestClosingAStuckClientWakesThePump(t *testing.T) {
 		_, _ = sh.outW.Write([]byte("END"))
 		close(emitted)
 	}()
-	// A client at its queue's bound: the pump now waits for the stuck one.
-	waittest.For(t, "a client at its queue's bound", func() bool {
-		srv.mu.Lock()
-		defer srv.mu.Unlock()
-		for c := range srv.clients {
-			c.mu.Lock()
-			full := len(c.out) == cap(c.out) || c.queued > maxQueued-chunk
-			c.mu.Unlock()
-			if full {
-				return true
-			}
-		}
-		return false
+	// The stuck client at its queue's bound: the pump now waits for it.
+	waittest.For(t, "the stuck client at its queue's bound", func() bool {
+		entry.mu.Lock()
+		defer entry.mu.Unlock()
+		return len(entry.out) == cap(entry.out) || entry.queued > maxQueued-chunk
 	})
 	start := time.Now()
 	_ = stuck.Close()

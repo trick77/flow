@@ -554,6 +554,10 @@ func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 
 // A job that ends right after it started is seen at the fast interval, not after a full setupPoll.
 func TestWaitJob_fastJobNoFullPoll(t *testing.T) {
+	// A full setupPoll is far beyond the bound below.
+	old, oldFast := setupPoll, setupPollFastFor
+	setupPoll, setupPollFastFor = time.Minute, time.Minute // a job started late is still polled fast
+	t.Cleanup(func() { setupPoll, setupPollFastFor = old, oldFast })
 	r := newRig(t)
 	r.d.fake.HoldJobs = true
 	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
@@ -572,7 +576,7 @@ func TestWaitJob_fastJobNoFullPoll(t *testing.T) {
 	}()
 	finishWhenStarted(t, r, spec.ID)
 	w := waittest.Recv(t, "waitJob returned", out)
-	if w.err != nil || !w.st.Done || w.took >= 10*time.Second || w.took >= setupPoll {
+	if w.err != nil || !w.st.Done || w.took >= 10*time.Second {
 		t.Errorf("wait: %+v, %v, took %v", w.st, w.err, w.took)
 	}
 }
