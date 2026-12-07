@@ -356,6 +356,18 @@ func TestChildCreate_repos(t *testing.T) {
 		Repos: []string{"nope"}}), apitypes.ErrorCodeInvalidRequest)
 }
 
+// A caller without a repository starts sessions without one.
+func TestChildCreate_noRepos(t *testing.T) {
+	r, par := childRig(t, strings.Replace(parentAuto, `["r1"]`, `[]`, 1))
+	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+	if child.ParentID == nil || *child.ParentID != par || child.Branch != "" {
+		t.Errorf("child row %+v", child)
+	}
+	if wts, err := r.svc.Store.Worktrees(t.Context(), child.ID); err != nil || len(wts) != 0 {
+		t.Errorf("worktrees %+v %v", wts, err)
+	}
+}
+
 // A message to a started session is queued in its log with the parent as origin under the request's id; an archived
 // session takes none.
 func TestChildSend(t *testing.T) {

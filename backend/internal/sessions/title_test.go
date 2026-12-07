@@ -112,6 +112,25 @@ func TestHelperTitle_replacesTheDerivedTitle(t *testing.T) {
 	}
 }
 
+// A session without a repository takes the helper's title; it has no branch to rename.
+func TestHelperTitle_noRepos(t *testing.T) {
+	r := newRig(t)
+	r.svc.Titles = &fakeTitler{title: "Fix login", ok: true}
+	s, err := r.svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude", Model: "m", Mode: "ask",
+		Message: &apitypes.MessageCreate{ClientID: "c1", Text: "the login is broken"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.svc.titling.Wait()
+	se, err := r.svc.Store.Get(t.Context(), s.Summary.ID)
+	if err != nil || se.Title != "Fix login" || se.TitlePending || se.Branch != "" {
+		t.Errorf("row %+v %v", se, err)
+	}
+	if got := r.sb.api.Renames(); len(got) != 0 {
+		t.Errorf("renames %+v", got)
+	}
+}
+
 // A later session named like a renamed branch takes the next name: flowd would meet that branch in use.
 func TestHelperTitle_renamedBranchTakesTheName(t *testing.T) {
 	r := newRig(t)
