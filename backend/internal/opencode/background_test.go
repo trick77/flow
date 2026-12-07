@@ -51,13 +51,10 @@ func TestJobReportsBackgroundCount(t *testing.T) {
 	exit := 0
 	f.push(shellResult(f, "msg_result", shellJob, "completed", &exit))
 	ended := r.waitJobReports(event.KindTaskEnded, 1)
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if got, _ = backgroundCounts(t, r.events()); len(got) == 2 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitFor(t, "the background count to drop", func() bool {
+		got, _ = backgroundCounts(t, r.events())
+		return len(got) >= 2
+	})
 	got, seqs = backgroundCounts(t, r.events())
 	if !slices.Equal(got, []int{1, 0}) || seqs[1] < ended[0].ev.Seq {
 		t.Errorf("session.background %v at %v, want 1 then 0 after the task.ended at %d", got, seqs, ended[0].ev.Seq)
