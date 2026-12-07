@@ -39,20 +39,37 @@ var anchoredVolumes = []string{layout.WorkVolume, layout.HomeVolume}
 func (s *Supervisor) volumeOf(p string) (vol, rel string, ok bool) {
 	for _, v := range anchoredVolumes {
 		vol := s.p(v)
-		r, err := filepath.Rel(vol, p)
-		if err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-			continue
+		if rel, ok := relBelow(vol, p); ok {
+			return vol, rel, true
 		}
-		return vol, filepath.ToSlash(r), true
 	}
 	return "", "", false
+}
+
+// relBelow is p relative to vol (slash form); ok is false for a path not below vol, or vol itself.
+func relBelow(vol, p string) (rel string, ok bool) {
+	r, err := filepath.Rel(vol, p)
+	if err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(r), true
 }
 
 // anchor opens the directory holding p as an *os.Root, no link followed below p's volume, and returns p's last name
 // in it; ok is false (no root, no error) for a path below no volume, or the volume itself. The caller closes root.
 // A link among p's parents fails with an error naming the parent (errPlantedPath).
 func (s *Supervisor) anchor(p string) (root *os.Root, name string, ok bool, err error) {
-	vol, rel, ok := s.volumeOf(p)
+	vol, _, ok := s.volumeOf(p)
+	if !ok {
+		return nil, "", false, nil
+	}
+	return anchorBelow(vol, p)
+}
+
+// anchorBelow is anchor for the one volume vol: ok is false (no root, no error) for a path not below vol, or vol
+// itself.
+func anchorBelow(vol, p string) (root *os.Root, name string, ok bool, err error) {
+	rel, ok := relBelow(vol, p)
 	if !ok {
 		return nil, "", false, nil
 	}
@@ -115,9 +132,16 @@ func (s *Supervisor) writeAnchored(p, content string, mode fs.FileMode, uid, gid
 		return err
 	}
 	defer func() { _ = root.Close() }()
+	return writeInRoot(root, name, content, mode, uid, gid)
+}
+
+// writeInRoot writes content to name in root: a new file (O_EXCL) beside it, its mode and owner (uid >= 0) set
+// through the descriptor, renamed over name, so a link or hard link at name is replaced, never written through.
+func writeInRoot(root *os.Root, name, content string, mode fs.FileMode, uid, gid int) error {
 	var (
 		f   *os.File
 		tmp string
+		err error
 	)
 	for range 10 {
 		tmp = ".tmp-" + rand.Text()

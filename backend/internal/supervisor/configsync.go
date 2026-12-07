@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -70,8 +71,8 @@ func (s *Supervisor) startConfigSync(ctx context.Context, j flowdproto.JobSpec) 
 			argv := append([]string{s.o.Exe, "job", "--kind", string(flowdproto.JobConfigSync), "--id", j.ID},
 				repoArgs...)
 			return append(argv, "--dir", s.p(layout.AgentConfig), "--memory", s.p(layout.ClaudeMemory),
-				"--log", s.p(layout.JobLog(j.ID)), "--result", s.p(layout.JobResult(j.ID)), "--env-file", envFile,
-				"--timeout", timeout.String())
+				"--home", s.p(layout.HomeVolume), "--log", s.p(layout.JobLog(j.ID)),
+				"--result", s.p(layout.JobResult(j.ID)), "--env-file", envFile, "--timeout", timeout.String())
 		}
 		return argv, nil, nil
 	})
@@ -190,7 +191,7 @@ func (c *configSync) run(ctx context.Context, r *jobResult) step {
 		return e.gitFailure()
 	}
 	r.Commit, r.Files = head, strings.Count(files, "\x00")
-	link, err := linkMemory(c.a.dir, c.a.memory)
+	link, err := linkMemory(c.a.dir, c.a.home, c.a.memory)
 	if err != nil {
 		c.w.note(fmt.Sprintf("[flow] Claude Code's memory %s could not be written: %v", c.a.memory, err))
 		return step{code: syncFailed}
@@ -209,7 +210,7 @@ func (c *configSync) run(ctx context.Context, r *jobResult) step {
 // unlink is a sync without a config repository: no git, the checkout left as it is, only a memory file the sync
 // wrote removed.
 func (c *configSync) unlink() step {
-	link, err := linkMemory("", c.a.memory)
+	link, err := linkMemory("", c.a.home, c.a.memory)
 	if err != nil {
 		c.w.note(fmt.Sprintf("[flow] Claude Code's memory %s could not be removed: %v", c.a.memory, err))
 		return step{code: syncFailed}
@@ -405,8 +406,9 @@ const (
 // linkMemory points Claude Code's user memory at the checkout's layout.AgentConfigEntry (memoryLink) when the
 // checkout dir has one as a regular file, and removes a memory file it wrote when it has none (or dir is "": no
 // config repository); a memory file without memoryMarker as its first line (or not a regular file) is never touched.
-// The file is the agent's, 0600, written atomically (a new file renamed over the name, never through a link at it).
-func linkMemory(dir, memory string) (string, error) {
+// The memory's parent is anchored below home (no link followed there); the file is acted on through it by its last
+// name only: the agent's, 0600, written atomically (a new file renamed over the name, never through a link at it).
+func linkMemory(dir, home, memory string) (string, error) {
 	entry := false
 	if dir != "" {
 		fi, err := os.Lstat(filepath.Join(dir, layout.AgentConfigEntry))
@@ -415,7 +417,18 @@ func linkMemory(dir, memory string) (string, error) {
 		}
 		entry = err == nil && fi.Mode().IsRegular()
 	}
-	content, exists, err := readMemory(memory)
+	root, name, ok, err := anchorBelow(home, memory)
+	switch {
+	case !ok:
+		return "", fmt.Errorf("%s lies not below %s", memory, home)
+	case !entry && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, errPlantedPath)):
+		// Only a removal is due: a planted directory holds no memory file of the sync's.
+		return memoryAbsent, nil
+	case err != nil:
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	content, exists, err := readMemory(root, name)
 	if err != nil {
 		return "", err
 	}
@@ -424,7 +437,7 @@ func linkMemory(dir, memory string) (string, error) {
 	case exists && !marked:
 		return memoryOwn, nil
 	case !entry && marked:
-		if err := os.Remove(memory); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
 		return memoryRemoved, nil
@@ -437,20 +450,21 @@ func linkMemory(dir, memory string) (string, error) {
 	if asRoot() {
 		uid, gid = layout.AgentUID, layout.AgentGID
 	}
-	if err := writeOwnedFile(memory, memoryLink(), 0o600, uid, gid); err != nil {
+	if err := writeInRoot(root, name, memoryLink(), 0o600, uid, gid); err != nil {
 		return "", err
 	}
 	return memoryWritten, nil
 }
 
-// readMemory reads the memory file's start (enough to know whether the config sync wrote it), never through a link
-// and never blocking on a FIFO; anything but a regular file exists with no content.
-func readMemory(memory string) (content string, exists bool, err error) {
-	f, err := os.OpenFile(memory, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // layout path
+// readMemory reads the start of the memory file name in its anchored parent dir (enough to know whether the config
+// sync wrote it), never through a link and never blocking on a FIFO; anything but a regular file (a link, a socket)
+// exists with no content.
+func readMemory(dir *os.Root, name string) (content string, exists bool, err error) {
+	f, err := openLeafNoFollow(dir, name, os.O_RDONLY|syscall.O_NONBLOCK)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return "", false, nil
-	case errors.Is(err, syscall.ELOOP):
+	case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.ENXIO), errors.Is(err, syscall.EOPNOTSUPP):
 		return "", true, nil
 	case err != nil:
 		return "", false, err

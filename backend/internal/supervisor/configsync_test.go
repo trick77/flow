@@ -255,8 +255,119 @@ func TestConfigSync_memoryLink(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "target")
 	_ = os.WriteFile(target, []byte(memoryMarker+"\nx\n"), 0o600)
 	_ = os.Symlink(target, r2.memory())
-	if link, err := linkMemory(r2.checkout(), r2.memory()); err != nil || link != memoryOwn {
+	if link, err := linkMemory(r2.checkout(), filepath.Join(r2.root, layout.HomeVolume), r2.memory()); err != nil ||
+		link != memoryOwn {
 		t.Errorf("link at the memory: %s, %v", link, err)
+	}
+}
+
+// memoryHome is a home volume with the memory's directory and a checkout, with or without the entry.
+func memoryHome(t *testing.T, entry bool) (home, checkout, memory string) {
+	t.Helper()
+	home = t.TempDir()
+	memory = filepath.Join(home, "claude", "CLAUDE.md")
+	checkout = filepath.Join(home, "agent-config")
+	for _, d := range []string{filepath.Dir(memory), checkout} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entry {
+		if err := os.WriteFile(filepath.Join(checkout, layout.AgentConfigEntry), []byte("# rules\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home, checkout, memory
+}
+
+// linkMemory's outcomes through the anchored parent: written, up to date, own, removed, absent (also with no
+// parent at all).
+func TestLinkMemory_outcomes(t *testing.T) {
+	t.Parallel()
+	home, checkout, memory := memoryHome(t, true)
+	for _, want := range []string{memoryWritten, memoryCurrent} {
+		if link, err := linkMemory(checkout, home, memory); err != nil || link != want {
+			t.Fatalf("link %s, %v; want %s", link, err, want)
+		}
+	}
+	if got := readFile(t, memory); got != memoryLink() {
+		t.Errorf("memory %q", got)
+	}
+	if fi, err := os.Lstat(memory); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("memory mode %v, %v", fi, err)
+	}
+	if link, err := linkMemory("", home, memory); err != nil || link != memoryRemoved {
+		t.Errorf("unlink %s, %v", link, err)
+	}
+	if _, err := os.Lstat(memory); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("marked memory stayed: %v", err)
+	}
+	if link, err := linkMemory("", home, memory); err != nil || link != memoryAbsent {
+		t.Errorf("unlink again %s, %v", link, err)
+	}
+	own := "# mine\n"
+	_ = os.WriteFile(memory, []byte(own), 0o600)
+	if link, err := linkMemory(checkout, home, memory); err != nil || link != memoryOwn {
+		t.Errorf("own %s, %v", link, err)
+	}
+	if got := readFile(t, memory); got != own {
+		t.Errorf("own memory touched: %q", got)
+	}
+
+	// No memory directory at all: nothing to write is absent, something to write fails.
+	bare := t.TempDir()
+	if link, err := linkMemory("", bare, filepath.Join(bare, "claude", "CLAUDE.md")); err != nil ||
+		link != memoryAbsent {
+		t.Errorf("no parent, unlink: %s, %v", link, err)
+	}
+	if _, err := linkMemory(checkout, bare, filepath.Join(bare, "claude", "CLAUDE.md")); err == nil {
+		t.Error("no parent, write: no error")
+	}
+
+	// A memory not below home is refused.
+	if _, err := linkMemory(checkout, home, filepath.Join(t.TempDir(), "CLAUDE.md")); err == nil {
+		t.Error("memory outside home: no error")
+	}
+}
+
+// The memory's directory swapped for a link is never followed: a write fails with nothing written into the link's
+// target; a removal finds no memory (absent) and leaves a marked file there.
+func TestLinkMemory_linkedParent(t *testing.T) {
+	t.Parallel()
+	home, checkout, memory := memoryHome(t, true)
+	foreign := t.TempDir()
+	claude := filepath.Dir(memory)
+	if err := os.Remove(claude); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(foreign, claude); err != nil {
+		t.Fatal(err)
+	}
+	if link, err := linkMemory(checkout, home, memory); err == nil {
+		t.Errorf("write through a linked parent: %s", link)
+	}
+	if entries, err := os.ReadDir(foreign); err != nil || len(entries) != 0 {
+		t.Errorf("foreign dir %v, %v", entries, err)
+	}
+
+	home2, checkout2, memory2 := memoryHome(t, false)
+	foreign2 := t.TempDir()
+	marked := filepath.Join(foreign2, "CLAUDE.md")
+	if err := os.WriteFile(marked, []byte(memoryMarker+"\n@x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	claude2 := filepath.Dir(memory2)
+	if err := os.Remove(claude2); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(foreign2, claude2); err != nil {
+		t.Fatal(err)
+	}
+	if link, err := linkMemory(checkout2, home2, memory2); err != nil || link != memoryAbsent {
+		t.Errorf("remove through a linked parent: %s, %v", link, err)
+	}
+	if _, err := os.Lstat(marked); err != nil {
+		t.Errorf("foreign marked file removed: %v", err)
 	}
 }
 
