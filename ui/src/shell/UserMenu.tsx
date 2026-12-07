@@ -92,7 +92,7 @@ export function UserMenu({
           <span className="nm">{name}</span>
           <span className="sub">{t("plan")}</span>
         </span>
-        <Icon name="chevDown" />
+        <Icon name="chevUpDown" />
       </button>
       {unseen && (
         <span id={unseenId} className="sr-only">
