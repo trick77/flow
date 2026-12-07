@@ -91,6 +91,11 @@ var variants = map[string]map[event.Effort]string{
 	},
 }
 
+// Variant is the variant the table names for exactly this model ("providerID/modelID") and effort, "" for none.
+func Variant(model string, effort event.Effort) string {
+	return variants[model][effort]
+}
+
 // hasVariant reports whether the model's table names a variant for the effort; false for a model not listed.
 func hasVariant(m Model, e event.Effort) bool {
 	_, ok := variants[m.ProviderID+"/"+m.ID][e]

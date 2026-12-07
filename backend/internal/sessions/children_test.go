@@ -335,6 +335,21 @@ func TestChildCreate_providerAndModel(t *testing.T) {
 	}
 }
 
+// An OpenCode session's started session inherits its effort on the same model; on a model that lacks it, it gets the
+// default.
+func TestChildCreate_opencodeEffort(t *testing.T) {
+	r, par := childRig(t, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode",
+		"model":"deepseek/deepseek-flash","effort":"max","mode":"auto","title":"parent"}`)
+	same := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+	if same.Provider != "opencode" || same.Model != "deepseek/deepseek-flash" || same.Effort != "max" {
+		t.Errorf("same model %+v", same)
+	}
+	other := startChild(t, r, "c2", par, flowdproto.ChildCreate{Title: "t", Prompt: "p", Model: "x/other"})
+	if other.Model != "x/other" || other.Effort != "default" {
+		t.Errorf("other model %+v", other)
+	}
+}
+
 // Repositories are named by id, full name or bare name; an unknown one is refused, none named takes the caller's.
 func TestChildCreate_repos(t *testing.T) {
 	r, par := childRig(t, parentAuto)

@@ -475,9 +475,9 @@ no sentence depends on them. Codes in use:
 | `api_retry` | warning | sidecar | the CLI retries a failed API call (`attempt`, `maxRetries`, `retryDelayMs`, `errorStatus`, `error`) |
 | `auth_required` | error | sidecar | Claude Code is not signed in or its credential was refused (`error`) |
 | `provider_error` | error | sidecar, host (OpenCode adapter) | any other assistant message error (Claude: `error`); a failed step or execution (OpenCode: `type`, `message`) |
-| `mode_change_failed`, `model_change_failed` | error | sidecar, host (OpenCode adapter) | `setPermissionMode` / `setModel` failed; a `session.settings` with the mode or model in force follows (`mode` / `model`) |
+| `mode_change_failed`, `model_change_failed` | error | sidecar, host (OpenCode adapter) | `setPermissionMode` / `setModel` failed; a `session.settings` with the mode or model in force follows, from the OpenCode adapter with the effort in force too when the effort went with the same model call (`mode` / `model`) |
 | `agents_missing` | error | sidecar | a subagent the start defined is not in the running query's agent list, compared by name and description (Claude Code's built-in `Explore` shares the name); an invalid effort in a definition removes a subagent without an error, so only this check shows it; a check that could not be made (the query's agent list failed) is tried again at the next init, a re-created query is checked again, the same missing names are reported once (`agents`: the missing names) |
-| `effort_change_failed` | error | sidecar | `applyFlagSettings` refused the effort; a `session.settings` with the effort in force follows, `default` included (`effort`) |
+| `effort_change_failed` | error | sidecar, host (OpenCode adapter) | `applyFlagSettings` refused the effort, or OpenCode's server the model call an effort change needs; a `session.settings` with the effort in force follows, `default` included (`effort`) |
 | `draft_too_large` | warning | sidecar | a draft stayed over the line limit even shortened and was replaced by this notice (`kind`) |
 | `request_too_large` | error | sidecar | a permission, question or plan request too large to show; the agent was answered no (`requestId`, `tool`) |
 | `sidecar_translate_failed` | warning | sidecar | the mapping failed on a message; it follows as `provider.passthrough` (`name`) |

@@ -740,6 +740,11 @@ type ModelInfo struct {
 	DescriptionCode string `json:"descriptionCode,omitempty"`
 	// OpenCode provider the model runs through.
 	Via string `json:"via,omitempty"`
+	// The effort levels this model takes, least to most, without default (always offered), in place of the
+	// provider's. Absent: the provider's efforts apply.
+	Efforts []Effort `json:"efforts,omitempty"`
+	// The effort a new session on this model gets unless the owner picks another.
+	DefaultEffort Effort `json:"defaultEffort,omitempty"`
 }
 
 // ProviderInfo is part of the contract.
@@ -756,8 +761,9 @@ type ProviderInfo struct {
 	Models      []ModelInfo  `json:"models"`
 	// Id of the model a new session gets unless the owner picks another; one of models.
 	DefaultModel string `json:"defaultModel,omitempty"`
-	// The effort levels the agent takes, least to most, without default (always offered). Absent: the agent takes no
-	// effort. A model without a level runs it lowered (Claude Code downgrades it).
+	// The effort levels the agent takes, least to most, without default (always offered). A model may name its own
+	// in their place. Absent: the agent takes no effort, except on a model that names its own. A model without a
+	// level runs it lowered (Claude Code downgrades it).
 	Efforts []Effort `json:"efforts,omitempty"`
 	// The effort a new session gets unless the owner picks another.
 	DefaultEffort Effort        `json:"defaultEffort,omitempty"`

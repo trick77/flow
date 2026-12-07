@@ -1081,7 +1081,9 @@
           "id": { "type": "string" },
           "label": { "type": "string" },
           "descriptionCode": { "type": "string", "description": "i18n key of the one-line description." },
-          "via": { "type": "string", "description": "OpenCode provider the model runs through." }
+          "via": { "type": "string", "description": "OpenCode provider the model runs through." },
+          "efforts": { "type": "array", "items": { "$ref": "#/components/schemas/Effort" }, "description": "The effort levels this model takes, least to most, without default (always offered), in place of the provider's. Absent: the provider's efforts apply." },
+          "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session on this model gets unless the owner picks another." }
         }
       },
       "ProviderInfo": {
@@ -1093,7 +1095,7 @@
           "claudeAuths": { "type": "array", "items": { "$ref": "#/components/schemas/ClaudeAuth" }, "description": "For claude, the credential modes usable now: subscription_token when a token is stored, subscription_login when the home volume holds a login, api_key when a key is stored." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/ModelInfo" } },
           "defaultModel": { "type": "string", "description": "Id of the model a new session gets unless the owner picks another; one of models." },
-          "efforts": { "type": "array", "items": { "$ref": "#/components/schemas/Effort" }, "description": "The effort levels the agent takes, least to most, without default (always offered). Absent: the agent takes no effort. A model without a level runs it lowered (Claude Code downgrades it)." },
+          "efforts": { "type": "array", "items": { "$ref": "#/components/schemas/Effort" }, "description": "The effort levels the agent takes, least to most, without default (always offered). A model may name its own in their place. Absent: the agent takes no effort, except on a model that names its own. A model without a level runs it lowered (Claude Code downgrades it)." },
           "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session gets unless the owner picks another." },
           "compositions": { "type": "array", "items": { "$ref": "#/components/schemas/Composition" } }
         }
