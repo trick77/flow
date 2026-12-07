@@ -385,9 +385,9 @@ type run struct {
 	jobsListed bool
 	reported   map[string]bool
 	missing    map[string]bool
-	// bgJobs are the jobs whose job/started went out and whose job/ended did not (followJob); bgSent is the last count
-	// of them sent to the host (session.background).
-	bgJobs map[string]bool
+	// tasks is the table the job reports go through (task.*); bgSent is the last count of its running background tasks
+	// sent to the host (session.background).
+	tasks  adapterkit.Tasks
 	bgSent int
 	// userShells are the owner's bash-mode commands (shell.run) whose row has not ended, by runId; shellRows are the
 	// rows the server's session.shell.* frames show, by shell id, another client's commands included (no runId).
@@ -480,25 +480,6 @@ type subagent struct {
 	// title is the description of the call's task: the title of the child's job row, also when a later round of the
 	// child starts it again without a new call (startJobRow).
 	title string
-}
-
-// The provider.passthrough names of the adapter's own job reports: a background job seen running, and its end.
-const (
-	JobStartedName = "job/started"
-	JobEndedName   = "job/ended"
-)
-
-// jobStarted and jobEnded are the raw payloads of the two job reports.
-type jobStarted struct {
-	ID    string `json:"id"`
-	Kind  string `json:"kind"`
-	Title string `json:"title"`
-}
-
-type jobEnded struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Exit   *int   `json:"exit,omitempty"`
 }
 
 // Run relays commands and the event stream, and returns only once ctx ends.
@@ -1199,8 +1180,8 @@ func (r *run) recordJobs(msgs []Message) []event.EventDraft {
 	for _, m := range msgs {
 		switch m.Type {
 		case "synthetic":
-			if d, ok := r.jobEnded(m.Metadata.JobID, m.Metadata.State, m.Metadata.Exit); ok {
-				ds = append(ds, d)
+			if ended, ok := r.jobEnded(m.Metadata.JobID, m.Metadata.State, m.Metadata.Exit); ok {
+				ds = append(ds, ended...)
 			}
 		case "assistant":
 			for _, p := range m.Parts {
@@ -1291,7 +1272,7 @@ func (r *run) jobEndsSinceLastTurn() {
 		if m.Type != "synthetic" {
 			continue
 		}
-		if d, ok := r.jobEnded(m.Metadata.JobID, m.Metadata.State, m.Metadata.Exit); ok && !r.emit(d) {
+		if ended, ok := r.jobEnded(m.Metadata.JobID, m.Metadata.State, m.Metadata.Exit); ok && !r.emitAll(ended) {
 			return
 		}
 	}
@@ -1763,6 +1744,7 @@ func (r *run) frame(env Envelope) {
 	}
 	sub := r.subFrame(env)
 	r.childEnded(env)
+	r.childJobFrame(env)
 	if sub {
 		return
 	}
@@ -2134,7 +2116,7 @@ func (r *run) childDeleted(id string, now int64) {
 			if !r.emitAll(withParent(s.tr.closeOpenTools(now), s.call)) {
 				return
 			}
-			r.childDone(id, "stopped", now)
+			r.childDone(id, event.TaskEndStatusStopped, now)
 		} else {
 			r.leaveRunning(id, now)
 		}
@@ -2188,8 +2170,8 @@ func (r *run) mapChild(child, call string, input json.RawMessage) {
 	r.startJobRow(child)
 }
 
-// startJobRow starts a mapped child's row in the jobs, under the call of its round: its own end frame ends it
-// (childEnded), and a later round starts it again. Nothing when the row runs already, as for a child still reported
+// startJobRow starts a mapped child's task, under the call of its round: its own end frame ends it (childEnded), and a
+// later round starts it again as a new task.started. Nothing when the task runs already, as for a child still reported
 // running that a new call names.
 func (r *run) startJobRow(child string) {
 	if r.reported[child] {
@@ -2200,7 +2182,9 @@ func (r *run) startJobRow(child string) {
 	}
 	r.reported[child] = true
 	delete(r.missing, child)
-	r.emit(r.jobDraft(JobStartedName, child, jobStarted{ID: child, Kind: "subagent", Title: r.subs[child].title}))
+	ds, _ := r.tasks.Start(adapterkit.TaskStart{ID: child, Kind: event.TaskKindAgent, Title: r.subs[child].title,
+		Background: true, ParentTool: r.jobParent(child)})
+	r.emitAll(ds)
 }
 
 // mapRecordChildren maps the subagent a call of the record started when the stream lost the call's frames, so no live
@@ -2371,12 +2355,12 @@ func (r *run) childEnded(env Envelope) {
 	if !endsTurn(env.Type) || !r.child(id) {
 		return
 	}
-	status := "completed"
+	status := event.TaskEndStatusCompleted
 	switch env.Type {
 	case "session.execution.interrupted":
-		status = "stopped"
+		status = event.TaskEndStatusStopped
 	case "session.execution.failed":
-		status = "failed"
+		status = event.TaskEndStatusFailed
 	}
 	r.childDone(id, status, env.Created)
 }
@@ -2384,11 +2368,11 @@ func (r *run) childEnded(env Envelope) {
 // childDone is a subagent's end, from its end frame or its record: its job row ends with the status, and the last
 // running child's end applies the last-child rule. A cover turn whose parent does not run waits for the report run
 // (armReport), unless the owner stopped the turn: then nothing more is coming for it, and it ends interrupted here.
-func (r *run) childDone(id, status string, now int64) {
+func (r *run) childDone(id string, status event.TaskEndStatus, now int64) {
 	if r.reported[id] {
 		delete(r.reported, id)
 		delete(r.missing, id)
-		r.emit(r.jobDraft(JobEndedName, id, jobEnded{ID: id, Status: status}))
+		r.emitAll(r.endTask(id, status, 0))
 	}
 	r.leaveRunning(id, now)
 }
@@ -2417,14 +2401,14 @@ func (r *run) lastChild(id string, now int64) {
 }
 
 // childStatus is the job status a subagent's record end says: the idle entry's outcome.
-func childStatus(outcome string) string {
+func childStatus(outcome string) event.TaskEndStatus {
 	switch outcome {
 	case "interrupted":
-		return "stopped"
+		return event.TaskEndStatusStopped
 	case "failed":
-		return "failed"
+		return event.TaskEndStatusFailed
 	}
-	return "completed"
+	return event.TaskEndStatusCompleted
 }
 
 // coverOpen reports whether the open turn is one coverChild opened and still a run of the provider's: a message that
@@ -2600,7 +2584,7 @@ func (r *run) catchUpChild(id string, gone, held bool) bool {
 	status := childStatus(outcome)
 	if !ended {
 		// The list no longer holds it and its record shows no end: it is gone, and its result will not come.
-		status = "stopped"
+		status = event.TaskEndStatusStopped
 		if !r.emitAll(withParent(s.tr.closeOpenTools(0), s.call)) {
 			return false
 		}
@@ -2702,7 +2686,7 @@ func (r *run) inboxFrame(env Envelope) {
 		// A subagent's result item ends no job: the child's own end frame did (childEnded).
 		if md.ChildID == "" {
 			if ended, ok := r.jobEnded(md.JobID, md.State, md.Exit); ok {
-				r.emit(ended)
+				r.emitAll(ended)
 			}
 		}
 		if md.ChildID != "" && !r.stoppedChildren[md.ChildID] {
@@ -2896,6 +2880,44 @@ func (r *run) shellProgress(env Envelope) {
 	r.shellCall(d.Metadata.ShellID, d.ID)
 }
 
+// childJobFrame follows a subagent session's own background jobs (jobDrafts): a shell its call names makes the next read
+// of the job list look for it, and the inbox item the server enqueues for the child with a reported job's result ends
+// that job. A subagent's result item ends no job: the child's own end frame did (childEnded).
+func (r *run) childJobFrame(env Envelope) {
+	if env.SessionID == "" || env.SessionID == r.sid || !r.child(env.SessionID) && r.subs[env.SessionID] == nil {
+		return
+	}
+	switch env.Type {
+	case "session.tool.progress":
+		var d struct {
+			Metadata struct {
+				ShellID string `json:"shellID"`
+			} `json:"metadata"`
+		}
+		if json.Unmarshal(env.Data, &d) == nil && d.Metadata.ShellID != "" {
+			r.shellSeen = true
+		}
+	case "session.inbox.enqueued":
+		var d struct {
+			Item struct {
+				Payload struct {
+					Metadata ItemMetadata `json:"metadata"`
+				} `json:"payload"`
+			} `json:"item"`
+		}
+		if json.Unmarshal(env.Data, &d) != nil {
+			return
+		}
+		md := d.Item.Payload.Metadata
+		if md.ChildID != "" || userShellItem(md) {
+			return
+		}
+		if ended, ok := r.jobEnded(md.JobID, md.State, md.Exit); ok {
+			r.emitAll(ended)
+		}
+	}
+}
+
 // shellCall remembers the call a shell went to the background from, and that the job list has a job to show.
 func (r *run) shellCall(shell, call string) {
 	if r.shellCalls == nil {
@@ -2921,13 +2943,17 @@ func (r *run) withJobs(ds []event.EventDraft) []event.EventDraft {
 }
 
 // jobDrafts reads the job list at a turn's end, or at a life's start, and reports what changed: a running job of this
-// session not reported yet as started, and a job reported running that the list no longer holds as stopped, since its
-// result will never come (the server lost it, a restart). A job that just completed is missing from the list too while
-// the frame with its result may still be on its way, or was lost in a break: only a job the previous read missed as
-// well, with no result in between (jobEnded), is concluded stopped. The list is read only when there can be something to
-// report: a turn that moved a shell to the background or took rows from the record, jobs reported running, or a life
-// that never read it. A list that cannot be read in JobListTimeout is logged and reports nothing: the turn's end must
-// not wait on it.
+// session not reported yet (task.started), and a job reported running that the list no longer holds as stopped
+// (task.ended), since its result will never come (the server lost it, a restart). A job that just completed is missing
+// from the list too while the frame with its result may still be on its way, or was lost in a break: only a job the
+// previous read missed as well, with no result in between (jobEnded), is concluded stopped. The list is read only when
+// there can be something to report: a turn that moved a shell to the background or took rows from the record, jobs
+// reported running, or a life that never read it. A list that cannot be read in JobListTimeout is logged and reports
+// nothing: the turn's end must not wait on it.
+//
+// A subagent's own shell job is reported too, under the subagent's call, as one the owner cannot stop: a cancel would
+// hand the child a result that wakes it, and through it the parent's model (stopJobs). Its end comes from the child's
+// inbox frame (childJobFrame) or from this list missing it twice. Jobs of any other session are that session's.
 func (r *run) jobDrafts() []event.EventDraft {
 	if !r.shellSeen && len(r.reported) == 0 && r.jobsListed {
 		return nil
@@ -2940,26 +2966,33 @@ func (r *run) jobDrafts() []event.EventDraft {
 		return nil
 	}
 	r.jobsListed, r.shellSeen = true, false
-	var ds []event.EventDraft
-	listed := map[string]bool{}
 	for _, j := range jobs {
-		// The list holds the subagent sessions' jobs too; a job of another session is that session's to report.
-		if j.Status != "running" || j.ID == "" || (j.SessionID != "" && j.SessionID != r.sid) {
-			continue
-		}
-		if j.Kind == "subagent" {
+		if j.Kind == "subagent" && j.Status == "running" && j.ID != "" && r.ownJob(j) {
 			// A subagent job's id is its session's: the session is a child of this one even when no session.created
 			// frame of this life said so (a restarted adapter), and its prompts are the owner's to answer or refuse.
+			// Known before any job is reported, so a child's own job listed ahead of it counts as the child's.
 			if r.children == nil {
 				r.children = map[string]bool{}
 			}
 			r.children[j.ID] = true
 		}
-		if r.subs[j.ID] != nil {
+	}
+	var ds []event.EventDraft
+	listed := map[string]bool{}
+	for _, j := range jobs {
+		if j.Status != "running" || j.ID == "" {
+			continue
+		}
+		own := r.ownJob(j)
+		childShell := !own && j.Kind == "shell" && (r.child(j.SessionID) || r.subs[j.SessionID] != nil)
+		if !own && !childShell {
+			continue
+		}
+		if own && r.subs[j.ID] != nil {
 			// A subagent a call of this life started: its own frames report it (subagentCall, childEnded).
 			continue
 		}
-		// A subagent that runs at a life's start is reported like a shell job: its call is not known, so the row has no
+		// A subagent that runs at a life's start is reported like a shell job: its call is not known, so the task has no
 		// parent, and its frames are not translated (no call maps it), so neither its rows nor its steps are shown, and
 		// its end comes from this list missing it twice, not from its end frame.
 		listed[j.ID] = true
@@ -2971,7 +3004,16 @@ func (r *run) jobDrafts() []event.EventDraft {
 			r.reported = map[string]bool{}
 		}
 		r.reported[j.ID] = true
-		ds = append(ds, r.jobDraft(JobStartedName, j.ID, jobStarted{ID: j.ID, Kind: j.Kind, Title: j.Title}))
+		s := adapterkit.TaskStart{ID: j.ID, Kind: taskKind(j.Kind), Title: j.Title, Background: true,
+			Output: j.Kind == "shell", ParentTool: r.jobParent(j.ID)}
+		if childShell {
+			s.NoStop, s.ParentTool = true, ""
+			if sub := r.subs[j.SessionID]; sub != nil {
+				s.ParentTool = sub.call
+			}
+		}
+		started, _ := r.tasks.Start(s)
+		ds = append(ds, started...)
 	}
 	for _, id := range slices.Sorted(maps.Keys(r.reported)) {
 		if listed[id] || r.subs[id] != nil {
@@ -2987,46 +3029,69 @@ func (r *run) jobDrafts() []event.EventDraft {
 		}
 		delete(r.reported, id)
 		delete(r.missing, id)
-		ds = append(ds, r.jobDraft(JobEndedName, id, jobEnded{ID: id, Status: "stopped"}))
+		ds = append(ds, r.endTask(id, event.TaskEndStatusStopped, 0)...)
 	}
+	// A shell the list does not hold as reported ended in the foreground, or before it could be reported: its call is
+	// no job's parent.
+	maps.DeleteFunc(r.shellCalls, func(shell, _ string) bool { return !r.reported[shell] })
 	return ds
+}
+
+// ownJob reports whether the job is this session's, not one of a subagent session's.
+func (r *run) ownJob(j Job) bool { return j.SessionID == "" || j.SessionID == r.sid }
+
+// taskKind is the task kind of a job kind: a shell, a subagent, or a job of a kind this build does not know.
+func taskKind(kind string) event.TaskKind {
+	switch kind {
+	case "shell":
+		return event.TaskKindShell
+	case "subagent":
+		return event.TaskKindAgent
+	}
+	return event.TaskKindJob
 }
 
 // jobEnded is the end of a job reported running, from the item that carries its result (an inbox frame, or a
 // synthetic entry of the record): completed with no exit or exit 0 is completed, completed with any other exit is a
 // failure, cancelled is a stop, and a state this build does not know is a failure rather than a success it cannot
 // vouch for. False for a job never reported started, or one whose end was reported already.
-func (r *run) jobEnded(id, state string, exit *float64) (event.EventDraft, bool) {
+func (r *run) jobEnded(id, state string, exit *float64) ([]event.EventDraft, bool) {
 	if id == "" || !r.reported[id] {
-		return event.EventDraft{}, false
+		return nil, false
 	}
 	delete(r.reported, id)
 	delete(r.missing, id)
-	p := jobEnded{ID: id, Status: "failed"}
+	code := 0
 	if exit != nil {
-		x := int(*exit)
-		p.Exit = &x
+		code = int(*exit)
 	}
+	status := event.TaskEndStatusFailed
 	switch {
-	case state == "completed" && (p.Exit == nil || *p.Exit == 0):
-		p.Status = "completed"
+	case state == "completed" && code == 0:
+		status = event.TaskEndStatusCompleted
 	case state == "cancelled":
-		p.Status = "stopped"
+		status = event.TaskEndStatusStopped
 	}
-	return r.jobDraft(JobEndedName, id, p), true
+	return r.endTask(id, status, code), true
 }
 
-// jobDraft is one job report, its parent the tool call the job went to the background from, or the call a subagent's
-// current round runs under, when that is known.
-func (r *run) jobDraft(name, id string, raw any) event.EventDraft {
-	b, _ := json.Marshal(raw) // plain structs always marshal
-	d := adapterkit.Draft(event.KindProviderPassthrough, event.ProviderPassthrough{
-		Provider: event.ProviderOpencode, Name: name, Raw: b})
-	d.ParentTool = r.shellCalls[id]
-	if s := r.subs[id]; s != nil && d.ParentTool == "" {
-		d.ParentTool = s.call
+// endTask ends a reported job's task, and forgets the call its shell went to the background from.
+func (r *run) endTask(id string, status event.TaskEndStatus, exit int) []event.EventDraft {
+	ds, _ := r.tasks.End(adapterkit.TaskEnd{ID: id, Status: status, Exit: exit, ParentTool: r.jobParent(id)})
+	delete(r.shellCalls, id)
+	return ds
+}
+
+// jobParent is the tool call a job went to the background from, or the call a subagent's current round runs under,
+// when that is known.
+func (r *run) jobParent(id string) string {
+	if call := r.shellCalls[id]; call != "" {
+		return call
 	}
-	return d
+	if s := r.subs[id]; s != nil {
+		return s.call
+	}
+	return ""
 }
 
 // armReport waits for the run that reports the last child's result (childEnded); stopReport ends the wait.
@@ -3219,48 +3284,25 @@ func (r *run) endOpen(outcome event.TurnOutcome, code string, jobs bool) {
 	r.finish(ds, jobs)
 }
 
-// emit passes a draft to the host, giving up when the host stops. A job report that changes the number of jobs
-// reported running is followed by that number (session.background).
+// emit passes a draft to the host, giving up when the host stops. A task report behind which the number of running
+// background tasks differs from the one last sent is followed by that number (session.background).
 func (r *run) emit(d event.EventDraft) bool {
 	select {
 	case r.out <- d:
 	case <-r.ctx.Done():
 		return false
 	}
-	if r.followJob(d) && len(r.bgJobs) != r.bgSent {
-		n := len(r.bgJobs)
+	switch d.Kind {
+	case event.KindTaskStarted, event.KindTaskUpdated, event.KindTaskEnded:
+	default:
+		return true
+	}
+	if n := r.tasks.Count(); n != r.bgSent {
 		if !r.emit(adapterkit.Draft(event.KindSessionBackground, event.SessionBackground{Count: n})) {
 			return false
 		}
 		r.bgSent = n
 	}
-	return true
-}
-
-// followJob keeps bgJobs to the job reports that went out: a job/started adds its job, a job/ended removes it, as the
-// UI's fold reads them. false for any other draft.
-func (r *run) followJob(d event.EventDraft) bool {
-	if d.Kind != event.KindProviderPassthrough {
-		return false
-	}
-	var p event.ProviderPassthrough
-	if json.Unmarshal(d.Data, &p) != nil || (p.Name != JobStartedName && p.Name != JobEndedName) {
-		return false
-	}
-	var j struct {
-		ID string `json:"id"`
-	}
-	if json.Unmarshal(p.Raw, &j) != nil || j.ID == "" {
-		return false
-	}
-	if p.Name == JobEndedName {
-		delete(r.bgJobs, j.ID)
-		return true
-	}
-	if r.bgJobs == nil {
-		r.bgJobs = map[string]bool{}
-	}
-	r.bgJobs[j.ID] = true
 	return true
 }
 
