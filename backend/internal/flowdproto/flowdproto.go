@@ -905,9 +905,10 @@ type API interface {
 	// request's path reaches the app as the path below /v1/ports/<port>. Authorization is never forwarded to the app;
 	// only ports Ports lists are reachable.
 	Port(port int) http.Handler
-	// Files serves the session's worktree files read-only (GET and HEAD), for previews of static pages: the
-	// request's path is the file path, its first segment the worktree's directory name. A directory serves its
-	// index.html; .git, a missing file and anything outside the worktree are 404. The caller's Authorization never reaches flowd.
+	// Files serves the session's files read-only (GET and HEAD), for previews of static pages: a first path segment
+	// that is the directory name of one of the session's worktrees picks that worktree, the rest is the file in it;
+	// any other path is a file in the session directory. A directory serves its index.html; "/", .git, a missing file
+	// and anything outside the picked directory are 404. The caller's Authorization never reaches flowd.
 	Files(id string) http.Handler
 	// Ports lists the listeners a preview may reach, sorted by port.
 	Ports(ctx context.Context) ([]Listener, error)

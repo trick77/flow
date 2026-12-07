@@ -17,8 +17,8 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// The files route serves a worktree's files read-only and nothing outside it: no .git, no escape by .. or a link,
-// no directory listing, no FIFO.
+// The files route serves the files of a session's worktrees and of its directory read-only and nothing outside: no
+// .git, no escape by .. or a link, no directory listing, no FIFO.
 func TestFiles(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -27,15 +27,20 @@ func TestFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	wt := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
-	write := func(name, content string) {
+	sessDir := filepath.Join(r.root, layout.SessionDir(testPD, "demo"))
+	writeIn := func(dir, name, content string) {
 		t.Helper()
-		p := filepath.Join(wt, name)
+		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	write := func(name, content string) {
+		t.Helper()
+		writeIn(wt, name, content)
 	}
 	write("index.html", "<p>mock</p>")
 	write("site/style.css", "p{}")
@@ -58,6 +63,30 @@ func TestFiles(t *testing.T) {
 	}
 	if err := syscall.Mkfifo(filepath.Join(wt, "pipe"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	writeIn(sessDir, "index.html", "session index")
+	writeIn(sessDir, "Notes.html", "notes")
+	writeIn(sessDir, ".cache/x.html", "cached")
+	writeIn(sessDir, "a b.html", "spaced")
+	writeIn(sessDir, "sub/index.html", "sub")
+	writeIn(sessDir, ".git/config", "secret")
+	writeIn(sessDir, "sub/.git/config", "secret")
+	if err := os.Symlink(outside, filepath.Join(sessDir, "out.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// Links to a .git, all inside their root. The worktree's own .git is a file, sub/.git a directory.
+	writeIn(sessDir, "linkedindex/keep.txt", "x")
+	for link, target := range map[string]string{
+		filepath.Join(sessDir, "g"):                      ".git",
+		filepath.Join(sessDir, "a"):                      "b",
+		filepath.Join(sessDir, "b"):                      ".git",
+		filepath.Join(sessDir, "linkedindex/index.html"): "../.git/config",
+		filepath.Join(wt, "g"):                           ".git",
+		filepath.Join(wt, "gsub"):                        "sub/.git",
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	front := httptest.NewServer(r.api.Files("s1"))
@@ -82,13 +111,19 @@ func TestFiles(t *testing.T) {
 	}
 
 	for p, want := range map[string]struct{ ctype, body string }{
-		"/toolkit/":               {"text/html; charset=utf-8", "<p>mock</p>"},
-		"/toolkit/index.html":     {"text/html; charset=utf-8", "<p>mock</p>"},
-		"/toolkit/site/style.css": {"text/css; charset=utf-8", "p{}"},
-		"/toolkit/site/page/":     {"text/html; charset=utf-8", "page"},
-		"/toolkit/README":         {"", "trick77/toolkit"},
-		"/toolkit/in.css":         {"text/css; charset=utf-8", "p{}"},
-		"/toolkit/linked.css":     {"text/css; charset=utf-8", "p{}"},
+		"/toolkit/":                {"text/html; charset=utf-8", "<p>mock</p>"},
+		"/toolkit/index.html":      {"text/html; charset=utf-8", "<p>mock</p>"},
+		"/toolkit/site/style.css":  {"text/css; charset=utf-8", "p{}"},
+		"/toolkit/site/page/":      {"text/html; charset=utf-8", "page"},
+		"/toolkit/README":          {"", "trick77/toolkit"},
+		"/.%2Ftoolkit/README":      {"", "trick77/toolkit"},
+		"/x%2F..%2Ftoolkit/README": {"", "trick77/toolkit"},
+		"/toolkit/in.css":          {"text/css; charset=utf-8", "p{}"},
+		"/toolkit/linked.css":      {"text/css; charset=utf-8", "p{}"},
+		"/Notes.html":              {"text/html; charset=utf-8", "notes"},
+		"/.cache/x.html":           {"text/html; charset=utf-8", "cached"},
+		"/a%20b.html":              {"text/html; charset=utf-8", "spaced"},
+		"/sub/":                    {"text/html; charset=utf-8", "sub"},
 	} {
 		resp, body := do(http.MethodGet, p)
 		if resp.StatusCode != http.StatusOK || body != want.body ||
@@ -104,6 +139,9 @@ func TestFiles(t *testing.T) {
 	for _, p := range []string{
 		"/", "/ship/README", "/toolkit/missing.html", "/toolkit/.git", "/toolkit/sub/.git/config",
 		"/toolkit/out.txt", "/toolkit/empty/", "/toolkit/pipe", "/toolkit/..%2F..%2F..%2Foutside.txt",
+		"/Notes.html/", "/toolkit/index.html/",
+		"/missing.html", "/.git/config", "/sub/.git/config", "/out.txt", "/sub%2F..%2F", "/..%2Fdemo%2FNotes.html",
+		"/g", "/g/config", "/a/config", "/linkedindex/", "/toolkit/g", "/toolkit/g/config", "/toolkit/gsub/config",
 	} {
 		if resp, body := do(http.MethodGet, p); resp.StatusCode != http.StatusNotFound || strings.Contains(body, "outside") {
 			t.Errorf("%s: %d %q", p, resp.StatusCode, body)
@@ -114,6 +152,7 @@ func TestFiles(t *testing.T) {
 	// the name from reading as a scheme.
 	for p, want := range map[string]string{
 		"/toolkit/site/page?x=1": "./page/?x=1", "/toolkit": "./toolkit/", "/toolkit/report:2026": "./report:2026/",
+		"/sub": "./sub/",
 	} {
 		if resp, _ := do(http.MethodGet, p); resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != want {
 			t.Errorf("%s: redirect %d %q, want %q", p, resp.StatusCode, resp.Header.Get("Location"), want)
@@ -214,5 +253,44 @@ func TestFiles(t *testing.T) {
 	}
 	if resp, _ := do(http.MethodGet, "/toolkit/index.html"); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("removed worktree: %d", resp.StatusCode)
+	}
+
+	// Nor does it fall back to the session directory, where a link that stays inside it would lead to the file.
+	if err := os.Symlink("toolkit.bak", wt); err != nil {
+		t.Fatal(err)
+	}
+	if resp, body := do(http.MethodGet, "/toolkit.bak/README"); resp.StatusCode != http.StatusOK || body != "trick77/toolkit" {
+		t.Errorf("renamed worktree in the session directory: %d %q", resp.StatusCode, body)
+	}
+	gone := []string{"/toolkit/README", "/.%2Ftoolkit/README", "/x%2F..%2Ftoolkit/README"}
+	for _, p := range gone {
+		if resp, _ := do(http.MethodGet, p); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("removed worktree, fall back %s: %d", p, resp.StatusCode)
+		}
+	}
+	if err := os.Remove(wt); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range gone {
+		if resp, _ := do(http.MethodGet, p); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("removed worktree, nothing in its place %s: %d", p, resp.StatusCode)
+		}
+	}
+
+	// A session without a repository serves its directory.
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s2", "bare")); err != nil {
+		t.Fatal(err)
+	}
+	writeIn(filepath.Join(r.root, layout.SessionDir(testPD, "bare")), "page.html", "bare page")
+	bare := httptest.NewServer(r.api.Files("s2"))
+	defer bare.Close()
+	resp, err = http.Get(bare.URL + "/page.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(b) != "bare page" {
+		t.Errorf("session without a repository: %d %q", resp.StatusCode, b)
 	}
 }

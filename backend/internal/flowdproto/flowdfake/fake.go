@@ -1209,8 +1209,9 @@ func (f *Fake) Port(port int) http.Handler {
 	})
 }
 
-// SetFiles sets what Files serves for session id: path below the files route (worktree directory name first, no
-// leading slash) to body. nil forgets them.
+// SetFiles sets what Files serves for session id: path below the files route (no leading slash; a first segment
+// naming a worktree of the session means that worktree, any other path the session directory) to body. nil forgets
+// them.
 func (f *Fake) SetFiles(id string, files map[string]string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

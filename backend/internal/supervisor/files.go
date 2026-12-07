@@ -15,14 +15,17 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// filesRoute serves flowdproto.RouteFiles: a file of one of the session's worktrees, read-only, for previews of
-// static pages. The first segment of the path names the worktree by its directory name, the rest is the file in it.
+// filesRoute serves flowdproto.RouteFiles: a file of one of the session's worktrees or of the session directory
+// beside them, read-only, for previews of static pages. The path is cleaned first. A first segment that is the
+// directory name of one of the spec's worktrees picks that worktree, the rest is the file in it; a worktree the spec
+// lists but that is gone answers 404 (an agent that rewrites the spec only reaches files of its own session directory
+// under another name). Any other path is a file in the session directory, whose own root ("/") is not served.
 // flowd runs as root while the agent owns the session directory and can rewrite the spec, so nothing here trusts
-// either: the worktree is the layout's path for the session's (validated) project and name, never the spec's path;
-// it must be a real directory, no link, and the agent's (agentFileUID); every open goes through an os.Root
-// of it (no way out by .. or a link); and a file is served only when the agent owns it, checked on the opened file.
-// Whatever else is reachable, a root-only file included, answers 404, as do a .git segment, a FIFO or device.
-// Nothing is created.
+// either: both directories are the layout's path for the session's (validated) project and name, never a path of the
+// spec, which could name any directory; the one picked must be a real directory, no link, and the agent's
+// (agentFileUID); every open goes through an os.Root of it (no way out by .. or a link); and a file is served only
+// when the agent owns it, checked on the opened file. Whatever else is reachable, a root-only file included, answers
+// 404, as do a .git segment (also behind a link), a FIFO or device. Nothing is created.
 func (s *Supervisor) filesRoute(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sp, err := s.readSpec(id)
@@ -31,24 +34,37 @@ func (s *Supervisor) filesRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notFound := func() { writeErr(w, http.StatusNotFound, flowdproto.CodeNotFound, "no such file") }
-	segs := strings.Split(r.PathValue("path"), "/")
-	if !layout.ValidName(segs[0]) || slices.Contains(segs, ".git") ||
-		!slices.ContainsFunc(sp.Worktrees, func(wt flowdproto.WorktreeState) bool { return path.Base(wt.Path) == segs[0] }) {
+	raw := r.PathValue("path")
+	name := path.Clean(raw)
+	// The raw segments: cleaning only drops segments, so they hold every .git of the cleaned path.
+	if name == "." || slices.Contains(strings.Split(raw, "/"), ".git") {
 		notFound()
 		return
 	}
+	segs := strings.Split(name, "/")
+	dir := layout.SessionDir(sp.Session.ProjectDir, sp.Session.Name)
+	if layout.ValidName(segs[0]) &&
+		slices.ContainsFunc(sp.Worktrees, func(wt flowdproto.WorktreeState) bool { return path.Base(wt.Path) == segs[0] }) {
+		dir = layout.Worktree(sp.Session.ProjectDir, sp.Session.Name, segs[0])
+		name = path.Clean(strings.Join(segs[1:], "/"))
+	}
 	uid := agentFileUID()
-	root, err := openWorktree(s.p(layout.Worktree(sp.Session.ProjectDir, sp.Session.Name, segs[0])), uid)
+	root, err := openOwnedRoot(s.p(dir), uid)
 	if err != nil {
 		notFound()
 		return
 	}
 	defer func() { _ = root.Close() }()
-	name := path.Clean(strings.Join(segs[1:], "/"))
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	f, fi, err := openServable(root, name, uid)
+	if err == nil && strings.HasSuffix(raw, "/") {
+		// A file is no directory: served under a slash, its relative links would resolve below it.
+		_ = f.Close()
+		notFound()
+		return
+	}
 	if errors.Is(err, errIsDir) {
 		if p := r.URL.EscapedPath(); !strings.HasSuffix(p, "/") {
 			// Relative links in the index must resolve inside the directory. The Location stays relative (not
@@ -75,9 +91,10 @@ func (s *Supervisor) filesRoute(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 }
 
-// openWorktree opens dir as an os.Root when it is a real directory (a link at dir itself is refused, never followed)
-// that uid owns, checked again on the opened root: a swap between the two checks still lands on a directory uid owns.
-func openWorktree(dir string, uid int) (*os.Root, error) {
+// openOwnedRoot opens dir, a worktree or a session directory, as an os.Root when it is a real directory (a link at dir
+// itself is refused, never followed) that uid owns, checked again on the opened root: a swap between the two checks
+// still lands on a directory uid owns.
+func openOwnedRoot(dir string, uid int) (*os.Root, error) {
 	fi, err := os.Lstat(dir)
 	if err != nil {
 		return nil, err
@@ -98,9 +115,60 @@ func openWorktree(dir string, uid int) (*os.Root, error) {
 
 var errIsDir = errors.New("a directory")
 
-// openServable opens name in root for reading: a regular file uid owns, else errIsDir for a directory, else an
-// error. Non-blocking, so a FIFO planted in the worktree cannot hold the request.
+// maxLinkHops is how many links refuseGit follows for one name.
+const maxLinkHops = 40
+
+// refuseGit fails when name, resolved in root link by link, crosses a .git component, leaves root or does not exist.
+// It is hygiene, not a boundary: the agent owns the tree and can swap a link between this check and the open.
+func refuseGit(root *os.Root, name string) error {
+	todo := strings.Split(name, "/")
+	var done []string // resolved components, none a link
+	hops := 0
+	for len(todo) > 0 {
+		c := todo[0]
+		todo = todo[1:]
+		switch c {
+		case "", ".":
+			continue
+		case "..":
+			if len(done) == 0 {
+				return fmt.Errorf("%s: leaves the directory", name)
+			}
+			done = done[:len(done)-1]
+			continue
+		case ".git":
+			return fmt.Errorf("%s: in .git", name)
+		}
+		p := path.Join(path.Join(done...), c)
+		fi, err := root.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if fi.Mode()&fs.ModeSymlink == 0 {
+			done = append(done, c)
+			continue
+		}
+		if hops++; hops > maxLinkHops {
+			return fmt.Errorf("%s: too many links", name)
+		}
+		target, err := root.Readlink(p)
+		if err != nil {
+			return err
+		}
+		if path.IsAbs(target) {
+			return fmt.Errorf("%s: leaves the directory", name)
+		}
+		todo = append(strings.Split(target, "/"), todo...)
+	}
+	return nil
+}
+
+// openServable opens name in root for reading: a regular file uid owns and not in a .git (refuseGit), else errIsDir
+// for a directory, else an error. Non-blocking, so a FIFO planted there cannot hold the request.
 func openServable(root *os.Root, name string, uid int) (*os.File, fs.FileInfo, error) {
+	if err := refuseGit(root, name); err != nil {
+		return nil, nil, err
+	}
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, err
