@@ -22,7 +22,14 @@ import type {
   PermissionMode,
   ToolStarted,
 } from "./contract/events.gen.js";
-import { CAP, LINE_BUDGET, byteLength, fitDraft, goSize } from "./limits.js";
+import {
+  CAP,
+  LINE_BUDGET,
+  byteLength,
+  cutThinking,
+  fitDraft,
+  goSize,
+} from "./limits.js";
 import {
   permissionResult,
   planResult,
@@ -239,6 +246,47 @@ describe("assistant text and thinking", () => {
         data: { blockId: "msg_A:1", text: "lo" },
       },
       { kind: "assistant.text", data: { blockId: "msg_A:1", text: "Hello" } },
+    ]);
+  });
+
+  it("a long thinking block is cut and flagged", () => {
+    const long = "x".repeat(3000);
+    const out = valid(
+      translator().translate(
+        assistant("msg_A", [{ type: "thinking", thinking: long }]),
+      ).drafts,
+    );
+    expect(out).toEqual([
+      {
+        kind: "assistant.thinking",
+        data: {
+          blockId: "msg_A:0",
+          text: cutThinking(long).text,
+          truncated: true,
+        },
+      },
+    ]);
+  });
+
+  it("a subagent's thinking is dropped and still counts as a block", () => {
+    const out = valid(
+      translator().translate(
+        assistant(
+          "msg_A",
+          [
+            { type: "thinking", thinking: "hm" },
+            { type: "text", text: "Hello" },
+          ],
+          "toolu_A",
+        ),
+      ).drafts,
+    );
+    expect(out).toEqual([
+      {
+        kind: "assistant.text",
+        data: { blockId: "msg_A:1", text: "Hello" },
+        parentTool: "toolu_A",
+      },
     ]);
   });
 

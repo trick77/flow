@@ -543,16 +543,19 @@ func (t *turn) blockEmitted(id string) bool {
 	return false
 }
 
-// blockDraft is a durable text or thinking block (kind says which), shortened to fit the log, or nothing when the log
-// already holds it: a frame and a resync of the same turn both bring it, and only the first is added.
+// blockDraft is a durable text or thinking block (kind says which), or nothing when the log already holds it: a frame
+// and a resync of the same turn both bring it, and only the first is added. A text is shortened only to fit the log, a
+// thinking block to adapterkit.ThinkingCap, flagged when it was cut.
 func (t *turn) blockDraft(kind event.EventKind, id, text string) []event.EventDraft {
 	if t.blockEmitted(id) {
 		return nil
 	}
-	text, _ = adapterkit.FitText(text)
 	if kind == event.KindAssistantThinking {
-		return []event.EventDraft{adapterkit.Draft(kind, event.AssistantThinking{BlockID: id, Text: text})}
+		text, truncated := adapterkit.CutThinking(text)
+		return []event.EventDraft{adapterkit.Draft(kind,
+			event.AssistantThinking{BlockID: id, Text: text, Truncated: truncated})}
 	}
+	text, _ = adapterkit.FitText(text)
 	return []event.EventDraft{adapterkit.Draft(kind, event.AssistantText{BlockID: id, Text: text})}
 }
 

@@ -394,6 +394,8 @@ export interface AssistantTextDelta {
 export interface AssistantThinking {
   blockId: string;
   text: string;
+  /** The block was over 2 KiB: text is then its head and tail. */
+  truncated?: boolean;
 }
 
 export type ToolKind = "read" | "edit" | "write" | "search" | "bash" | "web" | "todo" | "subagent" | "mcp" | "question" | "plan" | "other";

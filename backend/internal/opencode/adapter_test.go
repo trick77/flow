@@ -7586,6 +7586,62 @@ func TestSubagentUnmappedDropped(t *testing.T) {
 	}
 }
 
+// A mapped child's thinking is not logged; its calls and text are, under its call, and its step counts into the turn.
+func TestSubagentThinkingDropped(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	r := subagentRig(t, func(f *fakeServe) {
+		subagentStart(f, "call_sub", child, true)
+		f.push(jsonFrame("session.reasoning.ended", map[string]any{"sessionID": child, "assistantMessageID": "msg_c1",
+			"ordinal": 0, "text": "the child thinks"}))
+		f.push(jsonFrame("session.tool.input.started", map[string]any{"sessionID": child, "id": "call_c", "name": "shell"}))
+		f.push(jsonFrame("session.tool.called", map[string]any{"sessionID": child, "id": "call_c",
+			"input": map[string]any{"command": "true"}}))
+		childStep(f, child, "msg_c1", "the child's text", 100, 10)
+	})
+	evs := r.events()
+	if n := count(evs, event.KindAssistantThinking); n != 0 {
+		t.Errorf("%d assistant.thinking, want the child's dropped", n)
+	}
+	if parent, _, ok := parentOf(evs, "msg_c1:0"); !ok || parent != "call_sub" {
+		t.Errorf("child's text parent %q (logged %t), want call_sub", parent, ok)
+	}
+	tool := false
+	for _, e := range evs {
+		var p event.ToolStarted
+		if e.Kind == event.KindToolStarted && json.Unmarshal(e.Data, &p) == nil && p.ToolID == "call_c" {
+			tool = e.ParentTool == "call_sub"
+		}
+	}
+	if !tool {
+		t.Error("child's tool.started not logged under call_sub")
+	}
+	te := lastTurnEnded(t, evs)
+	if want := (event.Usage{InputTokens: 100, OutputTokens: 10}); te.Usage == nil || *te.Usage != want {
+		t.Errorf("turn.ended %+v, want the child's step counted", te)
+	}
+}
+
+// A child's thinking a stream break hid is not logged from its record either.
+func TestSubagentBreakThinkingDropped(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	f := newFake(t)
+	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
+	step := recordStep("msg_c2", "after the break", 200, 20)
+	step["content"] = []map[string]any{
+		{"type": "reasoning", "text": "the child thinks", "time": map[string]any{"created": 1, "completed": 2}},
+		{"type": "text", "text": "after the break"},
+	}
+	f.messageBySession = map[string][]map[string]any{child: {step, childPrompt()}}
+	r := breakRig(t, opts{serve: f})
+	f.closeStreams()
+	waitFor(t, "the child's step from the record", func() bool { return blockCount(r.events(), "msg_c2:0") == 1 })
+	if n := count(r.events(), event.KindAssistantThinking); n != 0 {
+		t.Errorf("%d assistant.thinking, want the child's dropped", n)
+	}
+}
+
 // A mapped child's frame with no turn open stays outside a turn while the child is not seen running; its execution
 // start opens a turn of the provider's, which the child's frames from there on go into.
 func TestSubagentStartOpensCoverTurn(t *testing.T) {

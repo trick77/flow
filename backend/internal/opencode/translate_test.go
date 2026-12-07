@@ -1267,6 +1267,25 @@ func TestTurn_thinkingBlock(t *testing.T) {
 	if th.BlockID != "msg_1:r0" || th.Text != "thinking" {
 		t.Errorf("thinking %+v", th)
 	}
+	if strings.Contains(string(drafts[0].Data), "truncated") {
+		t.Errorf("thinking %s, want no truncated flag", drafts[0].Data)
+	}
+}
+
+// A reasoning block over the cap is cut to head and tail and says so.
+func TestTurn_thinkingBlockCut(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", adapterkit.ThinkingCap+1)
+	drafts, _ := through(t, &turn{}, envOf(t, "session.reasoning.ended",
+		`{"assistantMessageID":"msg_1","ordinal":0,"text":"`+long+`"}`))
+	if len(drafts) != 1 || drafts[0].Kind != event.KindAssistantThinking {
+		t.Fatalf("drafts %v", drafts)
+	}
+	var th event.AssistantThinking
+	_ = json.Unmarshal(drafts[0].Data, &th)
+	if want, _ := adapterkit.CutThinking(long); !th.Truncated || th.Text != want {
+		t.Errorf("thinking of %d bytes, truncated %t, want it cut", len(th.Text), th.Truncated)
+	}
 }
 
 // A session frame this build does not map is passed through whole, and shortened once over the cap.
