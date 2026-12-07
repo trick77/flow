@@ -1151,6 +1151,28 @@ describe("Sidebar", () => {
     expect(handlers.onRename).not.toHaveBeenCalled();
   });
 
+  it("closes the rename dialog on a click that began on its scrim", () => {
+    const handlers = acts();
+    renderSidebar({
+      sessions: [s({ id: "o", title: "Old title" })],
+      ...handlers,
+    });
+    fireEvent.click(item(wrapOf(/Old title/), en.rename));
+    const dialog = screen.getByRole("dialog", { name: en.renameTitle });
+    const scrim = dialog.parentElement as HTMLElement;
+    const field = screen.getByRole("textbox", { name: en.renameLabel });
+    // A selection dragged out of the field and released on the scrim.
+    fireEvent.pointerDown(field);
+    fireEvent.click(scrim);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    // A press alone closes nothing.
+    fireEvent.pointerDown(scrim);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(scrim);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(handlers.onRename).not.toHaveBeenCalled();
+  });
+
   it("re-seeds an untouched rename field with the helper's title", () => {
     const handlers = acts();
     const pending = s({ id: "p", title: "the first line", titlePending: true });
