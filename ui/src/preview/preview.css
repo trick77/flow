@@ -167,6 +167,8 @@
   align-items: flex-start;
   padding: 8vh 16px 16px;
   background: rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(var(--blur-scrim));
+  backdrop-filter: blur(var(--blur-scrim));
 }
 .pvr {
   display: flex;
