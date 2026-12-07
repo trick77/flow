@@ -984,6 +984,101 @@ describe("subagents", () => {
     });
   });
 
+  it("passes a workflow's start through without its prompt, under its call", () => {
+    const tr = translator();
+    const m = {
+      type: "system",
+      subtype: "task_started",
+      task_id: "w1",
+      run_id: "r1",
+      tool_use_id: "toolu_W",
+      description: "d".repeat(600),
+      task_type: "local_workflow",
+      workflow_name: "spec",
+      is_backgrounded: true,
+      ambient: false,
+      skip_transcript: false,
+      owned_by_subagent: false,
+      prompt: "s".repeat(CAP + 1),
+      uuid: U,
+      session_id: SID,
+    } as unknown as SDKMessage;
+    expect(JSON.stringify(m).length).toBeGreaterThan(CAP);
+    const ds = valid(tr.translate(m).drafts);
+    expect(ds).toHaveLength(1);
+    expect(ds[0].kind).toBe("provider.passthrough");
+    expect(ds[0].parentTool).toBe("toolu_W");
+    const data = ds[0].data as {
+      name: string;
+      raw: Record<string, unknown>;
+      rawTruncated?: boolean;
+    };
+    expect(data.name).toBe("system/task_started");
+    expect(data.rawTruncated).toBeUndefined();
+    expect(data.raw).toEqual({
+      type: "system",
+      subtype: "task_started",
+      task_id: "w1",
+      run_id: "r1",
+      tool_use_id: "toolu_W",
+      description: "d".repeat(500),
+      task_type: "local_workflow",
+      workflow_name: "spec",
+      is_backgrounded: true,
+      ambient: false,
+      skip_transcript: false,
+      owned_by_subagent: false,
+      uuid: U,
+      session_id: SID,
+    });
+  });
+
+  it("passes a task_updated through with its patch's status fields only", () => {
+    const tr = translator();
+    const m = {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "t1",
+      run_id: "r1",
+      patch: {
+        status: "failed",
+        description: "d".repeat(600),
+        end_time: 1796426415868,
+        total_paused_ms: 12,
+        error: "e".repeat(CAP + 1),
+        is_backgrounded: true,
+      },
+      uuid: U,
+      session_id: SID,
+    } as unknown as SDKMessage;
+    const ds = valid(tr.translate(m).drafts);
+    expect(ds).toHaveLength(1);
+    expect(ds[0].kind).toBe("provider.passthrough");
+    expect(ds[0].parentTool).toBeUndefined();
+    const data = ds[0].data as {
+      name: string;
+      raw: Record<string, unknown>;
+      rawTruncated?: boolean;
+    };
+    expect(data.name).toBe("system/task_updated");
+    expect(data.rawTruncated).toBeUndefined();
+    expect(data.raw).toEqual({
+      type: "system",
+      subtype: "task_updated",
+      task_id: "t1",
+      run_id: "r1",
+      patch: {
+        status: "failed",
+        description: "d".repeat(500),
+        end_time: 1796426415868,
+        error: "e".repeat(500),
+        is_backgrounded: true,
+      },
+      uuid: U,
+      session_id: SID,
+    });
+  });
+
   it("lets a held task_progress out once its interval is over", () => {
     let now = 0;
     const tr = translator({ now: () => now });

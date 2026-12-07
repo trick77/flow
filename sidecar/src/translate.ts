@@ -314,6 +314,77 @@ export function compactNotification(
   return out;
 }
 
+// STARTED_FIELDS are the task_started fields a pass-through keeps. The rest
+// is left out: a workflow's prompt is its whole script, and a pass-through
+// past the size cap is cut and unreadable for every reader.
+const STARTED_FIELDS = [
+  "type",
+  "subtype",
+  "task_id",
+  "run_id",
+  "tool_use_id",
+  "task_type",
+  "is_backgrounded",
+  "ambient",
+  "skip_transcript",
+  "owned_by_subagent",
+  "uuid",
+  "session_id",
+] as const;
+
+// compactStarted is what a task_started pass-through carries.
+export function compactStarted(
+  m: Extract<SDKMessage, { subtype: "task_started" }>,
+): Record<string, unknown> {
+  const src = m as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of STARTED_FIELDS) {
+    if (src[k] !== undefined) out[k] = src[k];
+  }
+  for (const k of ["description", "workflow_name"] as const) {
+    const v = src[k];
+    if (typeof v === "string") out[k] = clip(v, PROGRESS_TEXT_MAX);
+  }
+  return out;
+}
+
+// UPDATED_FIELDS and UPDATED_PATCH_FIELDS are the task_updated fields a
+// pass-through keeps, for the reason STARTED_FIELDS gives.
+const UPDATED_FIELDS = [
+  "type",
+  "subtype",
+  "task_id",
+  "run_id",
+  "uuid",
+  "session_id",
+] as const;
+const UPDATED_PATCH_FIELDS = ["status", "is_backgrounded", "end_time"] as const;
+
+// compactUpdated is what a task_updated pass-through carries.
+export function compactUpdated(
+  m: Extract<SDKMessage, { subtype: "task_updated" }>,
+): Record<string, unknown> {
+  const src = m as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of UPDATED_FIELDS) {
+    if (src[k] !== undefined) out[k] = src[k];
+  }
+  const p = src.patch;
+  if (typeof p === "object" && p !== null) {
+    const ps = p as Record<string, unknown>;
+    const patch: Record<string, unknown> = {};
+    for (const k of UPDATED_PATCH_FIELDS) {
+      if (ps[k] !== undefined) patch[k] = ps[k];
+    }
+    for (const k of ["description", "error"] as const) {
+      const v = ps[k];
+      if (typeof v === "string") patch[k] = clip(v, PROGRESS_TEXT_MAX);
+    }
+    out.patch = patch;
+  }
+  return out;
+}
+
 export class Translator {
   private readonly cfg: TranslatorConfig;
   private readonly now: () => number;
@@ -648,7 +719,9 @@ export class Translator {
             // lost.
             if (m.subtype === "task_started") {
               return {
-                drafts: [passthrough(messageName(m), m, m.tool_use_id)],
+                drafts: [
+                  passthrough(messageName(m), compactStarted(m), m.tool_use_id),
+                ],
                 endsTurn: false,
               };
             }
@@ -665,6 +738,11 @@ export class Translator {
             );
             return { drafts, endsTurn: false };
           }
+          case "task_updated":
+            return {
+              drafts: [passthrough(messageName(m), compactUpdated(m))],
+              endsTurn: false,
+            };
         }
         break;
     }
