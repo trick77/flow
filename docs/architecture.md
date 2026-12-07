@@ -153,15 +153,22 @@ against targeted escapes.
   append goes with `snapshot: false`: by default Claude Code records the first request's prompt and ignores a
   different append on a later start (sdk.d.ts, `systemPrompt`). **Provisional:** that a resumed session already
   recorded honours the new append is not verified. Single-repo sessions now read project settings and `.mcp.json`
-  from the worktree.
+  from the worktree. Exception: an implementer session (see 6) has no worktree and works in the directory of the
+  session that started it, resolved again at each start.
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
-  model is the composition `orchestrated` becomes an `orchestrator` session; nothing past creation sees the
-  composition's id, only what it resolves to. The composition is fixed, not configurable: the orchestrator runs on
-  `claude-fable-5-2` at `medium`; subagent `Explore` on `claude-sonnet-5-5` at `medium` (search; tools Read, Grep,
-  Glob, Bash); subagent `implementer` on `claude-opus-5-5` at `medium` (one brief per call, no further subagents).
-  Path: the row's role → `SessionSpec.role` and `agents` (name, model, effort per subagent), sent on every start, so
-  flowd keeps nothing of them; an older flowd ignores both and the session runs as a standard one → `claude.Session`
-  → the start line's `rolePrompt`, `agents` and `subagentPolicy` (`claude.Role`). The wording (role text, subagent
+  model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row
+  records the id (`sessions.composition`; an orchestrator row without one counts as `orchestrated`). Two
+  compositions, fixed, not configurable. Both: the orchestrator runs on `claude-fable-5-2` at `medium`, subagent
+  `Explore` on `claude-sonnet-5-5` at `medium` (search; tools Read, Grep, Glob, Bash). `orchestrated`: subagent
+  `implementer` on `claude-opus-5-5` at `medium` (one brief per call, no further subagents).
+  `orchestrated-opencode`: no such subagent; the sessions the orchestrator starts implement, on OpenCode's default
+  model, in its worktrees (see 6, "Implementer sessions"); available only when OpenCode is too. The UI labels
+  `orchestrated` "Orchestrated · Claude" and `orchestrated-opencode` "Orchestrated": stored default models name the
+  id `orchestrated` and must keep their mode.
+  Path: the row's role → `SessionSpec.role`, `composition` and `agents` (name, model, effort per subagent), sent on
+  every start, so flowd takes none of them from its stored spec; an older flowd ignores what it does not know, at
+  worst the session runs as a standard one → `claude.Session` → the start line's `rolePrompt` (its text differs per
+  composition), `agents` and `subagentPolicy` (`claude.Role`). The wording (role text, subagent
   descriptions, prompts and tools) lives in `host/claude/roles.go`. What Flow enforces: the model and effort of every
   subagent call (`docs/events.md`, "Subagents in the foreground"); the plan mode the session is created in (the owner
   can change the mode before the first message, as on any session); `auto` after a plan approval without a mode, only
@@ -170,8 +177,9 @@ against targeted escapes.
   continued in `auto` too when the approval names no mode, even if the owner had set another mode in between; Flow's
   own plan card always names a mode, so only an API client reaches this. The card's default for an orchestrator
   session is `auto` within the cap (else as on any session); with two offered modes the card has one continue mode and shows no picker. The new-session form offers
-  the composition as a model entry and sends its id with no effort; a session with the role shows the pill `OR`, its
-  model and effort are not offered for change. Start check: the sidecar
+  each composition as a model entry and sends its id with no effort; a session with the role shows its pill in an
+  orange frame, `OR` for `orchestrated-opencode`, `CC` for `orchestrated`, and its model and effort are not offered
+  for change. Start check: the sidecar
   asks the running query for its agents and compares name and description with every subagent the start defined
   (Claude Code has a built-in `Explore` that a name check cannot tell from Flow's); one missing →
   `notice {agents_missing}`, once. What is only the role's text, kept by the model or not: who searches and who
@@ -498,7 +506,7 @@ against targeted escapes.
 | Where | What | Why |
 |---|---|---|
 | work volume `/srv/flow-work/work/<project-dir>/<repo>` | main checkouts | one per project and repository; source of worktrees only; survives a rebuild |
-| work volume `/srv/flow-work/work/<project-dir>/.sessions/<name>/<repo>` | worktrees; agent cwd = the one worktree, or the session dir with several | spec; "Agent working directory"; unpushed work survives a rebuild |
+| work volume `/srv/flow-work/work/<project-dir>/.sessions/<name>/<repo>` | worktrees; agent cwd = the one worktree, or the session dir with several; an implementer session's `<name>` is empty, its cwd is its orchestrator's | spec; "Agent working directory"; unpushed work survives a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/events.jsonl` | logs | outside work trees: no git noise, survives worktree removal and a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/spec.json`, `/srv/flow-work/session-dirs/<project-dir>/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees; a session resumes after a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/attachments/<att>`, `attachments/.pending/<att>` | a session's image attachments (agent 0640 in agent 0750) | beside the log they belong to; kept on archive like it, removed with it (`DELETE /v1/sessions/{id}/log`) |
@@ -856,9 +864,10 @@ against targeted escapes.
   place is tried again before every turn. The model is told through a session instruction entry (`flow-tools`),
   set only while the server is registered and removed otherwise (an older opencode answers 404: no hint). An idle
   session's host end removes the registration (best effort), which ends that directory's `flowd mcp`; one that ends
-  with a turn still open keeps it, so a call in flight keeps its process. The next start registers again.
-- **Identical prefix.** A session started by another gets exactly what any session gets: the same system prompt
-  preset, the same settings layer, the same MCP list and tools, the same MCP note; everything specific to it (the
+  with a turn still open keeps it, so a call in flight keeps its process. The next start registers again. An
+  implementer session registers none ("Implementer sessions" below).
+- **Identical prefix.** A session started by another (an implementer session aside) gets exactly what any session
+  gets: the same system prompt preset, the same settings layer, the same MCP list and tools, the same MCP note; everything specific to it (the
   parent's instructions) is its first user message. So its prompt prefix matches the parent's and every other
   session's and hits the cache. The `preview` sentence keeps it so: it names the tool, never an address.
 
@@ -889,14 +898,36 @@ write the address there.
   call, and that mode is stored as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Provider, model, effort, `ClaudeAuth`
   and repositories come from the caller unless the call names them (repositories by id, `owner/name` or bare name,
   in the caller's project); another provider without a model takes that provider's default model and inherits no
-  effort or `ClaudeAuth`. The composition id `orchestrated` is refused for a started session. A session started by
-  an orchestrator always has role `standard` and runs on the composition's implementer (`implementer()`, the one
-  place that names it); the orchestrator may name neither provider nor model: the composition is fixed so that a
-  started session never runs on the orchestrator's model. A refusal carries an API error code and one sentence for
+  effort or `ClaudeAuth`. A composition's id is refused for a started session. A session started by an orchestrator
+  always has role `standard` and runs on its composition's implementer (`implementer()`, read from the composition's
+  table); the orchestrator may name neither provider nor model: the composition is fixed so that a started session
+  never runs on the orchestrator's model. A refusal carries an API error code and one sentence for
   the agent (`ControlReply.data`, a JSON string; the tool prints `code: sentence`). Because every session's
   processes run as the same uid and can read each other's environment and files (see 3), the project rule, the
   mode cap and the own-sessions-only rule guard against mistakes, not against a deliberately hostile agent; the
   hard boundary is the sandbox.
+- **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts. `provider`, `model` and `repos`
+  are refused, and so is every start while the orchestrator is in plan: an implementer cannot write there. The
+  session owns no worktrees and works in the orchestrator's, uncommitted changes included (`sessions.works_in`,
+  `SessionSpec.workIn`). flowd resolves the directory at each start from the spec it stored for the other session,
+  never from a path in the request, and refuses the start, rather than fall back to the session's own empty
+  directory, when the other is unknown, of another project, itself working in a third, without a chosen directory,
+  no longer holding its claim, or its directory is gone; likewise a spec that names the session itself or brings
+  worktrees.
+  It never commits; the orchestrator reviews and commits. Two carriers: the adapter's instruction entry
+  `flow-implementer` (a turn does not start without it) and deny rules for the git commands that move or wipe the
+  worktree, in every mode and for its subagents. The rules stop slips and are no boundary: measured, a command behind
+  a variable, another command or a path (`A=1 git commit`, `sh -c`, `/usr/bin/git`) passes.
+  No `flow` tool server: a registration belongs to a directory and carries one session's id, so sessions sharing the
+  directory would replace and remove each other's. No turn facts: the snapshot store is per worktree and holds one
+  turn at a time, and a session without worktrees takes none.
+  Those done, reported and quiet for 3 s are archived at the orchestrator's next `create_session` (a failure is only
+  logged). Archiving the orchestrator archives its implementer sessions first, before anything is removed; one that
+  fails fails the archive, and without `drop=true` they are stopped before the check looks. Their own archive leaves
+  the shared worktrees alone, and leftover processes and containers in the shared directory too: those are found by a
+  session's own directory, so they go with the orchestrator's.
+  The API shows `worksIn`, the orchestrator's repositories and branch, read from its row so that a rename shows, no
+  worktrees and no diff: the panel links to the orchestrator, which has it.
 - **Reports.** Flow reports a started session once per status change: done (after 3 s without a further change, so
   a queued message's next turn comes first), failed, or waiting for the owner (approval, question, plan: outcome
   `needs_user`, sent at once, while the child's turn is still open). `sessions.status_seq` is the seq of the status
