@@ -281,6 +281,65 @@ func TestIdleStop_scheduledWorkKeepsHost(t *testing.T) {
 	}
 }
 
+// Running background tasks keep an active host while the session is quiet, up to backgroundKeep. The count dropping
+// to 0 is activity: the session gets its own period from then on. A count never brought back to 0 keeps the host
+// no longer than backgroundKeep.
+func TestIdleStop_backgroundTasksKeepHost(t *testing.T) {
+	r, now := idleRig(t)
+	kept, stuck := newSession(t, r), newSession(t, r)
+	idlePass(t, r) // first sight
+	ctx := t.Context()
+	mirrorCount := func(id string, seq int64, n int) {
+		t.Helper()
+		se, err := r.svc.Store.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{backgroundEvent(t, seq, n)}}, se,
+			map[string]bool{}, map[string]toolInfo{})
+	}
+	mirrorCount(kept, 1, 1)
+	mirrorCount(stuck, 1, 1)
+	*now = now.Add(3 * time.Hour)
+	if n := idlePass(t, r); n != 0 || hostUnit(t, r, kept) != flowdproto.UnitActive ||
+		hostUnit(t, r, stuck) != flowdproto.UnitActive {
+		t.Fatalf("background tasks: stopped %d", n)
+	}
+	mirrorCount(kept, 2, 0)
+	if n := idlePass(t, r); n != 0 || hostUnit(t, r, kept) != flowdproto.UnitActive {
+		t.Fatalf("count just dropped: stopped %d, unit %s", n, hostUnit(t, r, kept))
+	}
+	*now = now.Add(r.svc.IdleStopAfter)
+	if n := idlePass(t, r); n != 1 || hostUnit(t, r, kept) == flowdproto.UnitActive {
+		t.Fatalf("none left: stopped %d, unit %s", n, hostUnit(t, r, kept))
+	}
+	*now = now.Add(backgroundKeep)
+	if n := idlePass(t, r); n != 1 || hostUnit(t, r, stuck) == flowdproto.UnitActive {
+		t.Errorf("past backgroundKeep: stopped %d, unit %s", n, hostUnit(t, r, stuck))
+	}
+}
+
+// The count may rise between the pass's List and the re-read under the lock: idleStopOne keeps the host on the row it
+// reads there, not on the list the pass skipped by.
+func TestIdleStop_backgroundTasksRecheckedUnderLock(t *testing.T) {
+	r, now := idleRig(t)
+	id := newSession(t, r)
+	idlePass(t, r) // first sight
+	ctx := t.Context()
+	if _, known := r.svc.schedule(id); !known {
+		t.Fatal("schedule not known: idleStopOne would leave before the re-check")
+	}
+	one := 1
+	if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{Background: &one}); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(3 * time.Hour)
+	stopped, err := r.svc.idleStopOne(ctx, r.sb.api, id)
+	if err != nil || stopped || hostUnit(t, r, id) != flowdproto.UnitActive {
+		t.Errorf("rising count: stopped %v, %v, unit %s", stopped, err, hostUnit(t, r, id))
+	}
+}
+
 // After a Flow restart (nothing in memory) the last snapshot is read back from the log once, beside the idle pass:
 // the pass that finds it unknown leaves the host alone and never reads under the session's lock. A host started
 // after the snapshot has nothing scheduled.
