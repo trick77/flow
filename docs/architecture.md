@@ -97,10 +97,13 @@ against targeted escapes.
   off, so it waits for `opencode serve` not at all, since no agent runs in it. The host forwards `host.shutdown` to
   the adapter in its own mode. `BACKEND_SESSION_REPLAY` (default off) has Flow send `replay` in every spec, for demos
   and machines without a Claude credential; read at each host start, so a session that ran replayed turns runs its
-  agent once the setting is off. An adapter hands its agent's task reports to `adapterkit.Tasks`, which decides
-  which run counts (an older run's report is late, a newer one resumes the task, a run ends once) and returns the
-  `task.*` drafts and the running background count.
+  agent once the setting is off.
   `deploy/dev-flow.sh` turns it on unless the running Flow has a Claude or an OpenCode credential.
+  Both adapters hand their agent's task reports (Claude's `system/task_*` messages, OpenCode's jobs) to
+  `adapterkit.Tasks`, which decides which run counts (an older run's report is late, a newer one resumes the task, a
+  run ends once) and returns the `task.*` drafts and the running background count; the adapter logs the drafts in
+  the report's place, sends the count as `session.background`, and passes a report the table cannot read through
+  unchanged (`docs/events.md`, "Background tasks").
 - **Turn facts** (`host.TurnFacts`). The host runs git itself, as the agent user, on each of the session's worktrees
   at both ends of a turn (`internal/turnfacts`), outside its lock and bounded to 5 s at each end, the worktrees read
   concurrently under that one bound (one goroutine each, so a slow repository cannot take the time of the others):
@@ -1125,7 +1128,9 @@ activity, so an emptied schedule lets the usual clock stop the host. Flow keeps 
 log; after a Flow restart it reads a candidate's log once (its last snapshot, none after a later host start) before
 deciding. A host that ends (stopped, lost, the sandbox stopped) has nothing scheduled any more.
 Running background tasks keep an active host the same way (the row's `background_tasks`, the last
-`session.background` count, > 0): a dev server, watcher or build lives in the agent process and dies with it. Bounded
+`session.background` count, > 0): a dev server, watcher or build lives in the agent process and dies with it. The
+count is the adapter's task table's; on OpenCode it includes a subagent's own background shell, which the
+background stop does not cancel (`noStop`). Bounded
 at 24 h without activity, so a count never brought back to 0 pins no host for ever. The count dropping to 0 is
 activity, so the session's own period starts again then.
 The sandbox stays up; a sandbox that does not run is never started for the rule. The stop is the host's graceful
