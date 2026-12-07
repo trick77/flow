@@ -1488,6 +1488,26 @@ describe("NewSession", () => {
     expect(props.onOpenProjects).toHaveBeenCalled();
   });
 
+  it("offers a scratch project without a project, one at a time", async () => {
+    serve();
+    view({ projects: [] });
+    expect(
+      screen.queryByRole("button", { name: en.composer.newScratch }),
+    ).toBeNull();
+    cleanup();
+    let done = () => {};
+    const onNewScratch = vi.fn(
+      () => new Promise<void>((resolve) => (done = resolve)),
+    );
+    view({ projects: [], onNewScratch });
+    const button = screen.getByRole("button", { name: en.composer.newScratch });
+    fireEvent.click(button);
+    expect(onNewScratch).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
+    await act(async () => done());
+    expect(button).toBeEnabled();
+  });
+
   it("says when the catalog fails and asks again", async () => {
     serve({ code: "internal" }, 500);
     view();

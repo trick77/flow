@@ -117,6 +117,7 @@ export const composer = {
     "No git identity: the agent's commits will fail until git name and email are both set.",
   openProfile: "Settings → Profile",
   noProject: "Create a project first: a session runs in a project.",
+  newScratch: "New scratch project",
   projectsLoading: "Loading projects…",
   projectsFailed: "The projects could not be loaded.",
   // After a start whose answer did not arrive (the session may exist).

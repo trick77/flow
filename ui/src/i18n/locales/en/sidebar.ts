@@ -12,6 +12,11 @@ export const sidebar = {
   launcherNone: "No project matches.",
   launcherOpen_one: "{{n}} open session",
   launcherOpen_other: "{{n}} open sessions",
+  // Its last entry; scratchName is the project it makes (numbered once
+  // taken: Scratch 2).
+  launcherScratch: "New scratch project",
+  launcherScratchHint: "No repository, an empty folder",
+  scratchName: "Scratch",
   search: "Search sessions",
   // The search button's tooltip, with the platform's shortcut.
   searchTitle: "Search sessions ({{shortcut}})",

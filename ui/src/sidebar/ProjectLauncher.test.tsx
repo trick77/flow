@@ -263,4 +263,53 @@ describe("ProjectLauncher", () => {
     fireEvent.click(options[7]);
     expect(props.onPick).toHaveBeenCalledWith("pc");
   });
+
+  it("offers a scratch project only with onScratch, after the projects", () => {
+    renderLauncher();
+    expect(screen.queryByText(en.launcherScratch)).toBeNull();
+    cleanup();
+    const onScratch = vi.fn();
+    const props = renderLauncher({ onScratch });
+    expect(names()).toHaveLength(13);
+    const entry = screen.getByRole("option", {
+      name: new RegExp(en.launcherScratch),
+    });
+    expect(entry).toBe(screen.getAllByRole("option")[12]);
+    expect(entry).toHaveTextContent(en.launcherScratchHint);
+    expect(activeName()).toBe("alpha");
+
+    // Down from the last project reaches it, Enter makes it.
+    for (let i = 0; i < 12; i++) {
+      fireEvent.keyDown(input(), { key: "ArrowDown" });
+    }
+    expect(activeName()).toBe(en.launcherScratch);
+    expect(entry).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(onScratch).toHaveBeenCalledTimes(1);
+    // Round to the first project, and back with Up.
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    expect(activeName()).toBe("alpha");
+    fireEvent.keyDown(input(), { key: "ArrowUp" });
+    expect(activeName()).toBe(en.launcherScratch);
+
+    fireEvent.click(entry);
+    expect(onScratch).toHaveBeenCalledTimes(2);
+    expect(props.onPick).not.toHaveBeenCalled();
+  });
+
+  it("keeps the scratch entry when no project matches, active once moved to", () => {
+    const onScratch = vi.fn();
+    renderLauncher({ onScratch });
+    fireEvent.change(input(), { target: { value: "zulu" } });
+    expect(screen.getByRole("status")).toHaveTextContent(en.launcherNone);
+    expect(names()).toEqual([en.launcherScratch]);
+    // A mistyped name and Enter make no project.
+    expect(activeName()).toBeNull();
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(onScratch).not.toHaveBeenCalled();
+    fireEvent.keyDown(input(), { key: "ArrowUp" });
+    expect(activeName()).toBe(en.launcherScratch);
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(onScratch).toHaveBeenCalledTimes(1);
+  });
 });

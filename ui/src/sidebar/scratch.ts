@@ -1,0 +1,51 @@
+import { ApiError, createProject } from "../api";
+import type { Project } from "../api/types.gen";
+
+const TRIES = 5;
+
+const numbered = (base: string, n: number) => (n === 1 ? base : `${base} ${n}`);
+
+// scratchNumber is the number in the name scratchName gives.
+function scratchNumber(
+  projects: readonly { name: string }[],
+  base: string,
+  from: number,
+): number {
+  const taken = new Set(projects.map((p) => p.name.toLowerCase()));
+  let n = from;
+  while (taken.has(numbered(base, n).toLowerCase())) n++;
+  return n;
+}
+
+// scratchName is the first of base, "base 2", "base 3", … (from the from-th
+// on) that no project in the list is named (case ignored).
+export function scratchName(
+  projects: readonly { name: string }[],
+  base: string,
+  from = 1,
+): string {
+  return numbered(base, scratchNumber(projects, base, from));
+}
+
+// createScratch makes an empty project under the first free scratch name; a
+// name taken meanwhile (conflict on name) moves on to the next number, at
+// most five tries, then the error is thrown.
+export async function createScratch(
+  projects: readonly { name: string }[],
+  base: string,
+): Promise<Project> {
+  let from = 1;
+  for (let tries = 1; ; tries++) {
+    const n = scratchNumber(projects, base, from);
+    try {
+      return await createProject({ name: numbered(base, n), repos: [] });
+    } catch (err) {
+      const taken =
+        err instanceof ApiError &&
+        err.code === "conflict" &&
+        err.field === "name";
+      if (!taken || tries === TRIES) throw err;
+      from = n + 1;
+    }
+  }
+}

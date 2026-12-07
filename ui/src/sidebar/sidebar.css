@@ -24,6 +24,25 @@
   width: auto;
   max-height: min(70vh, 560px);
 }
+/* The projects scroll, the scratch entry stays in sight below them. */
+.launcher-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.launcher .launcher-foot {
+  flex: 0 0 auto;
+  margin-top: 4px;
+  border-top: 1px solid var(--color-border-strong);
+}
+.launcher-foot svg.i {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--color-muted);
+}
 .launch-wrap {
   position: relative;
 }

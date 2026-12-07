@@ -464,6 +464,34 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("dialog", { name: en.launcherLabel })).toBeNull();
   });
 
+  it("makes a scratch project from the launcher and closes it", () => {
+    const onNewScratch = vi.fn(async () => {});
+    const { props } = renderSidebar({
+      onNewScratch,
+      narrow: true,
+      drawerOpen: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: en.newSession }));
+    fireEvent.click(screen.getByText(en.launcherScratch));
+    expect(onNewScratch).toHaveBeenCalledTimes(1);
+    expect(props.onNewSession).not.toHaveBeenCalled();
+    expect(props.onCloseDrawer).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: en.launcherLabel })).toBeNull();
+  });
+
+  it("offers a scratch project without any project", () => {
+    const onNewScratch = vi.fn(async () => {});
+    const over = { sessions: [], projects: [], grouping: "project" as const };
+    renderSidebar(over);
+    expect(
+      screen.queryByRole("button", { name: en.launcherScratch }),
+    ).toBeNull();
+    cleanup();
+    renderSidebar({ ...over, onNewScratch });
+    fireEvent.click(screen.getByRole("button", { name: en.launcherScratch }));
+    expect(onNewScratch).toHaveBeenCalledTimes(1);
+  });
+
   it("opens the project launcher from the rail's New session", () => {
     const { props } = renderSidebar({ rail: true });
     const btn = screen.getByRole("button", { name: en.newSession });

@@ -29,23 +29,28 @@ interface Group {
   projects: Project[];
 }
 
+// An option without a project is the scratch entry.
 interface Option {
   key: string;
-  project: Project;
+  project?: Project;
 }
+
+const SCRATCH = "scratch";
 
 // ProjectLauncher is New session's popup: a search field and the projects
 // to start the session in, Recent first (projects with sessions, last used
 // first), then all of them by name (the recent ones again: the A to Z list
 // stays complete). A query leaves one flat list in order of last use. Up
 // and Down move the active option, Enter or a click picks it (onPick),
-// Escape or Tab closes (onClose).
+// Escape or Tab closes (onClose). With onScratch the last option, whatever
+// the query, starts in a new empty project.
 export function ProjectLauncher({
   projects,
   used,
   initialProjectId,
   sessions,
   onPick,
+  onScratch,
   onClose,
   className,
 }: {
@@ -55,6 +60,7 @@ export function ProjectLauncher({
   initialProjectId?: string;
   sessions: readonly SessionSummary[];
   onPick: (projectId: string) => void;
+  onScratch?: () => void;
   onClose: () => void;
   className?: string;
 }) {
@@ -109,17 +115,21 @@ export function ProjectLauncher({
   // The options as rendered, flat. The active one is kept by its key, not
   // its index: a live update that reorders Recent must not move the
   // highlight to another project. A key gone falls back to the first.
-  const options: Option[] = groups.flatMap((g) =>
+  const found: Option[] = groups.flatMap((g) =>
     g.projects.map((p) => ({ key: `${g.key}:${p.id}`, project: p })),
   );
+  const options = onScratch ? [...found, { key: SCRATCH }] : found;
   const [activeKey, setActiveKey] = useState<string | null>(
-    () => options.find((o) => o.project.id === initialProjectId)?.key ?? null,
+    () => found.find((o) => o.project?.id === initialProjectId)?.key ?? null,
   );
+  // None is active (-1) while no project matches, until an arrow key or the
+  // pointer moves to the scratch entry: Enter after a mistyped name must not
+  // make a project.
   const current = Math.max(
     options.findIndex((o) => o.key === activeKey),
-    0,
+    found.length > 0 ? 0 : -1,
   );
-  const activeId = options.length > 0 ? optionId(current) : undefined;
+  const activeId = current >= 0 ? optionId(current) : undefined;
 
   useEffect(() => {
     input.current?.focus({ preventScroll: true });
@@ -146,8 +156,9 @@ export function ProjectLauncher({
       case "Enter": {
         if (e.nativeEvent.isComposing) return;
         e.preventDefault();
-        const o = options[current];
-        if (o) onPick(o.project.id);
+        const o: Option | undefined = options[current];
+        if (o?.project) onPick(o.project.id);
+        else if (o) onScratch?.();
         return;
       }
       case "Escape":
@@ -229,34 +240,56 @@ export function ProjectLauncher({
           onKeyDown={onKeyDown}
         />
       </div>
-      {options.length === 0 && (
+      {found.length === 0 && (
         <p className="pop-empty" role="status">
           {t("launcherNone")}
         </p>
       )}
-      <ul
-        className="pop-list"
+      <div
+        className="launcher-list"
         role="listbox"
         id={listId}
         aria-label={t("launcherLabel")}
       >
-        {groups.map((g, gi) =>
-          g.heading ? (
-            g.projects.length > 0 && (
-              <li key={g.key} role="presentation">
-                <div className="pop-h" id={headingId(g.key)}>
-                  {g.heading}
-                </div>
-                <ul role="group" aria-labelledby={headingId(g.key)}>
-                  {optionsOf(g, gi)}
-                </ul>
-              </li>
-            )
-          ) : (
-            <Fragment key={g.key}>{optionsOf(g, gi)}</Fragment>
-          ),
+        <ul className="pop-list" role="presentation">
+          {groups.map((g, gi) =>
+            g.heading ? (
+              g.projects.length > 0 && (
+                <li key={g.key} role="presentation">
+                  <div className="pop-h" id={headingId(g.key)}>
+                    {g.heading}
+                  </div>
+                  <ul role="group" aria-labelledby={headingId(g.key)}>
+                    {optionsOf(g, gi)}
+                  </ul>
+                </li>
+              )
+            ) : (
+              <Fragment key={g.key}>{optionsOf(g, gi)}</Fragment>
+            ),
+          )}
+        </ul>
+        {onScratch && (
+          <ul className="pop-list launcher-foot" role="presentation">
+            <li
+              id={optionId(found.length)}
+              role="option"
+              aria-selected={current === found.length}
+              className={current === found.length ? "opt active" : "opt"}
+              onMouseMove={() =>
+                current !== found.length && setActiveKey(SCRATCH)
+              }
+              onClick={onScratch}
+            >
+              <Icon name="plus" />
+              <span className="grow">
+                <span className="t">{t("launcherScratch")}</span>
+                <span className="d">{t("launcherScratchHint")}</span>
+              </span>
+            </li>
+          </ul>
         )}
-      </ul>
+      </div>
     </div>
   );
 }

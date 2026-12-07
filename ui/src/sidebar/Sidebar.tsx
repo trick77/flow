@@ -907,6 +907,7 @@ export function Sidebar({
   selectedId,
   onSelect,
   onNewSession,
+  onNewScratch,
   newSessionOpen = false,
   loaded,
   error,
@@ -938,6 +939,8 @@ export function Sidebar({
   // projectId: the project to start in (a project's "+"); without one the
   // new session's own default.
   onNewSession?: (projectId?: string) => void;
+  // Makes an empty project and opens New session in it.
+  onNewScratch?: () => Promise<void>;
   // Projects and Settings: items in the account menu (Projects an icon in
   // the rail, Settings its avatar); projectsOpen and settingsOpen mark them
   // as the view shown.
@@ -1063,6 +1066,13 @@ export function Sidebar({
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
+  const newScratch =
+    onNewScratch &&
+    (() => {
+      setLaunching(false);
+      if (narrow) onCloseDrawer?.();
+      void onNewScratch();
+    });
   const launchButton = useRef<HTMLButtonElement>(null);
   const canLaunch = startNew !== undefined && projects.length > 0;
   const onNewClick = () => (canLaunch ? setLaunching((o) => !o) : startNew?.());
@@ -1079,6 +1089,7 @@ export function Sidebar({
           setLaunching(false);
           startNew(id);
         }}
+        onScratch={newScratch}
         onClose={() => {
           setLaunching(false);
           launchButton.current?.focus();
@@ -1346,6 +1357,11 @@ export function Sidebar({
         {openProjects && (
           <button type="button" className="sb-link" onClick={openProjects}>
             {t("addProject")}
+          </button>
+        )}
+        {newScratch && (
+          <button type="button" className="sb-link" onClick={newScratch}>
+            {t("launcherScratch")}
           </button>
         )}
       </div>
