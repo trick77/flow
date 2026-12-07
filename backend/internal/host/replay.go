@@ -258,12 +258,11 @@ func shellReplay(c event.Command) []event.EventDraft {
 		return nil
 	}
 	id := "shell-" + p.RunID
-	start := adapterkit.Draft(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash",
-		Kind: event.ToolKindBash, Command: p.Command, Origin: event.ToolOriginUser})
-	end := adapterkit.Draft(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk,
-		Output: "replayed: " + p.Command + "\n", Result: &event.ToolResult{ExitCode: 0}})
-	start.Cmd, end.Cmd = c.ID, c.ID
-	return []event.EventDraft{start, end}
+	return []event.EventDraft{
+		adapterkit.UserShellStarted(c.ID, id, "Bash", p.Command),
+		adapterkit.UserShellFinished(c.ID, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk,
+			Output: "replayed: " + p.Command + "\n", Result: &event.ToolResult{ExitCode: 0}}),
+	}
 }
 
 // emitAll sends the drafts in order; false when ctx ended.
