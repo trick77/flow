@@ -61,7 +61,7 @@ func shortID(sessionID string) string {
 }
 
 // origin is the preview origin of the session's sandbox port: scheme://flow-<short>-<port>.<domain>[:dev port], the
-// shape preview.URL builds. Port 0 serves the session's worktree files.
+// shape preview.URL builds. Port 0 serves the files of the session's directory, worktrees included.
 func (c previewConfig) origin(short string, port int) string {
 	name := "flow-" + short + "-" + strconv.Itoa(port) + "." + strings.ToLower(c.Domain)
 	if c.Port != 0 {
@@ -79,8 +79,8 @@ type sessionSpec struct {
 	} `json:"worktrees"`
 }
 
-// previewTool turns a port the agent's dev server listens on, or files it wrote into a worktree, into the addresses
-// the owner opens. It reaches nothing: Flow's UI builds its card from the call, and the preview proxy serves the
+// previewTool turns a port the agent's dev server listens on, or files it wrote into the session's directory, into
+// the addresses the owner opens. It reaches nothing: Flow's UI builds its card from the call, and the preview proxy serves the
 // address. Read fresh on every call: layout.PreviewFile (absent while previews are off), the session's spec, for
 // its working directory and worktrees, and, for `requests`, the session's preview request log.
 func (s *server) previewTool() tool {
@@ -93,8 +93,8 @@ func (s *server) previewTool() tool {
 				"port": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535,
 					"description": "Port your dev server listens on."},
 				"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-					"description": "Files to open, absolute or relative to the working directory, inside one of " +
-						"the session's worktrees."},
+					"description": "Files to open, absolute or relative to the working directory, inside the " +
+						"session's directory."},
 				"requests": map[string]any{"type": "integer", "minimum": 1, "maximum": maxPreviewRequests,
 					"description": "List the last n requests browsers made to this session's previews."},
 				"errors": map[string]any{"type": "boolean",
@@ -294,10 +294,10 @@ func (s *server) readSessionSpec() (sessionSpec, bool) {
 var agentUID = layout.AgentFileUID
 
 // locate resolves p (relative to the agent's working directory) to the URL path of what flowd's files route serves
-// in one of the session's worktrees: <worktree dir name>/<path in the worktree>, every segment escaped; a directory
-// with an index.html ends in a slash. It refuses what flowd would answer 404 to: a .git segment, a file the agent
-// does not own, a directory without an index.html. msg is the error the call answers, "" on success. The file is
-// checked after symlinks are resolved, so a link out of the worktree is refused.
+// in the session's directory, worktrees included: <worktree dir name>/<path in the worktree> for a file in a
+// worktree, else its path in the session's directory, every segment escaped; a directory with an index.html ends in
+// a slash, except the session's directory itself, whose index.html is named: flowd answers / with 404. msg is the
+// error the call answers, "" on success.
 func (sp sessionSpec) locate(p string) (rel, msg string) {
 	cwd := sp.Cwd
 	if cwd == "" {
@@ -315,51 +315,146 @@ func (sp sessionSpec) locate(p string) (rel, msg string) {
 			continue
 		}
 		wt := filepath.Clean(w.Path)
-		inside, err := filepath.Rel(wt, p)
-		if err != nil || inside == ".." || strings.HasPrefix(inside, "../") {
+		inside, ok := relInside(wt, p)
+		if !ok {
 			continue
 		}
-		if gitSegment(inside) {
-			return "", "`" + p + "`: files under .git are not served."
+		if fi, err := os.Lstat(wt); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return "", "`" + wt + "` is a link, not the worktree; give the file's real path."
 		}
-		fi, err := os.Stat(p)
-		if err != nil || (!fi.Mode().IsRegular() && !fi.IsDir()) {
-			return "", "`" + p + "` is not a file."
-		}
-		real, err1 := filepath.EvalSymlinks(p)
-		realWt, err2 := filepath.EvalSymlinks(wt)
-		realIn, err3 := filepath.Rel(realWt, real)
-		if err1 != nil || err2 != nil || err3 != nil || realIn == ".." || strings.HasPrefix(realIn, "../") {
-			return "", "`" + p + "` is outside the session's worktrees."
-		}
-		if gitSegment(realIn) {
-			return "", "`" + p + "`: files under .git are not served."
-		}
-		file := p
-		if fi.IsDir() {
-			file = filepath.Join(p, "index.html")
-			if fi, err = os.Stat(file); err != nil || !fi.Mode().IsRegular() {
-				return "", "`" + p + "` is a directory without an index.html; give the file to open."
-			}
-		}
-		if !layout.OwnedBy(fi, agentUID()) {
-			return "", "`" + file + "` belongs to another user (written by a container as root, say); it must be " +
-				"owned by the agent to be previewed: copy it, or change its owner."
+		dir, msg := checkServed(wt, p, inside, outsideWorktree)
+		if msg != "" {
+			return "", msg
 		}
 		addr := url.PathEscape(filepath.Base(wt)) + "/"
 		if inside != "." {
-			segs := strings.Split(filepath.ToSlash(inside), "/")
-			for i, seg := range segs {
-				segs[i] = url.PathEscape(seg)
-			}
-			addr += strings.Join(segs, "/")
-			if file != p {
-				addr += "/"
-			}
+			addr += escapePath(inside, dir)
 		}
 		return addr, ""
 	}
-	return "", "`" + p + "` is outside the session's worktrees."
+	if sp.Dir != "" {
+		root := filepath.Clean(sp.Dir)
+		if inside, ok := relInside(root, p); ok {
+			// The preview proxy answers /__flow/ticket itself, before any file.
+			if first, _, _ := strings.Cut(filepath.ToSlash(inside), "/"); first == "__flow" {
+				return "", "`" + p + "`: the name __flow is taken by the preview itself; put the file elsewhere."
+			}
+			if fi, err := os.Lstat(root); err == nil && (!fi.IsDir() || !layout.OwnedBy(fi, agentUID())) {
+				return "", "`" + root + "` is not a directory of the agent; files in it are not served."
+			}
+			dir, msg := checkServed(root, p, inside, outsideSession)
+			if msg != "" {
+				return "", msg
+			}
+			if inside == "." {
+				return "index.html", ""
+			}
+			return escapePath(inside, dir), ""
+		}
+		if _, own := relInside(root, filepath.Clean(cwd)); !own && len(sp.Worktrees) == 0 {
+			// The session works in another session's directory, or in a worktree directly inside it: the files beside
+			// cwd are that session's too.
+			if _, ok := relInside(filepath.Dir(filepath.Clean(cwd)), p); ok {
+				return "", "`" + p + "` belongs to the session this one works in; previews of it open from that session."
+			}
+		}
+	}
+	return "", outsideSession(p)
+}
+
+// outsideWorktree is the refusal of a path in a worktree that a link leads out of it.
+func outsideWorktree(p string) string {
+	return "`" + p + "` is a link out of its worktree; give the file it points to."
+}
+
+// outsideSession is the refusal of a path flowd does not serve because of where it lies.
+func outsideSession(p string) string {
+	return "`" + p + "` is outside the session's directory."
+}
+
+// relInside is p relative to root; ok is false when p lies outside it. It resolves no symlinks.
+func relInside(root, p string) (rel string, ok bool) {
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", false
+	}
+	return rel, true
+}
+
+// checkServed refuses what flowd would answer 404 to for p, whose path in root is inside: a .git segment, a file the
+// agent does not own, a directory without an index.html. The path, and a directory's index.html, are checked after
+// symlinks are resolved too: a link out of root is refused with outside's message. dir says p is a directory; msg is
+// the error the call answers, "" on success.
+func checkServed(root, p, inside string, outside func(string) string) (dir bool, msg string) {
+	if gitSegment(inside) {
+		return false, "`" + p + "`: files under .git are not served."
+	}
+	fi, err := os.Stat(p)
+	if err != nil || (!fi.Mode().IsRegular() && !fi.IsDir()) {
+		return false, "`" + p + "` is not a file."
+	}
+	if msg := checkResolved(root, p, outside); msg != "" {
+		return false, msg
+	}
+	file := p
+	if fi.IsDir() {
+		dir = true
+		file, inside = filepath.Join(p, "index.html"), filepath.Join(inside, "index.html")
+		if fi, err = os.Stat(file); err != nil || !fi.Mode().IsRegular() {
+			return false, "`" + p + "` is a directory without an index.html; give the file to open."
+		}
+		if msg := checkResolved(root, file, outside); msg != "" {
+			return false, msg
+		}
+	}
+	// flowd opens through an os.Root, which also refuses an absolute link, or one out and back in, to a file in root.
+	if !opensInRoot(root, inside) {
+		return false, "`" + file + "` is reached through a link that is not served; give the file it points to."
+	}
+	if !layout.OwnedBy(fi, agentUID()) {
+		return false, "`" + file + "` belongs to another user (written by a container as root, say); it must be " +
+			"owned by the agent to be previewed: copy it, or change its owner."
+	}
+	return dir, ""
+}
+
+// checkResolved refuses p when, its symlinks resolved, it lies outside root (outside's message) or under .git; msg is
+// "" otherwise.
+func checkResolved(root, p string, outside func(string) string) (msg string) {
+	real, err1 := filepath.EvalSymlinks(p)
+	realRoot, err2 := filepath.EvalSymlinks(root)
+	realIn, ok := relInside(realRoot, real)
+	if err1 != nil || err2 != nil || !ok {
+		return outside(p)
+	}
+	if gitSegment(realIn) {
+		return "`" + p + "`: files under .git are not served."
+	}
+	return ""
+}
+
+// opensInRoot reports whether an os.Root of root reaches its file rel.
+func opensInRoot(root, rel string) bool {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = r.Close() }()
+	_, err = r.Stat(rel)
+	return err == nil
+}
+
+// escapePath is the relative path rel as a URL path, every segment escaped, a directory's ending in a slash.
+func escapePath(rel string, dir bool) string {
+	segs := strings.Split(filepath.ToSlash(rel), "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	addr := strings.Join(segs, "/")
+	if dir {
+		addr += "/"
+	}
+	return addr
 }
 
 // gitSegment reports whether a relative path has a .git segment.

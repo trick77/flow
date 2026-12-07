@@ -3,8 +3,8 @@
 // path of a secret the owner typed: the value goes Flow → flowd, which stages it per request
 // (layout.SecretPendingFile) → the session's host, which moves it to layout.SecretFile when it accepts the reply. It
 // is asked for in the agent's permission step and never passes through this server; and preview, which turns a port
-// or worktree files into the addresses the owner opens, from layout.PreviewFile and the session's spec. The
-// session tools (create_session, send_message, get_status, list_sessions, wait_for_sessions) relay each call to
+// or files of the session's directory into the addresses the owner opens, from layout.PreviewFile and the session's
+// spec. The session tools (create_session, send_message, get_status, list_sessions, wait_for_sessions) relay each call to
 // flowd (layout.FlowdSocket, one flowdproto.SocketControl line per call) and answer what Flow decided.
 // Owner: flowd runtime area (docs/ownership.md).
 package mcp

@@ -19,7 +19,7 @@ const (
 var approved = map[string]int{
 	"list_projects":     194,
 	"request_secret":    350,
-	"preview":           423,
+	"preview":           416,
 	"create_session":    303,
 	"send_message":      41,
 	"get_status":        58,
