@@ -438,12 +438,19 @@ export function NewSession({
       })),
     ];
   });
-  const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => ({
-    value: m,
-    label: t(modeKeys[m].label),
-    description: t(modeHintKey(m, choice?.provider.capabilities)),
-    warn: m === "full_access",
-  }));
+  const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => {
+    // No model picked yet: the default hints. A picked agent: what it
+    // declares, none for auto and plan while that is unknown.
+    const hint = choice
+      ? modeHintKey(m, choice.provider.capabilities)
+      : modeKeys[m].hint;
+    return {
+      value: m,
+      label: t(modeKeys[m].label),
+      description: hint && t(hint),
+      warn: m === "full_access",
+    };
+  });
   const effortOptions: PickerOption<Effort>[] = offeredEfforts.map((e) => ({
     value: e,
     label: t(effortKeys[e]),

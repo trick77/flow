@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn } from "../api";
 import type { ErrorCode } from "../api/types.gen";
-import { STOP_PENDING_MS } from "../composer/BackgroundChip";
+import { STOP_PENDING_MS } from "../composer/catalog";
 import {
   TOOL_KIND_VALUES,
   TURN_TRIGGER_VALUES,
@@ -394,7 +394,9 @@ function TaskStop({
   const { t } = useTranslation("timeline");
   const [stopping, setStopping] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // An answer that comes after the row went arms nothing and sets nothing.
+  // An answer that comes after the button went arms no timer and sets no
+  // state of its own; a refusal still reaches the row (the button may come
+  // back elsewhere in it).
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -413,9 +415,8 @@ function TaskStop({
         timer.current = setTimeout(() => setStopping(false), STOP_PENDING_MS);
       },
       (err: unknown) => {
-        if (!mounted.current) return;
         onError(errorCode(err));
-        setStopping(false);
+        if (mounted.current) setStopping(false);
       },
     );
   };
@@ -435,7 +436,8 @@ function TaskStop({
 
 // useTaskStop is a running background task's stop and the error of its last
 // try; nothing for a task that does not run, or without a session to stop
-// it in.
+// it in. The error goes while no stop is offered: offered again, it starts
+// clean.
 function useTaskStop(
   task: ToolTask | TaskRow | undefined,
   live: boolean,
@@ -445,7 +447,10 @@ function useTaskStop(
   const { t } = useTranslation("timeline");
   const [error, setError] = useState<ErrorCode | null>(null);
   const runs = live && task !== undefined && taskRuns(task);
-  if (!runs || sessionId === undefined) return { stop: null, error: null };
+  if (!runs || sessionId === undefined) {
+    if (error !== null) setError(null);
+    return { stop: null, error: null };
+  }
   return {
     stop: (
       <TaskStop

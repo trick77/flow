@@ -4,7 +4,8 @@ import type { AgentCatalog } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { json, routeFetch } from "../test/routeFetch";
 import type { BackgroundTask } from "../timeline/fold";
-import { BackgroundChip, STOP_PENDING_MS } from "./BackgroundChip";
+import { BackgroundChip } from "./BackgroundChip";
+import { STOP_PENDING_MS } from "./catalog";
 
 const en = resources.en.composer;
 const SEP = " · ";
@@ -221,11 +222,47 @@ describe("BackgroundChip", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers the stop during the owner's turn while the catalog is unknown", () => {
-    render(<BackgroundChip sessionId="s1" tasks={[job]} turnOpen />);
-    const pop = open();
+  it("offers no stop during the owner's turn while the catalog is unknown", () => {
+    const { rerender } = render(
+      <BackgroundChip sessionId="s1" tasks={[shell]} turnOpen />,
+    );
+    expect(within(open()).queryByRole("button", { name: /^Stop/ })).toBeNull();
+    // No turn open: every agent acts on it.
+    rerender(
+      <BackgroundChip sessionId="s1" tasks={[shell]} turnOpen={false} />,
+    );
     expect(
-      within(pop).getByRole("button", { name: "Stop opencode job" }),
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Stop Dev server for the preview",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("takes the session's agent for a task that names none", () => {
+    const anon: BackgroundTask = { ...job, provider: undefined };
+    const { rerender } = render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[anon]}
+        turnOpen
+        catalog={catalog}
+        provider="opencode"
+      />,
+    );
+    expect(within(open()).queryByRole("button", { name: /^Stop/ })).toBeNull();
+    rerender(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[anon]}
+        turnOpen
+        catalog={catalog}
+        provider="claude"
+      />,
+    );
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Stop opencode job",
+      }),
     ).toBeInTheDocument();
   });
 

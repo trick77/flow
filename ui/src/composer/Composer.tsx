@@ -510,6 +510,7 @@ export function Composer({
             turnOpen={turnOpen}
             turnOrigin={turnOrigin}
             catalog={catalog}
+            provider={provider}
           />
           {meter && (
             <span

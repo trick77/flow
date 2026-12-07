@@ -16,7 +16,7 @@ import { Icon, type IconName } from "../shell/Icon";
 import { usePopup } from "../shell/useMenu";
 import type { BackgroundKind, BackgroundTask } from "../timeline/fold";
 import { useFormatDuration, useNow } from "../timeline/time";
-import { capabilitiesOf, taskStoppable } from "./catalog";
+import { capabilitiesOf, STOP_PENDING_MS, taskStoppable } from "./catalog";
 import { TaskOutputView } from "./TaskOutput";
 
 // The kinds in the order the chip names them.
@@ -44,22 +44,20 @@ const kindIcons: Record<BackgroundKind, IconName> = {
   job: "box",
 };
 
-// STOP_PENDING_MS: a stop the server took that has not ended its task by
-// then can be tried again (the provider may have dropped it).
-export const STOP_PENDING_MS = 10_000;
-
 // stoppable: the task's stop is offered now (taskStoppable on its agent's
 // capabilities). Without taskStopInTurn that is no turn open, or a turn the
 // agent began (a cover turn); the agent may still drop a stop taken in one,
-// hence the release after STOP_PENDING_MS.
+// hence the release after STOP_PENDING_MS. A task that names no agent (a
+// log without session.started) is the session's, as on the timeline.
 function stoppable(
   catalog: AgentCatalog | undefined,
   task: BackgroundTask,
+  provider: Provider | undefined,
   turnOpen: boolean,
   turnOrigin: TurnOrigin | undefined,
 ): boolean {
-  const caps = capabilitiesOf(catalog, task.provider as Provider | undefined);
-  return taskStoppable(caps, turnOpen, turnOrigin);
+  const agent = (task.provider as Provider | undefined) ?? provider;
+  return taskStoppable(capabilitiesOf(catalog, agent), turnOpen, turnOrigin);
 }
 
 function without(s: ReadonlySet<string>, id: string): ReadonlySet<string> {
@@ -140,6 +138,7 @@ export function BackgroundChip({
   turnOpen,
   turnOrigin,
   catalog,
+  provider,
 }: {
   sessionId: string;
   tasks: readonly BackgroundTask[];
@@ -149,6 +148,8 @@ export function BackgroundChip({
   turnOrigin?: TurnOrigin;
   // The agent catalog: each task's provider declares whether it stops.
   catalog?: AgentCatalog;
+  // The session's agent, for a task that names none.
+  provider?: Provider;
 }) {
   const { t } = useTranslation("composer");
   const [open, setOpen, wrap] = usePopup();
@@ -192,7 +193,7 @@ export function BackgroundChip({
     .join(t("bgSeparator"));
 
   const canStop = (task: BackgroundTask) =>
-    stoppable(catalog, task, turnOpen, turnOrigin);
+    stoppable(catalog, task, provider, turnOpen, turnOrigin);
   const stopAll = tasks.filter(
     (task) => canStop(task) && !stops.stopping.has(task.taskId),
   );

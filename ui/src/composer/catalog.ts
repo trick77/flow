@@ -140,18 +140,27 @@ export function capabilitiesOf(
 // drops it silently otherwise. "No turn open, or the open turn is the
 // agent's own" approximates that: a stop offered in an agent-begun turn can
 // still be dropped, so a taken stop is released after STOP_PENDING_MS.
-// Unknown capabilities offer the stop (like the mode hints: a catalog that
-// did not load takes no stop away).
+// Unknown capabilities (a catalog that did not load) offer the stop only
+// where every agent acts on it: no dead button on an agent that drops
+// in-turn stops; one that takes them loses the stop during the owner's turn
+// until the catalog is there.
 export function taskStoppable(
   caps: ProviderCapabilities | undefined,
   turnOpen: boolean,
   turnOrigin: TurnOrigin | undefined,
 ): boolean {
-  if (caps === undefined) return true;
-  if (!caps.taskStop) return false;
-  if (caps.taskStopInTurn) return true;
+  if (caps !== undefined) {
+    if (!caps.taskStop) return false;
+    if (caps.taskStopInTurn) return true;
+  }
   return !turnOpen || turnOrigin === "provider";
 }
+
+// STOP_PENDING_MS: a stop the server took that has not ended its task by
+// then can be tried again (the agent may have dropped it). It applies to
+// every agent: one that never drops a stop may show the button again while
+// the stop still winds down; a second stop is harmless.
+export const STOP_PENDING_MS = 10_000;
 
 // anyModelLabel names a bare model id (no provider): the label of the first
 // provider that lists it, available or not, else the id.
