@@ -304,6 +304,7 @@ export function Header({
       {repos && repos.length > 1 && (
         <ReposMenu branch={branch} repos={repos} onOpen={onOpenRepo} />
       )}
+      <span className="hdr-spacer" />
       {actions}
     </header>
   );
