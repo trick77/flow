@@ -124,6 +124,78 @@ export interface SessionBackground {
   count: number;
 }
 
+export type TaskKind = "shell" | "monitor" | "workflow" | "agent" | "job";
+export const TASK_KIND_VALUES: readonly TaskKind[] = ["shell", "monitor", "workflow", "agent", "job"];
+
+export type TaskEndStatus = "completed" | "failed" | "stopped";
+export const TASK_END_STATUS_VALUES: readonly TaskEndStatus[] = ["completed", "failed", "stopped"];
+
+export type TaskRunState = "running" | "paused";
+export const TASK_RUN_STATE_VALUES: readonly TaskRunState[] = ["running", "paused"];
+
+/** What a task used so far. A field that is absent is not known; none is ever reported as 0. */
+export interface TaskUsage {
+  tokens?: number;
+  toolUses?: number;
+  durationMs?: number;
+}
+
+/** What a task does now. */
+export interface TaskActivity {
+  /** The last tool it called. */
+  tool?: string;
+  /** A line on what it does now. */
+  text?: string;
+}
+
+/**
+ * A run of a task started. The envelope's parentTool is the call that launched it. One task.ended per
+ * run; a further run of the same taskId is a new task.started.
+ */
+export interface TaskStarted {
+  taskId: string;
+  kind: TaskKind;
+  /** The task runs on after its call returned. */
+  background: boolean;
+  /** Its output can be read through the task output route. */
+  output: boolean;
+  /** What it does, clipped by the adapter. */
+  title?: string;
+  /** A workflow's name. */
+  name?: string;
+  /** Housekeeping: shown quietly, not counted. */
+  ambient?: boolean;
+  /** A further run of a task the log already holds; it goes on on the task's row. */
+  resumed?: boolean;
+  /** The agent offers no stop for this task. Absent = it can be stopped. */
+  noStop?: boolean;
+}
+
+/** A task changed; absent fields did not change. */
+export interface TaskUpdated {
+  taskId: string;
+  title?: string;
+  /** A foreground task moved to the background. Only ever true; moving back is not reported. */
+  background?: boolean;
+  /** A paused task, or one that runs again. */
+  state?: TaskRunState;
+  /** Also after the task's end, when the agent tells more about a run that ended. */
+  summary?: string;
+  usage?: TaskUsage;
+  /** The last tool and a line on what it does now. */
+  activity?: TaskActivity;
+}
+
+/** A run of a task ended; once per run. */
+export interface TaskEnded {
+  taskId: string;
+  status: TaskEndStatus;
+  summary?: string;
+  usage?: TaskUsage;
+  /** A shell's exit code when it is not 0. */
+  exit?: number;
+}
+
 export type ReportOutcome = "done" | "failed" | "needs_user";
 export const REPORT_OUTCOME_VALUES: readonly ReportOutcome[] = ["done", "failed", "needs_user"];
 
@@ -927,6 +999,9 @@ export interface EventPayloads {
   "session.settings": SessionSettings;
   "session.status": SessionStatusChanged;
   "session.background": SessionBackground;
+  "task.started": TaskStarted;
+  "task.updated": TaskUpdated;
+  "task.ended": TaskEnded;
   "session.reported": SessionReported;
   "message.user": UserMessage;
   "message.queued": MessageQueued;
@@ -979,6 +1054,9 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "session.settings",
   "session.status",
   "session.background",
+  "task.started",
+  "task.updated",
+  "task.ended",
   "session.reported",
   "message.user",
   "message.queued",

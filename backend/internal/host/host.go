@@ -333,7 +333,7 @@ func maskedKind(k event.EventKind) bool {
 		event.KindTodoUpdated, event.KindScheduleUpdated, event.KindChildReported,
 		event.KindPullRequestsUpdated, event.KindLiveSnapshot,
 		event.KindNotice, event.KindQuestionResolved, event.KindPlanResolved, event.KindPermissionResolved,
-		event.KindChildStarted:
+		event.KindChildStarted, event.KindTaskStarted, event.KindTaskUpdated, event.KindTaskEnded:
 		return true
 	}
 	return false

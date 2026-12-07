@@ -188,6 +188,107 @@ type SessionBackground struct {
 	Count int `json:"count"`
 }
 
+// TaskKind is part of the contract.
+type TaskKind string
+
+// TaskKind values.
+const (
+	TaskKindShell    TaskKind = "shell"
+	TaskKindMonitor  TaskKind = "monitor"
+	TaskKindWorkflow TaskKind = "workflow"
+	TaskKindAgent    TaskKind = "agent"
+	TaskKindJob      TaskKind = "job"
+)
+
+// TaskKindValues lists every TaskKind.
+var TaskKindValues = []TaskKind{TaskKindShell, TaskKindMonitor, TaskKindWorkflow, TaskKindAgent, TaskKindJob}
+
+// TaskEndStatus is part of the contract.
+type TaskEndStatus string
+
+// TaskEndStatus values.
+const (
+	TaskEndStatusCompleted TaskEndStatus = "completed"
+	TaskEndStatusFailed    TaskEndStatus = "failed"
+	TaskEndStatusStopped   TaskEndStatus = "stopped"
+)
+
+// TaskEndStatusValues lists every TaskEndStatus.
+var TaskEndStatusValues = []TaskEndStatus{TaskEndStatusCompleted, TaskEndStatusFailed, TaskEndStatusStopped}
+
+// TaskRunState is part of the contract.
+type TaskRunState string
+
+// TaskRunState values.
+const (
+	TaskRunStateRunning TaskRunState = "running"
+	TaskRunStatePaused  TaskRunState = "paused"
+)
+
+// TaskRunStateValues lists every TaskRunState.
+var TaskRunStateValues = []TaskRunState{TaskRunStateRunning, TaskRunStatePaused}
+
+// TaskUsage: What a task used so far. A field that is absent is not known; none is ever reported as 0.
+type TaskUsage struct {
+	Tokens     int64 `json:"tokens,omitempty"`
+	ToolUses   int64 `json:"toolUses,omitempty"`
+	DurationMs int64 `json:"durationMs,omitempty"`
+}
+
+// TaskActivity: What a task does now.
+type TaskActivity struct {
+	// The last tool it called.
+	Tool string `json:"tool,omitempty"`
+	// A line on what it does now.
+	Text string `json:"text,omitempty"`
+}
+
+// TaskStarted: A run of a task started. The envelope's parentTool is the call that launched it. One task.ended
+// per run; a further run of the same taskId is a new task.started.
+type TaskStarted struct {
+	TaskID string   `json:"taskId"`
+	Kind   TaskKind `json:"kind"`
+	// The task runs on after its call returned.
+	Background bool `json:"background"`
+	// Its output can be read through the task output route.
+	Output bool `json:"output"`
+	// What it does, clipped by the adapter.
+	Title string `json:"title,omitempty"`
+	// A workflow's name.
+	Name string `json:"name,omitempty"`
+	// Housekeeping: shown quietly, not counted.
+	Ambient bool `json:"ambient,omitempty"`
+	// A further run of a task the log already holds; it goes on on the task's row.
+	Resumed bool `json:"resumed,omitempty"`
+	// The agent offers no stop for this task. Absent = it can be stopped.
+	NoStop bool `json:"noStop,omitempty"`
+}
+
+// TaskUpdated: A task changed; absent fields did not change.
+type TaskUpdated struct {
+	TaskID string `json:"taskId"`
+	Title  string `json:"title,omitempty"`
+	// A foreground task moved to the background. Only ever true; moving back is not reported.
+	Background bool `json:"background,omitempty"`
+	// A paused task, or one that runs again.
+	State TaskRunState `json:"state,omitempty"`
+	// Also after the task's end, when the agent tells more about a run that ended.
+	Summary string     `json:"summary,omitempty"`
+	Usage   *TaskUsage `json:"usage,omitempty"`
+	// The last tool and a line on what it does now.
+	Activity *TaskActivity `json:"activity,omitempty"`
+}
+
+// TaskEnded: A run of a task ended; once per run.
+type TaskEnded struct {
+	TaskID  string        `json:"taskId"`
+	Status  TaskEndStatus `json:"status"`
+	Summary string        `json:"summary,omitempty"`
+	Usage   *TaskUsage    `json:"usage,omitempty"`
+	// A shell's exit code when it is not 0.
+	Exit int `json:"exit,omitempty"`
+}
+
 // ReportOutcome is part of the contract.
 type ReportOutcome string
 
@@ -1176,6 +1277,9 @@ const (
 	KindSessionSettings     EventKind = "session.settings"
 	KindSessionStatus       EventKind = "session.status"
 	KindSessionBackground   EventKind = "session.background"
+	KindTaskStarted         EventKind = "task.started"
+	KindTaskUpdated         EventKind = "task.updated"
+	KindTaskEnded           EventKind = "task.ended"
 	KindSessionReported     EventKind = "session.reported"
 	KindMessageUser         EventKind = "message.user"
 	KindMessageQueued       EventKind = "message.queued"
@@ -1230,6 +1334,9 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindSessionSettings, Ephemeral: false, Sidecar: false, New: func() any { return new(SessionSettings) }},
 	{Kind: KindSessionStatus, Ephemeral: false, Sidecar: false, New: func() any { return new(SessionStatusChanged) }},
 	{Kind: KindSessionBackground, Ephemeral: false, Sidecar: false, New: func() any { return new(SessionBackground) }},
+	{Kind: KindTaskStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(TaskStarted) }},
+	{Kind: KindTaskUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(TaskUpdated) }},
+	{Kind: KindTaskEnded, Ephemeral: false, Sidecar: false, New: func() any { return new(TaskEnded) }},
 	{Kind: KindSessionReported, Ephemeral: false, Sidecar: false, New: func() any { return new(SessionReported) }},
 	{Kind: KindMessageUser, Ephemeral: false, Sidecar: false, New: func() any { return new(UserMessage) }},
 	{Kind: KindMessageQueued, Ephemeral: false, Sidecar: false, New: func() any { return new(MessageQueued) }},

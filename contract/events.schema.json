@@ -15,6 +15,9 @@
         { "kind": "session.settings", "payload": "SessionSettings" },
         { "kind": "session.status", "payload": "SessionStatusChanged" },
         { "kind": "session.background", "payload": "SessionBackground" },
+        { "kind": "task.started", "payload": "TaskStarted" },
+        { "kind": "task.updated", "payload": "TaskUpdated" },
+        { "kind": "task.ended", "payload": "TaskEnded" },
         { "kind": "session.reported", "payload": "SessionReported" },
         { "kind": "message.user", "payload": "UserMessage" },
         { "kind": "message.queued", "payload": "MessageQueued" },
@@ -188,6 +191,68 @@
       "description": "How many background tasks of the session run now (background, not ambient, no end yet). The host writes it whenever the number changes, and 0 when it can no longer know (recover, resume, lost turn, provider process gone).",
       "required": ["count"],
       "properties": { "count": { "type": "integer", "description": "Never negative." } }
+    },
+    "TaskKind": { "type": "string", "enum": ["shell", "monitor", "workflow", "agent", "job"] },
+    "TaskEndStatus": { "type": "string", "enum": ["completed", "failed", "stopped"] },
+    "TaskRunState": { "type": "string", "enum": ["running", "paused"] },
+    "TaskUsage": {
+      "type": "object",
+      "description": "What a task used so far. A field that is absent is not known; none is ever reported as 0.",
+      "properties": {
+        "tokens": { "type": "integer", "format": "int64" },
+        "toolUses": { "type": "integer", "format": "int64" },
+        "durationMs": { "type": "integer", "format": "int64" }
+      }
+    },
+    "TaskActivity": {
+      "type": "object",
+      "description": "What a task does now.",
+      "properties": {
+        "tool": { "type": "string", "description": "The last tool it called." },
+        "text": { "type": "string", "description": "A line on what it does now." }
+      }
+    },
+    "TaskStarted": {
+      "type": "object",
+      "description": "A run of a task started. The envelope's parentTool is the call that launched it. One task.ended per run; a further run of the same taskId is a new task.started.",
+      "required": ["taskId", "kind", "background", "output"],
+      "properties": {
+        "taskId": { "type": "string" },
+        "kind": { "$ref": "#/$defs/TaskKind" },
+        "background": { "type": "boolean", "description": "The task runs on after its call returned." },
+        "output": { "type": "boolean", "description": "Its output can be read through the task output route." },
+        "title": { "type": "string", "description": "What it does, clipped by the adapter." },
+        "name": { "type": "string", "description": "A workflow's name." },
+        "ambient": { "type": "boolean", "description": "Housekeeping: shown quietly, not counted." },
+        "resumed": { "type": "boolean", "description": "A further run of a task the log already holds; it goes on on the task's row." },
+        "noStop": { "type": "boolean", "description": "The agent offers no stop for this task. Absent = it can be stopped." }
+      }
+    },
+    "TaskUpdated": {
+      "type": "object",
+      "description": "A task changed; absent fields did not change.",
+      "required": ["taskId"],
+      "properties": {
+        "taskId": { "type": "string" },
+        "title": { "type": "string" },
+        "background": { "type": "boolean", "description": "A foreground task moved to the background. Only ever true; moving back is not reported." },
+        "state": { "$ref": "#/$defs/TaskRunState", "description": "A paused task, or one that runs again." },
+        "summary": { "type": "string", "description": "Also after the task's end, when the agent tells more about a run that ended." },
+        "usage": { "$ref": "#/$defs/TaskUsage" },
+        "activity": { "$ref": "#/$defs/TaskActivity", "description": "The last tool and a line on what it does now." }
+      }
+    },
+    "TaskEnded": {
+      "type": "object",
+      "description": "A run of a task ended; once per run.",
+      "required": ["taskId", "status"],
+      "properties": {
+        "taskId": { "type": "string" },
+        "status": { "$ref": "#/$defs/TaskEndStatus" },
+        "summary": { "type": "string" },
+        "usage": { "$ref": "#/$defs/TaskUsage" },
+        "exit": { "type": "integer", "description": "A shell's exit code when it is not 0." }
+      }
     },
     "ReportOutcome": { "type": "string", "enum": ["done", "failed", "needs_user"] },
     "SessionReported": {

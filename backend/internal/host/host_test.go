@@ -1173,7 +1173,23 @@ func TestMask_contentEvents(t *testing.T) {
 	evs = r.waitKind(event.KindProviderPassthrough, 1)
 	isMasked(t, last(t, evs, event.KindProviderPassthrough), secretValue)
 
-	token := "ghu_" + strings.Repeat("a1B2", 9)
+	f.out <- draft(event.KindTaskStarted, event.TaskStarted{TaskID: "task-1", Kind: event.TaskKindShell,
+		Background: true, Title: "run " + secretValue})
+	evs = r.waitKind(event.KindTaskStarted, 1)
+	isMasked(t, last(t, evs, event.KindTaskStarted), secretValue)
+	isPlain(t, last(t, evs, event.KindTaskStarted), `"taskId":"task-1"`)
+
+	f.out <- draft(event.KindTaskUpdated, event.TaskUpdated{TaskID: "task-1",
+		Activity: &event.TaskActivity{Tool: "Bash", Text: "reads " + secretValue}})
+	evs = r.waitKind(event.KindTaskUpdated, 1)
+	isMasked(t, last(t, evs, event.KindTaskUpdated), secretValue)
+
+	f.out <- draft(event.KindTaskEnded, event.TaskEnded{TaskID: "task-1", Status: event.TaskEndStatusCompleted,
+		Summary: "found " + secretValue})
+	evs = r.waitKind(event.KindTaskEnded, 1)
+	isMasked(t, last(t, evs, event.KindTaskEnded), secretValue)
+
+	token :="ghu_" + strings.Repeat("a1B2", 9)
 	f.out <- finished("t2", token)
 	evs = r.waitKind(event.KindToolFinished, 2)
 	isMasked(t, last(t, evs, event.KindToolFinished), token)
