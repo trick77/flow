@@ -145,8 +145,7 @@ export function AddProject({
     }
   };
 
-  const missing =
-    repos.length === 0 ? "needRepos" : name.trim() === "" ? "needName" : null;
+  const missing = name.trim() === "" ? "needName" : null;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (missing || busy) return;

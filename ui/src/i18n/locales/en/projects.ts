@@ -1,7 +1,7 @@
 // The Projects page. Owned by the projects and settings pages area.
 export const projects = {
   title: "Projects",
-  lead: "A project is one or more GitHub repositories. All projects share one sandbox; sessions run in worktrees inside it.",
+  lead: "A project groups GitHub repositories and can start without one. All projects share one sandbox; sessions run inside it.",
   add: "Add project",
   empty: "No projects yet.",
   emptyHint: "Add one with the repositories its sessions will work in.",
@@ -16,7 +16,6 @@ export const projects = {
   repos: "Repositories",
   create: "Create project",
   creating: "Creating…",
-  needRepos: "Choose at least one repository.",
   needName: "Give the project a name.",
   // The repository picker (GitHub connected).
   pickRepos: "Choose repositories",
@@ -76,6 +75,7 @@ export const projects = {
   repoCount_one: "{{n}} repository",
   repoCount_other: "{{n}} repositories",
   reposIn: "Repositories in {{name}}",
+  reposEmpty: "No repository",
   // Editing a project's repositories on its card.
   reposEdit: "Edit the repositories of {{name}}",
   reposDone: "Done",
@@ -84,8 +84,6 @@ export const projects = {
   repoRemoveArchived_one: "{{n}} archived session that used it is deleted.",
   repoRemoveArchived_other: "{{n}} archived sessions that used it are deleted.",
   repoRemoveAction: "Remove repository",
-  // invalid_request on a removal: it is the project's last one.
-  repoLast: "A project keeps at least one repository.",
   created: "Created",
   defaultModel: "Default model",
   defaultModelLabel: "Default model of {{name}}",

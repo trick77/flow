@@ -510,30 +510,49 @@ describe("ProjectsPage", () => {
         noGitHub(),
         json(200, project()),
         json(409, { code: "repo_in_use" }),
-        json(200, project()),
-        json(400, { code: "invalid_request", field: "repoId" }),
       ]);
       const { events } = renderPage([project()]);
       await openEditor();
-      for (const text of [errors.repo_in_use, en.repoLast]) {
-        await askRemove("trick77/ship");
-        await act(async () => {
-          fireEvent.click(
-            screen.getByRole("button", { name: en.repoRemoveAction }),
-          );
-        });
-        expect(newestAlert()).toHaveTextContent(text);
-      }
-      // Only the two reads went on; no removal.
-      expect(events.map((e) => e.project)).toEqual([project(), project()]);
+      await askRemove("trick77/ship");
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: en.repoRemoveAction }),
+        );
+      });
+      expect(newestAlert()).toHaveTextContent(errors.repo_in_use);
+      // Only the read went on; no removal.
+      expect(events.map((e) => e.project)).toEqual([project()]);
     });
 
-    it("offers no removal of the last repository", async () => {
+    it("removes the last repository", async () => {
+      const last = project({ repos: [project().repos[0]] });
+      const calls = serve([noGitHub(), json(200, last), json(204)]);
+      const { events } = renderPage([last]);
+      await openEditor();
+      const ask = await askRemove("trick77/toolkit");
+      await act(async () => {
+        fireEvent.click(
+          within(ask).getByRole("button", { name: en.repoRemoveAction }),
+        );
+      });
+      expect(calls[calls.length - 1]).toMatchObject({
+        method: "DELETE",
+        url: "/api/projects/p1/repos/r1",
+      });
+      expect(events[events.length - 1].project?.repos).toEqual([]);
+    });
+
+    it("says a project has no repository and still offers the editor", async () => {
       serve([noGitHub()]);
-      renderPage([project({ repos: [project().repos[0]] })]);
+      renderPage([project({ repos: [] }, { state: "none", repos: [] })]);
+      const card = screen.getByRole("article", { name: "apps" });
+      expect(within(card).getByText(en.reposEmpty)).toBeInTheDocument();
+      expect(
+        within(card).queryByText(en.repoCount_other.replace("{{n}}", "0")),
+      ).toBeNull();
+      expect(within(card).queryByRole("list")).toBeNull();
       const ed = await openEditor();
-      expect(within(ed).getByText("trick77/toolkit")).toBeInTheDocument();
-      expect(within(ed).queryByRole("button", { name: /^Remove / })).toBeNull();
+      expect(within(ed).getByLabelText(en.byName)).toBeInTheDocument();
     });
   });
 
