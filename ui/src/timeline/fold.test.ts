@@ -14,6 +14,7 @@ import {
   previewFiles,
   type QuestionItem,
   TASK_NOTIFICATION,
+  TASK_PROGRESS,
   TASK_STARTED,
   TASK_UPDATED,
   type TaskRow,
@@ -3201,5 +3202,227 @@ describe("foldEvents context window", () => {
     ]);
     expect(f.context).toEqual({ tokens: 3000, limit: 200000 });
     expect(foldEvents(stateOf([])).context).toBeUndefined();
+  });
+});
+
+describe("background tasks", () => {
+  const pt = (name: string, raw: object, seq: number, extra: object = {}) =>
+    mk(
+      "provider.passthrough",
+      { provider: "claude", name, raw: { type: "system", ...raw } },
+      { seq, turn: "t1", ...extra },
+    );
+  const turn = mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" });
+  const agent = (seq: number, raw: object = {}) =>
+    pt(
+      TASK_STARTED,
+      {
+        task_id: "k",
+        description: "dig",
+        task_type: "local_agent",
+        is_backgrounded: true,
+        ...raw,
+      },
+      seq,
+    );
+
+  it("lists a background shell until its notification", () => {
+    const events = fixtureEvents("background/claude-bash.jsonl");
+    const at = events.findIndex(
+      (e) => e.kind === "provider.passthrough" && e.data.name === TASK_STARTED,
+    );
+    const f = foldGrown(events.slice(0, at + 1));
+    expect(f.backgroundTasks).toHaveLength(1);
+    expect(f.backgroundTasks[0]).toMatchObject({
+      taskId: "b30guf4k9",
+      rowKey: "tool:toolu_bg01",
+      kind: "shell",
+      label: "Run Vite dev server for harness",
+      command: "npx vite --port 5199 --strictPort --host 127.0.0.1",
+      startedAt: events[at].ts,
+      hasOutput: true,
+    });
+    expect(foldGrown(events).backgroundTasks).toEqual([]);
+  });
+
+  it("is filled while the turn is open", () => {
+    const f = foldGrown([turn, agent(2)]);
+    expect(f.turnOpen).toBe(true);
+    expect(f.backgroundTasks).toEqual([
+      {
+        taskId: "k",
+        rowKey: "task:k:2",
+        kind: "agent",
+        label: "dig",
+        startedAt: TS,
+        hasOutput: false,
+      },
+    ]);
+  });
+
+  it("shows a progress's last tool, summary and tool uses", () => {
+    const progress = (seq: number, raw: object) =>
+      pt(TASK_PROGRESS, { task_id: "k", ...raw }, seq);
+    let f = foldGrown([
+      turn,
+      agent(2),
+      progress(3, {
+        last_tool_name: "Read",
+        summary: "reading reader.go",
+        usage: { tool_uses: 4 },
+      }),
+    ]);
+    expect(f.backgroundTasks[0]).toMatchObject({
+      activity: { tool: "Read", text: "reading reader.go" },
+      toolUses: 4,
+    });
+    // A later progress replaces it.
+    f = foldGrown([
+      turn,
+      agent(2),
+      progress(3, { last_tool_name: "Read", summary: "reading reader.go" }),
+      progress(4, { last_tool_name: "Grep" }),
+    ]);
+    expect(f.backgroundTasks[0].activity).toEqual({ tool: "Grep" });
+    // A new start clears it.
+    f = foldGrown([
+      turn,
+      agent(2),
+      progress(3, { last_tool_name: "Read" }),
+      agent(4),
+    ]);
+    expect(f.backgroundTasks[0].activity).toBeUndefined();
+  });
+
+  it("keeps the same list while nothing changes", () => {
+    let s = stateOf([turn, agent(2)]);
+    const a = foldEvents(s);
+    s = reduceStream(s, {
+      type: "event",
+      event: mk(
+        "assistant.text",
+        { blockId: "b", text: "hi" },
+        {
+          seq: 3,
+          turn: "t1",
+        },
+      ),
+    });
+    const b = foldEvents(s);
+    expect(b.backgroundTasks).toBe(a.backgroundTasks);
+  });
+
+  it.each([
+    ["ambient", { ambient: true }],
+    ["skip_transcript", { skip_transcript: true }],
+  ])("leaves out an %s task", (_, raw) => {
+    expect(foldGrown([turn, agent(2, raw)]).backgroundTasks).toEqual([]);
+  });
+
+  it("lists a foreground task once a patch backgrounds it", () => {
+    const fg = [turn, agent(2, { is_backgrounded: false })];
+    expect(foldGrown(fg).backgroundTasks).toEqual([]);
+    const f = foldGrown([
+      ...fg,
+      pt(TASK_UPDATED, { task_id: "k", patch: { is_backgrounded: true } }, 3),
+    ]);
+    expect(f.backgroundTasks.map((t) => t.taskId)).toEqual(["k"]);
+  });
+
+  it("does not bring back an ended task with a stale run", () => {
+    const f = foldGrown([
+      turn,
+      agent(2, { run_id: "r2" }),
+      pt(
+        TASK_NOTIFICATION,
+        { task_id: "k", run_id: "r2", status: "completed" },
+        3,
+      ),
+      agent(4, { run_id: "r1" }),
+    ]);
+    expect(f.backgroundTasks).toEqual([]);
+  });
+
+  it("lists a workflow and a Monitor watch by their kind", () => {
+    const f = foldGrown([
+      turn,
+      mk(
+        "tool.started",
+        {
+          toolId: "mon",
+          name: "Monitor",
+          kind: "other",
+          input: { command: "tail -f log" },
+        },
+        { seq: 2, turn: "t1" },
+      ),
+      pt(
+        TASK_STARTED,
+        {
+          task_id: "m1",
+          tool_use_id: "mon",
+          task_type: "local_bash",
+          is_backgrounded: true,
+        },
+        3,
+        { parentTool: "mon" },
+      ),
+      pt(
+        TASK_STARTED,
+        {
+          task_id: "w1",
+          task_type: "local_workflow",
+          workflow_name: "release",
+        },
+        4,
+        { ts: "2026-11-26T12:00:01Z" },
+      ),
+    ]);
+    expect(
+      f.backgroundTasks.map((t) => [t.kind, t.label, t.command, t.hasOutput]),
+    ).toEqual([
+      ["monitor", "tail -f log", "tail -f log", true],
+      ["workflow", "release", undefined, false],
+    ]);
+  });
+
+  it("lists an OpenCode shell job until it ends", () => {
+    const job = (name: string, raw: object, seq: number) =>
+      mk(
+        "provider.passthrough",
+        { provider: "opencode", name, raw },
+        { seq, turn: "t1" },
+      );
+    const head = [
+      mk(
+        "session.started",
+        { provider: "opencode", model: "m", mode: "ask", cwd: "/w" },
+        { seq: 1 },
+      ),
+      mk("turn.started", { messageId: "m" }, { seq: 2, turn: "t1" }),
+      job(JOB_STARTED, { id: "sh_1", kind: "shell", title: "sleep 40" }, 3),
+      job(JOB_STARTED, { id: "ag_1", kind: "subagent", title: "look" }, 4),
+      job(JOB_STARTED, { id: "x_1", title: "other" }, 5),
+    ];
+    const f = foldGrown(head);
+    expect(
+      f.backgroundTasks.map((t) => [t.taskId, t.kind, t.hasOutput, t.label]),
+    ).toEqual([
+      ["sh_1", "shell", true, "sleep 40"],
+      ["ag_1", "agent", false, "look"],
+      ["x_1", "job", false, "other"],
+    ]);
+    expect(f.backgroundTasks[0].provider).toBe("opencode");
+    const g = foldGrown([
+      ...head,
+      job(JOB_ENDED, { id: "sh_1", status: "completed" }, 6),
+    ]);
+    expect(g.backgroundTasks.map((t) => t.taskId)).toEqual(["ag_1", "x_1"]);
+  });
+
+  it("is empty once the host is gone", () => {
+    const f = foldGrown([turn, agent(2)]);
+    expect(f.backgroundTasks).toHaveLength(1);
+    expect(hostGone(f).backgroundTasks).toEqual([]);
   });
 });

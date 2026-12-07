@@ -174,6 +174,30 @@ export function isWorkflow(t: ToolTask | TaskRow | undefined): boolean {
   return t?.taskType === WORKFLOW_TASK;
 }
 
+// What a running background task is: a shell command, a Monitor watch, a
+// workflow script, a subagent, or an OpenCode job of another kind.
+export type BackgroundKind = "shell" | "monitor" | "workflow" | "agent" | "job";
+
+// A background task that still runs (taskRuns on its row), turn open or not.
+export interface BackgroundTask {
+  taskId: string;
+  // The key of the row that shows this task in the transcript.
+  rowKey: string;
+  kind: BackgroundKind;
+  // workflowName ?? description ?? command ?? taskId.
+  label: string;
+  // The Bash/Monitor command of the call that started it.
+  command?: string;
+  // The task_started envelope's time.
+  startedAt?: string;
+  // The newest task_progress: its last tool and summary.
+  activity?: { tool?: string; text?: string };
+  toolUses?: number;
+  // Its output can be read: a shell or a Monitor watch.
+  hasOutput: boolean;
+  provider?: string;
+}
+
 // A subagent's text (assistant.text with parentTool): under its subagent's
 // row with the steps it narrates, not a step itself.
 export interface NoteRow {
@@ -399,6 +423,8 @@ export interface Folded {
   // A background task still runs whose turn is over: the session's work goes
   // on with no turn showing it.
   lateWork: boolean;
+  // Every background task still running, in start order, turn open or not.
+  backgroundTasks: BackgroundTask[];
   // The stream still reads the log back to where the session stood when it
   // was opened (StreamState.replayTo).
   replay: boolean;
@@ -550,6 +576,10 @@ interface TaskMessage {
   workflowName?: string;
   // On task_progress and task_notification.
   usage?: TaskUsage;
+  // Only on task_progress: its last_tool_name and summary.
+  activity?: { tool?: string; text?: string };
+  // Only on OpenCode's job/started: the job's kind (shell, subagent, ...).
+  jobKind?: string;
 }
 
 const str = (v: unknown): string | undefined =>
@@ -614,9 +644,17 @@ function taskMessage(name: string, raw: unknown): TaskMessage | undefined {
       out.summary = str(m.summary);
       out.usage = taskUsage(m.usage);
       return out;
-    case TASK_PROGRESS:
+    case TASK_PROGRESS: {
       out.usage = taskUsage(m.usage);
+      const tool = str(m.last_tool_name);
+      const text = str(m.summary);
+      if (tool !== undefined || text !== undefined) {
+        out.activity = {};
+        if (tool !== undefined) out.activity.tool = tool;
+        if (text !== undefined) out.activity.text = text;
+      }
       return out;
+    }
     default: {
       // task_updated: the patch fields the SDK defines that a row shows.
       const p = m.patch;
@@ -671,6 +709,7 @@ function jobMessage(
   };
   if (name === JOB_STARTED) {
     m.description = str(r.title);
+    m.jobKind = str(r.kind);
     m.background = true;
     m.status = "running";
     return { name: TASK_STARTED, m };
@@ -699,6 +738,69 @@ interface TaskRecord {
   // The current run's start and usage.
   startedAt?: string;
   usage?: TaskUsage;
+  // The current run's newest progress.
+  activity?: { tool?: string; text?: string };
+  // An OpenCode job (jobMessage), and its kind when the adapter said it.
+  job?: boolean;
+  jobKind?: string;
+}
+
+// backgroundKind: what a task is, from its type, its call and its job kind.
+function backgroundKind(
+  rec: TaskRecord,
+  row: ToolRow | TaskRow,
+): BackgroundKind {
+  if (rec.taskType === "local_bash") {
+    return row.type === "tool" && row.name === "Monitor" ? "monitor" : "shell";
+  }
+  if (rec.taskType === WORKFLOW_TASK) return "workflow";
+  if (rec.job) {
+    if (rec.jobKind === "shell") return "shell";
+    if (rec.jobKind === "subagent") return "agent";
+    return "job";
+  }
+  return "agent";
+}
+
+// callCommand is the command of a task's call: the row's own, else its
+// input's (a Monitor call the adapter does not know).
+function callCommand(row: ToolRow | TaskRow): string | undefined {
+  if (row.type !== "tool") return undefined;
+  if (row.command !== undefined && row.command !== "") return row.command;
+  const input = row.input;
+  if (input === null || typeof input !== "object") return undefined;
+  return str((input as Record<string, unknown>).command);
+}
+
+function backgroundTask(
+  taskId: string,
+  rec: TaskRecord,
+  row: ToolRow | TaskRow,
+  provider: Provider | undefined,
+): BackgroundTask {
+  const kind = backgroundKind(rec, row);
+  const command = callCommand(row);
+  const description =
+    rec.description ?? (row.type === "tool" ? str(row.description) : undefined);
+  const t: BackgroundTask = {
+    taskId,
+    rowKey: row.key,
+    kind,
+    label: rec.workflowName ?? description ?? command ?? taskId,
+    hasOutput: kind === "shell" || kind === "monitor",
+  };
+  if (command !== undefined) t.command = command;
+  if (rec.startedAt !== undefined) t.startedAt = rec.startedAt;
+  if (rec.activity !== undefined) t.activity = rec.activity;
+  if (rec.usage?.toolUses !== undefined) t.toolUses = rec.usage.toolUses;
+  if (provider !== undefined) t.provider = provider;
+  return t;
+}
+
+// startMs orders running tasks by their start; one without a start first.
+function startMs(t: BackgroundTask): number {
+  const ms = t.startedAt !== undefined ? Date.parse(t.startedAt) : NaN;
+  return Number.isNaN(ms) ? 0 : ms;
 }
 
 // Kinds that show the agent doing something else than thinking: an estimate
@@ -801,6 +903,10 @@ function createFolder(): Folder {
   const dirty = new Set<object>();
   const snaps = new Map<object, TimelineItem | ActivityRow>();
   let liveSnaps = new Map<string, TextItem>();
+  // The background task list last handed out, and each entry by the row
+  // snapshot it was built from.
+  let bgPrev: BackgroundTask[] = [];
+  const bgSnaps = new WeakMap<object, BackgroundTask>();
 
   const touchRow = (row: ActivityRow) => {
     dirty.add(row);
@@ -1047,7 +1153,11 @@ function createFolder(): Folder {
     if (rerun || name === TASK_STARTED) {
       rec.usage = undefined;
       rec.startedAt = undefined;
+      rec.activity = undefined;
     }
+    if (m.activity !== undefined) rec.activity = m.activity;
+    if (job) rec.job = true;
+    if (m.jobKind !== undefined) rec.jobKind = m.jobKind;
     if (name === TASK_STARTED) {
       rec.startedAt = e.ts;
       if (m.taskType !== undefined) rec.taskType = m.taskType;
@@ -1720,6 +1830,7 @@ function createFolder(): Folder {
       status,
       provider,
       lateWork: false,
+      backgroundTasks: bgPrev,
       shellRunning: [...openShells].some((r) => !r.detached),
       ...read,
     };
@@ -1789,6 +1900,26 @@ function createFolder(): Folder {
         break;
       }
     }
+    // Every task still running, turn open or not. An entry is rebuilt only
+    // when its row's snapshot is new; an unchanged list is the same array.
+    const bg: BackgroundTask[] = [];
+    for (const [taskId, rec] of tasks) {
+      const row = rec.row;
+      if (row === undefined) continue;
+      if (!taskRuns(row.type === "tool" ? row.task : row)) continue;
+      const snap = snaps.get(row) ?? row;
+      let t = bgSnaps.get(snap);
+      if (t === undefined || t.provider !== provider) {
+        t = backgroundTask(taskId, rec, row, provider);
+        bgSnaps.set(snap, t);
+      }
+      bg.push(t);
+    }
+    bg.sort((a, b) => startMs(a) - startMs(b));
+    if (bg.length !== bgPrev.length || bg.some((t, i) => t !== bgPrev[i])) {
+      bgPrev = bg;
+    }
+    out.backgroundTasks = bgPrev;
     return out;
   };
 
@@ -1835,7 +1966,13 @@ export function hostGone(folded: Folded): Folded {
   });
   // Claude's schedules are session-only: they went with the process.
   const { schedule: _, ...rest } = folded;
-  return { ...rest, items, lateWork: false, shellRunning: false };
+  return {
+    ...rest,
+    items,
+    lateWork: false,
+    backgroundTasks: [],
+    shellRunning: false,
+  };
 }
 
 // previewOf is the preview card for an agent's text: its addresses of the
