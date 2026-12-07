@@ -104,7 +104,8 @@ type Service struct {
 	// fails the start with project_setup_failed while a script of the project failed (sandboxes.Manager.ProjectReady).
 	// resume: the session's host ran before (its worktrees exist, cut at an earlier start), so a recent fetch may
 	// stand in for this one; a first start cuts its worktrees from a fresh fetch and must see that commit's scripts.
-	// Not called for a session without worktrees: it uses none of the repositories.
+	// A session working in another's worktrees cuts none: always resume. Not called for a session that works in none
+	// of the repositories (usesNoRepo).
 	// It runs alongside BeforeHost. nil: none.
 	ProjectReady func(ctx context.Context, api flowdproto.API, projectID string, resume bool) error
 	// Notify is told, by the follower, when a session starts waiting for the owner or its turn ends or fails: what is
@@ -453,7 +454,8 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 	if err != nil {
 		return apitypes.Session{}, err
 	}
-	// None, and no worktree row below, for a session that works in its parent's worktrees.
+	// None, and no worktree row or branch below, for a session without a repository and for one that works in its
+	// parent's directory: works_in tells the two apart, never the number of rows.
 	var chosen []projects.Repo
 	for _, id := range in.RepoIds {
 		i := slices.IndexFunc(repos, func(r projects.Repo) bool { return r.ID == id })
@@ -1791,8 +1793,8 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 // BeforeHost's ctx, so the start fails without waiting out the config sync's bound (the sync itself goes on detached);
 // BeforeHost has returned before this does. Accepted: the config sync runs at the start of this step, not right
 // before the host, so behind a long setup script the host starts on a config synced that long ago; and a start that
-// fails on its project's setup has still launched a sync, which ends and records on its own. A session without
-// worktrees uses none of its project's repositories: no ProjectReady for it.
+// fails on its project's setup has still launched a sync, which ends and records on its own. A session that works in
+// none of its project's repositories (usesNoRepo): no ProjectReady for it.
 func (s *Service) beforeHost(ctx context.Context, api flowdproto.API, se Session) (project, config time.Duration, err error) {
 	bctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -1812,7 +1814,7 @@ func (s *Service) beforeHost(ctx context.Context, api flowdproto.API, se Session
 			s.BeforeHost(bctx, api, se.Provider)
 		})
 	}
-	if s.ProjectReady != nil && !s.noWorktrees(ctx, se.ID) {
+	if s.ProjectReady != nil && !s.usesNoRepo(ctx, se) {
 		t0 := time.Now()
 		err = s.ProjectReady(ctx, api, se.ProjectID, s.resumes(ctx, se))
 		project = time.Since(t0)
@@ -1824,9 +1826,10 @@ func (s *Service) beforeHost(ctx context.Context, api flowdproto.API, se Session
 	return project, config, err
 }
 
-// noWorktrees reports whether the session has no repository. A read that fails counts as having one.
-func (s *Service) noWorktrees(ctx context.Context, id string) bool {
-	wts, err := s.Store.Worktrees(ctx, id)
+// usesNoRepo reports whether the session works in no repository: neither it nor, for one that works in another
+// session, that one has worktrees. A read that fails counts as working in one.
+func (s *Service) usesNoRepo(ctx context.Context, se Session) bool {
+	wts, err := s.Store.Worktrees(ctx, workplaceID(se))
 	return err == nil && len(wts) == 0
 }
 
@@ -2501,9 +2504,16 @@ func (s *Service) Summary(ctx context.Context, se Session) (apitypes.SessionSumm
 	return s.withScheduled(summary(se, branch, wts)), nil
 }
 
+// workplaceID is the session whose directory and worktrees this one works in: its own id, or WorksIn.
+func workplaceID(se Session) string {
+	if se.WorksIn != nil {
+		return *se.WorksIn
+	}
+	return se.ID
+}
+
 // workplace is the branch and the worktrees the session works in: its own, or those of the session it works in as
-// they are now (gone: none). A session without worktrees is on no branch: one whose parent's row was deleted has lost
-// its works_in with it, and the branch on its own row was never made.
+// they are now (gone: none). Both are empty for one made without a repository and for one working in such a session.
 func (s *Service) workplace(ctx context.Context, se Session) (branch string, wts []Worktree, err error) {
 	if se.WorksIn != nil {
 		se, err = s.Store.Get(ctx, *se.WorksIn)
@@ -2515,7 +2525,7 @@ func (s *Service) workplace(ctx context.Context, se Session) (branch string, wts
 		}
 	}
 	wts, err = s.Store.Worktrees(ctx, se.ID)
-	if err != nil || len(wts) == 0 {
+	if err != nil {
 		return "", nil, err
 	}
 	return se.Branch, wts, nil

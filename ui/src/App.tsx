@@ -733,7 +733,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                   <ArchiveConfirm
                     title={titleOf(selected)}
                     check={actions.asking.check}
-                    noRepos={selected.repos.length === 0}
+                    noRepos={
+                      Boolean(selected.worksIn) || selected.repos.length === 0
+                    }
                     onConfirm={actions.confirmArchive}
                     onCancel={actions.cancelArchive}
                   />

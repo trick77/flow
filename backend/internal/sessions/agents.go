@@ -82,7 +82,8 @@ func implementerRole(c apitypes.Composition) (r apitypes.CompositionRole, ok boo
 	return c.Subagents[i], true
 }
 
-// implementer is what a session started by an orchestrator of this composition runs on: its implementer role.
+// implementer is what a session started by an orchestrator of this composition runs on: its implementer role. No
+// effort ("") is the model's default: OpenCode's efforts are per model, and the model here is the catalog's to change.
 func implementer(c apitypes.Composition) (provider apitypes.Provider, model string, effort apitypes.Effort) {
 	r, ok := implementerRole(c)
 	if !ok {

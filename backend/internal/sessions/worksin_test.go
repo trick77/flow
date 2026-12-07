@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
@@ -175,14 +177,136 @@ func TestChildCreate_worksInRefusals(t *testing.T) {
 	if list, _ := r.svc.Store.List(t.Context(), ListFilter{}); len(list) != 0 {
 		t.Errorf("sessions left %+v", list)
 	}
-	// No session starts an orchestrator of either composition, and the owner's create needs a repository.
+	// No session starts an orchestrator of either composition.
 	r, par := leadRig(t, "m")
 	_, err = r.svc.childCreate(t.Context(), "c-o", par, flowdproto.ChildCreate{Title: "t", Prompt: "p",
 		Model: apitypes.OrchestratedOpencode})
 	failsWith(t, "orchestrating child", err, apitypes.ErrorCodeInvalidRequest)
-	_, err = r.svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: apitypes.ProviderClaude,
-		Model: "m", Mode: apitypes.PermissionModeAuto})
-	failsWith(t, "no repository", err, apitypes.ErrorCodeInvalidRequest)
+}
+
+// A composition's roles name no effort their model does not take; an implementer on OpenCode names none, so it runs at
+// its model's default whatever model the catalog lists first.
+func TestComposition_efforts(t *testing.T) {
+	for _, c := range compositions {
+		for _, role := range append([]apitypes.CompositionRole{c.Orchestrator}, c.Subagents...) {
+			p := cmp.Or(role.Provider, apitypes.ProviderClaude)
+			if !takesEffort(p, role.Model, string(role.Effort)) {
+				t.Errorf("%s: %s on %s does not take %q", c.ID, role.Name, role.Model, role.Effort)
+			}
+		}
+	}
+	c, _ := compositionByID(apitypes.OrchestratedOpencode)
+	if p, m, e := implementer(c); p != apitypes.ProviderOpencode || m != defaultModel(p) || e != "" {
+		t.Errorf("implementer %s %s %q", p, m, e)
+	}
+}
+
+// emptyLead is a rig with a project without repositories and in it a session of the composition (or model), past its
+// plan.
+func emptyLead(t *testing.T, composition string) (*rig, Session) {
+	t.Helper()
+	r := newRig(t)
+	if err := r.svc.Projects.(projects.SQL).Create(t.Context(), projects.Project{ID: "p2", Name: "Scratch",
+		Dir: "scratch-p2"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return r, scratch(t, r, composition)
+}
+
+// scratch makes a session without a repository in emptyLead's project, in mode auto.
+func scratch(t *testing.T, r *rig, model string) Session {
+	t.Helper()
+	w := create(t, r, `{"projectId":"p2","repoIds":[],"provider":"claude","model":"`+model+`","mode":"auto","title":"lead"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if err := r.svc.Store.ApplyMirror(t.Context(), s.Summary.ID, Mirror{Mode: "auto"}); err != nil {
+		t.Fatal(err)
+	}
+	return row(t, r, s.Summary.ID)
+}
+
+// An orchestrator without repositories starts implementers: they work in it, have no repository and no branch either,
+// and no more than the orchestrator wait for the project's setup.
+func TestWorksIn_noRepos(t *testing.T) {
+	r, lead := emptyLead(t, "orchestrated-opencode")
+	resumes := recordResumes(r.svc)
+	got, err := r.svc.childCreate(t.Context(), "c1", lead, flowdproto.ChildCreate{Title: "Build it", Prompt: "do it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Repos == nil || len(got.Repos) != 0 {
+		t.Errorf("info %+v", got)
+	}
+	c := row(t, r, got.Session)
+	if c.WorksIn == nil || *c.WorksIn != lead.ID || c.Branch != "" || c.Provider != "opencode" || c.Effort != "default" {
+		t.Errorf("row %+v", c)
+	}
+	if sp, ok := r.sb.api.Spec(c.ID); !ok || sp.WorkIn != lead.ID || len(sp.Worktrees) != 0 {
+		t.Errorf("spec %+v", sp)
+	}
+	if d, err := r.svc.Describe(t.Context(), c); err != nil || d.WorksIn != lead.ID || d.Summary.WorksIn != lead.ID ||
+		d.Summary.Branch != "" || d.Summary.Repos == nil || len(d.Summary.Repos) != 0 || len(d.Worktrees) != 0 {
+		t.Errorf("session %+v, %v", d, err)
+	}
+	if calls := resumes(); len(calls) != 0 {
+		t.Errorf("ProjectReady called: %v", calls)
+	}
+	_, err = r.svc.childCreate(t.Context(), "c2", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Repos: []string{"toolkit"}})
+	failsWith(t, "repos", err, apitypes.ErrorCodeInvalidRequest)
+	if err := r.svc.Archive(t.Context(), lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	if row(t, r, c.ID).ArchivedAt == nil {
+		t.Error("the implementer stays after its orchestrator's archive")
+	}
+}
+
+// A session without a repository is none that works in another: not the orchestrator itself, not one started by
+// another kind of session without a repository, not one beside an orchestrator, whose archive leaves it alone.
+func TestScratch_isNoWorksIn(t *testing.T) {
+	r, lead := emptyLead(t, "orchestrated-opencode")
+	beside := scratch(t, r, "m")
+	std := worker(t, r, "std", beside)
+	sub := worker(t, r, "sub", scratch(t, r, "orchestrated"))
+	for name, se := range map[string]Session{"orchestrator": lead, "standard": beside, "started by a standard one": std,
+		"started by an orchestrator with subagents": sub} {
+		d, err := r.svc.Describe(t.Context(), se)
+		if err != nil || se.WorksIn != nil || d.WorksIn != "" || d.Summary.WorksIn != "" || d.Summary.Branch != "" ||
+			len(d.Summary.Repos) != 0 {
+			t.Errorf("%s: %+v, %v", name, d, err)
+		}
+		if sp, ok := r.sb.api.Spec(se.ID); !ok || sp.WorkIn != "" {
+			t.Errorf("%s: spec %+v", name, sp)
+		}
+	}
+	for _, id := range []string{lead.ID, beside.ID} {
+		if err := r.svc.Archive(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if row(t, r, std.ID).ArchivedAt != nil {
+		t.Error("archiving a standard session archived the one it started")
+	}
+}
+
+// The first start of an implementer in an orchestrator's worktrees asks for the project's setup, as a resume; a failed
+// setup refuses it.
+func TestWorksIn_projectReady(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	resumes := recordResumes(r.svc)
+	worker(t, r, "c1", lead)
+	if got := resumes(); !slices.Equal(got, []bool{true}) {
+		t.Errorf("resume flags %v, want [true]", got)
+	}
+	r.svc.ProjectReady = func(context.Context, flowdproto.API, string, bool) error {
+		return apitypes.Fail(apitypes.ErrorCodeProjectSetupFailed, "setup.sh exited 1")
+	}
+	_, err := r.svc.childCreate(t.Context(), "c2", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+	failsWith(t, "failed setup", err, apitypes.ErrorCodeProjectSetupFailed)
 }
 
 // A create archives the implementer sessions that are done and reported; every other one stays.

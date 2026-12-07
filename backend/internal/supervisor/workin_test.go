@@ -31,8 +31,8 @@ func ensure(t *testing.T, r *rig, specs ...flowdproto.SessionSpec) {
 	}
 }
 
-// The agent runs where the other session's does, its one worktree or its session directory above several; the session
-// gets its own (empty) directory and claim, and no worktree.
+// The agent runs where the other session's does, its one worktree or its session directory with several or none; the
+// session gets its own (empty) directory and claim, and no worktree.
 func TestWorkIn_runsInTheOthersDir(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -41,6 +41,7 @@ func TestWorkIn_runsInTheOthersDir(t *testing.T) {
 	}{
 		"one worktree": {[]string{"trick77/toolkit"}, layout.Worktree(testPD, "lead", "toolkit")},
 		"several":      {[]string{"trick77/toolkit", "trick77/ship"}, layout.SessionDir(testPD, "lead")},
+		"none":         {nil, layout.SessionDir(testPD, "lead")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -64,6 +65,39 @@ func TestWorkIn_runsInTheOthersDir(t *testing.T) {
 				t.Errorf("session.started does not name %s: %+v", tc.want, evs)
 			}
 		})
+	}
+}
+
+// The other session without a repository: its files are its own loss, not this one's, and stay through this one's
+// archive. A session without a repository that works in no other runs in its own directory.
+func TestWorkIn_otherWithoutRepos(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	ensure(t, r, sessionSpec("s1", "lead"), workIn("s2", "impl", "s1"), sessionSpec("s3", "scratch"))
+	if sp := sessionSpecOf(t, r, "s3"); sp.Cwd != layout.SessionDir(testPD, "scratch") {
+		t.Errorf("session without a repository runs in %q", sp.Cwd)
+	}
+	file := filepath.Join(r.root, layout.SessionDir(testPD, "lead"), "notes.txt")
+	writeFile(t, file, "unsaved")
+	if l := archiveCheck(t, r, "s2"); !l.Empty() {
+		t.Errorf("loss %+v, want none", l)
+	}
+	if l := archiveCheck(t, r, "s1"); l.Empty() {
+		t.Error("the other session's file is no loss of its own")
+	}
+	if err := r.api.StopSession(ctx, "s2", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("the other session's file: %v", err)
+	}
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.EnsureSession(ctx, workIn("s4", "late", "s1")); err == nil ||
+		!strings.Contains(err.Error(), "no longer holds") {
+		t.Errorf("start in an archived session: %v", err)
 	}
 }
 

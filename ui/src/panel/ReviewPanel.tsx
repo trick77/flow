@@ -380,7 +380,8 @@ export function ReviewPanel({
   branch: string;
   // noRepos: the session has no repository, so it never gets a worktree.
   noRepos: boolean;
-  // The session whose worktree this one works in: it has no diff of its own.
+  // The session whose worktree this one works in: it has no diff of its own,
+  // with or without repositories.
   worksIn?: string;
   // undefined while the session's worktrees are being read.
   worktrees?: Worktree[];

@@ -347,6 +347,21 @@ describe("ReviewPanel", () => {
     expect(calls).toEqual(["GET /api/sessions"]);
   });
 
+  it("links it too when neither has a repository", async () => {
+    serve({
+      "/api/sessions": [
+        { status: 200, body: { items: [{ id: "lead", title: "Lead" }] } },
+      ],
+    });
+    renderPanel({ branch: "", noRepos: true, worksIn: "lead", worktrees: [] });
+    const link = await screen.findByRole("link", { name: "Lead" });
+    expect(link.closest("p")).toHaveTextContent(
+      /^Works in the worktree of Lead$/,
+    );
+    expect(screen.queryByText(en.noRepo)).toBeNull();
+    expect(screen.queryByText(en.noWorktree)).toBeNull();
+  });
+
   it("opens that session in place and keeps its name when a refresh fails", async () => {
     const calls = serve({
       "/api/sessions": [
@@ -358,6 +373,7 @@ describe("ReviewPanel", () => {
     const props = {
       sessionId: "s1",
       branch: "feat/x",
+      noRepos: false,
       worksIn: "lead",
       worktrees: [],
       onRepo: vi.fn(),
