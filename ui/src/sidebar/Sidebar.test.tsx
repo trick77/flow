@@ -765,7 +765,7 @@ describe("Sidebar", () => {
     );
     const alpha = screen.getByRole("region", { name: "alpha" });
     expect(alpha.querySelector(".srow")).toHaveTextContent(
-      "· 2 started sessions",
+      "2 started sessions",
     );
     // beta's only open session is pinned: its head stays, with 0 and its +.
     expect(within(head("beta")).getByTitle("0 sessions")).toHaveTextContent(
@@ -884,7 +884,7 @@ describe("Sidebar", () => {
     const needs = screen.getByRole("region", { name: en.sectionNeeds });
     const [parent, child] = [...needs.querySelectorAll(".srow")];
     expect(parent).toHaveTextContent("Lead");
-    expect(parent).toHaveTextContent("· 1 started session");
+    expect(parent).toHaveTextContent("1 started session");
     expect(parent).toHaveTextContent("alpha");
     expect(child).toHaveTextContent("Kid");
     expect(child).toHaveClass("srow", "in-proj");
@@ -919,6 +919,59 @@ describe("Sidebar", () => {
     expect(row).not.toHaveTextContent(en.statusQuestion);
   });
 
+  it("shows no branch on the row of a session without one, its meta stays", () => {
+    renderSidebar({
+      sessions: [
+        s({ id: "o", title: "With branch", branch: "flow/open-branch" }),
+        s({
+          id: "n",
+          title: "Without branch",
+          branch: "",
+          repos: [],
+          scheduled: true,
+        }),
+      ],
+    });
+    const line = (name: RegExp) =>
+      screen
+        .getByRole("button", { name })
+        .querySelector(".s-branch") as HTMLElement;
+    expect(line(/With branch/)).toHaveTextContent("open-branch");
+    expect(line(/With branch/).querySelectorAll("svg")).toHaveLength(1);
+    const none = line(/Without branch/);
+    expect(none.children).toHaveLength(1);
+    expect(
+      within(none).getByRole("img", { name: en.scheduled }),
+    ).toBeInTheDocument();
+  });
+
+  it("marks the meta line of a row without a branch, its started sessions first", () => {
+    renderSidebar({
+      sessions: [
+        s({ id: "o", title: "With branch", branch: "flow/open-branch" }),
+        s({ id: "ok", title: "Kid one", parentId: "o" }),
+        s({ id: "n", title: "Without branch", branch: "", repos: [] }),
+        s({ id: "nk", title: "Kid two", parentId: "n" }),
+      ],
+    });
+    const line = (name: RegExp) =>
+      screen
+        .getByRole("button", { name })
+        .querySelector(".s-branch") as HTMLElement;
+    const none = line(/Without branch/);
+    expect(none).toHaveClass("nobranch");
+    expect(none.querySelector("svg")).toBeNull();
+    expect(none.firstElementChild).toHaveClass("s-repos");
+    expect(none).toHaveTextContent("1 started session");
+    const withBranch = line(/With branch/);
+    expect(withBranch).not.toHaveClass("nobranch");
+    expect(withBranch.querySelector("svg")).not.toBeNull();
+    expect(withBranch).toHaveTextContent("open-branch");
+    expect(withBranch.lastElementChild).toHaveTextContent(
+      /^1 started session$/,
+    );
+  });
+
   it("drops the branch line of a settled row, its counts beside the project", () => {
     const list = [
       s({ id: "o", title: "Open one", branch: "flow/open-branch" }),
@@ -948,8 +1001,8 @@ describe("Sidebar", () => {
       expect(row).not.toHaveTextContent("set-branch");
       expect(row.querySelector(".s-branch")).toBeNull();
       const meta = row.querySelector(".s-meta") as HTMLElement;
-      expect(meta).toHaveTextContent("· 2 repos");
-      expect(meta).toHaveTextContent("· 1 started session");
+      expect(meta).toHaveTextContent("2 repos");
+      expect(meta).toHaveTextContent("1 started session");
       expect(
         within(meta).getByRole("img", { name: en.scheduled }),
       ).toBeTruthy();

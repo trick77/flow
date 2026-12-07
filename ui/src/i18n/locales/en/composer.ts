@@ -88,8 +88,8 @@ export const composer = {
   startQuestion: "What should we work on in <name>{{project}}</name>?",
   startHint:
     "Each repository gets a worktree from its default branch, on one new branch, when you start.",
+  startHintNoRepo: "No repository: the session works in an empty folder.",
   repos: "Repositories in this session",
-  reposNone: "Pick at least one repository.",
   // A project with one repository: nothing to choose.
   workingIn: "Working in {{repo}}",
   // More repositories than chips fit: the menu button and its menu.
@@ -116,8 +116,7 @@ export const composer = {
   noIdentity:
     "No git identity: the agent's commits will fail until git name and email are both set.",
   openProfile: "Settings → Profile",
-  noProject:
-    "Create a project first: a session works in a project's repositories.",
+  noProject: "Create a project first: a session runs in a project.",
   projectsLoading: "Loading projects…",
   projectsFailed: "The projects could not be loaded.",
   // After a start whose answer did not arrive (the session may exist).

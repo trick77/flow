@@ -85,6 +85,25 @@ describe("ArchivedPage", () => {
     expect(within(list).queryByRole("link")).toBeNull();
   });
 
+  it("leaves the branch cell of a session without a branch empty", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, {
+        items: [
+          s("with", "pa", "2026-11-26T09:00:00Z"),
+          { ...s("none", "pa", "2026-11-25T09:00:00Z"), branch: "" },
+        ],
+      }),
+    });
+    renderPage();
+    const list = await screen.findByRole("list", { name: en.archived });
+    const [withBranch, none] = within(list)
+      .getAllByRole("listitem")
+      .map((r) => r.querySelector(".arch-branch"));
+    expect(withBranch?.querySelector("svg")).not.toBeNull();
+    expect(withBranch).toHaveTextContent("branch-with");
+    expect(none).toBeEmptyDOMElement();
+  });
+
   it("opens from the search with its query and at its session", async () => {
     routeFetch({
       "GET /api/sessions": json(200, {

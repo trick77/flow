@@ -65,8 +65,8 @@ export const sidebar = {
   sessionCount_one: "{{n}} session",
   sessionCount_other: "{{n}} sessions",
   // After the branch of a session that started others.
-  childCount_one: "· {{n}} started session",
-  childCount_other: "· {{n}} started sessions",
+  childCount_one: "{{n}} started session",
+  childCount_other: "{{n}} started sessions",
   // A folded project head: what its hidden rows hold, the most urgent kind.
   foldedNeeds_one: "{{n}} needs you",
   foldedNeeds_other: "{{n}} need you",
@@ -91,8 +91,8 @@ export const sidebar = {
   statusIdle: "Idle",
   branch: "Branch",
   // After the branch of a session working in more than one repository.
-  repoCount_one: "· {{n}} repo",
-  repoCount_other: "· {{n}} repos",
+  repoCount_one: "{{n}} repo",
+  repoCount_other: "{{n}} repos",
   // A session with activity the owner has not seen (its title is bold).
   unseen: "New activity",
   // A session that has prompts scheduled to run later (wake-ups, crons).

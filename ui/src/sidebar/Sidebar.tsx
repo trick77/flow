@@ -533,9 +533,19 @@ function SessionRow({
                 {title}
               </>
             )}
-            <span className="s-branch">
-              <Icon name="branch" />
-              <span title={session.branch}>{shortBranch(session.branch)}</span>
+            <span
+              className={
+                "s-branch" + (session.branch === "" ? " nobranch" : "")
+              }
+            >
+              {session.branch !== "" && (
+                <>
+                  <Icon name="branch" />
+                  <span title={session.branch}>
+                    {shortBranch(session.branch)}
+                  </span>
+                </>
+              )}
               {meta}
             </span>
           </>

@@ -355,10 +355,14 @@ export function SearchPalette({
                       <span className="pal-proj">
                         <Marked parts={r.project} />
                       </span>
-                      <Icon name="branch" />
-                      <span className="pal-branch" title={r.session.branch}>
-                        <Marked parts={r.branch} />
-                      </span>
+                      {r.session.branch !== "" && (
+                        <>
+                          <Icon name="branch" />
+                          <span className="pal-branch" title={r.session.branch}>
+                            <Marked parts={r.branch} />
+                          </span>
+                        </>
+                      )}
                     </span>
                     {r.recap && (
                       <span className="pal-recap">
@@ -411,10 +415,17 @@ export function SearchPalette({
                         <span className="pal-proj">
                           <Marked parts={r.project} />
                         </span>
-                        <Icon name="branch" />
-                        <span className="pal-branch" title={r.session.branch}>
-                          <Marked parts={r.branch} />
-                        </span>
+                        {r.session.branch !== "" && (
+                          <>
+                            <Icon name="branch" />
+                            <span
+                              className="pal-branch"
+                              title={r.session.branch}
+                            >
+                              <Marked parts={r.branch} />
+                            </span>
+                          </>
+                        )}
                       </span>
                       {r.recap && (
                         <span className="pal-recap">

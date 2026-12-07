@@ -988,20 +988,47 @@ describe("NewSession", () => {
     ).toBeInTheDocument();
   });
 
-  it("needs a repository and a message", async () => {
+  it("needs a message", async () => {
     serve();
     view();
     fireEvent.change(await box(), { target: { value: "Go" } });
     expect(startButton()).toBeEnabled();
-    fireEvent.click(screen.getByRole("checkbox", { name: "dev/riptide" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "dev/riptide-docs" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(en.composer.reposNone);
-    expect(startButton()).toBeDisabled();
-    fireEvent.keyDown(await box(), { key: "Enter" });
-    fireEvent.click(screen.getByRole("checkbox", { name: "dev/riptide" }));
     fireEvent.change(await box(), { target: { value: "   " } });
     expect(startButton()).toBeDisabled();
+    fireEvent.keyDown(await box(), { key: "Enter" });
     expect(posted()).toBeUndefined();
+  });
+
+  it("starts without a repository when every one is unticked", async () => {
+    serve();
+    const props = view();
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    expect(screen.getByText(en.composer.startHint)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "dev/riptide" }));
+    expect(screen.getByText(en.composer.startHint)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "dev/riptide-docs" }));
+    expect(screen.getByText(en.composer.startHintNoRepo)).toBeInTheDocument();
+    expect(screen.queryByText(en.composer.startHint)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(startButton()).toBeEnabled();
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({ projectId: "p1", repoIds: [] });
+  });
+
+  it("starts in a project that has no repository", async () => {
+    serve();
+    const props = view({ projects: [{ ...projects[0], repos: [] }] });
+    expect(await box()).toBeInTheDocument();
+    expect(screen.getByText(en.composer.startHintNoRepo)).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: en.composer.repos })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(startButton()).toBeDisabled();
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    expect(startButton()).toBeEnabled();
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({ projectId: "p1", repoIds: [] });
   });
 
   it("shows a refusal at the form and keeps the draft", async () => {
@@ -1553,7 +1580,7 @@ describe("NewSession", () => {
     );
     fireEvent.change(field, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: en.composer.repoNone }));
-    expect(screen.getByRole("alert")).toHaveTextContent(en.composer.reposNone);
+    expect(screen.getByText(en.composer.startHintNoRepo)).toBeInTheDocument();
 
     // Escape closes and gives the focus back.
     fireEvent.keyDown(field, { key: "Escape" });
