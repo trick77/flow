@@ -1,4 +1,11 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn } from "../api";
@@ -1180,21 +1187,69 @@ function NoteRowView({ row }: { row: NoteRow }) {
   );
 }
 
-// ThoughtRowView is the agent's thinking, shown in full on the row. Memoized:
-// the fold hands out a new row object only when the row changed, so an open
-// group does not parse every thought's Markdown again on each event.
+// The height a clamped thought shows. Must match the CSS max-height of
+// .thought-clamp.
+export const THOUGHT_CAP_PX = 96;
+// How far over the cap a thought still shows whole, one line: the fade would
+// grey two lines to hide less than one (five lines are 97.5px).
+export const THOUGHT_SLACK_PX = 20;
+
+// ThoughtRowView is the agent's thinking on the row, clamped when it is long.
+// Memoized: the fold hands out a new row object only when the row changed, so
+// an open group does not parse every thought's Markdown again on each event.
 const ThoughtRowView = memo(function ThoughtRowView({
   row,
 }: {
   row: ThoughtRow;
 }) {
+  const { t } = useTranslation("timeline");
+  const ref = useRef<HTMLDivElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  const [open, setOpen] = useState(false);
+  // Measured again when the element's size changes: a new width, or the
+  // session view shown again. Hidden (display: none) it has no height, which
+  // says nothing: the last measure stays.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      // The full height also while the thought is clamped.
+      const height = el.scrollHeight;
+      if (height === 0) return;
+      setOverflowing(height > THOUGHT_CAP_PX + THOUGHT_SLACK_PX);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [row.text]);
+  const clamped = overflowing && !open;
   return (
-    <div className={row.nested ? "trow nested" : "trow"} data-testid={row.key}>
+    <div className="trow" data-testid={row.key}>
       <TraceIcon spin={false} name="info" />
       <div className="ttext">
-        <div className="answer thought">
+        <div
+          ref={ref}
+          className={
+            clamped ? "answer thought thought-clamp" : "answer thought"
+          }
+        >
           <Markdown text={row.text} />
         </div>
+        {row.truncated && !clamped && (
+          <div className="thought-note">{t("thoughtTruncated")}</div>
+        )}
+        {overflowing && (
+          <button
+            type="button"
+            className="thought-more"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? t("thoughtLess") : t("thoughtMore")}
+          </button>
+        )}
       </div>
     </div>
   );

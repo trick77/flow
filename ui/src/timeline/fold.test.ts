@@ -2435,8 +2435,27 @@ describe("the agent's thinking", () => {
       type: "thought",
       key: "thought:b",
       text: "Where is the store?\nMaybe in db.",
-      nested: false,
+      truncated: false,
     });
+  });
+
+  it("says when its text was cut", () => {
+    const f = foldGrown([
+      started,
+      mk(
+        "assistant.thinking",
+        { blockId: "b", text: "Head\n…\ntail", truncated: true },
+        { seq: 2, turn: t },
+      ),
+    ]);
+    expect((f.items[0] as FoldItem).rows).toEqual([
+      {
+        type: "thought",
+        key: "thought:b",
+        text: "Head\n…\ntail",
+        truncated: true,
+      },
+    ]);
   });
 
   it("adds no row for empty thinking", () => {
@@ -2458,7 +2477,7 @@ describe("the agent's thinking", () => {
     expect(rows[0]).toBe((before.items[0] as FoldItem).rows[0]);
   });
 
-  it("goes under its subagent's row", () => {
+  it("makes no row when it is a subagent's, its call known or not", () => {
     const agent = mk(
       "tool.started",
       { toolId: "ag", name: "Agent", kind: "subagent", description: "dig" },
@@ -2470,21 +2489,11 @@ describe("the agent's thinking", () => {
       read("n1", 3, "ag"),
       read("r1", 4),
       thought("s", "Look at the store.", 5, "ag"),
+      thought("o", "Look elsewhere.", 6, "gone"),
     ]);
+    expect(f.items.map((i) => i.key)).toEqual(["turn:t"]);
     const rows = (f.items[0] as FoldItem).rows;
-    expect(rows.map((r) => r.key)).toEqual([
-      "tool:ag",
-      "tool:n1",
-      "thought:s",
-      "tool:r1",
-    ]);
-    expect(rows[2]).toEqual({
-      type: "thought",
-      key: "thought:s",
-      text: "Look at the store.",
-      nested: true,
-      parent: "ag",
-    });
+    expect(rows.map((r) => r.key)).toEqual(["tool:ag", "tool:n1", "tool:r1"]);
   });
 });
 

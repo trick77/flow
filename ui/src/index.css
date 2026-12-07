@@ -962,6 +962,40 @@ svg.i {
 .ttext > .answer.thought > h4:first-child {
   margin-top: 0;
 }
+/* A long thought: clamped, the last lines fade out. A mask, not a gradient
+   onto the background colour: the row sits on more than one surface.
+   max-height == THOUGHT_CAP_PX (Activity.tsx): px, as rem follows the
+   browser's font size. */
+.ttext > .answer.thought.thought-clamp {
+  max-height: 96px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - 40px),
+    transparent
+  );
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+/* Looks like .tsrc, but wraps: .ttext around it does not. */
+.thought-note {
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  white-space: normal;
+}
+.thought-more {
+  white-space: normal;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-faint);
+  font-size: 0.8125rem;
+  cursor: pointer;
+  transition: color 0.16s;
+}
+.thought-more:hover,
+.thought-more:focus-visible {
+  color: var(--color-trace-title);
+}
 .tsrc {
   flex: 0 0 auto;
   color: var(--color-faint);
