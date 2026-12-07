@@ -43,8 +43,10 @@ describe("taskStoppable", () => {
   };
   const outOfTurn = { ...inTurn, taskStopInTurn: false };
 
-  it("offers the stop while the capabilities are unknown", () => {
-    expect(taskStoppable(undefined, true, "user")).toBe(true);
+  it("with unknown capabilities, offers it only where every agent acts", () => {
+    expect(taskStoppable(undefined, true, "user")).toBe(false);
+    expect(taskStoppable(undefined, true, "provider")).toBe(true);
+    expect(taskStoppable(undefined, false, undefined)).toBe(true);
   });
 
   it("offers none without taskStop", () => {

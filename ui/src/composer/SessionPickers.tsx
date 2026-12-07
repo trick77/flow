@@ -104,13 +104,16 @@ export function SessionPickers({
   const effortName = t("effortOf", { effort: effortLabel });
   const modes = (catalog?.modes ?? []).filter((m) => m in modeKeys);
   const capped = modes.some((m) => aboveCap(m, modeCap));
-  const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => ({
-    value: m,
-    label: t(modeKeys[m].label),
-    description: t(modeHintKey(m, providerInfo?.capabilities)),
-    warn: m === "full_access",
-    disabled: aboveCap(m, modeCap),
-  }));
+  const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => {
+    const hint = modeHintKey(m, providerInfo?.capabilities);
+    return {
+      value: m,
+      label: t(modeKeys[m].label),
+      description: hint && t(hint),
+      warn: m === "full_access",
+      disabled: aboveCap(m, modeCap),
+    };
+  });
 
   const modelContent = (
     <>

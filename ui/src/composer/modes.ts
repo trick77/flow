@@ -16,19 +16,21 @@ export const modeKeys = {
 
 // modeHintKey is a mode's hint for an agent, following what the agent
 // declares: an auto that asks nothing, a plan without an approval step.
-// Unknown capabilities keep the default hints.
+// Unknown capabilities (a catalog that did not load) give auto and plan no
+// hint: one agent's promise ("risky ones ask") must not show for another.
+// The other modes mean the same for every agent and keep theirs.
 export function modeHintKey(
   mode: PermissionMode,
   caps: ProviderCapabilities | undefined,
 ):
   | (typeof modeKeys)[PermissionMode]["hint"]
   | "modeAutoHintNothingAsks"
-  | "modePlanHintNoApproval" {
-  if (mode === "auto" && caps?.autoAsks === false) {
-    return "modeAutoHintNothingAsks";
-  }
-  if (mode === "plan" && caps?.planApproval === false) {
-    return "modePlanHintNoApproval";
+  | "modePlanHintNoApproval"
+  | undefined {
+  if (mode === "auto" || mode === "plan") {
+    if (caps === undefined) return undefined;
+    if (mode === "auto" && !caps.autoAsks) return "modeAutoHintNothingAsks";
+    if (mode === "plan" && !caps.planApproval) return "modePlanHintNoApproval";
   }
   return modeKeys[mode].hint;
 }

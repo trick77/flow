@@ -151,6 +151,26 @@ describe("SessionPickers", () => {
     ).toHaveTextContent(en.composer.modePlanHintNoApproval);
   });
 
+  it("gives Auto and Plan no hint while the agent's capabilities are unknown", () => {
+    // The catalog does not list the session's agent.
+    view({
+      provider: "opencode",
+      model: "qwen",
+      catalog: { ...catalog, providers: [catalog.providers[0]] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
+    for (const name of [/^Auto/, /^Plan/]) {
+      const item = screen.getByRole("menuitemradio", { name });
+      expect(item).not.toHaveTextContent(en.composer.modeAutoHint);
+      expect(item).not.toHaveTextContent(en.composer.modeAutoHintNothingAsks);
+      expect(item).not.toHaveTextContent(en.composer.modePlanHint);
+      expect(item).not.toHaveTextContent(en.composer.modePlanHintNoApproval);
+    }
+    expect(
+      screen.getByRole("menuitemradio", { name: /^Ask/ }),
+    ).toHaveTextContent(en.composer.modeAskHint);
+  });
+
   it("keeps the default hints when the agent declares the steps", () => {
     view({
       provider: "opencode",

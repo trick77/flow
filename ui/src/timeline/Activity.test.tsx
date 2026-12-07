@@ -1,8 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import type { AgentCatalog, ProviderCapabilities } from "../api/types.gen";
-import { STOP_PENDING_MS } from "../composer/BackgroundChip";
-import { loadCatalog, resetCatalog } from "../composer/catalog";
+import {
+  loadCatalog,
+  resetCatalog,
+  STOP_PENDING_MS,
+} from "../composer/catalog";
 import type { Provider, TypedEvent } from "../contract/events.gen";
 import { mk } from "../test/flowEvents";
 import { json, routeFetch } from "../test/routeFetch";
@@ -95,6 +98,15 @@ const agentTurn = mk(
   { seq: 6, turn: "t2" },
 );
 
+function fold(events: TypedEvent[]) {
+  return foldEvents(
+    events.reduce<StreamState>(
+      (acc, event) => reduceStream(acc, { type: "event", event }),
+      emptyStream,
+    ),
+  );
+}
+
 function show(
   events: TypedEvent[],
   provider: Provider = "opencode",
@@ -158,9 +170,86 @@ describe("a background task's stop in the timeline", () => {
     expect(stopButton()).toBeNull();
   });
 
-  it("offers it while the catalog is unknown (fails open)", () => {
-    show([...jobTurn, ownerTurn]);
+  it("with the catalog unknown, offers none during the owner's turn", () => {
+    show([...jobTurn, ownerTurn], "claude");
+    expect(stopButton()).toBeNull();
+  });
+
+  it("with the catalog unknown, offers it while no turn is open", () => {
+    show(jobTurn, "claude");
     expect(stopButton()).toBeInTheDocument();
+  });
+
+  it("shows a refusal that came after the button went, until no stop is offered", async () => {
+    await seed(catalogWith(opencodeCaps));
+    let refuse: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            refuse = resolve;
+          }),
+      ),
+    );
+    const folded = fold(jobTurn);
+    const view = render(
+      <Timeline
+        sessionId="s1"
+        folded={folded}
+        working={false}
+        provider="opencode"
+      />,
+    );
+    fireEvent.click(screen.getAllByRole("button", { expanded: false })[0]);
+    fireEvent.click(stopButton()!);
+    // The stop goes while the POST is out (the sandbox went down), and
+    // comes back before the refusal arrives.
+    view.rerender(
+      <Timeline
+        sessionId="s1"
+        folded={folded}
+        working={false}
+        provider="opencode"
+        turnOpen
+      />,
+    );
+    expect(stopButton()).toBeNull();
+    view.rerender(
+      <Timeline
+        sessionId="s1"
+        folded={folded}
+        working={false}
+        provider="opencode"
+      />,
+    );
+    await act(async () => {
+      refuse(json(409, { code: "not_running" }));
+    });
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(stopButton()).toBeEnabled();
+
+    // No stop offered: the error goes, and a later offer starts clean.
+    view.rerender(
+      <Timeline
+        sessionId="s1"
+        folded={folded}
+        working={false}
+        provider="opencode"
+        turnOpen
+      />,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    view.rerender(
+      <Timeline
+        sessionId="s1"
+        folded={folded}
+        working={false}
+        provider="opencode"
+      />,
+    );
+    expect(stopButton()).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("follows the turn state it is handed over the folded one", async () => {
