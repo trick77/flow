@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
@@ -242,13 +244,9 @@ func TestSync_callerGivesUp(t *testing.T) {
 		t.Fatalf("sync after the caller left: %v", err)
 	}
 	close(r.jobs.release)
-	deadline := time.Now().Add(5 * time.Second)
-	for r.profile(t).ConfigSyncState != "synced" {
-		if time.Now().After(deadline) {
-			t.Fatal("the outcome was not recorded after the caller left")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "the outcome recorded after the caller left", func() bool {
+		return r.profile(t).ConfigSyncState == "synced"
+	})
 }
 
 // A repository cleared after a sync is unlinked (a job with no repository) and recorded never: no commit, files or
@@ -313,7 +311,11 @@ func TestSync_followUpAfterRepoChange(t *testing.T) {
 			waited <- outcome{res, err}
 		}()
 	}
-	time.Sleep(20 * time.Millisecond) // both marked the follow-up
+	waittest.For(t, "the follow-up marked", func() bool {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		return r.svc.follow != nil
+	})
 	close(r.jobs.release)
 	for range 2 {
 		o := <-waited
@@ -345,13 +347,10 @@ func TestSync_repoChangedWithoutAsking(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(r.jobs.release)
-	deadline := time.Now().Add(5 * time.Second)
-	for p := r.profile(t); p.ConfigSyncState != "synced" || p.ConfigCommit != "of dev/b"; p = r.profile(t) {
-		if time.Now().After(deadline) {
-			t.Fatalf("profile %+v", p)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "the follow-up of dev/b synced", func() bool {
+		p := r.profile(t)
+		return p.ConfigSyncState == "synced" && p.ConfigCommit == "of dev/b"
+	})
 }
 
 // A sync the last process left at syncing is failed (internal) at start, its last good checkout kept.

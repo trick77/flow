@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	kitauth "github.com/trick77/ship/kit/auth"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/httpapi"
@@ -282,12 +283,12 @@ func TestOIDCCallbackTimeout(t *testing.T) {
 	h := newHarness(t, "owner-sub", "")
 	h.oidc.callbackTimeout = 100 * time.Millisecond
 	h.provider.mu.Lock()
-	h.provider.delay = 5 * time.Second
+	h.provider.delay = time.Minute
 	h.provider.mu.Unlock()
 	callback, transient := h.login()
 	start := time.Now()
 	refused(t, h.do("GET", callback, transient))
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > 30*time.Second {
 		t.Errorf("callback took %s", d)
 	}
 }
@@ -523,7 +524,7 @@ func TestOIDCLogoutWithoutValidSession(t *testing.T) {
 func TestNewOIDCUnreachableProvider(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), waittest.HangGuard)
 	defer cancel()
 	if _, err := NewOIDC(ctx, config.OIDC{PublicURL: publicURL, Issuer: srv.URL, ClientID: "flow",
 		ClientSecret: "x", Subject: "s", SessionSecret: secret, SessionTTL: time.Hour}); err == nil {

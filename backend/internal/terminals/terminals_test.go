@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/auth"
@@ -172,7 +173,7 @@ func (r *rig) dial(id, query, origin string) (*websocket.Conn, *http.Response, e
 		origin = r.srv.URL
 	}
 	h.Set("Origin", origin)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waittest.HangGuard)
 	defer cancel()
 	c, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(r.srv.URL, "http")+"/api/terminals/"+id+"/ws"+query,
 		&websocket.DialOptions{HTTPHeader: h})
@@ -184,7 +185,7 @@ func (r *rig) dial(id, query, origin string) (*websocket.Conn, *http.Response, e
 
 func readUntil(t *testing.T, c *websocket.Conn, want string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waittest.HangGuard)
 	defer cancel()
 	var got string
 	for !strings.Contains(got, want) {
@@ -202,7 +203,7 @@ func readUntil(t *testing.T, c *websocket.Conn, want string) string {
 // closeOf reads until the connection ends and returns its close code and the text messages seen.
 func closeOf(t *testing.T, c *websocket.Conn) (websocket.StatusCode, []string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waittest.HangGuard)
 	defer cancel()
 	var texts []string
 	for {

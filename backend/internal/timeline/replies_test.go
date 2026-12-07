@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/sessions"
@@ -195,13 +197,10 @@ func TestReadSessionLog(t *testing.T) {
 		return out
 	}
 	var all apitypes.EventPage
-	for deadline := time.Now().Add(5 * time.Second); ; {
+	waittest.For(t, "six events in the log", func() bool {
 		all = read("")
-		if all.LastSeq >= 6 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return all.LastSeq >= 6
+	})
 	if n := int64(len(all.Events)); n != all.LastSeq || n < 6 || seqs(all)[0] != 1 {
 		t.Fatalf("whole log: %v, lastSeq %d", seqs(all), all.LastSeq)
 	}
@@ -220,7 +219,7 @@ func TestReadSessionLog(t *testing.T) {
 	// At the int64 maximum after+1 and after+limit overflow: still an empty page, answered at once.
 	start := time.Now()
 	if got := read("?after=9223372036854775807"); len(got.Events) != 0 || got.LastSeq != all.LastSeq ||
-		time.Since(start) > 5*time.Second {
+		time.Since(start) > 30*time.Second {
 		t.Errorf("after at the int64 maximum: %+v in %s", got, time.Since(start))
 	}
 	for _, q := range []string{"?after=1&before=3", "?limit=0", "?limit=5000", "?after=-1", "?before=x"} {

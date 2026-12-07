@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -510,25 +512,17 @@ func TestOpenCodeWorker(t *testing.T) {
 		t.Fatal("the retry started no unit")
 	}
 	// The worker removes the marker after the start, so it may still be there a moment after the count moved.
-	deadline := time.Now().Add(2 * time.Second)
-	_, err = os.Stat(s.p(layout.OpenCodeRestart))
-	for !os.IsNotExist(err) && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-		_, err = os.Stat(s.p(layout.OpenCodeRestart))
-	}
-	if !os.IsNotExist(err) {
-		t.Errorf("marker left after the retry: %v", err)
-	}
+	waittest.For(t, "the marker removed after the retry", func() bool {
+		_, err := os.Stat(s.p(layout.OpenCodeRestart))
+		return os.IsNotExist(err)
+	})
 }
 
 // waitOpenCodeStarts polls until the unit was started n times: the one place a test waits on the clock, since the
 // worker runs on its own.
 func waitOpenCodeStarts(t *testing.T, units *procUnits, n int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for openCodeStarts(units) < n && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "the OpenCode unit started", func() bool { return openCodeStarts(units) >= n })
 	if got := openCodeStarts(units); got != n {
 		t.Fatalf("%d starts, want %d", got, n)
 	}
@@ -651,16 +645,10 @@ func TestOpenCodeBusy(t *testing.T) {
 		if _, err := r.api.Command(ctx, c); err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			if st, err := r.api.Session(ctx, id); err == nil && st.Status == event.SessionStatusApproval {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: no turn waiting for an answer", id)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		waittest.For(t, id+": a turn waiting for an answer", func() bool {
+			st, err := r.api.Session(ctx, id)
+			return err == nil && st.Status == event.SessionStatusApproval
+		})
 	}
 
 	turn("s-cl")
@@ -1111,7 +1099,7 @@ func TestOpenCodeNoWaitBehindSync(t *testing.T) {
 		if got != pw {
 			t.Errorf("password %q, want %q", got, pw)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Error("the password read or the kick waited for the sync")
 	}
 	s.ocMu.Unlock()

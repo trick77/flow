@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -68,13 +70,7 @@ func (w *world) start(ctx context.Context, t *testing.T, meter sessions.Meter, l
 
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "condition", ok)
 }
 
 // The follower hands its events to the recorder: a session created through the sessions area ends up in the

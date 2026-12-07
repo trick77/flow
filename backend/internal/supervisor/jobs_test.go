@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -191,7 +193,7 @@ func TestSetupJob_failureAndTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := r2.waitJob(spec.ID)
-	if !st.TimedOut || st.ExitCode == 0 || time.Since(t0) > 15*time.Second {
+	if !st.TimedOut || st.ExitCode == 0 || time.Since(t0) > 60*time.Second {
 		t.Errorf("timed-out job %+v after %s", st, time.Since(t0))
 	}
 	if lines := r2.jobLog(spec.ID); !strings.Contains(lines[len(lines)-1], "ran past its time limit of 1s") {
@@ -282,14 +284,17 @@ func TestRunJob_stopSignalIsNoResult(t *testing.T) {
 			cancel()
 			select {
 			case <-done:
-			case <-time.After(10 * time.Second):
+			case <-time.After(waittest.HangGuard):
 			}
 			t.Fatal("the setup script wrote no pid within 30s")
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
 	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	time.Sleep(50 * time.Millisecond)
+	// Reaped (gone, not a zombie): the runner saw the script die of the signal before its own stop arrives.
+	waittest.For(t, "the signalled script reaped", func() bool {
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	})
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)

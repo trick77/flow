@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/store"
 )
@@ -301,7 +303,7 @@ func TestAPI_syncConfigRepo(t *testing.T) {
 	}
 	select {
 	case <-syncs:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("setting a repository started no sync")
 	}
 	if w := call(t, a.UpdateProfile, "PATCH", `{"configRepo":"dev/agent-config","gitName":"Jan"}`); w.Code != http.StatusOK {
@@ -324,7 +326,7 @@ func TestAPI_syncConfigRepo(t *testing.T) {
 	}
 	select {
 	case <-syncs: // the unlink
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Error("clearing the repository started no sync")
 	}
 	if w := call(t, a.UpdateProfile, "PATCH", `{"configRepo":""}`); w.Code != http.StatusOK {

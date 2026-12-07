@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -14,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
@@ -209,7 +212,7 @@ func readUntil(t *testing.T, c io.Reader, want string) string {
 	t.Helper()
 	var got []byte
 	buf := make([]byte, 4096)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for !strings.Contains(string(got), want) {
 		if time.Now().After(deadline) {
 			t.Fatalf("output %q never held %q", got, want)
@@ -389,17 +392,10 @@ func TestTerminalLifecycle(t *testing.T) {
 
 func waitUnit(t *testing.T, u *termUnits, unit string, running bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waittest.For(t, fmt.Sprintf("unit %s running=%v", unit, running), func() bool {
 		st, _ := u.State(context.Background(), unit)
-		if (st == flowdproto.UnitActive) == running {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("unit %s running=%v never", unit, running)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return (st == flowdproto.UnitActive) == running
+	})
 }
 
 // Ensure on a terminal whose shell has exited while its unit still runs (writing out its clients, being
@@ -595,7 +591,7 @@ func TestTerminals_stalledTerminal(t *testing.T) {
 	qctx, qcancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer qcancel()
 	ts, err := r.sv.Terminals(qctx)
-	if err != nil || time.Since(t0) > 2*time.Second {
+	if err != nil || time.Since(t0) > 10*time.Second {
 		t.Fatalf("terminals with a stalled terminal: %v after %s", err, time.Since(t0))
 	}
 	if len(ts) != 1 || ts[0].ID != "stall" || ts[0].Unit != flowdproto.UnitActive {

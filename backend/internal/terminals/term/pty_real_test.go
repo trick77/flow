@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -50,7 +52,7 @@ func TestRealPTY(t *testing.T) {
 	readUntil(t, b, "40 120")
 	_, _ = b.Write([]byte("exit 7\r"))
 	buf := make([]byte, 4096)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for {
 		_, err := b.Read(buf)
 		var exit *flowdproto.TerminalExit
@@ -73,14 +75,22 @@ func TestRealPTY(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv2 := NewServer(shell, Info{ID: "t2"}, RingSize)
-	time.Sleep(200 * time.Millisecond)
-	shell.Hangup()
-	select {
-	case <-srv2.Done():
-	case <-time.After(10 * time.Second):
-		t.Fatal("hangup did not end the shell")
+	srv2, sock2 := serve(t, shell, RingSize)
+	c, err := Attach(ctx, sock2, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer func() { _ = c.Close() }()
+	prompted := make(chan error, 1)
+	go func() {
+		_, err := c.Read(make([]byte, 1))
+		prompted <- err
+	}()
+	if err := waittest.Recv(t, "the shell's first prompt", prompted); err != nil {
+		t.Fatal(err)
+	}
+	shell.Hangup()
+	waittest.Done(t, "hangup ended the shell", srv2.Done())
 	if srv2.Code() != 129 {
 		t.Fatalf("hangup code = %d", srv2.Code())
 	}

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
@@ -191,7 +193,7 @@ func readUntil(t *testing.T, c io.Reader, want string) string {
 	t.Helper()
 	var got []byte
 	buf := make([]byte, 4096)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for !strings.Contains(string(got), want) {
 		if time.Now().After(deadline) {
 			t.Fatalf("output %q never held %q", got, want)
@@ -247,13 +249,7 @@ func TestAttachReplaysTheRingThenLive(t *testing.T) {
 
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatal("condition never held")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "condition", ok)
 }
 
 func TestExitReachesEveryClientAndLateOnes(t *testing.T) {
@@ -336,7 +332,7 @@ func TestFloodToASlowReaderArrivesWhole(t *testing.T) {
 
 func TestStuckClientIsDroppedNotBlocking(t *testing.T) {
 	old := slowWait.Load()
-	slowWait.Store(int64(200 * time.Millisecond))
+	slowWait.Store(int64(2 * time.Second))
 	t.Cleanup(func() { slowWait.Store(old) })
 	sh := newFakeShell()
 	_, sock := serve(t, sh, 1024)
@@ -379,7 +375,7 @@ func TestStuckClientIsDroppedNotBlocking(t *testing.T) {
 	}
 	// The slow client was dropped: after its buffered frames its connection ends.
 	buf := make([]byte, 64<<10)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for {
 		if time.Now().After(deadline) {
 			t.Fatal("slow client was never dropped")
@@ -531,7 +527,7 @@ func TestRun_killsAShellThatIgnoresTheHangup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("stop hangs on a shell that ignores SIGHUP")
 	}
 	if e, ok := ReadExit(exitFile); !ok || e.Code != 137 {

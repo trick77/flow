@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -535,10 +537,7 @@ func TestToken_renewal(t *testing.T) {
 	h.s.Tick = time.Millisecond
 	done := make(chan struct{})
 	go func() { h.s.Run(ctx); close(done) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for h.f.refreshCalls.Load() < 2 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "Run's renewal", func() bool { return h.f.refreshCalls.Load() >= 2 })
 	cancel()
 	<-done
 	if h.f.refreshCalls.Load() != 2 || h.changed.Load() != 2 {
@@ -1136,14 +1135,14 @@ func TestDeviceFlow_disconnectRace(t *testing.T) {
 			return
 		}
 		go func() { disconnected <- call(t, h.s.Disconnect, http.MethodDelete).Code }()
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		for deadline := time.Now().Add(waittest.HangGuard); time.Now().Before(deadline); {
 			h.s.mu.Lock()
 			gone := h.s.cur == nil
 			h.s.mu.Unlock()
 			if gone {
 				return
 			}
-			time.Sleep(time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 		t.Error("disconnect did not run")
 	}
@@ -1160,7 +1159,7 @@ func TestDeviceFlow_disconnectRace(t *testing.T) {
 			if code >= 300 && code != http.StatusNoContent {
 				t.Errorf("%s: %d", name, code)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Fatalf("%s hangs", name)
 		}
 	}
@@ -1273,7 +1272,7 @@ func TestToken_slowEndpoint(t *testing.T) {
 	h := newHarness(t)
 	h.connect(t)
 	h.f.mu.Lock()
-	h.f.refreshStatus, h.f.refreshDelay = http.StatusBadGateway, 300*time.Millisecond
+	h.f.refreshStatus, h.f.refreshDelay = http.StatusBadGateway, 2*time.Second
 	h.f.mu.Unlock()
 	h.clock.add(7*time.Hour + 50*time.Minute)
 	if got := h.s.Token(t.Context()); got.Token != "ghu_access1" {
@@ -1281,17 +1280,16 @@ func TestToken_slowEndpoint(t *testing.T) {
 	}
 	retried := make(chan struct{})
 	go func() { h.s.get(t.Context(), true); close(retried) }()
-	for h.f.refreshCalls.Load() < 2 {
-		time.Sleep(time.Millisecond)
-	}
-	start := time.Now()
+	waittest.For(t, "Run's retry at GitHub", func() bool { return h.f.refreshCalls.Load() >= 2 })
 	for range 3 {
 		if got := h.s.Token(t.Context()); got.State != flowdproto.GitHubConnected || got.Token != "ghu_access1" {
 			t.Errorf("during Run's retry: %+v", got)
 		}
 	}
-	if d := time.Since(start); d > 150*time.Millisecond {
-		t.Errorf("callers held up %v by a renewal while the token is valid", d)
+	select {
+	case <-retried:
+		t.Error("callers waited for the renewal")
+	default:
 	}
 	<-retried
 	if got := h.s.Token(t.Context()); got.Token != "ghu_access1" || h.f.refreshCalls.Load() != 2 {
@@ -1311,7 +1309,7 @@ func TestDisconnect_duringPoll(t *testing.T) {
 	go func() { polled <- call(t, h.s.PollDeviceFlow, http.MethodPost).Code }()
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("poll never read the account")
 	}
 	disconnected := make(chan int, 1)
@@ -1324,7 +1322,7 @@ func TestDisconnect_duringPoll(t *testing.T) {
 			if code >= 300 {
 				t.Errorf("%s: %d", name, code)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Fatalf("%s hangs", name)
 		}
 	}
@@ -1494,7 +1492,7 @@ func TestConnection_duringPoll(t *testing.T) {
 	go func() { polled <- call(t, h.s.PollDeviceFlow, http.MethodPost).Code }()
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("poll never read the account")
 	}
 	got := make(chan apitypes.GitHubConnection, 1)
@@ -1504,7 +1502,7 @@ func TestConnection_duringPoll(t *testing.T) {
 		if c.State != apitypes.GitHubStatePending {
 			t.Errorf("connection during the poll: %+v", c)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Error("Connection waits for the poll's call to GitHub")
 	}
 	close(gate)

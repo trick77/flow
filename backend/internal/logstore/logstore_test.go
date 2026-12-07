@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/logging"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/store"
 )
@@ -296,7 +297,7 @@ func TestHandler_dropsOnAFullQueue(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the handler blocked on a full queue")
 	}
 	if n := r.s.dropped.Load(); n != 10 {
@@ -377,18 +378,13 @@ func TestAttach_flushesOnTheTick(t *testing.T) {
 	r.s.Attach(t.Context(), db)
 	t.Cleanup(r.s.Close)
 	r.log.Warn("ticked", "area", "helper")
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if got := rows(t, db); len(got) == 1 {
-			if got[0].Area != "helper" || got[0].Msg != "ticked" {
-				t.Errorf("row %+v", got[0])
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("nothing stored within 5s")
-		}
-		time.Sleep(50 * time.Millisecond)
+	var got []Record
+	waittest.For(t, "a row stored on the tick", func() bool {
+		got = rows(t, db)
+		return len(got) == 1
+	})
+	if got[0].Area != "helper" || got[0].Msg != "ticked" {
+		t.Errorf("row %+v", got[0])
 	}
 }
 
@@ -451,7 +447,7 @@ func TestClose_withoutAttach(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("Close blocked without Attach")
 	}
 }

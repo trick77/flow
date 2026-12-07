@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // sentTitles is the title of every message the fake sender took, in order.
@@ -40,19 +42,11 @@ func (f *fixture) keptTags() []string {
 // idle waits until the worker has nothing left to do.
 func (f *fixture) idle(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waittest.For(t, "the worker ended", func() bool {
 		f.svc.mu.Lock()
-		busy := f.svc.working
-		f.svc.mu.Unlock()
-		if !busy {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the worker did not end")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer f.svc.mu.Unlock()
+		return !f.svc.working
+	})
 }
 
 // deferFixture is a fixture with a tab in front, presence wired to the service, and no timed re-check.
@@ -131,7 +125,7 @@ func TestDefer_timedRecheck(t *testing.T) {
 	f.svc.recheckKept() // still present: waits on, the timer armed again
 	f.svc.mu.Lock()
 	armed := f.svc.recheck != nil
-	f.svc.RecheckEvery = time.Millisecond
+	f.svc.RecheckEvery = 5 * time.Millisecond
 	f.svc.recheck.Stop()
 	f.svc.recheck = nil
 	f.svc.armRecheckLocked()
@@ -140,10 +134,7 @@ func TestDefer_timedRecheck(t *testing.T) {
 		t.Fatalf("armed %t, asked %d", armed, asked.Load())
 	}
 	f.clock.add(presenceTTL)
-	deadline := time.Now().Add(5 * time.Second)
-	for len(f.sentTitles(t)) < 2 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "the kept note sent again", func() bool { return len(f.sentTitles(t)) >= 2 })
 	f.idle(t)
 	if got := f.sentTitles(t); !slices.Equal(got, []string{"waits", "waits"}) || asked.Load() != 1 {
 		t.Errorf("sent %v, asked %d", got, asked.Load())
@@ -167,7 +158,7 @@ func TestDefer_waitDropsKept(t *testing.T) {
 	f := deferFixture(t)
 	f.svc.Notify(Note{Kind: KindNeedsYou, Title: "waits", Tag: "a", Still: still(true)})
 	f.idle(t)
-	if !f.svc.Wait(5 * time.Second) {
+	if !f.svc.Wait(waittest.HangGuard) {
 		t.Fatal("Wait")
 	}
 	f.svc.mu.Lock()
@@ -193,12 +184,12 @@ func TestService_Go(t *testing.T) {
 		t.Error("Wait did not wait for Go's function")
 	}
 	close(release)
-	if !f.svc.Wait(5*time.Second) || ran.Load() != 1 {
+	if !f.svc.Wait(waittest.HangGuard) || ran.Load() != 1 {
 		t.Fatalf("ran %d", ran.Load())
 	}
 	f.svc.Go(func() { ran.Add(1) })
 	(&Service{}).Go(func() { ran.Add(1) })
-	if !f.svc.Wait(time.Second) || ran.Load() != 1 {
+	if !f.svc.Wait(waittest.HangGuard) || ran.Load() != 1 {
 		t.Errorf("ran %d after Wait or with push off", ran.Load())
 	}
 }

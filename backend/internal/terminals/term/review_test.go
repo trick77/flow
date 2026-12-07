@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
@@ -17,16 +19,21 @@ import (
 type stdinFull struct {
 	*fakeShell
 	release chan struct{}
+	entered chan struct{} // told when a Write starts to block
 }
 
 func (s *stdinFull) Write(p []byte) (int, error) {
+	select {
+	case s.entered <- struct{}{}:
+	default:
+	}
 	<-s.release
 	return len(p), nil
 }
 
 // A write that blocks must not hold up resizes or new attaches.
 func TestBlockedInputHoldsUpNoResizeOrAttach(t *testing.T) {
-	sh := &stdinFull{fakeShell: newFakeShell(), release: make(chan struct{})}
+	sh := &stdinFull{fakeShell: newFakeShell(), release: make(chan struct{}), entered: make(chan struct{}, 1)}
 	defer close(sh.release)
 	_, sock := serve(t, sh, 1024)
 	ctx := context.Background()
@@ -38,7 +45,7 @@ func TestBlockedInputHoldsUpNoResizeOrAttach(t *testing.T) {
 	if _, err := a.Write([]byte("a large paste")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond) // the server is now stuck in the shell's Write
+	waittest.Done(t, "the server stuck in the shell's Write", sh.entered)
 	done := make(chan error, 1)
 	go func() {
 		b, err := Attach(ctx, sock, &Size{Cols: 90, Rows: 20})
@@ -53,7 +60,7 @@ func TestBlockedInputHoldsUpNoResizeOrAttach(t *testing.T) {
 		if err != nil {
 			t.Fatalf("attach while input is blocked: %v", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("attach hung behind a blocked input write")
 	}
 	waitFor(t, func() bool { s, _ := sh.lastSize(); return s == (Size{Cols: 91, Rows: 21}) })
@@ -63,8 +70,12 @@ func TestBlockedInputHoldsUpNoResizeOrAttach(t *testing.T) {
 // A client that goes away while the pump waits for room in its queue must wake the pump at once, not after
 // slowWait.
 func TestClosingAStuckClientWakesThePump(t *testing.T) {
+	// A pump that waits out slowWait costs a minute here: far beyond the bounds below.
+	old := slowWait.Load()
+	slowWait.Store(int64(time.Minute))
+	t.Cleanup(func() { slowWait.Store(old) })
 	sh := newFakeShell()
-	_, sock := serve(t, sh, 1024)
+	srv, sock := serve(t, sh, 1024)
 	ctx := context.Background()
 	stuck, err := Attach(ctx, sock, nil) // never reads
 	if err != nil {
@@ -105,15 +116,28 @@ func TestClosingAStuckClientWakesThePump(t *testing.T) {
 		_, _ = sh.outW.Write([]byte("END"))
 		close(emitted)
 	}()
-	time.Sleep(300 * time.Millisecond) // the pump now waits for the stuck client
+	// A client at its queue's bound: the pump now waits for the stuck one.
+	waittest.For(t, "a client at its queue's bound", func() bool {
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		for c := range srv.clients {
+			c.mu.Lock()
+			full := len(c.out) == cap(c.out) || c.queued > maxQueued-chunk
+			c.mu.Unlock()
+			if full {
+				return true
+			}
+		}
+		return false
+	})
 	start := time.Now()
 	_ = stuck.Close()
 	select {
 	case <-got:
-	case <-time.After(4 * time.Second): // slowWait is 5 s
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the pump waited out slowWait for a client that had gone")
 	}
-	if d := time.Since(start); d > 3*time.Second {
+	if d := time.Since(start); d > 30*time.Second {
 		t.Fatalf("took %v", d)
 	}
 	<-emitted

@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
@@ -93,13 +95,7 @@ func (r *rig) logID(id string) string {
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, what, ok)
 }
 
 // A recorded request goes into the sandbox with the log's id, the newest requests and the errors apart; a session
@@ -138,7 +134,7 @@ func TestPushOnce(t *testing.T) {
 // Requests within the delay go in one push; the last one goes without a request after it.
 func TestRunPush(t *testing.T) {
 	r := pushRig(t)
-	r.s.pushDelay = 30 * time.Millisecond
+	r.s.pushDelay = 500 * time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -373,7 +369,7 @@ func TestRunPushStops(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("RunPush did not end")
 	}
 }

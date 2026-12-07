@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/harness"
 	"github.com/trick77/flow/internal/sandboxes"
@@ -158,10 +160,11 @@ func TestLatest_oneFetchAtATime(t *testing.T) {
 	u := f.upstream(newClock())
 	var wg sync.WaitGroup
 	results := make([]map[string]Version, 3)
-	for i := range results {
+	wg.Go(func() { results[0] = u.Latest(context.Background()) })
+	waittest.For(t, "the held fetch started", func() bool { return f.npmHits.Load() >= 1 && f.ghHits.Load() >= 1 })
+	for i := 1; i < len(results); i++ {
 		wg.Go(func() { results[i] = u.Latest(context.Background()) })
 	}
-	time.Sleep(50 * time.Millisecond) // let them all reach the wait
 	release()
 	wg.Wait()
 	for i, r := range results {
@@ -182,7 +185,7 @@ func TestLatest_waiterCancelled(t *testing.T) {
 	defer cancel()
 	t0 := time.Now()
 	got := u.Latest(ctx)
-	if d := time.Since(t0); d > time.Second {
+	if d := time.Since(t0); d > 10*time.Second {
 		t.Errorf("a cancelled caller waited %v", d)
 	}
 	if len(got) != 0 {

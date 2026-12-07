@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -228,7 +229,7 @@ func TestPortProxyWebSocket(t *testing.T) {
 	port := upstreamPort(t, up)
 	srv := proxyServer(t, nil, port)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waittest.HangGuard)
 	defer cancel()
 	u := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/ports/" + strconv.Itoa(port) + "/hmr"
 	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer t"}}})
@@ -265,7 +266,7 @@ func TestPortProxySSEFlushes(t *testing.T) {
 	port := upstreamPort(t, up)
 	srv := proxyServer(t, nil, port)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waittest.HangGuard)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/ports/"+strconv.Itoa(port)+"/events", nil)
 	resp, err := http.DefaultClient.Do(req)

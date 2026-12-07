@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/layout"
@@ -80,7 +82,7 @@ func (r *logReadRig) refused(t *testing.T, id string, file bool) {
 		if !isRefusal(err) {
 			t.Errorf("Follow = %v, want a refusal", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("Follow kept going on a refused log")
 	}
 }
@@ -112,7 +114,7 @@ func TestEventLogReader_readsAndFollows(t *testing.T) {
 		if s != 2 {
 			t.Errorf("followed seq %d, want 2", s)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no event followed across an append")
 	}
 	if err := <-done; err != nil {

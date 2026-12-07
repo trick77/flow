@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/profile"
 	"github.com/trick77/flow/internal/webpush"
 )
@@ -112,7 +114,7 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) notify(t *testing.T, n Note) {
 	t.Helper()
 	f.svc.Notify(n)
-	if !f.svc.Wait(5 * time.Second) {
+	if !f.svc.Wait(waittest.HangGuard) {
 		t.Fatal("the send did not end")
 	}
 }
@@ -299,12 +301,12 @@ func TestService_Wait(t *testing.T) {
 		t.Error("Wait returned true with a send held")
 	}
 	close(f.sender.gate)
-	if !f.svc.Wait(5 * time.Second) {
+	if !f.svc.Wait(waittest.HangGuard) {
 		t.Fatal("Wait returned false after the sends ended")
 	}
 	before := f.sender.count()
 	f.svc.Notify(Note{Kind: KindNeedsYou, Title: "t"})
-	if !f.svc.Wait(time.Second) || f.sender.count() != before {
+	if !f.svc.Wait(waittest.HangGuard) || f.sender.count() != before {
 		t.Errorf("Notify after Wait sent: %d → %d", before, f.sender.count())
 	}
 }
@@ -319,7 +321,7 @@ func TestService_Off(t *testing.T) {
 		t.Errorf("available %t, key %q", svc.Available(), svc.PublicKey())
 	}
 	svc.Notify(Note{Kind: KindNeedsYou})
-	if !svc.Wait(time.Second) {
+	if !svc.Wait(waittest.HangGuard) {
 		t.Error("Wait")
 	}
 }

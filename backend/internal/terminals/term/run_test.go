@@ -7,6 +7,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 )
 
 func TestReadExitRefusesNonRegularFiles(t *testing.T) {
@@ -72,7 +74,7 @@ func TestReadExitRefusesNonRegularFiles(t *testing.T) {
 		if ok {
 			t.Error("a FIFO must count as none")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("ReadExit blocked on a FIFO")
 	}
 }
