@@ -1,9 +1,20 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { fixtureEvents, fixtureLines, mk } from "../test/flowEvents";
+import { THOUGHT_CAP_PX } from "./Activity";
 import { foldEvents, type Folded, withPreviews } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
@@ -334,9 +345,178 @@ describe("Timeline", () => {
     expect(within(r).queryByRole("button")).toBeNull();
     expect(r).not.toHaveTextContent(/Thought/);
     const body = r.querySelector(".answer.thought") as HTMLElement;
+    expect(body).not.toHaveClass("thought-clamp");
     expect(within(body).getByText("store").tagName).toBe("CODE");
     expect(body).toHaveTextContent("Finding the store");
     expect(within(body).getByText(/It sits in db\.go\./)).toBeVisible();
+  });
+
+  describe("a thought's height", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    // showThought renders a turn with one thought of the given height, its
+    // group open, and returns the thought's row.
+    function showThought(height: number, truncated?: boolean): HTMLElement {
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
+        height,
+      );
+      show(
+        foldEvents(
+          stateOf([
+            mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+            mk(
+              "tool.started",
+              { toolId: "a", name: "Read", kind: "read", path: "a.go" },
+              { seq: 2, turn: "t" },
+            ),
+            mk(
+              "tool.finished",
+              { toolId: "a", status: "ok" },
+              { seq: 3, turn: "t" },
+            ),
+            mk(
+              "assistant.thinking",
+              {
+                blockId: "b",
+                text: "Head\n…\ntail",
+                ...(truncated && { truncated }),
+              },
+              { seq: 4, turn: "t" },
+            ),
+            mk(
+              "turn.ended",
+              { outcome: "completed", durationMs: 2000 },
+              { seq: 5, turn: "t" },
+            ),
+          ]),
+        ),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: line("Worked for 2s", "1 step") }),
+      );
+      return row("thought:b");
+    }
+
+    it("is clamped over the cap until Show more", () => {
+      const r = showThought(117);
+      const body = r.querySelector(".answer.thought") as HTMLElement;
+      const button = within(r).getByRole("button", {
+        name: en.timeline.thoughtMore,
+      });
+      expect(body).toHaveClass("thought-clamp");
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(button);
+      expect(body).not.toHaveClass("thought-clamp");
+      expect(button).toHaveTextContent(en.timeline.thoughtLess);
+      expect(button).toHaveAttribute("aria-expanded", "true");
+      expect(r).not.toHaveTextContent(en.timeline.thoughtTruncated);
+      fireEvent.click(button);
+      expect(body).toHaveClass("thought-clamp");
+      expect(button).toHaveTextContent(en.timeline.thoughtMore);
+    });
+
+    it("is left alone up to a line over the cap", () => {
+      const r = showThought(110);
+      expect(r.querySelector(".thought-clamp")).toBeNull();
+      expect(within(r).queryByRole("button")).toBeNull();
+    });
+
+    it("shows a cut thought's note only when not clamped", () => {
+      const r = showThought(117, true);
+      const note = en.timeline.thoughtTruncated;
+      expect(within(r).queryByText(note)).toBeNull();
+      fireEvent.click(within(r).getByRole("button"));
+      expect(within(r).getByText(note)).toHaveClass("thought-note");
+    });
+
+    it("shows a cut thought's note when it fits", () => {
+      const r = showThought(THOUGHT_CAP_PX, true);
+      expect(within(r).getByText(en.timeline.thoughtTruncated)).toBeVisible();
+    });
+
+    it("has the same cap in the CSS", () => {
+      const css = readFileSync(join(__dirname, "..", "index.css"), "utf8");
+      const px = /\.thought-clamp\s*\{[^}]*max-height:\s*([\d.]+)px/.exec(css);
+      expect(Number(px?.[1])).toBe(THOUGHT_CAP_PX);
+    });
+
+    describe("with a ResizeObserver", () => {
+      // The observers of a thought's element; the timeline has its own.
+      let observers: FakeObserver[] = [];
+      class FakeObserver {
+        target?: Element;
+        disconnected = false;
+        readonly fire: () => void;
+        constructor(fire: () => void) {
+          this.fire = fire;
+        }
+        observe(el: Element) {
+          this.target = el;
+          if (el.matches(".answer.thought")) observers.push(this);
+        }
+        unobserve() {}
+        disconnect() {
+          this.disconnected = true;
+        }
+      }
+
+      // resize gives the thought a new height and tells its live observer.
+      function resize(height: number) {
+        vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
+          height,
+        );
+        const live = observers.filter((o) => !o.disconnected);
+        expect(live).toHaveLength(1);
+        act(() => live[0].fire());
+      }
+
+      beforeEach(() => {
+        observers = [];
+        vi.stubGlobal("ResizeObserver", FakeObserver);
+      });
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      it("is clamped once it grows over the cap", () => {
+        const r = showThought(THOUGHT_CAP_PX);
+        const body = r.querySelector(".answer.thought");
+        expect(body).not.toHaveClass("thought-clamp");
+        resize(117);
+        expect(body).toHaveClass("thought-clamp");
+        expect(
+          within(r).getByRole("button", { name: en.timeline.thoughtMore }),
+        ).toBeVisible();
+      });
+
+      it("is no longer clamped once it fits", () => {
+        const r = showThought(117);
+        const body = r.querySelector(".answer.thought");
+        expect(body).toHaveClass("thought-clamp");
+        resize(THOUGHT_CAP_PX);
+        expect(body).not.toHaveClass("thought-clamp");
+        expect(within(r).queryByRole("button")).toBeNull();
+      });
+
+      it("is measured once shown, and keeps its clamp while hidden", () => {
+        const r = showThought(0);
+        const body = r.querySelector(".answer.thought");
+        expect(body).not.toHaveClass("thought-clamp");
+        resize(117);
+        expect(body).toHaveClass("thought-clamp");
+        resize(0);
+        expect(body).toHaveClass("thought-clamp");
+      });
+
+      it("is observed no more after it unmounts", () => {
+        showThought(THOUGHT_CAP_PX);
+        expect(observers.some((o) => !o.disconnected)).toBe(true);
+        cleanup();
+        expect(observers.every((o) => o.disconnected)).toBe(true);
+      });
+    });
   });
 
   it("shows thinking messages as one Thinking indicator after the clock, not as rows", () => {

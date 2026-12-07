@@ -218,15 +218,14 @@ export interface NoteRow {
   nested: true;
 }
 
-// The agent's thinking (assistant.thinking): in its turn's group, or under
-// its subagent's row; not a step, and it closes no group.
+// The agent's own thinking (assistant.thinking) in its turn's group: not a
+// step, and it closes no group.
 export interface ThoughtRow {
   type: "thought";
   key: string;
   text: string;
-  nested: boolean;
-  // The subagent call it sits under, when that call has a row.
-  parent?: string;
+  // text is the head and the tail of a longer block.
+  truncated?: boolean;
 }
 
 export type ActivityRow =
@@ -1163,9 +1162,7 @@ function createFolder(): Folder {
       at = f.rows.indexOf(parent) + 1;
       while (at < f.rows.length && descends(f.rows[at], parent.toolId)) at++;
       rowParent.set(row, parent.toolId);
-      if (row.type === "tool" || row.type === "thought") {
-        row.parent = parent.toolId;
-      }
+      if (row.type === "tool") row.parent = parent.toolId;
     } else {
       f = foldFor(e);
       at = f.rows.length;
@@ -1561,22 +1558,27 @@ function createFolder(): Folder {
         break;
       }
       case "assistant.thinking": {
+        // A subagent's thinking makes no row: the adapters no longer log it,
+        // but older logs hold it, often 200 KB per session.
+        if (e.parentTool !== undefined) break;
         // Claude sessions started before thinking display was requested
         // logged empty thinking text: those show nothing.
         if (e.data.text.trim() === "") break;
+        const truncated = e.data.truncated === true;
         const prev = thoughts.get(e.data.blockId);
         if (prev) {
           prev.text = e.data.text;
+          prev.truncated = truncated;
           touchRow(prev);
           break;
         }
-        // In the turn's open group, or under its subagent's row; it closes
-        // no group, the turn's next step lands right below it.
+        // In the turn's open group; it closes no group, the turn's next step
+        // lands right below it.
         const row: ThoughtRow = {
           type: "thought",
           key: `thought:${e.data.blockId}`,
           text: e.data.text,
-          nested: e.parentTool !== undefined && tools.has(e.parentTool),
+          truncated,
         };
         thoughts.set(e.data.blockId, row);
         addRow(e, row);

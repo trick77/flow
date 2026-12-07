@@ -165,6 +165,9 @@ export const timeline = {
   shellBackground: "in background",
   shellStop: "Stop",
   shellStopAria: "Stop {{command}}",
+  thoughtMore: "Show more",
+  thoughtLess: "Show less",
+  thoughtTruncated: "Shortened: the start and the end of the thinking only.",
   // Generic rows: provider messages and tools nobody maps yet.
   passthrough: "Provider message",
   rawInput: "Input",
