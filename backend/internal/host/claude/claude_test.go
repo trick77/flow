@@ -1238,6 +1238,16 @@ func TestStartSpec_orchestratorRole(t *testing.T) {
 		d.SubagentPolicy.Model != "opus" || d.SubagentPolicy.Effort != "medium" {
 		t.Errorf("start line %s", line)
 	}
+
+	// The session's composition decides the role text and the subagents.
+	o := claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", Role: claude.RoleOrchestrator,
+		Composition: "orchestrated-opencode",
+		Agents: []flowdproto.AgentSpec{{Name: "Explore", Model: "claude-sonnet-5-5"},
+			{Name: "implementer", Model: "claude-opus-5-5"}}}, adapterkit.AgentState{})
+	if !strings.Contains(o.RolePrompt, "YOUR worktree") || len(o.Agents) != 1 ||
+		o.Agents["Explore"].Model != "claude-sonnet-5-5" || o.SubagentPolicy == nil {
+		t.Errorf("orchestrated-opencode: prompt %q, agents %+v, policy %+v", o.RolePrompt, o.Agents, o.SubagentPolicy)
+	}
 }
 
 // The real sidecar (sidecar/dist) accepts the start line and speaks the protocol. No message is sent, so the SDK's

@@ -91,9 +91,11 @@ type Session struct {
 	// OwnerPrompt is the owner's preferences as text (the agent language among them), the same at every start of
 	// the session.
 	OwnerPrompt string
-	// Role is the session's role (empty: standard) and Agents the subagents it defines, as the spec sends them.
-	Role   string
-	Agents []flowdproto.AgentSpec
+	// Role is the session's role (empty: standard) and Agents the subagents it defines, as the spec sends them;
+	// Composition is the id of the composition it runs (empty: none).
+	Role        string
+	Composition string
+	Agents      []flowdproto.AgentSpec
 	// AttachmentsDir holds the session's image attachments by id (layout.AttachmentsDir); the sidecar reads a
 	// message's attachments from there.
 	AttachmentsDir string
@@ -170,7 +172,7 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,
 		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version, AttachmentsDir: s.AttachmentsDir}
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
-	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents)
+	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Composition, s.Agents)
 	if s.MCPCommand != "" {
 		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"},
 			Env: map[string]string{mcp.SessionIDVar: s.ID}}

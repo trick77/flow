@@ -3,11 +3,12 @@ package claude
 import (
 	"slices"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
-// RoleOrchestrator is the role of a session of the orchestrated composition.
+// RoleOrchestrator is the role of a session that runs a composition.
 const RoleOrchestrator = "orchestrator"
 
 // Agent is one subagent definition as the sidecar passes it to the SDK (its AgentDefinition).
@@ -45,14 +46,21 @@ var orchestratorAgents = map[string]roleAgent{
 
 // Role is what a session's role adds to its start: the role's text, its subagents' definitions (one per entry whose
 // name the role knows, with the entry's model and effort; an unknown name is skipped) and the policy for every other
-// subagent. Nothing for the standard role or an unknown one.
-func Role(role string, agents []flowdproto.AgentSpec) (prompt string, defs map[string]Agent, policy *SubagentPolicy) {
+// subagent. Nothing for the standard role or an unknown one. Where the composition implements in started sessions, the
+// text says so and there is no implementer subagent; with any other composition, none or an unknown one, there is.
+func Role(role, composition string, agents []flowdproto.AgentSpec) (prompt string, defs map[string]Agent,
+	policy *SubagentPolicy) {
 	if role != RoleOrchestrator {
 		return "", nil, nil
 	}
+	prompt = orchestratorPrompt
+	inSessions := composition == apitypes.OrchestratedOpencode
+	if inSessions {
+		prompt = orchestratorSessionsPrompt
+	}
 	for _, a := range agents {
 		ra, ok := orchestratorAgents[a.Name]
-		if !ok {
+		if !ok || inSessions && a.Name == "implementer" {
 			continue
 		}
 		if defs == nil {
@@ -65,21 +73,48 @@ func Role(role string, agents []flowdproto.AgentSpec) (prompt string, defs map[s
 		defs[a.Name] = Agent{Description: ra.description, Prompt: ra.prompt, Model: a.Model, Effort: effort,
 			Tools: slices.Clone(ra.tools), DisallowedTools: slices.Clone(ra.disallowedTools)}
 	}
-	return orchestratorPrompt, defs, &SubagentPolicy{Inherit: []string{"Plan"}, Model: "opus", Effort: event.EffortMedium}
+	return prompt, defs, &SubagentPolicy{Inherit: []string{"Plan"}, Model: "opus", Effort: event.EffortMedium}
 }
 
-const orchestratorPrompt = "## Orchestrated session\n\n" +
-	"You plan, brief, review, commit.\n\n" +
-	"- Search: beyond one known file → the `Explore` subagent. " +
-	"Read yourself only the exact lines a brief must quote, or a file whose path and line you know.\n" +
-	"- Explore, then propose a plan before any change and for each new request. " +
-	"Put every open decision in the plan with your recommendation and what it costs; never resolve one silently.\n" +
-	"- Implementation: the `implementer` subagent writes code. One brief per unit of work, " +
-	"one unit is one commit. A brief has: Goal (one sentence, the behaviour after the change), " +
-	"Files (exact paths; nothing else may be touched), Change (per file: functions, signatures, what changes), " +
-	"Constraints, Check (one command), Report (CHANGED / CHECK / OPEN). " +
-	"Explore before briefing; never brief \"find where X\". " +
-	"Exception: a one-line change in one file you make yourself.\n" +
+// The parts both orchestrator texts share.
+const (
+	orchestratorIntro = "## Orchestrated session\n\n" +
+		"You plan, brief, review, commit.\n\n" +
+		"- Search: beyond one known file → the `Explore` subagent. " +
+		"Read yourself only the exact lines a brief must quote, or a file whose path and line you know.\n" +
+		"- Explore, then propose a plan before any change and for each new request. " +
+		"Put every open decision in the plan with your recommendation and what it costs; never resolve one silently.\n"
+	briefRules = "One brief per unit of work, " +
+		"one unit is one commit. A brief has: Goal (one sentence, the behaviour after the change), " +
+		"Files (exact paths; nothing else may be touched), Change (per file: functions, signatures, what changes), " +
+		"Constraints, Check (one command), Report (CHANGED / CHECK / OPEN). " +
+		"Explore before briefing; never brief \"find where X\". " +
+		"Exception: a one-line change in one file you make yourself.\n"
+	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call."
+)
+
+// orchestratorSessionsPrompt is the text of an orchestrator whose implementers are sessions it starts, working in its
+// own worktree.
+const orchestratorSessionsPrompt = orchestratorIntro +
+	"- Implementation: a session you start with `create_session` writes the code. It runs on another model, works in " +
+	"YOUR worktree (same files, your uncommitted changes too) and never commits. Its `prompt` is the brief, all it " +
+	"knows: quote what it needs. " + briefRules +
+	"- Never pass `provider`, `model` or `repos` to `create_session`. Refused with provider_unavailable: stop and " +
+	"tell the user; do not implement yourself.\n" +
+	"- Before a unit note `git rev-parse HEAD`. For one unit call `wait_for_sessions`; do not edit or commit while " +
+	"it runs.\n" +
+	"- After it reports: HEAD unmoved (moved: inspect and undo it), `git status` shows only the briefed files, read " +
+	"the diff, run the Check yourself (never trust the reported CHECK line), then commit.\n" +
+	"- Several units at once only on disjoint files, each Check scoped to its own files, all started in one message. " +
+	"While ANY unit runs: no commit, no repo-wide check, no edits of your own. When all have reported: one full " +
+	"check, then commit per unit.\n" +
+	"- A fix for a unit goes with `send_message` to the same session, before you start the next unit (a finished " +
+	"session is archived then). Two failed fixes on the same defect: stop and tell the user.\n" +
+	orchestratorOutro
+
+// orchestratorPrompt is the text of an orchestrator whose implementer is a subagent.
+const orchestratorPrompt = orchestratorIntro +
+	"- Implementation: the `implementer` subagent writes code. " + briefRules +
 	"- Several implementer calls at once only on disjoint files, all in one message.\n" +
 	"- After each run: confirm only the briefed files changed and the check passed, read the diff, then commit.\n" +
 	"- Review findings for one unit go back as ONE follow-up brief. " +
@@ -88,7 +123,7 @@ const orchestratorPrompt = "## Orchestrated session\n\n" +
 	"its own turns, visible to the owner. A subagent is for a result you need now. Never pass `provider` or `model` " +
 	"to `create_session`. Its report arrives as a message after your turn ends: do not poll, and use " +
 	"`wait_for_sessions` only for a result this turn needs.\n" +
-	"- Never set `run_in_background`, `model` or `effort` on a subagent call."
+	orchestratorOutro
 
 const exploreDescription = "Read-only search across the codebase: finds code, patterns and facts, reports them " +
 	"with file:line. For every search beyond one known file."
