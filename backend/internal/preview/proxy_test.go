@@ -656,8 +656,9 @@ type filesHandler struct {
 
 func (f filesHandler) Files(string) http.Handler { return f.h }
 
-// A port 0 host serves the session's worktree files through flowd: signed GET and HEAD only, flowd's 404 and the
-// root as a page, Flow's cookies and Authorization never forwarded, a directory's relative redirect as flowd sent it.
+// A port 0 host serves the files of the session's directory through flowd: signed GET and HEAD only, flowd's 404 and
+// the root as a page, Flow's cookies and Authorization never forwarded, a directory's relative redirect as flowd sent
+// it.
 func TestProxy_files(t *testing.T) {
 	r := newRig(t)
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
@@ -678,7 +679,7 @@ func TestProxy_files(t *testing.T) {
 	for _, p := range []string{"/repo/.git/config", "/repo/missing.html", "/"} {
 		w := r.get(files, p, true, nil)
 		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "No such file") ||
-			!strings.Contains(w.Body.String(), "not in the session's worktrees") ||
+			!strings.Contains(w.Body.String(), "not in the session's directory") ||
 			!strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
 			t.Errorf("%s: %d %v %s", p, w.Code, w.Header(), w.Body)
 		}

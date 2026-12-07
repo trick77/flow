@@ -269,7 +269,7 @@ add any other sign-in cookie your apps set for the parent domain. A preview doma
 `example-preview.com`) avoids that entirely. `compose.yaml`'s second router,
 `flow-preview`, matches `flow-<12 hex>-<port>.` under any domain with Traefik v3's `HostRegexp` and sends it to the
 same service; Flow checks the exact host and answers 404 to any other. Other names under the domain stay with
-whatever serves them. Port 0 (`flow-<12 hex>-0.`, a session's worktree files) matches the same `[0-9]{1,5}`: no
+whatever serves them. Port 0 (`flow-<12 hex>-0.`, the files of a session's directory) matches the same `[0-9]{1,5}`: no
 new router, no new certificate, `compose.yaml` stays as it is.
 
 ## Update

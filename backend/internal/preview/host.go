@@ -9,14 +9,14 @@ import (
 // shortLen is the length of a session's short id: the last group of its UUIDv7, all random bits.
 const shortLen = 12
 
-// Host is a preview host: the session's short id and the sandbox port it serves; port 0 serves the session's
-// worktree files.
+// Host is a preview host: the session's short id and the sandbox port it serves; port 0 serves the files of
+// the session's directory.
 type Host struct {
 	Short string
 	Port  int
 }
 
-// Files reports whether the host serves the session's worktree files rather than a dev server's port.
+// Files reports whether the host serves the files of the session's directory rather than a dev server's port.
 func (h Host) Files() bool { return h.Port == 0 }
 
 // ParseHost reads a preview host name, flow-<short>-<port>.<domain>: exactly one label before the domain, short 12

@@ -118,12 +118,12 @@ func proxyStatus(rf *refusalCatcher, cf *cookieFilter) int {
 	return cf.status
 }
 
-// files serves a port 0 host: the session's worktree files through flowd, read-only. The path is cleaned first:
-// flowd's mux answers an unclean one (a double slash, a dot segment, encoded or not) with a redirect to its own
-// route's path, which means nothing on the preview host. flowd's 404 (a missing file, .git, anything outside the
-// worktrees), a redirect to an absolute path or URL, and the root, which names no worktree, answer a page;
-// everything else, a directory's relative redirect included, passes as flowd sent it. r is the caller's clone; gen
-// and end are its begin, ended once the session is touched. It returns the status answered.
+// files serves a port 0 host: the files of the session's directory, worktrees included, through flowd, read-only. The
+// path is cleaned first: flowd's mux answers an unclean one (a double slash, a dot segment, encoded or not) with a
+// redirect to its own route's path, which means nothing on the preview host. flowd's 404 (a missing file, .git,
+// anything outside the session's directory), a redirect to an absolute path or URL, and the root, which names no file,
+// answer a page; everything else, a directory's relative redirect included, passes as flowd sent it. r is the caller's
+// clone; gen and end are its begin, ended once the session is touched. It returns the status answered.
 func (s *Service) files(w http.ResponseWriter, r *http.Request, api flowdproto.API, id string, gen uint64,
 	end func()) int {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -184,7 +184,7 @@ func relativeLocation(loc string) bool {
 
 // noFile is the page of a file flowd does not serve.
 func noFile(w http.ResponseWriter) {
-	page(w, http.StatusNotFound, "No such file", "This file is not in the session's worktrees.")
+	page(w, http.StatusNotFound, "No such file", "This file is not in the session's directory.")
 }
 
 // signedOut answers a request without the host's cookie: a page linking to Flow, which opens the preview from its

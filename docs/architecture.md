@@ -830,13 +830,14 @@ against targeted escapes.
   notes tell the model never to ask for a secret in chat.
 - **`preview`** (`port` 1-65535 and/or `paths`, absolute or relative to the session's `cwd`, else `dir`): the owner
   cannot reach the sandbox's loopback, so an agent that says "open localhost:5173" hands out a dead link. The tool
-  answers one line per item, `<port>: <origin>` and `<path>: <port-0 origin>/<worktree dir name>/<path in it>`
-  (segments escaped), the origin built as `preview.URL` builds it (`flow-<short>-<port>.<domain>`, `:<port>` in dev
+  answers one line per item, `<port>: <origin>` and `<path>: <port-0 origin>/<worktree dir name>/<path in it>`, for a
+  path beside the worktrees `<path>: <port-0 origin>/<path in the session directory>`, for the session directory itself
+  `<port-0 origin>/index.html` (segments escaped), the origin built as `preview.URL` builds it (`flow-<short>-<port>.<domain>`, `:<port>` in dev
   mode). Read-only (`readOnlyHint`), no channel to Flow: it reads `/run/flow/preview.json` and
   the session's spec (`layout.SessionSpecFile`, for `cwd`/`dir` and the worktrees) fresh on every call, and only
   builds addresses; whether something listens is the proxy's business. Errors: none of `port`, `paths`, `requests`,
   `errors` without `requests`, a port out of range, no `preview.json` (previews off), one that does not parse, a session id without a short id or without a
-  readable spec, a path that is not a regular file, or outside every worktree after symlinks are resolved (a link
+  readable spec, a path that is not a regular file, or outside the session's directory after symlinks are resolved (a link
   out is refused), a relative path without a working directory. `preview.json` (`{scheme, domain, port}`, root 0644)
   is written by flowd from the environment push (`Env.Preview`, set by Flow from `BACKEND_PREVIEW_DOMAIN`: https
   and port 0 behind the proxy, http and Flow's own port in dev mode); a push without it (previews off, or an older
@@ -1649,19 +1650,21 @@ preview host, another site, signed out, no such session) is an INFO `preview ref
 Previews open only in a browser tab of their own (the header's Preview button points it at a ticket); Flow frames
 nothing (owner decision).
 
-- Port 0: the session's worktree files, for HTML an agent wrote without a dev server. Served through flowd's
-  `GET /v1/sessions/{id}/files/{path...}`; the host path is `/<worktree dir name>/<path in it>`, `/` itself names no
-  worktree and is a 404 page. Read-only: GET and HEAD (else a 405 page), no `.git` segment, no listing, a directory
+- Port 0: the files of the session's directory, for HTML an agent wrote without a dev server. Served through flowd's
+  `GET /v1/sessions/{id}/files/{path...}`; a first segment naming a worktree of the session makes that worktree the
+  root (its directory missing: 404, no fall back), otherwise the root is the session directory and the whole path lies
+  in it, the first segment not checked as a name. `/` itself is still a 404 page; an implementer session's own
+  directory is empty, so its port 0 serves nothing. Read-only: GET and HEAD (else a 405 page), no `.git` segment, through a link neither, no listing, a directory
   redirects to its slash (a relative `./<name>/`) and serves its `index.html`, `Cache-Control: no-store`. flowd runs
-  as root, while the agent owns the session directory and can rewrite spec.json: the worktree root comes from the
-  layout (session's validated project dir and name + the first segment), never the spec's path; it must be a real
+  as root, while the agent owns the session directory and can rewrite spec.json: either root comes from the
+  layout (session's validated project dir and name, + the first segment for a worktree), never the spec's path; it must be a real
   directory, not a symlink, owned by the agent uid (checked before and after opening); every open goes through an
   `os.Root` of it (no way out by `..` or a symlink), non-blocking (a planted FIFO cannot hold the request), regular
   files only, and the opened file's owner must be the agent uid, so a root-only file reachable by any trick (swapped
   directory, hard link) is refused; every refusal is the same 404 page. Same
   ticket, cookie and site rule as a port; the other-session port check does not apply, the host's short id already
-  names the session. What the signed-in owner can read there: every file in the session's worktrees, untracked and
-  ignored ones too, an `.env` among them. The agent reads them anyway; the cookie and the site rule keep everyone
+  names the session. What the signed-in owner can read there: every agent-owned file of the session directory, not only
+  the worktrees' (`.git` aside), untracked and ignored ones too, an `.env` among them. The agent reads them anyway; the cookie and the site rule keep everyone
   else out.
 - Ticket: `createPreviewTicket` hands the UI `<preview origin>/__flow/ticket?t=<token>`: 32 random bytes, in memory,
   valid 60 s, one use, bound to that host. Optional `to`: the path (query allowed) the redeem lands on instead of `/`;
