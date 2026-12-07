@@ -1547,6 +1547,7 @@ type opts struct {
 	shellStopWait   time.Duration
 	shellKillGrace  time.Duration
 	shellProbe      time.Duration
+	orphanPoll      time.Duration
 }
 
 type rig struct {
@@ -1604,7 +1605,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		AttachmentsDir: o.attachmentsDir,
 		DeliverTimeout: o.deliverTimeout, InterruptGrace: o.interruptGrace, ResyncTimeout: o.resyncTimeout,
 		JobListTimeout: o.jobListTimeout, ReportStopBound: o.reportStopBound, ShellStopWait: o.shellStopWait,
-		ShellKillGrace: o.shellKillGrace, ShellProbe: o.shellProbe,
+		ShellKillGrace: o.shellKillGrace, ShellProbe: o.shellProbe, OrphanPoll: o.orphanPoll,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}

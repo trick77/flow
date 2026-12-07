@@ -184,6 +184,8 @@ export interface TaskUpdated {
   usage?: TaskUsage;
   /** The last tool and a line on what it does now. */
   activity?: TaskActivity;
+  /** The task turned out to be housekeeping: quiet from here, no longer counted. Only ever true. */
+  ambient?: boolean;
 }
 
 /** A run of a task ended; once per run. */

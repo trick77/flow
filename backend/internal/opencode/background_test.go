@@ -367,12 +367,11 @@ func TestJobReportsSubagentShellFromFrame(t *testing.T) {
 	}
 }
 
-// A subagent's shell that outlives the subagent with no item carrying its result ends at the first read of the list
-// that misses it, stopped, with the count back at 0: no end frame of the child's can come for it any more.
-func TestJobReportsSubagentShellOutlivesChild(t *testing.T) {
-	t.Parallel()
-	const child = "ses_child"
-	r := subagentRig(t, func(f *fakeServe) {
+// childShellRig runs a turn that starts a subagent with a background shell of its own, then the subagent's end and
+// the run that reports it: no turn is open, and the list holds the shell unless gone.
+func childShellRig(t *testing.T, o opts, child string, gone bool) *rig {
+	t.Helper()
+	r := subagentRigWith(t, o, func(f *fakeServe) {
 		f.mu.Lock()
 		own := runningJob(f, "sh_child")
 		own["sessionID"] = child
@@ -385,32 +384,180 @@ func TestJobReportsSubagentShellOutlivesChild(t *testing.T) {
 	})
 	f := r.f
 	r.waitJobReports(event.KindTaskStarted, 2)
-	// The subagent is stopped and its shell goes with it: the list holds neither, and no item carries the shell's result.
+	f.mu.Lock()
+	f.jobs = f.jobs[:1]
+	if gone {
+		f.jobs = nil
+	}
+	f.mu.Unlock()
+	childEnds(f, child, "msg_result")
+	reportRun(f, "msg_result", "msg_report", "the report")
+	r.waitKind(event.KindTurnEnded, 2)
+	if ended := jobReports(t, r.events(), event.KindTaskEnded); len(ended) != 1 || ended[0].raw["id"] != child {
+		t.Fatalf("task.ended %+v, want the subagent's alone", ended)
+	}
+	return r
+}
+
+// A subagent that ended still gets the item with its shell's result: a list that misses the shell once, at the end of
+// the turn in between, concludes nothing.
+func TestJobReportsSubagentShellOutlivesChild(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	r := childShellRig(t, opts{}, child, true)
+	r.f.push(childShellResult(child, "msg_child_result", "sh_child", "completed", 0))
+	ended := r.waitJobReports(event.KindTaskEnded, 2)
+	if e := ended[1]; e.raw["id"] != "sh_child" || e.raw["status"] != "completed" || e.ev.ParentTool != "call_sub" {
+		t.Errorf("task.ended %+v parent %q, want the child's shell completed under call_sub", e.raw, e.ev.ParentTool)
+	}
+}
+
+// A deleted subagent's shell that still runs with no turn open is looked for in the job list until it is gone: a list
+// that cannot be read keeps the read due, an open turn holds it up, and the shell's end ends it.
+func TestJobReportsDeletedSubagentShell(t *testing.T) {
+	t.Parallel()
+	const (
+		child = "ses_child"
+		poll  = 20 * time.Millisecond
+	)
+	r := childShellRig(t, opts{orphanPoll: poll}, child, false)
+	f := r.f
+	reads := func(n int) int {
+		c := 0
+		for _, req := range f.orderSince(n) {
+			if req == "jobs" {
+				c++
+			}
+		}
+		return c
+	}
+	status := func(code int) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.jobsStatus = code
+	}
+	n := len(f.requests())
+	time.Sleep(5 * poll)
+	if got := reads(n); got != 0 {
+		t.Errorf("%d reads of the list for a subagent that only ended", got)
+	}
+	f.push(jsonFrame("session.deleted", map[string]any{"sessionID": child}))
+	waitFor(t, "the list read again", func() bool { return reads(n) >= 3 })
+	status(500)
+	n = len(f.requests())
+	waitFor(t, "the failing list read again", func() bool { return reads(n) >= 3 })
+	status(0)
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	r.waitKind(event.KindTurnStarted, 3)
+	n = len(f.requests())
+	time.Sleep(5 * poll)
+	if got := reads(n); got != 0 {
+		t.Errorf("%d reads of the list with a turn open", got)
+	}
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	r.waitKind(event.KindTurnEnded, 3)
+	if ended := jobReports(t, r.events(), event.KindTaskEnded); len(ended) != 1 {
+		t.Fatalf("task.ended %+v while the list holds the shell", ended)
+	}
 	f.mu.Lock()
 	f.jobs = nil
 	f.mu.Unlock()
-	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": child}))
-	f.push(jsonFrame("session.inbox.enqueued", map[string]any{"inboxID": "msg_result", "sessionID": f.sid,
-		"item": map[string]any{"type": "synthetic", "payload": map[string]any{
-			"text":     "<background-result kind=\"subagent\">\n</background-result>",
-			"metadata": map[string]any{"source": "subagent", "childID": child, "state": "cancelled"}}}}))
-	reportRun(f, "msg_result", "msg_report", "the report")
-	r.waitKind(event.KindTurnEnded, 2)
 	ended := r.waitJobReports(event.KindTaskEnded, 2)
-	var shell *jobReport
-	for i, e := range ended {
-		if e.raw["id"] == "sh_child" {
-			shell = &ended[i]
-		}
+	if e := ended[1]; e.raw["id"] != "sh_child" || e.raw["status"] != "stopped" || e.ev.ParentTool != "call_sub" {
+		t.Errorf("task.ended %+v parent %q, want the shell stopped under call_sub", e.raw, e.ev.ParentTool)
 	}
-	if shell == nil || shell.raw["status"] != "stopped" || shell.ev.ParentTool != "call_sub" {
-		t.Fatalf("task.ended %+v, want the child's shell stopped under call_sub", ended)
+	waitFor(t, "the count at 0", func() bool {
+		got, _ := backgroundCounts(t, r.events())
+		return got[len(got)-1] == 0
+	})
+	n = len(f.requests())
+	time.Sleep(5 * poll)
+	if got := reads(n); got != 0 {
+		t.Errorf("%d reads of the list after the shell ended", got)
 	}
-	if got, _ := backgroundCounts(t, r.events()); len(got) == 0 || got[len(got)-1] != 0 {
-		t.Errorf("session.background %v, want 0 last", got)
+}
+
+// At a life's start the running shell of a subagent that idles (no running subagent job names its session) is a task
+// without a stop, and the item with its result, enqueued for that session, ends it.
+func TestJobReportsIdleSubagentShellAtLifeStart(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	shell := runningJob(f, "sh_idle")
+	shell["sessionID"] = "ses_idle"
+	f.jobs = []map[string]any{shell,
+		{"kind": "subagent", "id": "ses_deep", "sessionID": "ses_idle", "status": "running", "title": "deeper"}}
+	r := newRig(t, opts{serve: f})
+	s := r.waitJobReports(event.KindTaskStarted, 1)[0]
+	if s.raw["id"] != "sh_idle" || s.raw["kind"] != "shell" || s.raw["noStop"] != true || s.ev.ParentTool != "" {
+		t.Errorf("task.started %+v parent %q, want the shell without a stop", s.raw, s.ev.ParentTool)
 	}
-	if ends, _ := turnEnds(t, r.events()); len(ends) != 2 {
-		t.Errorf("%d turn ends, want the shell's end without waiting for a third", len(ends))
+	f.push(childShellResult("ses_idle", "msg_child_result", "sh_idle", "completed", 0))
+	if e := r.waitJobReports(event.KindTaskEnded, 1)[0]; e.raw["id"] != "sh_idle" || e.raw["status"] != "completed" {
+		t.Errorf("task.ended %+v, want the shell completed", e.raw)
+	}
+	waitFor(t, "the counts", func() bool {
+		got, _ := backgroundCounts(t, r.events())
+		return slices.Equal(got, []int{1, 0})
+	})
+	if got := jobReports(t, r.events(), event.KindTaskStarted); len(got) != 1 {
+		t.Errorf("task.started %+v, want the shell's alone", got)
+	}
+}
+
+// A shell job listed under another id than its shell's is the task its call announced, and its result ends that task
+// whichever of the two ids it finds it by.
+func TestJobReportsShellJobID(t *testing.T) {
+	t.Parallel()
+	for _, named := range []bool{false, true} {
+		t.Run(fmt.Sprintf("result names the shell %v", named), func(t *testing.T) {
+			t.Parallel()
+			owner, _, _ := shellRun(t)
+			f := newFake(t)
+			f.onPrompt = func(n int, prompt string) {
+				if n > 0 {
+					f.sendFixture(fmt.Sprintf("msg_second%d", n), prompt, "", "")
+					return
+				}
+				job := runningJob(f, shellJob)
+				job["id"] = "job_1"
+				f.mu.Lock()
+				// A result that names the shell needs no list to find the task.
+				f.jobs = nil
+				if !named {
+					f.jobs = []map[string]any{job}
+				}
+				f.mu.Unlock()
+				f.replay(owner, backgroundShellSID, backgroundShellInbox, prompt, "")
+			}
+			r := newRig(t, opts{serve: f})
+			r.send("m1", "run it in the background")
+			r.waitKind(event.KindTurnEnded, 1)
+			if !named {
+				// Two more reads that hold the job: no second task, no miss.
+				r.send("m2", "two")
+				r.waitKind(event.KindTurnEnded, 2)
+				r.send("m3", "three")
+				r.waitKind(event.KindTurnEnded, 3)
+			}
+			md := map[string]any{"source": "shell", "jobID": "job_1", "state": "completed", "exit": 0}
+			if named {
+				md["shellID"] = shellJob
+			}
+			f.push(jsonFrame("session.inbox.enqueued", map[string]any{"inboxID": "msg_result", "sessionID": f.sid,
+				"item": map[string]any{"type": "synthetic", "payload": map[string]any{"text": "done", "metadata": md}}}))
+			ended := r.waitJobReports(event.KindTaskEnded, 1)
+			started := jobReports(t, r.events(), event.KindTaskStarted)
+			if len(started) != 1 || started[0].raw["id"] != shellJob || started[0].ev.ParentTool != backgroundCall {
+				t.Errorf("task.started %+v, want the call's one", started)
+			}
+			if len(ended) != 1 || ended[0].raw["id"] != shellJob || ended[0].raw["status"] != "completed" {
+				t.Errorf("task.ended %+v, want the shell completed once", ended)
+			}
+			waitFor(t, "the counts", func() bool {
+				got, _ := backgroundCounts(t, r.events())
+				return slices.Equal(got, []int{1, 0})
+			})
+		})
 	}
 }
 
@@ -425,7 +572,7 @@ func childShellResult(child, inbox, job, state string, exit int) string {
 
 // A subagent's own background shell is reported under the subagent's call as a task the owner cannot stop, with its
 // output readable, and counted; a stop leaves it running; the item with its result, enqueued for the child, ends it.
-// A job of a session that is none of this session's subagents is not reported.
+// A shell of a session this life does not know is a descendant's too, under no call; it goes on when the other ends.
 func TestJobReportsSubagentShell(t *testing.T) {
 	t.Parallel()
 	const child = "ses_child"
@@ -443,18 +590,22 @@ func TestJobReportsSubagentShell(t *testing.T) {
 			"id": "call_child_bash", "metadata": map[string]any{"shellID": "sh_child"}}))
 	})
 	f := r.f
-	started := r.waitJobReports(event.KindTaskStarted, 2)
+	started := r.waitJobReports(event.KindTaskStarted, 3)
 	var shell *jobReport
 	for i, s := range started {
 		switch s.raw["id"] {
 		case "sh_child":
 			shell = &started[i]
+		case "sh_foreign":
+			if s.raw["kind"] != "shell" || s.raw["noStop"] != true || s.ev.ParentTool != "" {
+				t.Errorf("unknown descendant's shell task.started %+v parent %q", s.raw, s.ev.ParentTool)
+			}
 		case child:
 			if s.raw["kind"] != "agent" || s.ev.ParentTool != "call_sub" || s.raw["noStop"] != nil {
 				t.Errorf("subagent's task.started %+v parent %q", s.raw, s.ev.ParentTool)
 			}
 		default:
-			t.Errorf("task.started %+v, want the subagent's and its shell's alone", s.raw)
+			t.Errorf("task.started %+v, want the subagent's and the two shells' alone", s.raw)
 		}
 	}
 	if shell == nil {
@@ -465,8 +616,8 @@ func TestJobReportsSubagentShell(t *testing.T) {
 		t.Errorf("child's shell task.started %+v parent %q, want a shell without a stop under call_sub", shell.raw,
 			shell.ev.ParentTool)
 	}
-	if got, _ := backgroundCounts(t, r.events()); len(got) == 0 || got[len(got)-1] != 2 {
-		t.Errorf("session.background %v, want 2 last", got)
+	if got, _ := backgroundCounts(t, r.events()); len(got) == 0 || got[len(got)-1] != 3 {
+		t.Errorf("session.background %v, want 3 last", got)
 	}
 	// The subagent ends and its report run with it; its shell goes on, and the stop finds no turn open.
 	f.mu.Lock()
@@ -478,8 +629,8 @@ func TestJobReportsSubagentShell(t *testing.T) {
 	if ended := jobReports(t, r.events(), event.KindTaskEnded); len(ended) != 1 || ended[0].raw["id"] != child {
 		t.Fatalf("task.ended %+v, want the subagent's alone", ended)
 	}
-	if got, _ := backgroundCounts(t, r.events()); got[len(got)-1] != 1 {
-		t.Errorf("session.background %v, want the shell's 1 last", got)
+	if got, _ := backgroundCounts(t, r.events()); got[len(got)-1] != 2 {
+		t.Errorf("session.background %v, want the shells' 2 last", got)
 	}
 	n := len(f.requests())
 	r.backgroundStop("i1")
@@ -494,13 +645,8 @@ func TestJobReportsSubagentShell(t *testing.T) {
 		e.ev.ParentTool != "call_sub" {
 		t.Errorf("task.ended %+v parent %q, want the child's shell failed under call_sub", e.raw, e.ev.ParentTool)
 	}
-	waitFor(t, "the count back at 0", func() bool {
+	waitFor(t, "the count back at the other shell's 1", func() bool {
 		got, _ := backgroundCounts(t, r.events())
-		return got[len(got)-1] == 0
+		return got[len(got)-1] == 1
 	})
-	for _, s := range jobReports(t, r.events(), event.KindTaskStarted) {
-		if s.raw["id"] == "sh_foreign" {
-			t.Errorf("task.started %+v of a foreign session's job", s.raw)
-		}
-	}
 }

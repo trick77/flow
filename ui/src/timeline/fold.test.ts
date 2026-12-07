@@ -4147,6 +4147,37 @@ describe("typed task events", () => {
       ).toEqual([]);
     });
 
+    it("drops a task an update turns ambient; its row stays, quiet", () => {
+      const events = [
+        turn(t, 1),
+        agent(2),
+        turnEnd(t, 3),
+        update("k", { ambient: true }, { seq: 4 }),
+      ];
+      const f = foldGrown(events);
+      expect(f.backgroundTasks).toEqual([]);
+      expect(f.lateWork).toBe(false);
+      expect(rowsOf(f)).toMatchObject([
+        { type: "task", taskId: "k", ambient: true },
+      ]);
+      // A later change does not bring it back.
+      const g = foldGrown([
+        ...events,
+        update("k", { activity: { tool: "Read" } }, { seq: 5 }),
+        end("k", "completed", {}, { seq: 6 }),
+      ]);
+      expect(g.backgroundTasks).toEqual([]);
+      expect(rowsOf(g)).toMatchObject([{ ambient: true, status: "completed" }]);
+      // Learned only after the end: quiet too, the end stays.
+      const h = foldGrown([
+        turn(t, 1),
+        agent(2),
+        end("k", "failed", {}, { seq: 3 }),
+        update("k", { ambient: true }, { seq: 4 }),
+      ]);
+      expect(rowsOf(h)).toMatchObject([{ ambient: true, status: "failed" }]);
+    });
+
     it("lists a foreground task once an update backgrounds it", () => {
       const fg = [turn(t, 1), agent(2, { background: false })];
       expect(foldGrown(fg).backgroundTasks).toEqual([]);

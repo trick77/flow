@@ -21,8 +21,9 @@ const MaxEndedTasks = 256
 // TaskStart is a run's start as the agent reported it.
 type TaskStart struct {
 	ID, Run, ParentTool string // Run: the agent's run id, "" when it has none
-	Kind                event.TaskKind
-	Title, Name         string
+	// Kind: "" when the agent did not say (a held task keeps its kind, Output and Name, a new task is an agent).
+	Kind        event.TaskKind
+	Title, Name string
 	// Background: nil when the agent did not say (the held task's flag, false for a new task), else that value,
 	// also false for a newer run of a task that ran in the background.
 	Background     *bool
@@ -35,6 +36,7 @@ type TaskPatch struct {
 	ID, Run, ParentTool string
 	Title, Summary      string
 	Background          bool               // true: moved to the background
+	Ambient             bool               // true: turned out to be housekeeping
 	State               event.TaskRunState // "" = unchanged
 	Usage               *event.TaskUsage
 	Activity            *event.TaskActivity
@@ -45,6 +47,7 @@ type TaskEnd struct {
 	ID, Run, ParentTool string
 	Status              event.TaskEndStatus
 	Summary             string
+	Ambient             bool // true: turned out to be housekeeping, a task.updated ahead of the end
 	Usage               *event.TaskUsage
 	Exit                int
 }
@@ -86,10 +89,11 @@ type heldTask struct {
 }
 
 // Start takes a run's start. For a task already held (a newer run, or a restart without run ids) the run's facts
-// come from this start, except Background when the start leaves it out (the held flag) and the call when the start
-// names none (the held one). The draft carries no resumed.
+// come from this start, except Background when the start leaves it out (the held flag), the call when the start names
+// none (the held one), and kind, Output and Name when it does not say the kind (the held ones). The draft carries no
+// resumed.
 func (t *Tasks) Start(s TaskStart) (ds []event.EventDraft, ok bool) {
-	if s.ID == "" || !slices.Contains(event.TaskKindValues, s.Kind) {
+	if s.ID == "" || s.Kind != "" && !slices.Contains(event.TaskKindValues, s.Kind) {
 		return nil, false
 	}
 	background, parentTool := false, s.ParentTool
@@ -107,6 +111,12 @@ func (t *Tasks) Start(s TaskStart) (ds []event.EventDraft, ok bool) {
 		if parentTool == "" {
 			parentTool = h.parentTool
 		}
+		if s.Kind == "" {
+			s.Kind, s.Output, s.Name = h.kind, h.output, h.name
+		}
+	}
+	if s.Kind == "" {
+		s.Kind = event.TaskKindAgent
 	}
 	if s.Background != nil {
 		background = *s.Background
@@ -134,7 +144,7 @@ func (t *Tasks) Patch(p TaskPatch) (ds []event.EventDraft, ok bool) {
 	if newer(p.Run, h.run) {
 		ds = append(ds, t.revive(p.ID, h, p.Run))
 	} else if h.ended {
-		if d, ok := t.more(p.ID, h, p.Summary, p.Usage); ok {
+		if d, ok := t.more(p.ID, h, p.Ambient, p.Summary, p.Usage); ok {
 			ds = append(ds, d)
 		}
 		return ds, true
@@ -146,6 +156,9 @@ func (t *Tasks) Patch(p TaskPatch) (ds []event.EventDraft, ok bool) {
 	}
 	if p.Background && !h.background {
 		h.background, u.Background, changed = true, true, true
+	}
+	if p.Ambient && !h.ambient {
+		h.ambient, u.Ambient, changed = true, true, true
 	}
 	if p.State != "" && (p.State == event.TaskRunStatePaused) != h.paused {
 		h.paused, u.State, changed = p.State == event.TaskRunStatePaused, p.State, true
@@ -181,10 +194,14 @@ func (t *Tasks) End(e TaskEnd) (ds []event.EventDraft, ok bool) {
 	if newer(e.Run, h.run) {
 		ds = append(ds, t.revive(e.ID, h, e.Run))
 	} else if h.ended {
-		if d, ok := t.more(e.ID, h, e.Summary, e.Usage); ok {
+		if d, ok := t.more(e.ID, h, e.Ambient, e.Summary, e.Usage); ok {
 			ds = append(ds, d)
 		}
 		return ds, true
+	}
+	if e.Ambient && !h.ambient {
+		h.ambient = true
+		ds = append(ds, taskDraft(event.KindTaskUpdated, event.TaskUpdated{TaskID: e.ID, Ambient: true}, h.parentTool))
 	}
 	d := event.TaskEnded{TaskID: e.ID, Status: e.Status, Summary: clipRunes(e.Summary, MaxTaskSummary)}
 	if d.Summary != "" {
@@ -264,10 +281,14 @@ func (t *Tasks) revive(id string, h *heldTask, run string) event.EventDraft {
 	return t.started(id, h, true)
 }
 
-// more is what a report on a run that ended adds: summary and usage when they are new, as a task.updated.
-func (t *Tasks) more(id string, h *heldTask, summary string, usage *event.TaskUsage) (event.EventDraft, bool) {
+// more is what a report on a run that ended adds: ambient, summary and usage when they are new, as a task.updated.
+func (t *Tasks) more(id string, h *heldTask, ambient bool, summary string, usage *event.TaskUsage) (event.EventDraft,
+	bool) {
 	u := event.TaskUpdated{TaskID: id}
 	changed := false
+	if ambient && !h.ambient {
+		h.ambient, u.Ambient, changed = true, true, true
+	}
 	if s := clipRunes(summary, MaxTaskSummary); s != "" && s != h.summary {
 		h.summary, u.Summary, changed = s, s, true
 	}

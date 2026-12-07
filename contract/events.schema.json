@@ -239,7 +239,8 @@
         "state": { "$ref": "#/$defs/TaskRunState", "description": "A paused task, or one that runs again." },
         "summary": { "type": "string", "description": "Also after the task's end, when the agent tells more about a run that ended." },
         "usage": { "$ref": "#/$defs/TaskUsage" },
-        "activity": { "$ref": "#/$defs/TaskActivity", "description": "The last tool and a line on what it does now." }
+        "activity": { "$ref": "#/$defs/TaskActivity", "description": "The last tool and a line on what it does now." },
+        "ambient": { "type": "boolean", "description": "The task turned out to be housekeeping: quiet from here, no longer counted. Only ever true." }
       }
     },
     "TaskEnded": {
