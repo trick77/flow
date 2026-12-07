@@ -147,7 +147,7 @@
       },
       "post": {
         "tags": ["projects"], "operationId": "createProject", "x-flow-area": "projects",
-        "summary": "Create a project", "description": "Creates the project and starts setting it up in the sandbox: its checkouts and setup scripts.",
+        "summary": "Create a project", "description": "Creates the project and starts setting it up in the sandbox: its checkouts and setup scripts. repos may be empty: a project without repositories, with nothing to set up.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectCreate" } } } },
         "responses": { "201": { "$ref": "#/components/responses/Project" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -185,7 +185,7 @@
       "delete": {
         "tags": ["projects"], "operationId": "removeProjectRepo", "x-flow-area": "projects",
         "summary": "Remove a repository", "description": "Refused while a session that is not archived has a worktree of it; archived sessions that had one are deleted with it. The checkout is removed from the sandbox.",
-        "responses": { "204": { "description": "Removed." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "responses": { "204": { "description": "Removed." }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/projects/{projectId}/setup/retry": {
@@ -259,7 +259,7 @@
       },
       "post": {
         "tags": ["sessions"], "operationId": "createSession", "x-flow-area": "sessions",
-        "summary": "Start a session", "description": "Creates worktrees on fresh origin/<default branch> and starts the agent; message, when given, is the first turn. With a message the call is idempotent by message.clientId: a repeat (a retry after a lost response, or an identical request at the same moment, which waits for the first) answers the session the first call made, 201 again, and its message runs once. A first call that failed made nothing, so its repeat creates the session anew.",
+        "summary": "Start a session", "description": "Creates worktrees on fresh origin/<default branch> and starts the agent; message, when given, is the first turn. With a message the call is idempotent by message.clientId: a repeat (a retry after a lost response, or an identical request at the same moment, which waits for the first) answers the session the first call made, 201 again, and its message runs once. A first call that failed made nothing, so its repeat creates the session anew. repoIds may be empty: the session then has no worktree and no branch (branch is \"\") and works in its session directory.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionCreate" } } } },
         "responses": { "201": { "$ref": "#/components/responses/Session" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -1156,7 +1156,7 @@
           "status": { "$ref": "#/components/schemas/SessionStatus" },
           "unseen": { "type": "boolean" },
           "repos": { "type": "array", "items": { "type": "string" }, "description": "Repository names (no owner)." },
-          "branch": { "type": "string" },
+          "branch": { "type": "string", "description": "The session's branch; empty for a session without a repository." },
           "gatePosition": { "type": "integer", "description": "Position in the check queue while status is queued." },
           "queued": { "type": "integer", "description": "Messages waiting in the session's queue." },
           "backgroundTasks": { "type": "integer", "description": "Background tasks of the session that run now; 0 when none or unknown. Never negative." },

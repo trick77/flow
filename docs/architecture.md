@@ -1427,10 +1427,11 @@ minutes of the rebuild.
   (`''`/`running`/`done`/`failed`), so the current job id comes from the row (the setup log reads it there). Flow
   compares the hash when a repository is added, at bring-up and when a session's host starts (one `EnsureRepo` per
   repository before the host starts: the check must precede it; for a resume, a session whose worktrees have their
-  recorded base, skipped within 5 min of the start of the project's last clean host-start fetch (every repository
-  fetched, every script done) over the same repositories while each is `done` or `''`, so a resume asks GitHub at
-  most once per window and a script pushed within it runs up to 5 min late there; a session's first start always
-  fetches, as flowd cuts its worktrees from a fresh fetch and its scripts must match, and so does the next start of
+  recorded base or that has none, skipped within 5 min of the start of the project's last clean host-start fetch
+  (every repository fetched, every script done) over the same repositories while each is `done` or `''`, so a resume
+  asks GitHub at most once per window and a script pushed within it runs up to 5 min late there; the first start of
+  a session with worktrees always fetches, as flowd cuts its worktrees from a fresh fetch and its scripts must
+  match, and so does the next start of
   a session whose archive removed its worktrees but failed; the marks live in memory and go at every bring-up,
   rebuild, dropped connection, retry and delete), in a warm sandbox too: a new hash is a new job id
   and a new run (attempt kept); the old result stays as history. A failed checkout (repository gone, access revoked)

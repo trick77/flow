@@ -102,8 +102,8 @@ type Service struct {
 	// ProjectReady runs, with the session's flowd, before a call starts a session's host that does not run yet: it
 	// fetches the project's repositories and runs a setup script whose hash changed, waiting for one that runs, and
 	// fails the start with project_setup_failed while a script of the project failed (sandboxes.Manager.ProjectReady).
-	// resume: the session's host ran before (its worktrees exist, cut at an earlier start), so a recent fetch may
-	// stand in for this one; a first start cuts its worktrees from a fresh fetch and must see that commit's scripts.
+	// resume: the session's worktrees exist, cut at an earlier start, or it has none (resumes), so a recent fetch may
+	// stand in for this one; any other first start cuts its worktrees from a fresh fetch and must see that commit's scripts.
 	// It runs alongside BeforeHost. nil: none.
 	ProjectReady func(ctx context.Context, api flowdproto.API, projectID string, resume bool) error
 	// Notify is told, by the follower, when a session starts waiting for the owner or its turn ends or fails: what is
@@ -1796,9 +1796,10 @@ func (s *Service) beforeHost(ctx context.Context, api flowdproto.API, se Session
 	return project, config, err
 }
 
-// resumes reports whether the session's host ran before: it has worktrees and each has the base its first start
-// recorded (recordWorktrees, after flowd cut it). A read that fails, a base never recorded, or worktrees an archive
-// may have removed (worktreesUnsure) count as a first start: that one fetches. The rows are what Flow knows, not the
+// resumes reports whether the session's host start cuts no worktree, so a recent fetch will do: each of its worktrees
+// has the base its first start recorded (recordWorktrees, after flowd cut it), or it has none (a session without a
+// repository, its first start included). A read that fails, a base never recorded, or worktrees an archive may have
+// removed (worktreesUnsure) count as a first start: that one fetches. The rows are what Flow knows, not the
 // disk: a worktree directory removed behind Flow's back (by hand in a terminal) is cut anew by flowd on a resume that
 // skipped the fetch; Flow's own removals (archive, a failed create's undo, a deleted project's cleanup) end the
 // session or mark it here, and a rebuild or bring-up drops every mark.
@@ -1810,7 +1811,7 @@ func (s *Service) resumes(ctx context.Context, id string) bool {
 		return false
 	}
 	wts, err := s.Store.Worktrees(ctx, id)
-	if err != nil || len(wts) == 0 {
+	if err != nil {
 		return false
 	}
 	for _, w := range wts {

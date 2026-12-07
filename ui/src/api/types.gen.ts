@@ -661,6 +661,7 @@ export interface SessionSummary {
   unseen: boolean;
   /** Repository names (no owner). */
   repos: string[];
+  /** The session's branch; empty for a session without a repository. */
   branch: string;
   /** Position in the check queue while status is queued. */
   gatePosition?: number;

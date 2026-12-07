@@ -838,8 +838,9 @@ type SessionSummary struct {
 	Status SessionStatus `json:"status"`
 	Unseen bool          `json:"unseen"`
 	// Repository names (no owner).
-	Repos  []string `json:"repos"`
-	Branch string   `json:"branch"`
+	Repos []string `json:"repos"`
+	// The session's branch; empty for a session without a repository.
+	Branch string `json:"branch"`
 	// Position in the check queue while status is queued.
 	GatePosition int `json:"gatePosition,omitempty"`
 	// Messages waiting in the session's queue.
