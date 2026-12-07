@@ -620,6 +620,11 @@ export interface SessionSummary {
   /** The session that started this one. */
   parentId?: string;
   title: string;
+  /**
+   * The helper model is still naming the session: title holds the first message's line, shown as a
+   * placeholder until the helper's title or its failure arrives as session.updated.
+   */
+  titlePending: boolean;
   provider: Provider;
   claudeAuth?: ClaudeAuth;
   model: string;

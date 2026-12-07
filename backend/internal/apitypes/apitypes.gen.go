@@ -803,14 +803,17 @@ type SessionSummary struct {
 	ID        string `json:"id"`
 	ProjectID string `json:"projectId"`
 	// The session that started this one.
-	ParentID   string         `json:"parentId,omitempty"`
-	Title      string         `json:"title"`
-	Provider   Provider       `json:"provider"`
-	ClaudeAuth ClaudeAuth     `json:"claudeAuth,omitempty"`
-	Model      string         `json:"model"`
-	Effort     Effort         `json:"effort,omitempty"`
-	Mode       PermissionMode `json:"mode"`
-	ModeCap    PermissionMode `json:"modeCap,omitempty"`
+	ParentID string `json:"parentId,omitempty"`
+	Title    string `json:"title"`
+	// The helper model is still naming the session: title holds the first message's line, shown as a placeholder
+	// until the helper's title or its failure arrives as session.updated.
+	TitlePending bool           `json:"titlePending"`
+	Provider     Provider       `json:"provider"`
+	ClaudeAuth   ClaudeAuth     `json:"claudeAuth,omitempty"`
+	Model        string         `json:"model"`
+	Effort       Effort         `json:"effort,omitempty"`
+	Mode         PermissionMode `json:"mode"`
+	ModeCap      PermissionMode `json:"modeCap,omitempty"`
 	// Absent reads as standard; the server always sends it.
 	Role   SessionRole   `json:"role,omitempty"`
 	Status SessionStatus `json:"status"`

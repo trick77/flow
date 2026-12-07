@@ -53,7 +53,7 @@ type Mirror struct {
 }
 
 // Patch is what the owner changes on a session row directly; "" keeps a field. A title is the owner's (title_source
-// owner). Model and mode are the log's, written by the mirror only. Pinned and Settled: nil keeps; pinning clears
+// owner, no longer pending). Model and mode are the log's, written by the mirror only. Pinned and Settled: nil keeps; pinning clears
 // settled, setting aside clears pinned.
 type Patch struct {
 	Title           string
@@ -73,9 +73,13 @@ type Store interface {
 	// Update writes only the patch's fields, so it cannot undo a mirror written meanwhile. Settled true on a session
 	// that waits for the owner writes nothing and is ErrNeedsOwner, in the statement's own guard.
 	Update(ctx context.Context, id string, p Patch) error
-	// HelperTitle replaces a derived title with the helper model's (title_source helper), in the statement's own
-	// guard: a title the owner gave or changed meanwhile, or an archived session, stays as it is (applied false).
+	// HelperTitle replaces a derived title with the helper model's (title_source helper) and ends its pending state,
+	// in the statement's own guard: a title the owner gave or changed meanwhile, or an archived session, stays as it
+	// is (applied false). A derived title not pending (no helper at its creation) is replaced as well.
 	HelperTitle(ctx context.Context, id, title string) (applied bool, err error)
+	// EndTitlePending clears title_pending, the derived title then stands; id "" clears every session's (a server
+	// start: a call the last shutdown cut off answers nobody). ended false: nothing was pending.
+	EndTitlePending(ctx context.Context, id string) (ended bool, err error)
 	// ApplyMirror records progress through the log; it never moves LastSeq backwards.
 	ApplyMirror(ctx context.Context, id string, m Mirror) error
 	// Unreported lists the sessions not archived, started by another session, whose status is done, failed or

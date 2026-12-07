@@ -59,8 +59,8 @@ func TestHelperTitle_replacesTheDerivedTitle(t *testing.T) {
 	updates, unsub, _ := r.hub.Subscribe("")
 	defer unsub()
 	s := createWithMessage(t, r, "ich möchte ein projekt in flow renamen\nund zwar so")
-	if s.Summary.Title != "ich möchte ein projekt in flow renamen" {
-		t.Fatalf("created with %q", s.Summary.Title)
+	if s.Summary.Title != "ich möchte ein projekt in flow renamen" || !s.Summary.TitlePending {
+		t.Fatalf("created with %q, pending %v", s.Summary.Title, s.Summary.TitlePending)
 	}
 	close(titles.gate)
 	r.svc.titling.Wait()
@@ -68,7 +68,8 @@ func TestHelperTitle_replacesTheDerivedTitle(t *testing.T) {
 		t.Errorf("asked %q", titles.calls[0])
 	}
 	se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID)
-	if se.Title != "Projekt in Flow umbenennen" || se.TitleSource != "helper" || se.Branch != s.Summary.Branch ||
+	if se.Title != "Projekt in Flow umbenennen" || se.TitleSource != "helper" || se.TitlePending ||
+		se.Branch != s.Summary.Branch ||
 		se.Name != "ich-m-chte-ein-projekt-in-flow-renamen" {
 		t.Errorf("row %+v", se)
 	}
@@ -81,7 +82,7 @@ func TestHelperTitle_replacesTheDerivedTitle(t *testing.T) {
 		select {
 		case e := <-updates:
 			if e.Kind == apitypes.AppEventKindSessionUpdated && e.Session != nil &&
-				e.Session.Title == "Projekt in Flow umbenennen" {
+				e.Session.Title == "Projekt in Flow umbenennen" && !e.Session.TitlePending {
 				return
 			}
 		case <-deadline:
@@ -99,9 +100,13 @@ func TestHelperTitle_ownerRenameFirstWins(t *testing.T) {
 	if _, err := r.svc.Update(t.Context(), s.Summary.ID, apitypes.SessionUpdate{Title: "Owner title"}, Flags{}); err != nil {
 		t.Fatal(err)
 	}
+	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.TitlePending {
+		t.Errorf("still pending after the owner's rename: %+v", se)
+	}
 	close(titles.gate)
 	r.svc.titling.Wait()
-	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "Owner title" || se.TitleSource != "owner" {
+	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "Owner title" || se.TitleSource != "owner" ||
+		se.TitlePending {
 		t.Errorf("row %+v", se)
 	}
 }
@@ -137,10 +142,26 @@ func TestHelperTitle_keepsTheTitle(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
 			r.svc.Titles = tc.titles
+			updates, unsub, _ := r.hub.Subscribe("")
+			defer unsub()
 			s := createWithMessage(t, r, "rename the project")
 			r.svc.titling.Wait()
-			if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != tc.want || se.TitleSource != "derived" {
+			if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != tc.want || se.TitleSource != "derived" ||
+				se.TitlePending {
 				t.Errorf("row %+v", se)
+			}
+			// Browsers drop the placeholder: the derived title stands.
+			deadline := time.After(5 * time.Second)
+			for {
+				select {
+				case e := <-updates:
+					if e.Kind == apitypes.AppEventKindSessionUpdated && e.Session != nil && e.Session.ID == s.Summary.ID &&
+						!e.Session.TitlePending {
+						return
+					}
+				case <-deadline:
+					t.Fatal("no session.updated ending the pending title")
+				}
 			}
 		})
 	}
@@ -155,7 +176,7 @@ func TestHelperTitle_keepsTheTitle(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &s)
 		r.svc.titling.Wait()
 		se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID)
-		if titles.count() != 0 || se.Title != "Mine" || se.TitleSource != "owner" {
+		if titles.count() != 0 || se.Title != "Mine" || se.TitleSource != "owner" || se.TitlePending || s.Summary.TitlePending {
 			t.Errorf("asked %d times, row %+v", titles.count(), se)
 		}
 		// The store's guard holds on its own as well.
@@ -174,7 +195,7 @@ func TestHelperTitle_keepsTheTitle(t *testing.T) {
 		}
 		close(titles.gate)
 		r.svc.titling.Wait()
-		if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "rename the project" {
+		if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "rename the project" || se.TitlePending {
 			t.Errorf("row %+v", se)
 		}
 	})
@@ -183,7 +204,8 @@ func TestHelperTitle_keepsTheTitle(t *testing.T) {
 		r := newRig(t)
 		s := createWithMessage(t, r, "rename the project")
 		r.svc.titling.Wait()
-		if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "rename the project" || se.TitleSource != "derived" {
+		if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "rename the project" ||
+			se.TitleSource != "derived" || se.TitlePending || s.Summary.TitlePending {
 			t.Errorf("row %+v", se)
 		}
 	})
@@ -222,10 +244,23 @@ func TestHelperTitle_flushAtShutdown(t *testing.T) {
 	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "rename the project" || se.TitleSource != "derived" {
 		t.Errorf("row %+v", se)
 	}
-	createWithMessage(t, r, "another one")
+	other := createWithMessage(t, r, "another one")
 	r.svc.titling.Wait()
 	if n := calls.Load(); n != 1 {
 		t.Errorf("%d title calls, want 1", n)
+	}
+	// Nothing answers the cut-off calls any more: the next start ends their pending state, the derived titles stand.
+	next := &Service{Store: r.svc.Store, Projects: r.svc.Projects, Sandboxes: r.svc.Sandboxes, Hub: r.hub, Log: r.svc.Log,
+		Retry: r.svc.Retry}
+	base2, cancel2 := context.WithCancel(t.Context())
+	defer cancel2()
+	if err := next.Start(base2); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{s.Summary.ID, other.Summary.ID} {
+		if se, _ := r.svc.Store.Get(t.Context(), id); se.TitlePending || se.TitleSource != "derived" {
+			t.Errorf("after the next start %+v", se)
+		}
 	}
 }
 

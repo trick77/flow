@@ -17,7 +17,7 @@ type SQL struct{ DB *sql.DB }
 
 var _ Store = SQL{}
 
-const cols = `id, project_id, parent_id, name, title, title_source, provider, claude_auth, provider_session_id, model,
+const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
 	effort, role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, recap, recap_seq,
 	recap_at, recap_closed, last_text, background_tasks, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
 	pinned, settled_at, unsettled_at, client_id, created_at, updated_at`
@@ -26,7 +26,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
 	var parent, recapAt, turn, archived, settled, unsettled, clientID sql.NullString
 	var statusAt, activity, created, updated string
-	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.Provider, &s.ClaudeAuth,
+	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &s.LastText,
 		&s.BackgroundTasks, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
@@ -176,10 +176,10 @@ func (s SQL) Create(ctx context.Context, se Session, worktrees []Worktree) error
 	if se.ClientID != "" {
 		clientID = sql.NullString{String: se.ClientID, Valid: true}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, project_id, parent_id, name, title, title_source, provider,
-		claude_auth, provider_session_id, model, effort, role, mode, mode_cap, branch, status, pinned, settled_at,
-		unsettled_at, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		se.ID, se.ProjectID, se.ParentID, se.Name, se.Title, se.TitleSource, se.Provider, se.ClaudeAuth,
+	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, project_id, parent_id, name, title, title_source, title_pending,
+		provider, claude_auth, provider_session_id, model, effort, role, mode, mode_cap, branch, status, pinned, settled_at,
+		unsettled_at, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		se.ID, se.ProjectID, se.ParentID, se.Name, se.Title, se.TitleSource, se.TitlePending, se.Provider, se.ClaudeAuth,
 		se.ProviderSessionID, se.Model, se.Effort, se.Role, se.Mode, se.ModeCap, se.Branch, se.Status, se.Pinned,
 		nullTime(se.SettledAt), nullTime(se.UnsettledAt), clientID)
 	if err != nil {
@@ -201,7 +201,7 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	q := `UPDATE sessions SET updated_at = ?`
 	args := []any{store.Format(time.Now())}
 	if p.Title != "" {
-		q, args = q+`, title = ?, title_source = 'owner'`, append(args, p.Title)
+		q, args = q+`, title = ?, title_source = 'owner', title_pending = 0`, append(args, p.Title)
 	}
 	// Pinning and setting aside exclude each other; last_activity_at stays, as for the title.
 	switch {
@@ -236,8 +236,24 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 
 // HelperTitle implements Store.
 func (s SQL) HelperTitle(ctx context.Context, id, title string) (bool, error) {
-	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET title = ?, title_source = 'helper', updated_at = ?
-		WHERE id = ? AND title_source = 'derived' AND archived_at IS NULL`, title, store.Format(time.Now()), id)
+	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET title = ?, title_source = 'helper', title_pending = 0,
+		updated_at = ? WHERE id = ? AND title_source = 'derived' AND archived_at IS NULL`, title,
+		store.Format(time.Now()), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// EndTitlePending implements Store.
+func (s SQL) EndTitlePending(ctx context.Context, id string) (bool, error) {
+	q, args := `UPDATE sessions SET title_pending = 0, updated_at = ? WHERE title_pending = 1`,
+		[]any{store.Format(time.Now())}
+	if id != "" {
+		q, args = q+` AND id = ?`, append(args, id)
+	}
+	res, err := s.DB.ExecContext(ctx, q, args...)
 	if err != nil {
 		return false, err
 	}

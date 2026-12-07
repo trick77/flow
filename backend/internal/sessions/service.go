@@ -273,6 +273,10 @@ func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	s.base = ctx
 	s.mu.Unlock()
+	// A title call the last shutdown cut off stored nothing: its derived title stands, no browser waits for it.
+	if _, err := s.Store.EndTitlePending(ctx, ""); err != nil {
+		return err
+	}
 	list, err := s.Store.List(ctx, ListFilter{})
 	if err != nil {
 		return err
@@ -477,6 +481,9 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 	}
 	se := Session{ID: store.NewID(), ProjectID: in.ProjectID, Title: title, TitleSource: source, Provider: string(in.Provider),
 		Model: model, Effort: effort, Role: role, Mode: mode, Status: string(event.SessionStatusIdle)}
+	// The helper's title comes seconds later (retitle): browsers show a placeholder meanwhile, not the derived line,
+	// which stays the fallback.
+	se.TitlePending = source == "derived" && in.Message != nil && s.Titles != nil
 	if in.Message != nil {
 		se.ClientID = in.Message.ClientID
 	}
@@ -553,7 +560,7 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 		}
 	}
 	s.Follow(se.ID)
-	if source == "derived" && in.Message != nil {
+	if se.TitlePending {
 		s.retitle(se.ID, se.ProjectID, in.Message.Text)
 	}
 	se, err = s.Store.Get(ctx, se.ID)
@@ -565,8 +572,10 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 
 // retitle asks Titles for a better title than the derived one, in the background: creation never waits for it or
 // fails with it. The answer passes the owner's title rule (ownerTitle) and replaces the title
-// only while it is still the derived one; open browsers learn it as they learn a rename (session.updated). The name,
-// branch and worktree directories stay those of the derived title: they are made at creation and in use by then.
+// only while it is still the derived one; open browsers learn it as they learn a rename (session.updated). No answer,
+// an unusable one or an archive meanwhile ends the pending state alone: the derived title stands, and browsers learn
+// that the same way. The name, branch and worktree directories stay those of the derived title: they are made at
+// creation and in use by then.
 func (s *Service) retitle(id, projectID, text string) {
 	if s.Titles == nil {
 		return
@@ -574,7 +583,7 @@ func (s *Service) retitle(id, projectID, text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.flushing {
-		return
+		return // shutting down: the next Start ends the pending state
 	}
 	ctx := s.base
 	if ctx == nil {
@@ -582,11 +591,16 @@ func (s *Service) retitle(id, projectID, text string) {
 	}
 	s.titling.Go(func() {
 		title, ok := s.Titles.Title(ctx, id, projectID, text)
-		// The base context ends at shutdown, before the database closes: nothing is stored after it.
-		if !ok || ctx.Err() != nil {
+		// The base context ends at shutdown, before the database closes: nothing is stored after it (the next Start
+		// ends the pending state).
+		if ctx.Err() != nil {
 			return
 		}
-		if title, ok = ownerTitle(title); !ok {
+		if ok {
+			title, ok = ownerTitle(title)
+		}
+		if !ok {
+			s.endTitlePending(ctx, id)
 			return
 		}
 		applied, err := s.Store.HelperTitle(ctx, id, title)
@@ -594,12 +608,29 @@ func (s *Service) retitle(id, projectID, text string) {
 			if ctx.Err() == nil {
 				s.Log.Warn("storing the helper title", "session", id, "err", err)
 			}
+			s.endTitlePending(ctx, id)
 			return
 		}
-		if applied {
-			s.Publish(ctx, id)
+		if !applied {
+			s.endTitlePending(ctx, id) // archived meanwhile; an owner's title ended it already
+			return
 		}
+		s.Publish(ctx, id)
 	})
+}
+
+// endTitlePending ends a session's pending title, its derived one stands; open browsers learn it.
+func (s *Service) endTitlePending(ctx context.Context, id string) {
+	ended, err := s.Store.EndTitlePending(ctx, id)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("ending the pending title", "session", id, "err", err)
+		}
+		return
+	}
+	if ended {
+		s.Publish(ctx, id)
+	}
 }
 
 // FlushTitles waits up to d for the background title calls, at shutdown after the base context ended and before
@@ -2123,7 +2154,7 @@ func (s *Service) Summary(ctx context.Context, se Session) (apitypes.SessionSumm
 
 // summary is Summary with the session's worktrees read already.
 func summary(se Session, wts []Worktree) apitypes.SessionSummary {
-	sum := apitypes.SessionSummary{ID: se.ID, ProjectID: se.ProjectID, Title: se.Title,
+	sum := apitypes.SessionSummary{ID: se.ID, ProjectID: se.ProjectID, Title: se.Title, TitlePending: se.TitlePending,
 		Provider: apitypes.Provider(se.Provider), ClaudeAuth: apitypes.ClaudeAuth(se.ClaudeAuth), Model: se.Model,
 		Effort: apitypes.Effort(rowEffort(se)), Mode: apitypes.PermissionMode(se.Mode), ModeCap: apitypes.PermissionMode(se.ModeCap),
 		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen, Repos: []string{}, Branch: se.Branch,
