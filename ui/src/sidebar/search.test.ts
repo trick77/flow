@@ -20,6 +20,7 @@ function s(
     id,
     projectId: "p1",
     title,
+    titlePending: false,
     provider: "claude",
     model: "m",
     mode: "ask",
@@ -166,6 +167,16 @@ describe("searchSessions", () => {
     expect(ids("harbor match", list)).toEqual([]);
     const d = searchSessions(list, projectName, "harbor").items[0];
     expect(d.project).toEqual([{ text: "harbor", hit: true }]);
+  });
+
+  it("still finds a pending title by its first line, after shown matches", () => {
+    const list = [
+      s("pend", "fix the parser", "2026-11-28T10:00:00Z", {
+        titlePending: true,
+      }),
+      s("shown", "parser docs", "2026-11-27T10:00:00Z"),
+    ];
+    expect(ids("parser", list)).toEqual(["shown", "pend"]);
   });
 
   it("caps the listed matches and counts them all", () => {

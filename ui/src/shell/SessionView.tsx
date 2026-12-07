@@ -74,6 +74,7 @@ import {
 import { Header, type RepoEntry } from "./Header";
 import { Icon } from "./Icon";
 import { RecapBar } from "./Recap";
+import { useSessionTitle } from "./sessionTitle";
 import { useMarkSeen } from "./useMarkSeen";
 import { useMenu } from "./useMenu";
 import { NARROW, useMediaQuery } from "./useMediaQuery";
@@ -742,6 +743,7 @@ export function SessionView({
   onPreviewAskDone?: () => void;
 }) {
   const { t } = useTranslation("shell");
+  const titleOf = useSessionTitle();
   // A sandbox that does not run ends its turns without a turn.ended in the
   // log: the session's row (Flow ends the turn there) tells the truth, the
   // stream's last status does not, nor may it overwrite the row's.
@@ -806,7 +808,10 @@ export function SessionView({
     updateSession(session.id, { title }).then(
       (s) => {
         setRenaming(null);
-        onUpdated?.({ title: s.summary.title });
+        onUpdated?.({
+          title: s.summary.title,
+          titlePending: s.summary.titlePending,
+        });
       },
       (err: unknown) => {
         setRenaming(null);
@@ -908,6 +913,7 @@ export function SessionView({
           <Header
             project={projectName}
             title={renaming ?? session.title}
+            titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}
             branch={session.branch}
             repos={repos}
@@ -978,7 +984,7 @@ export function SessionView({
           />
           {asking && onConfirmArchive && onCancelArchive && (
             <ArchiveConfirm
-              title={session.title}
+              title={titleOf(session)}
               check={archiveAsk}
               onConfirm={onConfirmArchive}
               onCancel={onCancelArchive}

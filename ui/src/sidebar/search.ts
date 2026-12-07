@@ -178,9 +178,12 @@ export function searchSessions(
   recapWidth?: number,
 ): SearchResults {
   const words = terms(query);
-  // A term the row shows already: in its title, project name or branch.
+  // A term the row shows already: in its title, project name or branch. A
+  // pending title still matches but shows the placeholder (useSessionTitle).
   const showsTerm = (s: SessionSummary, project: string) => (w: string) =>
-    contains(s.title, w) || contains(project, w) || contains(s.branch, w);
+    (!s.titlePending && contains(s.title, w)) ||
+    contains(project, w) ||
+    contains(s.branch, w);
   const result = (s: SessionSummary): SearchResult => {
     const project = projectName(s.projectId);
     // The snippet centres on what the recap adds: the terms the row does
@@ -210,7 +213,9 @@ export function searchSessions(
     const recap = s.recap ?? "";
     const inTitle = words.filter((w) => contains(s.title, w)).length;
     const shown = showsTerm(s, projectName(s.projectId));
-    if (words.every((w) => shown(w) || contains(recap, w))) {
+    if (
+      words.every((w) => shown(w) || contains(s.title, w) || contains(recap, w))
+    ) {
       scored.push({ s, inTitle, byRecap: words.every(shown) ? 0 : 1 });
     }
   }

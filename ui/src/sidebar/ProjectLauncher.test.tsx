@@ -48,6 +48,7 @@ const s = (over: Partial<SessionSummary>): SessionSummary => ({
   id: "s",
   projectId: "pa",
   title: "t",
+  titlePending: false,
   provider: "claude",
   model: "m",
   mode: "ask",

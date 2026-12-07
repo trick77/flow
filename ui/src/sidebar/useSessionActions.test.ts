@@ -13,6 +13,7 @@ const s = (id: string, over: Partial<SessionSummary> = {}): SessionSummary => ({
   id,
   projectId: "p",
   title: `Title ${id}`,
+  titlePending: false,
   provider: "claude",
   model: "m",
   mode: "ask",

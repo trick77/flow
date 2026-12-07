@@ -21,7 +21,13 @@ import type {
 export type SessionPatch = Partial<
   Pick<
     SessionSummary,
-    "title" | "model" | "effort" | "mode" | "pinned" | "settled"
+    | "title"
+    | "titlePending"
+    | "model"
+    | "effort"
+    | "mode"
+    | "pinned"
+    | "settled"
   >
 >;
 

@@ -16,5 +16,6 @@ export { type View } from "./route";
 export { readStored, STORAGE_KEYS, writeStored } from "./storage";
 export { NARROW, useMediaQuery } from "./useMediaQuery";
 export { Icon, type IconName } from "./Icon";
+export { useSessionTitle } from "./sessionTitle";
 export { SessionView } from "./SessionView";
 export { UserMenu } from "./UserMenu";

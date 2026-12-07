@@ -9,19 +9,27 @@ import { shortBranch } from "./branch";
 import { MenuButton } from "./drawer";
 import { Icon } from "./Icon";
 import { useSandboxStep } from "./sandboxStep";
+import { useSessionTitle } from "./sessionTitle";
 import { useMenu } from "./useMenu";
 import "./shell.css";
 
 // Title is the session's title; with onRename a click turns it into a field:
 // Enter or leaving it saves, Escape cancels. An empty or unchanged title
-// saves nothing.
+// saves nothing. While the title is pending the placeholder shows and the
+// field starts on the first message's line (title); only Enter saves it
+// unchanged, as the owner's: a click away would take the helper's title (and
+// its branch) from the session. A draft left as it started never saves the
+// stale line once the helper's title came meanwhile.
 function Title({
   title,
+  pending,
   onRename,
 }: {
   title: string;
+  pending: boolean;
   onRename?: (title: string) => void;
 }) {
+  const shown = useSessionTitle()({ title, titlePending: pending });
   const { t } = useTranslation("shell");
   const [draft, setDraft] = useState<string | null>(null);
   // ended: this edit was finished already. A blur that reaches the field
@@ -29,23 +37,32 @@ function Title({
   // (a browser may blur a focused field it removes); only the first finish
   // counts.
   const ended = useRef(false);
-  if (!onRename) return <h2 className="ttl">{title}</h2>;
+  // initial is the draft as the edit began, to tell a typed change.
+  const initial = useRef("");
+  if (!onRename) return <h2 className="ttl">{shown}</h2>;
 
-  const done = (save: boolean) => {
+  // explicit: Enter, not a blur.
+  const done = (save: boolean, explicit = false) => {
     if (ended.current) return;
     ended.current = true;
     const next = draft?.trim() ?? "";
     setDraft(null);
-    if (save && next !== "" && next !== title) onRename(next);
+    if (!save || next === "") return;
+    if (next !== initial.current.trim()) {
+      if (next !== title) onRename(next);
+    } else if (explicit && pending && next === title) {
+      onRename(next);
+    }
   };
   const edit = () => {
     ended.current = false;
+    initial.current = title;
     setDraft(title);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      done(true);
+      done(true, true);
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -76,7 +93,7 @@ function Title({
         aria-description={t("rename")}
         onClick={edit}
       >
-        {title}
+        {shown}
       </button>
     </h2>
   );
@@ -244,6 +261,7 @@ export function ReposMenu({
 export function Header({
   project,
   title,
+  titlePending = false,
   branch,
   actions,
   onRename,
@@ -252,6 +270,8 @@ export function Header({
 }: {
   project?: string;
   title: string;
+  // titlePending: the helper model still names the session (useSessionTitle).
+  titlePending?: boolean;
   branch: string;
   actions?: ReactNode;
   onRename?: (title: string) => void;
@@ -272,7 +292,7 @@ export function Header({
             </span>
           </>
         )}
-        <Title title={title} onRename={onRename} />
+        <Title title={title} pending={titlePending} onRename={onRename} />
       </div>
       {branch !== "" && (
         <span className="chip branch-chip" title={branch}>

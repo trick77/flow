@@ -9,6 +9,7 @@ const s = (id: string): SessionSummary => ({
   id,
   projectId: "p",
   title: id,
+  titlePending: false,
   provider: "claude",
   model: "m",
   mode: "ask",
