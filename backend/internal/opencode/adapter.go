@@ -1889,6 +1889,10 @@ func (r *run) frame(env Envelope) {
 		// diagnosed by its type: the body may be large or carry the prompt, and neither belongs in the journal.
 		r.a.cfg.Log.Debug("opencode frame without a draft", "type", env.Type, "frame", env.ID)
 	}
+	if call, shell := backgroundShell(env); shell != "" && !ended {
+		// Behind the call's own drafts: the task names the call as its parent.
+		drafts = append(drafts, r.announceShell(shell, call, call, false)...)
+	}
 	switch {
 	case ended && handOver:
 		r.handOver(drafts, true)
@@ -2864,9 +2868,9 @@ func (r *run) markStopped(id string) {
 	r.stoppedChildren[id] = true
 }
 
-// shellProgress remembers the tool call a shell went to the background from: the call's progress frame names the
-// shell (metadata.shellID) once the command outlived its timeout. The stream brings no frame of the job itself for a
-// shell, so the turn's end reads the job list (jobDrafts).
+// shellProgress remembers the tool call a shell may go to the background from: the call's progress frame names the
+// shell (metadata.shellID) at the start of every shell call, one that ends in the foreground too, so it announces
+// nothing (backgroundShell does), and the turn's end reads the job list (jobDrafts).
 func (r *run) shellProgress(env Envelope) {
 	var d struct {
 		ID       string `json:"id"`
@@ -2897,6 +2901,16 @@ func (r *run) childJobFrame(env Envelope) {
 		if json.Unmarshal(env.Data, &d) == nil && d.Metadata.ShellID != "" {
 			r.shellSeen = true
 		}
+	case "session.tool.success":
+		// The child's call went on in the background: its shell is the child's job, under the subagent's call, and the
+		// child's drafts of the call went out already (subFrame).
+		if _, shell := backgroundShell(env); shell != "" {
+			parent := ""
+			if s := r.subs[env.SessionID]; s != nil {
+				parent = s.call
+			}
+			r.emitAll(r.announceShell(shell, "", parent, true))
+		}
 	case "session.inbox.enqueued":
 		var d struct {
 			Item struct {
@@ -2916,6 +2930,47 @@ func (r *run) childJobFrame(env Envelope) {
 			r.emitAll(ended)
 		}
 	}
+}
+
+// backgroundShell is the call and shell of a success frame that says the call's command runs on in the background
+// (metadata.status running with a shellID); shell "" for any other frame. The progress frame cannot say it: it names
+// the shell at every shell call's start, one that ends in the foreground too.
+func backgroundShell(env Envelope) (call, shell string) {
+	if env.Type != "session.tool.success" {
+		return "", ""
+	}
+	var d struct {
+		ID       string `json:"id"`
+		Metadata struct {
+			Status  string `json:"status"`
+			ShellID string `json:"shellID"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(env.Data, &d) != nil || d.Metadata.Status != "running" {
+		return "", ""
+	}
+	return d.ID, d.Metadata.ShellID
+}
+
+// announceShell reports a shell job started the moment its call moved it to the background, and marks it reported, so
+// the job list read later reports it no second time; the list's title follows as a task.updated (jobDrafts). call is
+// the shell's call in this session, "" for a subagent's shell (noStop), which is no parent of this session's. Nothing
+// for a shell reported already.
+func (r *run) announceShell(shell, call, parent string, noStop bool) []event.EventDraft {
+	if r.reported[shell] {
+		return nil
+	}
+	if r.reported == nil {
+		r.reported = map[string]bool{}
+	}
+	r.reported[shell] = true
+	delete(r.missing, shell)
+	if call != "" {
+		r.shellCall(shell, call)
+	}
+	ds, _ := r.tasks.Start(adapterkit.TaskStart{ID: shell, Kind: event.TaskKindShell, Background: true, Output: true,
+		NoStop: noStop, ParentTool: parent})
+	return ds
 }
 
 // shellCall remembers the call a shell went to the background from, and that the job list has a job to show.
@@ -2998,6 +3053,11 @@ func (r *run) jobDrafts() []event.EventDraft {
 		listed[j.ID] = true
 		delete(r.missing, j.ID)
 		if r.reported[j.ID] {
+			// A shell announced by its call's frame (announceShell) gets its title here; one it has already changes nothing.
+			if j.Title != "" {
+				patched, _ := r.tasks.Patch(adapterkit.TaskPatch{ID: j.ID, Title: j.Title})
+				ds = append(ds, patched...)
+			}
 			continue
 		}
 		if r.reported == nil {

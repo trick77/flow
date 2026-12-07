@@ -3,6 +3,7 @@ package opencode_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -191,6 +192,179 @@ func TestJobReportsSubagentShellAtLifeStart(t *testing.T) {
 		got, _ := backgroundCounts(t, r.events())
 		return len(got) > 0 && got[len(got)-1] == 2
 	})
+}
+
+// splitAtSuccess splits the recorded owner's turn behind the background call's success frame.
+func splitAtSuccess(t *testing.T, owner []fixtureFrame) (head, tail []fixtureFrame) {
+	t.Helper()
+	i := slices.IndexFunc(owner, func(fr fixtureFrame) bool { return fr.typ == "session.tool.success" })
+	if i < 0 {
+		t.Fatal("the recording holds no success frame")
+	}
+	return owner[:i+1], owner[i+1:]
+}
+
+// A shell whose result comes while its turn still runs is started and ended in that turn, once each: the list read at
+// the turn's end no longer holds it and reports nothing, and the next turn's end does not read it again.
+func TestJobReportsShellEndsBeforeList(t *testing.T) {
+	t.Parallel()
+	owner, _, _ := shellRun(t)
+	head, tail := splitAtSuccess(t, owner)
+	f := newFake(t)
+	f.onPrompt = func(n int, prompt string) {
+		if n == 0 {
+			f.replay(head, backgroundShellSID, backgroundShellInbox, prompt, "")
+			exit := 0
+			f.push(shellResult(f, "msg_result", shellJob, "completed", &exit))
+			f.replay(tail, backgroundShellSID, backgroundShellInbox, prompt, "")
+			return
+		}
+		f.sendFixture(fmt.Sprintf("msg_second%d", n), prompt, "", "")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "run it in the background")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	_, turns := turnStarts(t, evs)
+	started, ended := jobReports(t, evs, event.KindTaskStarted), jobReports(t, evs, event.KindTaskEnded)
+	if len(started) != 1 || started[0].ev.Turn != turns[0] || started[0].ev.ParentTool != backgroundCall {
+		t.Fatalf("task.started %+v, want the call's one in the turn", started)
+	}
+	if len(ended) != 1 || ended[0].raw["status"] != "completed" || ended[0].ev.Turn != turns[0] ||
+		ended[0].ev.ParentTool != backgroundCall {
+		t.Fatalf("task.ended %+v, want completed in the turn", ended)
+	}
+	if got, _ := backgroundCounts(t, evs); !slices.Equal(got, []int{1, 0}) {
+		t.Errorf("session.background %v, want 1 then 0", got)
+	}
+	n := len(f.requests())
+	r.send("m2", "two")
+	evs = r.waitKind(event.KindTurnEnded, 2)
+	if slices.Contains(f.orderSince(n), "jobs") {
+		t.Errorf("requests %v: a job that ended keeps the list read", f.orderSince(n))
+	}
+	if len(jobReports(t, evs, event.KindTaskStarted)) != 1 || len(jobReports(t, evs, event.KindTaskEnded)) != 1 {
+		t.Errorf("task reports %v, want one start and one end", kinds(evs))
+	}
+}
+
+// A stream break between the shell's announce and its end changes nothing: the reconnect reports it no second time,
+// and its result ends it once.
+func TestJobReportsShellReconnectBeforeEnd(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	r := jobShellRig(t, f)
+	f.mu.Lock()
+	f.jobs = []map[string]any{runningJob(f, shellJob)}
+	f.mu.Unlock()
+	opened := f.eventCount()
+	f.closeStreams()
+	waitFor(t, "the reconnect", func() bool { return f.eventCount() > opened })
+	exit := 0
+	f.push(shellResult(f, "msg_result", shellJob, "completed", &exit))
+	ended := r.waitJobReports(event.KindTaskEnded, 1)
+	if e := ended[0]; e.raw["id"] != shellJob || e.raw["status"] != "completed" || e.ev.ParentTool != backgroundCall {
+		t.Errorf("task.ended %+v parent %q", e.raw, e.ev.ParentTool)
+	}
+	r.send("m2", "two")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if n := len(jobReports(t, evs, event.KindTaskStarted)); n != 1 {
+		t.Errorf("%d task.started, want one", n)
+	}
+	if n := len(jobReports(t, evs, event.KindTaskEnded)); n != 1 {
+		t.Errorf("%d task.ended, want one", n)
+	}
+}
+
+// A break right behind the call's success frame: the turn catches up from its record, which holds the call and its
+// shell again, and the shell the frame announced is reported no second time; the list's title follows.
+func TestJobReportsShellAnnouncedThenRecord(t *testing.T) {
+	t.Parallel()
+	owner, _, _ := shellRun(t)
+	f := newFake(t)
+	list := readMessages(t, backgroundShellMessages)[3:] // the owner's turn: its end, two steps, its prompt
+	list[len(list)-1]["id"] = "msg_m2"
+	f.messageList = list
+	f.active = false
+	f.onPrompt = func(n int, prompt string) {
+		if n == 0 {
+			f.sendFixture(fixtureMessage, prompt, "", "")
+			return
+		}
+		f.mu.Lock()
+		f.jobs = []map[string]any{runningJob(f, shellJob)}
+		f.mu.Unlock()
+		f.replay(owner, backgroundShellSID, backgroundShellInbox, prompt, "session.tool.success")
+		f.closeStreams()
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.send("m2", "run it in the background")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	_, turns := turnStarts(t, evs)
+	started := jobReports(t, evs, event.KindTaskStarted)
+	if len(started) != 1 || started[0].raw["id"] != shellJob || started[0].ev.ParentTool != backgroundCall ||
+		started[0].ev.Turn != turns[1] {
+		t.Fatalf("task.started %+v, want the frame's one: %v", started, kinds(evs))
+	}
+	var titles []string
+	for _, e := range evs {
+		if e.Kind != event.KindTaskUpdated {
+			continue
+		}
+		var u event.TaskUpdated
+		if err := json.Unmarshal(e.Data, &u); err != nil {
+			t.Fatal(err)
+		}
+		titles = append(titles, u.Title)
+	}
+	if !slices.Equal(titles, []string{"sleep 300; echo finished"}) {
+		t.Errorf("task.updated titles %q, want the list's once", titles)
+	}
+}
+
+// A subagent's call whose success frame says its shell runs on announces that shell at once, under the subagent's
+// call and without a stop. The list does not hold the shell (it ended meanwhile): only the frame can announce it.
+func TestJobReportsSubagentShellFromFrame(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	r := subagentRig(t, func(f *fakeServe) {
+		f.mu.Lock()
+		f.jobs = []map[string]any{
+			{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "look around"}}
+		f.mu.Unlock()
+		launch(f, "call_sub", child)
+		f.push(jsonFrame("session.tool.input.started", map[string]any{"sessionID": child, "id": "call_bash",
+			"name": "bash"}))
+		f.push(jsonFrame("session.tool.called", map[string]any{"sessionID": child, "id": "call_bash",
+			"input": map[string]any{"command": "sleep 300", "description": "wait"}}))
+		f.push(jsonFrame("session.tool.success", map[string]any{"sessionID": child, "id": "call_bash",
+			"content":  []any{map[string]any{"type": "text", "text": "Command moved to the background"}},
+			"metadata": map[string]any{"status": "running", "truncated": false, "shellID": "sh_child"}}))
+	})
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	var shell []jobReport
+	for _, s := range jobReports(t, evs, event.KindTaskStarted) {
+		if s.raw["id"] == "sh_child" {
+			shell = append(shell, s)
+		}
+	}
+	if len(shell) != 1 {
+		t.Fatalf("%d task.started of the child's shell, want one: %v", len(shell), kinds(evs))
+	}
+	s := shell[0]
+	if s.raw["noStop"] != true || s.raw["kind"] != "shell" || s.ev.ParentTool != "call_sub" {
+		t.Errorf("task.started %+v parent %q, want a shell without a stop under call_sub", s.raw, s.ev.ParentTool)
+	}
+	var endSeq int64
+	for _, e := range evs {
+		if e.Kind == event.KindTurnEnded {
+			endSeq = e.Seq
+		}
+	}
+	if s.ev.Seq > endSeq {
+		t.Errorf("task.started at %d, want before the turn's end at %d", s.ev.Seq, endSeq)
+	}
 }
 
 // childShellResult is the inbox item the server enqueues for a subagent's session with its own shell job's result.

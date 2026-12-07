@@ -4996,7 +4996,8 @@ func TestStreamBreakOutsideTurnRunNotResumed(t *testing.T) {
 			if len(starts) != 2 || starts[1].MessageID != "m2" {
 				t.Errorf("turn.started %+v, want the two messages' alone", starts)
 			}
-			if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt", "prompt"}) {
+			// The turn's end reads the job list for the shell its call moved to the background, reported since.
+			if got := f.orderSince(n); !slices.Equal(got, []string{"interrupt", "prompt", "jobs"}) {
 				t.Errorf("requests %v, want the post after a stop", got)
 			}
 		})
@@ -6351,7 +6352,8 @@ func shellResult(f *fakeServe, inbox, job, state string, exit *int) string {
 }
 
 // jobShellRig runs the recorded owner's turn of the background shell with its shell listed as a running job, and
-// checks the job is reported started inside that turn, before its end, under the call that started it.
+// checks the job is reported started once, at the call's success frame behind the call's own drafts, under that call,
+// and that the list read at the turn's end adds the title, before the turn's end.
 func jobShellRig(t *testing.T, f *fakeServe) *rig {
 	t.Helper()
 	owner, _, _ := shellRun(t)
@@ -6363,19 +6365,38 @@ func jobShellRig(t *testing.T, f *fakeServe) *rig {
 	}
 	s := started[0]
 	if s.ev.ParentTool != backgroundCall || s.raw["id"] != shellJob || s.raw["kind"] != "shell" ||
-		s.raw["title"] != "sleep 300; echo finished" || s.raw["background"] != true || s.raw["output"] != true ||
-		s.raw["noStop"] != nil {
+		s.raw["title"] != nil || s.raw["background"] != true || s.raw["output"] != true || s.raw["noStop"] != nil {
 		t.Errorf("task.started %+v parent %q", s.raw, s.ev.ParentTool)
 	}
 	_, turns := turnStarts(t, evs)
-	var endSeq int64
+	var endSeq, callSeq, titleSeq int64
 	for _, e := range evs {
-		if e.Kind == event.KindTurnEnded {
+		switch {
+		case e.Kind == event.KindTurnEnded:
 			endSeq = e.Seq
+		case (e.Kind == event.KindToolStarted || e.Kind == event.KindToolFinished) && e.Seq < s.ev.Seq &&
+			strings.Contains(string(e.Data), backgroundCall):
+			callSeq = e.Seq
+		case e.Kind == event.KindTaskUpdated:
+			var u event.TaskUpdated
+			if err := json.Unmarshal(e.Data, &u); err != nil {
+				t.Fatal(err)
+			}
+			if u.TaskID != shellJob || u.Title != "sleep 300; echo finished" || e.ParentTool != backgroundCall ||
+				titleSeq != 0 {
+				t.Errorf("task.updated %+v parent %q, want the list's title once", u, e.ParentTool)
+			}
+			titleSeq = e.Seq
 		}
+	}
+	if callSeq == 0 {
+		t.Errorf("task.started at %d before its call's drafts: %v", s.ev.Seq, kinds(evs))
 	}
 	if s.ev.Turn != turns[0] || s.ev.Seq > endSeq {
 		t.Errorf("task.started in turn %q at %d, want in %q before its end at %d", s.ev.Turn, s.ev.Seq, turns[0], endSeq)
+	}
+	if titleSeq < s.ev.Seq || titleSeq > endSeq {
+		t.Errorf("title at %d, want between the start at %d and the turn's end at %d", titleSeq, s.ev.Seq, endSeq)
 	}
 	f.mu.Lock()
 	f.jobs = nil // the job ended: the list no longer holds it
@@ -6477,8 +6498,12 @@ func TestJobReportsListFails(t *testing.T) {
 	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("turn.ended %+v", te)
 	}
-	if n := len(jobReports(t, evs, event.KindTaskStarted)); n != 0 {
-		t.Errorf("%d task.started from a list that failed", n)
+	// The call's frame announced the shell; the list that failed adds nothing, not even its title.
+	if n := len(jobReports(t, evs, event.KindTaskStarted)); n != 1 {
+		t.Errorf("%d task.started, want the frame's alone", n)
+	}
+	if n := count(evs, event.KindTaskUpdated); n != 0 {
+		t.Errorf("%d task.updated from a list that failed", n)
 	}
 	if !slices.Contains(f.requests(), "jobs") {
 		t.Error("the job list was never asked")
