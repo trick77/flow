@@ -719,8 +719,8 @@ var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQues
 
 // IdleStop stops the host of every session without activity for IdleStopAfter (Touch, mirrored events); the
 // sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy), and so does work
-// the agent scheduled (schedule): a wake-up or cron dies with the host. A sandbox that does not run is never
-// started for it.
+// the agent scheduled (schedule): a wake-up or cron dies with the host. Running background tasks keep it too, for up
+// to backgroundKeep. A sandbox that does not run is never started for it.
 // The count of hosts stopped; a session that failed is logged and tried again by the next pass. A no-op while
 // IdleStopAfter is 0.
 func (s *Service) IdleStop(ctx context.Context) (int, error) {
@@ -748,7 +748,11 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 		if se.ArchivedAt != nil || busy(se) {
 			continue
 		}
-		if s.now().Sub(s.idleClock(se.ID)) >= s.IdleStopAfter {
+		idle := s.now().Sub(s.idleClock(se.ID))
+		if se.BackgroundTasks > 0 && idle < backgroundKeep {
+			continue // kept without asking flowd; idleStopOne asks again under the lock
+		}
+		if idle >= s.IdleStopAfter {
 			stopped, err := s.idleStopOne(ctx, api, se.ID)
 			if err != nil {
 				s.Log.Warn("stopping an idle session host", "session", se.ID, "err", err)
@@ -820,6 +824,11 @@ func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string
 	if sched.pending && s.now().Sub(sched.at) < scheduleExpiry {
 		return false, nil
 	}
+	// Background tasks (a dev server, a watcher) run in the provider process and die with the host, for up to
+	// backgroundKeep. Asked after the unit: a host that is not active has none, whatever count the row still holds.
+	if se.BackgroundTasks > 0 && idle < backgroundKeep {
+		return false, nil
+	}
 	if err := s.stop(ctx, api, id, false); err != nil {
 		return false, err
 	}
@@ -842,6 +851,11 @@ const (
 // so (CronCreate's result text: "Auto-expires after 30 days."; the sidecar's claude-schedules recordings). A snapshot
 // older than that counts as empty for the idle stop: every item in it is at least that old.
 const scheduleExpiry = 30 * 24 * time.Hour
+
+// backgroundKeep bounds how long running background tasks keep a quiet host: a count the provider never brings back
+// to 0 (a lost session.background, a backgrounded workflow that never reports its end) must not keep it for ever.
+// Measured on the idle clock, which every logged event touches, so a dev server nobody looked at for a day is stopped.
+const backgroundKeep = 24 * time.Hour
 
 // schedState is a session's scheduled work as Flow knows it: pending, the last schedule.updated had items; at, when
 // that snapshot was written.

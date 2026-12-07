@@ -1102,6 +1102,10 @@ running, since the schedules live in the agent process and a stop would silently
 activity, so an emptied schedule lets the usual clock stop the host. Flow keeps that state in memory from the mirrored
 log; after a Flow restart it reads a candidate's log once (its last snapshot, none after a later host start) before
 deciding. A host that ends (stopped, lost, the sandbox stopped) has nothing scheduled any more.
+Running background tasks keep an active host the same way (the row's `background_tasks`, the last
+`session.background` count, > 0): a dev server, watcher or build lives in the agent process and dies with it. Bounded
+at 24 h without activity, so a count never brought back to 0 pins no host for ever. The count dropping to 0 is
+activity, so the session's own period starts again then.
 The sandbox stays up; a sandbox that does not run is never started for the rule. The stop is the host's graceful
 shutdown: an open request ends `expired`, a running turn `interrupted`; a later answer is refused
 `request_not_pending`. The clock lives in Flow's memory: a Flow restart restarts every clock, so a running host gets
