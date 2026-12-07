@@ -1912,9 +1912,6 @@ svg.i {
   background: var(--color-raised);
   box-shadow: 0 14px 24px rgba(0, 0, 0, 0.22);
 }
-.composer:has(textarea:focus-visible) {
-  border-color: var(--color-accent-strong);
-}
 .composer textarea {
   display: block;
   width: 100%;
