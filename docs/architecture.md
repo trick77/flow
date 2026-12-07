@@ -757,7 +757,10 @@ against targeted escapes.
   table knows `deepseek` (DeepSeek Flash) today, and a key of another provider leaves the entry unavailable.
 
   Each provider declares its `capabilities` in the catalog: `taskStop` (one background task stops by its id),
-  `taskStopInTurn` (that stop also works during the owner's turn), `autoAsks` (auto still asks before risky
+  `taskStopInTurn` (that stop works whatever turn is open; OpenCode's acts only with no turn open, or in a turn
+  covering a background subagent while the session's own run is not going, and is dropped silently otherwise; the
+  UI approximates that as "no turn open, or the open turn is the agent's own" and releases a taken stop after a
+  while so a dropped one can be tried again), `autoAsks` (auto still asks before risky
   commands), `planApproval` (a plan turn ends in a plan the owner approves or rejects). The UI reads them for the
   task stop and the mode hints; where a capability exists, it decides, not the provider name. A harness limit is
   declared there, not emulated.

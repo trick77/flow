@@ -26,6 +26,7 @@ import type {
   PermissionMode,
   Provider,
   SessionStatus,
+  TurnOrigin,
 } from "../contract/events.gen";
 import { ActivityFold } from "./Activity";
 import { SandboxWarm } from "./Attachments";
@@ -401,6 +402,8 @@ export function Timeline({
   folded,
   working,
   provider,
+  turnOpen,
+  turnOrigin,
   sandboxWarm = true,
   dock,
   ...ctx
@@ -409,6 +412,10 @@ export function Timeline({
   folded: Folded;
   working: boolean;
   provider?: Provider;
+  // The turn as the composer's background chip sees it (a sandbox that does
+  // not run has none open); absent: the folded turn.
+  turnOpen?: boolean;
+  turnOrigin?: TurnOrigin;
   // The session's sandbox runs: images it could not read are read again
   // when it turns warm.
   sandboxWarm?: boolean;
@@ -474,13 +481,14 @@ export function Timeline({
   // No turn runs and work of an earlier one does: the indicator says so.
   const late = !working && folded.lateWork;
   // One background task stops by its id now: the agent's capabilities and
-  // the open turn, the same rule as the composer's background chip. The app
-  // shell loads the catalog; until it has, the stop stays offered.
+  // the open turn, the same rule and turn state as the composer's background
+  // chip. The app shell loads the catalog; until it has, the stop stays
+  // offered.
   const catalog = useLoadedCatalog();
   const taskStop = taskStoppable(
     capabilitiesOf(catalog, provider ?? folded.provider),
-    folded.turnOpen,
-    folded.turnOrigin,
+    turnOpen ?? folded.turnOpen,
+    turnOpen === undefined ? folded.turnOrigin : turnOrigin,
   );
 
   return (
@@ -503,7 +511,9 @@ export function Timeline({
               item={item}
               sessionId={sessionId}
               provider={provider ?? folded.provider}
-              taskStop={taskStop}
+              // Only a group shows a stop: a turn's start or end leaves the
+              // other memoised items alone.
+              taskStop={item.type === "fold" && taskStop}
               live={item === tail}
               thinking={item === tail ? folded.thinking : undefined}
               modes={ctx.modes}

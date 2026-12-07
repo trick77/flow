@@ -43,8 +43,8 @@ function catalogWith(opencode: ProviderCapabilities): AgentCatalog {
   };
 }
 
-// seed loads the catalog before a test stubs fetch: its fetch stays out of
-// the counted calls.
+// seed loads the catalog that supplies the agents' capabilities: Timeline
+// never fetches it (useLoadedCatalog), the app shell does.
 async function seed(cat: AgentCatalog) {
   vi.stubGlobal(
     "fetch",
@@ -95,21 +95,27 @@ const agentTurn = mk(
   { seq: 6, turn: "t2" },
 );
 
-function show(events: TypedEvent[], provider: Provider = "opencode") {
+function show(
+  events: TypedEvent[],
+  provider: Provider = "opencode",
+  turn: { turnOpen?: boolean } = {},
+) {
   const state = events.reduce<StreamState>(
     (acc, event) => reduceStream(acc, { type: "event", event }),
     emptyStream,
   );
-  render(
+  const view = render(
     <Timeline
       sessionId="s1"
       folded={foldEvents(state)}
       working={false}
       provider={provider}
+      {...turn}
     />,
   );
   // The first turn's group opens by hand.
   fireEvent.click(screen.getAllByRole("button", { expanded: false })[0]);
+  return view;
 }
 
 const stopButton = () => screen.queryByRole("button", { name: /^Stop / });
@@ -153,12 +159,41 @@ describe("a background task's stop in the timeline", () => {
   });
 
   it("offers it while the catalog is unknown (fails open)", () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => new Promise<Response>(() => {})),
-    );
     show([...jobTurn, ownerTurn]);
     expect(stopButton()).toBeInTheDocument();
+  });
+
+  it("follows the turn state it is handed over the folded one", async () => {
+    await seed(catalogWith(opencodeCaps));
+    // The log holds the owner's turn open; the sandbox is down, so the
+    // session view hands no open turn, as it does to the composer's chip.
+    show([...jobTurn, ownerTurn], "opencode", { turnOpen: false });
+    expect(stopButton()).toBeInTheDocument();
+  });
+
+  it("arms no release once the row went before the answer", async () => {
+    await seed(catalogWith(opencodeCaps));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    );
+    const view = show(jobTurn);
+    fireEvent.click(stopButton()!);
+    view.unmount();
+    const before = vi.getTimerCount();
+    await act(async () => {
+      answer(new Response(null, { status: 204 }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(vi.getTimerCount()).toBe(before);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("can be tried again once a taken stop stayed pending STOP_PENDING_MS", async () => {

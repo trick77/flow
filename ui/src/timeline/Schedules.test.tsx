@@ -363,8 +363,9 @@ function show(events: TypedEvent[], provider: Provider = "claude") {
   }
 }
 
-// seedCatalog loads an agent catalog whose Claude declares taskStop as
-// given, before a test stubs fetch: its fetch stays out of the counted calls.
+// seedCatalog loads the catalog that supplies the agent's capabilities, its
+// Claude declaring taskStop as given: Timeline never fetches it
+// (useLoadedCatalog), the app shell does.
 async function seedCatalog(taskStop = true) {
   resetCatalog();
   const catalog: AgentCatalog = {
@@ -391,7 +392,7 @@ async function seedCatalog(taskStop = true) {
   vi.unstubAllGlobals();
 }
 
-// Every test reads a loaded catalog; its fetch stays out of the counted calls.
+// Every test gets Claude's capabilities from a loaded catalog.
 beforeEach(() => seedCatalog());
 afterEach(() => {
   vi.unstubAllGlobals();

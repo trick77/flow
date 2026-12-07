@@ -48,10 +48,10 @@ const kindIcons: Record<BackgroundKind, IconName> = {
 // then can be tried again (the provider may have dropped it).
 export const STOP_PENDING_MS = 10_000;
 
-// stoppable: the server stops the task now. An agent whose catalog entry
-// lacks taskStopInTurn stops a task by id while no turn is open, or while the
-// open turn is one the agent began itself (a cover turn); during the owner's
-// turn it ignores the stop.
+// stoppable: the task's stop is offered now (taskStoppable on its agent's
+// capabilities). Without taskStopInTurn that is no turn open, or a turn the
+// agent began (a cover turn); the agent may still drop a stop taken in one,
+// hence the release after STOP_PENDING_MS.
 function stoppable(
   catalog: AgentCatalog | undefined,
   task: BackgroundTask,

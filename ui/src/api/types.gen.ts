@@ -591,8 +591,10 @@ export interface ProviderCapabilities {
   /** One background task can be stopped by its id (interrupt with taskId). See taskStopInTurn for when. */
   taskStop: boolean;
   /**
-   * A task also stops by its id while the owner's turn runs. False: only while no turn is open, or while
-   * the open turn is one the agent began itself.
+   * A task stops by its id whatever turn is open. False: the stop acts only while no turn is open, or
+   * while a turn that covers a background subagent is open and the session's own run is not going; at
+   * any other time it is dropped without an error. A client offering the stop in a turn the agent began
+   * approximates that and must expect a taken stop to be dropped.
    */
   taskStopInTurn: boolean;
   /** In mode auto risky commands still ask. False: auto asks nothing, only the sandbox limits apply. */

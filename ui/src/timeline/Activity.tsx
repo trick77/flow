@@ -394,16 +394,26 @@ function TaskStop({
   const { t } = useTranslation("timeline");
   const [stopping, setStopping] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // An answer that comes after the row went arms nothing and sets nothing.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(timer.current);
+    };
+  }, []);
   const stop = () => {
     clearTimeout(timer.current);
     setStopping(true);
     onError(null);
     interruptTurn(sessionId, { taskId }).then(
       () => {
+        if (!mounted.current) return;
         timer.current = setTimeout(() => setStopping(false), STOP_PENDING_MS);
       },
       (err: unknown) => {
+        if (!mounted.current) return;
         onError(errorCode(err));
         setStopping(false);
       },
