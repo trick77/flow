@@ -60,15 +60,7 @@ const (
 	// ShellStopWait bounds how long a host that goes away waits for the start frames of the owner's commands it
 	// started, so it can kill them (stopShells).
 	ShellStopWait = 2 * time.Second
-	// ShellKillGrace is how long a command the adapter sent SIGTERM has to end before its process group gets SIGKILL.
-	ShellKillGrace = 5 * time.Second
-	// ShellProbe is how often the process group of a command that exited while processes it started still ran
-	// (detached) is checked for them.
-	ShellProbe = 2 * time.Second
 )
-
-// shellStopProbe is how often a host that goes away checks the detached groups it sent SIGTERM for their end.
-const shellStopProbe = 50 * time.Millisecond
 
 // reportStopTries is how many waits stopTurn spreads its interrupts of the parent over ReportStopBound with.
 const reportStopTries = 5
@@ -132,9 +124,9 @@ type Config struct {
 	// ReportTimeout is how long a turn opened for a subagent's work (coverChild) waits, once the last running child
 	// ended, for the run the server starts to report the result; when none starts, the turn ends there. 5 s when zero.
 	ReportTimeout time.Duration
-	// DeliverTimeout, InterruptGrace, ResyncTimeout, JobListTimeout, OrphanPoll, ReportStopBound, ShellTimeout,
-	// ShellStopWait, ShellKillGrace and ShellProbe bound what the package constant of the same name says; zero is that
-	// constant.
+	// DeliverTimeout, InterruptGrace, ResyncTimeout, JobListTimeout, OrphanPoll, ReportStopBound, ShellTimeout
+	// and ShellStopWait bound what the package constant of the same name says, ShellKillGrace and ShellProbe what
+	// adapterkit's ShellGrace and ShellProbe say; zero is that constant.
 	DeliverTimeout  time.Duration
 	InterruptGrace  time.Duration
 	ResyncTimeout   time.Duration
@@ -180,7 +172,8 @@ func New(cfg Config) *Adapter {
 		{&cfg.ResyncTimeout, ResyncTimeout}, {&cfg.JobListTimeout, JobListTimeout},
 		{&cfg.OrphanPoll, OrphanPoll},
 		{&cfg.ReportStopBound, ReportStopBound}, {&cfg.ShellTimeout, ShellTimeout},
-		{&cfg.ShellStopWait, ShellStopWait}, {&cfg.ShellKillGrace, ShellKillGrace}, {&cfg.ShellProbe, ShellProbe},
+		{&cfg.ShellStopWait, ShellStopWait}, {&cfg.ShellKillGrace, adapterkit.ShellGrace},
+		{&cfg.ShellProbe, adapterkit.ShellProbe},
 	} {
 		if *d.v <= 0 {
 			*d.v = d.def
@@ -469,8 +462,8 @@ type userShell struct {
 	// stop came before the start frame, so the shell is killed once its id is known. closed: the row ended without
 	// the end frame (a failed call, lost frames), and the command is forgotten (closeShell).
 	answered, unseen, kill, closed bool
-	// pid is the command's process (from the start frame), the leader of its own process group; 0 when unknown.
-	pid int
+	// group is the process group the command leads (the start frame names its pid); nil when unknown.
+	group *adapterkit.ShellGroup
 	// killRequested: a stop or the time limit asked for its kill, so its end is interrupted whatever it reports.
 	// termSent: its process group got SIGTERM, and SIGKILL follows unless its end frame comes within ShellKillGrace.
 	killRequested, termSent bool
@@ -479,7 +472,7 @@ type userShell struct {
 }
 
 // KillGroup signals the process group pgid leads. A var for tests, which must never signal a real process.
-var KillGroup = func(pgid int, sig syscall.Signal) error { return syscall.Kill(-pgid, sig) }
+var KillGroup = adapterkit.SignalGroup
 
 // shellAnswer is how a shell.run's call returned: err when it failed, timedOut when ShellTimeout ended it.
 type shellAnswer struct {
@@ -3958,16 +3951,12 @@ func (r *run) closeShell(sh *userShell, why error) {
 	}
 	if sh.toolID == "" {
 		sh.toolID = "shell-" + sh.run
-		start := userShellStarted(shellInfo{ID: sh.toolID, Command: sh.command})
-		start.Cmd = sh.cmd
-		if !r.emit(start) {
+		if !r.emit(adapterkit.UserShellStarted(sh.cmd, sh.toolID, userShellName, sh.command)) {
 			return
 		}
 	}
-	end := adapterkit.Draft(event.KindToolFinished, event.ToolFinished{ToolID: sh.toolID,
-		Status: event.ToolStatusError, Output: why.Error()})
-	end.Cmd = sh.cmd
-	r.emit(end)
+	r.emit(adapterkit.UserShellFinished(sh.cmd, event.ToolFinished{ToolID: sh.toolID,
+		Status: event.ToolStatusError, Output: why.Error()}))
 }
 
 // userShellFrame maps a session.shell.started or session.shell.ended frame of this session to its row, outside any
@@ -3991,12 +3980,12 @@ func (r *run) userShellFrame(env Envelope) {
 			return // seen already
 		}
 		run := strings.TrimPrefix(env.ID, "evt_")
-		pid := shellPID(env.Data)
+		group := r.shellGroup(s.ID, env.Data)
 		if i := slices.Index(r.closedRuns, run); i >= 0 {
 			// Its row ended already (the call failed or timed out first): the command is not left running unseen. It
 			// is followed without a row until its end frame, so its process group is signalled only while it runs.
 			r.closedRuns = slices.Delete(r.closedRuns, i, i+1)
-			sh = &userShell{command: s.Command, shellID: s.ID, pid: pid, closed: true}
+			sh = &userShell{command: s.Command, shellID: s.ID, group: group, closed: true}
 			r.shellRows[s.ID] = sh
 			r.killShell(r.ctx, sh)
 			return
@@ -4005,12 +3994,10 @@ func (r *run) userShellFrame(env Envelope) {
 		if sh == nil || sh.shellID != "" {
 			sh = &userShell{command: s.Command}
 		}
-		sh.shellID, sh.pid = s.ID, pid
+		sh.shellID, sh.group = s.ID, group
 		r.shellRows[s.ID] = sh
 		sh.toolID = s.ID
-		start := userShellStarted(s)
-		start.Cmd = sh.cmd
-		r.emit(start)
+		r.emit(adapterkit.UserShellStarted(sh.cmd, s.ID, userShellName, s.Command))
 		if sh.kill {
 			r.killShell(r.ctx, sh)
 		}
@@ -4042,9 +4029,7 @@ func (r *run) userShellFrame(env Envelope) {
 	}
 	if sh.toolID == "" {
 		sh.toolID = s.ID
-		start := userShellStarted(s)
-		start.Cmd = sh.cmd
-		if !r.emit(start) {
+		if !r.emit(adapterkit.UserShellStarted(sh.cmd, s.ID, userShellName, s.Command)) {
 			return
 		}
 	}
@@ -4054,24 +4039,19 @@ func (r *run) userShellFrame(env Envelope) {
 		s.Status = "killed"
 	}
 	tf := userShellResult(s, o)
-	if sh.run != "" && sh.pid > 0 && !sh.killRequested && r.groupAlive(sh) {
+	if sh.run != "" && sh.group != nil && !sh.killRequested && sh.group.Alive() {
 		// It exited, but processes it started still run in its group (`server &`): the row says so, and the group
 		// is watched until it is empty.
 		r.detach(sh, tf)
 		return
 	}
-	end := adapterkit.Draft(event.KindToolFinished, tf)
-	end.Cmd = sh.cmd
-	r.emit(end)
+	r.emit(adapterkit.UserShellFinished(sh.cmd, tf))
 }
 
 // detach shows a command of the owner's that exited while its process group still has processes as detached, and
 // watches the group (probeDetached). Only the owner's: another client's leftovers are not this session's to stop.
 func (r *run) detach(sh *userShell, tf event.ToolFinished) {
 	sh.ended = tf
-	tf.Detached = true
-	end := adapterkit.Draft(event.KindToolFinished, tf)
-	end.Cmd = sh.cmd
 	if r.detached == nil {
 		r.detached = map[string]*userShell{}
 	}
@@ -4080,13 +4060,13 @@ func (r *run) detach(sh *userShell, tf event.ToolFinished) {
 		r.probe = time.NewTicker(r.a.cfg.ShellProbe)
 		r.probeC = r.probe.C
 	}
-	r.emit(end)
+	r.emit(adapterkit.UserShellDetached(sh.cmd, tf))
 }
 
 // probeDetached checks every detached command's process group, and ends the row of each whose group is empty.
 func (r *run) probeDetached() {
 	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
-		if sh := r.detached[id]; !r.groupAlive(sh) {
+		if sh := r.detached[id]; !sh.group.Alive() {
 			r.finishDetached(sh)
 		}
 	}
@@ -4100,13 +4080,7 @@ func (r *run) finishDetached(sh *userShell) {
 	if len(r.detached) == 0 {
 		r.stopProbe()
 	}
-	tf := sh.ended
-	if sh.killRequested {
-		tf.Status = event.ToolStatusInterrupted
-	}
-	end := adapterkit.Draft(event.KindToolFinished, tf)
-	end.Cmd = sh.cmd
-	r.emit(end)
+	r.emit(adapterkit.UserShellGone(sh.cmd, sh.ended, sh.killRequested))
 }
 
 // stopProbe stops the watch of the detached groups.
@@ -4125,7 +4099,7 @@ func (r *run) killDetached(sh *userShell) {
 		return
 	}
 	sh.killRequested, sh.termSent = true, true
-	if err := r.signalShell(sh, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
+	if !sh.group.Terminate() {
 		// The group ended on its own since the last probe: the stop killed nothing, so the row keeps its status.
 		sh.killRequested = false
 		r.finishDetached(sh)
@@ -4137,20 +4111,6 @@ func (r *run) killDetached(sh *userShell) {
 		case <-r.ctx.Done(): // the host stops: stopShells sends what is left its SIGKILL
 		}
 	})
-}
-
-// groupAlive probes a command's process group: true while a process of it runs. A group that is gone (ESRCH) or no
-// longer this user's (EPERM) is nothing to watch, nor is one the probe fails on.
-func (r *run) groupAlive(sh *userShell) bool {
-	err := KillGroup(sh.pid, 0)
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM):
-	default:
-		r.a.cfg.Log.Warn("opencode shell process group not probed", "shell", sh.shellID, "pid", sh.pid, "err", err)
-	}
-	return false
 }
 
 // killShells kills every command of the owner's that runs: by its shell id once its start frame was seen, else once
@@ -4195,7 +4155,7 @@ func (r *run) stopShells() {
 	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
 		sh := r.detached[id]
 		sh.killRequested, sh.termSent = true, true
-		if err := r.signalShell(sh, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
+		if !sh.group.Terminate() {
 			delete(r.detached, id)
 		}
 	}
@@ -4203,14 +4163,14 @@ func (r *run) stopShells() {
 	defer r.killSignalled()
 	deadline := time.NewTimer(min(r.a.cfg.ShellStopWait, r.a.cfg.ShellKillGrace))
 	defer deadline.Stop()
-	probe := time.NewTicker(shellStopProbe)
+	probe := time.NewTicker(adapterkit.ShellGraceProbe)
 	defer probe.Stop()
 	frames := r.frames
 	for (frames != nil && (r.unstartedShells() || r.signalledShells())) || len(r.detached) > 0 {
 		select {
 		case <-probe.C:
 			for _, id := range slices.Sorted(maps.Keys(r.detached)) {
-				if !r.groupAlive(r.detached[id]) {
+				if !r.detached[id].group.Alive() {
 					delete(r.detached, id)
 				}
 			}
@@ -4233,7 +4193,7 @@ func (r *run) stopShells() {
 				if sh == nil || sh.closed || sh.shellID != "" {
 					continue
 				}
-				sh.shellID, sh.pid = s.ID, shellPID(env.Data)
+				sh.shellID, sh.group = s.ID, r.shellGroup(s.ID, env.Data)
 				if r.shellRows == nil {
 					r.shellRows = map[string]*userShell{}
 				}
@@ -4267,11 +4227,11 @@ func (r *run) signalledShells() bool {
 func (r *run) killSignalled() {
 	for _, id := range slices.Sorted(maps.Keys(r.shellRows)) {
 		if sh := r.shellRows[id]; sh.termSent {
-			_ = r.signalShell(sh, syscall.SIGKILL) // the last signal: nothing follows that a gone group would change
+			sh.group.Kill()
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
-		_ = r.signalShell(r.detached[id], syscall.SIGKILL) // forgotten either way
+		r.detached[id].group.Kill() // forgotten either way
 		delete(r.detached, id)
 	}
 }
@@ -4296,11 +4256,11 @@ func (r *run) killShell(ctx context.Context, sh *userShell) {
 	if err := r.a.cfg.Client.KillShell(ctx, sh.shellID); err != nil {
 		r.a.cfg.Log.Warn("opencode shell command not killed", "shell", sh.shellID, "err", err)
 	}
-	if sh.pid <= 0 || sh.termSent || r.shellRows[sh.shellID] != sh {
+	if sh.group == nil || sh.termSent || r.shellRows[sh.shellID] != sh {
 		return
 	}
 	sh.termSent = true
-	_ = r.signalShell(sh, syscall.SIGTERM) // a gone group still sends its end frame, which ends the row
+	sh.group.Terminate() // a gone group still sends its end frame, which ends the row
 	time.AfterFunc(r.a.cfg.ShellKillGrace, func() {
 		select {
 		case r.shellGrace <- sh:
@@ -4315,24 +4275,32 @@ func (r *run) shellGraceOver(sh *userShell) {
 	if r.shellRows[sh.shellID] != sh && r.detached[sh.shellID] != sh {
 		return
 	}
-	r.a.cfg.Log.Warn("opencode shell command did not end on SIGTERM", "shell", sh.shellID, "pid", sh.pid)
-	_ = r.signalShell(sh, syscall.SIGKILL) // the last signal: nothing follows that a gone group would change
+	r.a.cfg.Log.Warn("opencode shell command did not end on SIGTERM", "shell", sh.shellID, "pid", sh.group.PGID)
+	sh.group.Kill()
 }
 
-// signalShell signals a command's process group. One that is gone already (ESRCH), or no longer this user's (EPERM),
-// is nothing to stop. It returns what the signal returned.
-func (r *run) signalShell(sh *userShell, sig syscall.Signal) error {
-	err := KillGroup(sh.pid, sig)
-	switch {
-	case err == nil:
-	case errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM):
-		r.a.cfg.Log.Debug("opencode shell command not signalled", "shell", sh.shellID, "pid", sh.pid, "sig", sig,
-			"err", err)
-	default:
-		r.a.cfg.Log.Warn("opencode shell command not signalled", "shell", sh.shellID, "pid", sh.pid, "sig", sig,
-			"err", err)
+// shellGroup is the process group the command of a session.shell.started frame leads; nil without a pid. It is the
+// server's child: one that is gone (ESRCH) or no longer this user's (EPERM: its id was reused) is nothing to watch or
+// to stop, nor is one the probe fails on.
+func (r *run) shellGroup(shellID string, data json.RawMessage) *adapterkit.ShellGroup {
+	pid := shellPID(data)
+	if pid <= 0 {
+		return nil
 	}
-	return err
+	return &adapterkit.ShellGroup{PGID: pid, EPERMAlive: false, Signal: func(pgid int, sig syscall.Signal) error {
+		err := KillGroup(pgid, sig)
+		gone := errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM)
+		switch {
+		case err == nil:
+		case !gone:
+			r.a.cfg.Log.Warn("opencode shell command not signalled", "shell", shellID, "pid", pgid, "sig", sig,
+				"err", err)
+		case sig != 0: // a probe's answer is no news
+			r.a.cfg.Log.Debug("opencode shell command not signalled", "shell", shellID, "pid", pgid, "sig", sig,
+				"err", err)
+		}
+		return err
+	}}
 }
 
 // shellPID is the pid a session.shell.started frame names for the command; 0 without one.
