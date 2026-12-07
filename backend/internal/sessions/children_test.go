@@ -285,7 +285,7 @@ func TestChildCreate_orchestrator(t *testing.T) {
 	r, par := childRig(t, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","claudeAuth":"api_key",
 		"model":"orchestrated","mode":"auto","title":"lead"}`)
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
-	p, m, e := implementer()
+	p, m, e := implementer(compositions[0])
 	if child.Role != "standard" || child.Provider != string(p) || child.Model != m || child.Effort != string(e) ||
 		child.ClaudeAuth != "api_key" || child.Mode != "plan" {
 		t.Errorf("child %+v", child)

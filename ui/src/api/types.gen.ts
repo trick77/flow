@@ -616,7 +616,8 @@ export interface ProviderCapabilities {
 
 /**
  * standard: a session on one model. orchestrator: a session that plans and reviews and hands search
- * and implementation to subagents of a fixed composition; set at creation.
+ * and implementation to the other roles of a fixed composition (subagents, or sessions it starts); set
+ * at creation.
  */
 export type SessionRole = "standard" | "orchestrator";
 export const SESSION_ROLE_VALUES: readonly SessionRole[] = ["standard", "orchestrator"];
@@ -624,13 +625,21 @@ export const SESSION_ROLE_VALUES: readonly SessionRole[] = ["standard", "orchest
 export interface CompositionRole {
   /** orchestrator for the session itself, else the subagent's name. */
   name: string;
+  /** Absent: the provider the composition is listed under. */
+  provider?: Provider;
   model: string;
   effort?: Effort;
+  /**
+   * True: the role is a session the orchestrator starts, working in its worktrees. Absent: the
+   * orchestrator itself or a subagent in its process.
+   */
+  session?: boolean;
 }
 
 /**
  * A fixed set of models a session runs with, chosen in place of a model by sending its id as model;
- * not configurable.
+ * not configurable. orchestrated: code is written by a subagent. orchestrated-opencode: by OpenCode
+ * sessions the orchestrator starts, which work in its worktrees.
  */
 export interface Composition {
   id: string;
@@ -665,6 +674,13 @@ export interface SessionSummary {
   modeCap?: PermissionMode;
   /** Absent reads as standard; the server always sends it. */
   role?: SessionRole;
+  /** The id of the composition the session was created with. Absent (empty): a standard session. */
+  composition?: string;
+  /**
+   * The id of the session whose worktrees this one works in; repos and branch are then that session's.
+   * Absent (empty): a session with its own worktrees.
+   */
+  worksIn?: string;
   status: SessionStatus;
   unseen: boolean;
   /** Repository names (no owner). */
@@ -732,7 +748,12 @@ export interface Session {
   summary: SessionSummary;
   /** The session directory in the sandbox. */
   dir: string;
+  /** The session's own worktrees; empty with worksIn. */
   worktrees: Worktree[];
+  /** As in summary. */
+  composition?: string;
+  /** As in summary. */
+  worksIn?: string;
   lastSeq: number;
 }
 
@@ -743,15 +764,18 @@ export interface SessionCreate {
   /** For provider claude; default subscription_token. Never inferred from which credentials exist. */
   claudeAuth?: ClaudeAuth;
   /**
-   * A model id, or a composition's id (orchestrated), which the server resolves to the composition's
-   * orchestrator model and effort and the role orchestrator; with it, an absent effort, default or the
-   * composition's own effort is accepted and the session runs at the composition's effort, any other
-   * effort is invalid_request.
+   * A model id, or a composition's id (orchestrated, orchestrated-opencode), which the server resolves
+   * to the composition's orchestrator model and effort and the role orchestrator; with it, an absent
+   * effort, default or the composition's own effort is accepted and the session runs at the
+   * composition's effort, any other effort is invalid_request.
    */
   model: string;
   /** Absent: default. */
   effort?: Effort;
-  /** Validated as given; a composition's session (model orchestrated) starts in plan whatever mode says. */
+  /**
+   * Validated as given; a composition's session (model is a composition's id) starts in plan whatever
+   * mode says.
+   */
   mode: PermissionMode;
   /** Else derived from the first message. */
   title?: string;

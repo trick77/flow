@@ -102,9 +102,9 @@ func TestListAgents(t *testing.T) {
 			p.DefaultEffort != apitypes.EffortDefault {
 			t.Errorf("%s: efforts %v, default %q", tc.name, p.Efforts, p.DefaultEffort)
 		}
-		// The one composition, fixed, available as Claude is.
-		if len(p.Compositions) != 1 {
-			t.Fatalf("%s: compositions %+v, want orchestrated only", tc.name, p.Compositions)
+		// The compositions, fixed: orchestrated available as Claude is, orchestrated-opencode when OpenCode is too.
+		if len(p.Compositions) != 2 {
+			t.Fatalf("%s: compositions %+v, want two", tc.name, p.Compositions)
 		}
 		c := p.Compositions[0]
 		wantOrch := apitypes.CompositionRole{Name: "orchestrator", Model: "claude-fable-5-2", Effort: apitypes.EffortMedium}
@@ -112,6 +112,13 @@ func TestListAgents(t *testing.T) {
 			{Name: "implementer", Model: "claude-opus-5-5", Effort: apitypes.EffortMedium}}
 		if c.ID != "orchestrated" || c.Available != tc.available || c.Orchestrator != wantOrch ||
 			!slices.Equal(c.Subagents, wantSubs) {
+			t.Errorf("%s: composition %+v", tc.name, c)
+		}
+		c = p.Compositions[1]
+		wantSubs = []apitypes.CompositionRole{wantSubs[0],
+			{Name: "implementer", Provider: apitypes.ProviderOpencode, Session: true, Model: deepseek.ID}}
+		if c.ID != "orchestrated-opencode" || c.Available != (tc.available && tc.ocAvailable) ||
+			c.Orchestrator != wantOrch || !slices.Equal(c.Subagents, wantSubs) {
 			t.Errorf("%s: composition %+v", tc.name, c)
 		}
 		oc := got.Providers[1]

@@ -241,6 +241,37 @@ func TestOpen_refusesLegacySandboxRows(t *testing.T) {
 	}
 }
 
+// 0038 gives every orchestrator the one composition there was; a standard session has none, and nobody works in
+// another session's worktrees.
+func TestMigration0038_backfillsComposition(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0038")
+	for _, q := range []string{
+		`INSERT INTO projects (id, name, dir) VALUES ('p1', 'demo', 'demo-p1')`,
+		`INSERT INTO sessions (id, project_id, name, provider, model, mode, branch, role) VALUES
+			('o', 'p1', 'o', 'claude', 'm', 'plan', 'b', 'orchestrator'),
+			('s', 'p1', 's', 'claude', 'm', 'plan', 'b', 'standard')`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for id, want := range map[string]string{"o": "orchestrated", "s": ""} {
+		var got string
+		var worksIn sql.NullString
+		if err := db.QueryRowContext(t.Context(), `SELECT composition, works_in FROM sessions WHERE id = ?`, id).
+			Scan(&got, &worksIn); err != nil || got != want || worksIn.Valid {
+			t.Errorf("session %s: composition %q, works in %v, %v; want %q", id, got, worksIn, err, want)
+		}
+	}
+}
+
 // 0032 backfills prompt_tokens from input_tokens for answered calls, which held llmwire's prompt total until then; a
 // failed call keeps NULL.
 func TestMigration0032_backfillsPromptTokens(t *testing.T) {

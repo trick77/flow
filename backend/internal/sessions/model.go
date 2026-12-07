@@ -18,9 +18,13 @@ type Session struct {
 	ProviderSessionID string
 	Model             string
 	Effort            string
-	// Role is standard or orchestrator (a session of the orchestrated composition), fixed at creation; "" reads as
-	// standard.
-	Role           string
+	// Role is standard or orchestrator (a session of a composition), fixed at creation; "" reads as standard.
+	Role string
+	// Composition is the id of an orchestrator session's composition, fixed at creation; "" for a standard session.
+	Composition string
+	// WorksIn is the session in whose worktrees this one works, always its parent; it has no worktree rows. nil: a
+	// session with its own.
+	WorksIn        *string
 	Mode           string
 	ModeCap        string
 	Branch         string

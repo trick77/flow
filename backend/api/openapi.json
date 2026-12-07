@@ -1111,19 +1111,21 @@
       },
       "SessionRole": {
         "type": "string",
-        "description": "standard: a session on one model. orchestrator: a session that plans and reviews and hands search and implementation to subagents of a fixed composition; set at creation.",
+        "description": "standard: a session on one model. orchestrator: a session that plans and reviews and hands search and implementation to the other roles of a fixed composition (subagents, or sessions it starts); set at creation.",
         "enum": ["standard", "orchestrator"]
       },
       "CompositionRole": {
         "type": "object", "required": ["name", "model"],
         "properties": {
           "name": { "type": "string", "description": "orchestrator for the session itself, else the subagent's name." },
+          "provider": { "$ref": "#/components/schemas/Provider", "description": "Absent: the provider the composition is listed under." },
           "model": { "type": "string" },
-          "effort": { "$ref": "#/components/schemas/Effort" }
+          "effort": { "$ref": "#/components/schemas/Effort" },
+          "session": { "type": "boolean", "description": "True: the role is a session the orchestrator starts, working in its worktrees. Absent: the orchestrator itself or a subagent in its process." }
         }
       },
       "Composition": {
-        "type": "object", "description": "A fixed set of models a session runs with, chosen in place of a model by sending its id as model; not configurable.",
+        "type": "object", "description": "A fixed set of models a session runs with, chosen in place of a model by sending its id as model; not configurable. orchestrated: code is written by a subagent. orchestrated-opencode: by OpenCode sessions the orchestrator starts, which work in its worktrees.",
         "required": ["id", "available", "orchestrator", "subagents"],
         "properties": {
           "id": { "type": "string" },
@@ -1155,6 +1157,8 @@
           "mode": { "$ref": "#/components/schemas/PermissionMode" },
           "modeCap": { "$ref": "#/components/schemas/PermissionMode" },
           "role": { "$ref": "#/components/schemas/SessionRole", "description": "Absent reads as standard; the server always sends it." },
+          "composition": { "type": "string", "description": "The id of the composition the session was created with. Absent (empty): a standard session." },
+          "worksIn": { "type": "string", "description": "The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent (empty): a session with its own worktrees." },
           "status": { "$ref": "#/components/schemas/SessionStatus" },
           "unseen": { "type": "boolean" },
           "repos": { "type": "array", "items": { "type": "string" }, "description": "Repository names (no owner)." },
@@ -1203,7 +1207,9 @@
         "properties": {
           "summary": { "$ref": "#/components/schemas/SessionSummary" },
           "dir": { "type": "string", "description": "The session directory in the sandbox." },
-          "worktrees": { "type": "array", "items": { "$ref": "#/components/schemas/Worktree" } },
+          "worktrees": { "type": "array", "items": { "$ref": "#/components/schemas/Worktree" }, "description": "The session's own worktrees; empty with worksIn." },
+          "composition": { "type": "string", "description": "As in summary." },
+          "worksIn": { "type": "string", "description": "As in summary." },
           "lastSeq": { "type": "integer", "format": "int64" }
         }
       },
@@ -1214,9 +1220,9 @@
           "repoIds": { "type": "array", "items": { "type": "string" } },
           "provider": { "$ref": "#/components/schemas/Provider" },
           "claudeAuth": { "$ref": "#/components/schemas/ClaudeAuth", "description": "For provider claude; default subscription_token. Never inferred from which credentials exist." },
-          "model": { "type": "string", "description": "A model id, or a composition's id (orchestrated), which the server resolves to the composition's orchestrator model and effort and the role orchestrator; with it, an absent effort, default or the composition's own effort is accepted and the session runs at the composition's effort, any other effort is invalid_request." },
+          "model": { "type": "string", "description": "A model id, or a composition's id (orchestrated, orchestrated-opencode), which the server resolves to the composition's orchestrator model and effort and the role orchestrator; with it, an absent effort, default or the composition's own effort is accepted and the session runs at the composition's effort, any other effort is invalid_request." },
           "effort": { "$ref": "#/components/schemas/Effort", "description": "Absent: default." },
-          "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Validated as given; a composition's session (model orchestrated) starts in plan whatever mode says." },
+          "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Validated as given; a composition's session (model is a composition's id) starts in plan whatever mode says." },
           "title": { "type": "string", "description": "Else derived from the first message." },
           "message": { "$ref": "#/components/schemas/MessageCreate" },
           "holdMessage": { "type": "boolean", "description": "Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends it with sendMessage under the same clientId once its images are uploaded. Only with `message`." }

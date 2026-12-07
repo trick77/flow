@@ -24,7 +24,8 @@ import (
 // and wait_for_sessions calls on its control stream, and Flow decides them here. A session starts sessions in its
 // own project, one level deep (a started session starts or manages none), at most MaxChildren neither archived nor
 // finished (done, failed) at a time, never above its own permission mode; an orchestrator's started session runs on
-// the composition's implementer. A request flowd drops unanswered (its caller left, its hold ran out) stops being
+// the composition's implementer, in the orchestrator's own worktrees where the composition implements in sessions. A
+// request flowd drops unanswered (its caller left, its hold ran out) stops being
 // decided: a child.wait lets its holds go, a child.create stops unless its session is being made.
 
 const (
@@ -329,7 +330,12 @@ func (s *Service) childTarget(ctx context.Context, caller Session, id string) (S
 
 // childInfo is what a parent is told of a session it started.
 func (s *Service) childInfo(ctx context.Context, se Session) (flowdproto.ChildInfo, error) {
-	repos, err := s.repoNames(ctx, se.ID)
+	// One that works in its parent's worktrees has the parent's repositories.
+	in := se.ID
+	if se.WorksIn != nil {
+		in = *se.WorksIn
+	}
+	repos, err := s.repoNames(ctx, in)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
@@ -372,6 +378,14 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	} else if !errors.Is(err, ErrNotFound) {
 		return flowdproto.ChildInfo{}, err
 	}
+	inWorktree := implementsInSessions(caller)
+	if inWorktree {
+		// An archive of the caller may have held the lock (archive): nothing may start in worktrees it removed.
+		var err error
+		if caller, err = s.childCaller(ctx, caller.ID); err != nil {
+			return flowdproto.ChildInfo{}, err
+		}
+	}
 	children, err := s.Store.Children(ctx, caller.ID)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
@@ -397,15 +411,26 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	}
 	create := apitypes.SessionCreate{ProjectID: caller.ProjectID, Mode: apitypes.PermissionMode(mode), Title: in.Title,
 		Message: &apitypes.MessageCreate{ClientID: reqID, Text: in.Prompt}}
+	comp, orchestrates := rowComposition(caller)
+	_, composed := compositionByID(in.Model)
 	switch {
-	case rowRole(caller) == apitypes.SessionRoleOrchestrator:
+	case inWorktree:
+		if in.Provider != "" || in.Model != "" || len(in.Repos) > 0 {
+			return flowdproto.ChildInfo{}, refuse("leave provider, model and repos out: a session started here " +
+				"implements in your worktree")
+		}
+		if caller.Mode == string(event.PermissionModePlan) {
+			return flowdproto.ChildInfo{}, refuse("approve the plan first: an implementer cannot write in plan")
+		}
+		create.Provider, create.Model, create.Effort = implementer(comp)
+	case orchestrates:
 		if in.Provider != "" || in.Model != "" {
 			return flowdproto.ChildInfo{}, refuse("leave provider and model out: a session started here runs on " +
 				"the implementer's model")
 		}
-		create.Provider, create.Model, create.Effort = implementer()
+		create.Provider, create.Model, create.Effort = implementer(comp)
 		create.ClaudeAuth = apitypes.ClaudeAuth(caller.ClaudeAuth)
-	case in.Model == apitypes.Orchestrated:
+	case composed:
 		return flowdproto.ChildInfo{}, refuse("a started session cannot orchestrate")
 	default:
 		create.Provider = cmp.Or(apitypes.Provider(in.Provider), apitypes.Provider(caller.Provider))
@@ -417,9 +442,11 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 			create.Model = cmp.Or(in.Model, defaultModel(create.Provider))
 		}
 	}
-	create.RepoIds, err = s.childRepos(ctx, caller, in.Repos)
-	if err != nil {
-		return flowdproto.ChildInfo{}, err
+	if !inWorktree {
+		create.RepoIds, err = s.childRepos(ctx, caller, in.Repos)
+		if err != nil {
+			return flowdproto.ChildInfo{}, err
+		}
 	}
 	// From here on a drop of the request no longer stops it: the session's row comes next and the session reports to
 	// its parent as any other.
@@ -427,7 +454,10 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, err
 	}
 	ctx = undropped(ctx)
-	created, err := s.create(ctx, create, &parentLink{ID: caller.ID, ModeCap: caller.Mode})
+	if inWorktree {
+		s.archiveFinished(ctx, children)
+	}
+	created, err := s.create(ctx, create, &parentLink{ID: caller.ID, ModeCap: caller.Mode, WorksIn: inWorktree})
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
@@ -447,6 +477,37 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 			"err", err)
 	}
 	return info, nil
+}
+
+// archiveFinished archives those of an orchestrator's started sessions that worked in its worktrees, are done and
+// were reported: their work is the orchestrator's to review, nothing of theirs is left. One with a command sent or an
+// event logged within doneQuiet stays for the next create: a follow-up message may be about to start its turn. One a
+// child.wait still names may go: the wait reads its row. A failure is logged only.
+func (s *Service) archiveFinished(ctx context.Context, children []Session) {
+	now, quiet := s.now(), cmp.Or(s.doneQuiet, doneQuiet)
+	for _, c := range children {
+		if c.WorksIn == nil || c.Status != string(event.SessionStatusDone) || c.ReportedSeq < c.StatusSeq {
+			continue
+		}
+		s.mu.Lock()
+		at, ok := s.lastActive[c.ID]
+		s.mu.Unlock()
+		if ok && now.Sub(at) < quiet {
+			continue
+		}
+		if err := s.Archive(ctx, c.ID); err != nil {
+			s.Log.Warn("archiving a finished implementer session", "session", c.ID, "err", err)
+		}
+	}
+}
+
+// worksIn lists the sessions not archived that work in the session's worktrees; only its own started ones can.
+func (s *Service) worksIn(ctx context.Context, id string) ([]Session, error) {
+	list, err := s.Store.Children(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(list, func(c Session) bool { return c.WorksIn == nil || *c.WorksIn != id }), nil
 }
 
 // unfinished counts the started sessions that hold a place under MaxChildren: all but done and failed ones (idle,
