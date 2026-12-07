@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/flowdclient"
@@ -292,7 +294,7 @@ func TestWarmed_afterEveryBringUp(t *testing.T) {
 		select {
 		case api := <-warmed:
 			return api
-		case <-time.After(5 * time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Fatalf("no Warmed after %s", what)
 			return nil
 		}
@@ -390,12 +392,12 @@ func TestToken_rotatesWhenUnreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.m.Sealer, _ = credentials.NewAESSealer(bytes.Repeat([]byte{3}, 32))
-	r.m.Wait = 5 * time.Second
+	r.m.Wait = 5 * time.Minute
 	t0 := time.Now()
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(t0); d > 2*time.Second {
+	if d := time.Since(t0); d >= 30*time.Second { // waiting out Wait costs minutes
 		t.Errorf("waited %s on a flowd refusing the rotated token", d)
 	}
 }

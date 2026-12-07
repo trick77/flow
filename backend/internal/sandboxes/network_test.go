@@ -182,12 +182,12 @@ func TestEnsure_recreatedInstanceGetsFlowdAtOnce(t *testing.T) {
 	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second)
 	_ = r.rt.Delete(ctx, "flow-sandbox")
 	r.m.Forget()
-	r.m.Dialer, r.m.Wait = deliveredDialer{r.d, r.release(t)}, 5*time.Second
+	r.m.Dialer, r.m.Wait = deliveredDialer{r.d, r.release(t)}, 5*time.Minute
 	t0 := time.Now()
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(t0); d > 2*time.Second {
+	if d := time.Since(t0); d >= 30*time.Second { // waiting out Wait costs minutes
 		t.Errorf("bring-up waited %s for a flowd the new instance never had", d)
 	}
 }

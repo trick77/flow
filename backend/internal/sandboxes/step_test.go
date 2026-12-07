@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/projects"
@@ -36,7 +38,7 @@ func recordSteps(r *rig) func() []stepState {
 // waitStep waits until the sandbox reports step and repo.
 func waitStep(t *testing.T, m *Manager, step apitypes.SandboxStep, repo string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for {
 		d, err := m.Lookup(t.Context())
 		if err != nil {
@@ -48,20 +50,16 @@ func waitStep(t *testing.T, m *Manager, step apitypes.SandboxStep, repo string) 
 		if time.Now().After(deadline) {
 			t.Fatalf("step %q %q, want %q %q", d.Step, d.StepRepo, step, repo)
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
 // finishWhenStarted waits until a held job started, then finishes it.
 func finishWhenStarted(t *testing.T, r *rig, id string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !slices.ContainsFunc(r.d.fake.JobSpecs(), func(j flowdproto.JobSpec) bool { return j.ID == id }) {
-		if time.Now().After(deadline) {
-			t.Fatalf("job %s never started", id)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "job "+id+" started", func() bool {
+		return slices.ContainsFunc(r.d.fake.JobSpecs(), func(j flowdproto.JobSpec) bool { return j.ID == id })
+	})
 	r.d.fake.FinishJob(id)
 }
 
@@ -257,13 +255,7 @@ func TestStep_concurrentProjectsKeepEachOthersStep(t *testing.T) {
 	demoDone, twoDone := make(chan error, 1), make(chan error, 1)
 	go func() { demoDone <- r.m.bringIn(ctx, api, demo) }()
 	go func() { twoDone <- r.m.bringIn(ctx, api, two) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(r.d.fake.JobSpecs()) < 2 {
-		if time.Now().After(deadline) {
-			t.Fatalf("jobs %+v", r.d.fake.JobSpecs())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "both projects' jobs started", func() bool { return len(r.d.fake.JobSpecs()) >= 2 })
 	if d := r.m.Describe(ctx); d.Step != apitypes.SandboxStepSetupScript ||
 		d.StepRepo != "trick77/toolkit" && d.StepRepo != "dev/alpha" {
 		t.Errorf("step during both %q %q", d.Step, d.StepRepo)
@@ -318,7 +310,8 @@ func TestStep_warmReconnectNamesNone(t *testing.T) {
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.m.Wait = 20 * time.Millisecond
+	wait := r.m.Wait
+	r.m.Wait = 20 * time.Millisecond // flowd away: the reconnect gives up soon
 	changes := countChanges(r)
 	r.m.Dialer = silentDialer{d: r.d}
 	r.m.Forget() // as after Flow's restart
@@ -333,6 +326,7 @@ func TestStep_warmReconnectNamesNone(t *testing.T) {
 	// One that succeeds names none either; its only event is the warm row's own (greet's settled, its new
 	// lastUsedAt), as before steps existed.
 	r.m.Dialer = r.d
+	r.m.Wait = wait
 	r.m.Forget()
 	steps := recordSteps(r)
 	if _, err := r.m.Warm(ctx); err != nil {

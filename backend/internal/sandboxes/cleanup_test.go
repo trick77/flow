@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/projects"
@@ -96,7 +98,7 @@ func TestCleanup_pendingRunsAtBringUp(t *testing.T) {
 		t.Helper()
 		select {
 		case <-warmed:
-		case <-time.After(10 * time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Fatal("Warmed not called")
 		}
 	}
@@ -162,7 +164,7 @@ func TestCleanup_waitsForTheRunningAttempt(t *testing.T) {
 	r.d.fake.FinishJob(prev)
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("Cleanup did not end")
 	}
 	if jobs := r.cleanupJobs(); len(jobs) != 1 {
@@ -344,7 +346,7 @@ func TestRepoCleanup_pendingRunsAtBringUp(t *testing.T) {
 		t.Helper()
 		select {
 		case <-warmed:
-		case <-time.After(10 * time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Fatal("Warmed not called")
 		}
 	}
@@ -435,7 +437,7 @@ func TestRepoCleanup_busyProjectSkipped(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the pass waited for the project's lock")
 	}
 	jobs := r.repoCleanupJobs()
@@ -654,13 +656,9 @@ func TestRepoCleanup_removalWaitsForRunningCleanup(t *testing.T) {
 	if err := r.m.RemoveRepo(ctx, pid, "r2", r.removeRepoRows); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(r.repoCleanupJobs()) == 0 || !r.m.cleanupHolds(pid) {
-		if time.Now().After(deadline) {
-			t.Fatal("the first cleanup job never started")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "the first cleanup job started", func() bool {
+		return len(r.repoCleanupJobs()) > 0 && r.m.cleanupHolds(pid)
+	})
 	first := r.repoCleanupJobs()[0].ID
 	done := make(chan error, 1)
 	go func() {
@@ -680,11 +678,11 @@ func TestRepoCleanup_removalWaitsForRunningCleanup(t *testing.T) {
 		if err != nil {
 			t.Fatalf("second removal: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the second removal never ended")
 	}
 	var third string
-	for deadline := time.Now().Add(5 * time.Second); third == ""; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(waittest.HangGuard); third == ""; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the second cleanup job never started")
 		}

@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
@@ -114,13 +116,7 @@ func queuedIn(t *testing.T, r *rig, par string) int {
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatal(what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waittest.For(t, what, ok)
 }
 
 // waitReports waits until the parent's log holds n reports.
@@ -199,7 +195,7 @@ func draft(t *testing.T, kind event.EventKind, payload any) event.EventDraft {
 func TestReport_questionThenDone(t *testing.T) {
 	r, par := childRig(t, parentAuto)
 	shortReports(r.svc)
-	r.svc.doneQuiet = 2 * time.Second // the question's report cannot be the quiet time's
+	r.svc.doneQuiet = 10 * time.Second // the question's report cannot be the quiet time's
 	goReports(t, r.svc)
 	r.sb.api.Script = func(text string) []event.EventDraft {
 		if text != "ask" {
@@ -218,7 +214,7 @@ func TestReport_questionThenDone(t *testing.T) {
 	if got[0].Outcome != event.ReportOutcomeNeedsUser || got[0].Summary != "which one?" {
 		t.Errorf("first report %+v", got[0])
 	}
-	if el := time.Since(start); el > 1500*time.Millisecond {
+	if el := time.Since(start); el > 5*time.Second { // half the quiet time: not its report
 		t.Errorf("needs_user reported after %s", el)
 	}
 	if _, err := r.svc.Command(t.Context(), child.ID, "a1", event.CmdQuestionReply,
@@ -341,7 +337,7 @@ func (f *parentReports) Command(ctx context.Context, c event.Command) (flowdprot
 	fail, block := f.fail[c.Session], f.block[c.Session]
 	f.mu.Unlock()
 	if block {
-		bound := time.NewTimer(5 * time.Second)
+		bound := time.NewTimer(waittest.HangGuard)
 		defer bound.Stop()
 		select {
 		case <-f.release:
@@ -573,7 +569,7 @@ func TestReport_afterRestart(t *testing.T) {
 	fresh := &Service{Store: r.svc.Store, Projects: r.svc.Projects, Sandboxes: r.svc.Sandboxes, Hub: r.svc.Hub,
 		Log: r.svc.Log, Retry: r.svc.Retry}
 	shortReports(fresh)
-	fresh.reportTick = 300 * time.Millisecond
+	fresh.reportTick = 2 * time.Second
 	start := time.Now()
 	goReports(t, fresh)
 	r.svc.Publish(t.Context(), "c1") // a wake before the first tick sends nothing
@@ -582,7 +578,7 @@ func TestReport_afterRestart(t *testing.T) {
 		t.Fatalf("%d reports before the first tick", n)
 	}
 	waitReports(t, r, par, 1)
-	if el := time.Since(start); el < 300*time.Millisecond {
+	if el := time.Since(start); el < fresh.reportTick {
 		t.Errorf("reported after %s", el)
 	}
 }
@@ -592,7 +588,7 @@ func TestReport_waitAnswered(t *testing.T) {
 	r, par := reportRig(t, "c1")
 	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"},
 		TimeoutSeconds: 30})
-	time.Sleep(50 * time.Millisecond)
+	waitInflight(t, r, 1)
 	move(t, r, "c1", "done", 3, "ok")
 	if got := infos(t, <-ch); len(got) != 1 || got[0].Status != event.SessionStatusDone {
 		t.Fatalf("wait %v", statuses(got))
@@ -627,7 +623,7 @@ func TestReport_waitAllHolds(t *testing.T) {
 	r, par := reportRig(t, "c1", "c2")
 	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1", "c2"},
 		TimeoutSeconds: 30})
-	time.Sleep(50 * time.Millisecond)
+	waitInflight(t, r, 1)
 	move(t, r, "c1", "failed", 3, "x")
 	time.Sleep(300 * time.Millisecond)
 	if n, q := len(reportsIn(t, r, par)), queuedIn(t, r, par); n != 0 || q != 0 {
@@ -663,7 +659,7 @@ func TestReport_waitNotDelivered(t *testing.T) {
 	raw, _ := json.Marshal(flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 30})
 	r.svc.dispatch(t.Context(), notPending{r.sb.api}, flowdproto.ControlRequest{ID: "w1", Session: par,
 		Kind: flowdproto.ControlChildWait, Data: raw})
-	time.Sleep(50 * time.Millisecond)
+	waitInflight(t, r, 1)
 	move(t, r, "c1", "failed", 3, "x")
 	if got := waitReports(t, r, par, 1); got[0].cmd != "report-c1-3" {
 		t.Errorf("report %+v", got[0])
@@ -676,7 +672,7 @@ func TestReport_waitAny(t *testing.T) {
 	r, par := reportRig(t, "a", "b")
 	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"a", "b"},
 		Any: true, TimeoutSeconds: 30})
-	time.Sleep(50 * time.Millisecond)
+	waitInflight(t, r, 1)
 	move(t, r, "a", "question", 3, "which?")
 	if got := infos(t, <-ch); len(got) != 2 {
 		t.Fatalf("wait %v", statuses(got))

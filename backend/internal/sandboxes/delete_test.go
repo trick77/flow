@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/sandbox"
@@ -116,14 +118,14 @@ func TestDeleteAndRebuild_busy(t *testing.T) {
 				t.Errorf("during a bring-up: %v", err)
 			}
 		}
-	case <-time.After(time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("waited for the bring-up's lock")
 	}
 }
 
 func waitState(t *testing.T, r *rig, state apitypes.SandboxState) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waittest.HangGuard)
 	for r.m.Describe(t.Context()).State != state {
 		if time.Now().After(deadline) {
 			t.Fatalf("state %s, want %s", r.m.Describe(t.Context()).State, state)

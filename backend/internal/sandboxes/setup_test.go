@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
@@ -23,7 +25,7 @@ import (
 func fastSetupPoll(t *testing.T) {
 	t.Helper()
 	old, oldFast := setupPoll, setupPollFast
-	setupPoll, setupPollFast = time.Millisecond, time.Millisecond
+	setupPoll, setupPollFast = 5*time.Millisecond, 5*time.Millisecond
 	t.Cleanup(func() { setupPoll, setupPollFast = old, oldFast })
 }
 
@@ -432,13 +434,7 @@ func TestSetup_logDuringSetupAndStopped(t *testing.T) {
 	ctx := t.Context()
 	done := make(chan error, 1)
 	go func() { _, err := r.m.Ensure(context.Background()); done <- err }()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(r.d.fake.JobSpecs()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the job never started")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "the job started", func() bool { return len(r.d.fake.JobSpecs()) > 0 })
 	log, err := r.m.SetupLog(ctx, 0)
 	if err != nil || log.State != apitypes.SandboxStateSetup || len(log.Lines) != 2 ||
 		log.Lines[1].Text != "still going" {
@@ -563,14 +559,21 @@ func TestWaitJob_fastJobNoFullPoll(t *testing.T) {
 	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
 	spec := flowdproto.JobSpec{ID: setupID("demo-b3324e", "trick77/toolkit", 0), Kind: flowdproto.JobSetup,
 		Repo: "trick77/toolkit"}
+	type waited struct {
+		st   flowdproto.JobState
+		err  error
+		took time.Duration
+	}
+	out := make(chan waited, 1)
 	go func() {
-		time.Sleep(20 * time.Millisecond)
-		r.d.fake.FinishJob(spec.ID)
+		t0 := time.Now()
+		st, err := r.m.waitJob(t.Context(), r.d.fake, spec)
+		out <- waited{st, err, time.Since(t0)}
 	}()
-	t0 := time.Now()
-	st, err := r.m.waitJob(t.Context(), r.d.fake, spec)
-	if took := time.Since(t0); err != nil || !st.Done || took >= time.Second || took >= setupPoll {
-		t.Errorf("wait: %+v, %v, took %v", st, err, took)
+	finishWhenStarted(t, r, spec.ID)
+	w := waittest.Recv(t, "waitJob returned", out)
+	if w.err != nil || !w.st.Done || w.took >= 10*time.Second || w.took >= setupPoll {
+		t.Errorf("wait: %+v, %v, took %v", w.st, w.err, w.took)
 	}
 }
 
@@ -826,13 +829,7 @@ func TestBringUp_everyProject(t *testing.T) {
 // waitIdle waits until no operation runs on the sandbox.
 func waitIdle(t *testing.T, m *Manager) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for m.Busy() {
-		if time.Now().After(deadline) {
-			t.Fatal("still busy")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "sandbox idle", func() bool { return !m.Busy() })
 }
 
 // A project made while the sandbox is warm gets its checkouts and its setup scripts without a restart.
@@ -985,13 +982,7 @@ func TestDelete_waitsForTheProjectsSetup(t *testing.T) {
 	r.twoRepoProject(t)
 	r.d.fake.HoldJobs = true
 	r.m.SetupProject(pidTwo)
-	deadline := time.Now().Add(5 * time.Second)
-	for len(r.d.fake.JobSpecs()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the job never started")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "the job started", func() bool { return len(r.d.fake.JobSpecs()) > 0 })
 	rows := func(ctx context.Context) error { return r.ps.Delete(ctx, pidTwo) }
 	if err := r.m.Delete(ctx, pidTwo, rows); code(err) != apitypes.ErrorCodeSandboxBusy {
 		t.Errorf("delete during the project's setup: %v", err)

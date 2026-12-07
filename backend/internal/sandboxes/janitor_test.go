@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/sandbox"
 )
@@ -273,11 +275,7 @@ func bringUp(t *testing.T, r *rig, hook func(flowdproto.API)) {
 	if _, err := r.m.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the Warmed hook never ended")
-	}
+	waittest.Done(t, "the Warmed hook ended", done)
 }
 
 // With the janitor off (BACKEND_JANITOR_HOURS=0) a bring-up calls no janitor; on, it makes the releases call.
@@ -325,11 +323,7 @@ func TestWaitJanitor_waitsForTheBringUpCall(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 	close(release)
-	select {
-	case <-waited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("WaitJanitor never returned")
-	}
+	waittest.Done(t, "WaitJanitor returned", waited)
 	r.d.fake.OnJanitor = nil
 	hook(api) // after shutdown: returns at once, no call
 	if got := r.d.fake.Janitors(); len(got) != 1 {
@@ -349,15 +343,9 @@ func TestRunJanitor(t *testing.T) {
 	if got := r.d.fake.Janitors(); len(got) != 0 {
 		t.Fatalf("off, yet called: %+v", got)
 	}
-	r.m.JanitorEvery, r.m.JanitorDelay = 10*time.Millisecond, time.Millisecond
+	r.m.JanitorEvery, r.m.JanitorDelay = 10*time.Millisecond, 5*time.Millisecond
 	r.m.GoJanitor(ctx)
-	deadline := time.Now().Add(5 * time.Second)
-	for len(r.d.fake.Janitors()) < 4 { // two passes of two calls
-		if time.Now().After(deadline) {
-			t.Fatalf("janitor calls %+v", r.d.fake.Janitors())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "two janitor passes", func() bool { return len(r.d.fake.Janitors()) >= 4 }) // two calls each
 	cancel()
 	r.m.WaitJanitor()
 }
@@ -387,16 +375,11 @@ func TestRunJanitor_retriesDeferredCaches(t *testing.T) {
 		}
 		return flowdproto.JanitorReport{CachesEmptied: []string{"go-mod"}}
 	}
-	r.m.JanitorEvery, r.m.JanitorDelay, r.m.JanitorRetry = time.Hour, time.Millisecond, 5*time.Millisecond
+	r.m.JanitorEvery, r.m.JanitorDelay, r.m.JanitorRetry = time.Hour, 5*time.Millisecond, 5*time.Millisecond
 	r.m.JanitorCacheLimit = 1 << 30
 	r.m.GoJanitor(ctx)
-	deadline := time.Now().Add(5 * time.Second)
-	for len(r.d.fake.Janitors()) < 5 { // the pass's two calls, three retries
-		if time.Now().After(deadline) {
-			t.Fatalf("janitor calls %+v", r.d.fake.Janitors())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	// the pass's two calls, three retries
+	waittest.For(t, "the pass and three retries", func() bool { return len(r.d.fake.Janitors()) >= 5 })
 	time.Sleep(50 * time.Millisecond) // ten retry intervals: none may follow
 	cancel()
 	r.m.WaitJanitor()
