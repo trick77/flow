@@ -131,7 +131,7 @@ func TestProjectDir(t *testing.T) {
 	id := "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d"
 	for name, want := range map[string]string{
 		"Flow Web":                               "flow-web-3b4c5d",
-		"  --Ümlaut & Co.--  ":                   "mlaut-co-3b4c5d",
+		"  --Ümlaut & Co.--  ":                   "uemlaut-co-3b4c5d",
 		"":                                       "project-3b4c5d",
 		"!!!":                                    "project-3b4c5d",
 		"the quick brown fox jumps over the dog": "the-quick-brown-fox-3b4c5d",

@@ -236,10 +236,33 @@ func RepoDir(fullName string) (dir string, ok bool) {
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
-// Slug is a directory name from free text: lower case words joined by dashes, at most limit bytes (cut at a dash
-// where there is one), fallback when nothing is left.
+// latin spells Latin letters with diacritics in ASCII, German umlauts as ae, oe, ue, ß as ss: "überflüssig" slugs to
+// "ueberfluessig", not "berfl-ssig". Lower case only, Slug lowers first. The stdlib has no Unicode decomposition and
+// golang.org/x/text is not a dependency: a table of Latin-1 and Latin Extended-A. Text in decomposed form (a letter,
+// then its combining marks) loses the marks, an umlaut's spelled as above.
+var latin = func() *strings.Replacer {
+	// Pairs earlier in the list win at the same position: the decomposed umlauts before the bare marks.
+	pairs := []string{"a\u0308", "ae", "o\u0308", "oe", "u\u0308", "ue"}
+	for r := rune(0x300); r <= 0x36f; r++ {
+		pairs = append(pairs, string(r), "")
+	}
+	for base, letters := range map[string]string{
+		"a": "àáâãåāăą", "c": "çćĉċč", "d": "ďđð", "e": "èéêëēĕėęě", "g": "ĝğġģ", "h": "ĥħ",
+		"i": "ìíîïĩīĭįı", "j": "ĵ", "k": "ķ", "l": "ĺļľŀł", "n": "ñńņňŉ", "o": "òóôõøōŏő", "r": "ŕŗř",
+		"s": "śŝşšſ", "t": "ţťŧ", "u": "ùúûũūŭůűų", "w": "ŵ", "y": "ýÿŷ", "z": "źżž",
+		"ae": "äæ", "oe": "öœ", "ue": "ü", "ss": "ß", "th": "þ", "ij": "ĳ", "ng": "ŋ",
+	} {
+		for _, r := range letters {
+			pairs = append(pairs, string(r), base)
+		}
+	}
+	return strings.NewReplacer(pairs...)
+}()
+
+// Slug is a directory name from free text: lower case words joined by dashes, Latin letters with diacritics spelled
+// in ASCII (latin), at most limit bytes (cut at a dash where there is one), fallback when nothing is left.
 func Slug(text string, limit int, fallback string) string {
-	s := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(text), "-"), "-")
+	s := strings.Trim(nonSlug.ReplaceAllString(latin.Replace(strings.ToLower(text)), "-"), "-")
 	for len(s) > limit {
 		i := strings.LastIndexByte(s[:limit], '-')
 		if i <= 0 {

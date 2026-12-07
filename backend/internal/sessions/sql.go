@@ -147,6 +147,26 @@ func (s SQL) Children(ctx context.Context, parentID string) ([]Session, error) {
 	return out, rows.Err()
 }
 
+// Branches implements Store.
+func (s SQL) Branches(ctx context.Context, projectID string) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT branch FROM sessions WHERE project_id = ?
+		UNION SELECT w.branch FROM session_worktrees w JOIN sessions s ON s.id = w.session_id WHERE s.project_id = ?`,
+		projectID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var b string
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
 // ByClientID implements Store.
 func (s SQL) ByClientID(ctx context.Context, clientID string) (Session, error) {
 	se, err := scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM sessions WHERE client_id = ?`, clientID))
@@ -232,6 +252,32 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 		}
 	}
 	return affected(res, err, "session "+id)
+}
+
+// SetBranches implements Store.
+func (s SQL) SetBranches(ctx context.Context, id, branch string, byPath map[string]string) (bool, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := store.Format(time.Now())
+	// The guard first, also for a call with nothing on the session row: an archived session keeps its rows.
+	res, err := tx.ExecContext(ctx, `UPDATE sessions SET branch = CASE WHEN ? = '' THEN branch ELSE ? END,
+		updated_at = ? WHERE id = ? AND archived_at IS NULL`, branch, branch, now, id)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	for p, b := range byPath {
+		if _, err := tx.ExecContext(ctx, `UPDATE session_worktrees SET branch = ?, updated_at = ?
+			WHERE session_id = ? AND path = ?`, b, now, id, p); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
 }
 
 // HelperTitle implements Store.

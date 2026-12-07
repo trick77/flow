@@ -377,9 +377,20 @@ against targeted escapes.
   adopts another session's worktrees found there; a claim naming another id leaves everything on disk untouched. It
   can be repeated after a partial run (a worktree or branch already gone counts as removed), and undoes a creation
   that failed halfway: EnsureSession writes the spec before claiming and after every worktree. Branches: on archive
-  a session branch is always deleted, commits of its own or not, pushed or not. A new session meeting a
+  a session branch is always deleted, commits of its own or not, pushed or not. The session's own branch is
+  `flow/<name>` or the one `RenameBranch` renamed it to (the spec's `renamedFrom` is `flow/<name>`); any other branch
+  the spec names is kept. Flow's session spec carries `renamedFrom` too, so a spec flowd lost or set aside rebuilds it. The spec is the agent's file, so `renamedFrom` is its word too: a forged one gets flowd to
+  delete no more than the agent's own git could (a `flow/` branch not checked out elsewhere). A new session meeting a
   leftover branch of its name resets it to the fresh base when it has no commits of its own, and is refused when it
   has some. Session ids that are no `layout.ValidName` are refused before they become paths.
+- **Branch rename:** `POST /v1/sessions/{id}/branch` `{from, to}` renames the local branch in each worktree of the
+  session whose HEAD is on `from`, when `from` is the session's own, has no upstream and no `origin/<from>` (never
+  pushed: a pull request or the owner may use a pushed name); `to` taken (a local branch or `origin/<to>`) goes to `to-2` … `to-9`, then stays; a candidate that is `from` itself is already right and stops it. `git
+  branch -m` (never `-M`) under the checkout's lock, the spec written after each, all under the unit's lock. Name,
+  claim and directories never change. A running host logs `worktree.added` again with the new branch (its command id
+  carries the branch); a stopped one gets it at its next start, which announces every spec worktree whose logged
+  branch differs. The answer lists each worktree's branch, renamed or not. A flowd without the route is 404:
+  `ErrUnsupported`, the branch stays.
 - **host.shutdown** without `whenIdle` during a turn: the host tells the agent to stop and writes the turn's end as
   `interrupted` itself (with the shutdown's command id), then stops once the command's reply is written. flowd's
   session stop (`DELETE /v1/sessions/{id}`, reason `stop`, or `archive` with remove) sends it before stopping the
@@ -1275,8 +1286,18 @@ derived), and name, branch and worktree directories are made from it at creation
 start; `internal/helper` over llmwire, never Anthropic) Flow then asks it once in the background for a
 short title from the message's first 2000 characters (20 s, no retry); the answer passes the owner's title rule and
 replaces the title only while `title_source` is still derived, in the UPDATE's own guard (an owner's rename in the
-meantime wins), published as `session.updated`. Name, branch and directories are not renamed: the host, the
-worktrees and maybe a pushed branch use them by then. Failure or no helper model: the derived title stays, creation never
+meantime wins), published as `session.updated`. Name and directories are not renamed: the host, the claim and the
+agent's working directory use them by then. The branch is: once the helper's title is stored, and only while the
+sandbox runs (a title starts nothing) and no turn runs (a commit racing `git branch -m` could bring the old ref
+back, an agent told the branch may push the old name; a running turn's end does it once no queued turn started within 3 s, a wait kept in memory only and dropped when a
+sandbox stop cuts the turn off),
+Flow asks flowd to rename `flow/<name>` to `flow/<slug of the title>` (or its first suffix no other session of the
+project is on) (Branch
+rename above) and stores the branches flowd answers on the worktree rows, on the session when all worktrees agree,
+published again; a store that failed after flowd renamed is caught up from flowd's worktrees at the next host
+start (a `renamedFrom` of `flow/<name>`). A stopped sandbox, a pushed branch, a flowd failure or a title with nothing Latin to slug keep
+`flow/<name>`; the title stands either way. A later session's name skips one whose `flow/<name>` a rename took. Slugs spell umlauts and ß out (ae, oe, ue, ss) and drop other Latin
+diacritics, so "überflüssig" is `ueberfluessig`, not `berfl-ssig`. Failure or no helper model: the derived title stays, creation never
 waits. While the call runs the session is `title_pending` (`titlePending` in its summary): browsers show a placeholder
 instead of the derived line, which stays the fallback in `title` and in every server text (notifications, recap
 input). The helper's title, its failure, an unusable answer, an archive or an owner's rename end it, each published;

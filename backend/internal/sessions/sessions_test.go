@@ -1188,8 +1188,15 @@ func TestBeforeHost_skipsAnUnreachableFlowd(t *testing.T) {
 
 func TestSlug(t *testing.T) {
 	for in, want := range map[string]string{"": "session", "Fix: the flaky test!": "fix-the-flaky-test",
-		strings.Repeat("word ", 20): "word-word-word-word-word-word-word-word",
-		strings.Repeat("x", 50):     strings.Repeat("x", 40)} {
+		strings.Repeat("word ", 20):                  "word-word-word-word-word-word-word-word",
+		strings.Repeat("x", 50):                      strings.Repeat("x", 40),
+		"Der Branchname im Sidebar ist überflüssig":  "der-branchname-im-sidebar-ist",
+		"Überflüssige Grösse, Straße":                "ueberfluessige-groesse-strasse",
+		"ÄÖÜ äöü":                                    "aeoeue-aeoeue",
+		"Café crème à la façon Łódź":                 "cafe-creme-a-la-facon-lodz",
+		"Ein sehr langer Titel über Schlüsselwörter": "ein-sehr-langer-titel-ueber",
+		"日本語":                                 "session",
+		"U\u0308berflu\u0308ssig, cafe\u0301": "ueberfluessig-cafe"} {
 		if got := Slug(in); got != want {
 			t.Errorf("Slug(%q) = %q", in, got)
 		}

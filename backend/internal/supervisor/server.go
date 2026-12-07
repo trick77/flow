@@ -114,6 +114,14 @@ func (s *Supervisor) Handler(token string) http.Handler {
 		reply(w, struct{}{}, s.DropPreviewLog(r.Context(), r.PathValue("id")))
 	})
 	mux.HandleFunc(flowdproto.RouteTaskOutput, s.taskOutputRoute)
+	mux.HandleFunc(flowdproto.RouteBranchRename, func(w http.ResponseWriter, r *http.Request) {
+		var in flowdproto.BranchRename
+		if !decode(w, r, &in) {
+			return
+		}
+		out, err := s.RenameBranch(r.Context(), r.PathValue("id"), in)
+		reply(w, out, err)
+	})
 	mux.HandleFunc(flowdproto.RouteJournal, s.journalRoute)
 	ports := &portCache{scan: s.Ports, now: time.Now, log: s.o.Log}
 	mux.HandleFunc(flowdproto.RoutePorts, ports.route)

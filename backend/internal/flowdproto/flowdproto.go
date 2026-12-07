@@ -77,6 +77,7 @@ const (
 	RouteAttachmentGet  = "GET /v1/sessions/{id}/attachments/{attachment}"
 	RouteSessionLogDrop = "DELETE /v1/sessions/{id}/log"
 	RouteTaskOutput     = "GET /v1/sessions/{id}/tasks/{task}/output"
+	RouteBranchRename   = "POST /v1/sessions/{id}/branch"
 )
 
 // Errors, as the HTTP client maps flowd's error codes; test with errors.Is.
@@ -283,19 +284,43 @@ type Limits struct {
 }
 
 // WorktreeSpec asks for a worktree of Repo on Branch, cut from BaseRef (origin/<default branch>) after a fetch.
+// RenamedFrom is the branch flowd made it on (flow/<name>) once RenameBranch renamed it to Branch, "" before: a
+// spec flowd lost or set aside rebuilds the worktree's ownership from it, or an archive would keep the renamed
+// branch as another's.
 type WorktreeSpec struct {
-	Repo    string `json:"repo"`
-	Branch  string `json:"branch"`
-	BaseRef string `json:"baseRef"`
+	Repo        string `json:"repo"`
+	Branch      string `json:"branch"`
+	BaseRef     string `json:"baseRef"`
+	RenamedFrom string `json:"renamedFrom,omitempty"`
 }
 
-// WorktreeState is a created worktree.
+// WorktreeState is a created worktree. RenamedFrom is the branch flowd made the worktree on (flow/<name>) once
+// RenameBranch renamed it to Branch; "" while it was never renamed.
 type WorktreeState struct {
-	Repo    string `json:"repo"`
-	Branch  string `json:"branch"`
-	Path    string `json:"path"`
-	BaseRef string `json:"baseRef"`
-	BaseSHA string `json:"baseSha"`
+	Repo        string `json:"repo"`
+	Branch      string `json:"branch"`
+	Path        string `json:"path"`
+	BaseRef     string `json:"baseRef"`
+	BaseSHA     string `json:"baseSha"`
+	RenamedFrom string `json:"renamedFrom,omitempty"`
+}
+
+// BranchRename asks flowd to rename a session's branch From to To in its worktrees (API.RenameBranch).
+type BranchRename struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// BranchRenamed is the branch each worktree of the session is on after a RenameBranch, renamed or not.
+type BranchRenamed struct {
+	Worktrees []WorktreeBranch `json:"worktrees"`
+}
+
+// WorktreeBranch is a worktree's branch; Path as in WorktreeState.
+type WorktreeBranch struct {
+	Repo   string `json:"repo"`
+	Path   string `json:"path"`
+	Branch string `json:"branch"`
 }
 
 // SessionSpec asks flowd to make sure a session's host unit runs. Idempotent: a running host with the same ID is
@@ -913,6 +938,12 @@ type API interface {
 	// a task id the session's provider never makes, ErrNotFound for a task without output, ErrNotImplemented when the
 	// session's host cannot answer it. On the wire: GET ?offset= (none for the end).
 	TaskOutput(ctx context.Context, sessionID, taskID string, offset int64) (TaskOutput, error)
+	// RenameBranch renames the session's local branch From to To in each worktree whose HEAD is on From, From is the
+	// branch flowd made there, has no upstream and no branch of that name on origin; To taken is To-2, To-3 and so
+	// on, a few times. Any other worktree keeps its branch. The session's name and directories never change. Never
+	// starts a host; a running one logs worktree.added with the new branch. ErrNotFound for a session without a spec.
+	// On the wire: POST /v1/sessions/{id}/branch.
+	RenameBranch(ctx context.Context, sessionID string, r BranchRename) (BranchRenamed, error)
 }
 
 // Endpoint is where and how Flow reaches the sandbox's flowd.
