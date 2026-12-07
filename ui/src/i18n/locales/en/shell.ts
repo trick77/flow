@@ -67,12 +67,11 @@ export const shell = {
   projects: "Projects",
   settings: "Settings",
   backToSession: "Back to session",
-  // Archiving the open session from its header.
+  // The confirm of an archive that would lose work.
   archive: "Archive session",
   confirmArchive:
     "Archive “{{title}}”? Its worktrees, branches and agent state are deleted, uncommitted, unpushed and ignored files included. The conversation and its attachments are deleted too; only its recap, if it has one, stays in Archived sessions.",
   confirmArchiveAction: "Archive",
-  archiving: "Archiving…",
   checkingArchive: "Checking for unsaved work…",
   // What the archive would lose, one line per repository, then the session
   // folder; or why nothing could be checked.
@@ -87,7 +86,6 @@ export const shell = {
     "The sandbox is stopped: unsaved work in it can't be checked and is deleted.",
   archiveIgnored:
     "Ignored files (.env, build output) are not checked and are deleted too.",
-  archiveCheckFailed: "Could not check what archiving would delete.",
   cancel: "Cancel",
   // In place of a session's history while its sandbox does not run.
   sandboxStopped:

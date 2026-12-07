@@ -15,7 +15,7 @@ export interface ArchiveAsk {
 }
 
 // needsConfirm: the archive would lose work, or nobody could check.
-export function needsConfirm(check: ArchiveCheck | null): boolean {
+function needsConfirm(check: ArchiveCheck | null): boolean {
   return (
     check === null ||
     !check.reachable ||
@@ -26,7 +26,7 @@ export function needsConfirm(check: ArchiveCheck | null): boolean {
 
 // wouldLose reads a refusal of an archive that was not confirmed: what it
 // would lose (null: not checked), or undefined for any other failure.
-export function wouldLose(err: unknown): ArchiveCheck | null | undefined {
+function wouldLose(err: unknown): ArchiveCheck | null | undefined {
   if (!(err instanceof ApiError) || err.code !== "work_would_be_lost") {
     return undefined;
   }

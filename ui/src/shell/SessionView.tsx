@@ -10,7 +10,6 @@ import {
 import { useTranslation } from "react-i18next";
 
 import {
-  archiveSession,
   errorCode,
   getSession,
   sandboxBusy,
@@ -19,7 +18,6 @@ import {
   updateSession,
   type EventSourceCtor,
 } from "../api";
-import { checkArchive } from "../api/client";
 import type {
   AgentCatalog,
   ArchiveCheck,
@@ -51,7 +49,6 @@ import {
 import { useColdRequests } from "../preview/PreviewButton";
 import { PreviewRequestsDialog } from "../preview/PreviewRequests";
 import type { SessionPatch } from "../sidebar";
-import { needsConfirm, wouldLose } from "../sidebar/useSessionActions";
 import {
   TerminalDrawer,
   TerminalToggle,
@@ -185,28 +182,17 @@ function ArchiveLoss({ check }: { check: ArchiveCheck | null }) {
   );
 }
 
-// ArchiveFailure is a refused archive: what it would lose (null: not
-// checked) and the error, null when the refusal named a loss.
-export interface ArchiveFailure {
-  check: ArchiveCheck | null;
-  code: ErrorCode | null;
-}
-
 // ArchiveConfirm asks before an archive that would lose work: what it
-// would lose (check), a failure of the last try, Archive and Cancel. A
+// would lose (check), Archive and Cancel. A
 // session view that cannot render shows it too, so the session can still go.
 export function ArchiveConfirm({
   title,
   check,
-  failed = null,
-  archiving = false,
   onConfirm,
   onCancel,
 }: {
   title: string;
   check: ArchiveCheck | null;
-  failed?: ErrorCode | null;
-  archiving?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -219,26 +205,11 @@ export function ArchiveConfirm({
     >
       {t("confirmArchive", { title })}
       <ArchiveLoss check={check} />
-      {failed && (
-        <p className="hdr-confirm-err" role="alert">
-          {t(failed, { ns: "errors" })}
-        </p>
-      )}
       <div className="row-inline">
-        <button
-          type="button"
-          className="btn sm danger"
-          disabled={archiving}
-          onClick={onConfirm}
-        >
-          {archiving ? t("archiving") : t("confirmArchiveAction")}
+        <button type="button" className="btn sm danger" onClick={onConfirm}>
+          {t("confirmArchiveAction")}
         </button>
-        <button
-          type="button"
-          className="btn sm ghost"
-          disabled={archiving}
-          onClick={onCancel}
-        >
+        <button type="button" className="btn sm ghost" onClick={onCancel}>
           {t("cancel")}
         </button>
       </div>
@@ -246,11 +217,11 @@ export function ArchiveConfirm({
   );
 }
 
-// MoreMenu holds the diff panel toggle, the plan toggle (disabled while the
-// session has no plan), the Preview list (while there is
-// something to open: previews) and Archive on phones (COMPACT), so the
-// session title keeps its room in the header. Choosing an item closes the
-// menu and puts the focus back on its button; Up and Down move, Escape
+// MoreMenu holds, on phones (COMPACT), the diff panel toggle, the plan
+// toggle (disabled while the session has no plan) and the Preview list
+// (while there is something to open: previews), so the session title keeps
+// its room in the header. Choosing an item closes the menu and puts the
+// focus back on its button; Up and Down move, Escape
 // closes. Preview opens its list under the same button. While the sandbox
 // does not run, a preview log with requests puts Requests there instead.
 function MoreMenu({
@@ -260,7 +231,6 @@ function MoreMenu({
   planOpen,
   hasPlan,
   onTogglePlan,
-  onArchive,
   sessionId,
   previewsOn,
   coldOn,
@@ -272,7 +242,6 @@ function MoreMenu({
   planOpen: boolean;
   hasPlan: boolean;
   onTogglePlan: () => void;
-  onArchive: () => void;
   sessionId: string;
   // previewsOn: the session's ports are read (shared poll).
   previewsOn: boolean;
@@ -384,15 +353,6 @@ function MoreMenu({
               </span>
             </button>
           )}
-          <button
-            type="button"
-            className="opt"
-            role="menuitem"
-            onClick={() => choose(onArchive)}
-          >
-            <Icon name="archive" />
-            <span className="grow">{t("archive")}</span>
-          </button>
         </div>
       )}
     </div>
@@ -728,11 +688,6 @@ export function SessionView({
   onStatus,
   onSeen,
   onUpdated,
-  onArchived,
-  onArchiving,
-  onArchiveFailed,
-  archiveFailure,
-  onArchiveFailureTaken,
   archiveAsk,
   onConfirmArchive,
   onCancelArchive,
@@ -777,17 +732,6 @@ export function SessionView({
   WebSocket?: WebSocketCtor;
   createEmulator?: EmulatorFactory;
   onStatus?: (status: SessionStatus) => void;
-  // onArchived is told once the session is archived (or found gone).
-  onArchived?: (sessionId: string) => void;
-  // onArchiving is told when the header's archive is sent, onArchiveFailed
-  // when the server refused it (what it would lose, or the error): the
-  // view may be hidden or gone meanwhile. archiveFailure is such a refusal
-  // for a view mounted again since, shown as its own would be;
-  // onArchiveFailureTaken is told once it is taken.
-  onArchiving?: (session: SessionSummary) => void;
-  onArchiveFailed?: (sessionId: string, failure: ArchiveFailure) => void;
-  archiveFailure?: ArchiveFailure;
-  onArchiveFailureTaken?: () => void;
   // hidden keeps the view mounted while a page shows: the composer's draft,
   // the terminal and the stream stay as they are.
   hidden?: boolean;
@@ -836,10 +780,6 @@ export function SessionView({
     trackSend(session.id, e, outcome, running);
   // A send that failed while its composer was gone, for this one to take.
   const failedSend = sends.list.find((s) => s.failed !== undefined);
-  const archived = () => {
-    forgetSends(session.id);
-    onArchived?.(session.id);
-  };
   useMarkSeen({
     sessionId: session.id,
     // With the sandbox down the stream delivers nothing: the row's mirrored
@@ -854,13 +794,12 @@ export function SessionView({
   const composerInput = useRef<HTMLTextAreaElement>(null);
   // A rename under way shows at once; a refusal puts the old title back.
   const [renaming, setRenaming] = useState<string | null>(null);
-  // A rename and an archive check each hold one notice slot: another try
-  // takes the old failure down. They go with the view, and so does the
-  // slot the session's preview opens share (its header button, timeline
-  // cards and links, the review panel).
+  // A rename holds one notice slot: another try takes the old failure
+  // down. It goes with the view, and so does the slot the session's preview
+  // opens share (its header button, timeline cards and links, the review
+  // panel).
   const renameSlot = `session-rename-${session.id}`;
-  const archiveCheckSlot = `session-archive-check-${session.id}`;
-  useOwnedSlots(renameSlot, archiveCheckSlot, `preview-open-${session.id}`);
+  useOwnedSlots(renameSlot, `preview-open-${session.id}`);
   const rename = (title: string) => {
     clear(renameSlot);
     setRenaming(title);
@@ -881,92 +820,8 @@ export function SessionView({
     );
   };
   const [terminalOpen, setTerminalOpen] = useState(false);
-  // The header's archive: asked here only when it would lose work (ask
-  // holds what), sent at once otherwise.
-  const [ask, setAsk] = useState<{ check: ArchiveCheck | null } | null>(() =>
-    archiveFailure ? { check: archiveFailure.check } : null,
-  );
-  const [checking, setChecking] = useState(false);
-  const [archiving, setArchiving] = useState(false);
-  const [failed, setFailed] = useState<ErrorCode | null>(
-    () => archiveFailure?.code ?? null,
-  );
-  useEffect(() => {
-    if (archiveFailure) onArchiveFailureTaken?.();
-  }, [archiveFailure, onArchiveFailureTaken]);
-  // onScreen: mounted and not hidden. An archive whose check answers after
-  // the owner went elsewhere is sent without taking the owner along.
-  const onScreen = useRef(false);
-  useEffect(() => {
-    onScreen.current = !hidden;
-    return () => {
-      onScreen.current = false;
-    };
-  }, [hidden]);
-  const asking = ask !== null || archiveAsk !== undefined;
-  const shownCheck = ask !== null ? ask.check : (archiveAsk ?? null);
-  // archive sends the archive; drop confirms the loss shown. A refusal that
-  // names a loss (the agent wrote since the check) asks with it.
-  const archive = (drop: boolean, check: ArchiveCheck | null) => {
-    setArchiving(true);
-    setFailed(null);
-    if (onScreen.current) onArchiving?.(session);
-    archiveSession(session.id, drop).then(archived, (err: unknown) => {
-      const code = errorCode(err);
-      if (code === "not_found") {
-        archived();
-        return;
-      }
-      setArchiving(false);
-      const lose = wouldLose(err);
-      const failure: ArchiveFailure =
-        lose !== undefined ? { check: lose, code: null } : { check, code };
-      setAsk({ check: failure.check });
-      setFailed(failure.code);
-      onArchiveFailed?.(session.id, failure);
-    });
-  };
-  const toggleAsking = () => {
-    if (archiving) return;
-    setFailed(null);
-    if (asking) {
-      setAsk(null);
-      if (archiveAsk !== undefined) onCancelArchive?.();
-      return;
-    }
-    clear(archiveCheckSlot);
-    setChecking(true);
-    checkArchive(session.id).then(
-      (check) => {
-        setChecking(false);
-        if (needsConfirm(check)) setAsk({ check });
-        else archive(false, check);
-      },
-      // A failed check is an error, not a stopped sandbox: nothing is
-      // archived.
-      (err: unknown) => {
-        setChecking(false);
-        show(archiveCheckSlot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: `${t("archiveCheckFailed")} ${t(errorCode(err), { ns: "errors" })}`,
-          icon: "alert",
-          error: true,
-        });
-      },
-    );
-  };
-  const confirmArchive = () => {
-    if (ask === null) {
-      onConfirmArchive?.();
-      return;
-    }
-    archive(needsConfirm(ask.check), ask.check);
-  };
-  const cancelArchive = () => {
-    setFailed(null);
-    if (ask !== null) setAsk(null);
-    else onCancelArchive?.();
-  };
+  // An archive from the sidebar that would lose work asks here.
+  const asking = archiveAsk !== undefined;
   const tab = useMemo(
     () => ({
       key: `${session.id}-1`,
@@ -1071,7 +926,6 @@ export function SessionView({
                     planOpen={planOpen}
                     hasPlan={plan !== undefined}
                     onTogglePlan={togglePlan}
-                    onArchive={toggleAsking}
                     sessionId={session.id}
                     previewsOn={previewsOn}
                     coldOn={!warm && !hidden}
@@ -1110,18 +964,6 @@ export function SessionView({
                     >
                       <Icon name="panelRight" />
                     </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-label={t("archive")}
-                      title={t("archive")}
-                      aria-expanded={asking}
-                      aria-busy={checking || undefined}
-                      disabled={checking || archiving}
-                      onClick={toggleAsking}
-                    >
-                      <Icon name="archive" />
-                    </button>
                   </>
                 )}
               </>
@@ -1134,14 +976,12 @@ export function SessionView({
             session={session}
             pinned={Boolean(downState)}
           />
-          {asking && (
+          {asking && onConfirmArchive && onCancelArchive && (
             <ArchiveConfirm
               title={session.title}
-              check={shownCheck}
-              failed={failed}
-              archiving={archiving}
-              onConfirm={confirmArchive}
-              onCancel={cancelArchive}
+              check={archiveAsk}
+              onConfirm={onConfirmArchive}
+              onCancel={onCancelArchive}
             />
           )}
           <div className="center-body">
@@ -1272,7 +1112,7 @@ const noTasks: readonly BackgroundTask[] = [];
 
 // OVERLAY: up to this width the review panel lies over the session.
 const OVERLAY = "(max-width: 1180px)";
-// COMPACT: phones, where the diff panel toggle and Archive share one menu
+// COMPACT: phones, where the diff panel and plan toggles share one menu
 // (shell.css hides the sandbox and repos chips at the same width).
 const COMPACT = "(max-width: 420px)";
 

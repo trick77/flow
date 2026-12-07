@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, sendMessage, type EventSourceCtor } from "./api";
-import type { Session, SessionStatus, SessionSummary } from "./api/types.gen";
+import type { Session, SessionStatus } from "./api/types.gen";
 import { NewSession, useKnownCatalog } from "./composer";
 import {
   uploadAll,
@@ -34,12 +34,7 @@ import {
 import { SIDEBAR_ID } from "./shell/drawer";
 import { pathForRoute, routeFromLocation, routeFromPath } from "./shell/route";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
-import {
-  ArchiveConfirm,
-  forgetSends,
-  type ArchiveFailure,
-  type Echo,
-} from "./shell/SessionView";
+import { ArchiveConfirm, forgetSends, type Echo } from "./shell/SessionView";
 import {
   orderSessions,
   Sidebar,
@@ -79,14 +74,30 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     reload,
     reads,
   } = useSessions(EventSource);
-  // Every answer the lists take: an archived session's sends go with it,
-  // whether its own view or a row archived it.
+  // First messages with images whose upload or send failed, by session:
+  // the session's composer loads each into its box, whenever it shows.
+  const [drafts, setDrafts] = useState<Readonly<Record<string, FailedDraft>>>(
+    {},
+  );
+  const dropDraft = useCallback((id: string) => {
+    setDrafts((d) => {
+      if (!(id in d)) return d;
+      const next = { ...d };
+      delete next[id];
+      return next;
+    });
+  }, []);
+  // Every answer the lists take: an archived session's sends and failed
+  // first message go with it.
   const apply = useCallback(
     (e: Parameters<typeof applyList>[0]) => {
-      if (e.kind === "session.removed" && e.sessionId) forgetSends(e.sessionId);
+      if (e.kind === "session.removed" && e.sessionId) {
+        forgetSends(e.sessionId);
+        dropDraft(e.sessionId);
+      }
       applyList(e);
     },
-    [applyList],
+    [applyList, dropDraft],
   );
   // The Log row's dot: a warning or error the owner has not seen.
   const logDot = useLogDot(logAlertId);
@@ -123,19 +134,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const [newFor, setNewFor] = useState<{ projectId: string; seq: number }>();
   // The first message of the session started last, as sent.
   const [echoFor, setEchoFor] = useState<{ sessionId: string; echo: Echo }>();
-  // First messages with images whose upload or send failed, by session:
-  // the session's composer loads each into its box, whenever it shows.
-  const [drafts, setDrafts] = useState<Readonly<Record<string, FailedDraft>>>(
-    {},
-  );
-  const dropDraft = useCallback((id: string) => {
-    setDrafts((d) => {
-      if (!(id in d)) return d;
-      const next = { ...d };
-      delete next[id];
-      return next;
-    });
-  }, []);
   // The client ids of first messages being sent or sent: a start retried
   // under the same client id (its answer lost) never sends twice.
   const firstSends = useRef(new Set<string>());
@@ -383,16 +381,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     () => [...sessions, ...hidden].map((s) => s.id),
     [sessions, hidden],
   );
-  // The session whose header archive is on its way: no way back to it, Back
-  // onto its address included.
-  const [archiving, setArchiving] = useState<string>();
-  const targetIds = useMemo(
-    () =>
-      archiving === undefined
-        ? sessionIds
-        : sessionIds.filter((id) => id !== archiving),
-    [sessionIds, archiving],
-  );
   const onTargetSession = useCallback(
     (id: string) => {
       onSelect(id);
@@ -417,7 +405,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   }, []);
   const { pending, cancel } = useNavigateTarget({
     loaded,
-    sessionIds: targetIds,
+    sessionIds,
     reads,
     onSession: onTargetSession,
     onView: onTargetView,
@@ -488,68 +476,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     [apply, onSelect, sendFirst],
   );
 
-  // The header's archive opens New session on the session's project at
-  // once, its row gone, while the server stops and removes it. A refusal
-  // brings it back with what the server said, wherever the owner went.
-  // Every session that can still be brought back, for a refusal that
-  // answers late (its callback is the one from when it was sent).
-  const known = useRef(sessionIds);
-  useEffect(() => {
-    known.current = sessionIds;
-  });
-  // Set by a header archive: its session's address is no way back either,
-  // the move to New session replaces it.
-  const archivedAway = useRef(false);
-  const onArchiving = useCallback(
-    (s: SessionSummary) => {
-      archivedAway.current = true;
-      hide(s.id);
-      setArchiving(s.id);
-      setNewFor((f) => ({ projectId: s.projectId, seq: (f?.seq ?? 0) + 1 }));
-      setNewOpened(true);
-      setView("new");
-    },
-    [hide],
-  );
-  const [archiveFailure, setArchiveFailure] = useState<{
-    sessionId: string;
-    failure: ArchiveFailure;
-  }>();
-  const onArchiveFailed = useCallback(
-    (id: string, failure: ArchiveFailure) => {
-      setArchiving((a) => (a === id ? undefined : a));
-      unhide(id);
-      // Gone meanwhile (archived after all, or removed elsewhere): nothing
-      // to bring back.
-      if (!known.current.includes(id)) return;
-      setArchiveFailure({ sessionId: id, failure });
-      setEchoFor((e) =>
-        e === undefined || e.sessionId === id ? e : undefined,
-      );
-      setPicked(id);
-      setView("session");
-      setDrawerOpen(false);
-    },
-    [unhide],
-  );
-  // Not taken by a view (none rendered) and the owner moved on: it must
-  // not ask unasked when the session opens again later.
-  if (archiveFailure && archiveFailure.sessionId !== picked) {
-    setArchiveFailure(undefined);
-  }
-  const onArchiveFailureTaken = useCallback(
-    () => setArchiveFailure(undefined),
-    [],
-  );
-  const onArchived = useCallback(
-    (id: string) => {
-      setArchiving((a) => (a === id ? undefined : a));
-      apply({ kind: "session.removed", sessionId: id });
-      dropDraft(id);
-    },
-    [apply, dropDraft],
-  );
-
   // The address names what shows, so a reload, Back and a copied link lead
   // back to it. Not while a target from the address waits: it is what the
   // address asks for. An address that names nothing live (no route, a
@@ -562,8 +488,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     // No lists applied yet (a failed first load reports loaded, with none):
     // the address's session may still come, "/" must not overwrite it.
     if (view === "session" && !selectedId && reads === 0) return;
-    const replace = archivedAway.current;
-    archivedAway.current = false;
     const want =
       view === "session"
         ? selectedId
@@ -582,15 +506,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         ? here !== "/" || shownBefore !== "/"
         : location.search !== "" ||
           pathForRoute(route) !== location.pathname ||
-          (route.view === "session" && !targetIds.includes(route.id));
-    if (dead || replace) history.replaceState(history.state, "", want);
+          (route.view === "session" && !sessionIds.includes(route.id));
+    if (dead) history.replaceState(history.state, "", want);
     else history.pushState(null, "", want);
-  }, [view, selectedId, loaded, pending, previewPending, targetIds, reads]);
+  }, [view, selectedId, loaded, pending, previewPending, sessionIds, reads]);
 
-  const back =
-    selected && selected.id !== archiving
-      ? () => navigate("session")
-      : undefined;
+  const back = selected ? () => navigate("session") : undefined;
   const project = projects.find((p) => p.id === selected?.projectId);
   // Open sessions per project, for the Projects page's refusal of a delete.
   const openSessions = useMemo(() => {
@@ -759,15 +680,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                   onStatus={onStatus}
                   onSeen={onSeen}
                   onUpdated={onUpdated}
-                  onArchived={onArchived}
-                  onArchiving={onArchiving}
-                  onArchiveFailed={onArchiveFailed}
-                  archiveFailure={
-                    archiveFailure?.sessionId === selected.id
-                      ? archiveFailure.failure
-                      : undefined
-                  }
-                  onArchiveFailureTaken={onArchiveFailureTaken}
                   archiveAsk={
                     actions.asking?.sessionId === selected.id
                       ? actions.asking.check
