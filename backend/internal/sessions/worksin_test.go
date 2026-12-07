@@ -1,0 +1,415 @@
+package sessions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/sandboxes"
+)
+
+// leadRig is a rig with a session of the composition, past its plan (mode auto); nothing runs beside it.
+func leadRig(t *testing.T, composition string) (*rig, Session) {
+	t.Helper()
+	r := newRig(t)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1","r2"],"provider":"claude","claudeAuth":"api_key","model":"`+
+		composition+`","mode":"auto","title":"lead"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if err := r.svc.Store.ApplyMirror(t.Context(), s.Summary.ID, Mirror{Mode: "auto"}); err != nil {
+		t.Fatal(err)
+	}
+	return r, row(t, r, s.Summary.ID)
+}
+
+// worker starts an implementer session of lead's.
+func worker(t *testing.T, r *rig, reqID string, lead Session) Session {
+	t.Helper()
+	got, err := r.svc.childCreate(t.Context(), reqID, lead, flowdproto.ChildCreate{Title: "Build " + reqID, Prompt: "do it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row(t, r, got.Session)
+}
+
+// failsWith checks err is an API error with code.
+func failsWith(t *testing.T, what string, err error, code apitypes.ErrorCode) {
+	t.Helper()
+	var ae *apitypes.Error
+	if !errors.As(err, &ae) || ae.Code != code {
+		t.Errorf("%s: %v, want %s", what, err, code)
+	}
+}
+
+// Either composition's id makes an orchestrator in plan on the composition's model, with the id on the row and in the
+// API; the spec names it and only the roles that are subagents. A standard session has none of it.
+func TestComposition_createAndSpec(t *testing.T) {
+	explore := flowdproto.AgentSpec{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium}
+	for _, tc := range []struct {
+		model, composition, role, runs, mode string
+		agents                               []flowdproto.AgentSpec
+	}{
+		{"orchestrated", "orchestrated", "orchestrator", "claude-fable-5-2", "plan", []flowdproto.AgentSpec{explore,
+			{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortMedium}}},
+		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "claude-fable-5-2", "plan",
+			[]flowdproto.AgentSpec{explore}},
+		{"m", "", "standard", "m", "ask", nil},
+	} {
+		r := newRig(t)
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"`+tc.model+
+			`","mode":"ask","title":"t"}`)
+		var s apitypes.Session
+		_ = json.Unmarshal(w.Body.Bytes(), &s)
+		if w.Code != http.StatusCreated || s.Composition != tc.composition || s.Summary.Composition != tc.composition ||
+			s.WorksIn != "" || s.Summary.WorksIn != "" {
+			t.Fatalf("%s: %d %s", tc.model, w.Code, w.Body)
+		}
+		se := row(t, r, s.Summary.ID)
+		if se.Composition != tc.composition || se.Role != tc.role || se.Model != tc.runs || se.Mode != tc.mode {
+			t.Errorf("%s: row %+v", tc.model, se)
+		}
+		sp, ok := r.sb.api.Spec(se.ID)
+		if !ok || sp.Composition != tc.composition || sp.WorkIn != "" || !slices.Equal(sp.Agents, tc.agents) {
+			t.Errorf("%s: spec %+v", tc.model, sp)
+		}
+	}
+	// An orchestrator's row without an id runs the orchestrated composition.
+	if c, ok := rowComposition(Session{Role: "orchestrator"}); !ok || c.ID != apitypes.Orchestrated {
+		t.Errorf("row without an id: %+v %v", c, ok)
+	}
+}
+
+// A composition's id in an update: the session's own is no change, any other one a conflict on the model.
+func TestUpdate_compositions(t *testing.T) {
+	for _, tc := range []struct {
+		runs, sends string
+		code        int
+	}{
+		{"orchestrated", "orchestrated", http.StatusOK},
+		{"orchestrated", "orchestrated-opencode", http.StatusConflict},
+		{"orchestrated-opencode", "orchestrated-opencode", http.StatusOK},
+		{"orchestrated-opencode", "orchestrated", http.StatusConflict},
+		{"m", "orchestrated-opencode", http.StatusConflict},
+	} {
+		r, se := leadRig(t, tc.runs)
+		w := patch(t, r, se.ID, `{"model":"`+tc.sends+`"}`)
+		if w.Code != tc.code || tc.code == http.StatusConflict && !strings.Contains(w.Body.String(), `"field":"model"`) {
+			t.Errorf("%s gets %s: %d %s", tc.runs, tc.sends, w.Code, w.Body)
+		}
+		if got := settingsOf(t, r, se.ID); len(got) != 0 {
+			t.Errorf("%s gets %s: session.settings %+v", tc.runs, tc.sends, got)
+		}
+	}
+}
+
+// An implementer session runs on the composition's provider and model without Claude credentials, works in the
+// orchestrator's worktrees and has none of its own; its parent is told its own repositories.
+func TestChildCreate_worksIn(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	got, err := r.svc.childCreate(t.Context(), "c1", lead, flowdproto.ChildCreate{Title: "Build it", Prompt: "do it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Repos, []string{"trick77/toolkit", "trick77/ship"}) || got.Mode != event.PermissionModeAuto {
+		t.Errorf("info %+v", got)
+	}
+	c := row(t, r, got.Session)
+	if c.Provider != "opencode" || c.Model != defaultModel(apitypes.ProviderOpencode) || c.ClaudeAuth != "" ||
+		c.Effort != "default" || c.Role != "standard" || c.Composition != "" || c.Mode != "auto" || c.ModeCap != "auto" ||
+		c.ParentID == nil || *c.ParentID != lead.ID || c.WorksIn == nil || *c.WorksIn != lead.ID {
+		t.Errorf("row %+v", c)
+	}
+	if wts, err := r.svc.Store.Worktrees(t.Context(), c.ID); err != nil || len(wts) != 0 {
+		t.Errorf("worktrees %+v, %v", wts, err)
+	}
+	sp, ok := r.sb.api.Spec(c.ID)
+	if !ok || sp.WorkIn != lead.ID || sp.Composition != "" || sp.Agents != nil || len(sp.Worktrees) != 0 {
+		t.Errorf("spec %+v", sp)
+	}
+	// The same request again answers the same session.
+	if again, err := r.svc.childCreate(t.Context(), "c1", lead, flowdproto.ChildCreate{Title: "x", Prompt: "y"}); err != nil ||
+		again.Session != c.ID {
+		t.Errorf("again %+v, %v", again, err)
+	}
+	// A stopped host starts again, as a resume: it cuts no worktree a fresh fetch would be for.
+	resumes := recordResumes(r.svc)
+	if err := r.sb.api.StopSession(t.Context(), c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Host(t.Context(), c.ID); err != nil || !slices.Equal(resumes(), []bool{true}) {
+		t.Errorf("start after a stop: %v, resumes %v", err, resumes())
+	}
+}
+
+func TestChildCreate_worksInRefusals(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	for name, in := range map[string]flowdproto.ChildCreate{
+		"provider": {Title: "t", Prompt: "p", Provider: event.ProviderOpencode},
+		"model":    {Title: "t", Prompt: "p", Model: "deepseek/deepseek-flash"},
+		"repos":    {Title: "t", Prompt: "p", Repos: []string{"toolkit"}},
+	} {
+		_, err := r.svc.childCreate(t.Context(), "c-"+name, lead, in)
+		failsWith(t, name, err, apitypes.ErrorCodeInvalidRequest)
+	}
+	if err := r.svc.Store.ApplyMirror(t.Context(), lead.ID, Mirror{Mode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.svc.childCreate(t.Context(), "c-plan", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+	failsWith(t, "plan", err, apitypes.ErrorCodeInvalidRequest)
+	// A caller archived since it was read.
+	if err := r.svc.Archive(t.Context(), lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.svc.childCreate(t.Context(), "c-late", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+	failsWith(t, "archived", err, apitypes.ErrorCodeSessionArchived)
+	if list, _ := r.svc.Store.List(t.Context(), ListFilter{}); len(list) != 0 {
+		t.Errorf("sessions left %+v", list)
+	}
+	// No session starts an orchestrator of either composition, and the owner's create needs a repository.
+	r, par := leadRig(t, "m")
+	_, err = r.svc.childCreate(t.Context(), "c-o", par, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Model: apitypes.OrchestratedOpencode})
+	failsWith(t, "orchestrating child", err, apitypes.ErrorCodeInvalidRequest)
+	_, err = r.svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: apitypes.ProviderClaude,
+		Model: "m", Mode: apitypes.PermissionModeAuto})
+	failsWith(t, "no repository", err, apitypes.ErrorCodeInvalidRequest)
+}
+
+// A create archives the implementer sessions that are done and reported; every other one stays.
+func TestChildCreate_archivesFinishedWorkers(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	for _, tc := range []struct {
+		id, status  string
+		seq, told   int64
+		own, active bool
+		archived    bool
+	}{
+		{id: "reported", status: "done", seq: 4, told: 4, archived: true},
+		{id: "unreported", status: "done", seq: 4, told: 3},
+		{id: "working", status: "working", seq: 5, told: 5},
+		{id: "failed", status: "failed", seq: 4, told: 4},
+		{id: "follow-up", status: "done", seq: 4, told: 4, active: true},
+		{id: "own-worktrees", status: "done", seq: 4, told: 4, own: true},
+	} {
+		se := Session{ID: tc.id, ProjectID: "p1", ParentID: &lead.ID, WorksIn: &lead.ID, Name: tc.id,
+			Provider: "opencode", Model: "m", Mode: "auto", Branch: "flow/" + tc.id}
+		if tc.own {
+			se.WorksIn = nil
+		}
+		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.svc.Store.ApplyMirror(t.Context(), tc.id, Mirror{Status: tc.status, LastSeq: tc.seq}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.svc.Store.MarkReported(t.Context(), tc.id, tc.told); err != nil {
+			t.Fatal(err)
+		}
+		if tc.active {
+			r.svc.Touch(tc.id)
+		}
+		worker(t, r, "after-"+tc.id, lead)
+		if got := row(t, r, tc.id).ArchivedAt != nil; got != tc.archived {
+			t.Errorf("%s: archived %v", tc.id, got)
+		}
+		// The place it held is free for the next case.
+		list, _ := r.svc.Store.Children(t.Context(), lead.ID)
+		for _, c := range list {
+			if err := r.svc.Archive(t.Context(), c.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// An archived implementer whose report a wait still held leaves no hold behind.
+func TestWorksIn_archivedWhileHeld(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	c := worker(t, r, "c1", lead)
+	r.svc.holdReports([]string{c.ID})
+	if err := r.svc.Archive(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.releaseReports(t.Context(), []string{c.ID}, map[string]int64{c.ID: 3})
+	noHolds(t, r)
+	if list, err := r.svc.Store.Unreported(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("unreported %+v, %v", list, err)
+	}
+}
+
+// The API shows an implementer session on the orchestrator's branch as it is now, with its repositories and no
+// worktrees of its own; a rename of the branch reaches open browsers for both. With the orchestrator's row gone there
+// is no branch.
+func TestWorksIn_describe(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	c := worker(t, r, "c1", lead)
+	check := func(branch string) {
+		t.Helper()
+		got, err := r.svc.Describe(t.Context(), row(t, r, c.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := r.svc.Summary(t.Context(), row(t, r, c.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.WorksIn != lead.ID || got.Worktrees == nil || len(got.Worktrees) != 0 {
+			t.Errorf("session %+v", got)
+		}
+		for _, s := range []apitypes.SessionSummary{got.Summary, sum} {
+			if s.WorksIn != lead.ID || s.Branch != branch || !slices.Equal(s.Repos, []string{"toolkit", "ship"}) {
+				t.Errorf("summary %+v, want branch %s", s, branch)
+			}
+		}
+	}
+	check("flow/lead")
+	updates, unsub, _ := r.hub.Subscribe("")
+	defer unsub()
+	r.svc.renameBranch(t.Context(), lead.ID, "Better name")
+	check("flow/better-name")
+	for _, id := range []string{lead.ID, c.ID} {
+		e := <-updates
+		if e.SessionID != id || e.Session == nil || e.Session.Branch != "flow/better-name" {
+			t.Errorf("update %+v, want %s on the new branch", e, id)
+		}
+	}
+	// The implementer's own name is no branch to rename.
+	renames := len(r.sb.api.Renames())
+	r.svc.renameBranch(t.Context(), c.ID, "Other name")
+	if n := len(r.sb.api.Renames()); n != renames {
+		t.Errorf("%d renames for a session without a branch", n-renames)
+	}
+	if err := r.svc.Store.Delete(t.Context(), lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sum, err := r.svc.Summary(t.Context(), row(t, r, c.ID)); err != nil || sum.Branch != "" || sum.WorksIn != "" ||
+		len(sum.Repos) != 0 {
+		t.Errorf("orphan %+v, %v", sum, err)
+	}
+}
+
+// stopLog records the sessions stopped, "-" before one removed.
+type stopLog struct {
+	flowdproto.API
+	stops *[]string
+}
+
+func (l stopLog) StopSession(ctx context.Context, id string, remove bool) error {
+	mark := ""
+	if remove {
+		mark = "-"
+	}
+	*l.stops = append(*l.stops, mark+id)
+	return l.API.StopSession(ctx, id, remove)
+}
+
+// Archiving an orchestrator archives the sessions working in its worktrees before any of it is removed. Refused for
+// work that would be lost, it leaves all of them stopped, not archived.
+func TestArchive_workersFirst(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	a, b := worker(t, r, "a", lead), worker(t, r, "b", lead)
+	var stops []string
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
+	r.sb.api.SetArchiveLoss(lead.ID, flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{{Repo: "trick77/ship",
+		ChangedFiles: 1}}})
+	failsWith(t, "work in the worktree", r.svc.ArchiveUnlessLoss(t.Context(), lead.ID),
+		apitypes.ErrorCodeWorkWouldBeLost)
+	if want := []string{a.ID, b.ID, lead.ID}; !slices.Equal(stops, want) {
+		t.Errorf("stops %v, want %v", stops, want)
+	}
+	for _, id := range []string{a.ID, b.ID, lead.ID} {
+		if row(t, r, id).ArchivedAt != nil || hostUnit(t, r, id) != flowdproto.UnitInactive {
+			t.Errorf("%s after a refused archive: %+v", id, row(t, r, id))
+		}
+	}
+	for name, archive := range map[string]func(*Service, context.Context, string) error{
+		"drop": (*Service).Archive, "unless loss": (*Service).ArchiveUnlessLoss} {
+		r, lead := leadRig(t, "orchestrated-opencode")
+		a, b := worker(t, r, "a", lead), worker(t, r, "b", lead)
+		stops = nil
+		r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
+		if err := archive(r.svc, t.Context(), lead.ID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		removed := slices.DeleteFunc(slices.Clone(stops), func(s string) bool { return s[0] != '-' })
+		if want := []string{"-" + a.ID, "-" + b.ID, "-" + lead.ID}; !slices.Equal(removed, want) {
+			t.Errorf("%s: removed %v, want %v", name, removed, want)
+		}
+		for _, id := range []string{a.ID, b.ID, lead.ID} {
+			if row(t, r, id).ArchivedAt == nil {
+				t.Errorf("%s: %s not archived", name, id)
+			}
+		}
+		r.svc.mu.Lock()
+		if len(r.svc.locks) != 0 || len(r.svc.worktreesUnsure) != 0 {
+			t.Errorf("%s: left locks %v, unsure %v", name, r.svc.locks, r.svc.worktreesUnsure)
+		}
+		r.svc.mu.Unlock()
+	}
+}
+
+// A stopped sandbox: the orchestrator and its implementers are archived with their cleanup pending.
+func TestArchive_workersStoppedSandbox(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	c := worker(t, r, "c", lead)
+	r.sb.warmErr = sandboxes.ErrNotWarm
+	if err := r.svc.Archive(t.Context(), lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{c.ID, lead.ID} {
+		if se := row(t, r, id); se.ArchivedAt == nil || !se.CleanupPending {
+			t.Errorf("%s: %+v", id, se)
+		}
+	}
+}
+
+// An orchestrator archived while one of its implementers is being made: the archive waits and takes it along.
+func TestArchive_whileAWorkerIsMade(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	r.sb.ensuring, r.sb.proceed = make(chan struct{}), make(chan struct{})
+	ctx := t.Context()
+	made := make(chan error, 1)
+	var got flowdproto.ChildInfo
+	go func() {
+		var err error
+		got, err = r.svc.childCreate(ctx, "c1", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+		made <- err
+	}()
+	<-r.sb.ensuring // the implementer's row is there, its host waits for the sandbox
+	archived := make(chan error, 1)
+	go func() { archived <- r.svc.Archive(ctx, lead.ID) }()
+	close(r.sb.proceed)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-r.sb.ensuring:
+			case <-stop:
+				return
+			}
+		}
+	}()
+	if err := <-made; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-archived; err != nil {
+		t.Fatal(err)
+	}
+	if row(t, r, lead.ID).ArchivedAt == nil || row(t, r, got.Session).ArchivedAt == nil {
+		t.Errorf("lead archived %v, implementer archived %v", row(t, r, lead.ID).ArchivedAt, row(t, r, got.Session).ArchivedAt)
+	}
+	if st, _ := r.sb.api.Session(ctx, got.Session); st.Unit == flowdproto.UnitActive {
+		t.Error("the implementer's host runs on")
+	}
+}

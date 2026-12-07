@@ -772,9 +772,12 @@ Go types:
 | `reported_seq` | INTEGER | no | `0` |  |
 | `background_tasks` | INTEGER | no | `0` |  |
 | `title_pending` | INTEGER | no | `0` |  |
+| `composition` | TEXT | no | `''` |  |
+| `works_in` | TEXT | yes |  |  |
 
 Foreign keys:
 
+- `works_in` → `sessions` (`id`), on delete SET NULL
 - `parent_id` → `sessions` (`id`), on delete SET NULL
 - `project_id` → `projects` (`id`), on delete CASCADE
 
@@ -1204,11 +1207,14 @@ erDiagram
         INTEGER reported_seq
         INTEGER background_tasks
         INTEGER title_pending
+        TEXT composition
+        TEXT works_in FK
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"
     session_worktrees }o--|| project_repos : "repo_id"
     session_worktrees }o--|| sessions : "session_id"
+    sessions }o--o| sessions : "works_in"
     sessions }o--o| sessions : "parent_id"
     sessions }o--|| projects : "project_id"
 ```

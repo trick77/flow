@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -21,28 +22,81 @@ var claudeModels = []apitypes.ModelInfo{
 // claudeDefaultModel is the model a new Claude session gets unless the owner picks another.
 const claudeDefaultModel = "claude-opus-5-5"
 
-// orchestrated is the one composition: an orchestrator session that plans and reviews, a search subagent and an
-// implementation subagent. Fixed by decision, not configurable; read by session creation here and later by the
-// sidecar's agent definitions.
-var orchestrated = apitypes.Composition{
-	ID:           apitypes.Orchestrated,
-	Orchestrator: apitypes.CompositionRole{Name: "orchestrator", Model: "claude-fable-5-2", Effort: apitypes.EffortMedium},
-	Subagents: []apitypes.CompositionRole{
-		{Name: "Explore", Model: "claude-sonnet-5-5", Effort: apitypes.EffortMedium},
-		{Name: "implementer", Model: "claude-opus-5-5", Effort: apitypes.EffortMedium},
+// compositions are the compositions, in the catalog's order: an orchestrator session that plans and reviews, a search
+// subagent and an implementer. They differ in the implementer: a Claude subagent of the orchestrator's own process, or
+// OpenCode sessions the orchestrator starts, which work in its worktrees. Fixed by decision, not configurable; read by
+// session creation, the host's spec and the child-session rules.
+var compositions = []apitypes.Composition{
+	{
+		ID:           apitypes.Orchestrated,
+		Orchestrator: orchestratorRole,
+		Subagents: []apitypes.CompositionRole{
+			exploreRole,
+			{Name: implementerName, Model: "claude-opus-5-5", Effort: apitypes.EffortMedium},
+		},
+	},
+	{
+		ID:           apitypes.OrchestratedOpencode,
+		Orchestrator: orchestratorRole,
+		Subagents: []apitypes.CompositionRole{
+			exploreRole,
+			{Name: implementerName, Provider: apitypes.ProviderOpencode, Session: true,
+				Model: defaultModel(apitypes.ProviderOpencode)},
+		},
 	},
 }
 
-// implementer is what a session started by an orchestrator runs on: the composition's implementer role. The one
-// place that names it; a composition whose implementer sits with another provider changes only this.
-//
-//nolint:unparam // the provider is the point: a composition whose implementer sits with another provider changes only this
-func implementer() (provider apitypes.Provider, model string, effort apitypes.Effort) {
-	i := slices.IndexFunc(orchestrated.Subagents, func(r apitypes.CompositionRole) bool { return r.Name == "implementer" })
+// The roles every composition has.
+var (
+	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: "claude-fable-5-2", Effort: apitypes.EffortMedium}
+	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: "claude-sonnet-5-5", Effort: apitypes.EffortMedium}
+)
+
+// implementerName is the name of a composition's implementer role.
+const implementerName = "implementer"
+
+// compositionByID is the composition with this catalog id; ok false for any other text (a model id).
+func compositionByID(id string) (c apitypes.Composition, ok bool) {
+	i := slices.IndexFunc(compositions, func(c apitypes.Composition) bool { return c.ID == id })
 	if i < 0 {
+		return apitypes.Composition{}, false
+	}
+	return compositions[i], true
+}
+
+// rowComposition is the composition of an orchestrator's row; ok false for a standard session. An orchestrator's row
+// without an id (one an older Flow wrote after the column came) is the orchestrated one's.
+func rowComposition(se Session) (c apitypes.Composition, ok bool) {
+	if rowRole(se) != apitypes.SessionRoleOrchestrator {
+		return apitypes.Composition{}, false
+	}
+	return compositionByID(cmp.Or(se.Composition, apitypes.Orchestrated))
+}
+
+// implementerRole is the composition's implementer role; ok false for a composition without one.
+func implementerRole(c apitypes.Composition) (r apitypes.CompositionRole, ok bool) {
+	i := slices.IndexFunc(c.Subagents, func(r apitypes.CompositionRole) bool { return r.Name == implementerName })
+	if i < 0 {
+		return apitypes.CompositionRole{}, false
+	}
+	return c.Subagents[i], true
+}
+
+// implementer is what a session started by an orchestrator of this composition runs on: its implementer role.
+func implementer(c apitypes.Composition) (provider apitypes.Provider, model string, effort apitypes.Effort) {
+	r, ok := implementerRole(c)
+	if !ok {
 		return apitypes.ProviderClaude, claudeDefaultModel, apitypes.EffortDefault
 	}
-	return apitypes.ProviderClaude, orchestrated.Subagents[i].Model, orchestrated.Subagents[i].Effort
+	return cmp.Or(r.Provider, apitypes.ProviderClaude), r.Model, r.Effort
+}
+
+// implementsInSessions reports whether the row is an orchestrator whose started sessions are its implementer and
+// work in its worktrees.
+func implementsInSessions(se Session) bool {
+	c, _ := rowComposition(se)
+	r, _ := implementerRole(c)
+	return r.Session
 }
 
 // defaultModel is the catalog's default model of a provider ("" for one the catalog does not list).
@@ -138,8 +192,8 @@ type Keys interface {
 }
 
 // Catalog is the agent catalog: Claude with the credential modes the stored keys allow, and subscription_login when
-// signedIn says the home volume holds a login (flowd's Hello; nil: not known), and the orchestrated composition,
-// available as Claude is; then OpenCode with its models always
+// signedIn says the home volume holds a login (flowd's Hello; nil: not known), and the compositions, available as
+// Claude is, one that implements on OpenCode only when that is available too; then OpenCode with its models always
 // listed, available only when a stored provider key names one of their providers. The contract's available=false
 // means "no key", not "not built".
 func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (apitypes.AgentCatalog, error) {
@@ -173,10 +227,13 @@ func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool
 		claude.ClaudeAuths = append(claude.ClaudeAuths, apitypes.ClaudeAuthSubscriptionLogin)
 	}
 	claude.Available = len(claude.ClaudeAuths) > 0
-	comp := orchestrated
-	comp.Available = claude.Available
-	claude.Compositions = []apitypes.Composition{comp}
-	return apitypes.AgentCatalog{Providers: []apitypes.ProviderInfo{claude, opencodeInfo(keyed)}, Modes: catalogModes}, nil
+	opencode := opencodeInfo(keyed)
+	for _, c := range compositions {
+		provider, _, _ := implementer(c)
+		c.Available = claude.Available && (provider != apitypes.ProviderOpencode || opencode.Available)
+		claude.Compositions = append(claude.Compositions, c)
+	}
+	return apitypes.AgentCatalog{Providers: []apitypes.ProviderInfo{claude, opencode}, Modes: catalogModes}, nil
 }
 
 // ListAgents implements httpapi.Sessions.

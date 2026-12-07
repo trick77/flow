@@ -362,6 +362,7 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 type parentLink struct {
 	ID      string // the starting session
 	ModeCap string // its mode at the time: the started session never goes above it
+	WorksIn bool   // the started session works in its worktrees and has none of its own
 }
 
 // create is Create, for the owner (parent nil) or for a session starting another one. A started session's row holds
@@ -369,7 +370,8 @@ type parentLink struct {
 // first message names the parent as its origin.
 func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent *parentLink) (apitypes.Session, error) {
 	// A started session never orchestrates: one level deep.
-	if parent != nil && in.Model == apitypes.Orchestrated {
+	comp, composed := compositionByID(in.Model)
+	if parent != nil && composed {
 		return apitypes.Session{}, apitypes.Invalid("model")
 	}
 	if !slices.Contains(event.ProviderValues, event.Provider(in.Provider)) {
@@ -381,19 +383,19 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 	if in.ClaudeAuth != "" && !slices.Contains(event.ClaudeAuthValues, event.ClaudeAuth(in.ClaudeAuth)) {
 		return apitypes.Session{}, apitypes.Invalid("claudeAuth")
 	}
-	// The orchestrated composition in place of a model: the session runs on its orchestrator's model and effort, under
-	// the role orchestrator. Nothing past this point sees the composition's id, only the model it resolves to.
+	// A composition in place of a model: the session runs on its orchestrator's model and effort, under the role
+	// orchestrator. Past this point the composition's id is only recorded, the model is the one it resolves to.
 	model, effort, role, mode := in.Model, string(in.Effort), string(apitypes.SessionRoleStandard), string(in.Mode)
-	if model == apitypes.Orchestrated {
+	if composed {
 		if in.Provider != apitypes.ProviderClaude {
 			return apitypes.Session{}, apitypes.Invalid("model")
 		}
 		// An effort that asks for no other one is taken: none, default (what an effort picker sends when nothing was
 		// chosen) or the composition's own. The session runs at the composition's effort either way.
-		if effort != "" && effort != string(event.EffortDefault) && effort != string(orchestrated.Orchestrator.Effort) {
+		if effort != "" && effort != string(event.EffortDefault) && effort != string(comp.Orchestrator.Effort) {
 			return apitypes.Session{}, apitypes.Invalid("effort")
 		}
-		model, effort = orchestrated.Orchestrator.Model, string(orchestrated.Orchestrator.Effort)
+		model, effort = comp.Orchestrator.Model, string(comp.Orchestrator.Effort)
 		role = string(apitypes.SessionRoleOrchestrator)
 		// An orchestrator plans before it changes anything, whatever mode was asked for. The server enforces that at
 		// the start only; later turns follow the role's text.
@@ -451,6 +453,7 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 	if err != nil {
 		return apitypes.Session{}, err
 	}
+	// None, and no worktree row below, for a session that works in its parent's worktrees.
 	var chosen []projects.Repo
 	for _, id := range in.RepoIds {
 		i := slices.IndexFunc(repos, func(r projects.Repo) bool { return r.ID == id })
@@ -458,6 +461,9 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 			return apitypes.Session{}, apitypes.Invalid("repoIds")
 		}
 		chosen = append(chosen, repos[i])
+	}
+	if parent != nil && parent.WorksIn && len(chosen) > 0 {
+		return apitypes.Session{}, apitypes.Invalid("repoIds")
 	}
 	// Only a derived title may be replaced by the helper model's (HelperTitle).
 	source := "derived"
@@ -478,7 +484,7 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 		return apitypes.Session{}, err
 	}
 	se := Session{ID: store.NewID(), ProjectID: in.ProjectID, Title: title, TitleSource: source, Provider: string(in.Provider),
-		Model: model, Effort: effort, Role: role, Mode: mode, Status: string(event.SessionStatusIdle)}
+		Model: model, Effort: effort, Role: role, Composition: comp.ID, Mode: mode, Status: string(event.SessionStatusIdle)}
 	// The helper's title comes seconds later (retitle): browsers show a placeholder meanwhile, not the derived line,
 	// which stays the fallback.
 	se.TitlePending = source == "derived" && in.Message != nil && s.Titles != nil
@@ -489,6 +495,9 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 	if parent != nil {
 		se.ParentID, se.ModeCap = &parent.ID, parent.ModeCap
 		origin, from = event.MessageOriginParentSession, parent.ID
+		if parent.WorksIn {
+			se.WorksIn = &parent.ID
+		}
 	}
 	if in.Provider == apitypes.ProviderClaude {
 		se.ClaudeAuth = string(apitypes.ClaudeAuthSubscriptionToken)
@@ -687,8 +696,8 @@ const (
 // worktree is on the same one (else it keeps the old). Any failure keeps the old branch; the title stands either way.
 func (s *Service) renameBranch(ctx context.Context, id, title string) {
 	se, err := s.Store.Get(ctx, id)
-	if err != nil || se.ArchivedAt != nil || se.Branch != "flow/"+se.Name {
-		return // gone, or renamed before: the branch was made for the name only
+	if err != nil || se.ArchivedAt != nil || se.WorksIn != nil || se.Branch != "flow/"+se.Name {
+		return // gone, without a branch of its own, or renamed before: the branch was made for the name only
 	}
 	slug := layout.Slug(title, 40, "")
 	if slug == "" {
@@ -776,7 +785,19 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 		return
 	}
 	if applied {
-		s.Publish(ctx, id)
+		s.publishBranch(ctx, id)
+	}
+}
+
+// publishBranch is Publish after the session's branch changed: the sessions working in its worktrees show it too.
+func (s *Service) publishBranch(ctx context.Context, id string) {
+	s.Publish(ctx, id)
+	list, err := s.worksIn(ctx, id)
+	if err != nil {
+		return
+	}
+	for _, c := range list {
+		s.Publish(ctx, c.ID)
 	}
 }
 
@@ -1448,12 +1469,12 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 			return apitypes.Session{}, apitypes.Invalid("title")
 		}
 	}
-	// The composition's id is not a model, so it must never reach settings.set: the sidecar would call setModel with
-	// it and the follower would mirror it into the row. On an orchestrator session it names the composition the
-	// session already runs, no change; on any other it asks for a role a running session cannot take (conflict).
+	// A composition's id is not a model, so it must never reach settings.set: the sidecar would call setModel with
+	// it and the follower would mirror it into the row. On an orchestrator session the id of the composition it runs is
+	// no change; any other, and any on another session, asks for what a running session cannot take (conflict).
 	model := in.Model
-	if model == apitypes.Orchestrated {
-		if se.Role != string(apitypes.SessionRoleOrchestrator) {
+	if _, ok := compositionByID(model); ok {
+		if own, _ := rowComposition(se); own.ID != model {
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "model"}
 		}
 		model = ""
@@ -1612,9 +1633,15 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	if se.ParentID != nil {
 		spec.ParentID = *se.ParentID
 	}
-	if se.Role == string(apitypes.SessionRoleOrchestrator) {
-		spec.Role = se.Role
-		for _, a := range orchestrated.Subagents {
+	if se.WorksIn != nil {
+		spec.WorkIn = *se.WorksIn
+	}
+	if comp, ok := rowComposition(se); ok {
+		spec.Role, spec.Composition = se.Role, comp.ID
+		for _, a := range comp.Subagents {
+			if a.Session {
+				continue // a session the orchestrator starts, no subagent in its process
+			}
 			spec.Agents = append(spec.Agents, flowdproto.AgentSpec{Name: a.Name, Model: a.Model, Effort: event.Effort(a.Effort)})
 		}
 	}
@@ -1787,7 +1814,7 @@ func (s *Service) beforeHost(ctx context.Context, api flowdproto.API, se Session
 	}
 	if s.ProjectReady != nil && !s.noWorktrees(ctx, se.ID) {
 		t0 := time.Now()
-		err = s.ProjectReady(ctx, api, se.ProjectID, s.resumes(ctx, se.ID))
+		err = s.ProjectReady(ctx, api, se.ProjectID, s.resumes(ctx, se))
 		project = time.Since(t0)
 		if err != nil {
 			cancel()
@@ -1809,7 +1836,13 @@ func (s *Service) noWorktrees(ctx context.Context, id string) bool {
 // disk: a worktree directory removed behind Flow's back (by hand in a terminal) is cut anew by flowd on a resume that
 // skipped the fetch; Flow's own removals (archive, a failed create's undo, a deleted project's cleanup) end the
 // session or mark it here, and a rebuild or bring-up drops every mark.
-func (s *Service) resumes(ctx context.Context, id string) bool {
+// A session working in another's worktrees cuts none, at its first start either: it always counts as a resume, with
+// nothing a fresh fetch would be for.
+func (s *Service) resumes(ctx context.Context, se Session) bool {
+	if se.WorksIn != nil {
+		return true
+	}
+	id := se.ID
 	s.mu.Lock()
 	unsure := s.worktreesUnsure[id]
 	s.mu.Unlock()
@@ -1947,7 +1980,8 @@ func cleanupIncomplete(err error) bool {
 // its cleanup pending, which the sandbox's next bring-up does (Sweep), its log drop after it. One that is not warm
 // while its instance may run fails the archive. A remove that stopped the host but left leftovers
 // (flowdproto.ErrCleanupIncomplete, and no other failure) archives the session with its cleanup pending too.
-// Archiving an archived session again changes nothing.
+// The sessions working in its worktrees are archived before anything of it is removed; one that fails fails the
+// archive. Archiving an archived session again changes nothing.
 func (s *Service) Archive(ctx context.Context, id string) error {
 	return s.archive(ctx, id, true)
 }
@@ -1961,8 +1995,33 @@ func (s *Service) ArchiveUnlessLoss(ctx context.Context, id string) error {
 	return s.archive(ctx, id, false)
 }
 
+// archive is Archive (drop) or ArchiveUnlessLoss. The sessions working in this one's worktrees are locked with it, and
+// no new one starts meanwhile (childCreate holds the same lock and looks again after it). Locks are always taken in
+// this order: children-<id>, its sessions, the session.
 func (s *Service) archive(ctx context.Context, id string, drop bool) error {
+	se, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+	}
+	if err != nil {
+		return err
+	}
+	var workers []Session
+	if implementsInSessions(se) { // fixed at creation: read before the lock
+		defer s.Lock("children-" + id)()
+		if workers, err = s.worksIn(ctx, id); err != nil {
+			return err
+		}
+		for _, c := range workers {
+			defer s.Lock(c.ID)()
+		}
+	}
 	defer s.Lock(id)()
+	return s.archiveLocked(ctx, id, workers, drop)
+}
+
+// archiveLocked is archive with the locks held; workers are the sessions working in this one's worktrees.
+func (s *Service) archiveLocked(ctx context.Context, id string, workers []Session, drop bool) error {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
@@ -1985,7 +2044,13 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 		return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
 	}
 	if !drop {
-		// Stopped first: the agent and a shell must not write after the check looked.
+		// Stopped first: the agent, a shell and the sessions working in its worktrees must not write after the check
+		// looked. A refused archive leaves those sessions as it leaves this one: stopped, not archived.
+		for _, c := range workers {
+			if err := s.stop(ctx, api, c.ID, false); err != nil {
+				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+			}
+		}
 		if err := s.stop(ctx, api, id, false); err != nil {
 			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
@@ -1996,6 +2061,14 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 		if check := archiveCheck(l); losesWork(check) {
 			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
 		}
+	}
+	// Before anything is removed: their agents run in this session's directory.
+	for _, c := range workers {
+		if err := s.archiveLocked(ctx, c.ID, nil, true); err != nil {
+			return err
+		}
+	}
+	if !drop {
 		// Terminals and host are stopped already: only the remove is left. From here the worktrees may go while the
 		// session stays unarchived (a failure below): its next start is no resume.
 		s.setWorktreesUnsure(id, true)
@@ -2340,7 +2413,7 @@ func (s *Service) reconcileBranches(ctx context.Context, id string, wts []Worktr
 	}
 	if applied {
 		s.Log.Info("session branch taken from flowd", "session", id, "branches", byPath)
-		s.Publish(ctx, id)
+		s.publishBranch(ctx, id)
 	}
 }
 
@@ -2421,24 +2494,47 @@ func (s *Service) CommandIfRunning(ctx context.Context, id, cmdID string, kind e
 
 // Summary is the sidebar's view of a session.
 func (s *Service) Summary(ctx context.Context, se Session) (apitypes.SessionSummary, error) {
-	wts, err := s.Store.Worktrees(ctx, se.ID)
+	branch, wts, err := s.workplace(ctx, se)
 	if err != nil {
 		return apitypes.SessionSummary{}, err
 	}
-	return s.withScheduled(summary(se, wts)), nil
+	return s.withScheduled(summary(se, branch, wts)), nil
 }
 
-// summary is Summary with the session's worktrees read already.
-func summary(se Session, wts []Worktree) apitypes.SessionSummary {
+// workplace is the branch and the worktrees the session works in: its own, or those of the session it works in as
+// they are now (gone: none). A session without worktrees is on no branch: one whose parent's row was deleted has lost
+// its works_in with it, and the branch on its own row was never made.
+func (s *Service) workplace(ctx context.Context, se Session) (branch string, wts []Worktree, err error) {
+	if se.WorksIn != nil {
+		se, err = s.Store.Get(ctx, *se.WorksIn)
+		if errors.Is(err, ErrNotFound) {
+			return "", nil, nil
+		}
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	wts, err = s.Store.Worktrees(ctx, se.ID)
+	if err != nil || len(wts) == 0 {
+		return "", nil, err
+	}
+	return se.Branch, wts, nil
+}
+
+// summary is Summary with the branch and worktrees the session works in read already (workplace).
+func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary {
 	sum := apitypes.SessionSummary{ID: se.ID, ProjectID: se.ProjectID, Title: se.Title, TitlePending: se.TitlePending,
 		Provider: apitypes.Provider(se.Provider), ClaudeAuth: apitypes.ClaudeAuth(se.ClaudeAuth), Model: se.Model,
 		Effort: apitypes.Effort(rowEffort(se)), Mode: apitypes.PermissionMode(se.Mode), ModeCap: apitypes.PermissionMode(se.ModeCap),
-		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen, Repos: []string{}, Branch: se.Branch,
+		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen, Repos: []string{}, Branch: branch, Composition: se.Composition,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
 		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt,
 		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0)}
 	if se.ParentID != nil {
 		sum.ParentID = *se.ParentID
+	}
+	if se.WorksIn != nil {
+		sum.WorksIn = *se.WorksIn
 	}
 	if event.SessionStatus(se.Status) == event.SessionStatusFailed {
 		sum.TurnStartedAt = nil // a turn cut off by a sandbox stop: open in the log, running nowhere (turnCutOff)
@@ -2457,7 +2553,7 @@ func (s *Service) withScheduled(sum apitypes.SessionSummary) apitypes.SessionSum
 
 // Describe is the API's view of one session.
 func (s *Service) Describe(ctx context.Context, se Session) (apitypes.Session, error) {
-	wts, err := s.Store.Worktrees(ctx, se.ID)
+	branch, wts, err := s.workplace(ctx, se)
 	if err != nil {
 		return apitypes.Session{}, err
 	}
@@ -2465,7 +2561,12 @@ func (s *Service) Describe(ctx context.Context, se Session) (apitypes.Session, e
 	if err != nil {
 		return apitypes.Session{}, err
 	}
-	out := apitypes.Session{Summary: s.withScheduled(summary(se, wts)), Dir: layout.SessionDir(p.Dir, se.Name), LastSeq: se.LastSeq, Worktrees: []apitypes.Worktree{}}
+	sum := s.withScheduled(summary(se, branch, wts))
+	out := apitypes.Session{Summary: sum, Dir: layout.SessionDir(p.Dir, se.Name), LastSeq: se.LastSeq,
+		Worktrees: []apitypes.Worktree{}, Composition: sum.Composition, WorksIn: sum.WorksIn}
+	if se.WorksIn != nil {
+		return out, nil // the worktrees are another session's
+	}
 	for _, w := range wts {
 		r, err := s.Projects.Repo(ctx, w.RepoID)
 		if err != nil {

@@ -10,8 +10,12 @@ import (
 	"unicode/utf8"
 )
 
-// Orchestrated is the catalog id of the fixed orchestrated composition; not a model id.
-const Orchestrated = "orchestrated"
+// The catalog ids of the fixed compositions; not model ids. Orchestrated implements in a Claude subagent,
+// OrchestratedOpencode in OpenCode sessions the orchestrator starts.
+const (
+	Orchestrated         = "orchestrated"
+	OrchestratedOpencode = "orchestrated-opencode"
+)
 
 // TitleMaxBytes bounds a session title, whether the owner gave it, it was derived from the first message or the
 // helper model named it.

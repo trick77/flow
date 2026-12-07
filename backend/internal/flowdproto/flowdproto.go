@@ -349,6 +349,11 @@ type SessionSpec struct {
 	// as a standard one.
 	Role   string      `json:"role,omitempty"`
 	Agents []AgentSpec `json:"agents,omitempty"`
+	// Composition is the id of the fixed composition an orchestrator session runs (empty: none), and WorkIn the id of
+	// the session in whose worktrees this one works, without any of its own (empty: in its own). An older flowd ignores
+	// both.
+	Composition string `json:"composition,omitempty"`
+	WorkIn      string `json:"workIn,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and
 	// demos (BACKEND_SESSION_REPLAY), whichever provider the session names. Provider decides the adapter otherwise:
 	// the Claude sidecar, or the OpenCode adapter over the sandbox's opencode serve.

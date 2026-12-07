@@ -787,7 +787,8 @@ type ProviderCapabilities struct {
 }
 
 // SessionRole: standard: a session on one model. orchestrator: a session that plans and reviews and hands search
-// and implementation to subagents of a fixed composition; set at creation.
+// and implementation to the other roles of a fixed composition (subagents, or sessions it starts); set at
+// creation.
 type SessionRole string
 
 // SessionRole values.
@@ -802,13 +803,19 @@ var SessionRoleValues = []SessionRole{SessionRoleStandard, SessionRoleOrchestrat
 // CompositionRole is part of the contract.
 type CompositionRole struct {
 	// orchestrator for the session itself, else the subagent's name.
-	Name   string `json:"name"`
-	Model  string `json:"model"`
-	Effort Effort `json:"effort,omitempty"`
+	Name string `json:"name"`
+	// Absent: the provider the composition is listed under.
+	Provider Provider `json:"provider,omitempty"`
+	Model    string   `json:"model"`
+	Effort   Effort   `json:"effort,omitempty"`
+	// True: the role is a session the orchestrator starts, working in its worktrees. Absent: the orchestrator itself
+	// or a subagent in its process.
+	Session bool `json:"session,omitempty"`
 }
 
 // Composition: A fixed set of models a session runs with, chosen in place of a model by sending its id as model;
-// not configurable.
+// not configurable. orchestrated: code is written by a subagent. orchestrated-opencode: by OpenCode sessions the
+// orchestrator starts, which work in its worktrees.
 type Composition struct {
 	ID           string            `json:"id"`
 	Available    bool              `json:"available"`
@@ -840,9 +847,14 @@ type SessionSummary struct {
 	Mode         PermissionMode `json:"mode"`
 	ModeCap      PermissionMode `json:"modeCap,omitempty"`
 	// Absent reads as standard; the server always sends it.
-	Role   SessionRole   `json:"role,omitempty"`
-	Status SessionStatus `json:"status"`
-	Unseen bool          `json:"unseen"`
+	Role SessionRole `json:"role,omitempty"`
+	// The id of the composition the session was created with. Absent (empty): a standard session.
+	Composition string `json:"composition,omitempty"`
+	// The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent
+	// (empty): a session with its own worktrees.
+	WorksIn string        `json:"worksIn,omitempty"`
+	Status  SessionStatus `json:"status"`
+	Unseen  bool          `json:"unseen"`
 	// Repository names (no owner).
 	Repos []string `json:"repos"`
 	// The session's branch; empty for a session without a repository.
@@ -918,9 +930,14 @@ type Worktree struct {
 type Session struct {
 	Summary SessionSummary `json:"summary"`
 	// The session directory in the sandbox.
-	Dir       string     `json:"dir"`
+	Dir string `json:"dir"`
+	// The session's own worktrees; empty with worksIn.
 	Worktrees []Worktree `json:"worktrees"`
-	LastSeq   int64      `json:"lastSeq"`
+	// As in summary.
+	Composition string `json:"composition,omitempty"`
+	// As in summary.
+	WorksIn string `json:"worksIn,omitempty"`
+	LastSeq int64  `json:"lastSeq"`
 }
 
 // SessionCreate is part of the contract.
@@ -930,13 +947,14 @@ type SessionCreate struct {
 	Provider  Provider `json:"provider"`
 	// For provider claude; default subscription_token. Never inferred from which credentials exist.
 	ClaudeAuth ClaudeAuth `json:"claudeAuth,omitempty"`
-	// A model id, or a composition's id (orchestrated), which the server resolves to the composition's orchestrator
-	// model and effort and the role orchestrator; with it, an absent effort, default or the composition's own effort
-	// is accepted and the session runs at the composition's effort, any other effort is invalid_request.
+	// A model id, or a composition's id (orchestrated, orchestrated-opencode), which the server resolves to the
+	// composition's orchestrator model and effort and the role orchestrator; with it, an absent effort, default or
+	// the composition's own effort is accepted and the session runs at the composition's effort, any other effort is
+	// invalid_request.
 	Model string `json:"model"`
 	// Absent: default.
 	Effort Effort `json:"effort,omitempty"`
-	// Validated as given; a composition's session (model orchestrated) starts in plan whatever mode says.
+	// Validated as given; a composition's session (model is a composition's id) starts in plan whatever mode says.
 	Mode PermissionMode `json:"mode"`
 	// Else derived from the first message.
 	Title   string         `json:"title,omitempty"`
