@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -31,10 +30,11 @@ const (
 	// shellDrainWait bounds the wait for the rest of the output once a stop killed the group, or once the processes
 	// a detached command left ended.
 	shellDrainWait = time.Second
-	// shellSettle bounds the wait for the drains to copy what a detached command left in its pipes before its first
-	// row; shellQuiet is how long neither may have read anything to count as caught up.
+	// shellSettle bounds how long a drain reads on to empty a detached command's pipe before its first row: a process
+	// it left in the background may keep writing faster than the drain reads. shellPipe is the most a pipe holds
+	// (Linux and macOS default): a drain that read that much has all the command wrote before it exited.
 	shellSettle = 200 * time.Millisecond
-	shellQuiet  = 20 * time.Millisecond
+	shellPipe   = 64 << 10
 	// shellPath runs every user command; SHELL says the same to what it starts.
 	shellPath = "/bin/bash"
 	// shellKilled ends the stderr Claude Code hears for a command that did not run to its end.
@@ -478,6 +478,8 @@ type shellOutput struct {
 	rOut, rErr     *os.File
 	wOut, wErr     *os.File
 	drained        chan struct{} // closed once both drains returned
+	// outEmpty and errEmpty get a token when that stream's drain emptied its pipe for settle, or returned.
+	outEmpty, errEmpty chan struct{}
 }
 
 // newShellOutput makes the two pipes.
@@ -492,7 +494,8 @@ func newShellOutput() (*shellOutput, error) {
 		return nil, err
 	}
 	return &shellOutput{stdout: &headTail{max: adapterkit.Cap}, stderr: &headTail{max: adapterkit.Cap},
-		rOut: rOut, rErr: rErr, wOut: wOut, wErr: wErr, drained: make(chan struct{})}, nil
+		rOut: rOut, rErr: rErr, wOut: wOut, wErr: wErr, drained: make(chan struct{}),
+		outEmpty: make(chan struct{}, 1), errEmpty: make(chan struct{}, 1)}, nil
 }
 
 // abort closes all four ends of a command that did not start.
@@ -506,12 +509,30 @@ func (o *shellOutput) started() {
 	_, _ = o.wOut.Close(), o.wErr.Close()
 	var wg sync.WaitGroup
 	wg.Add(2)
-	drain := func(dst *headTail, src *os.File) {
+	drain := func(dst *headTail, src *os.File, empty chan struct{}) {
 		defer wg.Done()
-		_, _ = io.Copy(dst, src)
+		defer signalEmpty(empty) // at EOF the pipe stays empty
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := src.Read(buf)
+			if n > 0 {
+				_, _ = dst.Write(buf[:n])
+			}
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				// settle's wake-up, everything read so far is in dst.
+				if !emptyPipe(dst, src, buf) {
+					return
+				}
+				signalEmpty(empty)
+				continue
+			}
+			if err != nil {
+				return
+			}
+		}
 	}
-	go drain(o.stdout, o.rOut)
-	go drain(o.stderr, o.rErr)
+	go drain(o.stdout, o.rOut, o.outEmpty)
+	go drain(o.stderr, o.rErr, o.errEmpty)
 	go func() {
 		wg.Wait()
 		close(o.drained)
@@ -526,28 +547,60 @@ func (o *shellOutput) collect(res *shellResult) {
 	res.truncated = outCut || errCut
 }
 
-// settle waits until the drains have copied what the exited command left in the pipes: until both reached EOF, or
-// neither wrote for shellQuiet, at most shellSettle. Without it the tail the command printed last can still sit in
-// the pipe when its first row is taken.
+// settle waits until the drains have copied what the exited command left in the pipes: an expired read deadline
+// wakes each drain, which then empties its pipe (emptyPipe) and says so; one at EOF has said so already. Without it
+// the tail the command printed last can still sit in the pipe when its first row is taken. The wait has no limit of
+// its own, as a busy machine may run a drain late; emptyPipe never blocks and is bounded.
 func (o *shellOutput) settle() {
-	start := time.Now()
-	deadline := start.Add(shellSettle)
-	for time.Now().Before(deadline) {
-		select {
-		case <-o.drained:
-			return
+	now := time.Now()
+	if o.rOut.SetReadDeadline(now) == nil {
+		<-o.outEmpty
+	}
+	if o.rErr.SetReadDeadline(now) == nil {
+		<-o.errEmpty
+	}
+}
+
+// emptyPipe clears src's read deadline and reads src into dst without waiting: until a read finds the pipe empty, or
+// after shellSettle once it read all the pipe can have held at the start (true), or until src ends or fails (false).
+// Only the drain reads src, so nothing read is still in flight then.
+func emptyPipe(dst *headTail, src *os.File, buf []byte) bool {
+	if src.SetReadDeadline(time.Time{}) != nil {
+		return false
+	}
+	rc, err := src.SyscallConn()
+	if err != nil {
+		return false
+	}
+	start, total := time.Now(), 0
+	for total < shellPipe || time.Since(start) < shellSettle {
+		var n int
+		var rerr error
+		if err := rc.Read(func(fd uintptr) bool {
+			n, rerr = syscall.Read(int(fd), buf)
+			return true
+		}); err != nil {
+			return false
+		}
+		switch {
+		case errors.Is(rerr, syscall.EAGAIN):
+			return true
+		case errors.Is(rerr, syscall.EINTR):
+		case rerr != nil, n <= 0:
+			return false
 		default:
+			_, _ = dst.Write(buf[:n])
+			total += n
 		}
-		last := start
-		for _, w := range []time.Time{o.stdout.lastWrite(), o.stderr.lastWrite()} {
-			if w.After(last) {
-				last = w
-			}
-		}
-		if time.Since(last) >= shellQuiet {
-			return
-		}
-		time.Sleep(shellQuiet / 4)
+	}
+	return true
+}
+
+// signalEmpty hands settle a token on empty unless one is already waiting.
+func signalEmpty(empty chan struct{}) {
+	select {
+	case empty <- struct{}{}:
+	default:
 	}
 }
 
@@ -586,13 +639,11 @@ type headTail struct {
 	head []byte
 	tail []byte
 	cut  bool
-	last time.Time
 }
 
 func (w *headTail) Write(b []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.last = time.Now()
 	n := len(b)
 	if room := w.max - len(w.head); room > 0 {
 		k := min(room, len(b))
@@ -619,11 +670,4 @@ func (w *headTail) snapshot() (string, bool) {
 		return strings.ToValidUTF8(string(w.head)+adapterkit.CutMark+string(w.tail), ""), true
 	}
 	return string(w.head) + string(w.tail), false
-}
-
-// lastWrite is when the drain last wrote into it (zero before the first write).
-func (w *headTail) lastWrite() time.Time {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.last
 }
