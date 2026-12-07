@@ -460,14 +460,8 @@ func decodeUserShell(data json.RawMessage) (shellInfo, shellOutput, bool) {
 	return d.Shell, d.Output, true
 }
 
-// userShellStarted is the row of a command the owner ran: a bash row under the shell's id, marked as the user's.
-func userShellStarted(s shellInfo) event.EventDraft {
-	command, _ := adapterkit.CutHeadTail(s.Command, adapterkit.Cap)
-	return adapterkit.Draft(event.KindToolStarted, event.ToolStarted{ToolID: s.ID, Name: userShellName,
-		Kind: event.ToolKindBash, Command: command, Origin: event.ToolOriginUser})
-}
-
-// userShellFinished is the end of that row: a kill is an interrupted row, exit 0 (or none) ok, anything else an error.
+// userShellFinished is the end of the row of a command the owner ran: a kill is an interrupted row, exit 0 (or none)
+// ok, anything else an error.
 func userShellFinished(s shellInfo, o shellOutput) event.EventDraft {
 	return adapterkit.Draft(event.KindToolFinished, userShellResult(s, o))
 }
@@ -498,7 +492,7 @@ func userShellDrafts(e Envelope) []event.EventDraft {
 		return nil
 	}
 	if e.Type == "session.shell.started" {
-		return []event.EventDraft{userShellStarted(s)}
+		return []event.EventDraft{adapterkit.UserShellStarted("", s.ID, userShellName, s.Command)}
 	}
 	return []event.EventDraft{userShellFinished(s, o)}
 }

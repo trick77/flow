@@ -22,8 +22,6 @@ import (
 const (
 	// DefaultShellTimeout bounds one user command; at the limit its process group is ended like an interrupt's.
 	DefaultShellTimeout = 10 * time.Minute
-	// shellGrace is how long a user command's processes get after SIGTERM before SIGKILL.
-	shellGrace = 5 * time.Second
 	// shellIOWait bounds the wait for the output of a command whose process group is empty at its exit while a
 	// process that left the group (setsid, a daemon) still holds its stdout or stderr.
 	shellIOWait = 5 * time.Second
@@ -42,12 +40,6 @@ const (
 	// shellKilled ends the stderr Claude Code hears for a command that did not run to its end.
 	shellKilled = "Command was killed"
 )
-
-// shellProbe is how often the process group of a command that exited is checked for processes it left running.
-var shellProbe = 2 * time.Second
-
-// shellGraceProbe is how often a group in its grace after SIGTERM is checked for its end.
-const shellGraceProbe = 50 * time.Millisecond
 
 // maxPendingContext bounds the context of finished user commands that waits for the next message: past it the
 // oldest commands are dropped whole and one line says how many.
@@ -162,9 +154,9 @@ type shellResult struct {
 	code      int
 	// killed: an interrupt, a shutdown or the time limit ended it.
 	killed bool
-	// pgid is the command's process group; detached: the command exited on its own while processes of that group
+	// group is the command's process group; detached: the command exited on its own while processes of that group
 	// still run.
-	pgid     int
+	group    *adapterkit.ShellGroup
 	detached bool
 	// out is a detached command's output, still drained while its leftovers run; the caller closes it.
 	out *shellOutput
@@ -178,9 +170,6 @@ func (r *run) shell(c event.Command) {
 		return
 	}
 	id := "shell-" + p.RunID
-	start := adapterkit.Draft(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash",
-		Kind: event.ToolKindBash, Command: p.Command, Origin: event.ToolOriginUser})
-	start.Cmd = c.ID
 	kill := make(chan struct{})
 	sh := &r.shells
 	sh.mu.Lock()
@@ -194,7 +183,7 @@ func (r *run) shell(c event.Command) {
 	sh.running[p.RunID] = kill
 	sh.wg.Add(1)
 	sh.mu.Unlock()
-	r.forward(start)
+	r.forward(adapterkit.UserShellStarted(c.ID, id, "Bash", p.Command))
 	began := r.a.cfg.Now()
 	go func() {
 		defer sh.wg.Done()
@@ -221,17 +210,14 @@ func (r *run) shell(c event.Command) {
 		sh.add(shellContext(p.Command, res))
 		if !res.detached {
 			sh.done(p.RunID, kill)
-			r.finishShell(c.ID, f)
+			r.finishShell(adapterkit.UserShellFinished(c.ID, f))
 			return
 		}
 		// What the command started in the background (`server &`) runs on and is watched until it ends or a stop
 		// kills it; the final row repeats the first, interrupted when a stop ended it, with the output they wrote
 		// since.
-		f.Detached = true
-		r.finishShell(c.ID, f)
-		if watchShell(r.ctx, res.pgid, kill) {
-			f.Status = event.ToolStatusInterrupted
-		}
+		r.finishShell(adapterkit.UserShellDetached(c.ID, f))
+		killed := watchShell(r.ctx, res.group, kill)
 		res.out.close(shellDrainWait, &res)
 		f.Output, f.OutputTruncated = adapterkit.CutHeadTail(merged(res.stdout, res.stderr), adapterkit.Cap)
 		f.OutputTruncated = f.OutputTruncated || res.truncated
@@ -240,61 +226,51 @@ func (r *run) shell(c event.Command) {
 			// The host stops: a detached row gets no final row then (the UI ends it on the next session.resumed).
 			return
 		}
-		f.Detached = false
-		r.finishShell(c.ID, f)
+		r.finishShell(adapterkit.UserShellGone(c.ID, f, killed))
 	}()
 }
 
 // finishShell hands a user command's tool.finished to the host, unless the host stops: it writes nothing more then.
-func (r *run) finishShell(cmd string, f event.ToolFinished) {
-	end := adapterkit.Draft(event.KindToolFinished, f)
-	end.Cmd = cmd
+func (r *run) finishShell(end event.EventDraft) {
 	select {
 	case r.out <- end:
 	case <-r.ctx.Done():
 	}
 }
 
-// groupAlive reports whether any process of the group pgid still exists. Only ESRCH says none does: a process the
-// adapter may not signal (EPERM) is still one.
-func groupAlive(pgid int) bool {
-	return !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
-}
-
-// watchShell waits for the processes a user command left in its group pgid to end, or for a kill or ctx's end to
-// end them (killGroup); it reports whether it killed them. The group is never signalled once a probe found it empty:
-// its id may belong to another group by then.
-func watchShell(ctx context.Context, pgid int, kill <-chan struct{}) bool {
-	tick := time.NewTicker(shellProbe)
+// watchShell waits for the processes a user command left in its group to end, or for a kill or ctx's end to end them
+// (killGroup); it reports whether it killed them.
+func watchShell(ctx context.Context, group *adapterkit.ShellGroup, kill <-chan struct{}) bool {
+	tick := time.NewTicker(adapterkit.ShellProbe)
 	defer tick.Stop()
 	for {
 		select {
 		case <-tick.C:
-			if !groupAlive(pgid) {
+			if !group.Alive() {
 				return false
 			}
 		case <-kill:
-			return killGroup(pgid)
+			return killGroup(group)
 		case <-ctx.Done():
-			return killGroup(pgid)
+			return killGroup(group)
 		}
 	}
 }
 
-// killGroup ends the processes left in a detached command's group: SIGTERM, up to shellGrace for them to go, SIGKILL.
+// killGroup ends the processes left in a detached command's group: SIGTERM, up to ShellGrace for them to go, SIGKILL.
 // It reports false when the group was already gone, so nothing was killed.
-func killGroup(pgid int) bool {
-	if errors.Is(syscall.Kill(-pgid, syscall.SIGTERM), syscall.ESRCH) {
+func killGroup(group *adapterkit.ShellGroup) bool {
+	if !group.Terminate() {
 		return false
 	}
-	deadline := time.Now().Add(shellGrace)
+	deadline := time.Now().Add(adapterkit.ShellGrace)
 	for time.Now().Before(deadline) {
-		time.Sleep(shellGraceProbe)
-		if !groupAlive(pgid) {
+		time.Sleep(adapterkit.ShellGraceProbe)
+		if !group.Alive() {
 			return true
 		}
 	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	group.Kill()
 	return true
 }
 
@@ -414,7 +390,9 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 	out.started()
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
-	pgid := cmd.Process.Pid
+	// The adapter started the group itself: a process of it the adapter may not signal (EPERM) is still one, only ESRCH
+	// says none is left.
+	group := &adapterkit.ShellGroup{PGID: cmd.Process.Pid, EPERMAlive: true}
 	limit := time.NewTimer(a.cfg.ShellTimeout)
 	defer limit.Stop()
 	var res shellResult
@@ -431,7 +409,7 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 		default:
 		}
 		stopped = true
-		return endShell(pgid, exited)
+		return endShell(group, exited)
 	}
 	select {
 	case werr = <-exited:
@@ -456,8 +434,8 @@ func (a *Adapter) runShell(ctx context.Context, command string, kill <-chan stru
 		res.code = -1
 	}
 	// A command that ended on its own may have left processes in its group; a stopped one had its group killed.
-	res.pgid = pgid
-	res.detached = !stopped && groupAlive(pgid)
+	res.group = group
+	res.detached = !stopped && group.Alive()
 	switch {
 	case res.detached:
 		// The output so far, once the drains caught up: they go on until the caller's watch ends (res.out.close).
@@ -645,15 +623,15 @@ func (o *shellOutput) close(wait time.Duration, res *shellResult) {
 	o.collect(res)
 }
 
-// endShell ends a user command's process group: SIGTERM, shellGrace, SIGKILL; it returns the command's wait result.
-func endShell(pgid int, exited <-chan error) error {
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+// endShell ends a user command's process group: SIGTERM, ShellGrace, SIGKILL; it returns the command's wait result.
+func endShell(group *adapterkit.ShellGroup, exited <-chan error) error {
+	group.Terminate() // a group gone already still has its wait result
 	select {
 	case err := <-exited:
-		_ = syscall.Kill(-pgid, syscall.SIGKILL) // whatever of the group is left
+		group.Kill() // whatever of the group is left
 		return err
-	case <-time.After(shellGrace):
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	case <-time.After(adapterkit.ShellGrace):
+		group.Kill()
 		return <-exited
 	}
 }
