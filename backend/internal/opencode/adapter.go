@@ -96,8 +96,8 @@ type Config struct {
 	Mode event.PermissionMode
 	// ModeCap is the most permissive mode the session may take.
 	ModeCap event.PermissionMode
-	// Effort is the reasoning effort Flow holds for the session. It reaches no call: the variant follows the provider
-	// (variantFor), and the effort is tracked so the log and the drafts name what Flow's owner view shows.
+	// Effort is the reasoning effort Flow holds for the session. It picks the variant the model runs at
+	// (variantFor), and the log and the drafts name it; "" counts as default.
 	Effort event.Effort
 	Title  string
 	// OwnerPrompt is the owner's preferences as text (host.OwnerPrompt), empty when none are set: the adapter attaches
@@ -3628,10 +3628,11 @@ func (r *run) questionReply(c event.Command) {
 	r.emitAll(r.requests.questionReply(r.ctx, p))
 }
 
-// settings applies a settings.set: the host logged the change already and leaves out what did not change. Mode and model
-// are each applied on their own, so one refusal does not hold the other back; a call that fails is reported with a
-// notice and the `session.settings` frame that puts the owner's view back to the value in force. Before the first
-// create there is nothing to apply to: the values are tracked and the create carries them.
+// settings applies a settings.set: the host logged the change already and leaves out what did not change. The mode
+// is applied on its own, model and effort in one call (the effort picks the model's variant), so one refusal does not
+// hold the other back; a call that fails is reported with a notice and the `session.settings` frame that puts the
+// owner's view back to the values in force. An effort that changes no variant needs no call. Before the first create
+// there is nothing to apply to: the values are tracked and the create carries them.
 func (r *run) settings(c event.Command) {
 	var s event.SettingsSet
 	if err := json.Unmarshal(c.Data, &s); err != nil {
@@ -3666,29 +3667,72 @@ func (r *run) settings(c event.Command) {
 	} else if s.ModeCap != "" {
 		r.cap = s.ModeCap
 	}
-	// The effort is tracked but reaches no call: the variant follows the provider, not the effort, so a change to it
-	// alone is nothing the session could be told. Tracking it keeps the log's owner view and the drafts that name it
-	// consistent with what Flow holds.
+	before := r.effort
 	if s.Effort != "" {
 		r.effort = s.Effort
 	}
-	if s.Model == "" || s.Model == r.model {
+	model := r.model
+	if s.Model != "" {
+		model = s.Model
+	}
+	changed := model != r.model
+	if !changed && !r.variantChanged(before) {
 		return
 	}
-	// One call: OpenCode takes the model with the variant its provider runs at.
-	if err := r.applyModel(s.Model); err != nil {
-		r.a.cfg.Log.Error("opencode model not set", "model", s.Model, "err", err)
-		// A session on the server's own model has no model to name: there the notice alone says the change was
-		// refused, since a frame without a model would leave the owner's view on the one they tried.
-		var back *event.SessionSettings
-		if r.model != "" {
-			back = &event.SessionSettings{Model: r.model}
+	// One call: OpenCode takes the model together with the variant the effort names.
+	err := r.applyModel(model)
+	if err == nil {
+		r.model = model
+		if changed {
+			r.resetEffort(c)
 		}
-		r.refused(c, event.Notice{Code: "model_change_failed", Level: event.NoticeLevelError,
-			Params: map[string]string{"model": s.Model}}, back)
 		return
 	}
-	r.model = s.Model
+	r.a.cfg.Log.Error("opencode model not set", "model", model, "effort", r.effort, "err", err)
+	n := event.Notice{Code: "effort_change_failed", Level: event.NoticeLevelError,
+		Params: map[string]string{"effort": string(r.effort)}}
+	var back event.SessionSettings
+	if changed {
+		n.Code, n.Params = "model_change_failed", map[string]string{"model": model}
+		// A session on the server's own model has none to name: "" leaves the model out of the frame.
+		back.Model = r.model
+	}
+	if r.effort != before {
+		// The effort went with the same call, so it was not taken either.
+		r.effort = before
+		back.Effort = before
+	}
+	if back == (event.SessionSettings{}) {
+		// No value in force to name: the notice alone says the change was refused.
+		r.refused(c, n, nil)
+		return
+	}
+	r.refused(c, n, &back)
+}
+
+// variantChanged reports whether the session's model runs at another variant at the effort in force than at before.
+func (r *run) variantChanged(before event.Effort) bool {
+	m, ok := splitModel(r.model)
+	return ok && variantFor(m, r.effort) != variantFor(m, before)
+}
+
+// resetEffort puts the effort back to default after a model change when the new model has no variant for it, and tells
+// the log. The adapter decides it, not Flow's server: the server knows the effort only from the session row, which lags
+// the log, so right after an effort change it would judge a model change by the level before it. No call: the model's own named the table's default variant already (variantFor).
+func (r *run) resetEffort(c event.Command) {
+	m, _ := splitModel(r.model)
+	if r.effort == event.EffortDefault || hasVariant(m, r.effort) {
+		return
+	}
+	r.effort = event.EffortDefault
+	r.inForce(c, event.SessionSettings{Effort: r.effort})
+}
+
+// inForce logs settings in force that differ from what the command asked for, under the command's id.
+func (r *run) inForce(c event.Command, s event.SessionSettings) {
+	d := adapterkit.Draft(event.KindSessionSettings, s)
+	d.Cmd = c.ID
+	r.emit(d)
 }
 
 // refused reports a change the server did not take, both frames carrying the command's id so the log ties them to it.
@@ -3699,9 +3743,7 @@ func (r *run) refused(c event.Command, n event.Notice, s *event.SessionSettings)
 	if !r.emit(nd) || s == nil {
 		return
 	}
-	rd := adapterkit.Draft(event.KindSessionSettings, *s)
-	rd.Cmd = c.ID
-	r.emit(rd)
+	r.inForce(c, *s)
 }
 
 // send runs one message.send as a turn, ending it here on any failure up to the prompt. Every message.send ends in
@@ -4394,7 +4436,7 @@ func refused(err error) bool {
 func (r *run) ensure() error {
 	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: agentFor(r.mode, r.a.cfg.Agent),
 		Permissions: rulesFor(r.mode), Directory: r.a.cfg.Dir}
-	if m, ok := modelValue(r.model); ok {
+	if m, ok := modelValue(r.model, r.effort); ok {
 		ns.Model = &m
 	}
 	if err := r.a.cfg.Client.EnsureSession(r.ctx, ns); err != nil {
@@ -4414,7 +4456,7 @@ func (r *run) adopt() error {
 	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(r.mode)); err != nil {
 		return err
 	}
-	if m, ok := modelValue(r.model); ok {
+	if m, ok := modelValue(r.model, r.effort); ok {
 		if err := r.a.cfg.Client.SetModel(r.ctx, r.sid, m); err != nil {
 			return err
 		}
@@ -4574,28 +4616,28 @@ func (r *run) undoRules(mode event.PermissionMode) {
 	}
 }
 
-// applyModel sets the model, with the variant its provider runs at. A model with no provider part is the server's own
+// applyModel sets the model, with the variant the effort in force names. A model with no provider part is the server's own
 // and no call can name it, so a change to one the server cannot be told is a failure the caller reports; only the first
 // create may leave the model out and run on the server's default.
 func (r *run) applyModel(model string) error {
 	if !r.ensured {
 		return nil
 	}
-	m, ok := modelValue(model)
+	m, ok := modelValue(model, r.effort)
 	if !ok {
 		return fmt.Errorf("opencode: model %q names no provider", model)
 	}
 	return r.a.cfg.Client.SetModel(r.ctx, r.sid, m)
 }
 
-// modelValue is a session's model as OpenCode takes it, with the variant its provider runs at; false when Flow's
+// modelValue is a session's model as OpenCode takes it, with the variant the effort names; false when Flow's
 // "provider/id" names no provider.
-func modelValue(model string) (Model, bool) {
+func modelValue(model string, effort event.Effort) (Model, bool) {
 	m, ok := splitModel(model)
 	if !ok {
 		return Model{}, false
 	}
-	m.Variant = variantFor(m)
+	m.Variant = variantFor(m, effort)
 	return m, true
 }
 

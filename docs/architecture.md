@@ -325,8 +325,9 @@ against targeted escapes.
   denied in any mode, plan included: a child session inherits the parent's rules, and the adapter carries a subagent's
   background run in a turn the provider starts (`docs/events.md`, "Subagents"). OpenCode's default policy allows
   everything, so Flow must send the ask rules for ask and accept_edits. Flow's effort does not apply to OpenCode sessions: Flow refuses an effort change for
-  one, and a model runs at the variant Flow knows for it (`deepseek/deepseek-flash` at `high`, the owner's decision),
-  every other at its provider's default.
+  one, and a model runs at the variant its effort names when Flow knows the model's variants
+  (`deepseek/deepseek-flash`: low, high, max; default is high, the owner's decision), every other model at its
+  provider's default.
 
 ### 2. Event log format
 
