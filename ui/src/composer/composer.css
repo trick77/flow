@@ -609,8 +609,7 @@ button.picker:disabled:hover .prov-cc {
 
 /* Bash mode: the "!" chip before the input, the bash colour on the frame and
    the run button, the command in mono. */
-.composer.bash,
-.composer.bash:has(textarea:focus-visible) {
+.composer.bash {
   border-color: var(--color-bash);
 }
 .composer.bash:has(textarea:focus-visible) {
