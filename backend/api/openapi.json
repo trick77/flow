@@ -1085,16 +1085,25 @@
         }
       },
       "ProviderInfo": {
-        "type": "object", "required": ["provider", "available", "models"],
+        "type": "object", "required": ["provider", "available", "models", "capabilities"],
         "properties": {
           "provider": { "$ref": "#/components/schemas/Provider" },
           "available": { "type": "boolean", "description": "False without a sign-in or key." },
+          "capabilities": { "$ref": "#/components/schemas/ProviderCapabilities", "description": "What the agent can do. Clients and the server read these, never the provider name, to decide behaviour." },
           "claudeAuths": { "type": "array", "items": { "$ref": "#/components/schemas/ClaudeAuth" }, "description": "For claude, the credential modes usable now: subscription_token when a token is stored, subscription_login when the home volume holds a login, api_key when a key is stored." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/ModelInfo" } },
           "defaultModel": { "type": "string", "description": "Id of the model a new session gets unless the owner picks another; one of models." },
           "efforts": { "type": "array", "items": { "$ref": "#/components/schemas/Effort" }, "description": "The effort levels the agent takes, least to most, without default (always offered). Absent: the agent takes no effort. A model without a level runs it lowered (Claude Code downgrades it)." },
           "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session gets unless the owner picks another." },
           "compositions": { "type": "array", "items": { "$ref": "#/components/schemas/Composition" } }
+        }
+      },
+      "ProviderCapabilities": {
+        "type": "object", "required": ["taskStop", "autoAsks", "planApproval"],
+        "properties": {
+          "taskStop": { "type": "boolean", "description": "One background task can be stopped by its id (interrupt with taskId)." },
+          "autoAsks": { "type": "boolean", "description": "In mode auto risky commands still ask. False: auto asks nothing, only the sandbox limits apply." },
+          "planApproval": { "type": "boolean", "description": "A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is read-only planning without an approval step." }
         }
       },
       "SessionRole": {

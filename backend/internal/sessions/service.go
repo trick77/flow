@@ -1388,10 +1388,10 @@ func validEffort(e string) bool {
 	return slices.Contains(event.EffortValues, event.Effort(e))
 }
 
-// takesEffort reports whether the provider's catalog entry offers efforts (agents.go): only Claude's does, OpenCode's
-// lists none, since its adapter runs the provider at a fixed level. A provider that takes none has no effort to hold.
+// takesEffort reports whether the provider's catalog entry offers efforts (providerEfforts). A provider that takes
+// none has no effort to hold.
 func takesEffort(p apitypes.Provider) bool {
-	return p == apitypes.ProviderClaude
+	return len(providerEfforts(p)) > 0
 }
 
 // rowEffort is the row's effort, default for a row that holds none (a test or a store without the column).
