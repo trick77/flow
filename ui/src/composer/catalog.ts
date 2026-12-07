@@ -11,6 +11,7 @@ import type {
   PermissionMode,
   Project,
   Provider,
+  ProviderCapabilities,
   ProviderInfo,
 } from "../api/types.gen";
 import { PERMISSION_MODE_VALUES } from "../contract/events.gen";
@@ -111,6 +112,16 @@ export function modelLabel(
 ): string {
   const p = catalog?.providers.find((x) => x.provider === provider);
   return p?.models.find((m) => m.id === model)?.label ?? model;
+}
+
+// capabilitiesOf is what a provider declares it can do; undefined while the
+// catalog is not loaded or does not list it.
+export function capabilitiesOf(
+  catalog: AgentCatalog | undefined,
+  provider: Provider | undefined,
+): ProviderCapabilities | undefined {
+  if (provider === undefined) return undefined;
+  return catalog?.providers.find((p) => p.provider === provider)?.capabilities;
 }
 
 // anyModelLabel names a bare model id (no provider): the label of the first

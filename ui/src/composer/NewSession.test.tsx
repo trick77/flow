@@ -66,6 +66,7 @@ const catalog: AgentCatalog = {
     {
       provider: "claude",
       available: true,
+      capabilities: { taskStop: true, autoAsks: true, planApproval: true },
       claudeAuths: ["subscription_token"],
       models: [
         { id: "claude-opus-5-5", label: "Opus 5.5" },
@@ -76,6 +77,7 @@ const catalog: AgentCatalog = {
     {
       provider: "opencode",
       available: false,
+      capabilities: { taskStop: true, autoAsks: false, planApproval: false },
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
   ],
@@ -783,6 +785,11 @@ describe("NewSession", () => {
         {
           provider: "opencode",
           available: true,
+          capabilities: {
+            taskStop: true,
+            autoAsks: false,
+            planApproval: false,
+          },
           models: [
             { id: "claude-opus-5-5", label: "Opus 5.5", via: "openrouter" },
           ],
@@ -1176,38 +1183,60 @@ describe("NewSession", () => {
     expect(posted()).not.toHaveProperty("effort");
   });
 
-  it("hints Auto per agent: Claude's asks for risky commands, OpenCode's never", async () => {
-    serve({
-      ...catalog,
-      providers: [
-        catalog.providers[0],
-        {
-          provider: "opencode",
-          available: true,
-          models: [{ id: "deepseek/deepseek-flash", label: "DeepSeek Flash" }],
-        },
-      ],
-    });
-    view();
-    await box();
-    const autoHint = () => {
+  describe("mode hints follow the agent's declared capabilities", () => {
+    const withOpencode = () =>
+      serve({
+        ...catalog,
+        providers: [
+          catalog.providers[0],
+          {
+            provider: "opencode",
+            available: true,
+            capabilities: {
+              taskStop: true,
+              autoAsks: false,
+              planApproval: false,
+            },
+            models: [
+              { id: "deepseek/deepseek-flash", label: "DeepSeek Flash" },
+            ],
+          },
+        ],
+      });
+    const hint = (name: RegExp) => {
       fireEvent.click(
         screen.getByRole("button", { name: /^Permission mode:/ }),
       );
-      const text = screen.getByRole("menuitemradio", {
-        name: /^Auto/,
-      }).textContent;
+      const text = screen.getByRole("menuitemradio", { name }).textContent;
       fireEvent.keyDown(document.activeElement ?? document.body, {
         key: "Escape",
       });
       return text;
     };
-    expect(autoHint()).toContain(en.composer.modeAutoHint);
-    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
-    fireEvent.click(
-      screen.getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
-    );
-    expect(autoHint()).toContain(en.composer.modeAutoHintOpencode);
+    const pickOpencode = () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+      fireEvent.click(
+        screen.getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
+      );
+    };
+
+    it("hints Auto: risky commands ask where autoAsks, nothing asks where not", async () => {
+      withOpencode();
+      view();
+      await box();
+      expect(hint(/^Auto/)).toContain(en.composer.modeAutoHint);
+      pickOpencode();
+      expect(hint(/^Auto/)).toContain(en.composer.modeAutoHintNothingAsks);
+    });
+
+    it("hints Plan without an approval step where planApproval is false", async () => {
+      withOpencode();
+      view();
+      await box();
+      expect(hint(/^Plan/)).toContain(en.composer.modePlanHint);
+      pickOpencode();
+      expect(hint(/^Plan/)).toContain(en.composer.modePlanHintNoApproval);
+    });
   });
 
   it("starts on OpenCode without an effort control, keeping the stored effort", async () => {
@@ -1227,6 +1256,11 @@ describe("NewSession", () => {
         {
           provider: "opencode",
           available: true,
+          capabilities: {
+            taskStop: true,
+            autoAsks: false,
+            planApproval: false,
+          },
           models: [{ id: "deepseek/deepseek-flash", label: "DeepSeek Flash" }],
         },
       ],

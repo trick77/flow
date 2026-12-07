@@ -24,6 +24,7 @@ const catalog: AgentCatalog = {
     {
       provider: "claude",
       available: true,
+      capabilities: { taskStop: true, autoAsks: true, planApproval: true },
       claudeAuths: ["subscription_token"],
       models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
       defaultModel: "claude-opus-5-5",

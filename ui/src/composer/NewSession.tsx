@@ -441,7 +441,7 @@ export function NewSession({
   const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => ({
     value: m,
     label: t(modeKeys[m].label),
-    description: t(modeHintKey(m, choice?.provider.provider)),
+    description: t(modeHintKey(m, choice?.provider.capabilities)),
     warn: m === "full_access",
   }));
   const effortOptions: PickerOption<Effort>[] = offeredEfforts.map((e) => ({

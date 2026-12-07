@@ -57,6 +57,7 @@ const catalog: AgentCatalog = {
     {
       provider: "claude",
       available: true,
+      capabilities: { taskStop: true, autoAsks: true, planApproval: true },
       models: [
         { id: "opus", label: "Opus" },
         { id: "sonnet", label: "Sonnet" },

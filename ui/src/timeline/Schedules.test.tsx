@@ -5,6 +5,8 @@ import type {
   ScheduleItem,
   TypedEvent,
 } from "../contract/events.gen";
+import type { AgentCatalog } from "../api/types.gen";
+import { loadCatalog, resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import { fixtureLines, mk } from "../test/flowEvents";
 import { json, routeFetch } from "../test/routeFetch";
@@ -361,8 +363,34 @@ function show(events: TypedEvent[], provider: Provider = "claude") {
   }
 }
 
+// seedCatalog loads an agent catalog whose Claude declares taskStop as
+// given, before a test stubs fetch: its fetch stays out of the counted calls.
+async function seedCatalog(taskStop = true) {
+  resetCatalog();
+  const catalog: AgentCatalog = {
+    providers: [
+      {
+        provider: "claude",
+        available: true,
+        capabilities: { taskStop, autoAsks: true, planApproval: true },
+        models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
+      },
+    ],
+    modes: ["plan", "ask", "accept_edits", "auto", "full_access"],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => json(200, catalog)),
+  );
+  await loadCatalog();
+  vi.unstubAllGlobals();
+}
+
 describe("workflow rows", () => {
   const rowId = "tool:toolu_01X1tS7JG4Zffrced9XedSa1";
+
+  beforeEach(() => seedCatalog());
+  afterEach(() => vi.unstubAllGlobals());
 
   it("shows a running workflow's name, state, usage and its stop", async () => {
     const calls = routeFetch({
@@ -411,8 +439,9 @@ describe("workflow rows", () => {
     expect(within(row).queryByRole("button", { name: /^Stop/ })).toBeNull();
   });
 
-  it("offers no per-task stop outside Claude", () => {
-    show([turnStarted, ...workflowRunning, turnEnded], "opencode");
+  it("offers no per-task stop where the agent declares none", async () => {
+    await seedCatalog(false);
+    show([turnStarted, ...workflowRunning, turnEnded]);
     const row = screen.getByTestId(rowId);
     expect(within(row).queryByRole("button", { name: /^Stop/ })).toBeNull();
   });

@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 
+import { loadCatalog, resetCatalog } from "../composer/catalog";
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { mk } from "../test/flowEvents";
@@ -15,6 +16,18 @@ import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
 
 const en = resources.en.timeline;
+
+// The groups read the agent catalog: loaded before each test, so its fetch
+// stays out of the calls a test counts.
+beforeEach(async () => {
+  resetCatalog();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => json(200, { providers: [], modes: [] })),
+  );
+  await loadCatalog();
+  vi.unstubAllGlobals();
+});
 
 function show(events: TypedEvent[], working = false) {
   const state = events.reduce<StreamState>(

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn } from "../api";
 import type { ErrorCode } from "../api/types.gen";
+import { capabilitiesOf, useKnownCatalog } from "../composer/catalog";
 import {
   TOOL_KIND_VALUES,
   TURN_TRIGGER_VALUES,
@@ -1454,14 +1455,17 @@ export function ActivityFold({
 }: {
   fold: FoldItem;
   sessionId: string;
-  // The session's agent: only Claude's tasks can be stopped one by one
-  // (turn.interrupt taskId).
+  // The session's agent: its tasks can be stopped one by one (turn.interrupt
+  // taskId) when its catalog entry declares taskStop.
   provider?: Provider;
   live?: boolean;
   thinking?: Thinking;
 }) {
   const [open, setOpen] = useState(false);
-  const stopIn = provider === "claude" ? sessionId : undefined;
+  const catalog = useKnownCatalog();
+  const stopIn = capabilitiesOf(catalog, provider)?.taskStop
+    ? sessionId
+    : undefined;
   // The owner's own command: on the user's side, never folded away.
   const shell = fold.rows.length === 1 ? fold.rows[0] : undefined;
   if (shell?.type === "tool" && shell.origin === "user") {
