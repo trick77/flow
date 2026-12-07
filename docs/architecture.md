@@ -755,6 +755,11 @@ against targeted escapes.
   `EnvironmentFile` and its host's environment hold it). The agent catalog (`GET /api/agents`, `internal/sessions`)
   always lists OpenCode's models, available once a stored provider key names one of their providers: its hand-kept
   table knows `deepseek` (DeepSeek Flash) today, and a key of another provider leaves the entry unavailable.
+
+  Each provider declares its `capabilities` in the catalog: `taskStop` (one background task stops by its id),
+  `autoAsks` (auto still asks before risky commands), `planApproval` (a plan turn ends in a plan the owner approves
+  or rejects). UI and server read these and never compare the provider name for behaviour; a harness limit is
+  declared there, not emulated.
 - Encryption at rest: `kit/secret` only compares secrets in constant time; it has no encryption. Flow seals with
   AES-256-GCM (standard library) behind `credentials.Sealer`, key from `BACKEND_SEAL_KEY` (32 bytes, base64),
   required in oidc mode; dev mode without it makes a key per start and says so loudly (stored credentials are lost

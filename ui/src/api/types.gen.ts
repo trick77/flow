@@ -565,6 +565,11 @@ export interface ProviderInfo {
   /** False without a sign-in or key. */
   available: boolean;
   /**
+   * What the agent can do. Clients and the server read these, never the provider name, to decide
+   * behaviour.
+   */
+  capabilities: ProviderCapabilities;
+  /**
    * For claude, the credential modes usable now: subscription_token when a token is stored,
    * subscription_login when the home volume holds a login, api_key when a key is stored.
    */
@@ -580,6 +585,18 @@ export interface ProviderInfo {
   /** The effort a new session gets unless the owner picks another. */
   defaultEffort?: Effort;
   compositions?: Composition[];
+}
+
+export interface ProviderCapabilities {
+  /** One background task can be stopped by its id (interrupt with taskId). */
+  taskStop: boolean;
+  /** In mode auto risky commands still ask. False: auto asks nothing, only the sandbox limits apply. */
+  autoAsks: boolean;
+  /**
+   * A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is
+   * read-only planning without an approval step.
+   */
+  planApproval: boolean;
 }
 
 /**

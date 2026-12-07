@@ -747,6 +747,8 @@ type ProviderInfo struct {
 	Provider Provider `json:"provider"`
 	// False without a sign-in or key.
 	Available bool `json:"available"`
+	// What the agent can do. Clients and the server read these, never the provider name, to decide behaviour.
+	Capabilities ProviderCapabilities `json:"capabilities"`
 	// For claude, the credential modes usable now: subscription_token when a token is stored, subscription_login
 	// when the home volume holds a login, api_key when a key is stored.
 	ClaudeAuths []ClaudeAuth `json:"claudeAuths,omitempty"`
@@ -759,6 +761,17 @@ type ProviderInfo struct {
 	// The effort a new session gets unless the owner picks another.
 	DefaultEffort Effort        `json:"defaultEffort,omitempty"`
 	Compositions  []Composition `json:"compositions,omitempty"`
+}
+
+// ProviderCapabilities is part of the contract.
+type ProviderCapabilities struct {
+	// One background task can be stopped by its id (interrupt with taskId).
+	TaskStop bool `json:"taskStop"`
+	// In mode auto risky commands still ask. False: auto asks nothing, only the sandbox limits apply.
+	AutoAsks bool `json:"autoAsks"`
+	// A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is read-only
+	// planning without an approval step.
+	PlanApproval bool `json:"planApproval"`
 }
 
 // SessionRole: standard: a session on one model. orchestrator: a session that plans and reviews and hands search

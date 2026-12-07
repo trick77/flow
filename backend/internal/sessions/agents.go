@@ -62,6 +62,14 @@ func defaultModel(p apitypes.Provider) string {
 var claudeEfforts = []apitypes.Effort{apitypes.EffortLow, apitypes.EffortMedium, apitypes.EffortHigh,
 	apitypes.EffortXhigh, apitypes.EffortMax}
 
+// providerEfforts are the efforts a provider's catalog entry offers: Claude's, none for OpenCode (see opencodeInfo).
+func providerEfforts(p apitypes.Provider) []apitypes.Effort {
+	if p == apitypes.ProviderClaude {
+		return claudeEfforts
+	}
+	return nil
+}
+
 // opencodeProvider is an OpenCode provider Flow offers models of, under its OpenCode provider id.
 type opencodeProvider struct {
 	ID     string
@@ -81,8 +89,11 @@ var opencodeProviders = []opencodeProvider{
 // available only when a stored provider key names the provider of at least one of them. An unavailable provider still
 // lists its models, so the picker can show them disabled and say a key is missing. No efforts: the adapter runs the
 // provider at its own fixed reasoning level, and a provider without levels makes the UI hide the effort picker.
+// Capabilities: its adapter stops a background job by id, auto sends OpenCode no ask rules, and OpenCode has no plan
+// approval of its own.
 func opencodeInfo(keyed map[string]bool) apitypes.ProviderInfo {
-	out := apitypes.ProviderInfo{Provider: apitypes.ProviderOpencode, Models: []apitypes.ModelInfo{}}
+	out := apitypes.ProviderInfo{Provider: apitypes.ProviderOpencode, Models: []apitypes.ModelInfo{},
+		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, AutoAsks: false, PlanApproval: false}}
 	for _, p := range opencodeProviders {
 		out.Models = append(out.Models, p.Models...)
 		if keyed[p.ID] {
@@ -111,7 +122,9 @@ type Keys interface {
 // means "no key", not "not built".
 func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (apitypes.AgentCatalog, error) {
 	claude := apitypes.ProviderInfo{Provider: apitypes.ProviderClaude, Models: claudeModels,
-		DefaultModel: claudeDefaultModel, Efforts: claudeEfforts, DefaultEffort: apitypes.EffortDefault}
+		DefaultModel: claudeDefaultModel, Efforts: providerEfforts(apitypes.ProviderClaude),
+		DefaultEffort: apitypes.EffortDefault,
+		Capabilities:  apitypes.ProviderCapabilities{TaskStop: true, AutoAsks: true, PlanApproval: true}}
 	keyed := map[string]bool{}
 	if keys != nil {
 		list, err := keys.Keys(ctx)

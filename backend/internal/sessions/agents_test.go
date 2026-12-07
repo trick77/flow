@@ -125,6 +125,13 @@ func TestListAgents(t *testing.T) {
 		if len(oc.Efforts) != 0 || oc.DefaultEffort != "" {
 			t.Errorf("%s: opencode efforts %v, default %q, want none", tc.name, oc.Efforts, oc.DefaultEffort)
 		}
+		// Capabilities belong to the harness, not to a stored key: the same whether or not a provider is available.
+		if want := (apitypes.ProviderCapabilities{TaskStop: true, AutoAsks: true, PlanApproval: true}); p.Capabilities != want {
+			t.Errorf("%s: claude capabilities %+v, want %+v", tc.name, p.Capabilities, want)
+		}
+		if want := (apitypes.ProviderCapabilities{TaskStop: true}); oc.Capabilities != want {
+			t.Errorf("%s: opencode capabilities %+v, want %+v", tc.name, oc.Capabilities, want)
+		}
 	}
 	w := httptest.NewRecorder()
 	(&API{Keys: failingKeys{}}).ListAgents(w, httptest.NewRequest("GET", "/api/agents", nil))
