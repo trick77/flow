@@ -57,6 +57,62 @@ describe("Header", () => {
     expect(screen.queryByText("flow/fix")).toBeNull();
   });
 
+  it("shows the placeholder while the title is pending, the real one after", () => {
+    const onRename = vi.fn();
+    const { rerender } = render(
+      <Header
+        title="fix the flaky test please"
+        titlePending
+        branch="b"
+        onRename={onRename}
+      />,
+    );
+    expect(screen.queryByText("fix the flaky test please")).toBeNull();
+    // The field starts on the first message's line; kept unchanged, it
+    // still saves: the owner takes it over the helper's.
+    fireEvent.click(screen.getByRole("button", { name: en.common.newSession }));
+    const field = screen.getByRole("textbox", { name: en.shell.renameLabel });
+    expect(field).toHaveValue("fix the flaky test please");
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledWith("fix the flaky test please");
+
+    rerender(<Header title="Fix flaky test" branch="b" onRename={onRename} />);
+    expect(
+      screen.getByRole("button", { name: "Fix flaky test" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(en.common.newSession)).toBeNull();
+  });
+
+  it("keeps a pending title on a click away from the unchanged field", () => {
+    const onRename = vi.fn();
+    const { rerender } = render(
+      <Header
+        title="fix the flaky test please"
+        titlePending
+        branch="b"
+        onRename={onRename}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: en.common.newSession }));
+    fireEvent.blur(screen.getByRole("textbox", { name: en.shell.renameLabel }));
+    expect(onRename).not.toHaveBeenCalled();
+
+    // The helper's title comes mid-edit: neither Enter nor a blur saves the
+    // stale line; a typed change still does.
+    fireEvent.click(screen.getByRole("button", { name: en.common.newSession }));
+    rerender(<Header title="Fix flaky test" branch="b" onRename={onRename} />);
+    fireEvent.keyDown(
+      screen.getByRole("textbox", { name: en.shell.renameLabel }),
+      { key: "Enter" },
+    );
+    expect(onRename).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Fix flaky test" }));
+    const field = screen.getByRole("textbox", { name: en.shell.renameLabel });
+    fireEvent.change(field, { target: { value: "Mine" } });
+    fireEvent.blur(field);
+    expect(onRename).toHaveBeenCalledWith("Mine");
+  });
+
   it("shows a branch without Flow's prefix unchanged", () => {
     render(<Header title="T" branch="feature/x" />);
     const chip = screen.getByText("feature/x");

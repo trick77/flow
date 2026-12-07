@@ -14,6 +14,7 @@ import { formatDateTime, formatNumber } from "../i18n/format";
 import { shortBranch } from "../shell/branch";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
+import { useSessionTitle } from "../shell/sessionTitle";
 import { contains, highlight, terms } from "../sidebar/search";
 import { Marked } from "../sidebar/SearchPalette";
 import { Page } from "./Page";
@@ -99,6 +100,7 @@ export function ArchivedPage({
   onBack?: () => void;
 }) {
   const { t } = useTranslation("projects");
+  const titleOf = useSessionTitle();
   const [items, setItems] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
   const [query, setQuery] = useState(initialQuery);
@@ -215,7 +217,7 @@ export function ArchivedPage({
                       <ProjectBadge project={byId.get(s.projectId)} />
                       <span className="nm">{mark(projectName(s))}</span>
                     </span>
-                    <span className="arch-title">{mark(s.title)}</span>
+                    <span className="arch-title">{mark(titleOf(s))}</span>
                     <span className="arch-branch">
                       <Icon name="branch" />
                       <span className="mono" title={s.branch}>

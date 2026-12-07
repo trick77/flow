@@ -35,6 +35,7 @@ const s = (over: Partial<SessionSummary>): SessionSummary => ({
   id: "s",
   projectId: "pa",
   title: "t",
+  titlePending: false,
   provider: "claude",
   model: "m",
   mode: "ask",
@@ -131,6 +132,33 @@ describe("Sidebar", () => {
         name: /Needs an answer/,
       }),
     ).toHaveTextContent(en.statusQuestion);
+  });
+
+  it("shows a pending title as the placeholder until the helper's arrives", () => {
+    const pending = s({
+      id: "p",
+      title: "please fix the flaky test",
+      titlePending: true,
+    });
+    const { container, rerender, props } = renderSidebar({
+      sessions: [pending],
+    });
+    // The sidebar's own New session button says the same: the row's title.
+    const title = () => container.querySelector(".s-title");
+    expect(title()).toHaveTextContent(resources.en.common.newSession);
+    expect(screen.queryByText("please fix the flaky test")).toBeNull();
+
+    rerender(
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <Sidebar
+          {...props}
+          sessions={[
+            { ...pending, title: "Fix flaky test", titlePending: false },
+          ]}
+        />
+      </AccountContext.Provider>,
+    );
+    expect(title()).toHaveTextContent("Fix flaky test");
   });
 
   it("shows a clock on sessions the list marks scheduled", () => {
@@ -1114,6 +1142,45 @@ describe("Sidebar", () => {
     fireEvent.keyDown(field(), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(handlers.onRename).not.toHaveBeenCalled();
+  });
+
+  it("re-seeds an untouched rename field with the helper's title", () => {
+    const handlers = acts();
+    const pending = s({ id: "p", title: "the first line", titlePending: true });
+    const { rerender, props } = renderSidebar({
+      sessions: [pending],
+      ...handlers,
+    });
+    const field = () => screen.getByRole("textbox", { name: en.renameLabel });
+    const ask = () =>
+      fireEvent.click(
+        item(
+          document.querySelector("[data-session='p']") as HTMLElement,
+          en.rename,
+        ),
+      );
+    const arrive = (title: string) =>
+      rerender(
+        <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+          <Sidebar
+            {...props}
+            sessions={[{ ...pending, title, titlePending: false }]}
+          />
+        </AccountContext.Provider>,
+      );
+    ask();
+    expect(field()).toHaveValue("the first line");
+    arrive("Helper title");
+    expect(field()).toHaveValue("Helper title");
+    fireEvent.click(screen.getByRole("button", { name: en.save }));
+    expect(handlers.onRename).not.toHaveBeenCalled();
+    // A typed draft stays when the title changes, and is saved.
+    ask();
+    fireEvent.change(field(), { target: { value: "Mine" } });
+    arrive("Other helper title");
+    expect(field()).toHaveValue("Mine");
+    fireEvent.click(screen.getByRole("button", { name: en.save }));
+    expect(handlers.onRename).toHaveBeenCalledWith("p", "Mine");
   });
 
   it("drops the rename for a session gone meanwhile, also when it comes back", () => {

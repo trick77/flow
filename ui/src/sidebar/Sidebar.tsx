@@ -26,6 +26,7 @@ import { SIDEBAR_ID } from "../shell/drawer";
 import { Icon, type IconName } from "../shell/Icon";
 import { useMediaQuery } from "../shell/useMediaQuery";
 import { useMenu, usePopup, type PopupState } from "../shell/useMenu";
+import { useSessionTitle } from "../shell/sessionTitle";
 import { UserMenu } from "../shell/UserMenu";
 import { useRecapCard } from "./RecapCard";
 import {
@@ -224,23 +225,39 @@ function RowMenu({
 
 // RenameDialog asks for a session's new title, the old one in the field:
 // Save or Enter saves, Cancel, Escape or a click beside it keeps the title.
-// An empty or unchanged title sends nothing.
+// An empty or unchanged title sends nothing; while the title is pending the
+// field holds the first message's line, and saving it unchanged keeps it.
+// The helper's title arriving while the field is untouched replaces the
+// line in it: a Save then must not put the stale line over the helper's.
 function RenameDialog({
   title,
+  pending,
   onSave,
   onClose,
 }: {
   title: string;
+  pending: boolean;
   onSave: (title: string) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation("sidebar");
+  // seed is the title the field started from (at open, or re-seeded).
+  const [seed, setSeed] = useState(title);
   const [draft, setDraft] = useState(title);
+  if (title !== seed && draft === seed) {
+    setSeed(title);
+    setDraft(title);
+  }
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const next = draft.trim();
     onClose();
-    if (next !== "" && next !== title) onSave(next);
+    if (next === "") return;
+    if (next !== seed.trim()) {
+      if (next !== title) onSave(next);
+    } else if (pending && seed === title) {
+      onSave(next);
+    }
   };
   return createPortal(
     <div
@@ -348,6 +365,7 @@ function SessionRow({
   describedBy?: string;
 }) {
   const { t } = useTranslation("sidebar");
+  const titleOf = useSessionTitle();
   const name = project?.name ?? "";
   const settled = isSettled(session);
   const unseen = session.unseen && !settled;
@@ -358,7 +376,7 @@ function SessionRow({
       <RowStatus session={session} />
     </span>
   );
-  const title = <span className="s-title">{session.title}</span>;
+  const title = <span className="s-title">{titleOf(session)}</span>;
   const proj = (
     <span className="s-proj">
       <ProjectBadge project={project} name={name} />
@@ -774,6 +792,7 @@ function RailList({
   card: ReturnType<typeof useRecapCard>;
 }) {
   const { t } = useTranslation("sidebar");
+  const titleOf = useSessionTitle();
   // The selected session shows when it is set aside too, after the others.
   const ordered = orderSessions(sessions);
   const picked = sessions.find((s) => s.id === selectedId && isSettled(s));
@@ -791,10 +810,10 @@ function RailList({
             aria-current={s.id === selectedId ? "true" : undefined}
             aria-label={
               idle
-                ? t("railSession", { project: name, title: s.title })
+                ? t("railSession", { project: name, title: titleOf(s) })
                 : t("railSessionStatus", {
                     project: name,
-                    title: s.title,
+                    title: titleOf(s),
                     status: t(statusKey(s.status)),
                   })
             }
@@ -1558,6 +1577,7 @@ export function Sidebar({
         <RenameDialog
           key={renaming.id}
           title={renaming.title}
+          pending={renaming.titlePending}
           onSave={(title) => onRename(renaming.id, title)}
           onClose={endRename}
         />

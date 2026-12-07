@@ -31,6 +31,7 @@ function s(
     id,
     projectId: "p",
     title: id,
+    titlePending: false,
     provider: "claude",
     model: "m",
     mode: "ask",

@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 
 import type { SessionSummary } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
+import { useSessionTitle } from "../shell/sessionTitle";
 
 // How long the pointer (or the focus) rests on a row before its card shows.
 export const RECAP_CARD_DELAY = 500;
@@ -61,6 +62,7 @@ export function useRecapCard(
   card: ReactNode;
 } {
   const { t } = useTranslation("sidebar");
+  const titleOf = useSessionTitle();
   const id = useId();
   const [state, setState] = useState<State>(EMPTY);
   const { armed, shown } = state;
@@ -182,8 +184,8 @@ export function useRecapCard(
       >
         <p className="rc-title">
           {visible.project !== undefined
-            ? t("railSession", { project: visible.project, title: s.title })
-            : s.title}
+            ? t("railSession", { project: visible.project, title: titleOf(s) })
+            : titleOf(s)}
         </p>
         {s.recap && <p className="rc-text">{s.recap}</p>}
         {s.recapAt && (

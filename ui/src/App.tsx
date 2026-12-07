@@ -28,6 +28,7 @@ import {
   SessionView,
   STORAGE_KEYS,
   useMediaQuery,
+  useSessionTitle,
   writeStored,
   type View,
 } from "./shell";
@@ -51,6 +52,7 @@ import { OpenSession } from "./timeline/SessionLink";
 // EventSource is injectable for tests (jsdom has none).
 export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const { t } = useTranslation("shell");
+  const titleOf = useSessionTitle();
   const {
     sessions,
     projects,
@@ -662,7 +664,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               extra={
                 actions.asking?.sessionId === selected.id && (
                   <ArchiveConfirm
-                    title={selected.title}
+                    title={titleOf(selected)}
                     check={actions.asking.check}
                     onConfirm={actions.confirmArchive}
                     onCancel={actions.cancelArchive}

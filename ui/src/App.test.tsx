@@ -71,6 +71,7 @@ function summary(over: Partial<SessionSummary>): SessionSummary {
     id: "s-done",
     projectId: "p1",
     title: "Persist the sidebar width",
+    titlePending: false,
     provider: "claude",
     model: "claude-opus-5-5",
     mode: "accept_edits",

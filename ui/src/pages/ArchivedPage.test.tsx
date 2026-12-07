@@ -31,6 +31,7 @@ const s = (
   id,
   projectId,
   title: `Title ${id}`,
+  titlePending: false,
   provider: "claude",
   model: "m",
   mode: "ask",

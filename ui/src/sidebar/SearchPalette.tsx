@@ -16,6 +16,7 @@ import { formatDateTime, formatNumber } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { Icon } from "../shell/Icon";
+import { useSessionTitle } from "../shell/sessionTitle";
 import { NARROW, useMediaQuery } from "../shell/useMediaQuery";
 import {
   ARCHIVED_LIMIT,
@@ -75,6 +76,7 @@ export function SearchPalette({
   measure?: (el: HTMLElement) => number;
 }) {
   const { t } = useTranslation("sidebar");
+  const titleOf = useSessionTitle();
   const id = useId();
   const titleId = `${id}-title`;
   const listId = `${id}-list`;
@@ -343,7 +345,11 @@ export function SearchPalette({
                   />
                   <span className="pal-main">
                     <span className="pal-title">
-                      <Marked parts={r.title} />
+                      {r.session.titlePending ? (
+                        titleOf(r.session)
+                      ) : (
+                        <Marked parts={r.title} />
+                      )}
                     </span>
                     <span className="pal-sub">
                       <span className="pal-proj">
@@ -395,7 +401,11 @@ export function SearchPalette({
                     />
                     <span className="pal-main">
                       <span className="pal-title">
-                        <Marked parts={r.title} />
+                        {r.session.titlePending ? (
+                          titleOf(r.session)
+                        ) : (
+                          <Marked parts={r.title} />
+                        )}
                       </span>
                       <span className="pal-sub">
                         <span className="pal-proj">

@@ -5,6 +5,7 @@ import { ApiError, archiveSession, errorCode, updateSession } from "../api";
 import { archiveSessionPath, checkArchive } from "../api/client";
 import type { ArchiveCheck, SessionUpdate } from "../api/types.gen";
 import { NOTICE_MS, type Notice } from "../notify";
+import { useSessionTitle } from "../shell/sessionTitle";
 import type { SessionPatch, SessionsState } from "./useSessions";
 
 // ArchiveAsk is an archive that waits for the owner's confirm: what it would
@@ -86,6 +87,7 @@ export function useSessionActions(
 } {
   const { sessions, patch, apply, hide, unhide } = s;
   const { t } = useTranslation("sidebar");
+  const titleOf = useSessionTitle();
   const [notice, setNotice] = useState<Notice | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // The archive waiting for its undo window to pass; drop: confirmed.
@@ -258,8 +260,10 @@ export function useSessionActions(
     return before;
   };
 
-  const title = (sessionId: string) =>
-    latest.current.find((x) => x.id === sessionId)?.title ?? "";
+  const title = (sessionId: string) => {
+    const s = latest.current.find((x) => x.id === sessionId);
+    return s ? titleOf(s) : "";
+  };
 
   // flag pins or settles: the server clears the other flag when it sets
   // one (a settled session is not pinned, a pinned one not settled).
@@ -316,7 +320,11 @@ export function useSessionActions(
   // pending archive and its undo alone.
   const rename = (sessionId: string, next: string) => {
     updateSession(sessionId, { title: next }).then(
-      (s) => patch(sessionId, { title: s.summary.title }),
+      (s) =>
+        patch(sessionId, {
+          title: s.summary.title,
+          titlePending: s.summary.titlePending,
+        }),
       (err: unknown) => report(err, null, t("renameFailed")),
     );
   };
