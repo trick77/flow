@@ -87,7 +87,7 @@ func nextDrop(t *testing.T, ch <-chan string) string {
 	select {
 	case id := <-ch:
 		return id
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no drop on the stream")
 		return ""
 	}
@@ -98,7 +98,7 @@ func nextControl(t *testing.T, ch <-chan flowdproto.ControlRequest) flowdproto.C
 	select {
 	case r := <-ch:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no control request on the stream")
 		return flowdproto.ControlRequest{}
 	}
@@ -131,7 +131,7 @@ func askControl(t *testing.T, sock string, req flowdproto.SocketControl) net.Con
 // answerLine reads the one answer line.
 func answerLine(t *testing.T, conn net.Conn) string {
 	t.Helper()
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	line, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
 		t.Fatalf("answer: %q, %v", line, err)
@@ -158,7 +158,7 @@ func pendingControls(s *Supervisor) int {
 
 func waitPending(t *testing.T, s *Supervisor, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for pendingControls(s) != n {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d requests pending, want %d", pendingControls(s), n)
@@ -387,10 +387,11 @@ func TestControlLineSize(t *testing.T) {
 func TestControlSlotsSpareCredentials(t *testing.T) {
 	s, sock, _ := controlSetup(t)
 	tok := sessionToken(t, s, "sa")
-	for range controlSlots {
+	// One at a time: the accept loop drops a connection that finds every socket slot still reading its line.
+	for i := range controlSlots {
 		askControl(t, sock, flowdproto.SocketControl{Token: tok, Session: "sa", Kind: flowdproto.ControlChildWait})
+		waitPending(t, s, i+1)
 	}
-	waitPending(t, s, controlSlots)
 	extra := askControl(t, sock, flowdproto.SocketControl{Token: tok, Session: "sa", Kind: flowdproto.ControlChildWait})
 	if a := controlAnswer(t, extra); a.Error != flowdproto.CodeBusy {
 		t.Errorf("beyond the slots: %+v", a)

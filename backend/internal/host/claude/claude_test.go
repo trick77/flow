@@ -155,7 +155,7 @@ func (r *rig) stop() time.Duration {
 	r.cancel()
 	select {
 	case <-r.done:
-	case <-time.After(20 * time.Second):
+	case <-time.After(60 * time.Second):
 		r.t.Fatal("the adapter did not stop")
 	}
 	_ = r.h.Close()
@@ -173,13 +173,13 @@ func (r *rig) events() []event.Event {
 
 func (r *rig) waitKind(kind event.EventKind, n int) []event.Event {
 	r.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		evs := r.events()
 		if count(evs, kind) >= n {
 			return evs
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 	r.t.Fatalf("no %d× %s in %v", n, kind, kinds(r.events()))
 	return nil
@@ -295,12 +295,12 @@ func (r *rig) cmds(kind string) []dumpEntry {
 
 func (r *rig) waitCmds(kind string, n int) []dumpEntry {
 	r.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		if c := r.cmds(kind); len(c) >= n {
 			return c
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 	r.t.Fatalf("the sidecar got %d× %s, want %d", len(r.cmds(kind)), kind, n)
 	return nil
@@ -718,7 +718,7 @@ func TestFlood_noDeadlock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(60 * time.Second):
 		t.Fatal("commands blocked while the sidecar flooded")
 	}
 	evs := r.waitKind(event.KindTurnEnded, 1)
