@@ -564,6 +564,53 @@ func TestTasks_lenientFields(t *testing.T) {
 	}
 }
 
+// A task that turns out to be housekeeping (ambient or skip_transcript on a later message) goes quiet and leaves the
+// count, from each later message that can say so; on an end the change comes ahead of it.
+func TestTasks_ambientLate(t *testing.T) {
+	t.Parallel()
+	ended := []event.EventKind{event.KindTaskUpdated, event.KindTaskEnded}
+	for _, c := range []struct {
+		name string
+		msg  map[string]any
+		want []event.EventKind
+	}{
+		{"task_progress", map[string]any{"ambient": true}, []event.EventKind{event.KindTaskUpdated}},
+		{"task_updated", map[string]any{"ambient": true, "patch": map[string]any{}},
+			[]event.EventKind{event.KindTaskUpdated}},
+		{"task_updated", map[string]any{"ambient": true, "patch": map[string]any{"status": "killed"}}, ended},
+		{"task_notification", map[string]any{"skip_transcript": true, "status": "completed"}, ended},
+	} {
+		r, out := countRun(t)
+		step(t, r, out, pass(t, map[string]any{"type": "system", "subtype": "task_started", "task_id": "a",
+			"run_id": "r1", "is_backgrounded": true}))
+		c.msg["subtype"], c.msg["task_id"], c.msg["run_id"] = c.name, "a", "r1"
+		all := step(t, r, out, pass(t, c.msg))
+		es := taskEvents(t, all)
+		if !slices.Equal(kindsOf(es), c.want) || !es[0].updated.Ambient {
+			t.Errorf("%s %v: %+v, want %v with ambient first", c.name, c.msg, es, c.want)
+		}
+		if got := countsOf(t, all); !slices.Equal(got, []int{0}) {
+			t.Errorf("%s: session.background %v, want 0", c.name, got)
+		}
+	}
+}
+
+// A shell that runs again with a start that leaves task_type out is still a shell with output.
+func TestTasks_rerunKeepsKind(t *testing.T) {
+	t.Parallel()
+	r, out := countRun(t)
+	step(t, r, out, pass(t, map[string]any{"subtype": "task_started", "task_id": "a", "run_id": "r1",
+		"task_type": "local_bash", "is_backgrounded": true}))
+	step(t, r, out, pass(t, map[string]any{"subtype": "task_notification", "task_id": "a", "run_id": "r1",
+		"status": "completed"}))
+	es := taskEvents(t, step(t, r, out, pass(t, map[string]any{"subtype": "task_started", "task_id": "a",
+		"run_id": "r2"})))
+	if len(es) != 1 || es[0].kind != event.KindTaskStarted || es[0].started.Kind != event.TaskKindShell ||
+		!es[0].started.Output || !es[0].started.Background {
+		t.Errorf("second run %+v, want a background shell with output", es)
+	}
+}
+
 // A late message of a run the table refuses is handled with nothing to log: no pass-through either.
 func TestTasks_lateMessageDropped(t *testing.T) {
 	t.Parallel()

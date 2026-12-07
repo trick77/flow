@@ -762,11 +762,12 @@ function typedStart(d: TaskStarted): TaskMessage {
 }
 
 // typedUpdate reads task.updated as a patch with progress. over: the task's
-// row shows an end; the update then only adds its summary and usage.
+// row shows an end; the update then only adds its summary and usage, and
+// that the task is ambient.
 function typedUpdate(d: TaskUpdated, over: boolean): TaskMessage {
   const m: TaskMessage = {
     taskId: d.taskId,
-    ambient: false,
+    ambient: d.ambient === true,
     skip: false,
     summary: d.summary,
     usage: d.usage,

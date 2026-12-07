@@ -277,6 +277,8 @@ type TaskUpdated struct {
 	Usage   *TaskUsage `json:"usage,omitempty"`
 	// The last tool and a line on what it does now.
 	Activity *TaskActivity `json:"activity,omitempty"`
+	// The task turned out to be housekeeping: quiet from here, no longer counted. Only ever true.
+	Ambient bool `json:"ambient,omitempty"`
 }
 
 // TaskEnded: A run of a task ended; once per run.

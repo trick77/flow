@@ -96,6 +96,21 @@ func TestTaskOutputShellIDFallback(t *testing.T) {
 	}
 }
 
+// A shell job listed under another id than its shell's is read by either: its task has the shell's.
+func TestTaskOutputShellJobID(t *testing.T) {
+	s := &shellServer{
+		jobs:   []opencode.Job{{Kind: "shell", ID: "job_1", SessionID: "ses_s1", Status: "running", ShellID: "sh_1"}},
+		output: map[string]string{"sh_1": "hi\n"},
+	}
+	a := newShellAdapter(t, s)
+	for _, id := range []string{"sh_1", "job_1"} {
+		got, err := a.TaskOutput(t.Context(), hostproto.TaskRead{ID: id, Offset: -1, Limit: 64})
+		if err != nil || string(got.Data) != "hi\n" {
+			t.Errorf("%s: %+v %v", id, got, err)
+		}
+	}
+}
+
 func TestTaskOutputShellJob(t *testing.T) {
 	out := strings.Repeat("0123456789", 100) // 1000 bytes
 	s := &shellServer{

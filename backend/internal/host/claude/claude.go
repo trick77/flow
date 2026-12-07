@@ -376,7 +376,7 @@ func (r *run) taskDrafts(d event.EventDraft) (ds []event.EventDraft, ok bool) {
 		return r.taskUpdated(m, parentTool)
 	case "system/task_progress":
 		return r.tasks.Patch(adapterkit.TaskPatch{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool,
-			Usage:    m.Usage.usage(),
+			Ambient: m.quiet(), Usage: m.Usage.usage(),
 			Activity: &event.TaskActivity{Tool: string(m.LastToolName), Text: string(m.Summary)}})
 	default: // system/task_notification
 		if m.OutputFile != "" && r.output != nil {
@@ -387,12 +387,15 @@ func (r *run) taskDrafts(d event.EventDraft) (ds []event.EventDraft, ok bool) {
 			return nil, false
 		}
 		return r.tasks.End(adapterkit.TaskEnd{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Status: status,
-			Summary: string(m.Summary), Usage: m.Usage.usage()})
+			Ambient: m.quiet(), Summary: string(m.Summary), Usage: m.Usage.usage()})
 	}
 }
 
+// quiet: the message says its task is housekeeping.
+func (m taskMessage) quiet() bool { return m.Ambient.v || m.SkipTranscript.v }
+
 // taskStart is a task_started as the table takes it. Without is_backgrounded the table keeps a held task's flag,
-// except for a workflow: that always runs in the background.
+// except for a workflow: that always runs in the background. Without task_type it keeps what a held task is.
 func (r *run) taskStart(m taskMessage, parentTool string) adapterkit.TaskStart {
 	s := adapterkit.TaskStart{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Title: string(m.Description),
 		Ambient: m.Ambient.v, Background: m.IsBackgrounded.ptr()}
@@ -401,6 +404,7 @@ func (r *run) taskStart(m taskMessage, parentTool string) adapterkit.TaskStart {
 		s.Background = &background
 	}
 	switch m.TaskType {
+	case "":
 	case workflowTask:
 		s.Kind, s.Name = event.TaskKindWorkflow, string(m.Description)
 		if m.WorkflowName != "" {
@@ -425,10 +429,10 @@ func (r *run) taskUpdated(m taskMessage, parentTool string) ([]event.EventDraft,
 	}
 	end := func(status event.TaskEndStatus) ([]event.EventDraft, bool) {
 		return r.tasks.End(adapterkit.TaskEnd{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Status: status,
-			Summary: string(pt.Error)})
+			Ambient: m.quiet(), Summary: string(pt.Error)})
 	}
 	patch := adapterkit.TaskPatch{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Title: string(pt.Description),
-		Summary: string(pt.Error), Background: pt.IsBackgrounded.v}
+		Summary: string(pt.Error), Background: pt.IsBackgrounded.v, Ambient: m.quiet()}
 	if pt.Status != nil {
 		switch *pt.Status {
 		case "pending", "running":

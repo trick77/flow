@@ -263,6 +263,38 @@ func TestTasks(t *testing.T) {
 			{start: shell("", true), ok: true, want: []string{startedBg}, count: 1},
 			{end: &adapterkit.TaskEnd{ID: "t1", Status: "killed"}, ok: false, want: []string{}, count: 1},
 		}},
+		{"patch: turns ambient", []taskStep{
+			{start: shell("r1", true), ok: true, want: []string{startedBg}, count: 1},
+			{patch: &adapterkit.TaskPatch{ID: "t1", Run: "r1", Ambient: true}, ok: true,
+				want: []string{`task.updated call1 {"taskId":"t1","ambient":true}`}, count: 0},
+			{patch: &adapterkit.TaskPatch{ID: "t1", Run: "r1", Ambient: true}, ok: true, want: []string{}, count: 0},
+			{end: &adapterkit.TaskEnd{ID: "t1", Run: "r1", Status: event.TaskEndStatusCompleted, Ambient: true},
+				ok: true, want: []string{completed}, count: 0},
+		}},
+		{"end: turns ambient first", []taskStep{
+			{start: shell("r1", true), ok: true, want: []string{startedBg}, count: 1},
+			{end: &adapterkit.TaskEnd{ID: "t1", Run: "r1", Status: event.TaskEndStatusCompleted, Ambient: true},
+				ok: true, want: []string{`task.updated call1 {"taskId":"t1","ambient":true}`, completed}, count: 0},
+		}},
+		{"end: a second end turns ambient", []taskStep{
+			{start: shell("r1", true), ok: true, want: []string{startedBg}, count: 1},
+			{end: &adapterkit.TaskEnd{ID: "t1", Run: "r1", Status: event.TaskEndStatusCompleted}, ok: true,
+				want: []string{completed}},
+			{end: &adapterkit.TaskEnd{ID: "t1", Run: "r1", Status: event.TaskEndStatusCompleted, Ambient: true},
+				ok: true, want: []string{`task.updated call1 {"taskId":"t1","ambient":true}`}},
+		}},
+		{"start: without a kind a held task keeps kind, output and name", []taskStep{
+			{start: &adapterkit.TaskStart{ID: "w", Run: "r1", Kind: event.TaskKindWorkflow, Name: "spec", Output: true},
+				ok: true, want: []string{`task.started  {"taskId":"w","kind":"workflow","background":false,"output":true,"name":"spec"}`}},
+			{end: &adapterkit.TaskEnd{ID: "w", Run: "r1", Status: event.TaskEndStatusCompleted}, ok: true,
+				want: []string{`task.ended  {"taskId":"w","status":"completed"}`}},
+			{start: &adapterkit.TaskStart{ID: "w", Run: "r2"}, ok: true,
+				want: []string{`task.started  {"taskId":"w","kind":"workflow","background":false,"output":true,"name":"spec"}`}},
+		}},
+		{"start: a new task without a kind is an agent", []taskStep{
+			{start: &adapterkit.TaskStart{ID: "a"}, ok: true,
+				want: []string{`task.started  {"taskId":"a","kind":"agent","background":false,"output":false}`}},
+		}},
 		{"start: unknown kind", []taskStep{
 			{start: &adapterkit.TaskStart{ID: "t1", Kind: "local_bash"}, ok: false, want: []string{}},
 		}},
@@ -354,6 +386,9 @@ func TestTasksRunningKnownReset(t *testing.T) {
 	ts.Start(adapterkit.TaskStart{ID: "c", Kind: event.TaskKindJob})
 	ts.Patch(adapterkit.TaskPatch{ID: "b", State: event.TaskRunStatePaused})
 	ts.End(adapterkit.TaskEnd{ID: "c", Status: event.TaskEndStatusCompleted})
+	// One that turns ambient later is left out like one that started so.
+	ts.Start(adapterkit.TaskStart{ID: "q", Kind: event.TaskKindShell, Background: flag(true)})
+	ts.Patch(adapterkit.TaskPatch{ID: "q", Ambient: true})
 	want := []adapterkit.RunningTask{{ID: "a", ParentTool: "ca"}, {ID: "b", ParentTool: "cb"}}
 	if got := ts.Running(); !slices.Equal(got, want) {
 		t.Fatalf("running %v, want %v", got, want)
