@@ -1,14 +1,27 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import type { AgentCatalog, ProviderCapabilities } from "../api/types.gen";
-import { resetCatalog } from "../composer/catalog";
-import type { Provider } from "../contract/events.gen";
-import { ActivityFold } from "./Activity";
-import type { FoldItem } from "./fold";
+import { STOP_PENDING_MS } from "../composer/BackgroundChip";
+import { loadCatalog, resetCatalog } from "../composer/catalog";
+import type { Provider, TypedEvent } from "../contract/events.gen";
+import { mk } from "../test/flowEvents";
+import { json, routeFetch } from "../test/routeFetch";
+import { foldEvents, JOB_STARTED } from "./fold";
+import { emptyStream, reduceStream, type StreamState } from "./state";
+import { Timeline } from "./Timeline";
 
-function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), { status });
-}
+const claudeCaps: ProviderCapabilities = {
+  taskStop: true,
+  taskStopInTurn: true,
+  autoAsks: true,
+  planApproval: true,
+};
+const opencodeCaps: ProviderCapabilities = {
+  taskStop: true,
+  taskStopInTurn: false,
+  autoAsks: false,
+  planApproval: false,
+};
 
 function catalogWith(opencode: ProviderCapabilities): AgentCatalog {
   return {
@@ -16,7 +29,7 @@ function catalogWith(opencode: ProviderCapabilities): AgentCatalog {
       {
         provider: "claude",
         available: true,
-        capabilities: { taskStop: true, autoAsks: true, planApproval: true },
+        capabilities: claudeCaps,
         models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
       },
       {
@@ -26,98 +39,150 @@ function catalogWith(opencode: ProviderCapabilities): AgentCatalog {
         models: [{ id: "deepseek/deepseek-flash", label: "DeepSeek Flash" }],
       },
     ],
-    modes: ["plan", "ask", "accept_edits", "auto", "full_access"],
+    modes: ["plan", "auto"],
   };
 }
 
-// A running turn's group holding one background task that still runs.
-const fold: FoldItem = {
-  type: "fold",
-  key: "fold:1",
-  running: true,
-  latest: true,
-  rows: [
+// seed loads the catalog before a test stubs fetch: its fetch stays out of
+// the counted calls.
+async function seed(cat: AgentCatalog) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => json(200, cat)),
+  );
+  await loadCatalog();
+  vi.unstubAllGlobals();
+}
+
+// A turn that ended with an OpenCode shell job still running.
+const jobTurn: TypedEvent[] = [
+  mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" }),
+  mk(
+    "tool.started",
+    { toolId: "call_1", name: "bash", kind: "bash", command: "sleep 40" },
+    { seq: 2, turn: "t1" },
+  ),
+  mk(
+    "tool.finished",
+    { toolId: "call_1", status: "ok" },
+    { seq: 3, turn: "t1" },
+  ),
+  mk(
+    "provider.passthrough",
     {
-      type: "task",
-      key: "task:sh_1",
-      taskId: "sh_1",
-      description: "sleep 40",
-      background: true,
-      ambient: false,
-      nested: false,
+      provider: "opencode",
+      name: JOB_STARTED,
+      raw: { id: "sh_1", kind: "shell", title: "sleep 40" },
     },
-  ],
-};
+    { seq: 4, turn: "t1", parentTool: "call_1" },
+  ),
+  mk(
+    "turn.ended",
+    { outcome: "completed", durationMs: 5000 },
+    { seq: 5, turn: "t1" },
+  ),
+];
+// The owner's next turn, still open.
+const ownerTurn = mk(
+  "turn.started",
+  { messageId: "m2" },
+  { seq: 6, turn: "t2" },
+);
+// A turn the agent began itself, still open.
+const agentTurn = mk(
+  "turn.started",
+  { messageId: "m2", origin: "provider" },
+  { seq: 6, turn: "t2" },
+);
 
-describe("ActivityFold task stop", () => {
-  const fetchMock = vi.fn<typeof fetch>();
+function show(events: TypedEvent[], provider: Provider = "opencode") {
+  const state = events.reduce<StreamState>(
+    (acc, event) => reduceStream(acc, { type: "event", event }),
+    emptyStream,
+  );
+  render(
+    <Timeline
+      sessionId="s1"
+      folded={foldEvents(state)}
+      working={false}
+      provider={provider}
+    />,
+  );
+  // The first turn's group opens by hand.
+  fireEvent.click(screen.getAllByRole("button", { expanded: false })[0]);
+}
 
-  beforeEach(() => {
-    resetCatalog();
-    fetchMock.mockReset();
-    vi.stubGlobal("fetch", fetchMock);
-  });
+const stopButton = () => screen.queryByRole("button", { name: /^Stop / });
 
+describe("a background task's stop in the timeline", () => {
+  beforeEach(() => resetCatalog());
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
+    resetCatalog();
   });
 
-  function show(provider: Provider, cat: AgentCatalog) {
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input) === "/api/agents") return json(200, cat);
-      return json(204, null);
-    });
-    render(<ActivityFold fold={fold} sessionId="s1" provider={provider} />);
-    fireEvent.click(screen.getByRole("button", { expanded: false }));
-  }
+  it("offers it on OpenCode while no turn is open", async () => {
+    await seed(catalogWith(opencodeCaps));
+    show(jobTurn);
+    expect(stopButton()).toHaveAccessibleName("Stop sleep 40");
+  });
 
-  it("offers stop for an OpenCode task when its agent declares taskStop", async () => {
-    show(
-      "opencode",
-      catalogWith({ taskStop: true, autoAsks: false, planApproval: false }),
+  it("offers none on OpenCode during the owner's turn", async () => {
+    await seed(catalogWith(opencodeCaps));
+    show([...jobTurn, ownerTurn]);
+    expect(stopButton()).toBeNull();
+  });
+
+  it("offers it on OpenCode during a turn the agent began", async () => {
+    await seed(catalogWith(opencodeCaps));
+    show([...jobTurn, agentTurn]);
+    expect(stopButton()).toBeInTheDocument();
+  });
+
+  it("offers it during the owner's turn where taskStopInTurn holds", async () => {
+    await seed(catalogWith({ ...opencodeCaps, taskStopInTurn: true }));
+    show([...jobTurn, ownerTurn]);
+    expect(stopButton()).toBeInTheDocument();
+  });
+
+  it("offers none where the agent declares no taskStop", async () => {
+    await seed(catalogWith({ ...opencodeCaps, taskStop: false }));
+    show(jobTurn);
+    expect(stopButton()).toBeNull();
+  });
+
+  it("offers it while the catalog is unknown (fails open)", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>(() => {})),
     );
-    expect(
-      await screen.findByRole("button", { name: "Stop sleep 40" }),
-    ).toBeInTheDocument();
+    show([...jobTurn, ownerTurn]);
+    expect(stopButton()).toBeInTheDocument();
   });
 
-  it("offers no stop when the agent declares taskStop false", async () => {
-    const cat = catalogWith({
-      taskStop: false,
-      autoAsks: false,
-      planApproval: false,
+  it("can be tried again once a taken stop stayed pending STOP_PENDING_MS", async () => {
+    await seed(catalogWith(opencodeCaps));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const calls = routeFetch({
+      "POST /api/sessions/s1/interrupt": new Response(null, { status: 204 }),
     });
-    fetchMock.mockImplementation(async (input) => {
-      if (String(input) === "/api/agents") return json(200, cat);
-      return json(204, null);
+    show(jobTurn);
+    const stop = stopButton()!;
+    fireEvent.click(stop);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
-    // A Claude group beside it: its stop shows once the catalog is in.
-    render(
-      <>
-        <div data-testid="oc">
-          <ActivityFold fold={fold} sessionId="s1" provider="opencode" />
-        </div>
-        <div data-testid="claude">
-          <ActivityFold fold={fold} sessionId="s2" provider="claude" />
-        </div>
-      </>,
-    );
-    for (const head of screen.getAllByRole("button", { expanded: false })) {
-      fireEvent.click(head);
-    }
-    const stop = await screen.findByRole("button", { name: "Stop sleep 40" });
-    expect(screen.getByTestId("claude")).toContainElement(stop);
-    expect(
-      within(screen.getByTestId("oc")).queryByRole("button", {
-        name: /^Stop /,
-      }),
-    ).toBeNull();
-  });
-
-  it("offers no stop before the catalog names the agent's capabilities", () => {
-    fetchMock.mockImplementation(() => new Promise(() => {}));
-    render(<ActivityFold fold={fold} sessionId="s1" provider="claude" />);
-    fireEvent.click(screen.getByRole("button", { expanded: false }));
-    expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toEqual({ taskId: "sh_1" });
+    expect(stop).toBeDisabled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STOP_PENDING_MS - 1);
+    });
+    expect(stop).toBeDisabled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(stop).toBeEnabled();
   });
 });

@@ -9,13 +9,14 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn } from "../api";
-import type { ErrorCode } from "../api/types.gen";
+import type { AgentCatalog, ErrorCode, Provider } from "../api/types.gen";
 import type { TurnOrigin } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
 import { Icon, type IconName } from "../shell/Icon";
 import { usePopup } from "../shell/useMenu";
 import type { BackgroundKind, BackgroundTask } from "../timeline/fold";
 import { useFormatDuration, useNow } from "../timeline/time";
+import { capabilitiesOf, taskStoppable } from "./catalog";
 import { TaskOutputView } from "./TaskOutput";
 
 // The kinds in the order the chip names them.
@@ -47,16 +48,18 @@ const kindIcons: Record<BackgroundKind, IconName> = {
 // then can be tried again (the provider may have dropped it).
 export const STOP_PENDING_MS = 10_000;
 
-// stoppable: the server stops the task now. OpenCode stops a job by id while
-// no turn is open, or while the open turn is one the agent began itself (a
-// cover turn); during the owner's turn it ignores the stop.
+// stoppable: the server stops the task now. An agent whose catalog entry
+// lacks taskStopInTurn stops a task by id while no turn is open, or while the
+// open turn is one the agent began itself (a cover turn); during the owner's
+// turn it ignores the stop.
 function stoppable(
+  catalog: AgentCatalog | undefined,
   task: BackgroundTask,
   turnOpen: boolean,
   turnOrigin: TurnOrigin | undefined,
 ): boolean {
-  if (task.provider !== "opencode") return true;
-  return !turnOpen || turnOrigin === "provider";
+  const caps = capabilitiesOf(catalog, task.provider as Provider | undefined);
+  return taskStoppable(caps, turnOpen, turnOrigin);
 }
 
 function without(s: ReadonlySet<string>, id: string): ReadonlySet<string> {
@@ -136,13 +139,16 @@ export function BackgroundChip({
   tasks,
   turnOpen,
   turnOrigin,
+  catalog,
 }: {
   sessionId: string;
   tasks: readonly BackgroundTask[];
-  // A turn runs, and who started it: OpenCode ignores a task's stop during
-  // the owner's turn, not during one the agent began.
+  // A turn runs, and who started it: an agent without taskStopInTurn
+  // ignores a task's stop during the owner's turn, not during one it began.
   turnOpen: boolean;
   turnOrigin?: TurnOrigin;
+  // The agent catalog: each task's provider declares whether it stops.
+  catalog?: AgentCatalog;
 }) {
   const { t } = useTranslation("composer");
   const [open, setOpen, wrap] = usePopup();
@@ -186,7 +192,7 @@ export function BackgroundChip({
     .join(t("bgSeparator"));
 
   const canStop = (task: BackgroundTask) =>
-    stoppable(task, turnOpen, turnOrigin);
+    stoppable(catalog, task, turnOpen, turnOrigin);
   const stopAll = tasks.filter(
     (task) => canStop(task) && !stops.stopping.has(task.taskId),
   );

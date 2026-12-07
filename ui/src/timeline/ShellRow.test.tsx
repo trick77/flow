@@ -28,6 +28,7 @@ beforeEach(async () => {
   await loadCatalog();
   vi.unstubAllGlobals();
 });
+afterEach(() => resetCatalog());
 
 function show(events: TypedEvent[], working = false) {
   const state = events.reduce<StreamState>(

@@ -66,7 +66,12 @@ const catalog: AgentCatalog = {
     {
       provider: "claude",
       available: true,
-      capabilities: { taskStop: true, autoAsks: true, planApproval: true },
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: true,
+        autoAsks: true,
+        planApproval: true,
+      },
       claudeAuths: ["subscription_token"],
       models: [
         { id: "claude-opus-5-5", label: "Opus 5.5" },
@@ -77,7 +82,12 @@ const catalog: AgentCatalog = {
     {
       provider: "opencode",
       available: false,
-      capabilities: { taskStop: true, autoAsks: false, planApproval: false },
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: false,
+        autoAsks: false,
+        planApproval: false,
+      },
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
   ],
@@ -787,6 +797,7 @@ describe("NewSession", () => {
           available: true,
           capabilities: {
             taskStop: true,
+            taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
           },
@@ -1194,6 +1205,7 @@ describe("NewSession", () => {
             available: true,
             capabilities: {
               taskStop: true,
+              taskStopInTurn: false,
               autoAsks: false,
               planApproval: false,
             },
@@ -1258,6 +1270,7 @@ describe("NewSession", () => {
           available: true,
           capabilities: {
             taskStop: true,
+            taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
           },

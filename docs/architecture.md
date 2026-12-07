@@ -757,8 +757,9 @@ against targeted escapes.
   table knows `deepseek` (DeepSeek Flash) today, and a key of another provider leaves the entry unavailable.
 
   Each provider declares its `capabilities` in the catalog: `taskStop` (one background task stops by its id),
-  `autoAsks` (auto still asks before risky commands), `planApproval` (a plan turn ends in a plan the owner approves
-  or rejects). UI and server read these and never compare the provider name for behaviour; a harness limit is
+  `taskStopInTurn` (that stop also works during the owner's turn), `autoAsks` (auto still asks before risky
+  commands), `planApproval` (a plan turn ends in a plan the owner approves or rejects). The UI reads them for the
+  task stop and the mode hints; where a capability exists, it decides, not the provider name. A harness limit is
   declared there, not emulated.
 - Encryption at rest: `kit/secret` only compares secrets in constant time; it has no encryption. Flow seals with
   AES-256-GCM (standard library) behind `credentials.Sealer`, key from `BACKEND_SEAL_KEY` (32 bytes, base64),

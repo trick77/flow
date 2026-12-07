@@ -1,13 +1,12 @@
-import { memo, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn } from "../api";
 import type { ErrorCode } from "../api/types.gen";
-import { capabilitiesOf, useKnownCatalog } from "../composer/catalog";
+import { STOP_PENDING_MS } from "../composer/BackgroundChip";
 import {
   TOOL_KIND_VALUES,
   TURN_TRIGGER_VALUES,
-  type Provider,
   type ToolKind,
   type TurnTrigger,
 } from "../contract/events.gen";
@@ -379,8 +378,8 @@ function ToolElapsed({ startedAt }: { startedAt: string }) {
 // TaskStop stops just this background task through the provider (a
 // workflow, a subagent, a shell task): the turn and the other tasks go on.
 // A stop the server took stays pending until the task reports its end (the
-// row then drops the button) or the row goes; a failed one can be tried
-// again.
+// row then drops the button), the row goes, or STOP_PENDING_MS pass (the
+// provider may have dropped it); a failed one can be tried again at once.
 function TaskStop({
   taskId,
   name,
@@ -394,13 +393,21 @@ function TaskStop({
 }) {
   const { t } = useTranslation("timeline");
   const [stopping, setStopping] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const stop = () => {
+    clearTimeout(timer.current);
     setStopping(true);
     onError(null);
-    interruptTurn(sessionId, { taskId }).catch((err: unknown) => {
-      onError(errorCode(err));
-      setStopping(false);
-    });
+    interruptTurn(sessionId, { taskId }).then(
+      () => {
+        timer.current = setTimeout(() => setStopping(false), STOP_PENDING_MS);
+      },
+      (err: unknown) => {
+        onError(errorCode(err));
+        setStopping(false);
+      },
+    );
   };
   return (
     <button
@@ -1449,23 +1456,20 @@ export function TurnCause({
 export function ActivityFold({
   fold,
   sessionId,
-  provider,
+  taskStop = false,
   live = false,
   thinking,
 }: {
   fold: FoldItem;
   sessionId: string;
-  // The session's agent: its tasks can be stopped one by one (turn.interrupt
-  // taskId) when its catalog entry declares taskStop.
-  provider?: Provider;
+  // The session's agent stops one task by its id now (turn.interrupt
+  // taskId; taskStoppable on its capabilities and the turn's state).
+  taskStop?: boolean;
   live?: boolean;
   thinking?: Thinking;
 }) {
   const [open, setOpen] = useState(false);
-  const catalog = useKnownCatalog();
-  const stopIn = capabilitiesOf(catalog, provider)?.taskStop
-    ? sessionId
-    : undefined;
+  const stopIn = taskStop ? sessionId : undefined;
   // The owner's own command: on the user's side, never folded away.
   const shell = fold.rows.length === 1 ? fold.rows[0] : undefined;
   if (shell?.type === "tool" && shell.origin === "user") {

@@ -565,8 +565,8 @@ export interface ProviderInfo {
   /** False without a sign-in or key. */
   available: boolean;
   /**
-   * What the agent can do. Clients and the server read these, never the provider name, to decide
-   * behaviour.
+   * What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval. The UI reads them for the
+   * task stop and the mode hints; where a capability exists, it decides, not the provider name.
    */
   capabilities: ProviderCapabilities;
   /**
@@ -588,8 +588,13 @@ export interface ProviderInfo {
 }
 
 export interface ProviderCapabilities {
-  /** One background task can be stopped by its id (interrupt with taskId). */
+  /** One background task can be stopped by its id (interrupt with taskId). See taskStopInTurn for when. */
   taskStop: boolean;
+  /**
+   * A task also stops by its id while the owner's turn runs. False: only while no turn is open, or while
+   * the open turn is one the agent began itself.
+   */
+  taskStopInTurn: boolean;
   /** In mode auto risky commands still ask. False: auto asks nothing, only the sandbox limits apply. */
   autoAsks: boolean;
   /**
