@@ -402,16 +402,13 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 	if !apitypes.ValidModel(model) {
 		return apitypes.Session{}, apitypes.Invalid("model")
 	}
-	// A provider whose catalog entry has no efforts takes none: one sent for it names nothing the session could run
-	// at, so it is dropped and the session gets the default.
-	if !takesEffort(in.Provider) {
-		effort = ""
-	}
-	if effort == "" {
-		effort = string(event.EffortDefault)
-	}
-	if !validEffort(effort) {
+	if effort != "" && !validEffort(effort) {
 		return apitypes.Session{}, apitypes.Invalid("effort")
+	}
+	// An effort the model does not take is dropped and the session gets the default: one remembered from another agent,
+	// or a caller's inherited by a child on another model, must not fail a start.
+	if effort == "" || !takesEffort(in.Provider, model, effort) {
+		effort = string(event.EffortDefault)
 	}
 	title := ""
 	if in.Title != "" {
@@ -1390,10 +1387,11 @@ func validEffort(e string) bool {
 	return slices.Contains(event.EffortValues, event.Effort(e))
 }
 
-// takesEffort reports whether the provider's catalog entry offers efforts (providerEfforts). A provider that takes
-// none has no effort to hold.
-func takesEffort(p apitypes.Provider) bool {
-	return len(providerEfforts(p)) > 0
+// takesEffort reports whether a session on the model can run at the effort: default (or none) always, another one
+// when the catalog offers it for the model (modelEfforts).
+func takesEffort(p apitypes.Provider, model string, effort string) bool {
+	return effort == "" || effort == string(event.EffortDefault) ||
+		slices.Contains(modelEfforts(p, model), apitypes.Effort(effort))
 }
 
 // rowEffort is the row's effort, default for a row that holds none (a test or a store without the column).
@@ -1463,10 +1461,11 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	if model != "" && !apitypes.ValidModel(model) {
 		return apitypes.Session{}, apitypes.Invalid("model")
 	}
-	// A session whose provider takes no efforts cannot change one: the request names something that provider cannot
+	// An effort the session's model (the one asked for with it, if any) does not take names something the session cannot
 	// run at, so it is refused as invalid rather than silently dropped.
 	effort := string(in.Effort)
-	if effort != "" && (!validEffort(effort) || !takesEffort(apitypes.Provider(se.Provider))) {
+	if effort != "" && (!validEffort(effort) ||
+		!takesEffort(apitypes.Provider(se.Provider), cmp.Or(model, se.Model), effort)) {
 		return apitypes.Session{}, apitypes.Invalid("effort")
 	}
 	mode := event.PermissionMode(in.Mode)

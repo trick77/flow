@@ -70,6 +70,23 @@ func providerEfforts(p apitypes.Provider) []apitypes.Effort {
 	return nil
 }
 
+// modelEfforts are the efforts a model takes: those its catalog entry names, else its provider's (a model the catalog
+// does not list included).
+func modelEfforts(p apitypes.Provider, model string) []apitypes.Effort {
+	var models []apitypes.ModelInfo
+	switch p {
+	case apitypes.ProviderClaude:
+		models = claudeModels
+	case apitypes.ProviderOpencode:
+		models = opencodeInfo(nil).Models
+	}
+	i := slices.IndexFunc(models, func(m apitypes.ModelInfo) bool { return m.ID == model })
+	if i >= 0 && len(models[i].Efforts) > 0 {
+		return models[i].Efforts
+	}
+	return providerEfforts(p)
+}
+
 // opencodeProvider is an OpenCode provider Flow offers models of, under its OpenCode provider id.
 type opencodeProvider struct {
 	ID     string
@@ -79,16 +96,20 @@ type opencodeProvider struct {
 // opencodeProviders are the OpenCode models the composer offers, kept by hand like claudeModels: OpenCode takes any
 // model id and Flow asks no API for a list. A model's id is "<providerID>/<modelID>" as the OpenCode adapter takes it,
 // and Via names the provider whose key runs it. A provider missing here adds no model, even with a stored key.
+// A model's efforts are its variants in OpenCode: the adapter's variants table (backend/internal/opencode/modes.go)
+// must name each. deepseek-flash's default runs at high.
 var opencodeProviders = []opencodeProvider{
 	{ID: "deepseek", Models: []apitypes.ModelInfo{
-		{ID: "deepseek/deepseek-flash", Label: "DeepSeek Flash", Via: "deepseek"},
+		{ID: "deepseek/deepseek-flash", Label: "DeepSeek Flash", Via: "deepseek",
+			Efforts:       []apitypes.Effort{apitypes.EffortLow, apitypes.EffortHigh, apitypes.EffortMax},
+			DefaultEffort: apitypes.EffortDefault},
 	}},
 }
 
 // opencodeInfo is OpenCode's entry in the catalog: the table's models, in its order, whatever keys are stored. It is
 // available only when a stored provider key names the provider of at least one of them. An unavailable provider still
-// lists its models, so the picker can show them disabled and say a key is missing. No efforts: the adapter runs the
-// provider at its own fixed reasoning level, and a provider without levels makes the UI hide the effort picker.
+// lists its models, so the picker can show them disabled and say a key is missing. No efforts of the
+// provider's own: a model names the ones its variants allow.
 // Capabilities: its adapter stops a background job by id, but drops that stop during the owner's turn
 // (TestTaskStopInTurnIgnored); auto sends OpenCode no ask rules, and OpenCode has no plan approval of its own.
 func opencodeInfo(keyed map[string]bool) apitypes.ProviderInfo {

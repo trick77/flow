@@ -363,26 +363,89 @@ func TestUpdate_orchestratedOnAStandardSession(t *testing.T) {
 	}
 }
 
-// A provider whose catalog entry lists no efforts takes none: an effort sent at create is dropped and the session
-// keeps the default; an update of one on such a session is refused as invalid.
-func TestEffortOnlyForClaude(t *testing.T) {
-	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"m","mode":"ask","effort":"max"}`)
+// createAt makes an OpenCode session on the model at the effort, checks the effort it got and returns its id.
+func createAt(t *testing.T, r *rig, model, effort, want string) string {
+	t.Helper()
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"`+model+
+		`","mode":"ask","effort":"`+effort+`"}`)
 	if w.Code != http.StatusCreated {
-		t.Fatalf("create: %d %s", w.Code, w.Body)
+		t.Fatalf("create %s at %s: %d %s", model, effort, w.Code, w.Body)
 	}
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID)
-	if s.Summary.Effort != "default" || se.Effort != "default" {
-		t.Errorf("summary %q, row %q, want the default effort", s.Summary.Effort, se.Effort)
+	if string(s.Summary.Effort) != want || se.Effort != want {
+		t.Errorf("%s at %s: summary %q, row %q, want %q", model, effort, s.Summary.Effort, se.Effort, want)
 	}
-	w = patch(t, r, s.Summary.ID, `{"effort":"high"}`)
+	return s.Summary.ID
+}
+
+// An effort the session's model does not take is dropped at create, the session gets the default; an update to one is
+// refused as invalid. One the model takes is kept and reaches the agent.
+func TestEffortOfTheModel(t *testing.T) {
+	const flash = "deepseek/deepseek-flash"
+	r := newRig(t)
+	createAt(t, r, flash, "medium", "default")
+	createAt(t, r, flash, "xhigh", "default")
+	id := createAt(t, r, flash, "max", "max")
+	w := patch(t, r, id, `{"effort":"medium"}`)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"field":"effort"`) {
-		t.Errorf("effort on an OpenCode session: %d %s", w.Code, w.Body)
+		t.Errorf("effort medium: %d %s", w.Code, w.Body)
 	}
-	if got := settingsOf(t, r, s.Summary.ID); len(got) != 0 {
+	if got := settingsOf(t, r, id); len(got) != 0 {
 		t.Errorf("session.settings %+v, want none for a refused effort", got)
+	}
+	if w := patch(t, r, id, `{"effort":"high"}`); w.Code != http.StatusOK {
+		t.Errorf("effort high: %d %s", w.Code, w.Body)
+	}
+	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Effort != event.EffortHigh {
+		t.Errorf("session.settings %+v, want effort high", got)
+	}
+	// A model the catalog does not list takes none but the default.
+	other := createAt(t, r, "m", "max", "default")
+	w = patch(t, r, other, `{"effort":"high"}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"field":"effort"`) {
+		t.Errorf("effort on a model without efforts: %d %s", w.Code, w.Body)
+	}
+	if w := patch(t, r, other, `{"effort":"default"}`); w.Code != http.StatusOK {
+		t.Errorf("default on a model without efforts: %d %s", w.Code, w.Body)
+	}
+}
+
+// An effort is checked against the model the same update names; a change of the model alone sends the model
+// only, whatever effort the row holds: the row lags the log, so the adapter resets an effort the new model lacks.
+func TestUpdate_modelChangeAndEffort(t *testing.T) {
+	saved := opencodeProviders
+	t.Cleanup(func() { opencodeProviders = saved })
+	opencodeProviders = []opencodeProvider{{ID: "x", Models: []apitypes.ModelInfo{
+		{ID: "x/a", Efforts: []apitypes.Effort{"high", "max"}},
+		{ID: "x/b", Efforts: []apitypes.Effort{"low", "high"}},
+		{ID: "x/none"},
+	}}}
+	for _, tc := range []struct {
+		effort, body string
+		want         event.SessionSettings
+	}{
+		{"max", `{"model":"x/b"}`, event.SessionSettings{Model: "x/b"}},
+		{"max", `{"model":"x/none"}`, event.SessionSettings{Model: "x/none"}},
+		{"high", `{"model":"x/b"}`, event.SessionSettings{Model: "x/b"}},
+		{"default", `{"model":"x/none"}`, event.SessionSettings{Model: "x/none"}},
+		{"max", `{"model":"x/b","effort":"low"}`, event.SessionSettings{Model: "x/b", Effort: "low"}},
+	} {
+		r := newRig(t)
+		id := createAt(t, r, "x/a", tc.effort, tc.effort)
+		if w := patch(t, r, id, tc.body); w.Code != http.StatusOK {
+			t.Errorf("%s at %s: %d %s", tc.body, tc.effort, w.Code, w.Body)
+		}
+		if got := settingsOf(t, r, id); len(got) != 1 || got[0] != tc.want {
+			t.Errorf("%s at %s: session.settings %+v, want %+v", tc.body, tc.effort, got, tc.want)
+		}
+	}
+	r := newRig(t)
+	id := createAt(t, r, "x/a", "max", "max")
+	if w := patch(t, r, id, `{"model":"x/b","effort":"max"}`); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), `"field":"effort"`) {
+		t.Errorf("an effort the new model lacks: %d %s", w.Code, w.Body)
 	}
 }
 

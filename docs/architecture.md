@@ -324,8 +324,10 @@ against targeted escapes.
   classifier, so the same label asks for risky actions on Claude and never on OpenCode. OpenCode's subagent tool is not
   denied in any mode, plan included: a child session inherits the parent's rules, and the adapter carries a subagent's
   background run in a turn the provider starts (`docs/events.md`, "Subagents"). OpenCode's default policy allows
-  everything, so Flow must send the ask rules for ask and accept_edits. Flow's effort does not apply to OpenCode sessions: Flow refuses an effort change for
-  one, and a model runs at the variant its effort names when Flow knows the model's variants
+  everything, so Flow must send the ask rules for ask and accept_edits. An OpenCode model takes the
+  efforts the catalog names for it; Flow drops another effort on create and refuses it on a change. After a model
+  change the adapter takes an effort the new model has no variant for back to default and logs it
+  (`session.settings`). A model runs at the variant its effort names when Flow knows the model's variants
   (`deepseek/deepseek-flash`: low, high, max; default is high, the owner's decision), every other model at its
   provider's default.
 

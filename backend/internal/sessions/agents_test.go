@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/opencode"
 )
 
 // storedKey is one key in the fake store: its kind, and for an OpenCode provider key the provider it belongs to.
@@ -36,10 +39,11 @@ func (failingKeys) Keys(context.Context) ([]apitypes.ApiKey, error) {
 // GET /api/agents: Claude and OpenCode always, in that order. Claude with its hand-kept models (opus as the default),
 // the credential modes the stored keys allow and the efforts it takes; OpenCode with the table's models always, a
 // default model, and available only when a stored key names one of their providers (an unavailable one still lists
-// them, so the picker can say a key is missing), no efforts (the adapter runs a fixed level), and the offered modes,
-// plan then auto.
+// them, so the picker can say a key is missing), no efforts of its own (its model names them), and the offered
+// modes, plan then auto.
 func TestListAgents(t *testing.T) {
-	deepseek := apitypes.ModelInfo{ID: "deepseek/deepseek-flash", Label: "DeepSeek Flash", Via: "deepseek"}
+	deepseek := apitypes.ModelInfo{ID: "deepseek/deepseek-flash", Label: "DeepSeek Flash", Via: "deepseek",
+		Efforts: []apitypes.Effort{"low", "high", "max"}, DefaultEffort: "default"}
 	opencodeKey := func(provider string) storedKey {
 		return storedKey{kind: apitypes.ApiKeyKindOpencodeProvider, provider: provider}
 	}
@@ -116,7 +120,7 @@ func TestListAgents(t *testing.T) {
 			t.Errorf("%s: opencode %+v", tc.name, oc)
 		}
 		// The models are listed whether or not a key runs them: the picker shows them disabled until one is stored.
-		if want := []apitypes.ModelInfo{deepseek}; !slices.Equal(oc.Models, want) {
+		if want := []apitypes.ModelInfo{deepseek}; !reflect.DeepEqual(oc.Models, want) {
 			t.Errorf("%s: opencode models %+v, want %+v", tc.name, oc.Models, want)
 		}
 		if oc.DefaultModel != deepseek.ID {
@@ -138,5 +142,19 @@ func TestListAgents(t *testing.T) {
 	(&API{Keys: failingKeys{}}).ListAgents(w, httptest.NewRequest("GET", "/api/agents", nil))
 	if w.Code < 500 {
 		t.Errorf("a key store failure answered %d", w.Code)
+	}
+}
+
+// Every effort an OpenCode model offers, and its default, has a variant the adapter runs it at.
+func TestOpencodeEffortsHaveVariants(t *testing.T) {
+	for _, m := range opencodeInfo(nil).Models {
+		if len(m.Efforts) == 0 {
+			continue
+		}
+		for _, e := range append([]apitypes.Effort{m.DefaultEffort}, m.Efforts...) {
+			if opencode.Variant(m.ID, event.Effort(e)) == "" {
+				t.Errorf("%s offers %q, the adapter has no variant for it", m.ID, e)
+			}
+		}
 	}
 }
