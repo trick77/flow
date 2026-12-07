@@ -59,6 +59,7 @@ const catalog: AgentCatalog = {
     {
       provider: "claude",
       available: true,
+      capabilities: { taskStop: true, autoAsks: true, planApproval: true },
       models: [
         { id: "opus", label: "Opus" },
         { id: "sonnet", label: "Sonnet" },
@@ -78,6 +79,7 @@ const catalog: AgentCatalog = {
     {
       provider: "opencode",
       available: false,
+      capabilities: { taskStop: true, autoAsks: false, planApproval: false },
       models: [{ id: "deepseek-chat", label: "DeepSeek Chat" }],
     },
   ],

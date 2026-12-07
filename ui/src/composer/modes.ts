@@ -2,7 +2,7 @@ import type {
   ClaudeAuth,
   Effort,
   PermissionMode,
-  Provider,
+  ProviderCapabilities,
 } from "../api/types.gen";
 
 // The composer namespace's name and one-line hint of each permission mode.
@@ -14,13 +14,22 @@ export const modeKeys = {
   full_access: { label: "modeFullAccess", hint: "modeFullAccessHint" },
 } as const satisfies Record<PermissionMode, { label: string; hint: string }>;
 
-// modeHintKey is a mode's hint for an agent: OpenCode's auto asks nothing
-// (no classifier weighs its commands, unlike Claude's).
+// modeHintKey is a mode's hint for an agent, following what the agent
+// declares: an auto that asks nothing, a plan without an approval step.
+// Unknown capabilities keep the default hints.
 export function modeHintKey(
   mode: PermissionMode,
-  provider: Provider | undefined,
-): (typeof modeKeys)[PermissionMode]["hint"] | "modeAutoHintOpencode" {
-  if (mode === "auto" && provider === "opencode") return "modeAutoHintOpencode";
+  caps: ProviderCapabilities | undefined,
+):
+  | (typeof modeKeys)[PermissionMode]["hint"]
+  | "modeAutoHintNothingAsks"
+  | "modePlanHintNoApproval" {
+  if (mode === "auto" && caps?.autoAsks === false) {
+    return "modeAutoHintNothingAsks";
+  }
+  if (mode === "plan" && caps?.planApproval === false) {
+    return "modePlanHintNoApproval";
+  }
   return modeKeys[mode].hint;
 }
 

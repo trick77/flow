@@ -17,6 +17,7 @@ const catalog: AgentCatalog = {
     {
       provider: "claude",
       available: true,
+      capabilities: { taskStop: true, autoAsks: true, planApproval: true },
       models: [
         { id: "claude-opus-5-5", label: "Opus 5.5" },
         { id: "claude-haiku-5-5", label: "Haiku 5.5" },
@@ -25,6 +26,7 @@ const catalog: AgentCatalog = {
     {
       provider: "opencode",
       available: true,
+      capabilities: { taskStop: true, autoAsks: false, planApproval: false },
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
   ],
@@ -111,7 +113,7 @@ describe("SessionPickers", () => {
     expect(props.onUpdated).not.toHaveBeenCalled();
   });
 
-  it("hints Auto per agent: Claude's asks for risky commands, OpenCode's never", () => {
+  it("hints Auto by autoAsks: risky commands ask, or nothing does", () => {
     view();
     fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
     expect(
@@ -122,7 +124,42 @@ describe("SessionPickers", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
     expect(
       screen.getByRole("menuitemradio", { name: /^Auto/ }),
-    ).toHaveTextContent(en.composer.modeAutoHintOpencode);
+    ).toHaveTextContent(en.composer.modeAutoHintNothingAsks);
+  });
+
+  it("hints Plan by planApproval: no approval step where it is false", () => {
+    view();
+    fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
+    expect(
+      screen.getByRole("menuitemradio", { name: /^Plan/ }),
+    ).toHaveTextContent(en.composer.modePlanHint);
+    cleanup();
+    view({ provider: "opencode", model: "qwen" });
+    fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
+    expect(
+      screen.getByRole("menuitemradio", { name: /^Plan/ }),
+    ).toHaveTextContent(en.composer.modePlanHintNoApproval);
+  });
+
+  it("keeps the default hints when the agent declares the steps", () => {
+    view({
+      provider: "opencode",
+      model: "qwen",
+      catalog: {
+        ...catalog,
+        providers: catalog.providers.map((p) => ({
+          ...p,
+          capabilities: { taskStop: true, autoAsks: true, planApproval: true },
+        })),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
+    expect(
+      screen.getByRole("menuitemradio", { name: /^Auto/ }),
+    ).toHaveTextContent(en.composer.modeAutoHint);
+    expect(
+      screen.getByRole("menuitemradio", { name: /^Plan/ }),
+    ).toHaveTextContent(en.composer.modePlanHint);
   });
 
   it("disables a mode above a cap the catalog does not list", () => {

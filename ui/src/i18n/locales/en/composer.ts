@@ -54,10 +54,12 @@ export const composer = {
   modeAuto: "Auto",
   modeFullAccess: "Full access",
   modePlanHint: "Read and propose, no edits or commands",
+  modePlanHintNoApproval:
+    "Read-only. No approval step: switch the mode to go on",
   modeAskHint: "Approve every edit and command",
   modeAcceptEditsHint: "Edits apply, commands still ask",
   modeAutoHint: "Safe commands run, risky ones ask",
-  modeAutoHintOpencode: "Nothing asks. Sandbox limits still apply",
+  modeAutoHintNothingAsks: "Nothing asks. Sandbox limits still apply",
   modeFullAccessHint: "Nothing asks. Sandbox limits still apply",
   // The model and mode pickers.
   model: "Model",

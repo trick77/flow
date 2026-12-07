@@ -107,7 +107,7 @@ export function SessionPickers({
   const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => ({
     value: m,
     label: t(modeKeys[m].label),
-    description: t(modeHintKey(m, provider)),
+    description: t(modeHintKey(m, providerInfo?.capabilities)),
     warn: m === "full_access",
     disabled: aboveCap(m, modeCap),
   }));

@@ -409,6 +409,11 @@ describe("Composer", () => {
             {
               provider: "claude",
               available: true,
+              capabilities: {
+                taskStop: true,
+                autoAsks: true,
+                planApproval: true,
+              },
               models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
               efforts: ["low", "high", "xhigh"],
             },
@@ -438,6 +443,11 @@ describe("Composer", () => {
             {
               provider: "claude",
               available: true,
+              capabilities: {
+                taskStop: true,
+                autoAsks: true,
+                planApproval: true,
+              },
               models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
               efforts: ["low", "high", "xhigh"],
             },
@@ -466,6 +476,11 @@ describe("Composer", () => {
             {
               provider: "claude",
               available: true,
+              capabilities: {
+                taskStop: true,
+                autoAsks: true,
+                planApproval: true,
+              },
               models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
               efforts: ["high"],
             },

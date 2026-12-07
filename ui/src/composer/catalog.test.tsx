@@ -36,6 +36,7 @@ import {
 const claude: ProviderInfo = {
   provider: "claude",
   available: true,
+  capabilities: { taskStop: true, autoAsks: true, planApproval: true },
   claudeAuths: ["api_key"],
   models: [
     { id: "opus", label: "Opus" },
@@ -137,6 +138,11 @@ describe("agent catalog", () => {
         {
           provider: "opencode",
           available: true,
+          capabilities: {
+            taskStop: true,
+            autoAsks: false,
+            planApproval: false,
+          },
           models: [{ id: "opus", label: "Opus via OpenRouter", via: "x" }],
         },
       ],
@@ -163,6 +169,7 @@ describe("agent catalog", () => {
     const offline: ProviderInfo = {
       provider: "opencode",
       available: false,
+      capabilities: { taskStop: true, autoAsks: false, planApproval: false },
       models: [{ id: "sonnet", label: "Sonnet" }],
     };
     const both: AgentCatalog = { ...catalog, providers: [claude, offline] };
@@ -206,7 +213,16 @@ describe("agent catalog", () => {
       ...catalog,
       providers: [
         { ...claude, models: [sonnet] },
-        { provider: "opencode", available: true, models: [sonnet] },
+        {
+          provider: "opencode",
+          available: true,
+          capabilities: {
+            taskStop: true,
+            autoAsks: false,
+            planApproval: false,
+          },
+          models: [sonnet],
+        },
       ],
     };
     expect(
