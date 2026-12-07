@@ -918,6 +918,25 @@ interface Folder {
   snapshot(live: OpenBlock[], read: ReadState): Folded;
 }
 
+// readShare reads a notice param, free-form text, as a share above 0.
+function readShare(value: unknown): number | undefined {
+  const n = typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+// rateLimitStep is how urgent a rate limit warning is: 0, then 1 from 90% and
+// 2 from 95% used; undefined when it is too early to show. The percent is
+// rounded, as the row shows it.
+function rateLimitStep(params: NoticeItem["params"]): number | undefined {
+  const share =
+    readShare(params?.utilization) ?? readShare(params?.surpassedThreshold);
+  if (share === undefined) return 0;
+  const percent = Math.round(share * 100);
+  // The agent warns from 25% of a week's limit when the pace is high.
+  if (percent < 70) return undefined;
+  return percent >= 95 ? 2 : percent >= 90 ? 1 : 0;
+}
+
 // createFolder folds a log event by event. Each snapshot hands out new
 // objects only for the items and rows an event changed since the last one;
 // the rest are the same objects as before, so the view skips them.
@@ -961,6 +980,8 @@ function createFolder(): Folder {
   // Shown plans and questions by their own call's tool id.
   const cardCalls = new Map<string, QuestionItem | PlanItem>();
   const ended = new Set<string>();
+  // The highest rate limit step shown, by limit and reset time.
+  const rateLimitShown = new Map<string, number>();
   // The queue by message id, in insertion order; the head is moved to the
   // front by rebuilding.
   let queue: QueuedMessage[] = [];
@@ -1856,6 +1877,18 @@ function createFolder(): Folder {
         // provider_session is the host's marker that the provider has the
         // session (docs/architecture.md, "Claude sidecar"), nothing to read.
         if (e.data.code === "provider_session") break;
+        // The agent warns again at every further percent.
+        if (e.data.code === "rate_limit_warning") {
+          const p = e.data.params;
+          const step = rateLimitStep(p);
+          if (step === undefined) break;
+          // Without a reset time a step would silence the limit for good.
+          if (p?.resetsAt) {
+            const limit = `${p.rateLimitType ?? ""}|${p.resetsAt}`;
+            if (step <= (rateLimitShown.get(limit) ?? -1)) break;
+            rateLimitShown.set(limit, step);
+          }
+        }
         items.push({
           type: "notice",
           key: `notice:${e.seq}`,

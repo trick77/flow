@@ -201,3 +201,86 @@ describe("notice texts", () => {
     expect(screen.getByText(text)).toBeInTheDocument();
   });
 });
+
+describe("rate limit warning text", () => {
+  const type = { rateLimitType: "seven_day" };
+  const resetsAt = "1796986800";
+  const utilization = "0.78";
+  const plain = en.notices.rate_limit_warning;
+  const cases: [string, Record<string, string> | undefined, string][] = [
+    [
+      "all params",
+      { ...type, resetsAt, utilization },
+      "Weekly limit: 78% used, resets 11.12.2026, 12:00.",
+    ],
+    ["no reset time", { ...type, utilization }, "Weekly limit: 78% used."],
+    [
+      "no utilization",
+      { ...type, resetsAt },
+      "Weekly limit: almost used up, resets 11.12.2026, 12:00.",
+    ],
+    ["type only", type, "Weekly limit: almost used up."],
+    ["no type", { utilization }, "Rate limit: 78% used."],
+    [
+      "unknown type",
+      { rateLimitType: "lunar", utilization },
+      "Rate limit: 78% used.",
+    ],
+    ["unknown type only", { rateLimitType: "lunar" }, plain],
+    ["no params", undefined, plain],
+    [
+      "garbage values",
+      { ...type, resetsAt: "soon", utilization: "NaN" },
+      "Weekly limit: almost used up.",
+    ],
+    [
+      "values out of range",
+      { ...type, resetsAt: "1e300", utilization: "-1" },
+      "Weekly limit: almost used up.",
+    ],
+    [
+      "garbage only",
+      { rateLimitType: "toString", resetsAt: "0", utilization: "" },
+      plain,
+    ],
+    [
+      "5 hours",
+      { rateLimitType: "five_hour" },
+      "5-hour limit: almost used up.",
+    ],
+    [
+      "Opus",
+      { rateLimitType: "seven_day_opus" },
+      "Weekly Opus limit: almost used up.",
+    ],
+    [
+      "Sonnet",
+      { rateLimitType: "seven_day_sonnet" },
+      "Weekly Sonnet limit: almost used up.",
+    ],
+    [
+      "Fable",
+      { rateLimitType: "seven_day_overage_included" },
+      "Weekly Fable limit: almost used up.",
+    ],
+    [
+      "usage credits",
+      { rateLimitType: "overage" },
+      "Usage credit limit: almost used up.",
+    ],
+  ];
+  it.each(cases)("%s", (_, params, text) => {
+    const state = reduceStream(emptyStream, {
+      type: "event",
+      event: mk(
+        "notice",
+        { code: "rate_limit_warning", level: "warning", params },
+        { seq: 1 },
+      ),
+    });
+    render(
+      <Timeline sessionId="s1" folded={foldEvents(state)} working={false} />,
+    );
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+});

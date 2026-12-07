@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -252,15 +253,68 @@ export function ResumedDivider({ item }: { item: ResumedItem }) {
   );
 }
 
+// The limits the agent names, by their text's key. Not the agent's own names:
+// the typed t reads a "_opus" suffix as an i18next context.
+const rateLimitNames = new Map<
+  unknown,
+  | "fiveHour"
+  | "weekly"
+  | "weeklyOpus"
+  | "weeklySonnet"
+  | "weeklyFable"
+  | "credits"
+>([
+  ["five_hour", "fiveHour"],
+  ["seven_day", "weekly"],
+  ["seven_day_opus", "weeklyOpus"],
+  ["seven_day_sonnet", "weeklySonnet"],
+  // Fable's own weekly limit, whatever its name says.
+  ["seven_day_overage_included", "weeklyFable"],
+  ["overage", "credits"],
+]);
+
+// positive reads a notice param, free-form text, as a number above 0.
+function positive(value: unknown): number | undefined {
+  const n = typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+// rateLimitText says which limit, how much is used and when it resets, as far
+// as the params tell; undefined when they tell nothing.
+function rateLimitText(
+  t: TFunction<"timeline">,
+  params: NoticeItem["params"],
+): string | undefined {
+  const name = rateLimitNames.get(params?.rateLimitType);
+  const limit = t(`rateLimit.names.${name ?? "unknown"}`);
+  const utilization = positive(params?.utilization);
+  const used =
+    utilization &&
+    formatNumber(utilization, { style: "percent", maximumFractionDigits: 0 });
+  // Unix seconds; the formatter throws on an invalid Date.
+  const resets = new Date((positive(params?.resetsAt) ?? NaN) * 1000);
+  const when = Number.isNaN(resets.getTime())
+    ? undefined
+    : formatDateTime(resets);
+  if (used && when) return t("rateLimit.usedResets", { limit, used, when });
+  if (used) return t("rateLimit.used", { limit, used });
+  if (when) return t("rateLimit.resets", { limit, when });
+  return name && t("rateLimit.close", { limit });
+}
+
 export function NoticeRow({ item }: { item: NoticeItem }) {
   const { t, i18n } = useTranslation("timeline");
   const key = `notices.${item.code}`;
   // The code comes from the server: an untyped lookup, checked first. (The
   // typed t also reads its "_compacted" suffix as an i18next context.)
   const lookup = t as unknown as (k: string, o?: object) => string;
-  const text = i18n.exists(key, { ns: "timeline" })
-    ? lookup(key, item.params)
-    : t("noticeUnknown", { code: item.code });
+  const text =
+    (item.code === "rate_limit_warning"
+      ? rateLimitText(t, item.params)
+      : undefined) ??
+    (i18n.exists(key, { ns: "timeline" })
+      ? lookup(key, item.params)
+      : t("noticeUnknown", { code: item.code }));
   return (
     <div className={`resolved note notice-${item.level}`}>
       <Icon name="info" />

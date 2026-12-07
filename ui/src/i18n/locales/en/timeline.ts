@@ -331,6 +331,22 @@ export const timeline = {
     agents_missing:
       "A subagent this session is meant to work with did not start: {{agents}}. Work it would have taken is done without it.",
   },
+  // rate_limit_warning, as far as its params tell.
+  rateLimit: {
+    usedResets: "{{limit}}: {{used}} used, resets {{when}}.",
+    used: "{{limit}}: {{used}} used.",
+    resets: "{{limit}}: almost used up, resets {{when}}.",
+    close: "{{limit}}: almost used up.",
+    names: {
+      fiveHour: "5-hour limit",
+      weekly: "Weekly limit",
+      weeklyOpus: "Weekly Opus limit",
+      weeklySonnet: "Weekly Sonnet limit",
+      weeklyFable: "Weekly Fable limit",
+      credits: "Usage credit limit",
+      unknown: "Rate limit",
+    },
+  },
   noticeUnknown: "Notice: {{code}}",
   // A message's images: a thumbnail still loading, the large view's close.
   attachmentLoading: "Loading {{name}}",

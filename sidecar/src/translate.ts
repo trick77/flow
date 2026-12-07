@@ -615,6 +615,7 @@ export class Translator {
           rateLimitType: i.rateLimitType,
           resetsAt: i.resetsAt,
           utilization: i.utilization,
+          surpassedThreshold: i.surpassedThreshold,
         };
         if (i.status === "rejected") {
           return {
