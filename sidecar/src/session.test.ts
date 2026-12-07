@@ -1937,8 +1937,9 @@ describe("stdio loop against a stand-in SDK", () => {
       kind: "message.send",
       data: { messageId: "m1", text: "a", origin: "user" },
     } as TypedCommand);
-    await vi.waitFor(() =>
-      expect(drafts.some((d) => d.kind === "turn.ended")).toBe(true),
+    await waitFor(
+      () => drafts.some((d) => d.kind === "turn.ended"),
+      "the turn's end",
     );
     expect(tried).toEqual(["bash_1", "bash_2"]);
     expect(drafts.find((d) => d.kind === "turn.ended")?.data).toMatchObject({
@@ -3052,12 +3053,14 @@ describe("stdio loop against a stand-in SDK", () => {
     s.handle(
       cmd("c1", "message.send", { messageId: "m1", text: "a", origin: "user" }),
     );
-    await vi.waitFor(() =>
-      expect(drafts.some((d) => d.kind === "turn.ended")).toBe(true),
+    await waitFor(
+      () => drafts.some((d) => d.kind === "turn.ended"),
+      "the turn's end",
     );
     s.handle(cmd("c2", "settings.set", { model: "claude-nope" }));
     s.handle(cmd("c3", "settings.set", { effort: "max" }));
-    await vi.waitFor(() => expect(sdk.calls[0].efforts).toEqual(["max"]));
+    await waitFor(() => sdk.calls[0].efforts.length >= 1, "the effort set");
+    expect(sdk.calls[0].efforts).toEqual(["max"]);
     expect(logs.some((l) => l.includes("settings change failed"))).toBe(true);
     await s.shutdown(false);
   });
@@ -4261,21 +4264,25 @@ describe("schedule triggers and held progress", () => {
       kind: "message.send",
       data: { messageId: "m1", text: "go", origin: "user" },
     } as TypedCommand);
-    await vi.waitFor(() => expect(sent()).toEqual([1]));
+    await waitFor(() => sent().length >= 1, "the first progress");
+    expect(sent()).toEqual([1]);
     expect(timers).toEqual([]);
     // The next one within 2 s is held: a timer for the rest of the interval.
     now = 500;
     sdk.calls[0].emit(progress(2));
-    await vi.waitFor(() => expect(timers).toHaveLength(1));
+    await waitFor(() => timers.length >= 1, "the timer");
+    expect(timers).toHaveLength(1);
     expect(timers[0].ms).toBe(1500);
     expect(sent()).toEqual([1]);
     now = 2000;
     timers[0].fn();
-    await vi.waitFor(() => expect(sent()).toEqual([1, 2]));
+    await waitFor(() => sent().length >= 2, "the held progress");
+    expect(sent()).toEqual([1, 2]);
     expect(timers).toHaveLength(1);
     release?.();
-    await vi.waitFor(() =>
-      expect(drafts.some((d) => d.kind === "turn.ended")).toBe(true),
+    await waitFor(
+      () => drafts.some((d) => d.kind === "turn.ended"),
+      "the turn's end",
     );
     await s.shutdown(false);
   });
