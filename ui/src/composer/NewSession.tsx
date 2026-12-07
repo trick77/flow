@@ -84,6 +84,7 @@ export function NewSession({
   onAnswerLost,
   onOpenSettings,
   onOpenProjects,
+  onNewScratch,
 }: {
   projects: readonly Project[];
   // The project list has answered; projectsError is its failure.
@@ -107,6 +108,8 @@ export function NewSession({
   onAnswerLost?: () => Promise<void>;
   onOpenSettings: () => void;
   onOpenProjects: () => void;
+  // Makes an empty project and picks it.
+  onNewScratch?: () => Promise<void>;
 }) {
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
@@ -131,6 +134,8 @@ export function NewSession({
   const [auth, setAuth] = useState<ClaudeAuth>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  // The scratch project is being made.
+  const [scratching, setScratching] = useState(false);
   // The first message while the server makes the session: shown as the
   // session will show it, however long a cold sandbox takes.
   const [pending, setPending] = useState<Echo | null>(null);
@@ -512,6 +517,19 @@ export function NewSession({
         <button type="button" className="btn sm" onClick={onOpenProjects}>
           {t("openProjects")}
         </button>
+        {onNewScratch && (
+          <button
+            type="button"
+            className="btn sm"
+            disabled={scratching}
+            onClick={() => {
+              setScratching(true);
+              void onNewScratch().finally(() => setScratching(false));
+            }}
+          >
+            {t("newScratch")}
+          </button>
+        )}
       </div>
     );
   } else if (catalogState.state === "loading") {

@@ -17,7 +17,7 @@ import {
   usePresence,
   usePushSync,
 } from "./notifications";
-import { Notifications, useSandboxNotice } from "./notify";
+import { clear, Notifications, show, useSandboxNotice } from "./notify";
 import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
 import { parseLabel, shortId, type PreviewAsk } from "./preview";
 import {
@@ -45,7 +45,11 @@ import {
   type SessionPatch,
 } from "./sidebar";
 import { byActivity, isSettled } from "./sidebar/group";
+import { createScratch } from "./sidebar/scratch";
 import { OpenSession } from "./timeline/SessionLink";
+
+// The notice slot of a scratch project that could not be made.
+const SCRATCH_SLOT = "scratch-create";
 
 // The app: the session sidebar and, in the centre, the selected session, the
 // start of a new one, or one of the pages the account menu opens.
@@ -352,6 +356,32 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     setNewOpened(true);
     setView("new");
   }, []);
+  // A new empty project, with New session on it. The project is listed in
+  // the same render as the pick: New session falls back to another project
+  // for a pick it does not find. One at a time: a double click makes one.
+  const scratching = useRef(false);
+  const newScratch = useCallback(async () => {
+    if (scratching.current) return;
+    scratching.current = true;
+    clear(SCRATCH_SLOT);
+    try {
+      const p = await createScratch(
+        projects,
+        t("scratchName", { ns: "sidebar" }),
+      );
+      apply({ kind: "project.updated", project: p, projectId: p.id });
+      startNew(p.id);
+    } catch (err) {
+      show(SCRATCH_SLOT, {
+        title: t("actionFailed", { ns: "notify" }),
+        body: t(errorCode(err), { ns: "errors" }),
+        icon: "alert",
+        error: true,
+      });
+    } finally {
+      scratching.current = false;
+    }
+  }, [projects, t, apply, startNew]);
   // The archived page shows at once; an archive still waiting for its undo
   // is sent now, and the page reads its list again once it is.
   const flush = actions.flush;
@@ -548,6 +578,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             selectedId={view === "session" ? selectedId : undefined}
             onSelect={onSelect}
             onNewSession={startNew}
+            onNewScratch={newScratch}
             newSessionOpen={view === "new"}
             loaded={loaded}
             error={error}
@@ -603,6 +634,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 onAnswerLost={reload}
                 onOpenSettings={() => navigate("settings")}
                 onOpenProjects={() => navigate("projects")}
+                onNewScratch={newScratch}
               />
             </ViewBoundary>
           )}

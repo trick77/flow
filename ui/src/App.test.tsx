@@ -389,6 +389,72 @@ describe("App", () => {
     expect(server.calls).toContain("POST /api/sessions");
   });
 
+  it("makes one scratch project and opens New session on it", async () => {
+    window.localStorage.clear();
+    const posts: string[] = [];
+    let answer = () => {};
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    serve({
+      sessions: [summary({})],
+      projects: [project, { ...project, id: "p2", name: "Scratch" }],
+      calls: [],
+      extra: (url, init) => {
+        if (url !== "/api/projects" || init?.method !== "POST") return;
+        const { name } = JSON.parse(String(init.body)) as { name: string };
+        posts.push(name);
+        return gate.then(
+          () =>
+            new Response(JSON.stringify({ ...project, id: "p3", name }), {
+              status: 201,
+            }),
+        );
+      },
+    });
+    render(<App EventSource={FakeEventSource} />);
+    await doneStream();
+    newSessionIn("scener");
+    expect(await screen.findByText(startQuestion("scener"))).toBeVisible();
+    const scratch = () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: en.sidebar.newSession }),
+      );
+      fireEvent.click(screen.getByText(en.sidebar.launcherScratch));
+    };
+    scratch();
+    // Again while the first is under way: nothing.
+    scratch();
+    await act(async () => answer());
+    expect(await screen.findByText(startQuestion("Scratch 2"))).toBeVisible();
+    expect(screen.queryByText(startQuestion("scener"))).toBeNull();
+    expect(posts).toEqual(["Scratch 2"]);
+  });
+
+  it("says when a scratch project cannot be made and opens nothing", async () => {
+    window.localStorage.clear();
+    serve({
+      sessions: [summary({})],
+      projects: [project],
+      calls: [],
+      extra: (url, init) =>
+        url === "/api/projects" && init?.method === "POST"
+          ? new Response(JSON.stringify({ code: "internal" }), { status: 500 })
+          : undefined,
+    });
+    render(<App EventSource={FakeEventSource} />);
+    await doneStream();
+    fireEvent.click(
+      screen.getByRole("button", { name: en.sidebar.newSession }),
+    );
+    fireEvent.click(screen.getByText(en.sidebar.launcherScratch));
+    await waitFor(() => notice(en.errors.internal));
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Persist the sidebar width",
+      }),
+    ).toBeVisible();
+  });
+
   it("points to the projects page from the sidebar without any project", async () => {
     window.localStorage.clear();
     serve({ sessions: [], projects: [], calls: [] });
