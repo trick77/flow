@@ -51,7 +51,9 @@ type RunningTask struct{ ID, ParentTool string }
 
 // Tasks is the table of an agent's tasks: it takes the agent's task reports as neutral facts, decides which run
 // counts, and returns the task.* drafts to log. A report of an older run than the one held is late and changes
-// nothing; a newer run runs the task again (task.started with resumed); an ended run gets no second end. ok false
+// nothing; a patch or an end of a newer run runs the task again (task.started with resumed, which only marks a
+// run the table revived itself); a start of a held task is a plain task.started (the reader places a started run
+// by its own rule) that keeps the task in the background if it was; an ended run gets no second end. ok false
 // from Start, Patch or End means the table does not know what to do with the report (an unknown task, a value
 // outside the contract): the caller passes the agent's own message on unchanged. ok true with no drafts: handled,
 // nothing to log.
@@ -78,11 +80,13 @@ type heldTask struct {
 	activity            *event.TaskActivity
 }
 
-// Start takes a run's start.
+// Start takes a run's start. For a task already held (a newer run, or a restart without run ids) the run's facts
+// come from this start, except Background: the start's flag or the held one. The draft carries no resumed.
 func (t *Tasks) Start(s TaskStart) (ds []event.EventDraft, ok bool) {
 	if s.ID == "" || !slices.Contains(event.TaskKindValues, s.Kind) {
 		return nil, false
 	}
+	background := s.Background
 	if h := t.byID[s.ID]; h != nil {
 		if older(s.Run, h.run) {
 			return nil, true
@@ -91,10 +95,13 @@ func (t *Tasks) Start(s TaskStart) (ds []event.EventDraft, ok bool) {
 		if s.Run == h.run && (!h.ended || s.Run != "") {
 			return nil, true
 		}
+		// A further run of a background task runs in the background too: the agent's new start may leave the
+		// flag out, and the count must not drop for it.
+		background = background || h.background
 	}
 	h := &heldTask{run: s.Run, parentTool: s.ParentTool, kind: s.Kind,
 		title: clipRunes(s.Title, MaxTaskText), name: clipRunes(s.Name, MaxTaskText),
-		background: s.Background, ambient: s.Ambient, output: s.Output, noStop: s.NoStop}
+		background: background, ambient: s.Ambient, output: s.Output, noStop: s.NoStop}
 	t.hold(s.ID, h)
 	return []event.EventDraft{t.started(s.ID, h, false)}, true
 }
