@@ -180,6 +180,14 @@ type SessionStatusChanged struct {
 	Status SessionStatus `json:"status"`
 }
 
+// SessionBackground: How many background tasks of the session run now (background, not ambient, no end yet). The
+// host writes it whenever the number changes, and 0 when it can no longer know (recover, resume, lost turn,
+// provider process gone).
+type SessionBackground struct {
+	// Never negative.
+	Count int `json:"count"`
+}
+
 // ReportOutcome is part of the contract.
 type ReportOutcome string
 
@@ -1167,6 +1175,7 @@ const (
 	KindSessionResumed      EventKind = "session.resumed"
 	KindSessionSettings     EventKind = "session.settings"
 	KindSessionStatus       EventKind = "session.status"
+	KindSessionBackground   EventKind = "session.background"
 	KindSessionReported     EventKind = "session.reported"
 	KindMessageUser         EventKind = "message.user"
 	KindMessageQueued       EventKind = "message.queued"
@@ -1220,6 +1229,7 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindSessionResumed, Ephemeral: false, Sidecar: false, New: func() any { return new(SessionResumed) }},
 	{Kind: KindSessionSettings, Ephemeral: false, Sidecar: false, New: func() any { return new(SessionSettings) }},
 	{Kind: KindSessionStatus, Ephemeral: false, Sidecar: false, New: func() any { return new(SessionStatusChanged) }},
+	{Kind: KindSessionBackground, Ephemeral: false, Sidecar: false, New: func() any { return new(SessionBackground) }},
 	{Kind: KindSessionReported, Ephemeral: false, Sidecar: false, New: func() any { return new(SessionReported) }},
 	{Kind: KindMessageUser, Ephemeral: false, Sidecar: false, New: func() any { return new(UserMessage) }},
 	{Kind: KindMessageQueued, Ephemeral: false, Sidecar: false, New: func() any { return new(MessageQueued) }},

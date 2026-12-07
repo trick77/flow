@@ -114,6 +114,16 @@ export interface SessionStatusChanged {
   status: SessionStatus;
 }
 
+/**
+ * How many background tasks of the session run now (background, not ambient, no end yet). The host
+ * writes it whenever the number changes, and 0 when it can no longer know (recover, resume, lost turn,
+ * provider process gone).
+ */
+export interface SessionBackground {
+  /** Never negative. */
+  count: number;
+}
+
 export type ReportOutcome = "done" | "failed" | "needs_user";
 export const REPORT_OUTCOME_VALUES: readonly ReportOutcome[] = ["done", "failed", "needs_user"];
 
@@ -916,6 +926,7 @@ export interface EventPayloads {
   "session.resumed": SessionResumed;
   "session.settings": SessionSettings;
   "session.status": SessionStatusChanged;
+  "session.background": SessionBackground;
   "session.reported": SessionReported;
   "message.user": UserMessage;
   "message.queued": MessageQueued;
@@ -967,6 +978,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "session.resumed",
   "session.settings",
   "session.status",
+  "session.background",
   "session.reported",
   "message.user",
   "message.queued",

@@ -637,6 +637,8 @@ export interface SessionSummary {
   gatePosition?: number;
   /** Messages waiting in the session's queue. */
   queued?: number;
+  /** Background tasks of the session that run now; 0 when none or unknown. Never negative. */
+  backgroundTasks: number;
   turnStartedAt?: string;
   /**
    * The last seq of the session's log Flow has mirrored: what a mark as seen names while the log cannot
@@ -841,6 +843,18 @@ export interface InterruptRequest {
    * task rows carry) through the provider. Never together with background or shells: invalid_request.
    */
   taskId?: string;
+}
+
+/** A slice of a background task's output file. */
+export interface TaskOutput {
+  /** Base64 of the bytes read. */
+  data: string;
+  /** Byte offset of data's first byte. */
+  offset: number;
+  /** The file's size now. */
+  size: number;
+  /** Bytes before offset were skipped. */
+  truncated: boolean;
 }
 
 export interface MessageAccepted {

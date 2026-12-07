@@ -71,6 +71,7 @@ var Routes = []Route{
 	{"GET", "/api/sessions/{sessionId}/attachments/{attachmentId}", "readAttachment", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.ReadAttachment }},
 	{"POST", "/api/sessions/{sessionId}/queue/{messageId}/send-now", "sendQueuedNow", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.SendQueuedNow }},
 	{"DELETE", "/api/sessions/{sessionId}/queue/{messageId}", "removeQueued", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.RemoveQueued }},
+	{"GET", "/api/sessions/{sessionId}/tasks/{taskId}/output", "readTaskOutput", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.ReadTaskOutput }},
 	{"POST", "/api/sessions/{sessionId}/interrupt", "interruptTurn", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.InterruptTurn }},
 	{"POST", "/api/sessions/{sessionId}/permissions/{requestId}", "replyPermission", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.ReplyPermission }},
 	{"POST", "/api/sessions/{sessionId}/secrets/{requestId}", "provideSecret", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.ProvideSecret }},

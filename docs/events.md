@@ -97,6 +97,9 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   background. `session.resumed` and a `lost` turn end every task without an end as stopped: the agent process
   that ran it is gone. So does a sandbox that is not warm (the app stream's state; no event says so), only while
   it is down: once warm again the log still shows the task running until the next `session.resumed`.
+  The UI lists the running background tasks (rows whose task is background, not ambient, without a status that
+  ends it) with kind, label, command, start, and the newest `task_progress` `last_tool_name` + `summary` as
+  activity. The host counts the same set by the same rule and writes `session.background`.
   Flags: `skip_transcript` (housekeeping the SDK asks hosts to keep out of the transcript) hides the task, every
   message of it, no row (a task already shown keeps its row as it is, which still ends); `ambient` (not activity, the SDK asks hosts to keep it out of activity indicators) keeps
   its row quiet: no spinner, no step count, not the line's current step, not running work. OpenCode's job reports
@@ -178,6 +181,14 @@ host logs the turn `lost` on its next start, which the sandbox's next bring-up m
 | queued | the turn waits for the check queue |
 | approval / question / plan | a permission request (a secret request too) / question / plan waits for the owner |
 | done / failed | the last turn ended completed or interrupted / error or lost, or its last `gate.finished` had a non-zero exit |
+
+Next to the status the host derives `session.background` (`count`) and writes it whenever the number changes; API
+`SessionSummary.backgroundTasks` carries the last one:
+
+| count | When |
+|---|---|
+| n > 0 | n background tasks run: background, not ambient, no end yet (the fold's rule, below) |
+| 0 | none runs, or the host can no longer know: recover, `session.resumed`, a `lost` turn, the provider process gone |
 
 Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued; Unseen
 (id `done`) = done, failed while `unseen`; Seen (id `idle`) = the rest. A group of a parent and its children sorts under its most urgent
