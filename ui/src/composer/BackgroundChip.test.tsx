@@ -161,6 +161,42 @@ describe("BackgroundChip", () => {
     ]);
   });
 
+  it("offers no stop for a task the agent cannot stop, nor stops it with all", async () => {
+    const calls = routeFetch({ [INTERRUPT]: json(204) });
+    render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[shell, { ...review, noStop: true }]}
+        turnOpen={false}
+      />,
+    );
+    const pop = open();
+    expect(
+      within(pop).queryByRole("button", { name: "Stop review-changes" }),
+    ).toBeNull();
+    await act(async () =>
+      fireEvent.click(
+        within(pop).getByRole("button", { name: en.bgStopAllAria }),
+      ),
+    );
+    expect(calls.map((c) => c.body)).toEqual([{ taskId: "sh1" }]);
+  });
+
+  it("offers no stop at all when no task can be stopped", () => {
+    render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[{ ...review, noStop: true }]}
+        turnOpen={false}
+      />,
+    );
+    const pop = open();
+    expect(within(pop).queryByRole("button", { name: /^Stop/ })).toBeNull();
+    expect(
+      within(pop).queryByRole("button", { name: en.bgStopAllAria }),
+    ).toBeNull();
+  });
+
   it("shows a failed stop and lets it be tried again", async () => {
     routeFetch({ [INTERRUPT]: json(503, { code: "sandbox_unavailable" }) });
     render(<BackgroundChip sessionId="s1" tasks={[shell]} turnOpen={false} />);

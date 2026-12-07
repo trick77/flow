@@ -192,7 +192,9 @@ export function BackgroundChip({
     .filter((s) => s !== undefined)
     .join(t("bgSeparator"));
 
+  // A task the agent offers no stop for is left out, stop all included.
   const canStop = (task: BackgroundTask) =>
+    task.noStop !== true &&
     stoppable(catalog, task, provider, turnOpen, turnOrigin);
   const stopAll = tasks.filter(
     (task) => canStop(task) && !stops.stopping.has(task.taskId),

@@ -16,6 +16,10 @@ import type {
   ReportOutcome,
   ScheduleItem,
   SessionStatus,
+  TaskEnded,
+  TaskKind,
+  TaskStarted,
+  TaskUpdated,
   TodoItem,
   ToolKind,
   ToolOrigin,
@@ -129,6 +133,8 @@ interface TaskFacts {
   // The task_started envelope's time: a running task's clock.
   startedAt?: string;
   usage?: TaskUsage;
+  // The agent offers no stop for this task (task.started's noStop).
+  noStop?: boolean;
 }
 
 export interface ToolTask extends TaskFacts {
@@ -162,6 +168,7 @@ const OPTIONAL_TASK_FIELDS = [
   "workflowName",
   "startedAt",
   "usage",
+  "noStop",
 ] as const satisfies readonly (keyof ToolTask & keyof TaskRow)[];
 
 // taskRuns: a background task (a call's or a row of its own) still runs: no
@@ -194,8 +201,11 @@ export interface BackgroundTask {
   // The newest task_progress: its last tool and summary.
   activity?: { tool?: string; text?: string };
   toolUses?: number;
-  // Its output can be read: a shell or a Monitor watch.
+  // Its output can be read: task.started's output, else a shell or a Monitor
+  // watch.
   hasOutput: boolean;
+  // The agent offers no stop for this task.
+  noStop?: boolean;
   provider?: string;
 }
 
@@ -584,6 +594,12 @@ interface TaskMessage {
   activity?: { tool?: string; text?: string };
   // Only on OpenCode's job/started: the job's kind (shell, subagent, ...).
   jobKind?: string;
+  // Only on a typed task.started: what the task is, whether its output can
+  // be read, whether it can be stopped, and whether it goes on on its row.
+  kind?: TaskKind;
+  output?: boolean;
+  noStop?: boolean;
+  resumed?: boolean;
 }
 
 const str = (v: unknown): string | undefined =>
@@ -725,6 +741,58 @@ function jobMessage(
   return { name: TASK_NOTIFICATION, m };
 }
 
+// typedStart reads task.started as task_started. It carries no run id: the
+// adapter resolved runs, a further run says resumed.
+function typedStart(d: TaskStarted): TaskMessage {
+  const m: TaskMessage = {
+    taskId: d.taskId,
+    description: d.title,
+    background: d.background,
+    ambient: d.ambient === true,
+    skip: false,
+    status: "running",
+    taskType: d.kind === "workflow" ? WORKFLOW_TASK : undefined,
+    workflowName: d.name,
+    kind: d.kind,
+    output: d.output,
+  };
+  if (d.noStop === true) m.noStop = true;
+  if (d.resumed === true) m.resumed = true;
+  return m;
+}
+
+// typedUpdate reads task.updated as a patch with progress. over: the task's
+// row shows an end; the update then only adds its summary and usage.
+function typedUpdate(d: TaskUpdated, over: boolean): TaskMessage {
+  const m: TaskMessage = {
+    taskId: d.taskId,
+    ambient: false,
+    skip: false,
+    summary: d.summary,
+    usage: d.usage,
+  };
+  if (over) return m;
+  m.description = d.title;
+  m.background = d.background;
+  if (d.state !== undefined) {
+    m.status = d.state === "paused" ? "paused" : "running";
+  }
+  if (d.activity !== undefined) m.activity = d.activity;
+  return m;
+}
+
+// typedEnd reads task.ended as task_notification.
+function typedEnd(d: TaskEnded): TaskMessage {
+  return {
+    taskId: d.taskId,
+    ambient: false,
+    skip: false,
+    status: d.status,
+    summary: d.summary,
+    usage: d.usage,
+  };
+}
+
 // What the fold knows of one task across its messages and groups.
 interface TaskRecord {
   runId?: string;
@@ -747,13 +815,19 @@ interface TaskRecord {
   // An OpenCode job (jobMessage), and its kind when the adapter said it.
   job?: boolean;
   jobKind?: string;
+  // A typed task.started's kind, output and noStop.
+  kind?: TaskKind;
+  output?: boolean;
+  noStop?: boolean;
 }
 
-// backgroundKind: what a task is, from its type, its call and its job kind.
+// backgroundKind: what a task is: its typed kind, else from its type, its
+// call and its job kind.
 function backgroundKind(
   rec: TaskRecord,
   row: ToolRow | TaskRow,
 ): BackgroundKind {
+  if (rec.kind !== undefined) return rec.kind;
   if (rec.taskType === "local_bash") {
     return row.type === "tool" && row.name === "Monitor" ? "monitor" : "shell";
   }
@@ -791,8 +865,9 @@ function backgroundTask(
     rowKey: row.key,
     kind,
     label: rec.workflowName ?? description ?? command ?? taskId,
-    hasOutput: kind === "shell" || kind === "monitor",
+    hasOutput: rec.output ?? (kind === "shell" || kind === "monitor"),
   };
+  if (rec.noStop === true) t.noStop = true;
   if (command !== undefined) t.command = command;
   if (rec.startedAt !== undefined) t.startedAt = rec.startedAt;
   if (rec.activity !== undefined) t.activity = rec.activity;
@@ -1167,6 +1242,11 @@ function createFolder(): Folder {
       rec.startedAt = e.ts;
       if (m.taskType !== undefined) rec.taskType = m.taskType;
       if (m.workflowName !== undefined) rec.workflowName = m.workflowName;
+      if (m.kind !== undefined) {
+        rec.kind = m.kind;
+        rec.output = m.output;
+        rec.noStop = m.noStop;
+      }
     }
     if (m.usage !== undefined) rec.usage = { ...rec.usage, ...m.usage };
     if (name === TASK_STARTED) {
@@ -1187,8 +1267,11 @@ function createFolder(): Folder {
     let row: ToolRow | TaskRow | undefined = tool ?? rec.row;
     // A job start for a job a new host ended runs on the row it ended on:
     // OpenCode's jobs run in its server and outlive the host. A Claude task
-    // that starts again is a new run, which shows in its own turn.
-    const revived = job && name === TASK_STARTED && rec.resumed === true;
+    // that starts again is a new run, which shows in its own turn. A typed
+    // start says it itself (resumed).
+    const revived =
+      name === TASK_STARTED &&
+      (m.resumed === true || (job && rec.resumed === true));
     rec.resumed = undefined;
     // A run started in a later turn shows there, not on last turn's row.
     if (
@@ -1240,6 +1323,7 @@ function createFolder(): Folder {
       workflowName: rec.workflowName,
       startedAt: rec.startedAt,
       usage: rec.usage,
+      noStop: rec.noStop === true ? true : undefined,
     };
     for (const k of OPTIONAL_TASK_FIELDS) {
       if (next[k] === undefined) delete next[k];
@@ -1571,6 +1655,10 @@ function createFolder(): Folder {
         ) {
           break;
         }
+        // Task and job pass-throughs (taskMessage, jobMessage, and the three
+        // conditions here): the path for logs written before the typed
+        // task.started, task.updated and task.ended. Both fold into the same
+        // task record by taskId.
         if (
           d.provider === "claude" &&
           TASK_MESSAGES.has(d.name) &&
@@ -1600,6 +1688,21 @@ function createFolder(): Folder {
         });
         break;
       }
+      // The typed task events: the same task messages, so the same rows. A
+      // typed event never makes a raw row.
+      case "task.started":
+        foldTask(e, TASK_STARTED, typedStart(e.data));
+        break;
+      case "task.updated": {
+        const row = tasks.get(e.data.taskId)?.row;
+        const cur = row?.type === "tool" ? row.task : row;
+        const over = cur?.status !== undefined && cur.status !== "paused";
+        foldTask(e, TASK_UPDATED, typedUpdate(e.data, over));
+        break;
+      }
+      case "task.ended":
+        foldTask(e, TASK_NOTIFICATION, typedEnd(e.data));
+        break;
       case "permission.requested": {
         if (perms.has(e.data.requestId)) break;
         const p: PermissionItem = {

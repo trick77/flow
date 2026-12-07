@@ -1,4 +1,11 @@
-import type { FileChange, TypedEvent } from "../contract/events.gen";
+import type {
+  FileChange,
+  TaskEnded,
+  TaskStarted,
+  TaskUpdated,
+  ToolKind,
+  TypedEvent,
+} from "../contract/events.gen";
 import { fixtureEvents, mk } from "../test/flowEvents";
 import {
   type FilesItem,
@@ -6,6 +13,7 @@ import {
   type FoldItem,
   type GateRow,
   hostGone,
+  isWorkflow,
   JOB_ENDED,
   JOB_STARTED,
   latestPlan,
@@ -21,6 +29,7 @@ import {
   THINKING_TOKENS as THINKING,
   type ToolRow,
   withPreviews,
+  WORKFLOW_TASK,
 } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 
@@ -3444,5 +3453,716 @@ describe("background tasks", () => {
     const f = foldGrown([turn, agent(2)]);
     expect(f.backgroundTasks).toHaveLength(1);
     expect(hostGone(f).backgroundTasks).toEqual([]);
+  });
+});
+
+// The typed task events (task.started, task.updated, task.ended): the same
+// scenarios as the pass-throughs above, the same rows and list.
+describe("typed task events", () => {
+  const start = (
+    taskId: string,
+    data: Partial<TaskStarted>,
+    extra: Parameters<typeof mk>[2] = {},
+  ) =>
+    mk(
+      "task.started",
+      { taskId, kind: "agent", background: false, output: false, ...data },
+      extra,
+    );
+  const update = (
+    taskId: string,
+    data: Omit<TaskUpdated, "taskId">,
+    extra: Parameters<typeof mk>[2] = {},
+  ) => mk("task.updated", { taskId, ...data }, extra);
+  const end = (
+    taskId: string,
+    status: TaskEnded["status"],
+    data: Omit<TaskEnded, "taskId" | "status"> = {},
+    extra: Parameters<typeof mk>[2] = {},
+  ) => mk("task.ended", { taskId, status, ...data }, extra);
+  const rowsOf = (f: ReturnType<typeof foldRaw>) =>
+    f.items.flatMap((i) => (i.type === "fold" ? i.rows : []));
+  const t = "t1";
+  const turn = (id: string, seq: number) =>
+    mk("turn.started", { messageId: `m-${id}` }, { seq, turn: id });
+  const turnEnd = (id: string, seq: number) =>
+    mk(
+      "turn.ended",
+      { outcome: "completed", durationMs: 5 },
+      { seq, turn: id },
+    );
+  const call = (
+    toolId: string,
+    seq: number,
+    data: { name?: string; kind?: ToolKind; command?: string } = {},
+    turnId = t,
+  ) =>
+    mk(
+      "tool.started",
+      {
+        toolId,
+        name: data.name ?? "Agent",
+        kind: data.kind ?? "subagent",
+        description: "review",
+        ...(data.command !== undefined && { command: data.command }),
+      },
+      { seq, turn: turnId },
+    );
+  const done = (toolId: string, seq: number, turnId: string = t) =>
+    mk("tool.finished", { toolId, status: "ok" }, { seq, turn: turnId });
+
+  describe("task bookends", () => {
+    it("puts them on the row of the call that started the task", () => {
+      const f = foldGrown([
+        turn(t, 1),
+        call("ag", 2),
+        start(
+          "k-ag",
+          { title: "review" },
+          { seq: 3, turn: t, parentTool: "ag" },
+        ),
+        end(
+          "k-ag",
+          "completed",
+          { summary: "Task completed" },
+          { seq: 4, turn: t, parentTool: "ag" },
+        ),
+      ]);
+      expect(rowsOf(f).map((r) => r.key)).toEqual(["tool:ag"]);
+      expect((rowsOf(f)[0] as ToolRow).task).toEqual({
+        taskId: "k-ag",
+        background: false,
+        ambient: false,
+        status: "completed",
+        summary: "Task completed",
+        startedAt: TS,
+      });
+    });
+
+    it("ends a background task on its call's row in an earlier group", () => {
+      const f = foldGrown([
+        turn(t, 1),
+        call("bg", 2, { name: "Bash", kind: "bash", command: "make watch" }),
+        start(
+          "k-bg",
+          { kind: "shell", background: true, output: true },
+          { seq: 3, turn: t, parentTool: "bg" },
+        ),
+        done("bg", 4),
+        mk(
+          "assistant.text",
+          { blockId: "x:0", text: "Meanwhile" },
+          {
+            seq: 5,
+            turn: t,
+          },
+        ),
+        end("k-bg", "failed", {}, { seq: 6, parentTool: "bg" }),
+      ]);
+      expect(f.items.map((i) => i.key)).toEqual(["turn:t1", "text:x:0"]);
+      const first = f.items[0] as FoldItem;
+      expect(first.rows).toHaveLength(1);
+      expect((first.rows[0] as ToolRow).task).toMatchObject({
+        background: true,
+        status: "failed",
+      });
+    });
+
+    it.each([
+      ["in its group", false],
+      ["in an earlier group, keeping its background", true],
+    ])("gives a task without a call a quiet row %s", (_, later) => {
+      const f = foldGrown([
+        turn(t, 1),
+        start("w", { title: "watch", background: later }, { seq: 2, turn: t }),
+        ...(later
+          ? [
+              mk(
+                "assistant.text",
+                { blockId: "x:0", text: "x" },
+                { seq: 3, turn: t },
+              ),
+            ]
+          : []),
+        end("w", "stopped", {}, { seq: 4, turn: t }),
+      ]);
+      expect(rowsOf(f)).toEqual([
+        {
+          type: "task",
+          key: "task:w:2",
+          taskId: "w",
+          description: "watch",
+          background: later,
+          ambient: false,
+          status: "stopped",
+          startedAt: TS,
+          nested: false,
+        },
+      ]);
+    });
+
+    it("gives an end without any row one quiet row", () => {
+      const f = foldGrown([
+        turn(t, 1),
+        end("z", "failed", {}, { seq: 2, turn: t }),
+      ]);
+      expect(rowsOf(f).map((r) => [r.key, (r as TaskRow).status])).toEqual([
+        ["task:z:2", "failed"],
+      ]);
+    });
+
+    it("applies updates to the task's row, never as a row", () => {
+      const head = [
+        turn(t, 1),
+        call("ag", 2),
+        start("k-ag", {}, { seq: 3, turn: t, parentTool: "ag" }),
+        update("k-ag", { background: true }, { seq: 4, turn: t }),
+        done("ag", 5),
+      ];
+      const f = foldGrown(head);
+      expect(rowsOf(f).map((r) => r.key)).toEqual(["tool:ag"]);
+      expect((rowsOf(f)[0] as ToolRow).task).toEqual({
+        taskId: "k-ag",
+        background: true,
+        ambient: false,
+        startedAt: TS,
+      });
+      const taskOf = (evs: TypedEvent[]) =>
+        (rowsOf(foldGrown(evs))[0] as ToolRow).task;
+      expect(
+        taskOf([...head, update("k-ag", { state: "paused" }, { seq: 6 })])
+          ?.status,
+      ).toBe("paused");
+      expect(
+        taskOf([
+          ...head,
+          update("k-ag", { state: "paused" }, { seq: 6 }),
+          update("k-ag", { state: "running" }, { seq: 7 }),
+        ])?.status,
+      ).toBeUndefined();
+      expect(
+        taskOf([
+          ...head,
+          update(
+            "k-ag",
+            { title: "dig deeper", summary: "half way" },
+            {
+              seq: 6,
+            },
+          ),
+        ]),
+      ).toMatchObject({ summary: "half way" });
+      // An update of a task the fold never saw makes no row at all.
+      const odd = foldGrown([
+        ...head,
+        update("unknown", { state: "running" }, { seq: 6, turn: t }),
+      ]);
+      expect(rowsOf(odd).map((r) => r.key)).toEqual(["tool:ag"]);
+    });
+
+    it("adds a later summary to an ended row without changing its end", () => {
+      const f = foldGrown([
+        turn(t, 1),
+        start("w", { title: "watch", background: true }, { seq: 2, turn: t }),
+        end("w", "completed", {}, { seq: 3, turn: t }),
+        update(
+          "w",
+          {
+            state: "running",
+            summary: "all green",
+            usage: { tokens: 1200 },
+            background: false,
+          },
+          { seq: 4 },
+        ),
+      ]);
+      expect(rowsOf(f)).toMatchObject([
+        {
+          key: "task:w:2",
+          status: "completed",
+          summary: "all green",
+          usage: { tokens: 1200 },
+          background: true,
+        },
+      ]);
+      expect(f.backgroundTasks).toEqual([]);
+    });
+
+    it("marks ambient tasks, on a call's row and on their own", () => {
+      const f = foldGrown([
+        turn(t, 1),
+        call("bg", 2, { name: "Bash", kind: "bash", command: "make watch" }),
+        start(
+          "k-bg",
+          { kind: "shell", background: true, ambient: true },
+          { seq: 3, turn: t, parentTool: "bg" },
+        ),
+        start("m", { title: "watch CI", ambient: true }, { seq: 4, turn: t }),
+      ]);
+      expect((rowsOf(f)[0] as ToolRow).task).toEqual({
+        taskId: "k-bg",
+        background: true,
+        ambient: true,
+        startedAt: TS,
+      });
+      expect(rowsOf(f)[1]).toMatchObject({ type: "task", ambient: true });
+      expect(f.backgroundTasks).toEqual([]);
+    });
+
+    it("ends the thinking estimate with a new task row, not an ambient one", () => {
+      const thinking = mk(
+        "provider.passthrough",
+        { provider: "claude", name: THINKING, raw: { estimated_tokens: 1 } },
+        { seq: 2, turn: t },
+      );
+      expect(
+        foldRaw([turn(t, 1), thinking, start("w", {}, { seq: 3, turn: t })])
+          .thinking,
+      ).toBeUndefined();
+      expect(
+        foldRaw([
+          turn(t, 1),
+          thinking,
+          start("m", { ambient: true }, { seq: 3, turn: t }),
+        ]).thinking,
+      ).toEqual({});
+    });
+
+    it("folds a pass-through start and a typed end into one row", () => {
+      const f = foldGrown([
+        turn(t, 1),
+        mk(
+          "provider.passthrough",
+          {
+            provider: "claude",
+            name: TASK_STARTED,
+            raw: {
+              type: "system",
+              subtype: "task_started",
+              task_id: "w",
+              description: "watch",
+              is_backgrounded: true,
+            },
+          },
+          { seq: 2, turn: t },
+        ),
+        end("w", "completed", { summary: "done" }, { seq: 3, turn: t }),
+      ]);
+      expect(rowsOf(f)).toEqual([
+        {
+          type: "task",
+          key: "task:w:2",
+          taskId: "w",
+          description: "watch",
+          background: true,
+          ambient: false,
+          status: "completed",
+          summary: "done",
+          startedAt: TS,
+          nested: false,
+        },
+      ]);
+    });
+  });
+
+  describe("a task resumed in a later turn", () => {
+    const head = [
+      turn("t1", 1),
+      start("w", { title: "watch", background: true }, { seq: 2, turn: "t1" }),
+      update("w", { usage: { tokens: 5 } }, { seq: 3, turn: "t1" }),
+      turnEnd("t1", 4),
+      turn("t2", 5),
+    ];
+
+    it("ends the earlier row as continued below; the new row runs", () => {
+      const f = foldGrown([...head, start("w", {}, { seq: 6, turn: "t2" })]);
+      expect(f.items.map((i) => i.key)).toEqual(["turn:t1", "turn:t2"]);
+      const [first, second] = f.items as FoldItem[];
+      expect(first.rows[0]).toMatchObject({
+        key: "task:w:2",
+        status: "continued",
+      });
+      expect(second.rows[0]).toMatchObject({ key: "task:w:6" });
+      expect((second.rows[0] as TaskRow).status).toBeUndefined();
+    });
+
+    it("goes on on the row it has when it says resumed", () => {
+      const f = foldGrown([
+        ...head.slice(0, 3),
+        end("w", "completed", {}, { seq: 4, turn: "t1" }),
+        turnEnd("t1", 5),
+        turn("t2", 6),
+        start(
+          "w",
+          { background: true, resumed: true },
+          { seq: 7, turn: "t2", ts: "2026-11-26T12:05:00Z" },
+        ),
+      ]);
+      // No row in the later turn: its group has nothing to show yet.
+      expect(f.items.map((i) => i.key)).toEqual(["turn:t1"]);
+      const rows = rowsOf(f);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        key: "task:w:2",
+        startedAt: "2026-11-26T12:05:00Z",
+      });
+      expect((rows[0] as TaskRow).status).toBeUndefined();
+      // The new run counts from its own start.
+      expect((rows[0] as TaskRow).usage).toBeUndefined();
+      expect(f.lateWork).toBe(true);
+    });
+
+    it("ends the earlier call's row when a later call resumes the task", () => {
+      const f = foldGrown([
+        turn("t1", 1),
+        call("a", 2, {}, "t1"),
+        start(
+          "k",
+          { background: true },
+          { seq: 3, turn: "t1", parentTool: "a" },
+        ),
+        done("a", 4, "t1"),
+        turnEnd("t1", 5),
+        turn("t2", 6),
+        call("b", 7, {}, "t2"),
+        start(
+          "k",
+          { background: true },
+          { seq: 8, turn: "t2", parentTool: "b" },
+        ),
+        done("b", 9, "t2"),
+        end("k", "completed", {}, { seq: 10, turn: "t2", parentTool: "b" }),
+        turnEnd("t2", 11),
+      ]);
+      const [first, second] = f.items as FoldItem[];
+      expect((first.rows[0] as ToolRow).task?.status).toBe("continued");
+      expect((second.rows[0] as ToolRow).task?.status).toBe("completed");
+      expect(f.lateWork).toBe(false);
+    });
+  });
+
+  describe("work that runs after its turn ended", () => {
+    const head = [
+      turn(t, 1),
+      call("ag", 2),
+      start("k", { background: true }, { seq: 3, turn: t, parentTool: "ag" }),
+      done("ag", 4),
+      turnEnd(t, 5),
+      mk(
+        "tool.started",
+        { toolId: "n", name: "Read", kind: "read", path: "deep.go" },
+        { seq: 6, parentTool: "ag" },
+      ),
+    ];
+
+    it("is late work until its task ends", () => {
+      expect(foldGrown(head).lateWork).toBe(true);
+      expect(
+        foldGrown([
+          ...head,
+          end("k", "completed", {}, { seq: 7, parentTool: "ag" }),
+        ]).lateWork,
+      ).toBe(false);
+    });
+
+    it("is over with a new host", () => {
+      const f = foldGrown([
+        ...head,
+        mk("session.resumed", { reason: "message" }, { seq: 7 }),
+      ]);
+      expect(f.lateWork).toBe(false);
+      expect(((f.items[0] as FoldItem).rows[0] as ToolRow).task?.status).toBe(
+        "stopped",
+      );
+    });
+  });
+
+  describe("OpenCode's background jobs", () => {
+    const head = (parent?: string) => [
+      turn(t, 1),
+      call("call_1", 2, { name: "bash", kind: "bash", command: "sleep 40" }),
+      done("call_1", 3),
+      start(
+        "sh_1",
+        { kind: "shell", background: true, output: true, title: "sleep 40" },
+        { seq: 4, turn: t, ...(parent && { parentTool: parent }) },
+      ),
+      turnEnd(t, 5),
+    ];
+
+    it("runs on the shell call's row and is late work after the turn", () => {
+      const f = foldGrown(head("call_1"));
+      expect(f.lateWork).toBe(true);
+      const rows = (f.items[0] as FoldItem).rows;
+      expect(rows.map((r) => r.key)).toEqual(["tool:call_1"]);
+      expect((rows[0] as ToolRow).task).toEqual({
+        taskId: "sh_1",
+        background: true,
+        ambient: false,
+        startedAt: TS,
+      });
+      expect(f.backgroundTasks).toMatchObject([
+        {
+          taskId: "sh_1",
+          kind: "shell",
+          hasOutput: true,
+        },
+      ]);
+    });
+
+    it.each(["completed", "failed", "stopped"] as const)(
+      "is over once the job ends %s",
+      (status) => {
+        const f = foldGrown([
+          ...head("call_1"),
+          end("sh_1", status, {}, { seq: 6, parentTool: "call_1" }),
+        ]);
+        expect(f.lateWork).toBe(false);
+        const row = (f.items[0] as FoldItem).rows[0] as ToolRow;
+        expect(row.task?.status).toBe(status);
+      },
+    );
+
+    it("gets a task row of its own without its call", () => {
+      const f = foldGrown(head());
+      const rows = (f.items[0] as FoldItem).rows;
+      expect(rows.map((r) => r.key)).toEqual(["tool:call_1", "task:sh_1:4"]);
+      expect(rows[1]).toMatchObject({
+        type: "task",
+        description: "sleep 40",
+        background: true,
+      });
+    });
+
+    it.each([
+      ["its call's row", "call_1", "tool:call_1"],
+      ["its own row", undefined, "task:sh_1:4"],
+    ])(
+      "runs again on %s when a new host reports it resumed",
+      (_, parent, key) => {
+        const resumed = mk(
+          "session.resumed",
+          { reason: "message" },
+          { seq: 6 },
+        );
+        const again = start(
+          "sh_1",
+          {
+            kind: "shell",
+            background: true,
+            output: true,
+            title: "sleep 40",
+            resumed: true,
+          },
+          { seq: 7 },
+        );
+        const status = (f: ReturnType<typeof foldGrown>) => {
+          const row = (f.items[0] as FoldItem).rows.find((r) => r.key === key);
+          return row?.type === "tool"
+            ? row.task?.status
+            : (row as TaskRow).status;
+        };
+        let f = foldGrown([...head(parent), resumed]);
+        expect(status(f)).toBe("stopped");
+        f = foldGrown([...head(parent), resumed, again]);
+        const keys = rowsOf(f).map((r) => r.key);
+        expect(keys.filter((k) => k.includes("sh_1") || k === key)).toEqual([
+          key,
+        ]);
+        expect(status(f)).toBeUndefined();
+        expect(f.lateWork).toBe(true);
+        f = foldGrown([
+          ...head(parent),
+          resumed,
+          again,
+          end("sh_1", "failed", {}, { seq: 8 }),
+        ]);
+        expect(status(f)).toBe("failed");
+        expect(f.lateWork).toBe(false);
+      },
+    );
+
+    it("is no raw row besides its task row", () => {
+      const f = foldGrown([
+        ...head("call_1"),
+        update("sh_1", { activity: { text: "x" } }, { seq: 6 }),
+        end("sh_1", "completed", {}, { seq: 7, parentTool: "call_1" }),
+        update("nope", { summary: "x" }, { seq: 8 }),
+        end("gone", "completed", {}, { seq: 9 }),
+      ]);
+      expect(rowsOf(f).filter((r) => r.type === "raw")).toEqual([]);
+    });
+  });
+
+  describe("background tasks", () => {
+    const agent = (seq: number, data: Partial<TaskStarted> = {}) =>
+      start(
+        "k",
+        { title: "dig", kind: "agent", background: true, ...data },
+        { seq, turn: t },
+      );
+
+    it("is filled while the turn is open", () => {
+      const f = foldGrown([turn(t, 1), agent(2)]);
+      expect(f.backgroundTasks).toEqual([
+        {
+          taskId: "k",
+          rowKey: "task:k:2",
+          kind: "agent",
+          label: "dig",
+          startedAt: TS,
+          hasOutput: false,
+        },
+      ]);
+    });
+
+    it("shows an update's activity and tool uses; a new start clears them", () => {
+      let f = foldGrown([
+        turn(t, 1),
+        agent(2),
+        update(
+          "k",
+          {
+            activity: { tool: "Read", text: "reading reader.go" },
+            usage: { toolUses: 4 },
+          },
+          { seq: 3 },
+        ),
+      ]);
+      expect(f.backgroundTasks[0]).toMatchObject({
+        activity: { tool: "Read", text: "reading reader.go" },
+        toolUses: 4,
+      });
+      f = foldGrown([
+        turn(t, 1),
+        agent(2),
+        update("k", { activity: { tool: "Read" } }, { seq: 3 }),
+        agent(4),
+      ]);
+      expect(f.backgroundTasks[0].activity).toBeUndefined();
+    });
+
+    it("leaves out an ambient task", () => {
+      expect(
+        foldGrown([turn(t, 1), agent(2, { ambient: true })]).backgroundTasks,
+      ).toEqual([]);
+    });
+
+    it("lists a foreground task once an update backgrounds it", () => {
+      const fg = [turn(t, 1), agent(2, { background: false })];
+      expect(foldGrown(fg).backgroundTasks).toEqual([]);
+      const f = foldGrown([
+        ...fg,
+        update("k", { background: true }, { seq: 3 }),
+      ]);
+      expect(f.backgroundTasks.map((x) => x.taskId)).toEqual(["k"]);
+    });
+
+    it("lists each kind as it came, the output as it says", () => {
+      const at = (s: number) => `2026-11-26T12:00:0${s}Z`;
+      const f = foldGrown([
+        turn(t, 1),
+        mk(
+          "tool.started",
+          {
+            toolId: "mon",
+            name: "Monitor",
+            kind: "other",
+            input: { command: "tail -f log" },
+          },
+          { seq: 2, turn: t },
+        ),
+        start(
+          "m1",
+          { kind: "monitor", background: true, output: true },
+          { seq: 3, turn: t, parentTool: "mon", ts: at(1) },
+        ),
+        start(
+          "w1",
+          { kind: "workflow", background: true, name: "release" },
+          { seq: 4, turn: t, ts: at(2) },
+        ),
+        start(
+          "a1",
+          { kind: "agent", background: true, title: "look", output: true },
+          { seq: 5, turn: t, ts: at(3) },
+        ),
+        start(
+          "j1",
+          { kind: "job", background: true, title: "other" },
+          { seq: 6, turn: t, ts: at(4) },
+        ),
+        start(
+          "s1",
+          { kind: "shell", background: true, title: "sleep 40" },
+          { seq: 7, turn: t, ts: at(5) },
+        ),
+      ]);
+      expect(
+        f.backgroundTasks.map((x) => [x.kind, x.label, x.hasOutput]),
+      ).toEqual([
+        ["monitor", "tail -f log", true],
+        ["workflow", "release", false],
+        ["agent", "look", true],
+        ["job", "other", false],
+        ["shell", "sleep 40", false],
+      ]);
+    });
+
+    it("shows a workflow as a workflow, with its name and usage", () => {
+      const f = foldGrown([
+        turn(t, 1),
+        start(
+          "w1",
+          { kind: "workflow", background: true, name: "release" },
+          { seq: 2, turn: t },
+        ),
+        update("w1", { usage: { tokens: 43600, toolUses: 3 } }, { seq: 3 }),
+      ]);
+      const row = rowsOf(f)[0] as TaskRow;
+      expect(isWorkflow(row)).toBe(true);
+      expect(row).toMatchObject({
+        taskType: WORKFLOW_TASK,
+        workflowName: "release",
+        usage: { tokens: 43600, toolUses: 3 },
+      });
+      expect(f.backgroundTasks[0]).toMatchObject({
+        kind: "workflow",
+        label: "release",
+        toolUses: 3,
+      });
+    });
+
+    it("carries noStop on the row and in the list", () => {
+      const f = foldGrown([
+        turn(t, 1),
+        call("ag", 2),
+        start(
+          "k",
+          { kind: "shell", background: true, noStop: true },
+          { seq: 3, turn: t, parentTool: "ag" },
+        ),
+      ]);
+      expect((rowsOf(f)[0] as ToolRow).task?.noStop).toBe(true);
+      expect(f.backgroundTasks.map((x) => [x.taskId, x.noStop])).toEqual([
+        ["k", true],
+      ]);
+      const g = foldGrown([
+        turn(t, 1),
+        start("k", { background: true, noStop: true }, { seq: 2, turn: t }),
+        start("q", { background: true, title: "free" }, { seq: 3, turn: t }),
+      ]);
+      expect(g.backgroundTasks.map((x) => [x.taskId, x.noStop])).toEqual([
+        ["k", true],
+        ["q", undefined],
+      ]);
+      expect((rowsOf(g)[1] as TaskRow).noStop).toBeUndefined();
+    });
+
+    it("is empty once the host is gone", () => {
+      const f = foldGrown([turn(t, 1), agent(2)]);
+      expect(f.backgroundTasks).toHaveLength(1);
+      expect(hostGone(f).backgroundTasks).toEqual([]);
+    });
   });
 });

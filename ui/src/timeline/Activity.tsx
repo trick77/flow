@@ -435,8 +435,8 @@ function TaskStop({
 }
 
 // useTaskStop is a running background task's stop and the error of its last
-// try; nothing for a task that does not run, or without a session to stop
-// it in. The error goes while no stop is offered: offered again, it starts
+// try; nothing for a task that does not run, one the agent offers no stop
+// for (noStop), or without a session to stop it in. The error goes while no stop is offered: offered again, it starts
 // clean.
 function useTaskStop(
   task: ToolTask | TaskRow | undefined,
@@ -446,7 +446,8 @@ function useTaskStop(
 ): { stop: ReactNode; error: ReactNode } {
   const { t } = useTranslation("timeline");
   const [error, setError] = useState<ErrorCode | null>(null);
-  const runs = live && task !== undefined && taskRuns(task);
+  const runs =
+    live && task !== undefined && taskRuns(task) && task.noStop !== true;
   if (!runs || sessionId === undefined) {
     if (error !== null) setError(null);
     return { stop: null, error: null };
