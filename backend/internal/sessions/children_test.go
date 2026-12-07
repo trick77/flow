@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,10 +22,14 @@ import (
 	"github.com/trick77/flow/internal/projects"
 )
 
-// childRig is a rig whose control loop and followers run, with a parent session made by the owner.
-func childRig(t *testing.T, parentBody string) (*rig, string) {
+// childRig is a rig whose control loop and followers run, with a parent session made by the owner; setup changes the
+// service before anything runs.
+func childRig(t *testing.T, parentBody string, setup ...func(*Service)) (*rig, string) {
 	t.Helper()
 	r := newRig(t)
+	for _, f := range setup {
+		f(r.svc)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(func() {
 		cancel()
@@ -481,7 +486,7 @@ func askAsync(t *testing.T, r *rig, id, session string, kind flowdproto.ControlK
 	return ch
 }
 
-// waitInflight waits until n control requests run (an asked wait has begun).
+// waitInflight waits until n control requests run; a child.wait may not hold its sessions' reports yet (waitHeld).
 func waitInflight(t *testing.T, r *rig, n int) {
 	t.Helper()
 	waittest.For(t, fmt.Sprintf("%d requests in flight", n), func() bool {
@@ -544,12 +549,30 @@ func TestChildWait_timeout(t *testing.T) {
 	}
 }
 
+// countedGets counts the finished reads of session id.
+type countedGets struct {
+	SQL
+	id string
+	n  atomic.Int32
+}
+
+func (c *countedGets) Get(ctx context.Context, id string) (Session, error) {
+	se, err := c.SQL.Get(ctx, id)
+	if id == c.id {
+		c.n.Add(1)
+	}
+	return se, err
+}
+
 // A change whose session.updated never reached the wait is seen by the tick.
 func TestChildWait_tick(t *testing.T) {
 	r, par, _ := waitRig(t, false, "c1")
+	gets := &countedGets{SQL: r.svc.Store.(SQL), id: "c1"}
+	r.svc.Store = gets
 	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"},
 		TimeoutSeconds: 30})
-	waitInflight(t, r, 1)
+	// The wait reads c1 once to check whose it is, then at each look: after two reads, the first look saw it working.
+	waittest.For(t, "the wait's first look", func() bool { return gets.n.Load() >= 2 })
 	setStatus(t, r, "c1", "failed", false)
 	if got := infos(t, waittest.Recv(t, "the tick sees the change", ch)); !slices.Equal(statuses(got),
 		[]string{"c1=failed"}) {

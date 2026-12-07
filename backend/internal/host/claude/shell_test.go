@@ -169,7 +169,7 @@ func TestShell_plainInterruptLeavesItShellsStopKills(t *testing.T) {
 	r.waitKind(event.KindTurnStarted, 1)
 	r.waitCmds("message.send", 1)
 	mark := filepath.Join(t.TempDir(), "running")
-	sh1 := "touch " + mark + "; echo started; sleep 30"
+	sh1 := "echo started; touch " + mark + "; sleep 30"
 	r.shell("sh1", sh1)
 	evs := r.waitKind(event.KindToolStarted, 1)
 	if _, startEv, _, _ := toolRows(t, evs, "shell-sh1"); startEv.Turn != "" {
@@ -192,6 +192,10 @@ func TestShell_plainInterruptLeavesItShellsStopKills(t *testing.T) {
 	_, _, end, endEv := toolRows(t, evs, "shell-sh1")
 	if end.Status != event.ToolStatusInterrupted || endEv.Turn != "" || !strings.Contains(end.Output, "started") {
 		t.Errorf("killed command %+v turn %q", end, endEv.Turn)
+	}
+	// SIGTERM ended it: a stop that waits out the grace ends it by SIGKILL (137).
+	if end.Result == nil || end.Result.ExitCode != 128+int(syscall.SIGTERM) {
+		t.Errorf("killed command's result %+v, want exit code 143", end.Result)
 	}
 	r.shell("sh2", "echo second")
 	r.waitKind(event.KindToolFinished, 2)
@@ -493,7 +497,7 @@ func groupGone(pgid int) bool {
 	return false
 }
 
-// waitFile waits until a user command wrote path, the first thing its script does: the command really runs.
+// waitFile waits until a user command wrote path: the command really runs, and what it printed before is in its pipe.
 func waitFile(t *testing.T, path string) {
 	t.Helper()
 	waittest.For(t, path+" written", func() bool {

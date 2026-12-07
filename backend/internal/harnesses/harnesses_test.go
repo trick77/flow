@@ -12,9 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
-
-	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/harness"
@@ -156,26 +155,51 @@ func TestLatest_partialFailure(t *testing.T) {
 
 // Callers past the TTL share one fetch.
 func TestLatest_oneFetchAtATime(t *testing.T) {
-	f, release := newHeldFake(t, true)
-	u := f.upstream(newClock())
-	var wg sync.WaitGroup
-	results := make([]map[string]Version, 3)
-	wg.Go(func() { results[0] = u.Latest(context.Background()) })
-	waittest.For(t, "the held fetch started", func() bool { return f.npmHits.Load() >= 1 && f.ghHits.Load() >= 1 })
-	for i := 1; i < len(results); i++ {
-		wg.Go(func() { results[i] = u.Latest(context.Background()) })
-	}
-	release()
-	wg.Wait()
-	for i, r := range results {
-		if r[harness.Claude].Version != "2.1.400" || r[harness.OpenCode].Version != "2.5.0" {
-			t.Errorf("caller %d got %v", i, r)
+	synctest.Test(t, func(t *testing.T) {
+		hold := make(chan struct{})
+		var npmHits, ghHits atomic.Int32
+		// No real network in the bubble: the transport itself answers, once hold is closed.
+		answer := roundTrip(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Host {
+			case "npm.test":
+				npmHits.Add(1)
+				_, _ = rec.WriteString(`{"claudeCodeVersion":"2.1.400"}`)
+			default:
+				ghHits.Add(1)
+				_, _ = rec.WriteString(`{"tag_name":"v2.5.0"}`)
+			}
+			<-hold
+			return rec.Result(), nil
+		})
+		u := &Upstream{Client: &http.Client{Transport: answer}, NPM: "http://npm.test", GitHub: "http://gh.test",
+			TTL: 6 * time.Hour, ErrorTTL: 15 * time.Minute, Now: newClock().now, Log: slog.New(slog.DiscardHandler)}
+		var wg sync.WaitGroup
+		results := make([]map[string]Version, 3)
+		for i := range results {
+			wg.Go(func() { results[i] = u.Latest(context.Background()) })
 		}
-	}
-	if f.npmHits.Load() != 1 || f.ghHits.Load() != 1 {
-		t.Errorf("hits %d/%d, want one fetch", f.npmHits.Load(), f.ghHits.Load())
-	}
+		synctest.Wait() // every caller waits, and every fetch there is has reached its upstream
+		if npmHits.Load() != 1 || ghHits.Load() != 1 {
+			t.Errorf("hits %d/%d, want one fetch", npmHits.Load(), ghHits.Load())
+		}
+		close(hold)
+		wg.Wait()
+		for i, r := range results {
+			if r[harness.Claude].Version != "2.1.400" || r[harness.OpenCode].Version != "2.5.0" {
+				t.Errorf("caller %d got %v", i, r)
+			}
+		}
+		if npmHits.Load() != 1 || ghHits.Load() != 1 {
+			t.Errorf("hits %d/%d after the fetch, want one fetch", npmHits.Load(), ghHits.Load())
+		}
+	})
 }
+
+// roundTrip is an http.RoundTripper made of a function.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // A caller whose context ends returns at once with the cache as it is; the fetch runs on and fills it.
 func TestLatest_waiterCancelled(t *testing.T) {

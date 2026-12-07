@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -167,6 +169,11 @@ func TestStream_badFrameKeepsStream(t *testing.T) {
 	}
 }
 
+// readFunc is an io.Reader made of a function.
+type readFunc func(p []byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
 func TestStream_nextEndsOnCancel(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -185,14 +192,21 @@ func TestStream_nextEndsOnCancel(t *testing.T) {
 	if _, err := s.Next(); err != nil {
 		t.Fatal(err)
 	}
-	started := make(chan struct{})
+	reading := make(chan struct{})
+	var once sync.Once
+	body := s.r // the first frame is read: what follows comes from the connection
+	s.r = bufio.NewReader(readFunc(func(p []byte) (int, error) {
+		if body.Buffered() == 0 {
+			once.Do(func() { close(reading) })
+		}
+		return body.Read(p)
+	}))
 	done := make(chan error, 1)
 	go func() {
-		close(started)
 		_, err := s.Next()
 		done <- err
 	}()
-	waittest.Done(t, "the read to start", started)
+	waittest.Done(t, "the read of the connection", reading)
 	cancel()
 	if err := waittest.Recv(t, "Next to return after its context ended", done); err == nil || errors.Is(err, io.EOF) {
 		t.Fatalf("Next after cancel: %v", err)

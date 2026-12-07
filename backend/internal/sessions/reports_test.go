@@ -130,6 +130,35 @@ func waitReports(t *testing.T, r *rig, par string, n int) []reported {
 	return got
 }
 
+// waitHeld waits until a child.wait holds the reports of every named session.
+func waitHeld(t *testing.T, r *rig, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		eventually(t, "the wait holds the report of "+id, func() bool { return r.svc.reportHeld(id) })
+	}
+}
+
+// reportClock is the service's clock: the real time plus what add moved it on, counting its reads.
+type reportClock struct {
+	ahead atomic.Int64
+	reads atomic.Int64
+}
+
+func (c *reportClock) now() time.Time {
+	c.reads.Add(1)
+	return time.Now().Add(time.Duration(c.ahead.Load()))
+}
+
+func (c *reportClock) add(d time.Duration) { c.ahead.Add(int64(d)) }
+
+// pass waits until the report loop made at least one whole pass: a pass reads the clock once after it read the rows
+// and once at its end, so four reads cover one that began after the call; more allow for other readers.
+func (c *reportClock) pass(t *testing.T) {
+	t.Helper()
+	n := c.reads.Load()
+	eventually(t, "a pass of the report loop", func() bool { return c.reads.Load() >= n+8 })
+}
+
 func noHolds(t *testing.T, r *rig) {
 	t.Helper()
 	eventually(t, "a wait's hold stayed", func() bool {
@@ -193,9 +222,12 @@ func draft(t *testing.T, kind event.EventKind, payload any) event.EventDraft {
 // A session that stops for a question mid-turn reports needs_user at once; once the owner answered and the turn
 // ended, it reports done.
 func TestReport_questionThenDone(t *testing.T) {
-	r, par := childRig(t, parentAuto)
-	shortReports(r.svc)
-	r.svc.doneQuiet = 10 * time.Second // the question's report cannot be the quiet time's
+	clock := &reportClock{}
+	r, par := childRig(t, parentAuto, func(svc *Service) {
+		shortReports(svc)
+		svc.Now = clock.now
+		svc.doneQuiet = time.Hour // the question's report cannot be the quiet time's
+	})
 	goReports(t, r.svc)
 	r.sb.api.Script = func(text string) []event.EventDraft {
 		if text != "ask" {
@@ -208,19 +240,20 @@ func TestReport_questionThenDone(t *testing.T) {
 			draft(t, event.KindAssistantText, event.AssistantText{BlockID: "b2", Text: "took the first"}),
 		}
 	}
-	start := time.Now()
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "ask"})
 	got := waitReports(t, r, par, 1)
 	if got[0].Outcome != event.ReportOutcomeNeedsUser || got[0].Summary != "which one?" {
 		t.Errorf("first report %+v", got[0])
 	}
-	if el := time.Since(start); el > 5*time.Second { // half the quiet time: not its report
-		t.Errorf("needs_user reported after %s", el)
-	}
 	if _, err := r.svc.Command(t.Context(), child.ID, "a1", event.CmdQuestionReply,
 		event.QuestionReply{RequestID: "q1", Text: "the first"}); err != nil {
 		t.Fatal(err)
 	}
+	eventually(t, "the session done", func() bool {
+		se, err := r.svc.Store.Get(t.Context(), child.ID)
+		return err == nil && se.Status == "done"
+	})
+	clock.add(2 * time.Hour)
 	got = waitReports(t, r, par, 2)
 	if got[1].Outcome != event.ReportOutcomeDone || got[1].Summary != "took the first" || got[1].cmd == got[0].cmd {
 		t.Errorf("second report %+v", got[1])
@@ -251,19 +284,16 @@ func TestReport_summaryCut(t *testing.T) {
 // A done that the next queued turn follows within the quiet time is no report; the session's final rest is one.
 func TestReport_doneThenQueuedTurn(t *testing.T) {
 	r, par := reportRows(t, "c1")
-	// The next turn must follow the done within the quiet time even under load.
-	r.svc.doneQuiet = 2 * time.Second
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(func() {
-		cancel()
-		r.svc.WaitControl()
-	})
-	r.svc.GoControl(ctx)
+	// The quiet time passes only when the test moves the clock: the next turn follows the done within it also under
+	// load.
+	clock := &reportClock{}
+	r.svc.Now, r.svc.doneQuiet = clock.now, time.Hour
 	goReports(t, r.svc)
 	move(t, r, "c1", "done", 3, "first")
-	time.Sleep(50 * time.Millisecond)
+	clock.pass(t)
 	move(t, r, "c1", "working", 5, "")
-	time.Sleep(4 * time.Second)
+	clock.add(2 * time.Hour)
+	clock.pass(t)
 	if n := len(reportsIn(t, r, par)); n != 0 {
 		t.Fatalf("%d reports for a done the next turn followed", n)
 	}
@@ -597,7 +627,7 @@ func TestReport_waitAnswered(t *testing.T) {
 	r, par := reportRig(t, "c1")
 	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"},
 		TimeoutSeconds: 30})
-	waitInflight(t, r, 1)
+	waitHeld(t, r, "c1")
 	move(t, r, "c1", "done", 3, "ok")
 	if got := infos(t, <-ch); len(got) != 1 || got[0].Status != event.SessionStatusDone {
 		t.Fatalf("wait %v", statuses(got))
@@ -632,7 +662,7 @@ func TestReport_waitAllHolds(t *testing.T) {
 	r, par := reportRig(t, "c1", "c2")
 	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1", "c2"},
 		TimeoutSeconds: 30})
-	waitInflight(t, r, 1)
+	waitHeld(t, r, "c1", "c2")
 	move(t, r, "c1", "failed", 3, "x")
 	time.Sleep(300 * time.Millisecond)
 	if n, q := len(reportsIn(t, r, par)), queuedIn(t, r, par); n != 0 || q != 0 {
@@ -668,7 +698,7 @@ func TestReport_waitNotDelivered(t *testing.T) {
 	raw, _ := json.Marshal(flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 30})
 	r.svc.dispatch(t.Context(), notPending{r.sb.api}, flowdproto.ControlRequest{ID: "w1", Session: par,
 		Kind: flowdproto.ControlChildWait, Data: raw})
-	waitInflight(t, r, 1)
+	waitHeld(t, r, "c1")
 	move(t, r, "c1", "failed", 3, "x")
 	if got := waitReports(t, r, par, 1); got[0].cmd != "report-c1-3" {
 		t.Errorf("report %+v", got[0])
@@ -681,7 +711,7 @@ func TestReport_waitAny(t *testing.T) {
 	r, par := reportRig(t, "a", "b")
 	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"a", "b"},
 		Any: true, TimeoutSeconds: 30})
-	waitInflight(t, r, 1)
+	waitHeld(t, r, "a", "b")
 	move(t, r, "a", "question", 3, "which?")
 	if got := infos(t, <-ch); len(got) != 2 {
 		t.Fatalf("wait %v", statuses(got))

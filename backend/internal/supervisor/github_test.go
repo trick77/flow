@@ -86,13 +86,19 @@ func isolateGit() (string, error) {
 // credSupervisor is a flowd serving FlowdSocket under a short temporary root (unix socket paths are short).
 func credSupervisor(t *testing.T) (*Supervisor, string, *lockedBuffer) {
 	t.Helper()
+	return credSupervisorWait(t, 3*time.Second)
+}
+
+// credSupervisorWait is credSupervisor with the HelperWait given.
+func credSupervisorWait(t *testing.T, wait time.Duration) (*Supervisor, string, *lockedBuffer) {
+	t.Helper()
 	root, err := os.MkdirTemp("", "gh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	logged := &lockedBuffer{}
-	s := New(Options{Root: root, Run: ExecRunner{}, HelperWait: 3 * time.Second,
+	s := New(Options{Root: root, Run: ExecRunner{}, HelperWait: wait,
 		Log: slog.New(slog.NewTextHandler(logged, nil))})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -116,13 +122,31 @@ func helper(t *testing.T, sock string, args []string, in string) (stdout, stderr
 
 const githubGet = "protocol=https\nhost=github.com\npath=octo/private.git\n\n"
 
-func TestGitCredential(t *testing.T) {
-	s, sock, _ := credSupervisor(t)
+// No usable token and no push that brings one: the helper waits HelperWait, then says why it has nothing. The wait
+// runs out in every case here, so it is short.
+func TestGitCredential_noPush(t *testing.T) {
+	s, sock, _ := credSupervisorWait(t, 100*time.Millisecond)
 	ctx := context.Background()
-	// Before the first push the helper waits for one, then says why it has nothing.
 	if out, errw := helper(t, sock, []string{"get"}, githubGet); out != "" || !strings.Contains(errw, credentialsPending) {
 		t.Errorf("before a push: %q %q", out, errw)
 	}
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 1, GitHubState: flowdproto.GitHubConnected, GitHubToken: "ghu_old",
+		GitHubTokenExpiresAt: time.Now().Add(-time.Minute)})
+	if out, errw := helper(t, sock, []string{"get"}, githubGet); out != "" ||
+		!strings.Contains(errw, NoticeGitHubTokenExpired) {
+		t.Errorf("expired: %q %q", out, errw)
+	}
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 2, GitHubState: flowdproto.GitHubExpired})
+	if out, errw := helper(t, sock, []string{"get"}, githubGet); out != "" ||
+		!strings.Contains(errw, NoticeGitHubTokenExpired) {
+		t.Errorf("renewal failing: %q %q", out, errw)
+	}
+}
+
+func TestGitCredential(t *testing.T) {
+	// Long, but below the helper's own limit: it runs out in no case here, also under load.
+	s, sock, _ := credSupervisorWait(t, 20*time.Second)
+	ctx := context.Background()
 	exp := time.Now().Add(8 * time.Hour).Truncate(time.Second)
 	// Through Flow's client and flowd's API, as a push arrives.
 	srv := httptest.NewServer(s.Handler("tok"))
@@ -163,20 +187,8 @@ func TestGitCredential(t *testing.T) {
 	if out, _ := helper(t, sock, []string{"get"}, githubGet); !strings.Contains(out, "password=ghu_new\n") {
 		t.Errorf("after the renewal push: %q", out)
 	}
-	// No push comes: expired, by name.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 4, GitHubState: flowdproto.GitHubConnected, GitHubToken: "ghu_old",
-		GitHubTokenExpiresAt: time.Now().Add(-time.Minute)})
-	if out, errw := helper(t, sock, []string{"get"}, githubGet); out != "" ||
-		!strings.Contains(errw, NoticeGitHubTokenExpired) {
-		t.Errorf("expired: %q %q", out, errw)
-	}
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 5, GitHubState: flowdproto.GitHubExpired})
-	if out, errw := helper(t, sock, []string{"get"}, githubGet); out != "" ||
-		!strings.Contains(errw, NoticeGitHubTokenExpired) {
-		t.Errorf("renewal failing: %q %q", out, errw)
-	}
 	// Not connected: at once, no wait.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 6, GitHubState: flowdproto.GitHubDisconnected})
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 4, GitHubState: flowdproto.GitHubDisconnected})
 	t0 := time.Now()
 	if out, errw := helper(t, sock, []string{"get"}, githubGet); out != "" ||
 		!strings.Contains(errw, NoticeGitHubDisconnected) || time.Since(t0) > s.o.HelperWait/2 {
