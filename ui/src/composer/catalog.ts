@@ -134,11 +134,14 @@ export function capabilitiesOf(
   return catalog?.providers.find((p) => p.provider === provider)?.capabilities;
 }
 
-// taskStoppable: the provider stops one background task by its id now. An
-// agent without taskStopInTurn acts on it only while no turn is open, or
-// while the open turn is one it began itself; during the owner's turn it
-// drops the stop. Unknown capabilities offer the stop (like the mode hints:
-// a catalog that did not load takes no stop away).
+// taskStoppable: the stop of one background task by its id is offered now.
+// An agent without taskStopInTurn acts on it only with no turn open, or in a
+// turn covering a background subagent while its own run is not going, and
+// drops it silently otherwise. "No turn open, or the open turn is the
+// agent's own" approximates that: a stop offered in an agent-begun turn can
+// still be dropped, so a taken stop is released after STOP_PENDING_MS.
+// Unknown capabilities offer the stop (like the mode hints: a catalog that
+// did not load takes no stop away).
 export function taskStoppable(
   caps: ProviderCapabilities | undefined,
   turnOpen: boolean,

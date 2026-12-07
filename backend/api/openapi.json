@@ -1102,7 +1102,7 @@
         "type": "object", "required": ["taskStop", "taskStopInTurn", "autoAsks", "planApproval"],
         "properties": {
           "taskStop": { "type": "boolean", "description": "One background task can be stopped by its id (interrupt with taskId). See taskStopInTurn for when." },
-          "taskStopInTurn": { "type": "boolean", "description": "A task also stops by its id while the owner's turn runs. False: only while no turn is open, or while the open turn is one the agent began itself." },
+          "taskStopInTurn": { "type": "boolean", "description": "A task stops by its id whatever turn is open. False: the stop acts only while no turn is open, or while a turn that covers a background subagent is open and the session's own run is not going; at any other time it is dropped without an error. A client offering the stop in a turn the agent began approximates that and must expect a taken stop to be dropped." },
           "autoAsks": { "type": "boolean", "description": "In mode auto risky commands still ask. False: auto asks nothing, only the sandbox limits apply." },
           "planApproval": { "type": "boolean", "description": "A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is read-only planning without an approval step." }
         }

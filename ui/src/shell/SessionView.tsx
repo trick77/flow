@@ -854,6 +854,10 @@ export function SessionView({
     if (wasOpen.current && !turnOpen) refresh();
     wasOpen.current = turnOpen;
   }, [turnOpen, refresh]);
+  // The turn as the stop controls see it: a sandbox that does not run has
+  // no turn open, whatever the log says. Chip and timeline get the same.
+  const liveTurnOpen = !down && folded.turnOpen;
+  const liveTurnOrigin = down ? undefined : folded.turnOrigin;
   const warm = sandbox?.state === "warm";
   const wasWarm = useRef(warm);
   useEffect(() => {
@@ -1004,6 +1008,8 @@ export function SessionView({
               folded={shown}
               working={status === "working" || sentView.working}
               provider={session.provider}
+              turnOpen={liveTurnOpen}
+              turnOrigin={liveTurnOrigin}
               sandboxWarm={warm}
               modes={catalog?.modes}
               modeCap={session.modeCap}
@@ -1048,8 +1054,8 @@ export function SessionView({
                     shellRunning={shown.shellRunning}
                     context={folded.context}
                     backgroundTasks={down ? noTasks : folded.backgroundTasks}
-                    turnOpen={!down && folded.turnOpen}
-                    turnOrigin={down ? undefined : folded.turnOrigin}
+                    turnOpen={liveTurnOpen}
+                    turnOrigin={liveTurnOrigin}
                   />
                 </>
               }
