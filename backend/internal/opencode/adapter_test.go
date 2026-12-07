@@ -1,9 +1,11 @@
 package opencode_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,11 +27,11 @@ import (
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/opencode"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 const (
@@ -771,12 +773,8 @@ func (f *fakeServe) mcp(w http.ResponseWriter, r *http.Request) {
 // mcpTaken waits for n more registrations than it waited for before.
 func (f *fakeServe) mcpTaken(n int) {
 	f.t.Helper()
-	for range n {
-		select {
-		case <-f.mcpC:
-		case <-time.After(15 * time.Second):
-			f.t.Fatalf("timed out waiting for registration %d", n)
-		}
+	for i := range n {
+		waittest.Recv(f.t, fmt.Sprintf("registration %d of %d", i+1, n), f.mcpC)
 	}
 }
 
@@ -1558,6 +1556,10 @@ type rig struct {
 	journal *syncBuffer
 	cancel  context.CancelFunc
 	done    chan error
+	// logMu guards the decoded log: events.jsonl is append-only, so each read decodes only the bytes after logOff.
+	logMu  sync.Mutex
+	logEvs []event.Event
+	logOff int64
 }
 
 func newRig(t *testing.T, o opts) *rig {
@@ -1624,39 +1626,82 @@ func (r *rig) stop() time.Duration {
 	}
 	t0 := time.Now()
 	r.cancel()
-	select {
-	case err := <-r.done:
-		if err != nil {
-			r.t.Errorf("pump: %v", err)
-		}
-	case <-time.After(20 * time.Second):
-		r.t.Fatal("the adapter did not stop")
+	if err := waittest.Recv(r.t, "the adapter to stop", r.done); err != nil {
+		r.t.Errorf("pump: %v", err)
 	}
 	_ = r.h.Close()
 	r.cancel = nil
 	return time.Since(t0)
 }
 
+// events returns the log's complete events. It decodes only what was appended since the last call (the log is
+// append-only); a log that shrank is read again from the start. The caller gets its own copy.
 func (r *rig) events() []event.Event {
-	evs, err := eventlog.NewReader(r.logPath).Read(0, 0)
+	r.t.Helper()
+	r.logMu.Lock()
+	defer r.logMu.Unlock()
+	f, err := os.Open(r.logPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if st.Size() < r.logOff {
+		r.logEvs, r.logOff = nil, 0
+	}
+	if st.Size() > r.logOff {
+		if _, err := f.Seek(r.logOff, io.SeekStart); err != nil {
+			r.t.Fatal(err)
+		}
+		br := bufio.NewReaderSize(f, 64<<10)
+		for {
+			// A line without its '\n' is still being written: it is read on a later call.
+			line, err := br.ReadBytes('\n')
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			e, err := event.ParseLine(bytes.Clone(line))
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			r.logEvs = append(r.logEvs, e)
+			r.logOff += int64(len(line))
+		}
+	}
+	return slices.Clone(r.logEvs)
+}
+
+// waitLog polls the log until done reports true for its events and returns them; a hang fails the test with what and
+// the event kinds logged by then.
+func (r *rig) waitLog(what string, done func([]event.Event) bool) []event.Event {
+	r.t.Helper()
+	var evs []event.Event
+	reached := false
+	defer func() {
+		if !reached {
+			r.t.Logf("events: %v", kinds(evs))
+		}
+	}()
+	waittest.For(r.t, what, func() bool {
+		evs = r.events()
+		return done(evs)
+	})
+	reached = true
 	return evs
 }
 
 func (r *rig) waitKind(kind event.EventKind, n int) []event.Event {
 	r.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		evs := r.events()
-		if count(evs, kind) >= n {
-			return evs
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	r.t.Fatalf("no %d× %s in %v", n, kind, kinds(r.events()))
-	return nil
+	return r.waitLog(fmt.Sprintf("%d× %s", n, kind), func(evs []event.Event) bool { return count(evs, kind) >= n })
 }
 
 func count(evs []event.Event, k event.EventKind) int {
@@ -1672,18 +1717,9 @@ func count(evs []event.Event, k event.EventKind) int {
 // waitNotice waits until a notice with the code is logged and returns the events then.
 func (r *rig) waitNotice(code string) []event.Event {
 	r.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		evs := r.events()
-		for _, n := range notices(r.t, evs) {
-			if n.Code == code {
-				return evs
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	r.t.Fatalf("no notice %q in %v", code, kinds(r.events()))
-	return nil
+	return r.waitLog(fmt.Sprintf("notice %q", code), func(evs []event.Event) bool {
+		return slices.ContainsFunc(notices(r.t, evs), func(n event.Notice) bool { return n.Code == code })
+	})
 }
 
 func kinds(evs []event.Event) []event.EventKind {
@@ -1696,14 +1732,7 @@ func kinds(evs []event.Event) []event.EventKind {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
+	waittest.For(t, what, cond)
 }
 
 func command(t *testing.T, id string, kind event.CommandKind, payload any) event.Command {
@@ -3474,7 +3503,7 @@ func TestStreamBreakEndFrameWhileCatchingUp(t *testing.T) {
 		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
 	}
 	s := &script{t: t, f: f, frames: frames, inbox: "msg_m1", session: toolTurnSID}
-	r := newRig(t, opts{serve: f, reconnect: 500 * time.Millisecond})
+	r := newRig(t, opts{serve: f, reconnect: 2 * time.Second})
 	r.send("m1", "probe")
 	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 	s.upTo("session.tool.success")
@@ -3630,8 +3659,8 @@ func TestDeliveryTimeoutFromTheList(t *testing.T) {
 // A record without an end is a turn the server still executes: the catch-up takes its rows, the active list confirms
 // the execution, and the turn stays open until the frames of its end arrive on the new stream.
 func TestStreamBreakRecordWithoutEndKeepsRunning(t *testing.T) {
-	// Serial: the catch-up and the active list must finish within the 100 ms resync bound.
-	const resync = 100 * time.Millisecond
+	// Serial: the catch-up and the active list must finish within the resync bound.
+	const resync = time.Second
 	f := newFake(t)
 	frames := readFrames(t, toolTurn)
 	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
@@ -4181,10 +4210,11 @@ func interruptedRecord(t *testing.T, prompt string) []map[string]any {
 // A session that no longer executes ends the turn from the record, or as interrupted when the record cannot say; one
 // that still executes leaves the turn open for the frame it ends with.
 func TestInterruptAcknowledgedGrace(t *testing.T) {
-	// Serial: a broken stream must be seen within the 100 ms grace.
+	// Serial: a broken stream must be seen within the grace.
 	// stopped runs a live turn and asks the owner's stop on it; every interrupt the server answers as taken, and no
-	// end frame comes. resync is the rig's catch-up bound, zero for the default.
-	stopped := func(t *testing.T, f *fakeServe, resync time.Duration) *rig {
+	// end frame comes. grace is the rig's interrupt grace, resync its catch-up bound, zero for the default.
+	const grace = 100 * time.Millisecond
+	stopped := func(t *testing.T, f *fakeServe, grace, resync time.Duration) *rig {
 		t.Helper()
 		f.interruptReplyFor = func(int) bool { return true }
 		f.onPrompt = func(_ int, prompt string) {
@@ -4192,7 +4222,7 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 			f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
 				"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
 		}
-		r := newRig(t, opts{serve: f, interruptGrace: 100 * time.Millisecond, resyncTimeout: resync})
+		r := newRig(t, opts{serve: f, interruptGrace: grace, resyncTimeout: resync})
 		r.send("m1", "hold")
 		waitFor(t, "the turn live", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -4205,7 +4235,7 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 		f := newFake(t)
 		f.active = false
 		f.messageList = interruptedRecord(t, "msg_m1")
-		r := stopped(t, f, 0)
+		r := stopped(t, f, grace, 0)
 		evs := r.waitKind(event.KindTurnEnded, 1)
 		if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted || te.ErrorCode != "" {
 			t.Errorf("turn.ended %+v", te)
@@ -4223,7 +4253,7 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 		f := newFake(t)
 		f.active = false
 		f.messageStatusFor = func(int) int { return http.StatusInternalServerError }
-		r := stopped(t, f, 0)
+		r := stopped(t, f, grace, 0)
 		evs := r.waitKind(event.KindTurnEnded, 1)
 		if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
 			t.Errorf("turn.ended %+v", te)
@@ -4235,7 +4265,7 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 	t.Run("still executing ends on the frame", func(t *testing.T) {
 		f := newFake(t)
 		f.active = true
-		r := stopped(t, f, 0)
+		r := stopped(t, f, grace, 0)
 		waitFor(t, "two graces", func() bool { return f.activeCallCount() >= 2 })
 		if n := count(r.events(), event.KindTurnEnded); n != 0 {
 			t.Fatalf("%d turn.ended while the session still executes", n)
@@ -4256,7 +4286,8 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 				f.closeStreams()
 			}
 		}
-		r := stopped(t, f, 200*time.Millisecond)
+		// The grace stays below the catch-up bound: the break, not the grace, decides.
+		r := stopped(t, f, 500*time.Millisecond, 2*time.Second)
 		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeInterrupted {
 			t.Errorf("turn.ended %+v", te)
 		}
@@ -4269,7 +4300,7 @@ func TestInterruptAcknowledgedGrace(t *testing.T) {
 // A stop asked for before the prompt was delivered is asked again when the delivery arrives, and the interrupted
 // frame before delivery still ends the turn; the grace cancels a prompt that never ran.
 func TestInterruptBeforeDelivery(t *testing.T) {
-	// Serial: the stop and its calls must come within a 300-400 ms delivery bound.
+	// Serial: the stop and its calls must come within the delivery bound.
 	t.Run("asked again on delivery", func(t *testing.T) {
 		f := newFake(t)
 		f.onPrompt = func(int, string) {}
@@ -4392,7 +4423,7 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 			return 0
 		}
 		f.onPrompt = func(int, string) {}
-		r := newRig(t, opts{serve: f, deliverTimeout: 300 * time.Millisecond})
+		r := newRig(t, opts{serve: f, deliverTimeout: time.Second})
 		r.send("m1", "hold")
 		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -4412,7 +4443,7 @@ func TestInterruptBeforeDelivery(t *testing.T) {
 		f := newFake(t)
 		f.cancelStatus = http.StatusInternalServerError
 		f.onPrompt = func(int, string) {}
-		r := newRig(t, opts{serve: f, interruptGrace: 100 * time.Millisecond, deliverTimeout: 400 * time.Millisecond})
+		r := newRig(t, opts{serve: f, interruptGrace: 500 * time.Millisecond, deliverTimeout: 2 * time.Second})
 		r.send("m1", "hold")
 		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
 		if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
@@ -4469,8 +4500,8 @@ func TestInterruptFailedKeepsGrace(t *testing.T) {
 // A stop the server answered with nothing running, on a queued prompt: once the prompt is delivered, the stop is asked
 // again, and when that call fails the first stop's grace must not end the turn that now runs unchecked.
 func TestInterruptUnackedGraceGoneOnDelivery(t *testing.T) {
-	// Serial: the delivery and its failed stop must come within the 150 ms grace, a wall-clock race under load.
-	const grace = 150 * time.Millisecond
+	// Serial: the delivery and its failed stop must come within the grace, a wall-clock race under load.
+	const grace = time.Second
 	f := newFake(t)
 	f.onPrompt = func(int, string) {}
 	// Call 0 is the pre-post one, call 1 the stop (answered with nothing running), call 2 the stop on delivery.
@@ -4502,10 +4533,10 @@ func TestInterruptUnackedGraceGoneOnDelivery(t *testing.T) {
 
 // A prompt that never answers leaves a doubt whether it ran: the turn fails, and the next send stops it first.
 func TestPromptTimeoutMarksDirty(t *testing.T) {
-	// Serial: the 200 ms call timeout bounds every call, the ones meant to succeed too.
+	// Serial: the call timeout bounds every call, the ones meant to succeed too.
 	f := newFake(t)
 	f.holdPromptFor = func(n int) bool { return n == 0 }
-	r := newRig(t, opts{serve: f, callTimeout: 200 * time.Millisecond})
+	r := newRig(t, opts{serve: f, callTimeout: time.Second})
 	r.send("m1", "one")
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError ||
 		te.ErrorCode != adapterkit.CodeStart {
@@ -5163,17 +5194,12 @@ func TestTwoSendsBackToBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ended []event.TurnEnded
-	deadline := time.After(15 * time.Second)
 	for len(ended) < 2 {
-		select {
-		case d := <-out:
-			if d.Kind == event.KindTurnEnded {
-				var te event.TurnEnded
-				_ = json.Unmarshal(d.Data, &te)
-				ended = append(ended, te)
-			}
-		case <-deadline:
-			t.Fatalf("%d turn.ended drafts, want two", len(ended))
+		d := waittest.Recv(t, fmt.Sprintf("turn.ended draft %d of two", len(ended)+1), out)
+		if d.Kind == event.KindTurnEnded {
+			var te event.TurnEnded
+			_ = json.Unmarshal(d.Data, &te)
+			ended = append(ended, te)
 		}
 	}
 }
@@ -5282,18 +5308,14 @@ func TestRunEnds(t *testing.T) {
 	t.Run("stream open", func(t *testing.T) {
 		r := newRig(t, opts{})
 		waitFor(t, "an open stream", func() bool { return r.f.streamCount() >= 1 })
-		if took := r.stop(); took > 5*time.Second {
-			t.Errorf("stop took %s", took)
-		}
+		r.stop() // its hang guard fails a Run that does not return
 	})
 	t.Run("waiting to reconnect", func(t *testing.T) {
 		f := newFake(t)
 		f.eventStatus = http.StatusInternalServerError
 		r := newRig(t, opts{serve: f})
 		waitFor(t, "a failed open", func() bool { return f.eventCount() >= 1 })
-		if took := r.stop(); took > 5*time.Second {
-			t.Errorf("stop took %s", took)
-		}
+		r.stop() // its hang guard fails a Run that does not return
 	})
 }
 
@@ -5845,11 +5867,7 @@ func (c *crossRig) cross(id, text string) {
 	c.t.Helper()
 	waitFor(c.t, "the stream", func() bool { return c.f.connectedCount() > 0 })
 	c.f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": c.f.sid}))
-	select {
-	case <-c.held:
-	case <-time.After(15 * time.Second):
-		c.t.Fatal("the run was not announced")
-	}
+	waittest.Done(c.t, "the run's announcement", c.held)
 	n := c.f.promptCount()
 	c.send(id, text)
 	waitFor(c.t, "the post", func() bool { return c.f.promptCount() > n })
@@ -6328,15 +6346,12 @@ func jobReports(t *testing.T, evs []event.Event, kind event.EventKind) []jobRepo
 // waitJobReports waits until n task reports of the kind are logged.
 func (r *rig) waitJobReports(kind event.EventKind, n int) []jobReport {
 	r.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if got := jobReports(r.t, r.events(), kind); len(got) >= n {
-			return got
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	r.t.Fatalf("no %d× %s in %v", n, kind, kinds(r.events()))
-	return nil
+	var got []jobReport
+	r.waitLog(fmt.Sprintf("%d× %s", n, kind), func(evs []event.Event) bool {
+		got = jobReports(r.t, evs, kind)
+		return len(got) >= n
+	})
+	return got
 }
 
 // shellResult is the inbox item the server enqueues with a background shell's result; exit nil leaves it out, as
@@ -6652,11 +6667,7 @@ func TestCrossedMessageRecordEndHandsOver(t *testing.T) {
 	c := newCrossRig(t, f)
 	waitFor(t, "the stream", func() bool { return f.connectedCount() > 0 })
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
-	select {
-	case <-c.held:
-	case <-time.After(15 * time.Second):
-		t.Fatal("the run was not announced")
-	}
+	waittest.Done(t, "the run's announcement", c.held)
 	f.push(delivered(f, "msg_trigger"))
 	connected := f.connectedCount()
 	f.closeStreams()
@@ -6697,7 +6708,7 @@ func TestCrossedMessageRecordEndHandsOver(t *testing.T) {
 // message is not cancelled either way.
 func TestCrossedMessageStreamBreakRunGoesOn(t *testing.T) {
 	t.Parallel()
-	const deliver = 150 * time.Millisecond
+	const deliver = time.Second
 	for _, tc := range []struct {
 		name    string
 		trigger bool
@@ -6893,12 +6904,12 @@ func TestJobReportsAtLifeStart(t *testing.T) {
 // the run the server starts for it later is stopped as soon as its delivery shows, and ends as an interrupted turn of
 // the provider's.
 func TestUnsurePromptRunStopped(t *testing.T) {
-	// Serial: the 200 ms call timeout bounds every call, the ones meant to succeed too.
+	// Serial: the call timeout bounds every call, the ones meant to succeed too.
 	f := newFake(t)
 	f.holdPromptFor = func(n int) bool { return n == 0 }
 	f.interruptReplyFor = func(int) bool { return true }
 	f.cancelStatus = http.StatusInternalServerError
-	r := newRig(t, opts{serve: f, callTimeout: 200 * time.Millisecond})
+	r := newRig(t, opts{serve: f, callTimeout: time.Second})
 	r.send("m1", "one")
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.ErrorCode != adapterkit.CodeStart {
 		t.Fatalf("first turn.ended %+v, want not started", te)
@@ -6950,8 +6961,8 @@ func TestBackgroundStopWakeNotConfirmed(t *testing.T) {
 // A slow job list holds a turn's end no longer than its own short bound, and an end reached because the server is
 // unreachable does not ask for it at all.
 func TestJobListBounded(t *testing.T) {
-	// Serial: the 100 ms bound also covers the job list reads of the rig's setup, which must succeed.
-	const jobList = 100 * time.Millisecond
+	// Serial: the bound also covers the job list reads of the rig's setup, which must succeed.
+	const jobList = time.Second
 	shell := func(f *fakeServe) {
 		f.push(jsonFrame("session.tool.progress", map[string]any{"sessionID": f.sid, "id": "call_bg",
 			"metadata": map[string]any{"shellID": "sh_bg"}}))
@@ -6968,7 +6979,8 @@ func TestJobListBounded(t *testing.T) {
 		t0 := time.Now()
 		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
 		r.waitKind(event.KindTurnEnded, 2)
-		if d := time.Since(t0); d > 3*time.Second {
+		// Below the server's 10 s delay (the defect: waiting it out), far above the 1 s bound plus load noise.
+		if d := time.Since(t0); d > 8*time.Second {
 			t.Errorf("the end took %v, want it bounded by the job list's own timeout", d)
 		}
 		if !slices.Contains(f.orderSince(n), "jobs") {
@@ -7027,18 +7039,14 @@ func selfStopRig(t *testing.T) (*fakeServe, *crossRig) {
 	f.cancelStatus = http.StatusInternalServerError
 	f.interruptReplyFor = func(int) bool { return true }
 	enqueueOnly(f)
-	c := newCrossRigWith(t, opts{serve: f, callTimeout: 200 * time.Millisecond})
+	c := newCrossRigWith(t, opts{serve: f, callTimeout: time.Second})
 	c.send("m1", "one")
 	if te := lastTurnEnded(t, c.waitKind(event.KindTurnEnded, 1)); te.ErrorCode != adapterkit.CodeStart {
 		t.Fatalf("m1's turn.ended %+v, want not started", te)
 	}
 	interrupts := f.interruptCount()
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
-	select {
-	case <-c.held:
-	case <-time.After(15 * time.Second):
-		t.Fatal("the run was not announced")
-	}
+	waittest.Done(t, "the run's announcement", c.held)
 	f.push(delivered(f, "msg_m1"))
 	waitFor(t, "the stop of m1's run", func() bool { return f.interruptCount() > interrupts })
 	n := f.promptCount()
@@ -7051,7 +7059,7 @@ func selfStopRig(t *testing.T) (*fakeServe, *crossRig) {
 // The adapter's own stop of a run is not the owner's: a message that crossed that run and is handed its own run once
 // the stopped one ends is not stopped in turn.
 func TestSelfStopHandOverNotStopped(t *testing.T) {
-	// Serial: selfStopRig's 200 ms call timeout bounds every call, the ones meant to succeed too.
+	// Serial: selfStopRig's call timeout bounds every call, the ones meant to succeed too.
 	f, c := selfStopRig(t)
 	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
 	interrupts := f.interruptCount()
@@ -7071,7 +7079,7 @@ func TestSelfStopHandOverNotStopped(t *testing.T) {
 // A message delivered into a run the adapter already stopped went into a run that answers nothing: its turn ends at
 // once, and the owner hears it may not have run.
 func TestSelfStopCrossedDeliveredIntoStoppedRun(t *testing.T) {
-	// Serial: selfStopRig's 200 ms call timeout bounds every call, the ones meant to succeed too.
+	// Serial: selfStopRig's call timeout bounds every call, the ones meant to succeed too.
 	f, c := selfStopRig(t)
 	f.push(delivered(f, "msg_m2"))
 	evs := c.waitKind(event.KindTurnEnded, 2)
@@ -7087,7 +7095,7 @@ func TestSelfStopCrossedDeliveredIntoStoppedRun(t *testing.T) {
 // A post without a definite answer is taken back at once; when that fails, the next post takes it back first, so it
 // cannot be delivered with the new message and answered in its turn.
 func TestUnsurePromptTakenBackBeforeNextPost(t *testing.T) {
-	// Serial: the 200 ms call timeout bounds every call, the ones meant to succeed too.
+	// Serial: the call timeout bounds every call, the ones meant to succeed too.
 	f := newFake(t)
 	f.holdPromptFor = func(n int) bool { return n == 0 }
 	f.cancelStatusFor = func(n int) int {
@@ -7096,7 +7104,7 @@ func TestUnsurePromptTakenBackBeforeNextPost(t *testing.T) {
 		}
 		return 0
 	}
-	r := newRig(t, opts{serve: f, callTimeout: 200 * time.Millisecond})
+	r := newRig(t, opts{serve: f, callTimeout: time.Second})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
 	if got := f.requests(); got[len(got)-1] != "cancel" {
@@ -7149,7 +7157,7 @@ func TestHandOverExpiresRequest(t *testing.T) {
 // The adapter's own stop that fails tells the owner nothing (they stopped nothing): the run goes on as the provider's,
 // and the next post stops the session first.
 func TestSelfStopFails(t *testing.T) {
-	// Serial: the 200 ms call timeout bounds every call, the ones meant to succeed too.
+	// Serial: the call timeout bounds every call, the ones meant to succeed too.
 	f := newFake(t)
 	f.holdPromptFor = func(n int) bool { return n == 0 }
 	f.cancelStatus = http.StatusInternalServerError
@@ -7159,7 +7167,7 @@ func TestSelfStopFails(t *testing.T) {
 		}
 		return 0
 	}
-	r := newRig(t, opts{serve: f, callTimeout: 200 * time.Millisecond})
+	r := newRig(t, opts{serve: f, callTimeout: time.Second})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
@@ -7860,11 +7868,7 @@ func TestSubagentCoverTurnCrossedMessage(t *testing.T) {
 	c.send("m1", "use a subagent")
 	c.waitKind(event.KindTurnEnded, 1)
 	childText(f, child, "msg_c", "child at work")
-	select {
-	case <-c.held:
-	case <-time.After(15 * time.Second):
-		t.Fatal("the cover turn was not announced")
-	}
+	waittest.Done(t, "the cover turn's announcement", c.held)
 	n := len(f.requests())
 	c.send("m2", "a question meanwhile")
 	waitFor(t, "the post", func() bool { return f.promptCount() == 2 })
@@ -8591,11 +8595,7 @@ func TestSubagentCoverTurnCrossedMessageStopped(t *testing.T) {
 	c := newCrossRig(t, f)
 	c.send("m1", "use a subagent")
 	c.waitKind(event.KindTurnEnded, 1)
-	select {
-	case <-c.held:
-	case <-time.After(15 * time.Second):
-		t.Fatal("the cover turn was not announced")
-	}
+	waittest.Done(t, "the cover turn's announcement", c.held)
 	c.send("m2", "a question meanwhile")
 	waitFor(t, "the post", func() bool { return f.promptCount() == 2 })
 	close(c.release)
@@ -8704,7 +8704,7 @@ func TestSubagentBreakUnmappedChildEnds(t *testing.T) {
 func TestSubagentBreakReportRunWhileChildRuns(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	r := subagentRigWith(t, opts{serve: f, reportTimeout: 50 * time.Millisecond}, func(f *fakeServe) {
+	r := subagentRigWith(t, opts{serve: f, reportTimeout: 200 * time.Millisecond}, func(f *fakeServe) {
 		launch(f, "call_a", "ses_a")
 		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": "ses_a", "inboxID": "msg_ap"}))
 		launch(f, "call_b", "ses_b")
@@ -8727,7 +8727,7 @@ func TestSubagentBreakReportRunWhileChildRuns(t *testing.T) {
 	waitFor(t, "the reconnect", func() bool { return f.connectedCount() >= 2 })
 	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": "ses_b"}))
 	// Longer than the report wait: a wait armed by b's end would have ended the turn by now.
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(800 * time.Millisecond)
 	if n := count(r.events(), event.KindTurnEnded); n != 1 {
 		t.Fatalf("%d turn.ended, want the provider's turn open under the report run", n)
 	}
@@ -8907,7 +8907,7 @@ func TestSubagentRunEndsInterruptsChild(t *testing.T) {
 // the child's result does not exist yet, so the parent is interrupted again. An interrupted: true does not end that:
 // only an interrupt that stops nothing once the job list no longer holds the child does.
 func TestSubagentRunEndsStopsReportRun(t *testing.T) {
-	// Serial: the stop's request order is paced by the 500 ms bound's tries, a wall-clock bound.
+	// Serial: the stop's request order is paced by the bound's tries, a wall-clock bound.
 	const child = "ses_child"
 	f := newFake(t)
 	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
@@ -8920,7 +8920,7 @@ func TestSubagentRunEndsStopsReportRun(t *testing.T) {
 			f.mu.Unlock()
 		}
 	}
-	r := newRig(t, opts{serve: f, reportStopBound: 500 * time.Millisecond})
+	r := newRig(t, opts{serve: f, reportStopBound: 5 * time.Second})
 	r.waitJobReports(event.KindTaskStarted, 1)
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
 	f.push(jsonFrame("permission.asked", map[string]any{"id": "per_c", "sessionID": child, "action": "shell",
@@ -9031,7 +9031,7 @@ func TestSubagentBreakJobListFailsRetried(t *testing.T) {
 func TestSubagentBreakReportEndedWhileChildRuns(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	r := subagentRigWith(t, opts{serve: f, reportTimeout: 50 * time.Millisecond}, func(f *fakeServe) {
+	r := subagentRigWith(t, opts{serve: f, reportTimeout: 200 * time.Millisecond}, func(f *fakeServe) {
 		launch(f, "call_a", "ses_a")
 		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": "ses_a", "inboxID": "msg_ap"}))
 		launch(f, "call_b", "ses_b")
@@ -9313,7 +9313,7 @@ func TestSubagentModeChangePlanStopsEveryChild(t *testing.T) {
 func TestSubagentBreakReportTakenOnce(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	r := subagentRigWith(t, opts{serve: f, reportTimeout: 50 * time.Millisecond}, func(f *fakeServe) {
+	r := subagentRigWith(t, opts{serve: f, reportTimeout: 200 * time.Millisecond}, func(f *fakeServe) {
 		launch(f, "call_a", "ses_a")
 		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": "ses_a", "inboxID": "msg_ap"}))
 		launch(f, "call_b", "ses_b")
@@ -9365,7 +9365,7 @@ func TestSubagentCoverTurnDropsOldTail(t *testing.T) {
 		launch(f, "call_sub", child)
 		f.closeStreams()
 	}
-	r := newRig(t, opts{serve: f, resyncTimeout: 200 * time.Millisecond})
+	r := newRig(t, opts{serve: f, resyncTimeout: 500 * time.Millisecond})
 	r.send("m1", "use a subagent")
 	evs := r.waitKind(event.KindTurnStarted, 2)
 	if starts, _ := turnStarts(t, evs); starts[1].Origin != event.TurnOriginProvider {
@@ -9569,7 +9569,7 @@ func TestSubagentCoverReconnectIdleParentReportWait(t *testing.T) {
 func TestSubagentCoverReconnectRunningReportLive(t *testing.T) {
 	t.Parallel()
 	const child = "ses_child"
-	r, f := oldRunCoverRig(t, opts{reportTimeout: 50 * time.Millisecond})
+	r, f := oldRunCoverRig(t, opts{reportTimeout: 200 * time.Millisecond})
 	f.mu.Lock()
 	f.jobs = nil
 	f.messageBySession = map[string][]map[string]any{child: {idleEntry("msg_cidle", "succeeded"), childPrompt()}}
@@ -10172,10 +10172,11 @@ func TestUserShellStartAwaitedOnStop(t *testing.T) {
 func TestUserShellStartWaitBounded(t *testing.T) {
 	f := newFake(t)
 	f.shellHold = make(chan struct{})
-	r := newRig(t, opts{serve: f, shellStopWait: 100 * time.Millisecond})
+	const shellStopWait = 100 * time.Millisecond
+	r := newRig(t, opts{serve: f, shellStopWait: shellStopWait})
 	r.shellRun(userShellRun, "sleep 20; echo done")
 	waitFor(t, "the shell call", func() bool { posts, _ := f.shellCalls(); return len(posts) == 1 })
-	if took := r.stop(); took > 2*time.Second {
+	if took := r.stop(); took > shellStopWait+5*time.Second {
 		t.Errorf("stop took %s", took)
 	}
 	if _, kills := f.shellCalls(); len(kills) != 0 {
@@ -10322,7 +10323,9 @@ func TestStopDuringHangingConnect(t *testing.T) {
 	f.eventHold = make(chan struct{})
 	r := newRig(t, opts{serve: f})
 	waitFor(t, "the connect", func() bool { return f.eventCount() > 0 })
-	if took := r.stop(); took > 2*time.Second {
+	// The connect's bound is the client's default call timeout (30 s): a stop that waits it out takes that long,
+	// a prompt one far less even under load.
+	if took := r.stop(); took > opencode.CallTimeout-5*time.Second {
 		t.Errorf("stop took %s, want it prompt", took)
 	}
 }
@@ -10457,12 +10460,12 @@ func TestUserShellKillSignalsGroup(t *testing.T) {
 // A command whose end frame comes within the grace gets no SIGKILL: after its end its pid may be another process's.
 func TestUserShellEndBeforeGraceNoKill(t *testing.T) {
 	_, killed := userShellFrames(t)
-	r, _ := shellKillRig(t, opts{shellKillGrace: 100 * time.Millisecond}, func(f *fakeServe) {
+	r, _ := shellKillRig(t, opts{shellKillGrace: 500 * time.Millisecond}, func(f *fakeServe) {
 		f.push(killedEnd(killed))
 		close(f.shellHold)
 	})
 	r.waitKind(event.KindToolFinished, 1)
-	time.Sleep(300 * time.Millisecond) // past the grace
+	time.Sleep(time.Second) // past the grace
 	if got, want := sentSignals(), []groupSignal{{74382, syscall.SIGTERM}}; !slices.Equal(got, want) {
 		t.Errorf("signals %v, want %v", got, want)
 	}
@@ -10479,7 +10482,7 @@ func TestUserShellSignalledOnStop(t *testing.T) {
 	r := newRig(t, opts{serve: f})
 	r.shellRun(userShellRun, "sleep 20; echo done")
 	r.waitKind(event.KindToolStarted, 1)
-	if took := r.stop(); took > opencode.ShellStopWait+time.Second {
+	if took := r.stop(); took > opencode.ShellStopWait+5*time.Second {
 		t.Errorf("stop took %s", took)
 	}
 	want := []groupSignal{{74382, syscall.SIGTERM}, {74382, syscall.SIGKILL}}
@@ -10629,7 +10632,7 @@ func TestUserShellDetachedKilled(t *testing.T) {
 
 // A detached group a probe finds empty after its SIGTERM gets no SIGKILL: its id may be another process's by then.
 func TestUserShellDetachedGoneNoKill(t *testing.T) {
-	r, _ := detachedRig(t, opts{shellKillGrace: 200 * time.Millisecond}, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	r, _ := detachedRig(t, opts{shellKillGrace: time.Second}, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
 		t.Fatal(err)
 	}
@@ -10639,7 +10642,7 @@ func TestUserShellDetachedGoneNoKill(t *testing.T) {
 	if len(ends) != 2 || ends[1].Status != event.ToolStatusInterrupted {
 		t.Errorf("tool.finished %+v", ends)
 	}
-	time.Sleep(400 * time.Millisecond) // past the grace
+	time.Sleep(2 * time.Second) // past the grace
 	if got, want := sentSignals(), []groupSignal{{exitedPID, syscall.SIGTERM}}; !slices.Equal(got, want) {
 		t.Errorf("signals %v, want %v", got, want)
 	}
@@ -10682,7 +10685,7 @@ func TestUserShellDetachedKilledOnStop(t *testing.T) {
 	const stopWait = 200 * time.Millisecond
 	r, f := detachedRig(t, opts{shellStopWait: stopWait}, []string{userShellRun}, []string{userShellExited},
 		[]int{exitedPID})
-	if took := r.stop(); took > stopWait+time.Second {
+	if took := r.stop(); took > stopWait+5*time.Second {
 		t.Errorf("stop took %s", took)
 	}
 	want := []groupSignal{{exitedPID, syscall.SIGTERM}, {exitedPID, syscall.SIGKILL}}

@@ -12,7 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 )
 
 const fixtureStream = "../../../contract/fixtures/opencode/text-turn.sse"
@@ -184,20 +185,17 @@ func TestStream_nextEndsOnCancel(t *testing.T) {
 	if _, err := s.Next(); err != nil {
 		t.Fatal(err)
 	}
+	started := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
+		close(started)
 		_, err := s.Next()
 		done <- err
 	}()
-	time.Sleep(20 * time.Millisecond) // let the read block
+	waittest.Done(t, "the read to start", started)
 	cancel()
-	select {
-	case err := <-done:
-		if err == nil || errors.Is(err, io.EOF) {
-			t.Fatalf("Next after cancel: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Next did not return after its context ended")
+	if err := waittest.Recv(t, "Next to return after its context ended", done); err == nil || errors.Is(err, io.EOF) {
+		t.Fatalf("Next after cancel: %v", err)
 	}
 }
 
