@@ -331,10 +331,6 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Invalid("name"))
 		return
 	}
-	if len(in.Repos) == 0 {
-		httpapi.WriteError(w, apitypes.Invalid("repos"))
-		return
-	}
 	p := Project{ID: store.NewID(), Name: name}
 	p.Dir = layout.ProjectDir(name, p.ID)
 	// The delete's cleanup job is named after the directory (layout.CleanupJobID): one flowd would refuse would leave
@@ -557,10 +553,10 @@ func (a *API) DeleteProject(w http.ResponseWriter, r *http.Request) {
 // RemoveProjectRepo implements httpapi.Projects: refused while a session that is not archived has a worktree of the
 // repository (the owner archives first, as for a project's delete); then the repository's row goes with the archived
 // sessions that had a worktree of it, while no bring-up or setup of the project runs, and its checkout is removed in
-// the background (sandboxes.Manager.RemoveRepo). In this order: not_found for a project without such a repository and
-// invalid_request on repoId for its only one, both read before the sandbox is asked (no lock is taken for them);
+// the background (sandboxes.Manager.RemoveRepo). In this order: not_found for a project without such a repository,
+// read before the sandbox is asked (no lock is taken for it);
 // then sandbox_busy while a bring-up or a setup of the project holds a lock; then repo_in_use, decided in the
-// removal's transaction, which checks the first two again (a race). sandbox_busy is not answered while only a
+// removal's transaction, which checks not_found again (a race). sandbox_busy is not answered while only a
 // repository cleanup of the project holds its lock: the removal waits for it. After the commit, session.removed for
 // each deleted archived session, then project.updated.
 func (a *API) RemoveProjectRepo(w http.ResponseWriter, r *http.Request) {
@@ -580,9 +576,6 @@ func (a *API) RemoveProjectRepo(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, ErrNotFound):
 			err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
-		case errors.Is(err, ErrLastRepo):
-			err = &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "repoId",
-				Detail: "a project keeps at least one repository"}
 		case errors.Is(err, ErrRepoInUse):
 			err = apitypes.Fail(apitypes.ErrorCodeRepoInUse, "")
 		}
@@ -601,7 +594,7 @@ func (a *API) RemoveProjectRepo(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkRemoval is RemoveProjectRepo's refusals that need no lock: not_found for a missing project or a repository it
-// does not have, invalid_request on repoId for its only one.
+// does not have.
 func (a *API) checkRemoval(ctx context.Context, projectID, repoID string) error {
 	if _, err := a.Store.Get(ctx, projectID); err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -613,16 +606,5 @@ func (a *API) checkRemoval(ctx context.Context, projectID, repoID string) error 
 	if errors.Is(err, ErrNotFound) || (err == nil && repo.ProjectID != projectID) {
 		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 	}
-	if err != nil {
-		return err
-	}
-	repos, err := a.Store.Repos(ctx, projectID)
-	if err != nil {
-		return err
-	}
-	if len(repos) <= 1 {
-		return &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: "repoId",
-			Detail: "a project keeps at least one repository"}
-	}
-	return nil
+	return err
 }

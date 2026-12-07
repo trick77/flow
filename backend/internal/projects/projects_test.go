@@ -415,6 +415,36 @@ func TestAPI_CreateProject_publishesBeforeSetup(t *testing.T) {
 	}
 }
 
+// A project without repositories is made and set up like any other.
+func TestAPI_CreateProject_noRepos(t *testing.T) {
+	for _, body := range []string{`{"name":"demo","repos":[]}`, `{"name":"demo"}`, `{"name":"demo","repos":null}`} {
+		var log []string
+		s := open(t)
+		a := &API{Store: s, Sandboxes: &orderedSandboxes{log: &log},
+			Publish: func(e apitypes.AppEvent) { log = append(log, string(e.Kind)) }}
+		w := call(t, a.CreateProject, "POST", "/api/projects", body, nil)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+		}
+		var p struct {
+			ID    string
+			Repos json.RawMessage
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || string(p.Repos) != "[]" {
+			t.Errorf("%s: answered %s, %v", body, w.Body, err)
+		}
+		if row, err := s.Get(t.Context(), p.ID); err != nil || row.Name != "demo" {
+			t.Errorf("%s: project %+v, %v", body, row, err)
+		}
+		if n := countRows(t, s, `SELECT count(*) FROM project_repos`); n != 0 {
+			t.Errorf("%s: %d repos", body, n)
+		}
+		if strings.Join(log, ",") != "project.updated,setup" {
+			t.Errorf("%s: order %v", body, log)
+		}
+	}
+}
+
 // The name's limit counts characters, as the form does: 64 umlauts (128 bytes) pass, 65 do not.
 func TestAPI_CreateProject_nameInCharacters(t *testing.T) {
 	a := &API{Store: open(t), Sandboxes: &fakeSandboxes{},
@@ -469,7 +499,6 @@ func TestAPI(t *testing.T) {
 	for body, code := range map[string]int{
 		`{"name":"demo","repos":["a/b"]}`:                               http.StatusConflict,
 		`{"name":"","repos":["a/b"]}`:                                   http.StatusBadRequest,
-		`{"name":"x","repos":[]}`:                                       http.StatusBadRequest,
 		`{"name":"x","repos":["nope"]}`:                                 http.StatusBadRequest,
 		`{"name":"x","repos":["a/b","A/B"]}`:                            http.StatusBadRequest,
 		`{"name":"x","repos":["a/tool","b/Tool"]}`:                      http.StatusBadRequest, // one directory for two repositories
@@ -923,6 +952,62 @@ func TestAPI_RemoveProjectRepo(t *testing.T) {
 	}
 }
 
+// A project's only repository goes like any other; the project stays without one.
+func TestAPI_RemoveProjectRepo_only(t *testing.T) {
+	a, s, sb, events := removeRepoAPI(t)
+	if w := removeRepo(t, a, "p2", "r3"); w.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	if _, err := s.Get(t.Context(), "p2"); err != nil {
+		t.Errorf("project: %v", err)
+	}
+	if repos, err := s.Repos(t.Context(), "p2"); err != nil || len(repos) != 0 {
+		t.Errorf("repos %+v, %v", repos, err)
+	}
+	list, err := s.RepoCleanups(t.Context())
+	if err != nil || len(list) != 1 || list[0].Dir != "other-bbbbb2" || list[0].Repo != "c/x" {
+		t.Errorf("RepoCleanups = %+v, %v", list, err)
+	}
+	if len(*events) != 1 || (*events)[0].Kind != apitypes.AppEventKindProjectUpdated || (*events)[0].Project == nil ||
+		(*events)[0].Project.Repos == nil || len((*events)[0].Project.Repos) != 0 {
+		t.Errorf("events %+v", *events)
+	}
+	if strings.Join(sb.removes, ",") != "p2/r3" {
+		t.Errorf("removes %v", sb.removes)
+	}
+}
+
+// The store removes a project's only repository with its archived sessions, refuses it while a session uses it, and
+// takes a repository into the emptied project again.
+func TestSQL_RemoveRepo_only(t *testing.T) {
+	_, s, _, _ := removeRepoAPI(t)
+	ctx := t.Context()
+	addSession(t, s, "s1", "p2", "r3", false)
+	if _, err := s.RemoveRepo(ctx, "p2", "r3"); !errors.Is(err, ErrRepoInUse) {
+		t.Errorf("with a session in use: %v", err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE sessions SET archived_at = '2026-11-27T10:00:00.000Z'`); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := s.RemoveRepo(ctx, "p2", "r3"); err != nil || strings.Join(ids, ",") != "s1" {
+		t.Fatalf("RemoveRepo = %v, %v", ids, err)
+	}
+	if repos, err := s.Repos(ctx, "p2"); err != nil || len(repos) != 0 {
+		t.Errorf("repos %+v, %v", repos, err)
+	}
+	list, err := s.RepoCleanups(ctx)
+	if err != nil || len(list) != 1 || list[0].Dir != "other-bbbbb2" || list[0].Repo != "c/x" ||
+		strings.Join(list[0].SessionIDs, ",") != "s1" {
+		t.Errorf("RepoCleanups = %+v, %v", list, err)
+	}
+	if err := s.AddRepo(ctx, Repo{ID: "r4", ProjectID: "p2", FullName: "c/y", DefaultBranch: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if repos, err := s.Repos(ctx, "p2"); err != nil || len(repos) != 1 || repos[0].Position != 0 {
+		t.Errorf("after adding one: %+v, %v", repos, err)
+	}
+}
+
 // Refusals change nothing: no row goes, no record, no event.
 func TestAPI_RemoveProjectRepo_refused(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -933,7 +1018,6 @@ func TestAPI_RemoveProjectRepo_refused(t *testing.T) {
 		want          string
 	}{
 		"active session":  {"p1", "r2", true, nil, http.StatusConflict, "repo_in_use"},
-		"last repo":       {"p2", "r3", false, nil, http.StatusBadRequest, `"repoId"`},
 		"other project":   {"p1", "r3", false, nil, http.StatusNotFound, "not_found"},
 		"missing repo":    {"p1", "nope", false, nil, http.StatusNotFound, "not_found"},
 		"missing project": {"nope", "r2", false, nil, http.StatusNotFound, "not_found"},
@@ -1045,8 +1129,8 @@ func TestAPI_AddProjectRepo_cleanupPending(t *testing.T) {
 }
 
 // A removal's own checks come before the sandbox is asked: a held project lock (the sandbox answering sandbox_busy)
-// does not hide not_found or invalid_request, and an unknown project id never reaches the sandbox (whose lock table
-// would get an entry for it).
+// does not hide not_found, and an unknown project id never reaches the sandbox (whose lock table would get an entry
+// for it).
 func TestAPI_RemoveProjectRepo_checksBeforeLock(t *testing.T) {
 	a, _, sb, _ := removeRepoAPI(t)
 	sb.removeErr = apitypes.Fail(apitypes.ErrorCodeSandboxBusy, "")
@@ -1058,7 +1142,6 @@ func TestAPI_RemoveProjectRepo_checksBeforeLock(t *testing.T) {
 		"missing repo":    {"p1", "nope", http.StatusNotFound, "not_found"},
 		"other project":   {"p1", "r3", http.StatusNotFound, "not_found"},
 		"missing project": {"nope", "r2", http.StatusNotFound, "not_found"},
-		"last repo":       {"p2", "r3", http.StatusBadRequest, `"repoId"`},
 		"busy":            {"p1", "r2", http.StatusConflict, "sandbox_busy"},
 	} {
 		w := removeRepo(t, a, c.project, c.repo)

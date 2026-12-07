@@ -1361,11 +1361,10 @@ minutes of the rebuild.
   background (the sandbox brought up when stopped). A repository removed before is not refused while its cleanup is
   pending: the setup finishes that cleanup before it clones (below).
 - **Repository remove** (`DELETE /api/projects/{id}/repos/{repoId}`). In this order: `not_found` for a project
-  without that repository and `invalid_request` on `repoId` for the project's only one, both read before any lock is
-  asked for; `sandbox_busy` while a bring-up or a setup of the project holds a lock (a repository cleanup holding
+  without that repository, read before any lock is asked for; `sandbox_busy` while a bring-up or a setup of the project holds a lock (a repository cleanup holding
   the project's lock, the pass after an earlier removal, is waited for instead, bounded by the request and two
   minutes; a project delete waits the same way); `repo_in_use` while a session
-  that is not archived has a worktree of it (decided in the transaction, which checks the first two again). Then, in
+  that is not archived has a worktree of it (decided in the transaction, which checks `not_found` again). Then, in
   one transaction under both locks,
   the archived sessions with a worktree of it (their worktree rows cascade), a `repo_cleanups` record (`<project-dir>`,
   owner/name, those session ids) and the repository's row; a session made after the count fails the worktree's
@@ -1373,7 +1372,8 @@ minutes of the rebuild.
   project is no longer blocked. After the commit, `session.removed` for each deleted archived session (another
   client's archived list drops them), then `project.updated` (it re-pushes the project list), also when the client
   disconnected after the commit.
-  `ProjectRepo.archivedSessions` shows beforehand how many go.
+  `ProjectRepo.archivedSessions` shows beforehand how many go. A project may have no repository: created with an empty
+  list, or its last one removed.
 - **Repository cleanup.** flowd's `repo_cleanup` job works from that record: every named session first loses what an
   archive removes, then their `/srv/flow-work/sessions/<id>/` and the checkout
   `/srv/flow-work/work/<project-dir>/<repo-dir>/` go; a checkout that still has a worktree registered is kept and the

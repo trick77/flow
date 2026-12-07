@@ -12,9 +12,6 @@ var ErrNotFound = errors.New("projects: not found")
 // ErrHasSessions means a project still has a session that is not archived: it is not deleted.
 var ErrHasSessions = errors.New("projects: a session is not archived")
 
-// ErrLastRepo means the repository is its project's only one: a project keeps at least one.
-var ErrLastRepo = errors.New("projects: the project's only repository")
-
 // ErrRepoInUse means a session that is not archived has a worktree of the repository: it is not removed.
 var ErrRepoInUse = errors.New("projects: a session not archived has a worktree of the repository")
 
@@ -48,8 +45,8 @@ type Store interface {
 	AddRepo(ctx context.Context, r Repo) error
 	// RemoveRepo removes a project's repository with the archived sessions that have a worktree of it, and records its
 	// RepoCleanup, in one transaction; it returns those sessions' ids. ErrNotFound when the project has no such
-	// repository, ErrLastRepo when it is the project's only one, ErrRepoInUse while a session that is not archived
-	// has a worktree of it; nothing is removed or recorded then.
+	// repository, ErrRepoInUse while a session that is not archived has a worktree of it; nothing is removed or
+	// recorded then.
 	RemoveRepo(ctx context.Context, projectID, repoID string) (sessionIDs []string, err error)
 	// ArchivedSessions counts, per repository id of the project, the archived sessions with a worktree of it (what
 	// RemoveRepo would delete); repositories with none are absent.
