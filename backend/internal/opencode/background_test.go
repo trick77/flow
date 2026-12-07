@@ -367,6 +367,53 @@ func TestJobReportsSubagentShellFromFrame(t *testing.T) {
 	}
 }
 
+// A subagent's shell that outlives the subagent with no item carrying its result ends at the first read of the list
+// that misses it, stopped, with the count back at 0: no end frame of the child's can come for it any more.
+func TestJobReportsSubagentShellOutlivesChild(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	r := subagentRig(t, func(f *fakeServe) {
+		f.mu.Lock()
+		own := runningJob(f, "sh_child")
+		own["sessionID"] = child
+		f.jobs = []map[string]any{own,
+			{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "look around"}}
+		f.mu.Unlock()
+		launch(f, "call_sub", child)
+		f.push(jsonFrame("session.tool.progress", map[string]any{"sessionID": child, "assistantMessageID": "msg_c",
+			"id": "call_child_bash", "metadata": map[string]any{"shellID": "sh_child"}}))
+	})
+	f := r.f
+	r.waitJobReports(event.KindTaskStarted, 2)
+	// The subagent is stopped and its shell goes with it: the list holds neither, and no item carries the shell's result.
+	f.mu.Lock()
+	f.jobs = nil
+	f.mu.Unlock()
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": child}))
+	f.push(jsonFrame("session.inbox.enqueued", map[string]any{"inboxID": "msg_result", "sessionID": f.sid,
+		"item": map[string]any{"type": "synthetic", "payload": map[string]any{
+			"text":     "<background-result kind=\"subagent\">\n</background-result>",
+			"metadata": map[string]any{"source": "subagent", "childID": child, "state": "cancelled"}}}}))
+	reportRun(f, "msg_result", "msg_report", "the report")
+	r.waitKind(event.KindTurnEnded, 2)
+	ended := r.waitJobReports(event.KindTaskEnded, 2)
+	var shell *jobReport
+	for i, e := range ended {
+		if e.raw["id"] == "sh_child" {
+			shell = &ended[i]
+		}
+	}
+	if shell == nil || shell.raw["status"] != "stopped" || shell.ev.ParentTool != "call_sub" {
+		t.Fatalf("task.ended %+v, want the child's shell stopped under call_sub", ended)
+	}
+	if got, _ := backgroundCounts(t, r.events()); len(got) == 0 || got[len(got)-1] != 0 {
+		t.Errorf("session.background %v, want 0 last", got)
+	}
+	if ends, _ := turnEnds(t, r.events()); len(ends) != 2 {
+		t.Errorf("%d turn ends, want the shell's end without waiting for a third", len(ends))
+	}
+}
+
 // childShellResult is the inbox item the server enqueues for a subagent's session with its own shell job's result.
 func childShellResult(child, inbox, job, state string, exit int) string {
 	return jsonFrame("session.inbox.enqueued", map[string]any{"inboxID": inbox, "sessionID": child,

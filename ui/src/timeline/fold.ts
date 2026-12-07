@@ -1263,15 +1263,27 @@ function createFolder(): Folder {
     if (rec.skip && rec.row === undefined) return true;
 
     const id = e.parentTool ?? m.toolUseId;
-    const tool = id !== undefined ? tools.get(id) : undefined;
-    let row: ToolRow | TaskRow | undefined = tool ?? rec.row;
+    const call = id !== undefined ? tools.get(id) : undefined;
+    // A call row shows one task: a second task under the same call (a
+    // subagent's own shell, under the subagent's call) gets a row of its
+    // own, nested under that call, and keeps it.
+    const taken =
+      call?.task !== undefined && call.task.taskId !== m.taskId
+        ? call
+        : undefined;
+    const tool = taken === undefined ? call : undefined;
+    let row: ToolRow | TaskRow | undefined =
+      tool ?? (rec.row !== taken ? rec.row : undefined);
     // A job start for a job a new host ended runs on the row it ended on:
-    // OpenCode's jobs run in its server and outlive the host. A Claude task
-    // that starts again is a new run, which shows in its own turn. A typed
-    // start says it itself (resumed).
+    // OpenCode's jobs run in its server and outlive the host; so does a typed
+    // start without a call that exists. A Claude task that starts again is a
+    // new run, which shows in its own turn. A typed start says it itself
+    // (resumed).
     const revived =
       name === TASK_STARTED &&
-      (m.resumed === true || (job && rec.resumed === true));
+      (m.resumed === true ||
+        (rec.resumed === true &&
+          (job || (m.kind !== undefined && call === undefined))));
     rec.resumed = undefined;
     // A run started in a later turn shows there, not on last turn's row.
     if (
@@ -1294,10 +1306,10 @@ function createFolder(): Folder {
         taskId: m.taskId,
         background: rec.background,
         ambient: rec.ambient,
-        nested: false,
+        nested: taken !== undefined,
       };
       if (rec.description !== undefined) row.description = rec.description;
-      addRow(e, row);
+      addRow(taken !== undefined ? { ...e, parentTool: taken.toolId } : e, row);
     }
     // The task moved on to another row (a later turn's, a later call's):
     // the one it leaves says so.

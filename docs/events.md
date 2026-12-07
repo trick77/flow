@@ -140,7 +140,10 @@ Who decides what. The adapter maps its agent's reports to the table's neutral fa
 the provider sections below). The table (`adapterkit.Tasks`, one per adapter life, docs/architecture.md) orders
 runs and counts: a report of an older run than the one held is late and changes nothing; a patch or an end of a
 newer run runs the task again (`task.started` with `resumed`, then the report); a further start of a held task is a
-plain `task.started` that keeps `background` when the task had it; a run ends once, and a second end of it only adds
+plain `task.started` that keeps `background` when the task had it and the start does not say (a start that says
+`false` runs in the foreground); a report that names a call makes it the task's call, so a revived run shows on the
+call that revived it and later reports without a call go there too; a task held without a run id adopts the first
+one a report names; a run ends once, and a second end of it only adds
 a new `summary` or `usage`, as `task.updated`. It clips `title` and `name` to 500 runes and `summary` to 4000, and
 keeps the last 256 ended tasks to refuse their late reports (one evicted is unknown again). A report of a task it
 does not hold, or with a value outside the contract, it leaves to the adapter, which passes the agent's message
@@ -150,8 +153,11 @@ through. The adapter sends the table's count as `session.background` when it cha
 The UI places the rows: a task goes onto the row of the call its envelope's `parentTool` names, else onto one quiet
 task row per task (`title`; background as `task.started` said), which a start without a call opens in its turn and
 an end opens only when the task has no row at all. Later events update that row wherever it sits, an earlier group
-included; a start in a later turn opens a row there unless it says `resumed`, a start on another call moves to that
-call's row, and the row left ends as "continued below" unless it shows an end. `task.updated` is never a row or a
+included; a start in a later turn opens a row there unless it says `resumed` (or, after `session.resumed` ended the
+row, names no call that exists: a job that outlived the host), a start on another call moves to that call's row, and
+the row left ends as "continued below" unless it shows an end. A call's row shows one task: a second task under the
+same call (an OpenCode subagent's own shell, under the subagent's call) gets a quiet row of its own nested under that
+call, and keeps it. `task.updated` is never a row or a
 step itself and opens none; one after the row shows an end only adds its `summary` and `usage`. A background task
 without an end runs on after its turn: it and the unfinished calls under it count as running on that turn's line,
 and with no turn running the indicator at the bottom says work runs in the background. `session.resumed` and a
@@ -362,12 +368,12 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `ScheduleWakeup` result `{scheduledFor, clampedDelaySeconds, stopped?}`; `CronCreate` result `{id, humanSchedule, recurring, durable, nextFireAt?}` (epoch ms); `CronDelete` result `{id}` | `schedule.updated` between Stop hooks: the item added (`humanSchedule`, `nextAt` from `nextFireAt` / `scheduledFor`), removed, or a wake-up stopped. `durable` is not kept: the SDK session downgrades it to session-only. The tool rows stay as any tool's |
 | `command_lifecycle {command_uuid, state: started, wakeup_source, scheduled_for?}` | the provider turn it begins carries `trigger`: `loop_wakeup` (ScheduleWakeup) → `wakeup`, `schedule_wakeup` (CronCreate, `/loop`) → `cron`; `scheduled_for` → `scheduledFor`. The message itself stays a hidden pass-through, as does `state: completed` |
 | input closed, sidecar exit, `lost` turn | `schedule.updated {items: []}` when the last snapshot was not empty: the schedules died with the process |
-| `system/task_started` (`task_id`, `run_id`, `tool_use_id`, `task_type`, `description`, `workflow_name`, `is_backgrounded`, `ambient`) | `task.started`, `parentTool` = `tool_use_id`, `title` = `description`, `background` = `is_backgrounded`; `kind` from `task_type`: `local_workflow` → `workflow` (`name` = `workflow_name`, else `description`; background also when `is_backgrounded` is absent), `local_bash` → `shell` with `output`, `monitor` when the launching call's name is `Monitor`, any other → `agent`. A task with `skip_transcript` stays pass-through, every message of it |
+| `system/task_started` (`task_id`, `run_id`, `tool_use_id`, `task_type`, `description`, `workflow_name`, `is_backgrounded`, `ambient`) | `task.started`, `parentTool` = `tool_use_id`, `title` = `description`, `background` = `is_backgrounded` (absent: a held task keeps its flag); `kind` from `task_type`: `local_workflow` → `workflow` (`name` = `workflow_name`, else `description`; background also when `is_backgrounded` is absent), `local_bash` → `shell` with `output`, `monitor` when the launching call's name is `Monitor`, any other → `agent`. A task with `skip_transcript` stays pass-through, every message of it |
 | `system/task_updated` `patch` (`status`, `is_backgrounded`, `description`, `error`) | `task.updated`: `status` pending/running → `state: running`, paused → `state: paused`; `is_backgrounded: true` → `background`; `description` → `title`; `error` → `summary`. `status` completed / failed / killed → `task.ended` completed / failed / stopped, `error` as its summary |
 | `system/task_progress` (`usage`, `last_tool_name`, `summary`) | `task.updated` `usage` (`total_tokens`, `tool_uses`, `duration_ms`) and `activity` (`tool` = `last_tool_name`, `text` = `summary`); with `tool_use_id` also `tool.progress` of that call |
-| `system/task_notification` (`status`, `summary`, `usage`, `output_file`) | `task.ended` completed / failed / stopped with `summary`, `usage`; a second end of a run → `task.updated` with what it adds, or nothing; `output_file` is kept for the task output route |
+| `system/task_notification` (`status`, `summary`, `usage`, `output_file`) | `task.ended` completed / failed / stopped with `summary`, `usage`; a second end of a run → `task.updated` with what it adds, or nothing; `output_file` is kept for the task output route. In every task message an optional field of another type reads as absent (a usage number is rounded, a negative one dropped); `task_id`, `run_id`, `status` and `patch.status` of another type leave the message pass-through |
 | query end, sidecar exit | `task.ended {stopped}` for each task still running: the sidecar's synthetic `task_notification {stopped, synthetic: true}` at the query's end for the tasks Claude Code still lists, the adapter's own when the process dies; only for tasks whose start the table saw (any other synthetic end stays pass-through), never for ambient ones |
-| task messages, in the sidecar | compacted before they pass to the adapter: only the fields the adapter and the old-log fold read (ids, `task_type`, flags, `status`, `usage`, `summary`, `output_file`, …), the free text of a start, a patch or a progress clipped to 500 characters, no `prompt` or cumulative `workflow_progress`; `task_progress` at most one per task every 2 s. So a workflow of dozens of agents still ends under the size cap |
+| task messages, in the sidecar | compacted before they pass to the adapter: only the fields the adapter and the old-log fold read (ids, `task_type`, flags, `status`, `usage`, `summary`, `output_file`, …), the free text of a start, a patch or a progress clipped to 500 characters, an end's `summary` to 4000 and its `reason` to 500, no `prompt` or cumulative `workflow_progress`; `task_progress` at most one per task every 2 s. So a workflow of dozens of agents still ends under the size cap |
 | `canUseTool(toolName, input, {toolUseID, requestId, suggestions})` | `permission.requested` (`canAlwaysAllow` = suggestions present) |
 | `canUseTool("mcp__flow__request_secret", {name, purpose})` | `permission.requested` kind `secret`, `input` `{name, purpose}`, `canAlwaysAllow` false (never "always"); the value is in no event; the callback fires in every mode Flow maps, `bypassPermissions` (full access) included (measured on Claude Code 2.1.336 / SDK 0.3.336, with the tool's `anthropic/requiresUserInteraction`), although the SDK warns there that `canUseTool` is not invoked for ordinary calls; a call whose `name` is no valid name (`layout.ValidName`) or whose `purpose` is empty or over 1000 characters (a model calling the deferred tool before loading its schema sends `{}`) is denied at once with a note telling the agent to load the schema and call again, no `permission.requested`, its `tool.finished` status `denied`; the owner's deny carries the default guidance (continue without it or stop, do not ask in chat), after the owner's note if there is one |
 | `canUseTool("AskUserQuestion", {questions})` | `question.asked`; reply = allow with `updatedInput.answers` keyed by question text; a declined reply = `{behavior: "deny", message}` without `interrupt`, so the turn goes on |
@@ -744,7 +750,9 @@ call. The adapter reports jobs through its task table as `task.*` (Background ta
 A subagent's own shell job (a job of a child session the adapter knows) is reported too, under the subagent's call,
 with `noStop`: announced at the child's `session.tool.success` as above, or by the job list; counted in
 `session.background`; ended by the inbox item the server enqueues for the child with its result, or by the list
-missing it twice. The background stop never cancels it (below). Jobs of any other session are that session's. Logs
+missing it twice. Once its subagent ended or was deleted, the first read that misses it ends it `stopped`; with no turn
+open that read happens with the child's end (a turn's end does it otherwise), and a list that still holds it running
+leaves it running. The background stop never cancels it (below). Jobs of any other session are that session's. Logs
 written before hold these reports as `job/started` / `job/ended` pass-throughs (Pass-through).
 
 Background stop (`turn.interrupt {background: true}`, no turn open): the adapter lists the session's jobs and cancels

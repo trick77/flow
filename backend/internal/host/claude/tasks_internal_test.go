@@ -361,6 +361,16 @@ func TestBackgroundCount_rule(t *testing.T) {
 			started("a", "r1", map[string]any{"is_backgrounded": true}), notification("a", "r1", "completed"),
 			started("a", "r2", nil)}, 1,
 			[]event.EventKind{event.KindTaskStarted, event.KindTaskEnded, event.KindTaskStarted}},
+		{"a new run in the foreground says so", []map[string]any{
+			started("a", "r1", map[string]any{"is_backgrounded": true}), notification("a", "r1", "completed"),
+			started("a", "r2", map[string]any{"is_backgrounded": false})}, 0,
+			[]event.EventKind{event.KindTaskStarted, event.KindTaskEnded, event.KindTaskStarted}},
+		{"a workflow without the flag runs in the background", []map[string]any{
+			started("a", "r1", map[string]any{"task_type": workflowTask})}, 1,
+			[]event.EventKind{event.KindTaskStarted}},
+		{"a flag of another type is no flag", []map[string]any{
+			started("a", "r1", map[string]any{"is_backgrounded": "yes", "ambient": 1, "task_type": workflowTask})}, 1,
+			[]event.EventKind{event.KindTaskStarted}},
 		{"patch of an unknown task", []map[string]any{updated("a", "r1", map[string]any{"is_backgrounded": true})},
 			0, nil},
 		{"two", []map[string]any{started("a", "r1", map[string]any{"is_backgrounded": true}),
@@ -515,6 +525,42 @@ func TestTasks_unreadablePassesThrough(t *testing.T) {
 	}
 	if r.tasks.Count() != 1 {
 		t.Errorf("count %d, want the task still running", r.tasks.Count())
+	}
+}
+
+// An optional field of an unexpected type is absent: it costs the message nothing, least of all an end. A fractional
+// usage number is rounded, a negative one is absent.
+func TestTasks_lenientFields(t *testing.T) {
+	t.Parallel()
+	r, out := countRun(t)
+	step(t, r, out, pass(t, map[string]any{"type": "system", "subtype": "task_started", "task_id": "a",
+		"run_id": "r1", "is_backgrounded": true, "description": 7, "tool_use_id": false}))
+	all := step(t, r, out, pass(t, map[string]any{"type": "system", "subtype": "task_notification", "task_id": "a",
+		"run_id": "r1", "status": "completed", "summary": 42, "output_file": []any{},
+		"usage": map[string]any{"duration_ms": 1234.5, "total_tokens": -3, "tool_uses": "x"}}))
+	es := taskEvents(t, all)
+	if len(es) != 1 || es[0].kind != event.KindTaskEnded || es[0].ended.Status != event.TaskEndStatusCompleted ||
+		es[0].ended.Summary != "" || es[0].ended.Usage == nil ||
+		*es[0].ended.Usage != (event.TaskUsage{DurationMs: 1235}) {
+		t.Fatalf("notification %+v, want the end with usage {durationMs 1235}", es)
+	}
+	if r.tasks.Count() != 0 {
+		t.Errorf("count %d, want the task ended", r.tasks.Count())
+	}
+	// A usage that is no object and a patch that is no object read as none.
+	step(t, r, out, pass(t, map[string]any{"type": "system", "subtype": "task_started", "task_id": "b",
+		"run_id": "r1", "is_backgrounded": true}))
+	es = taskEvents(t, step(t, r, out, pass(t, map[string]any{"type": "system", "subtype": "task_progress",
+		"task_id": "b", "run_id": "r1", "usage": "lots", "last_tool_name": "Read"})))
+	if len(es) != 1 || es[0].updated.Usage != nil || es[0].updated.Activity == nil ||
+		es[0].updated.Activity.Tool != "Read" {
+		t.Errorf("progress %+v, want the activity alone", es)
+	}
+	// The status stays strict: one of another type leaves the message a pass-through.
+	d := pass(t, map[string]any{"type": "system", "subtype": "task_notification", "task_id": "b", "run_id": "r1",
+		"status": 1})
+	if got := step(t, r, out, d); len(got) != 1 || string(got[0].Data) != string(d.Data) {
+		t.Errorf("numeric status: %v, want the pass-through unchanged", got)
 	}
 }
 

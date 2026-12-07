@@ -1,12 +1,14 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -190,38 +192,64 @@ const (
 // monitorTool is the tool whose local_bash task is a monitor.
 const monitorTool = "Monitor"
 
-// taskMessage is the part of a passthrough's raw Claude Code task message the table is fed from.
+// taskMessage is the part of a passthrough's raw Claude Code task message the table is fed from. The ids and the
+// status decide what the message is and stay strict; a field of another type there leaves the message unread. The
+// optional fields read leniently: one of an unexpected type is absent, it never costs the message, least of all an
+// end.
 type taskMessage struct {
 	TaskID         string     `json:"task_id"`
 	RunID          string     `json:"run_id"`
-	ToolUseID      string     `json:"tool_use_id"`
-	Ambient        bool       `json:"ambient"`
-	SkipTranscript bool       `json:"skip_transcript"`
-	IsBackgrounded *bool      `json:"is_backgrounded"`
-	TaskType       string     `json:"task_type"`
-	Description    string     `json:"description"`
-	WorkflowName   *string    `json:"workflow_name"`
+	ToolUseID      taskText   `json:"tool_use_id"`
+	Ambient        taskFlag   `json:"ambient"`
+	SkipTranscript taskFlag   `json:"skip_transcript"`
+	IsBackgrounded taskFlag   `json:"is_backgrounded"`
+	TaskType       taskText   `json:"task_type"`
+	Description    taskText   `json:"description"`
+	WorkflowName   taskText   `json:"workflow_name"`
 	Status         string     `json:"status"`
-	Summary        string     `json:"summary"`
-	LastToolName   string     `json:"last_tool_name"`
+	Summary        taskText   `json:"summary"`
+	LastToolName   taskText   `json:"last_tool_name"`
 	Usage          *taskUsage `json:"usage"`
 	Patch          *taskPatch `json:"patch"`
-	OutputFile     string     `json:"output_file"`
+	OutputFile     taskText   `json:"output_file"`
 }
 
-// taskPatch is the part of a task_updated patch the table is fed from.
+// taskPatch is the part of a task_updated patch the table is fed from. A patch that is no object reads as none
+// (object false).
 type taskPatch struct {
-	Status         *string `json:"status"`
-	IsBackgrounded *bool   `json:"is_backgrounded"`
-	Description    string  `json:"description"`
-	Error          string  `json:"error"`
+	Status         *string  `json:"status"`
+	IsBackgrounded taskFlag `json:"is_backgrounded"`
+	Description    taskText `json:"description"`
+	Error          taskText `json:"error"`
+	object         bool
 }
 
-// taskUsage is a task message's usage.
+func (p *taskPatch) UnmarshalJSON(b []byte) error {
+	*p = taskPatch{}
+	if !isObject(b) {
+		return nil
+	}
+	type plain taskPatch
+	if err := json.Unmarshal(b, (*plain)(p)); err != nil {
+		return err
+	}
+	p.object = true
+	return nil
+}
+
+// taskUsage is a task message's usage. A usage that is no object reads as empty.
 type taskUsage struct {
-	TotalTokens int64 `json:"total_tokens"`
-	ToolUses    int64 `json:"tool_uses"`
-	DurationMs  int64 `json:"duration_ms"`
+	TotalTokens taskCount `json:"total_tokens"`
+	ToolUses    taskCount `json:"tool_uses"`
+	DurationMs  taskCount `json:"duration_ms"`
+}
+
+func (u *taskUsage) UnmarshalJSON(b []byte) error {
+	type plain taskUsage
+	if !isObject(b) || json.Unmarshal(b, (*plain)(u)) != nil {
+		*u = taskUsage{}
+	}
+	return nil
 }
 
 // usage is u as the contract has it; nil when the message has none.
@@ -229,7 +257,65 @@ func (u *taskUsage) usage() *event.TaskUsage {
 	if u == nil {
 		return nil
 	}
-	return &event.TaskUsage{Tokens: u.TotalTokens, ToolUses: u.ToolUses, DurationMs: u.DurationMs}
+	return &event.TaskUsage{Tokens: int64(u.TotalTokens), ToolUses: int64(u.ToolUses),
+		DurationMs: int64(u.DurationMs)}
+}
+
+// taskText is an optional text: anything but a string reads as "".
+type taskText string
+
+func (s *taskText) UnmarshalJSON(b []byte) error {
+	var v string
+	if json.Unmarshal(b, &v) != nil {
+		v = ""
+	}
+	*s = taskText(v)
+	return nil
+}
+
+// taskFlag is an optional boolean: set only when the field is a boolean.
+type taskFlag struct{ set, v bool }
+
+func (f *taskFlag) UnmarshalJSON(b []byte) error {
+	var v bool
+	*f = taskFlag{}
+	if string(bytes.TrimSpace(b)) != "null" && json.Unmarshal(b, &v) == nil {
+		*f = taskFlag{set: true, v: v}
+	}
+	return nil
+}
+
+// ptr is f as the table takes a flag the agent may leave out: nil when unset.
+func (f taskFlag) ptr() *bool {
+	if !f.set {
+		return nil
+	}
+	v := f.v
+	return &v
+}
+
+// taskCount is an optional usage number: a number (or a numeric string) rounded to an integer; negative, too large
+// or anything else reads as 0, which the contract leaves out.
+type taskCount int64
+
+func (c *taskCount) UnmarshalJSON(b []byte) error {
+	*c = 0
+	var n json.Number
+	if json.Unmarshal(b, &n) != nil {
+		return nil //nolint:nilerr // lenient: an unreadable number is absent, the message still decodes
+	}
+	f, err := strconv.ParseFloat(string(n), 64)
+	if err != nil || math.IsNaN(f) || f < 0 || f >= math.MaxInt64 {
+		return nil //nolint:nilerr // as above
+	}
+	*c = taskCount(math.Round(f))
+	return nil
+}
+
+// isObject says whether b is a JSON object.
+func isObject(b []byte) bool {
+	b = bytes.TrimSpace(b)
+	return len(b) > 0 && b[0] == '{'
 }
 
 // taskEnds are task_notification's end states.
@@ -277,12 +363,12 @@ func (r *run) taskDrafts(d event.EventDraft) (ds []event.EventDraft, ok bool) {
 	}
 	parentTool := d.ParentTool
 	if parentTool == "" {
-		parentTool = m.ToolUseID
+		parentTool = string(m.ToolUseID)
 	}
 	switch p.Name {
 	case "system/task_started":
 		// The UI hides a task that skips the transcript: its messages stay pass-throughs, the table never holds it.
-		if m.SkipTranscript {
+		if m.SkipTranscript.v {
 			return nil, false
 		}
 		return r.tasks.Start(r.taskStart(m, parentTool))
@@ -290,32 +376,35 @@ func (r *run) taskDrafts(d event.EventDraft) (ds []event.EventDraft, ok bool) {
 		return r.taskUpdated(m, parentTool)
 	case "system/task_progress":
 		return r.tasks.Patch(adapterkit.TaskPatch{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool,
-			Usage: m.Usage.usage(), Activity: &event.TaskActivity{Tool: m.LastToolName, Text: m.Summary}})
+			Usage:    m.Usage.usage(),
+			Activity: &event.TaskActivity{Tool: string(m.LastToolName), Text: string(m.Summary)}})
 	default: // system/task_notification
 		if m.OutputFile != "" && r.output != nil {
-			r.output(m.TaskID, m.OutputFile)
+			r.output(m.TaskID, string(m.OutputFile))
 		}
 		status, known := taskEnds[m.Status]
 		if !known {
 			return nil, false
 		}
 		return r.tasks.End(adapterkit.TaskEnd{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Status: status,
-			Summary: m.Summary, Usage: m.Usage.usage()})
+			Summary: string(m.Summary), Usage: m.Usage.usage()})
 	}
 }
 
-// taskStart is a task_started as the table takes it.
+// taskStart is a task_started as the table takes it. Without is_backgrounded the table keeps a held task's flag,
+// except for a workflow: that always runs in the background.
 func (r *run) taskStart(m taskMessage, parentTool string) adapterkit.TaskStart {
-	s := adapterkit.TaskStart{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Title: m.Description,
-		Ambient: m.Ambient, Background: m.TaskType == workflowTask}
-	if m.IsBackgrounded != nil {
-		s.Background = *m.IsBackgrounded
+	s := adapterkit.TaskStart{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Title: string(m.Description),
+		Ambient: m.Ambient.v, Background: m.IsBackgrounded.ptr()}
+	if s.Background == nil && m.TaskType == workflowTask {
+		background := true
+		s.Background = &background
 	}
 	switch m.TaskType {
 	case workflowTask:
-		s.Kind, s.Name = event.TaskKindWorkflow, m.Description
-		if m.WorkflowName != nil {
-			s.Name = *m.WorkflowName
+		s.Kind, s.Name = event.TaskKindWorkflow, string(m.Description)
+		if m.WorkflowName != "" {
+			s.Name = string(m.WorkflowName)
 		}
 	case bashTask:
 		s.Kind, s.Output = event.TaskKindShell, true
@@ -331,15 +420,15 @@ func (r *run) taskStart(m taskMessage, parentTool string) adapterkit.TaskStart {
 // taskUpdated feeds a task_updated to the table: a patch that ends the run is the run's end.
 func (r *run) taskUpdated(m taskMessage, parentTool string) ([]event.EventDraft, bool) {
 	pt := m.Patch
-	if pt == nil {
+	if pt == nil || !pt.object {
 		return nil, false
 	}
 	end := func(status event.TaskEndStatus) ([]event.EventDraft, bool) {
 		return r.tasks.End(adapterkit.TaskEnd{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Status: status,
-			Summary: pt.Error})
+			Summary: string(pt.Error)})
 	}
-	patch := adapterkit.TaskPatch{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Title: pt.Description,
-		Summary: pt.Error, Background: pt.IsBackgrounded != nil && *pt.IsBackgrounded}
+	patch := adapterkit.TaskPatch{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Title: string(pt.Description),
+		Summary: string(pt.Error), Background: pt.IsBackgrounded.v}
 	if pt.Status != nil {
 		switch *pt.Status {
 		case "pending", "running":

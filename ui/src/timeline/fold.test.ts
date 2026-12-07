@@ -3982,6 +3982,105 @@ describe("typed task events", () => {
       },
     );
 
+    it.each([
+      ["its call's row", "call_1", "tool:call_1"],
+      ["its own row", undefined, "task:sh_1:4"],
+    ])(
+      "runs again on %s when a new host reports it running without a call",
+      (_, parent, key) => {
+        const resumed = mk(
+          "session.resumed",
+          { reason: "message" },
+          { seq: 6 },
+        );
+        // The new host's table knows no earlier run: a plain start.
+        const again = start(
+          "sh_1",
+          { kind: "shell", background: true, output: true, title: "sleep 40" },
+          { seq: 7 },
+        );
+        const f = foldGrown([...head(parent), resumed, again]);
+        const keys = rowsOf(f).map((r) => r.key);
+        expect(keys.filter((k) => k.includes("sh_1") || k === key)).toEqual([
+          key,
+        ]);
+        const row = rowsOf(f).find((r) => r.key === key);
+        expect(
+          row?.type === "tool" ? row.task?.status : (row as TaskRow).status,
+        ).toBeUndefined();
+        expect(f.lateWork).toBe(true);
+        expect(f.backgroundTasks.map((x) => x.taskId)).toEqual(["sh_1"]);
+      },
+    );
+
+    describe("a subagent's own shell under the subagent's call", () => {
+      const events = [
+        turn(t, 1),
+        call("sub", 2),
+        start(
+          "ses_c",
+          { kind: "agent", background: true, title: "look around" },
+          { seq: 3, turn: t, parentTool: "sub" },
+        ),
+        start(
+          "sh_c",
+          { kind: "shell", background: true, output: true, noStop: true },
+          { seq: 4, turn: t, parentTool: "sub" },
+        ),
+        turnEnd(t, 5),
+      ];
+      const shellRow = (f: ReturnType<typeof foldGrown>) =>
+        rowsOf(f).find((r) => r.key === "task:sh_c:4") as TaskRow;
+      const subRow = (f: ReturnType<typeof foldGrown>) =>
+        rowsOf(f).find((r) => r.key === "tool:sub") as ToolRow;
+
+      it("gets a row of its own, nested under the call", () => {
+        const f = foldGrown(events);
+        expect(rowsOf(f).map((r) => r.key)).toEqual([
+          "tool:sub",
+          "task:sh_c:4",
+        ]);
+        expect(subRow(f).task?.taskId).toBe("ses_c");
+        expect(subRow(f).task?.noStop).toBeUndefined();
+        expect(shellRow(f)).toMatchObject({
+          type: "task",
+          taskId: "sh_c",
+          nested: true,
+          noStop: true,
+        });
+        expect(
+          f.backgroundTasks.map((x) => [x.taskId, x.kind, x.noStop]),
+        ).toEqual([
+          ["ses_c", "agent", undefined],
+          ["sh_c", "shell", true],
+        ]);
+      });
+
+      it("leaves the shell running when the subagent ends", () => {
+        const f = foldGrown([
+          ...events,
+          end("ses_c", "completed", {}, { seq: 6, parentTool: "sub" }),
+        ]);
+        expect(subRow(f).task?.status).toBe("completed");
+        expect(shellRow(f).status).toBeUndefined();
+        expect(f.backgroundTasks.map((x) => x.taskId)).toEqual(["sh_c"]);
+        expect(f.lateWork).toBe(true);
+      });
+
+      it("leaves the subagent's row alone when the shell ends", () => {
+        const before = foldGrown(events);
+        const f = foldGrown([
+          ...events,
+          update("sh_c", { title: "sleep 300" }, { seq: 6, parentTool: "sub" }),
+          end("sh_c", "failed", {}, { seq: 7, parentTool: "sub" }),
+        ]);
+        expect(subRow(f).task).toEqual(subRow(before).task);
+        expect(shellRow(f).status).toBe("failed");
+        expect(shellRow(f).description).toBe("sleep 300");
+        expect(f.backgroundTasks.map((x) => x.taskId)).toEqual(["ses_c"]);
+      });
+    });
+
     it("is no raw row besides its task row", () => {
       const f = foldGrown([
         ...head("call_1"),
