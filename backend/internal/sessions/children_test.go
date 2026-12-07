@@ -386,7 +386,7 @@ func TestChildStatusAndList(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		se, _ := r.svc.Store.Get(t.Context(), child.ID)
-		if se.LastText != "" {
+		if se.LastText != "" && se.Status == string(event.SessionStatusDone) { // the text is mirrored before the turn's end
 			break
 		}
 		if time.Now().After(deadline) {
