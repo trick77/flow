@@ -103,7 +103,7 @@ type Supervisor struct {
 	ocSyncTimeout time.Duration
 	ocHold        time.Duration
 	ocStartWait   time.Duration
-	// killProcs ends the processes an archived OpenCode session left in serve's unit (killSessionProcs); procs is how
+	// killProcs ends the processes left in serve's unit below an archived session's directory (killSessionProcs); procs is how
 	// the Linux version finds and signals them. Replaced by tests.
 	killProcs func(ctx context.Context, sessionDirs []string) error
 	procs     procKill
@@ -1148,7 +1148,7 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 // lost; then the unit is stopped and its environment file and secrets removed; an archive closes the session's
 // terminals before all of that. Those need no spec: one that is missing or unreadable (it lies in the agent's directory) must not keep a host with its
 // credential running. Only the remove step works from the spec: archive is the owner's drop. An OpenCode session goes
-// from opencode serve with the processes its agent left there, the session's containers go, every worktree goes,
+// from opencode serve, the processes left there in the session's directory end, its containers go, every worktree goes,
 // dirty or not, with its branch, own commits or not; then the session directory, its claim, Claude's transcripts and
 // session-env and the SDK recording. The log directory (events.jsonl, spec.json, committed attachments) stays: the
 // log stays readable, and a retry reads spec.json; DropSessionLog removes it later. A directory another session
@@ -1232,14 +1232,15 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	var errs []error
 	// Processes and containers report the directory resolved: its forms are taken while it still exists.
 	dirs := s.sessionDirs(sessionDir)
-	// An OpenCode session goes from opencode serve first, so no new turn starts there, then the processes its agent
-	// left in serve's unit end: found by their cwd, best while the session directory still exists (a retry finds
-	// them by the cwd " (deleted)" too).
+	// An OpenCode session goes from opencode serve first, so no new turn starts there, then the processes left in
+	// serve's unit end: found by their cwd, best while the session directory still exists (a retry finds them by the
+	// cwd " (deleted)" too). Whatever the provider: an OpenCode session that worked in this one (WorkIn) left its own
+	// there, and its spec may be gone by now.
 	if sp.Session.Provider == event.ProviderOpencode {
 		s.dropOpenCodeSession(ctx, id)
-		if err := s.killProcs(ctx, dirs); err != nil {
-			errs = append(errs, fmt.Errorf("session processes: %w", err))
-		}
+	}
+	if err := s.killProcs(ctx, dirs); err != nil {
+		errs = append(errs, fmt.Errorf("session processes: %w", err))
 	}
 	// Containers go next, while the worktrees they mount still exist: one left running would write into a
 	// directory removed under it. A retry still finds them: Docker keeps their labels and mount paths.

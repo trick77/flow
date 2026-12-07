@@ -187,6 +187,18 @@ describe("DefaultModelField", () => {
     expect(screen.queryByText(/not in the catalog/)).toBeNull();
   });
 
+  it("names a role's model as the role's provider does", async () => {
+    const c = structuredClone(catalog);
+    c.providers[0].compositions![0].subagents[0].provider = "opencode";
+    serveCatalog(c);
+    await renderField("orchestrated");
+    expect(
+      within(screen.getByLabelText(en.compositionLabel))
+        .getAllByRole("definition")
+        .map((x) => x.textContent),
+    ).toEqual(["Opus, effort High", "Sonnet again", "Opus, effort Extra high"]);
+  });
+
   it("shows a chosen composition's models, read-only", async () => {
     serveCatalog();
     await renderField("orchestrated");

@@ -6,6 +6,7 @@ import {
   anyModelLabel,
   compositionOf,
   effortKeys,
+  modelLabel,
   useAgentName,
   useKnownCatalog,
 } from "../composer";
@@ -130,7 +131,9 @@ export function DefaultModelField({
   const composition = compositionOf(catalog, value);
 
   const role = (r: CompositionRole) => {
-    const model = anyModelLabel(catalog, r.model);
+    const model = r.provider
+      ? modelLabel(catalog, r.provider, r.model)
+      : anyModelLabel(catalog, r.model);
     return r.effort
       ? t("compositionEffort", {
           model,

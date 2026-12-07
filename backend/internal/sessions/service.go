@@ -154,6 +154,8 @@ type Service struct {
 	// one read a log at a time.
 	recovering sync.WaitGroup
 	recoverOne sync.Mutex
+	// planning holds the stops of implementers whose orchestrator changed to plan (tests wait for them).
+	planning sync.WaitGroup
 	// sweeping lets one Sweep run at a time (a bring-up's and RunIdle's); sweptAt is RunIdle's last look for pending
 	// cleanups (zero: none yet), owned by RunIdle's goroutine.
 	sweeping sync.Mutex
@@ -2426,6 +2428,17 @@ func sessionBranch(b string) bool {
 	return ok && layout.ValidName(name)
 }
 
+// hostForCommand is Host that marks the session active before it lets the lock go: after a slow start, archiveFinished
+// waiting for the lock still sees the command that is about to be sent.
+func (s *Service) hostForCommand(ctx context.Context, id string) (flowdproto.API, error) {
+	defer s.Lock(id)()
+	api, _, err := s.ensureHost(ctx, id, "", true)
+	if err == nil {
+		s.Touch(id)
+	}
+	return api, err
+}
+
 // Command sends one command to the session's host; a host that is not running is started first (with resume).
 func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.CommandKind, payload any) (flowdproto.CommandResult, error) {
 	c, err := event.NewCommand(cmdID, id, kind, payload)
@@ -2433,7 +2446,7 @@ func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.Comm
 		return flowdproto.CommandResult{}, err
 	}
 	s.Touch(id) // before Host's lock: an idle stop waiting for it then sees the command
-	api, err := s.Host(ctx, id)
+	api, err := s.hostForCommand(ctx, id)
 	if err != nil {
 		return flowdproto.CommandResult{}, err
 	}
@@ -2818,6 +2831,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		ClaudeAuth: se.ClaudeAuth, Model: se.Model, Effort: rowEffort(se)}
 	// status follows the mirrored status events (se is read once per pass).
 	status := se.Status
+	mode := se.Mode // likewise
 	// A held note waits for the stream to go quiet in this pass too; the quiet timer ends with the pass.
 	s.armHeld(ctx, se.ID, ns)
 	defer ns.endPass()
@@ -2930,6 +2944,14 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		}
 		// After the apply: a failed one replays the event from the stored seq, which would log it twice.
 		s.logEvent(se, e, tools)
+		if m.Mode != "" && m.Mode != mode {
+			mode = m.Mode
+			// Every change of the mode (the owner's, the agent's own) passes here. Beside the mirror: it waits for the
+			// children lock, which a create holds across a sandbox start.
+			if mode == string(event.PermissionModePlan) && implementsInSessions(se) {
+				s.planning.Go(func() { s.stopWorkers(ctx, se.ID) })
+			}
+		}
 		if m.TurnEnded {
 			s.armRename(se.ID, ns)
 		}

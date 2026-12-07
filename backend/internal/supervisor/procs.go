@@ -19,9 +19,10 @@ import (
 
 // An archived OpenCode session's processes outlive it: opencode serve runs every session's commands in its own unit
 // (layout.OpenCodeUnit), so a background server or a `setsid` child an agent started stays in that unit's cgroup,
-// with the session's worktree as its cwd, after serve deleted the session. Claude sessions need none of this: their
-// processes end with the session's host unit. Processes (and containers) are found by the session's own directory, so
-// what a session that works in another one (WorkIn) leaves in that shared directory stays until the other's archive.
+// with the session's worktree as its cwd, after serve deleted the session. A Claude session's own processes end with
+// its host unit. Processes (and containers) are found by the archived session's own directory, so what an OpenCode
+// session that works in another one (WorkIn) leaves in that shared directory stays until the other's archive: every
+// archive looks, whatever its provider.
 
 // procKill is how killOpenCodeProcs finds and signals processes: the cgroup v2 mount, the /proc mount, the signal
 // and how long a process has to go after SIGTERM (poll: how often that is checked); readFile reads a cgroup.procs

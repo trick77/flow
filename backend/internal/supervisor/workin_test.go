@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/layout"
@@ -287,6 +289,44 @@ func TestWorkIn_otherArchivedFirst(t *testing.T) {
 	}
 	if err := r.api.DropSessionLog(ctx, "s2"); err != nil {
 		t.Errorf("drop log: %v", err)
+	}
+}
+
+// What an OpenCode session left running in the Claude session's directory it worked in ends with that one's archive;
+// its own archive does not touch the shared directory.
+func TestWorkIn_processesEndWithTheOther(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	ensure(t, r, sessionSpec("s1", "lead", "trick77/toolkit"), workIn("s2", "impl", "s1"))
+	s := New(Options{Version: "test", Root: r.root, Units: r.units, Run: ExecRunner{}, Exe: "flowd",
+		Log: slog.New(slog.DiscardHandler)})
+	s.dockerSock = filepath.Join(r.root, "no-docker.sock")
+	var killed []string
+	s.killProcs = func(_ context.Context, dirs []string) error {
+		killed = dirs
+		return nil
+	}
+	for id, name := range map[string]string{"s2": "impl", "s1": "lead"} {
+		sp := sessionSpecOf(t, r, id)
+		if sp.Session.Provider == event.ProviderOpencode && id == "s1" {
+			t.Fatal("the lead is no Claude session")
+		}
+		killed = nil
+		if err := s.StopSession(ctx, id, true); err != nil {
+			t.Fatal(err)
+		}
+		if len(killed) == 0 || killed[0] != layout.SessionDir(testPD, name) {
+			t.Errorf("archive of %s ends the processes in %v", name, killed)
+		}
+	}
+	// A project's delete looks as well.
+	killed = nil
+	if err := s.dropSession(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(killed) == 0 || killed[0] != layout.SessionDir(testPD, "lead") {
+		t.Errorf("drop of lead ends the processes in %v", killed)
 	}
 }
 

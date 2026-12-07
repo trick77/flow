@@ -65,12 +65,16 @@ func compositionByID(id string) (c apitypes.Composition, ok bool) {
 }
 
 // rowComposition is the composition of an orchestrator's row; ok false for a standard session. An orchestrator's row
-// without an id (one an older Flow wrote after the column came) is the orchestrated one's.
+// without an id (one an older Flow wrote after the column came) or with one this Flow does not know is the orchestrated
+// one's.
 func rowComposition(se Session) (c apitypes.Composition, ok bool) {
 	if rowRole(se) != apitypes.SessionRoleOrchestrator {
 		return apitypes.Composition{}, false
 	}
-	return compositionByID(cmp.Or(se.Composition, apitypes.Orchestrated))
+	if c, ok := compositionByID(se.Composition); ok {
+		return c, true
+	}
+	return compositionByID(apitypes.Orchestrated)
 }
 
 // implementerRole is the composition's implementer role; ok false for a composition without one.
@@ -183,6 +187,13 @@ func opencodeInfo(keyed map[string]bool) apitypes.ProviderInfo {
 	return out
 }
 
+// opencodeModelKeyed reports whether a stored key runs the OpenCode model: one of the provider it names (Via).
+func opencodeModelKeyed(model string, keyed map[string]bool) bool {
+	return slices.ContainsFunc(opencodeInfo(nil).Models, func(m apitypes.ModelInfo) bool {
+		return m.ID == model && keyed[m.Via]
+	})
+}
+
 // catalogModes are the permission modes Flow offers, least to most permissive. The contract's enum and the API keep
 // accepting ask, accept_edits and full_access; nothing offers them.
 var catalogModes = []apitypes.PermissionMode{apitypes.PermissionModePlan, apitypes.PermissionModeAuto}
@@ -194,7 +205,7 @@ type Keys interface {
 
 // Catalog is the agent catalog: Claude with the credential modes the stored keys allow, and subscription_login when
 // signedIn says the home volume holds a login (flowd's Hello; nil: not known), and the compositions, available as
-// Claude is, one that implements on OpenCode only when that is available too; then OpenCode with its models always
+// Claude is, one that implements on OpenCode only when its implementer's model has a key too; then OpenCode with its models always
 // listed, available only when a stored provider key names one of their providers. The contract's available=false
 // means "no key", not "not built".
 func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (apitypes.AgentCatalog, error) {
@@ -230,8 +241,8 @@ func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool
 	claude.Available = len(claude.ClaudeAuths) > 0
 	opencode := opencodeInfo(keyed)
 	for _, c := range compositions {
-		provider, _, _ := implementer(c)
-		c.Available = claude.Available && (provider != apitypes.ProviderOpencode || opencode.Available)
+		provider, model, _ := implementer(c)
+		c.Available = claude.Available && (provider != apitypes.ProviderOpencode || opencodeModelKeyed(model, keyed))
 		claude.Compositions = append(claude.Compositions, c)
 	}
 	return apitypes.AgentCatalog{Providers: []apitypes.ProviderInfo{claude, opencode}, Modes: catalogModes}, nil

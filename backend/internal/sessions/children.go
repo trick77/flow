@@ -18,6 +18,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/sandboxes"
 )
 
 // The child-session rules: flowd raises a session's create_session, send_message, get_status, list_sessions
@@ -416,7 +417,10 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 				"implements in your worktree")
 		}
 		if caller.Mode == string(event.PermissionModePlan) {
-			return flowdproto.ChildInfo{}, refuse("approve the plan first: an implementer cannot write in plan")
+			return flowdproto.ChildInfo{}, refusePlan()
+		}
+		if mode == event.PermissionModePlan {
+			return flowdproto.ChildInfo{}, refuse("an implementer cannot write in plan")
 		}
 		create.Provider, create.Model, create.Effort = implementer(comp)
 	case orchestrates:
@@ -475,26 +479,99 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	return info, nil
 }
 
-// archiveFinished archives those of an orchestrator's started sessions that worked in its worktrees, are done and
-// were reported: their work is the orchestrator's to review, nothing of theirs is left. One with a command sent or an
-// event logged within doneQuiet stays for the next create: a follow-up message may be about to start its turn. One a
-// child.wait still names may go: the wait reads its row. A failure is logged only.
+// archiveFinished archives those of an orchestrator's started sessions that are finished (finishedWorker): their work
+// is the orchestrator's to review, nothing of theirs is left. One a child.wait still names may go: the wait reads its
+// row. A failure is logged only.
 func (s *Service) archiveFinished(ctx context.Context, children []Session) {
-	now, quiet := s.now(), cmp.Or(s.doneQuiet, doneQuiet)
 	for _, c := range children {
-		if c.WorksIn == nil || c.Status != string(event.SessionStatusDone) || c.ReportedSeq < c.StatusSeq {
+		if !s.finishedWorker(c) {
 			continue
 		}
-		s.mu.Lock()
-		at, ok := s.lastActive[c.ID]
-		s.mu.Unlock()
-		if ok && now.Sub(at) < quiet {
-			continue
-		}
-		if err := s.Archive(ctx, c.ID); err != nil {
+		if err := s.archiveIfFinished(ctx, c.ID); err != nil {
 			s.Log.Warn("archiving a finished implementer session", "session", c.ID, "err", err)
 		}
 	}
+}
+
+// archiveIfFinished archives the session if it is still finished under its lock: a message may have come since.
+func (s *Service) archiveIfFinished(ctx context.Context, id string) error {
+	defer s.Lock(id)()
+	se, err := s.Store.Get(ctx, id)
+	if err != nil || !s.finishedWorker(se) {
+		return err
+	}
+	return s.archiveLocked(ctx, id, nil, true)
+}
+
+// finishedWorker reports whether the row is a session that worked in another's worktrees, done or failed, that status
+// reported, with no command sent and no event logged within doneQuiet: a follow-up message may be about to start its
+// turn. A failure without a seq (a sandbox stop cut the turn off) has not been reported yet.
+func (s *Service) finishedWorker(se Session) bool {
+	if se.WorksIn == nil || se.ArchivedAt != nil || se.StatusSeq == 0 || se.ReportedSeq < se.StatusSeq ||
+		se.Status != string(event.SessionStatusDone) && se.Status != string(event.SessionStatusFailed) {
+		return false
+	}
+	s.mu.Lock()
+	at, ok := s.lastActive[se.ID]
+	s.mu.Unlock()
+	return !ok || s.now().Sub(at) >= cmp.Or(s.doneQuiet, doneQuiet)
+}
+
+// refusePlan is the refusal of an orchestrator in plan that hands work to an implementer.
+func refusePlan() error {
+	return refuse("approve the plan first: an implementer cannot write in plan")
+}
+
+// stopWorkers stops the hosts of the sessions working in an orchestrator's worktrees, for its change to plan. Their
+// turns end interrupted and are reported as any other; their queued messages wait, where an interrupt alone would start
+// the next one. Every running host, not only one whose row shows a turn: the row may lag behind a message just sent.
+// Under the children lock, as childCreate and childSend, which refuse in plan: one that looked before the change is
+// over by now, its session stopped here. An orchestrator out of plan again meanwhile: nothing to do.
+func (s *Service) stopWorkers(ctx context.Context, id string) {
+	defer s.Lock("children-" + id)()
+	lead, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) ||
+		err == nil && (lead.ArchivedAt != nil || lead.Mode != string(event.PermissionModePlan)) {
+		return
+	}
+	var workers []Session
+	if err == nil {
+		workers, err = s.worksIn(ctx, id)
+	}
+	if err == nil && len(workers) == 0 {
+		return
+	}
+	var api flowdproto.API
+	if err == nil {
+		api, err = s.Sandboxes.Warm(ctx)
+		if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) {
+			return // nothing runs
+		}
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("stopping an orchestrator's implementers for plan", "session", id, "err", err)
+		}
+		return
+	}
+	for _, c := range workers {
+		if err := s.stopWorker(ctx, api, c.ID); err != nil && ctx.Err() == nil {
+			s.Log.Warn("stopping an implementer for plan", "session", c.ID, "err", err)
+		}
+	}
+}
+
+// stopWorker stops the session's host if it runs; its terminals stay.
+func (s *Service) stopWorker(ctx context.Context, api flowdproto.API, id string) error {
+	defer s.Lock(id)()
+	if running, err := hostRunning(ctx, api, id); err != nil || !running {
+		return err
+	}
+	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		return err
+	}
+	s.hostStopped(ctx, api, id)
+	return nil
 }
 
 // worksIn lists the sessions not archived that work in the session's worktrees; only its own started ones can.
@@ -567,6 +644,19 @@ func (s *Service) childSend(ctx context.Context, reqID string, caller Session, i
 	}
 	if field, ok := ValidMessage(reqID, in.Text); !ok {
 		return nil, refuse("the message's %s is blank or too long", field)
+	}
+	if target.WorksIn != nil {
+		// Held until the message is sent: a change of the caller to plan stops the session after it (stopWorkers).
+		defer s.Lock("children-" + caller.ID)()
+		if caller, err = s.childCaller(ctx, caller.ID); err != nil {
+			return nil, err
+		}
+		if caller.Mode == string(event.PermissionModePlan) {
+			return nil, refusePlan()
+		}
+		if target, err = s.childTarget(ctx, caller, in.Session); err != nil {
+			return nil, err
+		}
 	}
 	if target.ArchivedAt != nil {
 		return nil, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "session "+target.ID+" is archived")

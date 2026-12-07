@@ -17,6 +17,145 @@ import (
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
+// An orchestrator in plan hands an implementer no message, and none is made in plan itself; a mode between is fine.
+func TestWorksIn_plan(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	c := worker(t, r, "c1", lead)
+	_, err := r.svc.childCreate(t.Context(), "c2", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Mode: event.PermissionModePlan})
+	failsWith(t, "mode plan", err, apitypes.ErrorCodeInvalidRequest)
+	if _, err := r.svc.childCreate(t.Context(), "c3", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Mode: event.PermissionModeAcceptEdits}); err != nil {
+		t.Errorf("mode accept_edits: %v", err)
+	}
+	if _, err := r.svc.childSend(t.Context(), "m1", lead, flowdproto.ChildSend{Session: c.ID, Text: "more"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.ApplyMirror(t.Context(), lead.ID, Mirror{Mode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	// lead is the row from before the change: the send looks again.
+	_, err = r.svc.childSend(t.Context(), "m2", lead, flowdproto.ChildSend{Session: c.ID, Text: "more"})
+	failsWith(t, "send in plan", err, apitypes.ErrorCodeInvalidRequest)
+	if err == nil || !strings.Contains(err.Error(), "approve the plan first") {
+		t.Errorf("send in plan: %v", err)
+	}
+}
+
+// An orchestrator's change to plan, read from its log, stops its implementers' hosts; they stay. Another change stops
+// none, one already stopped is left alone.
+func TestWorksIn_changeToPlanStops(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	c, down := worker(t, r, "c1", lead), worker(t, r, "c2", lead)
+	if err := r.sb.api.StopSession(t.Context(), down.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	var stops []string
+	api := stopLog{API: r.sb.api, stops: &stops}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: api}
+	seq := lead.LastSeq
+	change := func(mode event.PermissionMode) {
+		t.Helper()
+		seq++
+		r.svc.mirror(t.Context(), scripted{API: api, evs: []event.Event{ev(t, seq, 0, event.KindSessionSettings,
+			event.SessionSettings{Mode: mode})}}, row(t, r, lead.ID), map[string]bool{}, map[string]toolInfo{})
+		r.svc.planning.Wait()
+	}
+	change(event.PermissionModeAcceptEdits)
+	if len(stops) != 0 {
+		t.Errorf("stopped %v for accept_edits", stops)
+	}
+	change(event.PermissionModePlan)
+	if !slices.Equal(stops, []string{c.ID}) {
+		t.Errorf("stopped %v, want %s", stops, c.ID)
+	}
+	if row(t, r, c.ID).ArchivedAt != nil || hostUnit(t, r, c.ID) != flowdproto.UnitInactive {
+		t.Errorf("after the change: %+v", row(t, r, c.ID))
+	}
+	// Plan again, as a repeated frame: no change.
+	if _, err := r.svc.Host(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	change(event.PermissionModePlan)
+	if len(stops) != 1 {
+		t.Errorf("stopped %v for plan in plan", stops)
+	}
+	r.svc.mu.Lock()
+	defer r.svc.mu.Unlock()
+	if len(r.svc.locks) != 0 {
+		t.Errorf("locks left %v", r.svc.locks)
+	}
+}
+
+// A create that reached an implementer's host before the change to plan was read is stopped after it.
+func TestWorksIn_createAcrossChangeToPlan(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	ctx := t.Context()
+	unlock := r.svc.Lock("children-" + lead.ID) // a create under way
+	if err := r.svc.Store.ApplyMirror(ctx, lead.ID, Mirror{Mode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.planning.Go(func() { r.svc.stopWorkers(ctx, lead.ID) })
+	created, err := r.svc.create(ctx, apitypes.SessionCreate{ProjectID: "p1", Provider: apitypes.ProviderOpencode,
+		Model: "deepseek/deepseek-flash", Mode: "auto", Title: "t", Message: &apitypes.MessageCreate{ClientID: "c1",
+			Text: "p"}}, &parentLink{ID: lead.ID, ModeCap: "auto", WorksIn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	r.svc.planning.Wait()
+	if u := hostUnit(t, r, created.Summary.ID); u != flowdproto.UnitInactive {
+		t.Errorf("the implementer's host is %s", u)
+	}
+}
+
+// A message that lands between archiveFinished's look and the session's lock keeps the session, as does a turn.
+func TestArchiveFinished_messageMeanwhile(t *testing.T) {
+	for name, land := range map[string]func(*rig) error{
+		"message": func(r *rig) error { r.svc.Touch("w"); return nil },
+		"turn": func(r *rig) error {
+			return r.svc.Store.ApplyMirror(context.Background(), "w", Mirror{Status: "working", LastSeq: 5})
+		},
+		"none": func(*rig) error { return nil },
+	} {
+		r, lead := leadRig(t, "orchestrated-opencode")
+		ctx := t.Context()
+		if err := r.svc.Store.Create(ctx, Session{ID: "w", ProjectID: "p1", ParentID: &lead.ID, WorksIn: &lead.ID,
+			Name: "w", Provider: "opencode", Model: "m", Mode: "auto"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.svc.Store.ApplyMirror(ctx, "w", Mirror{Status: "done", LastSeq: 4}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.svc.Store.MarkReported(ctx, "w", 4); err != nil {
+			t.Fatal(err)
+		}
+		list, err := r.svc.Store.Children(ctx, lead.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock := r.svc.Lock("w")
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			r.svc.archiveFinished(ctx, list)
+		}()
+		eventually(t, "the archive waiting for the lock", func() bool {
+			r.svc.mu.Lock()
+			defer r.svc.mu.Unlock()
+			return r.svc.locks["w"].users == 2
+		})
+		if err := land(r); err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+		<-done
+		if got := row(t, r, "w").ArchivedAt != nil; got != (name == "none") {
+			t.Errorf("%s: archived %v", name, got)
+		}
+	}
+}
+
 // leadRig is a rig with a session of the composition, past its plan (mode auto); nothing runs beside it.
 func leadRig(t *testing.T, composition string) (*rig, Session) {
 	t.Helper()
@@ -85,9 +224,11 @@ func TestComposition_createAndSpec(t *testing.T) {
 			t.Errorf("%s: spec %+v", tc.model, sp)
 		}
 	}
-	// An orchestrator's row without an id runs the orchestrated composition.
-	if c, ok := rowComposition(Session{Role: "orchestrator"}); !ok || c.ID != apitypes.Orchestrated {
-		t.Errorf("row without an id: %+v %v", c, ok)
+	// An orchestrator's row without an id, or with an unknown one, runs the orchestrated composition.
+	for _, id := range []string{"", "later"} {
+		if c, ok := rowComposition(Session{Role: "orchestrator", Composition: id}); !ok || c.ID != apitypes.Orchestrated {
+			t.Errorf("row with id %q: %+v %v", id, c, ok)
+		}
 	}
 }
 
@@ -309,7 +450,7 @@ func TestWorksIn_projectReady(t *testing.T) {
 	failsWith(t, "failed setup", err, apitypes.ErrorCodeProjectSetupFailed)
 }
 
-// A create archives the implementer sessions that are done and reported; every other one stays.
+// A create archives the implementer sessions that are done or failed and reported; every other one stays.
 func TestChildCreate_archivesFinishedWorkers(t *testing.T) {
 	r, lead := leadRig(t, "orchestrated-opencode")
 	for _, tc := range []struct {
@@ -321,7 +462,9 @@ func TestChildCreate_archivesFinishedWorkers(t *testing.T) {
 		{id: "reported", status: "done", seq: 4, told: 4, archived: true},
 		{id: "unreported", status: "done", seq: 4, told: 3},
 		{id: "working", status: "working", seq: 5, told: 5},
-		{id: "failed", status: "failed", seq: 4, told: 4},
+		{id: "failed", status: "failed", seq: 4, told: 4, archived: true},
+		{id: "failed-unreported", status: "failed", seq: 4, told: 3},
+		{id: "cut-off", status: "failed"},
 		{id: "follow-up", status: "done", seq: 4, told: 4, active: true},
 		{id: "own-worktrees", status: "done", seq: 4, told: 4, own: true},
 	} {

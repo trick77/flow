@@ -157,12 +157,12 @@ against targeted escapes.
   session that started it (its worktree, or its session directory with several or none), resolved again at each start.
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
   model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row
-  records the id (`sessions.composition`; an orchestrator row without one counts as `orchestrated`). Two
+  records the id (`sessions.composition`; an orchestrator row without a known one counts as `orchestrated`). Two
   compositions, fixed, not configurable. Both: the orchestrator runs on `claude-fable-5-2` at `medium`, subagent
   `Explore` on `claude-sonnet-5-5` at `medium` (search; tools Read, Grep, Glob, Bash). `orchestrated`: subagent
   `implementer` on `claude-opus-5-5` at `medium` (one brief per call, no further subagents).
   `orchestrated-opencode`: no such subagent; the sessions the orchestrator starts implement, on OpenCode's default
-  model at that model's default effort, in its worktrees (see 6, "Implementer sessions"); available only when OpenCode is too. The UI labels
+  model at that model's default effort, in its worktrees (see 6, "Implementer sessions"); available only with that model's provider key. The UI labels
   `orchestrated` "Orchestrated · Claude" and `orchestrated-opencode` "Orchestrated": stored default models name the
   id `orchestrated` and must keep their mode.
   Path: the row's role → `SessionSpec.role`, `composition` and `agents` (name, model, effort per subagent), sent on
@@ -907,7 +907,9 @@ write the address there.
   mode cap and the own-sessions-only rule guard against mistakes, not against a deliberately hostile agent; the
   hard boundary is the sandbox.
 - **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts. `provider`, `model` and `repos`
-  are refused, and so is every start while the orchestrator is in plan: an implementer cannot write there. The
+  are refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message: an implementer
+  cannot write there. The orchestrator's change to plan stops its implementers' hosts (an interrupt alone would start
+  the next queued message): the turn ends interrupted and is reported, the session stays. The
   session owns no worktrees and works in the orchestrator's, uncommitted changes included (`sessions.works_in`,
   `SessionSpec.workIn`); that field, not the missing worktrees, makes it one: a session without a repository has none
   either. An orchestrator without repositories starts implementers too: they work in its session directory. No effort
@@ -920,15 +922,17 @@ write the address there.
   It never commits; the orchestrator reviews and commits. Two carriers: the adapter's instruction entry
   `flow-implementer` (a turn does not start without it) and deny rules for the git commands that move or wipe the
   worktree, in every mode and for its subagents. The rules stop slips and are no boundary: measured, a command behind
-  a variable, another command or a path (`A=1 git commit`, `sh -c`, `/usr/bin/git`) passes.
+  a variable, another command, a path or a git option other than `-C`, `-c` and `--no-pager` (`A=1 git commit`,
+  `sh -c`, `/usr/bin/git`, `git --git-dir=x`) passes.
   No `flow` tool server: a registration belongs to a directory and carries one session's id, so sessions sharing the
   directory would replace and remove each other's. No turn facts: the snapshot store is per worktree and holds one
   turn at a time, and a session without worktrees takes none.
-  Those done, reported and quiet for 3 s are archived at the orchestrator's next `create_session` (a failure is only
+  Those done or failed, reported and quiet for 3 s are archived at the orchestrator's next `create_session` (a failure is only
   logged). Archiving the orchestrator archives its implementer sessions first, before anything is removed; one that
   fails fails the archive, and without `drop=true` they are stopped before the check looks. Their own archive leaves
   the shared worktrees or directory alone, and leftover processes and containers in the shared directory too: those are found by a
-  session's own directory, so they go with the orchestrator's.
+  session's own directory, so they go with the orchestrator's. Therefore every archive, a Claude session's too, ends
+  the processes of opencode serve's unit in the session's directory.
   The API shows `worksIn`, the orchestrator's repositories and branch, read from its row so that a rename shows, no
   worktrees and no diff: the panel links to the orchestrator, which has it (or, without repositories, says so).
 - **Reports.** Flow reports a started session once per status change: done (after 3 s without a further change, so
