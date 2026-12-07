@@ -63,8 +63,8 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 		Env:  env,
 		Session: claude.Session{ID: s.ID, Cwd: spec.AgentDir(), ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: paths.Claude,
 			SettingsPath: paths.Settings, Version: version, MCPCommand: exe, MCPToken: lookup(environ, claude.MCPTokenVar),
-			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role, Agents: s.Agents,
-			AttachmentsDir: attachmentsDir(logPath)},
+			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role,
+			Composition: s.Composition, Agents: s.Agents, AttachmentsDir: attachmentsDir(logPath)},
 		State: state,
 		Log:   log,
 	}
@@ -95,6 +95,7 @@ func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func(
 		Mode:        s.Mode,
 		ModeCap:     s.ModeCap,
 		OwnerPrompt: OwnerPrompt(prefs),
+		Implementer: s.WorkIn != "",
 		// BinDir's symlink, not this host's resolved binary: serve outlives the host, and old releases are pruned.
 		MCPCommand: []string{layout.BinDir + "/flowd", "mcp"},
 		MCPEnv:     mcpEnv(s.ID, s.ProjectID, lookup(environ, claude.MCPTokenVar)),

@@ -155,6 +155,21 @@ func TestNewAdapter_selection(t *testing.T) {
 	if got := oa.(*opencode.Adapter).Config().MCPCommand; !slices.Equal(got, []string{"/opt/flow/bin/flowd", "mcp"}) {
 		t.Errorf("mcp command %v", got)
 	}
+	// A session that works in another's worktree is that session's implementer, without the tool server.
+	if oa.(*opencode.Adapter).Config().Implementer {
+		t.Error("a session of its own is an implementer")
+	}
+	oa, err = mkIn(append(slices.Clone(environ), opencode.PasswordVar+"=x"), func(s *Spec) {
+		s.Session.Provider = event.ProviderOpencode
+		s.Session.WorkIn = "lead"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg := oa.(*opencode.Adapter).Config(); !cfg.Implementer || cfg.MCPCommand != nil || cfg.MCPEnv != nil {
+		t.Errorf("implementer %v, tool server %v with %v, want an implementer without one", cfg.Implementer,
+			cfg.MCPCommand, cfg.MCPEnv)
+	}
 }
 
 // A resumed session starts with the same owner text and settings layer as its first start, whatever Flow sends now:
@@ -213,14 +228,14 @@ func TestNewAdapter_languageOnlyInTheOwnersText(t *testing.T) {
 	}
 }
 
-// The spec's role and agents reach the Claude session as sent; a standard session has neither.
+// The spec's role, composition and agents reach the Claude session as sent; a standard session has none of them.
 func TestNewAdapter_roleAndAgents(t *testing.T) {
 	paths := Paths{Node: layout.NodeBin, Claude: layout.ClaudeCLI, Settings: layout.Settings}
-	mk := func(role string, agents []flowdproto.AgentSpec) claude.Session {
+	mk := func(role, composition string, agents []flowdproto.AgentSpec) claude.Session {
 		t.Helper()
 		s := spec()
 		s.Session.Replay = false
-		s.Session.Role, s.Session.Agents = role, agents
+		s.Session.Role, s.Session.Composition, s.Session.Agents = role, composition, agents
 		a, err := newAdapter(s, Pace{}, paths, filepath.Join(t.TempDir(), "events.jsonl"), "1.2.3", nil,
 			func() AgentState { return AgentState{} }, slog.New(slog.DiscardHandler))
 		if err != nil {
@@ -230,11 +245,12 @@ func TestNewAdapter_roleAndAgents(t *testing.T) {
 	}
 	agents := []flowdproto.AgentSpec{{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium},
 		{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortMedium}}
-	if got := mk(claude.RoleOrchestrator, agents); got.Role != claude.RoleOrchestrator || !slices.Equal(got.Agents, agents) {
-		t.Errorf("orchestrator: role %q, agents %+v", got.Role, got.Agents)
+	if got := mk(claude.RoleOrchestrator, "orchestrated-opencode", agents); got.Role != claude.RoleOrchestrator ||
+		got.Composition != "orchestrated-opencode" || !slices.Equal(got.Agents, agents) {
+		t.Errorf("orchestrator: role %q, composition %q, agents %+v", got.Role, got.Composition, got.Agents)
 	}
-	if got := mk("", nil); got.Role != "" || got.Agents != nil {
-		t.Errorf("standard: role %q, agents %+v", got.Role, got.Agents)
+	if got := mk("", "", nil); got.Role != "" || got.Composition != "" || got.Agents != nil {
+		t.Errorf("standard: role %q, composition %q, agents %+v", got.Role, got.Composition, got.Agents)
 	}
 }
 
