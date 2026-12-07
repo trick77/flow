@@ -1466,10 +1466,30 @@ func TestCrash_afterStrayProviderEnd(t *testing.T) {
 	}
 }
 
-// taskEnds are the system/task_notification passthroughs among drafts, by task id.
+// taskEnds are the task.ended drafts among drafts, by task id; a second end of a task fails the test.
 func taskEnds(t *testing.T, drafts []event.EventDraft) map[string]event.EventDraft {
 	t.Helper()
 	out := map[string]event.EventDraft{}
+	for _, d := range drafts {
+		if d.Kind != event.KindTaskEnded {
+			continue
+		}
+		var e event.TaskEnded
+		if err := json.Unmarshal(d.Data, &e); err != nil {
+			t.Fatal(err)
+		}
+		if _, dup := out[e.TaskID]; dup {
+			t.Errorf("task %s ended twice", e.TaskID)
+		}
+		out[e.TaskID] = d
+	}
+	return out
+}
+
+// passedEnds are the task ids of the task_notification pass-throughs among drafts.
+func passedEnds(t *testing.T, drafts []event.EventDraft) []string {
+	t.Helper()
+	var out []string
 	for _, d := range drafts {
 		if d.Kind != event.KindProviderPassthrough {
 			continue
@@ -1482,34 +1502,28 @@ func taskEnds(t *testing.T, drafts []event.EventDraft) map[string]event.EventDra
 			continue
 		}
 		var m struct {
-			TaskID    string `json:"task_id"`
-			Synthetic bool   `json:"synthetic"`
+			TaskID string `json:"task_id"`
 		}
 		_ = json.Unmarshal(p.Raw, &m)
-		if !m.Synthetic {
-			continue // a task's own end
-		}
-		if _, dup := out[m.TaskID]; dup {
-			t.Errorf("task %s ended twice", m.TaskID)
-		}
-		out[m.TaskID] = d
+		out = append(out, m.TaskID)
 	}
 	return out
 }
 
-// The background tasks die with a sidecar process that goes between turns: each one that is work and did not end by
-// itself gets the end the sidecar would have written; an ambient task and one that reported its own end get none,
-// and nor does any after the sidecar wrote them itself.
+// The background tasks die with a sidecar process that goes between turns: each one that is work, started and did
+// not end by itself gets a stopped task.ended on its call's row; an ambient task, one never started and one that
+// reported its own end get none, and nor does any after the sidecar wrote the ends itself. An end of a task never
+// started passes through.
 func TestCrash_backgroundTasksEnded(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		text string
-		// want: the synthetic ends, by task id, whoever wrote them (the sidecar's own pass through unchanged).
-		want []string
+		// passed: the task_notification pass-throughs (the ends of tasks the adapter never saw start).
+		passed []string
 	}{
-		{"tasks", []string{"bash_1", "bash_2"}},
-		{"tasks-ended", []string{"bash_1"}},
-		{"tasks-reported", []string{"bash_1", "bash_2"}},
+		{"tasks", nil},
+		{"tasks-ended", []string{"bash_2"}},
+		{"tasks-reported", []string{"bash_2"}},
 	} {
 		t.Run(c.text, func(t *testing.T) {
 			t.Parallel()
@@ -1521,31 +1535,20 @@ func TestCrash_backgroundTasksEnded(t *testing.T) {
 			r.send("m2", "hello")
 			got = append(got, r.until(kindIs(event.KindTurnEnded))...)
 			ends := taskEnds(t, got)
-			if len(ends) != len(c.want) {
-				t.Fatalf("synthetic task ends %s, want %v", raw(t, ends), c.want)
+			if len(ends) != 1 {
+				t.Fatalf("task ends %s, want bash_1's alone", raw(t, ends))
 			}
-			if c.text == "tasks-reported" {
-				return // the sidecar's own, checked above for no second end
+			d, ok := ends["bash_1"]
+			if !ok {
+				t.Fatalf("no end for bash_1 in %s", raw(t, got))
 			}
-			for _, id := range c.want {
-				d, ok := ends[id]
-				if !ok {
-					t.Fatalf("no end for %s in %s", id, raw(t, got))
-				}
-				var p event.ProviderPassthrough
-				_ = json.Unmarshal(d.Data, &p)
-				tool, wantParent := "", ""
-				if id == "bash_1" {
-					tool, wantParent = `"tool_use_id":"toolu_bash_1",`, "toolu_bash_1"
-				}
-				wantRaw := `{"type":"system","subtype":"task_notification","task_id":"` + id + `","run_id":"run_` + id +
-					`",` + tool + `"status":"stopped","summary":"","synthetic":true}`
-				if p.Provider != event.ProviderClaude || string(p.Raw) != wantRaw {
-					t.Errorf("end of %s: %s, want raw %s", id, raw(t, p), wantRaw)
-				}
-				if d.ParentTool != wantParent {
-					t.Errorf("end of %s on %q, want %q", id, d.ParentTool, wantParent)
-				}
+			var e event.TaskEnded
+			_ = json.Unmarshal(d.Data, &e)
+			if e.Status != event.TaskEndStatusStopped || d.ParentTool != "toolu_bash_1" {
+				t.Errorf("end of bash_1 %+v on %q, want stopped on toolu_bash_1", e, d.ParentTool)
+			}
+			if p := passedEnds(t, got); !slices.Equal(p, c.passed) {
+				t.Errorf("task_notification pass-throughs %v, want %v", p, c.passed)
 			}
 		})
 	}

@@ -157,9 +157,15 @@ type run struct {
 	provider bool
 	// sent is the turn's message.send.
 	sent event.Command
-	// tasks are the sidecar's live background tasks, read from the passthrough drafts as the sidecar reads Claude
-	// Code's messages: a sidecar process that dies takes them along and reports none of their ends, so ended does.
-	tasks tasks
+	// tasks is the table of Claude Code's tasks, fed from the task messages the sidecar passes through: a sidecar
+	// process that dies takes its tasks along and reports none of their ends, so ended does.
+	tasks adapterkit.Tasks
+	// tools are the names of the calls seen, by tool id; toolOrder is their ids, oldest first, at most maxTools. A
+	// local_bash task that a Monitor call launched is a monitor, not a shell.
+	tools     map[string]string
+	toolOrder []string
+	// output, when set, takes a task's output file as its task_notification names it (Adapter.noteOutput).
+	output func(id, file string)
 	// background is the last count of running background tasks sent to the host (session.background).
 	background int
 	// shells are the user's bash-mode commands (shell.go): they run beside the sidecar, not in it.
@@ -169,307 +175,211 @@ type run struct {
 	sentShell shellCtx
 }
 
-// task is one background task of Claude Code's: its run, the call that started it (the UI shows the task on that
-// call's row) and whether it is ambient (a watcher, housekeeping: no run to end, no stop for it).
-type task struct {
-	id, runID, toolUseID string
-	ambient              bool
-}
+// maxTools bounds the call names the adapter keeps to tell a task's kind.
+const maxTools = 256
 
-// tasks follows the background tasks as session.ts trackTask does: each system/background_tasks_changed lists every
-// live task and replaces the last list; system/task_started adds what the list does not say; a
-// system/task_notification ends a task, while the list may still hold it for a while.
-type tasks struct {
-	live []task
-	// starts: per task id what its task_started said.
-	starts map[string]task
-	// ended: tasks whose own end came while the list still holds them; an id leaves with the task's last entry.
-	ended map[string]bool
-	// runs: per task id how its messages stand, for count (the UI fold's taskRuns, ui/src/timeline/fold.ts).
-	runs map[string]*taskRun
-	// done: the tasks whose run ended, by task id, kept only to refuse late messages of that run; doneOrder is their
-	// ids, oldest end first, at most maxDone.
-	done      map[string]*taskRun
-	doneOrder []string
-	// output, when set, takes a task's output file as its task_notification names it (Adapter.noteOutput).
-	output func(id, file string)
-}
+// Claude Code's task types the kind is read from; any other is a subagent's.
+const (
+	// workflowTask is the task type of a Workflow script: it always runs in the background, also when its
+	// task_started does not say so.
+	workflowTask = "local_workflow"
+	// bashTask is a background command's: a shell's, or a Monitor's watcher.
+	bashTask = "local_bash"
+)
 
-// taskRun is one task as its start, patches and end left it.
-type taskRun struct {
-	runID         string
-	background    bool
-	ambient, skip bool
-	shown         bool
-	// status: an end (completed, failed, stopped) or paused; "" while it runs.
-	status string
-}
+// monitorTool is the tool whose local_bash task is a monitor.
+const monitorTool = "Monitor"
 
-// workflowTask is the task type of a Workflow script: it always runs in the background, also when its task_started
-// does not say so.
-const workflowTask = "local_workflow"
-
-// taskMessage is the part of a passthrough's raw Claude Code message the task tracking reads.
+// taskMessage is the part of a passthrough's raw Claude Code task message the table is fed from.
 type taskMessage struct {
-	TaskID         string            `json:"task_id"`
-	RunID          string            `json:"run_id"`
-	ToolUseID      string            `json:"tool_use_id"`
-	Ambient        bool              `json:"ambient"`
-	SkipTranscript bool              `json:"skip_transcript"`
-	Tasks          []json.RawMessage `json:"tasks"`
-	IsBackgrounded *bool             `json:"is_backgrounded"`
-	TaskType       string            `json:"task_type"`
-	Status         string            `json:"status"`
-	Patch          json.RawMessage   `json:"patch"`
-	OutputFile     string            `json:"output_file"`
+	TaskID         string     `json:"task_id"`
+	RunID          string     `json:"run_id"`
+	ToolUseID      string     `json:"tool_use_id"`
+	Ambient        bool       `json:"ambient"`
+	SkipTranscript bool       `json:"skip_transcript"`
+	IsBackgrounded *bool      `json:"is_backgrounded"`
+	TaskType       string     `json:"task_type"`
+	Description    string     `json:"description"`
+	WorkflowName   *string    `json:"workflow_name"`
+	Status         string     `json:"status"`
+	Summary        string     `json:"summary"`
+	LastToolName   string     `json:"last_tool_name"`
+	Usage          *taskUsage `json:"usage"`
+	Patch          *taskPatch `json:"patch"`
+	OutputFile     string     `json:"output_file"`
 }
 
-// taskPatch is the part of a task_updated patch the count reads.
+// taskPatch is the part of a task_updated patch the table is fed from.
 type taskPatch struct {
 	Status         *string `json:"status"`
 	IsBackgrounded *bool   `json:"is_backgrounded"`
+	Description    string  `json:"description"`
+	Error          string  `json:"error"`
 }
 
-// taskEnds are task_notification's end states; patchStatuses maps task_updated's patch statuses to them ("" runs).
-var (
-	taskEnds      = map[string]bool{"completed": true, "failed": true, "stopped": true}
-	patchStatuses = map[string]string{"pending": "", "running": "", "completed": "completed", "failed": "failed",
-		"killed": "stopped", "paused": "paused"}
-)
+// taskUsage is a task message's usage.
+type taskUsage struct {
+	TotalTokens int64 `json:"total_tokens"`
+	ToolUses    int64 `json:"tool_uses"`
+	DurationMs  int64 `json:"duration_ms"`
+}
 
-// see takes one draft on its way to the host.
-func (ts *tasks) see(d event.EventDraft) {
-	if d.Kind != event.KindProviderPassthrough {
+// usage is u as the contract has it; nil when the message has none.
+func (u *taskUsage) usage() *event.TaskUsage {
+	if u == nil {
+		return nil
+	}
+	return &event.TaskUsage{Tokens: u.TotalTokens, ToolUses: u.ToolUses, DurationMs: u.DurationMs}
+}
+
+// taskEnds are task_notification's end states.
+var taskEnds = map[string]event.TaskEndStatus{"completed": event.TaskEndStatusCompleted,
+	"failed": event.TaskEndStatusFailed, "stopped": event.TaskEndStatusStopped}
+
+// noteTool keeps the name of a call that started, for the kind of the task it may launch.
+func (r *run) noteTool(d event.EventDraft) {
+	var p event.ToolStarted
+	if json.Unmarshal(d.Data, &p) != nil || p.ToolID == "" {
 		return
+	}
+	if r.tools == nil {
+		r.tools = map[string]string{}
+	}
+	if _, ok := r.tools[p.ToolID]; !ok {
+		r.toolOrder = append(r.toolOrder, p.ToolID)
+	}
+	r.tools[p.ToolID] = p.Name
+	if len(r.toolOrder) > maxTools {
+		delete(r.tools, r.toolOrder[0])
+		r.toolOrder = slices.Delete(r.toolOrder, 0, 1)
+	}
+}
+
+// taskDrafts feeds a task message the sidecar passes through to the table. ok: the table's drafts (possibly none)
+// replace the pass-through. Not ok (another message, unreadable, truncated, or one the table does not handle): the
+// pass-through goes on unchanged.
+func (r *run) taskDrafts(d event.EventDraft) (ds []event.EventDraft, ok bool) {
+	if d.Kind != event.KindProviderPassthrough {
+		return nil, false
 	}
 	var p event.ProviderPassthrough
 	if json.Unmarshal(d.Data, &p) != nil || p.RawTruncated {
-		return
+		return nil, false
+	}
+	switch p.Name {
+	case "system/task_started", "system/task_updated", "system/task_progress", "system/task_notification":
+	default:
+		return nil, false
 	}
 	var m taskMessage
-	if json.Unmarshal(p.Raw, &m) != nil {
-		return
+	if json.Unmarshal(p.Raw, &m) != nil || m.TaskID == "" {
+		return nil, false
 	}
-	ts.follow(p.Name, m)
+	parentTool := d.ParentTool
+	if parentTool == "" {
+		parentTool = m.ToolUseID
+	}
 	switch p.Name {
-	case "system/background_tasks_changed":
-		ts.live = ts.live[:0]
-		for _, raw := range m.Tasks {
-			var e taskMessage
-			if json.Unmarshal(raw, &e) != nil || e.TaskID == "" {
-				continue
-			}
-			ts.live = append(ts.live, task{id: e.TaskID, runID: e.RunID, ambient: e.Ambient})
-		}
-		for id := range ts.ended {
-			if !ts.listed(id) {
-				delete(ts.ended, id)
-			}
-		}
 	case "system/task_started":
-		if m.TaskID == "" {
-			return
+		// The UI hides a task that skips the transcript: its messages stay pass-throughs, the table never holds it.
+		if m.SkipTranscript {
+			return nil, false
 		}
-		if ts.starts == nil {
-			ts.starts = map[string]task{}
-		}
-		// As the UI reads it: skip_transcript is ambient too.
-		ts.starts[m.TaskID] = task{toolUseID: m.ToolUseID, ambient: m.Ambient || m.SkipTranscript}
-	case "system/task_notification":
-		if m.TaskID == "" {
-			return
-		}
-		if m.OutputFile != "" && ts.output != nil {
-			ts.output(m.TaskID, m.OutputFile)
-		}
-		delete(ts.starts, m.TaskID)
-		if ts.listed(m.TaskID) {
-			if ts.ended == nil {
-				ts.ended = map[string]bool{}
-			}
-			ts.ended[m.TaskID] = true
-		}
-	}
-}
-
-// follow applies a task message to the task's run as the UI fold does (taskMessage, foldTask): a message of an
-// earlier run than the one known is late and changes nothing; a new run runs again; a patch of an unknown task is
-// dropped; a message the fold would not read as a task message changes nothing either.
-func (ts *tasks) follow(name string, m taskMessage) {
-	if m.TaskID == "" {
-		return
-	}
-	var background *bool
-	status, hasStatus := "", false
-	switch name {
-	case "system/task_started":
-		background = m.IsBackgrounded
-		if background == nil && m.TaskType == workflowTask {
-			t := true
-			background = &t
-		}
-		hasStatus = true
-	case "system/task_notification":
-		if !taskEnds[m.Status] {
-			return
-		}
-		status, hasStatus = m.Status, true
+		return r.tasks.Start(r.taskStart(m, parentTool))
 	case "system/task_updated":
-		var pt taskPatch
-		if len(m.Patch) == 0 || m.Patch[0] != '{' || json.Unmarshal(m.Patch, &pt) != nil {
-			return
-		}
-		if pt.Status != nil {
-			s, ok := patchStatuses[*pt.Status]
-			if !ok {
-				return
-			}
-			status, hasStatus = s, true
-		}
-		background = pt.IsBackgrounded
+		return r.taskUpdated(m, parentTool)
 	case "system/task_progress":
+		return r.tasks.Patch(adapterkit.TaskPatch{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool,
+			Usage: m.Usage.usage(), Activity: &event.TaskActivity{Tool: m.LastToolName, Text: m.Summary}})
+	default: // system/task_notification
+		if m.OutputFile != "" && r.output != nil {
+			r.output(m.TaskID, m.OutputFile)
+		}
+		status, known := taskEnds[m.Status]
+		if !known {
+			return nil, false
+		}
+		return r.tasks.End(adapterkit.TaskEnd{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Status: status,
+			Summary: m.Summary, Usage: m.Usage.usage()})
+	}
+}
+
+// taskStart is a task_started as the table takes it.
+func (r *run) taskStart(m taskMessage, parentTool string) adapterkit.TaskStart {
+	s := adapterkit.TaskStart{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Title: m.Description,
+		Ambient: m.Ambient, Background: m.TaskType == workflowTask}
+	if m.IsBackgrounded != nil {
+		s.Background = *m.IsBackgrounded
+	}
+	switch m.TaskType {
+	case workflowTask:
+		s.Kind, s.Name = event.TaskKindWorkflow, m.Description
+		if m.WorkflowName != nil {
+			s.Name = *m.WorkflowName
+		}
+	case bashTask:
+		s.Kind, s.Output = event.TaskKindShell, true
+		if r.tools[parentTool] == monitorTool {
+			s.Kind = event.TaskKindMonitor
+		}
 	default:
-		return
+		s.Kind = event.TaskKindAgent
 	}
-	patch := name == "system/task_updated" || name == "system/task_progress"
-	r := ts.runs[m.TaskID]
-	if r == nil {
-		// An ended task runs again only with a newer run: a late message of the run that ended never reopens it.
-		if d := ts.done[m.TaskID]; d != nil {
-			if m.RunID == "" || m.RunID <= d.runID {
-				return
-			}
-			r = d
-		}
-	}
-	if r != nil && r.runID != "" && m.RunID != "" && m.RunID < r.runID {
-		return
-	}
-	if r == nil {
-		if patch {
-			return
-		}
-		r = &taskRun{}
-	}
-	defer ts.place(m.TaskID, r)
-	rerun := r.runID != "" && m.RunID != "" && m.RunID != r.runID
-	if m.RunID != "" {
-		r.runID = m.RunID
-	}
-	ambient := m.Ambient || m.SkipTranscript
-	if name == "system/task_started" {
-		r.skip, r.ambient = m.SkipTranscript, ambient
-	} else if !m.SkipTranscript || !r.shown {
-		r.skip = r.skip || m.SkipTranscript
-		r.ambient = r.ambient || ambient
-	}
-	if background != nil {
-		r.background = *background
-	}
-	if r.skip && !r.shown {
-		return
-	}
-	r.shown = true
-	if rerun {
-		r.status = ""
-	}
-	if hasStatus {
-		r.status = status
-	}
+	return s
 }
 
-// maxDone bounds the ended tasks kept to refuse their late messages: a session can run tasks for days.
-const maxDone = 256
-
-// place files a task by its status: runs while it runs or is paused, done once it ended, at most maxDone of those
-// (the oldest end goes first).
-func (ts *tasks) place(id string, r *taskRun) {
-	if r.status == "" || r.status == "paused" {
-		if ts.done[id] != nil {
-			delete(ts.done, id)
-			ts.doneOrder = slices.DeleteFunc(ts.doneOrder, func(x string) bool { return x == id })
+// taskUpdated feeds a task_updated to the table: a patch that ends the run is the run's end.
+func (r *run) taskUpdated(m taskMessage, parentTool string) ([]event.EventDraft, bool) {
+	pt := m.Patch
+	if pt == nil {
+		return nil, false
+	}
+	end := func(status event.TaskEndStatus) ([]event.EventDraft, bool) {
+		return r.tasks.End(adapterkit.TaskEnd{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Status: status,
+			Summary: pt.Error})
+	}
+	patch := adapterkit.TaskPatch{ID: m.TaskID, Run: m.RunID, ParentTool: parentTool, Title: pt.Description,
+		Summary: pt.Error, Background: pt.IsBackgrounded != nil && *pt.IsBackgrounded}
+	if pt.Status != nil {
+		switch *pt.Status {
+		case "pending", "running":
+			patch.State = event.TaskRunStateRunning
+		case "paused":
+			patch.State = event.TaskRunStatePaused
+		case "completed":
+			return end(event.TaskEndStatusCompleted)
+		case "failed":
+			return end(event.TaskEndStatusFailed)
+		case "killed":
+			return end(event.TaskEndStatusStopped)
+		default:
+			return nil, false
 		}
-		if ts.runs == nil {
-			ts.runs = map[string]*taskRun{}
-		}
-		ts.runs[id] = r
-		return
 	}
-	delete(ts.runs, id)
-	if ts.done == nil {
-		ts.done = map[string]*taskRun{}
-	}
-	if ts.done[id] == nil {
-		ts.doneOrder = append(ts.doneOrder, id)
-	}
-	ts.done[id] = r
-	if len(ts.doneOrder) > maxDone {
-		delete(ts.done, ts.doneOrder[0])
-		ts.doneOrder = slices.Delete(ts.doneOrder, 0, 1)
-	}
+	return r.tasks.Patch(patch)
 }
 
-// count is the number of running background tasks: background, not ambient, no end (and not paused).
-func (ts *tasks) count() int {
-	n := 0
-	for _, r := range ts.runs {
-		if r.background && !r.ambient && r.status == "" {
-			n++
+// endTasks ends the tasks that went with the sidecar process: each one that is work and has no end yet gets a
+// stopped one, on the row of the call that started it, or the UI shows it running with nothing behind it. Then the
+// table and the call names are forgotten and the host hears that none runs any more.
+func (r *run) endTasks() {
+	for _, t := range r.tasks.Running() {
+		ds, _ := r.tasks.End(adapterkit.TaskEnd{ID: t.ID, ParentTool: t.ParentTool,
+			Status: event.TaskEndStatusStopped})
+		for _, d := range ds {
+			r.send(d)
 		}
 	}
-	return n
-}
-
-func (ts *tasks) listed(id string) bool {
-	for _, t := range ts.live {
-		if t.id == id {
-			return true
-		}
-	}
-	return false
-}
-
-// unreported takes the live tasks that still owe an end and that are work, and forgets all of them.
-func (ts *tasks) unreported() []task {
-	var out []task
-	for _, t := range ts.live {
-		s := ts.starts[t.id]
-		if ts.ended[t.id] || t.ambient || s.ambient {
-			continue
-		}
-		t.toolUseID = s.toolUseID
-		out = append(out, t)
-	}
-	*ts = tasks{output: ts.output}
-	return out
-}
-
-// taskStopped is the end of a task that died with its process, in the shape the sidecar gives the ends it writes
-// for the tasks of a query that ended (session.ts consume): a system/task_notification passthrough, stopped, marked
-// synthetic, on the row of the call that started the task.
-func taskStopped(t task) event.EventDraft {
-	raw := struct {
-		Type      string `json:"type"`
-		Subtype   string `json:"subtype"`
-		TaskID    string `json:"task_id"`
-		RunID     string `json:"run_id,omitempty"`
-		ToolUseID string `json:"tool_use_id,omitempty"`
-		Status    string `json:"status"`
-		Summary   string `json:"summary"`
-		Synthetic bool   `json:"synthetic"`
-	}{"system", "task_notification", t.id, t.runID, t.toolUseID, "stopped", "", true}
-	b, _ := json.Marshal(raw) // a struct of strings always marshals
-	d := adapterkit.Draft(event.KindProviderPassthrough, event.ProviderPassthrough{Provider: event.ProviderClaude,
-		Name: "system/task_notification", Raw: b})
-	d.ParentTool = t.toolUseID
-	return d
+	r.tasks.Reset()
+	r.tools, r.toolOrder = nil, nil
+	r.syncBackground()
 }
 
 // Run implements host.Adapter: it relays commands and drafts, restarts the sidecar on the next message after it
 // ended, and stops it when ctx ends. It returns only then.
 func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 	r := &run{a: a, ctx: ctx, out: out}
-	r.tasks.output = a.noteOutput
+	r.output = a.noteOutput
 	for {
 		for _, c := range a.q.Take() {
 			r.command(c)
@@ -582,11 +492,20 @@ func (r *run) forward(d event.EventDraft) {
 		if !stray {
 			r.turn, r.provider = false, false
 		}
+	case event.KindToolStarted:
+		r.noteTool(d)
 	}
-	r.tasks.see(d)
-	if r.send(d) {
-		r.syncBackground()
+	// A task message the table handles goes to the host as the table's drafts, where the pass-through was.
+	ds, ok := r.taskDrafts(d)
+	if !ok {
+		ds = []event.EventDraft{d}
 	}
+	for _, x := range ds {
+		if !r.send(x) {
+			return
+		}
+	}
+	r.syncBackground()
 }
 
 // send hands a draft to the host; false when the host stops: it writes nothing more.
@@ -601,7 +520,7 @@ func (r *run) send(d event.EventDraft) bool {
 
 // syncBackground tells the host the number of running background tasks when it changed since the last time.
 func (r *run) syncBackground() {
-	if n := r.tasks.count(); n != r.background {
+	if n := r.tasks.Count(); n != r.background {
 		if r.send(adapterkit.Draft(event.KindSessionBackground, event.SessionBackground{Count: n})) {
 			r.background = n
 		}
@@ -640,12 +559,9 @@ func (r *run) ended() {
 	r.sentShellLost()
 	r.a.cfg.Log.Warn("sidecar ended", "exit", p.exitText(), "turnOpen", r.turn)
 	// The background tasks went with the process. A sidecar that ended its query cleanly reported them itself, and
-	// those ends passed above; the rest get theirs here, or the UI shows them running with nothing behind them.
-	// Before the turn's end, so they land inside a turn still open, as the sidecar's own do.
-	for _, t := range r.tasks.unreported() {
-		r.forward(taskStopped(t))
-	}
-	r.syncBackground() // none runs any more
+	// those ends passed above; the rest get theirs here. Before the turn's end, so they land inside a turn still
+	// open, as the sidecar's own do.
+	r.endTasks()
 	if !r.turn {
 		return
 	}
@@ -672,10 +588,7 @@ func (r *run) stop() {
 	r.shells.killAll()
 	defer r.shells.wg.Wait()
 	// The background tasks go with the sidecar: none runs any more.
-	defer func() {
-		r.tasks = tasks{output: r.tasks.output}
-		r.syncBackground()
-	}()
+	defer r.endTasks()
 	p := r.p
 	if p == nil {
 		return
