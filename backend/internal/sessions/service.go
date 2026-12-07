@@ -461,9 +461,6 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 		}
 		chosen = append(chosen, repos[i])
 	}
-	if len(chosen) == 0 {
-		return apitypes.Session{}, apitypes.Invalid("repoIds")
-	}
 	// Only a derived title may be replaced by the helper model's (HelperTitle).
 	source := "derived"
 	switch {
@@ -505,7 +502,11 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 	// take it first (the unique index on project and name says so). Then the next free one after the chosen suffix
 	// (those before it are known to be taken), names and renamed branches read again, a few times.
 	for attempt := 1; ; attempt++ {
-		se.Name, se.Branch = name, "flow/"+name
+		se.Name = name
+		// Without a repository there is no branch.
+		if len(chosen) > 0 {
+			se.Branch = "flow/" + name
+		}
 		var wts []Worktree
 		for _, r := range chosen {
 			wts = append(wts, Worktree{ID: store.NewID(), SessionID: se.ID, RepoID: r.ID, Branch: se.Branch,

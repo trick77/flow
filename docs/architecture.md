@@ -137,10 +137,11 @@ against targeted escapes.
   with `sessionId` for a session it has (an init with no transcript written yet) and with `resume` for one it lacks
   is not verified.
 - **Agent working directory** (owner decision, deviates from the spec's "cwd = session directory"). A session made
-  with one repository works in that worktree, one made with several in the session directory: in the session
-  directory a single-repo agent wrote files beside its repository and `git status` found no repository (first real
-  run). flowd chooses it once, before the first start, and keeps it as `host.Spec.cwd`: Claude Code stores its
-  transcript by working directory, so a resume must find the same one. A spec without the field whose log exists
+  with one repository works in that worktree, one made with several or with none in the session directory (one with
+  none has no branch, `branch` is empty): in the session directory a single-repo agent wrote files beside its
+  repository and `git status` found no repository (first real run). flowd chooses it once, before the first start, and
+  keeps it as `host.Spec.cwd`: Claude Code stores its transcript by working directory, so a resume must find the same
+  one. A spec without the field whose log exists
   (a session from before, or a spec lost or rewritten by an older flowd) keeps the directory the log's first
   `session.started` names, else the session directory. `session.started.cwd`, the sidecar's `cwd` (tool and request
   `path` relative to it) and a session terminal's start directory (flowd moves it there) all follow it. When the
@@ -1361,19 +1362,17 @@ minutes of the rebuild.
   background (the sandbox brought up when stopped). A repository removed before is not refused while its cleanup is
   pending: the setup finishes that cleanup before it clones (below).
 - **Repository remove** (`DELETE /api/projects/{id}/repos/{repoId}`). In this order: `not_found` for a project
-  without that repository, read before any lock is asked for; `sandbox_busy` while a bring-up or a setup of the project holds a lock (a repository cleanup holding
-  the project's lock, the pass after an earlier removal, is waited for instead, bounded by the request and two
-  minutes; a project delete waits the same way); `repo_in_use` while a session
-  that is not archived has a worktree of it (decided in the transaction, which checks `not_found` again). Then, in
-  one transaction under both locks,
-  the archived sessions with a worktree of it (their worktree rows cascade), a `repo_cleanups` record (`<project-dir>`,
-  owner/name, those session ids) and the repository's row; a session made after the count fails the worktree's
-  `ON DELETE RESTRICT` and rolls all of it back as `repo_in_use`. A failed setup of the repository goes with it: the
-  project is no longer blocked. After the commit, `session.removed` for each deleted archived session (another
-  client's archived list drops them), then `project.updated` (it re-pushes the project list), also when the client
-  disconnected after the commit.
-  `ProjectRepo.archivedSessions` shows beforehand how many go. A project may have no repository: created with an empty
-  list, or its last one removed.
+  without that repository, read before any lock is asked for; `sandbox_busy` while a bring-up or a setup of the
+  project holds a lock (a repository cleanup holding the project's lock, the pass after an earlier removal, is waited
+  for instead, bounded by the request and two minutes; a project delete waits the same way); `repo_in_use` while a
+  session that is not archived has a worktree of it (decided in the transaction, which checks `not_found` again).
+  Then, in one transaction under both locks, the archived sessions with a worktree of it (their worktree rows
+  cascade), a `repo_cleanups` record (`<project-dir>`, owner/name, those session ids) and the repository's row; a
+  session made after the count fails the worktree's `ON DELETE RESTRICT` and rolls all of it back as `repo_in_use`. A
+  failed setup of the repository goes with it: the project is no longer blocked. After the commit, `session.removed`
+  for each deleted archived session (another client's archived list drops them), then `project.updated` (it re-pushes
+  the project list), also when the client disconnected after the commit. `ProjectRepo.archivedSessions` shows
+  beforehand how many go. A project may have no repository: created with an empty list, or its last one removed.
 - **Repository cleanup.** flowd's `repo_cleanup` job works from that record: every named session first loses what an
   archive removes, then their `/srv/flow-work/sessions/<id>/` and the checkout
   `/srv/flow-work/work/<project-dir>/<repo-dir>/` go; a checkout that still has a worktree registered is kept and the

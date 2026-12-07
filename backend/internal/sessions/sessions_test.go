@@ -453,6 +453,63 @@ func TestCreate_raceRetryContinuesAfterTheChosenName(t *testing.T) {
 	}
 }
 
+// A session without a repository has no worktree and no branch; its name is unique in its project all the same.
+func TestCreate_noRepos(t *testing.T) {
+	for name, tc := range map[string]struct {
+		project string
+		repoIDs []string
+	}{
+		"nil, project with repositories":      {"p1", nil},
+		"empty, project with repositories":    {"p1", []string{}},
+		"nil, project without repositories":   {"p2", nil},
+		"empty, project without repositories": {"p2", []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			if err := r.svc.Projects.(projects.SQL).Create(t.Context(),
+				projects.Project{ID: "p2", Name: "empty", Dir: "empty-p2"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"same-title", "same-title-2"} {
+				s, err := r.svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: tc.project, RepoIds: tc.repoIDs,
+					Provider: "claude", Model: "m", Mode: "ask", Title: "Same title"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if s.Summary.Branch != "" || s.Summary.Repos == nil || len(s.Summary.Repos) != 0 || len(s.Worktrees) != 0 {
+					t.Errorf("session %+v", s)
+				}
+				se, err := r.svc.Store.Get(t.Context(), s.Summary.ID)
+				if err != nil || se.Name != want || se.Branch != "" {
+					t.Errorf("row %+v %v, want name %s", se, err, want)
+				}
+				if wts, err := r.svc.Store.Worktrees(t.Context(), se.ID); err != nil || len(wts) != 0 {
+					t.Errorf("worktrees %+v %v", wts, err)
+				}
+				p, err := r.svc.Projects.Get(t.Context(), tc.project)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if spec, err := r.svc.Spec(t.Context(), se); err != nil || len(spec.Worktrees) != 0 ||
+					spec.ProjectDir != p.Dir {
+					t.Errorf("spec %+v %v", spec, err)
+				}
+			}
+		})
+	}
+}
+
+// A repository the project does not have, or one named twice, is refused.
+func TestCreate_invalidRepos(t *testing.T) {
+	r := newRig(t)
+	for _, ids := range []string{`["rx"]`, `["r1","rx"]`, `["r1","r1"]`} {
+		w := create(t, r, `{"projectId":"p1","repoIds":`+ids+`,"provider":"claude","model":"m","mode":"ask"}`)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"field":"repoIds"`) {
+			t.Errorf("%s: %d %s", ids, w.Code, w.Body)
+		}
+	}
+}
+
 func TestCreate_refusals(t *testing.T) {
 	r := newRig(t)
 	for body, code := range map[string]int{
@@ -461,8 +518,6 @@ func TestCreate_refusals(t *testing.T) {
 		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","claudeAuth":"apikey"}`:     400,
 		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":" ","mode":"ask"}`:                           400,
 		`{"projectId":"px","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`:                           400,
-		`{"projectId":"p1","repoIds":[],"provider":"claude","model":"m","mode":"ask"}`:                               400,
-		`{"projectId":"p1","repoIds":["r1","r1"],"provider":"claude","model":"m","mode":"ask"}`:                      400,
 		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","message":{"clientId":""}}`: 400,
 		// Images go with a later message, after their upload.
 		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","message":{"clientId":"a","text":"x",
