@@ -109,9 +109,34 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   the host: a `job/started` for a task `session.resumed` ended runs it again on the row it ended on. Mapped in the fold, not
   the sidecar: logs already hold them as pass-through. Every other name, any `user` message with more content, a
   truncated `raw`, a task message without `task_id` (a job report without `id`), with an unknown `status` or an
-  unreadable `patch`, and a `task_updated` for a task the log never started keep the generic row.
+  unreadable `patch`, and a `task_updated` for a task the log never started keep the generic row. Adapters move to
+  the typed `task.*` kinds (Background tasks, below); this fold stays for the logs written before.
 - Every pass-through is counted in Flow's metering ledger (`internal/metering`, counter `passthrough`, class = name),
   so a new provider capability shows up in the numbers before anyone maps it.
+
+## Background tasks
+
+A task the agent runs beside its calls (a shell, a monitor, a workflow, a subagent, an OpenCode job) has three typed
+kinds. Adapters emit them in place of Claude's `system/task_*` and OpenCode's `job/*` pass-throughs; logs written
+before still hold those, and the UI keeps folding them (Pass-through).
+
+- `task.started`: `taskId`, `kind` (`shell`, `monitor`, `workflow`, `agent`, `job`), `background` (runs on after its
+  call returned), `output` (readable through the task output route); optional `title` (clipped by the adapter),
+  `name` (a workflow's), `ambient` (housekeeping: quiet, not counted), `resumed`, `noStop` (the agent offers no stop;
+  absent = it can be stopped). The envelope's `parentTool` is the call that launched it.
+- `task.updated`: `taskId`; absent fields did not change. `title`, `background` (a foreground task moved to the
+  background; only ever true, moving back is not reported), `state` (`paused`, or `running` again), `summary` (also
+  after the end: the agent tells more about a run that ended), `usage` (`tokens`, `toolUses`, `durationMs`; absent =
+  not known, never reported as 0), `activity` (`tool`, the last one called; `text`, what it does now).
+- `task.ended`: `taskId`, `status` (`completed`, `failed`, `stopped`); optional `summary`, `usage`, `exit` (a
+  shell's exit code when it is not 0).
+
+No optional field's false or 0 carries meaning: Go drops those on write, so every state is a present value.
+
+One `task.ended` per run. A new run of the same `taskId` is a new `task.started`; `resumed` marks a run of a task
+the log already holds, which goes on on the task's row. Counted (the running set, `session.background`) = background,
+not ambient, no end yet. All three are masked like other content: `title`, `summary` and `activity.text` are the
+agent's free text, the host reads nothing back from them.
 
 ## Model per turn
 
