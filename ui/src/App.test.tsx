@@ -1421,8 +1421,11 @@ describe("App", () => {
     const wrap = within(sessionList()).getByRole("button", {
       name: new RegExp(title),
     }).parentElement as HTMLElement;
+    fireEvent.click(
+      within(wrap).getByRole("button", { name: en.sidebar.rowActions }),
+    );
     await act(async () => {
-      fireEvent.click(within(wrap).getByRole("button", { name: action }));
+      fireEvent.click(screen.getByRole("menuitem", { name: action }));
     });
   };
 
@@ -2512,9 +2515,12 @@ describe("App notifications", () => {
     });
     const wrap = within(list).getByRole("button", { name: /Third one/ })
       .parentElement as HTMLElement;
+    fireEvent.click(
+      within(wrap).getByRole("button", { name: en.sidebar.rowActions }),
+    );
     await act(async () => {
       fireEvent.click(
-        within(wrap).getByRole("button", { name: en.sidebar.archiveRow }),
+        screen.getByRole("menuitem", { name: en.sidebar.archiveRow }),
       );
     });
     expect(

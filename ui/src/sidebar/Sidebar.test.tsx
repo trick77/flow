@@ -96,6 +96,13 @@ const head = (name: string) =>
     .getByRole("heading", { level: 2, name: new RegExp(`^${name}`) })
     .closest(".sb-proj-head") as HTMLElement;
 
+// item opens the actions menu of the row (its wrapper) and returns the item
+// named name.
+const item = (wrap: HTMLElement, name: string) => {
+  fireEvent.click(within(wrap).getByRole("button", { name: en.rowActions }));
+  return screen.getByRole("menuitem", { name });
+};
+
 describe("Sidebar", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -945,10 +952,14 @@ describe("Sidebar", () => {
   const acts = () => ({
     onPin: vi.fn(),
     onSettle: vi.fn(),
+    onRename: vi.fn(),
     onArchive: vi.fn(),
   });
+  const wrapOf = (name: RegExp) =>
+    screen.getByRole("button", { name }).parentElement as HTMLElement;
+  const items = () => screen.getAllByRole("menuitem").map((i) => i.textContent);
 
-  it("offers pin, mark done and archive beside each row", () => {
+  it("offers pin, rename, mark done and archive in each row's menu", () => {
     const handlers = acts();
     const list = [
       s({ id: "p", title: "Pinned row", pinned: true }),
@@ -956,56 +967,83 @@ describe("Sidebar", () => {
       s({ id: "o", title: "Open row" }),
     ];
     renderSidebar({ sessions: list, ...handlers });
-    const wrapOf = (name: RegExp) =>
-      screen.getByRole("button", { name }).parentElement as HTMLElement;
     const open = wrapOf(/Open row/);
     expect(open).toHaveClass("srow-wrap", "has-acts");
-    // The row itself stays one button, the actions are its siblings.
+    // The row itself stays one button, the menu button its sibling.
     expect(within(open).getByRole("button", { name: /Open row/ })).toHaveClass(
       "srow",
     );
-    fireEvent.click(within(open).getByRole("button", { name: en.pin }));
-    expect(handlers.onPin).toHaveBeenCalledWith("o", true);
-    fireEvent.click(within(open).getByRole("button", { name: en.settle }));
-    expect(handlers.onSettle).toHaveBeenCalledWith("o", true);
-    fireEvent.click(within(open).getByRole("button", { name: en.archiveRow }));
-    expect(handlers.onArchive).toHaveBeenCalledWith("o");
-    expect(
-      within(open).getByRole("button", { name: en.archiveRow }),
-    ).toHaveAttribute("title", en.archiveRow);
-    // The labels follow the row's flags.
-    fireEvent.click(
-      within(wrapOf(/Pinned row/)).getByRole("button", { name: en.unpin }),
+    const button = within(open).getByRole("button", { name: en.rowActions });
+    expect(button).toHaveAttribute("aria-haspopup", "menu");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    // On the body: the list would clip it.
+    const menu = screen.getByRole("menu", { name: en.rowActions });
+    expect(menu.parentElement).toBe(document.body);
+    expect(items()).toEqual([en.pin, en.rename, en.settle, en.archiveRow]);
+    expect(within(menu).getByRole("separator")).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: en.archiveRow })).toHaveClass(
+      "danger",
     );
+    // The first item takes the focus.
+    expect(screen.getByRole("menuitem", { name: en.pin })).toHaveFocus();
+    fireEvent.click(screen.getByRole("menuitem", { name: en.pin }));
+    expect(handlers.onPin).toHaveBeenCalledWith("o", true);
+    // Choosing closes the menu, the focus back on its button.
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(button).toHaveFocus();
+    fireEvent.click(item(open, en.settle));
+    expect(handlers.onSettle).toHaveBeenCalledWith("o", true);
+    fireEvent.click(item(open, en.archiveRow));
+    expect(handlers.onArchive).toHaveBeenCalledWith("o");
+    // The labels follow the row's flags.
+    fireEvent.click(item(wrapOf(/Pinned row/), en.unpin));
     expect(handlers.onPin).toHaveBeenLastCalledWith("p", false);
     fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
-    fireEvent.click(
-      within(wrapOf(/Shelved/)).getByRole("button", { name: en.unsettle }),
-    );
+    fireEvent.click(item(wrapOf(/Shelved/), en.unsettle));
     expect(handlers.onSettle).toHaveBeenLastCalledWith("x", false);
-    // Selecting stays the row's own click.
     expect(handlers.onArchive).toHaveBeenCalledTimes(1);
   });
 
-  it("opens one row's actions at a time from its more button", () => {
+  it("opens one row's menu at a time; Escape or a tap beside it closes it", () => {
     renderSidebar({ ...acts() });
     const [first, second] = screen.getAllByRole("button", {
       name: en.rowActions,
     });
-    expect(first).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(first);
-    expect(first).toHaveAttribute("aria-expanded", "true");
-    expect(first.parentElement).toHaveClass("acts-open");
+    expect(first.closest(".srow-wrap")).toHaveClass("acts-open");
+    fireEvent.pointerDown(second);
     fireEvent.click(second);
     expect(first).toHaveAttribute("aria-expanded", "false");
     expect(second).toHaveAttribute("aria-expanded", "true");
-    // An action closes them.
-    fireEvent.click(
-      within(second.parentElement as HTMLElement).getByRole("button", {
-        name: en.pin,
-      }),
-    );
-    expect(second).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
+    // A tap in the menu keeps it, one beside it closes it.
+    fireEvent.pointerDown(screen.getByRole("menu"));
+    expect(second).toHaveAttribute("aria-expanded", "true");
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+    // Up and Down move, Escape closes and gives the focus back.
+    fireEvent.click(second);
+    const menu = screen.getByRole("menu");
+    fireEvent.keyDown(menu, { key: "ArrowUp" });
+    expect(screen.getByRole("menuitem", { name: en.archiveRow })).toHaveFocus();
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(screen.getByRole("menuitem", { name: en.pin })).toHaveFocus();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(second).toHaveFocus();
+    // A scroll elsewhere (the timeline following a turn) or in the menu
+    // keeps it; the list scrolling closes it.
+    fireEvent.click(second);
+    const pane = document.createElement("div");
+    document.body.append(pane);
+    fireEvent.scroll(pane);
+    fireEvent.scroll(screen.getByRole("menu"));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    pane.remove();
+    fireEvent.scroll(screen.getByRole("navigation", { name: en.listLabel }));
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("offers no Mark done on a row that waits for the owner", () => {
@@ -1017,21 +1055,84 @@ describe("Sidebar", () => {
       ],
       ...acts(),
     });
-    const wrapOf = (name: RegExp) =>
-      screen.getByRole("button", { name }).parentElement as HTMLElement;
     for (const name of [/Asks/, /Plans/]) {
-      const wrap = wrapOf(name);
-      expect(
-        within(wrap).queryByRole("button", { name: en.settle }),
-      ).toBeNull();
-      expect(within(wrap).getByRole("button", { name: en.pin })).toBeVisible();
-      expect(
-        within(wrap).getByRole("button", { name: en.archiveRow }),
-      ).toBeInTheDocument();
+      fireEvent.click(
+        within(wrapOf(name)).getByRole("button", { name: en.rowActions }),
+      );
+      expect(items()).toEqual([en.pin, en.rename, en.archiveRow]);
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     }
-    expect(
-      within(wrapOf(/Quiet one/)).getByRole("button", { name: en.settle }),
-    ).toBeInTheDocument();
+    item(wrapOf(/Quiet one/), en.settle);
+  });
+
+  it("renames a row's session from its dialog", () => {
+    const handlers = acts();
+    renderSidebar({
+      sessions: [s({ id: "o", title: "Old title" })],
+      ...handlers,
+    });
+    const button = within(wrapOf(/Old title/)).getByRole("button", {
+      name: en.rowActions,
+    });
+    const ask = () => {
+      fireEvent.click(item(wrapOf(/Old title/), en.rename));
+      return screen.getByRole("dialog", { name: en.renameTitle });
+    };
+    const field = () => screen.getByRole("textbox", { name: en.renameLabel });
+    ask();
+    expect(field()).toHaveValue("Old title");
+    expect(field()).toHaveFocus();
+    // Tab goes round the dialog.
+    const cancel = screen.getByRole("button", { name: en.cancel });
+    cancel.focus();
+    fireEvent.keyDown(cancel, { key: "Tab" });
+    expect(field()).toHaveFocus();
+    fireEvent.keyDown(field(), { key: "Tab", shiftKey: true });
+    expect(cancel).toHaveFocus();
+    fireEvent.change(field(), { target: { value: "  New title " } });
+    fireEvent.click(screen.getByRole("button", { name: en.save }));
+    expect(handlers.onRename).toHaveBeenCalledWith("o", "New title");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveFocus();
+    // Enter saves.
+    ask();
+    fireEvent.change(field(), { target: { value: "Typed" } });
+    fireEvent.submit(field());
+    expect(handlers.onRename).toHaveBeenLastCalledWith("o", "Typed");
+    // Empty or unchanged sends nothing; Cancel and Escape keep it.
+    handlers.onRename.mockClear();
+    ask();
+    fireEvent.change(field(), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: en.save }));
+    ask();
+    fireEvent.click(screen.getByRole("button", { name: en.save }));
+    ask();
+    fireEvent.change(field(), { target: { value: "Dropped" } });
+    fireEvent.click(screen.getByRole("button", { name: en.cancel }));
+    ask();
+    fireEvent.change(field(), { target: { value: "Dropped" } });
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(handlers.onRename).not.toHaveBeenCalled();
+  });
+
+  it("drops the rename for a session gone meanwhile, also when it comes back", () => {
+    const handlers = acts();
+    const one = s({ id: "o", title: "Old title" });
+    const { rerender, props } = renderSidebar({ sessions: [one], ...handlers });
+    const list = (sessions: SessionSummary[]) =>
+      rerender(
+        <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+          <Sidebar {...props} sessions={sessions} />
+        </AccountContext.Provider>,
+      );
+    fireEvent.click(item(wrapOf(/Old title/), en.rename));
+    expect(screen.getByRole("dialog", { name: en.renameTitle })).toBeTruthy();
+    list([]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    list([one]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(handlers.onRename).not.toHaveBeenCalled();
   });
 
   it("colours a project head's badge", () => {
@@ -1236,10 +1337,10 @@ describe("Sidebar", () => {
 
   it("has no row actions without handlers or in the rail", () => {
     const { container } = renderSidebar();
-    expect(container.querySelector(".row-acts")).toBeNull();
+    expect(container.querySelector(".row-menu")).toBeNull();
     cleanup();
     const view = renderSidebar({ ...acts(), rail: true });
-    expect(view.container.querySelector(".row-acts")).toBeNull();
+    expect(view.container.querySelector(".row-menu")).toBeNull();
     expect(screen.queryByRole("button", { name: en.pin })).toBeNull();
   });
 
@@ -1328,6 +1429,7 @@ describe("Sidebar", () => {
           error={null}
           onPin={(id) => leave(id)}
           onSettle={(id) => leave(id)}
+          onRename={vi.fn()}
           onArchive={(id) =>
             checked ? void Promise.resolve().then(() => leave(id)) : leave(id)
           }
@@ -1356,10 +1458,11 @@ describe("Sidebar", () => {
       }),
     );
     render(<Live withUndo checked />);
-    const archive = within(
+    const archive = item(
       screen.getByRole("button", { name: /Tidy seen/ })
         .parentElement as HTMLElement,
-    ).getByRole("button", { name: en.archiveRow });
+      en.archiveRow,
+    );
     archive.focus();
     fireEvent.keyDown(archive, { key: "Enter" });
     fireEvent.click(archive);
@@ -1374,11 +1477,7 @@ describe("Sidebar", () => {
     render(<Live withUndo />);
     const wrapOf = (name: RegExp) =>
       screen.getByRole("button", { name }).parentElement as HTMLElement;
-    const archive = within(wrapOf(/Tidy seen/)).getByRole("button", {
-      name: en.archiveRow,
-    });
-    archive.focus();
-    fireEvent.click(archive);
+    fireEvent.click(item(wrapOf(/Tidy seen/), en.archiveRow));
     expect(screen.queryByRole("button", { name: /Tidy seen/ })).toBeNull();
     expect(screen.getByRole("button", { name: enNotify.undo })).toHaveFocus();
     cleanup();
@@ -1388,12 +1487,7 @@ describe("Sidebar", () => {
     const list = screen.getByRole("navigation", { name: en.listLabel });
     const before = [...list.querySelectorAll<HTMLElement>(".srow")];
     const at = before.findIndex((b) => b.textContent?.includes("Tidy seen"));
-    const pin = within(before[at].parentElement as HTMLElement).getByRole(
-      "button",
-      { name: en.pin },
-    );
-    pin.focus();
-    fireEvent.click(pin);
+    fireEvent.click(item(before[at].parentElement as HTMLElement, en.pin));
     const after = [...list.querySelectorAll<HTMLElement>(".srow")];
     expect(document.activeElement).not.toBe(document.body);
     expect(after[Math.min(at, after.length - 1)]).toHaveFocus();
@@ -1406,10 +1500,7 @@ describe("Sidebar", () => {
     const wrap = [...list.querySelectorAll<HTMLElement>(".srow-wrap")].find(
       (w) => w.textContent?.includes("Tidy seen"),
     ) as HTMLElement;
-    fireEvent.click(within(wrap).getByRole("button", { name: en.rowActions }));
-    const archive = within(wrap).getByRole("button", { name: en.archiveRow });
-    archive.focus();
-    fireEvent.click(archive);
+    fireEvent.click(item(wrap, en.archiveRow));
     expect(
       screen.getByRole("button", { name: enNotify.undo }),
     ).not.toHaveFocus();
@@ -1423,7 +1514,7 @@ describe("Sidebar", () => {
       const row = screen
         .getByRole("navigation", { name: en.listLabel })
         .querySelector<HTMLElement>(".srow-wrap") as HTMLElement;
-      fireEvent.click(within(row).getByRole("button", { name: en.pin }));
+      fireEvent.click(item(row, en.pin));
     };
     act();
     close().focus();

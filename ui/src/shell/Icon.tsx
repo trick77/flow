@@ -185,6 +185,13 @@ const paths = {
       <circle cx="12" cy="12" r="2.2" />
     </>
   ),
+  moreVertical: (
+    <>
+      <circle cx="12" cy="5.5" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="12" cy="18.5" r="1" />
+    </>
+  ),
   stack: (
     <>
       <path d="M12 4l8 4-8 4-8-4z" />

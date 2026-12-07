@@ -567,6 +567,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             projectsError={projectsError ?? error}
             onPin={actions.pin}
             onSettle={actions.settle}
+            onRename={actions.rename}
             onArchive={actions.archive}
           />
         </ErrorBoundary>

@@ -4,6 +4,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
+  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
@@ -23,7 +25,7 @@ import { ProjectBadge } from "../shell/ProjectBadge";
 import { SIDEBAR_ID } from "../shell/drawer";
 import { Icon, type IconName } from "../shell/Icon";
 import { useMediaQuery } from "../shell/useMediaQuery";
-import { usePopup } from "../shell/useMenu";
+import { useMenu, usePopup, type PopupState } from "../shell/useMenu";
 import { UserMenu } from "../shell/UserMenu";
 import { useRecapCard } from "./RecapCard";
 import {
@@ -75,68 +77,229 @@ function RowStatus({ session }: { session: SessionSummary }) {
 export interface RowActionHandlers {
   onPin: (id: string, pinned: boolean) => void;
   onSettle: (id: string, settled: boolean) => void;
+  onRename: (id: string, title: string) => void;
   onArchive: (id: string) => void;
 }
 
-// RowActions is pin, mark done and archive over the row's status cell, on
-// hover or focus. Without hover (touch) a "more" button there opens them
-// (open), one row at a time.
-function RowActions({
+// MENU_ROOM is about a row menu's height with all its items; MENU_GAP its
+// distance from the button.
+const MENU_ROOM = 170;
+const MENU_GAP = 4;
+
+// RowMenu is a row's actions behind one button over its status cell, shown
+// on hover or focus (always without hover): Pin, Rename, Mark done, then
+// Archive. The menu goes on the body, fixed under the button (over it
+// when there is no room below): the list scrolls and would clip it; a
+// scroll that moves the button (the list's, an ancestor's, the page's) or a
+// resize closes it, never one elsewhere (the timeline following a streaming
+// turn). open: the Sidebar's one row whose menu is
+// open. Rename asks for the title first (onRename).
+function RowMenu({
   session,
   handlers,
   open,
-  onToggle,
+  onOpen,
+  onRename,
 }: {
   session: SessionSummary;
   handlers: RowActionHandlers;
   open: boolean;
-  onToggle: () => void;
+  onOpen: (open: boolean) => void;
+  onRename: () => void;
 }) {
   const { t } = useTranslation("sidebar");
+  const state: PopupState = [
+    open,
+    (v) => onOpen(typeof v === "function" ? v(open) : v),
+  ];
+  const { setOpen, wrap, menu, button, onKeyDown } = useMenu({
+    state,
+    portal: true,
+  });
   const pinned = session.pinned === true;
   const settled = isSettled(session);
-  const act = (fn: () => void) => () => {
-    if (open) onToggle();
-    fn();
+
+  // Where the menu goes, set as it opens: under the button, over it when
+  // the room below is short of the menu's height and above is more.
+  const [at, setAt] = useState<CSSProperties>({});
+  const place = (b: DOMRect): CSSProperties => {
+    const right = window.innerWidth - b.right;
+    const below = window.innerHeight - b.bottom;
+    return below < MENU_ROOM && b.top > below
+      ? { right, bottom: window.innerHeight - b.top + MENU_GAP }
+      : { right, top: b.bottom + MENU_GAP };
   };
-  const button = (label: string, icon: IconName, onClick: () => void) => (
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.type === "scroll") {
+        const at = e.target;
+        const b = button.current;
+        const moves =
+          at === document ||
+          at === window ||
+          (at instanceof Node && b !== null && at.contains(b));
+        if (!moves) return;
+      }
+      onOpen(false);
+    };
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open, onOpen, button]);
+
+  const item = (
+    label: string,
+    icon: IconName,
+    run: () => void,
+    danger = false,
+  ) => (
     <button
       type="button"
-      className="icon-btn"
-      aria-label={label}
-      title={label}
-      onClick={act(onClick)}
+      className={danger ? "opt danger" : "opt"}
+      role="menuitem"
+      onClick={() => {
+        setOpen(false);
+        button.current?.focus();
+        run();
+      }}
     >
       <Icon name={icon} />
+      <span className="grow">{label}</span>
     </button>
   );
   return (
-    <>
-      <span className="row-acts">
-        {button(t(pinned ? "unpin" : "pin"), "pin", () =>
-          handlers.onPin(session.id, !pinned),
-        )}
-        {/* A session waiting for the owner (approval, question, plan) is
-            not put out of sight by hand: no Mark done. Reopen stays. */}
-        {(settled || sectionOf(session) !== "needs") &&
-          button(t(settled ? "unsettle" : "settle"), "check", () =>
-            handlers.onSettle(session.id, !settled),
-          )}
-        {button(t("archiveRow"), "archive", () =>
-          handlers.onArchive(session.id),
-        )}
-      </span>
+    <div className="row-menu" ref={wrap} onKeyDown={onKeyDown}>
       <button
+        ref={button}
         type="button"
-        className="icon-btn row-more"
+        className="icon-btn row-menu-btn"
         aria-label={t("rowActions")}
         title={t("rowActions")}
+        aria-haspopup="menu"
         aria-expanded={open}
-        onClick={onToggle}
+        onClick={(e) => {
+          if (!open) setAt(place(e.currentTarget.getBoundingClientRect()));
+          setOpen(!open);
+        }}
       >
-        <Icon name="more" />
+        <Icon name="moreVertical" />
       </button>
-    </>
+      {open &&
+        createPortal(
+          <div
+            className="pop row-pop"
+            role="menu"
+            aria-label={t("rowActions")}
+            ref={menu}
+            style={at}
+          >
+            {item(t(pinned ? "unpin" : "pin"), "pin", () =>
+              handlers.onPin(session.id, !pinned),
+            )}
+            {item(t("rename"), "edit", onRename)}
+            {/* A session waiting for the owner (approval, question, plan) is
+                not put out of sight by hand: no Mark done. Reopen stays. */}
+            {(settled || sectionOf(session) !== "needs") &&
+              item(t(settled ? "unsettle" : "settle"), "check", () =>
+                handlers.onSettle(session.id, !settled),
+              )}
+            <div className="pop-sep" role="separator" />
+            {item(
+              t("archiveRow"),
+              "archive",
+              () => handlers.onArchive(session.id),
+              true,
+            )}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+// RenameDialog asks for a session's new title, the old one in the field:
+// Save or Enter saves, Cancel, Escape or a click beside it keeps the title.
+// An empty or unchanged title sends nothing.
+function RenameDialog({
+  title,
+  onSave,
+  onClose,
+}: {
+  title: string;
+  onSave: (title: string) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation("sidebar");
+  const [draft, setDraft] = useState(title);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const next = draft.trim();
+    onClose();
+    if (next !== "" && next !== title) onSave(next);
+  };
+  return createPortal(
+    <div
+      className="rn-scrim"
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <form
+        className="confirm rn-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("renameTitle")}
+        onSubmit={submit}
+        onKeyDown={(e) => {
+          if (e.key === "Tab") {
+            // aria-modal: Tab goes round the dialog, never to the page
+            // behind the scrim.
+            const all = [
+              ...e.currentTarget.querySelectorAll<HTMLElement>(
+                "input, button:not(:disabled)",
+              ),
+            ];
+            const edge = e.shiftKey ? all[0] : all[all.length - 1];
+            if (all.length > 0 && document.activeElement === edge) {
+              e.preventDefault();
+              (e.shiftKey ? all[all.length - 1] : all[0]).focus();
+            }
+            return;
+          }
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }}
+      >
+        <label className="rn-label">
+          <span>{t("renameLabel")}</span>
+          <input
+            className="input"
+            type="text"
+            autoComplete="off"
+            autoFocus
+            value={draft}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+        </label>
+        <div className="row-inline">
+          <button type="submit" className="btn sm primary">
+            {t("save")}
+          </button>
+          <button type="button" className="btn sm ghost" onClick={onClose}>
+            {t("cancel")}
+          </button>
+        </div>
+      </form>
+    </div>,
+    document.body,
   );
 }
 
@@ -162,7 +325,8 @@ function SessionRow({
   childCount = 0,
   handlers,
   actsOpen = false,
-  onToggleActs,
+  onOpenActs,
+  onRenameAsk,
   onHover,
   onLeave,
   describedBy,
@@ -176,7 +340,8 @@ function SessionRow({
   childCount?: number;
   handlers?: RowActionHandlers;
   actsOpen?: boolean;
-  onToggleActs?: (id: string) => void;
+  onOpenActs?: (id: string, open: boolean) => void;
+  onRenameAsk?: (id: string) => void;
   // The recap card: armed while the pointer or the focus rests on the row.
   onHover?: (s: SessionSummary, el: HTMLElement) => void;
   onLeave?: () => void;
@@ -189,7 +354,7 @@ function SessionRow({
   const scheduled = session.scheduled === true;
   const twoLine = inProject || child;
   const status = (
-    <span className="s-right">
+    <span className="s-right s-stat">
       <RowStatus session={session} />
     </span>
   );
@@ -322,11 +487,12 @@ function SessionRow({
         </span>
       </button>
       {handlers && (
-        <RowActions
+        <RowMenu
           session={session}
           handlers={handlers}
           open={actsOpen}
-          onToggle={() => onToggleActs?.(session.id)}
+          onOpen={(o) => onOpenActs?.(session.id, o)}
+          onRename={() => onRenameAsk?.(session.id)}
         />
       )}
     </div>
@@ -693,6 +859,7 @@ export function Sidebar({
   projectsError = null,
   onPin,
   onSettle,
+  onRename,
   onArchive,
 }: {
   sessions: SessionSummary[];
@@ -732,9 +899,10 @@ export function Sidebar({
   drawerOpen?: boolean;
   onCloseDrawer?: () => void;
   onOpenSettings?: () => void;
-  // A row's actions (all three, or none).
+  // A row's actions (all four, or none).
   onPin?: (id: string, pinned: boolean) => void;
   onSettle?: (id: string, settled: boolean) => void;
+  onRename?: (id: string, title: string) => void;
   onArchive?: (id: string) => void;
 }) {
   const { t } = useTranslation("sidebar");
@@ -757,8 +925,9 @@ export function Sidebar({
   const used = useMemo(() => lastUse(sessions), [sessions]);
   // The cut lists the owner expanded, keyed like the folds; not kept.
   const [more, setMore] = useState<Record<string, boolean>>({});
-  // The row whose actions its "more" button opened (no hover: touch).
+  // The row whose actions menu is open, the one whose title is asked for.
   const [actsFor, setActsFor] = useState<string | null>(null);
+  const [renameFor, setRenameFor] = useState<string | null>(null);
   const projectOf = new Map(projects.map((p) => [p.id, p]));
   const compact = rail && !narrow;
   const modal = narrow && drawerOpen;
@@ -953,10 +1122,11 @@ export function Sidebar({
     if (left.length > 0) left[Math.min(at, left.length - 1)].focus();
   });
 
-  // A row's actions, when all three are wired.
+  // A row's actions, when all four are wired.
   const handlers: RowActionHandlers | undefined =
-    onPin && onSettle && onArchive
+    onPin && onSettle && onRename && onArchive
       ? {
+          onRename,
           onPin: (id, on) => {
             acted(id);
             onPin(id, on);
@@ -971,8 +1141,21 @@ export function Sidebar({
           },
         }
       : undefined;
-  const toggleActs = (id: string) =>
-    setActsFor((cur) => (cur === id ? null : id));
+  const openActs = (id: string, open: boolean) =>
+    setActsFor((cur) => (open ? id : cur === id ? null : cur));
+  const renaming = sessions.find((x) => x.id === renameFor);
+  // A session archived or gone while its title is asked for: the dialog
+  // closes for good, and does not come back with it (an unarchive). Set
+  // while rendering, as drawerWas: an effect would render once more.
+  if (renameFor !== null && renaming === undefined) setRenameFor(null);
+  // The dialog gone, the focus goes back to its row's menu button.
+  const endRename = () => {
+    setRenameFor(null);
+    [...(aside.current?.querySelectorAll<HTMLElement>(".srow-wrap") ?? [])]
+      .find((w) => w.dataset.session === renameFor)
+      ?.querySelector<HTMLElement>(".row-menu-btn")
+      ?.focus();
+  };
   const sessionRow = (
     s: SessionSummary,
     over: { inProject?: boolean; child?: boolean; childCount?: number },
@@ -985,7 +1168,8 @@ export function Sidebar({
       onSelect={select}
       handlers={handlers}
       actsOpen={actsFor === s.id}
-      onToggleActs={toggleActs}
+      onOpenActs={openActs}
+      onRenameAsk={setRenameFor}
       // The row shows the title already: a card only for a recap.
       onHover={s.recap ? card.show : undefined}
       onLeave={card.hide}
@@ -1370,6 +1554,14 @@ export function Sidebar({
           />,
           document.body,
         )}
+      {renaming && onRename && (
+        <RenameDialog
+          key={renaming.id}
+          title={renaming.title}
+          onSave={(title) => onRename(renaming.id, title)}
+          onClose={endRename}
+        />
+      )}
       {card.card}
     </aside>
   );
