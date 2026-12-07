@@ -1143,7 +1143,7 @@ describe("App", () => {
     ).toHaveAttribute("aria-checked", "true");
   });
 
-  it("offers Preview left of the diff toggle, on phones in the More menu", async () => {
+  it("orders Preview, Plan, Terminal, Diff; on phones Preview is in the More menu", async () => {
     const previews = (url: string) =>
       url === "/api/sessions/s-done/previews"
         ? new Response(
@@ -1170,10 +1170,18 @@ describe("App", () => {
       name: `${en.preview.button}:5173`,
     });
     expect(button).toHaveAttribute("aria-haspopup", "menu");
-    const toggle = screen.getByRole("button", { name: en.shell.togglePanel });
-    expect(
-      button.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    const order = [
+      button,
+      screen.getByRole("button", { name: en.shell.togglePlan }),
+      screen.getByRole("button", { name: en.terminal.toggle }),
+      screen.getByRole("button", { name: en.shell.togglePanel }),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1].compareDocumentPosition(order[i]) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
     fireEvent.click(button);
     expect(
       screen.getByRole("menu", { name: en.preview.listLabel }),
