@@ -390,6 +390,15 @@
         "responses": { "204": { "description": "Removed." }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/sessions/{sessionId}/tasks/{taskId}/output": {
+      "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/TaskID" }],
+      "get": {
+        "tags": ["timeline"], "operationId": "readTaskOutput", "x-flow-area": "timeline",
+        "summary": "Read the output a background task wrote so far", "description": "Bytes of the task's output file, at most 65536 per read. A task id that is not one is invalid_request; a task without an output file is not_found. Never starts a stopped sandbox: there the answer is sandbox_unavailable. A sandbox whose flowd cannot read task output answers not_implemented.",
+        "parameters": [{ "name": "offset", "in": "query", "required": false, "description": "Read from this byte; without it the last 65536 bytes.", "schema": { "type": "integer", "format": "int64" } }],
+        "responses": { "200": { "description": "The bytes.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskOutput" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/sessions/{sessionId}/interrupt": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "post": {
@@ -627,6 +636,7 @@
       "SessionID": { "name": "sessionId", "in": "path", "required": true, "description": "Session id.", "schema": { "type": "string" } },
       "MessageID": { "name": "messageId", "in": "path", "required": true, "description": "Message id.", "schema": { "type": "string" } },
       "AttachmentID": { "name": "attachmentId", "in": "path", "required": true, "description": "Attachment id.", "schema": { "type": "string" } },
+      "TaskID": { "name": "taskId", "in": "path", "required": true, "description": "Background task id, the one its task rows carry.", "schema": { "type": "string" } },
       "RequestID": { "name": "requestId", "in": "path", "required": true, "description": "Permission, question or plan request id.", "schema": { "type": "string" } },
       "TerminalID": { "name": "terminalId", "in": "path", "required": true, "description": "Terminal id.", "schema": { "type": "string" } },
       "KeyID": { "name": "keyId", "in": "path", "required": true, "description": "API key id.", "schema": { "type": "string" } },
@@ -1119,7 +1129,7 @@
       },
       "SessionSummary": {
         "type": "object", "description": "What the sidebar shows of a session.",
-        "required": ["id", "projectId", "title", "provider", "model", "mode", "status", "unseen", "repos", "branch", "lastActivityAt", "createdAt"],
+        "required": ["id", "projectId", "title", "provider", "model", "mode", "status", "unseen", "repos", "branch", "backgroundTasks", "lastActivityAt", "createdAt"],
         "properties": {
           "id": { "type": "string" },
           "projectId": { "type": "string" },
@@ -1138,6 +1148,7 @@
           "branch": { "type": "string" },
           "gatePosition": { "type": "integer", "description": "Position in the check queue while status is queued." },
           "queued": { "type": "integer", "description": "Messages waiting in the session's queue." },
+          "backgroundTasks": { "type": "integer", "description": "Background tasks of the session that run now; 0 when none or unknown. Never negative." },
           "turnStartedAt": { "type": "string", "format": "date-time" },
           "lastSeq": { "type": "integer", "description": "The last seq of the session's log Flow has mirrored: what a mark as seen names while the log cannot be read (sandbox stopped)." },
           "lastActivityAt": { "type": "string", "format": "date-time" },
@@ -1288,6 +1299,16 @@
           "shells": { "type": "boolean", "description": "Stop only the user's bash-mode commands (shell.run) and their leftover background processes; a running turn and background tasks go on." },
           "runId": { "type": "string", "description": "Only with shells: stop only this bash-mode run (its command or its leftover background processes)." },
           "taskId": { "type": "string", "description": "Stop only this background task of the provider (a workflow, subagent or shell task; the task id its task rows carry) through the provider. Never together with background or shells: invalid_request." }
+        }
+      },
+      "TaskOutput": {
+        "type": "object", "description": "A slice of a background task's output file.",
+        "required": ["data", "offset", "size", "truncated"],
+        "properties": {
+          "data": { "type": "string", "description": "Base64 of the bytes read." },
+          "offset": { "type": "integer", "format": "int64", "description": "Byte offset of data's first byte." },
+          "size": { "type": "integer", "format": "int64", "description": "The file's size now." },
+          "truncated": { "type": "boolean", "description": "Bytes before offset were skipped." }
         }
       },
       "MessageAccepted": {

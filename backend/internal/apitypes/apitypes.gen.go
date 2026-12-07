@@ -821,8 +821,10 @@ type SessionSummary struct {
 	// Position in the check queue while status is queued.
 	GatePosition int `json:"gatePosition,omitempty"`
 	// Messages waiting in the session's queue.
-	Queued        int        `json:"queued,omitempty"`
-	TurnStartedAt *time.Time `json:"turnStartedAt,omitempty"`
+	Queued int `json:"queued,omitempty"`
+	// Background tasks of the session that run now; 0 when none or unknown. Never negative.
+	BackgroundTasks int        `json:"backgroundTasks"`
+	TurnStartedAt   *time.Time `json:"turnStartedAt,omitempty"`
 	// The last seq of the session's log Flow has mirrored: what a mark as seen names while the log cannot be read
 	// (sandbox stopped).
 	LastSeq        int       `json:"lastSeq,omitempty"`
@@ -1055,6 +1057,18 @@ type InterruptRequest struct {
 	// Stop only this background task of the provider (a workflow, subagent or shell task; the task id its task rows
 	// carry) through the provider. Never together with background or shells: invalid_request.
 	TaskID string `json:"taskId,omitempty"`
+}
+
+// TaskOutput: A slice of a background task's output file.
+type TaskOutput struct {
+	// Base64 of the bytes read.
+	Data string `json:"data"`
+	// Byte offset of data's first byte.
+	Offset int64 `json:"offset"`
+	// The file's size now.
+	Size int64 `json:"size"`
+	// Bytes before offset were skipped.
+	Truncated bool `json:"truncated"`
 }
 
 // MessageAccepted is part of the contract.

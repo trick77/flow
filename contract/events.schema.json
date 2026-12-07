@@ -14,6 +14,7 @@
         { "kind": "session.resumed", "payload": "SessionResumed" },
         { "kind": "session.settings", "payload": "SessionSettings" },
         { "kind": "session.status", "payload": "SessionStatusChanged" },
+        { "kind": "session.background", "payload": "SessionBackground" },
         { "kind": "session.reported", "payload": "SessionReported" },
         { "kind": "message.user", "payload": "UserMessage" },
         { "kind": "message.queued", "payload": "MessageQueued" },
@@ -181,6 +182,12 @@
       "type": "object",
       "required": ["status"],
       "properties": { "status": { "$ref": "#/$defs/SessionStatus" } }
+    },
+    "SessionBackground": {
+      "type": "object",
+      "description": "How many background tasks of the session run now (background, not ambient, no end yet). The host writes it whenever the number changes, and 0 when it can no longer know (recover, resume, lost turn, provider process gone).",
+      "required": ["count"],
+      "properties": { "count": { "type": "integer", "description": "Never negative." } }
     },
     "ReportOutcome": { "type": "string", "enum": ["done", "failed", "needs_user"] },
     "SessionReported": {

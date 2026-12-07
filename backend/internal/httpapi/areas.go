@@ -80,6 +80,7 @@ type Timeline interface {
 	ReadAttachment(w http.ResponseWriter, r *http.Request)
 	SendQueuedNow(w http.ResponseWriter, r *http.Request)
 	RemoveQueued(w http.ResponseWriter, r *http.Request)
+	ReadTaskOutput(w http.ResponseWriter, r *http.Request)
 	InterruptTurn(w http.ResponseWriter, r *http.Request)
 	ReplyPermission(w http.ResponseWriter, r *http.Request)
 	ProvideSecret(w http.ResponseWriter, r *http.Request)
@@ -312,6 +313,9 @@ func (n NotImplemented) SendQueuedNow(w http.ResponseWriter, _ *http.Request) { 
 
 // RemoveQueued answers not_implemented.
 func (n NotImplemented) RemoveQueued(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ReadTaskOutput answers not_implemented.
+func (n NotImplemented) ReadTaskOutput(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // InterruptTurn answers not_implemented.
 func (n NotImplemented) InterruptTurn(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
