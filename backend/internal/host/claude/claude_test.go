@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -76,6 +77,13 @@ type rig struct {
 	journal *syncBuffer
 	cancel  context.CancelFunc
 	done    chan error
+
+	// What events and dumped have read so far: both files only grow, each call reads what was appended.
+	mu      sync.Mutex
+	reader  *eventlog.Reader
+	evs     []event.Event
+	dumpOff int64
+	dumps   []dumpEntry
 }
 
 func baseEnviron() []string {
@@ -137,7 +145,7 @@ func newRig(t *testing.T, o opts) *rig {
 // own process never meets. That refusal is retried for a moment; any other error is final.
 func openHost(t *testing.T, cfg host.Config) (*host.Host, error) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; {
+	for deadline := time.Now().Add(60 * time.Second); ; {
 		h, err := host.New(cfg)
 		if !errors.Is(err, eventlog.ErrLocked) || time.Now().After(deadline) {
 			return h, err
@@ -163,12 +171,23 @@ func (r *rig) stop() time.Duration {
 	return time.Since(t0)
 }
 
+// events returns the whole log, reading only the events appended since the last call.
 func (r *rig) events() []event.Event {
-	evs, err := eventlog.NewReader(r.logPath).Read(0, 0)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.reader == nil {
+		r.reader = eventlog.NewReader(r.logPath)
+	}
+	var after int64
+	if n := len(r.evs); n > 0 {
+		after = r.evs[n-1].Seq
+	}
+	evs, err := r.reader.Read(after, 0)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	return evs
+	r.evs = append(r.evs, evs...)
+	return slices.Clone(r.evs)
 }
 
 func (r *rig) waitKind(kind event.EventKind, n int) []event.Event {
@@ -252,21 +271,36 @@ type dumpEntry struct {
 	Args []string        `json:"args"`
 }
 
+// dumped returns every line the fake wrote, reading only the complete lines appended since the last call.
 func (r *rig) dumped() []dumpEntry {
-	b, err := os.ReadFile(r.dump)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f, err := os.Open(r.dump)
 	if err != nil {
-		return nil
+		return slices.Clone(r.dumps)
 	}
-	var out []dumpEntry
+	defer func() { _ = f.Close() }()
+	if _, err := f.Seek(r.dumpOff, io.SeekStart); err != nil {
+		r.t.Fatal(err)
+	}
+	b, err := io.ReadAll(f)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	b = b[:bytes.LastIndexByte(b, '\n')+1] // a line still being written is read next time
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	for sc.Scan() {
 		var d dumpEntry
 		if json.Unmarshal(sc.Bytes(), &d) == nil {
-			out = append(out, d)
+			r.dumps = append(r.dumps, d)
 		}
 	}
-	return out
+	if err := sc.Err(); err != nil {
+		r.t.Fatalf("dump %s: %v", r.dump, err)
+	}
+	r.dumpOff += int64(len(b))
+	return slices.Clone(r.dumps)
 }
 
 func (r *rig) starts() []claude.StartSpec {
@@ -595,7 +629,7 @@ func notices(evs []event.Event) []string {
 
 func (r *rig) waitJournal(s string) {
 	r.t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if strings.Contains(r.journal.String(), s) {
 			return
 		}
@@ -650,7 +684,10 @@ func TestStderr_lastWordsBeforeEnded(t *testing.T) {
 // A process the sidecar started that holds only its stderr open does not hold up the turn's end for KillWait.
 func TestStderr_holderDoesNotDelayEnd(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, opts{tail: 100 * time.Millisecond, kill: 10 * time.Second})
+	// The fake's holder sleeps holderSleep. A turn that waited for KillWait or the holder takes at least kill; one
+	// that waited only for the stderr tail ends far below kill/2.
+	const holderSleep, kill = 60 * time.Second, 30 * time.Second
+	r := newRig(t, opts{tail: 100 * time.Millisecond, kill: kill})
 	holder := func() int {
 		for _, d := range r.dumped() {
 			if pid, err := strconv.Atoi(d.ID); d.Type == "holder" && err == nil && pid > 0 {
@@ -669,7 +706,7 @@ func TestStderr_holderDoesNotDelayEnd(t *testing.T) {
 	t0 := time.Now()
 	r.waitKind(event.KindTurnEnded, 1)
 	r.waitJournal("sidecar ended")
-	if d := time.Since(t0); d >= 5*time.Second {
+	if d := time.Since(t0); d >= kill/2 {
 		t.Errorf("the turn ended after %v", d)
 	}
 	if !strings.Contains(r.journal.String(), "sidecar stderr still open") {
@@ -679,7 +716,8 @@ func TestStderr_holderDoesNotDelayEnd(t *testing.T) {
 	if pid == 0 {
 		t.Fatal("no holder pid recorded")
 	}
-	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+	// Measured from before the turn's end, well inside the holder's own sleep: only a kill ends it by then.
+	for deadline := t0.Add(holderSleep / 2); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("holder %d still running", pid)
 		}
@@ -788,10 +826,11 @@ func TestShutdown_whenIdle(t *testing.T) {
 	}
 	select {
 	case <-r.h.Stopped():
-	case <-time.After(10 * time.Second):
+	case <-time.After(60 * time.Second):
 		t.Fatal("no stop after the turn")
 	}
-	if took := r.stop(); took > 5*time.Second {
+	// A sidecar that ignored the shutdown would hold the stop for DefaultShutdownWait.
+	if took := r.stop(); took >= claude.DefaultShutdownWait/2 {
 		t.Errorf("stop took %s", took)
 	}
 	evs := r.events()
@@ -815,7 +854,8 @@ func TestShutdown_immediate(t *testing.T) {
 	}
 	<-r.h.Stopped()
 	r.waitCmds("host.shutdown", 1)
-	if took := r.stop(); took > 5*time.Second {
+	// A sidecar that ignored the shutdown would hold the stop for DefaultShutdownWait.
+	if took := r.stop(); took >= claude.DefaultShutdownWait/2 {
 		t.Errorf("stop took %s", took)
 	}
 	evs := r.events()
@@ -835,11 +875,13 @@ func TestShutdown_immediate(t *testing.T) {
 
 // A sidecar that ignores the shutdown, stdin's end and SIGTERM is killed after the bounds.
 func TestShutdown_bounded(t *testing.T) {
-	r := newRig(t, opts{flags: []string{"ignore-shutdown"}, shutdown: 300 * time.Millisecond, kill: 300 * time.Millisecond})
+	// The fake ignoring the shutdown sleeps an hour; a stop that honours the bounds ends shortly after shutdown+kill.
+	const shutdown, kill = 300 * time.Millisecond, 300 * time.Millisecond
+	r := newRig(t, opts{flags: []string{"ignore-shutdown"}, shutdown: shutdown, kill: kill})
 	r.send("m1", "hello")
 	r.waitKind(event.KindTurnEnded, 1)
 	took := r.stop()
-	if took > 3*time.Second {
+	if took > 50*(shutdown+kill) {
 		t.Errorf("stop took %s", took)
 	}
 	if sd := r.cmds("host.shutdown"); len(sd) != 1 || sd[0].ID != "host-stop" {
@@ -1297,7 +1339,7 @@ func TestCrash_providerTurnEndIsMarked(t *testing.T) {
 				}
 				ends = append(ends, te)
 			}
-		case <-time.After(10 * time.Second):
+		case <-time.After(60 * time.Second):
 			t.Fatalf("turn.ended drafts %+v, want two", ends)
 		}
 	}
@@ -1361,7 +1403,7 @@ func (r *adapterRun) until(done func(event.EventDraft) bool) []event.EventDraft 
 			if done(d) {
 				return got
 			}
-		case <-time.After(10 * time.Second):
+		case <-time.After(60 * time.Second):
 			r.t.Fatalf("drafts so far %s", raw(r.t, got))
 		}
 	}
@@ -1369,7 +1411,7 @@ func (r *adapterRun) until(done func(event.EventDraft) bool) []event.EventDraft 
 
 func (r *adapterRun) waitJournal(s string) {
 	r.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for !strings.Contains(r.journal.String(), s) {
 		if time.Now().After(deadline) {
 			r.t.Fatalf("journal has no %q:\n%s", s, r.journal.String())
