@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/sse"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
@@ -244,7 +245,7 @@ func (r *rig) post(t *testing.T, path, body string) int {
 
 func TestStream_catchUpReplyAndRedial(t *testing.T) {
 	r := newRig(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), waittest.HangGuard)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", r.srv.URL+"/s/"+r.id+"/events", nil)
 	req.Header.Set("Last-Event-ID", "1")
@@ -485,7 +486,7 @@ func TestStream_stoppedSandboxBacksOffAndWakesOnAChange(t *testing.T) {
 	r := newRig(t)
 	r.api.MaxRetry = time.Minute
 	_, warms0 := r.sb.set(true)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), waittest.HangGuard)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", r.srv.URL+"/s/"+r.id+"/events", nil)
 	resp, err := http.DefaultClient.Do(req)
@@ -519,7 +520,7 @@ func TestStream_stoppedSandboxBacksOffAndWakesOnAChange(t *testing.T) {
 		if f.Event != "flow" {
 			t.Errorf("frame %+v", f)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the start of the sandbox did not wake the stream")
 	}
 }
@@ -590,7 +591,7 @@ func TestSendMessage_queuedComesFromTheHost(t *testing.T) {
 
 func TestAppEvents(t *testing.T) {
 	r := newRig(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), waittest.HangGuard)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", r.srv.URL+"/events", nil)
 	resp, err := http.DefaultClient.Do(req)
@@ -598,12 +599,8 @@ func TestAppEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	go func() {
-		for ctx.Err() == nil && r.hub.Len() == 0 {
-			time.Sleep(time.Millisecond)
-		}
-		r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSessionUpdated, SessionID: r.id})
-	}()
+	waittest.For(t, "the stream subscribed", func() bool { return r.hub.Len() > 0 })
+	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSessionUpdated, SessionID: r.id})
 	var got ssewire.Frame
 	_ = ssewire.Parse(resp.Body, func(f ssewire.Frame) bool { got = f; return false })
 	if got.Event != "app" || !strings.Contains(got.Data, r.id) {
@@ -655,12 +652,10 @@ func TestReadSessionLog_redactedViaToken(t *testing.T) {
 		return w.Body.String()
 	}
 	var cookie string
-	for deadline := time.Now().Add(5 * time.Second); ; {
-		if cookie = read(t.Context()); strings.Contains(cookie, "ghp_AbC123xyz") || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waittest.For(t, "the token in the log", func() bool {
+		cookie = read(t.Context())
+		return strings.Contains(cookie, "ghp_AbC123xyz")
+	})
 	if !strings.Contains(cookie, "use ghp_AbC123xyz please") {
 		t.Fatalf("via cookie: %s", cookie)
 	}
@@ -1040,19 +1035,32 @@ func TestStream_droppedLogEnds(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		rctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		dialled := func() int {
+			r.fake.mu.Lock()
+			defer r.fake.mu.Unlock()
+			return len(r.fake.dials)
+		}
+		rctx, cancel := context.WithCancel(waittest.Context(t))
 		req, _ := http.NewRequestWithContext(rctx, "GET", r.srv.URL+"/s/"+r.id+"/events", nil)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			cancel()
 			t.Fatal(err)
 		}
-		_, err = io.Copy(io.Discard, resp.Body)
+		copied := make(chan error, 1)
+		go func() {
+			_, err := io.Copy(io.Discard, resp.Body)
+			copied <- err
+		}()
+		if !archived {
+			// A live session's stream dials again: the client leaves once it did.
+			waittest.For(t, "the stream dialling again", func() bool { return dialled() >= 2 })
+			cancel()
+		}
+		err = waittest.Recv(t, "the stream's end", copied)
 		_ = resp.Body.Close()
 		cancel()
-		r.fake.mu.Lock()
-		dials := len(r.fake.dials)
-		r.fake.mu.Unlock()
+		dials := dialled()
 		if archived && (err != nil || dials != 1) {
 			t.Errorf("archived: stream ended with %v after %d dials, want EOF after one", err, dials)
 		}

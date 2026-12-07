@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -184,7 +186,7 @@ func TestReader_seeksAndFollows(t *testing.T) {
 		t.Fatalf("read after 590: %d from %d", len(got), got[0].Seq)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waittest.HangGuard)
 	defer cancel()
 	wake := make(chan struct{}, 1)
 	var seen []int64
@@ -195,7 +197,6 @@ func TestReader_seeksAndFollows(t *testing.T) {
 			return e.Seq < 602
 		}, nil)
 	}()
-	time.Sleep(50 * time.Millisecond)
 	_, _ = w.Append(ev(t, event.KindSessionStatus, event.SessionStatusChanged{Status: "done"}))
 	wake <- struct{}{}
 	_, _ = w.Append(ev(t, event.KindSessionStatus, event.SessionStatusChanged{Status: "done"}))
@@ -223,7 +224,7 @@ func TestFollow_waitsForTheFileAndStopsWithTheContext(t *testing.T) {
 		if l != 0 {
 			t.Errorf("caughtUp(%d) on an absent log, want 0", l)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no caughtUp while the log is absent")
 	}
 	w, _, _ := Open(path)
@@ -234,7 +235,7 @@ func TestFollow_waitsForTheFileAndStopsWithTheContext(t *testing.T) {
 		if s != 1 {
 			t.Errorf("seq %d", s)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no event from a file created after Follow started")
 	}
 	// The first read of the file that appeared reaches its end too: no second caughtUp.
@@ -275,7 +276,7 @@ func TestReader_failedRead(t *testing.T) {
 		if !errors.Is(err, errRead) {
 			t.Errorf("Follow after failed reads in a row: %v, want a read error", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("Follow kept retrying a read that always fails")
 	}
 }
@@ -344,7 +345,7 @@ func TestFollow_caughtUpOnceAtTheEnd(t *testing.T) {
 		select {
 		case s := <-got:
 			return s
-		case <-time.After(3 * time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Fatal("Follow yielded nothing")
 			return ""
 		}
@@ -384,7 +385,7 @@ func TestFollow_caughtUpOnceAtTheEnd(t *testing.T) {
 		if l != 7 {
 			t.Errorf("caughtUp(%d) at the end, want 7", l)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no caughtUp from a follow at the end of the log")
 	}
 	cancel()

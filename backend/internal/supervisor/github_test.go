@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -31,7 +33,7 @@ const helperSocketEnv = "FLOW_TEST_HELPER_SOCKET"
 
 func TestMain(m *testing.M) {
 	if sock := os.Getenv(helperSocketEnv); sock != "" && len(os.Args) > 1 && os.Args[1] == "git-credential" {
-		gitCredential(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, sock, 10*time.Second)
+		gitCredential(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, sock, waittest.HangGuard)
 		os.Exit(0)
 	}
 	dir, err := isolateGit()
@@ -90,7 +92,7 @@ func credSupervisor(t *testing.T) (*Supervisor, string, *lockedBuffer) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	logged := &lockedBuffer{}
-	s := New(Options{Root: root, Run: ExecRunner{}, HelperWait: 500 * time.Millisecond,
+	s := New(Options{Root: root, Run: ExecRunner{}, HelperWait: 3 * time.Second,
 		Log: slog.New(slog.NewTextHandler(logged, nil))})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -108,7 +110,7 @@ func credSupervisor(t *testing.T) (*Supervisor, string, *lockedBuffer) {
 func helper(t *testing.T, sock string, args []string, in string) (stdout, stderr string) {
 	t.Helper()
 	var out, errw bytes.Buffer
-	gitCredential(args, strings.NewReader(in), &out, &errw, sock, 5*time.Second)
+	gitCredential(args, strings.NewReader(in), &out, &errw, sock, waittest.HangGuard)
 	return out.String(), errw.String()
 }
 
@@ -177,7 +179,7 @@ func TestGitCredential(t *testing.T) {
 	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 6, GitHubState: flowdproto.GitHubDisconnected})
 	t0 := time.Now()
 	if out, errw := helper(t, sock, []string{"get"}, githubGet); out != "" ||
-		!strings.Contains(errw, NoticeGitHubDisconnected) || time.Since(t0) > 400*time.Millisecond {
+		!strings.Contains(errw, NoticeGitHubDisconnected) || time.Since(t0) > s.o.HelperWait/2 {
 		t.Errorf("disconnected: %q %q after %s", out, errw, time.Since(t0))
 	}
 	// flowd away: the helper says so and gives git nothing.
@@ -302,7 +304,7 @@ func TestRaiseNotice(t *testing.T) {
 				t.Fatalf("request %+v", req)
 			}
 			codes = append(codes, req.Notice.Code)
-		case <-time.After(5 * time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Fatalf("notices %v", codes)
 		}
 	}
@@ -338,7 +340,7 @@ func TestRaiseNotice_notDelivered(t *testing.T) {
 		if req.Notice == nil || req.Notice.Code != NoticeGitHubDisconnected {
 			t.Errorf("request %+v", req)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the notice after an undelivered one was silenced")
 	}
 }

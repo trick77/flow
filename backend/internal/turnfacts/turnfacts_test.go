@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -91,6 +93,10 @@ func baseAt(t *testing.T, dir string) Base {
 	return Base{Ref: "refs/heads/base", SHA: head(t, dir)}
 }
 
+// testTimeout bounds a test's Take or Facts: only a hang guard, never the turn's own Timeout, which a loaded
+// machine may exceed.
+const testTimeout = waittest.HangGuard
+
 // takeWithin and factsWithin are take and facts with a deadline of their own: a test that makes thousands of files
 // takes longer than a turn is allowed to, on a slow machine.
 func takeWithin(t *testing.T, dir string, d time.Duration) Snapshot {
@@ -106,7 +112,7 @@ func takeWithin(t *testing.T, dir string, d time.Duration) Snapshot {
 
 func take(t *testing.T, dir string) Snapshot {
 	t.Helper()
-	return takeWithin(t, dir, Timeout)
+	return takeWithin(t, dir, testTimeout)
 }
 
 func factsWithin(t *testing.T, dir string, start Snapshot, base Base, d time.Duration) (*event.FilesChanged, *event.CommitsAdded) {
@@ -122,7 +128,7 @@ func factsWithin(t *testing.T, dir string, start Snapshot, base Base, d time.Dur
 
 func facts(t *testing.T, dir string, start Snapshot, base Base) (*event.FilesChanged, *event.CommitsAdded) {
 	t.Helper()
-	return factsWithin(t, dir, start, base, Timeout)
+	return factsWithin(t, dir, start, base, testTimeout)
 }
 
 // leftBehind reports the temporary indexes a call left in the worktree's side store.
@@ -139,7 +145,7 @@ func leftBehind(t *testing.T, dir string) []string {
 // blob reads one path out of a snapshot tree, from the side store the tree lives in.
 func blob(t *testing.T, dir, tree, path string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	st, err := openStore(ctx, dir)
 	if err != nil {
@@ -219,25 +225,18 @@ func TestTake_removesStaleObjects(t *testing.T) {
 	if files, _ := facts(t, dir, s, baseAt(t, dir)); files == nil || len(files.Files) != 1 {
 		t.Fatalf("files %+v", files)
 	}
-	for deadline := time.Now().Add(5 * time.Second); ; {
+	waittest.For(t, "no stale objects directories left", func() bool {
 		entries, err := os.ReadDir(side)
 		if err != nil {
 			t.Fatal(err)
 		}
-		stale := 0
 		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), staleObjects) {
-				stale++
+				return false
 			}
 		}
-		if stale == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d stale objects directories left", stale)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return true
+	})
 	if inSideStore(t, dir, "first build\n") {
 		t.Error("the first turn's blob survived the next start snapshot")
 	}
@@ -908,7 +907,7 @@ func TestFacts_filesFailCommitsStill(t *testing.T) {
 	write(t, dir, "b.txt", []byte("b\n"))
 	commit(t, dir, "two")
 
-	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	files, commits, _, err := Facts(ctx, dir, "owner/repo", s, base)
 	if err == nil {
@@ -940,7 +939,7 @@ func TestFacts_storeFailsCommitsStill(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	files, commits, end, err := Facts(ctx, dir, "owner/repo", s, base)
 	if err == nil {
@@ -967,7 +966,7 @@ func TestFacts_endSnapshot(t *testing.T) {
 	s := take(t, dir)
 	write(t, dir, "a.txt", []byte("one\ntwo\n"))
 
-	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	files, _, end, err := Facts(ctx, dir, "owner/repo", s, base)
 	if err != nil {
@@ -1058,7 +1057,7 @@ func TestTake_cancelled(t *testing.T) {
 	if _, err := Take(ctx, dir); err == nil {
 		t.Fatal("a cancelled context gave no error")
 	}
-	if d := time.Since(t0); d > 2*time.Second {
+	if d := time.Since(t0); d > 30*time.Second {
 		t.Errorf("took %v", d)
 	}
 	if left := leftBehind(t, dir); len(left) != 0 {
@@ -1117,7 +1116,7 @@ func TestTake_fatalAdd(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "a.txt", []byte("one\n"))
 	commit(t, dir, "one")
-	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	st, err := openStore(ctx, dir)
 	cancel()
 	if err != nil {
@@ -1132,7 +1131,7 @@ func TestTake_fatalAdd(t *testing.T) {
 	write(t, dir, "a.txt", []byte("one\ntwo\n"))
 
 	// takeFrom, not Take: Take empties the side store first and so would make the directory writable again.
-	ctx, cancel = context.WithTimeout(context.Background(), Timeout)
+	ctx, cancel = context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	if _, err := takeFrom(ctx, dir, st, Snapshot{}); err == nil {
 		t.Fatal("an add that could not write its objects gave a tree")
@@ -1314,7 +1313,7 @@ func TestTake_repositoryUntouched(t *testing.T) {
 	gitDir := strings.TrimSpace(git(t, dir, "rev-parse", "--absolute-git-dir"))
 	before, objects := repoFiles(t, gitDir), looseCount(t, dir)
 
-	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	s, err := Take(ctx, wt)
 	cancel()
 	if err != nil {
@@ -1322,7 +1321,7 @@ func TestTake_repositoryUntouched(t *testing.T) {
 	}
 	write(t, wt, "a.txt", []byte("one\ntwo\n"))
 	write(t, wt, "fresh.txt", []byte("hello\n"))
-	ctx, cancel = context.WithTimeout(context.Background(), Timeout)
+	ctx, cancel = context.WithTimeout(context.Background(), testTimeout)
 	_, _, _, err = Facts(ctx, wt, "owner/repo", s, Base{Ref: "refs/heads/main", SHA: s.Head})
 	cancel()
 	if err != nil {

@@ -8,7 +8,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -280,11 +281,7 @@ func holdingFlowd(t *testing.T) (path string, got, closed <-chan struct{}) {
 
 func waitFor(t *testing.T, what string, ch <-chan struct{}) {
 	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(5 * time.Second):
-		t.Fatal(what)
-	}
+	waittest.Done(t, what, ch)
 }
 
 // A cancelled call closes its connection to flowd at once and writes no result.

@@ -8,7 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/webpush"
 )
@@ -55,7 +56,7 @@ func TestNotify_inOrder(t *testing.T) {
 	f.svc.Notify(Note{Kind: KindTurnDone, Title: "second", Tag: "session-s1"})
 	<-h.entered
 	close(h.release)
-	if !f.svc.Wait(5 * time.Second) {
+	if !f.svc.Wait(waittest.HangGuard) {
 		t.Fatal("the sends did not end")
 	}
 	if want := []string{"first", "first", "second", "second"}; !slices.Equal(h.titles, want) {
@@ -73,7 +74,7 @@ func TestNotify_queueFull(t *testing.T) {
 		f.svc.Notify(Note{Kind: KindTurnDone, Title: fmt.Sprint(i)})
 	}
 	close(h.release)
-	if !f.svc.Wait(5 * time.Second) {
+	if !f.svc.Wait(waittest.HangGuard) {
 		t.Fatal("the sends did not end")
 	}
 	want := []string{"busy", "busy"}

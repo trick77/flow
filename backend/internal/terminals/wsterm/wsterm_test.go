@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -99,7 +100,7 @@ func serve(t *testing.T, tc flowdproto.TerminalConn) *httptest.Server {
 
 func dial(t *testing.T, srv *httptest.Server, path string) *Conn {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waittest.HangGuard)
 	defer cancel()
 	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+path, nil)
 	if err != nil {
@@ -134,7 +135,11 @@ func TestBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = c.Resize(0, 30) // ignored on the far side
-	time.Sleep(60 * time.Millisecond)
+	waittest.For(t, "the resize on the far side", func() bool {
+		pt.mu.Lock()
+		defer pt.mu.Unlock()
+		return len(pt.sizes) == 1
+	})
 	pt.mu.Lock()
 	sizes := pt.sizes
 	pt.mu.Unlock()
@@ -171,19 +176,11 @@ func TestBridgeEnds(t *testing.T) {
 	pt3 := newPipeTerm()
 	c3 := dial(t, serve(t, pt3), "/")
 	_ = c3.Close()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waittest.For(t, "the terminal detached", func() bool {
 		pt3.mu.Lock()
-		closed := pt3.closed
-		pt3.mu.Unlock()
-		if closed {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("terminal not detached")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		defer pt3.mu.Unlock()
+		return pt3.closed
+	})
 	if _, err := c3.Write([]byte("x")); err == nil {
 		t.Fatal("write after close")
 	}

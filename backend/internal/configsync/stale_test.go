@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/profile"
 )
@@ -39,19 +41,11 @@ func (r *rig) clock() *clock {
 // waitIdle waits until no sync runs (a Start's run ended).
 func (r *rig) waitIdle(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waittest.For(t, "no sync running", func() bool {
 		r.svc.mu.Lock()
-		idle := r.svc.running == nil && r.svc.follow == nil
-		r.svc.mu.Unlock()
-		if idle {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("a sync still runs")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+		defer r.svc.mu.Unlock()
+		return r.svc.running == nil && r.svc.follow == nil
+	})
 }
 
 const window = 5 * time.Minute
@@ -239,7 +233,7 @@ func TestSyncStale_forgetFreshWithoutTheMutex(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Error("ForgetFresh waited for the mutex")
 	}
 	r.svc.mu.Unlock()

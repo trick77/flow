@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
@@ -28,7 +30,7 @@ func TestQueueKeepsEveryCommandInPusherOrder(t *testing.T) {
 	}
 	total := pushers * per
 	got := make([]event.Command, 0, total)
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waittest.HangGuard)
 	for len(got) < total {
 		got = append(got, q.Take()...)
 		if len(got) >= total {
@@ -102,7 +104,7 @@ func TestPushNeverBlocksWithoutAWaiter(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("Push blocked with nobody reading Wake")
 	}
 	if got := q.Take(); len(got) != 1000 {

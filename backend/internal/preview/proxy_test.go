@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -432,7 +433,7 @@ func TestProxy_upgradeHeadAfterHijack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(waittest.HangGuard))
 	ck := r.s.cookies.Issue(hostA)
 	_, _ = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+hostA+"\r\nConnection: Upgrade\r\nUpgrade: x-test\r\n"+
 		"Cookie: "+ck.Name+"="+ck.Value+"\r\n\r\n")
@@ -504,7 +505,7 @@ func TestProxy_upgradeHeadTooLong(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(waittest.HangGuard))
 	ck := r.s.cookies.Issue(hostA)
 	_, _ = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+hostA+"\r\nConnection: Upgrade\r\nUpgrade: x-test\r\n"+
 		"Cookie: "+ck.Name+"="+ck.Value+"\r\n\r\n")
@@ -615,7 +616,7 @@ func TestProxy_webSocket(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}}}
 	ck := r.s.cookies.Issue(hostA)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), waittest.HangGuard)
 	defer cancel()
 	c, res, err := websocket.Dial(ctx, "ws://"+hostA+"/hmr", &websocket.DialOptions{HTTPClient: client,
 		HTTPHeader: http.Header{"Cookie": {ck.Name + "=" + ck.Value}}})
@@ -638,11 +639,10 @@ func TestProxy_webSocket(t *testing.T) {
 	// The upgrade is logged as the 101 it was once the socket ends, not as a 200.
 	_ = c.Close(websocket.StatusNormalClosure, "")
 	var got []previewRequest
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if _, got = r.s.requests(idA, 0, 0, false); len(got) > 0 {
-			break
-		}
-	}
+	waittest.For(t, "the upgrade recorded", func() bool {
+		_, got = r.s.requests(idA, 0, 0, false)
+		return len(got) > 0
+	})
 	if len(got) != 1 || got[0].path != "/hmr" || got[0].status != http.StatusSwitchingProtocols {
 		t.Errorf("recorded %+v", got)
 	}

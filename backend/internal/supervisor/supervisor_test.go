@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdclient"
@@ -106,7 +108,7 @@ func (u *procUnits) Start(_ context.Context, unit string, argv, props []string) 
 		// A host here shares the test process's descriptors: a command a parallel test forks holds the previous
 		// host's event log (and its lock) from fork to exec, which a host in its own process never meets. That
 		// refusal is retried for a moment; any other end of the host is final.
-		for deadline := time.Now().Add(5 * time.Second); ; {
+		for deadline := time.Now().Add(waittest.HangGuard); ; {
 			err := host.Run(ctx, argv[2:], "test", slog.New(slog.DiscardHandler))
 			if !errors.Is(err, eventlog.ErrLocked) || ctx.Err() != nil || time.Now().After(deadline) {
 				break
@@ -306,7 +308,7 @@ func command(t *testing.T, id string, kind event.CommandKind, payload any) event
 // collect follows the stream from after until an event matches stop, returning everything seen.
 func collect(t *testing.T, api flowdproto.API, after int64, stop func(event.Event) bool) []event.Event {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waittest.HangGuard)
 	defer cancel()
 	var out []event.Event
 	for e, err := range api.Events(ctx, "s1", after) {
@@ -583,12 +585,12 @@ func TestCommand_stuckHostEndsWithTheRequest(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("command to a stuck host: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("Command outlived its request")
 	}
 	select {
 	case <-closed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Error("the connection to the stuck host stayed open")
 	}
 }
@@ -1274,11 +1276,12 @@ func TestRun_servesUntilStopped(t *testing.T) {
 	_ = os.WriteFile(cfg, []byte(`{"token":"tok","sandbox":"sb","listen":"127.0.0.1:0"}`), 0o600)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	logged := &lockedBuffer{}
 	go func() {
-		done <- run(ctx, slog.New(slog.DiscardHandler), "1.2.3", cfg, &Options{Root: dir, Units: newUnits(),
-			Run: ExecRunner{}})
+		done <- run(ctx, slog.New(slog.NewTextHandler(logged, nil)), "1.2.3", cfg, &Options{Root: dir,
+			Units: newUnits(), Run: ExecRunner{}})
 	}()
-	time.Sleep(100 * time.Millisecond)
+	waittest.For(t, "flowd listening", func() bool { return strings.Contains(logged.String(), "flowd listening") })
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)

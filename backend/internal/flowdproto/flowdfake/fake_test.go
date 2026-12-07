@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -550,7 +552,7 @@ func TestEventsFollowsAndStops(t *testing.T) {
 		if c, ok := p.(*event.StreamCaughtUp); e.Kind != event.KindStreamCaughtUp || !ok || c.Seq != 2 || e.Seq != 0 {
 			t.Errorf("first event = %+v, want stream.caught_up at 2", e)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no caught up")
 	}
 	send(t, f, cmd(t, "s", event.CmdSettingsSet, event.SettingsSet{Model: "x"}))
@@ -559,7 +561,7 @@ func TestEventsFollowsAndStops(t *testing.T) {
 		if e.Seq != 3 || e.Kind != event.KindSessionSettings {
 			t.Errorf("first followed event = %+v", e)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no live event")
 	}
 	cancel()
@@ -574,7 +576,7 @@ func TestEventsFollowsAndStops(t *testing.T) {
 
 func TestControl(t *testing.T) {
 	f := New()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waittest.HangGuard)
 	defer cancel()
 	reply := make(chan flowdproto.ControlReply, 1)
 	go func() {

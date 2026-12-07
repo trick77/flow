@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/sse"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/config"
@@ -216,7 +217,7 @@ func TestSandboxChanged(t *testing.T) {
 			e.Sandbox.State != apitypes.SandboxStateWarm {
 			t.Errorf("event %+v", e)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no event")
 	}
 	select {
@@ -456,7 +457,7 @@ func TestAttachNotes_setupHookDoesNotWait(t *testing.T) {
 	go func() { m.SetupFailed("slow", projects.Repo{FullName: "dev/alpha"}); close(returned) }()
 	select {
 	case <-returned:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the hook waited for the lookup")
 	}
 	close(ps.gate)

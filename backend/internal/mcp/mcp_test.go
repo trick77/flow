@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 )
 
 type reply struct {
@@ -450,7 +452,7 @@ func (p *piped) end(t *testing.T) {
 		if err != nil {
 			t.Errorf("serve: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("serve did not return after the input ended")
 	}
 	if p.lines.Scan() {
@@ -498,7 +500,7 @@ func TestCancelledCall(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"a","reason":"user"}}`)
 	select {
 	case <-ended:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the cancelled call still runs")
 	}
 	p.send(t, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)

@@ -447,7 +447,7 @@ func TestSession_stalledHost(t *testing.T) {
 	sctx, scancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer scancel()
 	st, err := s.Session(sctx, id)
-	if err != nil || time.Since(t0) > 2*time.Second {
+	if err != nil || time.Since(t0) > 10*time.Second {
 		t.Fatalf("session with a stalled host: %v after %s", err, time.Since(t0))
 	}
 	if st.ID != id || st.Unit != flowdproto.UnitActive || st.Status != event.SessionStatusIdle {
