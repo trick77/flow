@@ -1,12 +1,13 @@
-import { type CSSProperties } from "react";
-import { useTranslation } from "react-i18next";
+import { useEffect, useState, type CSSProperties } from "react";
+import { Trans, useTranslation } from "react-i18next";
 
-import { sandboxStartable } from "../api";
+import { listSessions, sandboxStartable } from "../api";
 import type {
   Diff,
   DiffFile,
   ErrorCode,
   SandboxState,
+  SessionSummary,
   Worktree,
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
@@ -15,7 +16,9 @@ import { openPreview, previewsOn, usePreviewSession } from "../preview";
 import { shortBranch } from "../shell/branch";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
+import { useSessionTitle } from "../shell/sessionTitle";
 import { useSandboxStart } from "../shell/useSandboxStart";
+import { SessionLink } from "../timeline/SessionLink";
 import { diffTotals, numberHunk } from "./diff";
 import { PANEL_ID, PanelFrame } from "./PanelFrame";
 import { useDiff } from "./useDiff";
@@ -312,6 +315,45 @@ function PanelError({
   );
 }
 
+// WorksIn names the session whose worktree this one works in, linked: that
+// one has the diff. A session not in the list (archived) is not named.
+function WorksIn({ id, rev }: { id: string; rev: number }) {
+  const { t } = useTranslation("panel");
+  const titleOf = useSessionTitle();
+  // undefined while the list is being read, null: not in it.
+  const [owner, setOwner] = useState<SessionSummary | null>();
+  useEffect(() => {
+    let live = true;
+    listSessions().then(
+      (l) => {
+        if (live) setOwner(l.items.find((s) => s.id === id) ?? null);
+      },
+      () => {
+        // A failed read keeps the name already shown.
+        if (live) setOwner((o) => o ?? null);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, rev]);
+  if (owner === undefined) return null;
+  return (
+    <p className="rp-empty">
+      {owner ? (
+        <Trans
+          t={t}
+          i18nKey="worksIn"
+          values={{ title: titleOf(owner) }}
+          components={{ owner: <SessionLink id={id}>{null}</SessionLink> }}
+        />
+      ) : (
+        t("worksInUnknown")
+      )}
+    </p>
+  );
+}
+
 // ReviewPanel is the session's diff beside the timeline: a switch per
 // repository, the changed files with their counts, the unified hunks; rev
 // changes ask for the diff again (the refresh button, a turn's end). Previews
@@ -321,6 +363,7 @@ export function ReviewPanel({
   sessionId,
   branch,
   noRepos,
+  worksIn,
   worktrees,
   worktreesError,
   repoId,
@@ -337,6 +380,8 @@ export function ReviewPanel({
   branch: string;
   // noRepos: the session has no repository, so it never gets a worktree.
   noRepos: boolean;
+  // The session whose worktree this one works in: it has no diff of its own.
+  worksIn?: string;
   // undefined while the session's worktrees are being read.
   worktrees?: Worktree[];
   worktreesError?: ErrorCode;
@@ -353,7 +398,7 @@ export function ReviewPanel({
 }) {
   const { t } = useTranslation("panel");
   const picked = worktrees?.find((w) => w.repoId === repoId) ?? worktrees?.[0];
-  const state = useDiff(sessionId, picked?.repoId, rev);
+  const state = useDiff(sessionId, worksIn ? undefined : picked?.repoId, rev);
   // HTML files open in a tab while previews are on: the session's shared
   // poll reads the ports (not while the sandbox is stopped; off: not set up
   // on this server).
@@ -361,6 +406,7 @@ export function ReviewPanel({
   const pagesOn = previews?.sessionId === sessionId && previewsOn(previews);
 
   const content = () => {
+    if (worksIn) return <WorksIn key={worksIn} id={worksIn} rev={rev} />;
     const code = worktreesError ?? state.error;
     if (code) {
       return (
@@ -397,7 +443,7 @@ export function ReviewPanel({
     );
   };
 
-  const loading = worktrees === undefined || state.loading;
+  const loading = !worksIn && (worktrees === undefined || state.loading);
   return (
     <PanelFrame
       label={t("label")}

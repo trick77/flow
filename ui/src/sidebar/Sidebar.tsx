@@ -562,7 +562,11 @@ function SessionRow({
           </>
         )}
         <span className="s-right">
-          <AgentPill provider={session.provider} role={session.role} />
+          <AgentPill
+            provider={session.provider}
+            role={session.role}
+            composition={session.composition}
+          />
         </span>
       </button>
       {handlers && (

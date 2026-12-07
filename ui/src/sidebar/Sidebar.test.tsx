@@ -226,13 +226,44 @@ describe("Sidebar", () => {
     expect(container.querySelectorAll(".srow.unseen")).toHaveLength(1);
   });
 
-  it("marks an orchestrated session OR, a standard one by its agent", () => {
+  it("marks an orchestrated session by its composition, a standard one by its agent", () => {
     renderSidebar({
       sessions: [
-        s({ id: "o", title: "Lead", role: "orchestrator" }),
+        s({
+          id: "o",
+          title: "Lead",
+          role: "orchestrator",
+          composition: "orchestrated-opencode",
+        }),
+        s({
+          id: "c",
+          title: "Claude chief",
+          role: "orchestrator",
+          composition: "orchestrated",
+        }),
+        s({
+          id: "k",
+          title: "Kid",
+          provider: "opencode",
+          role: "standard",
+          status: "question",
+          parentId: "o",
+          worksIn: "o",
+        }),
         s({ id: "w", title: "Worker", role: "standard" }),
       ],
     });
+    const chief = screen.getByRole("button", { name: /Claude chief/ });
+    expect(within(chief).getByText("CC")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    const framed = chief.querySelector(".prov") as HTMLElement;
+    expect(framed).toHaveClass("prov-or");
+    expect(framed.title).toBe(resources.en.common.agentOrchestratedClaude);
+    const kid = screen.getByRole("button", { name: /Kid/ });
+    expect(within(kid).getByText("OC")).toBeInTheDocument();
+    expect(within(kid).getByTitle("OpenCode")).toHaveClass("prov-oc");
     const lead = screen.getByRole("button", { name: /Lead/ });
     expect(within(lead).getByText("OR")).toHaveAttribute("aria-hidden", "true");
     expect(within(lead).getByTitle("Orchestrated")).toHaveClass("prov-or");

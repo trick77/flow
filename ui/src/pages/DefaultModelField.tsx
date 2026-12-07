@@ -9,6 +9,7 @@ import {
   useAgentName,
   useKnownCatalog,
 } from "../composer";
+import { useCompositionName } from "../shell/AgentPill";
 
 // DefaultModelSelect picks a stored default model: a model of the catalog
 // (stored as its bare id, no provider), a composition, or none. A stored value
@@ -36,6 +37,7 @@ export function DefaultModelSelect({
   const { t } = useTranslation("settings");
   const catalog = useKnownCatalog();
   const agentName = useAgentName();
+  const compositionName = useCompositionName();
 
   const providers = catalog?.providers ?? [];
   // A start preselects a stored id from the first available provider that
@@ -87,7 +89,7 @@ export function DefaultModelSelect({
       <option value="">{noneLabel}</option>
       {groups}
       {compositions.map((c) => {
-        const name = c.id === "orchestrated" ? t("orchestrated") : c.id;
+        const name = compositionName(c.id);
         return (
           <option key={c.id} value={c.id}>
             {c.available ? name : t("defaultModelUnavailable", { model: name })}

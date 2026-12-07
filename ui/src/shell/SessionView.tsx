@@ -904,15 +904,18 @@ export function SessionView({
     setView(null);
     (planOpen && !compact ? planToggle : panelToggle).current?.focus();
   };
-  const repos: RepoEntry[] = detail.worktrees
-    ? detail.worktrees.map((w) => ({
-        repoId: w.repoId,
-        name: w.repo,
-        added: w.added,
-        removed: w.removed,
-        path: w.path,
-      }))
-    : session.repos.map((name) => ({ name }));
+  // A session working in another's worktrees has none: its repositories'
+  // names only.
+  const repos: RepoEntry[] =
+    detail.worktrees && !session.worksIn
+      ? detail.worktrees.map((w) => ({
+          repoId: w.repoId,
+          name: w.repo,
+          added: w.added,
+          removed: w.removed,
+          path: w.path,
+        }))
+      : session.repos.map((name) => ({ name }));
 
   return (
     <PreviewProvider
@@ -936,6 +939,7 @@ export function SessionView({
             onRename={renaming === null ? rename : undefined}
             branch={session.branch}
             repos={repos}
+            worksIn={Boolean(session.worksIn)}
             onOpenRepo={openRepo}
             actions={
               <>
@@ -1045,6 +1049,7 @@ export function SessionView({
                     sessionId={session.id}
                     provider={session.provider}
                     role={session.role}
+                    composition={session.composition}
                     model={session.model}
                     effort={session.effort}
                     mode={session.mode}
@@ -1100,6 +1105,7 @@ export function SessionView({
             sessionId={session.id}
             branch={session.branch}
             noRepos={session.repos.length === 0}
+            worksIn={session.worksIn}
             worktrees={detail.worktrees}
             worktreesError={detail.worktrees ? undefined : detail.error}
             repoId={diffRepo}

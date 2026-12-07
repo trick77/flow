@@ -70,6 +70,7 @@ export function Composer({
   background = false,
   provider,
   role,
+  composition,
   model,
   effort,
   mode,
@@ -102,6 +103,8 @@ export function Composer({
   provider?: Provider;
   // An orchestrator's model and effort are fixed by its role.
   role?: SessionRole;
+  // An orchestrator's composition id, naming its fixed model.
+  composition?: string;
   model?: string;
   effort?: Effort;
   mode?: PermissionMode;
@@ -600,6 +603,7 @@ export function Composer({
           <SessionPickers
             provider={provider}
             role={role}
+            composition={composition}
             model={model}
             effort={effort}
             mode={mode}

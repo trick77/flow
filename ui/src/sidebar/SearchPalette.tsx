@@ -377,6 +377,7 @@ export function SearchPalette({
                     <AgentPill
                       provider={r.session.provider}
                       role={r.session.role}
+                      composition={r.session.composition}
                     />
                   </span>
                 </li>

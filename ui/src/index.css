@@ -416,8 +416,8 @@ svg.i {
   line-height: 16px;
   white-space: nowrap;
 }
-/* The agent of a session: CC filled, OC outlined, OR (orchestrated) outlined
-   in the accent. */
+/* The agent of a session: CC filled, OC outlined; an orchestrated one (CC or
+   OR) outlined in the accent. */
 .prov {
   display: inline-grid;
   place-items: center;
@@ -661,7 +661,13 @@ svg.i {
   color: var(--color-faint);
   font-size: 0.75rem;
 }
-/* Links to another session in a card header or a message's sender line. */
+/* Links to another session in a card header or a message's sender line; in
+   the diff panel's text underlined. */
+.rp-empty a {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .u-from a,
 .card-h a:not(.card-title) {
   color: inherit;

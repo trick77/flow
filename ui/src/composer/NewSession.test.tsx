@@ -23,6 +23,8 @@ const startQuestion = (project: string) => (_: string, el: Element | null) =>
   el.textContent === `What should we work on in ${project}?`;
 
 const en = resources.en;
+// The name of the orchestrated mode in which Claude implements too.
+const claudeOnly = en.common.agentOrchestratedClaude;
 
 // claudeModel matches the Claude model button's name, with or without the
 // effort its menu offers.
@@ -490,7 +492,7 @@ describe("NewSession", () => {
     expect(item).toBeEnabled();
     expect(item).toHaveTextContent("Opus 5.5, Sonnet 5.5, Haiku 5.5");
     fireEvent.click(item);
-    expect(await modelButton(en.common.agentOrchestrated)).toBeInTheDocument();
+    expect(await modelButton(claudeOnly)).toBeInTheDocument();
   });
 
   it("begins orchestrated on a stored default and starts it in plan without an effort", async () => {
@@ -498,7 +500,7 @@ describe("NewSession", () => {
     ownerDefault = "";
     serve(composed());
     const props = view({ projects: withDefaults("orchestrated") });
-    expect(await modelButton(en.common.agentOrchestrated)).toBeInTheDocument();
+    expect(await modelButton(claudeOnly)).toBeInTheDocument();
     await profileRead();
     await act(async () => {});
     expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
@@ -581,7 +583,7 @@ describe("NewSession", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Auto/ }));
     pickModel("Opus 5.5", new RegExp(en.common.agentOrchestrated));
     expect(fixedPlan()).toBeInTheDocument();
-    pickModel(en.common.agentOrchestrated, /^Haiku 5\.5/);
+    pickModel(claudeOnly, /^Haiku 5\.5/);
     expect(
       await screen.findByRole("button", { name: "Permission mode: Plan" }),
     ).toBeInTheDocument();
@@ -604,11 +606,11 @@ describe("NewSession", () => {
     );
     expect(screen.getByRole("menu")).toBeInTheDocument();
     await act(async () => release());
-    expect(await modelButton(en.common.agentOrchestrated)).toBeInTheDocument();
+    expect(await modelButton(claudeOnly)).toBeInTheDocument();
     expect(screen.queryByRole("menu")).toBeNull();
     expect(fixedPlan()).toBeInTheDocument();
     // The Auto picked before the composition took over does not come back.
-    pickModel(en.common.agentOrchestrated, /^Haiku 5\.5/);
+    pickModel(claudeOnly, /^Haiku 5\.5/);
     expect(
       await screen.findByRole("button", { name: "Permission mode: Plan" }),
     ).toBeInTheDocument();
@@ -637,6 +639,113 @@ describe("NewSession", () => {
     });
     expect(item).toBeDisabled();
     expect(item).toHaveTextContent(en.composer.agentUnavailable);
+  });
+
+  // twoModes: both compositions, the second's implementer on OpenCode.
+  // claude: Claude is signed in; key: OpenCode has its key.
+  const twoModes = (claude = true, key = true): AgentCatalog => {
+    const c = composed(claude);
+    const [p] = c.providers;
+    const [first] = p.compositions ?? [];
+    return {
+      ...c,
+      providers: [
+        {
+          ...p,
+          available: claude,
+          compositions: [
+            first,
+            {
+              ...first,
+              id: "orchestrated-opencode",
+              available: claude && key,
+              subagents: [
+                { name: "explore", model: "claude-sonnet-5-5" },
+                {
+                  name: "implementer",
+                  provider: "opencode",
+                  model: "qwen",
+                  session: true,
+                },
+              ],
+            },
+          ],
+        },
+        // Without Claude some agent must run for the form to show.
+        { ...catalog.providers[1], available: key },
+      ],
+    };
+  };
+  const modeItems = () =>
+    within(screen.getByRole("menu")).getAllByRole("menuitemradio", {
+      name: new RegExp(en.common.agentOrchestrated),
+    });
+
+  it("lists both orchestrated modes by name, with their models", async () => {
+    ownerDefault = "";
+    serve(twoModes());
+    view();
+    fireEvent.click(await modelButton("Opus 5.5"));
+    const [claude, opencode, ...rest] = modeItems();
+    expect(rest).toEqual([]);
+    expect(claude.textContent).toContain(claudeOnly);
+    expect(claude).toHaveTextContent("Opus 5.5, Sonnet 5.5, Haiku 5.5");
+    expect(opencode.textContent).not.toContain(claudeOnly);
+    expect(opencode).toHaveTextContent("Opus 5.5, Sonnet 5.5, Qwen3 Coder");
+    fireEvent.click(opencode);
+    const button = await modelButton(en.common.agentOrchestrated);
+    expect(button.querySelector(".prov-or")).toHaveTextContent(/^OR/);
+  });
+
+  it("says OpenCode's key is missing when only that is", async () => {
+    ownerDefault = "";
+    serve(twoModes(true, false));
+    view();
+    fireEvent.click(await modelButton("Opus 5.5"));
+    const [claude, opencode] = modeItems();
+    expect(claude).toBeEnabled();
+    expect(opencode).toBeDisabled();
+    expect(opencode).toHaveTextContent(en.composer.agentNoKey);
+  });
+
+  it("says Claude is not signed in for both modes without it", async () => {
+    ownerDefault = "";
+    serve(twoModes(false));
+    view();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Model: OpenCode, Qwen3 Coder",
+      }),
+    );
+    for (const item of modeItems()) {
+      expect(item).toBeDisabled();
+      expect(item).toHaveTextContent(en.composer.agentUnavailable);
+    }
+  });
+
+  it.each([
+    ["orchestrated", claudeOnly, /^CC/],
+    ["orchestrated-opencode", en.common.agentOrchestrated, /^OR/],
+  ])("begins on a stored %s and starts it", async (id, name, pill) => {
+    ownerDefault = id;
+    serve(twoModes());
+    const props = view();
+    const button = await modelButton(name);
+    expect(button.querySelector(".prov-or")).toHaveTextContent(pill);
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({ provider: "claude", model: id });
+  });
+
+  it("names a mode it does not know by its id", async () => {
+    ownerDefault = "later";
+    const c = twoModes();
+    const [p, oc] = c.providers;
+    const later = { ...p.compositions![0], id: "later" };
+    serve({ ...c, providers: [{ ...p, compositions: [later] }, oc] });
+    view();
+    expect(await modelButton("Orchestrated later")).toBeInTheDocument();
   });
 
   it("follows the default of the project switched to", async () => {

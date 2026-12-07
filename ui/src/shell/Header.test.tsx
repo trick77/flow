@@ -196,6 +196,23 @@ describe("Header", () => {
     expect(chip.querySelector(".sr")).toHaveTextContent(full);
   });
 
+  it("promises no worktree to a session working in another's", () => {
+    render(
+      <Header
+        title="T"
+        branch="feat/x"
+        repos={[{ name: "app" }, { name: "lib" }]}
+        worksIn
+      />,
+    );
+    expect(document.querySelector(".branch-chip")).toHaveTextContent("feat/x");
+    fireEvent.click(
+      screen.getByRole("button", { name: "2 repositories in this session" }),
+    );
+    expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+    expect(screen.queryByText(en.shell.repoNoWorktree)).toBeNull();
+  });
+
   it("lists a multi-repository session's repositories and opens one's diff", () => {
     const onOpen = vi.fn();
     const repos = [

@@ -165,14 +165,17 @@ export interface RepoEntry {
 
 // ReposMenu is the chip of a session working in several repositories and
 // its menu: each repository with its counts and worktree; choosing one opens
-// its diff (onOpen). Up and Down move, Escape closes.
+// its diff (onOpen). Up and Down move, Escape closes. worksIn: the session
+// works in another's worktrees and gets none of its own.
 export function ReposMenu({
   branch,
   repos,
+  worksIn = false,
   onOpen,
 }: {
   branch: string;
   repos: RepoEntry[];
+  worksIn?: boolean;
   onOpen?: (repoId: string) => void;
 }) {
   const { t } = useTranslation("shell");
@@ -211,6 +214,7 @@ export function ReposMenu({
           </div>
           {repos.map((r) => {
             const id = r.repoId;
+            const sub = r.path ?? (worksIn ? undefined : t("repoNoWorktree"));
             const counts =
               (r.added ?? 0) !== 0 || (r.removed ?? 0) !== 0
                 ? `+${formatNumber(r.added ?? 0)} −${formatNumber(r.removed ?? 0)}`
@@ -236,7 +240,7 @@ export function ReposMenu({
                     <span className="nm">{r.name}</span>
                     {counts && <span className="st">{counts}</span>}
                   </span>
-                  <span className="d">{r.path ?? t("repoNoWorktree")}</span>
+                  {sub && <span className="d">{sub}</span>}
                 </span>
               </button>
             );
@@ -266,6 +270,7 @@ export function Header({
   actions,
   onRename,
   repos,
+  worksIn,
   onOpenRepo,
 }: {
   project?: string;
@@ -277,6 +282,8 @@ export function Header({
   onRename?: (title: string) => void;
   // repos: the session's repositories; the menu shows for more than one.
   repos?: RepoEntry[];
+  // worksIn: the session works in another session's worktrees.
+  worksIn?: boolean;
   onOpenRepo?: (repoId: string) => void;
 }) {
   const { t } = useTranslation("shell");
@@ -302,7 +309,12 @@ export function Header({
         </span>
       )}
       {repos && repos.length > 1 && (
-        <ReposMenu branch={branch} repos={repos} onOpen={onOpenRepo} />
+        <ReposMenu
+          branch={branch}
+          repos={repos}
+          worksIn={worksIn}
+          onOpen={onOpenRepo}
+        />
       )}
       <span className="hdr-spacer" />
       {actions}

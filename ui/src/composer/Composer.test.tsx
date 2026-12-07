@@ -394,13 +394,14 @@ describe("Composer", () => {
     expect(screen.queryByRole("button", { name: /Model/ })).toBeNull();
   });
 
-  it("passes an orchestrated session's role to the pickers", () => {
+  it("passes an orchestrated session's role and composition to the pickers", () => {
     render(
       <Composer
         sessionId="s1"
         running={false}
         provider="claude"
         role="orchestrator"
+        composition="orchestrated-opencode"
         model="claude-opus-5-5"
         effort="xhigh"
         mode="ask"

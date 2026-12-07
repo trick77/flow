@@ -1,3 +1,6 @@
+// EN is an en space, as a literal one trips eslint.
+const EN = String.fromCharCode(0x2002);
+
 // Strings every area shares.
 export const common = {
   appName: "Flow",
@@ -8,7 +11,10 @@ export const common = {
   agentClaudeShort: "CC",
   agentOpencode: "OpenCode",
   agentOpencodeShort: "OC",
-  // An orchestrated session, whatever its agent.
+  // An orchestrated session by its composition: OpenCode implements, Claude
+  // implements too, one this UI does not know.
   agentOrchestrated: "Orchestrated",
+  agentOrchestratedClaude: `Orchestrated${EN}·${EN}Claude`,
+  agentOrchestratedOther: "Orchestrated {{id}}",
   agentOrchestratedShort: "OR",
 };

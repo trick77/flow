@@ -6,6 +6,7 @@ import { resources } from "../i18n/resources";
 import { DefaultModelField, DefaultModelSelect } from "./DefaultModelField";
 
 const en = resources.en.settings;
+const common = resources.en.common;
 
 const catalog: AgentCatalog = {
   modes: ["plan", "ask"],
@@ -108,7 +109,7 @@ describe("DefaultModelField", () => {
       ["opus", "Opus"],
       ["sonnet", "Sonnet"],
       ["deepseek-chat", "DeepSeek Chat (not available)"],
-      ["orchestrated", en.orchestrated],
+      ["orchestrated", common.agentOrchestratedClaude],
     ]);
     const groups = within(s).getAllByRole("group");
     expect(groups.map((g) => g.getAttribute("label"))).toEqual([
@@ -133,7 +134,32 @@ describe("DefaultModelField", () => {
       .getAllByRole("option")
       .map((o) => o.textContent);
     expect(texts).toContain("Opus (not available)");
-    expect(texts).toContain(`${en.orchestrated} (not available)`);
+    expect(texts).toContain(
+      `${common.agentOrchestratedClaude} (not available)`,
+    );
+  });
+
+  it("names the compositions as the model menu does", async () => {
+    const c = structuredClone(catalog);
+    const [first] = c.providers[0].compositions!;
+    c.providers[0].compositions = [
+      first,
+      { ...first, id: "orchestrated-opencode" },
+      { ...first, id: "later" },
+    ];
+    serveCatalog(c);
+    await renderField("orchestrated-opencode");
+    expect(select()).toHaveValue("orchestrated-opencode");
+    expect(
+      within(select())
+        .getAllByRole("option")
+        .slice(-3)
+        .map((o) => [o.getAttribute("value"), o.textContent]),
+    ).toEqual([
+      ["orchestrated", common.agentOrchestratedClaude],
+      ["orchestrated-opencode", common.agentOrchestrated],
+      ["later", "Orchestrated later"],
+    ]);
   });
 
   it("keeps a stored value the catalog does not know", async () => {

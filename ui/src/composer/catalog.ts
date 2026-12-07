@@ -194,7 +194,9 @@ export function compositionModels(
   c: Composition,
 ): string[] {
   const labels = [c.orchestrator, ...c.subagents].map((r) =>
-    anyModelLabel(catalog, r.model),
+    r.provider
+      ? modelLabel(catalog, r.provider, r.model)
+      : anyModelLabel(catalog, r.model),
   );
   return [...new Set(labels)];
 }

@@ -29,7 +29,6 @@ export const settings = {
   defaultModelNone: "No preference",
   defaultModelUnavailable: "{{model}} (not available)",
   defaultModelUnknown: "{{model}} (not in the catalog)",
-  orchestrated: "Orchestrated",
   compositionLabel: "Models of an orchestrated session",
   roleOrchestrator: "Orchestrator",
   compositionEffort: "{{model}}, effort {{effort}}",
