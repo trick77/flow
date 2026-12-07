@@ -14,6 +14,7 @@ export const panel = {
   noChangesAgainst: "No changes against {{base}} yet.",
   noWorktree:
     "No worktree yet. It is created with the session's first message.",
+  noRepo: "This session has no repository.",
   filesLabel: "Changed files",
   added: "+{{n}}",
   removed: "−{{n}}",

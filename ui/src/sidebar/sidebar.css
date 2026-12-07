@@ -677,6 +677,14 @@ button.sb-prow:hover {
   font-family: var(--font-sans);
   font-size: 0.6875rem;
 }
+.s-branch .s-repos::before,
+.s-meta .s-repos::before {
+  content: "· ";
+}
+/* Without a branch the first count has nothing before it. */
+.s-branch.nobranch .s-repos:first-child::before {
+  content: none;
+}
 
 /* The clock of a session with prompts scheduled to run later. */
 .s-branch .s-sched,

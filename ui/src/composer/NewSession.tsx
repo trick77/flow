@@ -303,7 +303,6 @@ export function NewSession({
     !!project &&
     !!choice &&
     !!sentMode &&
-    repoIds.length > 0 &&
     !busy &&
     !checking &&
     !attach.busy;
@@ -783,7 +782,7 @@ export function NewSession({
                     }}
                   />
                 </p>
-                <p>{t("startHint")}</p>
+                <p>{t(repoIds.length > 0 ? "startHint" : "startHintNoRepo")}</p>
                 <RepoChoice
                   repos={project.repos}
                   picked={repoIds}
@@ -791,11 +790,6 @@ export function NewSession({
                   onToggle={toggleRepo}
                   onChange={setRepos}
                 />
-                {repoIds.length === 0 && (
-                  <p className="rpick-note" role="alert">
-                    {t("reposNone")}
-                  </p>
-                )}
               </div>
             )
           )}

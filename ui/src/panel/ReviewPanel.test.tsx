@@ -97,6 +97,7 @@ function renderPanel(over: Partial<Parameters<typeof ReviewPanel>[0]> = {}) {
   const props = {
     sessionId: "s1",
     branch: "feat/x",
+    noRepos: false,
     worktrees: [wt("r1", "org/app"), wt("r2", "org/lib")],
     rev: 0,
     onRepo: vi.fn(),
@@ -310,6 +311,20 @@ describe("ReviewPanel", () => {
     expect(screen.getByRole("status")).toHaveTextContent(en.loading);
     rerender(<ReviewPanel {...props} worktrees={[]} />);
     expect(screen.getByText(en.noWorktree)).toBeInTheDocument();
+    expect(screen.queryByText(en.noRepo)).toBeNull();
+  });
+
+  it("says a session without a repository has none, its worktrees read or not", () => {
+    serve({});
+    const { rerender, props } = renderPanel({
+      noRepos: true,
+      worktrees: undefined,
+    });
+    expect(screen.getByText(en.noRepo)).toBeInTheDocument();
+    expect(screen.queryByText(en.loading)).toBeNull();
+    rerender(<ReviewPanel {...props} worktrees={[]} />);
+    expect(screen.getByText(en.noRepo)).toBeInTheDocument();
+    expect(screen.queryByText(en.noWorktree)).toBeNull();
   });
 
   it("offers Start when the sandbox does not run, and says a refusal", async () => {
@@ -466,6 +481,7 @@ describe("ReviewPanel: a changed HTML page", () => {
     <ReviewPanel
       sessionId={ID}
       branch="feat/x"
+      noRepos={false}
       worktrees={[{ ...wt("r1", "org/app"), path: "/w/.sessions/s/app-dir" }]}
       rev={0}
       onRepo={vi.fn()}

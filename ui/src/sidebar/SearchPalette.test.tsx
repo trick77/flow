@@ -134,6 +134,22 @@ describe("SearchPalette", () => {
     expect(branches()).toEqual(["a"]);
   });
 
+  it("shows no branch for a session without one", () => {
+    palette({
+      sessions: [
+        s("n", "No repository", "2026-11-27T10:00:00Z", { branch: "" }),
+        s("w", "With one", "2026-11-26T10:00:00Z"),
+      ],
+    });
+    const [none, withBranch] = options().map((o) =>
+      o.querySelector(".pal-sub"),
+    );
+    expect(none).toHaveTextContent(/^riptide$/);
+    expect(none?.querySelector("svg, .pal-branch")).toBeNull();
+    expect(withBranch?.querySelector("svg")).not.toBeNull();
+    expect(withBranch?.querySelector(".pal-branch")).toHaveTextContent("w");
+  });
+
   it("filters by every term, marks the matches and puts titles first", () => {
     palette();
     fireEvent.change(input(), { target: { value: "MIGRATION" } });
@@ -401,6 +417,28 @@ describe("SearchPalette archived", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("shows no branch for an archived match without one", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, {
+        items: [
+          gone("x", "Zebra none", { branch: "" }),
+          gone("y", "Zebra with"),
+        ],
+      }),
+    });
+    palette({ onOpenArchived: vi.fn() });
+    fireEvent.change(input(), { target: { value: "zebra" } });
+    await settle();
+    const sub = (title: string) =>
+      options()
+        .find((o) => o.textContent?.includes(title))
+        ?.querySelector(".pal-sub");
+    expect(sub("Zebra none")).toHaveTextContent(/^riptide$/);
+    expect(sub("Zebra none")?.querySelector("svg, .pal-branch")).toBeNull();
+    expect(sub("Zebra with")?.querySelector("svg")).not.toBeNull();
+    expect(sub("Zebra with")?.querySelector(".pal-branch")).not.toBeNull();
+  });
+
   it("puts the projects after the archived matches", async () => {
     routeFetch({
       "GET /api/sessions": json(200, { items: [gone("x", "harbor notes")] }),
@@ -571,7 +609,7 @@ describe("Sidebar search", () => {
     sidebar();
     const row = screen.getByRole("button", { name: /Persist sidebar width/ });
     expect(within(row).getByText("HA")).toBeInTheDocument();
-    expect(within(row).getByText("· 2 repos")).toBeInTheDocument();
+    expect(within(row).getByText("2 repos")).toBeInTheDocument();
     expect(within(row).getByText("OC")).toHaveAttribute("aria-hidden", "true");
     expect(within(row).getByTitle("OpenCode")).toHaveClass("prov-oc");
     const other = screen.getByRole("button", { name: /Fix flaky/ });

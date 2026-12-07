@@ -566,11 +566,6 @@ button.picker:disabled:hover .prov-cc {
 .rchip input:checked + .box svg.i {
   visibility: visible;
 }
-.rpick-note {
-  margin-top: 10px;
-  color: var(--color-sun);
-  font-size: 0.75rem;
-}
 
 /* Under the first message while the session is being made. */
 .start-pending {

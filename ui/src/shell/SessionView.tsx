@@ -1083,6 +1083,7 @@ export function SessionView({
           <ReviewPanel
             sessionId={session.id}
             branch={session.branch}
+            noRepos={session.repos.length === 0}
             worktrees={detail.worktrees}
             worktreesError={detail.worktrees ? undefined : detail.error}
             repoId={diffRepo}

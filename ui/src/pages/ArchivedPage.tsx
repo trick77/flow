@@ -219,10 +219,14 @@ export function ArchivedPage({
                     </span>
                     <span className="arch-title">{mark(titleOf(s))}</span>
                     <span className="arch-branch">
-                      <Icon name="branch" />
-                      <span className="mono" title={s.branch}>
-                        {mark(shortBranch(s.branch))}
-                      </span>
+                      {s.branch !== "" && (
+                        <>
+                          <Icon name="branch" />
+                          <span className="mono" title={s.branch}>
+                            {mark(shortBranch(s.branch))}
+                          </span>
+                        </>
+                      )}
                     </span>
                     <span className="arch-at">
                       {s.archivedAt

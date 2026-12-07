@@ -320,6 +320,7 @@ function PanelError({
 export function ReviewPanel({
   sessionId,
   branch,
+  noRepos,
   worktrees,
   worktreesError,
   repoId,
@@ -334,6 +335,8 @@ export function ReviewPanel({
 }: {
   sessionId: string;
   branch: string;
+  // noRepos: the session has no repository, so it never gets a worktree.
+  noRepos: boolean;
   // undefined while the session's worktrees are being read.
   worktrees?: Worktree[];
   worktreesError?: ErrorCode;
@@ -370,6 +373,9 @@ export function ReviewPanel({
           onRetry={onRefresh}
         />
       );
+    }
+    if (noRepos) {
+      return <p className="rp-empty">{t("noRepo")}</p>;
     }
     if (worktrees !== undefined && worktrees.length === 0) {
       return <p className="rp-empty">{t("noWorktree")}</p>;
