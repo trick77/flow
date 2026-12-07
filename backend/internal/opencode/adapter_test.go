@@ -1530,6 +1530,8 @@ type opts struct {
 	mcpCommand []string
 	// mcpEnv is the flow tool server's environment the adapter gets; nil for none.
 	mcpEnv map[string]string
+	// implementer makes the session another's implementer.
+	implementer bool
 	// reportTimeout is the adapter's wait for a subagent's report run; zero is its default.
 	reportTimeout time.Duration
 	// attachmentsDir is the attachments directory the adapter gets; "" for none.
@@ -1605,7 +1607,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
 		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort, State: o.state,
 		OwnerPrompt: o.ownerPrompt, MCPCommand: o.mcpCommand, MCPEnv: o.mcpEnv, ReportTimeout: o.reportTimeout,
-		AttachmentsDir: o.attachmentsDir,
+		AttachmentsDir: o.attachmentsDir, Implementer: o.implementer,
 		DeliverTimeout: o.deliverTimeout, InterruptGrace: o.interruptGrace, ResyncTimeout: o.resyncTimeout,
 		JobListTimeout: o.jobListTimeout, ReportStopBound: o.reportStopBound, ShellStopWait: o.shellStopWait,
 		ShellKillGrace: o.shellKillGrace, ShellProbe: o.shellProbe, OrphanPoll: o.orphanPoll,
@@ -2982,6 +2984,120 @@ func TestMCPNone(t *testing.T) {
 	}
 	if keys := f.instructionDeleteKeys(); !slices.Contains(keys, "flow-tools") {
 		t.Errorf("removals %v, want flow-tools", keys)
+	}
+}
+
+// implementerRules are an implementer's rules in a mode: the mode's own, the git denies, the secret ask.
+func implementerRules(own ...opencode.Rule) []opencode.Rule {
+	rules := slices.Clone(own)
+	for _, c := range []string{"commit", "push", "stash", "reset", "restore", "checkout", "switch", "rebase", "merge",
+		"cherry-pick", "revert", "am", "config", "worktree", "branch -d", "branch -D", "branch -m", "branch -M"} {
+		rules = append(rules, opencode.Rule{Action: "shell", Resource: "git " + c + " *", Effect: "deny"},
+			opencode.Rule{Action: "shell", Resource: "git -* " + c + " *", Effect: "deny"})
+	}
+	return append(rules, secretRule)
+}
+
+// An implementer gets the owner's entry and its own rules, never the tools entry, and never touches the registration in
+// the directory it shares: not on connect, reconnect or before a turn, and not when its idle host stops. The next
+// host's life sends entry and rules again.
+func TestImplementer(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.assistantID = func(n int) string {
+		return []string{fixtureMessage, "msg_second", "msg_third"}[n]
+	}
+	o := opts{serve: f, ownerPrompt: ownerPromptText, implementer: true, mcpCommand: flowdMCP,
+		mcpEnv: map[string]string{"BACKEND_SESSION_ID": sid}}
+	want := implementerRules(askRules[:len(askRules)-1]...)
+	check := func(lives int) {
+		t.Helper()
+		var keys []string
+		for _, s := range f.instructionSets() {
+			keys = append(keys, s.key)
+			if s.key == "flow-implementer" && (!strings.Contains(s.value, "Never commit") ||
+				!strings.Contains(s.value, "\nCHANGED: ")) {
+				t.Errorf("implementer instruction %q", s.value)
+			}
+		}
+		if w := slices.Repeat([]string{"flow-preferences", "flow-implementer"}, lives); !slices.Equal(keys, w) {
+			t.Errorf("instruction sets %v, want %v", keys, w)
+		}
+		lists := f.ruleLists()
+		if len(lists) != lives {
+			t.Fatalf("%d rule lists, want %d", len(lists), lives)
+		}
+		for _, got := range lists {
+			if !slices.Equal(got, want) {
+				t.Errorf("rules %+v, want %+v", got, want)
+			}
+		}
+		if puts, dels := f.mcpPuts(), f.mcpDeleted(); len(puts) != 0 || len(dels) != 0 {
+			t.Errorf("registrations %+v, removals %+v, want none", puts, dels)
+		}
+	}
+
+	r := newRig(t, o)
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	if got := f.createdBodies(); len(got) != 1 || !slices.Equal(*got[0].Permissions, want) {
+		t.Errorf("creates %+v, want one with the implementer's rules", got)
+	}
+	connects := f.connectedCount()
+	f.closeStreams()
+	waitFor(t, "the reconnect", func() bool { return f.connectedCount() > connects })
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	check(1)
+	r.stop()
+	check(1)
+
+	r = newRig(t, o)
+	r.send("m3", "three")
+	r.waitKind(event.KindTurnEnded, 1)
+	check(2)
+}
+
+// An implementer that could not be told its rules does not start on the brief.
+func TestImplementerInstructionFailure(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.instructionStatusFor = func(int) int { return http.StatusInternalServerError }
+	r := newRig(t, opts{serve: f, implementer: true})
+	r.send("m1", "hello")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError {
+		t.Errorf("turn.ended %+v, want an error", te)
+	}
+	if n := f.promptCount(); n != 0 {
+		t.Errorf("%d prompts, want none", n)
+	}
+}
+
+// A mode change keeps an implementer's denies, for the session and for its child.
+func TestImplementerModeChange(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	r := subagentRigWith(t, opts{implementer: true}, func(f *fakeServe) { launch(f, "call_sub", child) })
+	f := r.f
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+	r.waitJobReports(event.KindTaskEnded, 1)
+	for i, step := range []struct {
+		mode event.PermissionMode
+		own  []opencode.Rule
+	}{
+		{event.PermissionModeAcceptEdits, acceptEditsRules[:len(acceptEditsRules)-1]},
+		{event.PermissionModePlan, planRules[:len(planRules)-1]},
+		{event.PermissionModeAuto, nil},
+	} {
+		want := implementerRules(step.own...)
+		r.settings(fmt.Sprintf("s%d", i), event.SettingsSet{Mode: step.mode})
+		waitFor(t, "the child's rules", func() bool { return len(f.childRuleLists(child)) >= i+1 })
+		if got := f.childRuleLists(child)[i]; !slices.Equal(got, want) {
+			t.Errorf("%s: child's rules %+v, want %+v", step.mode, got, want)
+		}
+		if lists := f.ruleLists(); !slices.Equal(lists[len(lists)-1], want) {
+			t.Errorf("%s: session's rules %+v, want %+v last", step.mode, lists[len(lists)-1], want)
+		}
 	}
 }
 
