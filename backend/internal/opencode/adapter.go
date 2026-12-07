@@ -460,13 +460,15 @@ type userShell struct {
 	shellID, toolID string
 	// answered: the call returned. unseen: the stream broke while the command ran, so its frames may be lost. kill: a
 	// stop came before the start frame, so the shell is killed once its id is known. closed: the row ended without
-	// the end frame (a failed call, lost frames), and the command is forgotten (closeShell).
-	answered, unseen, kill, closed bool
+	// the end frame (a failed call, lost frames), and the command is forgotten (closeShell). returned: the call
+	// returned without an error, so the command ended.
+	answered, unseen, kill, closed, returned bool
 	// group is the process group the command leads (the start frame names its pid); nil when unknown.
 	group *adapterkit.ShellGroup
 	// killRequested: a stop or the time limit asked for its kill, so its end is interrupted whatever it reports.
 	// termSent: its process group got SIGTERM, and SIGKILL follows unless its end frame comes within ShellKillGrace.
-	killRequested, termSent bool
+	// graceOver: that SIGKILL's time came.
+	killRequested, termSent, graceOver bool
 	// ended is a detached command's first tool.finished, which its final one repeats.
 	ended event.ToolFinished
 }
@@ -3898,7 +3900,7 @@ func (r *run) shellAnswered(a shellAnswer) {
 	if sh == nil || sh.closed {
 		return
 	}
-	sh.answered = true
+	sh.answered, sh.returned = true, a.err == nil
 	switch {
 	case a.timedOut && sh.shellID != "" && !sh.unseen:
 		r.a.cfg.Log.Warn("opencode shell command timed out", "cmd", sh.cmd, "shell", sh.shellID)
@@ -3934,13 +3936,15 @@ func (r *run) shellsUnseen() {
 // closeShell ends a command's row without its end frame, as an error carrying why: its start too when that never went
 // out (under "shell-<runId>"). The command is forgotten; only its runId stays among the last closed ones, so a start
 // frame that still comes is killed instead of shown (userShellFrame). An end frame that still comes has no start this
-// life saw, and is dropped like any such end.
+// life saw, and is dropped like any such end. One still in its grace after SIGTERM is followed without a row until its
+// end frame or the grace is over (shellGraceOver), so it does not escape its SIGKILL.
 func (r *run) closeShell(sh *userShell, why error) {
 	sh.closed = true
 	if r.userShells[sh.run] == sh {
 		delete(r.userShells, sh.run)
 	}
-	if sh.shellID != "" && r.shellRows[sh.shellID] == sh {
+	inGrace := sh.termSent && !sh.graceOver && !sh.returned
+	if sh.shellID != "" && r.shellRows[sh.shellID] == sh && !inGrace {
 		delete(r.shellRows, sh.shellID)
 	}
 	if sh.shellID == "" {
@@ -4021,9 +4025,10 @@ func (r *run) userShellFrame(env Envelope) {
 		sh.shellID = s.ID
 	}
 	delete(r.shellRows, s.ID)
-	if sh.run != "" {
+	if r.userShells[sh.run] == sh { // a closed one's runId may have been started again
 		delete(r.userShells, sh.run)
 	}
+	killLeftovers(sh)
 	if sh.closed {
 		return
 	}
@@ -4200,8 +4205,11 @@ func (r *run) stopShells() {
 				r.shellRows[s.ID] = sh
 				r.killShell(ctx, sh)
 			case "session.shell.ended":
-				// It ended: its process group is no longer signalled. Nobody takes its row any more.
-				delete(r.shellRows, s.ID)
+				// It ended: nothing is signalled after what it left in its group. Nobody takes its row any more.
+				if sh := r.shellRows[s.ID]; sh != nil {
+					delete(r.shellRows, s.ID)
+					killLeftovers(sh)
+				}
 			}
 		case <-deadline.C:
 			if r.unstartedShells() {
@@ -4250,7 +4258,8 @@ func (r *run) unstartedShells() bool {
 // command it spawned itself (measured on macOS), but on Linux the command runs in serve's pty daemon, where the remove
 // leaves it running (opencode 2.4.4): so the adapter also sends SIGTERM to the command's process group (the pid from
 // its start frame leads its own group, as the same user in the same container), and SIGKILL when its end frame has
-// not come within ShellKillGrace. Only while the end frame has not come: a pid is free for reuse after it.
+// not come within ShellKillGrace. At the end frame what is left of the group is killed at once (killLeftovers), and
+// nothing is signalled after it: a pid is free for reuse then.
 func (r *run) killShell(ctx context.Context, sh *userShell) {
 	sh.killRequested = true
 	if err := r.a.cfg.Client.KillShell(ctx, sh.shellID); err != nil {
@@ -4270,13 +4279,28 @@ func (r *run) killShell(ctx context.Context, sh *userShell) {
 }
 
 // shellGraceOver sends SIGKILL to a command whose SIGTERM grace ran out, unless its end frame came meanwhile; to a
-// detached one's group unless a probe found it empty meanwhile.
+// detached one's group unless a probe found it empty meanwhile. A closed command is no longer followed after it.
 func (r *run) shellGraceOver(sh *userShell) {
 	if r.shellRows[sh.shellID] != sh && r.detached[sh.shellID] != sh {
 		return
 	}
-	r.a.cfg.Log.Warn("opencode shell command did not end on SIGTERM", "shell", sh.shellID, "pid", sh.group.PGID)
-	sh.group.Kill()
+	sh.graceOver = true
+	if sh.group.Kill() {
+		r.a.cfg.Log.Warn("opencode shell command did not end on SIGTERM", "shell", sh.shellID, "pid", sh.group.PGID)
+	} else {
+		r.a.cfg.Log.Debug("opencode shell process group already gone", "shell", sh.shellID, "pid", sh.group.PGID)
+	}
+	if sh.closed {
+		delete(r.shellRows, sh.shellID)
+	}
+}
+
+// killLeftovers kills what a command whose kill was asked for left running in its process group when it ended: the
+// stop was for all of it.
+func killLeftovers(sh *userShell) {
+	if sh.killRequested && sh.group != nil && sh.group.Alive() {
+		sh.group.Kill()
+	}
 }
 
 // shellGroup is the process group the command of a session.shell.started frame leads; nil without a pid. It is the

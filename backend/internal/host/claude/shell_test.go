@@ -256,6 +256,22 @@ func TestShell_outputBounded(t *testing.T) {
 	}
 }
 
+// A command past the bound runs whole; its row keeps its head and tail.
+func TestShell_commandBounded(t *testing.T) {
+	t.Parallel()
+	r := shellRig(t, 0)
+	r.shell("sh1", "echo first # "+strings.Repeat("x", adapterkit.Cap)+"\necho last")
+	evs := r.waitKind(event.KindToolFinished, 1)
+	start, _, end, _ := toolRows(t, evs, "shell-sh1")
+	if len(start.Command) > adapterkit.Cap || !strings.HasPrefix(start.Command, "echo first # x") ||
+		!strings.Contains(start.Command, adapterkit.CutMark) || !strings.HasSuffix(start.Command, "x\necho last") {
+		t.Errorf("command of %d bytes is not head, mark and tail", len(start.Command))
+	}
+	if end.Output != "first\nlast\n" {
+		t.Errorf("output %q", end.Output)
+	}
+}
+
 // A stop of only the user's commands kills them and leaves the turn running: the sidecar never hears of it.
 func TestShell_shellsStopLeavesTheTurn(t *testing.T) {
 	r := shellRig(t, 0)
