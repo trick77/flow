@@ -452,7 +452,7 @@ func (m *Manager) setRepo(ctx context.Context, projectID string, r *projects.Rep
 // flowd cuts its worktrees from a fresh fetch, so it must run that commit's scripts. It waits for the
 // project's lock (a running job of the project, a bring-up taking it in) as long as ctx lasts, as Ensure waits for
 // a bring-up; the work itself runs to its end without the caller. project_setup_failed while one of the project's
-// scripts failed, sandbox_unavailable when one could not be settled.
+// scripts failed, sandbox_unavailable when one could not be settled. A session without worktrees does not ask it.
 func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectID string, resume bool) error {
 	unlock, err := m.projectLock(ctx, projectID)
 	if err != nil {

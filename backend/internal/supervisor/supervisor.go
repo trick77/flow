@@ -754,9 +754,9 @@ func validCwd(sp host.Spec) bool {
 }
 
 // agentCwd is the working directory a session's agent gets, chosen once (the spec keeps it): the worktree of a
-// session that starts with exactly one repository, so the agent works inside it; the session directory above
-// several. A session whose log already exists keeps the directory it ran in, as its first session.started names it
-// (the session directory for one from before this choice, or a spec lost or rewritten without the field): Claude
+// session that starts with exactly one repository, so the agent works inside it; the session directory for
+// several or none. A session whose log already exists keeps the directory it ran in, as its first session.started
+// names it (the session directory for one from before this choice, or a spec lost or rewritten without the field): Claude
 // Code stores its transcript by working directory, and a resume must find it.
 func (s *Supervisor) agentCwd(spec host.Spec, logged bool) string {
 	if spec.Cwd != "" {

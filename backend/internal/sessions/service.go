@@ -102,8 +102,9 @@ type Service struct {
 	// ProjectReady runs, with the session's flowd, before a call starts a session's host that does not run yet: it
 	// fetches the project's repositories and runs a setup script whose hash changed, waiting for one that runs, and
 	// fails the start with project_setup_failed while a script of the project failed (sandboxes.Manager.ProjectReady).
-	// resume: the session's worktrees exist, cut at an earlier start, or it has none (resumes), so a recent fetch may
-	// stand in for this one; any other first start cuts its worktrees from a fresh fetch and must see that commit's scripts.
+	// resume: the session's host ran before (its worktrees exist, cut at an earlier start), so a recent fetch may
+	// stand in for this one; a first start cuts its worktrees from a fresh fetch and must see that commit's scripts.
+	// Not called for a session without worktrees: it uses none of the repositories.
 	// It runs alongside BeforeHost. nil: none.
 	ProjectReady func(ctx context.Context, api flowdproto.API, projectID string, resume bool) error
 	// Notify is told, by the follower, when a session starts waiting for the owner or its turn ends or fails: what is
@@ -1764,7 +1765,8 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 // BeforeHost's ctx, so the start fails without waiting out the config sync's bound (the sync itself goes on detached);
 // BeforeHost has returned before this does. Accepted: the config sync runs at the start of this step, not right
 // before the host, so behind a long setup script the host starts on a config synced that long ago; and a start that
-// fails on its project's setup has still launched a sync, which ends and records on its own.
+// fails on its project's setup has still launched a sync, which ends and records on its own. A session without
+// worktrees uses none of its project's repositories: no ProjectReady for it.
 func (s *Service) beforeHost(ctx context.Context, api flowdproto.API, se Session) (project, config time.Duration, err error) {
 	bctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -1784,7 +1786,7 @@ func (s *Service) beforeHost(ctx context.Context, api flowdproto.API, se Session
 			s.BeforeHost(bctx, api, se.Provider)
 		})
 	}
-	if s.ProjectReady != nil {
+	if s.ProjectReady != nil && !s.noWorktrees(ctx, se.ID) {
 		t0 := time.Now()
 		err = s.ProjectReady(ctx, api, se.ProjectID, s.resumes(ctx, se.ID))
 		project = time.Since(t0)
@@ -1796,10 +1798,15 @@ func (s *Service) beforeHost(ctx context.Context, api flowdproto.API, se Session
 	return project, config, err
 }
 
-// resumes reports whether the session's host start cuts no worktree, so a recent fetch will do: each of its worktrees
-// has the base its first start recorded (recordWorktrees, after flowd cut it), or it has none (a session without a
-// repository, its first start included). A read that fails, a base never recorded, or worktrees an archive may have
-// removed (worktreesUnsure) count as a first start: that one fetches. The rows are what Flow knows, not the
+// noWorktrees reports whether the session has no repository. A read that fails counts as having one.
+func (s *Service) noWorktrees(ctx context.Context, id string) bool {
+	wts, err := s.Store.Worktrees(ctx, id)
+	return err == nil && len(wts) == 0
+}
+
+// resumes reports whether the session's host ran before: it has worktrees and each has the base its first start
+// recorded (recordWorktrees, after flowd cut it). A read that fails, a base never recorded, or worktrees an archive
+// may have removed (worktreesUnsure) count as a first start: that one fetches. The rows are what Flow knows, not the
 // disk: a worktree directory removed behind Flow's back (by hand in a terminal) is cut anew by flowd on a resume that
 // skipped the fetch; Flow's own removals (archive, a failed create's undo, a deleted project's cleanup) end the
 // session or mark it here, and a rebuild or bring-up drops every mark.
@@ -1811,7 +1818,7 @@ func (s *Service) resumes(ctx context.Context, id string) bool {
 		return false
 	}
 	wts, err := s.Store.Worktrees(ctx, id)
-	if err != nil {
+	if err != nil || len(wts) == 0 {
 		return false
 	}
 	for _, w := range wts {
