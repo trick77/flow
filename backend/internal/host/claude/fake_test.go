@@ -23,6 +23,9 @@ import (
 // adapter hands its child only the allow-listed variables.
 const fakeMarker = "fake-sidecar"
 
+// holderSleep is how long the stderr-holder's child lives unless killed.
+const holderSleep = 60 * time.Second
+
 // TestFakeSidecar is not a test: it is the fake when the marker is in the arguments, and returns at once otherwise.
 func TestFakeSidecar(_ *testing.T) {
 	i := slices.Index(os.Args, fakeMarker)
@@ -234,7 +237,7 @@ func (f *fake) turn(id, text string) (code int, stop bool) {
 		_, _ = os.Stderr.WriteString("last-words-marker\n")
 		return 0, true
 	case "stderr-holder": // starts a child that inherits only its stderr and outlives it, then dies mid-turn
-		c := exec.Command("/bin/sleep", "60")
+		c := exec.Command("/bin/sleep", strconv.Itoa(int(holderSleep.Seconds())))
 		c.Stderr = os.Stderr
 		if err := c.Start(); err != nil {
 			return 4, true

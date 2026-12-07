@@ -292,9 +292,10 @@ func (r *rig) dumped() []dumpEntry {
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	for sc.Scan() {
 		var d dumpEntry
-		if json.Unmarshal(sc.Bytes(), &d) == nil {
-			r.dumps = append(r.dumps, d)
+		if err := json.Unmarshal(sc.Bytes(), &d); err != nil {
+			r.t.Fatalf("dump %s: line %q: %v", r.dump, sc.Bytes(), err)
 		}
+		r.dumps = append(r.dumps, d)
 	}
 	if err := sc.Err(); err != nil {
 		r.t.Fatalf("dump %s: %v", r.dump, err)
@@ -629,7 +630,7 @@ func notices(evs []event.Event) []string {
 
 func (r *rig) waitJournal(s string) {
 	r.t.Helper()
-	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if strings.Contains(r.journal.String(), s) {
 			return
 		}
@@ -684,10 +685,9 @@ func TestStderr_lastWordsBeforeEnded(t *testing.T) {
 // A process the sidecar started that holds only its stderr open does not hold up the turn's end for KillWait.
 func TestStderr_holderDoesNotDelayEnd(t *testing.T) {
 	t.Parallel()
-	// The fake's holder sleeps holderSleep. A turn that waited for KillWait or the holder takes at least kill; one
-	// that waited only for the stderr tail ends far below kill/2.
-	const holderSleep, kill = 60 * time.Second, 30 * time.Second
-	r := newRig(t, opts{tail: 100 * time.Millisecond, kill: kill})
+	// The turn waits only for the 100 ms stderr tail. A reap that waited out DefaultKillWait instead fails the bound;
+	// KillWait is set to 30 s so the configured wait cannot be mistaken for the default one.
+	r := newRig(t, opts{tail: 100 * time.Millisecond, kill: 30 * time.Second})
 	holder := func() int {
 		for _, d := range r.dumped() {
 			if pid, err := strconv.Atoi(d.ID); d.Type == "holder" && err == nil && pid > 0 {
@@ -706,7 +706,7 @@ func TestStderr_holderDoesNotDelayEnd(t *testing.T) {
 	t0 := time.Now()
 	r.waitKind(event.KindTurnEnded, 1)
 	r.waitJournal("sidecar ended")
-	if d := time.Since(t0); d >= kill/2 {
+	if d := time.Since(t0); d >= claude.DefaultKillWait {
 		t.Errorf("the turn ended after %v", d)
 	}
 	if !strings.Contains(r.journal.String(), "sidecar stderr still open") {
@@ -829,8 +829,8 @@ func TestShutdown_whenIdle(t *testing.T) {
 	case <-time.After(60 * time.Second):
 		t.Fatal("no stop after the turn")
 	}
-	// A sidecar that ignored the shutdown would hold the stop for DefaultShutdownWait.
-	if took := r.stop(); took >= claude.DefaultShutdownWait/2 {
+	// A stop that waited out DefaultKillWait (stdout still open) fails.
+	if took := r.stop(); took >= claude.DefaultKillWait {
 		t.Errorf("stop took %s", took)
 	}
 	evs := r.events()
@@ -854,8 +854,8 @@ func TestShutdown_immediate(t *testing.T) {
 	}
 	<-r.h.Stopped()
 	r.waitCmds("host.shutdown", 1)
-	// A sidecar that ignored the shutdown would hold the stop for DefaultShutdownWait.
-	if took := r.stop(); took >= claude.DefaultShutdownWait/2 {
+	// A stop that waited out DefaultKillWait (stdout still open) fails.
+	if took := r.stop(); took >= claude.DefaultKillWait {
 		t.Errorf("stop took %s", took)
 	}
 	evs := r.events()
@@ -875,13 +875,12 @@ func TestShutdown_immediate(t *testing.T) {
 
 // A sidecar that ignores the shutdown, stdin's end and SIGTERM is killed after the bounds.
 func TestShutdown_bounded(t *testing.T) {
-	// The fake ignoring the shutdown sleeps an hour; a stop that honours the bounds ends shortly after shutdown+kill.
-	const shutdown, kill = 300 * time.Millisecond, 300 * time.Millisecond
-	r := newRig(t, opts{flags: []string{"ignore-shutdown"}, shutdown: shutdown, kill: kill})
+	// The configured bounds total 600 ms; a stop that ignored cfg.KillWait and used DefaultKillWait fails.
+	r := newRig(t, opts{flags: []string{"ignore-shutdown"}, shutdown: 300 * time.Millisecond, kill: 300 * time.Millisecond})
 	r.send("m1", "hello")
 	r.waitKind(event.KindTurnEnded, 1)
 	took := r.stop()
-	if took > 50*(shutdown+kill) {
+	if took >= claude.DefaultKillWait {
 		t.Errorf("stop took %s", took)
 	}
 	if sd := r.cmds("host.shutdown"); len(sd) != 1 || sd[0].ID != "host-stop" {
