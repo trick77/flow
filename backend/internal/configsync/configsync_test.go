@@ -311,10 +311,10 @@ func TestSync_followUpAfterRepoChange(t *testing.T) {
 			waited <- outcome{res, err}
 		}()
 	}
-	waittest.For(t, "the follow-up marked", func() bool {
+	waittest.For(t, "both callers joined the follow-up", func() bool {
 		r.svc.mu.Lock()
 		defer r.svc.mu.Unlock()
-		return r.svc.follow != nil
+		return r.svc.follow != nil && r.svc.followJoined == 2
 	})
 	close(r.jobs.release)
 	for range 2 {
