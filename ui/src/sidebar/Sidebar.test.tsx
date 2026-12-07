@@ -704,7 +704,9 @@ describe("Sidebar", () => {
       "3",
     );
     const alpha = screen.getByRole("region", { name: "alpha" });
-    expect(alpha.querySelector(".srow")).toHaveTextContent("· 2 subagents");
+    expect(alpha.querySelector(".srow")).toHaveTextContent(
+      "· 2 started sessions",
+    );
     // beta's only open session is pinned: its head stays, with 0 and its +.
     expect(within(head("beta")).getByTitle("0 sessions")).toHaveTextContent(
       "0",
@@ -822,7 +824,7 @@ describe("Sidebar", () => {
     const needs = screen.getByRole("region", { name: en.sectionNeeds });
     const [parent, child] = [...needs.querySelectorAll(".srow")];
     expect(parent).toHaveTextContent("Lead");
-    expect(parent).toHaveTextContent("· 1 subagent");
+    expect(parent).toHaveTextContent("· 1 started session");
     expect(parent).toHaveTextContent("alpha");
     expect(child).toHaveTextContent("Kid");
     expect(child).toHaveClass("srow", "in-proj");
