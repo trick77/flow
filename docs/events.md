@@ -450,11 +450,11 @@ and its turn ends early as described above; a shell command in the background; o
 scheduled wake-up); and a `SendMessage` that continues a subagent, which runs in the background by default.
 
 In a session with a role (docs/architecture.md, "Session role") the same hook also sets the model and effort of
-every subagent call (`subagentPolicy`): the role's composition is fixed, not the main model's to pick. The Agent
-tool's own `model` and `effort` fields win over a definition's, so a call of a subagent the start defined (`Explore`,
-`implementer`) loses both and runs on its definition. A defined subagent the start check found missing (Notice
-codes, `agents_missing`) is treated like a type Flow did not define, so a built-in of the same name does not run on
-its own model. `Plan` loses `model`, so it runs on the session's model, and gets effort `medium`. Every other type,
+every subagent call (`subagentPolicy`), in both compositions: they are fixed, not the main model's to pick. The Agent
+tool's own `model` and `effort` fields win over a definition's, so a call of a subagent the start defined (`Explore`;
+in `orchestrated` also `implementer`) loses both and runs on its definition. A defined subagent the start check
+found missing (Notice codes, `agents_missing`) is treated like a type Flow did not define, so a built-in of the same
+name does not run on its own model. `Plan` loses `model`, so it runs on the session's model, and gets effort `medium`. Every other type,
 a call without `subagent_type` included, gets model `opus` and effort `medium`, so none runs on the session's model.
 An owner's own subagent whose definition names another model runs on `opus` too: the hook sees the call, not the
 definition. A call with `subagent_type: "fork"` is refused (deny with a reason): the Agent tool ignores `model` and
