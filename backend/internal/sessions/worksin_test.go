@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
@@ -42,6 +44,56 @@ func TestWorksIn_plan(t *testing.T) {
 	}
 }
 
+// While the orchestrator is in plan the owner's own message, or a queued one sent now, starts nothing either and the
+// queue stays; a held command (an interrupt, a removal) goes. Out of plan the message is taken.
+func TestWorksIn_planOwnerMessage(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	ctx := t.Context()
+	c := worker(t, r, "c1", lead)
+	if err := r.sb.api.StopSession(ctx, c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	mode := func(m string) {
+		t.Helper()
+		if err := r.svc.Store.ApplyMirror(ctx, lead.ID, Mirror{Mode: m}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mode("plan")
+	send := func(id string) error {
+		_, err := r.svc.Command(ctx, c.ID, id, event.CmdMessageSend, event.MessageSend{MessageID: id, Text: "go",
+			Origin: event.MessageOriginUser, WhenBusy: event.WhenBusyQueue})
+		return err
+	}
+	failsWith(t, "message", send("o1"), apitypes.ErrorCodeInvalidRequest)
+	_, _, err := r.svc.CommandHeld(ctx, c.ID, "n1", event.CmdMessageSendNow, event.MessageSendNow{MessageID: "q"}, true, false)
+	failsWith(t, "send now", err, apitypes.ErrorCodeInvalidRequest)
+	if u := hostUnit(t, r, c.ID); u != flowdproto.UnitInactive {
+		t.Errorf("host %s", u)
+	}
+	if _, ran, err := r.svc.CommandIfRunning(ctx, c.ID, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{}); err != nil || !ran {
+		t.Errorf("interrupt: %v %v", ran, err)
+	}
+	// A host that runs all the same gets no message either.
+	if _, err := r.sb.api.EnsureSession(ctx, specOf(t, r, c.ID)); err != nil {
+		t.Fatal(err)
+	}
+	failsWith(t, "message to a running host", send("o2"), apitypes.ErrorCodeInvalidRequest)
+	mode("auto")
+	if err := send("o3"); err != nil {
+		t.Errorf("out of plan: %v", err)
+	}
+}
+
+func specOf(t *testing.T, r *rig, id string) flowdproto.SessionSpec {
+	t.Helper()
+	sp, err := r.svc.Spec(t.Context(), row(t, r, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sp
+}
+
 // An orchestrator's change to plan, read from its log, stops its implementers' hosts; they stay. Another change stops
 // none, one already stopped is left alone.
 func TestWorksIn_changeToPlanStops(t *testing.T) {
@@ -72,13 +124,19 @@ func TestWorksIn_changeToPlanStops(t *testing.T) {
 	if row(t, r, c.ID).ArchivedAt != nil || hostUnit(t, r, c.ID) != flowdproto.UnitInactive {
 		t.Errorf("after the change: %+v", row(t, r, c.ID))
 	}
-	// Plan again, as a repeated frame: no change.
-	if _, err := r.svc.Host(t.Context(), c.ID); err != nil {
+	// A pass that starts in plan stops one that runs (a stop Flow did not get to), and only then.
+	for range 2 {
+		change(event.PermissionModePlan)
+	}
+	if len(stops) != 1 {
+		t.Errorf("stopped %v with none running", stops)
+	}
+	if _, err := r.sb.api.EnsureSession(t.Context(), specOf(t, r, c.ID)); err != nil {
 		t.Fatal(err)
 	}
 	change(event.PermissionModePlan)
-	if len(stops) != 1 {
-		t.Errorf("stopped %v for plan in plan", stops)
+	if len(stops) != 2 || hostUnit(t, r, c.ID) != flowdproto.UnitInactive {
+		t.Errorf("stopped %v with one running", stops)
 	}
 	r.svc.mu.Lock()
 	defer r.svc.mu.Unlock()
@@ -87,21 +145,189 @@ func TestWorksIn_changeToPlanStops(t *testing.T) {
 	}
 }
 
+// failingStops fails the first n StopSessions.
+type failingStops struct {
+	flowdproto.API
+	n *atomic.Int32
+}
+
+func (f failingStops) StopSession(ctx context.Context, id string, remove bool) error {
+	if f.n.Add(-1) >= 0 {
+		return flowdproto.ErrUnavailable
+	}
+	return f.API.StopSession(ctx, id, remove)
+}
+
+// A stop that fails is tried again while the pass goes on, and given up with it.
+func TestWorksIn_planStopRetried(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	c := worker(t, r, "c1", lead)
+	if err := r.svc.Store.ApplyMirror(t.Context(), lead.ID, Mirror{Mode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	var n atomic.Int32
+	n.Store(1)
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: failingStops{API: r.sb.api, n: &n}}
+	r.svc.Retry = time.Millisecond
+	ended, end := context.WithCancel(t.Context())
+	end()
+	r.svc.keepWorkersStopped(t.Context(), ended, lead.ID)
+	if u := hostUnit(t, r, c.ID); u != flowdproto.UnitActive {
+		t.Fatalf("host %s after a failed stop", u)
+	}
+	n.Store(2)
+	r.svc.keepWorkersStopped(t.Context(), t.Context(), lead.ID)
+	if u := hostUnit(t, r, c.ID); u != flowdproto.UnitInactive || n.Load() != -1 {
+		t.Errorf("host %s, stops left %d", u, n.Load())
+	}
+}
+
+// A create that fails archives none of the finished implementers.
+func TestChildCreate_failedKeepsFinished(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	finished(t, r, lead)
+	r.svc.ProjectReady = func(context.Context, flowdproto.API, string, bool) error {
+		return apitypes.Fail(apitypes.ErrorCodeProjectSetupFailed, "setup.sh exited 1")
+	}
+	if _, err := r.svc.childCreate(t.Context(), "c1", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p"}); err == nil {
+		t.Fatal("no failure")
+	}
+	if row(t, r, "w").ArchivedAt != nil {
+		t.Error("archived by a failed create")
+	}
+	r.svc.ProjectReady = nil
+	worker(t, r, "c2", lead)
+	if row(t, r, "w").ArchivedAt == nil {
+		t.Error("not archived by a create")
+	}
+}
+
+// finished is a done and reported implementer "w" of lead's.
+func finished(t *testing.T, r *rig, lead Session) {
+	t.Helper()
+	ctx := t.Context()
+	if err := r.svc.Store.Create(ctx, Session{ID: "w", ProjectID: "p1", ParentID: &lead.ID, WorksIn: &lead.ID,
+		Name: "w", Provider: "opencode", Model: "m", Mode: "auto"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.ApplyMirror(ctx, "w", Mirror{Status: "done", LastSeq: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.MarkReported(ctx, "w", 4); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An implementer whose last turn was interrupted is no finished one: told failed, with the reason, and kept. So is one
+// with a message in its queue. The next turn's end makes it finished.
+func TestWorksIn_interruptedIsNotFinished(t *testing.T) {
+	r, lead := leadRig(t, "orchestrated-opencode")
+	finished(t, r, lead)
+	ctx := t.Context()
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{sessionEv(t, "w", turnStarted(t, 5)),
+		sessionEv(t, "w", turnEnded(t, 6, event.TurnOutcomeInterrupted)),
+		sessionEv(t, "w", status(t, 7, event.SessionStatusWorking)),
+		sessionEv(t, "w", status(t, 8, event.SessionStatusDone))}}, row(t, r, "w"), map[string]bool{}, map[string]toolInfo{})
+	se := row(t, r, "w")
+	if !se.TurnInterrupted || se.Status != "done" {
+		t.Fatalf("row %+v", se)
+	}
+	info, err := r.svc.childInfo(ctx, se)
+	if err != nil || info.Status != event.SessionStatusFailed || !strings.HasPrefix(info.LastText, interruptedText) {
+		t.Errorf("info %+v, %v", info, err)
+	}
+	if !r.svc.report(ctx, r.sb.api, se) {
+		t.Fatal("not reported")
+	}
+	reps := reportsIn(t, r, lead.ID)
+	if len(reps) != 1 || reps[0].Outcome != event.ReportOutcomeFailed || !strings.HasPrefix(reps[0].Summary, interruptedText) {
+		t.Errorf("reports %+v", reps)
+	}
+	r.svc.mu.Lock()
+	delete(r.svc.lastActive, "w")
+	r.svc.mu.Unlock()
+	if r.svc.finishedWorker(row(t, r, "w")) {
+		t.Error("finished after an interrupted turn")
+	}
+	for _, m := range []Mirror{{TurnStarted: true, LastSeq: 9}, {TurnEnded: true, LastSeq: 10}} {
+		if err := r.svc.Store.ApplyMirror(ctx, "w", m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !r.svc.finishedWorker(row(t, r, "w")) {
+		t.Errorf("not finished: %+v", row(t, r, "w"))
+	}
+	q := ev(t, 1, 0, event.KindMessageQueued, event.MessageQueued{MessageID: "m1", Text: "x"})
+	d := ev(t, 2, 0, event.KindMessageDequeued, event.MessageDequeued{MessageID: "m1", Reason: event.DequeueReasonSent})
+	caughtUp := ev(t, 0, 0, event.KindStreamCaughtUp, event.StreamCaughtUp{})
+	for _, evs := range [][]event.Event{{q, caughtUp}, {q, d, caughtUp}} {
+		r.svc.Sandboxes = &fakeSandboxesAPI{api: scripted{API: r.sb.api, evs: evs}}
+		if err := r.svc.archiveIfFinished(ctx, "w"); err != nil {
+			t.Fatal(err)
+		}
+		if got := row(t, r, "w").ArchivedAt != nil; got != (len(evs) == 3) {
+			t.Errorf("%d events: archived %v", len(evs), got)
+		}
+	}
+}
+
+func sessionEv(t *testing.T, id string, e event.Event) event.Event {
+	t.Helper()
+	e.Session = id
+	return e
+}
+
+// A lead whose own removal fails leaves its implementers stopped, not archived.
+func TestArchive_failedRemoveKeepsWorkers(t *testing.T) {
+	for name, archive := range map[string]func(*Service, context.Context, string) error{
+		"drop": (*Service).Archive, "unless loss": (*Service).ArchiveUnlessLoss} {
+		r, lead := leadRig(t, "orchestrated-opencode")
+		c := worker(t, r, "a", lead)
+		r.svc.Sandboxes = &fakeSandboxesAPI{api: failingRemove{API: r.sb.api, id: lead.ID}}
+		failsWith(t, name, archive(r.svc, t.Context(), lead.ID), apitypes.ErrorCodeSandboxUnavailable)
+		for _, id := range []string{c.ID, lead.ID} {
+			if row(t, r, id).ArchivedAt != nil {
+				t.Errorf("%s: %s archived", name, id)
+			}
+		}
+		if u := hostUnit(t, r, c.ID); u != flowdproto.UnitInactive {
+			t.Errorf("%s: implementer's host %s", name, u)
+		}
+		r.svc.Sandboxes = &fakeSandboxesAPI{api: r.sb.api}
+		if err := archive(r.svc, t.Context(), lead.ID); err != nil || row(t, r, c.ID).ArchivedAt == nil {
+			t.Errorf("%s again: %v", name, err)
+		}
+	}
+}
+
+// failingRemove fails the removal of session id.
+type failingRemove struct {
+	flowdproto.API
+	id string
+}
+
+func (f failingRemove) StopSession(ctx context.Context, id string, remove bool) error {
+	if remove && id == f.id {
+		return flowdproto.ErrUnavailable
+	}
+	return f.API.StopSession(ctx, id, remove)
+}
+
 // A create that reached an implementer's host before the change to plan was read is stopped after it.
 func TestWorksIn_createAcrossChangeToPlan(t *testing.T) {
 	r, lead := leadRig(t, "orchestrated-opencode")
 	ctx := t.Context()
 	unlock := r.svc.Lock("children-" + lead.ID) // a create under way
-	if err := r.svc.Store.ApplyMirror(ctx, lead.ID, Mirror{Mode: "plan"}); err != nil {
-		t.Fatal(err)
-	}
-	r.svc.planning.Go(func() { r.svc.stopWorkers(ctx, lead.ID) })
 	created, err := r.svc.create(ctx, apitypes.SessionCreate{ProjectID: "p1", Provider: apitypes.ProviderOpencode,
 		Model: "deepseek/deepseek-flash", Mode: "auto", Title: "t", Message: &apitypes.MessageCreate{ClientID: "c1",
 			Text: "p"}}, &parentLink{ID: lead.ID, ModeCap: "auto", WorksIn: true})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := r.svc.Store.ApplyMirror(ctx, lead.ID, Mirror{Mode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.planning.Go(func() { r.svc.stopWorkers(ctx, lead.ID) })
 	unlock()
 	r.svc.planning.Wait()
 	if u := hostUnit(t, r, created.Summary.ID); u != flowdproto.UnitInactive {
@@ -580,7 +806,7 @@ func (l stopLog) StopSession(ctx context.Context, id string, remove bool) error 
 	return l.API.StopSession(ctx, id, remove)
 }
 
-// Archiving an orchestrator archives the sessions working in its worktrees before any of it is removed. Refused for
+// Archiving an orchestrator stops the sessions working in its worktrees before any of it is removed, then archives them. Refused for
 // work that would be lost, it leaves all of them stopped, not archived.
 func TestArchive_workersFirst(t *testing.T) {
 	r, lead := leadRig(t, "orchestrated-opencode")
@@ -609,7 +835,10 @@ func TestArchive_workersFirst(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		removed := slices.DeleteFunc(slices.Clone(stops), func(s string) bool { return s[0] != '-' })
-		if want := []string{"-" + a.ID, "-" + b.ID, "-" + lead.ID}; !slices.Equal(removed, want) {
+		if !slices.Equal(stops[:2], []string{a.ID, b.ID}) {
+			t.Errorf("%s: stops %v, want the implementers' first", name, stops)
+		}
+		if want := []string{"-" + lead.ID, "-" + a.ID, "-" + b.ID}; !slices.Equal(removed, want) {
 			t.Errorf("%s: removed %v, want %v", name, removed, want)
 		}
 		for _, id := range []string{a.ID, b.ID, lead.ID} {

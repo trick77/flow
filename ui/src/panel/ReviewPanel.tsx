@@ -1,13 +1,12 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { type CSSProperties } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
-import { listSessions, sandboxStartable } from "../api";
+import { sandboxStartable } from "../api";
 import type {
   Diff,
   DiffFile,
   ErrorCode,
   SandboxState,
-  SessionSummary,
   Worktree,
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
@@ -16,7 +15,6 @@ import { openPreview, previewsOn, usePreviewSession } from "../preview";
 import { shortBranch } from "../shell/branch";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
-import { useSessionTitle } from "../shell/sessionTitle";
 import { useSandboxStart } from "../shell/useSandboxStart";
 import { SessionLink } from "../timeline/SessionLink";
 import { diffTotals, numberHunk } from "./diff";
@@ -315,36 +313,18 @@ function PanelError({
   );
 }
 
-// WorksIn names the session whose worktree this one works in, linked: that
-// one has the diff. A session not in the list (archived) is not named.
-function WorksIn({ id, rev }: { id: string; rev: number }) {
+// WorksIn names the session whose directory this one works in, linked: that
+// one has the diff.
+function WorksIn({ id, title }: { id: string; title?: string | null }) {
   const { t } = useTranslation("panel");
-  const titleOf = useSessionTitle();
-  // undefined while the list is being read, null: not in it.
-  const [owner, setOwner] = useState<SessionSummary | null>();
-  useEffect(() => {
-    let live = true;
-    listSessions().then(
-      (l) => {
-        if (live) setOwner(l.items.find((s) => s.id === id) ?? null);
-      },
-      () => {
-        // A failed read keeps the name already shown.
-        if (live) setOwner((o) => o ?? null);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [id, rev]);
-  if (owner === undefined) return null;
+  if (title === undefined) return null;
   return (
     <p className="rp-empty">
-      {owner ? (
+      {title !== null ? (
         <Trans
           t={t}
           i18nKey="worksIn"
-          values={{ title: titleOf(owner) }}
+          values={{ title }}
           components={{ owner: <SessionLink id={id}>{null}</SessionLink> }}
         />
       ) : (
@@ -364,6 +344,7 @@ export function ReviewPanel({
   branch,
   noRepos,
   worksIn,
+  worksInTitle,
   worktrees,
   worktreesError,
   repoId,
@@ -383,6 +364,8 @@ export function ReviewPanel({
   // The session whose worktree this one works in: it has no diff of its own,
   // with or without repositories.
   worksIn?: string;
+  // That session's title: undefined while it is being read, null: not known.
+  worksInTitle?: string | null;
   // undefined while the session's worktrees are being read.
   worktrees?: Worktree[];
   worktreesError?: ErrorCode;
@@ -407,7 +390,7 @@ export function ReviewPanel({
   const pagesOn = previews?.sessionId === sessionId && previewsOn(previews);
 
   const content = () => {
-    if (worksIn) return <WorksIn key={worksIn} id={worksIn} rev={rev} />;
+    if (worksIn) return <WorksIn id={worksIn} title={worksInTitle} />;
     const code = worktreesError ?? state.error;
     if (code) {
       return (

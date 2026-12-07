@@ -24,27 +24,28 @@ type Session struct {
 	Composition string
 	// WorksIn is the session in whose worktrees (or plain directory, when that one has no repository) this one works,
 	// always its parent; it has no worktree rows. nil: a session in its own directory, which may have none either.
-	WorksIn        *string
-	Mode           string
-	ModeCap        string
-	Branch         string
-	Status         string
-	StatusAt       time.Time
-	StatusSeq      int64 // seq of the session.status event that last changed Status; 0 after a status without an event
-	ReportedSeq    int64 // the StatusSeq last told the parent, by a report or a wait's answer
-	Unseen         bool
-	SeenSeq        int64
-	LastSeq        int64
-	TurnEndSeq     int64      // seq of the last mirrored turn.ended; 0: none yet
-	Recap          string     // consolidated recap of all entries; "": none yet
-	RecapSeq       int64      // the log is recapped up to this seq
-	RecapAt        *time.Time // when Recap was last written
-	RecapClosed    bool       // an archived session's final recap pass is done; a live one's means nothing
-	LastText       string     // last turn's last reply (or the open turn's, waiting for the owner), cut; told the parent
-	TurnStartedAt  *time.Time
-	LastActivityAt time.Time
-	ArchivedAt     *time.Time
-	CleanupPending bool
+	WorksIn         *string
+	Mode            string
+	ModeCap         string
+	Branch          string
+	Status          string
+	StatusAt        time.Time
+	StatusSeq       int64 // seq of the session.status event that last changed Status; 0 after a status without an event
+	ReportedSeq     int64 // the StatusSeq last told the parent, by a report or a wait's answer
+	Unseen          bool
+	SeenSeq         int64
+	LastSeq         int64
+	TurnEndSeq      int64      // seq of the last mirrored turn.ended; 0: none yet
+	TurnInterrupted bool       // the last turn ended interrupted, none started since
+	Recap           string     // consolidated recap of all entries; "": none yet
+	RecapSeq        int64      // the log is recapped up to this seq
+	RecapAt         *time.Time // when Recap was last written
+	RecapClosed     bool       // an archived session's final recap pass is done; a live one's means nothing
+	LastText        string     // last turn's last reply (or the open turn's, waiting for the owner), cut; told the parent
+	TurnStartedAt   *time.Time
+	LastActivityAt  time.Time
+	ArchivedAt      *time.Time
+	CleanupPending  bool
 	// LogDropped: the archived session's log directory in the sandbox is removed (or was not there); a live one's
 	// means nothing.
 	LogDropped bool

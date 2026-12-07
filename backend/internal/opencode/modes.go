@@ -71,7 +71,7 @@ func implementerRulesFor(mode event.PermissionMode) []Rule {
 // implementerGit are the git commands that would move or wipe the worktree an implementer shares.
 var implementerGit = []string{"commit", "push", "stash", "reset", "restore", "checkout", "switch", "rebase", "merge",
 	"cherry-pick", "revert", "am", "apply", "clean", "pull", "rm", "mv", "config", "worktree", "branch -d", "branch -D",
-	"branch -f", "branch -m", "branch -M"}
+	"branch -f", "branch -m", "branch -M", "bisect", "read-tree", "checkout-index", "update-ref"}
 
 // implementerGitForms are the ways a denied command is written: right after git, and after git's own options an agent
 // uses. Measured, opencode serve 2.4.5: "git -* <cmd> *" also refused "git --no-pager log -- config", these do not, and

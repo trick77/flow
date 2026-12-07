@@ -907,9 +907,11 @@ write the address there.
   mode cap and the own-sessions-only rule guard against mistakes, not against a deliberately hostile agent; the
   hard boundary is the sandbox.
 - **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts. `provider`, `model` and `repos`
-  are refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message: an implementer
-  cannot write there. The orchestrator's change to plan stops its implementers' hosts (an interrupt alone would start
-  the next queued message): the turn ends interrupted and is reported, the session stays. The
+  are refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message, the owner's
+  own too: an implementer cannot write there. The orchestrator's change to plan stops its implementers' hosts (an
+  interrupt alone would start the next queued message); a stop that failed is tried again, also after a Flow restart.
+  The turn ends interrupted, the queue stays for the next start out of plan. The host calls an interrupted turn done; an
+  implementer's is told the orchestrator as `failed`, its text starting with the interruption. The
   session owns no worktrees and works in the orchestrator's, uncommitted changes included (`sessions.works_in`,
   `SessionSpec.workIn`); that field, not the missing worktrees, makes it one: a session without a repository has none
   either. An orchestrator without repositories starts implementers too: they work in its session directory. No effort
@@ -927,9 +929,10 @@ write the address there.
   No `flow` tool server: a registration belongs to a directory and carries one session's id, so sessions sharing the
   directory would replace and remove each other's. No turn facts: the snapshot store is per worktree and holds one
   turn at a time, and a session without worktrees takes none.
-  Those done or failed, reported and quiet for 3 s are archived at the orchestrator's next `create_session` (a failure is only
-  logged). Archiving the orchestrator archives its implementer sessions first, before anything is removed; one that
-  fails fails the archive, and without `drop=true` they are stopped before the check looks. Their own archive leaves
+  Those done or failed, reported and quiet for 3 s, whose last turn was not interrupted and whose queue is empty, are
+  archived once the orchestrator's next `create_session` succeeded (a failure is only logged). Archiving the
+  orchestrator stops its implementer sessions, removes its own directory, then archives them, then itself: a failure up
+  to that removal archives nothing, one after it fails the archive. Their own archive leaves
   the shared worktrees or directory alone, and leftover processes and containers in the shared directory too: those are found by a
   session's own directory, so they go with the orchestrator's. Therefore every archive, a Claude session's too, ends
   the processes of opencode serve's unit in the session's directory.

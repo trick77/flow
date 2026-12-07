@@ -350,8 +350,9 @@ type SessionSpec struct {
 	Role   string      `json:"role,omitempty"`
 	Agents []AgentSpec `json:"agents,omitempty"`
 	// Composition is the id of the fixed composition an orchestrator session runs (empty: none), and WorkIn the id of
-	// the session in whose worktrees this one works, without any of its own (empty: in its own). An older flowd ignores
-	// both.
+	// the session in whose worktrees this one works, without any of its own (empty: in its own). No
+	// flowd that would ignore WorkIn ever gets one: the server's bring-up delivers its own flowd to a sandbox whose
+	// Hello.Release differs and hands the connection out only once that release answers (sandboxes.Manager.greet).
 	Composition string `json:"composition,omitempty"`
 	WorkIn      string `json:"workIn,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and

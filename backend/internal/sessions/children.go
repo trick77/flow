@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path"
 	"slices"
 	"strings"
@@ -337,7 +338,7 @@ func (s *Service) childInfo(ctx context.Context, se Session) (flowdproto.ChildIn
 		return flowdproto.ChildInfo{}, err
 	}
 	return flowdproto.ChildInfo{Session: se.ID, Title: se.Title, Repos: repos, Mode: event.PermissionMode(se.Mode),
-		Status: event.SessionStatus(se.Status), LastText: se.LastText}, nil
+		Status: event.SessionStatus(childStatus(se)), LastText: childText(se)}, nil
 }
 
 // repoNames are the full names of the repositories of a session's worktrees, in their order.
@@ -454,9 +455,6 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, err
 	}
 	ctx = undropped(ctx)
-	if inWorktree {
-		s.archiveFinished(ctx, children)
-	}
 	created, err := s.create(ctx, create, &parentLink{ID: caller.ID, ModeCap: caller.Mode, WorksIn: inWorktree})
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
@@ -476,6 +474,9 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		s.Log.Warn("control: telling the parent of its started session", "session", caller.ID, "child", child.ID,
 			"err", err)
 	}
+	if inWorktree {
+		s.archiveFinished(ctx, children) // only now: a create that fails leaves them as they were
+	}
 	return info, nil
 }
 
@@ -493,8 +494,16 @@ func (s *Service) archiveFinished(ctx context.Context, children []Session) {
 	}
 }
 
-// archiveIfFinished archives the session if it is still finished under its lock: a message may have come since.
+// archiveIfFinished archives the session if no message waits in its queue and it is still finished under its lock: a
+// message may have come since. The log is read before the lock; a message queued after that counts as activity.
 func (s *Service) archiveIfFinished(ctx context.Context, id string) error {
+	api, err := s.Sandboxes.Warm(ctx)
+	if err != nil {
+		return err
+	}
+	if queued, err := hasQueued(ctx, api, id); err != nil || queued {
+		return err
+	}
 	defer s.Lock(id)()
 	se, err := s.Store.Get(ctx, id)
 	if err != nil || !s.finishedWorker(se) {
@@ -503,11 +512,62 @@ func (s *Service) archiveIfFinished(ctx context.Context, id string) error {
 	return s.archiveLocked(ctx, id, nil, true)
 }
 
-// finishedWorker reports whether the row is a session that worked in another's worktrees, done or failed, that status
-// reported, with no command sent and no event logged within doneQuiet: a follow-up message may be about to start its
+// hasQueued reports whether the session's log leaves a message queued; a log flowd does not know has none.
+func hasQueued(ctx context.Context, api flowdproto.API, id string) (bool, error) {
+	queued := map[string]bool{}
+	err := readTurn(ctx, api, id, 0, math.MaxInt64, func(e event.Event) {
+		if e.Kind != event.KindMessageQueued && e.Kind != event.KindMessageDequeued {
+			return
+		}
+		p, err := e.Payload()
+		if err != nil {
+			return
+		}
+		switch p := p.(type) {
+		case *event.MessageQueued:
+			queued[p.MessageID] = true
+		case *event.MessageDequeued:
+			delete(queued, p.MessageID)
+		}
+	})
+	if errors.Is(err, flowdproto.ErrNotFound) {
+		return false, nil
+	}
+	return len(queued) > 0, err
+}
+
+// interruptedText stands before the last text of a started session whose turn was interrupted.
+const interruptedText = "The turn was interrupted before it finished."
+
+// interruptedWorker reports whether the row is a session working in another's worktrees whose last turn was
+// interrupted. The host calls that done; its parent is told it failed, and interruptedText.
+func interruptedWorker(se Session) bool {
+	return se.WorksIn != nil && se.TurnInterrupted && se.Status == string(event.SessionStatusDone)
+}
+
+// childStatus and childText are the status and the last text a parent is told of a session it started.
+func childStatus(se Session) string {
+	if interruptedWorker(se) {
+		return string(event.SessionStatusFailed)
+	}
+	return se.Status
+}
+
+func childText(se Session) string {
+	switch {
+	case !interruptedWorker(se):
+		return se.LastText
+	case se.LastText == "":
+		return interruptedText
+	}
+	return interruptedText + "\n\n" + se.LastText
+}
+
+// finishedWorker reports whether the row is a session that worked in another's worktrees, done (its turn not
+// interrupted) or failed, that status reported, with no command sent and no event logged within doneQuiet: a follow-up message may be about to start its
 // turn. A failure without a seq (a sandbox stop cut the turn off) has not been reported yet.
 func (s *Service) finishedWorker(se Session) bool {
-	if se.WorksIn == nil || se.ArchivedAt != nil || se.StatusSeq == 0 || se.ReportedSeq < se.StatusSeq ||
+	if se.WorksIn == nil || se.ArchivedAt != nil || se.TurnInterrupted || se.StatusSeq == 0 || se.ReportedSeq < se.StatusSeq ||
 		se.Status != string(event.SessionStatusDone) && se.Status != string(event.SessionStatusFailed) {
 		return false
 	}
@@ -517,7 +577,7 @@ func (s *Service) finishedWorker(se Session) bool {
 	return !ok || s.now().Sub(at) >= cmp.Or(s.doneQuiet, doneQuiet)
 }
 
-// refusePlan is the refusal of an orchestrator in plan that hands work to an implementer.
+// refusePlan is the refusal of work for an implementer whose orchestrator is in plan.
 func refusePlan() error {
 	return refuse("approve the plan first: an implementer cannot write in plan")
 }
@@ -525,40 +585,74 @@ func refusePlan() error {
 // stopWorkers stops the hosts of the sessions working in an orchestrator's worktrees, for its change to plan. Their
 // turns end interrupted and are reported as any other; their queued messages wait, where an interrupt alone would start
 // the next one. Every running host, not only one whose row shows a turn: the row may lag behind a message just sent.
-// Under the children lock, as childCreate and childSend, which refuse in plan: one that looked before the change is
-// over by now, its session stopped here. An orchestrator out of plan again meanwhile: nothing to do.
-func (s *Service) stopWorkers(ctx context.Context, id string) {
+// Under the children lock, as childCreate and childSend, and each session's, as every host start, which refuse in plan
+// (checkPlan): one that looked before the change is over by now, its session stopped here. False: a stop failed
+// (logged). An orchestrator out of plan again meanwhile, or ctx's end: nothing to do.
+func (s *Service) stopWorkers(ctx context.Context, id string) bool {
 	defer s.Lock("children-" + id)()
 	lead, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) ||
 		err == nil && (lead.ArchivedAt != nil || lead.Mode != string(event.PermissionModePlan)) {
-		return
+		return true
 	}
 	var workers []Session
 	if err == nil {
 		workers, err = s.worksIn(ctx, id)
 	}
 	if err == nil && len(workers) == 0 {
-		return
+		return true
 	}
 	var api flowdproto.API
 	if err == nil {
 		api, err = s.Sandboxes.Warm(ctx)
 		if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) {
-			return // nothing runs
+			return true // nothing runs
 		}
 	}
 	if err != nil {
 		if ctx.Err() == nil {
 			s.Log.Warn("stopping an orchestrator's implementers for plan", "session", id, "err", err)
 		}
-		return
+		return ctx.Err() != nil
 	}
+	ok := true
 	for _, c := range workers {
 		if err := s.stopWorker(ctx, api, c.ID); err != nil && ctx.Err() == nil {
 			s.Log.Warn("stopping an implementer for plan", "session", c.ID, "err", err)
+			ok = false
 		}
 	}
+	return ok
+}
+
+// keepWorkersStopped is stopWorkers, tried again ever more rarely while it fails and the follower's pass goes on; the
+// next pass starts it anew.
+func (s *Service) keepWorkersStopped(ctx, pass context.Context, id string) {
+	wait, maxWait := cmp.Or(s.Retry, 2*time.Second), cmp.Or(s.MaxRetry, 30*time.Second)
+	for !s.stopWorkers(ctx, id) {
+		select {
+		case <-pass.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, maxWait)
+	}
+}
+
+// checkPlan refuses work for a session whose worktrees' owner is in plan: no host start, no message. What its queue
+// holds stays there.
+func (s *Service) checkPlan(ctx context.Context, se Session) error {
+	if se.WorksIn == nil {
+		return nil
+	}
+	lead, err := s.Store.Get(ctx, *se.WorksIn)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err == nil && lead.Mode == string(event.PermissionModePlan) {
+		return refusePlan()
+	}
+	return err
 }
 
 // stopWorker stops the session's host if it runs; its terminals stay.
@@ -651,8 +745,8 @@ func (s *Service) childSend(ctx context.Context, reqID string, caller Session, i
 		if caller, err = s.childCaller(ctx, caller.ID); err != nil {
 			return nil, err
 		}
-		if caller.Mode == string(event.PermissionModePlan) {
-			return nil, refusePlan()
+		if err := s.checkPlan(ctx, target); err != nil {
+			return nil, err
 		}
 		if target, err = s.childTarget(ctx, caller, in.Session); err != nil {
 			return nil, err
