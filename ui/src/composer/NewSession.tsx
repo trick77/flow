@@ -38,6 +38,7 @@ import {
   findModel,
   parseChoiceKey,
   refreshCatalog,
+  toggledMode,
   useCatalog,
 } from "./catalog";
 import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
@@ -413,6 +414,24 @@ export function NewSession({
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       start();
+      return;
+    }
+    if (
+      e.key === "Tab" &&
+      e.shiftKey &&
+      !e.nativeEvent.isComposing &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey
+    ) {
+      // Plan and auto back and forth, as in a session's composer; a
+      // composition always starts in plan.
+      const next =
+        !composition && sentMode ? toggledMode(sentMode, modes) : undefined;
+      if (next) {
+        e.preventDefault();
+        if (!busy) setMode(next);
+      }
     }
   };
 

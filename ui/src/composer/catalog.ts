@@ -295,6 +295,18 @@ export function defaultMode(catalog: AgentCatalog): PermissionMode | undefined {
   return catalog.modes[0];
 }
 
+// toggledMode is the mode Shift+Tab in a composer switches to: plan and
+// auto back and forth, any other mode to plan. None when that one is not
+// offered or lies above the cap.
+export function toggledMode(
+  mode: PermissionMode,
+  modes: readonly PermissionMode[],
+  cap?: PermissionMode,
+): PermissionMode | undefined {
+  const next: PermissionMode = mode === "plan" ? "auto" : "plan";
+  return modes.includes(next) && !aboveCap(next, cap) ? next : undefined;
+}
+
 // efforts are the efforts a provider offers, default (the agent's own) first;
 // none when it takes no effort.
 export function efforts(provider: ProviderInfo | undefined): Effort[] {

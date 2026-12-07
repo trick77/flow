@@ -30,6 +30,7 @@ import {
   refreshCatalog,
   resetCatalog,
   taskStoppable,
+  toggledMode,
   useCatalog,
   useKnownCatalog,
 } from "./catalog";
@@ -430,6 +431,18 @@ describe("agent catalog", () => {
     expect(aboveCap("auto", "accept_edits")).toBe(true);
     expect(aboveCap("plan", "accept_edits")).toBe(false);
     expect(aboveCap("auto", "auto")).toBe(false);
+  });
+
+  it("toggles plan and auto, any other mode to plan", () => {
+    const all: PermissionMode[] = ["plan", "ask", "accept_edits", "auto"];
+    expect(toggledMode("plan", all)).toBe("auto");
+    expect(toggledMode("auto", all)).toBe("plan");
+    expect(toggledMode("accept_edits", all)).toBe("plan");
+    // Not offered, or above the cap: no switch.
+    expect(toggledMode("plan", ["plan", "ask"])).toBeUndefined();
+    expect(toggledMode("ask", ["ask", "auto"])).toBeUndefined();
+    expect(toggledMode("plan", all, "accept_edits")).toBeUndefined();
+    expect(toggledMode("auto", all, "accept_edits")).toBe("plan");
   });
 });
 

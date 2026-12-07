@@ -505,6 +505,77 @@ describe("Composer", () => {
     ).toBeInTheDocument();
   });
 
+  it("switches plan and auto on Shift+Tab", async () => {
+    const summary = (mode: string) => ({
+      summary: { id: "s1", model: "claude-opus-5-5", mode },
+    });
+    fetchMock.mockResolvedValueOnce(reply(200, summary("auto")));
+    const onUpdated = vi.fn();
+    const catalog = {
+      providers: [
+        {
+          provider: "claude" as const,
+          available: true,
+          capabilities: {
+            taskStop: true,
+            taskStopInTurn: true,
+            autoAsks: true,
+            planApproval: true,
+          },
+          models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
+        },
+      ],
+      modes: ["plan" as const, "ask" as const, "auto" as const],
+    };
+    const { rerender } = render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        provider="claude"
+        model="claude-opus-5-5"
+        mode="plan"
+        catalog={catalog}
+        onUpdated={onUpdated}
+      />,
+    );
+    const box = screen.getByPlaceholderText(
+      "Describe a task or ask a question",
+    );
+    const shiftTab = () =>
+      fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
+    // Taken: the focus does not move back.
+    expect(shiftTab()).toBe(false);
+    expect(
+      screen.getByRole("button", { name: "Permission mode: Auto" }),
+    ).toBeInTheDocument();
+    // A second press while the first is under way: dropped, still taken.
+    expect(shiftTab()).toBe(false);
+    await waitFor(() =>
+      expect(onUpdated).toHaveBeenCalledWith({ mode: "auto" }),
+    );
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      mode: "auto",
+    });
+    // Above the cap there is nothing to switch to: the key moves the focus.
+    rerender(
+      <Composer
+        sessionId="s1"
+        running={false}
+        provider="claude"
+        model="claude-opus-5-5"
+        mode="plan"
+        modeCap="ask"
+        catalog={catalog}
+        onUpdated={onUpdated}
+      />,
+    );
+    expect(shiftTab()).toBe(true);
+    // Plain Tab is no switch either.
+    expect(fireEvent.keyDown(box, { key: "Tab" })).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("renders no picker row without a session's settings", () => {
     const { container } = render(<Composer sessionId="s1" running={false} />);
     expect(container.querySelector(".comp-under")).toBeNull();
