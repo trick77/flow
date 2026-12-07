@@ -22,7 +22,8 @@ func agentFor(mode event.PermissionMode, agent string) string {
 // holds for a child of plan as well (planRules). A child keeps what it inherited at its creation, so a mode change sends its rules
 // to every running child too, and a change to plan stops the running children instead (modeToChildren). Every list
 // ends with the secret ask rule (withSecretAsk), the empty ones of auto and full access included: every caller that
-// sends rules, to the session or to a child, takes them from here.
+// sends rules, to the session or to a child, takes them from here, or for an implementer from implementerRulesFor
+// (run.rules).
 func rulesFor(mode event.PermissionMode) []Rule {
 	return withSecretAsk(modeRules(mode))
 }
@@ -55,6 +56,34 @@ func modeRules(mode event.PermissionMode) []Rule {
 // prompt. Plan is therefore not read-only for a child's shell.
 func planRules() []Rule {
 	return []Rule{{Action: "edit", Resource: "*", Effect: "deny"}}
+}
+
+// implementerRulesFor is rulesFor for an implementer (Config.Implementer): the git denies follow the mode's rules, so
+// they win over a mode's shell ask.
+func implementerRulesFor(mode event.PermissionMode) []Rule {
+	return withSecretAsk(append(modeRules(mode), implementerDenies()...))
+}
+
+// implementerGit are the git commands that would move or wipe the worktree an implementer shares.
+var implementerGit = []string{"commit", "push", "stash", "reset", "restore", "checkout", "switch", "rebase", "merge",
+	"cherry-pick", "revert", "am", "config", "worktree", "branch -d", "branch -D", "branch -m", "branch -M"}
+
+// implementerDenies deny implementerGit, two rules per command: right after git, and after options of git's own
+// ("git -C x commit"). Measured, opencode serve 2.4.5: a shell rule's resource is matched against each command of the
+// line, so "cd x && git commit" and "if …; then git commit; fi" are denied and `echo "git commit"` is not. A trailing
+// " *" also matches the bare command, and leaves "git merge-base" alone, which "git merge*" would not; case counts. The
+// deny wins over an earlier ask or allow and loses to a later allow: none may follow it, so the read-only forms of a
+// listed command ("git stash list") are denied too. It holds under the plan agent and for a child (agent general). The
+// agent sees the call fail with "Permission denied: shell", nobody is asked, the turn goes on. Not matched: a command
+// behind a variable, another command or a path ("A=1 git commit", "env", "time", "xargs", "sh -c", "/usr/bin/git
+// commit"). So the denies stop a slip, they are no boundary.
+func implementerDenies() []Rule {
+	rules := make([]Rule, 0, 2*len(implementerGit))
+	for _, c := range implementerGit {
+		rules = append(rules, Rule{Action: "shell", Resource: "git " + c + " *", Effect: "deny"},
+			Rule{Action: "shell", Resource: "git -* " + c + " *", Effect: "deny"})
+	}
+	return rules
 }
 
 // secretToolName is the flow tool server's tool that hands the agent a secret the owner types in.

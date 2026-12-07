@@ -110,6 +110,30 @@ func TestRulesEndWithSecretAsk(t *testing.T) {
 	}
 }
 
+// An implementer's list is the mode's own rules, then the git denies, then the secret ask: a deny before a mode's shell
+// ask would lose to it.
+func TestImplementerRulesFor(t *testing.T) {
+	t.Parallel()
+	denies := implementerDenies()
+	for _, mode := range allModes {
+		want := append(append(modeRules(mode), denies...), secretAsk)
+		if got := implementerRulesFor(mode); !slices.Equal(got, want) {
+			t.Errorf("implementerRulesFor(%q) = %v, want %v", mode, got, want)
+		}
+	}
+	for _, c := range []string{"commit", "push", "stash", "reset", "restore", "checkout", "switch", "rebase", "merge",
+		"cherry-pick", "revert", "am", "config", "worktree", "branch -d", "branch -D", "branch -m", "branch -M"} {
+		for _, pattern := range []string{"git " + c + " *", "git -* " + c + " *"} {
+			if !slices.Contains(denies, Rule{Action: "shell", Resource: pattern, Effect: "deny"}) {
+				t.Errorf("no deny for %q", pattern)
+			}
+		}
+	}
+	if len(denies) != 2*18 {
+		t.Errorf("%d denies, want 36", len(denies))
+	}
+}
+
 // DeepSeek Flash runs at the variant the effort names, at high for an effort it has no variant for; every model whose
 // variants are not known here at its provider's default.
 func TestVariantFor(t *testing.T) {

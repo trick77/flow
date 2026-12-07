@@ -114,6 +114,15 @@ func TestOutputText(t *testing.T) {
 	}
 }
 
+// implementerInstruction is paid on every request of an implementer's session.
+func TestImplementerInstructionSize(t *testing.T) {
+	t.Parallel()
+	const ceiling = 700
+	if n := len(implementerInstruction); n > ceiling {
+		t.Errorf("implementerInstruction %d bytes, ceiling %d", n, ceiling)
+	}
+}
+
 // toolsInstruction goes into every session's instructions and is paid on every request.
 // No slack: every character costs on every request, so any change in length needs the approved number moved.
 func TestToolsInstructionBudget(t *testing.T) {

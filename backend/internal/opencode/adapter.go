@@ -103,6 +103,10 @@ type Config struct {
 	// OwnerPrompt is the owner's preferences as text (host.OwnerPrompt), empty when none are set: the adapter attaches
 	// it to the session as an instruction entry, so the agent knows them like a Claude session does.
 	OwnerPrompt string
+	// Implementer: the session implements another session's brief in that session's worktree (SessionSpec.WorkIn). It
+	// gets an implementer's standing rules (implementerInstruction, implementerRulesFor) and no flow tool server: New
+	// drops MCPCommand.
+	Implementer bool
 	// MCPCommand is the flow tool server's command, registered with serve for Dir on every connect; nil registers none.
 	MCPCommand []string
 	// MCPEnv is the environment of the flow tool server's process (the session, its project and the session's MCP
@@ -154,6 +158,11 @@ type Adapter struct {
 func New(cfg Config) *Adapter {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
+	}
+	if cfg.Implementer {
+		// A registration is per directory, with one session's id in its environment: an implementer's would replace that
+		// of the session whose directory it shares, and its removal would take it away.
+		cfg.MCPCommand, cfg.MCPEnv = nil, nil
 	}
 	if cfg.Reconnect <= 0 {
 		cfg.Reconnect = defaultReconnect
@@ -4435,7 +4444,7 @@ func refused(err error) bool {
 // ensure creates the OpenCode session, or finds the one already under its id.
 func (r *run) ensure() error {
 	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: agentFor(r.mode, r.a.cfg.Agent),
-		Permissions: rulesFor(r.mode), Directory: r.a.cfg.Dir}
+		Permissions: r.rules(r.mode), Directory: r.a.cfg.Dir}
 	if m, ok := modelValue(r.model, r.effort); ok {
 		ns.Model = &m
 	}
@@ -4453,7 +4462,7 @@ func (r *run) adopt() error {
 	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(r.mode, r.a.cfg.Agent)); err != nil {
 		return err
 	}
-	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(r.mode)); err != nil {
+	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(r.mode)); err != nil {
 		return err
 	}
 	if m, ok := modelValue(r.model, r.effort); ok {
@@ -4472,6 +4481,13 @@ func (r *run) adopt() error {
 		r.a.cfg.OwnerPrompt); err != nil {
 		return err
 	}
+	if r.a.cfg.Implementer {
+		// Not a hint: an implementer that does not know its rules must not start on the brief.
+		if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, implementerInstructionKey,
+			implementerInstruction); err != nil {
+			return err
+		}
+	}
 	// The same for the tool server's entry: a session without the server registered must not be told of it (syncMCP).
 	// The entry is only a hint, so a failed removal does not stop the turn: the session then merely keeps it.
 	if r.a.cfg.MCPCommand == nil {
@@ -4484,6 +4500,14 @@ func (r *run) adopt() error {
 	r.mcpHint = hintUnknown
 	r.syncMCP()
 	return nil
+}
+
+// rules are the rules this session and its children run a mode with: every call that sends rules takes them from here.
+func (r *run) rules(mode event.PermissionMode) []Rule {
+	if r.a.cfg.Implementer {
+		return implementerRulesFor(mode)
+	}
+	return rulesFor(mode)
 }
 
 // legacyTries bounds the failed removals of the legacy entry in one adapter's life.
@@ -4535,6 +4559,19 @@ const toolsInstruction = "`flow` MCP: `list_projects` when a task spans other re
 const previewSentence = "Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
 	"`preview` and share its address."
 
+// implementerInstructionKey is the key of the session instruction entry carrying an implementer's standing rules.
+const implementerInstructionKey = "flow-implementer"
+
+// implementerInstruction are the standing rules of an implementer (Config.Implementer), in place of toolsInstruction.
+const implementerInstruction = `You implement one brief in a worktree you share with the session that sent it; others may work in it at the same time.
+- Touch only the files the brief lists. Anything else you think is needed: leave it unchanged, name it under OPEN.
+- Never commit, push, stash, reset, restore, switch or check out branches, rebase, merge, or change git config: the sender reviews and commits. Read-only git is fine.
+- Run the brief's Check command. Start no long-running servers.
+- Your last message is only this block:
+CHANGED: <files>
+CHECK: <command> -> pass | fail (<why>)
+OPEN: <points or none>`
+
 // applyMode switches the session's agent and rules; before the first create the create carries both, so there is
 // nothing to do. Each call leaves the session holding the old and the new side for a moment, so the state in between
 // is the stricter one: entering plan, the plan agent comes first, since it decides what it may touch; leaving plan,
@@ -4551,13 +4588,13 @@ func (r *run) applyMode(mode event.PermissionMode) error {
 		if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode, r.a.cfg.Agent)); err != nil {
 			return err
 		}
-		if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(mode)); err != nil {
+		if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(mode)); err != nil {
 			r.undoAgent(old)
 			return err
 		}
 		return nil
 	}
-	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(mode)); err != nil {
+	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(mode)); err != nil {
 		return err
 	}
 	if old != event.PermissionModePlan {
@@ -4578,7 +4615,7 @@ func (r *run) applyMode(mode event.PermissionMode) error {
 // write, so it is stopped rather than left to run on. Each gets the plan rules before its interrupt, so one whose
 // interrupt fails at least loses the file tools; such a child gets the notice of a stop that did not take.
 func (r *run) modeToChildren(mode event.PermissionMode) {
-	rules := rulesFor(mode)
+	rules := r.rules(mode)
 	for _, id := range slices.Sorted(maps.Keys(r.children)) {
 		if err := r.a.cfg.Client.SetPermissions(r.ctx, id, rules); err != nil {
 			r.a.cfg.Log.Warn("opencode subagent rules not set", "session", id, "mode", mode, "err", err)
@@ -4611,7 +4648,7 @@ func (r *run) undoAgent(mode event.PermissionMode) {
 
 // undoRules puts the rules of mode back, best effort, for the same reason.
 func (r *run) undoRules(mode event.PermissionMode) {
-	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, rulesFor(mode)); err != nil {
+	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(mode)); err != nil {
 		r.a.cfg.Log.Warn("opencode rules not put back", "err", err)
 	}
 }
