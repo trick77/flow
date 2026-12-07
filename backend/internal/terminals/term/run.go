@@ -7,12 +7,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/trick77/flow/internal/event"
@@ -40,15 +42,32 @@ var hangupWait = 5 * time.Second
 var StartShell = startShell
 
 // ReadExit reads the exit status a terminal recorded in file (flowd: layout.TerminalExitFile); ok is false when
-// there is none.
+// there is none (a link or any non-regular file counts as none).
 func ReadExit(file string) (Exit, bool) {
-	b, err := os.ReadFile(file) //nolint:gosec // flowd's own path, from a checked terminal id
+	// The terminals dir is the agent's: never follow a link it planted, never block on a FIFO.
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // flowd's own path, from a checked terminal id
+	if err != nil {
+		return Exit{}, false
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return Exit{}, false
+	}
+	// A hard link would let the agent point the name at a file of its choosing.
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Nlink != 1 {
+		return Exit{}, false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxExitFile+1))
 	var e Exit
-	if err != nil || json.Unmarshal(b, &e) != nil {
+	if err != nil || len(b) > maxExitFile || json.Unmarshal(b, &e) != nil {
 		return Exit{}, false
 	}
 	return e, true
 }
+
+// maxExitFile caps what ReadExit reads; a real exit file is a few bytes.
+const maxExitFile = 4 << 10
 
 // Run is `flowd term`: start the login shell in --dir, serve --socket until the shell exits, record its exit status.
 // A stop (SIGTERM from systemd) hangs the shell up and waits for it to end.
