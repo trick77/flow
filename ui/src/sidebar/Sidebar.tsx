@@ -246,6 +246,8 @@ function RenameDialog({
   // seed is the title the field started from (at open, or re-seeded).
   const [seed, setSeed] = useState(title);
   const [draft, setDraft] = useState(title);
+  // pressedScrim: a press that began on the scrim.
+  const pressedScrim = useRef(false);
   if (title !== seed && draft === seed) {
     setSeed(title);
     setDraft(title);
@@ -265,7 +267,16 @@ function RenameDialog({
     <div
       className="rn-scrim"
       onPointerDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        pressedScrim.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        // On the click, not the press: closed on pointerdown the scrim is
+        // gone before the tap's click, which then lands on the row behind
+        // it. Only a press that began here: a selection dragged out of the
+        // field must not close it.
+        const close = e.target === e.currentTarget && pressedScrim.current;
+        pressedScrim.current = false;
+        if (close) onClose();
       }}
     >
       <form
