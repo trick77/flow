@@ -23,8 +23,11 @@ type TaskStart struct {
 	ID, Run, ParentTool string // Run: the agent's run id, "" when it has none
 	Kind                event.TaskKind
 	Title, Name         string
-	Background, Ambient bool
-	Output, NoStop      bool
+	// Background: nil when the agent did not say (the held task's flag, false for a new task), else that value,
+	// also false for a newer run of a task that ran in the background.
+	Background     *bool
+	Ambient        bool
+	Output, NoStop bool
 }
 
 // TaskPatch is a change to a task: only set fields change.
@@ -53,7 +56,9 @@ type RunningTask struct{ ID, ParentTool string }
 // counts, and returns the task.* drafts to log. A report of an older run than the one held is late and changes
 // nothing; a patch or an end of a newer run runs the task again (task.started with resumed, which only marks a
 // run the table revived itself); a start of a held task is a plain task.started (the reader places a started run
-// by its own rule) that keeps the task in the background if it was; an ended run gets no second end. ok false
+// by its own rule) that keeps the task in the background if it was and the start does not say otherwise; an ended
+// run gets no second end. A report that names a call makes it the task's call, later reports without one go there;
+// a task held without a run adopts the first run a patch or an end names. ok false
 // from Start, Patch or End means the table does not know what to do with the report (an unknown task, a value
 // outside the contract): the caller passes the agent's own message on unchanged. ok true with no drafts: handled,
 // nothing to log.
@@ -81,12 +86,13 @@ type heldTask struct {
 }
 
 // Start takes a run's start. For a task already held (a newer run, or a restart without run ids) the run's facts
-// come from this start, except Background: the start's flag or the held one. The draft carries no resumed.
+// come from this start, except Background when the start leaves it out (the held flag) and the call when the start
+// names none (the held one). The draft carries no resumed.
 func (t *Tasks) Start(s TaskStart) (ds []event.EventDraft, ok bool) {
 	if s.ID == "" || !slices.Contains(event.TaskKindValues, s.Kind) {
 		return nil, false
 	}
-	background := s.Background
+	background, parentTool := false, s.ParentTool
 	if h := t.byID[s.ID]; h != nil {
 		if older(s.Run, h.run) {
 			return nil, true
@@ -95,11 +101,17 @@ func (t *Tasks) Start(s TaskStart) (ds []event.EventDraft, ok bool) {
 		if s.Run == h.run && (!h.ended || s.Run != "") {
 			return nil, true
 		}
-		// A further run of a background task runs in the background too: the agent's new start may leave the
-		// flag out, and the count must not drop for it.
-		background = background || h.background
+		// A further run of a background task runs in the background too unless the start says otherwise: the
+		// agent's new start may leave the flag out, and the count must not drop for it.
+		background = h.background
+		if parentTool == "" {
+			parentTool = h.parentTool
+		}
 	}
-	h := &heldTask{run: s.Run, parentTool: s.ParentTool, kind: s.Kind,
+	if s.Background != nil {
+		background = *s.Background
+	}
+	h := &heldTask{run: s.Run, parentTool: parentTool, kind: s.Kind,
 		title: clipRunes(s.Title, MaxTaskText), name: clipRunes(s.Name, MaxTaskText),
 		background: background, ambient: s.Ambient, output: s.Output, noStop: s.NoStop}
 	t.hold(s.ID, h)
@@ -118,10 +130,11 @@ func (t *Tasks) Patch(p TaskPatch) (ds []event.EventDraft, ok bool) {
 	if older(p.Run, h.run) {
 		return nil, true
 	}
+	h.take(p.Run, p.ParentTool)
 	if newer(p.Run, h.run) {
 		ds = append(ds, t.revive(p.ID, h, p.Run))
 	} else if h.ended {
-		if d, ok := t.more(p.ID, h, p.ParentTool, p.Summary, p.Usage); ok {
+		if d, ok := t.more(p.ID, h, p.Summary, p.Usage); ok {
 			ds = append(ds, d)
 		}
 		return ds, true
@@ -147,7 +160,7 @@ func (t *Tasks) Patch(p TaskPatch) (ds []event.EventDraft, ok bool) {
 		h.activity, u.Activity, changed = a, a, true
 	}
 	if changed {
-		ds = append(ds, taskDraft(event.KindTaskUpdated, u, parent(p.ParentTool, h)))
+		ds = append(ds, taskDraft(event.KindTaskUpdated, u, h.parentTool))
 	}
 	return ds, true
 }
@@ -164,10 +177,11 @@ func (t *Tasks) End(e TaskEnd) (ds []event.EventDraft, ok bool) {
 	if older(e.Run, h.run) {
 		return nil, true
 	}
+	h.take(e.Run, e.ParentTool)
 	if newer(e.Run, h.run) {
 		ds = append(ds, t.revive(e.ID, h, e.Run))
 	} else if h.ended {
-		if d, ok := t.more(e.ID, h, e.ParentTool, e.Summary, e.Usage); ok {
+		if d, ok := t.more(e.ID, h, e.Summary, e.Usage); ok {
 			ds = append(ds, d)
 		}
 		return ds, true
@@ -183,7 +197,7 @@ func (t *Tasks) End(e TaskEnd) (ds []event.EventDraft, ok bool) {
 	if e.Exit != 0 {
 		d.Exit = e.Exit
 	}
-	ds = append(ds, taskDraft(event.KindTaskEnded, d, parent(e.ParentTool, h)))
+	ds = append(ds, taskDraft(event.KindTaskEnded, d, h.parentTool))
 	t.end(e.ID, h)
 	return ds, true
 }
@@ -251,7 +265,7 @@ func (t *Tasks) revive(id string, h *heldTask, run string) event.EventDraft {
 }
 
 // more is what a report on a run that ended adds: summary and usage when they are new, as a task.updated.
-func (t *Tasks) more(id string, h *heldTask, parentTool, summary string, usage *event.TaskUsage) (event.EventDraft, bool) {
+func (t *Tasks) more(id string, h *heldTask, summary string, usage *event.TaskUsage) (event.EventDraft, bool) {
 	u := event.TaskUpdated{TaskID: id}
 	changed := false
 	if s := clipRunes(summary, MaxTaskSummary); s != "" && s != h.summary {
@@ -263,7 +277,7 @@ func (t *Tasks) more(id string, h *heldTask, parentTool, summary string, usage *
 	if !changed {
 		return event.EventDraft{}, false
 	}
-	return taskDraft(event.KindTaskUpdated, u, parent(parentTool, h)), true
+	return taskDraft(event.KindTaskUpdated, u, h.parentTool), true
 }
 
 func (t *Tasks) started(id string, h *heldTask, resumed bool) event.EventDraft {
@@ -278,12 +292,15 @@ func taskDraft(kind event.EventKind, payload any, parentTool string) event.Event
 	return d
 }
 
-// parent is the call a report names, else the one that started the task.
-func parent(reported string, h *heldTask) string {
-	if reported != "" {
-		return reported
+// take files what a patch or an end of a run that is not older says about the task: the call it names becomes the
+// task's call, and a task held without a run adopts the run it names.
+func (h *heldTask) take(run, parentTool string) {
+	if parentTool != "" {
+		h.parentTool = parentTool
 	}
-	return h.parentTool
+	if h.run == "" {
+		h.run = run
+	}
 }
 
 // older: run is an earlier run than held; without a run on either side nothing is older.

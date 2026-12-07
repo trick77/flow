@@ -42,10 +42,18 @@ func drafted(ds []event.EventDraft) []string {
 
 func usage(tokens int64) *event.TaskUsage { return &event.TaskUsage{Tokens: tokens} }
 
+func flag(b bool) *bool { return &b }
+
 func TestTasks(t *testing.T) {
 	shell := func(run string, bg bool) *adapterkit.TaskStart {
 		return &adapterkit.TaskStart{ID: "t1", Run: run, ParentTool: "call1", Kind: event.TaskKindShell,
-			Title: "npm run dev", Background: bg, Output: true}
+			Title: "npm run dev", Background: flag(bg), Output: true}
+	}
+	// unsaid is shell's start without the background flag.
+	unsaid := func(run string) *adapterkit.TaskStart {
+		s := shell(run, false)
+		s.Background = nil
+		return s
 	}
 	startedFg := `task.started call1 {"taskId":"t1","kind":"shell","background":false,"output":true,"title":"npm run dev"}`
 	startedBg := `task.started call1 {"taskId":"t1","kind":"shell","background":true,"output":true,"title":"npm run dev"}`
@@ -68,7 +76,7 @@ func TestTasks(t *testing.T) {
 				want: []string{completed}, count: 0},
 		}},
 		{"ambient never counts", []taskStep{
-			{start: &adapterkit.TaskStart{ID: "w", Kind: event.TaskKindMonitor, Background: true, Ambient: true}, ok: true,
+			{start: &adapterkit.TaskStart{ID: "w", Kind: event.TaskKindMonitor, Background: flag(true), Ambient: true}, ok: true,
 				want:  []string{`task.started  {"taskId":"w","kind":"monitor","background":true,"output":false,"ambient":true}`},
 				count: 0},
 			{patch: &adapterkit.TaskPatch{ID: "w", State: event.TaskRunStateRunning}, ok: true, want: []string{}, count: 0},
@@ -111,8 +119,17 @@ func TestTasks(t *testing.T) {
 			{start: shell("r1", true), ok: true, want: []string{startedBg}, count: 1},
 			{end: &adapterkit.TaskEnd{ID: "t1", Run: "r1", Status: event.TaskEndStatusCompleted}, ok: true,
 				want: []string{completed}, count: 0},
-			{start: shell("r2", false), ok: true, want: []string{startedBg}, count: 1},
-			{start: shell("r3", false), ok: true, want: []string{startedBg}, count: 1},
+			{start: unsaid("r2"), ok: true, want: []string{startedBg}, count: 1},
+			{start: unsaid("r3"), ok: true, want: []string{startedBg}, count: 1},
+		}},
+		{"start: a newer run in the foreground says so", []taskStep{
+			{start: shell("r1", true), ok: true, want: []string{startedBg}, count: 1},
+			{end: &adapterkit.TaskEnd{ID: "t1", Run: "r1", Status: event.TaskEndStatusCompleted}, ok: true,
+				want: []string{completed}, count: 0},
+			{start: shell("r2", false), ok: true, want: []string{startedFg}, count: 0},
+		}},
+		{"start: a new task without the flag is in the foreground", []taskStep{
+			{start: unsaid("r1"), ok: true, want: []string{startedFg}, count: 0},
 		}},
 		{"start: a restart without runs stays in the background", []taskStep{
 			{start: shell("", false), ok: true, want: []string{startedFg}, count: 0},
@@ -120,7 +137,32 @@ func TestTasks(t *testing.T) {
 				want: []string{`task.updated call1 {"taskId":"t1","background":true}`}, count: 1},
 			{end: &adapterkit.TaskEnd{ID: "t1", Status: event.TaskEndStatusCompleted}, ok: true,
 				want: []string{completed}, count: 0},
-			{start: shell("", false), ok: true, want: []string{startedBg}, count: 1},
+			{start: unsaid(""), ok: true, want: []string{startedBg}, count: 1},
+		}},
+		{"start: without a call keeps the held one", []taskStep{
+			{start: shell("r1", true), ok: true, want: []string{startedBg}, count: 1},
+			{start: &adapterkit.TaskStart{ID: "t1", Run: "r2", Kind: event.TaskKindShell, Title: "npm run dev",
+				Output: true}, ok: true, want: []string{startedBg}, count: 1},
+		}},
+		{"a reviving report's call is the task's call from then on", []taskStep{
+			{start: shell("r1", true), ok: true, want: []string{startedBg}, count: 1},
+			{end: &adapterkit.TaskEnd{ID: "t1", Run: "r1", Status: event.TaskEndStatusCompleted}, ok: true,
+				want: []string{completed}, count: 0},
+			{patch: &adapterkit.TaskPatch{ID: "t1", Run: "r2", ParentTool: "call2", Title: "vite"}, ok: true,
+				want: []string{
+					`task.started call2 {"taskId":"t1","kind":"shell","background":true,"output":true,"title":"npm run dev","resumed":true}`,
+					`task.updated call2 {"taskId":"t1","title":"vite"}`}, count: 1},
+			{patch: &adapterkit.TaskPatch{ID: "t1", Run: "r2", State: event.TaskRunStatePaused}, ok: true,
+				want: []string{`task.updated call2 {"taskId":"t1","state":"paused"}`}, count: 0},
+			{end: &adapterkit.TaskEnd{ID: "t1", Run: "r2", Status: event.TaskEndStatusCompleted}, ok: true,
+				want: []string{`task.ended call2 {"taskId":"t1","status":"completed"}`}, count: 0},
+		}},
+		{"a task without a run adopts the first run reported", []taskStep{
+			{start: shell("", true), ok: true, want: []string{startedBg}, count: 1},
+			{patch: &adapterkit.TaskPatch{ID: "t1", Run: "r2", Title: "vite"}, ok: true,
+				want: []string{`task.updated call1 {"taskId":"t1","title":"vite"}`}, count: 1},
+			{end: &adapterkit.TaskEnd{ID: "t1", Run: "r1", Status: event.TaskEndStatusCompleted}, ok: true,
+				want: []string{}, count: 1},
 		}},
 		{"patch: unknown task", []taskStep{
 			{patch: &adapterkit.TaskPatch{ID: "nope", Title: "x"}, ok: false, want: []string{}},
@@ -136,7 +178,8 @@ func TestTasks(t *testing.T) {
 				want: []string{`task.ended call1 {"taskId":"t1","status":"stopped"}`}, count: 0},
 			{patch: &adapterkit.TaskPatch{ID: "t1", Run: "r2", ParentTool: "call2", State: event.TaskRunStateRunning,
 				Title: "npm run build"}, ok: true,
-				want: []string{resumedBg, `task.updated call2 {"taskId":"t1","title":"npm run build"}`}, count: 1},
+				want: []string{`task.started call2 {"taskId":"t1","kind":"shell","background":true,"output":true,"title":"npm run dev","resumed":true}`,
+					`task.updated call2 {"taskId":"t1","title":"npm run build"}`}, count: 1},
 		}},
 		{"patch: newer run revives a paused task", []taskStep{
 			{start: shell("r1", true), ok: true, want: []string{startedBg}, count: 1},
@@ -270,7 +313,7 @@ func TestTasksEndedBounded(t *testing.T) {
 	n := adapterkit.MaxEndedTasks + 1
 	for i := range n {
 		id := fmt.Sprint("t", i)
-		if _, ok := ts.Start(adapterkit.TaskStart{ID: id, Run: "r1", Kind: event.TaskKindShell, Background: true}); !ok {
+		if _, ok := ts.Start(adapterkit.TaskStart{ID: id, Run: "r1", Kind: event.TaskKindShell, Background: flag(true)}); !ok {
 			t.Fatalf("start %s", id)
 		}
 		if _, ok := ts.End(adapterkit.TaskEnd{ID: id, Run: "r1", Status: event.TaskEndStatusCompleted}); !ok {
@@ -307,7 +350,7 @@ func TestTasksRunningKnownReset(t *testing.T) {
 	var ts adapterkit.Tasks
 	ts.Start(adapterkit.TaskStart{ID: "a", ParentTool: "ca", Kind: event.TaskKindShell})
 	ts.Start(adapterkit.TaskStart{ID: "w", Kind: event.TaskKindMonitor, Ambient: true})
-	ts.Start(adapterkit.TaskStart{ID: "b", ParentTool: "cb", Kind: event.TaskKindAgent, Background: true})
+	ts.Start(adapterkit.TaskStart{ID: "b", ParentTool: "cb", Kind: event.TaskKindAgent, Background: flag(true)})
 	ts.Start(adapterkit.TaskStart{ID: "c", Kind: event.TaskKindJob})
 	ts.Patch(adapterkit.TaskPatch{ID: "b", State: event.TaskRunStatePaused})
 	ts.End(adapterkit.TaskEnd{ID: "c", Status: event.TaskEndStatusCompleted})

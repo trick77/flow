@@ -385,6 +385,11 @@ type run struct {
 	jobsListed bool
 	reported   map[string]bool
 	missing    map[string]bool
+	// childShells is the subagent session each reported shell of a subagent's belongs to, by shell id; orphans are
+	// those of them whose subagent ended or was deleted (orphanShells): no end frame of the child's may come for them
+	// any more, so the first read of the list that misses one ends it. Both lose a shell with its end (endTask).
+	childShells map[string]string
+	orphans     map[string]bool
 	// tasks is the table the job reports go through (task.*); bgSent is the last count of its running background tasks
 	// sent to the host (session.background).
 	tasks  adapterkit.Tasks
@@ -2115,14 +2120,17 @@ func (r *run) childCreated(e Envelope) bool {
 // no later call can run a deleted session again. A child still in the running set ends first as one whose job is gone
 // (catchUpChild): its open calls close, its job row ends stopped, and the last-child rule applies.
 func (r *run) childDeleted(id string, now int64) {
-	if r.running[id] {
-		if s := r.subs[id]; s != nil {
-			if !r.emitAll(withParent(s.tr.closeOpenTools(now), s.call)) {
-				return
-			}
-			r.childDone(id, event.TaskEndStatusStopped, now)
-		} else {
-			r.leaveRunning(id, now)
+	if s := r.subs[id]; r.running[id] && s != nil {
+		if !r.emitAll(withParent(s.tr.closeOpenTools(now), s.call)) {
+			return
+		}
+		r.childDone(id, event.TaskEndStatusStopped, now)
+	} else {
+		// Its shells outlive it as with its end (childDone).
+		read := r.orphanShells(id) && r.turn == nil
+		r.leaveRunning(id, now)
+		if read {
+			r.emitAll(r.readJobs(true))
 		}
 	}
 	delete(r.subs, id)
@@ -2186,8 +2194,14 @@ func (r *run) startJobRow(child string) {
 	}
 	r.reported[child] = true
 	delete(r.missing, child)
+	// The child works again: its shells still running are its own again, their end may come from it.
+	for shell, c := range r.childShells {
+		if c == child {
+			delete(r.orphans, shell)
+		}
+	}
 	ds, _ := r.tasks.Start(adapterkit.TaskStart{ID: child, Kind: event.TaskKindAgent, Title: r.subs[child].title,
-		Background: true, ParentTool: r.jobParent(child)})
+		Background: inBackground(), ParentTool: r.jobParent(child)})
 	r.emitAll(ds)
 }
 
@@ -2372,13 +2386,35 @@ func (r *run) childEnded(env Envelope) {
 // childDone is a subagent's end, from its end frame or its record: its job row ends with the status, and the last
 // running child's end applies the last-child rule. A cover turn whose parent does not run waits for the report run
 // (armReport), unless the owner stopped the turn: then nothing more is coming for it, and it ends interrupted here.
+//
+// The child's shells the table still holds outlive it: the next read of the job list ends one it misses (orphans). With
+// no turn open, no turn's end delivers that read, so it happens here.
 func (r *run) childDone(id string, status event.TaskEndStatus, now int64) {
 	if r.reported[id] {
 		delete(r.reported, id)
 		delete(r.missing, id)
 		r.emitAll(r.endTask(id, status, 0))
 	}
+	read := r.orphanShells(id) && r.turn == nil
 	r.leaveRunning(id, now)
+	if read {
+		r.emitAll(r.readJobs(true))
+	}
+}
+
+// orphanShells marks the reported shells of child as outliving it (orphans), and says whether it has any.
+func (r *run) orphanShells(child string) bool {
+	found := false
+	for shell, c := range r.childShells {
+		if c != child || !r.reported[shell] {
+			continue
+		}
+		if r.orphans == nil {
+			r.orphans = map[string]bool{}
+		}
+		r.orphans[shell], found = true, true
+	}
+	return found
 }
 
 // leaveRunning takes a child out of the running set and applies the last-child rule (childDone).
@@ -2909,7 +2945,9 @@ func (r *run) childJobFrame(env Envelope) {
 			if s := r.subs[env.SessionID]; s != nil {
 				parent = s.call
 			}
-			r.emitAll(r.announceShell(shell, "", parent, true))
+			ds := r.announceShell(shell, "", parent, true)
+			r.childShell(shell, env.SessionID)
+			r.emitAll(ds)
 		}
 	case "session.inbox.enqueued":
 		var d struct {
@@ -2968,9 +3006,26 @@ func (r *run) announceShell(shell, call, parent string, noStop bool) []event.Eve
 	if call != "" {
 		r.shellCall(shell, call)
 	}
-	ds, _ := r.tasks.Start(adapterkit.TaskStart{ID: shell, Kind: event.TaskKindShell, Background: true, Output: true,
-		NoStop: noStop, ParentTool: parent})
+	ds, _ := r.tasks.Start(adapterkit.TaskStart{ID: shell, Kind: event.TaskKindShell, Background: inBackground(),
+		Output: true, NoStop: noStop, ParentTool: parent})
 	return ds
+}
+
+// childShell remembers the subagent session a reported shell belongs to (childShells).
+func (r *run) childShell(shell, child string) {
+	if !r.reported[shell] {
+		return
+	}
+	if r.childShells == nil {
+		r.childShells = map[string]string{}
+	}
+	r.childShells[shell] = child
+}
+
+// inBackground is the background flag of every OpenCode job's start: a job is the server's background work.
+func inBackground() *bool {
+	b := true
+	return &b
 }
 
 // shellCall remembers the call a shell went to the background from, and that the job list has a job to show.
@@ -3008,8 +3063,15 @@ func (r *run) withJobs(ds []event.EventDraft) []event.EventDraft {
 //
 // A subagent's own shell job is reported too, under the subagent's call, as one the owner cannot stop: a cancel would
 // hand the child a result that wakes it, and through it the parent's model (stopJobs). Its end comes from the child's
-// inbox frame (childJobFrame) or from this list missing it twice. Jobs of any other session are that session's.
+// inbox frame (childJobFrame) or from this list missing it twice; once the subagent ended or was deleted, from this list
+// missing it once (orphans).
 func (r *run) jobDrafts() []event.EventDraft {
+	return r.readJobs(false)
+}
+
+// readJobs is jobDrafts; childEnd: the read a subagent's end makes for its shells (childDone), which concludes
+// nothing about any other job, so a job's miss here does not count towards its two.
+func (r *run) readJobs(childEnd bool) []event.EventDraft {
 	if !r.shellSeen && len(r.reported) == 0 && r.jobsListed {
 		return nil
 	}
@@ -3041,6 +3103,11 @@ func (r *run) jobDrafts() []event.EventDraft {
 		own := r.ownJob(j)
 		childShell := !own && j.Kind == "shell" && (r.child(j.SessionID) || r.subs[j.SessionID] != nil)
 		if !own && !childShell {
+			if r.reported[j.ID] {
+				// A shell reported for a subagent the run forgot meanwhile (childDeleted) still runs.
+				listed[j.ID] = true
+				delete(r.missing, j.ID)
+			}
 			continue
 		}
 		if own && r.subs[j.ID] != nil {
@@ -3064,22 +3131,23 @@ func (r *run) jobDrafts() []event.EventDraft {
 			r.reported = map[string]bool{}
 		}
 		r.reported[j.ID] = true
-		s := adapterkit.TaskStart{ID: j.ID, Kind: taskKind(j.Kind), Title: j.Title, Background: true,
+		s := adapterkit.TaskStart{ID: j.ID, Kind: taskKind(j.Kind), Title: j.Title, Background: inBackground(),
 			Output: j.Kind == "shell", ParentTool: r.jobParent(j.ID)}
 		if childShell {
 			s.NoStop, s.ParentTool = true, ""
 			if sub := r.subs[j.SessionID]; sub != nil {
 				s.ParentTool = sub.call
 			}
+			r.childShell(j.ID, j.SessionID)
 		}
 		started, _ := r.tasks.Start(s)
 		ds = append(ds, started...)
 	}
 	for _, id := range slices.Sorted(maps.Keys(r.reported)) {
-		if listed[id] || r.subs[id] != nil {
+		if listed[id] || r.subs[id] != nil || childEnd && !r.orphans[id] {
 			continue
 		}
-		if !r.missing[id] {
+		if !r.missing[id] && !r.orphans[id] {
 			// Missing for the first time: its result may still come.
 			if r.missing == nil {
 				r.missing = map[string]bool{}
@@ -3135,10 +3203,13 @@ func (r *run) jobEnded(id, state string, exit *float64) ([]event.EventDraft, boo
 	return r.endTask(id, status, code), true
 }
 
-// endTask ends a reported job's task, and forgets the call its shell went to the background from.
+// endTask ends a reported job's task, and forgets the call its shell went to the background from and the subagent it
+// belonged to.
 func (r *run) endTask(id string, status event.TaskEndStatus, exit int) []event.EventDraft {
 	ds, _ := r.tasks.End(adapterkit.TaskEnd{ID: id, Status: status, Exit: exit, ParentTool: r.jobParent(id)})
 	delete(r.shellCalls, id)
+	delete(r.childShells, id)
+	delete(r.orphans, id)
 	return ds
 }
 

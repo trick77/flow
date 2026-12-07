@@ -302,6 +302,14 @@ const NOTIFICATION_FIELDS = [
   "session_id",
 ] as const;
 
+// NOTIFICATION_SUMMARY_MAX and NOTIFICATION_REASON_MAX bound a
+// task_notification pass-through's free text, in UTF-16 code units: a
+// subagent's summary can be its whole report, and an end past the size cap
+// is cut and unreadable, so its row would never end. The task table clips
+// a summary to the same 4000 (adapterkit MaxTaskSummary).
+const NOTIFICATION_SUMMARY_MAX = 4000;
+const NOTIFICATION_REASON_MAX = 500;
+
 // compactNotification is what a task_notification pass-through carries.
 export function compactNotification(
   m: Extract<SDKMessage, { subtype: "task_notification" }>,
@@ -310,6 +318,12 @@ export function compactNotification(
   const out: Record<string, unknown> = {};
   for (const k of NOTIFICATION_FIELDS) {
     if (src[k] !== undefined) out[k] = src[k];
+  }
+  if (typeof out.summary === "string") {
+    out.summary = clip(out.summary, NOTIFICATION_SUMMARY_MAX);
+  }
+  if (typeof out.reason === "string") {
+    out.reason = clip(out.reason, NOTIFICATION_REASON_MAX);
   }
   return out;
 }

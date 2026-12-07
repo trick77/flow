@@ -984,6 +984,35 @@ describe("subagents", () => {
     });
   });
 
+  it("clips a task end's summary and reason below the size cap", () => {
+    const tr = translator();
+    const m = {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "a1",
+      run_id: "r1",
+      tool_use_id: "toolu_A",
+      status: "failed",
+      summary: "s".repeat(20_000),
+      reason: "r".repeat(20_000),
+      uuid: U,
+      session_id: SID,
+    } as unknown as SDKMessage;
+    expect(JSON.stringify(m).length).toBeGreaterThan(CAP);
+    const ds = valid(tr.translate(m).drafts);
+    expect(ds).toHaveLength(1);
+    const data = ds[0].data as {
+      name: string;
+      raw: Record<string, unknown>;
+      rawTruncated?: boolean;
+    };
+    expect(data.name).toBe("system/task_notification");
+    expect(data.rawTruncated).toBeUndefined();
+    expect(data.raw.summary).toBe("s".repeat(4000));
+    expect(data.raw.reason).toBe("r".repeat(500));
+    expect(data.raw.status).toBe("failed");
+  });
+
   it("passes a workflow's start through without its prompt, under its call", () => {
     const tr = translator();
     const m = {
