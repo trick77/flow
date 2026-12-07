@@ -331,11 +331,7 @@ func (s *Service) childTarget(ctx context.Context, caller Session, id string) (S
 // childInfo is what a parent is told of a session it started.
 func (s *Service) childInfo(ctx context.Context, se Session) (flowdproto.ChildInfo, error) {
 	// One that works in its parent's worktrees has the parent's repositories.
-	in := se.ID
-	if se.WorksIn != nil {
-		in = *se.WorksIn
-	}
-	repos, err := s.repoNames(ctx, in)
+	repos, err := s.repoNames(ctx, workplaceID(se))
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}

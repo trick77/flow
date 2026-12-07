@@ -135,8 +135,8 @@ function SandboxNotice({
 
 // ArchiveLoss lists what an archive would lose: per repository its changed
 // files and unpushed commits, then the other files of the session folder
-// (noRepos: all its files); check null: the sandbox is stopped and nothing
-// could be checked.
+// (noRepos, the session has no worktree there: all its files); check null:
+// the sandbox is stopped and nothing could be checked.
 function ArchiveLoss({
   check,
   noRepos,
@@ -1011,7 +1011,7 @@ export function SessionView({
             <ArchiveConfirm
               title={titleOf(session)}
               check={archiveAsk}
-              noRepos={session.repos.length === 0}
+              noRepos={Boolean(session.worksIn) || session.repos.length === 0}
               onConfirm={onConfirmArchive}
               onCancel={onCancelArchive}
             />

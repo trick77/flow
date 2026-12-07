@@ -22,8 +22,8 @@ type Session struct {
 	Role string
 	// Composition is the id of an orchestrator session's composition, fixed at creation; "" for a standard session.
 	Composition string
-	// WorksIn is the session in whose worktrees this one works, always its parent; it has no worktree rows. nil: a
-	// session with its own.
+	// WorksIn is the session in whose worktrees (or plain directory, when that one has no repository) this one works,
+	// always its parent; it has no worktree rows. nil: a session in its own directory, which may have none either.
 	WorksIn        *string
 	Mode           string
 	ModeCap        string

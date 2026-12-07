@@ -200,6 +200,7 @@ func TestResumes_worktrees(t *testing.T) {
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
+	se := row(t, r, id)
 	db := r.svc.Store.(SQL).DB
 	for _, tc := range []struct {
 		name, r1, r2 string
@@ -215,17 +216,17 @@ func TestResumes_worktrees(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if got := r.svc.resumes(ctx, id); got != tc.want {
+		if got := r.svc.resumes(ctx, se); got != tc.want {
 			t.Errorf("%s: resumes %v, want %v", tc.name, got, tc.want)
 		}
 	}
 	r.svc.setWorktreesUnsure(id, true)
-	if r.svc.resumes(ctx, id) {
+	if r.svc.resumes(ctx, se) {
 		t.Error("resumes with worktrees that may be gone")
 	}
 	r.svc.setWorktreesUnsure(id, false)
 	r.svc.Store = worktreesFail{r.svc.Store}
-	if r.svc.resumes(ctx, id) {
+	if r.svc.resumes(ctx, se) {
 		t.Error("resumes though the worktrees cannot be read")
 	}
 }

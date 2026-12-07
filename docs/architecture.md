@@ -154,7 +154,7 @@ against targeted escapes.
   different append on a later start (sdk.d.ts, `systemPrompt`). **Provisional:** that a resumed session already
   recorded honours the new append is not verified. Single-repo sessions now read project settings and `.mcp.json`
   from the worktree. Exception: an implementer session (see 6) has no worktree and works in the directory of the
-  session that started it, resolved again at each start.
+  session that started it (its worktree, or its session directory with several or none), resolved again at each start.
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
   model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row
   records the id (`sessions.composition`; an orchestrator row without one counts as `orchestrated`). Two
@@ -162,7 +162,7 @@ against targeted escapes.
   `Explore` on `claude-sonnet-5-5` at `medium` (search; tools Read, Grep, Glob, Bash). `orchestrated`: subagent
   `implementer` on `claude-opus-5-5` at `medium` (one brief per call, no further subagents).
   `orchestrated-opencode`: no such subagent; the sessions the orchestrator starts implement, on OpenCode's default
-  model, in its worktrees (see 6, "Implementer sessions"); available only when OpenCode is too. The UI labels
+  model at that model's default effort, in its worktrees (see 6, "Implementer sessions"); available only when OpenCode is too. The UI labels
   `orchestrated` "Orchestrated · Claude" and `orchestrated-opencode` "Orchestrated": stored default models name the
   id `orchestrated` and must keep their mode.
   Path: the row's role → `SessionSpec.role`, `composition` and `agents` (name, model, effort per subagent), sent on
@@ -506,7 +506,7 @@ against targeted escapes.
 | Where | What | Why |
 |---|---|---|
 | work volume `/srv/flow-work/work/<project-dir>/<repo>` | main checkouts | one per project and repository; source of worktrees only; survives a rebuild |
-| work volume `/srv/flow-work/work/<project-dir>/.sessions/<name>/<repo>` | worktrees; agent cwd = the one worktree, or the session dir with several; an implementer session's `<name>` is empty, its cwd is its orchestrator's | spec; "Agent working directory"; unpushed work survives a rebuild |
+| work volume `/srv/flow-work/work/<project-dir>/.sessions/<name>/<repo>` | worktrees; agent cwd = the one worktree, or the session dir with several or none; an implementer session's `<name>` is empty, its cwd is its orchestrator's | spec; "Agent working directory"; unpushed work survives a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/events.jsonl` | logs | outside work trees: no git noise, survives worktree removal and a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/spec.json`, `/srv/flow-work/session-dirs/<project-dir>/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees; a session resumes after a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/attachments/<att>`, `attachments/.pending/<att>` | a session's image attachments (agent 0640 in agent 0750) | beside the log they belong to; kept on archive like it, removed with it (`DELETE /v1/sessions/{id}/log`) |
@@ -909,7 +909,10 @@ write the address there.
 - **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts. `provider`, `model` and `repos`
   are refused, and so is every start while the orchestrator is in plan: an implementer cannot write there. The
   session owns no worktrees and works in the orchestrator's, uncommitted changes included (`sessions.works_in`,
-  `SessionSpec.workIn`). flowd resolves the directory at each start from the spec it stored for the other session,
+  `SessionSpec.workIn`); that field, not the missing worktrees, makes it one: a session without a repository has none
+  either. An orchestrator without repositories starts implementers too: they work in its session directory. No effort
+  is set: the model's default. Its host start asks for the project's setup as a resume, unless the orchestrator has no
+  repository. flowd resolves the directory at each start from the spec it stored for the other session,
   never from a path in the request, and refuses the start, rather than fall back to the session's own empty
   directory, when the other is unknown, of another project, itself working in a third, without a chosen directory,
   no longer holding its claim, or its directory is gone; likewise a spec that names the session itself or brings
@@ -924,10 +927,10 @@ write the address there.
   Those done, reported and quiet for 3 s are archived at the orchestrator's next `create_session` (a failure is only
   logged). Archiving the orchestrator archives its implementer sessions first, before anything is removed; one that
   fails fails the archive, and without `drop=true` they are stopped before the check looks. Their own archive leaves
-  the shared worktrees alone, and leftover processes and containers in the shared directory too: those are found by a
+  the shared worktrees or directory alone, and leftover processes and containers in the shared directory too: those are found by a
   session's own directory, so they go with the orchestrator's.
   The API shows `worksIn`, the orchestrator's repositories and branch, read from its row so that a rename shows, no
-  worktrees and no diff: the panel links to the orchestrator, which has it.
+  worktrees and no diff: the panel links to the orchestrator, which has it (or, without repositories, says so).
 - **Reports.** Flow reports a started session once per status change: done (after 3 s without a further change, so
   a queued message's next turn comes first), failed, or waiting for the owner (approval, question, plan: outcome
   `needs_user`, sent at once, while the child's turn is still open). `sessions.status_seq` is the seq of the status
@@ -1466,7 +1469,8 @@ minutes of the rebuild.
   most once per window and a script pushed within it runs up to 5 min late there; a session's first start always
   fetches, as flowd cuts its worktrees from a fresh fetch and its scripts must match, and so does the next start of
   a session whose archive removed its worktrees but failed; the marks live in memory and go at every bring-up,
-  rebuild, dropped connection, retry and delete; a session without a repository skips this check), in a warm
+  rebuild, dropped connection, retry and delete; a session without a repository skips this check, an implementer
+  session counts as a resume, or skips it when its orchestrator has no repository), in a warm
   sandbox too: a new hash is a new job id
   and a new run (attempt kept); the old result stays as history. A failed checkout (repository gone, access revoked)
   marks the repository failed with its hash cleared, so its first working checkout runs the script. "Retry setup"
