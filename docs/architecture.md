@@ -97,7 +97,9 @@ against targeted escapes.
   off, so it waits for `opencode serve` not at all, since no agent runs in it. The host forwards `host.shutdown` to
   the adapter in its own mode. `BACKEND_SESSION_REPLAY` (default off) has Flow send `replay` in every spec, for demos
   and machines without a Claude credential; read at each host start, so a session that ran replayed turns runs its
-  agent once the setting is off.
+  agent once the setting is off. An adapter hands its agent's task reports to `adapterkit.Tasks`, which decides
+  which run counts (an older run's report is late, a newer one resumes the task, a run ends once) and returns the
+  `task.*` drafts and the running background count.
   `deploy/dev-flow.sh` turns it on unless the running Flow has a Claude or an OpenCode credential.
 - **Turn facts** (`host.TurnFacts`). The host runs git itself, as the agent user, on each of the session's worktrees
   at both ends of a turn (`internal/turnfacts`), outside its lock and bounded to 5 s at each end, the worktrees read
