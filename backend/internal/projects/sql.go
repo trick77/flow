@@ -299,13 +299,6 @@ func (s SQL) RemoveRepo(ctx context.Context, projectID, repoID string) ([]string
 		return nil, notFound(err, "repo "+repoID+" of project "+projectID)
 	}
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM project_repos WHERE project_id = ?`, projectID).
-		Scan(&n); err != nil {
-		return nil, err
-	}
-	if n <= 1 {
-		return nil, fmt.Errorf("%w: repo %s", ErrLastRepo, repoID)
-	}
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM session_worktrees w JOIN sessions s ON s.id = w.session_id
 		WHERE w.repo_id = ? AND s.archived_at IS NULL`, repoID).Scan(&n); err != nil {
 		return nil, err
