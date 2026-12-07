@@ -87,6 +87,18 @@ func TestBackground_restartWritesZero(t *testing.T) {
 	}
 }
 
+// A host that stops (idle stop, archive, host.shutdown) takes the provider process along: its last count is 0, not
+// the one the next start would only correct.
+func TestBackground_gracefulStopWritesZero(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	r := start(t, path, newFake())
+	r.h.Draft(background(1))
+	r.stop()
+	if got, want := backgroundCounts(t, r.events()), []int{1, 0}; !slices.Equal(got, want) {
+		t.Errorf("session.background %v, want %v", got, want)
+	}
+}
+
 // An adapter that dies takes the provider process and its tasks along.
 func TestBackground_adapterDeathWritesZero(t *testing.T) {
 	f := newFake()

@@ -561,6 +561,38 @@ func (c *Client) Jobs(ctx context.Context, sessionID string) ([]Job, error) {
 	return out.Data, nil
 }
 
+// ShellOutput is one page of a shell's captured combined output: Output, which ends at byte Cursor, of Size bytes
+// captured so far.
+type ShellOutput struct {
+	Output    string `json:"output"`
+	Cursor    int64  `json:"cursor"`
+	Size      int64  `json:"size"`
+	Truncated bool   `json:"truncated"`
+}
+
+// ShellOutput reads at most limit bytes of a shell's output from byte cursor (GET /api/shell/{id}/output, "Page
+// through captured combined output by absolute byte cursor"); limit 0 reads none and reports the size. The server
+// moves the page's edges off a split UTF-8 character, so a page may hold a few bytes fewer, or start a few later. A
+// shell the server does not have is a 404 (IsNotFound). The shell routes are location-scoped: without directory the
+// server looks in its default directory, where a session's shell is not, and answers 404; "" sends none.
+func (c *Client) ShellOutput(ctx context.Context, directory, shellID string, cursor, limit int64) (ShellOutput,
+	error) {
+	q := url.Values{}
+	q.Set("cursor", strconv.FormatInt(cursor, 10))
+	q.Set("limit", strconv.FormatInt(limit, 10))
+	if directory != "" {
+		q.Set("location[directory]", directory)
+	}
+	var out struct {
+		Data ShellOutput `json:"data"`
+	}
+	p := "/api/shell/" + url.PathEscape(shellID) + "/output?" + q.Encode()
+	if err := c.call(ctx, http.MethodGet, p, nil, &out); err != nil {
+		return ShellOutput{}, err
+	}
+	return out.Data, nil
+}
+
 // CancelJob stops a background job. The server then reports the job's result to the session as a synthetic inbox
 // item (metadata.state: cancelled) and starts a run for it, which wakes the model: the caller has to stop that run. A
 // job the server no longer has ended meanwhile, so a 404 is no error. Experimental like Jobs: Flow pins the server's

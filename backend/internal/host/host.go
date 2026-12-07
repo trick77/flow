@@ -83,6 +83,22 @@ type Adapter interface {
 	Send(c event.Command) error
 }
 
+// TaskOutputs is an Adapter that knows its background tasks' output: either the file a task writes (flowd reads it)
+// or the bytes the provider serves. A task it has no output of is an error matching fs.ErrNotExist. Called beside
+// Run, from any goroutine.
+type TaskOutputs interface {
+	TaskOutput(ctx context.Context, r hostproto.TaskRead) (hostproto.TaskOutput, error)
+}
+
+// TaskOutput reads a background task's output through the adapter; an adapter without TaskOutputs has none.
+func (h *Host) TaskOutput(ctx context.Context, r hostproto.TaskRead) (hostproto.TaskOutput, error) {
+	a, ok := h.cfg.Adapter.(TaskOutputs)
+	if !ok {
+		return hostproto.TaskOutput{}, fmt.Errorf("task %s: %w", r.ID, fs.ErrNotExist)
+	}
+	return a.TaskOutput(ctx, r)
+}
+
 // Config wires a host.
 type Config struct {
 	Spec    Spec
@@ -1748,6 +1764,8 @@ func (h *Host) Pump(ctx context.Context) error {
 			clear(h.shells)
 			clear(h.detached)
 			clear(h.userTools)
+			// The provider process went with the adapter, on a stop too: the adapter can no longer say so itself.
+			h.setBackground(0)
 			h.mu.Unlock()
 			if ctx.Err() != nil {
 				// The adapter ended because the host stops: not a failure.
@@ -1757,7 +1775,6 @@ func (h *Host) Pump(ctx context.Context) error {
 			if h.turn != "" {
 				h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: "adapter_exited"}, "")
 			}
-			h.setBackground(0) // the provider process went with the adapter
 			h.mu.Unlock()
 			if err == nil {
 				return errors.New("adapter stopped")

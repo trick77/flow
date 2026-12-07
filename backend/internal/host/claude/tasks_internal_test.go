@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -222,5 +223,84 @@ func TestBackgroundCount_sidecarDeath(t *testing.T) {
 	r.syncBackground()
 	if got, want := counts(t, out), []int{1, 0}; !slices.Equal(got, want) {
 		t.Errorf("session.background %v, want %v", got, want)
+	}
+}
+
+// A sidecar stopped inside the run reports 0 at once: its tasks went with it.
+func TestBackgroundCount_stop(t *testing.T) {
+	t.Parallel()
+	r, out := countRun(t)
+	r.forward(pass(t, map[string]any{"type": "system", "subtype": "task_started", "task_id": "a", "run_id": "r1",
+		"is_backgrounded": true}))
+	r.stop()
+	if got, want := counts(t, out), []int{1, 0}; !slices.Equal(got, want) {
+		t.Errorf("session.background %v, want %v", got, want)
+	}
+}
+
+// Ended tasks leave the running set; the last maxDone of them still refuse a late message of their run, and a newer
+// run of one still runs again.
+func TestBackgroundCount_endedBounded(t *testing.T) {
+	t.Parallel()
+	r, _ := countRun(t)
+	// A sink that never fills: the test forwards far more drafts than countRun's buffer holds.
+	out := make(chan event.EventDraft)
+	go func() {
+		for range out {
+		}
+	}()
+	t.Cleanup(func() { close(out) })
+	r.out = out
+	start := func(id, run string) {
+		r.forward(pass(t, map[string]any{"type": "system", "subtype": "task_started", "task_id": id, "run_id": run,
+			"is_backgrounded": true}))
+	}
+	end := func(id, run string) {
+		r.forward(pass(t, map[string]any{"type": "system", "subtype": "task_notification", "task_id": id,
+			"run_id": run, "status": "completed"}))
+	}
+	n := maxDone + 10
+	for i := range n {
+		id := "t" + strconv.Itoa(i)
+		start(id, "r1")
+		end(id, "r1")
+	}
+	if len(r.tasks.runs) != 0 || len(r.tasks.done) != maxDone || len(r.tasks.doneOrder) != maxDone {
+		t.Fatalf("runs %d, done %d/%d, want 0 and %d", len(r.tasks.runs), len(r.tasks.done),
+			len(r.tasks.doneOrder), maxDone)
+	}
+	last := "t" + strconv.Itoa(n-1)
+	start(last, "r1") // late: the run that ended
+	r.forward(pass(t, map[string]any{"type": "system", "subtype": "task_updated", "task_id": last, "run_id": "r1",
+		"patch": map[string]any{"status": "running"}}))
+	if c := r.tasks.count(); c != 0 {
+		t.Errorf("count %d after late messages of an ended run, want 0", c)
+	}
+	start(last, "r2")
+	if c := r.tasks.count(); c != 1 || r.tasks.done[last] != nil || slices.Contains(r.tasks.doneOrder, last) {
+		t.Errorf("count %d, done %v: want the newer run running and out of done", c, r.tasks.done[last] != nil)
+	}
+	end(last, "r2")
+	if c := r.tasks.count(); c != 0 || len(r.tasks.done) != maxDone {
+		t.Errorf("count %d, done %d after the newer run ended", c, len(r.tasks.done))
+	}
+}
+
+// The adapter keeps the newest maxOutputs output files.
+func TestTaskOutputBounded(t *testing.T) {
+	t.Parallel()
+	a := &Adapter{}
+	for i := range maxOutputs + 5 {
+		a.noteOutput("t"+strconv.Itoa(i), "/tmp/t"+strconv.Itoa(i)+".output")
+	}
+	a.noteOutput("t10", "/tmp/again.output") // a known id keeps its place
+	if len(a.outputs) != maxOutputs || len(a.outputOrder) != maxOutputs {
+		t.Fatalf("outputs %d/%d, want %d", len(a.outputs), len(a.outputOrder), maxOutputs)
+	}
+	if _, ok := a.outputs["t4"]; ok {
+		t.Error("the oldest output file kept")
+	}
+	if a.outputs["t5"] == "" || a.outputs["t10"] != "/tmp/again.output" {
+		t.Errorf("t5 %q, t10 %q", a.outputs["t5"], a.outputs["t10"])
 	}
 }

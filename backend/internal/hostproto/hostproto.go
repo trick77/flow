@@ -27,6 +27,9 @@ const (
 	// OpNotice has the host log a notice flowd raised for the session (git asked for a GitHub token that is
 	// missing). Additive within protocol 1: a host from before answers invalid, and flowd drops the notice.
 	OpNotice Op = "notice"
+	// OpTaskOutput asks the session's adapter for a background task's output (Request.Task, Response.Task).
+	// Additive within protocol 1: a host from before answers invalid.
+	OpTaskOutput Op = "task_output"
 )
 
 // Request is one line from flowd.
@@ -35,6 +38,7 @@ type Request struct {
 	Op      Op             `json:"op"`
 	Command *event.Command `json:"command,omitempty"`
 	Notice  *event.Notice  `json:"notice,omitempty"`
+	Task    *TaskRead      `json:"task,omitempty"`
 }
 
 // Response is the host's answer to the request with the same ID.
@@ -45,7 +49,27 @@ type Response struct {
 	Hello     *Hello `json:"hello,omitempty"`
 	Duplicate bool   `json:"duplicate,omitempty"`
 	// Queued: the command was a message.send that waits in the queue behind the running turn.
-	Queued bool `json:"queued,omitempty"`
+	Queued bool        `json:"queued,omitempty"`
+	Task   *TaskOutput `json:"task,omitempty"`
+}
+
+// TaskRead names a read of a background task's output: at most Limit bytes from Offset; a negative Offset is the
+// last Limit bytes.
+type TaskRead struct {
+	ID     string `json:"id"`
+	Offset int64  `json:"offset"`
+	Limit  int64  `json:"limit"`
+}
+
+// TaskOutput is an adapter's answer to a TaskRead: either File, the task's output file, which flowd reads itself
+// (Claude Code's tasks write one below the agent's /tmp, readable while no host runs too), or the bytes read, Data
+// starting at Offset of Size bytes so far; Truncated: bytes before Offset were skipped.
+type TaskOutput struct {
+	File      string `json:"file,omitempty"`
+	Data      []byte `json:"data,omitempty"`
+	Offset    int64  `json:"offset"`
+	Size      int64  `json:"size"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
 
 // Error codes.
@@ -56,6 +80,10 @@ const (
 	// CodeNotPending: a reply names a permission, question or plan request that is not open (answered, expired,
 	// or never asked).
 	CodeNotPending = "not_pending"
+	// CodeNotFound: a task output read names no task the adapter has output of.
+	CodeNotFound = "not_found"
+	// CodeFailed: the adapter could not read the task's output (its provider did not answer).
+	CodeFailed = "failed"
 )
 
 // Hello describes a running host.

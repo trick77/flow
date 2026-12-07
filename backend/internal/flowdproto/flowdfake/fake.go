@@ -126,6 +126,9 @@ type Fake struct {
 	cleanupFails map[string]bool
 	// sessionLogDrops records every DropSessionLog call's session id, in order.
 	sessionLogDrops []string
+	// taskOutputs holds SetTaskOutput's outputs by session id and task id; TaskOutputErr fails TaskOutput.
+	taskOutputs   map[string][]byte
+	TaskOutputErr error
 }
 
 var _ flowdproto.API = (*Fake)(nil)

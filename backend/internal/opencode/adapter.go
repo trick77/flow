@@ -1,10 +1,12 @@
 package opencode
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/url"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -187,6 +190,50 @@ func (a *Adapter) Config() Config { return a.cfg }
 func (a *Adapter) Send(c event.Command) error {
 	a.q.Push(c)
 	return nil
+}
+
+// TaskOutput implements host.TaskOutputs: the output of the session's shell job whose id is the task id, through the
+// shell's output API, its cursor the read's offset. A negative offset reads the last r.Limit bytes, after a read of
+// none for the size. A job that is not listed (it ended and the server dropped it, or never was) or is no shell has
+// no output: fs.ErrNotExist.
+func (a *Adapter) TaskOutput(ctx context.Context, r hostproto.TaskRead) (hostproto.TaskOutput, error) {
+	notFound := fmt.Errorf("opencode task %s: %w", r.ID, fs.ErrNotExist)
+	jobs, err := a.cfg.Client.Jobs(ctx, sessionID(a.cfg.Session))
+	if err != nil {
+		return hostproto.TaskOutput{}, err
+	}
+	i := slices.IndexFunc(jobs, func(j Job) bool { return j.ID == r.ID })
+	if i < 0 || jobs[i].Kind != "shell" {
+		return hostproto.TaskOutput{}, notFound
+	}
+	// A shell job's id is its shell's on 2.4.5 (sh_…): a list that leaves shellID out still names the shell.
+	shell := cmp.Or(jobs[i].ShellID, jobs[i].ID)
+	// The shell lives in the session's directory, the location the session was created in.
+	dir := a.cfg.Dir
+	cursor, tail := r.Offset, r.Offset < 0
+	if tail {
+		probe, err := a.cfg.Client.ShellOutput(ctx, dir, shell, 0, 0)
+		if err != nil {
+			return hostproto.TaskOutput{}, shellErr(err, notFound)
+		}
+		cursor = max(probe.Size-r.Limit, 0)
+	}
+	page, err := a.cfg.Client.ShellOutput(ctx, dir, shell, cursor, r.Limit)
+	if err != nil {
+		return hostproto.TaskOutput{}, shellErr(err, notFound)
+	}
+	data := []byte(page.Output)
+	start := max(page.Cursor-int64(len(data)), 0)
+	return hostproto.TaskOutput{Data: data, Offset: start, Size: page.Size,
+		Truncated: page.Truncated || tail && start > 0}, nil
+}
+
+// shellErr is a shell output read's error: a shell the server no longer has is notFound.
+func shellErr(err, notFound error) error {
+	if IsNotFound(err) {
+		return notFound
+	}
+	return err
 }
 
 // frameMsg is one frame from a stream's reader, or the error that ended it.
@@ -3269,8 +3316,9 @@ func (r *run) command(c event.Command) {
 		}
 		if p.TaskID != "" {
 			// The stop of one background job (its id is the task id the job reports carry). Never taken as a stop of
-			// the run, and only with no turn open: a muted result's run could stop the owner's turn.
-			if r.turn == nil {
+			// the run, and only with no turn open: a muted result's run could stop the owner's turn. A cover turn is no
+			// one's while this session does not run: it only carries the subagents' work, the stop's target.
+			if r.turn == nil || r.coverOpen() && !r.parentRuns {
 				r.stopJob(p.TaskID)
 			}
 			return
