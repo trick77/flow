@@ -40,7 +40,8 @@ type Spec struct {
 	Dir     string                 `json:"dir"`
 	// Cwd is the agent's working directory, chosen once by flowd before the session's first start and never
 	// changed after (Claude Code keys its transcripts by it, so a resume must find the same one): the worktree of a
-	// session made with one repository, else Dir. Empty in specs from before the field: Dir.
+	// session made with one repository, else Dir; for one that works in another session (Session.WorkIn) that one's.
+	// Empty in specs from before the field: Dir.
 	Cwd       string                     `json:"cwd,omitempty"`
 	Worktrees []flowdproto.WorktreeState `json:"worktrees"`
 	// Preferences are the owner's as of the session's first start, kept by flowd as Cwd is (Session.Preferences
