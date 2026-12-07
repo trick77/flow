@@ -420,7 +420,7 @@ function ProjectCard({
               the cards of a row keep aligned. */}
           <div className="repo">
             {project.repos.length === 0
-              ? " "
+              ? "\u{a0}"
               : t("repoCount", {
                   count: project.repos.length,
                   n: formatNumber(project.repos.length),

@@ -261,6 +261,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   if (selected && picked !== selected.id) setPicked(selected.id);
 
   const selectedId = selected?.id;
+  const selectedRef = useRef(selectedId);
+  useEffect(() => {
+    selectedRef.current = selectedId;
+  });
   const onStatus = useCallback(
     (status: SessionStatus) => {
       if (selectedId) setStatus(selectedId, status);
@@ -359,18 +363,29 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // A new empty project, with New session on it. The project is listed in
   // the same render as the pick: New session falls back to another project
   // for a pick it does not find. One at a time: a double click makes one.
+  // The owner went elsewhere meanwhile: the project is listed, the view
+  // stays.
   const scratching = useRef(false);
+  const starting = useRef(false);
+  const onBusy = useCallback((busy: boolean) => {
+    starting.current = busy;
+  }, []);
   const newScratch = useCallback(async () => {
-    if (scratching.current) return;
+    // New session drops a pick during a start: made, it would never show.
+    if (scratching.current || starting.current) return;
     scratching.current = true;
     clear(SCRATCH_SLOT);
+    const atView = viewRef.current;
+    const atSession = selectedRef.current;
     try {
       const p = await createScratch(
         projects,
         t("scratchName", { ns: "sidebar" }),
       );
       apply({ kind: "project.updated", project: p, projectId: p.id });
-      startNew(p.id);
+      if (viewRef.current === atView && selectedRef.current === atSession) {
+        startNew(p.id);
+      }
     } catch (err) {
       show(SCRATCH_SLOT, {
         title: t("actionFailed", { ns: "notify" }),
@@ -635,6 +650,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 onOpenSettings={() => navigate("settings")}
                 onOpenProjects={() => navigate("projects")}
                 onNewScratch={newScratch}
+                onBusy={onBusy}
               />
             </ViewBoundary>
           )}

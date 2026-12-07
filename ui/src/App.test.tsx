@@ -429,6 +429,90 @@ describe("App", () => {
     expect(posts).toEqual(["Scratch 2"]);
   });
 
+  it("lists a scratch project without switching once the owner went elsewhere", async () => {
+    window.localStorage.clear();
+    let answer = () => {};
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    serve({
+      sessions: [summary({}), summary({ id: "s2", title: "Second one" })],
+      projects: [project],
+      calls: [],
+      extra: (url, init) =>
+        url === "/api/projects" && init?.method === "POST"
+          ? gate.then(
+              () =>
+                new Response(
+                  JSON.stringify({ ...project, id: "p3", name: "Scratch" }),
+                  { status: 201 },
+                ),
+            )
+          : undefined,
+    });
+    render(<App EventSource={FakeEventSource} />);
+    await doneStream();
+    const open = screen.getByRole("button", { name: en.sidebar.newSession });
+    fireEvent.click(open);
+    fireEvent.click(screen.getByText(en.sidebar.launcherScratch));
+    const list = screen.getByRole("navigation", { name: en.sidebar.listLabel });
+    fireEvent.click(within(list).getByText("Second one"));
+    await act(async () => answer());
+    // Listed: the launcher offers it.
+    fireEvent.click(open);
+    expect(
+      await within(
+        screen.getByRole("dialog", { name: en.sidebar.launcherLabel }),
+      ).findByTitle("Scratch"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Second one" }),
+    ).toBeVisible();
+    expect(screen.queryByText(startQuestion("Scratch"))).toBeNull();
+  });
+
+  it("makes no scratch project while a start runs", async () => {
+    window.localStorage.clear();
+    let open!: () => void;
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [project],
+      created: summary({ id: "s-new", title: "Go", status: "working" }),
+      createGate: new Promise((r) => (open = r)),
+      calls: [],
+      extra: (url, init) => {
+        if (url !== "/api/projects" || init?.method !== "POST") return;
+        made++;
+        return new Response(
+          JSON.stringify({ ...project, id: "p3", name: "Scratch" }),
+          { status: 201 },
+        );
+      },
+    };
+    let made = 0;
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await doneStream();
+    newSessionIn("scener");
+    const box = await screen.findByLabelText(en.composer.startPlaceholder);
+    fireEvent.change(box, { target: { value: "Go" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(server.calls).toContain("POST /api/sessions"));
+    const scratch = () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: en.sidebar.newSession }),
+      );
+      fireEvent.click(screen.getByText(en.sidebar.launcherScratch));
+    };
+    scratch();
+    await act(async () => {});
+    expect(made).toBe(0);
+    // The start over, it makes one again.
+    await act(async () => open());
+    await screen.findByRole("heading", { level: 2, name: "Go" });
+    scratch();
+    expect(await screen.findByText(startQuestion("Scratch"))).toBeVisible();
+    expect(made).toBe(1);
+  });
+
   it("says when a scratch project cannot be made and opens nothing", async () => {
     window.localStorage.clear();
     serve({

@@ -700,8 +700,10 @@ button.sb-prow:hover {
 .s-meta .s-repos::before {
   content: "· ";
 }
-/* Without a branch the first count has nothing before it. */
-.s-branch.nobranch .s-repos:first-child::before {
+/* Without a branch, or alone on its line, the first count has nothing
+   before it. */
+.s-branch.nobranch .s-repos:first-child::before,
+.s-meta.alone .s-repos:first-child::before {
   content: none;
 }
 

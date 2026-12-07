@@ -123,6 +123,38 @@ describe("AddProject without GitHub on the server", () => {
     expect(onCreated).toHaveBeenCalledWith(created);
   });
 
+  it("refuses while a typed repository is not added", async () => {
+    const calls = routeFetch({
+      "GET /api/connections": connections({
+        state: "disconnected",
+        available: false,
+      }),
+      "POST /api/projects": json(201, created),
+    });
+    const { onCreated } = await renderForm();
+    fireEvent.change(nameField(), { target: { value: "notes" } });
+    fireEvent.change(byName(), { target: { value: "cli/cli" } });
+    expect(submitBtn()).toBeDisabled();
+    expect(submitBtn()).toHaveAccessibleDescription(en.needAddRepo);
+    fireEvent.submit(screen.getByRole("form", { name: en.createTitle }));
+    await flush();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    // Blank or cleared, it holds nothing.
+    fireEvent.change(byName(), { target: { value: "  " } });
+    expect(submitBtn()).toBeEnabled();
+    expect(screen.queryByText(en.needAddRepo)).toBeNull();
+    // Added, it goes along.
+    addByName("cli/cli");
+    await act(async () => {
+      fireEvent.click(submitBtn());
+    });
+    expect(calls[calls.length - 1].body).toEqual({
+      name: "notes",
+      repos: ["cli/cli"],
+    });
+    expect(onCreated).toHaveBeenCalledWith(created);
+  });
+
   it("reads a 501 for the connections as no GitHub", async () => {
     routeFetch({
       "GET /api/connections": json(501, { code: "not_implemented" }),

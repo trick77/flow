@@ -1041,7 +1041,9 @@ describe("Sidebar", () => {
       const kid = screen.getByRole("button", { name: /Its child/ });
       expect(kid).toHaveClass("in-proj", "settled");
       expect(kid).not.toHaveTextContent("kid-branch");
-      expect(kid.querySelector(".s-meta")).not.toBeNull();
+      // Alone on its line: no separator before the first count.
+      expect(meta).not.toHaveClass("alone");
+      expect(kid.querySelector(".s-meta")).toHaveClass("alone");
       cleanup();
       window.localStorage.clear();
     }

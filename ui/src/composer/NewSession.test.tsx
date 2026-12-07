@@ -1651,6 +1651,24 @@ describe("NewSession", () => {
     outside.remove();
   });
 
+  it("says when a start runs and when it ended", async () => {
+    const answer = holdCreate();
+    const onBusy = vi.fn();
+    view({ onBusy });
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    expect(onBusy).not.toHaveBeenCalled();
+    fireEvent.keyDown(await box(), { key: "Enter" });
+    await waitFor(() => expect(posted()).toBeDefined());
+    expect(onBusy.mock.calls).toEqual([[true]]);
+    await answer(json(409, { code: "conflict" }));
+    await waitFor(() => expect(onBusy.mock.calls).toEqual([[true], [false]]));
+    // The form going ends a start under way, too.
+    fireEvent.keyDown(await box(), { key: "Enter" });
+    expect(onBusy).toHaveBeenLastCalledWith(true);
+    cleanup();
+    expect(onBusy).toHaveBeenLastCalledWith(false);
+  });
+
   it("does not switch the project while a start runs", async () => {
     let answer: (r: Response) => void = () => {};
     fetchMock.mockImplementation(async (input, init) => {

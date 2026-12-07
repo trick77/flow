@@ -85,6 +85,7 @@ export function NewSession({
   onOpenSettings,
   onOpenProjects,
   onNewScratch,
+  onBusy,
 }: {
   projects: readonly Project[];
   // The project list has answered; projectsError is its failure.
@@ -110,6 +111,9 @@ export function NewSession({
   onOpenProjects: () => void;
   // Makes an empty project and picks it.
   onNewScratch?: () => Promise<void>;
+  // Hears when a start begins to run and when it ends, or the form goes; a
+  // stable function.
+  onBusy?: (busy: boolean) => void;
 }) {
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
@@ -134,6 +138,11 @@ export function NewSession({
   const [auth, setAuth] = useState<ClaudeAuth>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!busy || !onBusy) return;
+    onBusy(true);
+    return () => onBusy(false);
+  }, [busy, onBusy]);
   // The scratch project is being made.
   const [scratching, setScratching] = useState(false);
   // The first message while the server makes the session: shown as the

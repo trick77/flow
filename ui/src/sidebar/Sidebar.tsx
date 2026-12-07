@@ -508,7 +508,7 @@ function SessionRow({
           <>
             {title}
             {status}
-            <span className="s-meta">{meta}</span>
+            <span className="s-meta alone">{meta}</span>
           </>
         ) : settled ? (
           <>

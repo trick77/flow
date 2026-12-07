@@ -4,7 +4,8 @@ export const projects = {
   lead: "A project groups GitHub repositories and can start without one. All projects share one sandbox; sessions run inside it.",
   add: "Add project",
   empty: "No projects yet.",
-  emptyHint: "Add one with the repositories its sessions will work in.",
+  emptyHint:
+    "Add one, with the repositories its sessions will work in or without any.",
   loadFailed: "The projects could not be loaded.",
   // The create form.
   createTitle: "Add project",
@@ -17,6 +18,7 @@ export const projects = {
   create: "Create project",
   creating: "Creating…",
   needName: "Give the project a name.",
+  needAddRepo: "Add the repository you typed, or clear the field.",
   // The repository picker (GitHub connected).
   pickRepos: "Choose repositories",
   pickMore: "Add a repository",

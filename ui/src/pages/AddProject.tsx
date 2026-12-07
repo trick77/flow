@@ -97,6 +97,8 @@ export function AddProject({
   const uid = useId();
   const [source, setSource] = useGitHubSource();
   const [repos, setRepos] = useState<ChosenRepo[]>([]);
+  // repoPending: the by-name field holds a repository not added yet.
+  const [repoPending, setRepoPending] = useState(false);
   const [typedName, setTypedName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure>();
@@ -145,7 +147,12 @@ export function AddProject({
     }
   };
 
-  const missing = name.trim() === "" ? "needName" : null;
+  // The typed repository first: added, it may give the name.
+  const missing = repoPending
+    ? "needAddRepo"
+    : name.trim() === ""
+      ? "needName"
+      : null;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (missing || busy) return;
@@ -289,6 +296,7 @@ export function AddProject({
           <RepoByName
             chosen={repos}
             onAdd={add}
+            onPending={setRepoPending}
             label={
               source.kind === "offer" || source.kind === "connected"
                 ? t("byNameOr")
