@@ -101,13 +101,20 @@ export const sidebar = {
   // them).
   backgroundTasks_one: "{{n}} background task runs",
   backgroundTasks_other: "{{n}} background tasks run",
-  // A row's actions (on hover or focus; on touch behind its "more" button).
+  // A row's actions menu (its button on hover or focus; always on touch).
   pin: "Pin",
   unpin: "Unpin",
+  rename: "Rename",
   settle: "Mark done",
   unsettle: "Reopen",
   archiveRow: "Archive",
   rowActions: "Session actions",
+  // The rename dialog a row's Rename opens.
+  renameTitle: "Rename session",
+  renameLabel: "Session title",
+  save: "Save",
+  cancel: "Cancel",
+  renameFailed: "The session was not renamed.",
   // The notice after a row's action, undoable for a while: its title line
   // (Undo, Dismiss and a failure's title: notify namespace).
   noticePinned: "Pinned",

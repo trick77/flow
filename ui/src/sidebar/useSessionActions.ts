@@ -53,8 +53,8 @@ function archiveOnLeave(sessionId: string, drop: boolean) {
   }
 }
 
-// useSessionActions is a row's pin, mark done and archive. Each shows at
-// once; the notice offers an undo for NOTICE_MS. Pin and mark done are sent
+// useSessionActions is a row's pin, mark done, rename and archive. Each
+// shows at once (a rename once the server took it, without a notice); the notice offers an undo for NOTICE_MS. Pin and mark done are sent
 // at once (undo sends the opposite); an archive only hides the row and is
 // sent when the time is up, the owner takes another action, the page goes
 // or the sidebar unmounts. An archive asks the server first what it would
@@ -69,6 +69,7 @@ export function useSessionActions(
 ): {
   pin: (sessionId: string, pinned: boolean) => void;
   settle: (sessionId: string, settled: boolean) => void;
+  rename: (sessionId: string, title: string) => void;
   archive: (sessionId: string) => void;
   // asking is the archive waiting for the owner's confirm; confirmArchive
   // archives it dropping what it would lose, cancelArchive keeps it.
@@ -216,12 +217,13 @@ export function useSessionActions(
   }
 
   // report shows a finished request's failure after the notice up; by is
-  // the action that sent it, whose own notice it replaces. Identical
+  // the action that sent it, whose own notice it replaces; lead goes
+  // before the reason. Identical
   // errors do not stack: the same sentence as the error up announces that
   // notice again (a new showing), one already waiting is dropped (it shows
   // later).
-  function report(err: unknown, by: object | null = null) {
-    const sentence = failed(err);
+  function report(err: unknown, by: object | null = null, lead = "") {
+    const sentence = lead ? `${lead} ${failed(err)}` : failed(err);
     if (up.current && (by === null || owner.current !== by)) {
       if (sentence === shown.current) {
         const seq = nextSeq();
@@ -309,6 +311,15 @@ export function useSessionActions(
       settled,
       t(settled ? "noticeSettled" : "noticeUnsettled"),
     );
+
+  // rename sends the title and shows the one the server kept; it leaves a
+  // pending archive and its undo alone.
+  const rename = (sessionId: string, next: string) => {
+    updateSession(sessionId, { title: next }).then(
+      (s) => patch(sessionId, { title: s.summary.title }),
+      (err: unknown) => report(err, null, t("renameFailed")),
+    );
+  };
 
   // offer hides the row and offers the undo; the archive waits for its time.
   const offer = (sessionId: string, drop: boolean) => {
@@ -422,6 +433,7 @@ export function useSessionActions(
   return {
     pin,
     settle,
+    rename,
     archive,
     asking,
     checking,

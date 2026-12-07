@@ -12,22 +12,43 @@ import {
 // disabled one takes no focus.
 const ITEM = '[role^="menuitem"]:not(:disabled)';
 
+// A popup's open state held outside (one of several rows' menus, say).
+export type PopupState = [boolean, Dispatch<SetStateAction<boolean>>];
+
 // usePopup is a popup's open state: a mousedown outside wrap closes it.
-export function usePopup(): [
+// state: held outside, else the hook holds its own. portal: a popup put
+// outside wrap (createPortal) counts as inside too; a pointerdown closes
+// then, a tap sends it before any mouse event.
+export function usePopup({
+  state,
+  portal,
+}: {
+  state?: PopupState;
+  portal?: RefObject<HTMLElement | null>;
+} = {}): [
   boolean,
   Dispatch<SetStateAction<boolean>>,
   RefObject<HTMLDivElement | null>,
 ] {
-  const [open, setOpen] = useState(false);
+  const own = useState(false);
+  const [open, setOpen] = state ?? own;
   const wrap = useRef<HTMLDivElement>(null);
+  // The newest setter: one held outside may change on every render.
+  const close = useRef(setOpen);
+  useEffect(() => {
+    close.current = setOpen;
+  });
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    const event = portal ? "pointerdown" : "mousedown";
+    const onDown = (e: Event) => {
+      const at = e.target as Node;
+      if (wrap.current?.contains(at) || portal?.current?.contains(at)) return;
+      close.current(false);
     };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
+    document.addEventListener(event, onDown);
+    return () => document.removeEventListener(event, onDown);
+  }, [open, portal]);
   return [open, setOpen, wrap];
 }
 
@@ -35,16 +56,25 @@ export function usePopup(): [
 // mousedown outside wrap closes it. onKeyDown goes on wrap: Escape closes
 // only the menu (not a drawer around it) and puts the focus back on the
 // button, Up and Down move between the items. buttonRef: a button ref owned
-// outside, else the hook makes its own (button).
+// outside, else the hook makes its own (button). state: the open state
+// held outside. portal: the menu is put outside wrap (keys still reach
+// wrap through React's tree).
 export function useMenu({
   buttonRef,
+  state,
+  portal = false,
 }: {
   buttonRef?: RefObject<HTMLButtonElement | null>;
+  state?: PopupState;
+  portal?: boolean;
 } = {}) {
-  const [open, setOpen, wrap] = usePopup();
+  const menu = useRef<HTMLDivElement>(null);
+  const [open, setOpen, wrap] = usePopup({
+    state,
+    portal: portal ? menu : undefined,
+  });
   const own = useRef<HTMLButtonElement>(null);
   const button = buttonRef ?? own;
-  const menu = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLElement>(ITEM)?.focus();

@@ -246,59 +246,56 @@
   background: var(--color-border-strong);
 }
 
-/* A row's pin, mark done and archive: over its status cell, on hover or
-   focus, on the row's own background (mock: .row-acts). */
-.row-acts {
+/* A row's actions button: over its status cell, on hover or focus or
+   while its menu is open, on the row's own background; the status hides
+   under it. Without hover (touch) it always shows, beside the row's
+   content, which keeps clear of it. */
+.row-menu {
   position: absolute;
   top: 4px;
   right: 4px;
   z-index: 2;
   display: none;
-  gap: 2px;
-  padding-left: 8px;
-  border-radius: 6px;
-  background: var(--color-raised);
+}
+.srow-wrap:hover > .row-menu,
+.srow-wrap:focus-within > .row-menu,
+.srow-wrap.acts-open > .row-menu {
+  display: block;
 }
 .srow-wrap.has-acts:hover > .srow,
-.srow-wrap.has-acts:focus-within > .srow {
+.srow-wrap.has-acts:focus-within > .srow,
+.srow-wrap.acts-open > .srow {
   background: var(--color-raised);
 }
-.srow-wrap.has-acts.is-current > .srow,
-.srow-wrap.is-current > .row-acts {
+.srow-wrap.has-acts.is-current > .srow {
   background: var(--color-sel);
 }
-.srow-wrap:hover > .row-acts,
-.srow-wrap:focus-within > .row-acts {
-  display: flex;
+@media (hover: hover) {
+  .srow-wrap.has-acts:hover > .srow .s-stat,
+  .srow-wrap.has-acts:focus-within > .srow .s-stat,
+  .srow-wrap.acts-open > .srow .s-stat {
+    visibility: hidden;
+  }
 }
-.row-acts .icon-btn {
+.row-menu-btn {
   width: 26px;
   height: 26px;
 }
-.row-acts .icon-btn:hover {
+.row-menu-btn:hover,
+.row-menu-btn[aria-expanded="true"] {
   background: var(--color-track);
+  color: var(--color-ink);
 }
-.sidebar .row-acts .icon-btn svg.i {
+.sidebar .row-menu-btn svg.i {
   width: 15px;
   height: 15px;
-}
-/* Touch: no hover. A "more" button in the status cell's place opens the
-   actions of one row; the row's content keeps clear of it. */
-.icon-btn.row-more {
-  display: none;
 }
 @media (hover: none) {
   .srow-wrap.has-acts > .srow {
     padding-right: 38px;
   }
-  .srow-wrap > .icon-btn.row-more {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    z-index: 2;
-    display: grid;
-    width: 28px;
-    height: 28px;
+  .row-menu {
+    display: block;
   }
   .srow-wrap.has-acts:hover > .srow,
   .srow-wrap.has-acts:focus-within > .srow {
@@ -307,18 +304,44 @@
   .srow-wrap.has-acts.is-current > .srow {
     background: var(--color-sel);
   }
-  .srow-wrap:hover > .row-acts,
-  .srow-wrap:focus-within > .row-acts {
-    display: none;
-  }
-  .srow-wrap.acts-open > .row-acts {
-    right: 34px;
-    display: flex;
-  }
-  .srow-wrap.acts-open > .row-more {
-    background: var(--color-track);
-    color: var(--color-ink);
-  }
+}
+
+/* A row's actions menu: on the body, fixed beside its button (Sidebar's
+   RowMenu sets top and right); over the drawer, under the search. */
+.pop.row-pop {
+  position: fixed;
+  z-index: 56;
+  width: 200px;
+}
+.row-pop .opt {
+  align-items: center;
+}
+.row-pop .opt.danger {
+  color: var(--color-danger);
+}
+
+/* The rename dialog a row's Rename opens, centred over the app. */
+.rn-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 57;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 18vh 16px 16px;
+  background: rgba(0, 0, 0, 0.5);
+}
+.confirm.rn-dialog {
+  width: min(420px, 100%);
+  margin: 0;
+}
+.rn-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rn-label .input {
+  width: 100%;
 }
 
 /* The sidebar anchors what it places absolutely inside it. */

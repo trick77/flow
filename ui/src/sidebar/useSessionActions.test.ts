@@ -159,6 +159,49 @@ describe("useSessionActions", () => {
     expect(notice).toMatchObject(failure);
   });
 
+  it("renames with the title the server kept, without a notice", async () => {
+    const { result, one, sent } = await setup({
+      "PATCH /api/sessions/a": json(200, {
+        summary: s("a", { title: "Kept" }),
+        dir: "/w",
+        worktrees: [],
+        lastSeq: 0,
+      }),
+    });
+    act(() => result.current.actions.rename("a", "Asked"));
+    expect(sent("PATCH")).toEqual([
+      expect.objectContaining({
+        url: "/api/sessions/a",
+        body: { title: "Asked" },
+      }),
+    ]);
+    await flush();
+    expect(one("a")?.title).toBe("Kept");
+    expect(result.current.actions.notice).toBeNull();
+  });
+
+  it("keeps the title and says why when a rename fails", async () => {
+    const { result, one } = await setup({
+      "PATCH /api/sessions/a": json(503, { code: "sandbox_unavailable" }),
+    });
+    act(() => result.current.actions.rename("a", "Asked"));
+    await flush();
+    expect(one("a")?.title).toBe("Title a");
+    expect(result.current.actions.notice).toMatchObject({
+      ...failure,
+      body: `${en.renameFailed} ${resources.en.errors.sandbox_unavailable}`,
+    });
+  });
+
+  it("leaves a pending archive and its undo alone on a rename", async () => {
+    const { result, sent } = await setup();
+    await archiveNow(result, "a");
+    act(() => result.current.actions.rename("b", "Asked"));
+    await flush();
+    expect(sent("DELETE")).toEqual([]);
+    expect(result.current.actions.notice).toMatchObject(archived("a"));
+  });
+
   it("hides an archived row at once and sends the archive only after the wait", async () => {
     const { result, one, sent } = await setup();
     await archiveNow(result, "a");
