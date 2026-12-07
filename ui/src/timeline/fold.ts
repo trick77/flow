@@ -385,7 +385,7 @@ export interface NoticeItem {
 // A preview the agent handed the owner: the addresses of this session's
 // preview hosts in its text, below that text (withPreviews). ports: dev
 // servers, one entry per distinct address (port and to); files: port 0, the
-// session's worktree files (to: path, query and fragment).
+// files of the session's directory (to: path, query and fragment).
 export interface PreviewItem {
   type: "preview";
   key: string;

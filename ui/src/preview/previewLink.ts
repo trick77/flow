@@ -1,5 +1,6 @@
 // Preview addresses: flow-<short>-<port>.<domain>[:port], short the session's
-// short id, port 0 the session's worktree files (backend/internal/preview).
+// short id, port 0 the files of the session's directory
+// (backend/internal/preview).
 
 const SHORT_LEN = 12;
 const HEX = /^[0-9a-f]+$/;
