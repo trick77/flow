@@ -552,14 +552,17 @@ export function RepoPicker({
 
 // RepoByName adds a public repository typed as owner/name or a github.com
 // address, checked in place before it is added: the form, then the server's
-// rule for a project's repositories.
+// rule for a project's repositories. onPending (a stable function) hears
+// whether the field holds text not added yet; gone, it holds none.
 export function RepoByName({
   chosen,
   onAdd,
+  onPending,
   label,
 }: {
   chosen: ChosenRepo[];
   onAdd: (r: ChosenRepo) => void;
+  onPending?: (pending: boolean) => void;
   label: string;
 }) {
   const { t } = useTranslation("projects");
@@ -567,6 +570,12 @@ export function RepoByName({
   const uid = useId();
   const [text, setText] = useState("");
   const [why, setWhy] = useState<string | null>(null);
+  const pending = text.trim() !== "";
+  useEffect(() => {
+    if (!pending || !onPending) return;
+    onPending(true);
+    return () => onPending(false);
+  }, [pending, onPending]);
   const add = () => {
     const full = parseRepo(text);
     if (!full) return setWhy(t("byNameInvalid"));
