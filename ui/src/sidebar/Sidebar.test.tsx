@@ -1141,6 +1141,13 @@ describe("Sidebar", () => {
     fireEvent.change(field(), { target: { value: "Dropped" } });
     fireEvent.keyDown(field(), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+    // A click on the title or padding focuses the dialog: keys still work.
+    const dialog = ask();
+    dialog.focus();
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(screen.getByRole("button", { name: en.save })).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(handlers.onRename).not.toHaveBeenCalled();
   });
 

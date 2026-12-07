@@ -344,6 +344,7 @@
   border-radius: 12px;
   background: var(--color-raised);
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+  outline: none;
 }
 .rn-title {
   margin: 0 0 12px;
@@ -366,6 +367,14 @@
 @media (max-width: 900px) {
   .rn-scrim {
     padding-left: 16px;
+  }
+}
+/* A phone's keyboard opens with the field and covers the screen's lower
+   half: the dialog sits above it. */
+@media (max-width: 900px) and (pointer: coarse) {
+  .rn-scrim {
+    align-items: start;
+    padding-top: 12vh;
   }
 }
 

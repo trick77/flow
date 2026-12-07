@@ -270,6 +270,9 @@ function RenameDialog({
     >
       <form
         className="rn-dialog"
+        // A click on the title or padding focuses the form, not the body:
+        // Escape and the Tab round keep working.
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -284,6 +287,12 @@ function RenameDialog({
               ),
             ];
             const edge = e.shiftKey ? all[0] : all[all.length - 1];
+            const onForm = document.activeElement === e.currentTarget;
+            if (all.length > 0 && onForm && e.shiftKey) {
+              e.preventDefault();
+              all[all.length - 1].focus();
+              return;
+            }
             if (all.length > 0 && document.activeElement === edge) {
               e.preventDefault();
               (e.shiftKey ? all[all.length - 1] : all[0]).focus();
