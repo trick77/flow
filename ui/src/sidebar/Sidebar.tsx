@@ -89,7 +89,7 @@ const MENU_ROOM = 170;
 const MENU_GAP = 4;
 
 // RowMenu is a row's actions behind one button over its status cell, shown
-// on hover or focus (always without hover): Pin, Rename, Mark done, then
+// on hover or focus (always without hover): Mark done, Pin, Rename, then
 // Archive. The menu goes on the body, fixed under the button (over it
 // when there is no room below): the list scrolls and would clip it; a
 // scroll that moves the button (the list's, an ancestor's, the page's) or a
@@ -200,16 +200,16 @@ function RowMenu({
             ref={menu}
             style={at}
           >
-            {item(t(pinned ? "unpin" : "pin"), "pin", () =>
-              handlers.onPin(session.id, !pinned),
-            )}
-            {item(t("rename"), "edit", onRename)}
             {/* A session waiting for the owner (approval, question, plan) is
                 not put out of sight by hand: no Mark done. Reopen stays. */}
             {(settled || sectionOf(session) !== "needs") &&
               item(t(settled ? "unsettle" : "settle"), "check", () =>
                 handlers.onSettle(session.id, !settled),
               )}
+            {item(t(pinned ? "unpin" : "pin"), "pin", () =>
+              handlers.onPin(session.id, !pinned),
+            )}
+            {item(t("rename"), "edit", onRename)}
             <div className="pop-sep" role="separator" />
             {item(
               t("archiveRow"),
