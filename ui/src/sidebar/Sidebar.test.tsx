@@ -987,7 +987,7 @@ describe("Sidebar", () => {
     screen.getByRole("button", { name }).parentElement as HTMLElement;
   const items = () => screen.getAllByRole("menuitem").map((i) => i.textContent);
 
-  it("offers pin, rename, mark done and archive in each row's menu", () => {
+  it("offers mark done, pin, rename and archive in each row's menu", () => {
     const handlers = acts();
     const list = [
       s({ id: "p", title: "Pinned row", pinned: true }),
@@ -1009,13 +1009,13 @@ describe("Sidebar", () => {
     // On the body: the list would clip it.
     const menu = screen.getByRole("menu", { name: en.rowActions });
     expect(menu.parentElement).toBe(document.body);
-    expect(items()).toEqual([en.pin, en.rename, en.settle, en.archiveRow]);
+    expect(items()).toEqual([en.settle, en.pin, en.rename, en.archiveRow]);
     expect(within(menu).getByRole("separator")).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: en.archiveRow })).toHaveClass(
       "danger",
     );
     // The first item takes the focus.
-    expect(screen.getByRole("menuitem", { name: en.pin })).toHaveFocus();
+    expect(screen.getByRole("menuitem", { name: en.settle })).toHaveFocus();
     fireEvent.click(screen.getByRole("menuitem", { name: en.pin }));
     expect(handlers.onPin).toHaveBeenCalledWith("o", true);
     // Choosing closes the menu, the focus back on its button.
@@ -1057,7 +1057,7 @@ describe("Sidebar", () => {
     fireEvent.keyDown(menu, { key: "ArrowUp" });
     expect(screen.getByRole("menuitem", { name: en.archiveRow })).toHaveFocus();
     fireEvent.keyDown(menu, { key: "ArrowDown" });
-    expect(screen.getByRole("menuitem", { name: en.pin })).toHaveFocus();
+    expect(screen.getByRole("menuitem", { name: en.settle })).toHaveFocus();
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(second).toHaveFocus();
