@@ -17,7 +17,8 @@ export const MAX_LINE = 1 << 20;
 export const LINE_BUDGET = MAX_LINE - (16 << 10);
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+// ignoreBOM keeps a U+FEFF a cut piece starts with: it is part of the text.
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export function byteLength(s: string): number {
   return encoder.encode(s).length;
@@ -67,6 +68,184 @@ export function cutHeadTail(
   const head = headBytes(s, Math.floor(room / 2));
   const tail = tailBytes(s, room - byteLength(head));
   return { text: head + ELLIPSIS + tail, truncated: true };
+}
+
+// THINKING_CAP is the bound for one thinking block, the host's
+// adapterkit.ThinkingCap: 2 KiB.
+export const THINKING_CAP = 2 << 10;
+
+// THINKING_MARK stands between head and tail of a cut thinking block, as a
+// paragraph of its own: the text is rendered as Markdown, which would join
+// ELLIPSIS's single newlines into the neighbouring lines.
+const THINKING_MARK = "\n\n…\n\n";
+
+// cutThinking is the rule for a thinking block, the same as the host's
+// adapterkit.CutThinking: head and tail when longer than THINKING_CAP, cut on
+// line boundaries where one is in reach, else on a code point. The text is
+// rendered as Markdown, so a code fence the head leaves open is closed and one
+// the tail starts in is opened again, within the cap; a fence that would hold
+// nothing at the cut is left out.
+export function cutThinking(s: string): { text: string; truncated: boolean } {
+  if (byteLength(s) <= THINKING_CAP) return { text: s, truncated: false };
+  const room = THINKING_CAP - byteLength(THINKING_MARK);
+  const head = thinkingHead(s, Math.floor(room / 2));
+  const tail = thinkingTail(s, room - byteLength(head));
+  return { text: head + THINKING_MARK + tail, truncated: true };
+}
+
+// thinkingHead is the head of a cut thinking block within max bytes, its
+// fences balanced.
+function thinkingHead(s: string, max: number): string {
+  // What closing the fence costs; a shorter head may end in another fence, or
+  // in none.
+  let cost = 0;
+  for (;;) {
+    let head = headLines(s, max - cost);
+    if (s[head.length] !== "\n") {
+      // The cut went through a line. Its kept part must not open or close a
+      // fence: what the line is in s no longer shows, so a part that would be
+      // read as a fence line goes.
+      const last = head.lastIndexOf("\n") + 1;
+      const before = openFence(head, last).marker;
+      if (nextFence(before, head.slice(last)) !== before)
+        head = head.slice(0, Math.max(last - 1, 0));
+    }
+    const { marker, at } = openFence(head, head.length);
+    if (marker === "") return head;
+    const opener = head.indexOf("\n", at);
+    if (opener < 0 || isBlank(head.slice(opener)))
+      return head.slice(0, Math.max(at - 1, 0));
+    const need = marker.length + 1;
+    if (byteLength(head) + need <= max) return `${head}\n${marker}`;
+    // A marker that long is not worth the text it displaces.
+    if (need > Math.floor(max / 2)) return head;
+    cost = need;
+  }
+}
+
+// thinkingTail is the tail of a cut thinking block within max bytes, its
+// fences balanced.
+function thinkingTail(s: string, max: number): string {
+  // What opening the fence again costs; a shorter tail may start in another
+  // fence, or in none.
+  let cost = 0;
+  for (;;) {
+    let tail = tailLines(s, max - cost);
+    const start = s.length - tail.length;
+    const { marker } = openFence(s, start);
+    let partial = s[start - 1] !== "\n";
+    if (partial) {
+      // The cut went through a line. The lines after it are read in the state
+      // the whole line leaves, so the kept part goes when the line is a fence
+      // line in s or the part alone would be read as one.
+      const before = openFence(s, s.lastIndexOf("\n", start - 1) + 1).marker;
+      const part = tail.split("\n", 1)[0];
+      const rest = tail.slice(part.length + 1);
+      if (
+        rest !== "" &&
+        (before !== marker || nextFence(marker, part) !== marker)
+      ) {
+        tail = rest;
+        partial = false;
+      }
+    }
+    if (marker === "") return tail;
+    if (!partial) {
+      const rest = afterCloser(tail, marker);
+      if (rest !== undefined) return rest;
+    }
+    const need = marker.length + 1;
+    if (byteLength(tail) + need <= max) return `${marker}\n${tail}`;
+    // A marker that long is not worth the text it displaces.
+    if (need > Math.floor(max / 2)) return tail;
+    cost = need;
+  }
+}
+
+const NEWLINE = 0x0a;
+
+// headLines is the longest prefix of s within max bytes that ends at a line
+// end, its newline left out, or what headBytes keeps when the line end would
+// leave less than half of max. s is longer than max.
+function headLines(s: string, max: number): string {
+  const b = encoder.encode(s);
+  const i = b.lastIndexOf(NEWLINE, max);
+  return i > 0 && 2 * i >= max
+    ? decoder.decode(b.subarray(0, i))
+    : headBytes(s, max);
+}
+
+// tailLines is the longest suffix of s within max bytes that starts at a line
+// start, or what tailBytes keeps when the line start would leave less than
+// half of max. s is longer than max.
+function tailLines(s: string, max: number): string {
+  const b = encoder.encode(s);
+  // The newline before the suffix is not part of it.
+  const i = b.indexOf(NEWLINE, b.length - max - 1);
+  const kept = b.length - i - 1;
+  return i >= 0 && kept > 0 && 2 * kept >= max
+    ? decoder.decode(b.subarray(i + 1))
+    : tailBytes(s, max);
+}
+
+// openFence is the marker of the code fence open at index n of s and where its
+// line starts, "" when none is. The rule is the UI renderer's
+// (ui/src/timeline/Markdown.tsx, FENCE and closing): at most three white-space
+// characters stand before an opener, any number before a closer, which is the
+// same character, at least as long, with nothing after it.
+function openFence(s: string, n: number): { marker: string; at: number } {
+  let marker = "";
+  let at = 0;
+  let i = 0;
+  for (const line of s.split("\n")) {
+    if (i >= n) break;
+    if (marker === "") at = i;
+    marker = nextFence(marker, line);
+    i += line.length + 1;
+  }
+  return { marker, at };
+}
+
+// nextFence is the marker of the fence open after line, marker the one open
+// before it, "" when none is.
+function nextFence(marker: string, line: string): string {
+  if (marker === "") {
+    const { indent, run } = fenceRun(line);
+    return indent <= 3 ? run : "";
+  }
+  return closesFence(line, marker) ? "" : marker;
+}
+
+// fenceRun is the run of three or more backticks or tildes a line starts with,
+// the number of white-space characters before it, and what follows it; run is
+// "" when the line is no fence.
+function fenceRun(line: string): { indent: number; run: string; rest: string } {
+  const m = /^(\s*)(`{3,}|~{3,})/.exec(line);
+  return m === null
+    ? { indent: 0, run: "", rest: "" }
+    : { indent: m[1].length, run: m[2], rest: line.slice(m[0].length) };
+}
+
+// closesFence says whether line closes the fence marker opened.
+function closesFence(line: string, marker: string): boolean {
+  const { run, rest } = fenceRun(line);
+  return run.startsWith(marker) && isBlank(rest);
+}
+
+// afterCloser is what follows the line that closes marker's fence when only
+// blank lines stand before it in s, else undefined.
+function afterCloser(s: string, marker: string): string | undefined {
+  let at = 0;
+  for (const line of s.split("\n")) {
+    at += line.length + 1;
+    if (closesFence(line, marker)) return s.slice(at);
+    if (!isBlank(line)) break;
+  }
+  return undefined;
+}
+
+function isBlank(s: string): boolean {
+  return /^\s*$/.test(s);
 }
 
 // capJSON is the rule for raw values (tool input, raw result, pass-through

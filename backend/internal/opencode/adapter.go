@@ -2554,8 +2554,10 @@ func (r *run) endCover(now int64) {
 // open: its drafts carry that call as their parent, which is where the timeline nests them. The child's frames are
 // translated like a turn's, with its own open tools, step models and seen blocks, but they never open, end or anchor a
 // turn: the child's execution end closes the child's open tools and yields no turn.ended. Its steps count into the
-// open turn, or into the carry the next turn takes in (countChild). False for any other frame; a child's frames before
-// its call named it fall through and are dropped there.
+// open turn, or into the carry the next turn takes in (countChild). Its thinking is not logged (withoutThinking): it is
+// the bulk of a log (measured: 208'294 of 215'769 characters in one session with three subagents), and the child's
+// calls and text already tell what it did. False for any other frame; a child's frames before its call named it fall
+// through and are dropped there.
 func (r *run) subFrame(env Envelope) bool {
 	s := r.subs[env.SessionID]
 	if s == nil || !r.child(env.SessionID) {
@@ -2577,8 +2579,13 @@ func (r *run) subFrame(env Envelope) bool {
 		s.tr.markCounted(stepMessage(env.Data))
 	}
 	r.countChild(sums)
-	r.emitAll(withParent(drafts, s.call))
+	r.emitAll(withParent(withoutThinking(drafts), s.call))
 	return true
+}
+
+// withoutThinking is a subagent's drafts without its thinking blocks (subFrame says why).
+func withoutThinking(ds []event.EventDraft) []event.EventDraft {
+	return slices.DeleteFunc(ds, func(d event.EventDraft) bool { return d.Kind == event.KindAssistantThinking })
 }
 
 // withParent sets the call a subagent's drafts nest under.
@@ -2674,7 +2681,7 @@ func (r *run) catchUpChild(id string, gone, held bool) bool {
 	}
 	drafts, ended, outcome := s.tr.resyncChild(msgs)
 	r.countChild(s.tr.takeSums())
-	if !r.emitAll(withParent(drafts, s.call)) {
+	if !r.emitAll(withParent(withoutThinking(drafts), s.call)) {
 		return false
 	}
 	if ended && held {
@@ -2714,7 +2721,7 @@ func (r *run) nextRound(id string, s *subagent) bool {
 		}
 		r.childAnchors[id] = msgs[0].ID
 	}
-	return r.emitAll(withParent(drafts, s.call))
+	return r.emitAll(withParent(withoutThinking(drafts), s.call))
 }
 
 // childRecord is a subagent's record since its round's trigger, oldest first; without a known trigger, or one the list

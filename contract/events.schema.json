@@ -415,7 +415,8 @@
       "required": ["blockId", "text"],
       "properties": {
         "blockId": { "type": "string" },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "truncated": { "type": "boolean", "description": "The block was over 2 KiB: text is then its head and tail." }
       }
     },
     "ToolKind": {

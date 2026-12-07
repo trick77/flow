@@ -77,6 +77,9 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   JSON as a string, with `rawTruncated` / `rawResultTruncated` set. `input` keeps its existing bound (the writer
   shortens it so the event stays under `MaxLine`); when it does, `input` is the first part of its JSON as a string
   and `inputTruncated` is set.
+- `assistant.thinking` holds at most 2 KiB of text: a longer block keeps its head and tail with `…` in a paragraph
+  of its own between them, cut on line boundaries where one is in reach, a code fence the cut went through closed and
+  reopened, and `truncated` set. A subagent's thinking is not logged.
 - The UI renders `provider.passthrough` as a plain generic row (name, collapsible raw content) and an unknown tool
   as a tool row with its name, input and result. Proper rendering follows when the kind is mapped.
 - Exceptions, decided by name in the UI's fold (the events stay in the log and the metering): Claude's
@@ -261,7 +264,7 @@ sit in a folded section below it.
 |---|---|
 | user message, "from parent session" | `message.user` (`origin`, `fromSession`); one with origin `child_report` makes no bubble of its own when its `child.reported` cards follow it (older logs: precede it): the cards say who reported and what |
 | image attachments of a user or queued message | `message.user`/`message.queued` `attachments`: references (`id`, `name`, `mediaType`, `size`) to images stored with the session through the API's `uploadAttachment`, read back with `readAttachment`; the bytes never travel in an event |
-| activity fold, "Worked for 2m 14s" | `turn.started`/`turn.ended` (`durationMs`) and the tool rows between; the agent's `assistant.text`, `plan.resolved` and `question.resolved` split a turn's rows into groups, so a step never lands above the newest text or resolved plan/question card (while the card is open, rows join the group above it only while that group is still open, else one below the card; the card's own call, by its `toolId`, always sits above the card; `permission.requested` does not split); a step or text with `parentTool` lands under its subagent's row, in that row's group (a subagent's text is not streamed; one whose subagent has no row splits like the agent's); the latest group carries the clock |
+| activity fold, "Worked for 2m 14s" | `turn.started`/`turn.ended` (`durationMs`) and the tool rows between; the agent's `assistant.text`, `plan.resolved` and `question.resolved` split a turn's rows into groups, so a step never lands above the newest text or resolved plan/question card (while the card is open, rows join the group above it only while that group is still open, else one below the card; the card's own call, by its `toolId`, always sits above the card; `permission.requested` does not split); a step or text with `parentTool` lands under its subagent's row, in that row's group (a subagent's text is not streamed, its thinking not logged; a text whose subagent has no row splits like the agent's); the latest group carries the clock |
 | tool rows, "6 results", "+18 −4", "2 of 20 failed", "Opened draft pull request" | `tool.started` (`kind`, `path`, `command`, `pattern`) + `tool.finished.result` |
 | assistant text, code blocks, tables | `assistant.text` (Markdown), live `assistant.text_delta` |
 | preview card, "Dev server on port 5173", "3 files to look at" | no event of its own: the UI derives it from a finished `assistant.text` holding addresses of the session's preview hosts (`flow-<short id>-<port>`, fenced code included; port 0 = worktree files) and places it below that text. The `preview` tool call stays a normal row: OpenCode's arrives as `execute` code without its `{port, paths}` and tool results carry no text, while the agent is told to hand the owner the tool's addresses under both agents |
@@ -364,7 +367,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `assistant` content `thinking` | `assistant.thinking` |
 | `assistant` content `tool_use` | `tool.started` (`kind` from the tool name: Read→read, Edit/MultiEdit→edit, Write→write, Grep/Glob→search, Bash→bash, WebFetch/WebSearch→web, TodoWrite/Task*→todo, Agent/Task→subagent, AskUserQuestion→question, ExitPlanMode→plan, `mcp__*`→mcp) |
 | `user` content `tool_result` (`is_error`) | `tool.finished` (`ok`/`error`; `result` from the tool's structured output where present; a Bash error whose text starts with `Exit code N` gets `result.exitCode` N (Claude Code reports a non-zero exit only that way); any other Bash error carries none) |
-| any message with `parent_tool_use_id` | same mapping, `parentTool` set |
+| any message with `parent_tool_use_id` | same mapping, `parentTool` set; its `thinking` blocks are not logged |
 | `tool_progress` | `tool.progress` |
 | `TodoWrite` input `todos[{content,status,activeForm}]`; `TaskCreate`/`TaskUpdate` | `todo.updated` (the sidecar keeps the list) |
 | Stop hook input `session_crons[{id, schedule, recurring, prompt}]` (every scheduled prompt; a wake-up shows as a one-shot cron) | `schedule.updated` with all of them (`schedule` the cron as given), when it differs from the last snapshot; `[]` → empty `items` |
@@ -616,7 +619,8 @@ agent `general`, which has no such prompt. Plan is therefore not read-only for a
 Subagents (measured against opencode serve 2.4.2, `subagent.sse`): the `subagent` tool always runs in the
 background. Its call returns at once: `tool.finished` says the child was launched, and `metadata.sessionID` names the
 child session. The child's frames arrive under that session's id and are translated like a turn's, every event with
-`parentTool` = the launching call, a turn open or not; nothing of the child opens, anchors or ends a turn by itself,
+`parentTool` = the launching call, a turn open or not; the child's thinking is not logged, neither from its frames nor
+from its record after a stream break. Nothing of the child opens, anchors or ends a turn by itself,
 and its end closes only its own open tools. The child's run is a job row: `task.started {taskId: child session id, kind:
 agent, background, title: the call's description}` when the call names the child, `task.ended` at the child's end frame
 (`completed`, `stopped` when interrupted, `failed`); the call's subagent row runs in between. A row runs once: a call

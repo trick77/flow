@@ -520,6 +520,8 @@ type AssistantTextDelta struct {
 type AssistantThinking struct {
 	BlockID string `json:"blockId"`
 	Text    string `json:"text"`
+	// The block was over 2 KiB: text is then its head and tail.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // ToolKind is part of the contract.

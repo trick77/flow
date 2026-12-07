@@ -29,7 +29,7 @@ import type {
   TurnEnded,
   Usage,
 } from "./contract/events.gen.js";
-import { capJSON, cutHeadTail } from "./limits.js";
+import { capJSON, cutHeadTail, cutThinking } from "./limits.js";
 import { fromSDKMode } from "./modes.js";
 import {
   hasStructuredResult,
@@ -815,15 +815,20 @@ export class Translator {
             ),
           );
           return;
-        case "thinking":
+        case "thinking": {
+          // A subagent's thinking is not logged: it is the bulk of a log, and
+          // the subagent's calls and text already tell what it did.
+          if (parent) return;
+          const { text, truncated } = cutThinking(String(b.thinking ?? ""));
           out.push(
-            draft(
-              "assistant.thinking",
-              { blockId, text: String(b.thinking ?? "") },
-              parent,
-            ),
+            draft("assistant.thinking", {
+              blockId,
+              text,
+              ...(truncated && { truncated }),
+            }),
           );
           return;
+        }
         case "tool_use":
         case "server_tool_use":
         case "mcp_tool_use":

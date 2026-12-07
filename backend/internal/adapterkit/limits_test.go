@@ -184,6 +184,74 @@ func TestFitTextEscapes(t *testing.T) {
 	}
 }
 
+// TestCutThinking checks the bound for a thinking block. The sidecar's suite (sidecar/src/limits.test.ts) holds the same
+// inputs and expected texts: the two rules agree byte for byte.
+func TestCutThinking(t *testing.T) {
+	const line = "0123456789abcde"
+	lines := func(n int) string { return strings.Repeat(line+"\n", n) }
+	bom := string(rune(0xFEFF)) // 3 bytes
+	for _, tc := range []struct {
+		name, in, want string
+		truncated      bool
+	}{
+		{"short", "a thought\n", "a thought\n", false},
+		{"at the cap", strings.Repeat("x", 2048), strings.Repeat("x", 2048), false},
+		{"line boundaries", lines(200), lines(62) + line + "\n\n…\n\n" + lines(64), true},
+		{"fence open in the head", "```go\n" + lines(100) + "```\n" + lines(100),
+			"```go\n" + lines(62) + line + "\n```\n\n…\n\n" + lines(64), true},
+		{"fence open in the tail", lines(100) + "  ```go\n" + lines(100) + "```\n",
+			lines(62) + line + "\n\n…\n\n```\n" + lines(64) + "```\n", true},
+		{"one fence around all", "```\n" + lines(200) + "```",
+			"```\n" + lines(62) + line + "\n```\n\n…\n\n```\n" + lines(63) + "```", true},
+		{"tilde fence", "~~~\n" + lines(100) + "~~~\n" + lines(100),
+			"~~~\n" + lines(62) + line + "\n~~~\n\n…\n\n" + lines(64), true},
+		{"four backticks", "````md\n```go\n" + lines(100) + "```\n````\n" + lines(100),
+			"````md\n```go\n" + lines(61) + line + "\n````\n\n…\n\n" + lines(64), true},
+		{"fence indented four spaces", "    ```go\n" + lines(200),
+			"    ```go\n" + lines(62) + line + "\n\n…\n\n" + lines(64), true},
+		{"closer indented four spaces", "```go\n" + lines(10) + "    ```\n" + lines(200),
+			"```go\n" + lines(10) + "    ```\n" + lines(51) + line + "\n\n…\n\n" + lines(64), true},
+		{"opener indented with a tab", "\t```go\n" + lines(200),
+			"\t```go\n" + lines(62) + line + "\n```\n\n…\n\n```\n" + lines(63), true},
+		{"backticks inside a tilde fence", "~~~\n```go\n" + lines(200),
+			"~~~\n```go\n" + lines(61) + line + "\n~~~\n\n…\n\n~~~\n" + lines(64), true},
+		{"closer as the tail's first line", "```go\n" + lines(200) + "```\n" + lines(63),
+			"```go\n" + lines(62) + line + "\n```\n\n…\n\n" + lines(63), true},
+		{"closer cut by the head", "```go\n" + lines(30) + "```" + strings.Repeat(" ", 600) + "\n" + lines(100),
+			"```go\n" + lines(29) + line + "\n```\n\n…\n\n" + lines(97), true},
+		{"opener cut by the tail", lines(100) + "```" + strings.Repeat("y", 600) + "\n" + lines(28) + "```\n",
+			lines(62) + line + "\n\n…\n\n```\n" + lines(28) + "```\n", true},
+		{"closer cut by the tail", lines(100) + "```\n" + lines(10) + "```" + strings.Repeat(" ", 600) + "\n" + lines(28),
+			lines(62) + line + "\n\n…\n\n" + lines(28), true},
+		{"tail starts with a byte order mark", lines(100) + bom + lines(64), lines(62) + line + "\n\n…\n\n" + bom + lines(64), true},
+		{"marker longer than the cap", strings.Repeat("`", 3000), "\n\n…\n\n" + strings.Repeat("`", 2041), true},
+		{"long line between short ones", "Intro.\n" + strings.Repeat("x", 3000) + "\nDone.",
+			"Intro.\n" + strings.Repeat("x", 1013) + "\n\n…\n\n" + strings.Repeat("x", 1015) + "\nDone.", true},
+		{"multi-byte long line between short ones", "Intro.\n" + strings.Repeat("ä", 2000) + "\nDone.",
+			"Intro.\n" + strings.Repeat("ä", 506) + "\n\n…\n\n" + strings.Repeat("ä", 508) + "\nDone.", true},
+		{"opener as the head's last line", lines(63) + "```markdown\n" + lines(100) + "```\n" + lines(100),
+			lines(62) + line + "\n\n…\n\n" + lines(64), true},
+		{"one long line", strings.Repeat("x", 3000), strings.Repeat("x", 1020) + "\n\n…\n\n" + strings.Repeat("x", 1021), true},
+		{"multi-byte runes", strings.Repeat("ä", 2000), strings.Repeat("ä", 510) + "\n\n…\n\n" + strings.Repeat("ä", 510), true},
+		{"newline at the ends only", "\n" + strings.Repeat("x", 3000) + "\n",
+			"\n" + strings.Repeat("x", 1019) + "\n\n…\n\n" + strings.Repeat("x", 1020) + "\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, truncated := adapterkit.CutThinking(tc.in)
+			if got != tc.want || truncated != tc.truncated {
+				t.Errorf("CutThinking = %q, %t; want %q, %t", got, truncated, tc.want, tc.truncated)
+			}
+			// The mark is a paragraph of its own, once.
+			if n := strings.Count(got, "\n\n…\n\n"); truncated && n != 1 {
+				t.Errorf("the mark stands %d times, want once", n)
+			}
+			if len(got) > adapterkit.ThinkingCap || !utf8.ValidString(got) {
+				t.Errorf("%d bytes, valid UTF-8 %t", len(got), utf8.ValidString(got))
+			}
+		})
+	}
+}
+
 // TestCapJSONEmptyIsNull covers a raw value that is no JSON at all: a draft still has to carry one.
 func TestCapJSONEmptyIsNull(t *testing.T) {
 	value, truncated := adapterkit.CapJSON(nil, adapterkit.Cap)
