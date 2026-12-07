@@ -283,6 +283,9 @@ export const timeline = {
   workingNow: "Working…",
   // No turn runs, a background task of an earlier one still does.
   workingLate: "Running in the background",
+  // The same, with how many background tasks run.
+  workingLateCount_one: "{{n}} task runs in the background",
+  workingLateCount_other: "{{n}} tasks run in the background",
   // The running turn thinks, in place of "Working…".
   thinkingNow: "Thinking…",
   // One sentence per notice code (docs/events.md, "Notice codes"). Codes are

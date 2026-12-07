@@ -47,6 +47,7 @@ export {
   postPresence,
   provideSecret,
   putPushSubscription,
+  readTaskOutput,
   removeProjectRepo,
   removeQueued,
   replyPermission,

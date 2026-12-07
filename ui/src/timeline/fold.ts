@@ -21,6 +21,7 @@ import type {
   ToolOrigin,
   ToolResult,
   ToolStatus,
+  TurnOrigin,
   TurnOutcome,
   TurnTrigger,
   TypedEvent,
@@ -413,6 +414,9 @@ export interface Folded {
   status?: SessionStatus;
   // A turn.started without its turn.ended.
   turnOpen: boolean;
+  // Who started the open turn (turn.started's origin, user when absent);
+  // undefined while no turn is open.
+  turnOrigin?: TurnOrigin;
   // The running turn's turn.started time, for the working indicator's clock.
   turnStartedAt?: string;
   // The tool the open turn runs right now, for the working indicator.
@@ -887,6 +891,7 @@ function createFolder(): Folder {
   let status: SessionStatus | undefined;
   let provider: Provider | undefined;
   let turnOpen = false;
+  let turnOrigin: TurnOrigin | undefined;
   let openTurn: string | undefined;
   // The group a turn without a turn id started; its end ends that group,
   // wherever later items put it.
@@ -1355,6 +1360,7 @@ function createFolder(): Folder {
           turnlessFold = f;
         }
         turnOpen = true;
+        turnOrigin = e.data.origin ?? "user";
         break;
       }
       case "turn.ended": {
@@ -1393,6 +1399,7 @@ function createFolder(): Folder {
         }
         if (e.data.context !== undefined) context = e.data.context;
         turnOpen = false;
+        turnOrigin = undefined;
         break;
       }
       case "assistant.text": {
@@ -1836,6 +1843,7 @@ function createFolder(): Folder {
     };
     if (schedule !== undefined && schedule.length > 0) out.schedule = schedule;
     if (context !== undefined) out.context = context;
+    if (turnOrigin !== undefined) out.turnOrigin = turnOrigin;
     const nextLive = new Map<string, TextItem>();
     for (const b of live) {
       if (texts.has(b.blockId) || notes.has(b.blockId)) continue;

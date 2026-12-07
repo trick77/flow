@@ -38,6 +38,7 @@ function s(
     unseen: false,
     repos: [],
     branch: "b",
+    backgroundTasks: 0,
     lastActivityAt: at,
     createdAt: at,
     ...extra,

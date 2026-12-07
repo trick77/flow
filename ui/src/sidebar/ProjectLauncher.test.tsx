@@ -55,6 +55,7 @@ const s = (over: Partial<SessionSummary>): SessionSummary => ({
   unseen: false,
   repos: ["a"],
   branch: "b",
+  backgroundTasks: 0,
   lastActivityAt: at(20),
   createdAt: at(20),
   ...over,

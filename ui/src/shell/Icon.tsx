@@ -178,6 +178,13 @@ const paths = {
       <circle cx="18.5" cy="12" r="1" />
     </>
   ),
+  // Work that goes on in the background: an open ring around a dot, spun.
+  background: (
+    <>
+      <path d="M12 4a8 8 0 1 1-8 8" />
+      <circle cx="12" cy="12" r="2.2" />
+    </>
+  ),
   stack: (
     <>
       <path d="M12 4l8 4-8 4-8-4z" />

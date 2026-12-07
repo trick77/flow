@@ -3245,6 +3245,26 @@ describe("background tasks", () => {
     expect(foldGrown(events).backgroundTasks).toEqual([]);
   });
 
+  it("names who started the open turn", () => {
+    expect(foldGrown([turn]).turnOrigin).toBe("user");
+    const cover = mk(
+      "turn.started",
+      { origin: "provider" },
+      { seq: 1, turn: "t1" },
+    );
+    expect(foldGrown([cover]).turnOrigin).toBe("provider");
+    const ended = foldGrown([
+      cover,
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 5 },
+        { seq: 2, turn: "t1" },
+      ),
+    ]);
+    expect(ended.turnOpen).toBe(false);
+    expect(ended.turnOrigin).toBeUndefined();
+  });
+
   it("is filled while the turn is open", () => {
     const f = foldGrown([turn, agent(2)]);
     expect(f.turnOpen).toBe(true);

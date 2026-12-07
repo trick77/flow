@@ -920,3 +920,320 @@ button.picker:disabled:hover .prov-cc {
 .ctx-ring[data-tone="full"] .ctx-ring-num {
   color: var(--ctx-tone);
 }
+
+/* Background tasks: the chip left of the context ring while any runs, and
+   its popover above the composer, right-aligned to it (.composer is the
+   positioned box: the wrapper stays static). */
+.bg-wrap {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.bg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 100%;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--color-ink-warm);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bg-chip:hover,
+.bg-chip[aria-expanded="true"] {
+  background: var(--color-active);
+  color: var(--color-ink);
+}
+.bg-chip svg.i {
+  width: 15px;
+  height: 15px;
+}
+.bg-chip .bg-spin {
+  animation: spin 2.4s linear infinite;
+}
+.bg-chip-sum {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bg-chip-n {
+  display: none;
+}
+.bg-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  width: min(460px, 100%);
+  max-height: 60vh;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 12px;
+  background: var(--color-popover);
+  box-shadow: 0 18px 32px rgba(0, 0, 0, 0.38);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.bg-pop.wide {
+  width: min(720px, 100%);
+  overflow: hidden;
+}
+.bg-pop-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 6px;
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+}
+.bg-pop-h .grow {
+  flex: 1 1 auto;
+}
+.bg-stop-all {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 6px;
+  color: var(--color-ink-dim);
+  font-size: 0.6875rem;
+  letter-spacing: 0;
+}
+.bg-stop-all:not(:disabled):hover {
+  border-color: var(--color-danger);
+  color: var(--color-ink);
+}
+.bg-stop-all:disabled {
+  opacity: 0.5;
+}
+.bg-tasks {
+  margin: 0;
+  padding: 0 6px 6px;
+  list-style: none;
+}
+.bg-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 0 8px 0 0;
+  border-radius: 8px;
+}
+.bg-task:hover,
+.bg-task:focus-within {
+  background: var(--color-active);
+}
+.bg-task-open {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 0 8px 8px;
+  border-radius: 8px;
+  text-align: left;
+}
+button.bg-task-open {
+  cursor: pointer;
+}
+button.bg-task-open:focus-visible {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: -2px;
+}
+.bg-k {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--color-trace-icon);
+}
+.bg-k svg.i {
+  width: 15px;
+  height: 15px;
+}
+.bg-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.bg-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-bright);
+}
+.bg-kind {
+  margin-right: 6px;
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+}
+.bg-cmd {
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-dim);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+}
+.bg-act {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.bg-tool {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--color-track);
+  color: var(--color-ink-warm);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  line-height: 16px;
+}
+.bg-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bg-uses {
+  flex: 0 0 auto;
+}
+.bg-side {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 6px;
+  min-height: 22px;
+  margin-top: 8px;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bg-el {
+  line-height: 22px;
+}
+/* The stop takes the clock's place on hover and focus; where nothing
+   hovers, and on a phone, both show. */
+@media (hover: hover) and (min-width: 421px) {
+  .bg-task:not(:hover):not(:focus-within) .bg-stop {
+    display: none;
+  }
+  .bg-task:has(.bg-stop):is(:hover, :focus-within) .bg-el {
+    display: none;
+  }
+}
+.bg-stop {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  color: var(--color-ink-icon);
+}
+.bg-stop:not(:disabled):hover {
+  background: var(--color-track);
+  color: var(--color-danger);
+}
+.bg-stop:disabled {
+  opacity: 0.5;
+}
+.bg-stop svg.i {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+  stroke: none;
+}
+.bg-error {
+  margin: 0;
+  padding: 0 14px 10px;
+  color: var(--color-danger);
+  font-size: 0.75rem;
+}
+/* A task's output: back, label, command and stop over the text. */
+.bg-out {
+  display: flex;
+  flex-direction: column;
+}
+.bg-out-h {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px 8px 6px;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+.bg-back {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  color: var(--color-ink-icon);
+}
+.bg-back:hover {
+  background: var(--color-active);
+  color: var(--color-ink);
+}
+.bg-back svg.i {
+  width: 16px;
+  height: 16px;
+}
+.bg-out-t {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 4px;
+}
+.bg-out-h .bg-stop {
+  margin-top: 3px;
+}
+.bg-out-text {
+  height: min(50vh, 420px);
+  margin: 0;
+  padding: 10px 14px;
+  overflow: auto;
+  background: var(--color-bg);
+  color: var(--color-ink-dim);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.15rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bg-out-text:focus-visible {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: -2px;
+}
+.bg-out-note {
+  margin: 0;
+  padding: 6px 14px 8px;
+  border-top: 1px solid var(--color-border-strong);
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.bg-out-note.bad {
+  color: var(--color-danger);
+}
+@media (max-width: 420px) {
+  .bg-chip-sum {
+    display: none;
+  }
+  .bg-chip-n {
+    display: inline;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bg-chip .bg-spin {
+    animation: none;
+  }
+}

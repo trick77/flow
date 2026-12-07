@@ -48,6 +48,7 @@ import {
   type SessionList,
   type SessionUpdate,
   type SetupLog,
+  type TaskOutput,
 } from "./types.gen";
 
 // ApiError is a non-2xx answer (or no answer at all). code is one of the API's
@@ -494,6 +495,21 @@ export function interruptTurn(
     "POST",
     `/api/sessions/${seg(sessionId)}/interrupt`,
     body,
+  );
+}
+
+// readTaskOutput reads what a background task wrote, at most 64 KiB from
+// byte offset; without one its last 64 KiB. A task without an output file
+// is not_found, a sandbox whose flowd cannot read it not_implemented.
+export function readTaskOutput(
+  sessionId: string,
+  taskId: string,
+  offset?: number,
+): Promise<TaskOutput> {
+  const qs = offset !== undefined ? `?offset=${offset}` : "";
+  return request<TaskOutput>(
+    "GET",
+    `/api/sessions/${seg(sessionId)}/tasks/${seg(taskId)}/output${qs}`,
   );
 }
 

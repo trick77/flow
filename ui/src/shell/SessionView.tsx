@@ -66,6 +66,7 @@ import {
   Timeline,
   useSessionStream,
 } from "../timeline";
+import type { BackgroundTask } from "../timeline/fold";
 import {
   latestPlan,
   previewFiles,
@@ -1204,6 +1205,9 @@ export function SessionView({
                     background={!down && folded.lateWork}
                     shellRunning={shown.shellRunning}
                     context={folded.context}
+                    backgroundTasks={down ? noTasks : folded.backgroundTasks}
+                    turnOpen={!down && folded.turnOpen}
+                    turnOrigin={down ? undefined : folded.turnOrigin}
                   />
                 </>
               }
@@ -1266,6 +1270,9 @@ function oldestCommandStart(
   }
   return oldest;
 }
+
+// With the sandbox down no background task runs.
+const noTasks: readonly BackgroundTask[] = [];
 
 // OVERLAY: up to this width the review panel lies over the session.
 const OVERLAY = "(max-width: 1180px)";
