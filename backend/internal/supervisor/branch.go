@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/trick77/flow/internal/flowdproto"
@@ -53,7 +54,7 @@ func (s *Supervisor) RenameBranch(ctx context.Context, id string, r flowdproto.B
 			ownBranch(w, sp.Session.Name) {
 			checkout := s.p(layout.Checkout(sp.Session.ProjectDir, dir))
 			unlock := s.lock(checkout)
-			to, err := s.renameWorktreeBranch(ctx, checkout, s.p(w.Path), r.From, r.To)
+			to, err := s.renameWorktreeBranch(ctx, checkout, w.Path, r.From, r.To)
 			unlock()
 			switch {
 			case err != nil:
@@ -83,16 +84,16 @@ func (s *Supervisor) RenameBranch(ctx context.Context, id string, r flowdproto.B
 }
 
 // renameWorktreeBranch renames from to to, or the first free (no local branch, none on origin) of to-2 …
-// to-<renameTries>, when the worktree at dir is
+// to-<renameTries>, when the worktree at rel (a layout path) is
 // on from and from was never pushed; callers hold the checkout's lock. The new name, "" when the branch stays. A
 // candidate equal to from is the branch already right (a name of x-2 whose title slugs to x, x taken): never
 // counted as taken, which would move it on to x-3.
-func (s *Supervisor) renameWorktreeBranch(ctx context.Context, checkout, dir, from, to string) (string, error) {
+func (s *Supervisor) renameWorktreeBranch(ctx context.Context, checkout, rel, from, to string) (string, error) {
 	list, err := s.git(ctx, checkout, "worktree", "list", "--porcelain")
 	if err != nil {
 		return "", err
 	}
-	if !worktreeOn(list, dir, from) {
+	if !worktreeOn(list, rootPaths(s.o.Root), rel, from) {
 		return "", nil // the agent switched branches: that one is not flowd's to rename
 	}
 	if _, err := s.git(ctx, checkout, "rev-parse", "--verify", "--quiet", "--end-of-options", from+"@{upstream}"); err == nil {
@@ -126,8 +127,21 @@ func (s *Supervisor) renameWorktreeBranch(ctx context.Context, checkout, dir, fr
 	return "", nil
 }
 
-// worktreeOn reports whether git worktree list --porcelain shows the worktree at dir on branch.
-func worktreeOn(list, dir, branch string) bool {
+// rootPaths is root, followed by root with its links resolved when that differs: git may report a worktree's path
+// resolved. Only the root is resolved, never a directory below it: those are the agent's to write, and a link
+// planted there must not make another worktree match.
+func rootPaths(root string) []string {
+	roots := []string{root}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved != root {
+		roots = append(roots, resolved)
+	}
+	return roots
+}
+
+// worktreeOn reports whether git worktree list --porcelain shows the worktree at rel (a layout path below one of
+// roots) on branch.
+func worktreeOn(list string, roots []string, rel, branch string) bool {
+	rel = path.Clean(rel)
 	for _, block := range strings.Split(list, "\n\n") {
 		var at, on string
 		for _, line := range strings.Split(block, "\n") {
@@ -137,7 +151,7 @@ func worktreeOn(list, dir, branch string) bool {
 				on = v
 			}
 		}
-		if at != "" && path.Clean(at) == path.Clean(dir) {
+		if got, ok := layoutPathBelow(filepath.Clean(at), roots, rel); at != "" && ok && got == rel {
 			return on == "refs/heads/"+branch
 		}
 	}

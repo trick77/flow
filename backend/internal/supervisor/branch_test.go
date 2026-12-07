@@ -248,3 +248,24 @@ func TestOwnBranch(t *testing.T) {
 		}
 	}
 }
+
+func TestWorktreeOn(t *testing.T) {
+	roots := []string{"/var/flow", "/private/var/flow"}
+	const rel = "work/demo/.flow/sessions/a/repo"
+	for _, tc := range []struct {
+		name, at, branch string
+		want             bool
+	}{
+		{"as given", "/var/flow/" + rel, "flow/a", true},
+		{"below the resolved root", "/private/var/flow/" + rel, "flow/a", true},
+		{"other branch", "/private/var/flow/" + rel, "flow/b", false},
+		{"below the worktree", "/var/flow/" + rel + "/sub", "flow/a", false},
+		{"outside both roots", "/srv/flow/" + rel, "flow/a", false},
+	} {
+		list := "worktree /var/flow/work/demo/checkout\nHEAD abc\nbranch refs/heads/master\n\n" +
+			"worktree " + tc.at + "\nHEAD def\nbranch refs/heads/flow/a\n"
+		if got := worktreeOn(list, roots, rel, tc.branch); got != tc.want {
+			t.Errorf("%s: worktreeOn = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
