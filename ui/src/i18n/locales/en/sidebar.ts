@@ -65,8 +65,8 @@ export const sidebar = {
   sessionCount_one: "{{n}} session",
   sessionCount_other: "{{n}} sessions",
   // After the branch of a session that started others.
-  childCount_one: "· {{n}} subagent",
-  childCount_other: "· {{n}} subagents",
+  childCount_one: "· {{n}} started session",
+  childCount_other: "· {{n}} started sessions",
   // A folded project head: what its hidden rows hold, the most urgent kind.
   foldedNeeds_one: "{{n}} needs you",
   foldedNeeds_other: "{{n}} need you",
