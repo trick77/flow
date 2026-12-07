@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
@@ -105,22 +108,44 @@ func (r *rig) events() []event.Event {
 // waitKind waits until the log holds n events of kind.
 func (r *rig) waitKind(kind event.EventKind, n int) []event.Event {
 	r.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		evs := r.events()
+	var evs []event.Event
+	reached := false
+	defer func() {
+		if !reached {
+			r.t.Logf("log holds %v", kinds(evs))
+		}
+	}()
+	waittest.For(r.t, fmt.Sprintf("%d× %s", n, kind), func() bool {
+		evs = r.events()
 		c := 0
 		for _, e := range evs {
 			if e.Kind == kind {
 				c++
 			}
 		}
-		if c >= n {
-			return evs
+		return c >= n
+	})
+	reached = true
+	return evs
+}
+
+// waitStatusAfter waits for the n-th event of kind and then for the session.status that follows it: the host writes
+// that status under the same lock, but a read can fall between the two.
+func (r *rig) waitStatusAfter(kind event.EventKind, n int) []event.Event {
+	r.t.Helper()
+	evs := r.waitKind(kind, n)
+	seen, statuses := 0, 0
+	for _, e := range evs {
+		if e.Kind == kind {
+			if seen++; seen == n {
+				break
+			}
 		}
-		time.Sleep(5 * time.Millisecond)
+		if e.Kind == event.KindSessionStatus {
+			statuses++
+		}
 	}
-	r.t.Fatalf("no %d× %s in %v", n, kind, kinds(r.events()))
-	return nil
+	return r.waitKind(event.KindSessionStatus, statuses+1)
 }
 
 func kinds(evs []event.Event) []event.EventKind {
@@ -181,8 +206,7 @@ func TestTurn_permissionBlocksUntilTheReply(t *testing.T) {
 	if dup, err := r.h.Command(send(t, "m1", "go")); dup || err != nil {
 		t.Fatal(dup, err)
 	}
-	r.waitKind(event.KindPermissionRequested, 1)
-	time.Sleep(50 * time.Millisecond)
+	r.waitStatusAfter(event.KindPermissionRequested, 1)
 	evs = r.events()
 	if last := evs[len(evs)-1]; last.Kind != event.KindSessionStatus || string(last.Data) != `{"status":"approval"}` {
 		t.Fatalf("the turn went on without a reply: %v", kinds(evs))
@@ -209,8 +233,7 @@ func TestTurn_permissionBlocksUntilTheReply(t *testing.T) {
 		Decision: "allow_once"})); err != nil {
 		t.Fatal(err)
 	}
-	r.waitKind(event.KindTurnEnded, 1)
-	time.Sleep(20 * time.Millisecond) // the status follows turn.ended under the same lock, but the read can fall between
+	r.waitStatusAfter(event.KindTurnEnded, 1)
 	evs = r.events()
 	gapless(t, evs)
 	last := evs[len(evs)-1]
@@ -405,7 +428,7 @@ func TestOtherCommandsAndDrafts(t *testing.T) {
 	f.out <- event.EventDraft{Kind: event.KindTurnEnded, Data: []byte(`{"outcome":"error","durationMs":1}`)}
 	select {
 	case <-r.h.Stopped():
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no stop after the turn ended")
 	}
 	if _, err := r.h.Command(send(t, "late", "x")); err == nil {
@@ -560,7 +583,7 @@ func TestRestart_drainsTheRecoveredQueue(t *testing.T) {
 		if c.ID != "m2" {
 			t.Fatalf("after restart the adapter got %s first, want the queued m2", c.ID)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the recovered queue was never drained")
 	}
 	_, _ = r.h.Command(send(t, "m3", "newer"))
@@ -614,7 +637,7 @@ func TestRestart_sandboxStartKeepsTheQueue(t *testing.T) {
 		if c.ID != "m2" {
 			t.Fatalf("the next start sent %s, want the queued m2", c.ID)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the queue was never drained after the owner's start")
 	}
 }
@@ -640,7 +663,7 @@ func TestIdleWithAQueue_newMessageGoesBehind(t *testing.T) {
 		if c.ID != "m2" {
 			t.Fatalf("the adapter got %s first, want the queued m2", c.ID)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("nothing started")
 	}
 	if !r.h.Queued("m3") {
@@ -652,7 +675,7 @@ func TestIdleWithAQueue_newMessageGoesBehind(t *testing.T) {
 		if c.ID != "m3" {
 			t.Fatalf("after m2 the adapter got %s, want m3", c.ID)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("m3 never ran")
 	}
 }
@@ -798,7 +821,7 @@ func TestRestart_keepsTheQueueOrder(t *testing.T) {
 		if c.ID != "m5" {
 			t.Fatalf("after restart the adapter got %s first, want m5", c.ID)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the recovered queue was never drained")
 	}
 	if got := ids(r.h); strings.Join(got, " ") != "m3 m2 m4" {
@@ -919,13 +942,10 @@ func TestRun(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, args, "test", slog.New(slog.DiscardHandler)) }()
 	var conn net.Conn
-	for i := 0; i < 200 && conn == nil; i++ {
+	waittest.For(t, "host socket", func() bool {
 		conn, _ = net.Dial("unix", sock)
-		time.Sleep(10 * time.Millisecond)
-	}
-	if conn == nil {
-		t.Fatal("no socket")
-	}
+		return conn != nil
+	})
 	c := cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop})
 	_ = json.NewEncoder(conn).Encode(hostproto.Request{ID: "1", Op: hostproto.OpCommand, Command: &c})
 	select {
@@ -933,7 +953,7 @@ func TestRun(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("host.shutdown did not stop Run")
 	}
 	cancel()
@@ -998,7 +1018,7 @@ func nextSend(t *testing.T, f *fakeAdapter) event.MessageSend {
 				t.Fatal(err)
 			}
 			return m
-		case <-time.After(3 * time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Fatal("the adapter got no message.send")
 			return event.MessageSend{}
 		}
@@ -1231,7 +1251,7 @@ func TestMask_messagesStay(t *testing.T) {
 	var c event.Command
 	select {
 	case c = <-f2.got:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("queued message not delivered after the restart")
 	}
 	p, err := c.Payload()
@@ -1796,7 +1816,7 @@ func TestReport_consecutiveShareATurn(t *testing.T) {
 	}
 	endTurn(f, event.TurnOutcomeCompleted)
 	r.waitKind(event.KindTurnStarted, 2)
-	time.Sleep(30 * time.Millisecond)
+	r.waitKind(event.KindChildReported, 2)
 	evs := r.events()
 	if n := count(evs, event.KindTurnStarted); n != 2 {
 		t.Errorf("%d turns", n)

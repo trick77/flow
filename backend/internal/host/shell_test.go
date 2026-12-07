@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -15,7 +17,7 @@ func (f *fakeAdapter) next(t *testing.T) event.Command {
 	select {
 	case c := <-f.got:
 		return c
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the adapter got nothing")
 		return event.Command{}
 	}
@@ -230,7 +232,7 @@ func TestShellRun_shutdownWhenIdleWaits(t *testing.T) {
 	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "shell-sh1", Status: event.ToolStatusOk})
 	select {
 	case <-r.h.Stopped():
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no stop after the user command ended")
 	}
 	if n := count(r.events(), event.KindTurnStarted); n != 0 {
@@ -247,7 +249,7 @@ func TestShellRun_adapterEndForgetsShells(t *testing.T) {
 	close(f.out)
 	select {
 	case <-r.done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("Pump did not return")
 	}
 	r.done <- nil // for the rig's stop
@@ -332,7 +334,7 @@ func TestShellRun_shutdownWhenIdleSkipsDetached(t *testing.T) {
 		Detached: true})
 	select {
 	case <-r.h.Stopped():
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("a shutdown when idle waited for a detached command's leftovers")
 	}
 }

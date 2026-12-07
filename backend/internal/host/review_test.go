@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/hostproto"
 )
@@ -74,13 +76,10 @@ func TestShutdown_replyIsDelivered(t *testing.T) {
 				filepath.Join(dir, "events.jsonl"), "--socket", sock, "--pace", "0"}, "test", slog.New(slog.DiscardHandler))
 		}()
 		var conn net.Conn
-		for j := 0; j < 200 && conn == nil; j++ {
+		waittest.For(t, "host socket", func() bool {
 			conn, _ = net.Dial("unix", sock)
-			time.Sleep(5 * time.Millisecond)
-		}
-		if conn == nil {
-			t.Fatal("no socket")
-		}
+			return conn != nil
+		})
 		c := cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop})
 		_ = json.NewEncoder(conn).Encode(hostproto.Request{ID: "1", Op: hostproto.OpCommand, Command: &c})
 		var resp hostproto.Response
@@ -142,7 +141,7 @@ func next(t *testing.T, f *fakeAdapter) event.Command {
 	select {
 	case c := <-f.got:
 		return c
-	case <-time.After(2 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("nothing sent to the adapter")
 	}
 	return event.Command{}

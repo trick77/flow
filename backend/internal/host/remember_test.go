@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/hostproto"
 )
@@ -31,7 +33,7 @@ func nextReply(t *testing.T, f *fakeAdapter) (string, event.PermissionReply) {
 			t.Fatalf("adapter got %s %s", c.Kind, c.Data)
 		}
 		return c.ID, p
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no reply reached the adapter")
 	}
 	return "", event.PermissionReply{}

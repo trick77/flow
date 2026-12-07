@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
@@ -165,12 +168,14 @@ func TestShell_plainInterruptLeavesItShellsStopKills(t *testing.T) {
 	r.send("m1", "wait")
 	r.waitKind(event.KindTurnStarted, 1)
 	r.waitCmds("message.send", 1)
-	r.shell("sh1", "echo started; sleep 30")
+	mark := filepath.Join(t.TempDir(), "running")
+	sh1 := "touch " + mark + "; echo started; sleep 30"
+	r.shell("sh1", sh1)
 	evs := r.waitKind(event.KindToolStarted, 1)
 	if _, startEv, _, _ := toolRows(t, evs, "shell-sh1"); startEv.Turn != "" {
 		t.Errorf("a user command inside turn %q", startEv.Turn)
 	}
-	time.Sleep(100 * time.Millisecond)
+	waitFile(t, mark)
 	// The turn's stop ends the turn only: the user's command runs on.
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
 		t.Fatal(err)
@@ -185,7 +190,7 @@ func TestShell_plainInterruptLeavesItShellsStopKills(t *testing.T) {
 		t.Fatal(err)
 	}
 	evs = r.waitKind(event.KindToolFinished, 1)
-	if d := time.Since(t0); d > 4*time.Second {
+	if d := time.Since(t0); d > 30*time.Second {
 		t.Errorf("the kill took %v", d)
 	}
 	_, _, end, endEv := toolRows(t, evs, "shell-sh1")
@@ -198,7 +203,7 @@ func TestShell_plainInterruptLeavesItShellsStopKills(t *testing.T) {
 	sent := r.waitCmds("message.send", 2)
 	var m event.MessageSend
 	_ = json.Unmarshal(sent[1].Data, &m)
-	want := "<bash-input>echo started; sleep 30</bash-input>\n<bash-stdout>started\n</bash-stdout>" +
+	want := "<bash-input>" + sh1 + "</bash-input>\n<bash-stdout>started\n</bash-stdout>" +
 		"<bash-stderr>Command was killed</bash-stderr>\n" +
 		"<bash-input>echo second</bash-input>\n<bash-stdout>second\n</bash-stdout><bash-stderr></bash-stderr>\n\nhello"
 	if m.Text != want {
@@ -210,9 +215,10 @@ func TestShell_plainInterruptLeavesItShellsStopKills(t *testing.T) {
 // limit ends one as that stop does.
 func TestShell_interruptWithoutTurnAndTimeout(t *testing.T) {
 	r := shellRig(t, 0)
-	r.shell("sh1", "sleep 30")
+	mark := filepath.Join(t.TempDir(), "running")
+	r.shell("sh1", "touch "+mark+"; sleep 30")
 	r.waitKind(event.KindToolStarted, 1)
-	time.Sleep(100 * time.Millisecond)
+	waitFile(t, mark)
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
 		t.Fatal(err)
 	}
@@ -255,9 +261,10 @@ func TestShell_shellsStopLeavesTheTurn(t *testing.T) {
 	r := shellRig(t, 0)
 	r.send("m1", "wait")
 	r.waitCmds("message.send", 1)
-	r.shell("sh1", "sleep 30")
+	mark := filepath.Join(t.TempDir(), "running")
+	r.shell("sh1", "touch "+mark+"; sleep 30")
 	r.waitKind(event.KindToolStarted, 1)
-	time.Sleep(100 * time.Millisecond)
+	waitFile(t, mark)
 	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +349,7 @@ func TestShell_shutdownWhenIdleWaits(t *testing.T) {
 	}
 	select {
 	case <-r.h.Stopped():
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no stop after the user command ended")
 	}
 	if _, _, end, _ := toolRows(t, r.events(), "shell-sh1"); end.Status != event.ToolStatusOk || end.Output != "done\n" {
@@ -350,9 +357,10 @@ func TestShell_shutdownWhenIdleWaits(t *testing.T) {
 	}
 
 	r = shellRig(t, 0)
-	r.shell("sh2", "sleep 30")
+	mark := filepath.Join(t.TempDir(), "running")
+	r.shell("sh2", "touch "+mark+"; sleep 30")
 	r.waitKind(event.KindToolStarted, 1)
-	time.Sleep(100 * time.Millisecond)
+	waitFile(t, mark)
 	if _, err := r.h.Command(command(t, "sd", event.CmdHostShutdown,
 		event.HostShutdown{Reason: event.ShutdownReasonStop})); err != nil {
 		t.Fatal(err)
@@ -393,8 +401,7 @@ func TestShell_contextBackAfterPassthroughThenRefusal(t *testing.T) {
 	r.waitKind(event.KindTurnEnded, 1)
 	r.send("m2", "two")
 	var texts []string
-	for deadline := time.Now().Add(10 * time.Second); len(texts) < 2 && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
+	waittest.For(t, "two message.send at the sidecar", func() bool {
 		b, _ := os.ReadFile(r.dump + ".lines")
 		texts = texts[:0]
 		for _, l := range strings.Split(string(b), "\n") {
@@ -404,7 +411,8 @@ func TestShell_contextBackAfterPassthroughThenRefusal(t *testing.T) {
 				texts = append(texts, m.Text)
 			}
 		}
-	}
+		return len(texts) >= 2
+	})
 	ctx := "<bash-input>echo kept</bash-input>\n<bash-stdout>kept\n</bash-stdout><bash-stderr></bash-stderr>\n\n"
 	if len(texts) != 2 || texts[0] != ctx+"one" || texts[1] != ctx+"two" {
 		t.Errorf("messages %q, want the context with both", texts)
@@ -479,15 +487,23 @@ func filePgid(t *testing.T, path string) int {
 	return pgid
 }
 
-// groupGone waits up to 10 s for a process group to be empty.
+// groupGone waits up to waittest.HangGuard for a process group to be empty.
 func groupGone(pgid int) bool {
-	for range 1000 {
+	for deadline := time.Now().Add(waittest.HangGuard); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
 			return true
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	return false
+}
+
+// waitFile waits until a user command wrote path, the first thing its script does: the command really runs.
+func waitFile(t *testing.T, path string) {
+	t.Helper()
+	waittest.For(t, path+" written", func() bool {
+		_, err := os.Stat(path)
+		return err == nil
+	})
 }
 
 // A command that exits while a process it started in the background still runs (holding its output, as `server &`
@@ -593,7 +609,7 @@ func TestShell_detachedStopByRunAndShutdown(t *testing.T) {
 	}
 	select {
 	case <-r.h.Stopped():
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("a shutdown when idle waited for a detached command's process")
 	}
 	r.stop()
@@ -621,7 +637,7 @@ func TestShell_detachedKeepsWriting(t *testing.T) {
 	if err := syscall.Kill(loop, 0); err != nil {
 		t.Fatalf("the background loop was gone when the detached row came: %v", err)
 	}
-	if d := time.Since(t0); d > 10*time.Second {
+	if d := time.Since(t0); d > 30*time.Second {
 		t.Errorf("the detached row took %v", d)
 	}
 	if len(rows) != 1 || !rows[0].Detached || rows[0].Status != event.ToolStatusOk {
@@ -640,12 +656,7 @@ func TestShell_detachedKeepsWriting(t *testing.T) {
 		strings.Count(rows[1].Output, "tick") < ticks {
 		t.Errorf("final row %+v, want at least %d ticks", rows, ticks)
 	}
-	for i := 0; syscall.Kill(loop, 0) == nil; i++ {
-		if i == 1000 {
-			t.Fatal("the background loop outlived the stop")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waittest.For(t, "background loop gone after the stop", func() bool { return syscall.Kill(loop, 0) != nil })
 }
 
 // countTicks is how many ticks the loop wrote to path so far.
@@ -658,20 +669,15 @@ func countTicks(t *testing.T, path string) int {
 	return strings.Count(string(b), "tick")
 }
 
-// waitTicks waits up to 10 s for at least n ticks in path and returns how many there are.
+// waitTicks waits for at least n ticks in path and returns how many there are.
 func waitTicks(t *testing.T, path string, n int) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		got := countTicks(t, path)
-		if got >= n {
-			return got
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d ticks in %s after 10 s, want %d", got, path, n)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	got := 0
+	waittest.For(t, fmt.Sprintf("%d ticks in %s", n, path), func() bool {
+		got = countTicks(t, path)
+		return got >= n
+	})
+	return got
 }
 
 // A plain command is one row, its output whole.

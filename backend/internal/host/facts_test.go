@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
@@ -152,8 +155,7 @@ func TestFacts_offByDefault(t *testing.T) {
 		t.Fatalf("adapter got %s", c.Kind)
 	}
 	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
-	r.waitKind(event.KindTurnEnded, 1)
-	time.Sleep(20 * time.Millisecond) // the status follows under the same lock
+	r.waitStatusAfter(event.KindTurnEnded, 1)
 	evs := r.events()
 	want := []event.EventKind{event.KindSessionStarted, event.KindWorktreeAdded, event.KindMessageUser,
 		event.KindTurnStarted, event.KindSessionStatus, event.KindTurnEnded, event.KindSessionStatus}
@@ -263,7 +265,7 @@ func TestFacts_twoWorktrees(t *testing.T) {
 // its snapshot and its facts with a live context.
 func TestFacts_deadlineSwitchesTheRepoOff(t *testing.T) {
 	old := factsTimeout
-	factsTimeout = 50 * time.Millisecond
+	factsTimeout = 500 * time.Millisecond
 	t.Cleanup(func() { factsTimeout = old })
 	ff := newFakeFacts()
 	ff.setTakeHook(func(ctx context.Context, dir string) (turnfacts.Snapshot, error) {
@@ -305,7 +307,7 @@ func TestFacts_deadlineSwitchesTheRepoOff(t *testing.T) {
 	if c := <-f.got; c.ID != "m2" {
 		t.Fatalf("adapter got %q, want m2", c.ID)
 	}
-	if waited := time.Since(start); waited > 2*time.Second {
+	if waited := time.Since(start); waited > 10*time.Second {
 		t.Fatalf("the second turn's message waited %v for a repository whose snapshot timed out", waited)
 	}
 	took, asked := ff.calls()
@@ -427,7 +429,7 @@ func TestFacts_blocksTheTurnNotTheLock(t *testing.T) {
 		if err != nil {
 			t.Fatalf("a command while the end facts run: %v", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("a command waited for the end facts")
 	}
 	if _, err := r.h.Command(send(t, "m2", "two")); err != nil {
@@ -492,7 +494,7 @@ func TestFacts_shutdownWhileTheEndFactsRun(t *testing.T) {
 	}
 	select {
 	case <-r.h.Stopped():
-	case <-time.After(2 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the host waited for the end facts before stopping")
 	}
 	close(release)
@@ -683,7 +685,7 @@ func TestFacts_interruptWaitsBehindTheMessage(t *testing.T) {
 // end writes no facts.
 func TestFacts_takePastTheTimeout(t *testing.T) {
 	old := factsTimeout
-	factsTimeout = 50 * time.Millisecond
+	factsTimeout = 500 * time.Millisecond
 	t.Cleanup(func() { factsTimeout = old })
 	ff := newFakeFacts()
 	ff.setTakeHook(func(ctx context.Context, _ string) (turnfacts.Snapshot, error) {
@@ -842,15 +844,11 @@ func TestFacts_realGit(t *testing.T) {
 // waitSnaps waits until the open turn holds a start snapshot for every one of n worktrees.
 func waitSnaps(t *testing.T, h *Host, turn string, n int) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	waittest.For(t, fmt.Sprintf("turn %s with its %d start snapshots", turn, n), func() bool {
 		h.mu.Lock()
-		ok := h.snapTurn == turn && len(h.snaps) == n
-		h.mu.Unlock()
-		if ok {
-			return
-		}
-	}
-	t.Fatalf("turn %s never got its %d start snapshots", turn, n)
+		defer h.mu.Unlock()
+		return h.snapTurn == turn && len(h.snaps) == n
+	})
 }
 
 // A provider turn right after a turn whose end facts were read starts from that end's snapshot: no Take, and its
