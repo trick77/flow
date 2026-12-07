@@ -5305,17 +5305,32 @@ func TestPasswordNeverLogged(t *testing.T) {
 
 // Run returns when ctx ends, also with a stream open and while it waits to reconnect.
 func TestRunEnds(t *testing.T) {
+	// Every bound a stop could wait out is a minute, the wait to reconnect 30 s (the adapter's most): a stop that
+	// waits for any of them takes longer than limit.
+	const limit = 20 * time.Second
+	far := opts{callTimeout: time.Minute, deliverTimeout: time.Minute, interruptGrace: time.Minute,
+		resyncTimeout: time.Minute, jobListTimeout: time.Minute, reportTimeout: time.Minute,
+		reportStopBound: time.Minute, shellStopWait: time.Minute, shellKillGrace: time.Minute,
+		reconnect: 30 * time.Second}
 	t.Run("stream open", func(t *testing.T) {
-		r := newRig(t, opts{})
+		r := newRig(t, far)
 		waitFor(t, "an open stream", func() bool { return r.f.streamCount() >= 1 })
-		r.stop() // its hang guard fails a Run that does not return
+		if took := r.stop(); took > limit {
+			t.Errorf("stop took %s", took)
+		}
 	})
 	t.Run("waiting to reconnect", func(t *testing.T) {
 		f := newFake(t)
 		f.eventStatus = http.StatusInternalServerError
-		r := newRig(t, opts{serve: f})
-		waitFor(t, "a failed open", func() bool { return f.eventCount() >= 1 })
-		r.stop() // its hang guard fails a Run that does not return
+		o := far
+		o.serve = f
+		r := newRig(t, o)
+		waitFor(t, "a failed open", func() bool {
+			return strings.Contains(r.journal.String(), "opencode event stream not opened")
+		})
+		if took := r.stop(); took > limit {
+			t.Errorf("stop took %s", took)
+		}
 	})
 }
 
@@ -10172,12 +10187,14 @@ func TestUserShellStartAwaitedOnStop(t *testing.T) {
 func TestUserShellStartWaitBounded(t *testing.T) {
 	f := newFake(t)
 	f.shellHold = make(chan struct{})
-	const shellStopWait = 100 * time.Millisecond
-	r := newRig(t, opts{serve: f, shellStopWait: shellStopWait})
+	// Above the package's own bound: a stop that takes that one instead of the rig's ends too early, which no load
+	// hides or fakes. One that takes the grace takes a minute.
+	const shellStopWait = opencode.ShellStopWait + time.Second
+	r := newRig(t, opts{serve: f, shellStopWait: shellStopWait, shellKillGrace: time.Minute})
 	r.shellRun(userShellRun, "sleep 20; echo done")
 	waitFor(t, "the shell call", func() bool { posts, _ := f.shellCalls(); return len(posts) == 1 })
-	if took := r.stop(); took > shellStopWait+5*time.Second {
-		t.Errorf("stop took %s", took)
+	if took := r.stop(); took < shellStopWait || took > 20*time.Second {
+		t.Errorf("stop took %s, want the stop wait of %s", took, shellStopWait)
 	}
 	if _, kills := f.shellCalls(); len(kills) != 0 {
 		t.Errorf("kills %v, want none: no id came", kills)
@@ -10479,10 +10496,11 @@ func TestUserShellSignalledOnStop(t *testing.T) {
 	f.shellHold = make(chan struct{})
 	f.onShell = func(id, _ string) { pushStart(f, killed, id) }
 	resetSignals(t)
-	r := newRig(t, opts{serve: f})
+	// The grace is far above the stop wait: a stop that waits it out takes a minute.
+	r := newRig(t, opts{serve: f, shellKillGrace: time.Minute})
 	r.shellRun(userShellRun, "sleep 20; echo done")
 	r.waitKind(event.KindToolStarted, 1)
-	if took := r.stop(); took > opencode.ShellStopWait+5*time.Second {
+	if took := r.stop(); took > 20*time.Second {
 		t.Errorf("stop took %s", took)
 	}
 	want := []groupSignal{{74382, syscall.SIGTERM}, {74382, syscall.SIGKILL}}
@@ -10682,10 +10700,10 @@ func TestUserShellDetachedRunStop(t *testing.T) {
 // A host that goes away kills the leftovers of detached commands: SIGTERM, and SIGKILL before Run returns while the
 // group lives on. Nothing outlives Run.
 func TestUserShellDetachedKilledOnStop(t *testing.T) {
-	const stopWait = 200 * time.Millisecond
-	r, f := detachedRig(t, opts{shellStopWait: stopWait}, []string{userShellRun}, []string{userShellExited},
-		[]int{exitedPID})
-	if took := r.stop(); took > stopWait+5*time.Second {
+	// The grace is far above the stop wait: a stop that waits it out takes a minute.
+	r, f := detachedRig(t, opts{shellStopWait: 200 * time.Millisecond, shellKillGrace: time.Minute},
+		[]string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	if took := r.stop(); took > 20*time.Second {
 		t.Errorf("stop took %s", took)
 	}
 	want := []groupSignal{{exitedPID, syscall.SIGTERM}, {exitedPID, syscall.SIGKILL}}

@@ -143,12 +143,9 @@ func TestForward_aStopCancelsAStep(t *testing.T) {
 	if _, err := h.Command(cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop})); err != nil {
 		t.Fatal(err)
 	}
+	// Before any flush: the stop itself cancels the step, not the end of forwardWait or the host's Close.
+	waittest.Done(t, "the step's context cancelled by the stop", ended)
 	h.flushForward()
-	select {
-	case <-ended:
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("the step's context was never cancelled")
-	}
 }
 
 // A command reaches the adapter without Pump: a host started only to log, or a test, sends too.

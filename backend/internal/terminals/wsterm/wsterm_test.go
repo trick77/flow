@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -135,15 +136,19 @@ func TestBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = c.Resize(0, 30) // ignored on the far side
-	waittest.For(t, "the resize on the far side", func() bool {
+	// The far side reads in order: once the last size is there, the one before it was handled.
+	first, last := flowdproto.TerminalSize{Cols: 100, Rows: 30}, flowdproto.TerminalSize{Cols: 120, Rows: 40}
+	if err := c.Resize(last.Cols, last.Rows); err != nil {
+		t.Fatal(err)
+	}
+	var sizes []flowdproto.TerminalSize
+	waittest.For(t, "the last resize on the far side", func() bool {
 		pt.mu.Lock()
 		defer pt.mu.Unlock()
-		return len(pt.sizes) == 1
+		sizes = slices.Clone(pt.sizes)
+		return slices.Contains(sizes, last)
 	})
-	pt.mu.Lock()
-	sizes := pt.sizes
-	pt.mu.Unlock()
-	if len(sizes) != 1 || sizes[0] != (flowdproto.TerminalSize{Cols: 100, Rows: 30}) {
+	if !slices.Equal(sizes, []flowdproto.TerminalSize{first, last}) {
 		t.Fatalf("sizes = %+v", sizes)
 	}
 	pt.end(&flowdproto.TerminalExit{Code: 5})

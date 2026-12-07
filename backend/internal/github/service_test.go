@@ -45,6 +45,9 @@ type fakeGitHub struct {
 	refreshStatus int
 	refreshCalls  atomic.Int32
 	refreshDelay  time.Duration
+	// refreshGate holds every refresh until closed, after a send on refreshEntered.
+	refreshGate    chan struct{}
+	refreshEntered chan struct{}
 	// private repositories the installations hold, by installation; public repositories only the anonymous
 	// lookup knows.
 	installations map[int64][]Repo
@@ -116,6 +119,15 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/user" {
 		f.mu.Lock()
 		gate, entered := f.userGate, f.userEntered
+		f.mu.Unlock()
+		if gate != nil {
+			entered <- struct{}{}
+			<-gate
+		}
+	}
+	if r.Method == http.MethodPost && r.PostForm.Get("grant_type") == "refresh_token" {
+		f.mu.Lock()
+		gate, entered := f.refreshGate, f.refreshEntered
 		f.mu.Unlock()
 		if gate != nil {
 			entered <- struct{}{}
@@ -1272,26 +1284,41 @@ func TestToken_slowEndpoint(t *testing.T) {
 	h := newHarness(t)
 	h.connect(t)
 	h.f.mu.Lock()
-	h.f.refreshStatus, h.f.refreshDelay = http.StatusBadGateway, 2*time.Second
+	h.f.refreshStatus = http.StatusBadGateway
 	h.f.mu.Unlock()
 	h.clock.add(7*time.Hour + 50*time.Minute)
 	if got := h.s.Token(t.Context()); got.Token != "ghu_access1" {
 		t.Fatalf("first try: %+v", got)
 	}
+	gate, entered := make(chan struct{}), make(chan struct{}, 1)
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release) // before the fake's server closes: it waits for its handlers
+	h.f.mu.Lock()
+	h.f.refreshGate, h.f.refreshEntered = gate, entered
+	h.f.mu.Unlock()
 	retried := make(chan struct{})
 	go func() { h.s.get(t.Context(), true); close(retried) }()
-	waittest.For(t, "Run's retry at GitHub", func() bool { return h.f.refreshCalls.Load() >= 2 })
+	waittest.Done(t, "Run's retry at GitHub", entered)
+	got := make(chan credentials.GitHubToken, 3)
+	go func() {
+		for range 3 {
+			got <- h.s.Token(t.Context())
+		}
+	}()
 	for range 3 {
-		if got := h.s.Token(t.Context()); got.State != flowdproto.GitHubConnected || got.Token != "ghu_access1" {
-			t.Errorf("during Run's retry: %+v", got)
+		tok := waittest.Recv(t, "a token while Run's retry hangs", got)
+		if tok.State != flowdproto.GitHubConnected || tok.Token != "ghu_access1" {
+			t.Errorf("during Run's retry: %+v", tok)
 		}
 	}
-	select {
-	case <-retried:
+	// The renewal still runs: no caller got its token by waiting the call to GitHub out.
+	h.s.mu.Lock()
+	if h.s.renewing == nil {
 		t.Error("callers waited for the renewal")
-	default:
 	}
-	<-retried
+	h.s.mu.Unlock()
+	release()
+	waittest.Done(t, "Run's retry to end", retried)
 	if got := h.s.Token(t.Context()); got.Token != "ghu_access1" || h.f.refreshCalls.Load() != 2 {
 		t.Errorf("within the tick: %+v, refreshes %d (want only Run's)", got, h.f.refreshCalls.Load())
 	}
