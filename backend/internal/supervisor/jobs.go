@@ -402,8 +402,9 @@ type jobArgs struct {
 	id, repo, dir, script, log, result, envFile, commit, blob string
 	// worktree is a setup job's temporary detached worktree of dir at commit, where the script runs.
 	worktree string
-	// cloneURL and memory are a config sync's: the repository's URL and Claude Code's user memory.
-	cloneURL, memory string
+	// cloneURL, memory and home are a config sync's: the repository's URL, Claude Code's user memory and the home
+	// volume it lies below (anchored there).
+	cloneURL, memory, home string
 	// projectDir, sessions and root are a project or repository cleanup's: what goes, below root (/ in a sandbox); a
 	// repository cleanup names its repository in repo.
 	projectDir, root string
@@ -422,8 +423,8 @@ func RunJob(ctx context.Context, args []string, log *slog.Logger) error {
 	fs.StringVar(&kind, "kind", kind, "job kind")
 	for name, p := range map[string]*string{"id": &a.id, "repo": &a.repo, "dir": &a.dir, "script": &a.script,
 		"log": &a.log, "result": &a.result, "env-file": &a.envFile, "commit": &a.commit, "blob": &a.blob,
-		"clone-url": &a.cloneURL, "memory": &a.memory, "worktree": &a.worktree, "project-dir": &a.projectDir,
-		"root": &a.root} {
+		"clone-url": &a.cloneURL, "memory": &a.memory, "home": &a.home, "worktree": &a.worktree,
+		"project-dir": &a.projectDir, "root": &a.root} {
 		fs.StringVar(p, name, "", name)
 	}
 	var sessions string
@@ -446,10 +447,10 @@ func RunJob(ctx context.Context, args []string, log *slog.Logger) error {
 		return runJob(ctx, a, log)
 	case flowdproto.JobConfigSync:
 		// No --repo (and so no --clone-url): unlink the memory, no config repository any more.
-		if a.id == "" || (a.repo == "") != (a.cloneURL == "") || a.dir == "" || a.memory == "" || a.log == "" ||
-			a.result == "" || a.timeout <= 0 {
-			return errors.New("job: --id, --dir, --memory, --log, --result, a positive --timeout, and --repo with " +
-				"--clone-url or neither, are required")
+		if a.id == "" || (a.repo == "") != (a.cloneURL == "") || a.dir == "" || a.memory == "" || a.home == "" ||
+			a.log == "" || a.result == "" || a.timeout <= 0 {
+			return errors.New("job: --id, --dir, --memory, --home, --log, --result, a positive --timeout, and --repo " +
+				"with --clone-url or neither, are required")
 		}
 		return runConfigSync(ctx, a, log)
 	case flowdproto.JobProjectCleanup:
