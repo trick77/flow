@@ -411,6 +411,7 @@ describe("Composer", () => {
               available: true,
               capabilities: {
                 taskStop: true,
+                taskStopInTurn: true,
                 autoAsks: true,
                 planApproval: true,
               },
@@ -445,6 +446,7 @@ describe("Composer", () => {
               available: true,
               capabilities: {
                 taskStop: true,
+                taskStopInTurn: true,
                 autoAsks: true,
                 planApproval: true,
               },
@@ -478,6 +480,7 @@ describe("Composer", () => {
               available: true,
               capabilities: {
                 taskStop: true,
+                taskStopInTurn: true,
                 autoAsks: true,
                 planApproval: true,
               },

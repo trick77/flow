@@ -17,7 +17,12 @@ const catalog: AgentCatalog = {
     {
       provider: "claude",
       available: true,
-      capabilities: { taskStop: true, autoAsks: true, planApproval: true },
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: true,
+        autoAsks: true,
+        planApproval: true,
+      },
       models: [
         { id: "claude-opus-5-5", label: "Opus 5.5" },
         { id: "claude-haiku-5-5", label: "Haiku 5.5" },
@@ -26,7 +31,12 @@ const catalog: AgentCatalog = {
     {
       provider: "opencode",
       available: true,
-      capabilities: { taskStop: true, autoAsks: false, planApproval: false },
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: false,
+        autoAsks: false,
+        planApproval: false,
+      },
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
   ],
@@ -149,7 +159,12 @@ describe("SessionPickers", () => {
         ...catalog,
         providers: catalog.providers.map((p) => ({
           ...p,
-          capabilities: { taskStop: true, autoAsks: true, planApproval: true },
+          capabilities: {
+            taskStop: true,
+            taskStopInTurn: true,
+            autoAsks: true,
+            planApproval: true,
+          },
         })),
       },
     });

@@ -17,6 +17,11 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type { SessionRole } from "../api/types.gen";
+import {
+  capabilitiesOf,
+  taskStoppable,
+  useLoadedCatalog,
+} from "../composer/catalog";
 import type {
   PermissionMode,
   Provider,
@@ -60,6 +65,7 @@ const Item = memo(function Item({
   item,
   sessionId,
   provider,
+  taskStop,
   live,
   thinking,
   modes,
@@ -71,6 +77,8 @@ const Item = memo(function Item({
   item: TimelineItem;
   sessionId: string;
   provider?: Provider;
+  // A background task's stop is offered (taskStoppable).
+  taskStop: boolean;
   // The running turn's latest group as the last item: the live line.
   live: boolean;
   thinking?: Thinking;
@@ -103,7 +111,7 @@ const Item = memo(function Item({
         <ActivityFold
           fold={item}
           sessionId={sessionId}
-          provider={provider}
+          taskStop={taskStop}
           live={live}
           thinking={thinking}
         />
@@ -465,6 +473,15 @@ export function Timeline({
   if (next !== heard) setHeard(next);
   // No turn runs and work of an earlier one does: the indicator says so.
   const late = !working && folded.lateWork;
+  // One background task stops by its id now: the agent's capabilities and
+  // the open turn, the same rule as the composer's background chip. The app
+  // shell loads the catalog; until it has, the stop stays offered.
+  const catalog = useLoadedCatalog();
+  const taskStop = taskStoppable(
+    capabilitiesOf(catalog, provider ?? folded.provider),
+    folded.turnOpen,
+    folded.turnOrigin,
+  );
 
   return (
     <div
@@ -486,6 +503,7 @@ export function Timeline({
               item={item}
               sessionId={sessionId}
               provider={provider ?? folded.provider}
+              taskStop={taskStop}
               live={item === tail}
               thinking={item === tail ? folded.thinking : undefined}
               modes={ctx.modes}

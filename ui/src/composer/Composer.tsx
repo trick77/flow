@@ -509,6 +509,7 @@ export function Composer({
             tasks={backgroundTasks}
             turnOpen={turnOpen}
             turnOrigin={turnOrigin}
+            catalog={catalog}
           />
           {meter && (
             <span

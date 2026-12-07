@@ -29,14 +29,50 @@ import {
   parseChoiceKey,
   refreshCatalog,
   resetCatalog,
+  taskStoppable,
   useCatalog,
   useKnownCatalog,
 } from "./catalog";
 
+describe("taskStoppable", () => {
+  const inTurn = {
+    taskStop: true,
+    taskStopInTurn: true,
+    autoAsks: true,
+    planApproval: true,
+  };
+  const outOfTurn = { ...inTurn, taskStopInTurn: false };
+
+  it("offers the stop while the capabilities are unknown", () => {
+    expect(taskStoppable(undefined, true, "user")).toBe(true);
+  });
+
+  it("offers none without taskStop", () => {
+    expect(
+      taskStoppable({ ...inTurn, taskStop: false }, false, undefined),
+    ).toBe(false);
+  });
+
+  it("offers it in any turn with taskStopInTurn", () => {
+    expect(taskStoppable(inTurn, true, "user")).toBe(true);
+  });
+
+  it("without taskStopInTurn: not in the owner's turn, else yes", () => {
+    expect(taskStoppable(outOfTurn, true, "user")).toBe(false);
+    expect(taskStoppable(outOfTurn, true, "provider")).toBe(true);
+    expect(taskStoppable(outOfTurn, false, undefined)).toBe(true);
+  });
+});
+
 const claude: ProviderInfo = {
   provider: "claude",
   available: true,
-  capabilities: { taskStop: true, autoAsks: true, planApproval: true },
+  capabilities: {
+    taskStop: true,
+    taskStopInTurn: true,
+    autoAsks: true,
+    planApproval: true,
+  },
   claudeAuths: ["api_key"],
   models: [
     { id: "opus", label: "Opus" },
@@ -140,6 +176,7 @@ describe("agent catalog", () => {
           available: true,
           capabilities: {
             taskStop: true,
+            taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
           },
@@ -169,7 +206,12 @@ describe("agent catalog", () => {
     const offline: ProviderInfo = {
       provider: "opencode",
       available: false,
-      capabilities: { taskStop: true, autoAsks: false, planApproval: false },
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: false,
+        autoAsks: false,
+        planApproval: false,
+      },
       models: [{ id: "sonnet", label: "Sonnet" }],
     };
     const both: AgentCatalog = { ...catalog, providers: [claude, offline] };
@@ -218,6 +260,7 @@ describe("agent catalog", () => {
           available: true,
           capabilities: {
             taskStop: true,
+            taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
           },

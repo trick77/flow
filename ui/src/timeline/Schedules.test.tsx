@@ -372,7 +372,12 @@ async function seedCatalog(taskStop = true) {
       {
         provider: "claude",
         available: true,
-        capabilities: { taskStop, autoAsks: true, planApproval: true },
+        capabilities: {
+          taskStop,
+          taskStopInTurn: true,
+          autoAsks: true,
+          planApproval: true,
+        },
         models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
       },
     ],
@@ -386,11 +391,15 @@ async function seedCatalog(taskStop = true) {
   vi.unstubAllGlobals();
 }
 
+// Every test reads a loaded catalog; its fetch stays out of the counted calls.
+beforeEach(() => seedCatalog());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetCatalog();
+});
+
 describe("workflow rows", () => {
   const rowId = "tool:toolu_01X1tS7JG4Zffrced9XedSa1";
-
-  beforeEach(() => seedCatalog());
-  afterEach(() => vi.unstubAllGlobals());
 
   it("shows a running workflow's name, state, usage and its stop", async () => {
     const calls = routeFetch({

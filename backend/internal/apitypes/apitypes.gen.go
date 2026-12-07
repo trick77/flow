@@ -747,7 +747,8 @@ type ProviderInfo struct {
 	Provider Provider `json:"provider"`
 	// False without a sign-in or key.
 	Available bool `json:"available"`
-	// What the agent can do. Clients and the server read these, never the provider name, to decide behaviour.
+	// What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval. The UI reads them for the task stop
+	// and the mode hints; where a capability exists, it decides, not the provider name.
 	Capabilities ProviderCapabilities `json:"capabilities"`
 	// For claude, the credential modes usable now: subscription_token when a token is stored, subscription_login
 	// when the home volume holds a login, api_key when a key is stored.
@@ -765,8 +766,11 @@ type ProviderInfo struct {
 
 // ProviderCapabilities is part of the contract.
 type ProviderCapabilities struct {
-	// One background task can be stopped by its id (interrupt with taskId).
+	// One background task can be stopped by its id (interrupt with taskId). See taskStopInTurn for when.
 	TaskStop bool `json:"taskStop"`
+	// A task also stops by its id while the owner's turn runs. False: only while no turn is open, or while the open
+	// turn is one the agent began itself.
+	TaskStopInTurn bool `json:"taskStopInTurn"`
 	// In mode auto risky commands still ask. False: auto asks nothing, only the sandbox limits apply.
 	AutoAsks bool `json:"autoAsks"`
 	// A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is read-only

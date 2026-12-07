@@ -14,7 +14,10 @@ import type {
   ProviderCapabilities,
   ProviderInfo,
 } from "../api/types.gen";
-import { PERMISSION_MODE_VALUES } from "../contract/events.gen";
+import {
+  PERMISSION_MODE_VALUES,
+  type TurnOrigin,
+} from "../contract/events.gen";
 import type { StartPrefs } from "./prefs";
 
 export type CatalogState =
@@ -98,6 +101,13 @@ export function useKnownCatalog(): AgentCatalog | undefined {
   return known;
 }
 
+// useLoadedCatalog is the last catalog that loaded, without asking for one:
+// for a view inside the app shell, which loads it (useKnownCatalog).
+export function useLoadedCatalog(): AgentCatalog | undefined {
+  useSyncExternalStore(subscribe, () => current);
+  return known;
+}
+
 // refreshCatalog asks again in the background (New session on show: a
 // credential may have been added in Settings meanwhile).
 export function refreshCatalog(): void {
@@ -122,6 +132,22 @@ export function capabilitiesOf(
 ): ProviderCapabilities | undefined {
   if (provider === undefined) return undefined;
   return catalog?.providers.find((p) => p.provider === provider)?.capabilities;
+}
+
+// taskStoppable: the provider stops one background task by its id now. An
+// agent without taskStopInTurn acts on it only while no turn is open, or
+// while the open turn is one it began itself; during the owner's turn it
+// drops the stop. Unknown capabilities offer the stop (like the mode hints:
+// a catalog that did not load takes no stop away).
+export function taskStoppable(
+  caps: ProviderCapabilities | undefined,
+  turnOpen: boolean,
+  turnOrigin: TurnOrigin | undefined,
+): boolean {
+  if (caps === undefined) return true;
+  if (!caps.taskStop) return false;
+  if (caps.taskStopInTurn) return true;
+  return !turnOpen || turnOrigin === "provider";
 }
 
 // anyModelLabel names a bare model id (no provider): the label of the first

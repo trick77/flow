@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
+import type { AgentCatalog } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { json, routeFetch } from "../test/routeFetch";
 import type { BackgroundTask } from "../timeline/fold";
@@ -46,6 +47,34 @@ const job: BackgroundTask = {
   label: "opencode job",
   hasOutput: false,
   provider: "opencode",
+};
+
+const catalog: AgentCatalog = {
+  providers: [
+    {
+      provider: "claude",
+      available: true,
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: true,
+        autoAsks: true,
+        planApproval: true,
+      },
+      models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
+    },
+    {
+      provider: "opencode",
+      available: true,
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: false,
+        autoAsks: false,
+        planApproval: false,
+      },
+      models: [{ id: "deepseek/deepseek-flash", label: "DeepSeek Flash" }],
+    },
+  ],
+  modes: ["plan", "auto"],
 };
 
 const chip = () => screen.getByRole("button", { name: /^Background tasks:/ });
@@ -145,10 +174,15 @@ describe("BackgroundChip", () => {
     expect(stop).toBeEnabled();
   });
 
-  it("offers no stop for an OpenCode task while a turn is open", async () => {
+  it("offers no stop during the owner's turn for an agent without taskStopInTurn", async () => {
     const calls = routeFetch({ [INTERRUPT]: json(204) });
     const { rerender } = render(
-      <BackgroundChip sessionId="s1" tasks={[job]} turnOpen />,
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[job]}
+        turnOpen
+        catalog={catalog}
+      />,
     );
     let pop = open();
     expect(within(pop).queryByRole("button", { name: /^Stop/ })).toBeNull();
@@ -156,7 +190,14 @@ describe("BackgroundChip", () => {
       within(pop).queryByRole("button", { name: en.bgStopAllAria }),
     ).toBeNull();
 
-    rerender(<BackgroundChip sessionId="s1" tasks={[job, shell]} turnOpen />);
+    rerender(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[job, shell]}
+        turnOpen
+        catalog={catalog}
+      />,
+    );
     pop = screen.getByRole("dialog");
     await act(async () =>
       fireEvent.click(
@@ -165,12 +206,47 @@ describe("BackgroundChip", () => {
     );
     expect(calls.map((c) => c.body)).toEqual([{ taskId: "sh1" }]);
 
-    rerender(<BackgroundChip sessionId="s1" tasks={[job]} turnOpen={false} />);
+    rerender(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[job]}
+        turnOpen={false}
+        catalog={catalog}
+      />,
+    );
     expect(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "Stop opencode job",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("offers the stop during the owner's turn while the catalog is unknown", () => {
+    render(<BackgroundChip sessionId="s1" tasks={[job]} turnOpen />);
+    const pop = open();
+    expect(
+      within(pop).getByRole("button", { name: "Stop opencode job" }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers no stop where the agent declares no taskStop", () => {
+    const none: AgentCatalog = {
+      ...catalog,
+      providers: catalog.providers.map((p) => ({
+        ...p,
+        capabilities: { ...p.capabilities, taskStop: false },
+      })),
+    };
+    render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[job]}
+        turnOpen={false}
+        catalog={none}
+      />,
+    );
+    const pop = open();
+    expect(within(pop).queryByRole("button", { name: /^Stop/ })).toBeNull();
   });
 
   it("stops an OpenCode task while only a turn the agent began is open", async () => {
@@ -181,6 +257,7 @@ describe("BackgroundChip", () => {
         tasks={[job, shell]}
         turnOpen
         turnOrigin="provider"
+        catalog={catalog}
       />,
     );
     const pop = open();
