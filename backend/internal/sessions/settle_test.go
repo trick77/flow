@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 )
 
@@ -147,11 +149,7 @@ func TestRunSettle(t *testing.T) {
 	}
 	returned := func(done chan struct{}) {
 		t.Helper()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatal("RunSettle did not return")
-		}
+		waittest.Done(t, "RunSettle returns", done)
 	}
 	returned(run(t.Context()))
 	if settledRow(t, r, id) || len(updatesOf(updates, id)) != 0 {
@@ -167,7 +165,7 @@ func TestRunSettle(t *testing.T) {
 		if e.SessionID != id || e.Session == nil || !e.Session.Settled {
 			t.Errorf("announced %+v", e)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no pass at the start")
 	}
 	if !settledRow(t, r, id) {

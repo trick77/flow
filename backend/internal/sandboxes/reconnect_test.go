@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/sandbox"
 	"github.com/trick77/flow/internal/sandbox/sandboxfake"
@@ -172,7 +174,7 @@ func TestLock_bringUpHoldsNoWaiter(t *testing.T) {
 			if !errors.Is(err, w.want) {
 				t.Errorf("waiter during a bring-up: %v, want %v", err, w.want)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Fatal("a waiter stayed parked behind the bring-up")
 		}
 	}
@@ -194,7 +196,7 @@ func TestWarm_answersDuringABringUp(t *testing.T) {
 		if !errors.Is(err, ErrMayRun) {
 			t.Errorf("Warm during a bring-up: %v", err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Error("Warm waited for the bring-up")
 	}
 	close(gate.release)

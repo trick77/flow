@@ -24,6 +24,7 @@ import (
 	kitmigrate "github.com/trick77/ship/kit/migrate"
 	"github.com/trick77/ship/kit/sqlitex"
 	"github.com/trick77/ship/kit/sse"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
@@ -124,7 +125,7 @@ func TestCreateFollowAndList(t *testing.T) {
 		t.Fatalf("session %+v", s)
 	}
 	// The follower mirrors the host's status and announces it.
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waittest.HangGuard)
 	for {
 		select {
 		case e := <-updates:
@@ -206,37 +207,23 @@ func TestFollow_survivesTransientStoreErrors(t *testing.T) {
 	if _, err := r.sb.api.Command(ctx, c); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waittest.For(t, "status mirrored after transient errors", func() bool {
 		se, _ := flaky.SQL.Get(ctx, s.Summary.ID)
-		if se.Status == "done" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("status never mirrored after transient errors: %s", se.Status)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return se.Status == "done"
+	})
 	cancel() // the follower ends
-	deadline = time.Now().Add(5 * time.Second)
-	for {
+	waittest.For(t, "the ended follower drops its entry", func() bool {
 		r.svc.mu.Lock()
-		following := r.svc.follows[s.Summary.ID]
-		r.svc.mu.Unlock()
-		if following == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the ended follower kept its entry")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		defer r.svc.mu.Unlock()
+		return r.svc.follows[s.Summary.ID] == nil
+	})
 }
 
 // A follower whose sandbox does not run asks ever more rarely (each look takes the project's lock and asks Incus),
 // and at once when the sandbox changes; another app event does not wake it.
 func TestFollow_backsOffWhileTheSandboxIsDown(t *testing.T) {
 	r := newRig(t)
+	r.svc.Retry = 40 * time.Millisecond
 	r.svc.MaxRetry = time.Hour
 	if err := r.svc.Store.Create(t.Context(), Session{ID: "s1", ProjectID: "p1", Name: "s1", Provider: "claude",
 		Model: "m", Mode: "ask", Branch: "b"}, nil); err != nil {
@@ -249,29 +236,25 @@ func TestFollow_backsOffWhileTheSandboxIsDown(t *testing.T) {
 	if err := r.svc.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// Waits of 10, 20, 40, 80, 160, 320 ms: the seventh look comes after about 630 ms (a fixed 10 ms: about 63).
-	for r.sb.warms.Load() < 7 {
-		if time.Since(start) > 5*time.Second {
-			t.Fatalf("%d looks", r.sb.warms.Load())
-		}
-		time.Sleep(time.Millisecond)
-	}
-	if el := time.Since(start); el < 400*time.Millisecond {
+	// Waits of 40, 80, 160, 320, 640, 1280 ms: the seventh look comes after about 2.5 s (a fixed 40 ms: about 250 ms).
+	waittest.For(t, "seven looks", func() bool { return r.sb.warms.Load() >= 7 })
+	if el := time.Since(start); el < 1600*time.Millisecond {
 		t.Errorf("seven looks within %s: no backoff", el)
 	}
-	n := r.sb.warms.Load() // the next wait is 640 ms
+	n := r.sb.warms.Load() // the next wait is 2.56 s
 	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, ProjectID: "p1"})
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(400 * time.Millisecond)
 	if got := r.sb.warms.Load(); got != n {
 		t.Errorf("a project change woke the follower: %d looks, want %d", got, n)
 	}
 	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, Sandbox: &apitypes.Sandbox{}})
-	deadline := time.Now().Add(300 * time.Millisecond)
+	// Below the 2.16 s the natural wait has left: a later look could be that wait's, not the change's.
+	deadline := time.Now().Add(2 * time.Second)
 	for r.sb.warms.Load() == n {
 		if time.Now().After(deadline) {
 			t.Fatal("the sandbox change did not wake the follower")
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -298,10 +281,14 @@ func TestFollow_stoppedSandboxEndsTheTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 		var announced *apitypes.SessionSummary
-		select {
-		case e := <-updates:
-			announced = e.Session
-		case <-time.After(300 * time.Millisecond):
+		if tc.want == "failed" {
+			announced = waittest.Recv(t, "the ended turn's announcement", updates).Session
+		} else {
+			select { // nothing to announce: a short look only
+			case e := <-updates:
+				announced = e.Session
+			case <-time.After(300 * time.Millisecond):
+			}
 		}
 		cancel()
 		unsub()
@@ -943,7 +930,7 @@ func overlapHooks(t *testing.T, svc *Service, projectErr error) (calls, done *at
 	wait := func(other chan struct{}, who string) {
 		select {
 		case <-other:
-		case <-time.After(time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Errorf("%s: the other hook did not start alongside", who)
 		}
 	}
@@ -1084,7 +1071,7 @@ func TestProjectReady_failureCancelsBeforeHost(t *testing.T) {
 		close(started)
 		select {
 		case <-ctx.Done():
-		case <-time.After(10 * time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Error("BeforeHost's context was not cancelled")
 		}
 	}
@@ -1097,7 +1084,7 @@ func TestProjectReady_failureCancelsBeforeHost(t *testing.T) {
 	if w.Code == http.StatusCreated || !strings.Contains(w.Body.String(), string(apitypes.ErrorCodeProjectSetupFailed)) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
-	if d := time.Since(t0); d > 5*time.Second {
+	if d := time.Since(t0); d > 30*time.Second {
 		t.Errorf("the failed start took %s", d)
 	}
 	if !returned.Load() {
@@ -1181,7 +1168,7 @@ func TestBeforeHost_skipsAnUnreachableFlowd(t *testing.T) {
 	if len(got) != 1 || got[0] != flowdproto.API(r.sb.api) {
 		t.Errorf("BeforeHost ran on %v, want once on the fresh flowd", got)
 	}
-	if d := time.Since(t0); d > 5*time.Second {
+	if d := time.Since(t0); d > 30*time.Second {
 		t.Errorf("create took %s", d)
 	}
 }

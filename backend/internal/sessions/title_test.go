@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
@@ -95,7 +97,7 @@ func TestHelperTitle_replacesTheDerivedTitle(t *testing.T) {
 		spec.Worktrees[0].RenamedFrom != "flow/ich-moechte-ein-projekt-in-flow-renamen" {
 		t.Errorf("spec %+v %v", spec, err)
 	}
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waittest.HangGuard)
 	for {
 		select {
 		case e := <-updates:
@@ -173,7 +175,7 @@ func TestHelperTitle_branchKeptWhenNotRenamed(t *testing.T) {
 			if n := len(r.sb.api.Renames()); n != tc.renames {
 				t.Errorf("%d renames", n)
 			}
-			if n := sessionUpdates(updates, s.Summary.ID); n != tc.publishes {
+			if n := sessionUpdates(updates, s.Summary.ID, tc.publishes); n != tc.publishes {
 				t.Errorf("%d session.updated, want %d", n, tc.publishes)
 			}
 			if r.sb.ensures.Load() != ensures {
@@ -231,9 +233,20 @@ func TestHostStart_takesTheBranchFlowdRenamed(t *testing.T) {
 	}
 }
 
-// sessionUpdates counts the session.updated of id delivered so far.
-func sessionUpdates(ch <-chan apitypes.AppEvent, id string) int {
+// sessionUpdates counts the session.updated of id: it waits for want of them, then takes a short look for more.
+func sessionUpdates(ch <-chan apitypes.AppEvent, id string, want int) int {
 	n := 0
+	guard := time.After(waittest.HangGuard)
+	for n < want {
+		select {
+		case e := <-ch:
+			if e.Kind == apitypes.AppEventKindSessionUpdated && e.SessionID == id {
+				n++
+			}
+		case <-guard:
+			return n
+		}
+	}
 	for {
 		select {
 		case e := <-ch:
@@ -402,7 +415,7 @@ func TestHelperTitle_keepsTheTitle(t *testing.T) {
 				t.Errorf("row %+v", se)
 			}
 			// Browsers drop the placeholder: the derived title stands.
-			deadline := time.After(5 * time.Second)
+			deadline := time.After(waittest.HangGuard)
 			for {
 				select {
 				case e := <-updates:
@@ -489,7 +502,7 @@ func TestHelperTitle_flushAtShutdown(t *testing.T) {
 	s := createWithMessage(t, r, "rename the project")
 	<-started
 	cancel()
-	if !r.svc.FlushTitles(5 * time.Second) {
+	if !r.svc.FlushTitles(waittest.HangGuard) {
 		t.Fatal("title call outlived the flush")
 	}
 	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Title != "rename the project" || se.TitleSource != "derived" {

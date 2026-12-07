@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -563,7 +565,7 @@ func TestScheduled_listAndPublish(t *testing.T) {
 		t.Fatalf("before any snapshot: %v", got)
 	}
 	apply(scheduleEvent(t, 1000, 2))
-	if sum, ok := nextUpdate(t, updates, id, time.Second); !ok || !sum.Scheduled {
+	if sum, ok := nextUpdate(t, updates, id, waittest.HangGuard); !ok || !sum.Scheduled {
 		t.Fatalf("snapshot with items: published %v, %+v", ok, sum)
 	}
 	if got := listScheduled(t, r); !got[id] || got[other] {
@@ -574,7 +576,7 @@ func TestScheduled_listAndPublish(t *testing.T) {
 		t.Error("a snapshot that kept the clock published")
 	}
 	apply(scheduleEvent(t, 1002, 0))
-	if sum, ok := nextUpdate(t, updates, id, time.Second); !ok || sum.Scheduled {
+	if sum, ok := nextUpdate(t, updates, id, waittest.HangGuard); !ok || sum.Scheduled {
 		t.Fatalf("empty snapshot: published %v, %+v", ok, sum)
 	}
 	if got := listScheduled(t, r); got[id] {
@@ -608,21 +610,14 @@ func TestScheduled_recoveredAtStart(t *testing.T) {
 	if err := r.svc.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if sum, ok := nextUpdate(t, updates, kept, 5*time.Second); !ok || !sum.Scheduled {
+	if sum, ok := nextUpdate(t, updates, kept, waittest.HangGuard); !ok || !sum.Scheduled {
 		t.Fatalf("recovered: published %v, %+v", ok, sum)
 	}
 	// The stopped host's follower may reach the sandbox after the kept one's recovery ended.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waittest.For(t, "a stopped host recorded as having nothing scheduled", func() bool {
 		_, known := r.svc.schedule(stopped)
-		if known {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("a stopped host was not recorded as having nothing scheduled")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return known
+	})
 	if got := listScheduled(t, r); !got[kept] || got[stopped] {
 		t.Errorf("list after the recovery: %v", got)
 	}

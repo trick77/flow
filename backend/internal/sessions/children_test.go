@@ -3,12 +3,15 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
@@ -50,9 +53,8 @@ func ask(t *testing.T, r *rig, id, session string, kind flowdproto.ControlKind, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	rep, err := r.sb.api.Request(ctx, flowdproto.ControlRequest{ID: id, Session: session, Kind: kind, Data: raw})
+	rep, err := r.sb.api.Request(waittest.Context(t), flowdproto.ControlRequest{ID: id, Session: session, Kind: kind,
+		Data: raw})
 	if err != nil {
 		t.Fatalf("%s %s: %v", kind, id, err)
 	}
@@ -96,16 +98,18 @@ func refused(t *testing.T, rep flowdproto.ControlReply, code apitypes.ErrorCode)
 
 func logOf(t *testing.T, r *rig, id string) []event.Event {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
 	var out []event.Event
-	for e, err := range r.sb.api.Events(ctx, id, 0) {
+	for e, err := range r.sb.api.Events(waittest.Context(t), id, 0) {
 		if err != nil {
-			break
+			return out
 		}
 		out = append(out, e)
+		if e.Kind == event.KindStreamCaughtUp {
+			return out
+		}
 	}
-	return out
+	t.Fatalf("log of %s: stream ended before stream.caught_up", id)
+	return nil
 }
 
 func startChild(t *testing.T, r *rig, reqID, parent string, in flowdproto.ChildCreate) Session {
@@ -383,17 +387,10 @@ func TestChildStatusAndList(t *testing.T) {
 		t.Errorf("empty list: %s %s", rep.Error, rep.Data)
 	}
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "hello"})
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waittest.For(t, "last text mirrored", func() bool {
 		se, _ := r.svc.Store.Get(t.Context(), child.ID)
-		if se.LastText != "" && se.Status == string(event.SessionStatusDone) { // the text is mirrored before the turn's end
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("last text never mirrored")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return se.LastText != "" && se.Status == string(event.SessionStatusDone) // the text is mirrored before the turn's end
+	})
 	got := info(t, ask(t, r, "s1", par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: child.ID}))
 	if got.LastText != "You said: hello" || got.Status != event.SessionStatusDone {
 		t.Errorf("status %+v", got)
@@ -473,9 +470,8 @@ func askAsync(t *testing.T, r *rig, id, session string, kind flowdproto.ControlK
 		t.Fatal(err)
 	}
 	ch := make(chan flowdproto.ControlReply, 1)
+	ctx := waittest.Context(t)
 	go func() {
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
 		rep, err := r.sb.api.Request(ctx, flowdproto.ControlRequest{ID: id, Session: session, Kind: kind, Data: raw})
 		if err != nil {
 			rep = flowdproto.ControlReply{ID: id, Error: "request"}
@@ -483,6 +479,16 @@ func askAsync(t *testing.T, r *rig, id, session string, kind flowdproto.ControlK
 		ch <- rep
 	}()
 	return ch
+}
+
+// waitInflight waits until n control requests run (an asked wait has begun).
+func waitInflight(t *testing.T, r *rig, n int) {
+	t.Helper()
+	waittest.For(t, fmt.Sprintf("%d requests in flight", n), func() bool {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		return len(r.svc.inflight) == n
+	})
 }
 
 func statuses(list []flowdproto.ChildInfo) []string {
@@ -498,7 +504,7 @@ func TestChildWait_done(t *testing.T) {
 	r, par, w := waitRig(t, true, "c1")
 	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"},
 		TimeoutSeconds: 30})
-	time.Sleep(50 * time.Millisecond)
+	waitInflight(t, r, 1)
 	start := time.Now()
 	setStatus(t, r, "c1", "done", true)
 	got := infos(t, <-ch)
@@ -520,7 +526,7 @@ func TestChildWait_any(t *testing.T) {
 	r, par, _ := waitRig(t, true, "c1", "c2")
 	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1", "c2"},
 		Any: true, TimeoutSeconds: 30})
-	time.Sleep(50 * time.Millisecond)
+	waitInflight(t, r, 1)
 	setStatus(t, r, "c2", "question", true)
 	if got := infos(t, <-ch); !slices.Equal(statuses(got), []string{"c1=working", "c2=question"}) {
 		t.Errorf("wait %v", statuses(got))
@@ -543,15 +549,11 @@ func TestChildWait_tick(t *testing.T) {
 	r, par, _ := waitRig(t, false, "c1")
 	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"},
 		TimeoutSeconds: 30})
-	time.Sleep(50 * time.Millisecond)
+	waitInflight(t, r, 1)
 	setStatus(t, r, "c1", "failed", false)
-	select {
-	case rep := <-ch:
-		if got := infos(t, rep); !slices.Equal(statuses(got), []string{"c1=failed"}) {
-			t.Errorf("wait %v", statuses(got))
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the tick never saw the change")
+	if got := infos(t, waittest.Recv(t, "the tick sees the change", ch)); !slices.Equal(statuses(got),
+		[]string{"c1=failed"}) {
+		t.Errorf("wait %v", statuses(got))
 	}
 }
 
@@ -570,19 +572,7 @@ func TestControl_deliveredTwiceRunsOnce(t *testing.T) {
 		t.Errorf("%d in flight", n)
 	}
 	setStatus(t, r, "c1", "failed", true)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		r.svc.mu.Lock()
-		n = len(r.svc.inflight)
-		r.svc.mu.Unlock()
-		if n == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the request stayed in flight")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitInflight(t, r, 0)
 	if got := len(w.list()); got != 1 {
 		t.Errorf("%d runs", got)
 	}

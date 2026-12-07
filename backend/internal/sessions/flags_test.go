@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 )
@@ -157,7 +159,7 @@ func TestFollow_bringsBackASettledSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRow(t, r, id, func(se Session) bool { return se.Status == "approval" && se.SettledAt == nil })
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waittest.HangGuard)
 	for {
 		select {
 		case e := <-updates:

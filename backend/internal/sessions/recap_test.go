@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -261,7 +263,7 @@ func TestRecap_quietTurn(t *testing.T) {
 	if got := entryTexts(t, r, id); !slices.Equal(got, []string{"entry 1"}) {
 		t.Errorf("entries %v", got)
 	}
-	if sum, ok := nextUpdate(t, updates, id, time.Second); !ok || sum.Recap != "recap 1" {
+	if sum, ok := nextUpdate(t, updates, id, waittest.HangGuard); !ok || sum.Recap != "recap 1" {
 		t.Errorf("published %v %+v", ok, sum)
 	}
 	if n := recapPass(t, r); n != 0 || len(rc.inputs()) != 1 {
@@ -823,7 +825,7 @@ func TestRecap_longLogReadsOnlyWhatFits(t *testing.T) {
 func TestRecap_readBound(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
 	defer func(d time.Duration) { recapReadWait = d }(recapReadWait)
-	recapReadWait = 50 * time.Millisecond
+	recapReadWait = time.Second // fires at the hang, not before the turns ahead of it are read
 	lg.hang = true
 	part := dueSession(t, r, lg, []event.Event{owner(t, 1, long(300)), turnEnd(t, 2), owner(t, 3, "more")}, 9,
 		now.Add(-time.Hour))
@@ -866,7 +868,7 @@ func TestRecap_entryPublished(t *testing.T) {
 	if se.Recap != full || se.RecapAt == nil || se.RecapAt.Equal(before) {
 		t.Errorf("recap kept %v, recap_at %v (was %v)", se.Recap == full, se.RecapAt, before)
 	}
-	if sum, ok := nextUpdate(t, updates, id, time.Second); !ok || sum.RecapAt == nil || !sum.RecapAt.Equal(*se.RecapAt) {
+	if sum, ok := nextUpdate(t, updates, id, waittest.HangGuard); !ok || sum.RecapAt == nil || !sum.RecapAt.Equal(*se.RecapAt) {
 		t.Errorf("published %v %+v", ok, sum)
 	}
 }
@@ -1187,7 +1189,7 @@ func TestRecap_archivedReadFailsForGood(t *testing.T) {
 func TestRecap_archivedReadBound(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
 	defer func(d, f time.Duration) { recapReadWait, recapFinalReadWait = d, f }(recapReadWait, recapFinalReadWait)
-	recapReadWait, recapFinalReadWait = 20*time.Millisecond, 5*time.Second
+	recapReadWait, recapFinalReadWait = 20*time.Millisecond, 30*time.Second
 	lg.slow = 200 * time.Millisecond
 	id := archivedSession(t, r, lg, []event.Event{owner(t, 1, long(300))}, Mirror{LastSeq: 1, At: *now})
 	if n := recapPass(t, r); n != 1 || len(rc.inputs()) != 1 {

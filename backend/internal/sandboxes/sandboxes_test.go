@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -88,7 +90,7 @@ func newRig(t *testing.T) *rig {
 	r := &rig{rt: sandboxfake.New(), ps: ps, db: db}
 	r.d = &dialer{fake: flowdfake.New(), rt: r.rt}
 	r.m = &Manager{Store: SQL{DB: db}, Projects: ps, Runtime: r.rt, Dialer: r.d, Sealer: sealer, Image: "flow-base",
-		Network: labNetwork(), Address: netip.MustParseAddr("172.30.128.1"), MemoryReserveMiB: 14 << 10, Version: "fake", Log: slog.New(slog.DiscardHandler), Wait: time.Second,
+		Network: labNetwork(), Address: netip.MustParseAddr("172.30.128.1"), MemoryReserveMiB: 14 << 10, Version: "fake", Log: slog.New(slog.DiscardHandler), Wait: 30 * time.Second,
 		Poll: time.Millisecond, Flowd: func(arch string) ([]byte, error) { return []byte("bin-" + arch), nil },
 		Changed: func() {
 			// A setup's goroutine tells its end after the request answered.
@@ -115,13 +117,13 @@ func newRig(t *testing.T) *rig {
 	// the test leaves files the temp dir's removal trips over.
 	t.Cleanup(func() {
 		r.m.cleaning.Wait()
-		deadline := time.Now().Add(10 * time.Second)
+		deadline := time.Now().Add(waittest.HangGuard)
 		for r.m.Busy() {
 			if time.Now().After(deadline) {
 				t.Error("an operation still runs after the test")
 				break
 			}
-			time.Sleep(time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 		r.m.WaitJanitor()
 	})
@@ -264,11 +266,7 @@ func TestForget_doesNotWaitForABringUp(t *testing.T) {
 		r.m.Forget()
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("Forget waited for the bring-up's lock")
-	}
+	waittest.Done(t, "Forget returns without the bring-up's lock", done)
 }
 
 func TestWarm_neverStarts(t *testing.T) {
@@ -503,10 +501,7 @@ func TestAPI(t *testing.T) {
 	if w := do(a.StartSandbox); w.Code != 202 {
 		t.Errorf("start: %d", w.Code)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for r.m.Describe(t.Context()).State != "warm" && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "sandbox warm", func() bool { return r.m.Describe(t.Context()).State == "warm" })
 	if w := do(a.StopSandbox); w.Code != 202 || !strings.Contains(w.Body.String(), `"stopped"`) {
 		t.Errorf("stop: %d %s", w.Code, w.Body)
 	}

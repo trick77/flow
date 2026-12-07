@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -67,7 +69,7 @@ func TestFollow_logsWhatTheSessionDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out string
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(waittest.HangGuard); ; time.Sleep(10 * time.Millisecond) {
 		out = buf.String()
 		if strings.Contains(out, `msg="turn ended"`) {
 			break
@@ -139,7 +141,7 @@ func TestFollow_logsASlowToolWithoutDuration(t *testing.T) {
 		Origin: event.MessageOriginUser}); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(waittest.HangGuard); ; time.Sleep(10 * time.Millisecond) {
 		out := buf.String()
 		if strings.Contains(out, `msg="turn ended"`) {
 			var line string

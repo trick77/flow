@@ -97,7 +97,7 @@ func TestEnsure_recreatedVersionClearIsPersisted(t *testing.T) {
 	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second)
 	_ = r.rt.Delete(ctx, "flow-sandbox")
 	r.m.Forget()
-	r.m.Dialer, r.m.Wait = deliveredDialer{r.d, r.release(t)}, 3*time.Second
+	r.m.Dialer, r.m.Wait = deliveredDialer{r.d, r.release(t)}, 5*time.Minute
 	r.failFirstDelivery()
 	if _, err := r.m.Ensure(ctx); err == nil {
 		t.Fatal("first delivery did not fail")
@@ -107,7 +107,7 @@ func TestEnsure_recreatedVersionClearIsPersisted(t *testing.T) {
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(t0); d > 2*time.Second {
+	if d := time.Since(t0); d >= 30*time.Second { // waiting out Wait costs minutes
 		t.Errorf("waited %s for a flowd that was never delivered", d)
 	}
 }

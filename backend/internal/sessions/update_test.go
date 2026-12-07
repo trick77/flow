@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -41,13 +43,8 @@ func newSession(t *testing.T, r *rig) string {
 // settingsOf is the session.settings events in the fake host's log.
 func settingsOf(t *testing.T, r *rig, id string) []event.SessionSettings {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
 	var out []event.SessionSettings
-	for e, err := range r.sb.api.Events(ctx, id, 0) {
-		if err != nil {
-			break
-		}
+	for _, e := range logOf(t, r, id) {
 		if e.Kind == event.KindSessionSettings {
 			var s event.SessionSettings
 			_ = json.Unmarshal(e.Data, &s)
@@ -173,15 +170,19 @@ func TestFollow_mirrorsSettingsAndPlanMode(t *testing.T) {
 
 func waitRow(t *testing.T, r *rig, id string, ok func(Session) bool) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		se, err := r.svc.Store.Get(t.Context(), id)
-		if err == nil && ok(se) {
-			return
+	var se Session
+	matched := false
+	defer func() {
+		if !matched {
+			t.Logf("last row: %+v", se)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("row never matched: %+v", se)
-		}
-	}
+	}()
+	waittest.For(t, "row matches", func() bool {
+		var err error
+		se, err = r.svc.Store.Get(t.Context(), id)
+		return err == nil && ok(se)
+	})
+	matched = true
 }
 
 // A held command (queue removal, send-now, settings) starts a host that is down as for a lost turn, so it does not
@@ -196,13 +197,8 @@ func TestCommandHeld_keepsTheQueueStill(t *testing.T) {
 		event.MessageRemove{MessageID: "m1"}, false, true); err != nil || !ran {
 		t.Fatalf("held command: %v, ran %v", err, ran)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
 	var reason event.ResumeReason
-	for e, err := range r.sb.api.Events(ctx, id, 0) {
-		if err != nil {
-			break
-		}
+	for _, e := range logOf(t, r, id) {
 		if e.Kind == event.KindSessionResumed {
 			var p event.SessionResumed
 			_ = json.Unmarshal(e.Data, &p)
@@ -305,13 +301,8 @@ func TestCreate_effort(t *testing.T) {
 	if s.Summary.Effort != "high" || se.Effort != "high" {
 		t.Errorf("summary %q, row %q", s.Summary.Effort, se.Effort)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
 	var started *event.SessionStarted
-	for e, err := range r.sb.api.Events(ctx, s.Summary.ID, 0) {
-		if err != nil {
-			break
-		}
+	for _, e := range logOf(t, r, s.Summary.ID) {
 		if e.Kind == event.KindSessionStarted {
 			started = &event.SessionStarted{}
 			_ = json.Unmarshal(e.Data, started)
@@ -407,13 +398,8 @@ func TestCommandIfRunning_startsTheHostHeld(t *testing.T) {
 		event.TurnInterrupt{}); err != nil || !ran {
 		t.Fatalf("interrupt: %v, ran %v", err, ran)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
 	var reasons []event.ResumeReason
-	for e, err := range r.sb.api.Events(ctx, id, 0) {
-		if err != nil {
-			break
-		}
+	for _, e := range logOf(t, r, id) {
 		if e.Kind == event.KindSessionResumed {
 			var p event.SessionResumed
 			_ = json.Unmarshal(e.Data, &p)
@@ -444,17 +430,11 @@ func TestCommandIfRunning_sandboxStoppedWhileWaiting(t *testing.T) {
 		_, ran, err := r.svc.CommandIfRunning(t.Context(), id, "interrupt-1", event.CmdTurnInterrupt, event.TurnInterrupt{})
 		done <- answer{ran, err}
 	}()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	waittest.For(t, "the stop waits for the lock", func() bool {
 		r.svc.mu.Lock()
-		waiting := r.svc.locks[id].users == 2
-		r.svc.mu.Unlock()
-		if waiting {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the stop never waited for the lock")
-		}
-	}
+		defer r.svc.mu.Unlock()
+		return r.svc.locks[id].users == 2
+	})
 	r.sb.warmErr = sandboxes.ErrNotWarm // the sandbox stops meanwhile
 	unlock()
 	a := <-done
@@ -652,12 +632,7 @@ func TestCreate_idempotentByClientID(t *testing.T) {
 	}
 	// The message ran once.
 	n := 0
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	for e, err := range r.sb.api.Events(ctx, ids[0], 0) {
-		if err != nil {
-			break
-		}
+	for _, e := range logOf(t, r, ids[0]) {
 		if e.Kind == event.KindMessageUser {
 			n++
 		}

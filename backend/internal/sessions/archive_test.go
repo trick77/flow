@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -151,7 +153,7 @@ func TestArchive_removesAndUnfollows(t *testing.T) {
 	if err := r.svc.Archive(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(waittest.HangGuard)
 	for removed := false; !removed; {
 		select {
 		case e := <-events: // updates from before the archive may come first

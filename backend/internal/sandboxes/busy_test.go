@@ -7,7 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 )
@@ -39,20 +40,13 @@ func (s *seen) take() []string {
 // told just after the count drops).
 func idle(t *testing.T, m *Manager, s *seen) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waittest.For(t, "project idle", func() bool {
 		s.mu.Lock()
 		n := len(s.list)
 		ended := n > 0 && strings.HasSuffix(s.list[n-1], "/false")
 		s.mu.Unlock()
-		if !m.Busy() && ended {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("still busy")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return !m.Busy() && ended
+	})
 }
 
 // busyThroughout: every event but the last says busy, the last one not, and the last state is want.

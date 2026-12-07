@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 )
@@ -18,16 +20,25 @@ func backgroundEvent(t *testing.T, seq int64, n int) event.Event {
 	return event.Event{V: 1, Seq: seq, TS: time.Now(), Kind: event.KindSessionBackground, Data: b}
 }
 
-// published takes the session.updated summaries the hub announces for id until none comes for a moment.
-func published(updates <-chan apitypes.AppEvent, id string) []apitypes.SessionSummary {
+// published takes the session.updated summaries the hub announces for id until one has backgroundTasks want (or the
+// hang guard ends the wait); want < 0 expects none and takes them until none comes for a moment.
+func published(updates <-chan apitypes.AppEvent, id string, want int) []apitypes.SessionSummary {
 	var out []apitypes.SessionSummary
+	guard := time.After(waittest.HangGuard)
 	for {
+		quiet := guard
+		if want < 0 {
+			quiet = time.After(200 * time.Millisecond)
+		}
 		select {
 		case e := <-updates:
 			if e.Session != nil && e.SessionID == id {
 				out = append(out, *e.Session)
+				if want >= 0 && e.Session.BackgroundTasks == want {
+					return out
+				}
 			}
-		case <-time.After(200 * time.Millisecond):
+		case <-quiet:
 			return out
 		}
 	}
@@ -62,7 +73,7 @@ func TestBackground_mirrorAndSandboxStop(t *testing.T) {
 	if sum, err := r.svc.Summary(ctx, se); err != nil || sum.BackgroundTasks != 3 {
 		t.Errorf("summary backgroundTasks %d, %v, want 3", sum.BackgroundTasks, err)
 	}
-	got := published(updates, busy)
+	got := published(updates, busy, 2)
 	if len(got) == 0 || got[len(got)-1].BackgroundTasks != 2 {
 		t.Errorf("announced %+v, want backgroundTasks 2 last", got)
 	}
@@ -87,7 +98,11 @@ func TestBackground_mirrorAndSandboxStop(t *testing.T) {
 		if after.Status != se.Status {
 			t.Errorf("%s: status %s became %s, want it kept (no turn ran)", id, se.Status, after.Status)
 		}
-		got := published(updates, id)
+		want := 0
+		if id == none {
+			want = -1
+		}
+		got := published(updates, id, want)
 		switch {
 		case id == none && len(got) != 0:
 			t.Errorf("%s announced %+v, want nothing: nothing changed", id, got)
