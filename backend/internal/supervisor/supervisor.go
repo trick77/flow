@@ -748,9 +748,87 @@ func badSpec(id, class string) error {
 }
 
 // validCwd: the agent works in its session directory or in one repository's worktree there (a terminal starts in
-// it, so the field must not point anywhere else).
+// it, so the field must not point anywhere else). One that works in another session (WorkIn) may name any session
+// directory of its project or a worktree in one: which one is EnsureSession's check (sharedCwd), not every read's,
+// since an archive must still read this spec after the other session's is gone.
 func validCwd(sp host.Spec) bool {
-	return sp.Cwd == "" || sp.Cwd == sp.Dir || path.Dir(sp.Cwd) == sp.Dir && layout.ValidName(path.Base(sp.Cwd))
+	if sp.Cwd == "" || cwdIn(sp.Cwd, sp.Dir) {
+		return true
+	}
+	if sp.Session.WorkIn == "" || path.Clean(sp.Cwd) != sp.Cwd {
+		return false
+	}
+	root := layout.SessionsRoot(sp.Session.ProjectDir)
+	dir := sp.Cwd
+	if path.Dir(dir) != root {
+		dir = path.Dir(dir)
+	}
+	return path.Dir(dir) == root && layout.ValidName(path.Base(dir)) && cwdIn(sp.Cwd, dir)
+}
+
+// cwdIn reports whether cwd is the session directory dir or a worktree directly in it.
+func cwdIn(cwd, dir string) bool {
+	return cwd == dir || path.Dir(cwd) == dir && layout.ValidName(path.Base(cwd))
+}
+
+// sharedCwd is the working directory of a session that works in another one (sp.WorkIn): the other's, from the spec
+// flowd stored for it, never from the request. An error when the other cannot lend one: unknown here, of another
+// project, itself working in a third session, its directory not chosen yet, no longer its own (archived: the claim is
+// gone or another session's) or missing. Never the session's own empty directory instead.
+func (s *Supervisor) sharedCwd(sp flowdproto.SessionSpec) (string, error) {
+	if sp.WorkIn == sp.ID || len(sp.Worktrees) > 0 {
+		return "", invalid("session %s: works in session %q with worktrees %d", sp.ID, sp.WorkIn, len(sp.Worktrees))
+	}
+	other, err := s.readSpec(sp.WorkIn)
+	if errors.Is(err, flowdproto.ErrNotFound) {
+		// Not ErrNotFound: that would read as this session being unknown.
+		return "", invalid("session %s works in session %s, which flowd does not know", sp.ID, sp.WorkIn)
+	}
+	if err != nil {
+		return "", fmt.Errorf("session %s works in session %s: %w", sp.ID, sp.WorkIn, err)
+	}
+	if other.Session.ProjectDir != sp.ProjectDir {
+		return "", invalid("session %s works in session %s of another project", sp.ID, sp.WorkIn)
+	}
+	if other.Session.WorkIn != "" {
+		return "", invalid("session %s works in session %s, which has no working directory of its own", sp.ID, sp.WorkIn)
+	}
+	if other.Cwd == "" {
+		return "", invalid("session %s works in session %s, which has no working directory yet", sp.ID, sp.WorkIn)
+	}
+	b, err := os.ReadFile(s.p(layout.SessionClaim(other.Session.ProjectDir, other.Session.Name))) //nolint:gosec // layout path
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err != nil || strings.TrimSpace(string(b)) != sp.WorkIn {
+		return "", invalid("session %s works in session %s, which no longer holds its directory", sp.ID, sp.WorkIn)
+	}
+	dir := other.AgentDir()
+	fi, err := os.Stat(s.p(dir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err != nil || !fi.IsDir() {
+		return "", invalid("session %s works in session %s, whose directory %s is gone", sp.ID, sp.WorkIn, dir)
+	}
+	return dir, nil
+}
+
+// keptSpec is the spec stored for the session, as readSpec, held against what Flow asks for now: a working directory
+// that is not valid for it (shared is sharedCwd's, "" without WorkIn) is errBadSpec.
+func (s *Supervisor) keptSpec(sp flowdproto.SessionSpec, shared string) (host.Spec, error) {
+	old, err := s.readSpec(sp.ID)
+	if err != nil {
+		return old, err
+	}
+	ok := old.Cwd == "" || old.Cwd == shared
+	if sp.WorkIn == "" {
+		ok = old.Cwd == "" || cwdIn(old.Cwd, old.Dir)
+	}
+	if !ok {
+		return host.Spec{}, badSpec(sp.ID, "not this session's working directory")
+	}
+	return old, nil
 }
 
 // agentCwd is the working directory a session's agent gets, chosen once (the spec keeps it): the worktree of a
@@ -814,7 +892,8 @@ func agentPreferences(sp flowdproto.SessionSpec, logged bool) *flowdproto.Prefer
 }
 
 // EnsureSession implements flowdproto.API: worktrees are created as needed, the spec is written beside the log and
-// the host unit is started unless it runs.
+// the host unit is started unless it runs. A session that works in another one (WorkIn) gets that one's working
+// directory (sharedCwd) and no worktrees; its own directory and claim are made as for any other.
 func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpec) (flowdproto.SessionState, error) {
 	if !layout.ValidName(sp.ID) || !layout.ValidName(sp.Name) || !layout.ValidProjectDir(sp.ProjectDir) {
 		return flowdproto.SessionState{}, invalid("session id %q, name %q or project dir %q", sp.ID, sp.Name,
@@ -837,6 +916,12 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if err := s.envReady(); err != nil {
 		return flowdproto.SessionState{}, err
 	}
+	shared := ""
+	if sp.WorkIn != "" {
+		if shared, err = s.sharedCwd(sp); err != nil {
+			return flowdproto.SessionState{}, err
+		}
+	}
 	// Before anything is written or started: an OpenCode host connects to opencode serve at once, so the session must
 	// learn here, not from a first failed turn, whether its provider can run. A host started only to close a turn a
 	// sandbox stop cut (resume reason sandbox_start) logs that turn lost without running an agent: it needs neither a
@@ -855,7 +940,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 		}
 	}
 	spec := host.Spec{Session: sp, Dir: layout.SessionDir(sp.ProjectDir, sp.Name)}
-	switch old, err := s.readSpec(sp.ID); {
+	switch old, err := s.keptSpec(sp, shared); {
 	case err == nil: // a spec from before the preferences were kept has none: chosen below
 		spec.Worktrees, spec.Cwd, spec.Preferences = old.Worktrees, old.Cwd, old.Preferences
 	case errors.Is(err, flowdproto.ErrNotFound): // none stored yet: a first start
@@ -865,6 +950,9 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 		}
 	default: // a read that failed (EIO, EMFILE, EACCES): may pass, the kept preferences must not be lost to it
 		return flowdproto.SessionState{}, err
+	}
+	if sp.WorkIn != "" {
+		spec.Worktrees, spec.Cwd = nil, shared
 	}
 	for _, dir := range []string{s.p(layout.SessionDir(sp.ProjectDir, sp.Name)), filepath.Dir(s.p(layout.EventLog(sp.ID))),
 		filepath.Dir(s.p(layout.HostSocket(sp.ID)))} {
