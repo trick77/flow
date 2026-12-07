@@ -1484,9 +1484,10 @@ func TestMigration0031_closesArchivedRows(t *testing.T) {
 		nil); err != nil {
 		t.Fatal(err)
 	}
+	// Rows as the schema before 0031 takes them: Create writes columns of later migrations.
 	for _, id := range []string{"live", "archived", "pending"} {
-		if err := (SQL{DB: db}).Create(ctx, Session{ID: id, ProjectID: "p1", Name: id, Provider: "claude",
-			Model: "m", Mode: "ask", Branch: "b"}, nil); err != nil {
+		if _, err := db.ExecContext(ctx, `INSERT INTO sessions (id, project_id, name, provider, model, mode, branch)
+			VALUES (?, 'p1', ?, 'claude', 'm', 'ask', 'b')`, id, id); err != nil {
 			t.Fatal(err)
 		}
 	}

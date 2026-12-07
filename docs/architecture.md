@@ -1277,8 +1277,13 @@ short title from the message's first 2000 characters (20 s, no retry); the answe
 replaces the title only while `title_source` is still derived, in the UPDATE's own guard (an owner's rename in the
 meantime wins), published as `session.updated`. Name, branch and directories are not renamed: the host, the
 worktrees and maybe a pushed branch use them by then. Failure or no helper model: the derived title stays, creation never
-waits. Each call is a `metering_helper_calls` row, except one the shutdown ends: the base context's end stops it, the
-server waits up to 5 s for it before the database closes, and it stores neither title nor row.
+waits. While the call runs the session is `title_pending` (`titlePending` in its summary): browsers show a placeholder
+instead of the derived line, which stays the fallback in `title` and in every server text (notifications, recap
+input). The helper's title, its failure, an unusable answer, an archive or an owner's rename end it, each published;
+a new `title_source` value instead would have needed the sessions table rebuilt for its CHECK. Each call is a
+`metering_helper_calls` row, except one the shutdown ends: the base context's end stops it, the
+server waits up to 5 s for it before the database closes, and it stores neither title nor row; the next start clears
+every `title_pending` left (nothing answers it any more).
 
 **Session recap (helper model).** A session's recap is append-only entries, one per stage, never rewritten, plus a
 recap text the model rebuilds from all entries on every call: a bad answer costs at most that call's recap, never an

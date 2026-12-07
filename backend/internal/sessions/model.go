@@ -12,6 +12,7 @@ type Session struct {
 	Name              string
 	Title             string
 	TitleSource       string
+	TitlePending      bool // the helper model is asked for the title, no answer yet: Title is the derived one
 	Provider          string
 	ClaudeAuth        string
 	ProviderSessionID string

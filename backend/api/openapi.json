@@ -1129,12 +1129,13 @@
       },
       "SessionSummary": {
         "type": "object", "description": "What the sidebar shows of a session.",
-        "required": ["id", "projectId", "title", "provider", "model", "mode", "status", "unseen", "repos", "branch", "backgroundTasks", "lastActivityAt", "createdAt"],
+        "required": ["id", "projectId", "title", "titlePending", "provider", "model", "mode", "status", "unseen", "repos", "branch", "backgroundTasks", "lastActivityAt", "createdAt"],
         "properties": {
           "id": { "type": "string" },
           "projectId": { "type": "string" },
           "parentId": { "type": "string", "description": "The session that started this one." },
           "title": { "type": "string" },
+          "titlePending": { "type": "boolean", "description": "The helper model is still naming the session: title holds the first message's line, shown as a placeholder until the helper's title or its failure arrives as session.updated." },
           "provider": { "$ref": "#/components/schemas/Provider" },
           "claudeAuth": { "$ref": "#/components/schemas/ClaudeAuth" },
           "model": { "type": "string" },

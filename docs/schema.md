@@ -771,6 +771,7 @@ Go types:
 | `status_seq` | INTEGER | no | `0` |  |
 | `reported_seq` | INTEGER | no | `0` |  |
 | `background_tasks` | INTEGER | no | `0` |  |
+| `title_pending` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -797,6 +798,7 @@ Checks:
 - `CHECK (effort IN ('default', 'low', 'medium', 'high', 'xhigh', 'max'))`
 - `CHECK (role IN ('standard', 'orchestrator'))`
 - `CHECK (pinned IN (0, 1))`
+- `CHECK (title_pending IN (0, 1))`
 
 ## Diagram
 
@@ -1201,6 +1203,7 @@ erDiagram
         INTEGER status_seq
         INTEGER reported_seq
         INTEGER background_tasks
+        INTEGER title_pending
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"
