@@ -528,6 +528,18 @@ func (c *Client) Attachment(ctx context.Context, sessionID, attachmentID string)
 	return b, previewLogErr(err, flowdproto.RouteAttachmentGet)
 }
 
+// TaskOutput implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+func (c *Client) TaskOutput(ctx context.Context, sessionID, taskID string,
+	offset int64) (flowdproto.TaskOutput, error) {
+	p := "/v1/sessions/" + url.PathEscape(sessionID) + "/tasks/" + url.PathEscape(taskID) + "/output"
+	if offset >= 0 {
+		p += "?offset=" + strconv.FormatInt(offset, 10)
+	}
+	var out flowdproto.TaskOutput
+	err := c.call(ctx, http.MethodGet, p, nil, &out)
+	return out, previewLogErr(err, flowdproto.RouteTaskOutput)
+}
+
 func attachmentPath(sessionID, attachmentID string) string {
 	return "/v1/sessions/" + url.PathEscape(sessionID) + "/attachments/" + url.PathEscape(attachmentID)
 }

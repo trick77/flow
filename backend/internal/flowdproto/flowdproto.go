@@ -76,6 +76,7 @@ const (
 	RouteAttachmentPut  = "PUT /v1/sessions/{id}/attachments/{attachment}"
 	RouteAttachmentGet  = "GET /v1/sessions/{id}/attachments/{attachment}"
 	RouteSessionLogDrop = "DELETE /v1/sessions/{id}/log"
+	RouteTaskOutput     = "GET /v1/sessions/{id}/tasks/{task}/output"
 )
 
 // Errors, as the HTTP client maps flowd's error codes; test with errors.Is.
@@ -779,6 +780,32 @@ func AttachmentType(data []byte) (mediaType string, ok bool) {
 	return "", false
 }
 
+// TaskOutputPage is the most bytes one TaskOutput read returns, and what a read without an offset returns of the
+// output's end.
+const TaskOutputPage = 65536
+
+// TaskOutput is a slice of a background task's output: Data starts at byte Offset of Size bytes written so far;
+// Truncated: bytes before Offset were skipped (a read of the end). Data is base64 on the wire.
+type TaskOutput struct {
+	Data      []byte `json:"data"`
+	Offset    int64  `json:"offset"`
+	Size      int64  `json:"size"`
+	Truncated bool   `json:"truncated"`
+}
+
+// TaskOutputSpan is what a TaskOutput read of offset takes of an output of size bytes: n bytes from start, at most
+// TaskOutputPage. A negative offset is the last page (truncated when bytes before it are left out); an offset past
+// size reads nothing at size.
+func TaskOutputSpan(size, offset int64) (start, n int64, truncated bool) {
+	size = max(size, 0)
+	if offset < 0 {
+		start = max(size-TaskOutputPage, 0)
+		return start, size - start, start > 0
+	}
+	start = min(offset, size)
+	return start, min(size-start, TaskOutputPage), false
+}
+
 // MaxPreviewLog bounds one preview log's JSON body (PutPreviewLog).
 const MaxPreviewLog = 256 << 10
 
@@ -881,6 +908,11 @@ type API interface {
 	// Attachment returns a committed attachment's bytes, with no host running (an archived session's too);
 	// ErrNotFound for anything else, a pending one included.
 	Attachment(ctx context.Context, sessionID, attachmentID string) ([]byte, error)
+	// TaskOutput reads at most TaskOutputPage bytes of a background task's output from offset; a negative offset
+	// reads the last TaskOutputPage bytes, one past the end reads none at the end. Never starts a host. ErrInvalid for
+	// a task id the session's provider never makes, ErrNotFound for a task without output, ErrNotImplemented when the
+	// session's host cannot answer it. On the wire: GET ?offset= (none for the end).
+	TaskOutput(ctx context.Context, sessionID, taskID string, offset int64) (TaskOutput, error)
 }
 
 // Endpoint is where and how Flow reaches the sandbox's flowd.

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/hostproto"
@@ -93,6 +95,12 @@ func (h *Host) serveConn(ctx context.Context, conn net.Conn) {
 			if !h.Notice(*req.Notice) {
 				resp.Error = hostproto.CodeShutdown
 			}
+		case hostproto.OpTaskOutput:
+			if req.Task == nil || req.Task.ID == "" || req.Task.Limit <= 0 {
+				resp.Error = hostproto.CodeInvalid
+				break
+			}
+			resp.Task, resp.Error = h.taskOutput(ctx, *req.Task)
 		case hostproto.OpSubscribe:
 			if enc.Encode(resp) != nil {
 				return
@@ -106,6 +114,24 @@ func (h *Host) serveConn(ctx context.Context, conn net.Conn) {
 			return
 		}
 	}
+}
+
+// taskOutputWait bounds an adapter's task output read: flowd waits for the answer with a browser's request open.
+const taskOutputWait = 10 * time.Second
+
+// taskOutput is TaskOutput as a response: the output, or the error code (CodeNotFound, CodeFailed).
+func (h *Host) taskOutput(ctx context.Context, r hostproto.TaskRead) (*hostproto.TaskOutput, string) {
+	ctx, cancel := context.WithTimeout(ctx, taskOutputWait)
+	defer cancel()
+	out, err := h.TaskOutput(ctx, r)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, hostproto.CodeNotFound
+	case err != nil:
+		h.cfg.Log.Warn("task output not read", "task", r.ID, "err", err)
+		return nil, hostproto.CodeFailed
+	}
+	return &out, ""
 }
 
 // stream sends frames until the subscription or the connection ends.

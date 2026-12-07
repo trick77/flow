@@ -6,11 +6,13 @@ package timeline
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/layout"
@@ -449,6 +452,54 @@ func (a *API) InterruptTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// taskIDRE is a task id of any provider: Claude Code's (b30guf4k9) and OpenCode's job ids
+// (sh_227808057001vvZRbY73Y6uroT).
+var taskIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// ReadTaskOutput implements httpapi.Timeline: a page of a background task's output (flowdproto.TaskOutputPage at
+// most), from ?offset= or the output's end. Reading needs no host and never starts a stopped sandbox: there the
+// answer is sandbox_unavailable. A flowd or host that cannot read task output answers not_implemented.
+func (a *API) ReadTaskOutput(w http.ResponseWriter, r *http.Request) {
+	se, ok := a.Sessions.FromRequest(w, r)
+	if !ok {
+		return
+	}
+	task := r.PathValue("taskId")
+	if !taskIDRE.MatchString(task) {
+		httpapi.WriteError(w, apitypes.Invalid("taskId"))
+		return
+	}
+	offset := int64(-1)
+	if v := r.URL.Query().Get("offset"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			httpapi.WriteError(w, apitypes.Invalid("offset"))
+			return
+		}
+		offset = n
+	}
+	api, err := a.Sessions.Sandboxes.Warm(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error()))
+		return
+	}
+	out, err := api.TaskOutput(r.Context(), se.ID, task, offset)
+	switch {
+	case errors.Is(err, flowdclient.ErrUnsupported) || errors.Is(err, flowdproto.ErrNotImplemented):
+		err = apitypes.Fail(apitypes.ErrorCodeNotImplemented, "the sandbox cannot read task output")
+	case errors.Is(err, flowdproto.ErrNotFound):
+		err = apitypes.Fail(apitypes.ErrorCodeNotFound, "no output of this task")
+	case errors.Is(err, flowdproto.ErrInvalid):
+		err = apitypes.Invalid("taskId")
+	}
+	if err != nil {
+		httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, apitypes.TaskOutput{Data: base64.StdEncoding.EncodeToString(out.Data),
+		Offset: out.Offset, Size: out.Size, Truncated: out.Truncated})
 }
 
 // ReplyPermission implements httpapi.Timeline: one reply per request (the command id is the request's), so a second

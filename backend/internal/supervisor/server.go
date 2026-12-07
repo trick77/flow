@@ -113,6 +113,7 @@ func (s *Supervisor) Handler(token string) http.Handler {
 	mux.HandleFunc(flowdproto.RoutePreviewLogDrop, func(w http.ResponseWriter, r *http.Request) {
 		reply(w, struct{}{}, s.DropPreviewLog(r.Context(), r.PathValue("id")))
 	})
+	mux.HandleFunc(flowdproto.RouteTaskOutput, s.taskOutputRoute)
 	mux.HandleFunc(flowdproto.RouteJournal, s.journalRoute)
 	ports := &portCache{scan: s.Ports, now: time.Now, log: s.o.Log}
 	mux.HandleFunc(flowdproto.RoutePorts, ports.route)
@@ -265,6 +266,21 @@ func (s *Supervisor) putSecretRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, struct{}{}, s.PutSecret(r.Context(), r.PathValue("id"), r.PathValue("key"), value))
+}
+
+// taskOutputRoute reads a task's output from ?offset=, the output's end without one.
+func (s *Supervisor) taskOutputRoute(w http.ResponseWriter, r *http.Request) {
+	offset := int64(-1)
+	if v := r.URL.Query().Get("offset"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			reply(w, nil, invalid("offset %q", v))
+			return
+		}
+		offset = n
+	}
+	out, err := s.TaskOutput(r.Context(), r.PathValue("id"), r.PathValue("task"), offset)
+	reply(w, out, err)
 }
 
 // putAttachmentRoute takes the image as the raw body, bounded by flowdproto.MaxAttachment.

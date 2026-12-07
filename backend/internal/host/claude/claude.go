@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/hostproto"
 )
 
 // Stop bounds. The sidecar's immediate shutdown interrupts a running turn and waits up to its own grace
@@ -70,6 +72,40 @@ type Adapter struct {
 	q    *adapterkit.Queue
 	seq  int
 	pipe func() (*os.File, *os.File, error) // os.Pipe; tests make it fail
+	// outputs are the tasks' output files by task id, as their task_notification named them (TaskOutput).
+	// outputOrder is their ids, oldest first, at most maxOutputs: a task beyond is found by flowd's glob instead.
+	outputsMu   sync.Mutex
+	outputs     map[string]string
+	outputOrder []string
+}
+
+// maxOutputs bounds the output files the adapter keeps.
+const maxOutputs = 256
+
+// noteOutput keeps a task's output file for TaskOutput.
+func (a *Adapter) noteOutput(id, file string) {
+	a.outputsMu.Lock()
+	defer a.outputsMu.Unlock()
+	if a.outputs == nil {
+		a.outputs = map[string]string{}
+	}
+	if _, ok := a.outputs[id]; !ok {
+		a.outputOrder = append(a.outputOrder, id)
+	}
+	a.outputs[id] = file
+	if len(a.outputOrder) > maxOutputs {
+		delete(a.outputs, a.outputOrder[0])
+		a.outputOrder = slices.Delete(a.outputOrder, 0, 1)
+	}
+}
+
+// TaskOutput implements host.TaskOutputs: the task's output file when its task_notification named one, else none.
+// It never reads the file: flowd does, also while no host runs, and finds the file of a task that has not ended
+// itself.
+func (a *Adapter) TaskOutput(_ context.Context, r hostproto.TaskRead) (hostproto.TaskOutput, error) {
+	a.outputsMu.Lock()
+	defer a.outputsMu.Unlock()
+	return hostproto.TaskOutput{File: a.outputs[r.ID]}, nil
 }
 
 // New returns an Adapter; nothing starts before the first message.
@@ -151,6 +187,12 @@ type tasks struct {
 	ended map[string]bool
 	// runs: per task id how its messages stand, for count (the UI fold's taskRuns, ui/src/timeline/fold.ts).
 	runs map[string]*taskRun
+	// done: the tasks whose run ended, by task id, kept only to refuse late messages of that run; doneOrder is their
+	// ids, oldest end first, at most maxDone.
+	done      map[string]*taskRun
+	doneOrder []string
+	// output, when set, takes a task's output file as its task_notification names it (Adapter.noteOutput).
+	output func(id, file string)
 }
 
 // taskRun is one task as its start, patches and end left it.
@@ -179,6 +221,7 @@ type taskMessage struct {
 	TaskType       string            `json:"task_type"`
 	Status         string            `json:"status"`
 	Patch          json.RawMessage   `json:"patch"`
+	OutputFile     string            `json:"output_file"`
 }
 
 // taskPatch is the part of a task_updated patch the count reads.
@@ -236,6 +279,9 @@ func (ts *tasks) see(d event.EventDraft) {
 		if m.TaskID == "" {
 			return
 		}
+		if m.OutputFile != "" && ts.output != nil {
+			ts.output(m.TaskID, m.OutputFile)
+		}
 		delete(ts.starts, m.TaskID)
 		if ts.listed(m.TaskID) {
 			if ts.ended == nil {
@@ -287,6 +333,15 @@ func (ts *tasks) follow(name string, m taskMessage) {
 	}
 	patch := name == "system/task_updated" || name == "system/task_progress"
 	r := ts.runs[m.TaskID]
+	if r == nil {
+		// An ended task runs again only with a newer run: a late message of the run that ended never reopens it.
+		if d := ts.done[m.TaskID]; d != nil {
+			if m.RunID == "" || m.RunID <= d.runID {
+				return
+			}
+			r = d
+		}
+	}
 	if r != nil && r.runID != "" && m.RunID != "" && m.RunID < r.runID {
 		return
 	}
@@ -295,11 +350,8 @@ func (ts *tasks) follow(name string, m taskMessage) {
 			return
 		}
 		r = &taskRun{}
-		if ts.runs == nil {
-			ts.runs = map[string]*taskRun{}
-		}
-		ts.runs[m.TaskID] = r
 	}
+	defer ts.place(m.TaskID, r)
 	rerun := r.runID != "" && m.RunID != "" && m.RunID != r.runID
 	if m.RunID != "" {
 		r.runID = m.RunID
@@ -323,6 +375,37 @@ func (ts *tasks) follow(name string, m taskMessage) {
 	}
 	if hasStatus {
 		r.status = status
+	}
+}
+
+// maxDone bounds the ended tasks kept to refuse their late messages: a session can run tasks for days.
+const maxDone = 256
+
+// place files a task by its status: runs while it runs or is paused, done once it ended, at most maxDone of those
+// (the oldest end goes first).
+func (ts *tasks) place(id string, r *taskRun) {
+	if r.status == "" || r.status == "paused" {
+		if ts.done[id] != nil {
+			delete(ts.done, id)
+			ts.doneOrder = slices.DeleteFunc(ts.doneOrder, func(x string) bool { return x == id })
+		}
+		if ts.runs == nil {
+			ts.runs = map[string]*taskRun{}
+		}
+		ts.runs[id] = r
+		return
+	}
+	delete(ts.runs, id)
+	if ts.done == nil {
+		ts.done = map[string]*taskRun{}
+	}
+	if ts.done[id] == nil {
+		ts.doneOrder = append(ts.doneOrder, id)
+	}
+	ts.done[id] = r
+	if len(ts.doneOrder) > maxDone {
+		delete(ts.done, ts.doneOrder[0])
+		ts.doneOrder = slices.Delete(ts.doneOrder, 0, 1)
 	}
 }
 
@@ -357,7 +440,7 @@ func (ts *tasks) unreported() []task {
 		t.toolUseID = s.toolUseID
 		out = append(out, t)
 	}
-	*ts = tasks{}
+	*ts = tasks{output: ts.output}
 	return out
 }
 
@@ -386,6 +469,7 @@ func taskStopped(t task) event.EventDraft {
 // ended, and stops it when ctx ends. It returns only then.
 func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 	r := &run{a: a, ctx: ctx, out: out}
+	r.tasks.output = a.noteOutput
 	for {
 		for _, c := range a.q.Take() {
 			r.command(c)
@@ -587,6 +671,11 @@ func (r *run) stop() {
 	// before Run returns.
 	r.shells.killAll()
 	defer r.shells.wg.Wait()
+	// The background tasks go with the sidecar: none runs any more.
+	defer func() {
+		r.tasks = tasks{output: r.tasks.output}
+		r.syncBackground()
+	}()
 	p := r.p
 	if p == nil {
 		return
@@ -608,7 +697,6 @@ func (r *run) stop() {
 	}
 	p.reap(r.a.cfg.KillWait, discard)
 	r.p = nil
-	r.tasks = tasks{}
 }
 
 // spawn starts a sidecar and queues its start line.

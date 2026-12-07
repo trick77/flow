@@ -103,6 +103,36 @@ func TestTaskStopCancelsThatJob(t *testing.T) {
 	}
 }
 
+// A stop of one task while only a cover turn is open (the child runs, the parent is idle) stops that child on its own
+// session, the parent is not interrupted, and the run its result wakes is stopped: it is not announced.
+func TestTaskStopInCoverTurn(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
+	f := r.f
+	childText(f, child, "msg_c", "child at work")
+	coverText(t, r, "msg_c:0")
+	f.mu.Lock()
+	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running",
+		"title": "look around"}}
+	f.mu.Unlock()
+	n := len(f.requests())
+	r.taskStop("i1", child)
+	waitFor(t, "the child's stop", func() bool { return slices.Contains(f.orderSince(n), "interrupt "+child) })
+	if got := f.orderSince(n); !slices.Equal(got, []string{"jobs", "interrupt " + child}) {
+		t.Errorf("requests %v, want the job list, then the child's stop alone", got)
+	}
+	childStopped(f, child)
+	f.push(childResult(f, child, "msg_res", "cancelled"))
+	muteWakeUp(t, f, "msg_res")
+	if starts, _ := turnStarts(t, r.events()); len(starts) != 2 {
+		t.Errorf("turn.started %+v, want the owner's and the cover turn alone", starts)
+	}
+	if len(f.jobCancelIDs()) != 0 {
+		t.Errorf("cancels %v, want the child stopped by its session", f.jobCancelIDs())
+	}
+}
+
 // A stop of one task while a turn is open cancels nothing: the run a muted result wakes could stop the owner's turn.
 // The adapter is driven on its own, as the host forwards such a stop whether a turn is open or not.
 func TestTaskStopInTurnIgnored(t *testing.T) {
