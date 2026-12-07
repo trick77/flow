@@ -1379,6 +1379,266 @@ describe("NewSession", () => {
     });
   });
 
+  describe("a model's own efforts", () => {
+    // OpenCode takes no effort as an agent; only DeepSeek Flash names some.
+    const ownEfforts = (): AgentCatalog => ({
+      ...catalog,
+      providers: [
+        composed().providers[0],
+        {
+          ...catalog.providers[1],
+          available: true,
+          models: [
+            {
+              id: "deepseek/deepseek-flash",
+              label: "DeepSeek Flash",
+              efforts: ["low", "high", "max"],
+              defaultEffort: "default",
+            },
+            { id: "qwen", label: "Qwen3 Coder" },
+          ],
+        },
+      ],
+    });
+    const openMenu = () =>
+      fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+    const pickItem = (name: RegExp | string) => {
+      openMenu();
+      fireEvent.click(screen.getByRole("menuitemradio", { name }));
+    };
+    const go = async () => {
+      fireEvent.change(await box(), { target: { value: "Go" } });
+      fireEvent.click(startButton());
+    };
+    // noEffort: neither the model button nor its open menu offers one.
+    const noEffort = () => {
+      expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
+      openMenu();
+      expect(
+        screen.queryByRole("menuitemradio", { name: /Agent default/ }),
+      ).toBeNull();
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: "Escape",
+      });
+    };
+
+    it("are offered where the agent takes none, and the pick is sent", async () => {
+      serve(ownEfforts());
+      const props = view();
+      await box();
+      pickItem(/DeepSeek Flash/);
+      openMenu();
+      const menu = screen.getByRole("menu");
+      expect(menu).toHaveTextContent(en.composer.effort);
+      expect(menu).not.toHaveTextContent(en.composer.effortLowered);
+      expect(
+        within(menu)
+          .getAllByRole("menuitemradio")
+          .slice(-4)
+          .map((o) => o.textContent),
+      ).toEqual([
+        expect.stringContaining("Agent default"),
+        "Low",
+        "High",
+        "Max",
+      ]);
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+      expect(
+        screen.getByRole("button", {
+          name: "Model: OpenCode, DeepSeek Flash, effort: Low",
+        }),
+      ).toBeInTheDocument();
+      await go();
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({
+        provider: "opencode",
+        model: "deepseek/deepseek-flash",
+        effort: "low",
+      });
+    });
+
+    it("are remembered per model, apart from the agent's effort", async () => {
+      const stored = () =>
+        JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? "{}");
+      const others = { "opencode:other": "high" };
+      window.localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({
+          provider: "claude",
+          model: "claude-opus-5-5",
+          effort: "max",
+          modelEfforts: others,
+        }),
+      );
+      const cat = ownEfforts();
+      cat.providers[0].efforts = ["low", "high", "max"];
+      serve(cat);
+      const first = view();
+      await box();
+      pickItem(/DeepSeek Flash/);
+      openMenu();
+      expect(
+        screen.getByRole("menuitemradio", { name: /Agent default/ }),
+      ).toHaveAttribute("aria-checked", "true");
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+      await go();
+      await waitFor(() => expect(first.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({ effort: "low" });
+      const efforts = {
+        effort: "max",
+        modelEfforts: { ...others, "opencode:deepseek/deepseek-flash": "low" },
+      };
+      expect(stored()).toMatchObject(efforts);
+
+      // The next start on it begins at Low, one on Claude still at max.
+      cleanup();
+      fetchMock.mockClear();
+      const next = view();
+      await box();
+      expect(
+        screen.getByRole("button", {
+          name: "Model: OpenCode, DeepSeek Flash, effort: Low",
+        }),
+      ).toBeInTheDocument();
+      pickItem(/Opus 5.5$/);
+      expect(
+        screen.getByRole("button", {
+          name: "Model: Claude Code, Opus 5.5, effort: Max",
+        }),
+      ).toBeInTheDocument();
+      await go();
+      await waitFor(() => expect(next.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({ provider: "claude", effort: "max" });
+      expect(stored()).toMatchObject(efforts);
+    });
+
+    it("are not remembered on a start from a stored default", async () => {
+      ownerDefault = "";
+      serve(ownEfforts());
+      const props = view({
+        projects: withDefaults("deepseek/deepseek-flash"),
+      });
+      await screen.findByRole("button", { name: /DeepSeek Flash/ });
+      await go();
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({ effort: "default" });
+      const prefs = JSON.parse(window.localStorage.getItem(PREFS_KEY)!);
+      expect(prefs).not.toHaveProperty("effort");
+      expect(prefs).not.toHaveProperty("modelEfforts");
+    });
+
+    it("go with a switch to a model without any", async () => {
+      serve(ownEfforts());
+      const props = view();
+      await box();
+      pickItem(/DeepSeek Flash/);
+      pickItem("Low");
+      pickItem(/Qwen3 Coder/);
+      noEffort();
+      await go();
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({ provider: "opencode", model: "qwen" });
+      expect(posted()).not.toHaveProperty("effort");
+    });
+
+    // rememberClaude stores a Claude start on default; the catalog offers
+    // Claude the same levels as DeepSeek Flash.
+    const rememberClaude = () => {
+      window.localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({
+          provider: "claude",
+          model: "claude-opus-5-5",
+          effort: "default",
+        }),
+      );
+      const cat = ownEfforts();
+      cat.providers[0].efforts = ["low", "high", "max"];
+      serve(cat);
+    };
+    const storedPrefs = () =>
+      JSON.parse(window.localStorage.getItem(PREFS_KEY)!);
+
+    it("keep a pick on them from the agent's list", async () => {
+      rememberClaude();
+      const props = view();
+      await box();
+      pickItem(/DeepSeek Flash/);
+      pickItem("Max");
+      pickItem(/Opus 5.5$/);
+      expect(
+        screen.getByRole("button", {
+          name: "Model: Claude Code, Opus 5.5, effort: Agent default",
+        }),
+      ).toBeInTheDocument();
+      await go();
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({ provider: "claude", effort: "default" });
+      expect(storedPrefs().effort).toBe("default");
+      expect(storedPrefs()).not.toHaveProperty("modelEfforts");
+    });
+
+    it("take no pick from the agent's list", async () => {
+      rememberClaude();
+      const props = view();
+      await box();
+      pickItem("High");
+      pickItem(/DeepSeek Flash/);
+      await go();
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({
+        provider: "opencode",
+        effort: "default",
+      });
+      expect(storedPrefs().effort).toBe("default");
+      expect(Object.values(storedPrefs().modelEfforts ?? {})).not.toContain(
+        "high",
+      );
+    });
+
+    it("leave a pick to follow between models on the agent's list", async () => {
+      rememberClaude();
+      const props = view();
+      await box();
+      pickItem("High");
+      pickItem(/^Haiku 5.5/);
+      await go();
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({
+        model: "claude-haiku-5-5",
+        effort: "high",
+      });
+      expect(storedPrefs().effort).toBe("high");
+    });
+
+    it("replace a picked effort they do not include by the default", async () => {
+      serve(ownEfforts());
+      view();
+      await box();
+      pickItem("Extra high");
+      pickItem(/DeepSeek Flash/);
+      expect(
+        screen.getByRole("button", {
+          name: "Model: OpenCode, DeepSeek Flash, effort: Agent default",
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it("are not offered on an orchestrated start", async () => {
+      serve(ownEfforts());
+      const props = view();
+      await box();
+      pickItem(/DeepSeek Flash/);
+      pickItem("Low");
+      pickItem(/^Orchestrated/);
+      noEffort();
+      await go();
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({ model: "orchestrated" });
+      expect(posted()).not.toHaveProperty("effort");
+    });
+  });
+
   it("names the DeepSeek key when no agent can run", async () => {
     serve({
       ...catalog,

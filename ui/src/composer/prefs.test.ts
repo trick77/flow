@@ -1,4 +1,4 @@
-import { loadPrefs, PREFS_KEY, savePrefs } from "./prefs";
+import { loadPrefs, modelEffortKey, PREFS_KEY, savePrefs } from "./prefs";
 
 describe("start prefs", () => {
   beforeEach(() => window.localStorage.clear());
@@ -40,6 +40,30 @@ describe("start prefs", () => {
       projectId: undefined,
       model: "m",
     });
+  });
+
+  it("keeps a valid map of model efforts and drops a malformed one", () => {
+    const modelEfforts = {
+      [modelEffortKey("opencode", "deepseek/deepseek-flash")]: "low" as const,
+    };
+    savePrefs({ effort: "max", modelEfforts });
+    expect(loadPrefs()).toEqual({ effort: "max", modelEfforts });
+    expect(modelEfforts).toHaveProperty(["opencode:deepseek/deepseek-flash"]);
+
+    const read = (stored: unknown) => {
+      window.localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({ effort: "max", modelEfforts: stored }),
+      );
+      return loadPrefs();
+    };
+    expect(read({ "opencode:a": "low", "opencode:b": 7 })).toEqual({
+      effort: "max",
+      modelEfforts: { "opencode:a": "low" },
+    });
+    for (const bad of [undefined, null, 42, "low", ["low"]]) {
+      expect(read(bad)).toEqual({ effort: "max" });
+    }
   });
 
   it("survives a storage that throws", () => {

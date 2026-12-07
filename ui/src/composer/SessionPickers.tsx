@@ -13,7 +13,7 @@ import type {
 } from "../api/types.gen";
 import { AgentPill, useAgentName } from "../shell/AgentPill";
 import { Icon } from "../shell/Icon";
-import { aboveCap, efforts, modelLabel } from "./catalog";
+import { aboveCap, efforts, hasOwnEfforts, modelLabel } from "./catalog";
 import { effortKeys, modeHintKey, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
 
@@ -70,8 +70,8 @@ export function settingsBusy(pending: SettingsPatch): boolean {
 
 // SessionPickers are a running session's model, effort and permission mode in
 // the row under the composer, changed through settings. Only the session's
-// own agent's models and efforts are offered (a session cannot change
-// agent); modes above the cap are disabled.
+// own agent's models, and the efforts of its model, are offered (a session
+// cannot change agent); modes above the cap are disabled.
 // Model and effort change between turns (docs/events.md, "Model per turn"):
 // picked while one runs, they apply to the next, and the menu says so.
 // Without a catalog they are a read-only display (no effort then).
@@ -111,7 +111,8 @@ export function SessionPickers({
   const modelOptions: PickerOption<string>[] = (providerInfo?.models ?? []).map(
     (m) => ({ value: m.id, label: m.label, description: m.via }),
   );
-  const offeredEfforts = efforts(providerInfo);
+  const modelInfo = providerInfo?.models.find((m) => m.id === shownModel);
+  const offeredEfforts = efforts(providerInfo, modelInfo);
   const effortOptions: PickerOption<Effort>[] = offeredEfforts.map((e) => ({
     value: e,
     label: t(effortKeys[e]),
@@ -186,7 +187,9 @@ export function SessionPickers({
                   {
                     key: "effort",
                     heading: t("effort"),
-                    note: t("effortLowered"),
+                    note: hasOwnEfforts(modelInfo)
+                      ? undefined
+                      : t("effortLowered"),
                     value: shownEffort,
                     options: effortOptions,
                     onChange: (e) =>

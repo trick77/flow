@@ -5,6 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { useState } from "react";
 
 import type { AgentCatalog } from "../api/types.gen";
 import { resources } from "../i18n/resources";
@@ -359,6 +360,52 @@ describe("SessionPickers", () => {
     });
   });
 
+  it("leaves the shown effort alone when a model change is answered with another", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, { summary: { model: "claude-haiku-5-5", effort: "default" } }),
+    );
+    // Holder keeps the answered fields, as the app's session list does.
+    function Holder() {
+      const [fields, setFields] = useState<SettingsPatch>({
+        model: "claude-opus-5-5",
+        effort: "high",
+      });
+      return (
+        <Pickers
+          provider="claude"
+          model={fields.model ?? ""}
+          effort={fields.effort}
+          mode="ask"
+          catalog={withEfforts}
+          turnRunning={false}
+          onUpdated={(f) => setFields((old) => ({ ...old, ...f }))}
+          onError={() => {}}
+        />
+      );
+    }
+    render(<Holder />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Model: Claude Code, Opus 5.5, effort: High",
+      }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Haiku/ }));
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      model: "claude-haiku-5-5",
+    });
+    // Enabled again: the answer is in.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Model: Claude Code, Haiku 5.5/ }),
+      ).toBeEnabled(),
+    );
+    expect(
+      screen.getByRole("button", {
+        name: "Model: Claude Code, Haiku 5.5, effort: High",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("takes an effort while a turn runs, for the next turn, and says so", () => {
     view({ catalog: withEfforts, turnRunning: true });
     const model = screen.getByRole("button", { name: /effort: / });
@@ -385,6 +432,78 @@ describe("SessionPickers", () => {
     expect(
       screen.queryByRole("menuitemradio", { name: /Agent default/ }),
     ).toBeNull();
+  });
+
+  const ownEfforts: AgentCatalog = {
+    ...catalog,
+    providers: catalog.providers.map((p) =>
+      p.provider === "opencode"
+        ? {
+            ...p,
+            models: [
+              {
+                id: "deepseek/deepseek-flash",
+                label: "DeepSeek Flash",
+                efforts: ["low", "high", "max"],
+                defaultEffort: "default",
+              },
+              ...p.models,
+            ],
+          }
+        : p,
+    ),
+  };
+
+  it("offers the model's own efforts where the agent takes none", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, {
+        summary: { model: "deepseek/deepseek-flash", effort: "low" },
+      }),
+    );
+    const props = view({
+      provider: "opencode",
+      model: "deepseek/deepseek-flash",
+      catalog: ownEfforts,
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Model: OpenCode, DeepSeek Flash, effort: Agent default",
+      }),
+    );
+    expect(screen.getByRole("menu")).not.toHaveTextContent(
+      en.composer.effortLowered,
+    );
+    expect(
+      screen
+        .getAllByRole("menuitemradio")
+        .slice(-4)
+        .map((o) => o.textContent),
+    ).toEqual([expect.stringContaining("Agent default"), "Low", "High", "Max"]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1");
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("PATCH");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      effort: "low",
+    });
+    await waitFor(() =>
+      expect(props.onUpdated).toHaveBeenCalledWith({ effort: "low" }),
+    );
+  });
+
+  it("shows no effort on a model without efforts of its own or its agent's", () => {
+    view({ provider: "opencode", model: "qwen", catalog: ownEfforts });
+    expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
+  });
+
+  it("hides the model's own efforts from an orchestrator", () => {
+    view({
+      provider: "opencode",
+      model: "deepseek/deepseek-flash",
+      catalog: ownEfforts,
+      role: "orchestrator",
+    });
+    expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
   });
 
   it("fixes an orchestrated session's model and effort, the mode still changes", async () => {
