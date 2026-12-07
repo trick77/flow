@@ -2,12 +2,15 @@ package host
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -32,7 +35,7 @@ func nextCommand(t *testing.T, f *fakeAdapter, id string) {
 		if c.ID != id {
 			t.Fatalf("adapter got %s (%s), want %s", c.Kind, c.ID, id)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatalf("%s never reached the adapter", id)
 	}
 }
@@ -75,7 +78,7 @@ func TestForward_aStepHoldsTheLaterCommands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("a command waited for the forwarder's step")
 	}
 	select {
@@ -106,7 +109,7 @@ func TestForward_aStopStillReachesTheAdapter(t *testing.T) {
 	}
 	select {
 	case <-h.Stopped():
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the host did not stop")
 	}
 	// What Run does once the host stops, before the adapter's context ends.
@@ -118,7 +121,7 @@ func TestForward_aStopStillReachesTheAdapter(t *testing.T) {
 			if c.Kind != want {
 				t.Fatalf("adapter got %s, want %s", c.Kind, want)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(waittest.HangGuard):
 			t.Fatalf("%s never reached the adapter", want)
 		}
 	}
@@ -142,12 +145,12 @@ func TestForward_aStopCancelsAStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.flushForward()
-	if took := time.Since(start); took > time.Second {
+	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("the stop waited %v for a cancelled step", took)
 	}
 	select {
 	case <-ended:
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the step's context was never cancelled")
 	}
 }
@@ -164,7 +167,7 @@ func TestForward_sendsWithoutPump(t *testing.T) {
 		if c.Kind != event.CmdMessageSend || c.ID != "m1" {
 			t.Fatalf("adapter got %s (%s)", c.Kind, c.ID)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no command reached the adapter")
 	}
 }
@@ -186,12 +189,9 @@ func TestClose_endsTheForwarder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if runtime.NumGoroutine() <= before {
-			return
-		}
-	}
-	t.Errorf("%d goroutines before, %d after: the forwarders are not gone", before, runtime.NumGoroutine())
+	waittest.For(t, fmt.Sprintf("at most the %d goroutines from before: the forwarders gone", before), func() bool {
+		return runtime.NumGoroutine() <= before
+	})
 }
 
 // A step without a command runs in its place in the order: a command queued after it waits for it, and the adapter

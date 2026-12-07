@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -65,8 +67,7 @@ func TestProviderTurn_opensAndEnds(t *testing.T) {
 	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "tool-1", Name: "Bash", Kind: event.ToolKindBash})
 	f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: "b1", Text: "done"})
 	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
-	r.waitKind(event.KindTurnEnded, 1)
-	time.Sleep(20 * time.Millisecond) // the status follows turn.ended under the same lock
+	r.waitStatusAfter(event.KindTurnEnded, 1)
 	evs = r.events()
 	gapless(t, evs)
 	for _, e := range evs {
@@ -123,7 +124,7 @@ func TestProviderTurn_commandsInside(t *testing.T) {
 		if c.Kind != event.CmdTurnInterrupt || c.ID != "i1" {
 			t.Fatalf("adapter got %+v, want the interrupt", c)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the interrupt never reached the adapter")
 	}
 
@@ -133,7 +134,7 @@ func TestProviderTurn_commandsInside(t *testing.T) {
 		if c.Kind != event.CmdMessageSend || c.ID != "m1" {
 			t.Fatalf("adapter got %+v, want the queued message", c)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("the queued message never started")
 	}
 	evs = r.waitKind(event.KindTurnStarted, 2)
@@ -227,7 +228,7 @@ func adapterGot(t *testing.T, f *fakeAdapter) event.Command {
 	select {
 	case c := <-f.got:
 		return c
-	case <-time.After(3 * time.Second):
+	case <-time.After(waittest.HangGuard):
 		t.Fatal("no command reached the adapter")
 	}
 	return event.Command{}
@@ -244,8 +245,7 @@ func TestInterrupt_noTurnReachesTheAdapter(t *testing.T) {
 	}
 	<-f.got
 	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
-	r.waitKind(event.KindTurnEnded, 1)
-	time.Sleep(20 * time.Millisecond) // the status follows turn.ended under the same lock
+	r.waitStatusAfter(event.KindTurnEnded, 1)
 	before := r.events()
 	status := r.h.Hello(0).Status
 

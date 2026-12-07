@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/hostproto"
@@ -325,7 +327,7 @@ func TestShutdown_isForwarded(t *testing.T) {
 		_, _ = r.h.Command(cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: "stop", WhenIdle: whenIdle}))
 		// The host queues the command; it reaches the adapter after the interrupt, and nothing follows it.
 		var got []event.CommandKind
-		deadline := time.After(5 * time.Second)
+		deadline := time.After(waittest.HangGuard)
 		for len(got) == 0 || got[len(got)-1] != event.CmdHostShutdown {
 			select {
 			case c := <-f.got:

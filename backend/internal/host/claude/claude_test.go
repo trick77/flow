@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
@@ -202,6 +204,12 @@ func (r *rig) waitKind(kind event.EventKind, n int) []event.Event {
 	}
 	r.t.Fatalf("no %d× %s in %v", n, kind, kinds(r.events()))
 	return nil
+}
+
+// waitStatus waits until the host reports status: it follows the event that causes it, and a read can fall between.
+func (r *rig) waitStatus(status event.SessionStatus) {
+	r.t.Helper()
+	waittest.For(r.t, "session status "+string(status), func() bool { return r.h.Hello(0).Status == status })
 }
 
 func count(evs []event.Event, k event.EventKind) int {
@@ -425,7 +433,7 @@ func TestTurn_toolAndPermission(t *testing.T) {
 	r := newRig(t, opts{})
 	r.send("m1", "tool")
 	r.waitKind(event.KindPermissionRequested, 1)
-	time.Sleep(50 * time.Millisecond)
+	r.waitStatus(event.SessionStatusApproval)
 	if st := r.h.Hello(0).Status; st != event.SessionStatusApproval {
 		t.Fatalf("status %s", st)
 	}
@@ -434,7 +442,7 @@ func TestTurn_toolAndPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.waitKind(event.KindTurnEnded, 1)
-	time.Sleep(30 * time.Millisecond)
+	r.waitStatus(event.SessionStatusDone)
 	evs := r.events()
 	gapless(t, evs)
 	var got []event.EventKind
@@ -511,7 +519,7 @@ func TestCrash_midTurn(t *testing.T) {
 	if res.RequestID != "req-m1" || res.Decision != event.PermissionDecisionExpired {
 		t.Errorf("open request resolved %+v", res)
 	}
-	time.Sleep(30 * time.Millisecond)
+	r.waitStatus(event.SessionStatusFailed)
 	if st := r.h.Hello(0).Status; st != event.SessionStatusFailed {
 		t.Errorf("status %s", st)
 	}
