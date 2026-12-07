@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import type {
   Provider,
@@ -419,7 +425,7 @@ describe("workflow rows", () => {
     );
     const stop = within(row).getByRole("button", { name: "Stop twowords" });
     fireEvent.click(stop);
-    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ taskId: "w8xclgdg6" });
     // Taken: it stays pending until the task reports its end.
     await new Promise((r) => setTimeout(r, 0));
@@ -436,7 +442,7 @@ describe("workflow rows", () => {
     const stop = within(row).getByRole("button", { name: "Stop twowords" });
     fireEvent.click(stop);
     expect(await within(row).findByRole("alert")).toBeInTheDocument();
-    await vi.waitFor(() => expect(stop).toBeEnabled());
+    await waitFor(() => expect(stop).toBeEnabled());
     expect(stop).toHaveTextContent(en.taskStop);
   });
 
@@ -496,7 +502,7 @@ describe("workflow rows", () => {
     fireEvent.click(
       within(row).getByRole("button", { name: "Stop Sleep in background" }),
     );
-    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ taskId: "bt1" });
   });
 });

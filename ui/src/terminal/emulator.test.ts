@@ -1,3 +1,5 @@
+import { waitFor } from "@testing-library/react";
+
 import { createXterm } from "./emulator";
 
 // jsdom lays nothing out, so this checks the wiring, not the drawing: xterm
@@ -61,7 +63,7 @@ describe("createXterm", () => {
       );
     // Cancelled: the browser's own paste would reach xterm a second time.
     expect(key("V", true)).toBe(false);
-    await vi.waitFor(() => expect(got.join("")).toContain("pasted"));
+    await waitFor(() => expect(got.join("")).toContain("pasted"));
     key("C", true); // nothing selected: no copy
     expect(writeText).not.toHaveBeenCalled();
     key("x", true);

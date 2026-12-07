@@ -1,3 +1,5 @@
+import { waitFor } from "@testing-library/react";
+
 import { openPreview, parsePort } from "./openPreview";
 
 type Answer = { status: number; body: unknown };
@@ -58,7 +60,7 @@ describe("openPreview", () => {
     expect(open).toHaveBeenCalledWith("", "_blank");
     expect(win.opener).toBeNull();
     expect(win.location.href).toBe("");
-    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls).toEqual(["POST /api/sessions/s1/previews/5173/ticket"]);
     release({
       status: 200,
