@@ -64,6 +64,8 @@ type Service struct {
 	running   *run
 	follow    *run
 	followAPI flowdproto.API
+	// followJoined counts the callers that joined the pending follow-up (tests wait on it).
+	followJoined int
 	// lastSeq is the last job id's number given out.
 	lastSeq int64
 	// okAt is when the last run that was recorded ended not failed, okRepo the repository it synced, okGen the gen
@@ -189,6 +191,7 @@ func (s *Service) begin(ctx context.Context, api flowdproto.API) (*run, error) {
 		if api != nil {
 			s.followAPI = api
 		}
+		s.followJoined++
 		return s.follow, nil
 	}
 	if !needed(p) {
@@ -279,7 +282,7 @@ func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flow
 // startFollow starts the follow-up f for the profile's repository as it is now. The caller holds mu.
 func (s *Service) startFollow(ctx context.Context, f *run) {
 	api := s.followAPI
-	s.follow, s.followAPI = nil, nil
+	s.follow, s.followAPI, s.followJoined = nil, nil, 0
 	p, err := s.Profile.Get(ctx)
 	if err == nil && !needed(p) {
 		f.result = profile.ConfigSync{State: stateNever}

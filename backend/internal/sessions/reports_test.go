@@ -250,11 +250,20 @@ func TestReport_summaryCut(t *testing.T) {
 
 // A done that the next queued turn follows within the quiet time is no report; the session's final rest is one.
 func TestReport_doneThenQueuedTurn(t *testing.T) {
-	r, par := reportRig(t, "c1")
+	r, par := reportRows(t, "c1")
+	// The next turn must follow the done within the quiet time even under load.
+	r.svc.doneQuiet = 2 * time.Second
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() {
+		cancel()
+		r.svc.WaitControl()
+	})
+	r.svc.GoControl(ctx)
+	goReports(t, r.svc)
 	move(t, r, "c1", "done", 3, "first")
 	time.Sleep(50 * time.Millisecond)
 	move(t, r, "c1", "working", 5, "")
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(4 * time.Second)
 	if n := len(reportsIn(t, r, par)); n != 0 {
 		t.Fatalf("%d reports for a done the next turn followed", n)
 	}

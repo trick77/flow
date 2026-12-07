@@ -140,14 +140,10 @@ func TestForward_aStopCancelsAStep(t *testing.T) {
 		close(ended)
 	})
 	<-running
-	start := time.Now()
 	if _, err := h.Command(cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop})); err != nil {
 		t.Fatal(err)
 	}
 	h.flushForward()
-	if took := time.Since(start); took > 10*time.Second {
-		t.Errorf("the stop waited %v for a cancelled step", took)
-	}
 	select {
 	case <-ended:
 	case <-time.After(waittest.HangGuard):

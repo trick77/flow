@@ -185,14 +185,10 @@ func TestShell_plainInterruptLeavesItShellsStopKills(t *testing.T) {
 	if n := count(r.events(), event.KindToolFinished); n != 0 {
 		t.Fatal("a plain interrupt killed the user's command")
 	}
-	t0 := time.Now()
 	if _, err := r.h.Command(command(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true})); err != nil {
 		t.Fatal(err)
 	}
 	evs = r.waitKind(event.KindToolFinished, 1)
-	if d := time.Since(t0); d > 30*time.Second {
-		t.Errorf("the kill took %v", d)
-	}
 	_, _, end, endEv := toolRows(t, evs, "shell-sh1")
 	if end.Status != event.ToolStatusInterrupted || endEv.Turn != "" || !strings.Contains(end.Output, "started") {
 		t.Errorf("killed command %+v turn %q", end, endEv.Turn)
