@@ -152,6 +152,24 @@ func TestListAgents(t *testing.T) {
 	}
 }
 
+// orchestrated-opencode is available by the key of its implementer's model, not by another OpenCode provider's.
+func TestListAgents_implementerKey(t *testing.T) {
+	prev := opencodeProviders
+	t.Cleanup(func() { opencodeProviders = prev })
+	opencodeProviders = append(slices.Clone(prev), opencodeProvider{ID: "other",
+		Models: []apitypes.ModelInfo{{ID: "other/m", Label: "M", Via: "other"}}})
+	for provider, want := range map[string]bool{"other": false, "deepseek": true} {
+		got, err := Catalog(t.Context(), keyList{{kind: apitypes.ApiKeyKindAnthropic},
+			{kind: apitypes.ApiKeyKindOpencodeProvider, provider: provider}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := got.Providers[0].Compositions[1]; !got.Providers[1].Available || c.Available != want {
+			t.Errorf("key of %s: opencode %v, %s %v, want %v", provider, got.Providers[1].Available, c.ID, c.Available, want)
+		}
+	}
+}
+
 // Every effort an OpenCode model offers, and its default, has a variant the adapter runs it at.
 func TestOpencodeEffortsHaveVariants(t *testing.T) {
 	for _, m := range opencodeInfo(nil).Models {

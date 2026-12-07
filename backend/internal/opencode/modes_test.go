@@ -121,17 +121,23 @@ func TestImplementerRulesFor(t *testing.T) {
 			t.Errorf("implementerRulesFor(%q) = %v, want %v", mode, got, want)
 		}
 	}
+	if want := WantImplementerDenies(); !slices.Equal(denies, want) {
+		t.Errorf("denies %v, want %v", denies, want)
+	}
+}
+
+// WantImplementerDenies are the git denies an implementer must get, for the external tests too.
+func WantImplementerDenies() []Rule {
+	var rules []Rule
 	for _, c := range []string{"commit", "push", "stash", "reset", "restore", "checkout", "switch", "rebase", "merge",
-		"cherry-pick", "revert", "am", "config", "worktree", "branch -d", "branch -D", "branch -m", "branch -M"} {
-		for _, pattern := range []string{"git " + c + " *", "git -* " + c + " *"} {
-			if !slices.Contains(denies, Rule{Action: "shell", Resource: pattern, Effect: "deny"}) {
-				t.Errorf("no deny for %q", pattern)
-			}
+		"cherry-pick", "revert", "am", "apply", "clean", "pull", "rm", "mv", "config", "worktree", "branch -d",
+		"branch -D", "branch -f", "branch -m", "branch -M"} {
+		for _, pattern := range []string{"git " + c + " *", "git -C * " + c + " *", "git -c * " + c + " *",
+			"git --no-pager " + c + " *"} {
+			rules = append(rules, Rule{Action: "shell", Resource: pattern, Effect: "deny"})
 		}
 	}
-	if len(denies) != 2*18 {
-		t.Errorf("%d denies, want 36", len(denies))
-	}
+	return rules
 }
 
 // DeepSeek Flash runs at the variant the effort names, at high for an effort it has no variant for; every model whose

@@ -340,7 +340,7 @@ describe("ReviewPanel", () => {
     renderPanel({ worksIn: "lead", worktreesError: "internal" });
     const link = await screen.findByRole("link", { name: "The <b>lead" });
     expect(link.closest("p")).toHaveTextContent(
-      /^Works in the worktree of The <b>lead$/,
+      /^Works in the directory of The <b>lead$/,
     );
     expect(screen.queryByText(en.noWorktree)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -356,7 +356,7 @@ describe("ReviewPanel", () => {
     renderPanel({ branch: "", noRepos: true, worksIn: "lead", worktrees: [] });
     const link = await screen.findByRole("link", { name: "Lead" });
     expect(link.closest("p")).toHaveTextContent(
-      /^Works in the worktree of Lead$/,
+      /^Works in the directory of Lead$/,
     );
     expect(screen.queryByText(en.noRepo)).toBeNull();
     expect(screen.queryByText(en.noWorktree)).toBeNull();

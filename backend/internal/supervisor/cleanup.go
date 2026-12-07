@@ -293,14 +293,14 @@ func (s *Supervisor) dropSession(ctx context.Context, id string) error {
 			errs = append(errs, fmt.Errorf("session containers: %w", err))
 		}
 	}
-	// An archive keeps the spec, so an archived OpenCode session is found here too; the processes its agent left in
-	// opencode serve's unit end once serve dropped it.
+	// An archive keeps the spec, so an archived OpenCode session is found here too; the processes left in its directory
+	// in opencode serve's unit end once serve dropped it, whatever the provider (as StopSession's).
 	if sp.Session.Provider == event.ProviderOpencode {
 		s.dropOpenCodeSession(ctx, id)
-		if ok {
-			if err := s.killProcs(ctx, dirs); err != nil {
-				errs = append(errs, fmt.Errorf("session processes: %w", err))
-			}
+	}
+	if ok {
+		if err := s.killProcs(ctx, dirs); err != nil {
+			errs = append(errs, fmt.Errorf("session processes: %w", err))
 		}
 	}
 	return cleanupIncomplete(errs...)

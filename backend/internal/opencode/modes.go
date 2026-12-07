@@ -1,6 +1,10 @@
 package opencode
 
-import "github.com/trick77/flow/internal/event"
+import (
+	"fmt"
+
+	"github.com/trick77/flow/internal/event"
+)
 
 // agentFor is the OpenCode agent a mode runs: plan has its own agent, which decides what it may touch; every other
 // mode runs the session's agent, since OpenCode has no agent per permission level.
@@ -66,10 +70,17 @@ func implementerRulesFor(mode event.PermissionMode) []Rule {
 
 // implementerGit are the git commands that would move or wipe the worktree an implementer shares.
 var implementerGit = []string{"commit", "push", "stash", "reset", "restore", "checkout", "switch", "rebase", "merge",
-	"cherry-pick", "revert", "am", "config", "worktree", "branch -d", "branch -D", "branch -m", "branch -M"}
+	"cherry-pick", "revert", "am", "apply", "clean", "pull", "rm", "mv", "config", "worktree", "branch -d", "branch -D",
+	"branch -f", "branch -m", "branch -M"}
 
-// implementerDenies deny implementerGit, two rules per command: right after git, and after options of git's own
-// ("git -C x commit"). Measured, opencode serve 2.4.5: a shell rule's resource is matched against each command of the
+// implementerGitForms are the ways a denied command is written: right after git, and after git's own options an agent
+// uses. Measured, opencode serve 2.4.5: "git -* <cmd> *" also refused "git --no-pager log -- config", these do not, and
+// "git -C . -c a=b commit" is still denied. What they cost: read-only git with -C or -c and a listed word as a later
+// argument ("git -C app log --grep merge") is denied, so the instruction asks for neither option. Another option before
+// the command ("git --git-dir=x commit") passes.
+var implementerGitForms = []string{"git %s *", "git -C * %s *", "git -c * %s *", "git --no-pager %s *"}
+
+// implementerDenies deny implementerGit in each of implementerGitForms. Measured, opencode serve 2.4.5: a shell rule's resource is matched against each command of the
 // line, so "cd x && git commit" and "if …; then git commit; fi" are denied and `echo "git commit"` is not. A trailing
 // " *" also matches the bare command, and leaves "git merge-base" alone, which "git merge*" would not; case counts. The
 // deny wins over an earlier ask or allow and loses to a later allow: none may follow it, so the read-only forms of a
@@ -78,10 +89,11 @@ var implementerGit = []string{"commit", "push", "stash", "reset", "restore", "ch
 // behind a variable, another command or a path ("A=1 git commit", "env", "time", "xargs", "sh -c", "/usr/bin/git
 // commit"). So the denies stop a slip, they are no boundary.
 func implementerDenies() []Rule {
-	rules := make([]Rule, 0, 2*len(implementerGit))
+	rules := make([]Rule, 0, len(implementerGitForms)*len(implementerGit))
 	for _, c := range implementerGit {
-		rules = append(rules, Rule{Action: "shell", Resource: "git " + c + " *", Effect: "deny"},
-			Rule{Action: "shell", Resource: "git -* " + c + " *", Effect: "deny"})
+		for _, form := range implementerGitForms {
+			rules = append(rules, Rule{Action: "shell", Resource: fmt.Sprintf(form, c), Effect: "deny"})
+		}
 	}
 	return rules
 }

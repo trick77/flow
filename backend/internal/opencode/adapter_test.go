@@ -2989,13 +2989,7 @@ func TestMCPNone(t *testing.T) {
 
 // implementerRules are an implementer's rules in a mode: the mode's own, the git denies, the secret ask.
 func implementerRules(own ...opencode.Rule) []opencode.Rule {
-	rules := slices.Clone(own)
-	for _, c := range []string{"commit", "push", "stash", "reset", "restore", "checkout", "switch", "rebase", "merge",
-		"cherry-pick", "revert", "am", "config", "worktree", "branch -d", "branch -D", "branch -m", "branch -M"} {
-		rules = append(rules, opencode.Rule{Action: "shell", Resource: "git " + c + " *", Effect: "deny"},
-			opencode.Rule{Action: "shell", Resource: "git -* " + c + " *", Effect: "deny"})
-	}
-	return append(rules, secretRule)
+	return append(append(slices.Clone(own), opencode.WantImplementerDenies()...), secretRule)
 }
 
 // An implementer gets the owner's entry and its own rules, never the tools entry, and never touches the registration in
@@ -3015,7 +3009,7 @@ func TestImplementer(t *testing.T) {
 		var keys []string
 		for _, s := range f.instructionSets() {
 			keys = append(keys, s.key)
-			if s.key == "flow-implementer" && (!strings.Contains(s.value, "Never commit") ||
+			if s.key == "flow-implementer" && (!strings.Contains(s.value, "Never git commit") ||
 				!strings.Contains(s.value, "\nCHANGED: ")) {
 				t.Errorf("implementer instruction %q", s.value)
 			}

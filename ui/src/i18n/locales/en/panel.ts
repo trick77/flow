@@ -15,9 +15,9 @@ export const panel = {
   noWorktree:
     "No worktree yet. It is created with the session's first message.",
   noRepo: "This session has no repository.",
-  // A session working in another's worktree; the title links to that one.
-  worksIn: "Works in the worktree of <owner>{{title}}</owner>",
-  worksInUnknown: "Works in its orchestrator's worktree.",
+  // A session working in another's directory; the title links to that one.
+  worksIn: "Works in the directory of <owner>{{title}}</owner>",
+  worksInUnknown: "Works in its orchestrator's directory.",
   filesLabel: "Changed files",
   added: "+{{n}}",
   removed: "−{{n}}",
