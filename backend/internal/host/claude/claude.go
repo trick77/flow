@@ -124,6 +124,8 @@ type run struct {
 	// tasks are the sidecar's live background tasks, read from the passthrough drafts as the sidecar reads Claude
 	// Code's messages: a sidecar process that dies takes them along and reports none of their ends, so ended does.
 	tasks tasks
+	// background is the last count of running background tasks sent to the host (session.background).
+	background int
 	// shells are the user's bash-mode commands (shell.go): they run beside the sidecar, not in it.
 	shells shells
 	// sentShell is the bash-mode context the turn's message.send carried, until the sidecar shows Claude Code took
@@ -147,7 +149,23 @@ type tasks struct {
 	starts map[string]task
 	// ended: tasks whose own end came while the list still holds them; an id leaves with the task's last entry.
 	ended map[string]bool
+	// runs: per task id how its messages stand, for count (the UI fold's taskRuns, ui/src/timeline/fold.ts).
+	runs map[string]*taskRun
 }
+
+// taskRun is one task as its start, patches and end left it.
+type taskRun struct {
+	runID         string
+	background    bool
+	ambient, skip bool
+	shown         bool
+	// status: an end (completed, failed, stopped) or paused; "" while it runs.
+	status string
+}
+
+// workflowTask is the task type of a Workflow script: it always runs in the background, also when its task_started
+// does not say so.
+const workflowTask = "local_workflow"
 
 // taskMessage is the part of a passthrough's raw Claude Code message the task tracking reads.
 type taskMessage struct {
@@ -157,7 +175,24 @@ type taskMessage struct {
 	Ambient        bool              `json:"ambient"`
 	SkipTranscript bool              `json:"skip_transcript"`
 	Tasks          []json.RawMessage `json:"tasks"`
+	IsBackgrounded *bool             `json:"is_backgrounded"`
+	TaskType       string            `json:"task_type"`
+	Status         string            `json:"status"`
+	Patch          json.RawMessage   `json:"patch"`
 }
+
+// taskPatch is the part of a task_updated patch the count reads.
+type taskPatch struct {
+	Status         *string `json:"status"`
+	IsBackgrounded *bool   `json:"is_backgrounded"`
+}
+
+// taskEnds are task_notification's end states; patchStatuses maps task_updated's patch statuses to them ("" runs).
+var (
+	taskEnds      = map[string]bool{"completed": true, "failed": true, "stopped": true}
+	patchStatuses = map[string]string{"pending": "", "running": "", "completed": "completed", "failed": "failed",
+		"killed": "stopped", "paused": "paused"}
+)
 
 // see takes one draft on its way to the host.
 func (ts *tasks) see(d event.EventDraft) {
@@ -172,6 +207,7 @@ func (ts *tasks) see(d event.EventDraft) {
 	if json.Unmarshal(p.Raw, &m) != nil {
 		return
 	}
+	ts.follow(p.Name, m)
 	switch p.Name {
 	case "system/background_tasks_changed":
 		ts.live = ts.live[:0]
@@ -208,6 +244,97 @@ func (ts *tasks) see(d event.EventDraft) {
 			ts.ended[m.TaskID] = true
 		}
 	}
+}
+
+// follow applies a task message to the task's run as the UI fold does (taskMessage, foldTask): a message of an
+// earlier run than the one known is late and changes nothing; a new run runs again; a patch of an unknown task is
+// dropped; a message the fold would not read as a task message changes nothing either.
+func (ts *tasks) follow(name string, m taskMessage) {
+	if m.TaskID == "" {
+		return
+	}
+	var background *bool
+	status, hasStatus := "", false
+	switch name {
+	case "system/task_started":
+		background = m.IsBackgrounded
+		if background == nil && m.TaskType == workflowTask {
+			t := true
+			background = &t
+		}
+		hasStatus = true
+	case "system/task_notification":
+		if !taskEnds[m.Status] {
+			return
+		}
+		status, hasStatus = m.Status, true
+	case "system/task_updated":
+		var pt taskPatch
+		if len(m.Patch) == 0 || m.Patch[0] != '{' || json.Unmarshal(m.Patch, &pt) != nil {
+			return
+		}
+		if pt.Status != nil {
+			s, ok := patchStatuses[*pt.Status]
+			if !ok {
+				return
+			}
+			status, hasStatus = s, true
+		}
+		background = pt.IsBackgrounded
+	case "system/task_progress":
+	default:
+		return
+	}
+	patch := name == "system/task_updated" || name == "system/task_progress"
+	r := ts.runs[m.TaskID]
+	if r != nil && r.runID != "" && m.RunID != "" && m.RunID < r.runID {
+		return
+	}
+	if r == nil {
+		if patch {
+			return
+		}
+		r = &taskRun{}
+		if ts.runs == nil {
+			ts.runs = map[string]*taskRun{}
+		}
+		ts.runs[m.TaskID] = r
+	}
+	rerun := r.runID != "" && m.RunID != "" && m.RunID != r.runID
+	if m.RunID != "" {
+		r.runID = m.RunID
+	}
+	ambient := m.Ambient || m.SkipTranscript
+	if name == "system/task_started" {
+		r.skip, r.ambient = m.SkipTranscript, ambient
+	} else if !m.SkipTranscript || !r.shown {
+		r.skip = r.skip || m.SkipTranscript
+		r.ambient = r.ambient || ambient
+	}
+	if background != nil {
+		r.background = *background
+	}
+	if r.skip && !r.shown {
+		return
+	}
+	r.shown = true
+	if rerun {
+		r.status = ""
+	}
+	if hasStatus {
+		r.status = status
+	}
+}
+
+// count is the number of running background tasks: background, not ambient, no end (and not paused).
+func (ts *tasks) count() int {
+	n := 0
+	for _, r := range ts.runs {
+		if r.background && !r.ambient && r.status == "" {
+			n++
+		}
+	}
+	return n
 }
 
 func (ts *tasks) listed(id string) bool {
@@ -373,9 +500,27 @@ func (r *run) forward(d event.EventDraft) {
 		}
 	}
 	r.tasks.see(d)
+	if r.send(d) {
+		r.syncBackground()
+	}
+}
+
+// send hands a draft to the host; false when the host stops: it writes nothing more.
+func (r *run) send(d event.EventDraft) bool {
 	select {
 	case r.out <- d:
-	case <-r.ctx.Done(): // the host stops: it writes nothing more
+		return true
+	case <-r.ctx.Done():
+		return false
+	}
+}
+
+// syncBackground tells the host the number of running background tasks when it changed since the last time.
+func (r *run) syncBackground() {
+	if n := r.tasks.count(); n != r.background {
+		if r.send(adapterkit.Draft(event.KindSessionBackground, event.SessionBackground{Count: n})) {
+			r.background = n
+		}
 	}
 }
 
@@ -416,6 +561,7 @@ func (r *run) ended() {
 	for _, t := range r.tasks.unreported() {
 		r.forward(taskStopped(t))
 	}
+	r.syncBackground() // none runs any more
 	if !r.turn {
 		return
 	}

@@ -2115,7 +2115,7 @@ func summary(se Session, wts []Worktree) apitypes.SessionSummary {
 		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen, Repos: []string{}, Branch: se.Branch,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
 		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt,
-		Recap: se.Recap, RecapAt: se.RecapAt}
+		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0)}
 	if se.ParentID != nil {
 		sum.ParentID = *se.ParentID
 	}
@@ -2315,17 +2315,29 @@ func WaitForSandbox(ctx context.Context, changes <-chan apitypes.AppEvent, d tim
 // now. The row keeps turn_started_at: the log still ends in that open turn until a host closes it, and the
 // sandbox's next bring-up starts the hosts of exactly those sessions (CloseLostTurns). Only ErrNotWarm proves the
 // stop (never ErrMayRun).
+//
+// The stop ended the session's background tasks too, whatever its status (a session with background work is done,
+// not running): its count goes to 0 without touching the session's last activity.
 func (s *Service) turnCutOff(ctx context.Context, se Session) {
+	cut := true
 	switch event.SessionStatus(se.Status) {
 	case event.SessionStatusFailed:
-		return // cut off already, or the turn failed
+		cut = false // cut off already, or the turn failed
 	case event.SessionStatusIdle, event.SessionStatusDone:
-		if se.TurnStartedAt == nil {
-			return
-		}
+		cut = se.TurnStartedAt != nil
 	}
-	if err := s.Store.ApplyMirror(ctx, se.ID, Mirror{Status: string(event.SessionStatusFailed),
-		Unseen: true}); err != nil {
+	var m Mirror
+	if se.BackgroundTasks != 0 {
+		zero := 0
+		m.Background, m.At = &zero, se.LastActivityAt
+	}
+	if cut {
+		m.Status, m.Unseen, m.At = string(event.SessionStatusFailed), true, time.Time{}
+	}
+	if !cut && m.Background == nil {
+		return
+	}
+	if err := s.Store.ApplyMirror(ctx, se.ID, m); err != nil {
 		s.Log.Warn("follow: ending the turn of a stopped sandbox", "session", se.ID, "err", err)
 		return
 	}
@@ -2400,6 +2412,11 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 				if m.Status != status && waitsForOwner(m.Status) {
 					m.LastText, m.SetLastText = s.turnText(ctx, api, se.ID, ns, e.Seq)
 				}
+			}
+		case event.KindSessionBackground:
+			if p, err := e.Payload(); err == nil {
+				n := p.(*event.SessionBackground).Count
+				m.Background, publish = &n, true
 			}
 		case event.KindTurnStarted:
 			m.TurnStarted, publish = true, true

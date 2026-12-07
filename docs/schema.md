@@ -770,6 +770,7 @@ Go types:
 | `last_text` | TEXT | no | `''` |  |
 | `status_seq` | INTEGER | no | `0` |  |
 | `reported_seq` | INTEGER | no | `0` |  |
+| `background_tasks` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -1199,6 +1200,7 @@ erDiagram
         TEXT last_text
         INTEGER status_seq
         INTEGER reported_seq
+        INTEGER background_tasks
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"

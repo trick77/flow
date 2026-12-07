@@ -48,6 +48,8 @@ type Mirror struct {
 	// LastText is written as last_text when SetLastText (an empty one too).
 	LastText    string
 	SetLastText bool
+	// Background is written as background_tasks when set (session.background's count); nil keeps.
+	Background *int
 }
 
 // Patch is what the owner changes on a session row directly; "" keeps a field. A title is the owner's (title_source

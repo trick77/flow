@@ -540,6 +540,9 @@ type Job struct {
 	SessionID string `json:"sessionID"`
 	Status    string `json:"status"`
 	Title     string `json:"title"`
+	// ShellID is a shell job's shell, ChildSessionID a subagent job's child session.
+	ShellID        string `json:"shellID,omitempty"`
+	ChildSessionID string `json:"childSessionID,omitempty"`
 }
 
 // Jobs returns the session's background jobs, its subagent sessions' included. The job API sits under
