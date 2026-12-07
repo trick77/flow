@@ -20,12 +20,13 @@ func TestShellGroupRealProcess(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	g := adapterkit.ShellGroup{PGID: cmd.Process.Pid, EPERMAlive: true}
 	if !g.Alive() {
 		t.Error("a running group is not alive")
 	}
 	if !g.Terminate() {
-		t.Error("SIGTERM found no group")
+		t.Fatal("SIGTERM found no group")
 	}
 	err := cmd.Wait()
 	ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
@@ -83,55 +84,68 @@ func TestShellGroupTerminateThenKill(t *testing.T) {
 	}
 }
 
-// A stop that meets a group already gone says so, and no signal follows it, also when the id lives again (reused). One
-// refused (EPERM) goes by EPERMAlive.
+// A stop that meets a group gone says so; one refused (EPERM) goes by EPERMAlive. A group that was alive before gets no
+// signal after that, also when the id lives again (reused); one never seen alive may only come to be, so it does.
 func TestShellGroupTerminateGone(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		err              error
-		epermAlive, want bool
+		err                          error
+		epermAlive, seen, term, kill bool
 	}{
-		{syscall.ESRCH, true, false},
-		{syscall.ESRCH, false, false},
-		{syscall.EPERM, true, true},
-		{syscall.EPERM, false, false},
+		{syscall.ESRCH, true, true, false, false},
+		{syscall.ESRCH, false, true, false, false},
+		{syscall.EPERM, true, true, true, true},
+		{syscall.EPERM, false, true, false, false},
+		{syscall.ESRCH, true, false, false, true},
+		{syscall.ESRCH, false, false, false, true},
+		{syscall.EPERM, true, false, true, true},
+		{syscall.EPERM, false, false, false, true},
 	} {
-		err := c.err
+		var err error
 		g, sent := fakeGroup(&err)
 		g.EPERMAlive = c.epermAlive
-		if got := g.Terminate(); got != c.want {
-			t.Errorf("%v with EPERMAlive %t: terminated %t, want %t", c.err, c.epermAlive, got, c.want)
+		if c.seen && !g.Alive() {
+			t.Fatal("not alive")
+		}
+		*sent = nil
+		err = c.err
+		if got := g.Terminate(); got != c.term {
+			t.Errorf("%+v: terminated %t", c, got)
 		}
 		err = nil
-		if got := g.Kill(); got != c.want {
-			t.Errorf("%v with EPERMAlive %t: killed %t, want %t", c.err, c.epermAlive, got, c.want)
+		if got := g.Kill(); got != c.kill {
+			t.Errorf("%+v: killed %t", c, got)
 		}
 		want := []syscall.Signal{syscall.SIGTERM}
-		if c.want {
+		if c.kill {
 			want = append(want, syscall.SIGKILL)
 		}
 		if !slices.Equal(*sent, want) {
-			t.Errorf("%v with EPERMAlive %t: signals %v, want %v", c.err, c.epermAlive, *sent, want)
+			t.Errorf("%+v: signals %v, want %v", c, *sent, want)
 		}
 	}
 }
 
-// A group a probe found empty is never signalled again, nor probed, also when its id lives again (reused).
+// A group a probe saw alive and a later one empty is never signalled again, nor probed, also when its id lives again
+// (reused).
 func TestShellGroupEmptyNeverSignalled(t *testing.T) {
 	t.Parallel()
 	for _, gone := range []error{syscall.ESRCH, syscall.EPERM} {
-		err := gone
+		var err error
 		g, sent := fakeGroup(&err)
+		if !g.Alive() {
+			t.Fatal("not alive")
+		}
+		err = gone
 		if g.Alive() {
 			t.Fatalf("%v: alive", gone)
 		}
 		err = nil
-		if g.Alive() || g.Terminate() {
+		if g.Alive() || g.Terminate() || g.Kill() {
 			t.Errorf("%v: the group came back", gone)
 		}
-		g.Kill()
-		if want := []syscall.Signal{0}; !slices.Equal(*sent, want) {
-			t.Errorf("%v: signals %v, want the first probe only", gone, *sent)
+		if want := []syscall.Signal{0, 0}; !slices.Equal(*sent, want) {
+			t.Errorf("%v: signals %v, want the two probes only", gone, *sent)
 		}
 	}
 }

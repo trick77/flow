@@ -1544,6 +1544,7 @@ type opts struct {
 	reportStopBound time.Duration
 	shellStopWait   time.Duration
 	shellKillGrace  time.Duration
+	shellTimeout    time.Duration
 	shellProbe      time.Duration
 	orphanPoll      time.Duration
 }
@@ -1608,6 +1609,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		DeliverTimeout: o.deliverTimeout, InterruptGrace: o.interruptGrace, ResyncTimeout: o.resyncTimeout,
 		JobListTimeout: o.jobListTimeout, ReportStopBound: o.reportStopBound, ShellStopWait: o.shellStopWait,
 		ShellKillGrace: o.shellKillGrace, ShellProbe: o.shellProbe, OrphanPoll: o.orphanPoll,
+		ShellTimeout: o.shellTimeout,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
@@ -10485,6 +10487,87 @@ func TestUserShellEndBeforeGraceNoKill(t *testing.T) {
 	time.Sleep(time.Second) // past the grace
 	if got, want := sentSignals(), []groupSignal{{74382, syscall.SIGTERM}}; !slices.Equal(got, want) {
 		t.Errorf("signals %v, want %v", got, want)
+	}
+}
+
+// A stop that comes before the command leads its process group finds none (ESRCH); the grace's SIGKILL goes out all
+// the same.
+func TestUserShellKillBeforeGroupExists(t *testing.T) {
+	setAlive(t, 74382, false)
+	r, _ := shellKillRig(t, opts{shellKillGrace: 100 * time.Millisecond}, func(*fakeServe) {})
+	waitFor(t, "SIGKILL", func() bool { return len(sentSignals()) == 2 })
+	want := []groupSignal{{74382, syscall.SIGTERM}, {74382, syscall.SIGKILL}}
+	if got := sentSignals(); !slices.Equal(got, want) {
+		t.Errorf("signals %v, want %v", got, want)
+	}
+	// That SIGKILL found no group either: nothing to warn of.
+	waitFor(t, "the debug line", func() bool { return strings.Contains(r.journal.String(), "process group already gone") })
+	if strings.Contains(r.journal.String(), "did not end on SIGTERM") {
+		t.Error("warned of a group that was gone")
+	}
+}
+
+// A stopped command that ends on SIGTERM while processes it started live on in its group: they get SIGKILL at its end
+// frame, not after a grace, and the row ends as any stopped one.
+func TestUserShellKillLeftovers(t *testing.T) {
+	setAlive(t, 74382, true)
+	_, killed := userShellFrames(t)
+	r, _ := shellKillRig(t, opts{shellKillGrace: time.Hour}, func(f *fakeServe) {
+		f.push(killedEnd(killed))
+		close(f.shellHold)
+	})
+	_, ends := userRows(t, r.waitKind(event.KindToolFinished, 1), userShellRun)
+	if len(ends) != 1 || ends[0].Status != event.ToolStatusInterrupted || ends[0].Detached {
+		t.Errorf("tool.finished %+v, want one interrupted", ends)
+	}
+	want := []groupSignal{{74382, syscall.SIGTERM}, {74382, syscall.SIGKILL}}
+	if got := sentSignals(); !slices.Equal(got, want) {
+		t.Errorf("signals %v, want %v", got, want)
+	}
+}
+
+// A command that times out after a stream break ends its row at once, but is followed until its end frame or the end
+// of its grace: without the end frame it gets its SIGKILL. Either way it is forgotten then: a stop waits for nothing
+// and signals nothing.
+func TestUserShellTimedOutUnseen(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		grace time.Duration
+		ends  bool
+	}{{"no end frame", 100 * time.Millisecond, false}, {"end frame", time.Hour, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			_, killed := userShellFrames(t)
+			f := newFake(t)
+			f.shellHold = make(chan struct{})
+			f.onShell = func(id, _ string) { pushStart(f, killed, id) }
+			resetSignals(t)
+			r := newRig(t, opts{serve: f, shellKillGrace: c.grace, shellTimeout: time.Second})
+			r.shellRun(userShellRun, "sleep 20; echo done")
+			r.waitKind(event.KindToolStarted, 1)
+			n := f.connectedCount()
+			f.closeStreams()
+			waitFor(t, "the stream again", func() bool { return f.connectedCount() > n })
+			_, ends := userRows(t, r.waitKind(event.KindToolFinished, 1), userShellRun)
+			if len(ends) != 1 || ends[0].Status != event.ToolStatusError {
+				t.Errorf("tool.finished %+v, want one error", ends)
+			}
+			want := []groupSignal{{74382, syscall.SIGTERM}}
+			if c.ends {
+				f.push(killedEnd(killed))
+			} else {
+				want = append(want, groupSignal{74382, syscall.SIGKILL})
+				waitFor(t, "SIGKILL", func() bool { return len(sentSignals()) == 2 })
+			}
+			if took := r.stop(); took > opencode.ShellStopWait/2 {
+				t.Errorf("stop took %s", took)
+			}
+			if got := sentSignals(); !slices.Equal(got, want) {
+				t.Errorf("signals %v, want %v", got, want)
+			}
+			if got := count(r.events(), event.KindToolFinished); got != 1 {
+				t.Errorf("%d tool.finished, want 1", got)
+			}
+		})
 	}
 }
 

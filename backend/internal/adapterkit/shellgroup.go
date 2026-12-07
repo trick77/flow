@@ -20,8 +20,10 @@ const (
 )
 
 // ShellGroup is the process group a user's command leads. It holds no goroutine and no timer: the adapter decides
-// when to probe and when the grace is over. Once a probe or a signal found the group gone it is never signalled again,
-// as its id may belong to another group by then. Not safe for concurrent use.
+// when to probe and when the grace is over. A group once seen alive (a probe or signal that succeeded) and then found
+// gone is never signalled again, as its id may belong to another group by then. One not seen alive yet may not exist
+// yet (its pid is known before the process leads its group): a gone answer then holds for that call only, and the next
+// signal is sent. Not safe for concurrent use.
 type ShellGroup struct {
 	PGID int
 	// EPERMAlive is what a probe or signal refused with EPERM (or failing any other way but ESRCH) says: the group
@@ -29,7 +31,8 @@ type ShellGroup struct {
 	EPERMAlive bool
 	// Signal signals the group pgid leads; nil is SignalGroup.
 	Signal func(pgid int, sig syscall.Signal) error
-	empty  bool
+	// seen: the group was alive once; empty: it was, and is gone.
+	seen, empty bool
 }
 
 // SignalGroup signals the process group pgid leads.
@@ -44,7 +47,7 @@ func (g *ShellGroup) Terminate() bool { return g.signal(syscall.SIGTERM) }
 // Kill sends SIGKILL, for what is left once the grace is over; false when the group was already gone.
 func (g *ShellGroup) Kill() bool { return g.signal(syscall.SIGKILL) }
 
-// signal signals the group and reports whether it was there; nothing is sent once a signal found it gone.
+// signal signals the group and reports whether it was there; nothing is sent once it was seen alive and then gone.
 func (g *ShellGroup) signal(sig syscall.Signal) bool {
 	if g.empty {
 		return false
@@ -54,8 +57,10 @@ func (g *ShellGroup) signal(sig syscall.Signal) bool {
 		send = SignalGroup
 	}
 	err := send(g.PGID, sig)
-	g.empty = err != nil && (errors.Is(err, syscall.ESRCH) || !g.EPERMAlive)
-	return !g.empty
+	alive := err == nil || g.EPERMAlive && !errors.Is(err, syscall.ESRCH)
+	g.empty = g.seen && !alive
+	g.seen = g.seen || alive
+	return alive
 }
 
 // UserShellStarted is the start of a user command's row: a bash row under the adapter's tool name, marked as the
