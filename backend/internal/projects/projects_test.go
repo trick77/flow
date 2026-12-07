@@ -415,7 +415,7 @@ func TestAPI_CreateProject_publishesBeforeSetup(t *testing.T) {
 	}
 }
 
-// A project without repositories is made and set up like any other.
+// A project without repositories is made like any other, but starts no setup.
 func TestAPI_CreateProject_noRepos(t *testing.T) {
 	for _, body := range []string{`{"name":"demo","repos":[]}`, `{"name":"demo"}`, `{"name":"demo","repos":null}`} {
 		var log []string
@@ -439,7 +439,7 @@ func TestAPI_CreateProject_noRepos(t *testing.T) {
 		if n := countRows(t, s, `SELECT count(*) FROM project_repos`); n != 0 {
 			t.Errorf("%s: %d repos", body, n)
 		}
-		if strings.Join(log, ",") != "project.updated,setup" {
+		if strings.Join(log, ",") != "project.updated" {
 			t.Errorf("%s: order %v", body, log)
 		}
 	}

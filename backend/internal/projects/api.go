@@ -319,7 +319,7 @@ func (a *API) checkRepo(ctx context.Context, raw, field string, dirs map[string]
 }
 
 // CreateProject implements httpapi.Projects: the project, its repositories with their default branches, and the
-// start of its sandbox's setup.
+// start of its setup in the sandbox when it has any.
 func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 	var in apitypes.ProjectCreate
 	if err := httpapi.Decode(r, &in); err != nil {
@@ -370,7 +370,10 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 	// The project's event goes out before its setup starts: a setup that fails at once would otherwise be followed by
 	// this event's older state.
 	a.publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, Project: &ap, ProjectID: ap.ID})
-	a.Sandboxes.SetupProject(p.ID)
+	// Without a repository there is nothing to clone or run: the sandbox is not brought up for it.
+	if len(repos) > 0 {
+		a.Sandboxes.SetupProject(p.ID)
+	}
 	httpapi.WriteJSON(w, http.StatusCreated, ap)
 }
 
