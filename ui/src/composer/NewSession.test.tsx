@@ -520,6 +520,36 @@ describe("NewSession", () => {
     expect(body).not.toHaveProperty("effort");
   });
 
+  it("switches plan and auto on Shift+Tab, never for a composition", async () => {
+    ownerDefault = "";
+    serve(composed());
+    const props = view();
+    const input = await box();
+    await screen.findByRole("button", { name: "Permission mode: Plan" });
+    expect(fireEvent.keyDown(input, { key: "Tab", shiftKey: true })).toBe(
+      false,
+    );
+    expect(
+      screen.getByRole("button", { name: "Permission mode: Auto" }),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
+    expect(
+      screen.getByRole("button", { name: "Permission mode: Plan" }),
+    ).toBeInTheDocument();
+    fireEvent.click(await modelButton("Opus 5.5"));
+    fireEvent.click(
+      within(screen.getByRole("menu")).getByRole("menuitemradio", {
+        name: new RegExp(en.common.agentOrchestrated),
+      }),
+    );
+    expect(fireEvent.keyDown(input, { key: "Tab", shiftKey: true })).toBe(true);
+    expect(fixedPlan()).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "Go" } });
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({ model: "orchestrated", mode: "plan" });
+  });
+
   it("starts an orchestrated session in plan after another mode was picked", async () => {
     ownerDefault = "";
     serve(composed());

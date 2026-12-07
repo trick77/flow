@@ -32,7 +32,14 @@ import "./composer.css";
 import { ComposerActions } from "./ComposerActions";
 import { contextMeter } from "./contextMeter";
 import { QueueBar, type Queued } from "./QueueBar";
-import { SessionPickers, type SettingsPatch } from "./SessionPickers";
+import { toggledMode } from "./catalog";
+import { modeKeys } from "./modes";
+import {
+  SessionPickers,
+  settingsBusy,
+  useSessionSettings,
+  type SettingsPatch,
+} from "./SessionPickers";
 
 const noTasks: readonly BackgroundTask[] = [];
 
@@ -168,6 +175,11 @@ export function Composer({
   // Whether the draft id was made for a shell command: a draft sent in the
   // other mode is another request, never a duplicate of it.
   const draftShell = useRef(false);
+  const settings = useSessionSettings(sessionId, onUpdated, (code) => {
+    if (code === null) clear(settingsSlot);
+    else
+      tell(settingsSlot, `${t("settingsFailed")} ${t(code, { ns: "errors" })}`);
+  });
   const [bashOn, setBashOn] = useState(false);
   // A waiting question ends bash mode: the answer is never a shell command,
   // and after it the composer sends messages again.
@@ -405,6 +417,26 @@ export function Composer({
       return;
     }
     if (
+      e.key === "Tab" &&
+      e.shiftKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey
+    ) {
+      // As in the Claude Code CLI: plan and auto back and forth. Nothing to
+      // switch to, the focus moves back as usual. A second press while the
+      // first switch is under way is dropped, never the focus moved.
+      const next =
+        provider && model && mode && mode in modeKeys && catalog
+          ? toggledMode(settings.pending.mode ?? mode, catalog.modes, modeCap)
+          : undefined;
+      if (next) {
+        e.preventDefault();
+        if (!settingsBusy(settings.pending)) settings.change({ mode: next });
+      }
+      return;
+    }
+    if (
       bash &&
       (e.key === "Escape" || (e.key === "Backspace" && text === ""))
     ) {
@@ -566,7 +598,6 @@ export function Composer({
       {provider && model && mode && (
         <div className="comp-under" {...drop.dropHandlers}>
           <SessionPickers
-            sessionId={sessionId}
             provider={provider}
             role={role}
             model={model}
@@ -575,15 +606,7 @@ export function Composer({
             modeCap={modeCap}
             catalog={catalog}
             turnRunning={running}
-            onUpdated={onUpdated}
-            onError={(code) => {
-              if (code === null) clear(settingsSlot);
-              else
-                tell(
-                  settingsSlot,
-                  `${t("settingsFailed")} ${t(code, { ns: "errors" })}`,
-                );
-            }}
+            settings={settings}
           />
         </div>
       )}

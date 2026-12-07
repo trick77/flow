@@ -8,7 +8,11 @@ import {
 
 import type { AgentCatalog } from "../api/types.gen";
 import { resources } from "../i18n/resources";
-import { SessionPickers } from "./SessionPickers";
+import {
+  SessionPickers,
+  useSessionSettings,
+  type SettingsPatch,
+} from "./SessionPickers";
 
 const en = resources.en;
 
@@ -55,11 +59,22 @@ describe("SessionPickers", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  function view(over: Partial<Parameters<typeof SessionPickers>[0]> = {}) {
+  type Props = Omit<Parameters<typeof SessionPickers>[0], "settings">;
+  function Pickers({
+    onUpdated,
+    onError,
+    ...rest
+  }: Props & {
+    onUpdated: (fields: SettingsPatch) => void;
+    onError: (code: string | null) => void;
+  }) {
+    const settings = useSessionSettings("s1", onUpdated, onError);
+    return <SessionPickers {...rest} settings={settings} />;
+  }
+  function view(over: Partial<Props> = {}) {
     const props = { onUpdated: vi.fn(), onError: vi.fn() };
     render(
-      <SessionPickers
-        sessionId="s1"
+      <Pickers
         provider="claude"
         model="claude-opus-5-5"
         mode="ask"
