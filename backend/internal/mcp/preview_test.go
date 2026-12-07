@@ -149,6 +149,99 @@ func TestPreviewDirsAndOwner(t *testing.T) {
 	}
 }
 
+// What lies in the session's directory outside every worktree has its path there as address; the session's directory
+// itself is its index.html.
+func TestPreviewSessionDir(t *testing.T) {
+	s, dir := previewServer(t, prodPreview)
+	for _, f := range []string{"index.html", "secret.html", "a b#1.html", "web-other/x.html",
+		"web-other/docs/index.html"} {
+		writeFile(t, filepath.Join(dir, f))
+	}
+	for p, want := range map[string]string{
+		"../secret.html":                  "secret.html",
+		filepath.Join(dir, "secret.html"): "secret.html",
+		"../a b#1.html":                   "a%20b%231.html",
+		"..":                              "index.html",
+		"../web-other/x.html":             "web-other/x.html",
+		"../web-other/docs":               "web-other/docs/",
+	} {
+		res := callWith(t, s, previewCall(`{"paths":[`+jsonString(p)+`]}`))
+		if res.IsError != nil || res.Content[0].Text != p+": https://flow-6f1d2a3b4c5d-0.preview.example.com/"+want {
+			t.Errorf("%s: %+v, want %q", p, res, want)
+		}
+	}
+
+	defer func(f func() int) { agentUID = f }(agentUID)
+	agentUID = func() int { return os.Geteuid() + 1 }
+	for _, p := range []string{"../secret.html", "..", "../web-other/docs"} {
+		res := callWith(t, s, previewCall(`{"paths":["`+p+`"]}`))
+		if res.IsError == nil || res.Content[0].Text !=
+			"`"+dir+"` is not a directory of the agent; files in it are not served." {
+			t.Errorf("%s: %+v", p, res)
+		}
+	}
+}
+
+// flowd serves nothing of a session directory that is a link.
+func TestPreviewLinkedSessionDir(t *testing.T) {
+	s, dir := previewServer(t, prodPreview)
+	writeFile(t, filepath.Join(dir, "page.html"))
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	spec := filepath.Join(t.TempDir(), "spec.json")
+	if err := os.WriteFile(spec, []byte(`{"dir":`+jsonString(link)+`}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.specFile = func(string) string { return spec }
+	res := callWith(t, s, previewCall(`{"paths":["page.html"]}`))
+	if res.IsError == nil || res.Content[0].Text !=
+		"`"+link+"` is not a directory of the agent; files in it are not served." {
+		t.Errorf("%+v", res)
+	}
+}
+
+// The preview answers /__flow/ticket itself; below a worktree's name the same path is a file.
+func TestPreviewReservedName(t *testing.T) {
+	s, dir := previewServer(t, prodPreview)
+	for _, d := range []string{dir, filepath.Join(dir, "web")} {
+		if err := os.Mkdir(filepath.Join(d, "__flow"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(d, "__flow", "ticket"))
+		writeFile(t, filepath.Join(d, "__flow", "x.html"))
+	}
+	for _, name := range []string{"ticket", "x.html"} {
+		res := callWith(t, s, previewCall(`{"paths":["../__flow/`+name+`"]}`))
+		if res.IsError == nil || res.Content[0].Text != "`"+filepath.Join(dir, "__flow", name)+
+			"`: the name __flow is taken by the preview itself; put the file elsewhere." {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+	res := callWith(t, s, previewCall(`{"paths":["__flow/x.html"]}`))
+	if res.IsError != nil || res.Content[0].Text !=
+		"__flow/x.html: https://flow-6f1d2a3b4c5d-0.preview.example.com/web/__flow/x.html" {
+		t.Errorf("%+v", res)
+	}
+}
+
+// A session without a repository has no worktree and works in its directory.
+func TestPreviewNoWorktrees(t *testing.T) {
+	s, dir := previewServer(t, prodPreview)
+	writeFile(t, filepath.Join(dir, "page.html"))
+	spec := filepath.Join(t.TempDir(), "spec.json")
+	if err := os.WriteFile(spec, []byte(`{"dir":`+jsonString(dir)+`,"cwd":`+jsonString(dir)+`}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.specFile = func(string) string { return spec }
+	res := callWith(t, s, previewCall(`{"paths":["page.html"]}`))
+	if res.IsError != nil || res.Content[0].Text !=
+		"page.html: https://flow-6f1d2a3b4c5d-0.preview.example.com/page.html" {
+		t.Errorf("%+v", res)
+	}
+}
+
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
@@ -156,43 +249,123 @@ func jsonString(s string) string {
 
 func TestPreviewErrors(t *testing.T) {
 	s, dir := previewServer(t, prodPreview)
-	writeFile(t, filepath.Join(dir, "web-other", "x.html"))
+	out := filepath.Join(filepath.Dir(dir), "out.html")
+	writeFile(t, out)
+	for _, d := range []string{dir, filepath.Join(dir, "web")} {
+		if err := os.Symlink(out, filepath.Join(d, "link.html")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(d, ".git"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(d, ".git", "config"))
+		if err := os.Symlink(filepath.Join(d, ".git"), filepath.Join(d, "gitlink")); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(filepath.Join(d, "fifo"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, sub := range []string{"outindex", "gitindex"} {
+			if err := os.Mkdir(filepath.Join(d, sub), 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(out, filepath.Join(d, "outindex", "index.html")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../.git/config", filepath.Join(d, "gitindex", "index.html")); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(d, "page.html"))
+		if err := os.Symlink(filepath.Join(d, "page.html"), filepath.Join(d, "abslink.html")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	writeFile(t, filepath.Join(dir, "secret.html"))
-	if err := os.Symlink(filepath.Join(dir, "secret.html"), filepath.Join(dir, "web", "link.html")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "web", ".git"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(dir, "web", ".git", "config"))
-	if err := os.Symlink(filepath.Join(dir, "web", ".git"), filepath.Join(dir, "web", "gitlink")); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mkfifo(filepath.Join(dir, "web", "fifo"), 0o600); err != nil {
+	if err := os.Symlink("../secret.html", filepath.Join(dir, "web", "up.html")); err != nil {
 		t.Fatal(err)
 	}
 	for args, want := range map[string]string{
-		`{}`:                                "Give a `port`",
-		`{"paths":[]}`:                      "Give a `port`",
-		`{"port":"x"}`:                      "`port` is an integer, `paths` an array of strings",
-		`{"paths":"index.html"}`:            "`port` is an integer, `paths` an array of strings",
-		`{"paths":[".git/config"]}`:         "files under .git are not served",
-		`{"paths":["gitlink/config"]}`:      "files under .git are not served",
-		`{"port":0}`:                        "1 to 65535",
-		`{"port":70000}`:                    "1 to 65535",
-		`{"port":80.5}`:                     "1 to 65535",
-		`{"paths":["../secret.html"]}`:      "outside the session's worktrees",
-		`{"paths":["../web-other/x.html"]}`: "outside the session's worktrees",
-		`{"paths":["/etc/hosts"]}`:          "outside the session's worktrees",
-		`{"paths":["link.html"]}`:           "outside the session's worktrees",
-		`{"paths":["."]}`:                   "directory without an index.html",
-		`{"paths":["missing.html"]}`:        "is not a file",
-		`{"paths":["docs"]}`:                "directory without an index.html",
-		`{"paths":["fifo"]}`:                "is not a file",
+		`{}`:                              "Give a `port`",
+		`{"paths":[]}`:                    "Give a `port`",
+		`{"port":"x"}`:                    "`port` is an integer, `paths` an array of strings",
+		`{"paths":"index.html"}`:          "`port` is an integer, `paths` an array of strings",
+		`{"paths":[".git/config"]}`:       "files under .git are not served",
+		`{"paths":["gitlink/config"]}`:    "files under .git are not served",
+		`{"port":0}`:                      "1 to 65535",
+		`{"port":70000}`:                  "1 to 65535",
+		`{"port":80.5}`:                   "1 to 65535",
+		`{"paths":["/etc/hosts"]}`:        "outside the session's directory",
+		`{"paths":["../../out.html"]}`:    "outside the session's directory",
+		`{"paths":["link.html"]}`:         "link.html` is a link out of its worktree; give the file it points to.",
+		`{"paths":["up.html"]}`:           "up.html` is a link out of its worktree; give the file it points to.",
+		`{"paths":["outindex"]}`:          "outindex/index.html` is a link out of its worktree",
+		`{"paths":["../outindex"]}`:       "outindex/index.html` is outside the session's directory",
+		`{"paths":["gitindex"]}`:          "files under .git are not served",
+		`{"paths":["../gitindex"]}`:       "files under .git are not served",
+		`{"paths":["abslink.html"]}`:      "through a link that is not served",
+		`{"paths":["../abslink.html"]}`:   "through a link that is not served",
+		`{"paths":["../link.html"]}`:      "outside the session's directory",
+		`{"paths":["../.git/config"]}`:    "files under .git are not served",
+		`{"paths":["../gitlink/config"]}`: "files under .git are not served",
+		`{"paths":[".."]}`:                "directory without an index.html",
+		`{"paths":["../web-other"]}`:      "directory without an index.html",
+		`{"paths":["../missing.html"]}`:   "is not a file",
+		`{"paths":["../fifo"]}`:           "is not a file",
+		`{"paths":["."]}`:                 "directory without an index.html",
+		`{"paths":["missing.html"]}`:      "is not a file",
+		`{"paths":["docs"]}`:              "directory without an index.html",
+		`{"paths":["fifo"]}`:              "is not a file",
 	} {
 		res := callWith(t, s, previewCall(args))
 		if res.IsError == nil || !strings.Contains(res.Content[0].Text, want) {
 			t.Errorf("%s: %+v, want %q", args, res, want)
+		}
+	}
+}
+
+// flowd serves nothing of a worktree whose directory is a link, even one to a directory of the session.
+func TestPreviewLinkedWorktree(t *testing.T) {
+	s, dir := previewServer(t, prodPreview)
+	api := filepath.Join(dir, "api")
+	if err := os.Rename(api, filepath.Join(dir, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("moved", api); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "moved", "x.html"))
+	res := callWith(t, s, previewCall(`{"paths":["../api/x.html"]}`))
+	if res.IsError == nil || res.Content[0].Text !=
+		"`"+api+"` is a link, not the worktree; give the file's real path." {
+		t.Errorf("%+v", res)
+	}
+}
+
+// A session that works in another session's directory has no files of its own to preview there.
+func TestPreviewOtherSession(t *testing.T) {
+	s, other := previewServer(t, prodPreview)
+	cwd := filepath.Join(other, "web")
+	abs, beside := filepath.Join(cwd, "page.html"), filepath.Join(other, "report.html")
+	writeFile(t, abs)
+	writeFile(t, beside)
+	spec := filepath.Join(t.TempDir(), "spec.json")
+	if err := os.WriteFile(spec, []byte(`{"dir":`+jsonString(t.TempDir())+`,"cwd":`+jsonString(cwd)+`}`),
+		0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.specFile = func(string) string { return spec }
+	const belongs = "` belongs to the session this one works in; previews of it open from that session."
+	for p, want := range map[string]string{
+		"page.html":      "`" + abs + belongs,
+		abs:              "`" + abs + belongs,
+		"../report.html": "`" + beside + belongs,
+		beside:           "`" + beside + belongs,
+		"/etc/hosts":     "`/etc/hosts` is outside the session's directory.",
+	} {
+		res := callWith(t, s, previewCall(`{"paths":[`+jsonString(p)+`]}`))
+		if res.IsError == nil || res.Content[0].Text != want {
+			t.Errorf("%s: %+v, want %q", p, res, want)
 		}
 	}
 }
@@ -246,7 +419,7 @@ func TestPreviewSession(t *testing.T) {
 		t.Errorf("no working directory: %+v", res)
 	}
 	if res := callWith(t, s, previewCall(`{"paths":["/a.html"]}`)); !strings.Contains(res.Content[0].Text,
-		"outside") {
+		"outside the session's directory") {
 		t.Errorf("no worktree: %+v", res)
 	}
 }
