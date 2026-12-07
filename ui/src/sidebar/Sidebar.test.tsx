@@ -989,8 +989,9 @@ describe("Sidebar", () => {
     const none = line(/Without branch/);
     expect(none).toHaveClass("nobranch");
     expect(none.querySelector("svg")).toBeNull();
-    expect(none.firstElementChild).toHaveClass("s-repos");
-    expect(none).toHaveTextContent("1 started session");
+    // The first child, which the CSS hides on this line.
+    expect(none.firstElementChild).toHaveClass("s-sep");
+    expect(none.lastElementChild).toHaveTextContent(/^1 started session$/);
     const withBranch = line(/With branch/);
     expect(withBranch).not.toHaveClass("nobranch");
     expect(withBranch.querySelector("svg")).not.toBeNull();
@@ -998,6 +999,10 @@ describe("Sidebar", () => {
     expect(withBranch.lastElementChild).toHaveTextContent(
       /^1 started session$/,
     );
+    const sep = withBranch.lastElementChild?.previousElementSibling;
+    expect(sep).toHaveClass("s-sep");
+    expect(sep).toHaveTextContent(en.metaSeparator);
+    expect(sep).toHaveAttribute("aria-hidden", "true");
   });
 
   it("drops the branch line of a settled row, its counts beside the project", () => {

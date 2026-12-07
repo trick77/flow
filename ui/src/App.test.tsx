@@ -469,7 +469,46 @@ describe("App", () => {
     expect(screen.queryByText(startQuestion("Scratch"))).toBeNull();
   });
 
-  it("makes no scratch project while a start runs", async () => {
+  it("keeps a project picked while a scratch project is made", async () => {
+    window.localStorage.clear();
+    let answer = () => {};
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    serve({
+      sessions: [summary({})],
+      projects: [project, { ...project, id: "p2", name: "ovh-restock" }],
+      calls: [],
+      extra: (url, init) =>
+        url === "/api/projects" && init?.method === "POST"
+          ? gate.then(
+              () =>
+                new Response(
+                  JSON.stringify({ ...project, id: "p3", name: "Scratch" }),
+                  { status: 201 },
+                ),
+            )
+          : undefined,
+    });
+    render(<App EventSource={FakeEventSource} />);
+    await doneStream();
+    // New session shows already: the pick below changes the project alone.
+    const open = newSessionIn("scener");
+    expect(await screen.findByText(startQuestion("scener"))).toBeVisible();
+    fireEvent.click(open);
+    fireEvent.click(screen.getByText(en.sidebar.launcherScratch));
+    newSessionIn("ovh-restock");
+    await act(async () => answer());
+    // Listed: the launcher offers it.
+    fireEvent.click(open);
+    expect(
+      await within(
+        screen.getByRole("dialog", { name: en.sidebar.launcherLabel }),
+      ).findByTitle("Scratch"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(startQuestion("ovh-restock"))).toBeVisible();
+    expect(screen.queryByText(startQuestion("Scratch"))).toBeNull();
+  });
+
+  it("says a start runs instead of making a scratch project", async () => {
     window.localStorage.clear();
     let open!: () => void;
     const server: Server = {
@@ -505,6 +544,7 @@ describe("App", () => {
     scratch();
     await act(async () => {});
     expect(made).toBe(0);
+    expect(notice(en.sidebar.scratchWhileStarting)).not.toHaveClass("is-error");
     // The start over, it makes one again.
     await act(async () => open());
     await screen.findByRole("heading", { level: 2, name: "Go" });

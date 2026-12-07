@@ -428,23 +428,34 @@ function SessionRow({
   // when there is none.
   const hasMeta =
     multiRepo || childCount > 0 || scheduled || session.backgroundTasks > 0;
+  const separator = (
+    <span className="s-sep" aria-hidden="true">
+      {t("metaSeparator")}
+    </span>
+  );
   const meta = (
     <>
       {multiRepo && (
-        <span className="s-repos">
-          {t("repoCount", {
-            count: session.repos.length,
-            n: formatNumber(session.repos.length),
-          })}
-        </span>
+        <>
+          {separator}
+          <span className="s-repos">
+            {t("repoCount", {
+              count: session.repos.length,
+              n: formatNumber(session.repos.length),
+            })}
+          </span>
+        </>
       )}
       {childCount > 0 && (
-        <span className="s-repos">
-          {t("childCount", {
-            count: childCount,
-            n: formatNumber(childCount),
-          })}
-        </span>
+        <>
+          {separator}
+          <span className="s-repos">
+            {t("childCount", {
+              count: childCount,
+              n: formatNumber(childCount),
+            })}
+          </span>
+        </>
       )}
       {scheduled && (
         <span
