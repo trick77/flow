@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -246,7 +247,13 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	root, err := os.MkdirTemp("", "sv") // unix socket paths are short
+	// macOS: $TMPDIR is /var/folders/…, a symlink into /private and long. git names worktrees by their resolved
+	// path, and a unix socket path holds 103 bytes: the rig sits in /private/tmp there.
+	tmp := ""
+	if runtime.GOOS == "darwin" {
+		tmp = "/private/tmp"
+	}
+	root, err := os.MkdirTemp(tmp, "sv") // unix socket paths are short
 	if err != nil {
 		t.Fatal(err)
 	}
