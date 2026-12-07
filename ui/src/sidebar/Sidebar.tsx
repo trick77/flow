@@ -246,8 +246,10 @@ function RenameDialog({
   // seed is the title the field started from (at open, or re-seeded).
   const [seed, setSeed] = useState(title);
   const [draft, setDraft] = useState(title);
-  // pressedScrim: a press that began on the scrim.
+  // pressedScrim, releasedScrim: a press that began, a release that ended
+  // on the scrim.
   const pressedScrim = useRef(false);
+  const releasedScrim = useRef(false);
   if (title !== seed && draft === seed) {
     setSeed(title);
     setDraft(title);
@@ -266,16 +268,30 @@ function RenameDialog({
   return createPortal(
     <div
       className="rn-scrim"
+      onMouseDown={(e) => {
+        // The press must not take focus out of the dialog: its keys live on
+        // the form.
+        if (e.target === e.currentTarget) e.preventDefault();
+      }}
       onPointerDown={(e) => {
         pressedScrim.current = e.target === e.currentTarget;
+      }}
+      onPointerUp={(e) => {
+        releasedScrim.current = e.target === e.currentTarget;
       }}
       onClick={(e) => {
         // On the click, not the press: closed on pointerdown the scrim is
         // gone before the tap's click, which then lands on the row behind
-        // it. Only a press that began here: a selection dragged out of the
-        // field must not close it.
-        const close = e.target === e.currentTarget && pressedScrim.current;
+        // it. Only a press that began and a release that ended here: a
+        // selection dragged out of the field, or a press released over Save
+        // (its click then targets the scrim, their common ancestor), must
+        // not close it.
+        const close =
+          e.target === e.currentTarget &&
+          pressedScrim.current &&
+          releasedScrim.current;
         pressedScrim.current = false;
+        releasedScrim.current = false;
         if (close) onClose();
       }}
     >

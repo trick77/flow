@@ -1157,19 +1157,37 @@ describe("Sidebar", () => {
       sessions: [s({ id: "o", title: "Old title" })],
       ...handlers,
     });
+    const button = within(wrapOf(/Old title/)).getByRole("button", {
+      name: en.rowActions,
+    });
     fireEvent.click(item(wrapOf(/Old title/), en.rename));
     const dialog = screen.getByRole("dialog", { name: en.renameTitle });
     const scrim = dialog.parentElement as HTMLElement;
     const field = screen.getByRole("textbox", { name: en.renameLabel });
+    // A press on the scrim keeps focus in the dialog, one on the field not
+    // held back.
+    expect(fireEvent.mouseDown(scrim)).toBe(false);
+    expect(fireEvent.mouseDown(field)).toBe(true);
     // A selection dragged out of the field and released on the scrim.
     fireEvent.pointerDown(field);
+    fireEvent.pointerUp(scrim);
+    fireEvent.click(scrim);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    // A press on the scrim released over the dialog.
+    fireEvent.pointerDown(scrim);
+    fireEvent.pointerUp(field);
+    fireEvent.click(scrim);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    // The click reset both: a click alone closes nothing.
     fireEvent.click(scrim);
     expect(screen.getByRole("dialog")).toBeTruthy();
     // A press alone closes nothing.
     fireEvent.pointerDown(scrim);
     expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.pointerUp(scrim);
     fireEvent.click(scrim);
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveFocus();
     expect(handlers.onRename).not.toHaveBeenCalled();
   });
 
