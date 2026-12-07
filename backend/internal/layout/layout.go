@@ -301,8 +301,8 @@ func ProjectWork(projectDir string) string { return path.Join(Work, projectDir) 
 // SessionsRoot holds a project's session directories: SessionsRoot/<name>/<repo>.
 func SessionsRoot(projectDir string) string { return path.Join(ProjectWork(projectDir), ".sessions") }
 
-// SessionDir holds one sibling worktree per repository; it is the agent's working directory when there are several
-// (host.Spec.Cwd says which).
+// SessionDir holds one sibling worktree per repository; it is the agent's working directory when there are several or
+// none (host.Spec.Cwd says which).
 func SessionDir(projectDir, name string) string { return path.Join(SessionsRoot(projectDir), name) }
 
 // Worktree is a repository's worktree in a session.

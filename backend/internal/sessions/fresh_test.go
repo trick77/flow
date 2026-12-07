@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -132,10 +133,15 @@ func TestCloseLostTurns_clearsWorktreesUnsure(t *testing.T) {
 	}
 }
 
-// A session without worktrees needs no fresh fetch: every start of it is a resume, its first one included.
-func TestResumes_noWorktrees(t *testing.T) {
+// A session without worktrees starts, first and later, without ProjectReady: its project's failed setup does not
+// refuse it.
+func TestProjectReady_notWithoutWorktrees(t *testing.T) {
 	r := newRig(t)
-	resumes := recordResumes(r.svc)
+	var calls atomic.Int32
+	r.svc.ProjectReady = func(context.Context, flowdproto.API, string, bool) error {
+		calls.Add(1)
+		return apitypes.Fail(apitypes.ErrorCodeProjectSetupFailed, "setup.sh exited 1")
+	}
 	ctx := t.Context()
 	w := create(t, r, `{"projectId":"p1","repoIds":[],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
 	if w.Code != http.StatusCreated {
@@ -144,23 +150,35 @@ func TestResumes_noWorktrees(t *testing.T) {
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
-	if !r.svc.resumes(ctx, id) {
-		t.Error("no resume before the first turn")
-	}
-	if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{Status: "idle", LastSeq: 5}); err != nil {
-		t.Fatal(err)
-	}
-	if !r.svc.resumes(ctx, id) {
-		t.Error("no resume after the first turn")
-	}
 	if err := r.sb.api.StopSession(ctx, id, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.svc.Host(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if got := resumes(); !slices.Equal(got, []bool{true, true}) {
-		t.Errorf("resume flags %v, want [true true]", got)
+	if n := calls.Load(); n != 0 {
+		t.Errorf("ProjectReady called %d times", n)
+	}
+	// The project does refuse a session with one of its repositories.
+	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	if w.Code == http.StatusCreated || !strings.Contains(w.Body.String(), string(apitypes.ErrorCodeProjectSetupFailed)) {
+		t.Fatalf("create with a repository: %d %s", w.Code, w.Body)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("ProjectReady called %d times for a session with a repository, want 1", n)
+	}
+}
+
+// Worktrees that cannot be read count as some: ProjectReady is asked, for a first start.
+func TestProjectReady_unreadableWorktrees(t *testing.T) {
+	r := newRig(t)
+	resumes := recordResumes(r.svc)
+	r.svc.Store = worktreesFail{r.svc.Store}
+	if _, _, err := r.svc.beforeHost(t.Context(), r.sb.api, Session{ID: "s1", ProjectID: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := resumes(); !slices.Equal(got, []bool{false}) {
+		t.Errorf("resume flags %v, want [false]", got)
 	}
 }
 
