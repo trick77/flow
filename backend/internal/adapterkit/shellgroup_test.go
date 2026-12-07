@@ -83,17 +83,36 @@ func TestShellGroupTerminateThenKill(t *testing.T) {
 	}
 }
 
-// A stop that meets a group already gone says so; one refused (EPERM) does not.
+// A stop that meets a group already gone says so, and no signal follows it, also when the id lives again (reused). One
+// refused (EPERM) goes by EPERMAlive.
 func TestShellGroupTerminateGone(t *testing.T) {
 	t.Parallel()
-	var err error = syscall.ESRCH
-	g, _ := fakeGroup(&err)
-	if g.Terminate() {
-		t.Error("a gone group was terminated")
-	}
-	err = syscall.EPERM
-	if !g.Terminate() {
-		t.Error("a refused SIGTERM says the group is gone")
+	for _, c := range []struct {
+		err              error
+		epermAlive, want bool
+	}{
+		{syscall.ESRCH, true, false},
+		{syscall.ESRCH, false, false},
+		{syscall.EPERM, true, true},
+		{syscall.EPERM, false, false},
+	} {
+		err := c.err
+		g, sent := fakeGroup(&err)
+		g.EPERMAlive = c.epermAlive
+		if got := g.Terminate(); got != c.want {
+			t.Errorf("%v with EPERMAlive %t: terminated %t, want %t", c.err, c.epermAlive, got, c.want)
+		}
+		err = nil
+		if got := g.Kill(); got != c.want {
+			t.Errorf("%v with EPERMAlive %t: killed %t, want %t", c.err, c.epermAlive, got, c.want)
+		}
+		want := []syscall.Signal{syscall.SIGTERM}
+		if c.want {
+			want = append(want, syscall.SIGKILL)
+		}
+		if !slices.Equal(*sent, want) {
+			t.Errorf("%v with EPERMAlive %t: signals %v, want %v", c.err, c.epermAlive, *sent, want)
+		}
 	}
 }
 

@@ -4292,6 +4292,8 @@ func (r *run) shellGroup(shellID string, data json.RawMessage) *adapterkit.Shell
 		gone := errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM)
 		switch {
 		case err == nil:
+		case !gone && sig == 0:
+			r.a.cfg.Log.Warn("opencode shell process group not probed", "shell", shellID, "pid", pgid, "err", err)
 		case !gone:
 			r.a.cfg.Log.Warn("opencode shell command not signalled", "shell", shellID, "pid", pgid, "sig", sig,
 				"err", err)

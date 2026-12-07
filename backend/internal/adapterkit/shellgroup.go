@@ -20,11 +20,12 @@ const (
 )
 
 // ShellGroup is the process group a user's command leads. It holds no goroutine and no timer: the adapter decides
-// when to probe and when the grace is over. Once a probe found the group empty it is never signalled again, as its id
-// may belong to another group by then. Not safe for concurrent use.
+// when to probe and when the grace is over. Once a probe or a signal found the group gone it is never signalled again,
+// as its id may belong to another group by then. Not safe for concurrent use.
 type ShellGroup struct {
 	PGID int
-	// EPERMAlive is what a probe refused with EPERM (or failing any other way but ESRCH) says: the group lives, or not.
+	// EPERMAlive is what a probe or signal refused with EPERM (or failing any other way but ESRCH) says: the group
+	// lives, or it is gone.
 	EPERMAlive bool
 	// Signal signals the group pgid leads; nil is SignalGroup.
 	Signal func(pgid int, sig syscall.Signal) error
@@ -35,28 +36,26 @@ type ShellGroup struct {
 func SignalGroup(pgid int, sig syscall.Signal) error { return syscall.Kill(-pgid, sig) }
 
 // Alive probes the group: whether any process of it still exists.
-func (g *ShellGroup) Alive() bool {
-	err := g.signal(0)
-	g.empty = err != nil && (errors.Is(err, syscall.ESRCH) || !g.EPERMAlive)
-	return !g.empty
-}
+func (g *ShellGroup) Alive() bool { return g.signal(0) }
 
 // Terminate sends SIGTERM; false when the group was already gone, so the stop ends nothing.
-func (g *ShellGroup) Terminate() bool { return !errors.Is(g.signal(syscall.SIGTERM), syscall.ESRCH) }
+func (g *ShellGroup) Terminate() bool { return g.signal(syscall.SIGTERM) }
 
-// Kill sends SIGKILL, for what is left once the grace is over. The last signal: nothing follows that its error would
-// change.
-func (g *ShellGroup) Kill() { _ = g.signal(syscall.SIGKILL) }
+// Kill sends SIGKILL, for what is left once the grace is over; false when the group was already gone.
+func (g *ShellGroup) Kill() bool { return g.signal(syscall.SIGKILL) }
 
-// signal signals the group, unless a probe found it empty: then nothing is sent, and it is gone (ESRCH).
-func (g *ShellGroup) signal(sig syscall.Signal) error {
+// signal signals the group and reports whether it was there; nothing is sent once a signal found it gone.
+func (g *ShellGroup) signal(sig syscall.Signal) bool {
 	if g.empty {
-		return syscall.ESRCH
+		return false
 	}
-	if g.Signal != nil {
-		return g.Signal(g.PGID, sig)
+	send := g.Signal
+	if send == nil {
+		send = SignalGroup
 	}
-	return SignalGroup(g.PGID, sig)
+	err := send(g.PGID, sig)
+	g.empty = err != nil && (errors.Is(err, syscall.ESRCH) || !g.EPERMAlive)
+	return !g.empty
 }
 
 // UserShellStarted is the start of a user command's row: a bash row under the adapter's tool name, marked as the
