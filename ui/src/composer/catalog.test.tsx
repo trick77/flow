@@ -388,6 +388,28 @@ describe("agent catalog", () => {
         .id,
     ).toBe("opus");
 
+    // A role's own provider names its model, whoever else lists the id.
+    expect(
+      compositionModels(
+        {
+          ...composed,
+          providers: [
+            ...composed.providers,
+            {
+              ...withSonnet,
+              provider: "opencode",
+              models: [{ id: "sonnet", label: "Sonnet via OpenCode" }],
+            },
+          ],
+        },
+        {
+          ...orchestrated,
+          subagents: [
+            { name: "implementer", provider: "opencode", model: "sonnet" },
+          ],
+        },
+      ),
+    ).toEqual(["Opus", "Sonnet via OpenCode"]);
     // Its models' labels, orchestrator first, each once.
     expect(compositionModels(composed, orchestrated)).toEqual([
       "Opus",

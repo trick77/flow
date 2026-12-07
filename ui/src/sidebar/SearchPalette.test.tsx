@@ -100,14 +100,22 @@ describe("SearchPalette", () => {
     expect(within(opts[1]).getByText("Approval")).toBeInTheDocument();
   });
 
-  it("marks an orchestrated session OR, a standard one by its agent", () => {
+  it("marks an orchestrated session by its composition, a standard one by its agent", () => {
     palette({
       sessions: [
-        s("o", "Lead", "2026-11-27T10:00:00Z", { role: "orchestrator" }),
+        s("o", "Lead", "2026-11-27T10:00:00Z", {
+          role: "orchestrator",
+          composition: "orchestrated-opencode",
+        }),
         s("w", "Worker", "2026-11-26T10:00:00Z", { role: "standard" }),
+        s("c", "Chief", "2026-11-25T10:00:00Z", {
+          role: "orchestrator",
+          composition: "orchestrated",
+        }),
       ],
     });
-    const [lead, worker] = options();
+    const [lead, worker, chief] = options();
+    expect(chief.querySelector(".prov-or")).toHaveTextContent(/^CC/);
     expect(within(lead).getByText("OR")).toHaveAttribute("aria-hidden", "true");
     expect(within(lead).getByTitle("Orchestrated")).toHaveClass("prov-or");
     expect(lead).toHaveAccessibleName(expect.stringContaining("Orchestrated"));

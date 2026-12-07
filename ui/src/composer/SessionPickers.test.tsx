@@ -510,7 +510,11 @@ describe("SessionPickers", () => {
     fetchMock.mockResolvedValueOnce(
       json(200, { summary: { model: "claude-opus-5-5", mode: "auto" } }),
     );
-    const props = view({ catalog: withEfforts, role: "orchestrator" });
+    const props = view({
+      catalog: withEfforts,
+      role: "orchestrator",
+      composition: "orchestrated-opencode",
+    });
     expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
     const model = screen.getByRole("img", {
@@ -529,6 +533,19 @@ describe("SessionPickers", () => {
       expect(props.onUpdated).toHaveBeenCalledWith({ mode: "auto" }),
     );
   });
+
+  it.each(["orchestrated", undefined])(
+    "names the Claude mode of an orchestrated session (composition %s)",
+    (composition) => {
+      view({ catalog: withEfforts, role: "orchestrator", composition });
+      const name = en.common.agentOrchestratedClaude;
+      const model = screen.getByRole("img", {
+        name: `Model: Claude Code, ${name}`,
+      });
+      expect(model.querySelector(".prov-or")).toHaveTextContent(/^CC/);
+      expect(model.textContent).toContain(name);
+    },
+  );
 
   it("offers model and effort to a standard session", () => {
     view({ catalog: withEfforts, role: "standard" });

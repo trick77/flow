@@ -11,7 +11,11 @@ import type {
   SessionRole,
   SessionUpdate,
 } from "../api/types.gen";
-import { AgentPill, useAgentName } from "../shell/AgentPill";
+import {
+  AgentPill,
+  useAgentName,
+  useCompositionName,
+} from "../shell/AgentPill";
 import { Icon } from "../shell/Icon";
 import { aboveCap, efforts, hasOwnEfforts, modelLabel } from "./catalog";
 import { effortKeys, modeHintKey, modeKeys } from "./modes";
@@ -76,10 +80,12 @@ export function settingsBusy(pending: SettingsPatch): boolean {
 // picked while one runs, they apply to the next, and the menu says so.
 // Without a catalog they are a read-only display (no effort then).
 // An orchestrated session's model and effort are fixed by its role: the
-// model shows read-only as "Orchestrated", no effort, the mode still changes.
+// model shows read-only as its composition's name, no effort, the mode still
+// changes.
 export function SessionPickers({
   provider,
   role,
+  composition,
   model,
   effort = "default",
   mode,
@@ -90,6 +96,7 @@ export function SessionPickers({
 }: {
   provider: Provider;
   role?: SessionRole;
+  composition?: string;
   model: string;
   // Absent: the agent's own (a session from before efforts).
   effort?: Effort;
@@ -149,7 +156,7 @@ export function SessionPickers({
   // The effort is a section of the model's menu; only next to a read-only
   // model is it a picker of its own.
   const effortInModel = withEffort && modelOptions.length > 0;
-  const orchestratedName = t("agentOrchestrated", { ns: "common" });
+  const orchestratedName = useCompositionName()(composition);
 
   return (
     <>
@@ -163,7 +170,11 @@ export function SessionPickers({
           })}
         >
           <span aria-hidden="true">
-            <AgentPill provider={provider} role={role} />
+            <AgentPill
+              provider={provider}
+              role={role}
+              composition={composition}
+            />
             <span>{orchestratedName}</span>
           </span>
         </span>

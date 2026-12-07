@@ -20,7 +20,12 @@ import type {
   Session,
 } from "../api/types.gen";
 import { clear, show, useOwnedSlots } from "../notify";
-import { AgentPill, useAgentName } from "../shell/AgentPill";
+import {
+  AgentPill,
+  ORCHESTRATED_OPENCODE,
+  useAgentName,
+  useCompositionName,
+} from "../shell/AgentPill";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
 import { Icon } from "../shell/Icon";
@@ -119,7 +124,7 @@ export function NewSession({
 }) {
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
-  const orchestratedName = t("agentOrchestrated", { ns: "common" });
+  const compositionName = useCompositionName();
   const [catalogState, retry] = useCatalog(true);
   const profile = useStartProfile(hidden, profileRev);
   const noIdentity = profile.identityMissing;
@@ -488,10 +493,13 @@ export function NewSession({
       })),
       ...(p.compositions ?? []).map((c) => ({
         value: choiceKey(p.provider, c.id),
-        label: orchestratedName,
+        label: compositionName(c.id),
         description: c.available
           ? compositionModels(catalog, c).join(", ")
-          : unavailable,
+          : // With Claude there, only OpenCode's key can be missing.
+            p.available && c.id === ORCHESTRATED_OPENCODE
+            ? t("agentNoKey")
+            : unavailable,
         disabled: !p.available || !c.available,
         group,
       })),
@@ -518,7 +526,9 @@ export function NewSession({
   const modelName = choice
     ? t("modelOf", {
         agent: agentName(choice.provider.provider),
-        model: composition ? orchestratedName : choice.model.label,
+        model: composition
+          ? compositionName(composition.id)
+          : choice.model.label,
       })
     : "";
   const authOptions: PickerOption<ClaudeAuth>[] = auths
@@ -705,8 +715,9 @@ export function NewSession({
                 <AgentPill
                   provider={choice.provider.provider}
                   role="orchestrator"
+                  composition={composition.id}
                 />
-                <span>{orchestratedName}</span>
+                <span>{compositionName(composition.id)}</span>
               </>
             ) : (
               <>
