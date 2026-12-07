@@ -1111,12 +1111,12 @@ describe("Sidebar", () => {
     expect(field()).toHaveValue("Old title");
     expect(field()).toHaveFocus();
     // Tab goes round the dialog.
-    const cancel = screen.getByRole("button", { name: en.cancel });
-    cancel.focus();
-    fireEvent.keyDown(cancel, { key: "Tab" });
+    const save = screen.getByRole("button", { name: en.save });
+    save.focus();
+    fireEvent.keyDown(save, { key: "Tab" });
     expect(field()).toHaveFocus();
     fireEvent.keyDown(field(), { key: "Tab", shiftKey: true });
-    expect(cancel).toHaveFocus();
+    expect(save).toHaveFocus();
     fireEvent.change(field(), { target: { value: "  New title " } });
     fireEvent.click(screen.getByRole("button", { name: en.save }));
     expect(handlers.onRename).toHaveBeenCalledWith("o", "New title");

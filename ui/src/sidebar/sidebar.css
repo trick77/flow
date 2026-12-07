@@ -320,28 +320,53 @@
   color: var(--color-danger);
 }
 
-/* The rename dialog a row's Rename opens, centred over the app. */
+/* The rename dialog a row's Rename opens: centred over the content beside
+   the sidebar (over the whole screen where the sidebar is a drawer), the
+   page behind it blurred. */
 .rn-scrim {
   position: fixed;
   inset: 0;
   z-index: 57;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  padding: 18vh 16px 16px;
+  display: grid;
+  place-items: center;
+  padding: 16px 16px 16px calc(var(--sidebar-w, 0px) + 16px);
   background: rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(var(--blur-scrim));
+  backdrop-filter: blur(var(--blur-scrim));
 }
-.confirm.rn-dialog {
-  width: min(420px, 100%);
-  margin: 0;
+.app.rail .rn-scrim {
+  padding-left: calc(var(--rail-w) + 16px);
 }
-.rn-label {
+.rn-dialog {
+  width: min(390px, 100%);
+  padding: 18px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 12px;
+  background: var(--color-raised);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+}
+.rn-title {
+  margin: 0 0 12px;
+  color: var(--color-ink-bright);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.rn-actions {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
 }
-.rn-label .input {
-  width: 100%;
+/* .btn's hover is the panel's own colour. */
+.rn-actions .btn:not(.primary):not(:disabled):hover {
+  background: var(--color-popover);
+}
+@media (max-width: 900px) {
+  .rn-scrim {
+    padding-left: 16px;
+  }
 }
 
 /* The sidebar anchors what it places absolutely inside it. */

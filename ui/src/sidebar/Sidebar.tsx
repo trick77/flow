@@ -1,6 +1,7 @@
 import {
   Fragment,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -241,6 +242,7 @@ function RenameDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation("sidebar");
+  const titleId = useId();
   // seed is the title the field started from (at open, or re-seeded).
   const [seed, setSeed] = useState(title);
   const [draft, setDraft] = useState(title);
@@ -267,10 +269,10 @@ function RenameDialog({
       }}
     >
       <form
-        className="confirm rn-dialog"
+        className="rn-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={t("renameTitle")}
+        aria-labelledby={titleId}
         onSubmit={submit}
         onKeyDown={(e) => {
           if (e.key === "Tab") {
@@ -294,29 +296,31 @@ function RenameDialog({
           onClose();
         }}
       >
-        <label className="rn-label">
-          <span>{t("renameLabel")}</span>
-          <input
-            className="input"
-            type="text"
-            autoComplete="off"
-            autoFocus
-            value={draft}
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-        </label>
-        <div className="row-inline">
-          <button type="submit" className="btn sm primary">
-            {t("save")}
-          </button>
-          <button type="button" className="btn sm ghost" onClick={onClose}>
+        <h2 id={titleId} className="rn-title">
+          {t("renameTitle")}
+        </h2>
+        <input
+          className="input"
+          type="text"
+          autoComplete="off"
+          autoFocus
+          aria-label={t("renameLabel")}
+          value={draft}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <div className="rn-actions">
+          <button type="button" className="btn" onClick={onClose}>
             {t("cancel")}
+          </button>
+          <button type="submit" className="btn primary">
+            {t("save")}
           </button>
         </div>
       </form>
     </div>,
-    document.body,
+    // In .app, not body: the scrim reads --sidebar-w / --rail-w from it.
+    document.querySelector(".app") ?? document.body,
   );
 }
 

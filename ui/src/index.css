@@ -121,6 +121,7 @@
   --font-serif: "Flow Serif", Georgia, "Times New Roman", Times, serif;
   --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius-ui: 10px;
+  --blur-scrim: 2px;
 }
 
 html {
