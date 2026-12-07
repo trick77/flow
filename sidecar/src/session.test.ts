@@ -32,15 +32,18 @@ import { messageUUID, Session } from "./session.js";
 import { DraftWriter, parseLine, runSidecar } from "./stdio.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
 
-// attachmentReads.gate, when set, holds every attachment read open until it resolves.
+// attachmentReads.gate, when set, holds every attachment read open until it
+// resolves; held counts the reads it caught.
 const attachmentReads = vi.hoisted(() => ({
   gate: undefined as Promise<void> | undefined,
+  held: 0,
 }));
 vi.mock("./attachments.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("./attachments.js")>();
   return {
     ...real,
     loadImages: async (...args: Parameters<typeof real.loadImages>) => {
+      if (attachmentReads.gate !== undefined) attachmentReads.held++;
       await attachmentReads.gate;
       return real.loadImages(...args);
     },
@@ -337,7 +340,7 @@ function harness(
       pred: (d: EventDraft) => boolean,
       what = "draft",
     ): Promise<EventDraft> {
-      const deadline = Date.now() + 3000;
+      const deadline = Date.now() + 30_000;
       for (;;) {
         for (; cursor < drafts.length; cursor++) {
           if (pred(drafts[cursor])) return drafts[cursor++];
@@ -354,6 +357,19 @@ function harness(
     },
     kind(k: string) {
       return h.until((d) => d.kind === k, k);
+    },
+    // taken resolves once the sidecar has read every command sent before:
+    // commands are read in order, and a reply to no request is answered at
+    // once with a notice.
+    async taken(): Promise<void> {
+      const probe = h.send("permission.reply", {
+        requestId: "req_probe",
+        decision: "deny",
+      });
+      await waitFor(
+        () => drafts.some((d) => d.cmd === probe),
+        "the commands read",
+      );
     },
     close() {
       stdin.end();
@@ -443,7 +459,7 @@ function settle(ms = 100): Promise<void> {
 
 // waitFor polls until pred holds.
 async function waitFor(pred: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 3000;
+  const deadline = Date.now() + 30_000;
   while (!pred()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await settle(10);
@@ -762,7 +778,10 @@ describe("stdio loop against a stand-in SDK", () => {
 
     // Settings between turns.
     h.send("settings.set", { mode: "plan", model: "claude-sonnet-4-5" });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(
+      () => sdk.calls[0].modes.length > 0 && sdk.calls[0].models.length > 0,
+      "the mode and model set",
+    );
     expect(sdk.calls[0].modes).toEqual(["plan"]);
     expect(sdk.calls[0].models).toEqual(["claude-sonnet-4-5"]);
 
@@ -1405,7 +1424,11 @@ describe("stdio loop against a stand-in SDK", () => {
       turns: number[],
       during?: (sdk: ReturnType<typeof fakeSDK>) => Promise<void>,
     ) => {
-      const turn = async (ctx: Ctx, last: boolean) => {
+      const turn = async (
+        ctx: Ctx,
+        last: boolean,
+        answered: () => Promise<unknown> | undefined,
+      ) => {
         const u = await ctx.next();
         ctx.emit({
           ...base,
@@ -1425,18 +1448,26 @@ describe("stdio loop against a stand-in SDK", () => {
           agents: ["Explore", "implementer"],
         });
         if (last) {
-          // Let the check answer, then exit.
-          await new Promise((r) => setTimeout(r, 20));
+          // Let the check answer, then exit. answered reacts to the answer
+          // first, the check's await right after: once this resumes, the
+          // check has taken the answer.
+          await waitFor(() => answered() !== undefined, "the subagent check");
+          await answered();
           throw new Error("exited");
         }
         ctx.emit(result(u));
       };
       const sdk = fakeSDK(
         answers.map((answer, q) => async (ctx: Ctx) => {
-          ctx.supportedAgents = () => answer(ctx.agentQueries);
+          let answered: Promise<unknown> | undefined;
+          ctx.supportedAgents = () => {
+            const p = answer(ctx.agentQueries);
+            answered = p.catch(() => undefined);
+            return p;
+          };
           const exits = q < answers.length - 1;
           for (let i = 0; i < turns[q]; i++) {
-            await turn(ctx, exits && i === turns[q] - 1);
+            await turn(ctx, exits && i === turns[q] - 1, () => answered);
           }
           await ctx.next();
         }),
@@ -2009,6 +2040,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.send("message.send", { messageId: "m0", text: "first", origin: "user" });
     await h.kind("turn.ended");
     let release = () => {};
+    attachmentReads.held = 0;
     attachmentReads.gate = new Promise<void>((r) => (release = r));
     try {
       h.send("message.send", {
@@ -2019,7 +2051,7 @@ describe("stdio loop against a stand-in SDK", () => {
           { id: "img-1", name: "a.png", mediaType: "image/png", size: 9 },
         ],
       });
-      await settle(20);
+      await waitFor(() => attachmentReads.held === 1, "the read held");
       h.send("turn.interrupt", {});
       await waitFor(() => sdk.calls[0].interrupts === 1, "the interrupt");
     } finally {
@@ -2070,6 +2102,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.send("message.send", { messageId: "m0", text: "first", origin: "user" });
     await h.kind("turn.ended");
     let release = () => {};
+    attachmentReads.held = 0;
     attachmentReads.gate = new Promise<void>((r) => (release = r));
     try {
       h.send("message.send", {
@@ -2080,7 +2113,7 @@ describe("stdio loop against a stand-in SDK", () => {
           { id: "img-1", name: "a.png", mediaType: "image/png", size: 9 },
         ],
       });
-      await settle(20);
+      await waitFor(() => attachmentReads.held === 1, "the read held");
       stray();
       await h.until(
         (d) =>
@@ -2134,6 +2167,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.send("message.send", { messageId: "m0", text: "first", origin: "user" });
     await h.kind("turn.ended");
     let release = () => {};
+    attachmentReads.held = 0;
     attachmentReads.gate = new Promise<void>((r) => (release = r));
     const cmd = h.send("message.send", {
       messageId: "m1",
@@ -2144,7 +2178,7 @@ describe("stdio loop against a stand-in SDK", () => {
       ],
     });
     try {
-      await settle(20);
+      await waitFor(() => attachmentReads.held === 1, "the read held");
       exit();
       expect((await h.kind("turn.ended")).data).toMatchObject({
         outcome: "error",
@@ -2581,7 +2615,10 @@ describe("stdio loop against a stand-in SDK", () => {
           },
           { signal: ac.signal, toolUseID: "toolu_q", requestId: "req_q" },
         );
-        await new Promise((r) => setTimeout(r, 30));
+        await waitFor(
+          () => h.drafts.some((d) => d.kind === "question.asked"),
+          "the question shown",
+        );
         ac.abort();
         got = (await asked) ?? undefined;
         ctx.emit(assistant("msg_q2", [{ type: "text", text: "moving on" }]));
@@ -2724,9 +2761,11 @@ describe("stdio loop against a stand-in SDK", () => {
   });
 
   it("review 1: an immediate stop cuts a pending when-idle shutdown short", async () => {
+    let running = false;
     const sdk = fakeSDK([
       async (ctx) => {
         const u = await ctx.next();
+        running = true;
         await ctx.interrupted();
         ctx.emit(
           result(u, {
@@ -2741,9 +2780,9 @@ describe("stdio loop against a stand-in SDK", () => {
     const h = harness(sdk.query);
     h.start();
     h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => running, "the turn running");
     h.send("host.shutdown", { reason: "upgrade", whenIdle: true });
-    await new Promise((r) => setTimeout(r, 20));
+    await h.taken();
     h.raw("");
     await h.close(); // stdin closes: the host is gone
     expect(h.drafts.find((d) => d.kind === "turn.ended")?.data).toMatchObject({
@@ -2827,7 +2866,9 @@ describe("stdio loop against a stand-in SDK", () => {
         await ctx.next();
       },
     ]);
-    // The refusal of bypass arrives late, after a later change could land.
+    // The refusal of bypass arrives late, once the later change was read.
+    let read = () => {};
+    const laterRead = new Promise<void>((r) => (read = r));
     const query: QueryFn = (params) => {
       const q = sdk.query(params);
       const set = q.setPermissionMode.bind(q);
@@ -2835,8 +2876,7 @@ describe("stdio loop against a stand-in SDK", () => {
         setPermissionMode: async (
           mode: Parameters<Query["setPermissionMode"]>[0],
         ) => {
-          if (mode === "bypassPermissions")
-            await new Promise((r) => setTimeout(r, 20));
+          if (mode === "bypassPermissions") await laterRead;
           return set(mode);
         },
       });
@@ -2847,11 +2887,14 @@ describe("stdio loop against a stand-in SDK", () => {
     await h.kind("turn.ended");
     const a = h.send("settings.set", { mode: "full_access" });
     h.send("settings.set", { mode: "plan" });
-    expect(await h.kind("notice")).toMatchObject({
+    void h.taken().then(read);
+    expect(
+      await h.until((d) => d.kind === "notice" && d.cmd === a, "the refusal"),
+    ).toMatchObject({
       cmd: a,
       data: { code: "mode_change_failed" },
     });
-    await new Promise((r) => setTimeout(r, 40));
+    await waitFor(() => sdk.calls[0].modes.length === 1, "the later mode set");
     h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
     await h.kind("turn.ended");
     h.send("message.send", { messageId: "m3", text: "c", origin: "user" });
@@ -2899,7 +2942,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.send("message.send", { messageId: "m3", text: "c", origin: "user" });
     await h.kind("turn.ended");
     h.send("settings.set", { effort: "low" });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => sdk.calls[1].efforts.length === 1, "the effort set");
     await h.close();
     expect(sdk.calls[0].models).toEqual([]);
     expect(sdk.calls[1].options).toMatchObject({
@@ -3080,7 +3123,7 @@ describe("stdio loop against a stand-in SDK", () => {
     await h.kind("turn.ended");
     h.send("settings.set", { effort: "max" });
     h.send("settings.set", { effort: "default" });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => sdk.calls[0].efforts.length === 2, "both efforts set");
     // Back to default: the query after a restart passes no effort.
     h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
     await h.kind("turn.ended");
@@ -3307,16 +3350,18 @@ describe("stdio loop against a stand-in SDK", () => {
   });
 
   it("ends a turn itself when Claude Code ignores the interrupt", async () => {
+    let running = false;
     const sdk = fakeSDK([
       async (ctx) => {
         await ctx.next();
+        running = true;
         await new Promise(() => {}); // never answers
       },
     ]);
     const h = harness(sdk.query);
     h.start();
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => running, "the turn running");
     h.send("turn.interrupt", {});
     expect((await h.kind("turn.ended")).data).toMatchObject({
       outcome: "interrupted",
@@ -3691,7 +3736,10 @@ describe("turns Claude Code begins itself", () => {
     h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
     await h.kind("assistant.text");
     h.send("host.shutdown", { reason: "upgrade", whenIdle });
-    await new Promise((r) => setTimeout(r, 20));
+    // The shutdown taken before the turn ends. A stop interrupts at once
+    // and may end the reader, so no command goes after it.
+    if (whenIdle) await h.taken();
+    else await waitFor(() => sdk.calls[0].interrupts === 1, "the interrupt");
     release();
     await h.done;
     expect(h.drafts.some((d) => d.kind === "turn.started")).toBe(false);
@@ -4244,11 +4292,22 @@ describe("context window limit", () => {
   // answered, when wait says so) an answer of tokens and the result.
   async function turnWith(ctx: Ctx, id: string, tokens: number, wait = true) {
     const u = await ctx.next();
-    const asked = ctx.contextQueries;
+    const ask = ctx.contextUsage;
+    let answer: Promise<unknown> | undefined;
+    if (wait) {
+      ctx.contextUsage = () => {
+        const p = ask();
+        answer = p.catch(() => undefined);
+        return p;
+      };
+    }
     ctx.emit(init());
     if (wait) {
-      await waitFor(() => ctx.contextQueries > asked, "getContextUsage");
-      await settle(20);
+      await waitFor(() => answer !== undefined, "getContextUsage");
+      // answer reacts to the answer first, the sidecar's await right after:
+      // once this resumes, the sidecar has taken the limit.
+      await answer;
+      ctx.contextUsage = ask;
     }
     ctx.emit(answered(id, tokens));
     ctx.emit(result(u));
@@ -4506,12 +4565,23 @@ describe("context window limit", () => {
     };
   }
 
+  // limited reports whether a context update with limit went out.
+  function limited(h: ReturnType<typeof harness>, limit: number): boolean {
+    return h.drafts.some(
+      (d) =>
+        d.kind === "context.updated" &&
+        (d.data as { limit?: number }).limit === limit,
+    );
+  }
+
   // overlapping runs a turn whose init asks (A) and whose compaction asks
-  // again (B); answer settles the two asks once both are out.
+  // again (B); answer settles the two asks once both are out, h at hand to
+  // wait for their effect.
   async function overlapping(
     answer: (
       a: (limit: number) => void,
       b: { resolve: (limit: number) => void; reject: () => void },
+      h: ReturnType<typeof harness>,
     ) => Promise<void>,
   ) {
     const asks: {
@@ -4533,7 +4603,7 @@ describe("context window limit", () => {
         ctx.emit(compacted(500));
         await ctx.drained();
         await waitFor(() => asks.length === 2, "two asks");
-        await answer(asks[0].resolve, asks[1]);
+        await answer(asks[0].resolve, asks[1], h);
         ctx.emit(result(u));
         await ctx.next();
       },
@@ -4553,11 +4623,14 @@ describe("context window limit", () => {
   }
 
   it("a failed ask leaves an earlier ask's answer standing", async () => {
-    const { h, ended, updates } = await overlapping(async (a, b) => {
+    const { h, ended, updates } = await overlapping(async (a, b, h) => {
       b.reject();
-      await settle(20);
+      await waitFor(
+        () => h.stderr().includes("context usage failed: no usage"),
+        "the failed ask",
+      );
       a(367000);
-      await settle(20);
+      await waitFor(() => limited(h, 367000), "the limit out");
     });
     expect(updates).toEqual([
       { tokens: 1000 },
@@ -4572,9 +4645,9 @@ describe("context window limit", () => {
   });
 
   it("of two asks answering in reverse order the later one's limit stays", async () => {
-    const { ended, updates } = await overlapping(async (a, b) => {
+    const { ended, updates } = await overlapping(async (a, b, h) => {
       b.resolve(300000);
-      await settle(20);
+      await waitFor(() => limited(h, 300000), "the later limit out");
       a(367000);
       await settle(20);
     });
