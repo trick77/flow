@@ -135,6 +135,20 @@ func TestTaskOutputShellJob(t *testing.T) {
 	}
 }
 
+// A subagent's own shell job is in the session's list (descendants) and lives in the same directory: its output reads
+// like the session's own.
+func TestTaskOutputChildShellJob(t *testing.T) {
+	s := &shellServer{
+		jobs:   []opencode.Job{{Kind: "shell", ID: "sh_child", SessionID: "ses_c", Status: "running", ShellID: "sh_child"}},
+		output: map[string]string{"sh_child": "child\n"},
+	}
+	a := newShellAdapter(t, s)
+	got, err := a.TaskOutput(t.Context(), hostproto.TaskRead{ID: "sh_child", Offset: -1, Limit: 64})
+	if err != nil || string(got.Data) != "child\n" || got.Size != 6 {
+		t.Fatalf("got %+v %v", got, err)
+	}
+}
+
 func TestTaskOutputNotFound(t *testing.T) {
 	s := &shellServer{
 		jobs: []opencode.Job{

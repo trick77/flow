@@ -6295,47 +6295,45 @@ const (
 	shellJob       = "sh_236f582fa001X7KFM26MvtVCxm"
 )
 
-// jobReport is one job report the adapter logged: the event and its raw payload.
+// jobReport is one task report the adapter logged for a job: the event and its payload, the task id also as "id"
+// and a task.ended's exit as 0 when the payload leaves it out.
 type jobReport struct {
 	ev  event.Event
 	raw map[string]any
 }
 
-// jobReports are the logged job reports of one name, in order.
-func jobReports(t *testing.T, evs []event.Event, name string) []jobReport {
+// jobReports are the logged task reports of one kind, in order.
+func jobReports(t *testing.T, evs []event.Event, kind event.EventKind) []jobReport {
 	t.Helper()
 	var out []jobReport
 	for _, e := range evs {
-		if e.Kind != event.KindProviderPassthrough {
-			continue
-		}
-		var p event.ProviderPassthrough
-		if err := json.Unmarshal(e.Data, &p); err != nil {
-			t.Fatal(err)
-		}
-		if p.Provider != event.ProviderOpencode || p.Name != name {
+		if e.Kind != kind {
 			continue
 		}
 		var raw map[string]any
-		if err := json.Unmarshal(p.Raw, &raw); err != nil {
+		if err := json.Unmarshal(e.Data, &raw); err != nil {
 			t.Fatal(err)
+		}
+		raw["id"] = raw["taskId"]
+		if _, ok := raw["exit"]; !ok && kind == event.KindTaskEnded {
+			raw["exit"] = float64(0)
 		}
 		out = append(out, jobReport{ev: e, raw: raw})
 	}
 	return out
 }
 
-// waitJobReports waits until n job reports of the name are logged.
-func (r *rig) waitJobReports(name string, n int) []jobReport {
+// waitJobReports waits until n task reports of the kind are logged.
+func (r *rig) waitJobReports(kind event.EventKind, n int) []jobReport {
 	r.t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		if got := jobReports(r.t, r.events(), name); len(got) >= n {
+		if got := jobReports(r.t, r.events(), kind); len(got) >= n {
 			return got
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	r.t.Fatalf("no %d× %s in %v", n, name, kinds(r.events()))
+	r.t.Fatalf("no %d× %s in %v", n, kind, kinds(r.events()))
 	return nil
 }
 
@@ -6359,14 +6357,15 @@ func jobShellRig(t *testing.T, f *fakeServe) *rig {
 	owner, _, _ := shellRun(t)
 	r := shellJobRig(t, f, owner)
 	evs := r.events()
-	started := jobReports(t, evs, opencode.JobStartedName)
+	started := jobReports(t, evs, event.KindTaskStarted)
 	if len(started) != 1 {
-		t.Fatalf("%d job/started, want one: %v", len(started), kinds(evs))
+		t.Fatalf("%d task.started, want one: %v", len(started), kinds(evs))
 	}
 	s := started[0]
 	if s.ev.ParentTool != backgroundCall || s.raw["id"] != shellJob || s.raw["kind"] != "shell" ||
-		s.raw["title"] != "sleep 300; echo finished" {
-		t.Errorf("job/started %+v parent %q", s.raw, s.ev.ParentTool)
+		s.raw["title"] != "sleep 300; echo finished" || s.raw["background"] != true || s.raw["output"] != true ||
+		s.raw["noStop"] != nil {
+		t.Errorf("task.started %+v parent %q", s.raw, s.ev.ParentTool)
 	}
 	_, turns := turnStarts(t, evs)
 	var endSeq int64
@@ -6376,7 +6375,7 @@ func jobShellRig(t *testing.T, f *fakeServe) *rig {
 		}
 	}
 	if s.ev.Turn != turns[0] || s.ev.Seq > endSeq {
-		t.Errorf("job/started in turn %q at %d, want in %q before its end at %d", s.ev.Turn, s.ev.Seq, turns[0], endSeq)
+		t.Errorf("task.started in turn %q at %d, want in %q before its end at %d", s.ev.Turn, s.ev.Seq, turns[0], endSeq)
 	}
 	f.mu.Lock()
 	f.jobs = nil // the job ended: the list no longer holds it
@@ -6420,18 +6419,18 @@ func TestJobReportsBackgroundShell(t *testing.T) {
 			f := newFake(t)
 			r := jobShellRig(t, f)
 			f.push(shellResult(f, "msg_result", shellJob, "completed", &tc.exit))
-			ended := r.waitJobReports(opencode.JobEndedName, 1)
+			ended := r.waitJobReports(event.KindTaskEnded, 1)
 			e := ended[0]
 			if e.ev.ParentTool != backgroundCall || e.ev.Turn != "" || e.raw["id"] != shellJob ||
 				e.raw["status"] != tc.status || e.raw["exit"] != float64(tc.exit) {
-				t.Errorf("job/ended %+v parent %q turn %q", e.raw, e.ev.ParentTool, e.ev.Turn)
+				t.Errorf("task.ended %+v parent %q turn %q", e.raw, e.ev.ParentTool, e.ev.Turn)
 			}
 			// A second result of the same job reports nothing more.
 			f.push(shellResult(f, "msg_again", shellJob, "completed", &tc.exit))
 			f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
 			r.waitKind(event.KindTurnStarted, 2)
-			if n := len(jobReports(t, r.events(), opencode.JobEndedName)); n != 1 {
-				t.Errorf("%d job/ended, want one", n)
+			if n := len(jobReports(t, r.events(), event.KindTaskEnded)); n != 1 {
+				t.Errorf("%d task.ended, want one", n)
 			}
 		})
 	}
@@ -6452,12 +6451,12 @@ func TestJobReportsCancelled(t *testing.T) {
 	f.push(shellResult(f, "msg_wake", shellJob, "cancelled", nil))
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
 	waitFor(t, "the stop of the wake-up", func() bool { return f.interruptCount() > interrupts })
-	ended := r.waitJobReports(opencode.JobEndedName, 1)
+	ended := r.waitJobReports(event.KindTaskEnded, 1)
 	if e := ended[0]; e.raw["status"] != "stopped" || e.ev.ParentTool != backgroundCall {
-		t.Errorf("job/ended %+v parent %q", e.raw, e.ev.ParentTool)
+		t.Errorf("task.ended %+v parent %q", e.raw, e.ev.ParentTool)
 	}
-	if _, ok := ended[0].raw["exit"]; ok {
-		t.Errorf("job/ended %+v carries an exit", ended[0].raw)
+	if ended[0].raw["exit"] != float64(0) {
+		t.Errorf("task.ended %+v carries an exit", ended[0].raw)
 	}
 	if n := count(r.events(), event.KindTurnStarted); n != 1 {
 		t.Errorf("%d turn.started, want the owner's alone", n)
@@ -6478,8 +6477,8 @@ func TestJobReportsListFails(t *testing.T) {
 	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("turn.ended %+v", te)
 	}
-	if n := len(jobReports(t, evs, opencode.JobStartedName)); n != 0 {
-		t.Errorf("%d job/started from a list that failed", n)
+	if n := len(jobReports(t, evs, event.KindTaskStarted)); n != 0 {
+		t.Errorf("%d task.started from a list that failed", n)
 	}
 	if !slices.Contains(f.requests(), "jobs") {
 		t.Error("the job list was never asked")
@@ -6495,19 +6494,19 @@ func TestJobReportsLostJob(t *testing.T) {
 	r := jobShellRig(t, f)
 	r.send("m2", "two")
 	evs := r.waitKind(event.KindTurnEnded, 2)
-	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 0 {
-		t.Fatalf("job/ended %+v after the first read that missed the job, want none", ended[0].raw)
+	if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 0 {
+		t.Fatalf("task.ended %+v after the first read that missed the job, want none", ended[0].raw)
 	}
 	r.send("m3", "three")
 	evs = r.waitKind(event.KindTurnEnded, 3)
-	ended := jobReports(t, evs, opencode.JobEndedName)
+	ended := jobReports(t, evs, event.KindTaskEnded)
 	if len(ended) != 1 {
-		t.Fatalf("%d job/ended, want one: %v", len(ended), kinds(evs))
+		t.Fatalf("%d task.ended, want one: %v", len(ended), kinds(evs))
 	}
 	_, turns := turnStarts(t, evs)
 	if e := ended[0]; e.raw["status"] != "stopped" || e.raw["id"] != shellJob || e.ev.Turn != turns[2] ||
 		e.ev.ParentTool != backgroundCall {
-		t.Errorf("job/ended %+v in turn %q parent %q, want stopped in %q", e.raw, e.ev.Turn, e.ev.ParentTool, turns[2])
+		t.Errorf("task.ended %+v in turn %q parent %q, want stopped in %q", e.raw, e.ev.Turn, e.ev.ParentTool, turns[2])
 	}
 }
 
@@ -6521,14 +6520,14 @@ func TestJobReportsCompletedNotStopped(t *testing.T) {
 	r.waitKind(event.KindTurnEnded, 2)
 	exit := 0
 	f.push(shellResult(f, "msg_result", shellJob, "completed", &exit))
-	ended := r.waitJobReports(opencode.JobEndedName, 1)
+	ended := r.waitJobReports(event.KindTaskEnded, 1)
 	if e := ended[0]; e.raw["status"] != "completed" {
-		t.Errorf("job/ended %+v, want completed", e.raw)
+		t.Errorf("task.ended %+v, want completed", e.raw)
 	}
 	r.send("m3", "three")
 	evs := r.waitKind(event.KindTurnEnded, 3)
-	if n := len(jobReports(t, evs, opencode.JobEndedName)); n != 1 {
-		t.Errorf("%d job/ended, want the one result's", n)
+	if n := len(jobReports(t, evs, event.KindTaskEnded)); n != 1 {
+		t.Errorf("%d task.ended, want the one result's", n)
 	}
 }
 
@@ -6794,17 +6793,17 @@ func TestJobReportsEndFromRecord(t *testing.T) {
 	f.active = true
 	f.mu.Unlock()
 	f.closeStreams()
-	ended := r.waitJobReports(opencode.JobEndedName, 1)
+	ended := r.waitJobReports(event.KindTaskEnded, 1)
 	_, turns := turnStarts(t, r.waitKind(event.KindTurnStarted, 2))
 	if e := ended[0]; e.raw["status"] != "completed" || e.raw["exit"] != float64(0) || e.raw["id"] != shellJob ||
 		e.ev.ParentTool != backgroundCall || e.ev.Turn != turns[1] {
-		t.Errorf("job/ended %+v parent %q turn %q, want completed in the run's turn %q", e.raw, e.ev.ParentTool,
+		t.Errorf("task.ended %+v parent %q turn %q, want completed in the run's turn %q", e.raw, e.ev.ParentTool,
 			e.ev.Turn, turns[1])
 	}
 	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
 	evs := r.waitKind(event.KindTurnEnded, 2)
-	if n := len(jobReports(t, evs, opencode.JobEndedName)); n != 1 {
-		t.Errorf("%d job/ended, want one", n)
+	if n := len(jobReports(t, evs, event.KindTaskEnded)); n != 1 {
+		t.Errorf("%d task.ended, want one", n)
 	}
 }
 
@@ -6834,13 +6833,13 @@ func TestJobReportsShellDuringBreak(t *testing.T) {
 	r.waitKind(event.KindTurnEnded, 1)
 	r.send("m2", "run it in the background")
 	evs := r.waitKind(event.KindTurnEnded, 2)
-	started := jobReports(t, evs, opencode.JobStartedName)
+	started := jobReports(t, evs, event.KindTaskStarted)
 	if len(started) != 1 {
-		t.Fatalf("%d job/started, want one: %v", len(started), kinds(evs))
+		t.Fatalf("%d task.started, want one: %v", len(started), kinds(evs))
 	}
 	_, turns := turnStarts(t, evs)
 	if s := started[0]; s.raw["id"] != shellJob || s.ev.ParentTool != backgroundCall || s.ev.Turn != turns[1] {
-		t.Errorf("job/started %+v parent %q turn %q, want under %q in %q", s.raw, s.ev.ParentTool, s.ev.Turn,
+		t.Errorf("task.started %+v parent %q turn %q, want under %q in %q", s.raw, s.ev.ParentTool, s.ev.Turn,
 			backgroundCall, turns[1])
 	}
 }
@@ -6852,15 +6851,15 @@ func TestJobReportsAtLifeStart(t *testing.T) {
 	f := newFake(t)
 	f.jobs = []map[string]any{runningJob(f, "sh_1")}
 	r := newRig(t, opts{serve: f})
-	started := r.waitJobReports(opencode.JobStartedName, 1)
+	started := r.waitJobReports(event.KindTaskStarted, 1)
 	if s := started[0]; s.raw["id"] != "sh_1" || s.ev.Turn != "" {
-		t.Errorf("job/started %+v in turn %q, want sh_1 outside a turn", s.raw, s.ev.Turn)
+		t.Errorf("task.started %+v in turn %q, want sh_1 outside a turn", s.raw, s.ev.Turn)
 	}
 	exit := 0
 	f.push(shellResult(f, "msg_result", "sh_1", "completed", &exit))
-	ended := r.waitJobReports(opencode.JobEndedName, 1)
+	ended := r.waitJobReports(event.KindTaskEnded, 1)
 	if e := ended[0]; e.raw["id"] != "sh_1" || e.raw["status"] != "completed" {
-		t.Errorf("job/ended %+v", e.raw)
+		t.Errorf("task.ended %+v", e.raw)
 	}
 }
 
@@ -6985,8 +6984,8 @@ func TestJobReportsEndStates(t *testing.T) {
 			f := newFake(t)
 			r := jobShellRig(t, f)
 			f.push(shellResult(f, "msg_result", shellJob, tc.state, tc.exit))
-			if e := r.waitJobReports(opencode.JobEndedName, 1)[0]; e.raw["status"] != tc.status {
-				t.Errorf("job/ended %+v, want %s", e.raw, tc.status)
+			if e := r.waitJobReports(event.KindTaskEnded, 1)[0]; e.raw["status"] != tc.status {
+				t.Errorf("task.ended %+v, want %s", e.raw, tc.status)
 			}
 		})
 	}
@@ -7204,9 +7203,9 @@ func TestJobReportsEndDuringIdleBreak(t *testing.T) {
 	f.messageList, f.active = list, false
 	f.mu.Unlock()
 	f.closeStreams()
-	ended := r.waitJobReports(opencode.JobEndedName, 1)
+	ended := r.waitJobReports(event.KindTaskEnded, 1)
 	if e := ended[0]; e.raw["status"] != "completed" || e.raw["exit"] != float64(0) || e.ev.Turn != "" {
-		t.Errorf("job/ended %+v in turn %q, want completed outside a turn", e.raw, e.ev.Turn)
+		t.Errorf("task.ended %+v in turn %q, want completed outside a turn", e.raw, e.ev.Turn)
 	}
 }
 
@@ -7316,17 +7315,17 @@ func TestSubagentReplay(t *testing.T) {
 			break
 		}
 	}
-	started := jobReports(t, evs, opencode.JobStartedName)
-	ended := jobReports(t, evs, opencode.JobEndedName)
-	if len(started) != 1 || started[0].raw["id"] != subagentChild || started[0].raw["kind"] != "subagent" ||
+	started := jobReports(t, evs, event.KindTaskStarted)
+	ended := jobReports(t, evs, event.KindTaskEnded)
+	if len(started) != 1 || started[0].raw["id"] != subagentChild || started[0].raw["kind"] != "agent" ||
 		started[0].ev.ParentTool != subagentCall || started[0].ev.Turn != turns[0] {
-		t.Errorf("job/started %+v, want the child's once, under its call, in the owner's turn", started)
+		t.Errorf("task.started %+v, want the child's once, under its call, in the owner's turn", started)
 	} else if started[0].raw["title"] == "" {
-		t.Errorf("job/started %+v, want the call's description as the title", started[0].raw)
+		t.Errorf("task.started %+v, want the call's description as the title", started[0].raw)
 	}
 	if len(ended) != 1 || ended[0].raw["id"] != subagentChild || ended[0].raw["status"] != "completed" ||
 		ended[0].ev.ParentTool != subagentCall || ended[0].ev.Turn != turns[1] {
-		t.Errorf("job/ended %+v, want the child's completed in the provider's turn", ended)
+		t.Errorf("task.ended %+v, want the child's completed in the provider's turn", ended)
 	}
 	var ends []event.TurnEnded
 	for _, e := range evs {
@@ -7687,9 +7686,9 @@ func TestSubagentCoverTurnReportTimeout(t *testing.T) {
 	if len(ends) != 2 || ends[1].Outcome != event.TurnOutcomeCompleted || endTurns[1] != turns[1] {
 		t.Errorf("turn.ended %+v in %v, want the provider's turn ended completed", ends, endTurns)
 	}
-	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "completed" ||
+	if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 1 || ended[0].raw["status"] != "completed" ||
 		ended[0].ev.Turn != turns[1] {
-		t.Errorf("job/ended %+v, want the child's completed in the provider's turn", ended)
+		t.Errorf("task.ended %+v, want the child's completed in the provider's turn", ended)
 	}
 }
 
@@ -7732,10 +7731,10 @@ func TestSubagentCoverTurnTwoChildren(t *testing.T) {
 			t.Errorf("turn.ended %d %+v, want completed", i, te)
 		}
 	}
-	ended := jobReports(t, evs, opencode.JobEndedName)
+	ended := jobReports(t, evs, event.KindTaskEnded)
 	if len(ended) != 2 || ended[0].raw["id"] != "ses_a" || ended[0].ev.Turn != turns[1] ||
 		ended[1].raw["id"] != "ses_b" || ended[1].ev.Turn != turns[2] {
-		t.Errorf("job/ended %+v, want a's in the first provider turn, b's in the second", ended)
+		t.Errorf("task.ended %+v, want a's in the first provider turn, b's in the second", ended)
 	}
 }
 
@@ -7776,15 +7775,15 @@ func TestSubagentCoverTurnSecondRound(t *testing.T) {
 	if parent, turn, _ := parentOf(evs, "msg_r2:0"); parent != "call_two" || turn != turns[2] {
 		t.Errorf("round two's text parent %q turn %q, want call_two in the provider's turn", parent, turn)
 	}
-	started := jobReports(t, evs, opencode.JobStartedName)
+	started := jobReports(t, evs, event.KindTaskStarted)
 	if len(started) != 2 || started[0].ev.ParentTool != "call_one" || started[0].ev.Turn != turns[0] ||
 		started[1].ev.ParentTool != "call_two" || started[1].ev.Turn != turns[1] {
-		t.Errorf("job/started %+v, want one per round under its call", started)
+		t.Errorf("task.started %+v, want one per round under its call", started)
 	}
-	ended := jobReports(t, evs, opencode.JobEndedName)
+	ended := jobReports(t, evs, event.KindTaskEnded)
 	if len(ended) != 2 || ended[0].ev.ParentTool != "call_one" || ended[0].ev.Turn != turns[0] ||
 		ended[1].ev.ParentTool != "call_two" || ended[1].ev.Turn != turns[2] {
-		t.Errorf("job/ended %+v, want one per round under its call", ended)
+		t.Errorf("task.ended %+v, want one per round under its call", ended)
 	}
 }
 
@@ -8008,9 +8007,9 @@ func TestSubagentStopCoverTurn(t *testing.T) {
 	if !closed {
 		t.Error("the child's open call was not closed as interrupted in the cover turn")
 	}
-	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "stopped" ||
+	if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 1 || ended[0].raw["status"] != "stopped" ||
 		ended[0].ev.Turn != turns[1] {
-		t.Errorf("job/ended %+v, want the child's stopped in the cover turn", ended)
+		t.Errorf("task.ended %+v, want the child's stopped in the cover turn", ended)
 	}
 	r.send("m2", "next")
 	evs = r.waitKind(event.KindTurnEnded, 3)
@@ -8062,8 +8061,8 @@ func TestSubagentStopLaunchingTurn(t *testing.T) {
 	if ends, _ := turnEnds(t, evs); ends[0].Outcome != event.TurnOutcomeInterrupted || len(ends) != 2 {
 		t.Errorf("turn.ended %+v, want one interrupted end of the stopped turn", ends)
 	}
-	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "stopped" {
-		t.Errorf("job/ended %+v, want the child's stopped", ended)
+	if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 1 || ended[0].raw["status"] != "stopped" {
+		t.Errorf("task.ended %+v, want the child's stopped", ended)
 	}
 }
 
@@ -8106,9 +8105,9 @@ func TestSubagentStopTwoChildren(t *testing.T) {
 	if len(starts) != 3 || starts[2].MessageID != "m2" {
 		t.Errorf("turn.started %+v, want no turn for either wake-up", starts)
 	}
-	ended := jobReports(t, evs, opencode.JobEndedName)
+	ended := jobReports(t, evs, event.KindTaskEnded)
 	if len(ended) != 2 || ended[0].raw["status"] != "stopped" || ended[1].raw["status"] != "stopped" {
-		t.Errorf("job/ended %+v, want both children stopped", ended)
+		t.Errorf("task.ended %+v, want both children stopped", ended)
 	}
 }
 
@@ -8136,7 +8135,7 @@ func TestSubagentStopReportWait(t *testing.T) {
 			}
 			f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
 			waitFor(t, "the child's end", func() bool {
-				return len(jobReports(t, r.events(), opencode.JobEndedName)) == 1
+				return len(jobReports(t, r.events(), event.KindTaskEnded)) == 1
 			})
 			interrupts := f.interruptCount()
 			f.mu.Lock()
@@ -8183,7 +8182,7 @@ func TestSubagentBackgroundStopNoTurn(t *testing.T) {
 	}
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "use a subagent")
-	waitFor(t, "the child's job row", func() bool { return len(jobReports(t, r.events(), opencode.JobStartedName)) == 1 })
+	waitFor(t, "the child's job row", func() bool { return len(jobReports(t, r.events(), event.KindTaskStarted)) == 1 })
 	interrupts := f.interruptCount()
 	r.plainStop("p1")
 	waitFor(t, "the parent's stop", func() bool { return f.interruptCount() > interrupts })
@@ -8207,9 +8206,9 @@ func TestSubagentBackgroundStopNoTurn(t *testing.T) {
 	if len(starts) != 2 || starts[1].MessageID != "m2" {
 		t.Errorf("turn.started %+v, want the two messages' alone", starts)
 	}
-	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "stopped" ||
+	if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 1 || ended[0].raw["status"] != "stopped" ||
 		ended[0].ev.Turn != "" {
-		t.Errorf("job/ended %+v, want the child's stopped outside a turn", ended)
+		t.Errorf("task.ended %+v, want the child's stopped outside a turn", ended)
 	}
 }
 
@@ -8424,9 +8423,9 @@ func subagentBreakChildAndReportEnded(t *testing.T, between []map[string]any) {
 	if got := textsIn(t, evs, turns[1]); !slices.Equal(got, []string{"msg_c1:0", "msg_c2:0", "msg_rep:0"}) {
 		t.Errorf("texts in the cover turn %v, want the child's, then the report", got)
 	}
-	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "completed" ||
+	if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 1 || ended[0].raw["status"] != "completed" ||
 		ended[0].ev.Turn != turns[1] {
-		t.Errorf("job/ended %+v, want the child's completed in the cover turn", ended)
+		t.Errorf("task.ended %+v, want the child's completed in the cover turn", ended)
 	}
 }
 
@@ -8450,8 +8449,8 @@ func TestSubagentBreakChildEndedNoReport(t *testing.T) {
 	if ends[1].Outcome != event.TurnOutcomeCompleted || ends[1].ErrorCode != "" {
 		t.Errorf("cover turn.ended %+v, want completed", ends[1])
 	}
-	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "completed" {
-		t.Errorf("job/ended %+v, want the child's completed", ended)
+	if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 1 || ended[0].raw["status"] != "completed" {
+		t.Errorf("task.ended %+v, want the child's completed", ended)
 	}
 	if nt := findNotice(t, evs, "not_run"); nt != nil {
 		t.Errorf("notice %+v, want none", nt)
@@ -8475,9 +8474,9 @@ func TestSubagentAtLifeStart(t *testing.T) {
 	f := newFake(t)
 	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
 	r := newRig(t, opts{serve: f})
-	started := r.waitJobReports(opencode.JobStartedName, 1)
-	if s := started[0]; s.raw["id"] != child || s.raw["kind"] != "subagent" || s.ev.ParentTool != "" || s.ev.Turn != "" {
-		t.Errorf("job/started %+v parent %q turn %q, want the child's with no parent outside a turn", s.raw,
+	started := r.waitJobReports(event.KindTaskStarted, 1)
+	if s := started[0]; s.raw["id"] != child || s.raw["kind"] != "agent" || s.ev.ParentTool != "" || s.ev.Turn != "" {
+		t.Errorf("task.started %+v parent %q turn %q, want the child's with no parent outside a turn", s.raw,
 			s.ev.ParentTool, s.ev.Turn)
 	}
 	childText(f, child, "msg_c", "not translated")
@@ -8491,8 +8490,8 @@ func TestSubagentAtLifeStart(t *testing.T) {
 	if _, _, ok := parentOf(evs, "msg_c:0"); ok {
 		t.Error("the child's text was logged, want its frames dropped")
 	}
-	if ended := r.waitJobReports(opencode.JobEndedName, 1); ended[0].raw["id"] != child || ended[0].raw["status"] != "stopped" {
-		t.Errorf("job/ended %+v, want the child's stopped", ended[0].raw)
+	if ended := r.waitJobReports(event.KindTaskEnded, 1); ended[0].raw["id"] != child || ended[0].raw["status"] != "stopped" {
+		t.Errorf("task.ended %+v, want the child's stopped", ended[0].raw)
 	}
 }
 
@@ -8575,7 +8574,7 @@ func TestSubagentCoverTurnCrossedMessageStopped(t *testing.T) {
 	waitFor(t, "the post", func() bool { return f.promptCount() == 2 })
 	close(c.release)
 	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
-	waitFor(t, "the child's end", func() bool { return len(jobReports(t, c.events(), opencode.JobEndedName)) == 1 })
+	waitFor(t, "the child's end", func() bool { return len(jobReports(t, c.events(), event.KindTaskEnded)) == 1 })
 	c.plainStop("i1")
 	evs := c.waitKind(event.KindTurnEnded, 2)
 	starts, turns := turnStarts(t, evs)
@@ -8635,9 +8634,9 @@ func TestSubagentBreakMapsChildFromRecord(t *testing.T) {
 		t.Errorf("child's text from its record: parent %q turn %q (logged %t), want the call in the owner's turn",
 			parent, turn, ok)
 	}
-	if started := jobReports(t, evs, opencode.JobStartedName); len(started) != 1 || started[0].raw["id"] != child ||
+	if started := jobReports(t, evs, event.KindTaskStarted); len(started) != 1 || started[0].raw["id"] != child ||
 		started[0].ev.ParentTool != "call_sub" {
-		t.Errorf("job/started %+v, want the child's under the call", started)
+		t.Errorf("task.started %+v, want the child's under the call", started)
 	}
 	childText(f, child, "msg_c2", "still at work")
 	waitFor(t, "the child's next text", func() bool {
@@ -8729,7 +8728,7 @@ func TestSubagentBreakDuringReportWait(t *testing.T) {
 		func(f *fakeServe) { launch(f, "call_sub", child) })
 	r.waitKind(event.KindTurnStarted, 2)
 	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
-	waitFor(t, "the child's end", func() bool { return len(jobReports(t, r.events(), opencode.JobEndedName)) == 1 })
+	waitFor(t, "the child's end", func() bool { return len(jobReports(t, r.events(), event.KindTaskEnded)) == 1 })
 	f.mu.Lock()
 	// The stream stays down until the gate opens.
 	gate := make(chan struct{})
@@ -8805,7 +8804,7 @@ func TestSubagentBreakStoppedChildResultMuted(t *testing.T) {
 	}
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "use a subagent")
-	waitFor(t, "the child's job row", func() bool { return len(jobReports(t, r.events(), opencode.JobStartedName)) == 1 })
+	waitFor(t, "the child's job row", func() bool { return len(jobReports(t, r.events(), event.KindTaskStarted)) == 1 })
 	interrupts := f.interruptCount()
 	r.plainStop("i1")
 	waitFor(t, "the parent's stop", func() bool { return f.interruptCount() > interrupts })
@@ -8866,7 +8865,7 @@ func TestSubagentRunEndsInterruptsChild(t *testing.T) {
 	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
 	f.dropJobOnStop()
 	r := newRig(t, opts{serve: f})
-	r.waitJobReports(opencode.JobStartedName, 1)
+	r.waitJobReports(event.KindTaskStarted, 1)
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
 	// A prompt behind the start: its refusal says the start was read.
 	f.push(jsonFrame("permission.asked", map[string]any{"id": "per_c", "sessionID": child, "action": "shell",
@@ -8896,7 +8895,7 @@ func TestSubagentRunEndsStopsReportRun(t *testing.T) {
 		}
 	}
 	r := newRig(t, opts{serve: f, reportStopBound: 500 * time.Millisecond})
-	r.waitJobReports(opencode.JobStartedName, 1)
+	r.waitJobReports(event.KindTaskStarted, 1)
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
 	f.push(jsonFrame("permission.asked", map[string]any{"id": "per_c", "sessionID": child, "action": "shell",
 		"resources": []string{"ls"}, "save": []string{}}))
@@ -8956,8 +8955,8 @@ func TestSubagentBreakFirstRoundNoAnchor(t *testing.T) {
 				return
 			}
 			evs = r.waitKind(event.KindTurnEnded, 2)
-			if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "completed" {
-				t.Errorf("job/ended %+v, want the child's completed", ended)
+			if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 1 || ended[0].raw["status"] != "completed" {
+				t.Errorf("task.ended %+v, want the child's completed", ended)
 			}
 			te := lastTurnEnded(t, evs)
 			if want := (event.Usage{InputTokens: 300, OutputTokens: 30}); te.Usage == nil || *te.Usage != want ||
@@ -8995,8 +8994,8 @@ func TestSubagentBreakJobListFailsRetried(t *testing.T) {
 	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("cover turn.ended %+v, want completed", te)
 	}
-	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "completed" {
-		t.Errorf("job/ended %+v, want the child's completed", ended)
+	if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 1 || ended[0].raw["status"] != "completed" {
+		t.Errorf("task.ended %+v, want the child's completed", ended)
 	}
 }
 
@@ -9148,17 +9147,17 @@ func TestSubagentJobRowInStep(t *testing.T) {
 	})
 	f := r.f
 	r.waitKind(event.KindTurnStarted, 2)
-	if started := jobReports(t, r.events(), opencode.JobStartedName); len(started) != 1 {
-		t.Errorf("job/started %+v, want one row for the running child", started)
+	if started := jobReports(t, r.events(), event.KindTaskStarted); len(started) != 1 {
+		t.Errorf("task.started %+v, want one row for the running child", started)
 	}
 	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
 	r.waitKind(event.KindTurnEnded, 2)
 	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
-	started := r.waitJobReports(opencode.JobStartedName, 2)
+	started := r.waitJobReports(event.KindTaskStarted, 2)
 	evs := r.waitKind(event.KindTurnStarted, 3)
 	_, turns := turnStarts(t, evs)
 	if s := started[1]; s.raw["id"] != child || s.ev.ParentTool != "call_two" || s.ev.Turn != turns[2] {
-		t.Errorf("second job/started %+v parent %q turn %q, want the child's under call_two in the third turn", s.raw,
+		t.Errorf("second task.started %+v parent %q turn %q, want the child's under call_two in the third turn", s.raw,
 			s.ev.ParentTool, s.ev.Turn)
 	}
 }
@@ -9218,7 +9217,7 @@ func TestSubagentModeChangeReachesIdleChild(t *testing.T) {
 	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
 	f := r.f
 	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
-	r.waitJobReports(opencode.JobEndedName, 1)
+	r.waitJobReports(event.KindTaskEnded, 1)
 	for i, step := range []struct {
 		mode  event.PermissionMode
 		rules []opencode.Rule
@@ -9754,8 +9753,8 @@ func TestSubagentBreakChildSecondRound(t *testing.T) {
 	if parent, turn, _ := parentOf(evs, "msg_c2:0"); parent != "call_sub" || turn != turns[1] {
 		t.Errorf("second round's text parent %q turn %q, want the call in the provider's turn", parent, turn)
 	}
-	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 0 {
-		t.Errorf("job/ended %+v, want the child's row running", ended)
+	if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 0 {
+		t.Errorf("task.ended %+v, want the child's row running", ended)
 	}
 	childEnds(f, child, "msg_res")
 	reportRun(f, "msg_res", "msg_rep", "the report")
@@ -9791,7 +9790,7 @@ func TestSubagentMutedRunSettledOpensCoverTurn(t *testing.T) {
 			r := newRig(t, opts{serve: f})
 			r.send("m1", "use a subagent")
 			waitFor(t, "the child's job row", func() bool {
-				return len(jobReports(t, r.events(), opencode.JobStartedName)) == 1
+				return len(jobReports(t, r.events(), event.KindTaskStarted)) == 1
 			})
 			interrupts := f.interruptCount()
 			f.mu.Lock()
@@ -9921,9 +9920,9 @@ func TestSubagentDeletedChildForgotten(t *testing.T) {
 	f.push(jsonFrame("session.deleted", map[string]any{"sessionID": child}))
 	evs := r.waitKind(event.KindTurnEnded, 2)
 	_, turns := turnStarts(t, evs)
-	if ended := jobReports(t, evs, opencode.JobEndedName); len(ended) != 1 || ended[0].raw["status"] != "stopped" ||
+	if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 1 || ended[0].raw["status"] != "stopped" ||
 		ended[0].ev.Turn != turns[1] {
-		t.Errorf("job/ended %+v, want the child's stopped in the provider's turn", ended)
+		t.Errorf("task.ended %+v, want the child's stopped in the provider's turn", ended)
 	}
 	var closed bool
 	for _, e := range evs {
