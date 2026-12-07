@@ -891,6 +891,8 @@ describe("NewSession", () => {
       "status",
     );
     expect(onAnswerLost).toHaveBeenCalledTimes(1);
+    // The text is back in the field for the retry.
+    expect(await box()).toHaveValue("Go");
     // No retry while the list is being reloaded.
     expect(startButton()).toBeDisabled();
     act(() => settle());
@@ -1017,7 +1019,11 @@ describe("NewSession", () => {
       en.composer.startingSession,
     );
     expect(screen.queryByText(startQuestion("riptide"))).toBeNull();
+    // Sent: the text left the field for the bubble.
+    expect(await box()).toHaveValue("");
     expect(await box()).toHaveAttribute("readonly");
+    // Locked: no placeholder inviting a follow-up nobody takes.
+    expect(await box()).not.toHaveAttribute("placeholder");
     await waitFor(() => expect(posted()).toBeDefined());
     expect(props.onCreated).not.toHaveBeenCalled();
 
@@ -1856,6 +1862,10 @@ describe("NewSession", () => {
       await waitFor(() => expect(thumbs()).toHaveLength(2));
       fireEvent.change(input, { target: { value: "Look" } });
       fireEvent.keyDown(input, { key: "Enter" });
+      // While pending the images show with the echo, not in the composer.
+      expect(input).toHaveValue("");
+      expect(thumbs()).toEqual([]);
+      expect(document.querySelectorAll(".u-msg .u-att-name")).toHaveLength(2);
       await waitFor(() => expect(posted()).toBeDefined());
 
       await answer(json(429, { code: "too_many_sessions" }));

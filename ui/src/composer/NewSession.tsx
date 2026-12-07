@@ -347,6 +347,11 @@ export function NewSession({
         : {}),
     };
     setPending(echo);
+    // Sent, as in a session: the message leaves the field for the timeline.
+    // A failure puts the text back as typed; draftId stays, so a retry is
+    // the same start.
+    const typed = text;
+    setText("");
     // The draft's project stays as started, whatever is opened meanwhile.
     setProjectId(project.id);
     createSession({
@@ -388,6 +393,7 @@ export function NewSession({
         });
         setBusy(false);
         setPending(null);
+        setText(typed);
         if (!answerLost(err) || !onAnswerLost) return;
         // The session may exist: show it in the list before a retry.
         setLost(true);
@@ -540,7 +546,9 @@ export function NewSession({
             ref={textarea}
             id={inputId}
             rows={2}
-            placeholder={t("startPlaceholder")}
+            // A sent start empties the field but keeps it read-only: no
+            // prompt to type into it until the start fails or the view moves.
+            placeholder={pending ? undefined : t("startPlaceholder")}
             value={text}
             readOnly={busy}
             aria-busy={busy}
@@ -556,7 +564,9 @@ export function NewSession({
             onKeyDown={onKeyDown}
             onPaste={drop.onPaste}
           />
-          {attach.items.length > 0 && (
+          {/* While pending the images ride with the echo; a failure
+              brings them back here. */}
+          {attach.items.length > 0 && !pending && (
             <AttachmentStrip
               items={attach.items}
               disabled={busy}
