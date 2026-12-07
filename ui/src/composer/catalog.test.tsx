@@ -8,6 +8,8 @@ import {
 
 import type {
   AgentCatalog,
+  Effort,
+  ModelInfo,
   PermissionMode,
   ProviderInfo,
 } from "../api/types.gen";
@@ -24,6 +26,7 @@ import {
   defaultProject,
   efforts,
   findModel,
+  hasOwnEfforts,
   loadCatalog,
   modelLabel,
   parseChoiceKey,
@@ -418,6 +421,66 @@ describe("agent catalog", () => {
       "default",
     );
     expect(defaultEffort(claude, { effort: "max" })).toBeUndefined();
+  });
+
+  it("offers a model's own efforts over the provider's", () => {
+    const leveled: ProviderInfo = {
+      ...claude,
+      efforts: ["medium", "xhigh"],
+      defaultEffort: "xhigh",
+    };
+    const own: ModelInfo = {
+      id: "m",
+      label: "M",
+      efforts: ["low", "high", "max"],
+      defaultEffort: "default",
+    };
+    const bare: ModelInfo = { id: "n", label: "N" };
+    expect(efforts(leveled, own)).toEqual(["default", "low", "high", "max"]);
+    expect(efforts(claude, own)).toEqual(["default", "low", "high", "max"]);
+    expect(efforts(leveled, bare)).toEqual(["default", "medium", "xhigh"]);
+    expect(efforts(leveled, { ...bare, efforts: [] })).toEqual([
+      "default",
+      "medium",
+      "xhigh",
+    ]);
+    expect(efforts(claude, bare)).toEqual([]);
+
+    expect(hasOwnEfforts(own)).toBe(true);
+    expect(hasOwnEfforts({ ...bare, efforts: [] })).toBe(false);
+    expect(hasOwnEfforts(bare)).toBe(false);
+    expect(hasOwnEfforts(undefined)).toBe(false);
+
+    // What is remembered for the provider's list does not reach the model.
+    expect(defaultEffort(leveled, { effort: "max" }, own)).toBe("default");
+    const remembering = (effort: Effort) => ({
+      effort: "max" as const,
+      modelEfforts: { "claude:m": effort },
+    });
+    expect(defaultEffort(leveled, remembering("low"), own)).toBe("low");
+    expect(defaultEffort(leveled, remembering("xhigh"), own)).toBe("default");
+    expect(
+      defaultEffort(leveled, remembering("low"), { ...own, id: "other" }),
+    ).toBe("default");
+    expect(
+      defaultEffort(
+        leveled,
+        { effort: "medium", modelEfforts: { "claude:n": "xhigh" } },
+        bare,
+      ),
+    ).toBe("medium");
+    expect(defaultEffort(leveled, {}, { ...own, defaultEffort: "high" })).toBe(
+      "high",
+    );
+    // The model names no default: the agent's own, not the provider's.
+    expect(
+      defaultEffort(
+        { ...leveled, defaultEffort: "low" },
+        {},
+        { ...own, defaultEffort: undefined },
+      ),
+    ).toBe("default");
+    expect(defaultEffort(claude, { effort: "max" }, bare)).toBeUndefined();
   });
 
   it("compares modes with the cap in the contract's order", () => {

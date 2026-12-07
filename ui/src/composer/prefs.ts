@@ -12,12 +12,31 @@ export interface StartPrefs {
   // stored before it was kept have none; the model then goes by id alone.
   provider?: Provider;
   model?: string;
-  // The effort, default (the agent's own) included; checked against the
-  // model's provider's list.
+  // The effort for models that go by their provider's list, default (the
+  // agent's own) included.
   effort?: Effort;
+  // The effort last started with on each model that names its own efforts,
+  // by modelEffortKey.
+  modelEfforts?: Record<string, Effort>;
 }
 
 export const PREFS_KEY = STORAGE_KEYS.newSession;
+
+// modelEffortKey is a model's key in StartPrefs.modelEfforts.
+export function modelEffortKey(provider: Provider, model: string): string {
+  return `${provider}:${model}`;
+}
+
+// readModelEfforts keeps the string values of a stored object; anything else
+// is undefined.
+function readModelEfforts(x: unknown): Record<string, Effort> | undefined {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return undefined;
+  return Object.fromEntries(
+    Object.entries(x).filter(
+      (e): e is [string, Effort] => typeof e[1] === "string",
+    ),
+  );
+}
 
 export function loadPrefs(storage?: Storage): StartPrefs {
   const raw = readStored(PREFS_KEY, storage);
@@ -35,6 +54,7 @@ export function loadPrefs(storage?: Storage): StartPrefs {
     provider: str(o.provider) as Provider | undefined,
     model: str(o.model),
     effort: str(o.effort) as Effort | undefined,
+    modelEfforts: readModelEfforts(o.modelEfforts),
   };
 }
 

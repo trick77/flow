@@ -34,8 +34,10 @@ import {
   defaultEffort,
   defaultMode,
   defaultProject,
+  effortListKey,
   efforts,
   findModel,
+  hasOwnEfforts,
   parseChoiceKey,
   refreshCatalog,
   toggledMode,
@@ -49,7 +51,7 @@ import { ComposerActions } from "./ComposerActions";
 import { authKeys, effortKeys, modeHintKey, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
 import { useStartProfile } from "./identity";
-import { loadPrefs, savePrefs } from "./prefs";
+import { loadPrefs, modelEffortKey, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
 
 // The form's notice slots: a new start or another set of images takes the
@@ -134,7 +136,11 @@ export function NewSession({
   // The picked model, as choiceKey(provider, model id).
   const [model, setModel] = useState<string>();
   const [mode, setMode] = useState<PermissionMode>();
-  const [effort, setEffort] = useState<Effort>();
+  // The effort picked by hand and the list it was picked on (effortListKey).
+  const [pickedEffort, setPickedEffort] = useState<{
+    list: string;
+    effort: Effort;
+  }>();
   const [auth, setAuth] = useState<ClaudeAuth>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -264,13 +270,20 @@ export function NewSession({
   // default arriving with the profile read, a project switch) drops it too,
   // so this runs on every render, not only on a model pick.
   if (composition && mode !== undefined) setMode(undefined);
-  const offeredEfforts = composition ? [] : efforts(choice?.provider);
+  const offeredEfforts = composition
+    ? []
+    : efforts(choice?.provider, choice?.model);
+  // A hand pick counts only on the list it was made on: the same level means
+  // something else on another.
+  const effortList = choice && effortListKey(choice.provider, choice.model);
+  const effort =
+    pickedEffort?.list === effortList ? pickedEffort?.effort : undefined;
   const chosenEffort = composition
     ? undefined
     : effort && offeredEfforts.includes(effort)
       ? effort
       : choice
-        ? defaultEffort(choice.provider, prefs)
+        ? defaultEffort(choice.provider, prefs, choice.model)
         : undefined;
   const sentMode: PermissionMode | undefined = composition
     ? "plan"
@@ -381,20 +394,28 @@ export function NewSession({
     }).then(
       (session) => {
         const stored = loadPrefs();
+        // The effort to remember, if any. A model without efforts
+        // (chosenEffort is undefined exactly then) leaves the stored ones as
+        // they are: the next session on a model that has efforts still
+        // starts on its own. So does a start on a stored default without an
+        // effort picked by hand: the effort shown followed that default, not
+        // the owner's own choice.
+        const newEffort = rememberModel || effort ? chosenEffort : undefined;
+        const ownEfforts = hasOwnEfforts(choice.model);
         savePrefs({
           projectId: project.id,
           ...(rememberModel
             ? { provider: choice.provider.provider, model: choice.model.id }
             : { provider: stored.provider, model: stored.model }),
-          // An agent that takes no effort (chosenEffort is undefined exactly
-          // then) leaves the stored one as it is: the next session of an agent
-          // that has efforts still starts on it. So does a start on a stored
-          // default without an effort picked by hand: the effort shown
-          // followed that default's agent, not the owner's own choice.
-          effort:
-            !rememberModel && !effort
-              ? stored.effort
-              : (chosenEffort ?? stored.effort),
+          effort: (ownEfforts ? undefined : newEffort) ?? stored.effort,
+          modelEfforts:
+            ownEfforts && newEffort
+              ? {
+                  ...stored.modelEfforts,
+                  [modelEffortKey(choice.provider.provider, choice.model.id)]:
+                    newEffort,
+                }
+              : stored.modelEfforts,
         });
         onCreated(session, echo, draft);
       },
@@ -664,10 +685,16 @@ export function NewSession({
                     {
                       key: "effort",
                       heading: t("effort"),
-                      note: t("effortLowered"),
+                      note: hasOwnEfforts(choice.model)
+                        ? undefined
+                        : t("effortLowered"),
                       value: chosenEffort,
                       options: effortOptions,
-                      onChange: (e) => setEffort(e as Effort),
+                      onChange: (e) =>
+                        setPickedEffort({
+                          list: effortListKey(choice.provider, choice.model),
+                          effort: e as Effort,
+                        }),
                     },
                   ]
                 : undefined
