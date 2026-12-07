@@ -417,7 +417,6 @@ describe("SetupLog", () => {
         loaded
         error={null}
         onEvent={() => {}}
-        nav={null}
       />
     );
     const { rerender } = render(page("running"));
@@ -471,7 +470,6 @@ describe("SetupLog", () => {
         loaded
         error={null}
         onEvent={() => {}}
-        nav={null}
       />,
     );
     expect(

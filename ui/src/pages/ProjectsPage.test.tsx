@@ -114,7 +114,6 @@ function renderPage(
       error={over.error ?? null}
       onEvent={(e) => events.push(e)}
       sandbox={over.sandbox}
-      nav={<span>nav</span>}
       onBack={onBack}
     />,
   );
@@ -234,7 +233,6 @@ describe("ProjectsPage", () => {
           loaded
           error={null}
           onEvent={(e) => events.push(e)}
-          nav={null}
         />,
       );
     rerender({ state: "running", repos: [] });
@@ -282,7 +280,6 @@ describe("ProjectsPage", () => {
         loaded
         error={null}
         onEvent={() => {}}
-        nav={null}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: en.delete }));
@@ -567,7 +564,6 @@ describe("ProjectsPage", () => {
           stepRepo: "other/repo",
           stepProject: "p2",
         }}
-        nav={null}
       />,
     );
     expect(within(card()).getByText(en.setupRunningNote)).toHaveClass(
@@ -1076,7 +1072,6 @@ describe("ProjectsPage", () => {
           loaded
           error={null}
           onEvent={() => {}}
-          nav={null}
         />,
       );
       expect(select()).toHaveValue("sonnet");

@@ -10,6 +10,7 @@ import { MenuButton } from "./drawer";
 import { Icon } from "./Icon";
 import { useSandboxStep } from "./sandboxStep";
 import { useMenu } from "./useMenu";
+import "./shell.css";
 
 // Title is the session's title; with onRename a click turns it into a field:
 // Enter or leaving it saves, Escape cancels. An empty or unchanged title

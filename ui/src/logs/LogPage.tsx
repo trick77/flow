@@ -90,7 +90,6 @@ export function LogPage({
   projects,
   logRev,
   markSeen,
-  nav,
   onBack,
 }: {
   projects: Project[];
@@ -98,7 +97,6 @@ export function LogPage({
   // Not read: an announced alert is marked seen only once it is on screen.
   logAlertId?: number;
   markSeen: (id: number) => void;
-  nav: ReactNode;
   onBack?: () => void;
 }) {
   const { t } = useTranslation("logs");
@@ -316,7 +314,7 @@ export function LogPage({
   }
 
   return (
-    <Page title={t("title")} lead={t("lead")} nav={nav} onBack={onBack}>
+    <Page title={t("title")} lead={t("lead")} onBack={onBack}>
       <div className="log-filters" role="group" aria-label={t("filters")}>
         <LevelSwitch level={level} onChange={setLevel} />
         <select

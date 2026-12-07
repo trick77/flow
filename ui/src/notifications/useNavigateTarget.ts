@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { View } from "../shell/Nav";
-import { routeFromLocation, type Route } from "../shell/route";
+import { routeFromLocation, type Route, type View } from "../shell/route";
 
 // parseTarget reads a route from a same-origin URL: its path, or the query
 // older links carry; anything else is null.

@@ -165,6 +165,9 @@ describe("AuthGate", () => {
     // first item, Up and Down move.
     fireEvent.click(account);
     expect(screen.getByRole("menu")).toBeInTheDocument();
+    const projectsItem = screen.getByRole("menuitem", {
+      name: en.shell.projects,
+    });
     const settingsItem = screen.getByRole("menuitem", {
       name: en.shell.settings,
     });
@@ -172,6 +175,8 @@ describe("AuthGate", () => {
     const signOutItem = screen.getByRole("menuitem", {
       name: en.shell.signOut,
     });
+    expect(projectsItem).toHaveFocus();
+    fireEvent.keyDown(projectsItem, { key: "ArrowDown" });
     expect(settingsItem).toHaveFocus();
     fireEvent.keyDown(settingsItem, { key: "ArrowDown" });
     expect(logItem).toHaveFocus();

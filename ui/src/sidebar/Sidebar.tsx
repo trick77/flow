@@ -652,6 +652,8 @@ export function Sidebar({
   onOpenProjects,
   onOpenArchived,
   onOpenLogs,
+  projectsOpen = false,
+  settingsOpen = false,
   logsOpen = false,
   logUnseen = false,
   projectsError = null,
@@ -666,7 +668,12 @@ export function Sidebar({
   // projectId: the project to start in (a project's "+"); without one the
   // new session's own default.
   onNewSession?: (projectId?: string) => void;
+  // Projects and Settings: items in the account menu (Projects an icon in
+  // the rail, Settings its avatar); projectsOpen and settingsOpen mark them
+  // as the view shown.
   onOpenProjects?: () => void;
+  projectsOpen?: boolean;
+  settingsOpen?: boolean;
   // The archived sessions' page: the list's last entry (not in the rail).
   // From the search: the query as the page's filter, at the chosen session.
   onOpenArchived?: (target?: { query: string; id?: string }) => void;
@@ -1227,22 +1234,40 @@ export function Sidebar({
             />
           )}
           <span className="rail-grow" />
-          {openLogs && (
-            <div className="rail-col rail-log">
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t("log")}
-                aria-current={logsOpen ? "page" : undefined}
-                title={t("log")}
-                onClick={openLogs}
-              >
-                <Icon name="list" />
-                {logDot}
-              </button>
+          {(openProjects || openLogs) && (
+            <div className="rail-col rail-pages">
+              {openProjects && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t("projects")}
+                  aria-current={projectsOpen ? "page" : undefined}
+                  title={t("projects")}
+                  onClick={openProjects}
+                >
+                  <Icon name="folder" />
+                </button>
+              )}
+              {openLogs && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t("log")}
+                  aria-current={logsOpen ? "page" : undefined}
+                  title={t("log")}
+                  onClick={openLogs}
+                >
+                  <Icon name="list" />
+                  {logDot}
+                </button>
+              )}
             </div>
           )}
-          <UserMenu compact onOpenSettings={settings} />
+          <UserMenu
+            compact
+            onOpenSettings={settings}
+            settingsOpen={settingsOpen}
+          />
         </>
       ) : (
         <>
@@ -1286,8 +1311,11 @@ export function Sidebar({
             )}
           </nav>
           <UserMenu
+            onOpenProjects={openProjects}
             onOpenSettings={settings}
             onOpenLogs={openLogs}
+            projectsOpen={projectsOpen}
+            settingsOpen={settingsOpen}
             logsOpen={logsOpen}
             logUnseen={logUnseen}
           />

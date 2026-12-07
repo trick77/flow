@@ -99,6 +99,22 @@ function newSessionIn(name: string): HTMLElement {
   return button;
 }
 
+// renderSignedIn renders the app signed in: the account menu (Projects,
+// Settings, Log) is there.
+function renderSignedIn() {
+  return render(
+    <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+      <App EventSource={FakeEventSource} />
+    </AccountContext.Provider>,
+  );
+}
+
+// openPage picks a page from the account menu.
+function openPage(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
+  fireEvent.click(screen.getByRole("menuitem", { name }));
+}
+
 const project: Project = {
   id: "p1",
   name: "scener",
@@ -928,29 +944,38 @@ describe("App", () => {
     expect(screen.getByText(en.shell.sandboxStopStale)).toBeVisible();
   });
 
-  it("opens Projects and Settings from the header, also without sessions", async () => {
+  it("opens Projects and Settings from the account menu, also without sessions", async () => {
     serve({ sessions: [], projects: [project], calls: [] });
-    render(<App EventSource={FakeEventSource} />);
+    renderSignedIn();
     await screen.findByText(en.shell.empty);
-    fireEvent.click(screen.getByRole("button", { name: en.shell.projects }));
+    // The header holds no page buttons.
+    expect(
+      screen.queryByRole("button", { name: en.shell.projects }),
+    ).toBeNull();
+    openPage(en.shell.projects);
     expect(
       screen.getByRole("heading", { level: 1, name: en.projects.title }),
     ).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "scener" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: en.shell.projects }),
-    ).toHaveAttribute("aria-current", "page");
     // No session to go back to.
     expect(
       screen.queryByRole("button", { name: en.shell.backToSession }),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: en.shell.settings }));
+    fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
+    expect(
+      screen.getByRole("menuitem", { name: en.shell.projects }),
+    ).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("menuitem", { name: en.shell.settings }));
     expect(
       screen.getByRole("heading", { level: 1, name: en.settings.title }),
     ).toBeInTheDocument();
-    // The current page's button goes back.
-    fireEvent.click(screen.getByRole("button", { name: en.shell.settings }));
-    expect(screen.getByText(en.shell.empty)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
+    expect(
+      screen.getByRole("menuitem", { name: en.shell.settings }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(
+      screen.getByRole("menuitem", { name: en.shell.projects }),
+    ).not.toHaveAttribute("aria-current");
   });
 
   it("says the projects failed to load instead of showing none", async () => {
@@ -960,9 +985,9 @@ describe("App", () => {
       projectsStatus: 500,
       calls: [],
     });
-    render(<App EventSource={FakeEventSource} />);
+    renderSignedIn();
     await screen.findByText(en.shell.empty);
-    fireEvent.click(screen.getByRole("button", { name: en.shell.projects }));
+    openPage(en.shell.projects);
     expect(screen.getByRole("alert")).toHaveTextContent(en.projects.loadFailed);
     expect(screen.queryByText(en.projects.empty)).toBeNull();
   });
@@ -977,7 +1002,7 @@ describe("App", () => {
     );
     FakeWebSocket.reset();
     serve({ sessions: [summary({})], projects: [project], calls: [] });
-    render(<App EventSource={FakeEventSource} />);
+    renderSignedIn();
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
     fireEvent.change(screen.getByLabelText(en.composer.placeholder), {
       target: { value: "half a message" },
@@ -985,7 +1010,7 @@ describe("App", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: en.terminal.toggle }));
     });
-    fireEvent.click(screen.getByRole("button", { name: en.shell.settings }));
+    openPage(en.shell.settings);
     expect(
       screen.getByRole("heading", { level: 1, name: en.settings.title }),
     ).toBeInTheDocument();
@@ -1375,19 +1400,19 @@ describe("App", () => {
       projects: [project],
       calls: [],
     });
-    render(<App EventSource={FakeEventSource} />);
+    renderSignedIn();
     await screen.findByRole("heading", {
       level: 2,
       name: "Persist the sidebar width",
     });
-    fireEvent.click(screen.getByRole("button", { name: en.shell.projects }));
+    openPage(en.shell.projects);
     fireEvent.click(
       screen.getByRole("button", { name: en.shell.backToSession }),
     );
     expect(
       screen.queryByRole("heading", { level: 1, name: en.projects.title }),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: en.shell.settings }));
+    openPage(en.shell.settings);
     // Seen done sessions sit in the Seen section.
     const sidebar = screen.getByRole("region", {
       name: en.sidebar.sectionIdle,
@@ -1763,7 +1788,7 @@ describe("App", () => {
           : undefined,
     };
     serve(server);
-    render(<App EventSource={FakeEventSource} />);
+    renderSignedIn();
     await screen.findByRole("heading", {
       level: 2,
       name: "Persist the sidebar width",
@@ -1771,7 +1796,7 @@ describe("App", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: en.shell.archive }));
     });
-    fireEvent.click(screen.getByRole("button", { name: en.shell.settings }));
+    openPage(en.shell.settings);
     expect(
       screen.queryByRole("button", { name: en.shell.backToSession }),
     ).toBeNull();
@@ -2051,7 +2076,7 @@ describe("App", () => {
     expect(server.calls).toContain("DELETE /api/sessions/s2?drop=true");
   });
 
-  it("keeps the menu button and the nav when the session view cannot render", async () => {
+  it("keeps the menu button when the session view cannot render", async () => {
     vi.stubGlobal("matchMedia", (q: string) => ({
       matches: ["(max-width: 900px)", "(max-width: 1180px)"].includes(q),
       addEventListener() {},
@@ -2066,9 +2091,6 @@ describe("App", () => {
     const view = screen.getByRole("region", { name: en.shell.session });
     expect(
       within(view).getByRole("button", { name: en.shell.openSidebar }),
-    ).toBeInTheDocument();
-    expect(
-      within(view).getByRole("button", { name: en.shell.settings }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("navigation", { name: en.sidebar.listLabel }),
@@ -2130,16 +2152,14 @@ describe("App", () => {
   it("keeps the New session draft while another view shows", async () => {
     window.localStorage.clear();
     serve({ sessions: [summary({})], projects: [withRepo], calls: [] });
-    render(<App EventSource={FakeEventSource} />);
+    renderSignedIn();
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
     newSessionIn("scener");
     fireEvent.change(
       await screen.findByLabelText(en.composer.startPlaceholder),
       { target: { value: "half a task" } },
     );
-    fireEvent.click(
-      screen.getAllByRole("button", { name: en.shell.settings })[0],
-    );
+    openPage(en.shell.settings);
     expect(
       screen.getByRole("heading", { level: 1, name: en.settings.title }),
     ).toBeInTheDocument();
@@ -2718,10 +2738,13 @@ describe("App", () => {
       },
     };
     serve(server);
-    render(<App EventSource={FakeEventSource} />);
+    renderSignedIn();
     await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: en.shell.settings }));
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: en.shell.settings }),
+      );
     });
     const row = await screen.findByRole("group", { name: en.settings.github });
     expect(row).toHaveTextContent(en.settings.pillNotConnected);
@@ -3096,21 +3119,15 @@ describe("App address", () => {
   it("names each page in the address", async () => {
     window.history.replaceState(null, "", "/session/s2");
     serve({ sessions: three(), projects: [project], calls: [] });
-    // Signed in: the account menu holds the Log entry.
-    render(
-      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
-        <App EventSource={FakeEventSource} />
-      </AccountContext.Provider>,
-    );
+    renderSignedIn();
     await screen.findByRole("heading", { level: 2, name: "Second one" });
-    fireEvent.click(screen.getByRole("button", { name: en.shell.settings }));
+    openPage(en.shell.settings);
     await at("/settings");
-    fireEvent.click(screen.getByRole("button", { name: en.shell.projects }));
+    openPage(en.shell.projects);
     await at("/projects");
     fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
     await at("/archived");
-    fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: en.shell.log }));
+    openPage(en.shell.log);
     await at("/logs");
     newSessionIn("scener");
     await at("/new");

@@ -7,14 +7,13 @@ import { Icon, MenuButton, SandboxChip } from "../shell";
 import "./pages.css";
 
 // Page is the frame of Projects and Settings: a header with the way back to
-// the session (when there is one), the sandbox chip (when given) and the
-// navigation, then the title, its lead and the page's own content in a scroll
-// area that fades at its edges.
+// the session (when there is one) and the sandbox chip (when given), then
+// the title, its lead and the page's own content in a scroll area that fades
+// at its edges.
 export function Page({
   title,
   lead,
   action,
-  nav,
   onBack,
   sandbox,
   children,
@@ -22,7 +21,6 @@ export function Page({
   title: string;
   lead: string;
   action?: ReactNode;
-  nav: ReactNode;
   onBack?: () => void;
   // sandbox: the one sandbox's state, shown as the header chip.
   sandbox?: Sandbox;
@@ -48,7 +46,6 @@ export function Page({
             stepRepo={sandbox.stepRepo}
           />
         )}
-        {nav}
       </header>
       <div className="pg-body">
         <div className="page">

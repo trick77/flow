@@ -140,7 +140,7 @@ function serve(
 async function renderPage() {
   const onBack = vi.fn();
   await act(async () => {
-    render(<SettingsPage nav={null} onBack={onBack} />);
+    render(<SettingsPage onBack={onBack} />);
   });
   return onBack;
 }
@@ -170,10 +170,7 @@ describe("SettingsPage", () => {
     serve(profile, []);
     await act(async () => {
       render(
-        <SettingsPage
-          nav={null}
-          sandbox={{ state: "warm", flowdVersion: "0.9.0" }}
-        />,
+        <SettingsPage sandbox={{ state: "warm", flowdVersion: "0.9.0" }} />,
       );
     });
     const headings = screen
@@ -1015,7 +1012,7 @@ describe("SettingsPage", () => {
         }),
       );
       const { rerender } = await act(async () =>
-        render(<SettingsPage nav={null} profileRev={0} />),
+        render(<SettingsPage profileRev={0} />),
       );
       expect(statusLine()).toHaveTextContent(en.configSyncNever);
       current = {
@@ -1023,7 +1020,7 @@ describe("SettingsPage", () => {
         configSync: { state: "synced", commit: sha, files: 2 },
       };
       await act(async () => {
-        rerender(<SettingsPage nav={null} profileRev={1} />);
+        rerender(<SettingsPage profileRev={1} />);
       });
       expect(statusLine()?.textContent).toBe("Synced 0123456 · 2 files");
     });
@@ -1078,12 +1075,12 @@ describe("SettingsPage", () => {
       async function start() {
         const server = serveHeld();
         const { rerender } = await act(async () =>
-          render(<SettingsPage nav={null} profileRev={0} />),
+          render(<SettingsPage profileRev={0} />),
         );
         // The sync the save starts publishes profile.updated: a read in
         // flight.
         await act(async () => {
-          rerender(<SettingsPage nav={null} profileRev={1} />);
+          rerender(<SettingsPage profileRev={1} />);
         });
         const agent = form(en.agent);
         fireEvent.change(agent.getByLabelText(en.configRepo), {
@@ -1172,7 +1169,7 @@ describe("SettingsPage", () => {
         github: { state: "connected", login: "octo-user" } as unknown,
       };
       const calls = serveGitHub(state);
-      const view = render(<SettingsPage nav={null} connectionsRev={0} />);
+      const view = render(<SettingsPage connectionsRev={0} />);
       await act(async () => undefined);
       const gh = row(en.github);
       expect(gh).toHaveTextContent("octo-user");
@@ -1180,7 +1177,7 @@ describe("SettingsPage", () => {
       expect(agents()).toHaveLength(1);
       state.github = { state: "expired", login: "octo-user" };
       await act(async () => {
-        view.rerender(<SettingsPage nav={null} connectionsRev={1} />);
+        view.rerender(<SettingsPage connectionsRev={1} />);
       });
       expect(gh).toHaveTextContent(en.githubExpiredHint);
       // A credential may have changed: the catalog is asked again too.
@@ -1203,10 +1200,10 @@ describe("SettingsPage", () => {
         github: { state: "connected", login: "octo-user" },
         fail: true,
       });
-      const view = render(<SettingsPage nav={null} connectionsRev={0} />);
+      const view = render(<SettingsPage connectionsRev={0} />);
       await act(async () => undefined);
       await act(async () => {
-        view.rerender(<SettingsPage nav={null} connectionsRev={1} />);
+        view.rerender(<SettingsPage connectionsRev={1} />);
       });
       expect(row(en.github)).toHaveTextContent("octo-user");
     });
@@ -1235,12 +1232,12 @@ describe("SettingsPage", () => {
           throw new Error("unexpected " + url);
         }),
       );
-      const view = render(<SettingsPage nav={null} connectionsRev={0} />);
+      const view = render(<SettingsPage connectionsRev={0} />);
       await act(async () => undefined);
       expect(screen.getByRole("alert")).toHaveTextContent(en.loadFailed);
       state.down = false;
       await act(async () => {
-        view.rerender(<SettingsPage nav={null} connectionsRev={1} />);
+        view.rerender(<SettingsPage connectionsRev={1} />);
       });
       expect(screen.queryByText(en.loadFailed, { exact: false })).toBeNull();
       expect(row(en.github)).toHaveTextContent("octo-user");
@@ -1278,11 +1275,11 @@ describe("SettingsPage", () => {
           throw new Error("unexpected " + url);
         }),
       );
-      const view = render(<SettingsPage nav={null} connectionsRev={0} />);
+      const view = render(<SettingsPage connectionsRev={0} />);
       await act(async () => undefined);
       state.github = { state: "disconnected" };
       await act(async () => {
-        view.rerender(<SettingsPage nav={null} connectionsRev={1} />);
+        view.rerender(<SettingsPage connectionsRev={1} />);
       });
       await act(async () => {
         release();

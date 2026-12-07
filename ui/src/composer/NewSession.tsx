@@ -77,7 +77,6 @@ export function NewSession({
   projectsError = null,
   currentProjectId,
   pick,
-  nav,
   hidden = false,
   profileRev = 0,
   onCreated,
@@ -94,7 +93,6 @@ export function NewSession({
   // The project the sidebar's launcher or a "+" asked for; a new seq is a
   // new ask.
   pick?: { projectId: string; seq: number };
-  nav?: ReactNode;
   hidden?: boolean;
   // Counts the app stream's profile.updated frames: the profile (git
   // identity notice, owner's default model) is read again on each.
@@ -705,8 +703,6 @@ export function NewSession({
           )}
           <h2 className="ttl">{t("newTitle")}</h2>
         </div>
-        <span className="hdr-spacer" />
-        {nav}
       </header>
       <div className="center-body">
         {/* One tree in both states, only classes and slots change: the
