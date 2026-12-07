@@ -83,47 +83,43 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   `command_lifecycle`, `rate_limit_event` (a passing check; refusals and warnings are notices) and the user message
   that is only the interrupt marker (`[Request interrupted by user…]`) get no row; `system/thinking_tokens` becomes
   one "Thinking" indicator, on its own, while it is the running turn's latest activity. Seen as rows
-  in a real session they were noise, one per message. Claude's task messages are tracked by `task_id`:
-  `system/task_started` and `system/task_notification` (the sidecar sets `parentTool` to their `tool_use_id`) go
-  onto that tool row, else onto one quiet task row per task (`description`; background as `task_started` said),
-  which a start without a call opens in its turn and an end opens only when the task has no row at all. Later
-  messages update that row wherever it sits, an earlier group included; a start in a later turn opens a row there,
-  a start on another call moves to that call's row, and the row left ends as "continued below" unless it shows an end. `system/task_updated` (no `tool_use_id`)
-  applies its `patch` (`status`: pending/running run, completed, failed, killed = stopped, paused; `is_backgrounded`;
-  `description`; `error` as the summary) and is never a row or a step itself. A new `run_id` (a resumed task)
-  runs again; a message whose `run_id` sorts before the shown run's is late and ignored (the SDK promises plain
-  string order). A background task without an end runs on after its turn: it and the unfinished calls under it
-  count as running on that turn's line, and with no turn running the indicator at the bottom says work runs in the
-  background. `session.resumed` and a `lost` turn end every task without an end as stopped: the agent process
-  that ran it is gone. So does a sandbox that is not warm (the app stream's state; no event says so), only while
-  it is down: once warm again the log still shows the task running until the next `session.resumed`.
-  The UI lists the running background tasks (rows whose task is background, not ambient, without a status that
-  ends it) with kind, label, command, start, and the newest `task_progress` `last_tool_name` + `summary` as
-  activity. The host counts the same set by the same rule and writes `session.background`.
-  Flags: `skip_transcript` (housekeeping the SDK asks hosts to keep out of the transcript) hides the task, every
-  message of it, no row (a task already shown keeps its row as it is, which still ends); `ambient` (not activity, the SDK asks hosts to keep it out of activity indicators) keeps
-  its row quiet: no spinner, no step count, not the line's current step, not running work. OpenCode's job reports
-  (provider `opencode`, names the adapter's own) fold into the same rows: `job/started` as a background
-  `task_started` (`id` the task id, `title` the description, `parentTool` the call), `job/ended` as a
-  `task_notification` with its `status` (completed, failed, stopped). OpenCode's jobs run in its server and outlive
-  the host: a `job/started` for a task `session.resumed` ended runs it again on the row it ended on. Mapped in the fold, not
-  the sidecar: logs already hold them as pass-through. Every other name, any `user` message with more content, a
-  truncated `raw`, a task message without `task_id` (a job report without `id`), with an unknown `status` or an
-  unreadable `patch`, and a `task_updated` for a task the log never started keep the generic row. Adapters move to
-  the typed `task.*` kinds (Background tasks, below); this fold stays for the logs written before.
+  in a real session they were noise, one per message. Logs written before the typed `task.*` kinds (Background
+  tasks, below) hold Claude's task messages (`system/task_started`, `task_updated`, `task_progress`,
+  `task_notification`, `parentTool` their `tool_use_id`) and OpenCode's job reports (provider `opencode`, names the
+  adapter's own: `job/started {id, kind, title}`, `job/ended {id, status, exit?}`) as pass-through; the UI keeps
+  reading them, by `task_id` (a job's `id`), into the same rows as the typed events: a start as `task.started` (a
+  job always background), `task_updated`'s `patch` (`status`: pending/running run, completed, failed, killed =
+  stopped, paused; `is_backgrounded`; `description`; `error` as the summary) and `task_progress` as `task.updated`,
+  an end as `task.ended`. There the fold orders runs itself: a new `run_id` runs again, a message whose `run_id`
+  sorts before the shown run's is late and ignored (the SDK promises plain string order); a `job/started` for a task
+  `session.resumed` ended runs it again on the row it ended on (OpenCode's jobs run in its server and outlive the
+  host). Flags: `skip_transcript` (housekeeping the SDK asks hosts to keep out of the transcript) hides the task,
+  every message of it, no row (a task already shown keeps its row as it is, which still ends); `ambient` as on
+  `task.started`. Task messages that pass through today: every message of a `skip_transcript` task (the adapter's
+  table never holds it; the UI hides it as above), `system/background_tasks_changed` (the sidecar reads it for the
+  background stop), and a task message the table cannot read: a truncated `raw`, an unparsable one, one without
+  `task_id`, an unknown `status`, a `task_updated` without `patch`, a patch or an end of a task the table does not
+  hold. A message the table reads but that changes nothing (an older run's late report, a repeated start, a patch
+  with nothing new) is dropped: not logged. Every other name, any `user` message with more content, and of the task
+  messages a truncated `raw`, one without `task_id` (a job report without `id`), an unknown `status`, an unreadable
+  `patch`, and a `task_updated` for a task the log never started keep the generic row.
 - Every pass-through is counted in Flow's metering ledger (`internal/metering`, counter `passthrough`, class = name),
-  so a new provider capability shows up in the numbers before anyone maps it.
+  so a new provider capability shows up in the numbers before anyone maps it. A task message the adapter turns into
+  `task.*` is no pass-through and is not counted there.
 
 ## Background tasks
 
 A task the agent runs beside its calls (a shell, a monitor, a workflow, a subagent, an OpenCode job) has three typed
-kinds. Adapters emit them in place of Claude's `system/task_*` and OpenCode's `job/*` pass-throughs; logs written
-before still hold those, and the UI keeps folding them (Pass-through).
+kinds. Both adapters emit them in place of Claude's `system/task_*` and OpenCode's `job/*` pass-throughs; logs written
+before hold those, and the UI keeps reading them (Pass-through).
 
 - `task.started`: `taskId`, `kind` (`shell`, `monitor`, `workflow`, `agent`, `job`), `background` (runs on after its
   call returned), `output` (readable through the task output route); optional `title` (clipped by the adapter),
   `name` (a workflow's), `ambient` (housekeeping: quiet, not counted), `resumed`, `noStop` (the agent offers no stop;
-  absent = it can be stopped). The envelope's `parentTool` is the call that launched it.
+  absent = it can be stopped). The envelope's `parentTool` is the call that launched it. `noStop`: OpenCode sets it
+  on a subagent's own shell job, which is announced and counted like any background task but never cancelled by
+  the background stop: its result would wake the subagent and through it the parent's model. The UI shows no stop
+  for it.
 - `task.updated`: `taskId`; absent fields did not change. `title`, `background` (a foreground task moved to the
   background; only ever true, moving back is not reported), `state` (`paused`, or `running` again), `summary` (also
   after the end: the agent tells more about a run that ended), `usage` (`tokens`, `toolUses`, `durationMs`; absent =
@@ -133,10 +129,37 @@ before still hold those, and the UI keeps folding them (Pass-through).
 
 No optional field's false or 0 carries meaning: Go drops those on write, so every state is a present value.
 
-One `task.ended` per run. A new run of the same `taskId` is a new `task.started`; `resumed` marks a run of a task
-the log already holds, which goes on on the task's row. Counted (the running set, `session.background`) = background,
-not ambient, no end yet. All three are masked like other content: `title`, `summary` and `activity.text` are the
-agent's free text, the host reads nothing back from them.
+One `task.ended` per run. A new run of the same `taskId` is a new `task.started`; `resumed` marks a run the table
+revived itself (below: a patch or an end of a newer run whose start it never saw), which goes on on the task's row.
+A plain `task.started` for a task the log holds (a newer run's own start, an OpenCode subagent woken again, a job
+read again at a life's start) carries no `resumed` and is placed like any start. Counted (the running set,
+`session.background`) = background, not ambient, not paused, no end yet. All three are masked like other content:
+`title`, `summary` and `activity.text` are the agent's free text, the host reads nothing back from them.
+
+Who decides what. The adapter maps its agent's reports to the table's neutral facts (kind, flags, run id, status;
+the provider sections below). The table (`adapterkit.Tasks`, one per adapter life, docs/architecture.md) orders
+runs and counts: a report of an older run than the one held is late and changes nothing; a patch or an end of a
+newer run runs the task again (`task.started` with `resumed`, then the report); a further start of a held task is a
+plain `task.started` that keeps `background` when the task had it; a run ends once, and a second end of it only adds
+a new `summary` or `usage`, as `task.updated`. It clips `title` and `name` to 500 runes and `summary` to 4000, and
+keeps the last 256 ended tasks to refuse their late reports (one evicted is unknown again). A report of a task it
+does not hold, or with a value outside the contract, it leaves to the adapter, which passes the agent's message
+through. The adapter sends the table's count as `session.background` when it changed (Status). Run ids are Claude's
+(`run_id`); OpenCode's reports carry none, so there a start after an end is a new run.
+
+The UI places the rows: a task goes onto the row of the call its envelope's `parentTool` names, else onto one quiet
+task row per task (`title`; background as `task.started` said), which a start without a call opens in its turn and
+an end opens only when the task has no row at all. Later events update that row wherever it sits, an earlier group
+included; a start in a later turn opens a row there unless it says `resumed`, a start on another call moves to that
+call's row, and the row left ends as "continued below" unless it shows an end. `task.updated` is never a row or a
+step itself and opens none; one after the row shows an end only adds its `summary` and `usage`. A background task
+without an end runs on after its turn: it and the unfinished calls under it count as running on that turn's line,
+and with no turn running the indicator at the bottom says work runs in the background. `session.resumed` and a
+`lost` turn end every task without an end as stopped: the agent process that ran it is gone. So does a sandbox that
+is not warm (the app stream's state; no event says so), only while it is down: once warm again the log still shows
+the task running until the next `session.resumed`. `ambient` keeps a row quiet: no spinner, no step count, not the
+line's current step, not running work. The UI lists the running background tasks (the counted set) with kind,
+label, command, start, and the newest `activity`.
 
 ## Model per turn
 
@@ -212,8 +235,11 @@ Next to the status the host derives `session.background` (`count`) and writes it
 
 | count | When |
 |---|---|
-| n > 0 | n background tasks run: background, not ambient, no end yet (the fold's rule, below) |
+| n > 0 | n background tasks run: background, not ambient, not paused, no end yet (Background tasks) |
 | 0 | none runs, or the host can no longer know: recover, `session.resumed`, a `lost` turn, the provider process gone |
+
+The count is the adapter's task table's: the adapter sends `session.background` after a task event that changed it,
+and the host logs it only when it differs from the last one logged.
 
 Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued; Unseen
 (id `done`) = done, failed while `unseen`; Seen (id `idle`) = the rest. A group of a parent and its children sorts under its most urgent
@@ -336,7 +362,12 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `ScheduleWakeup` result `{scheduledFor, clampedDelaySeconds, stopped?}`; `CronCreate` result `{id, humanSchedule, recurring, durable, nextFireAt?}` (epoch ms); `CronDelete` result `{id}` | `schedule.updated` between Stop hooks: the item added (`humanSchedule`, `nextAt` from `nextFireAt` / `scheduledFor`), removed, or a wake-up stopped. `durable` is not kept: the SDK session downgrades it to session-only. The tool rows stay as any tool's |
 | `command_lifecycle {command_uuid, state: started, wakeup_source, scheduled_for?}` | the provider turn it begins carries `trigger`: `loop_wakeup` (ScheduleWakeup) → `wakeup`, `schedule_wakeup` (CronCreate, `/loop`) → `cron`; `scheduled_for` → `scheduledFor`. The message itself stays a hidden pass-through, as does `state: completed` |
 | input closed, sidecar exit, `lost` turn | `schedule.updated {items: []}` when the last snapshot was not empty: the schedules died with the process |
-| `system/task_started` with `task_type: local_workflow`, `workflow_name` | pass-through as every task message (Pass-through); `workflow_name` names the task's row; a `task_progress` pass-through is compact (ids, `usage`, `summary`, `last_tool_name`), without the cumulative `workflow_progress`, at most one per task every 2 s; `task_notification` likewise without `workflow_progress` (the fields the task rules read: ids, `status`, `reason`, `summary`, `usage`, `duration_ms`, `output_file`, flags), so a workflow of dozens of agents still ends under the size cap |
+| `system/task_started` (`task_id`, `run_id`, `tool_use_id`, `task_type`, `description`, `workflow_name`, `is_backgrounded`, `ambient`) | `task.started`, `parentTool` = `tool_use_id`, `title` = `description`, `background` = `is_backgrounded`; `kind` from `task_type`: `local_workflow` → `workflow` (`name` = `workflow_name`, else `description`; background also when `is_backgrounded` is absent), `local_bash` → `shell` with `output`, `monitor` when the launching call's name is `Monitor`, any other → `agent`. A task with `skip_transcript` stays pass-through, every message of it |
+| `system/task_updated` `patch` (`status`, `is_backgrounded`, `description`, `error`) | `task.updated`: `status` pending/running → `state: running`, paused → `state: paused`; `is_backgrounded: true` → `background`; `description` → `title`; `error` → `summary`. `status` completed / failed / killed → `task.ended` completed / failed / stopped, `error` as its summary |
+| `system/task_progress` (`usage`, `last_tool_name`, `summary`) | `task.updated` `usage` (`total_tokens`, `tool_uses`, `duration_ms`) and `activity` (`tool` = `last_tool_name`, `text` = `summary`); with `tool_use_id` also `tool.progress` of that call |
+| `system/task_notification` (`status`, `summary`, `usage`, `output_file`) | `task.ended` completed / failed / stopped with `summary`, `usage`; a second end of a run → `task.updated` with what it adds, or nothing; `output_file` is kept for the task output route |
+| query end, sidecar exit | `task.ended {stopped}` for each task still running: the sidecar's synthetic `task_notification {stopped, synthetic: true}` at the query's end for the tasks Claude Code still lists, the adapter's own when the process dies; only for tasks whose start the table saw (any other synthetic end stays pass-through), never for ambient ones |
+| task messages, in the sidecar | compacted before they pass to the adapter: only the fields the adapter and the old-log fold read (ids, `task_type`, flags, `status`, `usage`, `summary`, `output_file`, …), the free text of a start, a patch or a progress clipped to 500 characters, no `prompt` or cumulative `workflow_progress`; `task_progress` at most one per task every 2 s. So a workflow of dozens of agents still ends under the size cap |
 | `canUseTool(toolName, input, {toolUseID, requestId, suggestions})` | `permission.requested` (`canAlwaysAllow` = suggestions present) |
 | `canUseTool("mcp__flow__request_secret", {name, purpose})` | `permission.requested` kind `secret`, `input` `{name, purpose}`, `canAlwaysAllow` false (never "always"); the value is in no event; the callback fires in every mode Flow maps, `bypassPermissions` (full access) included (measured on Claude Code 2.1.336 / SDK 0.3.336, with the tool's `anthropic/requiresUserInteraction`), although the SDK warns there that `canUseTool` is not invoked for ordinary calls; a call whose `name` is no valid name (`layout.ValidName`) or whose `purpose` is empty or over 1000 characters (a model calling the deferred tool before loading its schema sends `{}`) is denied at once with a note telling the agent to load the schema and call again, no `permission.requested`, its `tool.finished` status `denied`; the owner's deny carries the default guidance (continue without it or stop, do not ask in chat), after the owner's note if there is one |
 | `canUseTool("AskUserQuestion", {questions})` | `question.asked`; reply = allow with `updatedInput.answers` keyed by question text; a declined reply = `{behavior: "deny", message}` without `interrupt`, so the turn goes on |
@@ -400,7 +431,7 @@ every session without a role, which defines no types.
 `onFailure: "block"` makes a hook that fails block the call, where the default would let it go ahead in the background.
 Several calls in one message still run side by side, in the foreground. A hook, because `canUseTool` is not asked for
 the Agent tool, and `background: false` on an agent definition has no effect. Not covered, and reported
-as before (pass-through, the task rows described under the pass-through exceptions): a subagent whose definition says
+as background tasks (`task.*`, "Background tasks"): a subagent whose definition says
 `background: true` (a file under `.claude/agents` of the user or the repository), which runs in the background
 whatever the call says: `task_started` reports it (`is_backgrounded: true`), `tool.started` carries no `background`,
 and its turn ends early as described above; a shell command in the background; other background tasks (a monitor, a
@@ -471,7 +502,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `todowrite` tool calls | `todo.updated` — opencode serve 2.4.1 has no such tool and no todo event, so this adapter does not produce it |
 | — | `schedule.updated`, `turn.started.trigger`: OpenCode has no scheduled prompts or wake-ups, so this adapter produces neither |
 | `session.execution.started` | with a turn open: nothing (host already wrote `turn.started`); with none: a run the server started, announced as a `turn.started {origin: provider}` draft, its `turn.ended` marked `origin: provider` |
-| `session.inbox.enqueued` (`item.payload.metadata`: `jobID`, `state`, `exit`) | a synthetic item with the `jobID` of a job reported running: `provider.passthrough` `job/ended` |
+| `session.inbox.enqueued` (`item.payload.metadata`: `jobID`, `state`, `exit`) | a synthetic item with the `jobID` of a job reported running: `task.ended` ("Background jobs" below) |
 | `session.shell.started` (`shell`: `id`, `command`, `time.started`, `pid`) | a command the owner ran (`shell.run`): `tool.started {toolId: shell.id, name: shell, kind: bash, command, origin: user}`, `cmd` = the `shell.run`'s id; turnless, with a turn open or not, and it neither opens nor ends one. The frame's envelope `id` is `evt_<runId>`, which the server derives from the call's `id` `msg_<runId>`: that ties it to its `shell.run`. A start of another client's command goes out without `cmd`. `pid` is kept: it is the process group a stop signals |
 | `session.shell.ended` (`shell`: `status` `exited`\|`killed`, `exit`, `time`; `output`: `output` (stdout + stderr merged), `truncated`) | `tool.finished`: `ok` on exit 0, `error` otherwise, `interrupted` when killed or when the adapter's stop asked for its kill (a command SIGTERM ended reports `exited` with 143 or a signal; `result.exitCode` keeps what it reported); `output` head and tail, `outputTruncated` when the server or Flow cut it, `durationMs` = `completed - started`, `result.exitCode` when `exit` is there. An end whose start a stream break took brings the row's `tool.started` first when it is the command of a `shell.run` still waiting (matched by command); any other end whose start this host life never saw (an earlier life's command, whose start that life may have written and the host's resume closed) emits nothing |
 | `session.inbox.enqueued` with `metadata.source: shell` and no `jobID` | nothing: the result of a command the owner ran, enqueued with `resume: false`, so no run starts, no `session.inbox.delivered` or `session.execution.started` follows; the next prompt takes it in. No job's end, never muted, never a run's trigger (neither its delivery nor its record entry, nor the `shell` entry the message list holds for the command) |
@@ -577,8 +608,8 @@ Subagents (measured against opencode serve 2.4.2, `subagent.sse`): the `subagent
 background. Its call returns at once: `tool.finished` says the child was launched, and `metadata.sessionID` names the
 child session. The child's frames arrive under that session's id and are translated like a turn's, every event with
 `parentTool` = the launching call, a turn open or not; nothing of the child opens, anchors or ends a turn by itself,
-and its end closes only its own open tools. The child's run is a job row: `job/started {id: child session id, kind:
-subagent, title: the call's description}` when the call names the child, `job/ended` at the child's end frame
+and its end closes only its own open tools. The child's run is a job row: `task.started {taskId: child session id, kind:
+agent, background, title: the call's description}` when the call names the child, `task.ended` at the child's end frame
 (`completed`, `stopped` when interrupted, `failed`); the call's subagent row runs in between. A row runs once: a call
 that names a child whose row still runs starts none, and a round the child runs without a new call (woken by its own
 background job) starts it again at the child's `session.execution.started`, under the call of its last round. A
@@ -646,7 +677,7 @@ still runs: a report run going on is taken up from its record, one that began an
 its record (while another child still runs, its rows and steps go into the turn, which goes on, and a later catch-up
 looks for a report only after that one), and with nothing running and no report it ends `completed` (`interrupted`
 when stopped). Adapter restart: a
-child that still runs is listed as a job (`job/started` with no parent call) and ends as any listed job; its steps are
+child that still runs is listed as a job (`task.started` with no parent call) and ends as any listed job; its steps are
 neither shown nor counted. It is a child from there: its prompts are routed (shown in a turn, refused outside one), and
 a prompt it raised before the restart is read from its pending list at the life's start and refused.
 
@@ -683,30 +714,38 @@ usage, cost), its own frames go on from there, unless the item is the anchor of 
 execution ran on (that run was shown); any other running session, or a list that cannot say, is stopped before the
 next post as before. A run that begins and ends wholly inside a break is not reconstructed: not shown, not counted;
 with jobs reported running, an idle session's record since the last turn's anchor is read once for the job results
-it holds (`job/ended`).
+it holds (`task.ended`).
 
 Background jobs: `GET /api/experimental/job?sessionID=<id>&descendants=true` lists a session's jobs, its subagent
 sessions' included (`kind` `shell` or `subagent`, `id`, `sessionID`, `status` `running` while it runs, `title`; a job
 that ended is no longer listed); `POST /api/experimental/job/{id}/cancel` stops one (a 404, the job ended meanwhile,
 is no error). Experimental, may change with a server version; Flow pins the version, so a change shows as a failing
-call. The adapter reports jobs as `provider.passthrough` of its own names, `parentTool` the call the job went to the
-background from when known (the call's `session.tool.progress` names it in `metadata.shellID`, a record's tool part
-in `state.metadata.shellID`):
+call. The adapter reports jobs through its task table as `task.*` (Background tasks), `taskId` the job's id,
+`parentTool` the call the job went to the background from when known (the call's `session.tool.progress` or
+`session.tool.success` names it in `metadata.shellID`, a record's tool part in `state.metadata.shellID`):
 
-- `job/started` `{id, kind, title}`: at a life's start (its first `server.connected`), outside a turn, for every
-  running job of this session, since jobs outlive the host; and at a turn's end, before its `turn.ended`, for a
-  running job not reported yet. The list is read at a turn's end only when the turn moved a shell to the background
-  or took rows from the record, a reported job has no end yet, or the life's start could not read it. The read has a
-  bound of its own (3 s) and is skipped on an end the server's absence forced (a catch-up that gave out, a stop that
-  found the session gone); a list that cannot be read reports nothing.
-- `job/ended` `{id, status, exit?}`: from the synthetic item whose `jobID` is a reported job, its
+- `task.started` (`kind` `shell` with `output`, `agent` for a subagent, `job` for a kind this build does not know;
+  always `background`; `title` the job's): a shell the moment its call's `session.tool.success` says it runs on in
+  the background (`metadata.status: running` with a `metadata.shellID`; the progress frame names the shell of every
+  shell call, one that ends in the foreground too), under that call; the job list read later adds its `title` as a
+  `task.updated`. Every other job, and a shell whose success frame was not seen: at a life's start (its first
+  `server.connected`), outside a turn, for every running job of this session, since jobs outlive the host; and at a
+  turn's end, before its `turn.ended`, for a running job not reported yet. The list is read at a turn's end only when
+  the turn moved a shell to the background or took rows from the record, a reported job has no end yet, or the
+  life's start could not read it. The read has a bound of its own (3 s) and is skipped on an end the server's absence
+  forced (a catch-up that gave out, a stop that found the session gone); a list that cannot be read reports nothing.
+- `task.ended` (`status`, `exit`): from the synthetic item whose `jobID` is a reported job, its
   `session.inbox.enqueued` frame or its entry in a record a catch-up or a resume reads (`state: completed` with no
   `exit` or `0` → `completed`, with another `exit` → `failed`, `cancelled` → `stopped`, any other state → `failed`;
-  `exit` when the item has one), or `stopped` at a turn's end for a reported job two list reads in a row no longer
-  hold with no result in between: a job that just completed is missing too while its result is on its way. A job
-  never reported started is not reported ended.
+  `exit` when the item has one other than 0), or `stopped` at a turn's end for a reported job two list reads in a row
+  no longer hold with no result in between: a job that just completed is missing too while its result is on its way.
+  A job never reported started is not reported ended.
 
-The UI's fold reads both into the same task rows as Claude's task messages (Pass-through).
+A subagent's own shell job (a job of a child session the adapter knows) is reported too, under the subagent's call,
+with `noStop`: announced at the child's `session.tool.success` as above, or by the job list; counted in
+`session.background`; ended by the inbox item the server enqueues for the child with its result, or by the list
+missing it twice. The background stop never cancels it (below). Jobs of any other session are that session's. Logs
+written before hold these reports as `job/started` / `job/ended` pass-throughs (Pass-through).
 
 Background stop (`turn.interrupt {background: true}`, no turn open): the adapter lists the session's jobs and cancels
 the running ones; a list or cancel that fails reports `notice {interrupt_failed}`, the other jobs are still
@@ -726,7 +765,7 @@ frame of a shell job itself (`experimental.job.updated` was not seen for one), s
 |---|---|---|
 | `message.send` | Flow (browser message, parent session) | idle: `message.user`, `turn.started`, deliver; busy: `message.queued` (or with interrupt `message.queued {front}`, then interrupt). `attachments` (references only, never bytes) carry over to `message.user` / `message.queued`; `report` (origin `child_report`) only from the host's own `child.report`, carried to `message.queued` |
 | `message.send_now`, `message.remove` | Flow | send now: `message.queued {front}` again under the message's id (it moves to the head; the queue holds each id once, where its last `message.queued` put it), interrupt + deliver; remove: drop it |
-| `turn.interrupt` | Flow | Without `background` (a turn's stop): a turn open → `interrupt()` / OpenCode interrupt; background tasks keep running (a dev server outlives the turn that started it). No turn open → nothing, so a stop that came late ends no background work. With `background: true` (the API's `{"background": true}`): no turn open → the host logs nothing and hands it to the adapter; Claude stops every background task Claude Code lists (the last `system/background_tasks_changed`, each one the whole list) except ambient ones (`ambient`, or `ambient`/`skip_transcript` on its `task_started`), each reporting `task_notification {stopped}`; OpenCode cancels the session's running jobs and interrupts the run each cancelled result wakes, announcing none (OpenCode section), each reported job ending `job/ended {stopped}`. A turn open → nothing. Tasks still listed when the query ends get a synthetic `task_notification {stopped, synthetic: true}` passthrough each, before the end of a turn still open, except ambient ones and those whose own `task_notification` already came; when the sidecar process dies the Claude adapter writes the same ends for the tasks it saw listed and the sidecar did not end. With `shells: true` (the API's `{"shells": true}`): only the user's bash-mode commands (`shell.run`) are killed, running ones and the leftover processes of detached ones, a running turn and background tasks go on; with none of either → nothing. `runId` (only with `shells`, the API refuses it without: `invalid`) narrows that stop to one run: its command or its leftover processes; a run that is neither running nor detached → nothing. A plain stop, the owner's or the host's own (a message sent with interrupt, send now), leaves them running, Claude and OpenCode alike. With `taskId` (the API's `{"taskId": …}`, never together with `background` or `shells`, the API refuses that: `invalid`): only that one background task of the provider stops (a workflow, subagent or shell task; Claude: its `task_id`, stopped through the SDK, reporting `task_notification {stopped}`), whether a turn is open or not (OpenCode: acts only with no turn open, or while a turn covering a background subagent is open and the session's own run is not going, else dropped without an error; the catalog declares it as `taskStopInTurn: false`); a running turn and the other tasks go on; a task not running → nothing |
+| `turn.interrupt` | Flow | Without `background` (a turn's stop): a turn open → `interrupt()` / OpenCode interrupt; background tasks keep running (a dev server outlives the turn that started it). No turn open → nothing, so a stop that came late ends no background work. With `background: true` (the API's `{"background": true}`): no turn open → the host logs nothing and hands it to the adapter; Claude stops every background task Claude Code lists (the last `system/background_tasks_changed`, each one the whole list) except ambient ones (`ambient`, or `ambient`/`skip_transcript` on its `task_started`), each reporting `task_notification {stopped}`, logged as `task.ended {stopped}`; OpenCode cancels the session's running jobs, not a subagent's own (`noStop`), and interrupts the run each cancelled result wakes, announcing none (OpenCode section), each reported job ending `task.ended {stopped}`. A turn open → nothing. Tasks still listed when the query ends get a synthetic `task_notification {stopped, synthetic: true}` from the sidecar each, before the end of a turn still open, except ambient ones and those whose own `task_notification` already came, logged as `task.ended {stopped}`; when the sidecar process dies the Claude adapter writes `task.ended {stopped}` itself for every task its table holds running, except ambient ones. With `shells: true` (the API's `{"shells": true}`): only the user's bash-mode commands (`shell.run`) are killed, running ones and the leftover processes of detached ones, a running turn and background tasks go on; with none of either → nothing. `runId` (only with `shells`, the API refuses it without: `invalid`) narrows that stop to one run: its command or its leftover processes; a run that is neither running nor detached → nothing. A plain stop, the owner's or the host's own (a message sent with interrupt, send now), leaves them running, Claude and OpenCode alike. With `taskId` (the API's `{"taskId": …}`, never together with `background` or `shells`, the API refuses that: `invalid`): only that one background task of the provider stops (a workflow, subagent or shell task; Claude: its `task_id`, stopped through the SDK, reporting `task_notification {stopped}`, logged as `task.ended {stopped}`), whether a turn is open or not (OpenCode: acts only with no turn open, or while a turn covering a background subagent is open and the session's own run is not going, else dropped without an error; the catalog declares it as `taskStopInTurn: false`); a running turn and the other tasks go on; a task not running → nothing |
 | `permission.reply`, `question.reply`, `plan.reply` | Flow (owner only) | resolve the open request; a `question.reply` with `declined` carries no answers and no text and resolves the question as `declined` (the Claude turn goes on, the OpenCode turn ends, see the OpenCode section); a secret request takes an allow only as the server's `allow_once` with `provided` (under command id `secret-<requestId>`), sent after flowd staged the value (`provideSecret`), never carrying it: the host then moves the staged value to the secret's name, and refuses (not pending, the request stays open) an allow without `provided`, `provided` without a staged value or on any other request; a deny or any other end of the request removes the staged value; a `plan.reply` approval without `mode` in an orchestrator session still in plan mode continues it in `auto`, held to the cap, not when the cap is `plan` |
 | `settings.set` | Flow | `setModel`/`applyFlagSettings` (effort)/`setPermissionMode`, `session.settings` |
 | `gate.update` | Flow's gate queue | `gate.*`, status `queued`/`working` |
