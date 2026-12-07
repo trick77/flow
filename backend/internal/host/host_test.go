@@ -1189,7 +1189,7 @@ func TestMask_contentEvents(t *testing.T) {
 	evs = r.waitKind(event.KindTaskEnded, 1)
 	isMasked(t, last(t, evs, event.KindTaskEnded), secretValue)
 
-	token :="ghu_" + strings.Repeat("a1B2", 9)
+	token := "ghu_" + strings.Repeat("a1B2", 9)
 	f.out <- finished("t2", token)
 	evs = r.waitKind(event.KindToolFinished, 2)
 	isMasked(t, last(t, evs, event.KindToolFinished), token)
