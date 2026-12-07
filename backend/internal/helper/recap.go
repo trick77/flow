@@ -70,9 +70,13 @@ const recapPrompt = "You keep the log of a coding session between a person and a
 	"session's title, the log entries written so far, and what happened since the last entry: the person's " +
 	"messages, the agent's final reply of each turn, commits and pull requests. Answer in plain text without " +
 	"Markdown, in two parts, each starting on its own line with its label. ENTRY: one to three sentences on what " +
-	"happened since the last entry: what was asked, decided, built, rejected or left open. RECAP: at most six " +
-	"sentences that sum up the whole session from all entries and the new one: what it was about, what came of " +
-	"it, what is still open. Write only what the material says, no guesses and no filler, in the language the " +
+	"happened since the last entry: what was asked, decided, built, rejected or left open. RECAP: at most three " +
+	"short sentences, under 400 characters, that sum up the whole session from all entries and the new one: what " +
+	"it was about, what came of it, what is still open. Lead with the outcome, not the order of events. In both " +
+	"parts leave out how the work was done (tools, agents, test method), never name versions, tags or release " +
+	"numbers, and name at most the one detail that matters instead of listing names or flags. Never open with " +
+	"\"The session\" or \"This session\" or their translation; start with the subject or the outcome itself. " +
+	"Write only what the material says, no guesses and no filler, in the language the " +
 	"person writes in. The two labels stay exactly ENTRY: and RECAP:, in English and upper case, whatever the " +
 	"language of the text."
 
