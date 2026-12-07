@@ -252,6 +252,32 @@ describe("a background task's stop in the timeline", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it.each([
+    ["offers it on a typed task", false, true],
+    ["offers none on a typed task the agent cannot stop", true, false],
+  ])("%s", async (_, noStop, offered) => {
+    await seed(catalogWith(opencodeCaps));
+    const typed = jobTurn.map((e) =>
+      e.kind === "provider.passthrough"
+        ? mk(
+            "task.started",
+            {
+              taskId: "sh_1",
+              kind: "shell",
+              background: true,
+              output: true,
+              title: "sleep 40",
+              ...(noStop && { noStop }),
+            },
+            { seq: 4, turn: "t1", parentTool: "call_1" },
+          )
+        : e,
+    );
+    show(typed);
+    if (offered) expect(stopButton()).toHaveAccessibleName("Stop sleep 40");
+    else expect(stopButton()).toBeNull();
+  });
+
   it("follows the turn state it is handed over the folded one", async () => {
     await seed(catalogWith(opencodeCaps));
     // The log holds the owner's turn open; the sandbox is down, so the
