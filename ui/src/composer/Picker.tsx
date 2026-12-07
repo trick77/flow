@@ -50,8 +50,9 @@ export type PickerSection = {
 const MIN_BELOW = 220;
 
 // popupRoom is the room above and below el inside the nearest clipping
-// ancestor. The timeline runs down behind the composer pinned to its bottom
-// (its .dock child): the room below ends at the composer's top.
+// ancestor: the timeline, or a new session's page (.new-start) before its
+// first message. The timeline runs down behind the composer pinned to its
+// bottom (its .dock child): there the room below ends at the composer's top.
 export function popupRoom(el: HTMLElement): { above: number; below: number } {
   const r = el.getBoundingClientRect();
   let top = 0;

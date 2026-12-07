@@ -1022,6 +1022,44 @@ describe("NewSession", () => {
     expect(Number.isNaN(Date.parse(echo.ts))).toBe(false);
   });
 
+  it("holds the composer under the question until the first message docks it", async () => {
+    holdCreate();
+    view();
+    const input = await box();
+    expect(document.querySelector(".new-start")).not.toBeNull();
+    expect(document.querySelector(".new-start .empty-start")).not.toBeNull();
+    expect(document.querySelector(".new-start__comp form")).not.toBeNull();
+    expect(document.querySelector(".dock")).toBeNull();
+    expect(document.querySelector(".tl")).toBeNull();
+
+    fireEvent.change(input, { target: { value: "Go" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(document.querySelector(".dock .dock-in form")).not.toBeNull();
+    expect(document.querySelector(".new-start")).toBeNull();
+    // The same composer, docked: not rebuilt.
+    expect(await box()).toBe(input);
+    await waitFor(() => expect(posted()).toBeDefined());
+  });
+
+  it("undocks the same composer on a refusal, text kept", async () => {
+    const answer = holdCreate();
+    view();
+    const input = await box();
+    fireEvent.change(input, { target: { value: "Go on" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(document.querySelector(".dock")).not.toBeNull();
+    await waitFor(() => expect(posted()).toBeDefined());
+
+    await answer(json(429, { code: "too_many_sessions" }));
+    await screen.findByRole("alert");
+    expect(document.querySelector(".new-start")).not.toBeNull();
+    expect(document.querySelector(".dock")).toBeNull();
+    const back = document.querySelector(".new-start__comp textarea");
+    expect(back).toBe(input);
+    expect(back).toHaveValue("Go on");
+    expect(back).not.toHaveAttribute("readonly");
+  });
+
   it("drops the first message on a refusal and keeps the text", async () => {
     const answer = holdCreate();
     const props = view();

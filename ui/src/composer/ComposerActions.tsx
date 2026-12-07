@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Icon, type IconName } from "../shell/Icon";
@@ -32,12 +32,17 @@ export function ComposerActions({
   });
   const menuId = useId();
 
-  // On open, the menu gets no more height than the room above the button
-  // inside the timeline it opens into.
+  // On open, the menu takes the larger side of the button inside the area it
+  // opens in (the timeline, or a new session's page before its first
+  // message), above on a tie, and no more height than that side's room.
+  const [placement, setPlacement] = useState<"up" | "down">("up");
   useLayoutEffect(() => {
     const m = open ? document.getElementById(menuId) : null;
     if (!m || !buttonRef.current) return;
-    const max = popupRoom(buttonRef.current).above;
+    const room = popupRoom(buttonRef.current);
+    const side = room.above < room.below ? "down" : "up";
+    setPlacement(side);
+    const max = side === "up" ? room.above : room.below;
     if (max < parseFloat(getComputedStyle(m).maxHeight))
       m.style.maxHeight = `${max}px`;
   }, [open, menuId]);
@@ -86,7 +91,7 @@ export function ComposerActions({
       </button>
       {open && (
         <div
-          className="pop up comp-actions-pop"
+          className={`pop ${placement} comp-actions-pop`}
           role="menu"
           id={menuId}
           aria-label={t("actions")}
