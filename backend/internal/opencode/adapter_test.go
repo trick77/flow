@@ -2417,26 +2417,28 @@ func TestSettingsBeforeTheFirstTurn(t *testing.T) {
 	if b.Permissions == nil || !slices.Equal(*b.Permissions, planRules) {
 		t.Errorf("rules %+v, want the plan list", b.Permissions)
 	}
-	if b.Model == nil || b.Model.Variant != "high" {
-		t.Errorf("model %+v, want deepseek-flash at high, whatever the effort", b.Model)
+	if b.Model == nil || b.Model.Variant != "max" {
+		t.Errorf("model %+v, want deepseek-flash at max", b.Model)
 	}
 }
 
-// The create carries the mode's agent and rules and the model with the variant its provider runs at.
+// The create carries the mode's agent and rules and the model with the variant the effort names.
 func TestCreateCarriesSettings(t *testing.T) {
 	t.Parallel()
-	wantModel := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "high"}
 	for _, tc := range []struct {
-		name   string
-		mode   event.PermissionMode
-		effort event.Effort
-		agent  string
-		rules  []opencode.Rule
+		name    string
+		mode    event.PermissionMode
+		effort  event.Effort
+		agent   string
+		rules   []opencode.Rule
+		variant string
 	}{
-		{"plan runs the plan agent with edits denied", event.PermissionModePlan, event.EffortDefault, "plan", planRules},
+		{"plan runs the plan agent with edits denied", event.PermissionModePlan, event.EffortDefault, "plan", planRules,
+			"high"},
 		{"ask runs build and asks for shell and edit", event.PermissionModeAsk, event.EffortDefault, "build",
-			askRules},
-		{"max effort changes no variant", event.PermissionModeAsk, event.EffortMax, "build", askRules},
+			askRules, "high"},
+		{"low effort runs at low", event.PermissionModeAsk, event.EffortLow, "build", askRules, "low"},
+		{"max effort runs at max", event.PermissionModeAsk, event.EffortMax, "build", askRules, "max"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, opts{mode: tc.mode, effort: tc.effort})
@@ -2453,6 +2455,7 @@ func TestCreateCarriesSettings(t *testing.T) {
 			if b.Permissions == nil || !slices.Equal(*b.Permissions, tc.rules) {
 				t.Errorf("rules %+v, want %v", b.Permissions, tc.rules)
 			}
+			wantModel := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: tc.variant}
 			if b.Model == nil || *b.Model != wantModel {
 				t.Errorf("model %+v, want %+v", b.Model, wantModel)
 			}
@@ -2460,12 +2463,13 @@ func TestCreateCarriesSettings(t *testing.T) {
 	}
 }
 
-// DeepSeek runs at high whatever effort Flow holds, and another provider at its own default: both the create and the
+// DeepSeek runs at the variant its effort names, and another provider at its own default: both the create and the
 // model setter carry that.
 func TestModelVariant(t *testing.T) {
 	t.Parallel()
-	wantDeepSeek := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "high"}
-	for _, effort := range []event.Effort{event.EffortDefault, event.EffortLow, event.EffortXhigh, event.EffortMax} {
+	for effort, variant := range map[event.Effort]string{event.EffortDefault: "high", event.EffortLow: "low",
+		event.EffortXhigh: "high", event.EffortMax: "max"} {
+		wantDeepSeek := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: variant}
 		t.Run("deepseek at "+string(effort), func(t *testing.T) {
 			f := newFake(t)
 			r := newRig(t, opts{serve: f, effort: effort})
@@ -2496,14 +2500,15 @@ func TestModelVariant(t *testing.T) {
 
 // The settings in force come from the host when the run starts, not from what the adapter was built with: the create
 // carries the state's model, effort and mode. The state is read once per run, and New does not read it at all, since
-// the host does not exist yet when the adapter is built.
+// the host does not exist yet when the adapter is built. A restarted run takes its settings this way, so the model call
+// that applies them to the session found again names the stored effort's variant.
 func TestStateWinsOverConfig(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
 	var calls atomic.Int32
 	state := func() opencode.State {
 		calls.Add(1)
-		return opencode.State{Model: model, Effort: event.EffortHigh, Mode: event.PermissionModeAcceptEdits,
+		return opencode.State{Model: model, Effort: event.EffortLow, Mode: event.PermissionModeAcceptEdits,
 			ModeCap: event.PermissionModeAuto}
 	}
 	var built atomic.Int32
@@ -2527,9 +2532,12 @@ func TestStateWinsOverConfig(t *testing.T) {
 	if b.Permissions == nil || !slices.Equal(*b.Permissions, acceptEditsRules) {
 		t.Errorf("rules %+v, want accept_edits'", b.Permissions)
 	}
-	want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "high"}
+	want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "low"}
 	if b.Model == nil || *b.Model != want {
 		t.Errorf("model %+v, want %+v", b.Model, want)
+	}
+	if got := f.modelCalls(); len(got) != 1 || got[0] != want {
+		t.Errorf("model calls %+v, want %+v", got, want)
 	}
 	if n := calls.Load(); n != 1 {
 		t.Errorf("the state was read %d times in one run, want one", n)
@@ -3137,8 +3145,8 @@ func TestSettingsCapRefused(t *testing.T) {
 	}
 }
 
-// A model change is one call, with the variant its provider runs at; a change to the effort alone reaches no call, so
-// it makes none.
+// A model change is one call, with the variant the effort names; a change to the effort alone sets the model again when
+// it changes the variant, and makes no call otherwise.
 func TestSettingsSetModel(t *testing.T) {
 	t.Parallel()
 	t.Run("another provider's model", func(t *testing.T) {
@@ -3153,27 +3161,81 @@ func TestSettingsSetModel(t *testing.T) {
 			t.Errorf("model call %+v, want %+v", got, want)
 		}
 	})
-	t.Run("effort alone makes no call", func(t *testing.T) {
-		f := newFake(t)
-		f.assistantID = func(n int) string {
-			if n == 0 {
-				return fixtureMessage
+	const claude = "anthropic/claude-sonnet-4-5"
+	flash := func(variant string) opencode.Model {
+		return opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: variant}
+	}
+	for _, tc := range []struct {
+		name  string
+		start string
+		set   event.SettingsSet
+		// want are the model calls after the first create's.
+		want []opencode.Model
+	}{
+		{"effort alone", model, event.SettingsSet{Effort: event.EffortLow}, []opencode.Model{flash("low")}},
+		{"effort with the same model named", model, event.SettingsSet{Model: model, Effort: event.EffortMax},
+			[]opencode.Model{flash("max")}},
+		{"an effort at the same variant", model, event.SettingsSet{Effort: event.EffortMedium}, nil},
+		{"model and effort", claude, event.SettingsSet{Model: model, Effort: event.EffortLow},
+			[]opencode.Model{flash("low")}},
+		{"an effort on a model without variants", claude, event.SettingsSet{Effort: event.EffortMax}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			f.assistantID = func(n int) string {
+				if n == 0 {
+					return fixtureMessage
+				}
+				return "msg_second"
 			}
-			return "msg_second"
+			r := newRig(t, opts{serve: f, staticModel: tc.start})
+			r.send("m1", "one")
+			r.waitKind(event.KindTurnEnded, 1)
+			r.settings("s1", tc.set)
+			// The second turn's prompt goes through the queue behind the settings command, so its end says the change
+			// was handled.
+			r.send("m2", "two")
+			evs := r.waitKind(event.KindTurnEnded, 2)
+			if got := f.modelCalls(); len(got) == 0 || !slices.Equal(got[1:], tc.want) {
+				t.Errorf("model calls %+v, want the first create's and %+v", got, tc.want)
+			}
+			if n := findNotice(t, evs, "effort_change_failed"); n != nil {
+				t.Errorf("notice %+v, want none", n)
+			}
+		})
+	}
+	// A refused effort change is reported, and the effort in force stays the old one: setting the old one again is no
+	// change, trying the refused one again is.
+	t.Run("a refusal keeps the old effort", func(t *testing.T) {
+		f := newFake(t)
+		f.modelStatusFor = func(n int) int {
+			if n == 1 {
+				return http.StatusBadGateway
+			}
+			return 0
 		}
-		r := newRig(t, opts{serve: f})
+		r := newRig(t, opts{serve: f, effort: event.EffortMax})
 		r.send("m1", "one")
 		r.waitKind(event.KindTurnEnded, 1)
-		r.settings("s1", event.SettingsSet{Effort: event.EffortMax})
-		// The second turn's prompt goes through the queue behind the settings command, so its end says the change was
-		// handled.
-		r.send("m2", "two")
-		evs := r.waitKind(event.KindTurnEnded, 2)
-		if n := len(f.modelCalls()); n != 1 {
-			t.Errorf("%d model calls, want only the first create's", n)
+		r.settings("s1", event.SettingsSet{Effort: event.EffortLow})
+		evs := r.waitSettings("s1", 2)
+		if n := findNotice(t, evs, "effort_change_failed"); n == nil || n.Params["effort"] != "low" {
+			t.Errorf("notice %+v, want the low effort refused", n)
 		}
-		if n := findNotice(t, evs, "effort_change_failed"); n != nil {
-			t.Errorf("notice %+v, want none for an effort", n)
+		if n := findNotice(t, evs, "model_change_failed"); n != nil {
+			t.Errorf("notice %+v, want none: the model did not change", n)
+		}
+		if got := settingsBy(t, evs, "s1"); len(got) != 2 || got[1] != (event.SessionSettings{Effort: event.EffortMax}) {
+			t.Errorf("session.settings %+v, want the old effort in force", got)
+		}
+		if st := r.h.AgentState(); st.Effort != event.EffortMax {
+			t.Errorf("host state effort %q, want max", st.Effort)
+		}
+		r.settings("s2", event.SettingsSet{Effort: event.EffortMax})
+		r.settings("s3", event.SettingsSet{Effort: event.EffortLow})
+		waitFor(t, "the second try", func() bool { return len(f.modelCalls()) >= 2 })
+		if got, want := f.modelCalls(), []opencode.Model{flash("max"), flash("low")}; !slices.Equal(got, want) {
+			t.Errorf("model calls %+v, want %+v", got, want)
 		}
 	})
 	// A refused model change is reported once, and the model in force stays the old one.
@@ -3194,13 +3256,109 @@ func TestSettingsSetModel(t *testing.T) {
 			t.Errorf("notice %+v, want the model refused", n)
 		}
 		if n := findNotice(t, evs, "effort_change_failed"); n != nil {
-			t.Errorf("notice %+v, want none: the effort is no call", n)
+			t.Errorf("notice %+v, want the model's alone: it was one call", n)
 		}
 		got := settingsBy(t, evs, "s1")
-		if len(got) != 2 || got[1].Model != model {
-			t.Errorf("session.settings %+v, want the old model in force", got)
+		if len(got) != 2 || got[1].Model != model || got[1].Effort != event.EffortDefault {
+			t.Errorf("session.settings %+v, want the old model and effort in force", got)
 		}
 	})
+}
+
+// A model change to a model without a variant for the effort in force puts the effort back to default, in the log and
+// in the run; a model that has one keeps it.
+func TestSettingsModelResetsEffort(t *testing.T) {
+	t.Parallel()
+	const claude = "anthropic/claude-sonnet-4-5"
+	claudeModel := opencode.Model{ID: "claude-sonnet-4-5", ProviderID: "anthropic"}
+	flash := func(variant string) opencode.Model {
+		return opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: variant}
+	}
+	reset := event.SessionSettings{Effort: event.EffortDefault}
+	for _, tc := range []struct {
+		name   string
+		start  string
+		effort event.Effort
+		set    event.SettingsSet
+		// call is the change's model call, reset whether the effort goes back to default.
+		call  opencode.Model
+		reset bool
+	}{
+		{"a model without variants", model, event.EffortMax, event.SettingsSet{Model: claude}, claudeModel, true},
+		{"effort and a model without variants", model, event.EffortDefault,
+			event.SettingsSet{Model: claude, Effort: event.EffortLow}, claudeModel, true},
+		{"effort and a model with variants, not this one", claude, event.EffortDefault,
+			event.SettingsSet{Model: model, Effort: event.EffortXhigh}, flash("high"), true},
+		{"a model that has the effort", claude, event.EffortMax, event.SettingsSet{Model: model}, flash("max"), false},
+		{"default effort", model, event.EffortDefault, event.SettingsSet{Model: claude}, claudeModel, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			f.assistantID = func(n int) string {
+				if n == 0 {
+					return fixtureMessage
+				}
+				return "msg_second"
+			}
+			r := newRig(t, opts{serve: f, staticModel: tc.start, effort: tc.effort})
+			r.send("m1", "one")
+			r.waitKind(event.KindTurnEnded, 1)
+			r.settings("s1", tc.set)
+			// The second turn's end says the change before it was handled.
+			r.send("m2", "two")
+			evs := r.waitKind(event.KindTurnEnded, 2)
+			if got := f.modelCalls(); len(got) != 2 || got[1] != tc.call {
+				t.Errorf("model calls %+v, want the create's and %+v", got, tc.call)
+			}
+			got := settingsBy(t, evs, "s1")
+			if !tc.reset {
+				if len(got) != 1 {
+					t.Errorf("session.settings %+v, want the host's own only", got)
+				}
+				return
+			}
+			if len(got) != 2 || got[1] != reset {
+				t.Errorf("session.settings %+v, want the host's and the effort at default", got)
+			}
+			if st := r.h.AgentState(); st.Effort != event.EffortDefault {
+				t.Errorf("host state effort %q, want default", st.Effort)
+			}
+			// The run holds default too: a model named alone next runs at its default variant.
+			if tc.set.Model == claude {
+				r.settings("s2", event.SettingsSet{Model: model})
+				waitFor(t, "the model back", func() bool { return len(f.modelCalls()) == 3 })
+				if got := f.modelCalls()[2]; got != flash("high") {
+					t.Errorf("model call %+v, want %+v", got, flash("high"))
+				}
+			}
+		})
+	}
+	// Before the first create the change makes no call, and the effort is reset the same way.
+	for _, tc := range []struct {
+		name string
+		back bool
+		want opencode.Model
+	}{
+		{"before the first create", false, claudeModel},
+		{"before the first create and back", true, flash("high")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			r := newRig(t, opts{serve: f, effort: event.EffortMax})
+			r.settings("s1", event.SettingsSet{Model: claude})
+			if tc.back {
+				r.settings("s2", event.SettingsSet{Model: model})
+			}
+			r.send("m1", "one")
+			evs := r.waitKind(event.KindTurnEnded, 1)
+			if got := settingsBy(t, evs, "s1"); len(got) != 2 || got[1] != reset {
+				t.Errorf("session.settings %+v, want the host's and the effort at default", got)
+			}
+			if b := f.createdBodies(); len(b) != 1 || b[0].Model == nil || *b[0].Model != tc.want {
+				t.Errorf("creates %+v, want one with %+v", b, tc.want)
+			}
+		})
+	}
 }
 
 // A model the server cannot be told is a refused change, not a silent success: no call can name a model without a
@@ -3224,7 +3382,7 @@ func TestSettingsSetModelWithoutProvider(t *testing.T) {
 			t.Errorf("%d model calls, want only the first create's", n)
 		}
 	})
-	// The effort reaches no call here either: the log's own frame says what Flow holds, and the adapter adds nothing.
+	// The effort reaches no call without a model to name: the log's own frame says what Flow holds, and the adapter adds nothing.
 	t.Run("an effort without a provider", func(t *testing.T) {
 		f := newFake(t)
 		f.assistantID = func(n int) string {

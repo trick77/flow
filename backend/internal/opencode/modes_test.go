@@ -110,25 +110,34 @@ func TestRulesEndWithSecretAsk(t *testing.T) {
 	}
 }
 
-// DeepSeek Flash runs at high, whatever Flow's effort holds; every model whose variants are not known here at its
-// provider's default.
+// DeepSeek Flash runs at the variant the effort names, at high for an effort it has no variant for; every model whose
+// variants are not known here at its provider's default.
 func TestVariantFor(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		model Model
-		want  string
-	}{
-		{"deepseek-flash", Model{ID: "deepseek-flash", ProviderID: "deepseek"}, "high"},
-		{"another deepseek model", Model{ID: "deepseek-pro", ProviderID: "deepseek"}, ""},
-		{"another provider", Model{ID: "claude-sonnet-4-5", ProviderID: "anthropic"}, ""},
-		{"a deepseek id under another provider", Model{ID: "deepseek-flash", ProviderID: "other"}, ""},
-		{"no provider", Model{}, ""},
+	flash := Model{ID: "deepseek-flash", ProviderID: "deepseek"}
+	for effort, want := range map[event.Effort]string{
+		"":                  "high",
+		event.EffortDefault: "high",
+		event.EffortLow:     "low",
+		event.EffortMedium:  "high",
+		event.EffortHigh:    "high",
+		event.EffortXhigh:   "high",
+		event.EffortMax:     "max",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := variantFor(tc.model); got != tc.want {
-				t.Errorf("variantFor(%+v) = %q, want %q", tc.model, got, tc.want)
+		if got := variantFor(flash, effort); got != want {
+			t.Errorf("variantFor(%+v, %q) = %q, want %q", flash, effort, got, want)
+		}
+	}
+	for _, m := range []Model{
+		{ID: "deepseek-pro", ProviderID: "deepseek"},
+		{ID: "claude-sonnet-4-5", ProviderID: "anthropic"},
+		{ID: "deepseek-flash", ProviderID: "other"},
+		{},
+	} {
+		for _, effort := range append([]event.Effort{""}, event.EffortValues...) {
+			if got := variantFor(m, effort); got != "" {
+				t.Errorf("variantFor(%+v, %q) = %q, want none", m, effort, got)
 			}
-		})
+		}
 	}
 }
