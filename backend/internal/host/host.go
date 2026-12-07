@@ -118,6 +118,9 @@ type Host struct {
 	secrets redact.Values
 
 	status event.SessionStatus
+	// background is the last session.background count in the log (observe): the host writes a new one only when the
+	// number differs.
+	background int
 	// model is what the session is set to: the spec's, then the log's last settings change; each turn.started
 	// carries it, so metering attributes a turn to the model it ran on.
 	model string
@@ -249,6 +252,8 @@ func New(cfg Config) (*Host, error) {
 	h.recover(events)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// The provider process that ran the logged tasks is gone: the new one reports its own, never the old count.
+	h.setBackground(0)
 	if h.turn != "" {
 		h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeLost}, "")
 	}
@@ -498,6 +503,8 @@ func (h *Host) observe(turn string, p any) {
 		if p.Decision == event.PlanDecisionApproved && p.Mode != "" {
 			h.mode = p.Mode
 		}
+	case *event.SessionBackground:
+		h.background = p.Count
 	case *event.TurnEnded:
 		if p.CostUSD != nil && h.provider {
 			h.costUSD += *p.CostUSD
@@ -554,6 +561,15 @@ func (h *Host) setStatus(s event.SessionStatus) {
 	if h.status != s {
 		h.status = s
 		h.append(event.KindSessionStatus, "", event.SessionStatusChanged{Status: s})
+	}
+}
+
+// setBackground logs the number of the session's running background tasks when it differs from the last one logged;
+// callers hold mu. observe keeps h.background.
+func (h *Host) setBackground(n int) {
+	n = max(n, 0)
+	if h.background != n {
+		h.append(event.KindSessionBackground, "", event.SessionBackground{Count: n})
 	}
 }
 
@@ -1374,6 +1390,9 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	}
 	h.gateFailed = false
 	h.setStatus(status)
+	if t.Outcome == event.TurnOutcomeLost {
+		h.setBackground(0) // the process that ran the tasks died with the host before
+	}
 }
 
 // expire closes the open request as expired; callers hold mu.
@@ -1440,6 +1459,13 @@ func (h *Host) draft(d event.EventDraft) {
 		h.live(d)
 		return
 	case event.KindLiveSnapshot:
+		return
+	case event.KindSessionBackground:
+		// The adapter's count of the provider's running background tasks: logged when it changes.
+		var p event.SessionBackground
+		if json.Unmarshal(d.Data, &p) == nil {
+			h.setBackground(p.Count)
+		}
 		return
 	case event.KindSessionStarted:
 		// New announced the session itself; the adapter's is the provider's init: the first one inside a turn is
@@ -1731,6 +1757,7 @@ func (h *Host) Pump(ctx context.Context) error {
 			if h.turn != "" {
 				h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: "adapter_exited"}, "")
 			}
+			h.setBackground(0) // the provider process went with the adapter
 			h.mu.Unlock()
 			if err == nil {
 				return errors.New("adapter stopped")

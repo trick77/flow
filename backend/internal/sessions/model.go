@@ -43,6 +43,8 @@ type Session struct {
 	// LogDropped: the archived session's log directory in the sandbox is removed (or was not there); a live one's
 	// means nothing.
 	LogDropped bool
+	// BackgroundTasks is the last session.background count: the background tasks that run now, 0 when none or unknown.
+	BackgroundTasks int
 	// Pinned: the owner put the session at the top of the sidebar.
 	Pinned bool
 	// SettledAt is when the session was set aside (nil: it is not): out of the sidebar's main list, not archived.

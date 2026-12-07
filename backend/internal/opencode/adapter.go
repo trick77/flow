@@ -338,6 +338,10 @@ type run struct {
 	jobsListed bool
 	reported   map[string]bool
 	missing    map[string]bool
+	// bgJobs are the jobs whose job/started went out and whose job/ended did not (followJob); bgSent is the last count
+	// of them sent to the host (session.background).
+	bgJobs map[string]bool
+	bgSent int
 	// userShells are the owner's bash-mode commands (shell.run) whose row has not ended, by runId; shellRows are the
 	// rows the server's session.shell.* frames show, by shell id, another client's commands included (no runId).
 	// shellAnswers brings each command's call back into the loop once the server answered it. shellItems are the
@@ -2753,6 +2757,54 @@ func (r *run) stopJobs() {
 	}
 }
 
+// stopJob stops the one background job id of this session that the job list holds running, as stopJobs stops each:
+// a mapped subagent that runs by its own session, any other subagent by its job, both remembered as stopped; any other
+// job is remembered as cancelled before the cancel, so its result is muted however soon it comes. A job not running
+// is nothing to stop; a list or a stop that fails is reported as a stop that did not take.
+func (r *run) stopJob(id string) {
+	jobs, err := r.a.cfg.Client.Jobs(r.ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode background jobs not listed", "err", err)
+		r.stopFailed()
+		return
+	}
+	i := slices.IndexFunc(jobs, func(j Job) bool {
+		return j.ID == id && j.Status == "running" && (j.SessionID == "" || j.SessionID == r.sid)
+	})
+	if i < 0 {
+		return
+	}
+	j := jobs[i]
+	switch {
+	case j.Kind == "subagent" && r.stoppedChildren[j.ID]:
+		return
+	case j.Kind == "subagent" && r.subs[j.ID] != nil && r.running[j.ID]:
+		if _, err := r.a.cfg.Client.Interrupt(r.ctx, j.ID); err != nil && !IsNotFound(err) {
+			r.a.cfg.Log.Warn("opencode subagent not stopped", "session", j.ID, "err", err)
+			r.stopFailed()
+			return
+		}
+		r.markStopped(j.ID)
+	case j.Kind == "subagent":
+		if err := r.a.cfg.Client.CancelJob(r.ctx, j.ID); err != nil {
+			r.a.cfg.Log.Warn("opencode background job not cancelled", "job", j.ID, "kind", j.Kind, "err", err)
+			r.stopFailed()
+			return
+		}
+		r.markStopped(j.ID)
+	default:
+		if r.cancelledJobs == nil {
+			r.cancelledJobs = map[string]bool{}
+		}
+		r.cancelledJobs[j.ID] = true
+		if err := r.a.cfg.Client.CancelJob(r.ctx, j.ID); err != nil {
+			r.a.cfg.Log.Warn("opencode background job not cancelled", "job", j.ID, "kind", j.Kind, "err", err)
+			delete(r.cancelledJobs, j.ID)
+			r.stopFailed()
+		}
+	}
+}
+
 // stopChildren interrupts every mapped subagent that runs, by its own session: a stop of the parent's does not reach
 // a child's execution. Each child the server took the call for is remembered as stopped (markStopped), so the run its
 // result wakes is stopped before the model is called. A call that fails is logged and leaves the child running and
@@ -3120,14 +3172,49 @@ func (r *run) endOpen(outcome event.TurnOutcome, code string, jobs bool) {
 	r.finish(ds, jobs)
 }
 
-// emit passes a draft to the host, giving up when the host stops.
+// emit passes a draft to the host, giving up when the host stops. A job report that changes the number of jobs
+// reported running is followed by that number (session.background).
 func (r *run) emit(d event.EventDraft) bool {
 	select {
 	case r.out <- d:
-		return true
 	case <-r.ctx.Done():
 		return false
 	}
+	if r.followJob(d) && len(r.bgJobs) != r.bgSent {
+		n := len(r.bgJobs)
+		if !r.emit(adapterkit.Draft(event.KindSessionBackground, event.SessionBackground{Count: n})) {
+			return false
+		}
+		r.bgSent = n
+	}
+	return true
+}
+
+// followJob keeps bgJobs to the job reports that went out: a job/started adds its job, a job/ended removes it, as the
+// UI's fold reads them. false for any other draft.
+func (r *run) followJob(d event.EventDraft) bool {
+	if d.Kind != event.KindProviderPassthrough {
+		return false
+	}
+	var p event.ProviderPassthrough
+	if json.Unmarshal(d.Data, &p) != nil || (p.Name != JobStartedName && p.Name != JobEndedName) {
+		return false
+	}
+	var j struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(p.Raw, &j) != nil || j.ID == "" {
+		return false
+	}
+	if p.Name == JobEndedName {
+		delete(r.bgJobs, j.ID)
+		return true
+	}
+	if r.bgJobs == nil {
+		r.bgJobs = map[string]bool{}
+	}
+	r.bgJobs[j.ID] = true
+	return true
 }
 
 // emitAll passes the drafts in order; false once the host stopped, and the rest are dropped.
@@ -3181,8 +3268,11 @@ func (r *run) command(c event.Command) {
 			return
 		}
 		if p.TaskID != "" {
-			// The stop of one provider task (Claude's task_id): OpenCode has no such task, so it names none that
-			// runs, which is nothing. Never taken as a stop of the run.
+			// The stop of one background job (its id is the task id the job reports carry). Never taken as a stop of
+			// the run, and only with no turn open: a muted result's run could stop the owner's turn.
+			if r.turn == nil {
+				r.stopJob(p.TaskID)
+			}
 			return
 		}
 		r.interrupt(p)

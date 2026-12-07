@@ -497,7 +497,7 @@ func TestJobs(t *testing.T) {
 		_, _ = io.WriteString(w, `{"data":[{"kind":"shell","id":"sh_1","sessionID":"ses_1","status":"running",`+
 			`"title":"sleep 300; echo finished","time":{"started":1796218990989},"shellID":"sh_1",`+
 			`"command":"sleep 300; echo finished"},{"kind":"subagent","id":"sub_2","sessionID":"ses_child",`+
-			`"status":"completed","title":"look around"}]}`)
+			`"status":"completed","title":"look around","childSessionID":"ses_child"}]}`)
 	})
 	jobs, err := c.Jobs(t.Context(), "ses_1")
 	if err != nil {
@@ -510,8 +510,10 @@ func TestJobs(t *testing.T) {
 		t.Errorf("auth %q/%q", got.User, got.Password)
 	}
 	want := []Job{
-		{Kind: "shell", ID: "sh_1", SessionID: "ses_1", Status: "running", Title: "sleep 300; echo finished"},
-		{Kind: "subagent", ID: "sub_2", SessionID: "ses_child", Status: "completed", Title: "look around"},
+		{Kind: "shell", ID: "sh_1", SessionID: "ses_1", Status: "running", Title: "sleep 300; echo finished",
+			ShellID: "sh_1"},
+		{Kind: "subagent", ID: "sub_2", SessionID: "ses_child", Status: "completed", Title: "look around",
+			ChildSessionID: "ses_child"},
 	}
 	if !slices.Equal(jobs, want) {
 		t.Errorf("jobs %+v, want %+v", jobs, want)
