@@ -1,5 +1,13 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
+import * as api from "../api";
+import type { Session } from "../api/types.gen";
 import type { TypedEvent } from "../contract/events.gen";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
@@ -16,9 +24,59 @@ import {
   takeFailed,
   trackSend,
   useSends,
+  useWorksInTitle,
   type Echo,
   type Sends,
 } from "./SessionView";
+
+vi.mock("../api", { spy: true });
+
+describe("useWorksInTitle", () => {
+  const read = vi.mocked(api.getSession);
+  const hook = (id?: string) =>
+    renderHook(({ open }) => useWorksInTitle(id, open), {
+      initialProps: { open: false },
+    });
+  beforeEach(() => void read.mockReset());
+
+  it("reads an archived session's title once, when the panel opens", async () => {
+    read.mockResolvedValue({
+      summary: {
+        id: "lead",
+        title: "Lead",
+        archivedAt: "2026-12-05T10:00:00Z",
+      },
+    } as Session);
+    const { result, rerender } = hook("lead");
+    expect(result.current).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+    rerender({ open: true });
+    await waitFor(() => expect(result.current).toBe("Lead"));
+    rerender({ open: true });
+    rerender({ open: false });
+    rerender({ open: true });
+    expect(read.mock.calls.map((c) => c[0])).toEqual(["lead"]);
+  });
+
+  it("knows none after a failed read and reads again at the next opening", async () => {
+    read.mockRejectedValueOnce(new Error("down"));
+    read.mockResolvedValueOnce({
+      summary: { id: "lead", title: "Lead" },
+    } as Session);
+    const { result, rerender } = hook("lead");
+    rerender({ open: true });
+    await waitFor(() => expect(result.current).toBeNull());
+    expect(read).toHaveBeenCalledTimes(1);
+    rerender({ open: false });
+    rerender({ open: true });
+    await waitFor(() => expect(result.current).toBe("Lead"));
+  });
+
+  it("reads nothing for a session in its own directory", () => {
+    hook().rerender({ open: true });
+    expect(read).not.toHaveBeenCalled();
+  });
+});
 
 function fold(events: TypedEvent[]): Folded {
   return foldEvents(

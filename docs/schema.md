@@ -774,6 +774,7 @@ Go types:
 | `title_pending` | INTEGER | no | `0` |  |
 | `composition` | TEXT | no | `''` |  |
 | `works_in` | TEXT | yes |  |  |
+| `turn_interrupted` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -786,6 +787,7 @@ Indexes:
 - `sessions_client_id` (`client_id`) unique where `client_id IS NOT NULL`
 - `sessions_parent` (`parent_id`)
 - `sessions_sidebar` (`archived_at`, `last_activity_at`)
+- `sessions_works_in` (`works_in`)
 - `sqlite_autoindex_sessions_2` (`project_id`, `name`) unique
 
 Checks:
@@ -1209,6 +1211,7 @@ erDiagram
         INTEGER title_pending
         TEXT composition
         TEXT works_in FK
+        INTEGER turn_interrupted
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"

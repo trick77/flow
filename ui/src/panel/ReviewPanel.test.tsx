@@ -329,31 +329,29 @@ describe("ReviewPanel", () => {
   });
 
   it("links the session whose worktree this one works in, without a diff", async () => {
-    const calls = serve({
-      "/api/sessions": [
-        {
-          status: 200,
-          body: { items: [{ id: "lead", title: "The <b>lead" }] },
-        },
-      ],
+    const calls = serve({});
+    renderPanel({
+      worksIn: "lead",
+      worksInTitle: "The <b>lead",
+      worktreesError: "internal",
     });
-    renderPanel({ worksIn: "lead", worktreesError: "internal" });
     const link = await screen.findByRole("link", { name: "The <b>lead" });
     expect(link.closest("p")).toHaveTextContent(
       /^Works in the directory of The <b>lead$/,
     );
     expect(screen.queryByText(en.noWorktree)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(calls).toEqual(["GET /api/sessions"]);
+    expect(calls).toEqual([]);
   });
 
   it("links it too when neither has a repository", async () => {
-    serve({
-      "/api/sessions": [
-        { status: 200, body: { items: [{ id: "lead", title: "Lead" }] } },
-      ],
+    renderPanel({
+      branch: "",
+      noRepos: true,
+      worksIn: "lead",
+      worksInTitle: "Lead",
+      worktrees: [],
     });
-    renderPanel({ branch: "", noRepos: true, worksIn: "lead", worktrees: [] });
     const link = await screen.findByRole("link", { name: "Lead" });
     expect(link.closest("p")).toHaveTextContent(
       /^Works in the directory of Lead$/,
@@ -362,42 +360,35 @@ describe("ReviewPanel", () => {
     expect(screen.queryByText(en.noWorktree)).toBeNull();
   });
 
-  it("opens that session in place and keeps its name when a refresh fails", async () => {
-    const calls = serve({
-      "/api/sessions": [
-        { status: 200, body: { items: [{ id: "lead", title: "Lead" }] } },
-        { status: 500, body: { code: "internal" } },
-      ],
-    });
+  it("opens that session in place", () => {
     const open = vi.fn();
     const props = {
       sessionId: "s1",
       branch: "feat/x",
       noRepos: false,
       worksIn: "lead",
+      worksInTitle: "Lead",
       worktrees: [],
       onRepo: vi.fn(),
       onRefresh: vi.fn(),
       onClose: vi.fn(),
     };
-    const panel = (rev: number) => (
+    render(
       <OpenSession.Provider value={open}>
-        <ReviewPanel {...props} rev={rev} />
-      </OpenSession.Provider>
+        <ReviewPanel {...props} rev={0} />
+      </OpenSession.Provider>,
     );
-    const { rerender } = render(panel(0));
-    fireEvent.click(await screen.findByRole("link", { name: "Lead" }));
+    fireEvent.click(screen.getByRole("link", { name: "Lead" }));
     expect(open).toHaveBeenCalledWith("lead");
-    rerender(panel(1));
-    await waitFor(() => expect(calls).toHaveLength(2));
-    await act(async () => {});
-    expect(screen.getByRole("link", { name: "Lead" })).toBeInTheDocument();
   });
 
-  it("names no session that is not in the list", async () => {
-    serve({ "/api/sessions": [{ status: 200, body: { items: [] } }] });
-    renderPanel({ worksIn: "lead", worktrees: [] });
-    expect(await screen.findByText(en.worksInUnknown)).toBeInTheDocument();
+  it("names no session while its title is being read or unknown", () => {
+    const { unmount } = renderPanel({ worksIn: "lead", worktrees: [] });
+    expect(screen.queryByText(en.worksInUnknown)).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    unmount();
+    renderPanel({ worksIn: "lead", worksInTitle: null, worktrees: [] });
+    expect(screen.getByText(en.worksInUnknown)).toBeInTheDocument();
     expect(screen.queryByRole("link")).toBeNull();
   });
 

@@ -274,7 +274,7 @@ func (s *Service) report(ctx context.Context, api flowdproto.API, child Session)
 		}
 		return true
 	}
-	outcome := reportOutcome(child.Status)
+	outcome := reportOutcome(childStatus(child))
 	summary := s.reportSummary(ctx, api, child)
 	sendCtx, cancel := context.WithTimeout(ctx, reportSendTimeout)
 	defer cancel()
@@ -305,10 +305,10 @@ func (s *Service) report(ctx context.Context, api flowdproto.API, child Session)
 	return true
 }
 
-// reportSummary is a report's summary: the child's last_text; for a session waiting for the owner with none, what
+// reportSummary is a report's summary: the child's last_text (childText); for a session waiting for the owner with none, what
 // it waits for; for a plan, the plan the turn proposed after it (a blank line between). Cut to reportSummaryMax.
 func (s *Service) reportSummary(ctx context.Context, api flowdproto.API, child Session) string {
-	sum := child.LastText
+	sum := childText(child)
 	if sum == "" {
 		switch event.SessionStatus(child.Status) {
 		case event.SessionStatusPlan:

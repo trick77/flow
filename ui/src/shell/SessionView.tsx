@@ -880,6 +880,7 @@ export function SessionView({
     wasWarm.current = warm;
   }, [warm, refresh]);
   const detail = useSessionDetail(session.id, rev);
+  const worksInTitle = useWorksInTitle(session.worksIn, panelOpen);
   const overlay = useMediaQuery(OVERLAY);
   const narrow = useMediaQuery(NARROW);
   const compact = useMediaQuery(COMPACT);
@@ -1106,6 +1107,7 @@ export function SessionView({
             branch={session.branch}
             noRepos={session.repos.length === 0}
             worksIn={session.worksIn}
+            worksInTitle={worksInTitle}
             worktrees={detail.worktrees}
             worktreesError={detail.worktrees ? undefined : detail.error}
             repoId={diffRepo}
@@ -1152,6 +1154,34 @@ const OVERLAY = "(max-width: 1180px)";
 // COMPACT: phones, where the diff panel and plan toggles share one menu
 // (shell.css hides the sandbox and repos chips at the same width).
 const COMPACT = "(max-width: 420px)";
+
+// useWorksInTitle is the title of the session id (archived or not), read once
+// when the panel first shows it: undefined until then, null when the read
+// failed; the panel's next opening then reads again.
+export function useWorksInTitle(
+  id: string | undefined,
+  open: boolean,
+): string | null | undefined {
+  const titleOf = useSessionTitle();
+  const [owner, setOwner] = useState<SessionSummary | null>();
+  const known = Boolean(owner);
+  useEffect(() => {
+    if (!id || !open || known) return;
+    let live = true;
+    getSession(id).then(
+      (s) => {
+        if (live) setOwner(s.summary);
+      },
+      () => {
+        if (live) setOwner(null);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, open, known]);
+  return owner ? titleOf(owner) : owner;
+}
 
 // useSessionDetail reads the session's worktrees (getSession), again when
 // rev changes; a failure leaves the last ones (or none) and its code.

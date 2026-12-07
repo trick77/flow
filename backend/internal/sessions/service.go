@@ -1702,6 +1702,12 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 	if se.ArchivedAt != nil {
 		return nil, false, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
+	// A held start (a reason) leaves the queue alone and takes no message: an interrupt, a reply or a setting may go.
+	if reason == "" {
+		if err := s.checkPlan(ctx, se); err != nil {
+			return nil, false, err
+		}
+	}
 	// The steps' times go into the line a started host logs: a slow resume is read off it. project_ms and config_ms
 	// are the one attempt that ran the hooks: a retry on a fresh flowd after an unreachable EnsureSession runs them
 	// not again, while sandbox_ms and session_ms add up over the attempts.
@@ -1903,6 +1909,15 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 	}
 	s.Touch(id) // before the lock: an idle stop waiting for it then sees the command
 	defer s.Lock(id)()
+	if kind == event.CmdMessageSendNow { // the one held command that starts a turn
+		se, err := s.Store.Get(ctx, id)
+		if err == nil {
+			err = s.checkPlan(ctx, se)
+		}
+		if err != nil {
+			return flowdproto.CommandResult{}, false, err
+		}
+	}
 	api, started, err := s.ensureHost(ctx, id, event.ResumeReasonCommand, mayStart)
 	if !mayStart && (errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound)) {
 		return flowdproto.CommandResult{}, false, nil
@@ -1985,8 +2000,8 @@ func cleanupIncomplete(err error) bool {
 // its cleanup pending, which the sandbox's next bring-up does (Sweep), its log drop after it. One that is not warm
 // while its instance may run fails the archive. A remove that stopped the host but left leftovers
 // (flowdproto.ErrCleanupIncomplete, and no other failure) archives the session with its cleanup pending too.
-// The sessions working in its worktrees are archived before anything of it is removed; one that fails fails the
-// archive. Archiving an archived session again changes nothing.
+// The sessions working in its worktrees are stopped before anything of it is removed and archived right after, before
+// it is; one that fails fails the archive. Archiving an archived session again changes nothing.
 func (s *Service) Archive(ctx context.Context, id string) error {
 	return s.archive(ctx, id, true)
 }
@@ -2048,14 +2063,17 @@ func (s *Service) archiveLocked(ctx context.Context, id string, workers []Sessio
 		check := unchecked()
 		return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
 	}
-	if !drop {
-		// Stopped first: the agent, a shell and the sessions working in its worktrees must not write after the check
-		// looked. A refused archive leaves those sessions as it leaves this one: stopped, not archived.
+	// The sessions working in its worktrees are only stopped before its own removal worked: an archive refused or failed
+	// until then leaves them as it leaves this one, not archived.
+	if !pending {
 		for _, c := range workers {
 			if err := s.stop(ctx, api, c.ID, false); err != nil {
 				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 			}
 		}
+	}
+	if !drop {
+		// Stopped first: the agent and a shell must not write after the check looked.
 		if err := s.stop(ctx, api, id, false); err != nil {
 			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
@@ -2065,12 +2083,6 @@ func (s *Service) archiveLocked(ctx context.Context, id string, workers []Sessio
 		}
 		if check := archiveCheck(l); losesWork(check) {
 			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
-		}
-	}
-	// Before anything is removed: their agents run in this session's directory.
-	for _, c := range workers {
-		if err := s.archiveLocked(ctx, c.ID, nil, true); err != nil {
-			return err
 		}
 	}
 	if !drop {
@@ -2094,6 +2106,11 @@ func (s *Service) archiveLocked(ctx context.Context, id string, workers []Sessio
 			pending = true
 			s.Log.Warn("archived session's cleanup incomplete, retried at the next sandbox start", "session", id,
 				"err", err)
+		}
+	}
+	for _, c := range workers {
+		if err := s.archiveLocked(ctx, c.ID, nil, true); err != nil {
+			return err // a retry removes nothing twice and archives the rest
 		}
 	}
 	err = s.Store.Archive(ctx, id, pending)
@@ -2832,6 +2849,17 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 	// status follows the mirrored status events (se is read once per pass).
 	status := se.Status
 	mode := se.Mode // likewise
+	// An orchestrator in plan has no implementer at work: looked at when the pass starts (a stop an earlier pass or
+	// Flow did not get to) and on each change to plan. Beside the mirror: it waits for the children lock, which a create
+	// holds across a sandbox start.
+	passCtx, endPass := context.WithCancel(ctx)
+	defer endPass()
+	inPlan := func() {
+		if mode == string(event.PermissionModePlan) && implementsInSessions(se) {
+			s.planning.Go(func() { s.keepWorkersStopped(ctx, passCtx, se.ID) })
+		}
+	}
+	inPlan()
 	// A held note waits for the stream to go quiet in this pass too; the quiet timer ends with the pass.
 	s.armHeld(ctx, se.ID, ns)
 	defer ns.endPass()
@@ -2884,6 +2912,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			m.LastText, m.SetLastText = s.turnText(ctx, api, se.ID, ns, e.Seq)
 			if p, err := e.Payload(); err == nil {
 				te := p.(*event.TurnEnded)
+				m.Interrupted = te.Outcome == event.TurnOutcomeInterrupted
 				ns.lost = te.Outcome == event.TurnOutcomeLost
 				ns.durationMs, ns.errorCode = te.DurationMs, te.ErrorCode
 			}
@@ -2946,11 +2975,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		s.logEvent(se, e, tools)
 		if m.Mode != "" && m.Mode != mode {
 			mode = m.Mode
-			// Every change of the mode (the owner's, the agent's own) passes here. Beside the mirror: it waits for the
-			// children lock, which a create holds across a sandbox start.
-			if mode == string(event.PermissionModePlan) && implementsInSessions(se) {
-				s.planning.Go(func() { s.stopWorkers(ctx, se.ID) })
-			}
+			inPlan() // every change of the mode (the owner's, the agent's own) passes here
 		}
 		if m.TurnEnded {
 			s.armRename(se.ID, ns)

@@ -131,7 +131,7 @@ func WantImplementerDenies() []Rule {
 	var rules []Rule
 	for _, c := range []string{"commit", "push", "stash", "reset", "restore", "checkout", "switch", "rebase", "merge",
 		"cherry-pick", "revert", "am", "apply", "clean", "pull", "rm", "mv", "config", "worktree", "branch -d",
-		"branch -D", "branch -f", "branch -m", "branch -M"} {
+		"branch -D", "branch -f", "branch -m", "branch -M", "bisect", "read-tree", "checkout-index", "update-ref"} {
 		for _, pattern := range []string{"git " + c + " *", "git -C * " + c + " *", "git -c * " + c + " *",
 			"git --no-pager " + c + " *"} {
 			rules = append(rules, Rule{Action: "shell", Resource: pattern, Effect: "deny"})

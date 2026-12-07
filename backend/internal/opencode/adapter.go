@@ -4565,7 +4565,7 @@ const implementerInstructionKey = "flow-implementer"
 // implementerInstruction are the standing rules of an implementer (Config.Implementer), in place of toolsInstruction.
 const implementerInstruction = `You implement one brief in a worktree you share with the session that sent it; others may work in it at the same time.
 - Touch only the files the brief lists. Anything else you think is needed: leave it unchanged, name it under OPEN.
-- Never git commit, push, pull, stash, reset, restore, clean, rm, mv, apply, switch, checkout, branch -f, rebase, merge or config: the sender reviews and commits. Read-only git is fine, without -C or -c.
+- Never git commit, push, pull, stash, reset, restore, clean, rm, mv, apply, switch, checkout, branch -f, rebase, merge, bisect, read-tree, checkout-index, update-ref or config: the sender reviews and commits. Read-only git is fine, without -C or -c.
 - Run the brief's Check command. Start no long-running servers.
 - Your last message is only this block:
 CHANGED: <files>
