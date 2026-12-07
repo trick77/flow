@@ -20,22 +20,28 @@ function initials(name: string): string {
 }
 
 // UserMenu is the sidebar's foot: the owner's avatar, name and plan, and a
-// menu with Settings, the server's log page and
-// sign-out. logsOpen marks the Log item as the page shown. logUnseen puts
-// the dot for unseen warnings on the Log item and, so it shows with the menu
-// closed, on the avatar; the account button keeps its name and gets the
-// unseen state as its description. In the rail (compact) only the avatar
-// shows; it opens Settings (the rail has its own Log icon). Renders nothing
-// outside AuthGate.
+// menu with Projects, Settings, the server's log page and sign-out.
+// projectsOpen, settingsOpen and logsOpen mark the item of the page shown.
+// logUnseen puts the dot for unseen warnings on the Log item and, so it
+// shows with the menu closed, on the avatar; the account button keeps its
+// name and gets the unseen state as its description. In the rail (compact)
+// only the avatar shows; it opens Settings, settingsOpen marks it (the rail
+// has its own Projects and Log icons). Renders nothing outside AuthGate.
 export function UserMenu({
+  onOpenProjects,
   onOpenSettings,
   onOpenLogs,
+  projectsOpen = false,
+  settingsOpen = false,
   logsOpen = false,
   logUnseen = false,
   compact = false,
 }: {
+  onOpenProjects?: () => void;
   onOpenSettings?: () => void;
   onOpenLogs?: () => void;
+  projectsOpen?: boolean;
+  settingsOpen?: boolean;
   logsOpen?: boolean;
   logUnseen?: boolean;
   compact?: boolean;
@@ -56,6 +62,7 @@ export function UserMenu({
           type="button"
           className="avatar"
           aria-label={t("account", { name })}
+          aria-current={settingsOpen ? "page" : undefined}
           title={t("settings")}
           onClick={onOpenSettings}
         >
@@ -94,11 +101,27 @@ export function UserMenu({
       )}
       {open && (
         <div className="pop user-pop" role="menu" ref={menu}>
+          {onOpenProjects && (
+            <button
+              className="opt"
+              type="button"
+              role="menuitem"
+              aria-current={projectsOpen ? "page" : undefined}
+              onClick={() => {
+                setOpen(false);
+                onOpenProjects();
+              }}
+            >
+              <Icon name="folder" />
+              <span className="grow">{t("projects")}</span>
+            </button>
+          )}
           {onOpenSettings && (
             <button
               className="opt"
               type="button"
               role="menuitem"
+              aria-current={settingsOpen ? "page" : undefined}
               onClick={() => {
                 setOpen(false);
                 onOpenSettings();

@@ -71,18 +71,16 @@ export class ErrorBoundary extends Component<Props, State> {
 
 // ViewBoundary guards one view of the centre. Its fallback is a view too:
 // a header with the menu button (the only way to the drawer on narrow
-// screens) and the nav, then extra (what must stay usable, an archive
-// confirm), then what failed.
+// screens), then extra (what must stay usable, an archive confirm), then
+// what failed.
 export function ViewBoundary({
   children,
-  nav,
   name,
   hidden,
   resetKey,
   extra,
 }: {
   children: ReactNode;
-  nav?: ReactNode;
   // name labels the view's section.
   name?: string;
   hidden?: boolean;
@@ -98,8 +96,6 @@ export function ViewBoundary({
         <section className="view" aria-label={name} hidden={hidden}>
           <header className="hdr">
             <MenuButton />
-            <span className="hdr-spacer" />
-            {nav}
           </header>
           {extra}
           <Fallback label={t("viewBroken")} onRetry={retry} />

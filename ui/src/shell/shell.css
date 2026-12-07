@@ -1,21 +1,7 @@
-/* The header's right end (mock: .hdr-actions, .hdr-div, .icon-btn): a
-   divider, then Projects and Settings. */
+/* The headers' filler between their left and right ends. */
 .hdr-spacer {
   flex: 1 1 auto;
   min-width: 0;
-}
-.hdr-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-}
-.hdr-div {
-  width: 1px;
-  height: 18px;
-  margin: 0 6px;
-  flex: 0 0 auto;
-  background: var(--color-border-strong);
 }
 .icon-btn {
   display: grid;

@@ -1,4 +1,7 @@
-import type { View } from "./Nav";
+// View is what the centre column shows: a session, the start of a new one,
+// or one of the pages.
+export type View =
+  "session" | "new" | "projects" | "settings" | "archived" | "logs";
 
 // Route is what the address names: a session, or a page.
 export type Route =

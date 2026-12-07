@@ -64,7 +64,6 @@ function renderPage(over: Partial<Parameters<typeof LogPage>[0]> = {}): {
     logRev: 0,
     logAlertId: 0,
     markSeen,
-    nav: <span>nav</span>,
     ...over,
   };
   const view = render(<LogPage {...props} />);

@@ -24,7 +24,6 @@ import {
   DrawerContext,
   MenuButton,
   NARROW,
-  Nav,
   readStored,
   SessionView,
   STORAGE_KEYS,
@@ -53,8 +52,8 @@ import { byActivity, isSettled } from "./sidebar/group";
 import { OpenSession } from "./timeline/SessionLink";
 
 // The app: the session sidebar and, in the centre, the selected session, the
-// start of a new one, or one of the pages the header's Projects and Settings
-// buttons open. EventSource is injectable for tests (jsdom has none).
+// start of a new one, or one of the pages the account menu opens.
+// EventSource is injectable for tests (jsdom has none).
 export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const { t } = useTranslation("shell");
   const {
@@ -588,7 +587,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     else history.pushState(null, "", want);
   }, [view, selectedId, loaded, pending, previewPending, targetIds, reads]);
 
-  const nav = <Nav view={view} onNavigate={navigate} />;
   const back =
     selected && selected.id !== archiving
       ? () => navigate("session")
@@ -641,6 +639,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onOpenProjects={() => navigate("projects")}
             onOpenArchived={openArchived}
             onOpenLogs={() => navigate("logs")}
+            projectsOpen={view === "projects"}
+            settingsOpen={view === "settings"}
             logsOpen={view === "logs"}
             logUnseen={logDot.unseen}
             projectsError={projectsError ?? error}
@@ -663,9 +663,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         )}
         <main className="main">
           {/* Each view has its own boundary: one that cannot render keeps
-            its header (menu button, nav), the rest of the app stays. */}
+            its header (menu button), the rest of the app stays. */}
           {newOpened && (
-            <ViewBoundary nav={nav} resetKey={newKey} hidden={view !== "new"}>
+            <ViewBoundary resetKey={newKey} hidden={view !== "new"}>
               <NewSession
                 key={newKey}
                 hidden={view !== "new"}
@@ -675,7 +675,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 projectsError={projectsError ?? error}
                 currentProjectId={selected?.projectId}
                 pick={newFor}
-                nav={nav}
                 onCreated={onCreated}
                 onAnswerLost={reload}
                 onOpenSettings={() => navigate("settings")}
@@ -684,7 +683,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             </ViewBoundary>
           )}
           {view === "projects" && (
-            <ViewBoundary nav={nav}>
+            <ViewBoundary>
               <ProjectsPage
                 projects={projects}
                 openSessions={openSessions}
@@ -692,16 +691,14 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 error={projectsError ?? error}
                 onEvent={apply}
                 sandbox={sandbox}
-                nav={nav}
                 onBack={back}
               />
             </ViewBoundary>
           )}
           {view === "settings" && (
-            <ViewBoundary nav={nav}>
+            <ViewBoundary>
               <SettingsPage
                 sandbox={sandbox}
-                nav={nav}
                 onBack={back}
                 connectionsRev={connectionsRev}
                 profileRev={profileRev}
@@ -709,26 +706,24 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             </ViewBoundary>
           )}
           {view === "archived" && (
-            <ViewBoundary nav={nav}>
+            <ViewBoundary>
               <ArchivedPage
                 key={archivedOpen.n}
                 initialQuery={archivedOpen.query}
                 focusId={archivedOpen.id}
                 projects={projects}
                 rev={removedRev + flushedRev}
-                nav={nav}
                 onBack={back}
               />
             </ViewBoundary>
           )}
           {view === "logs" && (
-            <ViewBoundary nav={nav}>
+            <ViewBoundary>
               <LogPage
                 projects={projects}
                 logRev={logRev}
                 logAlertId={logAlertId}
                 markSeen={logDot.markSeen}
-                nav={nav}
                 onBack={back}
               />
             </ViewBoundary>
@@ -737,7 +732,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             stream survive a look at Projects or Settings. */}
           {selected ? (
             <ViewBoundary
-              nav={nav}
               name={t("session")}
               resetKey={selected.id}
               hidden={view !== "session"}
@@ -781,7 +775,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                   }
                   onConfirmArchive={actions.confirmArchive}
                   onCancelArchive={actions.cancelArchive}
-                  nav={nav}
                   hidden={view !== "session"}
                   echo={
                     echoFor?.sessionId === selected.id
@@ -804,8 +797,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             <section className="view" aria-label={t("session")}>
               <header className="hdr">
                 <MenuButton />
-                <span className="hdr-spacer" />
-                {nav}
               </header>
               {loaded && !error && (
                 <div className="empty-start">

@@ -72,17 +72,17 @@
   border-radius: 50%;
   background: var(--color-unread);
 }
-.rail-log {
+.rail-pages {
   padding-bottom: 6px;
 }
-.rail-log .icon-btn {
+.rail-pages .icon-btn {
   position: relative;
 }
-.rail-log .icon-btn[aria-current="page"] {
+.rail-pages .icon-btn[aria-current="page"] {
   background: var(--color-active);
   color: var(--color-ink);
 }
-.rail-log .log-dot {
+.rail-pages .log-dot {
   position: absolute;
   top: 3px;
   right: 3px;
@@ -489,6 +489,12 @@ button.sb-prow:hover {
 .rail-foot {
   padding: 8px 0 10px;
   border-top: 1px solid var(--color-border-side);
+}
+/* The rail's avatar opens Settings: a ring while Settings shows. */
+.rail-foot .avatar[aria-current="page"] {
+  box-shadow:
+    0 0 0 2px var(--color-panel),
+    0 0 0 4px var(--color-ink-dim);
 }
 
 /* The account at the sidebar's foot (mock: .sb-foot, .user-btn). */

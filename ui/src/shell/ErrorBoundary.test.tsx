@@ -66,17 +66,12 @@ describe("ErrorBoundary", () => {
     expect(screen.getByText("child")).toBeInTheDocument();
   });
 
-  it("keeps a view's menu button, nav and extra, and hides with the view", () => {
+  it("keeps a view's menu button and extra, and hides with the view", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const drawer = { narrow: true, open: false, openDrawer: vi.fn() };
     const view = (hidden: boolean) => (
       <DrawerContext.Provider value={drawer}>
-        <ViewBoundary
-          name="Session"
-          hidden={hidden}
-          nav={<button type="button">Settings</button>}
-          extra={<p>ask</p>}
-        >
+        <ViewBoundary name="Session" hidden={hidden} extra={<p>ask</p>}>
           <Child />
         </ViewBoundary>
       </DrawerContext.Provider>
@@ -88,9 +83,6 @@ describe("ErrorBoundary", () => {
       within(section).getByRole("button", { name: en.openSidebar }),
     );
     expect(drawer.openDrawer).toHaveBeenCalled();
-    expect(
-      within(section).getByRole("button", { name: "Settings" }),
-    ).toBeInTheDocument();
     expect(within(section).getByText("ask")).toBeInTheDocument();
     rerender(view(true));
     expect(screen.getByText(en.viewBroken)).not.toBeVisible();

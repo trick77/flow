@@ -1036,6 +1036,64 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("button", { name: en.archived })).toBeNull();
   });
 
+  it("has Projects first in the account menu and in the rail, marking the page shown", () => {
+    const shell = resources.en.shell;
+    const onOpenProjects = vi.fn();
+    const { props, rerender } = renderSidebar({ onOpenProjects });
+    const wrap = (over: Partial<Parameters<typeof Sidebar>[0]>) => (
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <Sidebar {...props} {...over} />
+      </AccountContext.Provider>
+    );
+    expect(screen.queryByRole("button", { name: en.projects })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual([
+      shell.projects,
+      shell.settings,
+      shell.signOut,
+    ]);
+    expect(items[0]).toHaveFocus();
+    expect(items[0]).not.toHaveAttribute("aria-current");
+    fireEvent.click(items[0]);
+    expect(onOpenProjects).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // The page shown is marked; the drawer closes on a pick.
+    rerender(wrap({ projectsOpen: true, narrow: true, drawerOpen: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
+    expect(
+      screen.getByRole("menuitem", { name: shell.projects }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(
+      screen.getByRole("menuitem", { name: shell.settings }),
+    ).not.toHaveAttribute("aria-current");
+    fireEvent.click(screen.getByRole("menuitem", { name: shell.projects }));
+    expect(onOpenProjects).toHaveBeenCalledTimes(2);
+    expect(props.onCloseDrawer).toHaveBeenCalledTimes(1);
+    rerender(wrap({ settingsOpen: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
+    expect(
+      screen.getByRole("menuitem", { name: shell.settings }),
+    ).toHaveAttribute("aria-current", "page");
+
+    // The rail: an icon button, marked while the page shows.
+    rerender(wrap({ rail: true, projectsOpen: true }));
+    const icon = screen.getByRole("button", { name: en.projects });
+    expect(icon).toHaveClass("icon-btn");
+    expect(icon).toHaveAttribute("aria-current", "page");
+    fireEvent.click(icon);
+    expect(onOpenProjects).toHaveBeenCalledTimes(3);
+    // Settings shows: the rail's avatar, which opens it, is marked.
+    rerender(wrap({ rail: true, settingsOpen: true }));
+    expect(
+      screen.getByRole("button", { name: en.projects }),
+    ).not.toHaveAttribute("aria-current");
+    expect(
+      screen.getByRole("button", { name: "Account: owner" }),
+    ).toHaveAttribute("aria-current", "page");
+  });
+
   it("has a Log item in the account menu, with a dot for unseen warnings", () => {
     const shell = resources.en.shell;
     const onOpenLogs = vi.fn();

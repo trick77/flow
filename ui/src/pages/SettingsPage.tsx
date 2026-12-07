@@ -4,7 +4,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -64,14 +63,12 @@ type Loaded =
 // forms keep what is being edited).
 export function SettingsPage({
   sandbox,
-  nav,
   onBack,
   connectionsRev = 0,
   profileRev = 0,
 }: {
   // sandbox: the one sandbox, as the app stream keeps it.
   sandbox?: Sandbox;
-  nav: ReactNode;
   onBack?: () => void;
   connectionsRev?: number;
   profileRev?: number;
@@ -177,13 +174,7 @@ export function SettingsPage({
   const onChanged = useCallback(() => setRefetch((n) => n + 1), []);
 
   return (
-    <Page
-      title={t("title")}
-      lead={t("lead")}
-      nav={nav}
-      onBack={onBack}
-      sandbox={sandbox}
-    >
+    <Page title={t("title")} lead={t("lead")} onBack={onBack} sandbox={sandbox}>
       {loaded.kind === "failed" && (
         <p className="page-error" role="alert">
           {t("loadFailed")} {t(loaded.code, { ns: "errors" })}

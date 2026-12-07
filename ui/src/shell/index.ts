@@ -1,5 +1,5 @@
-// The app shell: header with session toggles, the divider, Projects and
-// Settings; view switching without a router. Strings: shell namespace.
+// The app shell: header with session toggles; view switching without a
+// router. Strings: shell namespace.
 // Owner: shell and sidebar area (docs/ownership.md).
 export { AgentPill, useAgentName } from "./AgentPill";
 export { AccountContext, AuthGate, SignIn, type Account } from "./AuthGate";
@@ -12,9 +12,9 @@ export {
 export { ProjectBadge } from "./ProjectBadge";
 export { DrawerContext, MenuButton, type Drawer } from "./drawer";
 export { Header, SandboxChip } from "./Header";
+export { type View } from "./route";
 export { readStored, STORAGE_KEYS, writeStored } from "./storage";
 export { NARROW, useMediaQuery } from "./useMediaQuery";
 export { Icon, type IconName } from "./Icon";
-export { Nav, type View } from "./Nav";
 export { SessionView } from "./SessionView";
 export { UserMenu } from "./UserMenu";

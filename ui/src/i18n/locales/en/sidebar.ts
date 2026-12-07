@@ -118,8 +118,9 @@ export const sidebar = {
   // The sidebar's last entry, opening the archived sessions' page (its
   // strings: projects namespace).
   archived: "Archived sessions",
-  // The rail's icon for the server's log page; the dot marks warnings and
-  // errors the owner has not seen yet.
+  // The rail's icons for the projects page and the server's log page; the
+  // log's dot marks warnings and errors the owner has not seen yet.
+  projects: "Projects",
   log: "Log",
   logUnseen: "Unseen warnings",
   // The sandbox notice's actions (its state: shell namespace). Details and

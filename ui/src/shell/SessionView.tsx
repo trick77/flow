@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ReactNode,
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -83,6 +82,7 @@ import { useMenu } from "./useMenu";
 import { NARROW, useMediaQuery } from "./useMediaQuery";
 import { useSandboxStep } from "./sandboxStep";
 import { useSandboxStart } from "./useSandboxStart";
+import "./shell.css";
 
 // SandboxNotice stands in for a session's history while its sandbox does not
 // run: the log lives in the sandbox, so the timeline stays empty until it
@@ -736,7 +736,6 @@ export function SessionView({
   archiveAsk,
   onConfirmArchive,
   onCancelArchive,
-  nav,
   hidden,
   catalog,
   echo,
@@ -789,8 +788,6 @@ export function SessionView({
   onArchiveFailed?: (sessionId: string, failure: ArchiveFailure) => void;
   archiveFailure?: ArchiveFailure;
   onArchiveFailureTaken?: () => void;
-  // nav is the header's Projects and Settings buttons, after the toggles.
-  nav?: ReactNode;
   // hidden keeps the view mounted while a page shows: the composer's draft,
   // the terminal and the stream stay as they are.
   hidden?: boolean;
@@ -1127,7 +1124,6 @@ export function SessionView({
                     </button>
                   </>
                 )}
-                {nav}
               </>
             }
           />

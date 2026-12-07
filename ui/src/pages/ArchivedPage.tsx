@@ -90,14 +90,12 @@ export function ArchivedPage({
   rev = 0,
   initialQuery = "",
   focusId,
-  nav,
   onBack,
 }: {
   projects: Project[];
   rev?: number;
   initialQuery?: string;
   focusId?: string;
-  nav: ReactNode;
   onBack?: () => void;
 }) {
   const { t } = useTranslation("projects");
@@ -165,12 +163,7 @@ export function ArchivedPage({
   const mark = (text: string) =>
     words.length > 0 ? <Marked parts={highlight(text, words)} /> : text;
   return (
-    <Page
-      title={t("archivedTitle")}
-      lead={t("archivedLead")}
-      nav={nav}
-      onBack={onBack}
-    >
+    <Page title={t("archivedTitle")} lead={t("archivedLead")} onBack={onBack}>
       {error ? (
         <p className="page-error" role="alert">
           {t(error, { ns: "errors" })}

@@ -5,7 +5,6 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
-  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -57,7 +56,6 @@ export function ProjectsPage({
   error,
   onEvent,
   sandbox,
-  nav,
   onBack,
 }: {
   projects: Project[];
@@ -67,7 +65,6 @@ export function ProjectsPage({
   error: ErrorCode | null;
   onEvent: (e: Answer) => void;
   sandbox?: Sandbox;
-  nav: ReactNode;
   onBack?: () => void;
 }) {
   const { t } = useTranslation("projects");
@@ -76,7 +73,6 @@ export function ProjectsPage({
     <Page
       title={t("title")}
       lead={t("lead")}
-      nav={nav}
       onBack={onBack}
       sandbox={sandbox}
       action={

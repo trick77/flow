@@ -45,13 +45,7 @@ const s = (
 });
 
 function renderPage(onBack = vi.fn()) {
-  render(
-    <ArchivedPage
-      projects={[proj("pa", "alpha")]}
-      nav={<span>nav</span>}
-      onBack={onBack}
-    />,
-  );
+  render(<ArchivedPage projects={[proj("pa", "alpha")]} onBack={onBack} />);
   return onBack;
 }
 
@@ -107,7 +101,6 @@ describe("ArchivedPage", () => {
         projects={[proj("pa", "alpha")]}
         initialQuery="title one"
         focusId="one"
-        nav={<span>nav</span>}
       />,
     );
     const list = await screen.findByRole("list", { name: en.archived });
@@ -138,7 +131,6 @@ describe("ArchivedPage", () => {
     });
     const props = {
       projects: [proj("pa", "alpha")],
-      nav: <span>nav</span>,
     };
     const { rerender } = render(<ArchivedPage {...props} rev={3} />);
     const list = await screen.findByRole("list", { name: en.archived });
@@ -198,7 +190,7 @@ describe("ArchivedPage", () => {
     fireEvent.change(filter(), { target: { value } });
   const count = () => document.querySelector(".arch-count")?.textContent;
   const renderMany = (rev = 0) => (
-    <ArchivedPage projects={twoProjects} nav={<span>nav</span>} rev={rev} />
+    <ArchivedPage projects={twoProjects} rev={rev} />
   );
   // jsdom lays nothing out: a recap overflows its clamp unless it says it
   // fits.
