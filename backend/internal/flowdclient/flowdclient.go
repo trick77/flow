@@ -540,6 +540,14 @@ func (c *Client) TaskOutput(ctx context.Context, sessionID, taskID string,
 	return out, previewLogErr(err, flowdproto.RouteTaskOutput)
 }
 
+// RenameBranch implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+func (c *Client) RenameBranch(ctx context.Context, sessionID string,
+	r flowdproto.BranchRename) (flowdproto.BranchRenamed, error) {
+	var out flowdproto.BranchRenamed
+	err := c.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(sessionID)+"/branch", r, &out)
+	return out, previewLogErr(err, flowdproto.RouteBranchRename)
+}
+
 func attachmentPath(sessionID, attachmentID string) string {
 	return "/v1/sessions/" + url.PathEscape(sessionID) + "/attachments/" + url.PathEscape(attachmentID)
 }

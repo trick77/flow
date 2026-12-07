@@ -125,4 +125,9 @@ type Store interface {
 	RecapEntries(ctx context.Context, sessionID string) ([]RecapEntry, error)
 	Worktrees(ctx context.Context, sessionID string) ([]Worktree, error)
 	UpdateWorktree(ctx context.Context, w Worktree) error
+	// SetBranches records the branches flowd renamed (RenameBranch): branch on the session, unless "", and by worktree
+	// path on its worktree rows, in one transaction; an archived session's rows stay (applied false).
+	SetBranches(ctx context.Context, id, branch string, byPath map[string]string) (applied bool, err error)
+	// Branches lists the branches of the project's sessions and their worktrees, archived ones included.
+	Branches(ctx context.Context, projectID string) ([]string, error)
 }

@@ -567,7 +567,11 @@ func (s *Supervisor) addWorktree(ctx context.Context, projectDir, session string
 		return flowdproto.WorktreeState{}, invalid("worktree %+v", w)
 	}
 	rel := layout.Worktree(projectDir, session, name)
+	// RenamedFrom comes from Flow's spec, for a spec of flowd's that is gone: ownBranch still holds it to flow/<name>.
 	st := flowdproto.WorktreeState{Repo: w.Repo, Branch: w.Branch, Path: rel, BaseRef: w.BaseRef}
+	if w.RenamedFrom != w.Branch {
+		st.RenamedFrom = w.RenamedFrom
+	}
 	dir := s.p(rel)
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		if _, err := s.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: w.Repo, ProjectDir: projectDir}); err != nil {
@@ -934,13 +938,14 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	s.o.Log.Info("host started", "session", sp.ID, "unit", unit)
 	if resumed {
 		// Every spec worktree the log lacks, not only those made by this call: a start that failed after the spec
-		// recorded one (host too slow, request cancelled) announced nothing, and its retry adds nothing new.
+		// recorded one (host too slow, request cancelled) announced nothing, and its retry adds nothing new. One
+		// logged on another branch was renamed while no host ran (RenameBranch): announced again with the new one.
 		logged, err := s.loggedWorktrees(sp.ID)
 		if err != nil {
 			return flowdproto.SessionState{}, err
 		}
 		for _, st := range spec.Worktrees {
-			if logged[st.Repo] {
+			if branch, ok := logged[st.Repo]; ok && branch == st.Branch {
 				continue
 			}
 			if err := s.announceWorktree(ctx, sp.ID, st); err != nil {
@@ -953,9 +958,10 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	return state, err
 }
 
-// announceWorktree has the host log worktree.added; the command id is the worktree's, so a repeat is a duplicate.
+// announceWorktree has the host log worktree.added; the command id is the worktree's and its branch's
+// (announceCommandID), so a repeat is a duplicate.
 func (s *Supervisor) announceWorktree(ctx context.Context, id string, st flowdproto.WorktreeState) error {
-	c, err := event.NewCommand("wt-"+id+"-"+strings.ReplaceAll(st.Repo, "/", "-"), id, event.CmdWorktreeAdd,
+	c, err := event.NewCommand(announceCommandID(id, st), id, event.CmdWorktreeAdd,
 		event.WorktreeAdd{Repo: st.Repo, Branch: st.Branch, Path: st.Path, BaseRef: st.BaseRef, BaseSHA: st.BaseSHA})
 	if err == nil {
 		_, err = s.Command(ctx, c)
@@ -981,20 +987,21 @@ func (s *Supervisor) logResumed(id string) (bool, error) {
 	return fi.Size() > 0, nil
 }
 
-// loggedWorktrees names the repositories the session's log holds a worktree.added for.
-func (s *Supervisor) loggedWorktrees(id string) (map[string]bool, error) {
+// loggedWorktrees names the repositories the session's log holds a worktree.added for, each with the branch its last
+// one named.
+func (s *Supervisor) loggedWorktrees(id string) (map[string]string, error) {
 	evs, err := s.eventLogReader(id).Read(0, 0)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]bool{}
+	out := map[string]string{}
 	for _, e := range evs {
 		if e.Kind != event.KindWorktreeAdded {
 			continue
 		}
 		var w event.WorktreeAdded
 		if json.Unmarshal(e.Data, &w) == nil {
-			out[w.Repo] = true
+			out[w.Repo] = w.Branch
 		}
 	}
 	return out, nil
@@ -1159,7 +1166,7 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 				"repo", w.Repo, "worktree", w.Path, "branch", w.Branch)
 			continue
 		}
-		own := ownBranch(w.Branch, sp.Session.Name)
+		own := ownBranch(w, sp.Session.Name)
 		if !own {
 			s.o.Log.Warn("session spec names another session's branch: branch kept", "session", id,
 				"worktree", w.Path, "branch", w.Branch)
@@ -1277,9 +1284,15 @@ func splitBelow(root, rel string) (base, dir, name string, err error) {
 	return base, path.Dir(clean), path.Base(clean), nil
 }
 
-// ownBranch reports whether branch is the one flowd made for the session name (sessions.Service names it
-// flow/<name>): the spec lies where the agent can write, and archive must not delete another session's branch.
-func ownBranch(branch, name string) bool { return branch == "flow/"+name }
+// ownBranch reports whether the worktree's branch is the one flowd made for the session name (sessions.Service names
+// it flow/<name>), or that one as RenameBranch renamed it: the spec lies where the agent can write, and archive must
+// not delete another session's branch. RenamedFrom is the spec's word too, so it counts only as flowd writes it:
+// flow/<name>, and the branch still a session branch (sessionBranch, checked by the callers). An agent that writes
+// another branch there gets flowd to delete no more than its own git could (a branch checked out in another
+// worktree is refused either way). A spec from before renames has no RenamedFrom: the name rule alone.
+func ownBranch(w flowdproto.WorktreeState, name string) bool {
+	return w.Branch == "flow/"+name || w.RenamedFrom == "flow/"+name
+}
 
 // sessionBranch reports whether name is a session branch flowd would make and may delete: under flow/, no "..",
 // no leading "-" (an option to git), no white space.

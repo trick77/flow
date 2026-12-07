@@ -606,6 +606,23 @@ func shortstat(ctx context.Context, dir string, env []string, from, to string) (
 	return int(num(shortFiles)), num(shortAdded), num(shortRemoved), nil
 }
 
+// renamedTo reports whether the reflog of branch to records git branch -m from from ("Branch: renamed refs/heads/<from>
+// to refs/heads/<to>"). No reflog (logAllRefUpdates off) reads as no rename.
+func renamedTo(ctx context.Context, dir, from, to string) bool {
+	out, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 16,
+		args: []string{"log", "-g", "--format=%gs", "refs/heads/" + to, "--"}})
+	if err != nil {
+		return false
+	}
+	want := "Branch: renamed refs/heads/" + from + " to refs/heads/" + to
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == want {
+			return true
+		}
+	}
+	return false
+}
+
 // addedCommits counts the commits the branch gained in the turn. start.Head empty: the repository had no commit, so
 // whatever the turn committed is the branch's first, and there is no commit the turn added on top of another.
 func addedCommits(ctx context.Context, dir, repo string, start, end Snapshot, base Base) (*event.CommitsAdded, error) {
@@ -613,9 +630,23 @@ func addedCommits(ctx context.Context, dir, repo string, start, end Snapshot, ba
 		return nil, nil
 	}
 	// A turn that switched branches added no commit to this one: the other branch's commits are not the turn's, and
-	// the counts would speak for a branch the caller did not ask about.
+	// the counts would speak for a branch the caller did not ask about. A renamed branch is the same branch (flowd
+	// renames a session's branch to its helper title): the start's name is gone then, and the end branch's reflog
+	// says it was renamed from it. A gone start name alone is no proof: a checkout of another branch and a branch -D
+	// of the first leave the same refs. A branch name that begins with a dash is no rename flowd made; git would read
+	// it as an option.
 	if start.Branch != end.Branch {
-		return nil, nil
+		if start.Branch == "" || end.Branch == "" || strings.HasPrefix(start.Branch, "-") ||
+			strings.HasPrefix(end.Branch, "-") {
+			return nil, nil
+		}
+		if _, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10,
+			args: []string{"rev-parse", "--verify", "--quiet", "refs/heads/" + start.Branch}}); err == nil {
+			return nil, nil
+		}
+		if !renamedTo(ctx, dir, start.Branch, end.Branch) {
+			return nil, nil
+		}
 	}
 	// The two base strings reach git as arguments: one that begins with a dash would be read as its option.
 	for _, s := range []string{base.Ref, base.SHA} {

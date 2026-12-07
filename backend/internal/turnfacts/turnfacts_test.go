@@ -810,6 +810,47 @@ func TestFacts_rebased(t *testing.T) {
 	}
 }
 
+// A branch renamed during the turn (flowd's helper title) is the same branch: its commits are still the turn's. A
+// rename with no commit is no commit either.
+func TestFacts_branchRenamed(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	s := take(t, dir)
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two")
+	git(t, dir, "branch", "-m", "main", "flow/renamed")
+
+	_, commits := facts(t, dir, s, base)
+	if commits == nil || commits.Count != 1 || commits.Ahead != 1 || commits.Head != head(t, dir) {
+		t.Fatalf("%+v", commits)
+	}
+	s = take(t, dir)
+	git(t, dir, "branch", "-m", "flow/renamed", "flow/again")
+	if _, commits := facts(t, dir, s, base); commits != nil {
+		t.Errorf("a pure rename added a commit: %+v", commits)
+	}
+}
+
+// A checkout of another branch and a delete of the one the turn began on is no rename: the start's name is gone, but
+// the other branch was never renamed from it.
+func TestFacts_branchSwitchAndDelete(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	git(t, dir, "branch", "other")
+	s := take(t, dir)
+	git(t, dir, "checkout", "-q", "other")
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two")
+	git(t, dir, "branch", "-D", "main")
+	if _, commits := facts(t, dir, s, base); commits != nil {
+		t.Errorf("a switch and delete counted as a rename: %+v", commits)
+	}
+}
+
 // A turn that switches branches added no commit to the branch it began on: the commits the other branch already had
 // are not the turn's.
 func TestFacts_branchSwitch(t *testing.T) {

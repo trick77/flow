@@ -182,6 +182,9 @@ type Service struct {
 	worktreesUnsure map[string]bool
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
+	// renames holds, per session, the helper title whose branch rename waits for the running turn's end
+	// (renameWhenIdle); in memory only. Dropped with the session's follower.
+	renames map[string]string
 	// recapBusy holds the sessions a recap run is under way for, pruned to the due list every pass. recapFails is
 	// each session's failures on its cursor, kept while the owner works on (the session leaves the due list) and
 	// dropped once the cursor moved or it is older than recapStateTTL; in memory only: a restart asks again with the
@@ -475,7 +478,7 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 		title = cutTitle(title)
 	}
 	base := Slug(title)
-	name, suffix, err := s.uniqueName(ctx, in.ProjectID, base)
+	name, suffix, err := s.uniqueName(ctx, in.ProjectID, base, 0)
 	if err != nil {
 		return apitypes.Session{}, err
 	}
@@ -499,8 +502,8 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 		}
 	}
 	// The name was chosen outside the insert's transaction: a creation with the same title at the same moment may
-	// take it first (the unique index on project and name says so). Then the next suffix after the chosen one (those
-	// before it are known to be taken), a few times.
+	// take it first (the unique index on project and name says so). Then the next free one after the chosen suffix
+	// (those before it are known to be taken), names and renamed branches read again, a few times.
 	for attempt := 1; ; attempt++ {
 		se.Name, se.Branch = name, "flow/"+name
 		var wts []Worktree
@@ -522,8 +525,9 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 		if !strings.Contains(err.Error(), "sessions.name") || attempt >= 10 {
 			return apitypes.Session{}, err
 		}
-		suffix++
-		name = fmt.Sprintf("%s-%d", base, suffix)
+		if name, suffix, err = s.uniqueName(ctx, in.ProjectID, base, suffix); err != nil {
+			return apitypes.Session{}, err
+		}
 	}
 	// Until the session is usable a failure takes it back out: in the sandbox first (host unit, worktrees, the
 	// directory's claim; EnsureSession may have got that far before failing), through the no-start path so a
@@ -574,8 +578,8 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 // fails with it. The answer passes the owner's title rule (ownerTitle) and replaces the title
 // only while it is still the derived one; open browsers learn it as they learn a rename (session.updated). No answer,
 // an unusable one or an archive meanwhile ends the pending state alone: the derived title stands, and browsers learn
-// that the same way. The name, branch and worktree directories stay those of the derived title: they are made at
-// creation and in use by then.
+// that the same way. The name and worktree directories stay those of the derived title: they are made at creation
+// and in use by then; the branch takes the new title where flowd can rename it (renameBranch).
 func (s *Service) retitle(id, projectID, text string) {
 	if s.Titles == nil {
 		return
@@ -616,7 +620,193 @@ func (s *Service) retitle(id, projectID, text string) {
 			return
 		}
 		s.Publish(ctx, id)
+		s.renameWhenIdle(ctx, id, title)
 	})
+}
+
+// renameWhenIdle runs renameBranch at once while no turn runs, else at the turn's end (renameAfterTurn): a commit
+// racing git branch -m can bring the old ref back, and an agent told its branch at the turn's start may push the old
+// name. The open turn is the row's, as the follower mirrored it. The wait lives in memory only: a restart loses it,
+// the branch then keeps its name.
+func (s *Service) renameWhenIdle(ctx context.Context, id, title string) {
+	if s.turnOpen(ctx, id) {
+		s.mu.Lock()
+		if s.renames == nil {
+			s.renames = map[string]string{}
+		}
+		s.renames[id] = title
+		s.mu.Unlock()
+		// The turn may have ended between the look and the note, its turn.ended finding nothing to do.
+		if s.turnOpen(ctx, id) {
+			return
+		}
+		s.mu.Lock()
+		_, ok := s.renames[id]
+		delete(s.renames, id)
+		s.mu.Unlock()
+		if !ok {
+			return // the follower took it
+		}
+	}
+	s.renameBranch(ctx, id, title)
+}
+
+// turnOpen reports whether the session's row shows a turn running (or one a sandbox stop cut off, closed at the
+// sandbox's next start).
+func (s *Service) turnOpen(ctx context.Context, id string) bool {
+	se, err := s.Store.Get(ctx, id)
+	return err == nil && se.TurnStartedAt != nil
+}
+
+// renameAfterTurn starts the branch rename that waited for the session's turn (renameWhenIdle), once the follower
+// mirrored its end and no turn followed for renameQuiet (armRename); a turn open on the row then makes it wait again.
+func (s *Service) renameAfterTurn(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	title, ok := s.renames[id]
+	if !ok {
+		return
+	}
+	delete(s.renames, id)
+	if s.flushing || s.base == nil {
+		return // shutting down: the branch keeps its name
+	}
+	ctx := s.base
+	s.titling.Go(func() { s.renameWhenIdle(ctx, id, title) })
+}
+
+// renameTimeout bounds renameBranch's flowd call: a few git commands per worktree. setBranchesTries bounds its
+// store write.
+const (
+	renameTimeout    = 30 * time.Second
+	setBranchesTries = 3
+)
+
+// renameBranch moves the session's branch from flow/<name> to the helper title's slug (flowd's RenameBranch), only
+// while the sandbox runs: a title is no reason to start it, and the branch then keeps its name. flowd renames only a
+// branch never pushed, in each worktree on it; the rows take the branches flowd answers, the session's when every
+// worktree is on the same one (else it keeps the old). Any failure keeps the old branch; the title stands either way.
+func (s *Service) renameBranch(ctx context.Context, id, title string) {
+	se, err := s.Store.Get(ctx, id)
+	if err != nil || se.ArchivedAt != nil || se.Branch != "flow/"+se.Name {
+		return // gone, or renamed before: the branch was made for the name only
+	}
+	slug := layout.Slug(title, 40, "")
+	if slug == "" {
+		return // nothing Latin in the title: flow/<name> says more than a fallback
+	}
+	to, err := s.freeBranch(ctx, se, slug)
+	if err != nil {
+		s.Log.Warn("renaming the session branch: reading the project's branches", "session", id, "err", err)
+		return
+	}
+	if to == se.Branch {
+		return // the name's suffix is the slug's next free one already
+	}
+	api, err := s.Sandboxes.Warm(ctx)
+	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) ||
+		errors.Is(err, sandboxes.ErrMayRun) {
+		return
+	}
+	if err != nil {
+		s.Log.Warn("renaming the session branch: sandbox", "session", id, "err", err)
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, renameTimeout)
+	res, err := api.RenameBranch(cctx, id, flowdproto.BranchRename{From: se.Branch, To: to})
+	cancel()
+	switch {
+	case errors.Is(err, flowdclient.ErrUnsupported):
+		// A flowd from before renames, until the sandbox's next image: every title would warn.
+		s.Log.Debug("renaming the session branch: flowd cannot", "session", id)
+		return
+	case err != nil:
+		if ctx.Err() == nil {
+			s.Log.Warn("renaming the session branch", "session", id, "to", to, "err", err)
+		}
+		return
+	}
+	byPath := map[string]string{}
+	branch := ""
+	for i, w := range res.Worktrees {
+		byPath[w.Path] = w.Branch
+		switch {
+		case i == 0:
+			branch = w.Branch
+		case branch != w.Branch:
+			branch = "" // the worktrees differ (one was pushed): the session's stays
+		}
+	}
+	if branch == se.Branch {
+		branch = ""
+	}
+	wts, err := s.Store.Worktrees(ctx, id)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("reading the worktrees of a renamed session branch", "session", id, "err", err)
+		}
+		return
+	}
+	changed := branch != ""
+	for _, w := range wts {
+		if b, ok := byPath[w.Path]; ok && b != w.Branch {
+			changed = true
+		}
+	}
+	if !changed {
+		return // flowd kept every branch (pushed, or the agent's own): nothing to store or tell
+	}
+	// flowd renamed already: rows that keep the old branch would show it, and give it to the next start's spec. A
+	// few tries over a passing store error (locked).
+	var applied bool
+	for try := 1; ; try++ {
+		applied, err = s.Store.SetBranches(ctx, id, branch, byPath)
+		if err == nil || ctx.Err() != nil || try == setBranchesTries {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Duration(try) * 100 * time.Millisecond):
+		}
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Error("storing the renamed session branch: the rows keep the old one", "session", id, "to", to,
+				"err", err)
+		}
+		return
+	}
+	if applied {
+		s.Publish(ctx, id)
+	}
+}
+
+// freeBranch is the first of flow/<slug>, flow/<slug>-2, … no other session of the project or its worktrees is on
+// (Store.Branches, as uniqueName): a branch archived sessions left is gone from the checkouts, but the next session
+// of that name would meet the renamed one. flowd still moves on past a name its checkouts or origin hold. The
+// session's own branch is free for it.
+func (s *Service) freeBranch(ctx context.Context, se Session, slug string) (string, error) {
+	branches, err := s.Store.Branches(ctx, se.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	own := map[string]bool{se.Branch: true}
+	if wts, err := s.Store.Worktrees(ctx, se.ID); err == nil {
+		for _, w := range wts {
+			own[w.Branch] = true
+		}
+	}
+	taken := map[string]bool{}
+	for _, b := range branches {
+		if !own[b] {
+			taken[b] = true
+		}
+	}
+	to := "flow/" + slug
+	for n := 2; taken[to]; n++ {
+		to = fmt.Sprintf("flow/%s-%d", slug, n)
+	}
+	return to, nil
 }
 
 // endTitlePending ends a session's pending title, its derived one stands; open browsers learn it.
@@ -1362,8 +1552,12 @@ func (s *Service) MarkSeen(ctx context.Context, id string, seq int64) error {
 	return nil
 }
 
-// uniqueName is the first free name of base, base-2, base-3, …, and its suffix (1 for base itself).
-func (s *Service) uniqueName(ctx context.Context, projectID, base string) (string, int, error) {
+// uniqueName is the first free name of base, base-2, base-3, …, with a suffix above after, and its suffix (1 for base
+// itself). A name whose branch flow/<name> another session's branch took by a rename (renameBranch) is taken too:
+// flowd would meet that branch in use, or with commits of its own, and refuse the new worktree. Only the branches
+// Flow recorded count: asking flowd for the checkouts' branches would need a running sandbox at every create, and a
+// rename between this look and the worktree's creation fails the create, which takes the session back out (undo).
+func (s *Service) uniqueName(ctx context.Context, projectID, base string, after int) (string, int, error) {
 	taken := map[string]bool{}
 	for _, archived := range []bool{false, true} {
 		list, err := s.Store.List(ctx, ListFilter{ProjectID: projectID, Archived: archived})
@@ -1374,7 +1568,20 @@ func (s *Service) uniqueName(ctx context.Context, projectID, base string) (strin
 			taken[se.Name] = true
 		}
 	}
+	branches, err := s.Store.Branches(ctx, projectID)
+	if err != nil {
+		return "", 0, err
+	}
+	for _, b := range branches {
+		if name, ok := strings.CutPrefix(b, "flow/"); ok {
+			taken[name] = true
+		}
+	}
 	name, suffix := base, 1
+	if after > 0 {
+		suffix = after + 1
+		name = fmt.Sprintf("%s-%d", base, suffix)
+	}
 	for taken[name] {
 		suffix++
 		name = fmt.Sprintf("%s-%d", base, suffix)
@@ -1432,7 +1639,13 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		if err != nil {
 			return spec, err
 		}
-		spec.Worktrees = append(spec.Worktrees, flowdproto.WorktreeSpec{Repo: r.FullName, Branch: w.Branch, BaseRef: w.BaseRef})
+		ws := flowdproto.WorktreeSpec{Repo: r.FullName, Branch: w.Branch, BaseRef: w.BaseRef}
+		// Worktrees are made on flow/<name>; only a rename (renameBranch) moves a row off it. flowd keeps that in its
+		// own spec too, but rebuilds from this one when its spec is lost or set aside.
+		if w.Branch != "flow/"+se.Name {
+			ws.RenamedFrom = "flow/" + se.Name
+		}
+		spec.Worktrees = append(spec.Worktrees, ws)
 	}
 	return spec, nil
 }
@@ -2064,6 +2277,7 @@ func (s *Service) recordWorktrees(ctx context.Context, id string, states []flowd
 	if err != nil {
 		return
 	}
+	s.reconcileBranches(ctx, id, wts, states)
 	for _, w := range wts {
 		for _, st := range states {
 			if st.Path == w.Path && st.BaseSHA != "" && w.BaseSHA != st.BaseSHA {
@@ -2072,6 +2286,60 @@ func (s *Service) recordWorktrees(ctx context.Context, id string, states []flowd
 			}
 		}
 	}
+}
+
+// reconcileBranches stores the branches flowd renamed that the rows do not know (a SetBranches that failed after
+// flowd's rename, a restart in between): only a worktree flowd says it renamed from the session's flow/<name>.
+// The session's branch follows when every worktree is on the same one.
+func (s *Service) reconcileBranches(ctx context.Context, id string, wts []Worktree,
+	states []flowdproto.WorktreeState) {
+	se, err := s.Store.Get(ctx, id)
+	if err != nil || se.ArchivedAt != nil {
+		return
+	}
+	own := "flow/" + se.Name
+	byPath := map[string]string{}
+	for _, w := range wts {
+		for _, st := range states {
+			if st.Path == w.Path && st.RenamedFrom == own && st.Branch != w.Branch && sessionBranch(st.Branch) {
+				byPath[w.Path] = st.Branch
+			}
+		}
+	}
+	if len(byPath) == 0 {
+		return
+	}
+	branch := ""
+	for i, w := range wts {
+		b := w.Branch
+		if nb, ok := byPath[w.Path]; ok {
+			b = nb
+		}
+		switch {
+		case i == 0:
+			branch = b
+		case branch != b:
+			branch = ""
+		}
+	}
+	if branch == se.Branch {
+		branch = ""
+	}
+	applied, err := s.Store.SetBranches(ctx, id, branch, byPath)
+	if err != nil {
+		s.Log.Warn("storing the session branch flowd renamed", "session", id, "err", err)
+		return
+	}
+	if applied {
+		s.Log.Info("session branch taken from flowd", "session", id, "branches", byPath)
+		s.Publish(ctx, id)
+	}
+}
+
+// sessionBranch reports whether b is a branch under flow/ the rows may take from flowd's answer.
+func sessionBranch(b string) bool {
+	name, ok := strings.CutPrefix(b, "flow/")
+	return ok && layout.ValidName(name)
 }
 
 // Command sends one command to the session's host; a host that is not running is started first (with resume).
@@ -2246,6 +2514,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 		s.mu.Lock()
 		if s.follows[id] == f {
 			delete(s.follows, id)
+			delete(s.renames, id) // archived or gone: no branch to rename
 		}
 		s.mu.Unlock()
 		s.dropScheduled(id) // archived or gone; read from the log again should it come back
@@ -2378,6 +2647,11 @@ func (s *Service) turnCutOff(ctx context.Context, se Session) {
 	}
 	if cut {
 		m.Status, m.Unseen, m.At = string(event.SessionStatusFailed), true, time.Time{}
+		// No turn.ended comes until the sandbox's next start: the rename that waited for one is dropped, the branch
+		// keeps its name.
+		s.mu.Lock()
+		delete(s.renames, se.ID)
+		s.mu.Unlock()
 	}
 	if !cut && m.Background == nil {
 		return
@@ -2469,7 +2743,8 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			m.LastText, m.SetLastText = "", true
 			ns.lost, ns.turnKnown = false, true
 			ns.lastText, ns.durationMs, ns.errorCode = "", 0, ""
-			ns.dropDone() // the next queued turn: the session is not finished
+			ns.dropDone()   // the next queued turn: the session is not finished
+			ns.stopRename() // nor is its branch free to rename
 		case event.KindTurnEnded:
 			m.TurnEnded, m.Unseen, publish = true, true, true
 			// The turn's text is still there: note clears it only at the done or failed status after this event.
@@ -2536,6 +2811,9 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		}
 		// After the apply: a failed one replays the event from the stored seq, which would log it twice.
 		s.logEvent(se, e, tools)
+		if m.TurnEnded {
+			s.armRename(se.ID, ns)
+		}
 		if publish {
 			s.Publish(ctx, se.ID)
 		}
@@ -2580,6 +2858,8 @@ type noteState struct {
 	fails int
 	// timer sends held once the stream went quiet (noteQuiet, doneQuiet for a done); nil: none armed.
 	timer *time.Timer
+	// renameTimer runs a waiting branch rename once no turn followed the last one's end (armRename); nil: none armed.
+	renameTimer *time.Timer
 }
 
 const (
@@ -2845,6 +3125,50 @@ func (s *Service) armHeldLocked(ctx context.Context, id string, ns *noteState) {
 
 // endPass stops the quiet timer as the pass ends; a timer that already took the held note may still tell it (the
 // row was read just before). The held note stays for the next pass.
+// renameQuiet is how long a session goes without a new turn after one ended before the branch rename that waited for
+// it runs: the host starts a queued message right after a turn's end (as doneQuiet), and the follower must have
+// mirrored that turn.started first.
+const renameQuiet = doneQuiet
+
+// armRename starts renameQuiet for a session whose branch rename waits (renames), after its turn.ended was mirrored;
+// a turn.started mirrored before it fires stops it (stopRename), the next turn.ended arms it again.
+func (s *Service) armRename(id string, ns *noteState) {
+	s.mu.Lock()
+	_, waits := s.renames[id]
+	s.mu.Unlock()
+	if !waits {
+		return
+	}
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+	if ns.renameTimer != nil {
+		ns.renameTimer.Stop()
+	}
+	var t *time.Timer
+	t = time.AfterFunc(renameQuiet, func() {
+		ns.mu.Lock()
+		current := ns.renameTimer == t
+		if current {
+			ns.renameTimer = nil
+		}
+		ns.mu.Unlock()
+		if current {
+			s.renameAfterTurn(id)
+		}
+	})
+	ns.renameTimer = t
+}
+
+// stopRename stops an armed rename (armRename): a turn started.
+func (ns *noteState) stopRename() {
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+	if ns.renameTimer != nil {
+		ns.renameTimer.Stop()
+		ns.renameTimer = nil
+	}
+}
+
 func (ns *noteState) endPass() {
 	ns.mu.Lock()
 	defer ns.mu.Unlock()

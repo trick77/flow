@@ -129,6 +129,11 @@ type Fake struct {
 	// taskOutputs holds SetTaskOutput's outputs by session id and task id; TaskOutputErr fails TaskOutput.
 	taskOutputs   map[string][]byte
 	TaskOutputErr error
+	// RenameErr fails RenameBranch; KeepBranches names the repositories (owner/name) it leaves on their branch.
+	// renames records every call's request, in order.
+	RenameErr    error
+	KeepBranches map[string]bool
+	renames      []flowdproto.BranchRename
 }
 
 var _ flowdproto.API = (*Fake)(nil)
@@ -360,7 +365,7 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 
 func (f *Fake) addWorktree(h *host, w flowdproto.WorktreeSpec) {
 	ws := flowdproto.WorktreeState{Repo: w.Repo, Branch: w.Branch, Path: h.state.Dir + "/" + repoName(w.Repo),
-		BaseRef: w.BaseRef, BaseSHA: "0000000"}
+		BaseRef: w.BaseRef, BaseSHA: "0000000", RenamedFrom: w.RenamedFrom}
 	h.state.Worktrees = append(h.state.Worktrees, ws)
 	f.append(h, event.KindWorktreeAdded, "", event.WorktreeAdded{Repo: ws.Repo, Branch: ws.Branch, Path: ws.Path,
 		BaseRef: ws.BaseRef, BaseSHA: ws.BaseSHA})
