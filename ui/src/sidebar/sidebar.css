@@ -326,9 +326,33 @@
   position: relative;
 }
 
-/* A settled session: out of the main list, its title quiet. */
+/* A settled session: out of the main list, its title quiet. No branch
+   line: two rows, project and its counts (.s-meta) beside the time, then
+   the title beside the agent; under a project head the counts take the
+   branch's place. */
 .srow.settled .s-title {
   color: var(--color-muted-2);
+}
+.srow.settled:not(.in-proj) {
+  grid-template-rows: 16px 20px;
+}
+.srow.settled:not(.in-proj) .s-title {
+  grid-column: 1;
+}
+.s-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.s-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 16px;
 }
 
 /* Grouped by project: a project's head (its fold button with chevron,
@@ -588,7 +612,8 @@ button.sb-prow:hover {
 }
 
 /* "· 4 repos" after the branch of a multi-repository session. */
-.s-branch .s-repos {
+.s-branch .s-repos,
+.s-meta .s-repos {
   flex: 0 0 auto;
   overflow: visible;
   color: var(--color-muted-2);
@@ -597,12 +622,14 @@ button.sb-prow:hover {
 }
 
 /* The clock of a session with prompts scheduled to run later. */
-.s-branch .s-sched {
+.s-branch .s-sched,
+.s-meta .s-sched {
   display: inline-flex;
   flex: 0 0 auto;
   overflow: visible;
 }
-.s-branch .s-sched svg.i {
+.s-branch .s-sched svg.i,
+.s-meta .s-sched svg.i {
   width: 12px;
   height: 12px;
   color: var(--color-muted-2);
@@ -610,19 +637,22 @@ button.sb-prow:hover {
 
 /* The spinning ring of a session whose background tasks still run: the
    clock's slot, a step brighter. */
-.s-branch .s-bg {
+.s-branch .s-bg,
+.s-meta .s-bg {
   display: inline-flex;
   flex: 0 0 auto;
   overflow: visible;
 }
-.s-branch .s-bg svg.i {
+.s-branch .s-bg svg.i,
+.s-meta .s-bg svg.i {
   width: 13px;
   height: 13px;
   color: var(--color-muted);
   animation: spin 2.4s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .s-branch .s-bg svg.i {
+  .s-branch .s-bg svg.i,
+  .s-meta .s-bg svg.i {
     animation: none;
   }
 }

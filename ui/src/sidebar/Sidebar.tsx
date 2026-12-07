@@ -148,8 +148,10 @@ const keyFocus = (el: HTMLElement) => el.matches(":focus-visible");
 // project line would repeat the head: the title takes its place, beside
 // the status. A child (a session another one started) sits indented under
 // its parent in that two-line layout too; a parent says how many it started
-// (childCount). The row is one button; its actions (handlers) sit beside
-// it in the wrapper, not inside.
+// (childCount). A settled row drops the branch line: its counts and clock
+// (meta) move beside the project, or under the title in the two-line
+// layout. The row is one button; its actions (handlers) sit beside it in
+// the wrapper, not inside.
 function SessionRow({
   session,
   project,
@@ -192,6 +194,63 @@ function SessionRow({
     </span>
   );
   const title = <span className="s-title">{session.title}</span>;
+  const proj = (
+    <span className="s-proj">
+      <ProjectBadge project={project} name={name} />
+      <span>{name}</span>
+    </span>
+  );
+  const multiRepo = session.repos.length > 1;
+  // Every part meta may show: a settled row beside its project drops it
+  // when there is none.
+  const hasMeta =
+    multiRepo || childCount > 0 || scheduled || session.backgroundTasks > 0;
+  const meta = (
+    <>
+      {multiRepo && (
+        <span className="s-repos">
+          {t("repoCount", {
+            count: session.repos.length,
+            n: formatNumber(session.repos.length),
+          })}
+        </span>
+      )}
+      {childCount > 0 && (
+        <span className="s-repos">
+          {t("childCount", {
+            count: childCount,
+            n: formatNumber(childCount),
+          })}
+        </span>
+      )}
+      {scheduled && (
+        <span
+          className="s-sched"
+          role="img"
+          aria-label={t("scheduled")}
+          title={t("scheduled")}
+        >
+          <Icon name="clock" />
+        </span>
+      )}
+      {session.backgroundTasks > 0 && (
+        <span
+          className="s-bg"
+          role="img"
+          aria-label={t("backgroundTasks", {
+            count: session.backgroundTasks,
+            n: formatNumber(session.backgroundTasks),
+          })}
+          title={t("backgroundTasks", {
+            count: session.backgroundTasks,
+            n: formatNumber(session.backgroundTasks),
+          })}
+        >
+          <Icon name="background" />
+        </span>
+      )}
+    </>
+  );
   return (
     <div
       className={
@@ -222,67 +281,42 @@ function SessionRow({
         onMouseLeave={() => onLeave?.()}
         onBlur={() => onLeave?.()}
       >
-        {twoLine ? (
+        {settled && twoLine ? (
           <>
             {title}
             {status}
+            <span className="s-meta">{meta}</span>
+          </>
+        ) : settled ? (
+          <>
+            <span className="s-lead">
+              {proj}
+              {hasMeta && <span className="s-meta">{meta}</span>}
+            </span>
+            {status}
+            {title}
           </>
         ) : (
           <>
-            <span className="s-proj">
-              <ProjectBadge project={project} name={name} />
-              <span>{name}</span>
+            {twoLine ? (
+              <>
+                {title}
+                {status}
+              </>
+            ) : (
+              <>
+                {proj}
+                {status}
+                {title}
+              </>
+            )}
+            <span className="s-branch">
+              <Icon name="branch" />
+              <span title={session.branch}>{shortBranch(session.branch)}</span>
+              {meta}
             </span>
-            {status}
-            {title}
           </>
         )}
-        <span className="s-branch">
-          <Icon name="branch" />
-          <span title={session.branch}>{shortBranch(session.branch)}</span>
-          {session.repos.length > 1 && (
-            <span className="s-repos">
-              {t("repoCount", {
-                count: session.repos.length,
-                n: formatNumber(session.repos.length),
-              })}
-            </span>
-          )}
-          {childCount > 0 && (
-            <span className="s-repos">
-              {t("childCount", {
-                count: childCount,
-                n: formatNumber(childCount),
-              })}
-            </span>
-          )}
-          {scheduled && (
-            <span
-              className="s-sched"
-              role="img"
-              aria-label={t("scheduled")}
-              title={t("scheduled")}
-            >
-              <Icon name="clock" />
-            </span>
-          )}
-          {session.backgroundTasks > 0 && (
-            <span
-              className="s-bg"
-              role="img"
-              aria-label={t("backgroundTasks", {
-                count: session.backgroundTasks,
-                n: formatNumber(session.backgroundTasks),
-              })}
-              title={t("backgroundTasks", {
-                count: session.backgroundTasks,
-                n: formatNumber(session.backgroundTasks),
-              })}
-            >
-              <Icon name="background" />
-            </span>
-          )}
-        </span>
         <span className="s-right">
           <AgentPill provider={session.provider} role={session.role} />
         </span>

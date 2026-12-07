@@ -884,6 +884,64 @@ describe("Sidebar", () => {
     expect(row).not.toHaveTextContent(en.statusQuestion);
   });
 
+  it("drops the branch line of a settled row, its counts beside the project", () => {
+    const list = [
+      s({ id: "o", title: "Open one", branch: "flow/open-branch" }),
+      s({
+        id: "set",
+        title: "Set aside",
+        settled: true,
+        branch: "flow/set-branch",
+        repos: ["a", "b"],
+        scheduled: true,
+      }),
+      s({
+        id: "kid",
+        title: "Its child",
+        parentId: "set",
+        settled: true,
+        branch: "flow/kid-branch",
+      }),
+    ];
+    for (const grouping of ["status", "project"] as const) {
+      renderSidebar({ sessions: list, grouping });
+      const open = screen.getByRole("button", { name: /Open one/ });
+      expect(open).toHaveTextContent("open-branch");
+      expect(open.querySelector(".s-branch")).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+      const row = screen.getByRole("button", { name: /Set aside/ });
+      expect(row).not.toHaveTextContent("set-branch");
+      expect(row.querySelector(".s-branch")).toBeNull();
+      const meta = row.querySelector(".s-meta") as HTMLElement;
+      expect(meta).toHaveTextContent("· 2 repos");
+      expect(meta).toHaveTextContent("· 1 started session");
+      expect(
+        within(meta).getByRole("img", { name: en.scheduled }),
+      ).toBeTruthy();
+      // Beside the project, on the first line.
+      expect(meta.parentElement?.querySelector(".s-proj")).toHaveTextContent(
+        "alpha",
+      );
+      const kid = screen.getByRole("button", { name: /Its child/ });
+      expect(kid).toHaveClass("in-proj", "settled");
+      expect(kid).not.toHaveTextContent("kid-branch");
+      expect(kid.querySelector(".s-meta")).not.toBeNull();
+      cleanup();
+      window.localStorage.clear();
+    }
+  });
+
+  it("keeps the background-task icon on a settled row", () => {
+    renderSidebar({
+      sessions: [
+        s({ id: "set", title: "Set aside", settled: true, backgroundTasks: 2 }),
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+    const row = screen.getByRole("button", { name: /Set aside/ });
+    expect(row.querySelector(".s-meta .s-bg")).not.toBeNull();
+  });
+
   const acts = () => ({
     onPin: vi.fn(),
     onSettle: vi.fn(),
