@@ -16,8 +16,10 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     // Above Testing Library's asyncUtilTimeout (src/test/setup.ts): a wait
-    // that runs out fails with its own message, not as a test timeout.
-    testTimeout: 15000,
+    // that runs out fails with its own message, not as a test timeout. Both
+    // are hang guards for a loaded gate machine, not performance limits.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     // Tests assert local times; CI runs in UTC.
     env: { TZ: "Europe/Zurich" },
     coverage: {

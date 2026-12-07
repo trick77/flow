@@ -8,8 +8,10 @@ import { configure } from "@testing-library/react";
 import "../i18n";
 
 // The gate runs the suites side by side on a loaded machine: findBy* and
-// waitFor wait 5 s there, not Testing Library's 1 s (test.testTimeout is 15 s).
-configure({ asyncUtilTimeout: 5000 });
+// waitFor are hang guards there, not performance limits. A wait that passes
+// returns as soon as its condition holds; only a real hang runs the 30 s out
+// (test.testTimeout is 60 s).
+configure({ asyncUtilTimeout: 30_000 });
 
 // The app writes its view into the address: each test starts on "/".
 afterEach(() => {
