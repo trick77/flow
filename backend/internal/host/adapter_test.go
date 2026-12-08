@@ -52,7 +52,7 @@ func TestNewAdapter_selection(t *testing.T) {
 	if o, ok := oa.(*opencode.Adapter); !ok {
 		t.Errorf("opencode spec got %T", oa)
 	} else if env, want := o.Config().MCPEnv, map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1",
-		"BACKEND_MCP_TOKEN": "mcp"}; !reflect.DeepEqual(env, want) {
+		"BACKEND_MCP_TOKEN": "mcp", "BACKEND_MCP_PLAN": "1"}; !reflect.DeepEqual(env, want) {
 		t.Errorf("opencode tool server environment %v, want %v", env, want)
 	}
 	// Without a token in the host's environment the registration carries none.
@@ -61,7 +61,8 @@ func TestNewAdapter_selection(t *testing.T) {
 		t.Fatalf("opencode without a token: %v", err)
 	} else if o, ok := oa.(*opencode.Adapter); !ok {
 		t.Errorf("opencode spec got %T", oa)
-	} else if env, want := o.Config().MCPEnv, map[string]string{"BACKEND_SESSION_ID": sid}; !reflect.DeepEqual(env, want) {
+	} else if env, want := o.Config().MCPEnv, map[string]string{"BACKEND_SESSION_ID": sid,
+		"BACKEND_MCP_PLAN": "1"}; !reflect.DeepEqual(env, want) {
 		t.Errorf("opencode tool server environment without a token %v, want %v", env, want)
 	}
 	if n := stateCalls - before; n != 0 {
@@ -100,7 +101,8 @@ func TestNewAdapter_selection(t *testing.T) {
 	if st := cfg.State(); st.Model != "m" || st.Effort != event.EffortXhigh {
 		t.Errorf("state %+v", st)
 	}
-	// The flow MCP server is the host's own executable: "flowd mcp".
+	// The flow MCP server is the host's own executable: "flowd mcp". Its environment leaves propose_plan off
+	// (no BACKEND_MCP_PLAN): Claude Code has its own plan tool.
 	wantMCP := claude.MCPServer{Type: "stdio", Command: exe, Args: []string{"mcp"},
 		Env: map[string]string{claude.MCPTokenVar: "mcp", "BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1"}}
 	if s := claude.NewStartSpec(cfg.Session, AgentState{}); len(s.MCPServers) != 1 || !reflect.DeepEqual(s.MCPServers["flow"], wantMCP) {
