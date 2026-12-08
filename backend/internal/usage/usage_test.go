@@ -362,6 +362,49 @@ func TestUsage_turnsOnRequest(t *testing.T) {
 	}
 }
 
+func TestUsage_tail(t *testing.T) {
+	r := newRig(t)
+	r.subscription(t)
+	all, _ := r.get(t, "s1")
+	for _, c := range []struct {
+		tail string
+		seqs []int64
+	}{
+		{"2", []int64{20, 30}}, {"3", []int64{10, 20, 30}}, {"1000", []int64{10, 20, 30}},
+	} {
+		w := r.serve(t, "s1", "?turns=true&tail="+c.tail, false)
+		if w.Code != http.StatusOK {
+			t.Fatalf("tail=%s: status %d: %s", c.tail, w.Code, w.Body)
+		}
+		var u apitypes.SessionUsage
+		if err := json.Unmarshal(w.Body.Bytes(), &u); err != nil {
+			t.Fatal(err)
+		}
+		var seqs []int64
+		for _, turn := range u.Turns {
+			seqs = append(seqs, turn.Seq)
+			if turn.Seq == 20 {
+				same(t, "tail="+c.tail+" turn 20's models", turn.Models, all.Turns[1].Models)
+			}
+		}
+		same(t, "tail="+c.tail+" seqs", seqs, c.seqs)
+		same(t, "tail="+c.tail+" turn count", u.Totals.Turns, 3)
+		u.Turns = all.Turns
+		same(t, "tail="+c.tail+" the rest", u, all)
+	}
+	for _, query := range []string{"?turns=true&tail=0", "?turns=true&tail=-1", "?turns=true&tail=1001",
+		"?turns=true&tail=x", "?turns=true&tail=", "?tail=2", "?turns=false&tail=2"} {
+		w := r.serve(t, "s1", query, false)
+		var e apitypes.Error
+		if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusBadRequest || e.Code != apitypes.ErrorCodeInvalidRequest || e.Field != "tail" {
+			t.Errorf("%q: %d %+v", query, w.Code, e)
+		}
+	}
+}
+
 func TestUsage_unpricedOpenCode(t *testing.T) {
 	r := newRig(t)
 	parent := "s0"
