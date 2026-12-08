@@ -101,7 +101,7 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool) (a
 		SessionID: se.ID, Provider: se.Provider,
 		CredentialMode: metering.CredentialMode(metering.Session{Provider: se.Provider, ClaudeAuth: se.ClaudeAuth}),
 		Composition:    se.Composition,
-		Totals:         totals(turns, partial),
+		Totals:         totals(turns, tokensByTurn(models), partial),
 		Models:         byModel(models),
 		Subagents:      byAgentType(subagents),
 		Helpers:        apitypes.UsageHelpers{Calls: calls, InputTokens: in, OutputTokens: out, CostUSD: cost},
@@ -159,6 +159,7 @@ func (a *API) started(ctx context.Context, parentID string) ([]apitypes.UsageSta
 		return nil, err
 	}
 	partial := dropUnpriced(turns, models)
+	tokens := tokensByTurn(models)
 	turnsOf, modelsOf := map[string][]metering.Turn{}, map[string][]metering.TurnModel{}
 	for _, t := range turns {
 		turnsOf[t.SessionID] = append(turnsOf[t.SessionID], t)
@@ -171,7 +172,7 @@ func (a *API) started(ctx context.Context, parentID string) ([]apitypes.UsageSta
 	for id, own := range turnsOf {
 		newest := own[len(own)-1]
 		u := apitypes.UsageStarted{SessionID: id, Provider: newest.Provider, CredentialMode: newest.CredentialMode,
-			Totals: totals(own, partial), Models: byModel(modelsOf[id])}
+			Totals: totals(own, tokens, partial), Models: byModel(modelsOf[id])}
 		se, err := a.Sessions.Store.Get(ctx, id)
 		switch {
 		case err == nil:
@@ -191,15 +192,16 @@ func (a *API) started(ctx context.Context, parentID string) ([]apitypes.UsageSta
 	return out, nil
 }
 
-// totals adds the turns up; partial are the ones whose cost was reported only in part.
-func totals(turns []metering.Turn, partial map[turnKey]bool) apitypes.UsageTotals {
+// totals adds the turns up; tokens are their model rows' (tokensByTurn), partial the ones whose cost was reported only
+// in part.
+func totals(turns []metering.Turn, tokens map[turnKey]apitypes.TokenUsage, partial map[turnKey]bool) apitypes.UsageTotals {
 	out := apitypes.UsageTotals{Turns: len(turns)}
 	for _, t := range turns {
 		if t.CostUSD == nil || partial[turnKey{t.SessionID, t.Seq}] {
 			out.UnreportedTurns++
 		}
 		out.DurationMs += t.DurationMs
-		addTokens(&out.Usage, turnTokens(t))
+		addTokens(&out.Usage, turnTokens(t, tokens))
 		out.CostUSD = addCost(out.CostUSD, t.CostUSD)
 		out.APIEquivalentUSD = addCost(out.APIEquivalentUSD, t.APIEquivalentUSD)
 	}
@@ -280,11 +282,12 @@ func turnList(turns []metering.Turn, models []metering.TurnModel, subagents []me
 			AgentType: x.AgentType, Background: x.Background, StartedAt: x.StartedAt, DurationMs: x.DurationMs,
 			Status: x.Status})
 	}
+	tokens := tokensByTurn(models)
 	out := []apitypes.UsageTurn{}
 	for _, t := range turns {
 		u := apitypes.UsageTurn{Seq: t.Seq, Turn: t.Turn, StartedAt: t.StartedAt, EndedAt: t.EndedAt,
 			DurationMs: t.DurationMs, Outcome: t.Outcome, ErrorCode: t.ErrorCode, Provider: t.Provider, Model: t.Model,
-			Effort: t.Effort, CredentialMode: t.CredentialMode, Usage: turnTokens(t), CostUSD: t.CostUSD,
+			Effort: t.Effort, CredentialMode: t.CredentialMode, Usage: turnTokens(t, tokens), CostUSD: t.CostUSD,
 			APIEquivalentUSD: t.APIEquivalentUSD, Models: modelsOf[t.Seq], Subagents: subagentsOf[t.Turn]}
 		if t.ContextTokens != nil {
 			u.Context = &apitypes.UsageContext{Tokens: *t.ContextTokens}
@@ -303,9 +306,32 @@ func turnList(turns []metering.Turn, models []metering.TurnModel, subagents []me
 	return out
 }
 
-func turnTokens(t metering.Turn) apitypes.TokenUsage {
-	return apitypes.TokenUsage{InputTokens: t.InputTokens, OutputTokens: t.OutputTokens,
-		CacheReadTokens: t.CacheReadTokens, CacheWriteTokens: t.CacheWriteTokens}
+// tokensByTurn adds up each turn's model rows; a turn without one is not in it.
+func tokensByTurn(models []metering.TurnModel) map[turnKey]apitypes.TokenUsage {
+	out := map[turnKey]apitypes.TokenUsage{}
+	for _, m := range models {
+		k := turnKey{m.SessionID, m.Seq}
+		sum := out[k]
+		addTokens(&sum, modelTokens(m))
+		out[k] = sum
+	}
+	return out
+}
+
+// turnTokens is per kind the larger of the turn's model rows (byTurn, from tokensByTurn) and its own usage. The rows
+// cover subagents, a Claude turn's own usage does not; but they can be incomplete (written one by one after the turn's
+// row; a counter the SDK recounted downward yields no growth), so they never lower the figure. A turn has no rows when
+// it is the first after a resume, an interrupted Claude turn with an empty modelUsage, an OpenCode turn that names no
+// model, or read before they are written.
+//
+// Known: after a Claude turn that ended without model usage the next turn's rows span both, so the earlier one's
+// main-loop tokens count twice; the ledger cannot tell that turn from the first one after a resume.
+func turnTokens(t metering.Turn, byTurn map[turnKey]apitypes.TokenUsage) apitypes.TokenUsage {
+	rows := byTurn[turnKey{t.SessionID, t.Seq}]
+	return apitypes.TokenUsage{InputTokens: max(rows.InputTokens, t.InputTokens),
+		OutputTokens:     max(rows.OutputTokens, t.OutputTokens),
+		CacheReadTokens:  max(rows.CacheReadTokens, t.CacheReadTokens),
+		CacheWriteTokens: max(rows.CacheWriteTokens, t.CacheWriteTokens)}
 }
 
 func modelTokens(m metering.TurnModel) apitypes.TokenUsage {

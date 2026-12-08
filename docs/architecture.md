@@ -1421,8 +1421,11 @@ minutes of the rebuild.
 **Session usage.** `GET /api/sessions/{id}/usage` reads the usage ledger per session, never the log, so it needs no
 sandbox; the sessions it started are found by the rows' `parent_session_id`, so a deleted one still counts. An absent
 cost means the provider reported none, not zero; an OpenCode turn whose models all lack a cost counts as not reported,
-one where only some do keeps its cost as a lower bound, one without any model row keeps its 0. Per-model rows need not add up to the turn's total. The per-turn list comes only
-on request (`?turns=true`).
+one where only some do keeps its cost as a lower bound, one without any model row keeps its 0. Per-model costs need
+not add up to the turn's. A turn's tokens are, per kind, the larger of its per-model rows' sum and its own figure: a
+Claude turn's own usage leaves subagents out, and the rows can be incomplete. The figure is approximate: a turn
+without per-model rows counts without its subagents, and after a turn that ended without model usage the next turn's
+rows count that turn's main-loop tokens again. The per-turn list comes only on request (`?turns=true`).
 
 ## Owner operations on projects and the profile
 
