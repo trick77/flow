@@ -51,11 +51,14 @@ export function QueueBar({
   sessionId,
   queue,
   toolSince,
+  locked = false,
 }: {
   sessionId: string;
   queue: readonly Queued[];
   // The earliest start of a foreground tool the running turn still runs.
   toolSince?: string;
+  // The session takes its messages from another one, not from the owner.
+  locked?: boolean;
 }) {
   const { t } = useTranslation("composer");
   const formatDuration = useFormatDuration();
@@ -118,7 +121,8 @@ export function QueueBar({
   return (
     <div className="queue" aria-label={t("queueLabel")} role="group">
       {queue.map((q) => {
-        // A report or reply is the host's to deliver: no buttons.
+        // A report or reply is the host's to deliver: no buttons; nor on any
+        // message while locked, it is the other session's.
         const report = q.origin === "child_report";
         return (
           <Fragment key={q.messageId}>
@@ -151,7 +155,7 @@ export function QueueBar({
                     </span>
                   </>
                 )}
-                {!report && (
+                {!report && !locked && (
                   <>
                     <button
                       className="q-act"

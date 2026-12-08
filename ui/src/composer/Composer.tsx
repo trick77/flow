@@ -1,13 +1,16 @@
 import {
+  useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
   type Ref,
 } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn, replyQuestion, sendMessage } from "../api";
 import type {
@@ -23,6 +26,7 @@ import type { ContextUsage, TurnOrigin } from "../contract/events.gen";
 import { clear, show, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
 import type { BackgroundTask, Compaction } from "../timeline/fold";
+import { SessionLink } from "../timeline/SessionLink";
 import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { uploadAll, useAttachments, type FailedDraft } from "./attachments";
@@ -59,10 +63,14 @@ export type SendOutcome =
 // Esc or Backspace on an empty box leaves it, and so does a sent command.
 // Images dropped, pasted or picked go with the next message (not with a
 // shell command or an answer): uploaded on send, then referenced by it.
+// A session that works in another's worktrees (worksIn) takes only answers:
+// without a question a note stands in the box's place.
 // initialDraft is the first message of a session just started with images
 // that the app could not send: it shows in the box, its error in a notice.
 export function Composer({
   sessionId,
+  worksIn,
+  caughtUp = true,
   running,
   background = false,
   provider,
@@ -94,6 +102,12 @@ export function Composer({
   firstPending = false,
 }: {
   sessionId: string;
+  // The session whose worktrees this one works in: its work comes from
+  // there, so the owner's text does not go here, only answers do.
+  worksIn?: string;
+  // The session's log is read back: whether a question waits is known. Until
+  // then a session with worksIn shows neither the note nor the box.
+  caughtUp?: boolean;
   running: boolean;
   // No turn runs, a background task still does: stop ends it. A message
   // sent meanwhile is sent, not queued.
@@ -195,10 +209,41 @@ export function Composer({
       tell(settingsSlot, `${t("settingsFailed")} ${t(code, { ns: "errors" })}`);
   });
   const [bashOn, setBashOn] = useState(false);
+  const answersOnly = worksIn !== undefined && worksIn !== "";
+  const locked = answersOnly && (!questionId || !caughtUp);
+  const noteShown = answersOnly && !questionId && caughtUp;
   // A waiting question ends bash mode: the answer is never a shell command,
-  // and after it the composer sends messages again.
-  if (questionId && bashOn) setBashOn(false);
-  const bash = bashOn && !questionId;
+  // and after it the composer sends messages again. A session that works in
+  // another's worktrees has none.
+  if ((questionId || worksIn) && bashOn) setBashOn(false);
+  const bash = bashOn && !questionId && !worksIn;
+  // An answer left unsent goes with its question, or it would show up as the
+  // answer to the next one, which can follow without a render in between.
+  const [lastQuestion, setLastQuestion] = useState(questionId);
+  if (questionId !== lastQuestion) {
+    setLastQuestion(questionId);
+    if (answersOnly) setText("");
+  }
+  // The box going away with the focus in it (its question resolved) hands
+  // the focus to the note's link. Its ref's cleanup runs before the DOM
+  // removes it: the last moment it can be the active element.
+  const box = useRef<HTMLTextAreaElement>(null);
+  const boxHadFocus = useRef(false);
+  const note = useRef<HTMLParagraphElement>(null);
+  const setBox = useCallback((el: HTMLTextAreaElement) => {
+    box.current = el;
+    boxHadFocus.current = false;
+    return () => {
+      boxHadFocus.current = document.activeElement === el;
+      box.current = null;
+    };
+  }, []);
+  useImperativeHandle(inputRef, () => box.current as HTMLTextAreaElement);
+  useLayoutEffect(() => {
+    if (!noteShown || !boxHadFocus.current) return;
+    boxHadFocus.current = false;
+    note.current?.querySelector("a")?.focus();
+  }, [noteShown]);
   // The composer is mounted: a send's failure can put its text back here.
   const alive = useRef(false);
   useEffect(() => {
@@ -223,7 +268,8 @@ export function Composer({
     !firstPending &&
     !initialDraft &&
     !bashOn &&
-    !questionId
+    !questionId &&
+    !worksIn
   ) {
     setTaken({ messageId: failedSend.messageId, error: failedSend.error });
     setText(failedSend.text);
@@ -261,7 +307,13 @@ export function Composer({
     renewDraft();
     // A "!" typed or pasted first into an empty box switches to bash mode
     // and is not kept.
-    if (!bash && !questionId && text === "" && value.startsWith("!")) {
+    if (
+      !bash &&
+      !questionId &&
+      !worksIn &&
+      text === "" &&
+      value.startsWith("!")
+    ) {
       switchBash(true);
       value = value.slice(1);
     }
@@ -288,7 +340,7 @@ export function Composer({
   }, [attachError, attachSlot, dismissAttachError, t]);
   // The session's failures go with its composer (another session, or none).
   useOwnedSlots(sendSlot, stopSlot, settingsSlot, attachSlot);
-  const attachOn = !bash && !questionId;
+  const attachOn = !bash && !questionId && !worksIn;
   const stranded = attach.items.length > 0 && !attachOn;
   // busy: a send runs, or the first message is still being sent.
   const busy = sending || firstPending;
@@ -308,6 +360,7 @@ export function Composer({
   };
 
   const send = () => {
+    if (locked) return;
     const body = text.trim();
     if (body === "" || busy || attach.busy || stranded) return;
     clear(sendSlot);
@@ -482,34 +535,54 @@ export function Composer({
   return (
     <div className="dock-in">
       {!bash && (
-        <QueueBar sessionId={sessionId} queue={queue} toolSince={toolSince} />
+        <QueueBar
+          sessionId={sessionId}
+          queue={queue}
+          toolSince={toolSince}
+          locked={Boolean(worksIn)}
+        />
       )}
       <form
         className={bash ? "composer bash" : "composer"}
         onSubmit={onSubmit}
         {...drop.dropHandlers}
       >
-        <label className="sr" htmlFor={inputId}>
-          {placeholder}
-        </label>
         {bash && (
           <span className="bash-chip" aria-hidden="true">
             !
           </span>
         )}
-        <textarea
-          id={inputId}
-          ref={inputRef}
-          rows={2}
-          placeholder={placeholder}
-          value={text}
-          readOnly={busy}
-          aria-busy={busy}
-          onChange={(e) => edit(e.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={drop.onPaste}
-        />
-        {attach.items.length > 0 && (
+        {noteShown && (
+          <p className="comp-note" role="status" ref={note}>
+            <Trans
+              t={t}
+              i18nKey="worksInLocked"
+              components={{
+                owner: <SessionLink id={worksIn}>{null}</SessionLink>,
+              }}
+            />
+          </p>
+        )}
+        {!locked && (
+          <>
+            <label className="sr" htmlFor={inputId}>
+              {placeholder}
+            </label>
+            <textarea
+              id={inputId}
+              ref={setBox}
+              rows={2}
+              placeholder={placeholder}
+              value={text}
+              readOnly={busy}
+              aria-busy={busy}
+              onChange={(e) => edit(e.target.value)}
+              onKeyDown={onKeyDown}
+              onPaste={drop.onPaste}
+            />
+          </>
+        )}
+        {!locked && attach.items.length > 0 && (
           <AttachmentStrip
             items={attach.items}
             disabled={busy}
@@ -518,7 +591,7 @@ export function Composer({
         )}
         {drop.dragging && <DropOverlay />}
         <div className="comp-bar">
-          {attachPicker.input}
+          {!worksIn && attachPicker.input}
           <div className="comp-tools">
             <ComposerActions
               disabled={busy}
@@ -571,15 +644,17 @@ export function Composer({
               <span>{t("stopLabel")}</span>
             </button>
           )}
-          <button
-            className={bash ? "send run" : "send"}
-            type="submit"
-            aria-label={sendName}
-            disabled={busy || attach.busy || stranded || text.trim() === ""}
-          >
-            <Icon name={bash ? "run" : "arrowUp"} />
-            {bash && <span>{t("runLabel")}</span>}
-          </button>
+          {!locked && (
+            <button
+              className={bash ? "send run" : "send"}
+              type="submit"
+              aria-label={sendName}
+              disabled={busy || attach.busy || stranded || text.trim() === ""}
+            >
+              <Icon name={bash ? "run" : "arrowUp"} />
+              {bash && <span>{t("runLabel")}</span>}
+            </button>
+          )}
         </div>
       </form>
       {provider && model && mode && (
@@ -603,7 +678,9 @@ export function Composer({
           {t("firstSending")}
         </p>
       )}
-      {stranded && <p className="comp-error">{t("attachStranded")}</p>}
+      {stranded && !locked && (
+        <p className="comp-error">{t("attachStranded")}</p>
+      )}
     </div>
   );
 }
