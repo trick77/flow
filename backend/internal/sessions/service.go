@@ -2587,7 +2587,8 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen, Repos: []string{}, Branch: branch, Composition: se.Composition,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
 		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt,
-		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0)}
+		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0),
+		ReviewRole: apitypes.ReviewRole(se.ReviewRole)}
 	if se.ParentID != nil {
 		sum.ParentID = *se.ParentID
 	}

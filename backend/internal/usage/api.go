@@ -195,6 +195,7 @@ func (a *API) started(ctx context.Context, parentID string) ([]apitypes.UsageSta
 		switch {
 		case err == nil:
 			u.Title, u.Model, u.Archived = se.Title, se.Model, se.ArchivedAt != nil
+			u.ReviewRole = apitypes.ReviewRole(se.ReviewRole)
 			if se.WorksIn != nil {
 				u.WorksIn = *se.WorksIn
 			}

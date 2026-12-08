@@ -545,10 +545,13 @@ function Sessions({
   const orchestrator =
     role === "orchestrator" || (role === undefined && !!usage.composition);
   if (orchestrator) own.unshift(t("usageRoleOrchestrator"));
+  const roleOf = (s: UsageStarted) => {
+    if (s.reviewRole === "plan-reviewer") return t("usageRolePlanReviewer");
+    if (s.reviewRole === "reviewer") return t("usageRoleReviewer");
+    return s.worksIn ? t("usageRoleImplementer") : t("usageRoleStarted");
+  };
   const noteOf = (s: UsageStarted) => {
-    const note: string[] = [
-      s.worksIn ? t("usageRoleImplementer") : t("usageRoleStarted"),
-    ];
+    const note: string[] = [roleOf(s)];
     if (s.model) {
       note.push(modelLabel(catalog, s.provider as Provider, s.model));
     }

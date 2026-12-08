@@ -817,6 +817,19 @@ const (
 // SessionRoleValues lists every SessionRole.
 var SessionRoleValues = []SessionRole{SessionRoleStandard, SessionRoleOrchestrator}
 
+// ReviewRole: What a session an orchestrator started to review in its worktrees reviews. plan-reviewer: its
+// plan. reviewer: its finished branch.
+type ReviewRole string
+
+// ReviewRole values.
+const (
+	ReviewRolePlanReviewer ReviewRole = "plan-reviewer"
+	ReviewRoleReviewer     ReviewRole = "reviewer"
+)
+
+// ReviewRoleValues lists every ReviewRole.
+var ReviewRoleValues = []ReviewRole{ReviewRolePlanReviewer, ReviewRoleReviewer}
+
 // CompositionRole is part of the contract.
 type CompositionRole struct {
 	// orchestrator for the session itself, else the subagent's name.
@@ -869,9 +882,11 @@ type SessionSummary struct {
 	Composition string `json:"composition,omitempty"`
 	// The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent
 	// (empty): a session with its own worktrees.
-	WorksIn string        `json:"worksIn,omitempty"`
-	Status  SessionStatus `json:"status"`
-	Unseen  bool          `json:"unseen"`
+	WorksIn string `json:"worksIn,omitempty"`
+	// Absent: not a review session.
+	ReviewRole ReviewRole    `json:"reviewRole,omitempty"`
+	Status     SessionStatus `json:"status"`
+	Unseen     bool          `json:"unseen"`
 	// Repository names (no owner).
 	Repos []string `json:"repos"`
 	// The session's branch; empty for a session without a repository.
@@ -1233,9 +1248,11 @@ type UsageStarted struct {
 	Provider string `json:"provider"`
 	// The session's model. Absent: the session is deleted.
 	Model string `json:"model,omitempty"`
-	// The id of the session whose worktrees it works in, set for a composition's implementer session. Absent: a
-	// session with its own worktrees, or a deleted one.
+	// The id of the session whose worktrees it works in, set for a composition's implementer session and a review
+	// session. Absent: a session with its own worktrees, or a deleted one.
 	WorksIn string `json:"worksIn,omitempty"`
+	// Absent: not a review session, or a deleted one.
+	ReviewRole ReviewRole `json:"reviewRole,omitempty"`
 	// It is archived; false for a deleted one.
 	Archived bool `json:"archived"`
 	// Its own turns.

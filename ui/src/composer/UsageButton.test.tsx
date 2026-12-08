@@ -222,6 +222,42 @@ describe("UsageButton", () => {
     expect(row(en.usageHelperCalls)).toHaveTextContent("$0.01");
   });
 
+  it("tells the review sessions from the implementer's", async () => {
+    const worker = mixed.started[0];
+    show(
+      json(200, {
+        ...mixed,
+        started: [
+          worker,
+          {
+            ...worker,
+            sessionId: "s4",
+            title: "Challenge it",
+            reviewRole: "plan-reviewer",
+          },
+          {
+            ...worker,
+            sessionId: "s5",
+            title: "Check it",
+            reviewRole: "reviewer",
+          },
+        ],
+      } satisfies SessionUsage),
+    );
+    open();
+    const label = (title: string) =>
+      screen
+        .getByText(title)
+        .closest(".usage-xrow")
+        ?.querySelector(".d")
+        ?.textContent?.split(en.usageSep)[0];
+    await waitFor(() =>
+      expect(label("Write the fix")).toBe(en.usageRoleImplementer),
+    );
+    expect(label("Challenge it")).toBe(en.usageRolePlanReviewer);
+    expect(label("Check it")).toBe(en.usageRoleReviewer);
+  });
+
   it("marks a total with an unreported turn as a lower bound", async () => {
     show(json(200, { ...standard, totals: { ...totals, unreportedTurns: 1 } }));
     open();

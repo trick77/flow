@@ -633,6 +633,13 @@ export interface ProviderCapabilities {
 export type SessionRole = "standard" | "orchestrator";
 export const SESSION_ROLE_VALUES: readonly SessionRole[] = ["standard", "orchestrator"];
 
+/**
+ * What a session an orchestrator started to review in its worktrees reviews. plan-reviewer: its plan.
+ * reviewer: its finished branch.
+ */
+export type ReviewRole = "plan-reviewer" | "reviewer";
+export const REVIEW_ROLE_VALUES: readonly ReviewRole[] = ["plan-reviewer", "reviewer"];
+
 export interface CompositionRole {
   /** orchestrator for the session itself, else the subagent's name. */
   name: string;
@@ -692,6 +699,8 @@ export interface SessionSummary {
    * Absent (empty): a session with its own worktrees.
    */
   worksIn?: string;
+  /** Absent: not a review session. */
+  reviewRole?: ReviewRole;
   status: SessionStatus;
   unseen: boolean;
   /** Repository names (no owner). */
@@ -1030,10 +1039,12 @@ export interface UsageStarted {
   /** The session's model. Absent: the session is deleted. */
   model?: string;
   /**
-   * The id of the session whose worktrees it works in, set for a composition's implementer session.
-   * Absent: a session with its own worktrees, or a deleted one.
+   * The id of the session whose worktrees it works in, set for a composition's implementer session and a
+   * review session. Absent: a session with its own worktrees, or a deleted one.
    */
   worksIn?: string;
+  /** Absent: not a review session, or a deleted one. */
+  reviewRole?: ReviewRole;
   /** It is archived; false for a deleted one. */
   archived: boolean;
   /** Its own turns. */

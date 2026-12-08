@@ -1131,6 +1131,11 @@
         "description": "standard: a session on one model. orchestrator: a session that briefs, checks and commits and hands search, planning, implementation and review to the other roles of a fixed composition (subagents, or sessions it starts); set at creation.",
         "enum": ["standard", "orchestrator"]
       },
+      "ReviewRole": {
+        "type": "string",
+        "description": "What a session an orchestrator started to review in its worktrees reviews. plan-reviewer: its plan. reviewer: its finished branch.",
+        "enum": ["plan-reviewer", "reviewer"]
+      },
       "CompositionRole": {
         "type": "object", "required": ["name", "model"],
         "properties": {
@@ -1176,6 +1181,7 @@
           "role": { "$ref": "#/components/schemas/SessionRole", "description": "Absent reads as standard; the server always sends it." },
           "composition": { "type": "string", "description": "The id of the composition the session was created with. Absent (empty): a standard session." },
           "worksIn": { "type": "string", "description": "The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent (empty): a session with its own worktrees." },
+          "reviewRole": { "$ref": "#/components/schemas/ReviewRole", "description": "Absent: not a review session." },
           "status": { "$ref": "#/components/schemas/SessionStatus" },
           "unseen": { "type": "boolean" },
           "repos": { "type": "array", "items": { "type": "string" }, "description": "Repository names (no owner)." },
@@ -1409,7 +1415,8 @@
           "title": { "type": "string", "description": "Its title. Absent: none, or the session is deleted." },
           "provider": { "type": "string", "description": "The provider of its last ended turn." },
           "model": { "type": "string", "description": "The session's model. Absent: the session is deleted." },
-          "worksIn": { "type": "string", "description": "The id of the session whose worktrees it works in, set for a composition's implementer session. Absent: a session with its own worktrees, or a deleted one." },
+          "worksIn": { "type": "string", "description": "The id of the session whose worktrees it works in, set for a composition's implementer session and a review session. Absent: a session with its own worktrees, or a deleted one." },
+          "reviewRole": { "$ref": "#/components/schemas/ReviewRole", "description": "Absent: not a review session, or a deleted one." },
           "archived": { "type": "boolean", "description": "It is archived; false for a deleted one." },
           "totals": { "$ref": "#/components/schemas/UsageTotals", "description": "Its own turns." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Its models, highest cost first, those without one last." }
