@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"slices"
 	"sort"
 	"testing"
 )
@@ -25,11 +26,12 @@ var approved = map[string]int{
 	"get_status":        77,
 	"list_sessions":     153,
 	"wait_for_sessions": 248,
+	"end_session":       109,
 	"propose_plan":      111,
 }
 
 func TestToolTextBudget(t *testing.T) {
-	s := newServer("/nonexistent", "", "", "", true)
+	s := newServer("/nonexistent", "", "", "", true, true)
 	perTool := map[string]int{}
 	for _, tl := range s.tools {
 		perTool[tl.name] = len(tl.description) + schemaDescLen(tl.inputSchema)
@@ -59,6 +61,31 @@ func TestToolTextBudget(t *testing.T) {
 	for _, name := range sortedKeys(approved) {
 		if _, ok := perTool[name]; !ok {
 			t.Errorf("approved lists %q, no such tool: remove or rename the entry", name)
+		}
+	}
+}
+
+// Only the lead switch adds end_session, after wait_for_sessions and before propose_plan; with every switch on the
+// tools stay within the ceiling.
+func TestEndSession_onlyWithTheSwitch(t *testing.T) {
+	without := []string{"list_projects", "request_secret", "preview", "create_session", "send_message", "get_status",
+		"list_sessions", "wait_for_sessions"}
+	for _, c := range []struct {
+		plan, lead string
+		added      []string
+	}{
+		{"", "", nil},
+		{"1", "", []string{"propose_plan"}},
+		{"", "1", []string{"end_session"}},
+		{"1", "1", []string{"end_session", "propose_plan"}},
+	} {
+		env := map[string]string{PlanVar: c.plan, LeadVar: c.lead}
+		got := listed(t, serverFromEnv("/nonexistent", func(k string) string { return env[k] }))
+		if want := slices.Concat(without, c.added); !slices.Equal(got, want) {
+			t.Errorf("plan %q, lead %q: tools %v, want %v", c.plan, c.lead, got, want)
+		}
+		if len(got) > toolCountCeiling {
+			t.Errorf("plan %q, lead %q: %d tools, ceiling %d", c.plan, c.lead, len(got), toolCountCeiling)
 		}
 	}
 }

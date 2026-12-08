@@ -1170,7 +1170,7 @@ func TestStartLine_priorModelUsage(t *testing.T) {
 }
 
 // The flow MCP server's environment names the session and its project; a session without a project gets the
-// session's only. Tool list and note are the same either way.
+// session's only, and an orchestrator's has the lead switch besides. The note is the same each way.
 func TestStartSpec_mcpEnv(t *testing.T) {
 	t.Parallel()
 	const exe = "/opt/flow/releases/1.2.3/flowd"
@@ -1185,6 +1185,12 @@ func TestStartSpec_mcpEnv(t *testing.T) {
 	want.Env = map[string]string{"BACKEND_SESSION_ID": "other"}
 	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != adapterkit.FlowNote {
 		t.Errorf("without a project: %+v, note %q", s.MCPServers, s.AppendSystemPrompt)
+	}
+	s = claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, Role: claude.RoleOrchestrator},
+		adapterkit.AgentState{})
+	want.Env = map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_LEAD": "1"}
+	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != adapterkit.FlowNote {
+		t.Errorf("orchestrator: %+v, note %q", s.MCPServers, s.AppendSystemPrompt)
 	}
 }
 

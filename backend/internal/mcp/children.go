@@ -41,13 +41,15 @@ const (
 	childSent     = "Sent."
 	childSentPeer = "Sent. It answers by itself with a message when its turn ends: do not wait for it, end your turn " +
 		"when nothing else is left to do."
+	childEnded        = "Ended."
 	childPeerWaits    = " It waits for the owner now, so that can take a while."
 	childNone         = "No sessions started."
 	childNoMatch      = "No session matches."
 	childNoneAll      = "No sessions found."
 	childStillWorking = "Still working: wait again, or end your turn and the report arrives by itself."
 	// childReviewWorking is childStillWorking for review sessions.
-	childReviewWorking = "A review session sends no report: call `wait_for_sessions` again, or go on without it."
+	childReviewWorking = "A review session sends no report: call `wait_for_sessions` again, or end it with " +
+		"`end_session` and go on without it."
 )
 
 const (
@@ -58,6 +60,7 @@ const (
 	// controlHold bounds a control call that does not wait.
 	controlHold = 150 * time.Second
 	// createHold bounds a create_session call: flowd holds it up to 300 s while Flow makes the session, plus the way.
+	// An end_session call too: it waits for a create under way.
 	createHold = 300*time.Second + waitSlack
 	// waitSlack is added to a wait's timeout to bound its control call: Flow answers at the timeout, plus the way.
 	waitSlack = 60 * time.Second
@@ -143,10 +146,15 @@ func decodeArgs(args json.RawMessage, v any) bool {
 	return d.Decode(v) == nil
 }
 
-// infoLine renders a session as one line: <session> "<title>" status=<status> mode=<mode> review=<role> repos=<a,b>; a
-// session that does not review has no review, one without repositories no repos.
+// infoLine renders a session as one line:
+// <session> "<title>" status=<status> ended mode=<mode> review=<role> repos=<a,b>; only an ended session has ended, one
+// that does not review has no review, one without repositories no repos.
 func infoLine(c flowdproto.ChildInfo) string {
-	l := c.Session + " " + strconv.Quote(c.Title) + " status=" + string(c.Status) + " mode=" + string(c.Mode)
+	l := c.Session + " " + strconv.Quote(c.Title) + " status=" + string(c.Status)
+	if c.Ended {
+		l += " ended"
+	}
+	l += " mode=" + string(c.Mode)
 	if c.ReviewRole != "" {
 		l += " review=" + c.ReviewRole
 	}
@@ -455,7 +463,7 @@ func (s *server) waitForSessionsTool() tool {
 			working, reviewing := false, false
 			for _, c := range infos {
 				lines = append(lines, infoBlock(c))
-				if stillWorking(c.Status) {
+				if stillWorking(c.Status) && !c.Ended {
 					working = working || c.ReviewRole == ""
 					reviewing = reviewing || c.ReviewRole != ""
 				}
@@ -467,6 +475,38 @@ func (s *server) waitForSessionsTool() tool {
 				lines = append(lines, childReviewWorking)
 			}
 			return strings.Join(lines, "\n"), false
+		},
+	}
+}
+
+func (s *server) endSessionTool() tool {
+	return tool{
+		name: "end_session",
+		description: "End a session you started, working or not: it is stopped and put away for good. " +
+			"Read its result first.",
+		inputSchema: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"session": stringProp("Its id.")},
+			"required":   []string{"session"},
+		},
+		annotations: map[string]any{"destructiveHint": true},
+		call: func(ctx context.Context, args, _ json.RawMessage) (string, bool) {
+			var a struct {
+				Session *string `json:"session"`
+			}
+			if !decodeArgs(args, &a) || a.Session == nil || *a.Session == "" {
+				return childStatusArgs, true
+			}
+			reply, text, ok := s.relay(ctx, flowdproto.ControlChildEnd, flowdproto.ChildRef{Session: *a.Session},
+				createHold)
+			if !ok {
+				return text, true
+			}
+			var info flowdproto.ChildInfo
+			if json.Unmarshal(reply.Data, &info) != nil {
+				return childBadReply, true
+			}
+			return childEnded + "\n" + infoBlock(info), false
 		},
 	}
 }
