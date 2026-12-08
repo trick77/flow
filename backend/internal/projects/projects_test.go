@@ -1365,6 +1365,45 @@ func TestAPI_repoEventsAfterDisconnect(t *testing.T) {
 	}
 }
 
+// cancelOnUpdate is the SQL store that cancels the request's context once the project's update is written.
+type cancelOnUpdate struct {
+	SQL
+	cancel context.CancelFunc
+}
+
+func (c cancelOnUpdate) Update(ctx context.Context, id string, p Patch) error {
+	err := c.SQL.Update(ctx, id, p)
+	c.cancel()
+	return err
+}
+
+// A rename whose client disconnected right after the write still publishes its event, with the new name and kind.
+func TestAPI_UpdateProject_eventAfterDisconnect(t *testing.T) {
+	s := open(t)
+	if err := s.Create(t.Context(), Project{ID: "p1", Name: "demo", Kind: "scratch"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var events []apitypes.AppEvent
+	ctx, cancel := context.WithCancel(t.Context())
+	a := &API{Store: cancelOnUpdate{SQL: s, cancel: cancel}, Sandboxes: &fakeSandboxes{},
+		Publish: func(e apitypes.AppEvent) { events = append(events, e) }}
+	req := httptest.NewRequestWithContext(ctx, "PATCH", "/", strings.NewReader(`{"name":"kept"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("projectId", "p1")
+	w := httptest.NewRecorder()
+	a.UpdateProject(w, req)
+	if ctx.Err() == nil {
+		t.Fatal("request context not cancelled")
+	}
+	if w.Code != http.StatusOK || len(events) != 1 || events[0].Project == nil || events[0].Project.Name != "kept" ||
+		events[0].Project.Kind != apitypes.ProjectKindStandard {
+		t.Errorf("update: %d %s, events %+v", w.Code, w.Body, events)
+	}
+	if got, err := s.Get(t.Context(), "p1"); err != nil || got.Name != "kept" || got.Kind != "standard" {
+		t.Errorf("stored %+v, %v", got, err)
+	}
+}
+
 // A worktree made after the count (a session started meanwhile) fails the repository's foreign key: repo_in_use, and
 // the archived sessions and the record roll back with it.
 func TestSQL_RemoveRepo_sessionMadeMeanwhile(t *testing.T) {

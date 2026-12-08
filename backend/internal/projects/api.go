@@ -485,7 +485,8 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("projectId")
 	changed := in.Name != nil || in.DefaultModel != nil || in.Color != nil
 	defer a.lock(id)()
-	p, err := a.Store.Get(r.Context(), id)
+	ctx := r.Context()
+	p, err := a.Store.Get(ctx, id)
 	if err == nil && changed {
 		patch := Patch{DefaultModel: in.DefaultModel, Color: in.Color}
 		if in.Name != nil {
@@ -509,12 +510,16 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteError(w, apitypes.Invalid("color"))
 			return
 		}
-		if err = a.Store.Update(r.Context(), id, patch); err != nil && strings.Contains(err.Error(), "UNIQUE") {
+		if err = a.Store.Update(ctx, id, patch); err != nil && strings.Contains(err.Error(), "UNIQUE") {
 			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "name"})
 			return
 		}
 		if err == nil {
-			p, err = a.Store.Get(r.Context(), id)
+			// The row is written: its event follows even when the client went away meanwhile.
+			var cancel context.CancelFunc
+			ctx, cancel = afterWrite(r)
+			defer cancel()
+			p, err = a.Store.Get(ctx, id)
 		}
 	}
 	if errors.Is(err, ErrNotFound) {
@@ -524,7 +529,7 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	ap, err := a.project(r.Context(), p)
+	ap, err := a.project(ctx, p)
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
