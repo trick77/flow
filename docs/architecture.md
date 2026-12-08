@@ -167,14 +167,17 @@ against targeted escapes.
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
   model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row
   records the id (`sessions.composition`; an orchestrator row without a known one counts as `orchestrated`). Two
-  compositions, fixed, not configurable. Both: the orchestrator runs on `claude-fable-5-2` at `medium`, subagent
-  `Explore` on `claude-sonnet-5-5` at `medium` (search), and three that review, all at `high`: `plan-reviewer` on
-  `claude-opus-5-5` (challenges a finished plan; answers `OBJECTIONS:`), `reviewer` (the whole branch against a base
-  commit at a `LEVEL`, high: every defect with a failure scenario, medium: only verified ones; answers `FINDINGS:`) on
-  the strong model that did not write the code, `claude-fable-5-2` in `orchestrated`, `claude-opus-5-5` in
-  `orchestrated-opencode`, and `review-judge` on `claude-fable-5-2` (merges one round's reports, checks every point in
-  the code; answers confirmed `FINDINGS:`, `REJECTED:`, `NITS:`; its count decides on further rounds). These four have
-  the tools Read, Grep, Glob, Bash, so no further subagents. `orchestrated`: subagent
+  compositions, fixed, not configurable. Both: the orchestrator runs on `claude-opus-5-5` at `high` (briefs, checks,
+  commits; writes neither plan nor code), subagent `Explore` on `claude-sonnet-5-5` at `medium` (search), and four at
+  `high`: `planner` on `claude-fable-5-2` (writes the plan; answers with it in Markdown; called again with objections or
+  the owner's feedback), `plan-reviewer` on `claude-opus-5-5` (challenges a finished plan; answers `OBJECTIONS:`),
+  `reviewer` on `claude-fable-5-2` (the whole branch against a base commit at a `LEVEL`, high: every defect with a
+  failure scenario, medium: only verified ones; answers `FINDINGS:`) and `review-judge` on `claude-fable-5-2` (merges
+  one round's reports, checks every point in the code; answers confirmed `FINDINGS:`, `REJECTED:`, `NITS:`; its count
+  decides on further rounds). Why: nobody checks its own work (the plan is Fable's and Opus challenges it; the code is
+  Opus's or DeepSeek's and Fable reviews and judges it). These five have the tools Read, Grep, Glob, Bash, so no further
+  subagents. A row keeps the model and effort it was created with, so an orchestrator session created before this cast
+  keeps its stored model, while subagents and role text always come from the current composition. `orchestrated`: subagent
   `implementer` on `claude-opus-5-5` at `medium` (one brief per call, no further subagents).
   `orchestrated-opencode`: no such subagent; the sessions the orchestrator starts implement, on OpenCode's default
   model at that model's default effort, in its worktrees (see 6, "Implementer sessions"); available only with that model's provider key. The UI labels
@@ -185,18 +188,24 @@ against targeted escapes.
   worst the session runs as a standard one → `claude.Session` → the start line's `rolePrompt` (its text differs per
   composition), `agents` and `subagentPolicy` (`claude.Role`). The wording (role text, subagent
   descriptions, prompts and tools) lives in `host/claude/roles.go`. Two fields of a start line's agent definition are
-  the sidecar's alone and never reach the SDK's: `planGate` (`plan-reviewer`) and `efforts` (`reviewer` and
+  the sidecar's alone and never reach the SDK's: `planGate` (`planner`, `plan-reviewer`) and `efforts` (`reviewer` and
   `review-judge`: `["medium"]`). What Flow enforces: the model and effort of every
   subagent call, where a call may pick only an effort its definition's `efforts` lists (`docs/events.md`, "Subagents
-  in the foreground"); the plan gate: the main thread's `ExitPlanMode` is denied, with a reason naming the `planGate` subagent,
-  until a call of it completed in the same turn (one launched in the background, stopped or failed does not count; in a
+  in the foreground"); the plan gate: the main thread's `ExitPlanMode` is denied, with a reason naming
+  the missing ones, until each `planGate` subagent has completed a call in the same turn (one the start check found missing is
+  not required; order and count are not checked; a call launched in the background, stopped or failed does not count; in a
   message with several tool results, where none says "completed", its own result being no error is enough, as the hook
-  keeps subagent calls in the foreground; that the objections were worked in is not checked). The turn's end, the
-  owner's approval of any main-thread plan and an owner message joining a turn Claude Code began itself close it again;
-  a rejected plan leaves it open for the revision in that turn. A subagent's plan is neither held back nor counted. There is a gate only once the start check (below) completed for the running query and found the subagent;
+  keeps subagent calls in the foreground; that the objections were worked in is not checked). A turn's start and
+  its end, the query's end, the owner's answer to any main-thread plan, approval or rejection, and an owner message
+  joining a turn Claude Code began itself close it again. With a gate, a subagent's `ExitPlanMode` is denied (only the
+  main thread proposes a plan).
+  Measured: a subagent continued with `SendMessage` runs in the background and ends the turn, so its answer arrives in a
+  turn whose gate is closed again, which is why the role text demands a new `planner` call for a revision. There is a
+  gate only once the start check (below) completed for the running query and found at least one of the subagents;
   until then, or when the check could not be made, `ExitPlanMode` passes. `canUseTool` can overtake the message stream,
-  so a gated call is decided once its own tool row is out (or after the 1 s any request waits for its row) and no review
-  called before it still runs. A refused call's `tool.finished` is `denied`, with no turn open too. The owner's way out when the subagent keeps failing is changing the mode. Also enforced:
+  so a gated call is decided once its own tool row is out (or after the 1 s any request waits for its row) and no gate
+  subagent called before it still runs. A refused call's `tool.finished` is `denied`, with no turn open too. The owner's
+  way out when a gate subagent keeps failing is changing the mode. Also enforced:
   the plan mode the session is created in (the owner
   can change the mode before the first message, as on any session); `auto` after a plan approval without a mode, only
   while the session is still in plan mode, held to the cap, never when the cap is `plan`. The server tells "still in
@@ -211,9 +220,9 @@ against targeted escapes.
   (Claude Code has a built-in `Explore` that a name check cannot tell from Flow's); one missing →
   `notice {agents_missing}`, once. What is only the role's text, kept by the model or not: who searches and who
   writes, one brief one commit, that the orchestrator commits, planning again for new work, that only the briefed
-  files change, that `Explore` and the three reviewing subagents are read-only (by their prompts only: their tools
-  include Bash, and subagents run in the session's permission mode), that the orchestrator stops and tells the user when
-  the plan review fails twice, and the code review: when the last unit is
+  files change, that all subagents but `implementer` are read-only (by their prompts only: their tools
+  include Bash, and subagents run in the session's permission mode), that the orchestrator passes the planner's plan on
+  unchanged and stops and tells the user when a planning subagent fails twice, and the code review: when the last unit is
   committed and the check is green, before a push or "done"; round 1 at `LEVEL: high`; 10 or more confirmed findings →
   round 2 at `LEVEL: medium` with `effort: medium` on both calls; again 10 or more → a last round at `LEVEL: high`,
   never a fourth; only the judge, never the reviewer, gets earlier rejected points; the orchestrator reports reported,
@@ -950,8 +959,7 @@ write the address there.
   in the caller's project); another provider without a model takes that provider's default model and inherits no
   effort or `ClaudeAuth`. A composition's id is refused for a started session. A session started by an orchestrator
   always has role `standard` and runs on its composition's implementer (`implementer()`, read from the composition's
-  table); the orchestrator may name neither provider nor model: the composition is fixed so that a started session
-  never runs on the orchestrator's model. A refusal carries an API error code and one sentence for
+  table); the orchestrator may name neither provider nor model. A refusal carries an API error code and one sentence for
   the agent (`ControlReply.data`, a JSON string; the tool prints `code: sentence`). Because every session's
   processes run as the same uid and can read each other's environment and files (see 3), the project rule, the
   mode cap and the own-sessions-only rule guard against mistakes, not against a deliberately hostile agent; the
