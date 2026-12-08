@@ -106,7 +106,8 @@ export interface StartAgent {
 }
 
 // SubagentPolicy: inherit lists the subagent types that run on the session's
-// model; every other type Flow did not define runs on model.
+// model; every other type Flow did not define runs on model. Both at effort.
+// With the session itself on model the two come to the same.
 export interface SubagentPolicy {
   inherit: string[];
   model: string;
@@ -370,11 +371,10 @@ export const PLAN_FROM_SUBAGENT =
 // Agent tool's own model and effort fields take precedence over a
 // definition's (measured on Claude Code 2.1.332), so a defined type loses
 // them and runs on its definition, except for an effort the definition's
-// efforts list, which stays. A type Flow did not define must not run on
-// the session's model unless the policy lists it in inherit: those lose the
-// model field (the session's applies) and take the policy's effort, or none
-// (Claude Code's own); every other type, a call without subagent_type
-// included, gets the policy's model and effort. A fork is refused.
+// efforts list, which stays. A type Flow did not define takes the policy's
+// effort, or none (Claude Code's own); one in the policy's inherit loses the
+// model field (the session's applies), every other, a call without
+// subagent_type included, gets the policy's model. A fork is refused.
 //
 // lost names the defined subagents the start check found missing. Claude
 // Code has built-ins of some of the same names (Explore): with Flow's
