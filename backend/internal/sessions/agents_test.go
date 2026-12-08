@@ -110,9 +110,10 @@ func TestListAgents(t *testing.T) {
 			t.Fatalf("%s: compositions %+v, want two", tc.name, p.Compositions)
 		}
 		c := p.Compositions[0]
-		wantOrch := apitypes.CompositionRole{Name: "orchestrator", Model: "claude-fable-5-2", Effort: apitypes.EffortMedium}
+		wantOrch := apitypes.CompositionRole{Name: "orchestrator", Model: "claude-opus-5-5", Effort: apitypes.EffortHigh}
 		wantSubs := []apitypes.CompositionRole{{Name: "Explore", Model: "claude-sonnet-5-5", Effort: apitypes.EffortMedium},
 			{Name: "implementer", Model: "claude-opus-5-5", Effort: apitypes.EffortMedium},
+			{Name: "planner", Model: "claude-fable-5-2", Effort: apitypes.EffortHigh},
 			{Name: "plan-reviewer", Model: "claude-opus-5-5", Effort: apitypes.EffortHigh},
 			{Name: "reviewer", Model: "claude-fable-5-2", Effort: apitypes.EffortHigh},
 			{Name: "review-judge", Model: "claude-fable-5-2", Effort: apitypes.EffortHigh}}
@@ -123,8 +124,9 @@ func TestListAgents(t *testing.T) {
 		c = p.Compositions[1]
 		wantSubs = []apitypes.CompositionRole{wantSubs[0],
 			{Name: "implementer", Provider: apitypes.ProviderOpencode, Session: true, Model: deepseek.ID},
+			{Name: "planner", Model: "claude-fable-5-2", Effort: apitypes.EffortHigh},
 			{Name: "plan-reviewer", Model: "claude-opus-5-5", Effort: apitypes.EffortHigh},
-			{Name: "reviewer", Model: "claude-opus-5-5", Effort: apitypes.EffortHigh},
+			{Name: "reviewer", Model: "claude-fable-5-2", Effort: apitypes.EffortHigh},
 			{Name: "review-judge", Model: "claude-fable-5-2", Effort: apitypes.EffortHigh}}
 		if c.ID != "orchestrated-opencode" || c.Available != (tc.available && tc.ocAvailable) ||
 			c.Orchestrator != wantOrch || !slices.Equal(c.Subagents, wantSubs) {

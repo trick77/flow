@@ -20,7 +20,7 @@ type Agent struct {
 	Effort          event.Effort `json:"effort,omitempty"`
 	Tools           []string     `json:"tools,omitempty"`
 	DisallowedTools []string     `json:"disallowedTools,omitempty"`
-	// PlanGate: the session's ExitPlanMode is refused until a call of this subagent finished.
+	// PlanGate: the session's ExitPlanMode is refused until a call of every PlanGate subagent finished in the turn.
 	PlanGate bool `json:"planGate,omitempty"`
 	// Efforts are the efforts a call may set itself; any other falls back to Effort.
 	Efforts []event.Effort `json:"efforts,omitempty"`
@@ -49,6 +49,8 @@ var orchestratorAgents = map[string]roleAgent{
 	"Explore": {description: exploreDescription, prompt: explorePrompt, tools: []string{"Read", "Grep", "Glob", "Bash"}},
 	"implementer": {description: implementerDescription, prompt: implementerPrompt,
 		disallowedTools: []string{"Agent", "Task"}},
+	"planner": {description: plannerDescription, prompt: plannerPrompt,
+		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"}, planGate: true},
 	"plan-reviewer": {description: planReviewerDescription, prompt: planReviewerPrompt,
 		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"}, planGate: true},
 	"reviewer": {description: reviewerDescription, prompt: reviewerPrompt,
@@ -95,23 +97,26 @@ func Role(role, composition string, agents []flowdproto.AgentSpec) (prompt strin
 // The parts both orchestrator texts share.
 const (
 	orchestratorIntro = "## Orchestrated session\n\n" +
-		"You plan, brief, review, commit.\n\n" +
+		"You run the work: you brief, check and commit. You write neither the plan nor the code, but for the one-line exception below.\n\n" +
 		"- Search: beyond one known file → the `Explore` subagent. " +
 		"Read yourself only the exact lines a brief must quote, or a file whose path and line you know.\n" +
-		"- Explore, then propose a plan before any change and for each new request. " +
-		"Put every open decision in the plan with your recommendation and what it costs; never resolve one silently.\n"
+		"- Plan: before any change and for each new request the `planner` subagent writes the plan; you propose a plan only " +
+		"it wrote, unchanged. Its brief: the request in the owner's words, what you already know with file:line, and the " +
+		"owner's feedback when a plan was rejected. Open decisions are the owner's: never resolve one silently.\n"
 	briefRules = "One brief per unit of work, " +
 		"one unit is one commit. A brief has: Goal (one sentence, the behaviour after the change), " +
 		"Files (exact paths; nothing else may be touched), Change (per file: functions, signatures, what changes), " +
 		"Constraints, Check (one command), Report (CHANGED / CHECK / OPEN). " +
 		"Explore before briefing; never brief \"find where X\". " +
 		"Exception: a one-line change in one file you make yourself.\n"
-	reviewRules = "- Plan review: plan written → before `ExitPlanMode`, in the same turn, call the `plan-reviewer` subagent once with " +
-		"the whole plan (the call is refused without it). Work its objections in; one you reject goes into the plan as an " +
-		"open decision with your reason. The subagent fails twice: stop and tell the user.\n" +
+	reviewRules = "- Plan review: plan written → in the same turn the `plan-reviewer` subagent gets the whole plan, once per plan " +
+		"(`ExitPlanMode` is refused until `planner` and `plan-reviewer` both ran in this turn). Objections → a NEW `planner` " +
+		"call with the plan and the objections, never `SendMessage` to the old one (it would run in the background and end " +
+		"the turn); then `ExitPlanMode` with its answer, no second review. A rejected plan: `planner` with " +
+		"the owner's feedback, then `plan-reviewer`, again. A subagent fails twice: stop and tell the user.\n" +
 		"- Code review: last unit committed and the full check green → before you push or call the work done, the " +
-		"`reviewer` subagent reviews the whole branch; its brief: the base commit and `LEVEL: high`. Then the " +
-		"`review-judge` subagent gets the reviewer's report and the base, and returns the confirmed findings. Fix them, " +
+		"`reviewer` subagent reviews the whole branch; its brief: per worktree its path and base commit, and " +
+		"`LEVEL: high`. Then the `review-judge` subagent gets the reviewer's report and the same bases, and returns the confirmed findings. Fix them, " +
 		"run the check. 10 or more confirmed → one more round at `LEVEL: medium`, both calls with `effort: medium`; again " +
 		"10 or more → a last round at `LEVEL: high`. Never a fourth. From round 2 on give the judge the points it rejected " +
 		"before, never the reviewer. You may order a round below 10 after large fixes, and have a rejected point fixed if " +
@@ -175,6 +180,14 @@ const implementerPrompt = `You get one brief (Goal / Files / Change / Constraint
   CHECK: <command> → pass | fail (<what failed>)
   OPEN: <what the orchestrator has to know or decide, or "none">`
 
+const plannerDescription = "Writes the plan for a request, read-only: reads the code it needs and returns the plan. Called again " +
+	"with objections or feedback, returns the revised plan."
+
+const plannerPrompt = `Read-only: no file changes, no writing commands, no subagents. You get a request, what the caller already found and, on a later call, your plan with a reviewer's objections or the owner's feedback. Read the code you need.
+Write the plan the owner approves and another model implements from. Context: why, in two sentences. Then one section per unit of work, one unit is one commit: the exact files; per file the functions, signatures and what changes; the check command. Then how to verify the whole. Then open decisions: each with your recommendation and what it costs; settle none silently.
+With objections or feedback: work in what holds; what you reject becomes an open decision with your reason.
+Your whole answer is the plan in Markdown, nothing before or after it.`
+
 const planReviewerDescription = "Challenges a finished plan against the code, read-only. Reports OBJECTIONS: n with file:line. " +
 	"Once per plan, before ExitPlanMode."
 
@@ -186,8 +199,8 @@ OBJECTIONS: <n>
 const reviewerDescription = "Reviews the whole branch against a base commit for defects, read-only. Reports FINDINGS: n with " +
 	"file:line. One round per call."
 
-const reviewerPrompt = `Read-only: no file changes, no writing commands. The brief names a base commit and a LEVEL.
-Review ` + "`git diff <base>...HEAD`" + ` as a whole; read the changed code and what calls it.
+const reviewerPrompt = `Read-only: no file changes, no writing commands. The brief names a LEVEL and, per worktree, its path and base commit.
+Review ` + "`git -C <path> diff <base>...HEAD`" + ` of every worktree as a whole; read the changed code and what calls it. Several worktrees: <file> starts with the worktree's path.
 Report defects the change adds: wrong behaviour, broken callers, lost data, races, missing error paths, tests that cannot fail, broken rules of the repository's AGENTS.md. No style remarks, no praise.
 LEVEL high: every defect you can name a failure scenario for; mark the uncertain ones.
 LEVEL medium: only defects you verified in the code.
@@ -199,8 +212,8 @@ NITS: <not counted, or "none">`
 const reviewJudgeDescription = "Judges the reports of one code review round, read-only: merges duplicates, checks every point " +
 	"in the code. Reports the confirmed FINDINGS: n."
 
-const reviewJudgePrompt = `Read-only: no file changes, no writing commands. You get the reports of one review round (one or more reviewers), the base commit and, from round 2 on, the points rejected in earlier rounds.
-The same defect at the same place is one point. Check every point in the code at its line: does its failure scenario hold on ` + "`git diff <base>...HEAD`" + ` as it is now? Confirmed: the defect is real and needs a code change. Rejected: say why in one line. A point rejected before stays rejected unless the code changed there. A defect you notice while checking is a finding too: mark it NEW.
+const reviewJudgePrompt = `Read-only: no file changes, no writing commands. You get the reports of one review round (one or more reviewers), per worktree its path and base commit and, from round 2 on, the points rejected in earlier rounds.
+The same defect at the same place is one point. Check every point in the code at its line: does its failure scenario hold on ` + "`git -C <path> diff <base>...HEAD`" + ` of its worktree as it is now? Confirmed: the defect is real and needs a code change. Rejected: say why in one line. A point rejected before stays rejected unless the code changed there. A defect you notice while checking is a finding too: mark it NEW. Several worktrees: <file> starts with the worktree's path.
 End with exactly this block:
 FINDINGS: <n>
 <k>. <file>:<line> <defect> → <failure scenario>

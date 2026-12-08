@@ -69,22 +69,25 @@ func TestRole(t *testing.T) {
 	}
 }
 
-// The reviewing subagents, in either composition: read-only tools, no subagents of their own, model and effort from the
-// spec; the plan reviewer gates the plan, a call of the other two may run at medium.
+// The planning and reviewing subagents, in either composition: read-only tools, no subagents of their own, model and
+// effort from the spec; the planner and its reviewer gate the plan, a call of the other two may run at medium.
 func TestRole_reviewers(t *testing.T) {
 	t.Parallel()
 	medium := []event.Effort{event.EffortMedium}
 	for _, comp := range []string{"orchestrated", "orchestrated-opencode"} {
 		prompt, defs, _ := Role(RoleOrchestrator, comp, []flowdproto.AgentSpec{
+			{Name: "planner", Model: "w", Effort: event.EffortLow},
 			{Name: "plan-reviewer", Model: "p", Effort: event.EffortHigh},
 			{Name: "reviewer", Model: "r", Effort: event.EffortXhigh},
 			{Name: "review-judge", Model: "j", Effort: event.EffortMax},
 		})
-		if !strings.Contains(prompt, reviewRules) || !strings.Contains(prompt, "fails twice") {
+		if !strings.Contains(prompt, reviewRules) || !strings.Contains(prompt, "fails twice") ||
+			!strings.Contains(prompt, "never `SendMessage`") || !strings.Contains(prompt, "no second review") ||
+			!strings.Contains(prompt, "A rejected plan:") {
 			t.Errorf("%s: prompt without the review rules: %q", comp, prompt)
 		}
-		if len(defs) != 3 {
-			t.Errorf("%s: definitions %+v, want three", comp, defs)
+		if len(defs) != 4 {
+			t.Errorf("%s: definitions %+v, want four", comp, defs)
 		}
 		for _, want := range []struct {
 			name, model, block string
@@ -93,6 +96,7 @@ func TestRole_reviewers(t *testing.T) {
 			efforts            []event.Effort
 			json               string
 		}{
+			{"planner", "w", "the plan in Markdown", event.EffortLow, true, nil, `"planGate":true`},
 			{"plan-reviewer", "p", "OBJECTIONS: <n>", event.EffortHigh, true, nil, `"planGate":true`},
 			{"reviewer", "r", "FINDINGS: <n>", event.EffortXhigh, false, medium, `"efforts":["medium"]`},
 			{"review-judge", "j", "REJECTED: <m>", event.EffortMax, false, medium, `"efforts":["medium"]`},
@@ -104,6 +108,10 @@ func TestRole_reviewers(t *testing.T) {
 				!slices.Equal(d.Tools, []string{"Read", "Grep", "Glob", "Bash"}) ||
 				!slices.Equal(d.DisallowedTools, []string{"Agent", "Task"}) {
 				t.Errorf("%s: %s %+v", comp, want.name, d)
+			}
+			// The session may hold several worktrees, its directory then being no repository.
+			if strings.HasPrefix(want.name, "review") && !strings.Contains(d.Prompt, "git -C") {
+				t.Errorf("%s: %s prompt without git -C: %q", comp, want.name, d.Prompt)
 			}
 			b, err := json.Marshal(d)
 			if err != nil {
@@ -127,7 +135,7 @@ func TestRole_composition(t *testing.T) {
 		prompt, defs, policy := Role(RoleOrchestrator, comp, agents)
 		// The digest pins the text byte for byte: it is assembled from parts the other text shares.
 		sum := sha256.Sum256([]byte(prompt))
-		if got := hex.EncodeToString(sum[:]); got != "14d41b5de7451fc97ac502598fd11dccbf7f085cdef35f61b08b805fc691d0d3" {
+		if got := hex.EncodeToString(sum[:]); got != "23556ee63ffc0926fcb986b8c8571f2117dd6a588aea916577554cc68fcd68ea" {
 			t.Errorf("composition %q: prompt changed (%s): %q", comp, got, prompt)
 		}
 		if len(defs) != 2 || !reflect.DeepEqual(defs, wantDefs) || !reflect.DeepEqual(policy, wantPolicy) {
@@ -147,7 +155,7 @@ func TestRole_composition(t *testing.T) {
 		for _, want := range []string{"## Orchestrated session\n", "`Explore` subagent", "propose a plan",
 			"A brief has: Goal", "YOUR worktree", "`provider`, `model` or `repos`", "`git rev-parse HEAD`",
 			"`wait_for_sessions`", "run the Check yourself", "disjoint files", "`send_message`", "provider_unavailable",
-			"`run_in_background`", "plan-reviewer", "review-judge", "LEVEL: medium"} {
+			"`run_in_background`", "`planner` subagent", "plan-reviewer", "review-judge", "LEVEL: medium"} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("prompt without %q: %q", want, prompt)
 			}

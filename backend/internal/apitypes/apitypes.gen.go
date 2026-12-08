@@ -803,9 +803,9 @@ type ProviderCapabilities struct {
 	PlanApproval bool `json:"planApproval"`
 }
 
-// SessionRole: standard: a session on one model. orchestrator: a session that plans and reviews and hands search
-// and implementation to the other roles of a fixed composition (subagents, or sessions it starts); set at
-// creation.
+// SessionRole: standard: a session on one model. orchestrator: a session that briefs, checks and commits and
+// hands search, planning, implementation and review to the other roles of a fixed composition (subagents, or
+// sessions it starts); set at creation.
 type SessionRole string
 
 // SessionRole values.

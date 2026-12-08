@@ -36,6 +36,7 @@ func TestSpec_role(t *testing.T) {
 	sp := spec(`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask","title":"o"}`)
 	want := []flowdproto.AgentSpec{{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium},
 		{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortMedium},
+		{Name: "planner", Model: "claude-fable-5-2", Effort: event.EffortHigh},
 		{Name: "plan-reviewer", Model: "claude-opus-5-5", Effort: event.EffortHigh},
 		{Name: "reviewer", Model: "claude-fable-5-2", Effort: event.EffortHigh},
 		{Name: "review-judge", Model: "claude-fable-5-2", Effort: event.EffortHigh}}
