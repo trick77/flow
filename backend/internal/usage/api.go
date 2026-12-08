@@ -121,6 +121,7 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		Helpers:        apitypes.UsageHelpers{Calls: calls, InputTokens: in, OutputTokens: out, CostUSD: cost},
 		Started:        started,
 	}}
+	ans.Baseline = baseline(se, ans.Totals, ans.Models, ans.Started)
 	if withTurns {
 		listed := turns
 		if tail > 0 {

@@ -1066,6 +1066,20 @@ export interface UsageStarted {
   models: UsageModel[];
 }
 
+/**
+ * What the session's tokens would have cost on one model: an estimate, the same tokens at that model's
+ * list rate.
+ */
+export interface UsageBaseline {
+  /** The id of the model the tokens are priced at. */
+  model: string;
+  /**
+   * The per-model tokens of the session and of the sessions it started at that model's list rate; every
+   * cache write at the 5-minute rate. A turn without per-model rows adds nothing.
+   */
+  costUsd: number;
+}
+
 /** What a session used, from the usage ledger. */
 export interface SessionUsage {
   /** The session's id. */
@@ -1076,6 +1090,8 @@ export interface SessionUsage {
   credentialMode: string;
   /** The id of the composition the session was created with. Absent: a standard session. */
   composition?: string;
+  /** Present only for an orchestrator session with no unreported turn, its own or a started session's. */
+  baseline?: UsageBaseline;
   /** The session's own turns; neither helpers nor started sessions. */
   totals: UsageTotals;
   /** Highest cost first, those without one last. Need not add up to totals. */
