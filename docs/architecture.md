@@ -162,7 +162,7 @@ against targeted escapes.
   append goes with `snapshot: false`: by default Claude Code records the first request's prompt and ignores a
   different append on a later start (sdk.d.ts, `systemPrompt`). **Provisional:** that a resumed session already
   recorded honours the new append is not verified. Single-repo sessions now read project settings and `.mcp.json`
-  from the worktree. Exception: an implementer session (see 6) has no worktree and works in the directory of the
+  from the worktree. Exception: an implementer or review session (see 6) has no worktree and works in the directory of the
   session that started it (its worktree, or its session directory with several or none), resolved again at each start.
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
   model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row
@@ -183,6 +183,14 @@ against targeted escapes.
   model at that model's default effort, in its worktrees (see 6, "Implementer sessions"); available only with that model's provider key. The UI labels
   `orchestrated` "Orchestrated · Claude only" and `orchestrated-opencode` "Orchestrated · Mixed": stored default models name the
   id `orchestrated` and must keep their mode.
+  Second voice, in both: with every plan review and every code review round the orchestrator also starts a review session
+  on OpenCode's default model (see 6, "Review sessions"), in parallel with its own subagent and independent of it. Its
+  objections go to the `planner`, its findings to the `review-judge`. It needs that model's provider key. The
+  start is refused (`provider_unavailable`) only when no OpenCode provider key is stored at all or opencode serve does
+  not come up; with only another provider's key the session starts and its turn fails. Refused, failed,
+  waiting for the owner or still working without visible progress, the review goes on with one voice. It is started in a message of its
+  own: measured, in auto mode a `flow` tool call beside a subagent call gets no verdict, because the hook's rewrite of
+  the Agent call's input voids the classifier's review of the other calls in that response.
   Path: the row's role → `SessionSpec.role`, `composition` and `agents` (name, model, effort per subagent), sent on
   every start, so flowd takes none of them from its stored spec; an older flowd ignores what it does not know, at
   worst the session runs as a standard one → `claude.Session` → the start line's `rolePrompt` (its text differs per
@@ -222,7 +230,10 @@ against targeted escapes.
   writes, one brief one commit, that the orchestrator commits, planning again for new work, that only the briefed
   files change, that all subagents but `implementer` are read-only (by their prompts only: their tools
   include Bash, and subagents run in the session's permission mode), that the orchestrator passes the planner's plan on
-  unchanged and stops and tells the user when a planning subagent fails twice, and the code review: when the last unit is
+  unchanged and stops and tells the user when a planning subagent fails twice, the second voice (that it is called at
+  all, in a message of its own before the subagent call, so both run at the same time, waited for with `wait_for_sessions` in the same turn, that
+  one still working is checked with `get_status` and left for one voice when its last text did not move, and that HEAD and
+  `git status` are checked afterwards), and the code review: when the last unit is
   committed and the check is green, before a push or "done"; round 1 at `LEVEL: high`; 10 or more confirmed findings →
   round 2 at `LEVEL: medium` with `effort: medium` on both calls; again 10 or more → a last round at `LEVEL: high`,
   never a fourth; only the judge, never the reviewer, gets earlier rejected points; the orchestrator reports reported,
@@ -931,8 +942,8 @@ against targeted escapes.
   entry (`flow-plan`) tells it to call `propose_plan`, set only while the session is also in plan mode. An idle
   session's host end removes the registration (best effort), which ends that directory's `flowd mcp`; one that ends
   with a turn still open keeps it, so a call in flight keeps its process. The next start registers again. An
-  implementer session registers none ("Implementer sessions" below).
-- **Identical prefix.** A session started by another (an implementer session aside) gets exactly what any session
+  implementer or review session registers none ("Implementer sessions" below).
+- **Identical prefix.** A session started by another (an implementer or review session aside) gets exactly what any session
   gets: the same system prompt preset, the same settings layer, the same MCP list and tools, the same MCP note; everything specific to it (the
   parent's instructions) is its first user message. So its prompt prefix matches the parent's and every other
   session's and hits the cache. The `preview` sentence keeps it so: it names the tool, never an address.
@@ -953,7 +964,8 @@ write the address there.
   project and never wakes one: Flow answers from its own rows. `list_sessions` lists the caller's started sessions,
   with `scope` `all` the 30 most recently active others not archived (30 listed: the answer says there may be more);
   in both `query` keeps those whose title, recap, task,
-  branch, PR title, project or repository contains it. `get_status` takes any id, an archived session's too.
+  branch, PR title, project or repository contains it. `get_status` takes any id, an archived session's too. A review
+  session's line says so (`review=<role>`).
 - **Caller identity.** flowd writes `BACKEND_MCP_TOKEN` (random per host start) into the host unit's environment file;
   the host puts it only into the MCP server's `env`, not the agent's; `flowd mcp` sends it with each call; flowd
   compares it with the one in the session's environment file (no table in memory, so a restarted flowd still knows
@@ -971,18 +983,23 @@ write the address there.
   target was started by the caller (`sessions.parent_id`; a foreign and a missing id get the same `not_found`); the
   caller has no parent (depth 1) and is not archived; at most `BACKEND_MAX_CHILD_SESSIONS` (default 5, 1 to 50)
   children neither archived nor finished (`done` and `failed` free their place; idle, working, queued and waiting
-  for the owner hold it); the child's mode is `min(requested, caller's mode)`, the caller's mode as it is at the
+  for the owner hold it), review sessions counted apart: they take no place from the others, and a create with `role`
+  is refused only when as many of them are neither archived, finished nor waiting for the owner. A missing title or
+  prompt is refused before the limit, and so is what `role` refuses (below). The child's mode is `min(requested, caller's mode)`, the caller's mode as it is at the
   call, and that mode is stored as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Provider, model, effort, `ClaudeAuth`
   and repositories come from the caller unless the call names them (repositories by id, `owner/name` or bare name,
   in the caller's project); another provider without a model takes that provider's default model and inherits no
   effort or `ClaudeAuth`. A composition's id is refused for a started session. A session started by an orchestrator
-  always has role `standard` and runs on its composition's implementer (`implementer()`, read from the composition's
-  table); the orchestrator may name neither provider nor model. A refusal carries an API error code and one sentence for
+  always has session role `standard` and runs on its composition's implementer (`implementer()`, read from the composition's
+  table); the orchestrator may name neither provider nor model. Exception: `role` on `create_session` (`plan-reviewer` |
+  `reviewer`), refused unless an orchestrator calls, and with it `provider`, `model` and `repos`. That session runs on
+  OpenCode's default model in mode `plan`, whatever mode was asked for, its `mode_cap` `plan` too, so nobody raises it,
+  the owner included; it works in the orchestrator's worktrees (`sessions.works_in`, `sessions.review_role`). A refusal carries an API error code and one sentence for
   the agent (`ControlReply.data`, a JSON string; the tool prints `code: sentence`). Because every session's
   processes run as the same uid and can read each other's environment and files (see 3), the project rule, the
   mode cap, the own-sessions-only rule of waiting and the rules of messaging guard against mistakes, not against a deliberately hostile agent; the
   hard boundary is the sandbox.
-- **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts. `provider`, `model` and `repos`
+- **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts without `role`. `provider`, `model` and `repos`
   are refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message, the owner's
   own too: an implementer cannot write there. The orchestrator's change to plan stops its implementers' hosts (an
   interrupt alone would start the next queued message); a stop that failed is tried again, also after a Flow restart.
@@ -1006,7 +1023,8 @@ write the address there.
   directory would replace and remove each other's. No turn facts: the snapshot store is per worktree and holds one
   turn at a time, and a session without worktrees takes none.
   Those done or failed, reported and quiet for 3 s, whose last turn was not interrupted and whose queue is empty, are
-  archived once the orchestrator's next `create_session` succeeded (a failure is only logged). Archiving the
+  archived once the orchestrator's next `create_session` without `role` succeeded (a failure is only logged): one with
+  `role` archives no implementer session. Archiving the
   orchestrator stops its implementer sessions, removes its own directory, then archives them, then itself: a failure up
   to that removal archives nothing, one after it fails the archive. Their own archive leaves
   the shared worktrees or directory alone, and leftover processes and containers in the shared directory too: those are found by a
@@ -1014,6 +1032,33 @@ write the address there.
   the processes of opencode serve's unit in the session's directory.
   The API shows `worksIn`, the orchestrator's repositories and branch, read from its row so that a rename shows, no
   worktrees and no diff: the panel links to the orchestrator, which has it (or, without repositories, says so).
+- **Review sessions.** What an orchestrator of either composition starts with `role`. As an implementer session, except:
+  it may start and get messages while the orchestrator is in plan, and the orchestrator's change to plan does not stop
+  it. Its instruction entry is `flow-reviewer`, also mandatory: the role's text, the same source as the Claude subagent's
+  (`adapterkit`), plus that the worktree is another session's. Its rules deny `edit` in every mode on top of the
+  implementer's git denials. Without the `flow` tool server it has no `propose_plan` either, though it is in plan.
+  Its rules also deny what would ask the owner: the question tool, reading `.env` files (OpenCode asks by default),
+  `request_secret`. Read from opencode 2.4.5's code: nothing else of its own asks (`external_directory` is allowed by
+  default). An owner's or project's OpenCode config or plugin can still ask.
+  Archived with its orchestrator, and once finished (as an implementer session is) after that one's next successful
+  `create_session` with a `role` (in `orchestrated-opencode`, any); none archives a working one.
+  One waiting for the owner counts as finished: the orchestrator goes on without it, so nobody may ever answer. It needs no
+  create: a loop beside the reports archives it once its waiting counts as reported and it is quiet for 3 s, so an
+  owner's answer in flight is not cut off (a failure, and one left for a message in its queue, is tried again after a back-off, one no longer
+  finished at the next tick; a sandbox not warm is left alone).
+  Its result is read with `wait_for_sessions` alone: it reports nothing by message ("Reports" below). Known
+  limit: one the orchestrator gave up on runs to its end, and one that hangs stays until its orchestrator is archived;
+  the orchestrator cannot end it.
+  The archive of an orchestrator waits for its `create_session` under way, so that none starts in worktrees being
+  removed; no other session's archive does.
+  Two limits, measured. The shell stays open: read-only is what the instruction and the mode ask for, no boundary, hence
+  the orchestrator's check of HEAD and `git status`. And the git denials also catch a read-only
+  `git -C <path> diff …` with a denied word as a later argument (a path named `config`); the instruction says so.
+  Sidecar: in a session with a role, the main thread's `create_session` with a review role, its `wait_for_sessions` and
+  its `get_status` are allowed without asking the owner, in every mode. Measured: in plan mode Claude Code asks
+  `canUseTool` for the `flow` tools, so every plan would cost the owner clicks. The `get_status` check sees a working
+  session's last text, task and recap, but no timestamp and no running tool, so progress shows only between two looks.
+  Known limit: the unasked `get_status` holds for any session id, not only the review sessions this one started.
 - **Reports.** Flow reports a started session once per status change: done (after 3 s without a further change, so
   a queued message's next turn comes first), failed, or waiting for the owner (approval, question, plan: outcome
   `needs_user`, sent at once, while the child's turn is still open). `sessions.status_seq` is the seq of the status
@@ -1040,7 +1085,11 @@ write the address there.
   one, not from the owner. Nothing in it is the owner's approval.]` (origin `parent_session`). No duplicate after a
   wait: a `child.wait` in flight holds the reports of the sessions it names, and once its answer was delivered the
   states it showed count as reported. A wait flowd drops (its caller left or its hold ran out) counts as not
-  delivered: its holds go at once and the held reports follow.
+  delivered: its holds go at once and the held reports follow. The 4000 bytes bound only a report delivered as a message;
+  a `wait_for_sessions` result carries `last_text` as stored, up to 16384 bytes, so a review's findings are read there.
+  A review session reports nothing by message, in any state; each state counts as reported at once. Queued behind the
+  orchestrator's open turn, a report would tell what a wait told there again, in a turn of its own; a late one would
+  bring objections to work already done.
   **Replies.** A message to a session the sender did not start (origin `peer_session`) is a request, a row of
   `session_requests` under the message's id, written before the message is sent: `sent` (queued or on its way),
   `started` (its `message.user` was logged), `answered` (reply stored), `delivered`. The end of its turn answers it,
