@@ -51,6 +51,7 @@ import (
 	"github.com/trick77/flow/internal/store"
 	"github.com/trick77/flow/internal/terminals"
 	"github.com/trick77/flow/internal/timeline"
+	"github.com/trick77/flow/internal/usage"
 	"github.com/trick77/flow/internal/webpush"
 	"github.com/trick77/flow/web"
 )
@@ -451,6 +452,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 			GitHub: "https://api.github.com", TTL: 6 * time.Hour, ErrorTTL: 15 * time.Minute, Log: areaLog("harnesses")}}
 	areas.Sessions = &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
+	areas.Usage = &usage.API{Sessions: svc, Ledger: usage.SQL{DB: db}}
 	areas.Review = &review.API{Sessions: svc}
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock,
 		Touch: svc.Touch}

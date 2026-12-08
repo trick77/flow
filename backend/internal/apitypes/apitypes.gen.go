@@ -1084,6 +1084,200 @@ type EventPage struct {
 	LastSeq int64 `json:"lastSeq"`
 }
 
+// TokenUsage: Token counts.
+type TokenUsage struct {
+	// Input tokens, cache reads excluded.
+	InputTokens int64 `json:"inputTokens"`
+	// Output tokens.
+	OutputTokens int64 `json:"outputTokens"`
+	// Input tokens read from the cache.
+	CacheReadTokens int64 `json:"cacheReadTokens"`
+	// Input tokens written to the cache.
+	CacheWriteTokens int64 `json:"cacheWriteTokens"`
+}
+
+// UsageContext: The context window's fill as a turn ended.
+type UsageContext struct {
+	// Tokens in the context window.
+	Tokens int64 `json:"tokens"`
+	// The limit tokens was measured against. Absent: the provider reported none.
+	Limit int64 `json:"limit,omitempty"`
+}
+
+// UsageTurnModel: One model's share of a turn. The shares need not add up to the turn's own usage and cost.
+type UsageTurnModel struct {
+	// The model's id; OpenCode's as <providerID>/<modelID>.
+	Model string `json:"model"`
+	// The model's tokens in this turn.
+	Usage TokenUsage `json:"usage"`
+	// The cost the provider reported for this model. Absent: none reported, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+	// The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged
+	// = costUsd - apiEquivalentUsd.
+	APIEquivalentUSD *float64 `json:"apiEquivalentUsd,omitempty"`
+}
+
+// UsageSubagent: One finished subagent call.
+type UsageSubagent struct {
+	// The tool call's id.
+	ToolID string `json:"toolId"`
+	// The kind of subagent; empty when the provider named none.
+	AgentType string `json:"agentType"`
+	// The call returned at once and its task ran on: durationMs and status are the launch's, not the task's.
+	Background bool `json:"background"`
+	// When the call started.
+	StartedAt time.Time `json:"startedAt"`
+	// How long the call took.
+	DurationMs int64 `json:"durationMs"`
+	// The call's status: ok, error, denied or interrupted.
+	Status string `json:"status"`
+}
+
+// UsageTurn: One ended turn.
+type UsageTurn struct {
+	// The seq of the turn's turn.ended event in the session's log.
+	Seq int64 `json:"seq"`
+	// The turn's id.
+	Turn string `json:"turn"`
+	// When the turn started.
+	StartedAt time.Time `json:"startedAt"`
+	// When the turn ended.
+	EndedAt time.Time `json:"endedAt"`
+	// How long the turn took.
+	DurationMs int64 `json:"durationMs"`
+	// How the turn ended, as in turn.ended.
+	Outcome string `json:"outcome"`
+	// The error's code. Absent: none.
+	ErrorCode string `json:"errorCode,omitempty"`
+	// The provider the turn ran on.
+	Provider string `json:"provider"`
+	// The turn's model, not the session's current one.
+	Model string `json:"model"`
+	// The effort asked for as the turn started.
+	Effort string `json:"effort"`
+	// The credential the turn ran on: subscription_token, subscription_login, api_key or provider_key.
+	CredentialMode string `json:"credentialMode"`
+	// The turn's tokens.
+	Usage TokenUsage `json:"usage"`
+	// The cost the provider reported for the turn. Absent: none reported, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+	// The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged
+	// = costUsd - apiEquivalentUsd.
+	APIEquivalentUSD *float64 `json:"apiEquivalentUsd,omitempty"`
+	// The context window's fill as the turn ended. Absent: the provider reported none.
+	Context *UsageContext `json:"context,omitempty"`
+	// The models that worked in the turn, by name.
+	Models []UsageTurnModel `json:"models"`
+	// The turn's subagent calls, in the order they finished.
+	Subagents []UsageSubagent `json:"subagents"`
+}
+
+// UsageModel: One model's share of a session.
+type UsageModel struct {
+	// The provider the model ran on.
+	Provider string `json:"provider"`
+	// The model's id; OpenCode's as <providerID>/<modelID>.
+	Model string `json:"model"`
+	// Turns the model worked in.
+	Turns int `json:"turns"`
+	// The model's tokens.
+	Usage TokenUsage `json:"usage"`
+	// The sum of the costs the provider reported for this model. Absent: none reported, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+	// The part of costUsd that was not charged because its turns ran on a Claude subscription. Absent: none. Charged
+	// = costUsd - apiEquivalentUsd.
+	APIEquivalentUSD *float64 `json:"apiEquivalentUsd,omitempty"`
+}
+
+// UsageSubagentType: A session's finished calls of one kind of subagent.
+type UsageSubagentType struct {
+	// The kind of subagent; empty when the provider named none.
+	AgentType string `json:"agentType"`
+	// Finished calls, a running turn's included.
+	Calls int `json:"calls"`
+	// Distinct turns with such a call.
+	Turns int `json:"turns"`
+	// The calls' durations added up; a background call counts its launch only.
+	DurationMs int64 `json:"durationMs"`
+}
+
+// UsageHelpers: The backend's own model calls for this session (titles, recaps, commit text); charged to the
+// helper model's key; not part of totals.
+type UsageHelpers struct {
+	// Calls, failed ones included.
+	Calls int `json:"calls"`
+	// The prompt tokens, cache included.
+	InputTokens int64 `json:"inputTokens"`
+	// Output tokens.
+	OutputTokens int64 `json:"outputTokens"`
+	// The sum of the calls' known costs. Absent: none known, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+// UsageTotals: A session's ended turns added up.
+type UsageTotals struct {
+	// Ended turns.
+	Turns int `json:"turns"`
+	// Turns whose cost the provider did not report, or reported only in part.
+	UnreportedTurns int `json:"unreportedTurns"`
+	// The turns' durations added up.
+	DurationMs int64 `json:"durationMs"`
+	// The turns' tokens.
+	Usage TokenUsage `json:"usage"`
+	// The sum of the costs the provider reported. Absent: none reported, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+	// The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged
+	// = costUsd - apiEquivalentUsd.
+	APIEquivalentUSD *float64 `json:"apiEquivalentUsd,omitempty"`
+}
+
+// UsageStarted: A session this one started, with at least one ended turn.
+type UsageStarted struct {
+	// The started session's id.
+	SessionID string `json:"sessionId"`
+	// Its title. Absent: none, or the session is deleted.
+	Title string `json:"title,omitempty"`
+	// The provider of its last ended turn.
+	Provider string `json:"provider"`
+	// The session's model. Absent: the session is deleted.
+	Model string `json:"model,omitempty"`
+	// The credential of its last ended turn.
+	CredentialMode string `json:"credentialMode"`
+	// The id of the session whose worktrees it works in, set for a composition's implementer session. Absent: a
+	// session with its own worktrees, or a deleted one.
+	WorksIn string `json:"worksIn,omitempty"`
+	// It is archived; false for a deleted one.
+	Archived bool `json:"archived"`
+	// Its own turns.
+	Totals UsageTotals `json:"totals"`
+	// Its models, highest cost first, those without one last.
+	Models []UsageModel `json:"models"`
+}
+
+// SessionUsage: What a session used, from the usage ledger.
+type SessionUsage struct {
+	// The session's id.
+	SessionID string `json:"sessionId"`
+	// The session's provider.
+	Provider string `json:"provider"`
+	// The session's current credential mode: provider_key for opencode, else its claudeAuth.
+	CredentialMode string `json:"credentialMode"`
+	// The id of the composition the session was created with. Absent: a standard session.
+	Composition string `json:"composition,omitempty"`
+	// The session's own turns; neither helpers nor started sessions.
+	Totals UsageTotals `json:"totals"`
+	// Highest cost first, those without one last. Need not add up to totals.
+	Models []UsageModel `json:"models"`
+	// The subagent calls by type.
+	Subagents []UsageSubagentType `json:"subagents"`
+	// The backend's own model calls for the session.
+	Helpers UsageHelpers `json:"helpers"`
+	// The sessions it started, by their first turn's start.
+	Started []UsageStarted `json:"started"`
+	// The ended turns, in seq order. Present only when asked for with turns=true.
+	Turns []UsageTurn `json:"turns,omitempty"`
+}
+
 // MessageCreate is part of the contract.
 type MessageCreate struct {
 	// UUID the browser picks; becomes the message id and the command id.
