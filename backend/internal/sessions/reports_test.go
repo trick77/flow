@@ -586,6 +586,10 @@ func TestMirror_lastTextAfterRestart(t *testing.T) {
 	ctx := t.Context()
 	log := []event.Event{turnStarted(t, 1), text(t, 2, "from before")}
 	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: log}, se, map[string]bool{}, map[string]toolInfo{})
+	// A row mirrored before the open turn's text was stored has none: the turn's end reads the log.
+	if err := r.svc.Store.ApplyMirror(ctx, "s1", Mirror{LastSeq: 2, SetLastText: true}); err != nil {
+		t.Fatal(err)
+	}
 	log = append(log, turnEnded(t, 3, event.TurnOutcomeCompleted))
 	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: log}, row(t, r, "s1"), map[string]bool{}, map[string]toolInfo{})
 	if got := row(t, r, "s1").LastText; got != "from before" {

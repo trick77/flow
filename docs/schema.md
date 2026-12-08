@@ -783,6 +783,7 @@ Go types:
 | `composition` | TEXT | no | `''` |  |
 | `works_in` | TEXT | yes |  |  |
 | `turn_interrupted` | INTEGER | no | `0` |  |
+| `turn_prompt` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -1221,6 +1222,7 @@ erDiagram
         TEXT composition
         TEXT works_in FK
         INTEGER turn_interrupted
+        TEXT turn_prompt
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"

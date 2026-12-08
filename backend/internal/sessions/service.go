@@ -2901,6 +2901,11 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 				n := p.(*event.SessionBackground).Count
 				m.Background, publish = &n, true
 			}
+		case event.KindMessageUser:
+			// Logged right before its turn.started, which publishes the row.
+			if p, err := e.Payload(); err == nil {
+				m.TurnPrompt, m.SetTurnPrompt = turnPrompt(p.(*event.UserMessage).Text), true
+			}
 		case event.KindTurnStarted:
 			m.TurnStarted, publish = true, true
 			// A report never carries an earlier turn's text.
@@ -2923,6 +2928,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			if e.ParentTool == "" { // a subagent's text is not the session's reply
 				if p, err := e.Payload(); err == nil {
 					ns.lastText = p.(*event.AssistantText).Text
+					m.LastText, m.SetLastText = cut(ns.lastText), true
 				}
 			}
 		case event.KindPermissionRequested:
@@ -3172,6 +3178,15 @@ const lastTextMax = 16 << 10
 
 // cut is a last text as stored: at most lastTextMax bytes, cut at a rune boundary.
 func cut(s string) string { return apitypes.CutBytes(s, lastTextMax) }
+
+// turnPromptMax bounds a session's stored turn_prompt.
+const turnPromptMax = 300
+
+// turnPrompt is a message's text as stored in turn_prompt: on one line, whitespace runs collapsed to a space, at most
+// turnPromptMax bytes, cut at a rune boundary.
+func turnPrompt(text string) string {
+	return apitypes.CutBytes(strings.Join(strings.Fields(text), " "), turnPromptMax)
+}
 
 // turnLogWait bounds a read of the open turn from the log (turnText, a plan report).
 const turnLogWait = 10 * time.Second

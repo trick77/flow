@@ -700,3 +700,78 @@ func TestMirror_lastText(t *testing.T) {
 		t.Errorf("long text stored with %d bytes", len(got))
 	}
 }
+
+// The row follows the open turn's latest text before the turn ends, never a subagent's; the next turn clears it.
+func TestMirror_lastTextMidTurn(t *testing.T) {
+	r, _, _ := noteRig(t)
+	sub := text(t, 4, "a subagent's report")
+	sub.ParentTool = "tool-1"
+	for _, step := range []struct {
+		ev   event.Event
+		want string
+	}{
+		{turnStarted(t, 1), ""},
+		{text(t, 2, "looking"), "looking"},
+		{text(t, 3, "found it"), "found it"},
+		{sub, "found it"},
+		{turnEnded(t, 5, event.TurnOutcomeCompleted), "found it"},
+		{turnStarted(t, 6), ""},
+		{text(t, 7, "again"), "again"},
+	} {
+		// A fresh follower per event: at the turn's end it knows no text of the turn and keeps the row's.
+		r.svc.mirror(t.Context(), scripted{API: r.sb.api, evs: []event.Event{step.ev}}, row(t, r, "s1"),
+			map[string]bool{}, map[string]toolInfo{})
+		if got := row(t, r, "s1").LastText; got != step.want {
+			t.Errorf("after seq %d (%s): last_text %q, want %q", step.ev.Seq, step.ev.Kind, got, step.want)
+		}
+	}
+}
+
+// The message that starts a turn is the row's turn_prompt, collapsed and cut, whoever sent it; it outlives the turn's
+// end, and the next message replaces it.
+func TestMirror_turnPrompt(t *testing.T) {
+	r, _, _ := noteRig(t)
+	mirror := func(evs ...event.Event) string {
+		t.Helper()
+		r.svc.mirror(t.Context(), scripted{API: r.sb.api, evs: evs}, row(t, r, "s1"), map[string]bool{},
+			map[string]toolInfo{})
+		return row(t, r, "s1").TurnPrompt
+	}
+	user := func(seq int64, origin event.MessageOrigin, s string) event.Event {
+		return ev(t, seq, 0, event.KindMessageUser, event.UserMessage{MessageID: "m", Text: s, Origin: origin})
+	}
+	if got := row(t, r, "s1").TurnPrompt; got != "" {
+		t.Errorf("before the first message: %q", got)
+	}
+	got := mirror(user(1, event.MessageOriginUser, "fix\n\n  the "+strings.Repeat("x", turnPromptMax)), turnStarted(t, 2))
+	if want := "fix the " + strings.Repeat("x", turnPromptMax-len("fix the ")); got != want {
+		t.Errorf("first message: %q", got)
+	}
+	if got := mirror(user(3, event.MessageOriginParentSession, "and the docs"), turnStarted(t, 4),
+		turnEnded(t, 5, event.TurnOutcomeCompleted)); got != "and the docs" {
+		t.Errorf("a parent's message: %q", got)
+	}
+	if got := mirror(user(6, event.MessageOriginChildReport, "c1 is done")); got != "c1 is done" {
+		t.Errorf("a child's report: %q", got)
+	}
+}
+
+func TestTurnPrompt(t *testing.T) {
+	a := strings.Repeat("a", turnPromptMax-1)
+	for _, c := range []struct{ in, want string }{
+		{"", ""},
+		{" \n\t ", ""},
+		{"  one\r\n\n\ttwo   three \n", "one two three"},
+		{a + "b", a + "b"},
+		{a + "bc", a + "b"},
+		{a + "é", a}, // never half a rune
+		{strings.Repeat(" ", turnPromptMax) + "late", "late"},
+	} {
+		if got := turnPrompt(c.in); got != c.want {
+			t.Errorf("turnPrompt(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if turnPromptMax != 300 {
+		t.Errorf("turnPromptMax %d", turnPromptMax)
+	}
+}
