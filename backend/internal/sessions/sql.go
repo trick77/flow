@@ -684,9 +684,11 @@ func (s SQL) MarkSeen(ctx context.Context, id string, seq int64) error {
 // Archive implements Store. A row without a recap has no entries either: its cursor goes back to 0, so the stages
 // skipped as too short while it was live count in the final pass. Accepted: a stage the live pass skipped for an
 // input fault goes to the helper again and its failure ladder restarts; rare, and bounded by the same skip.
+// A child gets no recap: its final pass is closed at once, so nothing reads its log once that is dropped.
 func (s SQL) Archive(ctx context.Context, id string, cleanupPending bool) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET archived_at = ?, cleanup_pending = ?, recap_closed = 0,
-		recap_seq = CASE WHEN recap = '' THEN 0 ELSE recap_seq END WHERE id = ? AND archived_at IS NULL`,
+	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET archived_at = ?, cleanup_pending = ?,
+		recap_closed = (parent_id IS NOT NULL), recap_seq = CASE WHEN recap = '' THEN 0 ELSE recap_seq END
+		WHERE id = ? AND archived_at IS NULL`,
 		store.Format(time.Now()), cleanupPending, id)
 	return affected(res, err, "session "+id)
 }
@@ -711,7 +713,7 @@ func (s SQL) CleanupAgain(ctx context.Context, id string) error {
 }
 
 // LogsDue implements Store, longest archived first. A live session is never due: its log is the session. A child's
-// final recap pass counts as closed: RecapDue never lists it, so nothing would close it.
+// final recap pass counts as closed whatever its row says: RecapDue never lists it, so nothing would close it.
 func (s SQL) LogsDue(ctx context.Context, limit int) ([]Session, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
 		WHERE archived_at IS NOT NULL AND cleanup_pending = 0 AND log_dropped = 0

@@ -654,7 +654,8 @@ func TestWorksIn_noRepos(t *testing.T) {
 }
 
 // A session without a repository is none that works in another: not the orchestrator itself, not one started by
-// another kind of session without a repository, not one beside an orchestrator, whose archive leaves it alone.
+// another kind of session without a repository, not one beside an orchestrator, whose archive leaves it alone. A
+// started one still goes with the session that started it.
 func TestScratch_isNoWorksIn(t *testing.T) {
 	r, lead := emptyLead(t, "orchestrated-opencode")
 	beside := scratch(t, r, "m")
@@ -671,13 +672,19 @@ func TestScratch_isNoWorksIn(t *testing.T) {
 			t.Errorf("%s: spec %+v", name, sp)
 		}
 	}
-	for _, id := range []string{lead.ID, beside.ID} {
-		if err := r.svc.Archive(t.Context(), id); err != nil {
-			t.Fatal(err)
-		}
+	archived := func(id string) bool { return row(t, r, id).ArchivedAt != nil }
+	if err := r.svc.Archive(t.Context(), lead.ID); err != nil {
+		t.Fatal(err)
 	}
-	if row(t, r, std.ID).ArchivedAt != nil {
-		t.Error("archiving a standard session archived the one it started")
+	if archived(beside.ID) || archived(std.ID) || archived(sub.ID) {
+		t.Error("archiving an orchestrator archived one beside it")
+	}
+	if err := r.svc.Archive(t.Context(), beside.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !archived(std.ID) || archived(sub.ID) {
+		t.Errorf("after the standard session's archive: its started one archived %v, another's %v", archived(std.ID),
+			archived(sub.ID))
 	}
 }
 
@@ -739,9 +746,7 @@ func TestChildCreate_archivesFinishedWorkers(t *testing.T) {
 		// The place it held is free for the next case.
 		list, _ := r.svc.Store.Children(t.Context(), lead.ID)
 		for _, c := range list {
-			if err := r.svc.Archive(t.Context(), c.ID); err != nil {
-				t.Fatal(err)
-			}
+			archiveStarted(t, r, c.ID)
 		}
 	}
 }
@@ -751,9 +756,7 @@ func TestWorksIn_archivedWhileHeld(t *testing.T) {
 	r, lead := leadRig(t, "orchestrated-opencode")
 	c := worker(t, r, "c1", lead)
 	r.svc.holdReports([]string{c.ID})
-	if err := r.svc.Archive(t.Context(), c.ID); err != nil {
-		t.Fatal(err)
-	}
+	archiveStarted(t, r, c.ID)
 	r.svc.releaseReports(t.Context(), []string{c.ID}, map[string]int64{c.ID: 3})
 	noHolds(t, r)
 	if list, err := r.svc.Store.Unreported(t.Context()); err != nil || len(list) != 0 {

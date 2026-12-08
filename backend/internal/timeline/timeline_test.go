@@ -874,7 +874,7 @@ func TestChild_refusesOwnerText(t *testing.T) {
 func TestWorksIn_archived(t *testing.T) {
 	r := newRig(t)
 	base := "/s/" + r.worker(t, "w", "")
-	if err := r.api.Sessions.Archive(t.Context(), "w"); err != nil {
+	if err := r.api.Sessions.Store.Archive(t.Context(), "w", false); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []struct{ method, path, body string }{

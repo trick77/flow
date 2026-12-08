@@ -31,6 +31,21 @@ func updatesOf(updates <-chan apitypes.AppEvent, id string) []apitypes.SessionSu
 	}
 }
 
+// A mark left on a child's row does not show: its summary says seen.
+func TestSummary_childNeverUnseen(t *testing.T) {
+	r := newRig(t)
+	par, id := newSession(t, r), newSession(t, r)
+	childOf(t, r, par, id)
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET unseen = 1`); err != nil {
+		t.Fatal(err)
+	}
+	for s, want := range map[string]bool{par: true, id: false} {
+		if sum, err := r.svc.Summary(t.Context(), row(t, r, s)); err != nil || sum.Unseen != want {
+			t.Errorf("unseen %v, %v, want %v", sum.Unseen, err, want)
+		}
+	}
+}
+
 // childOf makes session id a child of parent.
 func childOf(t *testing.T, r *rig, parent, id string) {
 	t.Helper()
@@ -300,9 +315,7 @@ func TestListSessions_archivedAndFlags(t *testing.T) {
 	kept, pinned, gone := newSession(t, r), newSession(t, r), newSession(t, r)
 	child := newSession(t, r)
 	childOf(t, r, kept, child)
-	if err := r.svc.Archive(t.Context(), child); err != nil {
-		t.Fatal(err)
-	}
+	archiveStarted(t, r, child)
 	if w := patch(t, r, kept, `{"settled":true}`); w.Code != http.StatusOK {
 		t.Fatalf("settle: %d %s", w.Code, w.Body)
 	}

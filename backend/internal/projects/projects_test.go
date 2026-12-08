@@ -1136,6 +1136,44 @@ func TestAPI_RemoveProjectRepo_only(t *testing.T) {
 	}
 }
 
+// The archived sessions a deleted one started go along, without a worktree row too, and are counted before; a live one
+// and one of a session that stays do not.
+func TestSQL_RemoveRepo_started(t *testing.T) {
+	_, s, _, _ := removeRepoAPI(t)
+	ctx := t.Context()
+	addSession(t, s, "main", "p1", "r2", true)
+	addSession(t, s, "stays", "p1", "r1", true)
+	for id, c := range map[string]struct {
+		parent   string
+		archived any
+	}{"child": {"main", "2026-11-27T10:00:00.000Z"}, "live": {"main", nil},
+		"other": {"stays", "2026-11-27T10:00:00.000Z"}} {
+		addSession(t, s, id, "p1", "r1", false)
+		if _, err := s.DB.ExecContext(ctx, `DELETE FROM session_worktrees WHERE session_id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.ExecContext(ctx, `UPDATE sessions SET parent_id = ?, archived_at = ? WHERE id = ?`, c.parent,
+			c.archived, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.ArchivedSessions(ctx, "p1"); err != nil || n["r2"] != 2 || n["r1"] != 2 {
+		t.Errorf("ArchivedSessions = %v, %v", n, err)
+	}
+	if ids, err := s.RemoveRepo(ctx, "p1", "r2"); err != nil || strings.Join(ids, ",") != "child,main" {
+		t.Fatalf("RemoveRepo = %v, %v", ids, err)
+	}
+	if list, err := s.RepoCleanups(ctx); err != nil || len(list) != 1 ||
+		strings.Join(list[0].SessionIDs, ",") != "child,main" {
+		t.Errorf("RepoCleanups = %+v, %v", list, err)
+	}
+	var left string
+	if err := s.DB.QueryRowContext(ctx, `SELECT group_concat(id, ',') FROM (SELECT id FROM sessions ORDER BY id)`).Scan(
+		&left); err != nil || left != "live,other,stays" {
+		t.Errorf("left %s, %v", left, err)
+	}
+}
+
 // The store removes a project's only repository with its archived sessions, refuses it while a session uses it, and
 // takes a repository into the emptied project again.
 func TestSQL_RemoveRepo_only(t *testing.T) {

@@ -560,15 +560,13 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	} else if !errors.Is(err, ErrNotFound) {
 		return flowdproto.ChildInfo{}, err
 	}
+	// Read again: an archive of the caller may have held the lock (archive), and it took along what the caller started.
+	caller, err := s.childCaller(ctx, caller.ID)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
 	table := s.providers()
 	inWorktree := in.Role != "" || table.implementsInSessions(caller)
-	if inWorktree {
-		// An archive of the caller may have held the lock (archive): nothing may start in worktrees it removed.
-		var err error
-		if caller, err = s.childCaller(ctx, caller.ID); err != nil {
-			return flowdproto.ChildInfo{}, err
-		}
-	}
 	comp, orchestrates := table.rowComposition(caller)
 	if in.Role != "" {
 		if !orchestrates {
@@ -1304,7 +1302,7 @@ func (s *Service) childEnd(ctx context.Context, caller Session, in flowdproto.Ch
 // checks before the stop: a session with work to lose goes on working. stopped: it failed with the host stopped, be it
 // for work that appeared after that check or any other failure; err says so to the agent.
 func (s *Service) endUnlessLoss(ctx context.Context, id string) (stopped bool, err error) {
-	check, err := s.CheckArchive(ctx, id)
+	check, err := s.checkLoss(ctx, id, nil)
 	if err != nil {
 		return false, err
 	}
@@ -1389,7 +1387,7 @@ func (s *Service) childWait(ctx context.Context, caller Session, in flowdproto.C
 	}, nil
 }
 
-// holdReports counts a child.wait's hold on each named session.
+// holdReports counts a hold on each named session's report (waitHolds); releaseReports ends it.
 func (s *Service) holdReports(ids []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1401,12 +1399,12 @@ func (s *Service) holdReports(ids []string) {
 	}
 }
 
-// releaseReports marks each session of seen reported up to its seq, then drops the wait's holds on ids and wakes
+// releaseReports marks each session of seen reported up to its seq, then drops the caller's holds on ids and wakes
 // the reports: one held goes out now. A failed mark is logged; the report then tells the state once more.
 func (s *Service) releaseReports(ctx context.Context, ids []string, seen map[string]int64) {
 	for id, seq := range seen {
 		if err := s.Store.MarkReported(context.WithoutCancel(ctx), id, seq); err != nil {
-			s.Log.Warn("control: marking a session told by a wait", "session", id, "err", err)
+			s.Log.Warn("marking a session told", "session", id, "err", err)
 		}
 	}
 	s.mu.Lock()

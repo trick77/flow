@@ -457,7 +457,10 @@ export interface ProjectRepo {
   id: string;
   fullName: string;
   defaultBranch: string;
-  /** Archived sessions with a worktree of it: a removal deletes them. Absent when none. */
+  /**
+   * Archived sessions with a worktree of it and the archived ones those started: a removal deletes them.
+   * Absent when none.
+   */
   archivedSessions?: number;
 }
 
