@@ -60,6 +60,8 @@ type StartSpec struct {
 	Version string `json:"version,omitempty"`
 	// PriorCostUSD is sent on a resume only: the SDK's cumulative total continues from the session's earlier cost.
 	PriorCostUSD *float64 `json:"priorCostUsd,omitempty"`
+	// PriorModelUsage likewise, for the SDK's cumulative usage per model; absent when it is not known.
+	PriorModelUsage []event.ModelUsage `json:"priorModelUsage,omitempty"`
 	// AttachmentsDir is where a message's attachments are, one file per attachment id (Session.AttachmentsDir).
 	AttachmentsDir string `json:"attachmentsDir,omitempty"`
 }
@@ -189,6 +191,7 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	if st.Resume {
 		c := st.PriorCostUSD // rounded by the host
 		spec.PriorCostUSD = &c
+		spec.PriorModelUsage = st.PriorModelUsage
 	}
 	return spec
 }

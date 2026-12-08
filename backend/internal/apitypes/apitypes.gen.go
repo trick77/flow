@@ -1158,9 +1158,9 @@ type UsageTurn struct {
 	// The credential the turn ran on: subscription_token, subscription_login, api_key or provider_key.
 	CredentialMode string `json:"credentialMode"`
 	// The turn's tokens, per kind the larger of the per-model sum and the turn's own figure. The figure is
-	// approximate: a turn without per-model rows (the first after a resume, an interrupted one) counts without its
-	// subagents, and after a turn that ended without model usage the next turn's rows count that turn's main-loop
-	// tokens again.
+	// approximate: a turn without per-model rows (the first after a resume when no baseline was known or it did not
+	// fit, an interrupted one) counts without its subagents, and after a turn that ended without model usage the
+	// next turn's rows count that turn's main-loop tokens again.
 	Usage TokenUsage `json:"usage"`
 	// The cost the provider reported for the turn. Absent: none reported, not zero.
 	CostUSD *float64 `json:"costUsd,omitempty"`
@@ -1226,9 +1226,9 @@ type UsageTotals struct {
 	// The turns' durations added up.
 	DurationMs int64 `json:"durationMs"`
 	// The turns' tokens added up, of each turn per kind the larger of the per-model sum and the turn's own figure.
-	// The figure is approximate: a turn without per-model rows (the first after a resume, an interrupted one) counts
-	// without its subagents, and after a turn that ended without model usage the next turn's rows count that turn's
-	// main-loop tokens again.
+	// The figure is approximate: a turn without per-model rows (the first after a resume when no baseline was known
+	// or it did not fit, an interrupted one) counts without its subagents, and after a turn that ended without model
+	// usage the next turn's rows count that turn's main-loop tokens again.
 	Usage TokenUsage `json:"usage"`
 	// The sum of the costs the provider reported. Absent: none reported, not zero.
 	CostUSD *float64 `json:"costUsd,omitempty"`

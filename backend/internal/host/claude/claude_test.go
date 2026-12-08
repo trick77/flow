@@ -1137,6 +1137,38 @@ func TestStartLine_attachmentsDir(t *testing.T) {
 	}
 }
 
+// The earlier usage per model goes out on a resume only; unknown, it is left out.
+func TestStartLine_priorModelUsage(t *testing.T) {
+	t.Parallel()
+	c := 0.5
+	for _, tc := range []struct {
+		st   adapterkit.AgentState
+		want string // "": no key
+	}{
+		{adapterkit.AgentState{Resume: true, PriorModelUsage: []event.ModelUsage{{Model: "m", InputTokens: 1,
+			OutputTokens: 2, CacheReadTokens: 3, CacheWriteTokens: 4, CostUSD: &c}}},
+			`[{"model":"m","inputTokens":1,"outputTokens":2,"cacheReadTokens":3,"cacheWriteTokens":4,"costUsd":0.5}]`},
+		{adapterkit.AgentState{Resume: true}, ""},
+		{adapterkit.AgentState{PriorModelUsage: []event.ModelUsage{{Model: "m"}}}, ""},
+	} {
+		line, err := claude.StartLine("s1", claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w"}, tc.st))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Data struct {
+				PriorModelUsage json.RawMessage `json:"priorModelUsage"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(line, &got); err != nil {
+			t.Fatal(err)
+		}
+		if string(got.Data.PriorModelUsage) != tc.want {
+			t.Errorf("priorModelUsage %s, want %s", got.Data.PriorModelUsage, tc.want)
+		}
+	}
+}
+
 // The flow MCP server's environment names the session and its project; a session without a project gets the
 // session's only. Tool list and note are the same either way.
 func TestStartSpec_mcpEnv(t *testing.T) {
@@ -1265,7 +1297,8 @@ func TestRealSidecar_acceptsTheStartLine(t *testing.T) {
 	env, _ := claude.Env([]string{"PATH=" + filepath.Dir(node) + ":/usr/bin:/bin"}, event.ClaudeAuthSubscriptionLogin)
 	spec := claude.NewStartSpec(claude.Session{ID: sid, Cwd: t.TempDir(), ClaudeExecutable: "/nonexistent/claude",
 		SettingsPath: layout.Settings, Version: "test", MCPCommand: "/nonexistent/flowd", MCPToken: "x"},
-		adapterkit.AgentState{Resume: true, PriorCostUSD: 1.25, Model: "m", Mode: event.PermissionModeAsk,
+		adapterkit.AgentState{Resume: true, PriorCostUSD: 1.25,
+			PriorModelUsage: []event.ModelUsage{{Model: "m", InputTokens: 1}}, Model: "m", Mode: event.PermissionModeAsk,
 			Worktrees: []event.WorktreeAdded{{Repo: "a/api", Branch: "flow/x", Path: "/nonexistent/x/api",
 				BaseRef: "origin/main"}}})
 	if !strings.HasPrefix(spec.AppendSystemPrompt, "The session's repositories") ||

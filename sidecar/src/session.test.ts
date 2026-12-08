@@ -2253,14 +2253,32 @@ describe("stdio loop against a stand-in SDK", () => {
     const sdk = fakeSDK([
       async (ctx) => {
         const u = await ctx.next();
-        ctx.emit(result(u, { total_cost_usd: 1.5 }));
+        ctx.emit(
+          result(u, {
+            total_cost_usd: 1.5,
+            modelUsage: {
+              opus: { inputTokens: 150, outputTokens: 30, costUSD: 1.5 },
+            },
+          }),
+        );
         await ctx.next();
       },
     ]);
     const h = harness(sdk.query);
-    h.start({ resume: true, priorCostUsd: 1.2 });
+    h.start({
+      resume: true,
+      priorCostUsd: 1.2,
+      priorModelUsage: [
+        { model: "opus", inputTokens: 100, outputTokens: 20, costUsd: 1.2 },
+      ],
+    });
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
-    expect((await h.kind("turn.ended")).data).toMatchObject({ costUsd: 0.3 });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      costUsd: 0.3,
+      models: [
+        { model: "opus", inputTokens: 50, outputTokens: 10, costUsd: 0.3 },
+      ],
+    });
     await h.close();
     expect(sdk.calls[0].options.resume).toBe(SID);
     expect(sdk.calls[0].options.sessionId).toBeUndefined();
@@ -2430,6 +2448,17 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(parseStartSpec({ ...data, ownerPrompt: 1 })).toBe("ownerPrompt");
     expect(typeof parseStartSpec({ ...data, effort: "xhigh" })).toBe("object");
     expect(parseStartSpec({ ...data, effort: "huge" })).toBe("effort");
+    const used = { model: "m", inputTokens: 1, outputTokens: 2 };
+    for (const ok of [[], [used], [{ ...used, costUsd: 0.1 }]]) {
+      expect(typeof parseStartSpec({ ...data, priorModelUsage: ok })).toBe(
+        "object",
+      );
+    }
+    for (const bad of [null, used, [null], [{ ...used, costUsd: "1" }]]) {
+      expect(parseStartSpec({ ...data, priorModelUsage: bad })).toBe(
+        "priorModelUsage",
+      );
+    }
   });
 
   it("[docs only] host.shutdown while a permission waits: the request is denied, the turn interrupted, the process ends", async () => {

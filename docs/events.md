@@ -211,12 +211,20 @@ not a free turn (the generator binds optional numbers as Go pointers for this). 
 
 `turn.ended.models` lists the turn's work per model, one entry per model (tokens as in `usage`, `costUsd` when
 reported). Claude: the growth of each `modelUsage` entry since the previous `result`. A session that was not resumed
-starts from an empty baseline; a resumed one starts with none, so it lists nothing until a result with a non-empty
-`modelUsage` has set the baseline, whatever `priorCostUsd` is; a first total below `priorCostUsd` is a restart (below)
-and lists that result's entries. Only a restart of the cost total counts every model
-from zero (the turn's `model` is then the model that worked, not one that happens to lie above its old value); a
-single counter that fell is not counted, its growth is 0 for the turn, and a model a result does not list keeps its
-baseline. A numeric `costUSD` is reported even at no growth, as `0`; a missing or non-numeric one leaves
+starts from an empty baseline. A resumed one, whose SDK process counts on from the session's lifetime totals (measured),
+starts from those totals as of the last result: every `turn.ended` whose result carried a `modelUsage` has the whole
+baseline after it as `modelTotals` (every model's, also one idle in the turn; not the turn's work), and the host passes
+the last one after the `provider_session` marker as `priorModelUsage` in the start spec. With none logged the session
+has no baseline and lists nothing until a result with a non-empty `modelUsage` has set it, whatever `priorCostUsd` is;
+that turn's `modelTotals` serve the next resume. The first `modelUsage` after a resume is checked against the passed
+baseline: it must list every model of the baseline, with no token count below the baseline's and no `costUSD` more than
+1e-6 below. Cumulative totals only grow, so anything else means the process counts from another point (that covers a
+`/clear` earlier in the session, whose effect on a resumed process's totals is not measured), and the session is treated
+as having no baseline. A first total below `priorCostUsd` is a restart (below) and lists that result's entries. A turn
+the host ended itself (`lost`, `adapter_exited`) has no cost and no models: its spend and usage land in the next
+reported turn, as for the cost. Only a restart of the cost total counts every model from zero (the turn's `model` is
+then the model that worked, not one that happens to lie above its old value). Otherwise a single counter that fell is
+not counted, its growth is 0 for the turn, and a model a result does not list keeps its baseline. A numeric `costUSD` is reported even at no growth, as `0`; a missing or non-numeric one leaves
 `costUsd` out. The entries can differ from `usage`, which the SDK reports per turn on its own. OpenCode: the steps'
 tokens and cost grouped by each step's model (the model of the `session.step.started` with the same
 `assistantMessageID`), and there the entries add up to `usage` and `costUsd`. A subagent's steps count into the turn
@@ -405,7 +413,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, in a session with a role also with the model and effort rewritten, and, only when the call's permission mode is `auto` or `plan`, the permission decision allow, for the launch only (in a session with a role a `fork` call is denied instead; below, "Subagents in the foreground") |
 | `permission.reply` allow_once / allow_always / deny | `{behavior:"allow"}` / allow + `updatedPermissions` = suggestions with `destination: "session"` (the UI's "Allow for this session"; the SDK's own destination, often `localSettings`, would write a settings file into the worktree) / `{behavior:"deny", message}`. For a request without suggestions (`canAlwaysAllow` false) the host remembers the exact request itself and passes allow_once on (docs/architecture.md, "Session allow list"); a later identical request is answered by the host, `permission.resolved {allow_always, remembered: true}` |
 | `system`/`status` `requesting` that names no `user_message_uuids`, after a `system/init` since the last `result`, on a CLI that stamps its frames, with no turn running | `turn.started {origin: provider}` draft, before any draft of that turn (below, "Turns Claude Code begins by itself") |
-| `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth; with no baseline, the first result after a resume, largest cumulative `costUSD`), `models` from each entry's growth, `provider` claude, `context` = the last reported value |
+| `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth; with no baseline, the first result after a resume whose `priorModelUsage` is absent or does not fit, largest cumulative `costUSD`), `models` from each entry's growth, `modelTotals` the cumulative entries themselves (both only when the result has a `modelUsage`), `provider` claude, `context` = the last reported value |
 | `assistant` (main thread, `message.usage`) | also `context.updated {tokens}` when the value changed; `tokens` = `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens` |
 | query's `getContextUsage()` | `limit` of `context.updated`: `autoCompactThreshold` while auto-compact is on, else `maxTokens`; asked beside the message pump after `init`, after a model change and after a compaction, never awaited by an event |
 | `assistant` content `tool_use` of a tool not in the list above | `tool.started` kind `other`, `name` and `input` as given |
@@ -510,7 +518,7 @@ no sentence depends on them. Codes in use:
 | `interrupt_failed` | warning | host (OpenCode adapter) | the stop call failed; the turn is still open, so the owner can stop again |
 | `reply_failed` | error | host (OpenCode adapter) | a reply could not be delivered to OpenCode after one retry; the agent may still wait, so the owner stops the turn (`requestId`) |
 | `message_may_not_have_run` | error | host (Claude and OpenCode adapters) | the agent process or the event stream went away during a turn; the message is never re-sent by itself (`messageId`) |
-| `provider_session` | info | host (Claude adapter) | the provider has the session (the first `system/init` of a turn): the marker resume and `priorCostUsd` are read from; readers show no row for it |
+| `provider_session` | info | host (Claude adapter) | the provider has the session (the first `system/init` of a turn): the marker resume, `priorCostUsd` and `priorModelUsage` are read from; readers show no row for it |
 
 ## OpenCode (V2 API) → Flow
 

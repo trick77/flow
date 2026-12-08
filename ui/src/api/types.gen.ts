@@ -951,9 +951,9 @@ export interface UsageTurn {
   credentialMode: string;
   /**
    * The turn's tokens, per kind the larger of the per-model sum and the turn's own figure. The figure is
-   * approximate: a turn without per-model rows (the first after a resume, an interrupted one) counts
-   * without its subagents, and after a turn that ended without model usage the next turn's rows count
-   * that turn's main-loop tokens again.
+   * approximate: a turn without per-model rows (the first after a resume when no baseline was known or
+   * it did not fit, an interrupted one) counts without its subagents, and after a turn that ended
+   * without model usage the next turn's rows count that turn's main-loop tokens again.
    */
   usage: TokenUsage;
   /** The cost the provider reported for the turn. Absent: none reported, not zero. */
@@ -1027,9 +1027,9 @@ export interface UsageTotals {
   durationMs: number;
   /**
    * The turns' tokens added up, of each turn per kind the larger of the per-model sum and the turn's own
-   * figure. The figure is approximate: a turn without per-model rows (the first after a resume, an
-   * interrupted one) counts without its subagents, and after a turn that ended without model usage the
-   * next turn's rows count that turn's main-loop tokens again.
+   * figure. The figure is approximate: a turn without per-model rows (the first after a resume when no
+   * baseline was known or it did not fit, an interrupted one) counts without its subagents, and after a
+   * turn that ended without model usage the next turn's rows count that turn's main-loop tokens again.
    */
   usage: TokenUsage;
   /** The sum of the costs the provider reported. Absent: none reported, not zero. */
