@@ -52,7 +52,13 @@ export function UserMessage({
           )}
         </div>
       )}
-      <div className="bubble">{item.text}</div>
+      {from !== null ? (
+        <div className="bubble answer report-body">
+          <Markdown text={item.text} />
+        </div>
+      ) : (
+        <div className="bubble">{item.text}</div>
+      )}
       {item.attachments && item.attachments.length > 0 && (
         <AttachmentThumbs
           // An echo's images are not uploaded yet: names only.
