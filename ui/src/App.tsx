@@ -45,7 +45,7 @@ import {
   type SessionPatch,
 } from "./sidebar";
 import { byActivity, isSettled } from "./sidebar/group";
-import { createScratch, unusedScratch } from "./sidebar/scratch";
+import { createScratch, isScratch, unusedScratch } from "./sidebar/scratch";
 import { OpenSession } from "./timeline/SessionLink";
 
 // The notice slot of a scratch project that could not be made.
@@ -759,6 +759,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                   session={selected}
                   sandbox={sandbox}
                   projectName={project?.name}
+                  projectScratch={project !== undefined && isScratch(project)}
                   catalog={catalog}
                   EventSource={EventSource}
                   onStatus={onStatus}

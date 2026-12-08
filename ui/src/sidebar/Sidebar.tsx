@@ -422,7 +422,9 @@ function SessionRow({
   const proj = (
     <span className="s-proj">
       <ProjectBadge project={project} name={name} />
-      <span>{name}</span>
+      <span className={project && isScratch(project) ? "kind-pill" : undefined}>
+        {name}
+      </span>
     </span>
   );
   const multiRepo = session.repos.length > 1;
@@ -700,7 +702,11 @@ function ProjectHead({
         >
           <Chevron open={open} />
           {project && <ProjectBadge project={project} />}
-          <span className="nm">{project?.name ?? t("otherProjects")}</span>
+          <span
+            className={project && isScratch(project) ? "nm kind-pill" : "nm"}
+          >
+            {project?.name ?? t("otherProjects")}
+          </span>
           <span
             className="n"
             title={t("sessionCount", { count, n: formatNumber(count) })}

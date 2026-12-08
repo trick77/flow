@@ -454,6 +454,30 @@ svg.i {
   border: 1px solid var(--color-accent);
   color: var(--color-accent-strong);
 }
+/* A scratch project's name where a session shows its project: the kind of
+   session, not a project's name. Sized by the text it stands in. */
+.kind-pill {
+  display: inline-block;
+  min-width: 0;
+  overflow: hidden;
+  /* 15px high at 9px text, 17px at 10.5px. The right side gets back the
+     letter spacing after the last letter; 1px below lifts the lowercase
+     letters to the middle. */
+  padding: 0 0.575em 1px 0.535em;
+  /* The text's baseline snaps to whole pixels: the margin makes the outer
+     height even, so the pill starts on a whole pixel in the even lines it
+     sits in, never 0.5px off. */
+  margin-bottom: 1px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 4px;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75em;
+  letter-spacing: 0.04em;
+  line-height: calc(4em / 3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .status {
   display: inline-flex;
   align-items: center;
