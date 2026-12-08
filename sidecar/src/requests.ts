@@ -37,8 +37,8 @@ function isSecretRequest(req: ToolRequest): boolean {
 }
 
 // NAME_RE mirrors nameRE of layout.ValidName (backend/internal/layout): the
-// server stores a secret only under such a name.
-const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+// server stores a secret only under such a name, and an attachment's id is one.
+export const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 
 export function validName(s: unknown): boolean {
   return typeof s === "string" && NAME_RE.test(s);

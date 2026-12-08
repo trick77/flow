@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,75 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/layout"
 )
+
+// TestSecretRequestFixture checks every case of contract/fixtures/secretrequest.jsonl against the Go rules; the
+// sidecar's suite checks the same lines against its own.
+func TestSecretRequestFixture(t *testing.T) {
+	data, err := os.ReadFile("../../../contract/fixtures/secretrequest.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(raw json.RawMessage, v any) {
+		t.Helper()
+		if err := json.Unmarshal(raw, v); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+	seen := map[string]int{}
+	for line := range bytes.Lines(data) {
+		var c struct {
+			Case, Fn     string
+			In, Out      json.RawMessage
+			PurposeTimes int
+		}
+		read(line, &c)
+		seen[c.Fn]++
+		switch c.Fn {
+		case "request":
+			input := c.In
+			if c.PurposeTimes > 0 {
+				var in map[string]string
+				read(c.In, &in)
+				in["purpose"] = strings.Repeat(in["purpose"], c.PurposeTimes)
+				if input, err = json.Marshal(in); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, want := "", "" // what the agent hears at once, "" when the owner is asked
+			read(c.Out, &want)
+			if _, _, ok := secretInput(input); !ok {
+				got = badSecretRequest
+			}
+			if got != want {
+				t.Errorf("%s: refused with %q, want %q", c.Case, got, want)
+			}
+		case "name":
+			var name string
+			var want bool
+			read(c.In, &name)
+			read(c.Out, &want)
+			if got := layout.ValidName(name); got != want {
+				t.Errorf("%s: ValidName(%q) = %t, want %t", c.Case, name, got, want)
+			}
+		case "declined":
+			var note, want string
+			read(c.In, &note)
+			read(c.Out, &want)
+			if got := secretRejection(note); got != want {
+				t.Errorf("%s: secretRejection(%q) = %q, want %q", c.Case, note, got, want)
+			}
+		default:
+			t.Fatalf("unknown fn %q", c.Fn)
+		}
+	}
+	for _, fn := range []string{"request", "name", "declined"} {
+		if seen[fn] == 0 {
+			t.Errorf("fixture carries no %s case", fn)
+		}
+	}
+}
 
 const requestFixture = "../../../contract/fixtures/opencode/request-turn.sse"
 

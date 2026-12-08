@@ -29,7 +29,7 @@ import type {
   TurnEnded,
   Usage,
 } from "./contract/events.gen.js";
-import { capJSON, cutHeadTail, cutThinking } from "./limits.js";
+import { capJSON, cutHeadTail, cutThinking, headBytes } from "./limits.js";
 import { fromSDKMode } from "./modes.js";
 import {
   hasStructuredResult,
@@ -234,7 +234,7 @@ const COST_TOLERANCE = 1e-6;
 export const TASK_PROGRESS_INTERVAL_MS = 2000;
 
 // PROGRESS_TEXT_MAX bounds the free text a task_progress pass-through keeps
-// (summary, last_tool_name), in UTF-16 code units.
+// (summary, last_tool_name), in code points: the host's adapterkit.MaxTaskText.
 const PROGRESS_TEXT_MAX = 500;
 
 // PROGRESS_FIELDS are the task_progress fields a pass-through keeps. The
@@ -253,11 +253,16 @@ const PROGRESS_FIELDS = [
   "session_id",
 ] as const;
 
+// clip is s cut to its first max code points, as the host's task table clips.
 function clip(s: string, max: number): string {
   if (s.length <= max) return s;
-  let end = max;
-  const c = s.charCodeAt(end - 1);
-  if (c >= 0xd800 && c <= 0xdbff) end--;
+  let n = 0;
+  let end = 0;
+  for (const ch of s) {
+    if (n === max) break;
+    n++;
+    end += ch.length;
+  }
   return s.slice(0, end);
 }
 
@@ -303,12 +308,23 @@ const NOTIFICATION_FIELDS = [
 ] as const;
 
 // NOTIFICATION_SUMMARY_MAX and NOTIFICATION_REASON_MAX bound a
-// task_notification pass-through's free text, in UTF-16 code units: a
+// task_notification pass-through's free text, in code points: a
 // subagent's summary can be its whole report, and an end past the size cap
 // is cut and unreadable, so its row would never end. The task table clips
-// a summary to the same 4000 (adapterkit MaxTaskSummary).
+// a summary to the same 4000 (adapterkit MaxTaskSummary), a task_updated's
+// error too, which becomes the summary.
 const NOTIFICATION_SUMMARY_MAX = 4000;
 const NOTIFICATION_REASON_MAX = 500;
+
+// clipSummary clips a summary. 4000 characters of four bytes would pass the
+// size cap with the other fields, so the bytes are bounded too, at three per
+// character.
+function clipSummary(s: string): string {
+  return headBytes(
+    clip(s, NOTIFICATION_SUMMARY_MAX),
+    3 * NOTIFICATION_SUMMARY_MAX,
+  );
+}
 
 // compactNotification is what a task_notification pass-through carries.
 export function compactNotification(
@@ -320,7 +336,7 @@ export function compactNotification(
     if (src[k] !== undefined) out[k] = src[k];
   }
   if (typeof out.summary === "string") {
-    out.summary = clip(out.summary, NOTIFICATION_SUMMARY_MAX);
+    out.summary = clipSummary(out.summary);
   }
   if (typeof out.reason === "string") {
     out.reason = clip(out.reason, NOTIFICATION_REASON_MAX);
@@ -390,10 +406,9 @@ export function compactUpdated(
     for (const k of UPDATED_PATCH_FIELDS) {
       if (ps[k] !== undefined) patch[k] = ps[k];
     }
-    for (const k of ["description", "error"] as const) {
-      const v = ps[k];
-      if (typeof v === "string") patch[k] = clip(v, PROGRESS_TEXT_MAX);
-    }
+    if (typeof ps.description === "string")
+      patch.description = clip(ps.description, PROGRESS_TEXT_MAX);
+    if (typeof ps.error === "string") patch.error = clipSummary(ps.error);
     out.patch = patch;
   }
   return out;

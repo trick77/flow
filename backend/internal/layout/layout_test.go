@@ -1,6 +1,8 @@
 package layout
 
 import (
+	"bytes"
+	"encoding/json"
 	"io/fs"
 	"math"
 	"os"
@@ -10,6 +12,39 @@ import (
 	"syscall"
 	"testing"
 )
+
+// ValidName takes the attachment ids contract/fixtures/attachments.jsonl calls valid, and no other; the sidecar's suite
+// checks the same lines against its own rule.
+func TestValidName_attachmentFixture(t *testing.T) {
+	data, err := os.ReadFile("../../../contract/fixtures/attachments.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := 0
+	for line := range bytes.Lines(data) {
+		var c struct {
+			Case, Fn, In string
+			Out          json.RawMessage
+		}
+		if err := json.Unmarshal(line, &c); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		if c.Fn != "id" {
+			continue
+		}
+		ids++
+		var want bool
+		if err := json.Unmarshal(c.Out, &want); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		if got := ValidName(c.In); got != want {
+			t.Errorf("%s: ValidName(%q) = %t, want %t", c.Case, c.In, got, want)
+		}
+	}
+	if ids == 0 {
+		t.Error("fixture carries no id case")
+	}
+}
 
 func TestPaths(t *testing.T) {
 	id := "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d"

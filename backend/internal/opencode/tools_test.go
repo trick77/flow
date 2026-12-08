@@ -1,11 +1,58 @@
 package opencode
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
 )
+
+// repeated is a text of contract/fixtures/agenttype.jsonl: [text, how often it stands].
+type repeated string
+
+func (r *repeated) UnmarshalJSON(b []byte) error {
+	var text string
+	var n int
+	if err := json.Unmarshal(b, &[]any{&text, &n}); err != nil {
+		return err
+	}
+	*r = repeated(strings.Repeat(text, n))
+	return nil
+}
+
+// TestAgentTypeFixture checks every case of contract/fixtures/agenttype.jsonl against the Go rule; the sidecar's suite
+// checks the same lines against its own.
+func TestAgentTypeFixture(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../../contract/fixtures/agenttype.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := 0
+	for line := range bytes.Lines(data) {
+		var c struct {
+			Case    string
+			In, Out repeated
+		}
+		if err := json.Unmarshal(line, &c); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		cases++
+		input, err := json.Marshal(map[string]string{"agent": string(c.In)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := subagentType(event.ToolKindSubagent, input); got != string(c.Out) {
+			t.Errorf("%s: subagentType = %q, want %q", c.Case, got, c.Out)
+		}
+	}
+	if cases == 0 {
+		t.Error("fixture carries no case")
+	}
+}
 
 // The table is the whole of OpenCode's names this build knows; anything else is "other", an MCP server's name
 // included (its prefix cannot be told from a tool's own here).

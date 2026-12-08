@@ -82,7 +82,8 @@ against targeted escapes.
   background tasks (the SDK lists them, stopping all means stopping each on the query); attachments (images go inline
   into the SDK's message, the command carries only ids); the size caps (the host drops a line over `MaxLine`, so it
   must fit before it is written). Rule: nothing both harnesses need lives only in the sidecar; it has a host-side home
-  or a Go twin held to it by a shared fixture (`limits.jsonl`, `pullrequest.jsonl`).
+  or a Go twin held to it by a shared fixture (`limits.jsonl`, `pullrequest.jsonl`, `agenttype.jsonl`,
+  `secretrequest.jsonl`, `attachments.jsonl`).
 - **Adapter boundary** (`host.Adapter`): sidecar-marked `Command`s in, `EventDraft`s out, `Send` never blocks, one
   `turn.ended` per `message.send` and one per turn it announced itself (`turn.started` draft, a turn the provider
   began; `docs/events.md`, "Envelope, ids, ordering"). The host writes `session.started` (from its spec, on the first start) and

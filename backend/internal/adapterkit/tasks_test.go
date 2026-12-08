@@ -1,6 +1,7 @@
 package adapterkit_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -336,6 +337,55 @@ func TestTasksClip(t *testing.T) {
 		}
 		if got := fmt.Sprintf("%s %s", d[0].ParentTool, d[0].Data); got != want[i] {
 			t.Errorf("draft %d:\n%s\nwant\n%s", i, got, want[i])
+		}
+	}
+}
+
+// taskData reads the payload of the one draft ds must be.
+func taskData(t *testing.T, ds []event.EventDraft, v any) {
+	t.Helper()
+	if len(ds) != 1 {
+		t.Fatalf("%d drafts, want 1", len(ds))
+	}
+	if err := json.Unmarshal(ds[0].Data, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkTaskText checks the clip of a task's title, name and activity.
+func checkTaskText(t *testing.T, in, want string) {
+	t.Helper()
+	var ts adapterkit.Tasks
+	var started event.TaskStarted
+	ds, _ := ts.Start(adapterkit.TaskStart{ID: "t", Kind: event.TaskKindWorkflow, Title: in, Name: in})
+	taskData(t, ds, &started)
+	var updated event.TaskUpdated
+	ds, _ = ts.Patch(adapterkit.TaskPatch{ID: "t", Activity: &event.TaskActivity{Tool: in, Text: in}})
+	taskData(t, ds, &updated)
+	if updated.Activity == nil {
+		t.Fatal("no activity")
+	}
+	for _, got := range []string{started.Title, started.Name, updated.Activity.Tool, updated.Activity.Text} {
+		if got != want {
+			t.Errorf("clipped to %q, want %q", got, want)
+		}
+	}
+}
+
+// checkTaskSummary checks the clip of a task's summary, in a patch and at the end.
+func checkTaskSummary(t *testing.T, in, want string) {
+	t.Helper()
+	var ts adapterkit.Tasks
+	ts.Start(adapterkit.TaskStart{ID: "t", Kind: event.TaskKindWorkflow})
+	var updated event.TaskUpdated
+	ds, _ := ts.Patch(adapterkit.TaskPatch{ID: "t", Summary: in})
+	taskData(t, ds, &updated)
+	var ended event.TaskEnded
+	ds, _ = ts.End(adapterkit.TaskEnd{ID: "t", Status: event.TaskEndStatusCompleted, Summary: in})
+	taskData(t, ds, &ended)
+	for _, got := range []string{updated.Summary, ended.Summary} {
+		if got != want {
+			t.Errorf("clipped to %q, want %q", got, want)
 		}
 	}
 }

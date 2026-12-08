@@ -4,8 +4,42 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { imageType, loadImages, MAX_IMAGE_BYTES } from "./attachments.js";
+import {
+  ATTACHMENT_ID,
+  imageType,
+  loadImages,
+  MAX_ATTACHMENTS,
+  MAX_IMAGE_BYTES,
+} from "./attachments.js";
 import type { Attachment } from "./contract/events.gen.js";
+import { fixtureLines } from "./testing/schema.js";
+
+type Case = { case: string } & (
+  | { fn: "limit"; in: string; out: number }
+  | { fn: "id"; in: string; out: boolean }
+);
+
+// One fixture for the sidecar, the host (backend/internal/flowdproto and
+// backend/internal/layout) and the browser (ui/src/composer/attachments.ts).
+describe("shared attachment fixture", () => {
+  const cases = fixtureLines<Case>("attachments.jsonl");
+
+  it("keeps the limits", () => {
+    const limits = Object.fromEntries(
+      cases.filter((c) => c.fn === "limit").map((c) => [c.in, c.out]),
+    );
+    expect(MAX_IMAGE_BYTES).toBe(limits.maxBytes);
+    expect(MAX_ATTACHMENTS).toBe(limits.maxCount);
+  });
+
+  it("keeps the ids", () => {
+    const ids = cases.filter((c) => c.fn === "id");
+    expect(ids.length).toBeGreaterThan(0);
+    for (const c of ids) {
+      expect(ATTACHMENT_ID.test(c.in), c.case).toBe(c.out);
+    }
+  });
+});
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
 const JPEG = [0xff, 0xd8, 0xff, 0xe0, 0, 0x10];

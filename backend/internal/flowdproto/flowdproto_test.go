@@ -1,10 +1,46 @@
 package flowdproto
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 )
+
+// The attachment limits are those of contract/fixtures/attachments.jsonl, which the sidecar's and the UI's suites read
+// too.
+func TestAttachmentLimitsFixture(t *testing.T) {
+	data, err := os.ReadFile("../../../contract/fixtures/attachments.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := map[string]int{"maxBytes": MaxAttachment, "maxCount": MaxAttachments, "maxTotalBytes": MaxAttachmentsTotal}
+	for line := range bytes.Lines(data) {
+		var c struct {
+			Fn, In string
+			Out    json.RawMessage
+		}
+		if err := json.Unmarshal(line, &c); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		if c.Fn != "limit" {
+			continue
+		}
+		var want int
+		if err := json.Unmarshal(c.Out, &want); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		if got, ok := limits[c.In]; !ok || got != want {
+			t.Errorf("%s = %d, known %t; want %d", c.In, got, ok, want)
+		}
+		delete(limits, c.In)
+	}
+	for name := range limits {
+		t.Errorf("fixture carries no limit %s", name)
+	}
+}
 
 func TestCompatible(t *testing.T) {
 	for _, c := range []struct {
