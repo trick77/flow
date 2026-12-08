@@ -280,7 +280,7 @@ button.picker:disabled:hover .prov-cc {
   }
   /* A picker measures its open menu with getBoundingClientRect to scroll
      the checked or active option into view (revealIn): a scaled menu would
-     scroll it 2% short. Its menu only fades. */
+     scroll it 4% short. Its menu only fades. */
   .pick-wrap .pop:not(.comp-actions-pop) {
     animation-name: scrim-in;
   }
