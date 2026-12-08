@@ -136,6 +136,13 @@ export function PlanCard({
       },
     );
   };
+  const sendFeedback = () => {
+    const text = feedback.trim();
+    reply({
+      decision: "rejected",
+      ...(text === "" ? {} : { feedback: text }),
+    });
+  };
   const options: PickerOption<PermissionMode>[] = offered.map((m) => ({
     value: m,
     label: t(modeKeys[m].label, { ns: "composer" }),
@@ -170,19 +177,25 @@ export function PlanCard({
             readOnly={sent}
             autoFocus
             onChange={(e) => setFeedback(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.repeat) return;
+              // Safari: the Enter confirming an IME candidate comes after
+              // compositionend, isComposing false, keyCode 229.
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+                return;
+              }
+              if (e.key !== "Enter" || e.shiftKey) return;
+              e.preventDefault();
+              // A bare rejection goes only through the button.
+              if (!sent && feedback.trim() !== "") sendFeedback();
+            }}
           />
           <div className="row-inline">
             <button
               className="btn primary"
               type="button"
               disabled={sent}
-              onClick={() => {
-                const text = feedback.trim();
-                reply({
-                  decision: "rejected",
-                  ...(text === "" ? {} : { feedback: text }),
-                });
-              }}
+              onClick={sendFeedback}
             >
               {t("sendFeedback")}
             </button>

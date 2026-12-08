@@ -183,6 +183,61 @@ describe("PlanCard", () => {
     expect(posted(fetchMock)).toEqual({ decision: "rejected" });
   });
 
+  const openFeedback = () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: en.timeline.keepPlanning }),
+    );
+    return screen.getByRole("textbox", { name: en.timeline.planFeedback });
+  };
+
+  it("sends the feedback on Enter", () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(<PlanCard item={item()} sessionId="s1" />);
+    const box = openFeedback();
+    fireEvent.change(box, { target: { value: " Smaller steps " } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(posted(fetchMock)).toEqual({
+      decision: "rejected",
+      feedback: "Smaller steps",
+    });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends no feedback on Shift+Enter or while composing", () => {
+    render(<PlanCard item={item()} sessionId="s1" />);
+    const box = openFeedback();
+    fireEvent.change(box, { target: { value: "Smaller steps" } });
+    fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+    // Safari's IME confirm: after compositionend, keyCode 229.
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing on a held Enter", () => {
+    // Enter on Keep planning mounts the autofocused box; the key's
+    // auto-repeat lands in it and must not reject the plan.
+    render(<PlanCard item={item()} sessionId="s1" />);
+    const box = openFeedback();
+    fireEvent.keyDown(box, { key: "Enter", repeat: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing on Enter in an empty box", () => {
+    render(<PlanCard item={item()} sessionId="s1" />);
+    const box = openFeedback();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(box).toHaveValue("");
+    fireEvent.change(box, { target: { value: "  " } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("says why a reply failed and lets it be sent again", async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ code: "not_implemented" }), {

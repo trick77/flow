@@ -1387,6 +1387,12 @@ svg.i {
 .q-other:focus-visible {
   border-color: var(--color-accent-strong);
 }
+/* Pending reply: read-only keeps the focus for a retry, looks like the
+   disabled options. */
+.q-other:read-only {
+  border-color: var(--color-border);
+  cursor: default;
+}
 
 /* plan card: the plan as Markdown, a little smaller than an answer */
 .plan-body {

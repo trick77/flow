@@ -120,6 +120,103 @@ describe("QuestionCard", () => {
     });
   });
 
+  const otherBox = (label: string) =>
+    screen.getByRole("textbox", {
+      name: `${label}: ${en.timeline.questionOther}`,
+    });
+
+  it("sends a free answer on Enter, once", () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(<QuestionCard item={item(one)} sessionId="s1" />);
+    const box = otherBox("Cache key");
+    fireEvent.change(box, { target: { value: " tree hash " } });
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+    // Safari's IME confirm: after compositionend, keyCode 229.
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      answers: [{ questionId: "q0", optionIds: [], text: "tree hash" }],
+    });
+    // Pending: a second Enter sends nothing more.
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing on Enter in an empty single question", () => {
+    render(<QuestionCard item={item(one)} sessionId="s1" />);
+    const box = otherBox("Cache key");
+    box.focus();
+    fireEvent.change(box, { target: { value: "  " } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(box).toHaveFocus();
+  });
+
+  it("moves on to the unanswered question on Enter, then sends", () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(<QuestionCard item={item(two)} sessionId="s1" />);
+    const first = otherBox("Cache key");
+    const second = otherBox("Which checks may it skip?");
+    first.focus();
+    fireEvent.change(first, { target: { value: "tree hash" } });
+    fireEvent.keyDown(first, { key: "Enter" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(second).toHaveFocus();
+    fireEvent.change(second, { target: { value: "lint" } });
+    fireEvent.keyDown(second, { key: "Enter" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      answers: [
+        { questionId: "q0", optionIds: [], text: "tree hash" },
+        { questionId: "q1", optionIds: [], text: "lint" },
+      ],
+    });
+  });
+
+  it("ignores a held Enter", () => {
+    // The key's auto-repeat bounced the focus between unanswered questions.
+    render(<QuestionCard item={item(two)} sessionId="s1" />);
+    const first = otherBox("Cache key");
+    first.focus();
+    fireEvent.change(first, { target: { value: "tree hash" } });
+    fireEvent.keyDown(first, { key: "Enter", repeat: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(first).toHaveFocus();
+  });
+
+  it("wraps around to an earlier unanswered question on Enter", () => {
+    render(<QuestionCard item={item(two)} sessionId="s1" />);
+    const first = otherBox("Cache key");
+    const second = otherBox("Which checks may it skip?");
+    second.focus();
+    fireEvent.change(second, { target: { value: "lint" } });
+    fireEvent.keyDown(second, { key: "Enter" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(first).toHaveFocus();
+  });
+
+  it("does nothing on Enter in a blank box", () => {
+    render(<QuestionCard item={item(two)} sessionId="s1" />);
+    const first = otherBox("Cache key");
+    const second = otherBox("Which checks may it skip?");
+    second.focus();
+    fireEvent.keyDown(second, { key: "Enter" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(second).toHaveFocus();
+    // Complete through picked options: a blank box still sends nothing.
+    fireEvent.click(screen.getByRole("radio", { name: /config hash/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Lint" }));
+    second.focus();
+    fireEvent.change(second, { target: { value: "  " } });
+    fireEvent.keyDown(second, { key: "Enter" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(second).toHaveFocus();
+    expect(first).not.toHaveFocus();
+  });
+
   it("gives each card's radio group its own name", () => {
     render(
       <>
@@ -168,6 +265,30 @@ describe("QuestionCard", () => {
     expect(
       screen.getByRole("button", { name: en.timeline.sendAnswer }),
     ).toBeEnabled();
+  });
+
+  it("keeps the free answer focused while pending, for another Enter", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: "not_implemented" }), {
+          status: 501,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(<QuestionCard item={item(one)} sessionId="s1" />);
+    const box = otherBox("Cache key");
+    box.focus();
+    fireEvent.change(box, { target: { value: "tree hash" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(box).toHaveAttribute("readonly");
+    expect(box).toBeEnabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      en.errors.not_implemented,
+    );
+    expect(box).toHaveFocus();
+    expect(box).not.toHaveAttribute("readonly");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("declines without an answer", async () => {
