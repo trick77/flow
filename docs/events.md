@@ -527,6 +527,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.tool.success` (`content`, `metadata`) | `tool.finished` ok, or error with `result.exitCode` when `metadata.exit` is non-zero |
 | `session.tool.failed` (`error.type`, `error.message`) | `tool.finished` denied when `error.type` is `permission.rejected`; interrupted when a stop cut the call off, as the calls a stop's end closes end: `error.type` `aborted`, or a shell call the interrupt killed, which opencode serve 2.4.2 sends (parent and child sessions alike) as `{"type":"tool.execution","message":"[no output; output file: /…/sh_….out]\n\nCommand interrupted by the user (shell ID: sh_…)."}` (matched on `Command interrupted by the user`); else error, also after a stop (one whose interrupt failed stopped nothing). The message list reads a tool part's error the same way |
 | `permission.asked` (`id`, `action`, `resources`, `save`, `source.id`) | `permission.requested`; reply `POST /api/session/{id}/permission/{requestID}/reply {decision: once\|always\|reject}` |
+| `permission.asked` with `action: flow_propose_plan` | `plan.proposed` (`requestId` = `id`, `plan` = `metadata.input.plan`, no `toolId`); `plan.reply` approved out of plan mode → the mode change, then `once`; rejected → `reject` with the feedback ("Plan mode" below) |
 | `form.created` with `metadata.kind = question` | `question.asked`; reply `POST /api/session/{id}/form/{formID}/reply {answer}`, withdraw `DELETE /api/session/{id}/form/{formID}` |
 | `todowrite` tool calls | `todo.updated` — opencode serve 2.4.1 has no such tool and no todo event, so this adapter does not produce it |
 | — | `schedule.updated`, `turn.started.trigger`: OpenCode has no scheduled prompts or wake-ups, so this adapter produces neither |
@@ -559,8 +560,9 @@ action when the frame names one it does not hold, with that call's `input` besid
 frame's `metadata.input` as `{name, purpose}` alone, never `canAlwaysAllow`, the value in no event;
 a frame whose input has no valid name or a purpose that is empty or over 1000 characters is not shown: the adapter rejects it at once on the frame's
 session, a child's included, with a note telling the agent to load the schema and call again;
-every mode's rules end with `{flow_request_secret, *, ask}`, without which OpenCode never asks for an MCP tool),
-anything else `other`. A request names every resource it covers: `command` and
+every mode's rules end with `{flow_request_secret, *, ask}`, without which OpenCode never asks for an MCP tool, then
+`{flow_propose_plan, *, ask}` in a session in plan mode and `deny` in every other mode, for a subagent and for an
+implementer), anything else `other`. `flow_propose_plan` is no permission request ("Plan mode" below). A request names every resource it covers: `command` and
 `path` carry all of them joined by `, ` (paths relative to the working directory), and for `web` and `other` the
 resources go into `command` the same way. `canAlwaysAllow` only when the frame carries `save` patterns, the rule
 OpenCode offers to remember; without one the host remembers by tool and input itself. The owner's answer is `once`,
@@ -623,9 +625,20 @@ logged. An interrupt keeps the turn open until the server's own end frame, the c
 passed; a step or execution the provider failed reports `notice {provider_error}` (`type` or `code`, `message`)
 before the `turn.ended`.
 
-Plan mode: agent `plan`; OpenCode has no plan-approval request, so `plan.proposed` is not produced for OpenCode
-sessions (the plan arrives as text), and a `plan.reply` has no effect. Plan allows subagents, since reading is part
-of planning, and denies file changes by rule instead: `{action: edit, resource: *, effect: deny}`. Measured against
+Plan mode: agent `plan`. OpenCode has no plan-approval request of its own; the card comes from the flow tool
+`propose_plan {plan}`, whose ask rule turns the call into a permission prompt that carries the plan, so there is a
+card only when the model calls it. The instruction entry `flow-plan` tells it to, in plan mode while the flow tool
+server is registered; a plan written as text stays text. The call arrives inside OpenCode's `execute` tool: the card
+stands alone, and the `execute` row above it repeats the plan as code. An approval with another mode changes the mode
+first, as a `settings.set` does, then answers `once`, and the agent goes on in the same turn; one that
+leaves plan mode in force (no mode, or `plan`) rejects the call with "approved, do not implement it, end your turn",
+since the tool's result would say to implement. An approval of a plan the adapter no longer holds still changes the
+mode, as the host logged it. A mode change that fails rejects the call ("propose the plan again") and reports
+`notice {mode_change_failed}` with the `session.settings` in force. A plan sent back is a `reject` with the owner's
+feedback, and the turn goes on; one the host could not show is a `reject` that says so. The host writes `plan.resolved`; the adapter only an `expired` one, for a prompt
+something else settled. Rejected at once, with a message and no event: a call without a plan, one while Flow's mode is no longer plan (a host died between the logged approval and the mode change: the adapter brings the session to that mode and says so), a
+subagent's, one whose id the owner already answered (the stored answer goes out again), one with no turn open, and one found pending after a stream break before the host's first message, since
+an earlier host may have shown it and its log expired it. Plan allows subagents, since reading is part of planning, and denies file changes by rule instead: `{action: edit, resource: *, effect: deny}`. Measured against
 opencode serve 2.4.2: the rule removes the tools `edit` and `write` from the plan agent and from its child (agent
 `general`); the child keeps `read`, `glob`, `grep`, `shell`, `webfetch` and `websearch`, and read a file and ran a
 shell command. Without the rule the plan agent has `edit` and `write`, but `write` failed even inside its plan

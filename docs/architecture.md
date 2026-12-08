@@ -334,10 +334,11 @@ against targeted escapes.
   OpenCode:
   plan→agent `plan` without ask rules (the agent decides) and one deny, `edit` on `*`, which takes `edit` and `write`
   from the plan agent and from its subagents (measured, opencode serve 2.4.2; the shell stays, so plan is not
-  read-only for a subagent's shell, `docs/events.md`, "Plan mode"), every other mode the session's agent (`build` when none)
+  read-only for a subagent's shell, `docs/events.md`, "Plan mode"), its plan card from the flow tool `propose_plan`,
+  which asks in plan mode and is denied in every other, every other mode the session's agent (`build` when none)
   with rules per mode on session create and on every change: ask→`shell`/`edit` ask, accept_edits→`shell` ask,
   full_access→no ask rules, auto→no rules either: OpenCode's default policy allows everything, so auto is OpenCode's
-  `build` agent as shipped; no classifier, nothing asks, the sandbox is the boundary. Claude's auto keeps its
+  `build` agent as shipped; no classifier, nothing but a secret asks, the sandbox is the boundary. Claude's auto keeps its
   classifier, so the same label asks for risky actions on Claude and never on OpenCode. OpenCode's subagent tool is not
   denied in any mode, plan included: a child session inherits the parent's rules, and the adapter carries a subagent's
   background run in a turn the provider starts (`docs/events.md`, "Subagents"). OpenCode's default policy allows
@@ -808,7 +809,8 @@ against targeted escapes.
 ### 6. Flow tool server
 
 - **Decision.** One MCP stdio server, `flowd mcp` (`internal/mcp`: newline-delimited JSON-RPC on stdin/stdout, a
-  tool table), configured identically for every session (stable tool list). Why stdio: it survives flowd restarts
+  tool table), configured identically for every session of a provider (stable tool list: eight tools, a ninth,
+  `propose_plan`, under OpenCode only). Why stdio: it survives flowd restarts
   (a tool that needs flowd reconnects to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in
   flowd (a flowd restart breaks the MCP session). The house `toolkit/mcpserver` is not used: it serves HTTP only,
   with a short tool timeout; the stdio subset is served in-house. A `tools/call` runs in its own goroutine, so a call
@@ -819,7 +821,8 @@ against targeted escapes.
 - **Caller.** Each adapter puts `BACKEND_SESSION_ID` (the Flow session), `BACKEND_PROJECT_ID` (its project,
   `SessionSpec.projectId`) and `BACKEND_MCP_TOKEN` (the session's token, when the host has one) into the server's own
   process environment (Claude: the start spec's `env`; OpenCode: the registration's `environment`), never the
-  session's; `flowd mcp` reads these three once at start. Under OpenCode a subagent's call reaches its parent's
+  session's; `flowd mcp` reads these three once at start, and `BACKEND_MCP_PLAN`, set for OpenCode sessions only, which
+  offers `propose_plan`. Under OpenCode a subagent's call reaches its parent's
   process, so they name the parent session.
 - **`list_projects`**: returns the projects of `/run/flow/projects.json` (see 5), read fresh on
   every call, with `current` set on exactly the project `BACKEND_PROJECT_ID` names (none without it), whatever the
@@ -845,6 +848,11 @@ against targeted escapes.
   SDK warns there that `canUseTool` is not invoked for ordinary calls. OpenCode: a permission rule the adapter sets.
   A call without a valid name or with a purpose that is empty or over 1000 characters is refused at once. Both agents'
   notes tell the model never to ask for a secret in chat.
+- **`propose_plan`** (`plan`; OpenCode only, Claude has `ExitPlanMode`): the tool asks nobody. The adapter's rule makes
+  the call a permission prompt in plan mode, shown to the owner as the plan card; an approval that leaves plan
+  mode lets the call run, so its result only tells the agent to go on; one that keeps the session in plan rejects it
+  with that news, and a plan sent back rejects it with the owner's feedback
+  (`docs/events.md`, "Plan mode").
 - **`preview`** (`port` 1-65535 and/or `paths`, absolute or relative to the session's `cwd`, else `dir`): the owner
   cannot reach the sandbox's loopback, so an agent that says "open localhost:5173" hands out a dead link. The tool
   answers one line per item, `<port>: <origin>` and `<path>: <port-0 origin>/<worktree dir name>/<path in it>`, for a
@@ -880,7 +888,8 @@ against targeted escapes.
   registration belongs to one directory, a repeated one does not restart the process, a restarted serve has
   forgotten it (hence every connect); `DELETE` on the same path answers 204, 404 when there is none. One not in
   place is tried again before every turn. The model is told through a session instruction entry (`flow-tools`),
-  set only while the server is registered and removed otherwise (an older opencode answers 404: no hint). An idle
+  set only while the server is registered and removed otherwise (an older opencode answers 404: no hint). A second
+  entry (`flow-plan`) tells it to call `propose_plan`, set only while the session is also in plan mode. An idle
   session's host end removes the registration (best effort), which ends that directory's `flowd mcp`; one that ends
   with a turn still open keeps it, so a call in flight keeps its process. The next start registers again. An
   implementer session registers none ("Implementer sessions" below).

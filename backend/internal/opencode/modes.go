@@ -25,14 +25,23 @@ func agentFor(mode event.PermissionMode, agent string) string {
 // serve 2.4.2: a parent's `shell: ask` made the child ask), so no rule needs a copy for the child, and plan's edit deny
 // holds for a child of plan as well (planRules). A child keeps what it inherited at its creation, so a mode change sends its rules
 // to every running child too, and a change to plan stops the running children instead (modeToChildren). Every list
-// ends with the secret ask rule (withSecretAsk), the empty ones of auto and full access included: every caller that
-// sends rules, to the session or to a child, takes them from here, or for an implementer from implementerRulesFor
-// (run.rules).
+// ends with the rules of the flow tools (withSecretAsk, withPlanRule), the empty ones of auto and full access included:
+// every caller that sends rules takes them from here, for a child from childRulesFor, or for an implementer from
+// implementerRulesFor (run.rules, run.childRules).
 func rulesFor(mode event.PermissionMode) []Rule {
-	return withSecretAsk(modeRules(mode))
+	effect := "deny"
+	if mode == event.PermissionModePlan {
+		effect = "ask"
+	}
+	return withPlanRule(withSecretAsk(modeRules(mode)), effect)
 }
 
-// modeRules are a mode's own rules, before the secret ask rule.
+// childRulesFor is rulesFor for a subagent's session: only the session itself proposes a plan.
+func childRulesFor(mode event.PermissionMode) []Rule {
+	return withPlanRule(withSecretAsk(modeRules(mode)), "deny")
+}
+
+// modeRules are a mode's own rules, before the rules of the flow tools.
 func modeRules(mode event.PermissionMode) []Rule {
 	rules := []Rule{}
 	switch mode {
@@ -63,9 +72,9 @@ func planRules() []Rule {
 }
 
 // implementerRulesFor is rulesFor for an implementer (Config.Implementer): the git denies follow the mode's rules, so
-// they win over a mode's shell ask.
+// they win over a mode's shell ask. It proposes no plan in any mode: it has no flow tool server.
 func implementerRulesFor(mode event.PermissionMode) []Rule {
-	return withSecretAsk(append(modeRules(mode), implementerDenies()...))
+	return withPlanRule(withSecretAsk(append(modeRules(mode), implementerDenies()...)), "deny")
 }
 
 // implementerGit are the git commands that would move or wipe the worktree an implementer shares.
@@ -108,10 +117,23 @@ const secretAction = mcpName + "_" + secretToolName
 // withSecretAsk appends the rule that makes every request_secret call ask the owner, in every mode. Measured on
 // opencode 2.4.4: with no rule an MCP tool call is not asked at all; the rule {flow_request_secret, *, ask} makes it
 // ask, alone and after a plan rule such as {edit, *, deny}; a subagent's call is asked as well, in the child's session
-// (which inherits the rules). Of two matching rules the later one wins, so the rule goes last; only "alone" and "after
-// a plan rule" were measured.
+// (which inherits the rules). Of two matching rules the later one wins, so the rule follows the mode's own; only
+// "alone" and "after a plan rule" were measured.
 func withSecretAsk(rules []Rule) []Rule {
 	return append(rules, ask(secretAction))
+}
+
+// planToolName is the flow tool server's tool that hands the owner a plan to approve. It must match the tool's
+// name in package mcp.
+const planToolName = "propose_plan"
+
+// planAction is OpenCode's permission action for a call of propose_plan (see secretAction).
+const planAction = mcpName + "_" + planToolName
+
+// withPlanRule appends the rule for propose_plan: "ask" where a plan can be proposed, since the prompt the rule raises
+// is how the plan reaches the owner (requests.planAsked), "deny" everywhere else.
+func withPlanRule(rules []Rule, effect string) []Rule {
+	return append(rules, Rule{Action: planAction, Resource: "*", Effect: effect})
 }
 
 // ask is a rule that asks the owner before the action runs, whatever resource it names.

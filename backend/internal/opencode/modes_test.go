@@ -29,8 +29,12 @@ func TestAgentFor(t *testing.T) {
 	}
 }
 
-// secretAsk is the rule every list ends with.
-var secretAsk = Rule{Action: "flow_request_secret", Resource: "*", Effect: "ask"}
+// secretAsk, then planAsk or planDeny, are the rules every list ends with.
+var (
+	secretAsk = Rule{Action: "flow_request_secret", Resource: "*", Effect: "ask"}
+	planAsk   = Rule{Action: "flow_propose_plan", Resource: "*", Effect: "ask"}
+	planDeny  = Rule{Action: "flow_propose_plan", Resource: "*", Effect: "deny"}
+)
 
 // allModes is every mode, the empty one included.
 var allModes = []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAsk,
@@ -38,21 +42,22 @@ var allModes = []event.PermissionMode{event.PermissionModePlan, event.Permission
 
 func TestRulesFor(t *testing.T) {
 	t.Parallel()
-	askRules := []Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretAsk}
+	askRules := []Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretAsk, planDeny}
 	for _, tc := range []struct {
 		mode event.PermissionMode
 		want []Rule
 	}{
-		{event.PermissionModePlan, []Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretAsk}},
+		{event.PermissionModePlan, []Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretAsk, planAsk}},
 		{event.PermissionModeAsk, []Rule{
 			{Action: "shell", Resource: "*", Effect: "ask"},
 			{Action: "edit", Resource: "*", Effect: "ask"},
 			secretAsk,
+			planDeny,
 		}},
 		{event.PermissionModeAcceptEdits, slices.Clone(askRules)},
-		{event.PermissionModeAuto, []Rule{secretAsk}},
-		{event.PermissionModeFullAccess, []Rule{secretAsk}},
-		{"", []Rule{secretAsk}},
+		{event.PermissionModeAuto, []Rule{secretAsk, planDeny}},
+		{event.PermissionModeFullAccess, []Rule{secretAsk, planDeny}},
+		{"", []Rule{secretAsk, planDeny}},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			got := rulesFor(tc.mode)
@@ -79,44 +84,48 @@ func TestRulesForSubagent(t *testing.T) {
 		}
 	}
 	plan := rulesFor(event.PermissionModePlan)
-	if want := []Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretAsk}; !slices.Equal(plan, want) {
+	if want := []Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretAsk, planAsk}; !slices.Equal(plan, want) {
 		t.Errorf("plan's rules = %v, want %v", plan, want)
 	}
 }
 
-// Every list of rules Flow sends ends with the secret ask, the session's (create, adopt, a mode change), a child's
-// (modeToChildren) and the undo's alike: they all come from rulesFor, and OpenCode lets the later of two matching rules
-// win. The rule is the flow tool server's action, built from the name the server is registered under.
-func TestRulesEndWithSecretAsk(t *testing.T) {
+// Every list of rules Flow sends ends with the secret ask and the plan rule, since OpenCode lets the later of two
+// matching rules win: the session's asks for a plan in plan mode alone, a child's never. The actions are the flow tool
+// server's, built from the name the server is registered under.
+func TestRulesEndWithFlowTools(t *testing.T) {
 	t.Parallel()
-	if secretAction != "flow_request_secret" {
-		t.Fatalf("secretAction = %q, want flow_request_secret", secretAction)
+	if secretAction != secretAsk.Action || planAction != planAsk.Action {
+		t.Fatalf("actions %q and %q, want %q and %q", secretAction, planAction, secretAsk.Action, planAsk.Action)
 	}
 	for _, mode := range allModes {
 		t.Run(string(mode), func(t *testing.T) {
-			rules := rulesFor(mode)
-			if len(rules) == 0 || rules[len(rules)-1] != secretAsk {
-				t.Fatalf("rulesFor(%q) = %v, want it to end with %v", mode, rules, secretAsk)
+			plan := planDeny
+			if mode == event.PermissionModePlan {
+				plan = planAsk
 			}
-			for _, r := range rules[:len(rules)-1] {
-				if r.Action == secretAction {
-					t.Errorf("rulesFor(%q) = %v, want the secret rule only once, last", mode, rules)
+			own := modeRules(mode)
+			for _, r := range own {
+				if r.Action == secretAction || r.Action == planAction {
+					t.Errorf("modeRules(%q) = %v, want no flow tool's rule", mode, own)
 				}
 			}
-			if own := modeRules(mode); !slices.Equal(rules, append(own, secretAsk)) {
-				t.Errorf("rulesFor(%q) = %v, want the mode's own %v and the secret ask", mode, rules, own)
+			if got, want := rulesFor(mode), slices.Concat(own, []Rule{secretAsk, plan}); !slices.Equal(got, want) {
+				t.Errorf("rulesFor(%q) = %v, want %v", mode, got, want)
+			}
+			if got, want := childRulesFor(mode), slices.Concat(own, []Rule{secretAsk, planDeny}); !slices.Equal(got, want) {
+				t.Errorf("childRulesFor(%q) = %v, want %v", mode, got, want)
 			}
 		})
 	}
 }
 
-// An implementer's list is the mode's own rules, then the git denies, then the secret ask: a deny before a mode's shell
-// ask would lose to it.
+// An implementer's list is the mode's own rules, then the git denies, then the secret ask and the plan deny: a git deny
+// before a mode's shell ask would lose to it.
 func TestImplementerRulesFor(t *testing.T) {
 	t.Parallel()
 	denies := implementerDenies()
 	for _, mode := range allModes {
-		want := append(append(modeRules(mode), denies...), secretAsk)
+		want := append(append(modeRules(mode), denies...), secretAsk, planDeny)
 		if got := implementerRulesFor(mode); !slices.Equal(got, want) {
 			t.Errorf("implementerRulesFor(%q) = %v, want %v", mode, got, want)
 		}
