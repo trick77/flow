@@ -102,10 +102,14 @@ export const timeline = {
   resumedAt: "Session resumed · {{when}}",
   fromParent: "From parent session",
   fromChild: "Report from a started session",
+  fromPeer: "From another session",
   // Cards for sessions this one started and the reports they sent back.
   childStarted: "Started session",
   childReported: "Report from",
   startedSession: "a started session",
+  // The same card for the reply of a session this one wrote to.
+  peerReplied: "Reply from",
+  otherSession: "another session",
   reportOutcome: {
     done: "Done",
     failed: "Failed",

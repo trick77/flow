@@ -19,7 +19,12 @@ export interface Queued {
   origin?: MessageOrigin;
   attachments?: Attachment[];
   // Origin child_report: the report this message delivers.
-  report?: { session: string; title?: string; outcome: ReportOutcome };
+  report?: {
+    session: string;
+    title?: string;
+    outcome: ReportOutcome;
+    peer?: boolean;
+  };
 }
 
 // LONG_TOOL_MS: from this age on, a running foreground tool is asked about
@@ -113,7 +118,7 @@ export function QueueBar({
   return (
     <div className="queue" aria-label={t("queueLabel")} role="group">
       {queue.map((q) => {
-        // A started session's report is the host's to deliver: no buttons.
+        // A report or reply is the host's to deliver: no buttons.
         const report = q.origin === "child_report";
         return (
           <Fragment key={q.messageId}>
@@ -122,10 +127,19 @@ export function QueueBar({
                 {report && q.report?.title !== undefined && (
                   <span className="q-from">{q.report.title}</span>
                 )}
+                {q.origin === "peer_session" && (
+                  <span className="q-from">{t("queuedFromPeer")}</span>
+                )}
                 <span className="q-txt">{q.text}</span>
               </div>
               <div className="q-meta">
-                <span>{report ? t("queuedReport") : t("queued")}</span>
+                <span>
+                  {!report
+                    ? t("queued")
+                    : q.report?.peer
+                      ? t("queuedReply")
+                      : t("queuedReport")}
+                </span>
                 {q.attachments && q.attachments.length > 0 && (
                   <>
                     <span aria-hidden="true">·</span>

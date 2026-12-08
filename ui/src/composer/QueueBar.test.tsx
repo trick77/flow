@@ -69,6 +69,52 @@ describe("QueueBar", () => {
     expect(document.querySelector(".q-from")).toBeNull();
   });
 
+  it("labels another session's reply, without buttons", () => {
+    render(
+      <QueueBar
+        sessionId="s1"
+        queue={[
+          {
+            messageId: "r1",
+            text: "It is merged.",
+            origin: "child_report",
+            report: {
+              session: "o1",
+              title: "Remove helpers",
+              outcome: "done",
+              peer: true,
+            },
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText(en.composer.queuedReply)).toBeInTheDocument();
+    expect(screen.queryByText(en.composer.queuedReport)).toBeNull();
+    expect(screen.getByText("Remove helpers")).toHaveClass("q-from");
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("says a message is from another session and keeps both buttons", () => {
+    render(
+      <QueueBar
+        sessionId="s1"
+        queue={[
+          { messageId: "p1", text: "Is it merged?", origin: "peer_session" },
+        ]}
+      />,
+    );
+    const from = screen.getByText(en.composer.queuedFromPeer);
+    expect(from).toHaveClass("q-from");
+    expect(from.nextElementSibling).toHaveTextContent("Is it merged?");
+    expect(screen.getByText(en.composer.queued)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: en.composer.sendNow }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: en.composer.remove }),
+    ).toBeInTheDocument();
+  });
+
   it("shows nothing for an empty queue", () => {
     const { container } = render(<QueueBar sessionId="s1" queue={[]} />);
     expect(container).toBeEmptyDOMElement();

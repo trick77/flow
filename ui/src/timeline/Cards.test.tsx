@@ -196,6 +196,26 @@ describe("UserMessage", () => {
     expect(screen.getByText(en.timeline.fromParent)).toBeInTheDocument();
     expect(screen.queryByRole("link")).toBeNull();
   });
+
+  it("links another session's message to that session", () => {
+    render(
+      <UserMessage
+        item={user({ origin: "peer_session", fromSession: "o1" })}
+        sessionId="s1"
+      />,
+    );
+    const link = screen.getByRole("link", { name: en.timeline.fromPeer });
+    expect(link).toHaveAttribute("href", "/session/o1");
+    expect(link.parentElement).toHaveClass("u-from");
+  });
+
+  it("keeps another session's line plain without a sending session", () => {
+    render(
+      <UserMessage item={user({ origin: "peer_session" })} sessionId="s1" />,
+    );
+    expect(screen.getByText(en.timeline.fromPeer)).toHaveClass("u-from");
+    expect(screen.queryByRole("link")).toBeNull();
+  });
 });
 
 describe("ChildStartedCard", () => {
@@ -303,6 +323,29 @@ describe("ChildReportedCard", () => {
       screen.getByRole("link", { name: en.timeline.startedSession }),
     ).toHaveAttribute("href", "/session/c1");
     expect(container.querySelector(".card-b")).toBeNull();
+  });
+
+  it("labels another session's reply", () => {
+    render(
+      <ChildReportedCard
+        item={reported({ peer: true, title: "Remove helpers" })}
+      />,
+    );
+    expect(screen.getByText(en.timeline.peerReplied)).toBeInTheDocument();
+    expect(screen.queryByText(en.timeline.childReported)).toBeNull();
+    expect(screen.getByText(en.timeline.reportOutcome.done)).toHaveClass(
+      "st-done",
+    );
+    expect(
+      screen.getByRole("link", { name: "Remove helpers" }),
+    ).toHaveAttribute("href", "/session/c1");
+  });
+
+  it("names an untitled session that replied", () => {
+    render(<ChildReportedCard item={reported({ peer: true })} />);
+    expect(
+      screen.getByRole("link", { name: en.timeline.otherSession }),
+    ).toHaveAttribute("href", "/session/c1");
   });
 
   it("marks a report that needs the owner", () => {
