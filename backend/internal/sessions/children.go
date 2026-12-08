@@ -41,8 +41,7 @@ const (
 	// waitMax).
 	childWaitDefault = 120
 	childWaitMax     = 600
-	// listAllMax and listRecapMax bound a child.list of scope "all": its sessions, and the bytes of each one's recap.
-	listAllMax   = 30
+	// listRecapMax bounds the bytes of each session's recap in a child.list.
 	listRecapMax = 300
 )
 
@@ -281,7 +280,7 @@ func (s *Service) controlChild(ctx context.Context, caller Session, r flowdproto
 		if err != nil {
 			return nil, err
 		}
-		return s.peerInfo(ctx, target, map[string]string{})
+		return s.peerInfo(ctx, target, s.worktreesOnce(ctx, target), map[string]string{})
 	default: // ControlChildList
 		var in flowdproto.ChildList
 		if err := decodeData(r.Data, &in); err != nil {
@@ -289,7 +288,7 @@ func (s *Service) controlChild(ctx context.Context, caller Session, r flowdproto
 		}
 		switch in.Scope {
 		case "", "started":
-			return s.listStarted(ctx, caller)
+			return s.listStarted(ctx, caller, in.Query)
 		case "all":
 			return s.listAll(ctx, caller, in.Query)
 		}
@@ -297,25 +296,33 @@ func (s *Service) controlChild(ctx context.Context, caller Session, r flowdproto
 	}
 }
 
-// listStarted is what caller is told of the sessions it started.
-func (s *Service) listStarted(ctx context.Context, caller Session) ([]flowdproto.ChildInfo, error) {
+// listStarted is what caller is told of the sessions it started that query matches.
+func (s *Service) listStarted(ctx context.Context, caller Session, query string) ([]flowdproto.ChildInfo, error) {
 	list, err := s.Store.Children(ctx, caller.ID)
 	if err != nil {
 		return nil, err
 	}
 	out := []flowdproto.ChildInfo{}
+	projectNames := map[string]string{}
 	for _, se := range list {
-		info, err := s.childInfo(ctx, se)
+		wts := s.worktreesOnce(ctx, se)
+		if ok, err := s.peerMatches(ctx, se, wts, projectNames, query); err != nil {
+			return nil, err
+		} else if !ok {
+			continue
+		}
+		info, err := s.infoOf(ctx, se, wts)
 		if err != nil {
 			return nil, err
 		}
+		info.Task, info.Recap = se.TurnPrompt, apitypes.CutBytes(se.Recap, listRecapMax)
 		out = append(out, info)
 	}
 	return out, nil
 }
 
 // listAll is what caller is told of every other session not archived that query matches, most recently active
-// first, at most listAllMax.
+// first, at most flowdproto.ListAllMax.
 func (s *Service) listAll(ctx context.Context, caller Session, query string) ([]flowdproto.ChildInfo, error) {
 	list, err := s.Store.List(ctx, ListFilter{})
 	if err != nil {
@@ -324,20 +331,21 @@ func (s *Service) listAll(ctx context.Context, caller Session, query string) ([]
 	out := []flowdproto.ChildInfo{}
 	projectNames := map[string]string{}
 	for _, se := range list {
-		if len(out) == listAllMax {
+		if len(out) == flowdproto.ListAllMax {
 			break
 		}
 		if se.ID == caller.ID {
 			continue
 		}
-		info, err := s.peerInfo(ctx, se, projectNames)
-		if err != nil {
-			return nil, err
-		}
-		if ok, err := s.peerMatches(ctx, se, info, query); err != nil {
+		wts := s.worktreesOnce(ctx, se)
+		if ok, err := s.peerMatches(ctx, se, wts, projectNames, query); err != nil {
 			return nil, err
 		} else if !ok {
 			continue
+		}
+		info, err := s.peerInfo(ctx, se, wts, projectNames)
+		if err != nil {
+			return nil, err
 		}
 		info.LastText = ""
 		info.Recap = apitypes.CutBytes(info.Recap, listRecapMax)
@@ -346,22 +354,38 @@ func (s *Service) listAll(ctx context.Context, caller Session, query string) ([]
 	return out, nil
 }
 
+// worktreesOnce reads the worktrees the session works in at its first call, its parent's for one that works in those;
+// later calls answer the same.
+func (s *Service) worktreesOnce(ctx context.Context, se Session) func() ([]Worktree, error) {
+	return sync.OnceValues(func() ([]Worktree, error) { return s.Store.Worktrees(ctx, workplaceID(se)) })
+}
+
 // peerMatches reports whether query is in the session's texts, branches, pull request titles, project or repository
-// names, whatever the case; an empty one always is.
-func (s *Service) peerMatches(ctx context.Context, se Session, info flowdproto.ChildInfo, query string) (bool, error) {
-	if query == "" {
+// names, whatever the case; an empty one always is. What is not on the row is read only when the row does not match.
+func (s *Service) peerMatches(ctx context.Context, se Session, worktrees func() ([]Worktree, error),
+	projectNames map[string]string, query string) (bool, error) {
+	query = strings.ToLower(query)
+	matches := func(t string) bool { return strings.Contains(strings.ToLower(t), query) }
+	if slices.ContainsFunc([]string{se.Title, se.Recap, se.TurnPrompt, se.Branch}, matches) {
 		return true, nil
 	}
-	wts, err := s.Store.Worktrees(ctx, workplaceID(se))
+	project, err := s.projectName(ctx, se.ProjectID, projectNames)
 	if err != nil {
 		return false, err
 	}
-	in := append([]string{se.Title, se.Recap, se.TurnPrompt, se.Branch, info.Project}, info.Repos...)
+	wts, err := worktrees()
+	if err != nil {
+		return false, err
+	}
+	repos, err := s.repoNames(ctx, wts)
+	if err != nil {
+		return false, err
+	}
+	in := append([]string{project}, repos...)
 	for _, w := range wts {
 		in = append(in, w.Branch, w.PRTitle)
 	}
-	query = strings.ToLower(query)
-	return slices.ContainsFunc(in, func(t string) bool { return strings.Contains(strings.ToLower(t), query) }), nil
+	return slices.ContainsFunc(in, matches), nil
 }
 
 // decodeData reads a request's data; invalid_request when it does not fit.
@@ -417,8 +441,17 @@ func (s *Service) childTarget(ctx context.Context, caller Session, id string) (S
 
 // childInfo is what a parent is told of a session it started.
 func (s *Service) childInfo(ctx context.Context, se Session) (flowdproto.ChildInfo, error) {
-	// One that works in its parent's worktrees has the parent's repositories.
-	repos, err := s.repoNames(ctx, workplaceID(se))
+	return s.infoOf(ctx, se, s.worktreesOnce(ctx, se))
+}
+
+// infoOf is childInfo with the session's worktrees (worktreesOnce).
+func (s *Service) infoOf(ctx context.Context, se Session, worktrees func() ([]Worktree, error)) (flowdproto.ChildInfo,
+	error) {
+	wts, err := worktrees()
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	repos, err := s.repoNames(ctx, wts)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
@@ -426,33 +459,36 @@ func (s *Service) childInfo(ctx context.Context, se Session) (flowdproto.ChildIn
 		Status: event.SessionStatus(childStatus(se)), LastText: childText(se)}, nil
 }
 
-// peerInfo is what any session is told of another: childInfo plus its project, task and recap. projectNames holds the
-// project names read so far, by id.
-func (s *Service) peerInfo(ctx context.Context, se Session, projectNames map[string]string) (flowdproto.ChildInfo,
-	error) {
-	info, err := s.childInfo(ctx, se)
+// peerInfo is what any session is told of another: infoOf plus its project, task and recap.
+func (s *Service) peerInfo(ctx context.Context, se Session, worktrees func() ([]Worktree, error),
+	projectNames map[string]string) (flowdproto.ChildInfo, error) {
+	info, err := s.infoOf(ctx, se, worktrees)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	name, ok := projectNames[se.ProjectID]
-	if !ok {
-		p, err := s.Projects.Get(ctx, se.ProjectID)
-		if err != nil {
-			return flowdproto.ChildInfo{}, err
-		}
-		name = p.Name
-		projectNames[se.ProjectID] = name
+	project, err := s.projectName(ctx, se.ProjectID, projectNames)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
 	}
-	info.Project, info.Task, info.Recap = name, se.TurnPrompt, se.Recap
+	info.Project, info.Task, info.Recap = project, se.TurnPrompt, se.Recap
 	return info, nil
 }
 
-// repoNames are the full names of the repositories of a session's worktrees, in their order.
-func (s *Service) repoNames(ctx context.Context, id string) ([]string, error) {
-	wts, err := s.Store.Worktrees(ctx, id)
-	if err != nil {
-		return nil, err
+// projectName is a project's name; read holds those read so far, by id.
+func (s *Service) projectName(ctx context.Context, id string, read map[string]string) (string, error) {
+	if name, ok := read[id]; ok {
+		return name, nil
 	}
+	p, err := s.Projects.Get(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	read[id] = p.Name
+	return p.Name, nil
+}
+
+// repoNames are the full names of the worktrees' repositories, in their order.
+func (s *Service) repoNames(ctx context.Context, wts []Worktree) ([]string, error) {
 	out := []string{}
 	for _, w := range wts {
 		r, err := s.Projects.Repo(ctx, w.RepoID)
@@ -1037,11 +1073,13 @@ func (s *Service) childLook(ctx context.Context, ids []string, last map[string]f
 			return nil, 0, nil, err
 		}
 		last[id] = info
-		out = append(out, info)
 		if childReady(se, now, quiet) {
 			ready++
 			seqs[id] = se.StatusSeq
+		} else if se.Status == string(event.SessionStatusWorking) {
+			info.LastText = "" // the open turn's text so far is no result
 		}
+		out = append(out, info)
 	}
 	return out, ready, seqs, nil
 }

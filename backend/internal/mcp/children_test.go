@@ -6,11 +6,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/trick77/ship/kit/waittest"
 
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
@@ -147,9 +149,9 @@ func TestListSessions(t *testing.T) {
 func TestListSessions_args(t *testing.T) {
 	for _, c := range []struct{ args, data, none string }{
 		{`{"scope":"started"}`, `{"scope":"started"}`, childNone},
-		{`{"query":"x"}`, `{"query":"x"}`, childNone},
+		{`{"query":"x"}`, `{"query":"x"}`, childNoMatch},
 		{`{"scope":"all"}`, `{"scope":"all"}`, childNoneAll},
-		{`{"scope":"all","query":"login"}`, `{"scope":"all","query":"login"}`, childNoneAll},
+		{`{"scope":"all","query":"login"}`, `{"scope":"all","query":"login"}`, childNoMatch},
 	} {
 		res, req := relayed(t, `{"id":"r","data":[]}`, "list_sessions", c.args)
 		if req.Kind != flowdproto.ControlChildList || string(req.Data) != c.data {
@@ -159,8 +161,8 @@ func TestListSessions_args(t *testing.T) {
 	}
 }
 
-// With scope all each session has its project and a line on its work: the task while it works, else the recap, else
-// the task.
+// With scope all each session has its project and a line on its work: the task while a turn is open, else the
+// recap, else the task.
 func TestListSessions_all(t *testing.T) {
 	res, _ := relayed(t, `{"id":"r","data":[`+
 		`{"session":"c1","title":"A","repos":["o/a"],"mode":"plan","status":"working","project":"my \"p\"","task":"Fix it","recap":"Old."},`+
@@ -171,6 +173,37 @@ func TestListSessions_all(t *testing.T) {
 		`c2 "B" status=done mode=ask project="p2"`+"\n  Done and merged.\n"+
 		`c3 "C" status=done mode=ask project="p2"`+"\n  Look\n"+
 		`c4 "D" status=idle mode=ask project="p2"`)
+}
+
+// An open turn shows its task first, waiting for the owner too.
+func TestListSessions_about(t *testing.T) {
+	for _, c := range []struct {
+		status event.SessionStatus
+		want   string
+	}{
+		{event.SessionStatusWorking, "Task"}, {event.SessionStatusQueued, "Task"}, {event.SessionStatusApproval, "Task"},
+		{event.SessionStatusQuestion, "Task"}, {event.SessionStatusPlan, "Task"}, {event.SessionStatusIdle, "Recap"},
+		{event.SessionStatusDone, "Recap"}, {event.SessionStatusFailed, "Recap"},
+	} {
+		// The default scope: no project.
+		res, _ := relayed(t, `{"id":"r","data":[{"session":"c1","title":"A","mode":"ask","status":"`+string(c.status)+
+			`","task":"Task","recap":"Recap","lastText":"not shown"}]}`, "list_sessions", `{}`)
+		wantText(t, string(c.status), res, false, `c1 "A" status=`+string(c.status)+" mode=ask\n  "+c.want)
+	}
+}
+
+// A list of scope all as long as Flow answers at most says that there may be more.
+func TestListSessions_cut(t *testing.T) {
+	const line = `c "A" status=idle mode=ask`
+	const hint = "\n30 shown, the most recently active; more may exist: narrow with `query`."
+	for _, c := range []struct {
+		n          int
+		args, hint string
+	}{{30, `{"scope":"all"}`, hint}, {29, `{"scope":"all"}`, ""}, {30, `{}`, ""}} {
+		infos := strings.TrimSuffix(strings.Repeat(`{"session":"c","title":"A","mode":"ask","status":"idle"},`, c.n), ",")
+		res, _ := relayed(t, `{"id":"r","data":[`+infos+`]}`, "list_sessions", c.args)
+		wantText(t, c.args, res, false, strings.TrimSuffix(strings.Repeat(line+"\n", c.n), "\n")+c.hint)
+	}
 }
 
 func TestGetStatus_peer(t *testing.T) {
