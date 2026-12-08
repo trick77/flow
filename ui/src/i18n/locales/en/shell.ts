@@ -6,6 +6,10 @@ export const shell = {
   session: "Session",
   crumbSeparator: "/",
   branch: "Branch",
+  // The main session's title in the header of a session it started.
+  openMain: "Open {{title}}",
+  // The requests of a session it started, in the main session's view.
+  childAsks: "{{title}} waits for you",
   // Renaming the open session from its header title.
   rename: "Rename session",
   renameLabel: "Session title",

@@ -109,6 +109,12 @@ describe("searchSessions", () => {
     s("d", "Unrelated", "2026-11-25T10:00:00Z", { projectId: "p2" }),
   ];
 
+  it("lists no session another one started", () => {
+    const kid = s("k", "Kid match", "2026-11-28T10:00:00Z", { parentId: "a" });
+    expect(ids("match", [...list, kid])).toEqual(ids("match", list));
+    expect(ids("", [...list, kid])).toEqual(ids("", list));
+  });
+
   it("lists the most recent sessions for an empty query", () => {
     const many = Array.from({ length: RECENT_LIMIT + 3 }, (_, i) =>
       s(

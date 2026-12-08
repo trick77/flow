@@ -65,8 +65,9 @@ const sessions = [
   s({ id: "a1" }),
   s({ id: "a2" }),
   s({ id: "a3", settled: true }),
-  // Quiet, so on the shelf with its parent.
+  // Children count for nothing, whatever their main session is.
   s({ id: "a4", status: "done", parentId: "a3" }),
+  s({ id: "a5", status: "working", parentId: "a1" }),
   s({ id: "d1", projectId: "pd", archivedAt: at(21) }),
 ];
 

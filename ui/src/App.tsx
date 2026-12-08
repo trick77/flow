@@ -44,9 +44,9 @@ import {
   useSessions,
   type SessionPatch,
 } from "./sidebar";
-import { byActivity, isSettled, shelved } from "./sidebar/group";
+import { byActivity, isChild, isSettled, shelved } from "./sidebar/group";
 import { createScratch, isScratch, unusedScratch } from "./sidebar/scratch";
-import { OpenSession } from "./timeline/SessionLink";
+import { MainSession, OpenSession } from "./timeline/SessionLink";
 
 // The notice slot of a scratch project that could not be made.
 const SCRATCH_SLOT = "scratch-create";
@@ -231,25 +231,61 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // must not say there are none while the Done shelf holds some.
   const ordered = useMemo(() => orderSessions(sessions), [sessions]);
   const firstAside = useMemo(
-    () => sessions.filter(isSettled).sort(byActivity)[0],
+    () =>
+      sessions.filter((s) => isSettled(s) && !isChild(s)).sort(byActivity)[0],
     [sessions],
   );
-  const current =
-    sessions.find((s) => s.id === picked) ??
-    hidden.find((s) => s.id === picked);
+  const find = (id: string | null | undefined) =>
+    sessions.find((s) => s.id === id) ?? hidden.find((s) => s.id === id);
+  const pickedSession = find(picked);
+  // The address the page opened with names a child: its main session opens.
+  const [openedWith, setOpenedWith] = useState(picked);
+  if (openedWith !== null && (pickedSession || picked !== openedWith)) {
+    setOpenedWith(null);
+    if (pickedSession && picked === openedWith && isChild(pickedSession)) {
+      setPicked(pickedSession.parentId ?? null);
+    }
+  }
   // The open session's project, kept for when it is removed: an archive of
   // the session on screen (its header's, its row's, another tab's) opens New
   // session on its project, not another session the owner did not pick
   // (opening one would also mark it seen). Only a removal counts: a load
-  // that misses the session for a moment moves nobody.
-  const [shown, setShown] = useState<{ id: string; projectId: string }>();
+  // that misses the session for a moment moves nobody. parentId: a child's
+  // main session.
+  const [shown, setShown] = useState<{
+    id: string;
+    projectId: string;
+    parentId?: string;
+  }>();
+  // A child shows only while its main session is listed: gone itself, or its
+  // main session being archived, the main session shows.
+  const main =
+    pickedSession && isChild(pickedSession)
+      ? find(pickedSession.parentId)
+      : !pickedSession && shown?.id === picked && shown?.parentId
+        ? find(shown.parentId)
+        : undefined;
+  const current =
+    pickedSession &&
+    (!isChild(pickedSession) || (main && !hidden.includes(main)))
+      ? pickedSession
+      : main;
   if (
     current &&
     (shown?.id !== current.id || shown.projectId !== current.projectId)
   ) {
-    setShown({ id: current.id, projectId: current.projectId });
+    setShown({
+      id: current.id,
+      projectId: current.projectId,
+      parentId: current.parentId,
+    });
   }
-  if (!current && shown && shown.id === picked && removed.has(picked)) {
+  if (
+    !current &&
+    shown &&
+    shown.id === picked &&
+    (removed.has(picked) || (shown.parentId && removed.has(shown.parentId)))
+  ) {
     setShown(undefined);
     if (view === "session") {
       setNewFor((f) => ({
@@ -265,6 +301,21 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   if (selected && picked !== selected.id) setPicked(selected.id);
 
   const selectedId = selected?.id;
+  // Whose address shows: a child's is its main session's.
+  const addressId = selected && (selected.parentId || selected.id);
+  // The main session's children, the oldest first: a card must not move while
+  // it is answered.
+  const started = useMemo(
+    () =>
+      sessions
+        .filter((s) => isChild(s) && s.parentId === selectedId)
+        .sort(
+          (a, b) =>
+            Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+            a.id.localeCompare(b.id),
+        ),
+    [sessions, selectedId],
+  );
   const selectedRef = useRef(selectedId);
   useEffect(() => {
     selectedRef.current = selectedId;
@@ -455,17 +506,32 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // on a header button would. A session
   // the list does not hold yet reads the lists again and is waited for.
   // Every session picked can resolve to (see selected): the listed ones and
-  // those archived from their row whose undo still runs.
-  const sessionIds = useMemo(
-    () => [...sessions, ...hidden].map((s) => s.id),
-    [sessions, hidden],
-  );
+  // those archived from their row whose undo still runs; a child only with
+  // its main session among them. Each with its main session, which is itself
+  // for any but a child.
+  const mains = useMemo(() => {
+    const all = [...sessions, ...hidden];
+    const ids = new Set(all.filter((s) => !isChild(s)).map((s) => s.id));
+    const out = new Map<string, string>();
+    for (const s of all) {
+      const id = isChild(s) ? (s.parentId ?? "") : s.id;
+      if (ids.has(id)) out.set(s.id, id);
+    }
+    return out;
+  }, [sessions, hidden]);
+  const sessionIds = useMemo(() => [...mains.keys()], [mains]);
+  const mainOf = useCallback((id: string) => mains.get(id), [mains]);
+  // redirected counts the targets that named a child: its main session opens,
+  // and the address is corrected even when that showed already.
+  const [redirected, setRedirected] = useState(0);
   const onTargetSession = useCallback(
     (id: string) => {
-      onSelect(id);
+      const main = mainOf(id) ?? id;
+      if (main !== id) setRedirected((n) => n + 1);
+      onSelect(main);
       setDrawerOpen(false);
     },
-    [onSelect],
+    [onSelect, mainOf],
   );
   const onTargetView = useCallback(
     (v: Exclude<View, "session">) => {
@@ -516,13 +582,17 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       ? sessionIds.find((s) => shortId(s) === previewWait.short)
       : undefined;
     if (previewWait && id !== undefined) {
-      setEchoFor((e) => (e?.sessionId === id ? e : undefined));
-      setPicked(id);
+      const main = mainOf(id) ?? id;
+      setEchoFor((e) => (e?.sessionId === main ? e : undefined));
+      setPicked(main);
       setView("session");
-      setPreviewAsk({
-        sessionId: id,
-        ask: { port: previewWait.port, to: previewWait.to },
-      });
+      // A child's preview is not its main session's: only the view opens.
+      if (main === id) {
+        setPreviewAsk({
+          sessionId: id,
+          ask: { port: previewWait.port, to: previewWait.to },
+        });
+      }
     }
   }
   const [askSeenAt, setAskSeenAt] = useState(selectedId);
@@ -559,18 +629,19 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // back to it. Not while a target from the address waits: it is what the
   // address asks for. An address that names nothing live (no route, a
   // query, a session gone) is replaced, not stacked: Back must not lead
-  // onto it again, nor is another spelling of the same route.
+  // onto it again, nor is another spelling of the same route. A child shows
+  // under its main session's address: its own is replaced too.
   // The address the last write (or check) found canonical.
   const lastWant = useRef<string | null>(null);
   useEffect(() => {
     if (!loaded || pending || previewPending) return;
     // No lists applied yet (a failed first load reports loaded, with none):
     // the address's session may still come, "/" must not overwrite it.
-    if (view === "session" && !selectedId && reads === 0) return;
+    if (view === "session" && !addressId && reads === 0) return;
     const want =
       view === "session"
-        ? selectedId
-          ? pathForRoute({ view: "session", id: selectedId })
+        ? addressId
+          ? pathForRoute({ view: "session", id: addressId })
           : "/"
         : pathForRoute({ view });
     const here = location.pathname + location.search;
@@ -585,18 +656,29 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         ? here !== "/" || shownBefore !== "/"
         : location.search !== "" ||
           pathForRoute(route) !== location.pathname ||
-          (route.view === "session" && !sessionIds.includes(route.id));
+          (route.view === "session" && mainOf(route.id) !== route.id);
     if (dead) history.replaceState(history.state, "", want);
     else history.pushState(null, "", want);
-  }, [view, selectedId, loaded, pending, previewPending, sessionIds, reads]);
+  }, [
+    view,
+    addressId,
+    loaded,
+    pending,
+    previewPending,
+    mainOf,
+    reads,
+    redirected,
+  ]);
 
   const back = selected ? () => navigate("session") : undefined;
   const project = projects.find((p) => p.id === selected?.projectId);
-  // Open sessions per project, for the Projects page's refusal of a delete.
+  // Open main sessions per project, for the Projects page's refusal of a
+  // delete: a child goes with its main session.
   const openSessions = useMemo(() => {
     // Hidden ones count until removed: an archive under way may still fail.
     const n: Record<string, number> = {};
     for (const s of [...sessions, ...hidden]) {
+      if (isChild(s)) continue;
       n[s.projectId] = (n[s.projectId] ?? 0) + 1;
     }
     return n;
@@ -621,6 +703,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         >
           <Sidebar
             sessions={sessions}
+            hidden={hidden}
             projects={projects}
             selectedId={view === "session" ? selectedId : undefined}
             onSelect={onSelect}
@@ -746,9 +829,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                   <ArchiveConfirm
                     title={titleOf(selected)}
                     check={actions.asking.check}
-                    noRepos={
-                      Boolean(selected.worksIn) || selected.repos.length === 0
-                    }
+                    noRepos={selected.repos.length === 0}
                     onConfirm={actions.confirmArchive}
                     onCancel={actions.cancelArchive}
                   />
@@ -756,40 +837,44 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               }
             >
               <OpenSession.Provider value={onSelect}>
-                <SessionView
-                  key={selected.id}
-                  session={selected}
-                  sandbox={sandbox}
-                  projectName={project?.name}
-                  projectScratch={project !== undefined && isScratch(project)}
-                  catalog={catalog}
-                  EventSource={EventSource}
-                  onStatus={onStatus}
-                  onSeen={onSeen}
-                  onUpdated={onUpdated}
-                  archiveAsk={
-                    actions.asking?.sessionId === selected.id
-                      ? actions.asking.check
-                      : undefined
-                  }
-                  onConfirmArchive={actions.confirmArchive}
-                  onCancelArchive={actions.cancelArchive}
-                  hidden={view !== "session"}
-                  echo={
-                    echoFor?.sessionId === selected.id
-                      ? echoFor.echo
-                      : undefined
-                  }
-                  draft={drafts[selected.id]}
-                  onDraftTaken={() => dropDraft(selected.id)}
-                  firstPending={firstPending.has(selected.id)}
-                  previewAsk={
-                    previewAsk?.sessionId === selected.id
-                      ? previewAsk.ask
-                      : undefined
-                  }
-                  onPreviewAskDone={onPreviewAskDone}
-                />
+                <MainSession.Provider value={mainOf}>
+                  <SessionView
+                    key={selected.id}
+                    session={selected}
+                    main={isChild(selected) ? main : undefined}
+                    started={started}
+                    sandbox={sandbox}
+                    projectName={project?.name}
+                    projectScratch={project !== undefined && isScratch(project)}
+                    catalog={catalog}
+                    EventSource={EventSource}
+                    onStatus={onStatus}
+                    onSeen={onSeen}
+                    onUpdated={onUpdated}
+                    archiveAsk={
+                      actions.asking?.sessionId === selected.id
+                        ? actions.asking.check
+                        : undefined
+                    }
+                    onConfirmArchive={actions.confirmArchive}
+                    onCancelArchive={actions.cancelArchive}
+                    hidden={view !== "session"}
+                    echo={
+                      echoFor?.sessionId === selected.id
+                        ? echoFor.echo
+                        : undefined
+                    }
+                    draft={drafts[selected.id]}
+                    onDraftTaken={() => dropDraft(selected.id)}
+                    firstPending={firstPending.has(selected.id)}
+                    previewAsk={
+                      previewAsk?.sessionId === selected.id
+                        ? previewAsk.ask
+                        : undefined
+                    }
+                    onPreviewAskDone={onPreviewAskDone}
+                  />
+                </MainSession.Provider>
               </OpenSession.Provider>
             </ViewBoundary>
           ) : view !== "session" ? null : (

@@ -1,18 +1,21 @@
 import {
   act,
+  fireEvent,
   render,
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 import * as api from "../api";
-import type { Session, SessionSummary } from "../api/types.gen";
+import type { SessionSummary } from "../api/types.gen";
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
+import { OpenSession } from "../timeline/SessionLink";
 import { emptyStream, reduceStream } from "../timeline/state";
 import { Timeline } from "../timeline/Timeline";
 import type { SendOutcome } from "../composer/Composer";
@@ -27,7 +30,6 @@ import {
   takeFailed,
   trackSend,
   useSends,
-  useWorksInTitle,
   type Echo,
   type Sends,
 } from "./SessionView";
@@ -36,53 +38,6 @@ vi.mock("../api", { spy: true });
 
 const shellEn = resources.en.shell;
 const terminalEn = resources.en.terminal;
-
-describe("useWorksInTitle", () => {
-  const read = vi.mocked(api.getSession);
-  const hook = (id?: string) =>
-    renderHook(({ open }) => useWorksInTitle(id, open), {
-      initialProps: { open: false },
-    });
-  beforeEach(() => void read.mockReset());
-
-  it("reads an archived session's title once, when the panel opens", async () => {
-    read.mockResolvedValue({
-      summary: {
-        id: "lead",
-        title: "Lead",
-        archivedAt: "2026-12-05T10:00:00Z",
-      },
-    } as Session);
-    const { result, rerender } = hook("lead");
-    expect(result.current).toBeUndefined();
-    expect(read).not.toHaveBeenCalled();
-    rerender({ open: true });
-    await waitFor(() => expect(result.current).toBe("Lead"));
-    rerender({ open: true });
-    rerender({ open: false });
-    rerender({ open: true });
-    expect(read.mock.calls.map((c) => c[0])).toEqual(["lead"]);
-  });
-
-  it("knows none after a failed read and reads again at the next opening", async () => {
-    read.mockRejectedValueOnce(new Error("down"));
-    read.mockResolvedValueOnce({
-      summary: { id: "lead", title: "Lead" },
-    } as Session);
-    const { result, rerender } = hook("lead");
-    rerender({ open: true });
-    await waitFor(() => expect(result.current).toBeNull());
-    expect(read).toHaveBeenCalledTimes(1);
-    rerender({ open: false });
-    rerender({ open: true });
-    await waitFor(() => expect(result.current).toBe("Lead"));
-  });
-
-  it("reads nothing for a session in its own directory", () => {
-    hook().rerender({ open: true });
-    expect(read).not.toHaveBeenCalled();
-  });
-});
 
 function fold(events: TypedEvent[]): Folded {
   return foldEvents(
@@ -509,6 +464,109 @@ describe("SessionView header", () => {
     ).toBe(icons);
     expect(container.querySelectorAll(".hdr-icons")).toHaveLength(1);
     expect(icons).not.toContainElement(preview as HTMLElement);
+  });
+
+  it("shows a child's log only, and reads nothing but its stream", async () => {
+    const open = vi.fn();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const child = {
+      ...session,
+      id: "kid",
+      title: "Kid",
+      parentId: "s1",
+      status: "question",
+      unseen: true,
+    } as SessionSummary;
+    const view = (state: "warm" | "stopped") => (
+      <OpenSession.Provider value={open}>
+        <SessionView
+          session={child}
+          main={session}
+          projectName="app"
+          sandbox={{ state }}
+          EventSource={FakeEventSource}
+        />
+      </OpenSession.Provider>
+    );
+    const { container, rerender } = render(view("warm"));
+    const es = FakeEventSource.forUrl("/api/sessions/kid/events")[0];
+    act(() => {
+      es.open();
+      es.emit(
+        "flow",
+        mk("assistant.text", { blockId: "b", text: "Hi" }, { seq: 1 }),
+      );
+      es.emit(
+        "flow",
+        mk("turn.started", { messageId: "m" }, { seq: 2, turn: "t" }),
+      );
+      es.emit(
+        "flow",
+        mk(
+          "question.asked",
+          {
+            requestId: "q",
+            questions: [
+              { id: "a", text: "Which?", multiSelect: false, options: [] },
+            ],
+          },
+          { seq: 3, turn: "t" },
+        ),
+      );
+    });
+    expect(await screen.findByText("Hi")).toBeInTheDocument();
+    expect(screen.queryByText("Which?")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    // The main session's title is the header's only button.
+    expect(container.querySelector(".crumb")).toHaveTextContent(
+      "app/Fix flaky test/Kid",
+    );
+    const buttons = within(
+      container.querySelector<HTMLElement>(".hdr")!,
+    ).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Fix flaky test"]);
+    fireEvent.click(buttons[0]);
+    expect(open).toHaveBeenCalledWith("s1");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(api.listPreviews).not.toHaveBeenCalled();
+    rerender(view("stopped"));
+    expect(container.querySelector(".sandbox-notice")).toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+    vi.mocked(document.hasFocus).mockRestore();
+  });
+
+  const started = (over: Partial<SessionSummary>) =>
+    ({
+      ...session,
+      id: "kid",
+      title: "Kid",
+      parentId: "s1",
+      ...over,
+    }) as SessionSummary;
+
+  it("lists its running children in the chip, none while the sandbox is down", () => {
+    const view = (state: "warm" | "stopped") => (
+      <SessionView
+        session={session}
+        started={[
+          started({ status: "working" }),
+          started({ id: "kid2", status: "approval" }),
+          started({ id: "kid3", status: "done", unseen: true }),
+        ]}
+        sandbox={{ state }}
+        EventSource={FakeEventSource}
+      />
+    );
+    const { rerender } = render(view("warm"));
+    expect(
+      screen.getByRole("button", { name: "Running tasks: 2 agents" }),
+    ).toBeInTheDocument();
+    const es = FakeEventSource.forUrl("/api/sessions/kid2/events")[0];
+    expect(es.closed).toBe(false);
+    // Down, nothing of them runs or waits.
+    rerender(view("stopped"));
+    expect(screen.queryByRole("button", { name: /^Running tasks/ })).toBeNull();
+    expect(es.closed).toBe(true);
   });
 });
 

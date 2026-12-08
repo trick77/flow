@@ -57,9 +57,6 @@ export const composer = {
   attachTotalTooLarge: "Images of one message may total 20 MB at most.",
   // The session's first message and its images are still being sent.
   firstSending: "Sending the first message…",
-  // In the box's place in a session that works in another's worktrees.
-  worksInLocked:
-    "This session takes its work from <owner>the session it works in</owner>. Write there.",
   // The context window's ring, last of the bar's left group after the "+" and
   // the cost icon.
   contextLabel: "Context window",
@@ -223,6 +220,8 @@ export const composer = {
   },
   bgToolUses_one: "· {{n}} tool use",
   bgToolUses_other: "· {{n}} tool uses",
+  // A started session's row opens its view.
+  bgOpenSession: "Open {{name}}",
   // A shell or Monitor row opens its output in the popover.
   bgShowOutput: "Show output of {{name}}",
   bgBack: "Back to running tasks",

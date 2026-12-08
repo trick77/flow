@@ -23,6 +23,7 @@ import { resources } from "./i18n/resources";
 import { FakeWebSocket } from "./terminal/fakeSocket";
 import { FakeEventSource } from "./test/fakeEventSource";
 import { resetNotices } from "./notify";
+import { shortId } from "./preview";
 import { AccountContext } from "./shell/AuthGate";
 import { installPush, workerMessage } from "./test/fakePush";
 import { fixtureLines, mk } from "./test/flowEvents";
@@ -491,7 +492,7 @@ describe("App", () => {
           title: "Set aside",
           settled: true,
         }),
-        // Quiet: on the shelf with its parent.
+        // On the shelf with its main session.
         summary({ id: "s3", projectId: "p2", title: "Kid", parentId: "s2" }),
       ],
       projects: [
@@ -1938,7 +1939,7 @@ describe("App", () => {
     expect(screen.queryByText(en.shell.empty)).toBeNull();
   });
 
-  it("opens a settled session, never its more recent quiet child, when no other is left", async () => {
+  it("opens a settled main session, never its more recent settled child, when no other is left", async () => {
     serve({
       sessions: [
         summary({
@@ -1951,6 +1952,7 @@ describe("App", () => {
           id: "kid",
           title: "Quiet kid",
           parentId: "lead",
+          settled: true,
           lastActivityAt: "2026-11-26T10:00:00Z",
         }),
       ],
@@ -3237,6 +3239,253 @@ describe("App address", () => {
       screen.getByRole("heading", { level: 2, name: "Third one" }),
     ).toBeVisible();
     expect(path()).toBe("/session/s3");
+  });
+
+  describe("with a child", () => {
+    const LEAD = "0193a8f2-0000-7000-8000-00000000aaaa";
+    const KID = "0193a8f2-0000-7000-8000-00000000bbbb";
+    const lead = () => summary({ id: LEAD, title: "Lead" });
+    const kid = (over: Partial<SessionSummary> = {}) =>
+      summary({
+        id: KID,
+        title: "Kid",
+        parentId: LEAD,
+        status: "working",
+        ...over,
+      });
+    const other = () => summary({ id: "s2", title: "Second one" });
+    const family = () => [lead(), kid(), other()];
+    const main = `/session/${LEAD}`;
+    const shows = (title: string) =>
+      screen.findByRole("heading", { level: 2, name: title });
+    const openKid = async () => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Running tasks:/ }),
+      );
+      fireEvent.click(screen.getByTitle("Open Kid"));
+      await shows("Kid");
+    };
+    const app = () => FakeEventSource.forUrl("/api/events")[0];
+    const gone = (server: Server, id: string) => {
+      server.sessions = server.sessions.filter((s) => s.id !== id);
+      act(() => app().emit("app", { kind: "session.removed", sessionId: id }));
+    };
+
+    it("goes main, child, main under one address, without a history entry", async () => {
+      open(main, family());
+      await shows("Lead");
+      const before = window.history.length;
+      await openKid();
+      expect(path()).toBe(main);
+      expect(screen.queryByRole("textbox")).toBeNull();
+      fireEvent.click(screen.getByTitle("Open Lead"));
+      await shows("Lead");
+      expect(path()).toBe(main);
+      expect(window.history.length).toBe(before);
+    });
+
+    it.each([
+      ["a path", `/session/${KID}`],
+      ["an older link", `/?session=${KID}`],
+      ["a preview's ask", "/?preview=preview-KID-5173"],
+    ])("opens the main session for %s naming the child", async (_, address) => {
+      const { before } = open(
+        address.replace("-KID-", `-${shortId(KID)}-`),
+        family(),
+      );
+      await shows("Lead");
+      await at(main);
+      expect(window.history.length).toBe(before);
+      // The child never showed on the way.
+      expect(
+        FakeEventSource.forUrl(`/api/sessions/${KID}/events`),
+      ).toHaveLength(0);
+    });
+
+    it("opens the main session for a notification naming the child", async () => {
+      installPush();
+      open("/session/s2", family());
+      await shows("Second one");
+      act(() =>
+        workerMessage({ type: "flow:navigate", url: `/session/${KID}` }),
+      );
+      await shows("Lead");
+      await at(main);
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    });
+
+    it("goes Back from another session to the main session", async () => {
+      open(main, family());
+      await shows("Lead");
+      await openKid();
+      fireEvent.click(row(/Second one/));
+      await shows("Second one");
+      await at("/session/s2");
+      await travel(-1);
+      await shows("Lead");
+      expect(path()).toBe(main);
+    });
+
+    it("corrects the child's address when its main session shows already", async () => {
+      open(main, family());
+      await shows("Lead");
+      act(() => {
+        window.history.pushState(null, "", `/session/${KID}`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await at(main);
+      await shows("Lead");
+    });
+
+    it("shows the main session once the child is gone", async () => {
+      const { server } = open(main, family());
+      await shows("Lead");
+      await openKid();
+      gone(server, KID);
+      await shows("Lead");
+      expect(path()).toBe(main);
+    });
+
+    it("opens New session once the main session of the child shown is gone", async () => {
+      const { server } = open(main, family());
+      await shows("Lead");
+      await openKid();
+      gone(server, LEAD);
+      expect(
+        await screen.findByLabelText(en.composer.startPlaceholder),
+      ).toBeVisible();
+    });
+
+    it("shows the main session first when it is archived while its child shows", async () => {
+      open(main, [lead(), kid({ status: "done" }), other()]);
+      await shows("Lead");
+      fireEvent.click(
+        screen.getByRole("button", { name: en.sidebar.showChildren }),
+      );
+      fireEvent.click(row(/^Kid/));
+      await shows("Kid");
+      const wrap = row(/Lead/).parentElement as HTMLElement;
+      fireEvent.click(
+        within(wrap).getByRole("button", { name: en.sidebar.rowActions }),
+      );
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("menuitem", { name: en.sidebar.archiveRow }),
+        );
+      });
+      await shows("Lead");
+      expect(
+        screen.getByRole("button", { name: en.notify.undo }),
+      ).toBeVisible();
+    });
+
+    it("keeps a group open over an archive undone", async () => {
+      open(main, family());
+      await shows("Lead");
+      fireEvent.click(
+        screen.getByRole("button", { name: en.sidebar.showChildren }),
+      );
+      const wrap = row(/Lead/).parentElement as HTMLElement;
+      fireEvent.click(
+        within(wrap).getByRole("button", { name: en.sidebar.rowActions }),
+      );
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("menuitem", { name: en.sidebar.archiveRow }),
+        );
+      });
+      const list = screen.getByRole("navigation", {
+        name: en.sidebar.listLabel,
+      });
+      expect(within(list).queryByRole("button", { name: /^Kid/ })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: en.notify.undo }));
+      expect(row(/^Kid/)).toBeInTheDocument();
+    });
+
+    it("counts no child among a project's open sessions", async () => {
+      serve({
+        sessions: [lead(), kid()],
+        projects: [project],
+        calls: [],
+        extra: (url, init) =>
+          init?.method === "DELETE" && url === "/api/projects/p1"
+            ? new Response(JSON.stringify({ code: "project_has_sessions" }), {
+                status: 409,
+              })
+            : undefined,
+      });
+      renderSignedIn();
+      await shows("Lead");
+      openPage(en.shell.projects);
+      const card = screen.getByRole("article", { name: "scener" });
+      fireEvent.click(
+        within(card).getByRole("button", { name: en.projects.delete }),
+      );
+      fireEvent.click(
+        within(card).getByRole("button", {
+          name: en.projects.confirmDeleteAction,
+        }),
+      );
+      await waitFor(() =>
+        expect(notice(en.projects.openSessions_one)).toBeInTheDocument(),
+      );
+    });
+
+    it("never shows a child whose main session is not listed", async () => {
+      open(`/session/${KID}`, [kid(), other()]);
+      await shows("Second one");
+      await at("/session/s2");
+    });
+
+    it("answers its own question in the composer while a child's shows", async () => {
+      const { server } = open(main, [lead(), kid({ status: "question" })]);
+      server.extra = (url) =>
+        url.includes("/questions/")
+          ? new Response(null, { status: 204 })
+          : undefined;
+      await shows("Lead");
+      const asked = (requestId: string, text: string) => [
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+        mk(
+          "question.asked",
+          {
+            requestId,
+            questions: [{ id: "a", text, multiSelect: false, options: [] }],
+          },
+          { seq: 2, turn: "t" },
+        ),
+      ];
+      for (const [id, events] of [
+        [LEAD, asked("own", "Own question?")],
+        [KID, asked("kids", "Kid's question?")],
+      ] as const) {
+        const url = `/api/sessions/${id}/events`;
+        await waitFor(() =>
+          expect(FakeEventSource.forUrl(url)).not.toHaveLength(0),
+        );
+        const es = FakeEventSource.forUrl(url)[0];
+        act(() => {
+          es.open();
+          for (const e of events) es.emit("flow", e);
+        });
+      }
+      await screen.findByText("Own question?");
+      const group = await screen.findByRole("group", {
+        name: "Kid waits for you",
+      });
+      await within(group).findByText("Kid's question?");
+      // Only the main session's own question goes to the composer.
+      expect(
+        screen.getAllByRole("button", { name: en.timeline.answerInComposer }),
+      ).toHaveLength(1);
+      const box = screen.getByLabelText(en.composer.answerPlaceholder);
+      fireEvent.change(box, { target: { value: "Yes" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() =>
+        expect(server.calls).toContain(`/api/sessions/${LEAD}/questions/own`),
+      );
+      expect(server.calls.join()).not.toContain(`${KID}/questions`);
+    });
   });
 });
 

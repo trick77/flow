@@ -459,16 +459,6 @@ button.picker:disabled:hover .prov-cc {
   line-height: 1rem;
   text-align: center;
 }
-/* In the box's place: the box's inset. */
-.composer .comp-note {
-  margin: 0;
-  padding: 18px 22px 10px;
-}
-.comp-note a {
-  color: var(--color-ink);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 
 .rpick {
   display: flex;

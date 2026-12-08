@@ -87,7 +87,7 @@ export function ChildStartedCard({ item }: { item: ChildStartedItem }) {
       <div className="card-h child-h">
         <span className="child-lead">
           <span className="child-label">{t("childStarted")}</span>
-          <SessionLink id={item.session} className="card-title">
+          <SessionLink id={item.session} className="card-title" listedOnly>
             {item.title}
           </SessionLink>
         </span>
@@ -127,7 +127,11 @@ export function ChildReportedCard({ item }: { item: ChildReportedItem }) {
               : t("reportOutcome.needs_user")}
         </span>
         <span>{item.peer ? t("peerReplied") : t("childReported")}</span>
-        <SessionLink id={item.session} className="card-title">
+        <SessionLink
+          id={item.session}
+          className="card-title"
+          listedOnly={!item.peer}
+        >
           {item.title ?? (item.peer ? t("otherSession") : t("startedSession"))}
         </SessionLink>
       </div>

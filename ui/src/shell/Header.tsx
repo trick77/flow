@@ -165,17 +165,14 @@ export interface RepoEntry {
 
 // ReposMenu is the chip of a session working in several repositories and
 // its menu: each repository with its counts and worktree; choosing one opens
-// its diff (onOpen). Up and Down move, Escape closes. worksIn: the session
-// works in another's worktrees and gets none of its own.
+// its diff (onOpen). Up and Down move, Escape closes.
 export function ReposMenu({
   branch,
   repos,
-  worksIn = false,
   onOpen,
 }: {
   branch: string;
   repos: RepoEntry[];
-  worksIn?: boolean;
   onOpen?: (repoId: string) => void;
 }) {
   const { t } = useTranslation("shell");
@@ -214,7 +211,7 @@ export function ReposMenu({
           </div>
           {repos.map((r) => {
             const id = r.repoId;
-            const sub = r.path ?? (worksIn ? undefined : t("repoNoWorktree"));
+            const sub = r.path ?? t("repoNoWorktree");
             const counts =
               (r.added ?? 0) !== 0 || (r.removed ?? 0) !== 0
                 ? `+${formatNumber(r.added ?? 0)} −${formatNumber(r.removed ?? 0)}`
@@ -240,7 +237,7 @@ export function ReposMenu({
                     <span className="nm">{r.name}</span>
                     {counts && <span className="st">{counts}</span>}
                   </span>
-                  {sub && <span className="d">{sub}</span>}
+                  <span className="d">{sub}</span>
                 </span>
               </button>
             );
@@ -257,37 +254,38 @@ export function ReposMenu({
   );
 }
 
-// Header: the crumb "project / title", the branch chip, the repos menu and,
-// at the right, the session toggles (actions). The sandbox serves every
+// Header: the crumb "project / title" (a child's has its main session's title
+// between them), the branch chip, the repos menu and, at the right, the
+// session toggles (actions). The sandbox serves every
 // session: its state is in the sidebar, not here. With onRename the title
 // can be edited in place. On narrow screens the menu button opening the
 // sidebar comes first.
 export function Header({
   project,
   scratch = false,
+  main,
   title,
   titlePending = false,
-  branch,
+  branch = "",
   actions,
   onRename,
   repos,
-  worksIn,
   onOpenRepo,
 }: {
   project?: string;
   // scratch: the project is a scratch project; the pill shows the kind,
   // the project's name only in its tooltip.
   scratch?: boolean;
+  // main: the main session of the child shown; onOpen opens it.
+  main?: { title: string; onOpen: () => void };
   title: string;
   // titlePending: the helper model still names the session (useSessionTitle).
   titlePending?: boolean;
-  branch: string;
+  branch?: string;
   actions?: ReactNode;
   onRename?: (title: string) => void;
   // repos: the session's repositories; the menu shows for more than one.
   repos?: RepoEntry[];
-  // worksIn: the session works in another session's worktrees.
-  worksIn?: boolean;
   onOpenRepo?: (repoId: string) => void;
 }) {
   const { t } = useTranslation("shell");
@@ -309,6 +307,21 @@ export function Header({
             </span>
           </>
         )}
+        {main && (
+          <>
+            <button
+              type="button"
+              className="main-ttl"
+              title={t("openMain", { title: main.title })}
+              onClick={main.onOpen}
+            >
+              {main.title}
+            </button>
+            <span className="sep" aria-hidden="true">
+              {t("crumbSeparator")}
+            </span>
+          </>
+        )}
         <Title title={title} pending={titlePending} onRename={onRename} />
       </div>
       {branch !== "" && (
@@ -319,12 +332,7 @@ export function Header({
         </span>
       )}
       {repos && repos.length > 1 && (
-        <ReposMenu
-          branch={branch}
-          repos={repos}
-          worksIn={worksIn}
-          onOpen={onOpenRepo}
-        />
+        <ReposMenu branch={branch} repos={repos} onOpen={onOpenRepo} />
       )}
       <span className="hdr-spacer" />
       {actions}

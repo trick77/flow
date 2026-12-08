@@ -73,11 +73,15 @@ export const sidebar = {
   // A project head's count, as its tooltip.
   sessionCount_one: "{{n}} session",
   sessionCount_other: "{{n}} sessions",
-  // Before each count after a row's branch or project.
+  // Before the count after a row's branch.
   metaSeparator: "·",
-  // After the branch of a session that started others.
-  childCount_one: "{{n}} started session",
-  childCount_other: "{{n}} started sessions",
+  // The chevron of a session that started others.
+  showChildren: "Show started sessions",
+  hideChildren: "Hide started sessions",
+  // In place of its branch while they are folded: the most urgent one
+  // running, and how many others run.
+  busyChild: "↳ {{title}}",
+  busyMore: "+{{n}}",
   // A folded project head: what its hidden rows hold, the most urgent kind.
   foldedNeeds_one: "{{n}} needs you",
   foldedNeeds_other: "{{n}} need you",

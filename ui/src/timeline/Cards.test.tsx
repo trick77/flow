@@ -16,6 +16,7 @@ import type {
   FilesItem,
   UserItem,
 } from "./fold";
+import { MainSession } from "./SessionLink";
 
 const en = resources.en;
 
@@ -297,6 +298,37 @@ describe("ChildStartedCard", () => {
       />,
     );
     expect(container.querySelector(".card-sub")).toBeNull();
+  });
+});
+
+describe("a child no longer listed", () => {
+  it("is plain text in its cards", () => {
+    render(
+      <MainSession.Provider value={() => undefined}>
+        <ChildStartedCard
+          item={{
+            type: "child-started",
+            key: "child-started:1",
+            session: "c1",
+            title: "Started one",
+            repos: [],
+            mode: "ask",
+          }}
+        />
+        <ChildReportedCard
+          item={{
+            type: "child-reported",
+            key: "child-reported:2",
+            session: "c1",
+            title: "Reported one",
+            outcome: "done",
+          }}
+        />
+      </MainSession.Provider>,
+    );
+    expect(screen.getByText("Started one")).toHaveClass("card-title");
+    expect(screen.getByText("Reported one")).toHaveClass("card-title");
+    expect(screen.queryByRole("link")).toBeNull();
   });
 });
 

@@ -1,10 +1,10 @@
 import type { Project, SessionStatus, SessionSummary } from "../api/types.gen";
 import { SESSION_STATUS_VALUES } from "../api/types.gen";
 import {
+  busyChild,
   byLastUse,
-  countSessions,
   cutRows,
-  groupSessions,
+  isChild,
   isGrouping,
   isPinned,
   isSettled,
@@ -14,6 +14,7 @@ import {
   nest,
   orderSessions,
   rowSection,
+  rowStatus,
   sectionOf,
   shelved,
   type Row,
@@ -27,7 +28,12 @@ function s(
   extra: Partial<
     Pick<
       SessionSummary,
-      "parentId" | "pinned" | "settled" | "projectId" | "unseen"
+      | "parentId"
+      | "pinned"
+      | "settled"
+      | "projectId"
+      | "unseen"
+      | "lastActivityAt"
     >
   > = {},
 ): SessionSummary {
@@ -86,9 +92,6 @@ describe("sidebar grouping", () => {
       s("b-tie", "question", "2026-11-26T09:00:00Z"),
       s("seen", "done", "2026-11-26T14:00:00Z"),
     ];
-    const g = groupSessions(list);
-    expect(g.needs.map((x) => x.id)).toEqual(["ask", "b-tie"]);
-    expect(g.done.map((x) => x.id)).toEqual(["done-new", "done-old"]);
     expect(orderSessions(list).map((x) => x.id)).toEqual([
       "ask",
       "b-tie",
@@ -222,46 +225,87 @@ const ids = (rows: readonly Row[]) =>
   rows.map((r) => [r.session.id, r.children.map((c) => c.id)]);
 
 describe("nest", () => {
-  it("nests a session under a parent in the same list, children by activity", () => {
+  it("tells a child by its parent, an empty one being none", () => {
+    expect(isChild({ parentId: "p" })).toBe(true);
+    expect(isChild({ parentId: "" })).toBe(false);
+    expect(isChild({})).toBe(false);
+  });
+
+  it("nests children under their main session, newest first, the id breaking ties", () => {
     const got = nest([
-      s("c1", "idle", "2026-11-26T09:00:00Z", { parentId: "p" }),
+      s("c1", "idle", "2026-11-26T09:00:00Z", {
+        parentId: "p",
+        // The latest activity moves nothing.
+        lastActivityAt: "2026-11-26T15:00:00Z",
+      }),
       s("p", "idle", "2026-11-26T08:00:00Z"),
+      s("c3", "idle", "2026-11-26T10:00:00Z", { parentId: "p" }),
       s("c2", "idle", "2026-11-26T10:00:00Z", { parentId: "p" }),
-      s("x", "idle", "2026-11-26T11:00:00Z"),
+      s("x", "idle", "2026-11-26T11:00:00Z", { parentId: "" }),
     ]);
     expect(ids(got)).toEqual([
-      ["p", ["c2", "c1"]],
+      ["p", ["c2", "c3", "c1"]],
       ["x", []],
     ]);
   });
 
-  it("keeps a session whose parent is not in the list as a row", () => {
-    const got = nest([
-      s("c", "idle", "2026-11-26T09:00:00Z", { parentId: "elsewhere" }),
-    ]);
-    expect(ids(got)).toEqual([["c", []]]);
-  });
-
-  it("nests one level deep: a grandchild is a row of its own", () => {
+  it("shows a child nowhere when its parent is not a row", () => {
     const got = nest([
       s("p", "idle", "2026-11-26T08:00:00Z"),
       s("c", "idle", "2026-11-26T09:00:00Z", { parentId: "p" }),
       s("g", "idle", "2026-11-26T10:00:00Z", { parentId: "c" }),
+      s("o", "question", "2026-11-26T09:00:00Z", { parentId: "elsewhere" }),
+      s("self", "idle", "2026-11-26T09:00:00Z", { parentId: "self" }),
     ]);
-    expect(ids(got)).toEqual([
-      ["p", ["c"]],
-      ["g", []],
-    ]);
+    expect(ids(got)).toEqual([["p", ["c"]]]);
+  });
+});
+
+describe("a row and its children", () => {
+  // row: a main session of that status with children of those, oldest first.
+  const row = (own: SessionStatus, ...kids: SessionStatus[]): Row => ({
+    session: s("p", own, "2026-11-26T08:00:00Z"),
+    children: kids
+      .map((st, i) =>
+        s(`c${i}`, st, `2026-11-26T1${i}:00:00Z`, {
+          parentId: "p",
+          unseen: true,
+        }),
+      )
+      .reverse(),
   });
 
-  it("sections a row by its most urgent session", () => {
-    const [row] = nest([
-      s("p", "idle", "2026-11-26T08:00:00Z"),
-      s("c1", "working", "2026-11-26T09:00:00Z", { parentId: "p" }),
-      s("c2", "question", "2026-11-26T10:00:00Z", { parentId: "p" }),
+  it("is sectioned by its main session, raised by a child that waits or works", () => {
+    expect(rowSection(row("idle", "working", "question"))).toBe("needs");
+    expect(rowSection(row("idle", "queued"))).toBe("working");
+    expect(rowSection(row("plan", "working"))).toBe("needs");
+    // How a child ended counts for nothing, unseen too.
+    expect(rowSection(row("idle", "done", "failed"))).toBe("idle");
+    const done = row("done", "done");
+    done.session.unseen = true;
+    expect(rowSection(done)).toBe("done");
+  });
+
+  it("names its most urgent running child and counts the others", () => {
+    const busy = (r: Row) => {
+      const b = busyChild(r);
+      return b && [b.child.id, b.more];
+    };
+    expect(busy(row("idle", "working", "approval", "working"))).toEqual([
+      "c1",
+      2,
     ]);
-    expect(rowSection(row)).toBe("needs");
-    expect(rowSection({ session: row.session, children: [] })).toBe("idle");
+    expect(busy(row("idle", "working", "queued", "done"))).toEqual(["c1", 1]);
+    expect(busy(row("working", "done", "failed", "idle"))).toBeUndefined();
+  });
+
+  it("shows the group's status folded, its own open unless a child waits", () => {
+    const both = (r: Row) => [rowStatus(r), rowStatus(r, true)];
+    expect(both(row("done", "working"))).toEqual(["working", "done"]);
+    expect(both(row("working", "queued"))).toEqual(["working", "working"]);
+    expect(both(row("working", "plan"))).toEqual(["plan", "plan"]);
+    expect(both(row("question", "plan"))).toEqual(["question", "question"]);
+    expect(both(row("idle", "failed"))).toEqual(["idle", "idle"]);
   });
 });
 
@@ -269,44 +313,35 @@ describe("shelved", () => {
   const at = "2026-11-26T09:00:00Z";
   const list = [
     s("lead", "done", at, { settled: true }),
-    s("open", "idle", at),
-    s("idle", "idle", at, { parentId: "lead" }),
-    s("done", "done", at, { parentId: "lead" }),
-    s("failed", "failed", at, { parentId: "lead" }),
-    s("grandkid", "idle", at, { parentId: "done" }),
-    s("other", "idle", at, { parentId: "open" }),
-    s("lost", "idle", at, { parentId: "elsewhere" }),
-    s("self", "idle", at, { parentId: "self" }),
     s("unseen", "done", at, { parentId: "lead", unseen: true }),
-    s("unseen-idle", "idle", at, { parentId: "lead", unseen: true }),
-    s("working", "working", at, { parentId: "lead" }),
-    s("queued", "queued", at, { parentId: "lead" }),
-    s("question", "question", at, { parentId: "lead" }),
+    s("failed", "failed", at, { parentId: "lead" }),
     s("pinned", "idle", at, { parentId: "lead", pinned: true }),
+    // A running child keeps its settled main session off the shelf.
+    s("busy", "idle", at, { settled: true }),
+    s("works", "working", at, { parentId: "busy" }),
+    s("asking", "idle", at, { settled: true }),
+    s("asks", "question", at, { parentId: "asking" }),
+    // A child's own flag is not read.
+    s("open", "idle", at),
+    s("kid", "idle", at, { parentId: "open", settled: true }),
+    s("lost", "idle", at, { parentId: "elsewhere", settled: true }),
   ];
 
-  it("holds settled sessions and the quiet, seen children of one", () => {
+  it("holds settled main sessions without a running child, and their children", () => {
     expect(list.filter(shelved(list)).map((x) => x.id)).toEqual([
       "lead",
-      "idle",
-      "done",
+      "unseen",
       "failed",
+      "pinned",
     ]);
   });
 
-  it("is what orderSessions leaves out", () => {
-    const onShelf = shelved(list);
-    expect(
-      orderSessions(list)
-        .map((x) => x.id)
-        .sort(),
-    ).toEqual(
-      list
-        .filter((x) => !onShelf(x))
-        .map((x) => x.id)
-        .sort(),
-    );
-    expect(orderSessions(list).map((x) => x.id)).not.toContain("done");
+  it("is left out of orderSessions, which holds main sessions only", () => {
+    expect(orderSessions(list).map((x) => x.id)).toEqual([
+      "asking",
+      "busy",
+      "open",
+    ]);
   });
 });
 
@@ -339,26 +374,21 @@ describe("layouts", () => {
 
   it("lays out by status: pinned only in pinned, settled apart", () => {
     const got = layoutByStatus(list);
-    // A child that is not pinned stays in its section, as orderSessions
-    // lists it.
-    expect(ids(got.pinned)).toEqual([["pin", []]]);
-    expect(ids(got.sections.needs)).toEqual([["sp-child", []]]);
-    expect(ids(got.sections.working)).toEqual([["op", []]]);
+    // Children go along with their main session, whatever their own flags.
+    expect(ids(got.pinned)).toEqual([["pin", ["pin-child"]]]);
+    expect(ids(got.sections.needs)).toEqual([["sp", ["sp-quiet", "sp-child"]]]);
+    expect(ids(got.sections.working)).toEqual([["op", ["op-child"]]]);
     expect(ids(got.sections.done)).toEqual([]);
     expect(ids(got.sections.idle)).toEqual([
       ["lost", []],
       ["quiet", []],
-      ["pin-child", []],
     ]);
-    expect(ids(got.settled)).toEqual([
-      ["op-child", []],
-      ["sp", ["sp-quiet"]],
-    ]);
+    expect(ids(got.settled)).toEqual([]);
   });
 
   it("lays out by project: empty project kept, unknown project last", () => {
     const got = layoutByProject(list, [proj("pb"), proj("p"), proj("pc")]);
-    expect(ids(got.pinned)).toEqual([["pin", []]]);
+    expect(ids(got.pinned)).toEqual([["pin", ["pin-child"]]]);
     expect(
       got.projects.map((g) => [
         g.projectId,
@@ -368,102 +398,41 @@ describe("layouts", () => {
       ]),
     ).toEqual([
       ["pb", "pb", [["quiet", []]], 1],
+      // Open: its main sessions, the pinned one too.
       [
         "p",
         "p",
         [
-          ["op", []],
-          ["sp-child", []],
-          ["pin-child", []],
+          ["op", ["op-child"]],
+          ["sp", ["sp-quiet", "sp-child"]],
         ],
-        4,
+        3,
       ],
       ["pc", "pc", [], 0],
       [null, undefined, [["lost", []]], 1],
     ]);
-    expect(ids(got.settled)).toEqual([
-      ["op-child", []],
-      ["sp", ["sp-quiet"]],
-    ]);
+    expect(ids(got.settled)).toEqual([]);
     expect(
       layoutByProject([], [proj("pc")]).projects.map((g) => g.projectId),
     ).toEqual(["pc"]);
   });
 
-  it("keeps every other child of a settled parent a row of its own", () => {
-    const kid = (id: string, status: SessionStatus, extra = {}) =>
-      s(id, status, "2026-11-26T09:00:00Z", { parentId: "lead", ...extra });
+  it("takes a settled main session's children along to the shelf", () => {
     const list = [
       s("lead", "done", "2026-11-26T08:00:00Z", { settled: true }),
-      kid("fresh", "done", { unseen: true }),
-      kid("busy", "working"),
-      kid("asks", "question"),
-      kid("pinned", "done", { pinned: true }),
-    ];
-    const got = layoutByStatus(list);
-    expect(ids(got.pinned)).toEqual([["pinned", []]]);
-    expect(ids(got.sections.done)).toEqual([["fresh", []]]);
-    expect(ids(got.sections.working)).toEqual([["busy", []]]);
-    expect(ids(got.sections.needs)).toEqual([["asks", []]]);
-    expect(ids(got.settled)).toEqual([["lead", []]]);
-    const byProject = layoutByProject(list, [proj("p")]);
-    expect(ids(byProject.pinned)).toEqual([["pinned", []]]);
-    expect(ids(byProject.projects[0].sessions)).toEqual([
-      ["asks", []],
-      ["busy", []],
-      ["fresh", []],
-    ]);
-    expect(ids(byProject.settled)).toEqual([["lead", []]]);
-  });
-
-  it("counts a quiet child of a settled parent on the shelf, not as open", () => {
-    const list = [
-      s("lead", "done", "2026-11-26T08:00:00Z", { settled: true }),
-      s("kid", "done", "2026-11-26T09:00:00Z", { parentId: "lead" }),
-    ];
-    const got = layoutByStatus(list);
-    expect(countSessions(got.settled)).toBe(2);
-    expect(countSessions(got.sections.idle)).toBe(0);
-    const byProject = layoutByProject(list, [proj("p")]);
-    expect(countSessions(byProject.settled)).toBe(2);
-    expect(byProject.projects[0].open).toBe(0);
-    expect(byProject.projects[0].sessions).toEqual([]);
-  });
-
-  it("nests the same child under its parent in the open list once that is back", () => {
-    const list = [
-      s("lead", "done", "2026-11-26T08:00:00Z"),
-      s("kid", "done", "2026-11-26T09:00:00Z", { parentId: "lead" }),
-    ];
-    const got = layoutByStatus(list);
-    expect(ids(got.sections.idle)).toEqual([["lead", ["kid"]]]);
-    expect(got.settled).toEqual([]);
-    const byProject = layoutByProject(list, [proj("p")]);
-    expect(ids(byProject.projects[0].sessions)).toEqual([["lead", ["kid"]]]);
-    expect(byProject.projects[0].open).toBe(2);
-  });
-
-  it("makes a pinned child a row of its own in Pinned, its parent stays", () => {
-    const two = [
-      s("parent", "working", "2026-11-26T08:00:00Z"),
-      s("kid", "idle", "2026-11-26T09:00:00Z", {
-        parentId: "parent",
+      s("kid", "done", "2026-11-26T09:00:00Z", {
+        parentId: "lead",
+        unseen: true,
         pinned: true,
       }),
-      s("kid2", "idle", "2026-11-26T10:00:00Z", { parentId: "parent" }),
     ];
-    const byStatus = layoutByStatus(two);
-    expect(ids(byStatus.pinned)).toEqual([["kid", []]]);
-    expect(ids(byStatus.sections.working)).toEqual([["parent", ["kid2"]]]);
-    // The same order as the rail's and the default selection's.
-    expect(orderSessions(two).map((x) => x.id)).toEqual([
-      "kid",
-      "parent",
-      "kid2",
-    ]);
-    const byProject = layoutByProject(two, [proj("p")]);
-    expect(ids(byProject.pinned)).toEqual([["kid", []]]);
-    expect(ids(byProject.projects[0].sessions)).toEqual([["parent", ["kid2"]]]);
+    const got = layoutByStatus(list);
+    expect(ids(got.settled)).toEqual([["lead", ["kid"]]]);
+    expect(got.pinned).toEqual([]);
+    const byProject = layoutByProject(list, [proj("p")]);
+    expect(ids(byProject.settled)).toEqual([["lead", ["kid"]]]);
+    expect(byProject.projects[0].open).toBe(0);
+    expect(byProject.projects[0].sessions).toEqual([]);
   });
 
   it("keeps a project whose open sessions are all pinned out of the idle ones", () => {
@@ -488,20 +457,6 @@ describe("layouts", () => {
       ["q", 0, 0],
       [null, 0, 1],
     ]);
-  });
-});
-
-describe("countSessions", () => {
-  it("counts each row's session and its children", () => {
-    const rows = nest([
-      s("p", "idle", "2026-11-26T08:00:00Z"),
-      s("c1", "idle", "2026-11-26T09:00:00Z", { parentId: "p" }),
-      s("c2", "idle", "2026-11-26T10:00:00Z", { parentId: "p" }),
-      s("x", "idle", "2026-11-26T11:00:00Z"),
-    ]);
-    expect(rows).toHaveLength(2);
-    expect(countSessions(rows)).toBe(4);
-    expect(countSessions([])).toBe(0);
   });
 });
 

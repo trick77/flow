@@ -43,6 +43,139 @@ function row(key: string): HTMLElement {
   return screen.getByTestId(key);
 }
 
+describe("Timeline of a session only looked at", () => {
+  const ask = (requestId: string, seq: number, kind: "command" | "secret") =>
+    mk(
+      "permission.requested",
+      {
+        requestId,
+        tool: "Bash",
+        kind,
+        ...(kind === "command" && { command: `run ${requestId}` }),
+        ...(kind === "secret" && { input: { name: "TOKEN" } }),
+        mode: "ask",
+        canAlwaysAllow: false,
+      },
+      { seq, turn: "t" },
+    );
+  const folded = foldEvents(
+    stateOf([
+      mk("session.started", {
+        provider: "claude",
+        model: "m",
+        mode: "ask",
+      } as never),
+      mk("turn.started", { messageId: "m" }, { seq: 2, turn: "t" }),
+      mk(
+        "task.started",
+        {
+          taskId: "sh",
+          kind: "shell",
+          background: true,
+          output: true,
+          title: "sleep 40",
+        },
+        { seq: 3, turn: "t" },
+      ),
+      ask("decided", 4, "command"),
+      mk(
+        "permission.resolved",
+        { requestId: "decided", decision: "allow_once" } as never,
+        { seq: 5, turn: "t" },
+      ),
+      ask("open", 6, "command"),
+      ask("key", 7, "secret"),
+      mk(
+        "question.asked",
+        {
+          requestId: "q",
+          questions: [
+            { id: "a", text: "Which?", multiSelect: false, options: [] },
+          ],
+        },
+        { seq: 8, turn: "t" },
+      ),
+      mk(
+        "plan.proposed",
+        { requestId: "p", plan: "The plan" },
+        { seq: 9, turn: "t" },
+      ),
+    ]),
+  );
+  const view = (readOnly: boolean) => (
+    <Timeline
+      sessionId="s1"
+      folded={folded}
+      working={false}
+      turnOpen={false}
+      readOnly={readOnly}
+    />
+  );
+
+  it("shows no request that waits, resolved ones as ever, and no stop", () => {
+    const { container, rerender } = render(view(false));
+    // The group's line shows its rows on a click.
+    for (const b of container.querySelectorAll<HTMLElement>(
+      '.fold-btn[aria-expanded="false"]',
+    )) {
+      fireEvent.click(b);
+    }
+    const stop = () => screen.queryByRole("button", { name: "Stop sleep 40" });
+    expect(stop()).toBeInTheDocument();
+    expect(screen.getByText("The plan")).toBeInTheDocument();
+    rerender(view(true));
+    expect(stop()).toBeNull();
+    expect(container.querySelector(".card")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(container.querySelector(".resolved")).toHaveTextContent(
+      "run decided",
+    );
+  });
+
+  it("shows the owner's running command without its stop", () => {
+    const shell = foldEvents(
+      stateOf([
+        {
+          ...mk(
+            "tool.started",
+            {
+              toolId: "sh",
+              name: "Bash",
+              kind: "bash",
+              command: "npm test",
+              origin: "user",
+            },
+            { seq: 1 },
+          ),
+          cmd: "run-1",
+        },
+      ]),
+    );
+    const { rerender } = render(
+      <Timeline sessionId="s1" folded={shell} working={false} />,
+    );
+    const stop = () => screen.queryByRole("button", { name: "Stop npm test" });
+    expect(stop()).toBeInTheDocument();
+    rerender(
+      <Timeline sessionId="s1" folded={shell} working={false} readOnly />,
+    );
+    expect(screen.getByText("npm test")).toBeInTheDocument();
+    expect(stop()).toBeNull();
+  });
+
+  it("shows what comes after the items inside the followed log, also without any", () => {
+    render(
+      <Timeline
+        sessionId="s1"
+        folded={foldEvents(emptyStream)}
+        working={false}
+        after={<p>After</p>}
+      />,
+    );
+    expect(screen.getByRole("log")).toContainElement(screen.getByText("After"));
+  });
+});
+
 describe("Timeline", () => {
   const demo = fixtureEvents("demo.jsonl");
 

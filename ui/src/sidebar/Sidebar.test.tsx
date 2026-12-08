@@ -246,9 +246,6 @@ describe("Sidebar", () => {
           title: "Kid",
           provider: "opencode",
           role: "standard",
-          status: "question",
-          parentId: "o",
-          worksIn: "o",
         }),
         s({ id: "w", title: "Worker", role: "standard" }),
       ],
@@ -918,7 +915,7 @@ describe("Sidebar", () => {
     );
   });
 
-  it("counts sessions, not rows, and keeps an all-pinned project's head", () => {
+  it("counts main sessions and keeps an all-pinned project's head", () => {
     const list = [
       s({ id: "lead", title: "Lead", status: "working" }),
       s({ id: "k1", title: "Kid one", status: "question", parentId: "lead" }),
@@ -930,18 +927,9 @@ describe("Sidebar", () => {
     const three = [...projects, proj("pc", "gamma")];
     renderSidebar({ sessions: list, projects: three, grouping: "project" });
     const pinned = screen.getByRole("region", { name: en.sectionPinned });
-    // The pinned child is a row of its own in Pinned.
-    expect(
-      within(pinned).getByRole("button", { name: /Kid pinned/ }),
-    ).toBeInTheDocument();
-    expect(pinned.querySelector(".sb-section-h .n")).toHaveTextContent("2");
-    // Its parent counts itself and the two children left with it.
-    expect(within(head("alpha")).getByTitle("3 sessions")).toHaveTextContent(
-      "3",
-    );
-    const alpha = screen.getByRole("region", { name: "alpha" });
-    expect(alpha.querySelector(".srow")).toHaveTextContent(
-      "2 started sessions",
+    expect(pinned.querySelector(".sb-section-h .n")).toHaveTextContent("1");
+    expect(within(head("alpha")).getByTitle("1 session")).toHaveTextContent(
+      "1",
     );
     // beta's only open session is pinned: its head stays, with 0 and its +.
     expect(within(head("beta")).getByTitle("0 sessions")).toHaveTextContent(
@@ -957,21 +945,21 @@ describe("Sidebar", () => {
     const idle = screen.getByRole("region", { name: en.noSessionsYet });
     expect(within(idle).getByText("gamma")).toBeInTheDocument();
     expect(within(idle).queryByText("beta")).toBeNull();
-    // Folded, the hint counts the waiting sessions, not the one row.
+    // Folded, the hint counts the one row its children raise.
     fireEvent.click(
       within(head("alpha")).getByRole("button", { name: /^alpha/ }),
     );
-    expect(within(head("alpha")).getByTitle("2 need you")).toHaveTextContent(
-      "2",
+    expect(within(head("alpha")).getByTitle("1 needs you")).toHaveTextContent(
+      "1",
     );
-    // By status, a section counts sessions too.
+    // By status, a section counts rows too.
     cleanup();
     renderSidebar({ sessions: list, projects: three, grouping: "status" });
     expect(
       screen
         .getByRole("region", { name: en.sectionNeeds })
         .querySelector(".sb-section-h .n"),
-    ).toHaveTextContent("3");
+    ).toHaveTextContent("1");
   });
 
   it("names unseen rows on a folded head when nothing needs or works", () => {
@@ -1044,31 +1032,198 @@ describe("Sidebar", () => {
     ).toBeInTheDocument();
   });
 
-  it("indents a started session under its parent", () => {
-    const { container } = renderSidebar({
+  // The main session "Lead" and its children, opened and folded by the
+  // chevron on its row.
+  const lead = (over: Partial<SessionSummary> = {}) =>
+    s({ id: "lead", title: "Lead", branch: "flow/lead-branch", ...over });
+  const kid = (id: string, over: Partial<SessionSummary> = {}) =>
+    s({ id, title: `Kid ${id}`, parentId: "lead", branch: "flow/kb", ...over });
+  const leadRow = () =>
+    document.querySelector('[data-session="lead"] > .srow') as HTMLElement;
+  const chevron = () =>
+    within(leadRow().parentElement as HTMLElement).getByRole("button", {
+      name: /started sessions$/,
+    });
+  const kids = () =>
+    [...document.querySelectorAll(".srow-wrap.child > .srow")].map(
+      (b) => b.querySelector(".s-title")?.textContent,
+    );
+  const last = () => leadRow().querySelector(".s-branch") as HTMLElement;
+  const stat = () => leadRow().querySelector(".s-stat") as HTMLElement;
+  const openDone = () =>
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+
+  // Owned keeps the selection, as the app does; its list can change.
+  function Owned({
+    list,
+    start,
+    ...over
+  }: {
+    list: SessionSummary[];
+    start?: string;
+  } & Partial<Parameters<typeof Sidebar>[0]>) {
+    const [id, setId] = useState(start);
+    return (
+      <Sidebar
+        sessions={list}
+        projects={projects}
+        selectedId={id}
+        onSelect={setId}
+        loaded
+        error={null}
+        {...over}
+      />
+    );
+  }
+
+  it("folds a session's children until its chevron opens them, and keeps it", () => {
+    const list = [
+      lead(),
+      kid("a", { status: "done", unseen: true, recap: "Did it." }),
+      s({ id: "plain", title: "Plain" }),
+    ];
+    for (const grouping of ["status", "project"] as const) {
+      window.localStorage.clear();
+      const { props } = renderSidebar({ sessions: list, grouping, ...acts() });
+      expect(kids()).toEqual([]);
+      // One chevron, the row's sibling, named and without a count.
+      expect(document.querySelectorAll(".kids-btn")).toHaveLength(1);
+      expect(chevron().parentElement).toBe(leadRow().parentElement);
+      expect(chevron()).toHaveAttribute("aria-expanded", "false");
+      expect(chevron()).toHaveAccessibleName(en.showChildren);
+      expect(chevron()).toHaveTextContent("");
+      fireEvent.click(chevron());
+      expect(props.onSelect).not.toHaveBeenCalled();
+      expect(chevron()).toHaveAttribute("aria-expanded", "true");
+      expect(chevron()).toHaveAccessibleName(en.hideChildren);
+      expect(kids()).toEqual(["Kid a"]);
+      // One line: its title and time; nothing else, no unseen style.
+      const child = document.querySelector(".child > .srow") as HTMLElement;
+      expect(child).not.toHaveClass("unseen");
+      expect(child).toHaveTextContent(/^Kid a1m$/);
+      expect(child.parentElement?.children).toHaveLength(1);
+      fireEvent.click(child);
+      expect(props.onSelect).toHaveBeenCalledWith("a");
+      cleanup();
+      renderSidebar({ sessions: list, grouping });
+      expect(kids()).toEqual(["Kid a"]);
+      fireEvent.click(chevron());
+      expect(kids()).toEqual([]);
+      cleanup();
+    }
+  });
+
+  it("names the running child on the folded row, the branch on the open one", () => {
+    renderSidebar({
       sessions: [
-        s({
-          id: "lead",
-          title: "Lead",
-          status: "working",
-          role: "orchestrator",
-        }),
-        s({ id: "kid", title: "Kid", status: "question", parentId: "lead" }),
+        lead({ repos: ["a", "b"] }),
+        kid("a", { status: "working", createdAt: ago(5) }),
+        kid("b", { status: "queued", createdAt: ago(9) }),
+        kid("c", { status: "done" }),
       ],
     });
-    // The child's question pulls the row into Needs you.
-    const needs = screen.getByRole("region", { name: en.sectionNeeds });
-    const [parent, child] = [...needs.querySelectorAll(".srow")];
-    expect(parent).toHaveTextContent("Lead");
-    expect(parent).toHaveTextContent("1 started session");
-    expect(parent).toHaveTextContent("alpha");
-    expect(child).toHaveTextContent("Kid");
-    expect(child).toHaveClass("srow", "in-proj");
-    // Indent and guide line are the wrapper's.
-    expect(child.parentElement).toHaveClass("srow-wrap", "child");
-    expect(parent.parentElement).not.toHaveClass("child");
-    expect(child).not.toHaveTextContent("alpha");
-    expect(container.querySelectorAll(".srow")).toHaveLength(2);
+    const working = screen.getByRole("region", { name: en.sectionWorking });
+    expect(working).toContainElement(leadRow());
+    expect(stat()).toHaveTextContent(en.statusWorking);
+    expect(last()).toHaveTextContent("↳ Kid a+1");
+    expect(last()).not.toHaveTextContent("lead-branch");
+    fireEvent.click(chevron());
+    // Its own status and branch.
+    expect(stat()).toHaveTextContent("1m");
+    expect(last()).toHaveTextContent("lead-branch·2 repos");
+    expect(kids()).toEqual(["Kid a", "Kid b", "Kid c"]);
+  });
+
+  it("says on the main row that a child waits, working on the child's line", () => {
+    renderSidebar({
+      sessions: [lead({ status: "working" }), kid("a", { status: "approval" })],
+      ...acts(),
+    });
+    expect(
+      screen.getByRole("region", { name: en.sectionNeeds }),
+    ).toContainElement(leadRow());
+    expect(stat()).toHaveTextContent(en.statusApproval);
+    expect(last()).toHaveTextContent("↳ Kid a");
+    fireEvent.click(chevron());
+    expect(stat()).toHaveTextContent(en.statusApproval);
+    expect(last()).toHaveTextContent("lead-branch");
+    expect(document.querySelector(".child > .srow")).toHaveTextContent(
+      `Kid a${en.statusWorking}`,
+    );
+  });
+
+  it("opens the group of the selected child; folding it selects the main session", () => {
+    render(<Owned list={[lead(), kid("a")]} start="a" />);
+    expect(kids()).toEqual(["Kid a"]);
+    fireEvent.click(chevron());
+    expect(kids()).toEqual([]);
+    expect(leadRow()).toHaveAttribute("aria-current", "true");
+    // Unfolded by hand and reading a child: one click folds it all the same.
+    fireEvent.click(chevron());
+    fireEvent.click(screen.getByRole("button", { name: /Kid a/ }));
+    fireEvent.click(chevron());
+    expect(kids()).toEqual([]);
+    expect(leadRow()).toHaveAttribute("aria-current", "true");
+  });
+
+  it("keeps the drawer open when its chevron folds the selected child away", () => {
+    const { props } = renderSidebar({
+      sessions: [lead(), kid("a")],
+      selectedId: "a",
+      narrow: true,
+      drawerOpen: true,
+    });
+    fireEvent.click(chevron());
+    expect(props.onSelect).toHaveBeenCalledWith("lead");
+    expect(props.onCloseDrawer).not.toHaveBeenCalled();
+  });
+
+  it("selects the main session when its group is marked done from a child", () => {
+    const handlers = acts();
+    const { props } = renderSidebar({
+      sessions: [lead(), kid("a"), s({ id: "plain", title: "Plain" })],
+      selectedId: "a",
+      ...handlers,
+    });
+    fireEvent.click(item(wrapOf(/Plain/), en.settle));
+    expect(props.onSelect).not.toHaveBeenCalled();
+    fireEvent.click(item(leadRow().parentElement as HTMLElement, en.settle));
+    expect(props.onSelect).toHaveBeenCalledWith("lead");
+    expect(handlers.onSettle).toHaveBeenLastCalledWith("lead", true);
+  });
+
+  it("folds a group on the Done shelf whenever it comes there, and once reopened", () => {
+    const { rerender } = render(<Owned list={[lead(), kid("a")]} start="a" />);
+    fireEvent.click(chevron());
+    fireEvent.click(chevron());
+    fireEvent.click(screen.getByRole("button", { name: /Kid a/ }));
+    const settled = [lead({ settled: true }), kid("a")];
+    rerender(<Owned list={settled} start="a" />);
+    openDone();
+    // Folded, though its child is selected and it was unfolded before.
+    expect(kids()).toEqual([]);
+    fireEvent.click(chevron());
+    expect(kids()).toEqual(["Kid a"]);
+    // Opened there, nothing is kept: reopened it is folded.
+    fireEvent.click(leadRow());
+    rerender(<Owned list={[lead(), kid("a")]} start="a" />);
+    expect(kids()).toEqual([]);
+    rerender(<Owned list={settled} start="a" />);
+    expect(kids()).toEqual([]);
+  });
+
+  it("forgets the fold of a session no longer listed, not over an empty list", () => {
+    const keyOf = () =>
+      Object.keys(window.localStorage).find((k) =>
+        window.localStorage.getItem(k)?.includes("children:lead"),
+      );
+    const { rerender } = render(<Owned list={[lead(), kid("a")]} />);
+    fireEvent.click(chevron());
+    expect(keyOf()).toBeDefined();
+    rerender(<Owned list={[]} />);
+    expect(keyOf()).toBeDefined();
+    rerender(<Owned list={[s({ id: "plain", title: "Plain" })]} />);
+    expect(keyOf()).toBeUndefined();
   });
 
   it("shelves settled sessions under a folded Done", () => {
@@ -1095,131 +1250,38 @@ describe("Sidebar", () => {
     expect(row).not.toHaveTextContent(en.statusQuestion);
   });
 
-  it("shelves a quiet child under its settled parent", () => {
+  it("shelves a settled session's children under it, and counts the one row", () => {
     renderSidebar({
       sessions: [
-        s({ id: "plain", title: "Plain seen", status: "done" }),
-        s({
-          id: "lead",
-          title: "Lead",
-          status: "done",
-          role: "orchestrator",
-          settled: true,
-        }),
-        s({ id: "kid", title: "Kid", status: "done", parentId: "lead" }),
+        lead({ settled: true, status: "failed", unseen: true }),
+        kid("a", { status: "failed", unseen: true }),
       ],
-      onPin: vi.fn(),
-      onSettle: vi.fn(),
-      onRename: vi.fn(),
-      onArchive: vi.fn(),
+      ...acts(),
     });
-    const seen = screen.getByRole("region", { name: en.sectionIdle });
-    expect(
-      within(seen).getByRole("button", { name: /Plain seen/ }),
-    ).toBeInTheDocument();
-    expect(within(seen).queryByRole("button", { name: /Kid/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
-    const shelf = screen.getByRole("region", { name: en.sectionSettled });
-    const [parent, child] = [...shelf.querySelectorAll(".srow")];
-    expect(parent).toHaveTextContent("Lead");
-    expect(parent).toHaveTextContent("1 started session");
-    expect(child).toHaveTextContent("Kid");
-    expect(child.parentElement).toHaveClass("srow-wrap", "child");
-    expect(within(seen).queryByRole("button", { name: /Kid/ })).toBeNull();
-    // It stands there by its parent: its menu neither sets it aside nor
-    // brings it back.
-    item(child.parentElement as HTMLElement, en.archiveRow);
-    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
-      en.pin,
-      en.rename,
-      en.archiveRow,
-    ]);
+    expect(screen.getByRole("button", { name: /^Done/ })).toHaveTextContent(
+      "1",
+    );
+    openDone();
+    fireEvent.click(chevron());
+    const child = screen.getByRole("button", { name: /Kid a/ });
+    expect(child).toHaveClass("settled");
+    expect(child).toHaveTextContent(/^Kid a1m$/);
+    // The main row: quiet, its time, its branch; Reopen in its menu.
+    expect(leadRow()).toHaveClass("settled");
+    expect(leadRow()).not.toHaveClass("unseen");
+    expect(stat()).toHaveTextContent("1m");
+    expect(last()).toHaveTextContent("lead-branch");
+    item(leadRow().parentElement as HTMLElement, en.unsettle);
+    expect(items()).toEqual([en.unsettle, en.pin, en.rename, en.archiveRow]);
   });
 
-  it("shows a settled session's quiet child as a shelf row", () => {
+  it("offers Reopen on a settled session a running child keeps off the shelf", () => {
     renderSidebar({
-      sessions: [
-        s({ id: "lead", title: "Lead", settled: true }),
-        s({
-          id: "kid",
-          title: "Kid",
-          status: "failed",
-          parentId: "lead",
-          branch: "flow/kid-branch",
-        }),
-      ],
+      sessions: [lead({ settled: true }), kid("a", { status: "working" })],
+      ...acts(),
     });
-    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
-    const kid = screen.getByRole("button", { name: /Kid/ });
-    expect(kid).toHaveClass("settled");
-    expect(kid).not.toHaveTextContent(en.statusFailed);
-    expect(kid.querySelector(".s-time")).not.toBeNull();
-    expect(kid).not.toHaveTextContent("kid-branch");
-  });
-
-  it("shelves the selected child of a settled session too, once seen", () => {
-    const list = [
-      s({ id: "plain", title: "Plain seen", status: "done" }),
-      s({ id: "lead", title: "Lead", settled: true }),
-      s({
-        id: "kid",
-        title: "Kid",
-        status: "done",
-        unseen: true,
-        parentId: "lead",
-      }),
-    ];
-    function Owner() {
-      const [seen, setSeen] = useState<string[]>([]);
-      return (
-        <Sidebar
-          sessions={list.map((x) =>
-            seen.includes(x.id) ? { ...x, unseen: false } : x,
-          )}
-          projects={projects}
-          selectedId={seen[seen.length - 1]}
-          onSelect={(id) => setSeen((was) => [...was, id])}
-          loaded
-          error={null}
-        />
-      );
-    }
-    render(<Owner />);
-    const sec = (name: string) => within(screen.getByRole("region", { name }));
-    fireEvent.click(sec(en.sectionDone).getByRole("button", { name: /Kid/ }));
-    expect(
-      sec(en.sectionIdle).queryByRole("button", { name: /Kid/ }),
-    ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
-    const kid = sec(en.sectionSettled).getByRole("button", { name: /Kid/ });
-    expect(kid).toHaveAttribute("aria-current", "true");
-    expect(kid.parentElement).toHaveClass("child");
-  });
-
-  it("offers Reopen on a settled session, not on a settled child under it", () => {
-    renderSidebar({
-      sessions: [
-        s({ id: "lead", title: "Lead", settled: true }),
-        s({ id: "kid", title: "Kid", settled: true, parentId: "lead" }),
-      ],
-      onPin: vi.fn(),
-      onSettle: vi.fn(),
-      onRename: vi.fn(),
-      onArchive: vi.fn(),
-    });
-    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
-    const menuOf = (name: RegExp) => {
-      const row = screen.getByRole("button", { name });
-      item(row.parentElement as HTMLElement, en.archiveRow);
-      return screen.getAllByRole("menuitem").map((i) => i.textContent);
-    };
-    expect(menuOf(/Lead/)).toEqual([
-      en.unsettle,
-      en.pin,
-      en.rename,
-      en.archiveRow,
-    ]);
-    expect(menuOf(/Kid/)).toEqual([en.pin, en.rename, en.archiveRow]);
+    expect(screen.queryByRole("button", { name: /^Done/ })).toBeNull();
+    item(leadRow().parentElement as HTMLElement, en.unsettle);
   });
 
   it("shows no branch on the row of a session without one, its meta stays", () => {
@@ -1248,13 +1310,12 @@ describe("Sidebar", () => {
     ).toBeInTheDocument();
   });
 
-  it("marks the meta line of a row without a branch, its started sessions first", () => {
+  it("marks the last line of a row without a branch, its repositories first", () => {
+    const repos = ["a", "b"];
     renderSidebar({
       sessions: [
-        s({ id: "o", title: "With branch", branch: "flow/open-branch" }),
-        s({ id: "ok", title: "Kid one", parentId: "o" }),
-        s({ id: "n", title: "Without branch", branch: "", repos: [] }),
-        s({ id: "nk", title: "Kid two", parentId: "n" }),
+        s({ id: "o", title: "With branch", branch: "flow/open-branch", repos }),
+        s({ id: "n", title: "Without branch", branch: "", repos }),
       ],
     });
     const line = (name: RegExp) =>
@@ -1266,23 +1327,20 @@ describe("Sidebar", () => {
     expect(none.querySelector("svg")).toBeNull();
     // The first child, which the CSS hides on this line.
     expect(none.firstElementChild).toHaveClass("s-sep");
-    expect(none.lastElementChild).toHaveTextContent(/^1 started session$/);
+    expect(none.lastElementChild).toHaveTextContent(/^2 repos$/);
     const withBranch = line(/With branch/);
     expect(withBranch).not.toHaveClass("nobranch");
     expect(withBranch.querySelector("svg")).not.toBeNull();
     expect(withBranch).toHaveTextContent("open-branch");
-    expect(withBranch.lastElementChild).toHaveTextContent(
-      /^1 started session$/,
-    );
+    expect(withBranch.lastElementChild).toHaveTextContent(/^2 repos$/);
     const sep = withBranch.lastElementChild?.previousElementSibling;
     expect(sep).toHaveClass("s-sep");
     expect(sep).toHaveTextContent(en.metaSeparator);
     expect(sep).toHaveAttribute("aria-hidden", "true");
   });
 
-  it("drops the branch line of a settled row, its counts beside the project", () => {
+  it("shows a settled row's project, branch and meta as any other's", () => {
     const list = [
-      s({ id: "o", title: "Open one", branch: "flow/open-branch" }),
       s({
         id: "set",
         title: "Set aside",
@@ -1290,54 +1348,24 @@ describe("Sidebar", () => {
         branch: "flow/set-branch",
         repos: ["a", "b"],
         scheduled: true,
-      }),
-      s({
-        id: "kid",
-        title: "Its child",
-        parentId: "set",
-        settled: true,
-        branch: "flow/kid-branch",
+        backgroundTasks: 2,
       }),
     ];
     for (const grouping of ["status", "project"] as const) {
       renderSidebar({ sessions: list, grouping });
-      const open = screen.getByRole("button", { name: /Open one/ });
-      expect(open).toHaveTextContent("open-branch");
-      expect(open.querySelector(".s-branch")).not.toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+      openDone();
       const row = screen.getByRole("button", { name: /Set aside/ });
-      expect(row).not.toHaveTextContent("set-branch");
-      expect(row.querySelector(".s-branch")).toBeNull();
-      const meta = row.querySelector(".s-meta") as HTMLElement;
-      expect(meta).toHaveTextContent("2 repos");
-      expect(meta).toHaveTextContent("1 started session");
+      expect(row.querySelector(".s-proj")).toHaveTextContent("alpha");
+      const line = row.querySelector(".s-branch") as HTMLElement;
+      expect(line).toHaveTextContent("set-branch·2 repos");
       expect(
-        within(meta).getByRole("img", { name: en.scheduled }),
+        within(line).getByRole("img", { name: en.scheduled }),
       ).toBeTruthy();
-      // Beside the project, on the first line.
-      expect(meta.parentElement?.querySelector(".s-proj")).toHaveTextContent(
-        "alpha",
-      );
-      const kid = screen.getByRole("button", { name: /Its child/ });
-      expect(kid).toHaveClass("in-proj", "settled");
-      expect(kid).not.toHaveTextContent("kid-branch");
-      // Alone on its line: no separator before the first count.
-      expect(meta).not.toHaveClass("alone");
-      expect(kid.querySelector(".s-meta")).toHaveClass("alone");
+      expect(line.querySelector(".s-bg")).not.toBeNull();
+      expect(row.querySelector(".prov")).not.toBeNull();
       cleanup();
       window.localStorage.clear();
     }
-  });
-
-  it("keeps the background-task icon on a settled row", () => {
-    renderSidebar({
-      sessions: [
-        s({ id: "set", title: "Set aside", settled: true, backgroundTasks: 2 }),
-      ],
-    });
-    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
-    const row = screen.getByRole("button", { name: /Set aside/ });
-    expect(row.querySelector(".s-meta .s-bg")).not.toBeNull();
   });
 
   const acts = () => ({
@@ -1399,7 +1427,8 @@ describe("Sidebar", () => {
 
   it("opens one row's menu at a time; Escape or a tap beside it closes it", () => {
     renderSidebar({ ...acts() });
-    const [first, second] = screen.getAllByRole("button", {
+    // The second: an unseen done one, which offers Mark done.
+    const [first, , second] = screen.getAllByRole("button", {
       name: en.rowActions,
     });
     fireEvent.click(first);
@@ -1437,16 +1466,24 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("offers no Mark done on a row that waits for the owner", () => {
+  it("offers no Mark done on a row that waits or works, itself or through a child", () => {
+    const of = (parentId: string, status: SessionSummary["status"]) =>
+      s({ id: `${parentId}-${status}`, title: "Child", parentId, status });
     renderSidebar({
       sessions: [
         s({ id: "a", title: "Asks", status: "question" }),
         s({ id: "p", title: "Plans", status: "plan" }),
+        s({ id: "w", title: "Works", status: "working" }),
+        s({ id: "ka", title: "Kid asks" }),
+        of("ka", "approval"),
+        s({ id: "kw", title: "Kid works" }),
+        of("kw", "queued"),
         s({ id: "o", title: "Quiet one" }),
+        of("o", "failed"),
       ],
       ...acts(),
     });
-    for (const name of [/Asks/, /Plans/]) {
+    for (const name of [/Asks/, /Plans/, /Works/, /Kid asks/, /Kid works/]) {
       fireEvent.click(
         within(wrapOf(name)).getByRole("button", { name: en.rowActions }),
       );
@@ -1841,21 +1878,28 @@ describe("Sidebar", () => {
     }
   });
 
-  it("shows a settled session's quiet child in the rail only while selected", () => {
+  it("shows main sessions only in the rail, the one of a selected child current", () => {
     const list = [
       s({ id: "open", title: "Open one" }),
+      s({ id: "ok", title: "Busy", status: "plan", parentId: "open" }),
       s({ id: "lead", title: "Lead", settled: true }),
       s({ id: "kid", title: "Kid", status: "done", parentId: "lead" }),
     ];
-    const titles = () =>
-      [...document.querySelectorAll(".rail-sess")].map((b) =>
-        b.getAttribute("aria-label"),
-      );
+    const tiles = () => [...document.querySelectorAll(".rail-sess")];
+    const titles = () => tiles().map((b) => b.getAttribute("aria-label"));
+    // The dot is the group's status.
+    const open = `alpha: Open one (${en.statusPlan})`;
     renderSidebar({ sessions: list, rail: true, selectedId: "kid" });
-    expect(titles()).toEqual(["alpha: Open one", "alpha: Kid"]);
+    expect(titles()).toEqual([open, "alpha: Lead"]);
+    expect(tiles()[0].querySelector(".rail-dot")).toHaveClass("st-question");
+    expect(tiles()[1]).toHaveAttribute("aria-current", "true");
+    cleanup();
+    renderSidebar({ sessions: list, rail: true, selectedId: "ok" });
+    expect(titles()).toEqual([open]);
+    expect(tiles()[0]).toHaveAttribute("aria-current", "true");
     cleanup();
     renderSidebar({ sessions: list, rail: true, selectedId: "open" });
-    expect(titles()).toEqual(["alpha: Open one"]);
+    expect(titles()).toEqual([open]);
   });
 
   it("shows the selected session in the rail when it is set aside, last", () => {

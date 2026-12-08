@@ -9,8 +9,11 @@ import {
   useAttentionBadge,
 } from "./useAttentionBadge";
 
-type S = { status: SessionStatus; unseen: boolean };
-const s = (status: SessionStatus, unseen = false): S => ({ status, unseen });
+const s = (status: SessionStatus, unseen = false) => ({
+  id: "s",
+  status,
+  unseen,
+});
 
 // FakeImage loads at once: jsdom loads no images.
 class FakeImage {
@@ -70,6 +73,29 @@ describe("attentionCount", () => {
         s("idle" as SessionStatus),
       ]),
     ).toBe(5);
+  });
+
+  it("counts a main session once, for itself or a child that waits", () => {
+    const main = (id: string, status: SessionStatus) => ({ ...s(status), id });
+    const kid = (parentId: string, status: SessionStatus) => ({
+      ...s(status, true),
+      id: `${parentId}-${status}`,
+      parentId,
+    });
+    expect(
+      attentionCount([
+        main("asks", "question"),
+        kid("asks", "approval"),
+        main("asked", "idle"),
+        kid("asked", "approval"),
+        kid("asked", "plan"),
+        main("quiet", "idle"),
+        kid("quiet", "done"),
+        kid("quiet", "failed"),
+        kid("quiet", "working"),
+        kid("gone", "question"),
+      ]),
+    ).toBe(2);
   });
 
   it("labels above 9 as 9+", () => {

@@ -24,6 +24,22 @@ describe("useFolds", () => {
     expect(again.current.isFolded("project:pa")).toBe(true);
   });
 
+  it("forgets keys, writing only when one was kept", () => {
+    const { result } = renderHook(() => useFolds());
+    act(() => result.current.toggle("children:a", true));
+    act(() => result.current.toggle("settled", true));
+    expect(result.current.keys).toEqual(["children:a", "settled"]);
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    act(() => result.current.forget(["children:b"]));
+    expect(set).not.toHaveBeenCalled();
+    act(() => result.current.forget(["children:a", "children:b"]));
+    set.mockRestore();
+    expect(result.current.isFolded("children:a", true)).toBe(true);
+    expect(
+      JSON.parse(window.localStorage.getItem(STORAGE_KEYS.folds) ?? ""),
+    ).toEqual({ settled: false });
+  });
+
   it("reads anything unparseable as nothing folded", () => {
     for (const bad of ["{", "[true]", "null", '"x"', '{"a":"yes"}']) {
       window.localStorage.setItem(STORAGE_KEYS.folds, bad);

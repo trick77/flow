@@ -698,22 +698,20 @@ svg.i {
   color: var(--color-faint);
   font-size: 0.75rem;
 }
-/* Links to another session in a card header or a message's sender line; in
-   the diff panel's text underlined. */
-.rp-empty a {
-  color: var(--color-ink);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
+/* Links to another session in a card header, a message's sender line or above
+   a child's requests. */
 .u-from a,
+.child-req-h a,
 .card-h a:not(.card-title) {
   color: inherit;
 }
 .u-from a,
+.child-req-h a,
 .card-h a {
   text-decoration: none;
 }
 .u-from a:hover,
+.child-req-h a:hover,
 .card-h a:hover {
   text-decoration: underline;
 }
