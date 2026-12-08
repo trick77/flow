@@ -31,14 +31,14 @@ func eventAttachments(atts []apitypes.Attachment) []event.Attachment {
 // UploadAttachment implements httpapi.Timeline: the raw body is an image (PNG, JPEG, GIF or WebP by its bytes, not
 // by the request's Content-Type) of at most flowdproto.MaxAttachment bytes, stored in the session's sandbox under
 // the id the browser chose, pending until a message references it. Like sending a message, it starts a stopped
-// sandbox. A body too large, empty or no image is invalid_request: the error codes carry no 413.
+// sandbox. A body too large, empty or no image is invalid_request: the error codes carry no 413. Refused, as a message
+// is, in a session that works in another's worktrees (RefuseOwnerText).
 func (a *API) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
-	if se.ArchivedAt != nil {
-		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSessionArchived, ""))
+	if !takesOwnerText(w, se) {
 		return
 	}
 	id := r.PathValue("attachmentId")

@@ -809,6 +809,12 @@ func refusePlan() error {
 	return refuse("approve the plan first: an implementer cannot write in plan")
 }
 
+// RefuseOwnerText is the refusal of the owner's text, shell command and queue operation in a session that works in
+// another's worktrees: its work comes from that session.
+func RefuseOwnerText() error {
+	return refuse("write to the session it works in: this one takes no text from the owner")
+}
+
 // stopWorkers stops the hosts of the implementers working in an orchestrator's worktrees, for its change to plan; its
 // review sessions go on. Their
 // turns end interrupted and are reported as any other; their queued messages wait, where an interrupt alone would start
