@@ -74,6 +74,7 @@ const paths = {
       <path d="M12 7.5V12l3 2" />
     </>
   ),
+  usage: <path d="M6.5 19v-7M12 19V5M17.5 19v-4.5" />,
   info: (
     <>
       <circle cx="12" cy="12" r="8.5" />

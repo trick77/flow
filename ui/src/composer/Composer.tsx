@@ -40,6 +40,7 @@ import {
   useSessionSettings,
   type SettingsPatch,
 } from "./SessionPickers";
+import { UsageButton, type UsageTurn } from "./UsageButton";
 
 const noTasks: readonly BackgroundTask[] = [];
 
@@ -84,6 +85,7 @@ export function Composer({
   backgroundTasks = noTasks,
   turnOpen = false,
   turnOrigin,
+  usageTurn,
   inputRef,
   onUpdated,
   onSend,
@@ -126,6 +128,9 @@ export function Composer({
   backgroundTasks?: readonly BackgroundTask[];
   turnOpen?: boolean;
   turnOrigin?: TurnOrigin;
+  // The log's open turn, whatever the sandbox does: its end renews the cost
+  // popover. Absent: turnOpen.
+  usageTurn?: UsageTurn;
   inputRef?: Ref<HTMLTextAreaElement>;
   // A model, effort or mode change the server accepted.
   onUpdated?: (fields: SettingsPatch) => void;
@@ -547,6 +552,12 @@ export function Composer({
             turnOrigin={turnOrigin}
             catalog={catalog}
             provider={provider}
+          />
+          <UsageButton
+            sessionId={sessionId}
+            turn={usageTurn ?? { open: turnOpen }}
+            role={role}
+            catalog={catalog}
           />
           {meter && (
             <span

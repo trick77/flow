@@ -47,6 +47,7 @@ import {
   type SessionCreate,
   type SessionList,
   type SessionUpdate,
+  type SessionUsage,
   type SetupLog,
   type TaskOutput,
 } from "./types.gen";
@@ -496,6 +497,12 @@ export function interruptTurn(
     `/api/sessions/${seg(sessionId)}/interrupt`,
     body,
   );
+}
+
+// getSessionUsage reads what the session and the ones it started used, from
+// the server's ledger: no sandbox needed.
+export function getSessionUsage(sessionId: string): Promise<SessionUsage> {
+  return request<SessionUsage>("GET", `/api/sessions/${seg(sessionId)}/usage`);
 }
 
 // readTaskOutput reads what a background task wrote, at most 64 KiB from

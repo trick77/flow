@@ -1087,6 +1087,10 @@ export function SessionView({
                     backgroundTasks={backgroundTasks}
                     turnOpen={liveTurnOpen}
                     turnOrigin={liveTurnOrigin}
+                    usageTurn={{
+                      open: folded.turnOpen,
+                      startedAt: folded.turnStartedAt,
+                    }}
                   />
                 </>
               }

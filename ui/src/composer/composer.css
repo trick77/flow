@@ -1266,3 +1266,357 @@ button.bg-task-open:focus-visible {
     animation: none;
   }
 }
+
+/* The session's cost: an icon left of the context ring, its popover in the
+   background tasks' box (.bg-pop), above the composer. */
+.usage-wrap {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.usage-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--color-muted);
+}
+.usage-btn:hover,
+.usage-btn[aria-expanded="true"] {
+  background: var(--color-track);
+  color: var(--color-ink-warm);
+}
+.usage-btn svg.i {
+  width: 16px;
+  height: 16px;
+}
+.usage-pop {
+  max-height: min(72vh, 640px);
+  color: var(--color-ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+.usage-pop:focus {
+  outline: none;
+}
+.usage-note {
+  margin: 0;
+  padding: 14px 16px;
+  color: var(--color-muted);
+}
+.usage-note.bad {
+  color: var(--color-danger);
+}
+.usage-sec {
+  padding: 14px 16px;
+}
+.usage-sec + .usage-sec {
+  border-top: 1px solid var(--color-border-strong);
+}
+.usage-sec-h {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+  line-height: 1rem;
+  white-space: nowrap;
+}
+.usage-sec-h h3 {
+  margin: 0;
+  font: inherit;
+}
+.usage-sec-h .r {
+  margin-left: auto;
+  letter-spacing: 0;
+}
+.usage-sec-h b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-ink-bright);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+/* Its frame is a shadow: a border would make the heading taller. */
+.usage-sec-h .all {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1px var(--color-border-strong);
+  color: var(--color-ink-dim);
+  letter-spacing: 0;
+}
+.usage-sec-h .all:hover {
+  box-shadow: 0 0 0 1px var(--color-muted);
+  color: var(--color-ink);
+}
+.usage-hero-l {
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+  line-height: 1rem;
+}
+.usage-hero-n {
+  margin: 2px 0;
+  color: var(--color-ink-bright);
+  font-size: 1.75rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 2.125rem;
+}
+.usage-hero-n.none {
+  color: var(--color-muted);
+}
+.usage-hero-s {
+  margin: 0;
+  color: var(--color-muted);
+}
+.usage-split {
+  margin-top: 6px;
+}
+.usage-split div {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  padding: 2px 0;
+}
+.usage-split span {
+  color: var(--color-ink-warm);
+}
+.usage-split em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-style: normal;
+}
+.usage-split b {
+  color: var(--color-ink-bright);
+  font-weight: 500;
+}
+.usage-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 10px;
+  color: var(--color-muted);
+}
+.usage-hint {
+  display: flex;
+  gap: 7px;
+  margin-top: 8px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.1rem;
+}
+.usage-hint svg.i {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  color: var(--color-sun);
+}
+.usage-hint.calm svg.i {
+  color: var(--color-trace-icon);
+}
+.usage-xrow + .usage-hint {
+  margin: 0 0 4px;
+}
+
+/* By model: one bar per model, one hue, the figure at the right. */
+.usage-mrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 64px;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 3px;
+  padding: 5px 0;
+}
+button.usage-mrow {
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  text-align: left;
+}
+button.usage-mrow:hover {
+  background: var(--color-track);
+}
+button.usage-mrow[aria-pressed="true"] {
+  background: var(--color-sel);
+}
+.usage-mrow .nm {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--color-ink-bright);
+}
+/* Short of room the note is cut first, then the model's name. */
+.usage-mrow .nm .t,
+.usage-mrow .nm .x {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-mrow .nm .x {
+  flex: 0 1000000 auto;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.usage-mrow .tk {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  text-align: right;
+}
+.usage-mrow .c {
+  color: var(--color-ink-bright);
+  text-align: right;
+}
+.usage-mrow .bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-track);
+}
+.usage-mrow .bar span {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--color-ink-icon);
+}
+.usage-mrow.rest .nm,
+.usage-mrow.rest .c {
+  color: var(--color-muted);
+}
+
+/* Tokens: one stacked bar, four kinds. */
+.usage-seg {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+}
+.usage-seg span {
+  min-width: 2px;
+  border-radius: 2px;
+}
+.usage-k-in {
+  background: var(--color-tk-in);
+}
+.usage-k-out {
+  background: var(--color-tk-out);
+}
+.usage-k-read {
+  background: var(--color-tk-read);
+}
+.usage-k-write {
+  background: var(--color-tk-write);
+}
+.usage-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 18px;
+  margin-top: 10px;
+}
+.usage-legend div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.usage-legend i {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+}
+.usage-legend .n {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted);
+}
+.usage-legend .v {
+  margin-left: auto;
+  color: var(--color-ink-bright);
+}
+.usage-legend .p {
+  width: 38px;
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  text-align: right;
+}
+/* Room for two lines of text, whatever the figures: picking a model must
+   not move the popover. */
+.usage-cache {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: calc(11px + 2.5rem);
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--color-border-strong);
+}
+.usage-cache .big {
+  color: var(--color-ink-bright);
+  font-size: 1.125rem;
+  font-weight: 500;
+  line-height: 1.4rem;
+}
+.usage-cache .txt {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.1rem;
+}
+
+/* The sessions, and what is not in the total. */
+.usage-xrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(60%) 64px;
+  align-items: center;
+  column-gap: 10px;
+  padding: 4px 0;
+}
+.usage-xrow .nm {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--color-ink-warm);
+}
+.usage-xrow .prov {
+  flex: 0 0 auto;
+}
+.usage-xrow .nm .t,
+.usage-xrow .d {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-xrow .d {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.usage-xrow .c {
+  color: var(--color-ink-bright);
+  text-align: right;
+}
+@media (max-width: 480px) {
+  /* Two columns would cut the kinds' names. */
+  .usage-legend {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* The note goes under the name. */
+  .usage-xrow {
+    grid-template-columns: minmax(0, 1fr) 64px;
+  }
+  .usage-xrow .d {
+    grid-area: 2 / 1 / auto / -1;
+  }
+}

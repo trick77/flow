@@ -26,6 +26,7 @@ export {
   getSandbox,
   getSession,
   getSessionDiff,
+  getSessionUsage,
   getSetupLog,
   interruptTurn,
   listAgents,

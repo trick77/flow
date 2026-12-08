@@ -1,3 +1,6 @@
+// EN is an en space, as a literal one trips eslint.
+const EN = String.fromCharCode(0x2002);
+
 // The composer: input, agent and model picker, permission modes, queue, and
 // the start of a new session. Owned by the composer area.
 export const composer = {
@@ -173,4 +176,71 @@ export const composer = {
   bgOutputUnavailable: "Output is not available in this sandbox yet",
   bgOutputFailed: "The output could not be read",
   bgEnded: "Ended",
+  // The session's cost popover.
+  usageOpen: "Session cost",
+  usageTitle: "Session cost",
+  usageLoading: "Loading the cost…",
+  usageEmpty: "No turn has ended yet.",
+  usageApiCost: "API cost",
+  // A lower bound: read out, and as shown.
+  usageAtLeast: "at least {{amount}}",
+  usageAtLeastFigure: "≥ {{amount}}",
+  // An amount no provider reported.
+  usageNone: "–",
+  // Between items on a line.
+  usageSep: `${EN}·${EN}`,
+  usageNotReported: "Not reported",
+  // Who paid.
+  usageCharged: "Charged",
+  usageNotChargedRow: "Not charged",
+  usageSubscription: "Claude subscription",
+  usageKeyClaude: "Claude API key",
+  usageKeyOpenCode: "OpenCode provider key",
+  usageNothingCharged:
+    "Nothing was charged. The Claude subscription covers it; this is what the work costs at API prices.",
+  usageAllCharged: "All of it was charged to the {{keys}}.",
+  usageTurns_one: "{{n}} turn",
+  usageTurns_other: "{{n}} turns",
+  usageWorking: "{{duration}} working",
+  usageTokensFact: "{{n}} tokens",
+  // The turns and the time beside it are this session's alone.
+  usageTokensFactAll: "{{n}} tokens with started sessions",
+  usageUnreported_one:
+    "{{n}} turn ended without a reported cost. The total is a lower bound.",
+  usageUnreported_other:
+    "{{n}} turns ended without a reported cost. The total is a lower bound.",
+  // No turn's cost was reported: there is no total.
+  usageUnreportedAll_one: "{{n}} turn ended without a reported cost.",
+  usageUnreportedAll_other: "{{n}} turns ended without a reported cost.",
+  usageRunningTurn: "The running turn counts once it ends.",
+  usageByModel: "By model",
+  usageByModelCols: `tokens${EN}·${EN}cost`,
+  usageModelTurns: "{{n}} of {{of}} turns",
+  usageModelSessions_one: "{{n}} started session",
+  usageModelSessions_other: "{{n}} started sessions",
+  usageUnattributed: "Not attributed to a model",
+  usageTokens: "Tokens",
+  usageTokensTotal: "{{n}} in total",
+  usageAllModels: "All models",
+  usageShowModel: "Show the tokens of {{model}}",
+  usageKindInput: "Input",
+  usageKindOutput: "Output",
+  usageKindCacheRead: "Cache read",
+  usageKindCacheWrite: "Cache write",
+  // After the share, shown large.
+  usageCacheShare:
+    "of what the models read came from the cache: {{read}} of {{prompt}} prompt tokens.",
+  usageSessions: "Sessions",
+  usageThisSession: "This session",
+  usageNotCharged: "not charged",
+  usageRoleOrchestrator: "Orchestrator",
+  usageRoleImplementer: "Implementer",
+  usageRoleStarted: "Started session",
+  usageUntitled: "Untitled session",
+  usageNotInTotal: "Not in the total",
+  usageHelperCalls: "Flow's own calls",
+  usageHelperNote_one: "{{n}} call · {{tokens}} tokens",
+  usageHelperNote_other: "{{n}} calls · {{tokens}} tokens",
+  usageHelperHint:
+    "Titles, recaps and commit text, charged to the helper model's key.",
 };

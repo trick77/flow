@@ -5,8 +5,10 @@ import {
   formatDate,
   formatDateTime,
   formatNumber,
+  formatShare,
   formatTime,
   formatTimeSeconds,
+  formatUsd,
 } from "./format";
 
 // Local time on both sides: the same wall clock in every time zone the tests
@@ -42,6 +44,24 @@ describe("format", () => {
     expect(formatCompact(1234)).toBe("1.2K");
     expect(formatCompact(12345)).toBe("12.3K");
     expect(formatCompact(1_000_000)).toBe("1M");
+  });
+
+  it("writes dollars and cents, a tiny amount never as nothing", () => {
+    expect(formatUsd(12.5)).toBe("$12.50");
+    expect(formatUsd(1234.5)).toMatch(
+      new RegExp(`^\\$1${apostrophe}234\\.50$`),
+    );
+    expect(formatUsd(0.004)).toBe("<$0.01");
+    expect(formatUsd(0.005)).toBe("$0.01");
+    expect(formatUsd(0)).toBe("$0.00");
+  });
+
+  it("rounds a share to 0% or 100% only when it is", () => {
+    expect(formatShare(0)).toBe("0%");
+    expect(formatShare(0.004)).toBe("<1%");
+    expect(formatShare(0.256)).toBe("26%");
+    expect(formatShare(0.996)).toBe(">99%");
+    expect(formatShare(1)).toBe("100%");
   });
 
   it("writes dates as dd.mm.yyyy", () => {
