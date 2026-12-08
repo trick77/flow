@@ -458,8 +458,8 @@ function ProjectCard({
                 kind: "project.updated",
                 project: p,
                 projectId: p.id,
-                set: ["name"],
-                was: was === undefined ? undefined : { name: was },
+                set: ["name", "kind"],
+                was,
               });
             setRenaming(false);
           }}
@@ -824,14 +824,14 @@ type RenameFailure = "invalidName" | "nameTaken";
 
 // RenameForm asks for a project's new name: Enter or Save sends it, Escape or
 // Cancel leaves the name as it is. An unchanged name sends nothing. onDone
-// gets the renamed project and the name it had when the rename was sent, or
-// nothing when the owner leaves.
+// gets the renamed project and the name and kind it had when the rename was
+// sent, or nothing when the owner leaves.
 function RenameForm({
   project,
   onDone,
 }: {
   project: Project;
-  onDone: (p?: Project, was?: string) => void;
+  onDone: (p?: Project, was?: Pick<Project, "name" | "kind">) => void;
 }) {
   const { t } = useTranslation("projects");
   const [name, setName] = useState(project.name);
@@ -855,7 +855,7 @@ function RenameForm({
     clear(slot);
     setSending(true);
     setFailed(null);
-    const was = project.name;
+    const was = { name: project.name, kind: project.kind };
     updateProject(project.id, { name: next }).then(
       (p) => onDone(p, was),
       (err: unknown) => {

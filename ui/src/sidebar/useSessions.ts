@@ -32,8 +32,8 @@ export type SessionPatch = Partial<
 >;
 
 // The fields of a project the owner's own request sets (updateProject,
-// addProjectRepo, removeProjectRepo); adding a repository can also turn a
-// scratch project standard (kind).
+// addProjectRepo, removeProjectRepo); a rename or an added repository also
+// turns a scratch project standard (kind).
 export type ProjectField = "name" | "defaultModel" | "color" | "repos" | "kind";
 
 // sameField: a project field holds the same value in both (an absent kind is
