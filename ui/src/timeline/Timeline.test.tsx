@@ -576,6 +576,7 @@ describe("Timeline", () => {
     expect(screen.queryByText(en.timeline.fromChild)).toBeNull();
     expect(screen.getByText(en.timeline.childStarted)).toBeInTheDocument();
     expect(screen.getByText(en.timeline.childReported)).toBeInTheDocument();
+    expect(screen.getByText(en.timeline.peerReplied)).toBeInTheDocument();
     expect(
       screen.getAllByRole("link", {
         name: "Update loom to paged tool listing",

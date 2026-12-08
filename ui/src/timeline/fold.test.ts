@@ -857,6 +857,43 @@ describe("foldEvents on started sessions", () => {
     });
   });
 
+  it("marks another session's reply", () => {
+    const f = foldRaw([
+      mk(
+        "child.reported",
+        { session: "o1", outcome: "done", peer: true },
+        { seq: 1 },
+      ),
+    ]);
+    expect(f.items[0]).toEqual({
+      type: "child-reported",
+      key: "child-reported:1",
+      session: "o1",
+      outcome: "done",
+      peer: true,
+    });
+  });
+
+  it("keeps another session's message as a bubble", () => {
+    const f = foldRaw([
+      mk(
+        "message.user",
+        {
+          messageId: "m",
+          text: "Is it merged?",
+          origin: "peer_session",
+          fromSession: "o1",
+        },
+        { seq: 1 },
+      ),
+    ]);
+    expect(f.items[0]).toMatchObject({
+      type: "user",
+      origin: "peer_session",
+      fromSession: "o1",
+    });
+  });
+
   it("makes no row of the started session's own report", () => {
     const f = foldRaw([
       mk(
@@ -988,6 +1025,27 @@ describe("foldEvents on started sessions", () => {
         report: { session: "c1", title: "Update loom", outcome: "done" },
       },
     ]);
+  });
+
+  it("marks a queued reply", () => {
+    const f = foldRaw([
+      mk(
+        "message.queued",
+        {
+          messageId: "r",
+          text: "It is merged.",
+          origin: "child_report",
+          fromSession: "o1",
+          report: { session: "o1", outcome: "done", peer: true },
+        },
+        { seq: 1 },
+      ),
+    ]);
+    expect(f.queue[0]?.report).toEqual({
+      session: "o1",
+      outcome: "done",
+      peer: true,
+    });
   });
 });
 

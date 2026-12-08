@@ -14,6 +14,10 @@ export const composer = {
   // A started session's report: the host delivers it, the owner cannot
   // send or remove it.
   queuedReport: "Report · delivered when the turn ends",
+  // Likewise the reply of a session this one wrote to.
+  queuedReply: "Reply · delivered when the turn ends",
+  // The sender line of a queued message another session sent.
+  queuedFromPeer: "From another session",
   queueLabel: "Queued messages",
   // How many images a queued message carries.
   queuedImages_one: "{{n}} image",

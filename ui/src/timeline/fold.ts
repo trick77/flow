@@ -247,7 +247,8 @@ export interface UserItem {
   text: string;
   ts: string;
   origin: MessageOrigin;
-  // The sending session for origin parent_session and child_report.
+  // The sending session for origin parent_session, child_report and
+  // peer_session.
   fromSession?: string;
   // The images sent along, absent when there are none.
   attachments?: Attachment[];
@@ -263,7 +264,7 @@ export interface ChildStartedItem {
   mode: PermissionMode;
 }
 
-// A session this one started reported back (child.reported).
+// A session this one started or wrote to reported back (child.reported).
 export interface ChildReportedItem {
   type: "child-reported";
   key: string;
@@ -271,6 +272,8 @@ export interface ChildReportedItem {
   title?: string;
   outcome: ReportOutcome;
   summary?: string;
+  // The reply of a session this one wrote to but did not start.
+  peer?: boolean;
 }
 
 // A group of a turn's activity: the tool, gate and task rows between two of
@@ -362,7 +365,12 @@ export interface QueuedMessage {
   origin: MessageOrigin;
   attachments?: Attachment[];
   // Origin child_report: the report this message delivers.
-  report?: { session: string; title?: string; outcome: ReportOutcome };
+  report?: {
+    session: string;
+    title?: string;
+    outcome: ReportOutcome;
+    peer?: boolean;
+  };
 }
 
 export interface FilesItem {
@@ -1452,9 +1460,10 @@ function createFolder(): Folder {
         };
         if (e.data.attachments?.length) m.attachments = e.data.attachments;
         if (e.data.report !== undefined) {
-          const { session, title, outcome } = e.data.report;
+          const { session, title, outcome, peer } = e.data.report;
           m.report = { session, outcome };
           if (title !== undefined) m.report.title = title;
+          if (peer) m.report.peer = true;
         }
         const rest = queue.filter((q) => q.messageId !== m.messageId);
         queue = e.data.front ? [m, ...rest] : [...rest, m];
@@ -2022,6 +2031,7 @@ function createFolder(): Folder {
         };
         if (e.data.title !== undefined) r.title = e.data.title;
         if (e.data.summary !== undefined) r.summary = e.data.summary;
+        if (e.data.peer) r.peer = true;
         items.push(r);
         break;
       }

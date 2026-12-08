@@ -38,7 +38,9 @@ export function UserMessage({
       ? t("fromParent")
       : item.origin === "child_report"
         ? t("fromChild")
-        : null;
+        : item.origin === "peer_session"
+          ? t("fromPeer")
+          : null;
   return (
     <div className="u-msg">
       {from && (
@@ -118,9 +120,9 @@ export function ChildReportedCard({ item }: { item: ChildReportedItem }) {
               ? t("reportOutcome.failed")
               : t("reportOutcome.needs_user")}
         </span>
-        <span>{t("childReported")}</span>
+        <span>{item.peer ? t("peerReplied") : t("childReported")}</span>
         <SessionLink id={item.session} className="card-title">
-          {item.title ?? t("startedSession")}
+          {item.title ?? (item.peer ? t("otherSession") : t("startedSession"))}
         </SessionLink>
       </div>
       {item.summary !== undefined && item.summary !== "" && (
