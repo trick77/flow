@@ -18,7 +18,7 @@ type SQL struct{ DB *sql.DB }
 var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
-	effort, role, composition, works_in, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
+	effort, role, composition, works_in, review_role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
 	recap_at, recap_closed, last_text, turn_prompt, background_tasks, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
 	pinned, settled_at, unsettled_at, client_id, created_at, updated_at`
 
@@ -27,7 +27,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var parent, worksIn, recapAt, turn, archived, settled, unsettled, clientID sql.NullString
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
-		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &worksIn, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
+		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &worksIn, &s.ReviewRole, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &s.LastText,
 		&s.TurnPrompt, &s.BackgroundTasks, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
 	if parent.Valid {
@@ -200,11 +200,11 @@ func (s SQL) Create(ctx context.Context, se Session, worktrees []Worktree) error
 		clientID = sql.NullString{String: se.ClientID, Valid: true}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, project_id, parent_id, name, title, title_source, title_pending,
-		provider, claude_auth, provider_session_id, model, effort, role, composition, works_in, mode, mode_cap, branch,
+		provider, claude_auth, provider_session_id, model, effort, role, composition, works_in, review_role, mode, mode_cap, branch,
 		status, pinned, settled_at, unsettled_at, client_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		se.ID, se.ProjectID, se.ParentID, se.Name, se.Title, se.TitleSource, se.TitlePending, se.Provider, se.ClaudeAuth,
-		se.ProviderSessionID, se.Model, se.Effort, se.Role, se.Composition, se.WorksIn, se.Mode, se.ModeCap, se.Branch,
+		se.ProviderSessionID, se.Model, se.Effort, se.Role, se.Composition, se.WorksIn, se.ReviewRole, se.Mode, se.ModeCap, se.Branch,
 		se.Status, se.Pinned, nullTime(se.SettledAt), nullTime(se.UnsettledAt), clientID)
 	if err != nil {
 		if strings.Contains(err.Error(), "sessions.client_id") {
@@ -408,10 +408,19 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 
 // Unreported implements Store, oldest status first.
 func (s SQL) Unreported(ctx context.Context) ([]Session, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
-		WHERE archived_at IS NULL AND parent_id IS NOT NULL
-		AND status IN ('done', 'failed', 'approval', 'question', 'plan') AND status_seq > reported_seq
-		ORDER BY status_at, id`)
+	return s.oldestStatus(ctx, `parent_id IS NOT NULL
+		AND status IN ('done', 'failed', 'approval', 'question', 'plan') AND status_seq > reported_seq`)
+}
+
+// StuckReviews implements Store, oldest status first.
+func (s SQL) StuckReviews(ctx context.Context) ([]Session, error) {
+	return s.oldestStatus(ctx, `review_role != '' AND status IN ('approval', 'question', 'plan')`)
+}
+
+// oldestStatus lists the sessions not archived that where, a constant, keeps, oldest status first.
+func (s SQL) oldestStatus(ctx context.Context, where string) ([]Session, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE archived_at IS NULL AND `+where+ //nolint:gosec // see above
+		` ORDER BY status_at, id`)
 	if err != nil {
 		return nil, err
 	}

@@ -26,7 +26,9 @@ import (
 // and wait_for_sessions calls on its control stream, and Flow decides them here. A session starts sessions in its
 // own project, one level deep (a started session starts or manages none), at most MaxChildren neither archived nor
 // finished (done, failed) at a time, never above its own permission mode; an orchestrator's started session runs on
-// the composition's implementer, in the orchestrator's own worktrees where the composition implements in sessions.
+// the composition's implementer, in the orchestrator's own worktrees where the composition implements in sessions; one
+// started with a review role reviews there instead, in plan, under every composition; those have a count of
+// their own under the same limit.
 // Reading (get_status, list_sessions) reaches every session of every project, from a started session too. So does a
 // message, from a turn the owner's own message started: it is a request the other session's turn answers (replies.go).
 // A request flowd drops unanswered (its caller left, its hold ran out) stops being
@@ -481,7 +483,7 @@ func (s *Service) infoOf(ctx context.Context, se Session, worktrees func() ([]Wo
 		return flowdproto.ChildInfo{}, err
 	}
 	return flowdproto.ChildInfo{Session: se.ID, Title: se.Title, Repos: repos, Mode: event.PermissionMode(se.Mode),
-		Status: event.SessionStatus(childStatus(se)), LastText: childText(se)}, nil
+		Status: event.SessionStatus(childStatus(se)), ReviewRole: se.ReviewRole, LastText: childText(se)}, nil
 }
 
 // peerInfo is what any session is told of another: infoOf plus its project, task and recap.
@@ -549,7 +551,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, err
 	}
 	table := s.providers()
-	inWorktree := table.implementsInSessions(caller)
+	inWorktree := in.Role != "" || table.implementsInSessions(caller)
 	if inWorktree {
 		// An archive of the caller may have held the lock (archive): nothing may start in worktrees it removed.
 		var err error
@@ -557,20 +559,38 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 			return flowdproto.ChildInfo{}, err
 		}
 	}
-	children, err := s.Store.Children(ctx, caller.ID)
-	if err != nil {
-		return flowdproto.ChildInfo{}, err
-	}
-	limit := cmp.Or(s.MaxChildren, defaultMaxChildren)
-	if unfinished(children) >= limit {
-		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions,
-			fmt.Sprintf("at most %d started sessions at a time", limit))
+	comp, orchestrates := table.rowComposition(caller)
+	if in.Role != "" {
+		if !orchestrates {
+			return flowdproto.ChildInfo{}, refuse("role is for sessions an orchestrator starts")
+		}
+		if in.Role != flowdproto.ReviewRolePlan && in.Role != flowdproto.ReviewRoleCode {
+			return flowdproto.ChildInfo{}, refuse("unknown role %s", in.Role)
+		}
+		if in.Provider != "" || in.Model != "" || len(in.Repos) > 0 {
+			return flowdproto.ChildInfo{}, refuse("leave provider, model and repos out: a reviewer runs on its own " +
+				"model in your worktree")
+		}
+		in.Mode = event.PermissionModePlan // whatever was asked for: a reviewer never writes
 	}
 	if strings.TrimSpace(in.Title) == "" {
 		return flowdproto.ChildInfo{}, refuse("a title is required")
 	}
 	if strings.TrimSpace(in.Prompt) == "" {
 		return flowdproto.ChildInfo{}, refuse("a prompt is required")
+	}
+	children, err := s.Store.Children(ctx, caller.ID)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	limit := cmp.Or(s.MaxChildren, defaultMaxChildren)
+	count, what := unfinished(children), "started"
+	if in.Role != "" {
+		count, what = unfinishedReviews(children), "review"
+	}
+	if count >= limit {
+		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions,
+			fmt.Sprintf("at most %d %s sessions at a time", limit, what))
 	}
 	// Never above the caller's mode as it is now; the caller's mode is the cap the started session keeps.
 	mode := cmp.Or(in.Mode, event.PermissionMode(caller.Mode))
@@ -582,13 +602,15 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	}
 	create := apitypes.SessionCreate{ProjectID: caller.ProjectID, Mode: apitypes.PermissionMode(mode), Title: in.Title,
 		Message: &apitypes.MessageCreate{ClientID: reqID, Text: in.Prompt}}
-	comp, orchestrates := table.rowComposition(caller)
 	impl, known := table.implementer(comp)
 	if orchestrates && !known {
 		return flowdproto.ChildInfo{}, refuse("composition %s has no leading provider", comp.ID)
 	}
 	_, composed := table.compositionByID(in.Model)
 	switch {
+	case in.Role != "":
+		// No effort: the model's default.
+		create.Provider, create.Model = apitypes.ProviderOpencode, table.defaultModel(apitypes.ProviderOpencode)
 	case inWorktree:
 		if in.Provider != "" || in.Model != "" || len(in.Repos) > 0 {
 			return flowdproto.ChildInfo{}, refuse("leave provider, model and repos out: a session started here " +
@@ -632,7 +654,11 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, err
 	}
 	ctx = undropped(ctx)
-	created, err := s.create(ctx, create, &parentLink{ID: caller.ID, ModeCap: caller.Mode, WorksIn: inWorktree})
+	link := &parentLink{ID: caller.ID, ModeCap: caller.Mode, WorksIn: inWorktree, ReviewRole: in.Role}
+	if in.Role != "" {
+		link.ModeCap = string(event.PermissionModePlan) // nobody raises a reviewer, the owner neither
+	}
+	created, err := s.create(ctx, create, link)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
@@ -651,14 +677,26 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		s.Log.Warn("control: telling the parent of its started session", "session", caller.ID, "child", child.ID,
 			"err", err)
 	}
-	if inWorktree {
-		s.archiveFinished(ctx, children) // only now: a create that fails leaves them as they were
+	if !inWorktree {
+		return info, nil
 	}
+	// Only now: a create that fails leaves them as they were. Read again: a create can take minutes, and one may have
+	// finished meanwhile.
+	children, err = s.Store.Children(ctx, caller.ID)
+	if err != nil {
+		s.Log.Warn("reading the started sessions to archive", "session", caller.ID, "err", err)
+		return info, nil
+	}
+	if in.Role != "" {
+		// No implementer session: they go with the next create without a role.
+		children = slices.DeleteFunc(children, func(c Session) bool { return c.ReviewRole == "" })
+	}
+	s.archiveFinished(ctx, children)
 	return info, nil
 }
 
-// archiveFinished archives those of an orchestrator's started sessions that are finished (finishedWorker): their work
-// is the orchestrator's to review, nothing of theirs is left. One a child.wait still names may go: the wait reads its
+// archiveFinished archives those of an orchestrator's started sessions that are finished (finishedWorker: never one
+// with its own worktrees): their work is the orchestrator's to review, nothing of theirs is left. One a child.wait still names may go: the wait reads its
 // row. A failure is logged only.
 func (s *Service) archiveFinished(ctx context.Context, children []Session) {
 	for _, c := range children {
@@ -666,27 +704,34 @@ func (s *Service) archiveFinished(ctx context.Context, children []Session) {
 			continue
 		}
 		if err := s.archiveIfFinished(ctx, c.ID); err != nil {
-			s.Log.Warn("archiving a finished implementer session", "session", c.ID, "err", err)
+			s.Log.Warn("archiving a finished started session", "session", c.ID, "err", err)
 		}
 	}
 }
 
-// archiveIfFinished archives the session if no message waits in its queue and it is still finished under its lock: a
-// message may have come since. The log is read before the lock; a message queued after that counts as activity.
+// archiveIfFinished is archiveUnlessQueued without the reason a session was left for.
 func (s *Service) archiveIfFinished(ctx context.Context, id string) error {
+	_, err := s.archiveUnlessQueued(ctx, id)
+	return err
+}
+
+// archiveUnlessQueued archives the session if no message waits in its queue and it is still finished under its lock: a
+// message may have come since. The log is read before the lock; a message queued after that counts as activity. queued:
+// it was left for a message in its queue; one left as no longer finished is neither queued nor an error.
+func (s *Service) archiveUnlessQueued(ctx context.Context, id string) (queued bool, err error) {
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if queued, err := hasQueued(ctx, api, id); err != nil || queued {
-		return err
+		return queued, err
 	}
 	defer s.Lock(id)()
 	se, err := s.Store.Get(ctx, id)
 	if err != nil || !s.finishedWorker(se) {
-		return err
+		return false, err
 	}
-	return s.archiveLocked(ctx, id, nil, true)
+	return false, s.archiveLocked(ctx, id, nil, true)
 }
 
 // hasQueued reports whether the session's log leaves a message queued; a log flowd does not know has none.
@@ -742,10 +787,11 @@ func childText(se Session) string {
 
 // finishedWorker reports whether the row is a session that worked in another's worktrees, done (its turn not
 // interrupted) or failed, that status reported, with no command sent and no event logged within doneQuiet: a follow-up message may be about to start its
-// turn. A failure without a seq (a sandbox stop cut the turn off) has not been reported yet.
+// turn. A failure without a seq (a sandbox stop cut the turn off) has not been reported yet. A review session waiting
+// for the owner counts as finished (stuckReview).
 func (s *Service) finishedWorker(se Session) bool {
 	if se.WorksIn == nil || se.ArchivedAt != nil || se.TurnInterrupted || se.StatusSeq == 0 || se.ReportedSeq < se.StatusSeq ||
-		se.Status != string(event.SessionStatusDone) && se.Status != string(event.SessionStatusFailed) {
+		se.Status != string(event.SessionStatusDone) && se.Status != string(event.SessionStatusFailed) && !stuckReview(se) {
 		return false
 	}
 	s.mu.Lock()
@@ -754,12 +800,17 @@ func (s *Service) finishedWorker(se Session) bool {
 	return !ok || s.now().Sub(at) >= cmp.Or(s.doneQuiet, doneQuiet)
 }
 
+// stuckReview reports whether the row is a review session waiting for the owner: its orchestrator goes on without it,
+// so nobody may ever answer.
+func stuckReview(se Session) bool { return se.ReviewRole != "" && waitsForOwner(se.Status) }
+
 // refusePlan is the refusal of work for an implementer whose orchestrator is in plan.
 func refusePlan() error {
 	return refuse("approve the plan first: an implementer cannot write in plan")
 }
 
-// stopWorkers stops the hosts of the sessions working in an orchestrator's worktrees, for its change to plan. Their
+// stopWorkers stops the hosts of the implementers working in an orchestrator's worktrees, for its change to plan; its
+// review sessions go on. Their
 // turns end interrupted and are reported as any other; their queued messages wait, where an interrupt alone would start
 // the next one. Every running host, not only one whose row shows a turn: the row may lag behind a message just sent.
 // Under the children lock, as childCreate and childSend, and each session's, as every host start, which refuse in plan
@@ -775,6 +826,7 @@ func (s *Service) stopWorkers(ctx context.Context, id string) bool {
 	var workers []Session
 	if err == nil {
 		workers, err = s.worksIn(ctx, id)
+		workers = slices.DeleteFunc(workers, func(c Session) bool { return c.ReviewRole != "" })
 	}
 	if err == nil && len(workers) == 0 {
 		return true
@@ -816,10 +868,10 @@ func (s *Service) keepWorkersStopped(ctx, pass context.Context, id string) {
 	}
 }
 
-// checkPlan refuses work for a session whose worktrees' owner is in plan: no host start, no message. What its queue
-// holds stays there.
+// checkPlan refuses work for an implementer whose worktrees' owner is in plan: no host start, no message. What its
+// queue holds stays there. A review session, in plan itself, works on.
 func (s *Service) checkPlan(ctx context.Context, se Session) error {
-	if se.WorksIn == nil {
+	if se.WorksIn == nil || se.ReviewRole != "" {
 		return nil
 	}
 	lead, err := s.Store.Get(ctx, *se.WorksIn)
@@ -855,11 +907,25 @@ func (s *Service) worksIn(ctx context.Context, id string) ([]Session, error) {
 }
 
 // unfinished counts the started sessions that hold a place under MaxChildren: all but done and failed ones (idle,
-// working, queued and those waiting for the owner count).
+// working, queued and those waiting for the owner count). A review session never does: there is one per review round,
+// never used again, and its orchestrator has no means yet to end one it gave up on. unfinishedReviews counts those.
 func unfinished(children []Session) int {
 	n := 0
 	for _, c := range children {
-		if c.Status != string(event.SessionStatusDone) && c.Status != string(event.SessionStatusFailed) {
+		if c.ReviewRole == "" && c.Status != string(event.SessionStatusDone) && c.Status != string(event.SessionStatusFailed) {
+			n++
+		}
+	}
+	return n
+}
+
+// unfinishedReviews counts the review sessions, for a create with a role: all but done and failed ones and those
+// waiting for the owner.
+func unfinishedReviews(children []Session) int {
+	n := 0
+	for _, c := range children {
+		if c.ReviewRole != "" && c.Status != string(event.SessionStatusDone) &&
+			c.Status != string(event.SessionStatusFailed) && !stuckReview(c) {
 			n++
 		}
 	}

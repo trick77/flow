@@ -16,7 +16,8 @@ import (
 // The reports: a started session that is done, failed or waits for the owner tells its parent once per status
 // change (child.report to the parent's host, which queues it behind a running turn and delivers it as a turn of its
 // own). What is due comes from the row alone (status_seq above reported_seq), so a Flow restart loses none and sends
-// none twice: the command id names the status, and the host answers a repeat as a duplicate.
+// none twice: the command id names the status, and the host answers a repeat as a duplicate. A review session
+// reports nothing in any state: its result is read with a wait.
 
 const (
 	// reportTick is how often RunReports looks besides its wakes: the hub drops events when a subscriber's buffer is
@@ -52,7 +53,8 @@ func (s *Service) WaitReports() { s.reporting.Wait() }
 // RunReports sends the reports due until ctx ends. A pass runs on a kick (a wait released its holds), a
 // session.updated, every reportTick, and when the earliest done held for its quiet time is due. The first pass runs
 // one tick after the start, not at once: after a Flow restart flowd first sends the waits still open again, so
-// their holds are known before a report could tell the same state.
+// their holds are known before a report could tell the same state. Beside the passes, and over
+// with them, runStuck archives stuck review sessions.
 func (s *Service) RunReports(ctx context.Context) {
 	kick := s.reportKicks()
 	var updates <-chan apitypes.AppEvent
@@ -72,6 +74,9 @@ func (s *Service) RunReports(ctx context.Context) {
 		return
 	case <-tick.C:
 	}
+	var stuck sync.WaitGroup
+	defer stuck.Wait()
+	stuck.Go(func() { s.runStuck(ctx) })
 	// The back-offs live as long as this loop: a Flow restart sends to every parent at once again.
 	backoff := map[string]reportBackoff{}
 	for {
@@ -248,9 +253,68 @@ func reportOutcome(status string) event.ReportOutcome {
 	return event.ReportOutcomeNeedsUser
 }
 
+// runStuck is archiveStuck at once and every reportTick until ctx ends. Not part of reportPass: an archive stops a host,
+// which takes its time, and no report waits for that.
+func (s *Service) runStuck(ctx context.Context) {
+	tick := time.NewTicker(cmp.Or(s.reportTick, reportTick))
+	defer tick.Stop()
+	backoff := map[string]reportBackoff{}
+	for {
+		s.archiveStuck(ctx, backoff)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// archiveStuck archives the review sessions waiting for the owner (stuckReview) that count as finished. One that fails
+// or is left for a message in its queue is tried again after its back-off (by session id, gone with the session's wait);
+// one no longer finished under its lock at the next tick. A sandbox not warm is left alone.
+func (s *Service) archiveStuck(ctx context.Context, backoff map[string]reportBackoff) {
+	if _, err := s.Sandboxes.Warm(ctx); err != nil {
+		return // reportPass logs it
+	}
+	list, err := s.Store.StuckReviews(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("reading the review sessions waiting for the owner", "err", err)
+		}
+		return
+	}
+	stuck := map[string]bool{}
+	for _, se := range list {
+		stuck[se.ID] = true
+		b := backoff[se.ID]
+		if !s.finishedWorker(se) || s.now().Before(b.until) {
+			continue
+		}
+		queued, err := s.archiveUnlessQueued(ctx, se.ID)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			s.Log.Warn("archiving a review session waiting for the owner", "session", se.ID, "err", err)
+		}
+		// Queued took reading the whole log: not again at the next tick.
+		if queued || err != nil {
+			d := min(max(b.delay*2, reportBackoffMin), reportBackoffMax)
+			backoff[se.ID] = reportBackoff{until: s.now().Add(d), delay: d}
+		} else {
+			delete(backoff, se.ID)
+		}
+	}
+	for id := range backoff {
+		if !stuck[id] {
+			delete(backoff, id)
+		}
+	}
+}
+
 // report tells child's parent the child's status, read again under the report's lock: still due, the same status,
-// no wait holding it. A parent gone or archived is told nothing, and the status counts as told. A failed send leaves
-// the row due: the next pass sends the same command again. False only for a failed send.
+// no wait holding it. A review session's parent, and a parent gone or archived, is told nothing, and the status counts
+// as told. A failed send leaves the row due: the next pass sends the same command again. False only for a failed send.
 func (s *Service) report(ctx context.Context, api flowdproto.API, child Session) bool {
 	defer s.Lock("report-" + child.ID)()
 	if s.reportHeld(child.ID) {
@@ -261,6 +325,12 @@ func (s *Service) report(ctx context.Context, api flowdproto.API, child Session)
 		return true
 	}
 	child = cur
+	if child.ReviewRole != "" {
+		// Queued behind the open turn, a report would tell what a wait told there again, in a turn of its own; a late one
+		// would bring objections to work already done.
+		s.markReported(ctx, child)
+		return true
+	}
 	if child.ParentID == nil {
 		return true
 	}
