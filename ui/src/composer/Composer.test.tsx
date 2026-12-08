@@ -441,6 +441,30 @@ describe("Composer", () => {
     await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
   });
 
+  it.each<[string, Partial<Parameters<typeof Composer>[0]>]>([
+    ["waits for a permission", { waiting: true }],
+    ["is the agent's own", { turnOpen: true, turnOrigin: "provider" }],
+  ])("queues while the turn %s", async (_, props) => {
+    fetchMock.mockResolvedValue(reply(202, { messageId: "m", queued: true }));
+    render(
+      <Composer
+        sessionId="s1"
+        running
+        provider="claude"
+        catalog={steerCatalog(true)}
+        {...props}
+      />,
+    );
+    const box = screen.getByLabelText(en.composer.placeholder);
+    fireEvent.change(box, { target: { value: "Use sqlite" } });
+    expect(
+      screen.queryByRole("button", { name: en.composer.steer }),
+    ).toBeNull();
+    fireEvent.click(button(en.composer.queue));
+    expect(sentBody()).not.toHaveProperty("whenBusy");
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+  });
+
   it("hands no shell command into the turn", async () => {
     const box = typed(true, true);
     fireEvent.change(box, { target: { value: "" } });

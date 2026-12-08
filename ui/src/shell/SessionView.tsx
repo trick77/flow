@@ -1074,6 +1074,11 @@ export function SessionView({
                     queue={folded.queue}
                     toolSince={oldestCommandStart(folded.runningTools)}
                     questionId={folded.pendingQuestion?.request.requestId}
+                    waiting={
+                      status === "approval" ||
+                      status === "question" ||
+                      status === "plan"
+                    }
                     inputRef={composerInput}
                     onUpdated={onUpdated}
                     onSend={send}

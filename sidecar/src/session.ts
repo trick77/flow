@@ -3,7 +3,7 @@
 // decides nothing itself; the permission callback waits for the owner's
 // reply without a timeout of its own.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import type {
   CanUseTool,
@@ -90,6 +90,12 @@ const EXPIRY_CHECK_MS = 60 * 60 * 1000;
 // ROW_WAIT_MS: how long a request waits for its tool row.
 const ROW_WAIT_MS = 1000;
 
+// HELD_WAIT_MS: how long a steered message stays held with no turn open and
+// no word of Claude Code's about it. HELD_CLOSE_MS: how long a shutdown waits
+// for the word about the last ones before it closes the query.
+const HELD_WAIT_MS = 30_000;
+const HELD_CLOSE_MS = 1000;
+
 function setTimer(fn: () => void, ms: number): () => void {
   const t = setTimeout(fn, ms);
   return () => clearTimeout(t);
@@ -133,10 +139,17 @@ class Channel<T> implements AsyncIterable<T> {
 interface RunningTurn extends Turn {
   cmd: string;
   startedAt: number;
+  // own is the uuid of the message that began the turn (none for a provider's
+  // turn); begun: Claude Code works on it. A turn stopped before that gets no
+  // result.
+  own?: string;
+  begun: boolean;
 }
 
 // Held is a steered message the agent has not read yet.
 interface Held {
+  // uuid is new for every push: Claude Code ignores a message whose uuid it
+  // has cancelled, and one taken back is sent again.
   uuid: string;
   messageId: string;
   cmd: string;
@@ -146,14 +159,14 @@ interface Held {
   // queued: Claude Code said it has it, and starts a turn for it when the
   // running one ends without reading it.
   queued: boolean;
+  // taking: the request to cancel it that waits for its answer.
+  taking?: Promise<void>;
 }
 
 // QueueControl is what the Query object can do that its types leave out.
 interface QueueControl {
-  interrupt(o: {
-    cancelQueued: boolean;
-  }): Promise<{ still_queued: string[]; cancelled?: string[] } | undefined>;
-  // cancelAsyncMessage resolves false for a message already read.
+  // cancelAsyncMessage resolves false for a message it cannot cancel (any
+  // more): read, being read, or not queued yet.
   cancelAsyncMessage(uuid: string): Promise<boolean>;
 }
 
@@ -282,8 +295,13 @@ export class Session {
   private pump: Promise<void> | undefined;
   private turn: RunningTurn | undefined;
   // held: the steered messages not read yet, by uuid. Each leaves with one
-  // draft that says where it went (read, giveBack).
+  // draft that says where it went (read, giveBack). heldCancel stops the
+  // timer of watchHeld, heldWaiters wait until none is held.
   private readonly held = new Map<string, Held>();
+  private heldCancel: (() => void) | undefined;
+  private heldWaiters: (() => void)[] = [];
+  // lifecycles: Claude Code sends command_lifecycle frames.
+  private lifecycles = false;
   // background: the background tasks Claude Code runs right now, as its last
   // background_tasks_changed listed them.
   private background: BackgroundTask[] = [];
@@ -404,6 +422,8 @@ export class Session {
         notice("sidecar_shutting_down", "warning", { kind: c.kind }),
         c.id,
       );
+      if (c.kind === "message.send" && c.data.whenBusy === "steer")
+        this.handBack(c.data.messageId);
       return;
     }
     switch (c.kind) {
@@ -471,16 +491,23 @@ export class Session {
     attachments: Attachment[],
     whenBusy: WhenBusy | undefined,
   ): void {
-    const uuid = messageUUID(messageId, cmd);
-    if (
-      whenBusy === "steer" &&
-      (this.turn === undefined || this.turn.provider === true)
-    ) {
-      // The turn it was meant for ended while it was on its way. The host
-      // knows of no turn it could start or join here: it goes back.
-      void this.emit({ kind: "message.queued", data: { messageId } });
-      return;
+    if (whenBusy === "steer") {
+      // A repeated command: the message is on its way already.
+      if ([...this.held.values()].some((h) => h.messageId === messageId))
+        return;
+      if (this.turn === undefined || this.turn.provider === true) {
+        // The turn it was meant for ended while it was on its way. The host
+        // knows of no turn it could start or join here: it goes back.
+        this.handBack(messageId);
+        return;
+      }
+      if (attachments.length === 0) {
+        this.steer(this.turn, cmd, messageId, text);
+        return;
+      }
+      this.handBack(messageId);
     }
+    const uuid = messageUUID(messageId, cmd);
     if (this.turn?.provider === true) {
       // The host started this message's turn before it read the announcement
       // of the turn Claude Code began itself, and dropped the announcement:
@@ -489,6 +516,10 @@ export class Session {
       this.turn.uuids = new Set([uuid]);
       this.turn.cmd = cmd;
       this.turn.provider = false;
+      // What Claude Code does until it reads the message is not for it.
+      this.turn.own = uuid;
+      this.turn.unread = uuid;
+      this.turn.begun = false;
       // The owner's message did not ask for the stop the provider turn got:
       // its result ends the turn as it comes, and the grace that would close
       // the query is off.
@@ -502,10 +533,6 @@ export class Session {
       return;
     }
     if (this.turn !== undefined) {
-      if (whenBusy === "steer" && attachments.length === 0) {
-        this.steer(this.turn, cmd, messageId, uuid, text);
-        return;
-      }
       void this.emit(notice("sidecar_busy", "error", { messageId }), cmd);
       return;
     }
@@ -523,6 +550,8 @@ export class Session {
       startedAt: this.now(),
       interrupted: false,
       denied: new Set(),
+      own: uuid,
+      begun: false,
     };
     this.turn = turn;
     // A schedule's command no turn took yet is not this turn's cause.
@@ -539,9 +568,9 @@ export class Session {
     turn: RunningTurn,
     cmd: string,
     messageId: string,
-    uuid: string,
     text: string,
   ): void {
+    const uuid = randomUUID();
     const h: Held = { uuid, messageId, cmd, pushed: false, queued: false };
     this.held.set(uuid, h);
     const push = () => {
@@ -568,37 +597,93 @@ export class Session {
   // again. Nothing when the message already left held.
   private giveBack(h: Held): void {
     if (this.held.get(h.uuid) !== h) return;
+    this.dropHeld(h);
+    this.handBack(h.messageId);
+  }
+
+  private handBack(messageId: string): void {
+    void this.emit({ kind: "message.queued", data: { messageId } });
+  }
+
+  // dropHeld: the fate of a steered message is known. Its caller sends the
+  // one draft that tells it.
+  private dropHeld(h: Held): void {
     this.held.delete(h.uuid);
-    void this.emit({
-      kind: "message.queued",
-      data: { messageId: h.messageId },
-    });
+    if (this.held.size > 0) return;
+    this.heldCancel?.();
+    this.heldCancel = undefined;
+    for (const w of this.heldWaiters.splice(0)) w();
   }
 
   // takeBack gives a steered message back once Claude Code dropped it. One it
-  // has read stays held: its frames say where it went.
-  private async takeBack(h: Held): Promise<void> {
-    const q = this.q;
-    if (q === undefined || !h.pushed) {
+  // cannot drop stays held: its frames say where it went, or watchHeld does.
+  private takeBack(h: Held): Promise<void> {
+    h.taking ??= this.cancelHeld(h).finally(() => {
+      h.taking = undefined;
+    });
+    return h.taking;
+  }
+
+  private async cancelHeld(h: Held): Promise<void> {
+    if (this.q === undefined || !h.pushed) {
       this.giveBack(h);
       return;
     }
+    if (await this.cancel(this.q, h.uuid)) this.giveBack(h);
+    else if (this.turn === undefined) this.watchHeld();
+  }
+
+  // cancel has Claude Code drop a message it has not read; false when it did
+  // not.
+  private async cancel(q: Query, uuid: string): Promise<boolean> {
     try {
-      if (await queueControl(q).cancelAsyncMessage(h.uuid)) this.giveBack(h);
+      return await queueControl(q).cancelAsyncMessage(uuid);
     } catch (err) {
-      this.deps.log(
-        `taking message ${h.messageId} back failed: ${errorText(err)}`,
-      );
+      this.deps.log(`cancelling message ${uuid} failed: ${errorText(err)}`);
+      return false;
     }
+  }
+
+  // watchHeld: no turn runs and Claude Code has the say about the steered
+  // messages still held. It starts them or drops them; one it says nothing
+  // about goes back after HELD_WAIT_MS, as the host starts nothing meanwhile.
+  private watchHeld(): void {
+    this.heldCancel?.();
+    this.heldCancel = undefined;
+    if (this.held.size === 0) return;
+    this.heldCancel = (this.deps.setTimer ?? setTimer)(() => {
+      this.heldCancel = undefined;
+      // A turn runs again: its end looks at them.
+      if (this.turn !== undefined) return;
+      for (const h of [...this.held.values()]) {
+        this.deps.log(`no word about message ${h.messageId}: given back`);
+        if (this.q !== undefined) void this.cancel(this.q, h.uuid);
+        this.giveBack(h);
+      }
+    }, HELD_WAIT_MS);
+  }
+
+  // noHeld resolves once no steered message is held, after ms at the latest.
+  private async noHeld(ms: number): Promise<void> {
+    if (this.held.size === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await new Promise<void>((resolve) => {
+      this.heldWaiters.push(resolve);
+      timer = setTimeout(resolve, ms);
+    });
+    clearTimeout(timer);
   }
 
   // read: the agent read a steered message, in the open turn or, with none
   // open, in one Claude Code began for it.
   private async read(h: Held): Promise<void> {
-    this.held.delete(h.uuid);
+    this.dropHeld(h);
     const turn = this.turn;
     if (turn === undefined) {
-      this.openTurn(h.uuid, h.cmd);
+      const own = this.openTurn(h.uuid, h.cmd);
+      own.begun = true;
+      // A session that ends stops it at once (shutdown).
+      own.interrupted = this.stopping || this.draining;
       await this.emit({
         kind: "turn.started",
         data: { messageId: h.messageId },
@@ -618,8 +703,29 @@ export class Session {
     });
   }
 
+  // noteBegun: m may show that Claude Code works on the turn's own message.
+  // Its frames name the messages they are about; from a Claude Code that
+  // sends no command_lifecycle, the agent's output counts too.
+  private noteBegun(m: SDKMessage): void {
+    const raw = m as Record<string, unknown>;
+    if (raw.type === "command_lifecycle") this.lifecycles = true;
+    const turn = this.turn;
+    if (turn?.own === undefined || turn.begun) return;
+    if (raw.type === "command_lifecycle") {
+      turn.begun = raw.state === "started" && raw.command_uuid === turn.own;
+      return;
+    }
+    turn.begun =
+      answeredMessages(m).includes(turn.own) ||
+      (!this.lifecycles &&
+        turn.unread === undefined &&
+        (m.type === "assistant" || m.type === "stream_event") &&
+        m.parent_tool_use_id === null);
+  }
+
   // steered follows the steered messages through Claude Code's frames.
   private async steered(m: SDKMessage): Promise<void> {
+    this.noteBegun(m);
     if (m.type === "result") {
       // Held still: the frame that says it was read was missed.
       for (const uuid of answeredMessages(m)) {
@@ -634,6 +740,17 @@ export class Session {
     if (typeof uuid !== "string") return;
     if (raw.state === "started" && this.turn?.unread === uuid)
       this.turn.unread = undefined;
+    if (
+      raw.state === "cancelled" &&
+      this.turn?.own === uuid &&
+      !this.turn.begun
+    ) {
+      // The turn's own message will not run: no result comes. (One that runs
+      // is reported cancelled too when it is stopped, and its result follows.)
+      this.turn.interrupted = true;
+      await this.lost();
+      return;
+    }
     const h = this.held.get(uuid);
     if (h === undefined) return;
     switch (raw.state) {
@@ -641,56 +758,59 @@ export class Session {
         h.queued = true;
         return;
       case "started":
-        // A session that ends takes no new turn.
-        if (this.turn === undefined && (this.stopping || this.draining))
-          this.giveBack(h);
-        else await this.read(h);
+        await this.read(h);
         return;
       case "cancelled":
         this.giveBack(h);
         return;
-      case "completed":
+      case "completed": {
         // Read, though nothing said so before.
-        if (this.turn !== undefined) await this.read(h);
-        else this.held.delete(uuid);
+        const late = this.turn === undefined;
+        await this.read(h);
+        const turn = this.turn;
+        if (!late || turn === undefined) return;
+        this.endTurn();
+        const data: TurnEnded = {
+          outcome: turn.interrupted ? "interrupted" : "completed",
+          durationMs: this.now() - turn.startedAt,
+        };
+        await this.emit({ kind: "turn.ended", data });
         return;
+      }
     }
   }
 
-  // settleHeld: a turn ended with its result. Stopped, it gives every message
-  // it held back. Else one Claude Code has queued stays held, as Claude Code
-  // starts its turn by itself; any other is taken back.
+  // settleHeld: a turn ended with its result. One Claude Code has queued
+  // stays held, as Claude Code starts its turn by itself; any other, and
+  // every one after a stop, is taken back.
   private settleHeld(stopped: boolean): void {
     for (const h of [...this.held.values()]) {
-      if (stopped) this.giveBack(h);
-      else if (!h.queued) void this.takeBack(h);
+      if (stopped || !h.queued) void this.takeBack(h);
     }
   }
 
-  // stopQuery interrupts Claude Code, with the steered messages it has not
-  // read: none of them may start a turn after the stop. One given back
-  // meanwhile (the turn's result overtook the answer) is cancelled all the
-  // same, unless the host sent it again by now.
-  private async stopQuery(q: Query): Promise<void> {
-    const control = queueControl(q);
+  // stopQuery interrupts Claude Code and cancels the steered messages it has
+  // not read, so none starts a turn by itself; what Claude Code queued itself
+  // (a task's end, a wake-up) stays. The requests go out ahead of the
+  // interrupt: after it Claude Code starts the next message at once. One that
+  // was about to be read then could not be cancelled, but after the interrupt.
+  // turn is the one the stop ends: its own message goes too while it has not
+  // begun.
+  private async stopQuery(q: Query, turn?: RunningTurn): Promise<void> {
     const pushed = [...this.held.values()].filter((h) => h.pushed);
-    let receipt: Awaited<ReturnType<QueueControl["interrupt"]>>;
+    const taken: Promise<unknown>[] = pushed.map((h) => this.takeBack(h));
+    if (turn?.own !== undefined && !turn.begun)
+      taken.push(this.cancel(q, turn.own));
+    let still: string[] = [];
     try {
-      receipt = await control.interrupt({ cancelQueued: true });
+      still = (await q.interrupt())?.still_queued ?? [];
     } catch (err) {
       this.deps.log(`interrupt failed: ${errorText(err)}`);
     }
+    await Promise.all(taken);
     for (const h of pushed) {
-      if (receipt?.cancelled?.includes(h.uuid)) {
-        this.giveBack(h);
-        continue;
-      }
-      const held = this.held.get(h.uuid) === h;
-      if (receipt !== undefined && !held) {
-        if (!receipt.still_queued.includes(h.uuid)) continue;
-      }
-      if (this.q !== q || this.turn?.uuids.has(h.uuid)) continue;
-      await this.takeBack(h);
+      if (this.held.get(h.uuid) === h && still.includes(h.uuid))
+        await this.takeBack(h);
     }
   }
 
@@ -1035,6 +1155,7 @@ export class Session {
         interrupted: false,
         denied: new Set(),
         provider: true,
+        begun: true,
       };
       this.forgetReviews();
       // A schedule that fired the command names the turn's cause.
@@ -1281,6 +1402,7 @@ export class Session {
     const turn = this.turn;
     if (turn === undefined) return;
     for (const d of this.translator.closeOpenTools()) await this.emit(d);
+    if (this.turn !== turn) return;
     this.endTurn();
     const durationMs = this.now() - turn.startedAt;
     const data: TurnEnded = turn.interrupted
@@ -1298,6 +1420,7 @@ export class Session {
     this.cancelRequests(CANCELLED);
     this.startedTools.clear();
     this.forgetReviews();
+    this.watchHeld();
     for (const w of this.idleWaiters.splice(0)) w();
   }
 
@@ -1337,7 +1460,11 @@ export class Session {
         q.close();
       }, this.deps.interruptGraceMs ?? 30_000);
     }
-    await this.stopQuery(q);
+    await this.stopQuery(q, turn);
+    // Claude Code never began the turn's message, and now will not: there is
+    // no result to wait for. One whose files are still read ends in deliver.
+    if (this.turn !== turn || turn.begun || (turn.unsent ?? 0) > 0) return;
+    await this.lost();
   }
 
   // stopTask stops the one background task the command names, whether a turn
@@ -1891,15 +2018,12 @@ export class Session {
         ]);
       }
       this.stopping = true;
-      if (this.turn !== undefined) {
-        await this.interrupt(false);
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const grace = new Promise<void>((r) => {
-          timer = setTimeout(r, this.deps.interruptGraceMs ?? 30_000);
-        });
-        await Promise.race([this.idle(), grace]);
-        clearTimeout(timer);
-      }
+      await this.stopTurn();
+      // Before the query closes: a steered message must not start a turn in
+      // it unseen. One that did start meanwhile is stopped like any turn.
+      for (const h of [...this.held.values()]) void this.takeBack(h);
+      await this.noHeld(HELD_CLOSE_MS);
+      await this.stopTurn();
       this.cancelRequests(INTERRUPTED, true);
       this.input?.close();
       this.q?.close();
@@ -1909,8 +2033,24 @@ export class Session {
       this.progressCancel = undefined;
       this.expiryCancel?.();
       this.expiryCancel = undefined;
+      this.heldCancel?.();
+      this.heldCancel = undefined;
     })();
     return this.closing;
+  }
+
+  // stopTurn interrupts the running turn and waits for its end, at most the
+  // interrupt's grace.
+  private async stopTurn(): Promise<void> {
+    if (this.turn === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const grace = new Promise<void>((r) => {
+      timer = setTimeout(r, this.deps.interruptGraceMs ?? 30_000);
+    });
+    const ended = this.idle();
+    void this.interrupt(false);
+    await Promise.race([ended, grace]);
+    clearTimeout(timer);
   }
 }
 

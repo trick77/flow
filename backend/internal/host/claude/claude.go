@@ -160,7 +160,7 @@ type run struct {
 	// sent is the turn's message.send.
 	sent event.Command
 	// steered are the message.sends handed into the turn (whenBusy steer) whose fate the sidecar has not told yet.
-	steered []event.Command
+	steered []steeredSend
 	// tasks is the table of Claude Code's tasks, fed from the task messages the sidecar passes through: a sidecar
 	// process that dies takes its tasks along and reports none of their ends, so ended does.
 	tasks adapterkit.Tasks
@@ -177,6 +177,12 @@ type run struct {
 	// sentShell is the bash-mode context the turn's message.send carried, until the sidecar shows Claude Code took
 	// it; a message that never ran gives it back.
 	sentShell shellCtx
+}
+
+// steeredSend is a message.send handed into the open turn, with the bash-mode context it carries.
+type steeredSend struct {
+	c     event.Command
+	shell shellCtx
 }
 
 // maxTools bounds the call names the adapter keeps to tell a task's kind.
@@ -520,7 +526,7 @@ func (r *run) command(c event.Command) {
 			r.steer(c, m.MessageID)
 			return
 		}
-		r.settleSteered(m.MessageID)
+		r.unreadSteered(m.MessageID)
 		if r.p == nil {
 			p, err := r.a.spawn()
 			if err != nil {
@@ -533,7 +539,10 @@ func (r *run) command(c event.Command) {
 		r.turn, r.interrupted, r.provider = true, false, false
 		// What the user ran in bash mode since the last message goes to Claude Code ahead of this one; the log
 		// keeps the message as the user wrote it.
-		c = r.withShellContext(c)
+		var pending shellCtx
+		if c, pending = r.withShellContext(c); !pending.empty() {
+			r.sentShell = pending
+		}
 		r.sent = c
 	case event.CmdTurnInterrupt:
 		var p event.TurnInterrupt
@@ -572,14 +581,16 @@ func (r *run) command(c event.Command) {
 	}
 }
 
-// steer hands a message into the open turn. The turn may have ended, or Claude Code begun one by itself, while the
-// message was on its way: the sidecar would run it there without a word to the host, so it goes back instead.
+// steer hands a message into the open turn, with the bash-mode context that waits for the next message. The turn may
+// have ended, or Claude Code begun one by itself, while the message was on its way: there is none to hand it into, and
+// it goes back at once, as the sidecar would hand it back too.
 func (r *run) steer(c event.Command, messageID string) {
 	if r.p == nil || !r.turn || r.provider {
 		r.handBack(messageID)
 		return
 	}
-	r.steered = append(r.steered, c)
+	c, pending := r.withShellContext(c)
+	r.steered = append(r.steered, steeredSend{c: c, shell: pending})
 	r.p.write(c)
 }
 
@@ -602,18 +613,26 @@ func (r *run) handBack(messageID string) {
 
 // steeredAt is the index of a message in r.steered, -1 without.
 func (r *run) steeredAt(messageID string) int {
-	return slices.IndexFunc(r.steered, func(c event.Command) bool { return messageIDOf(c.Data) == messageID })
+	return slices.IndexFunc(r.steered, func(s steeredSend) bool { return messageIDOf(s.c.Data) == messageID })
 }
 
-// settleSteered forgets a steered message whose fate is known and returns its message.send.
-func (r *run) settleSteered(messageID string) (c event.Command, ok bool) {
+// settleSteered forgets a steered message whose fate is known and returns it.
+func (r *run) settleSteered(messageID string) (s steeredSend, ok bool) {
 	i := r.steeredAt(messageID)
 	if i < 0 {
-		return c, false
+		return s, false
 	}
-	c = r.steered[i]
+	s = r.steered[i]
 	r.steered = slices.Delete(r.steered, i, i+1)
-	return c, true
+	return s, true
+}
+
+// unreadSteered forgets a steered message Claude Code never read: the bash-mode context it carried waits for the next
+// message again.
+func (r *run) unreadSteered(messageID string) {
+	if s, ok := r.settleSteered(messageID); ok {
+		r.shells.restore(s.shell)
+	}
 }
 
 func (r *run) draft(d event.EventDraft) {
@@ -629,13 +648,15 @@ func (r *run) draft(d event.EventDraft) {
 
 func (r *run) forward(d event.EventDraft) {
 	switch d.Kind {
-	case event.KindMessageUser, event.KindMessageQueued:
+	case event.KindMessageUser:
 		r.settleSteered(messageIDOf(d.Data))
+	case event.KindMessageQueued:
+		r.unreadSteered(messageIDOf(d.Data))
 	case event.KindTurnStarted:
 		// The sidecar announces a turn Claude Code began by itself; with a turn open the host drops the
 		// announcement, and so does this state. One begun for a steered message is the owner's turn like any other.
-		if c, ok := r.settleSteered(messageIDOf(d.Data)); ok && !r.turn {
-			r.turn, r.interrupted, r.provider, r.sent = true, false, false, c
+		if s, ok := r.settleSteered(messageIDOf(d.Data)); ok && !r.turn {
+			r.turn, r.interrupted, r.provider, r.sent, r.sentShell = true, false, false, s.c, s.shell
 		} else if !r.turn {
 			r.turn, r.interrupted, r.provider = true, false, true
 		}
@@ -711,7 +732,11 @@ func (r *run) ended() {
 		r.forward(d)
 	})
 	r.p = nil
-	// The sidecar died before Claude Code showed it took the message: its bash-mode context goes with the next one.
+	// The sidecar died before Claude Code showed it took the message, or read the steered ones: their bash-mode
+	// context goes with the next one, the oldest first.
+	for _, s := range slices.Backward(r.steered) {
+		r.shells.restore(s.shell)
+	}
 	r.sentShellLost()
 	r.a.cfg.Log.Warn("sidecar ended", "exit", p.exitText(), "turnOpen", r.turn)
 	// The background tasks went with the process. A sidecar that ended its query cleanly reported them itself, and
@@ -719,8 +744,8 @@ func (r *run) ended() {
 	// open, as the sidecar's own do.
 	r.endTasks()
 	// So did the steered messages the agent had not read: they are the host's to send again.
-	for _, c := range r.steered {
-		r.handBack(messageIDOf(c.Data))
+	for _, s := range r.steered {
+		r.handBack(messageIDOf(s.c.Data))
 	}
 	r.steered = nil
 	if !r.turn {

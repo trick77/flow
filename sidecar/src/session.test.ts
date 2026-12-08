@@ -175,14 +175,15 @@ interface Ctx {
   // interrupts counts the query's interrupt() calls; stopped lists every
   // stopTask id in call order, failStop the ids whose stopTask rejects.
   interrupts: number;
-  // cancelQueued: each interrupt()'s cancelQueued; unread are the uuids of the
-  // messages the query holds unread (lifecycle keeps it), which such an
-  // interrupt cancels. leaveQueued makes it list them as still queued instead.
-  // cancels lists every cancelAsyncMessage uuid in call order.
-  cancelQueued: boolean[];
+  // unread are the uuids of the messages the query holds unread (lifecycle
+  // keeps it), ownQueue what it queued itself: an interrupt leaves both, with
+  // cancelQueued neither. cancels lists every cancelAsyncMessage uuid in call
+  // order; onCancel, when set, answers it instead. A message whose uuid was
+  // cancelled is ignored when it comes again (next).
   unread: Set<string>;
-  leaveQueued: boolean;
+  ownQueue: Set<string>;
   cancels: string[];
+  onCancel?: (uuid: string) => Promise<boolean>;
   // lifecycle emits a message's command_lifecycle frame.
   lifecycle(u: SDKUserMessage | undefined, state: string): void;
   stopped: string[];
@@ -220,6 +221,7 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
     const it = prompt[Symbol.asyncIterator]();
     const abort = new AbortController();
     let onInterrupt: (() => void) | undefined;
+    const cancelled = new Set<string>();
     const ctx: Ctx = {
       options,
       modes: [],
@@ -231,14 +233,14 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       contextQueries: 0,
       closed: false,
       interrupts: 0,
-      cancelQueued: [],
       unread: new Set(),
-      leaveQueued: false,
+      ownQueue: new Set(),
       cancels: [],
       lifecycle: (u, state) => {
         const uuid = String(u?.uuid);
         if (state === "queued") ctx.unread.add(uuid);
         else ctx.unread.delete(uuid);
+        if (state === "cancelled") cancelled.add(uuid);
         out.push({
           ...base,
           type: "command_lifecycle",
@@ -248,7 +250,12 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       },
       stopped: [],
       failStop: new Set(),
-      next: async () => (await it.next()).value as SDKUserMessage | undefined,
+      next: async () => {
+        for (;;) {
+          const u = (await it.next()).value as SDKUserMessage | undefined;
+          if (u === undefined || !cancelled.has(String(u.uuid))) return u;
+        }
+      },
       emit: (m) => out.push(m),
       ask: (toolName, input, o) => {
         const canUseTool = options.canUseTool;
@@ -277,18 +284,20 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
     return Object.assign(gen, {
       interrupt: async (o?: { cancelQueued?: boolean }) => {
         ctx.interrupts++;
-        ctx.cancelQueued.push(o?.cancelQueued === true);
-        const unread = [...ctx.unread];
+        const all = [...ctx.unread, ...ctx.ownQueue];
         onInterrupt?.();
-        if (unread.length === 0) return undefined;
-        if (ctx.leaveQueued || o?.cancelQueued !== true)
-          return { still_queued: unread };
+        if (o?.cancelQueued !== true) return { still_queued: all };
+        for (const uuid of ctx.unread) cancelled.add(uuid);
         ctx.unread.clear();
-        return { still_queued: [], cancelled: unread };
+        ctx.ownQueue.clear();
+        return { still_queued: [], cancelled: all };
       },
       cancelAsyncMessage: async (uuid: string) => {
         ctx.cancels.push(uuid);
-        return ctx.unread.delete(uuid);
+        if (ctx.onCancel !== undefined) return ctx.onCancel(uuid);
+        if (!ctx.unread.delete(uuid)) return false;
+        cancelled.add(uuid);
+        return true;
       },
       stopTask: async (taskId: string) => {
         ctx.stopped.push(taskId);
@@ -3520,7 +3529,8 @@ describe("stdio loop against a stand-in SDK", () => {
     let running = false;
     const sdk = fakeSDK([
       async (ctx) => {
-        await ctx.next();
+        ctx.emit(requesting(await ctx.next()));
+        await ctx.drained();
         running = true;
         await new Promise(() => {}); // never answers
       },
@@ -4489,12 +4499,14 @@ describe("steered messages", () => {
   });
 
   it.each([
-    ["cancelled by the interrupt", false],
-    ["still queued after it", true],
-  ])("a stop gives an unread message back: %s", async (_, leave) => {
+    ["cancelled ahead of the interrupt", 0],
+    ["being read then, cancelled after it", 1],
+  ])("a stop gives an unread message back: %s", async (_, refusals) => {
     let uuid = "";
     const { h, sdk } = await running(async (ctx) => {
-      ctx.leaveQueued = leave;
+      ctx.ownQueue.add("a wake-up");
+      ctx.onCancel = async (id) =>
+        ctx.cancels.length > refusals && ctx.unread.delete(id);
       const u1 = await begun(ctx);
       const u2 = await queued(ctx);
       uuid = String(u2?.uuid);
@@ -4516,8 +4528,219 @@ describe("steered messages", () => {
     expect(h.drafts.find((d) => d.kind === "message.queued")?.data).toEqual({
       messageId: "m2",
     });
-    expect(sdk.calls[0].cancelQueued).toEqual([true]);
-    expect(sdk.calls[0].cancels).toEqual(leave ? [uuid] : []);
+    expect(sdk.calls[0].cancels).toEqual(
+      Array.from({ length: refusals + 1 }, () => uuid),
+    );
+    // What Claude Code queued itself is not the stop's to drop.
+    expect([...sdk.calls[0].ownQueue]).toEqual(["a wake-up"]);
+  });
+
+  it("a message taken back by a stop runs when it is sent again", async () => {
+    const id = "0193a8f2-0000-7000-8000-0000000000b2";
+    const uuids: unknown[] = [];
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      uuids.push((await queued(ctx))?.uuid);
+      await ctx.interrupted();
+      ctx.emit(interruptedResult(u1));
+      const again = await begun(ctx);
+      uuids.push(again?.uuid);
+      ctx.emit(result(again));
+      await ctx.next();
+    });
+    steer(h, id);
+    steer(h, id); // a repeated command pushes nothing
+    await h.until(frame("queued"), "the message queued");
+    h.send("turn.interrupt", {});
+    await h.kind("turn.ended");
+    h.send("message.send", { messageId: id, text: "x", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["message.queued", id],
+      ["turn.ended", "interrupted"],
+      ["turn.ended", "completed"],
+    ]);
+    expect(uuids[1]).toBe(id);
+    expect(uuids[0]).not.toBe(id);
+  });
+
+  it.each(["its own cancel", "silence"])(
+    "a stop ends a turn whose message never began at once: %s",
+    async (how) => {
+      const got = gate();
+      const { h, sdk } = await running(async (ctx) => {
+        const u1 = await begun(ctx);
+        ctx.lifecycle(u1, "started");
+        ctx.emit(result(u1));
+        const u2 = await ctx.next();
+        if (how === "its own cancel")
+          ctx.onCancel = async () => {
+            ctx.lifecycle(u2, "cancelled");
+            return true;
+          };
+        got.open();
+        const u3 = await begun(ctx);
+        ctx.emit(result(u3));
+        await ctx.next();
+      });
+      await h.kind("turn.ended");
+      h.send("message.send", { messageId: "m2", text: "x", origin: "user" });
+      await got.passed;
+      h.send("turn.interrupt", {});
+      await h.kind("turn.ended");
+      h.send("message.send", { messageId: "m3", text: "x", origin: "user" });
+      await h.kind("turn.ended");
+      // The query runs on: no grace had to close it.
+      expect(sdk.calls).toHaveLength(1);
+      expect(sdk.calls[0].closed).toBe(false);
+      await h.close();
+      expect(story(h)).toEqual([
+        ["turn.ended", "completed"],
+        ["turn.ended", "interrupted"],
+        ["turn.ended", "completed"],
+      ]);
+    },
+  );
+
+  it("a cancelled frame of the running message leaves the end to its result", async () => {
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      ctx.lifecycle(u1, "started");
+      await ctx.interrupted();
+      ctx.lifecycle(u1, "cancelled");
+      ctx.emit(interruptedResult(u1));
+      await ctx.next();
+    });
+    h.send("turn.interrupt", {});
+    expect((await h.kind("turn.ended")).data).toHaveProperty("usage");
+    await h.close();
+    expect(story(h)).toEqual([["turn.ended", "interrupted"]]);
+  });
+
+  it("completed with no turn open: its turn starts and ends", async () => {
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      const u2 = await queued(ctx);
+      ctx.emit(result(u1));
+      ctx.lifecycle(u2, "completed");
+      await ctx.next();
+    });
+    steer(h, "m2");
+    await h.kind("turn.started");
+    await h.kind("turn.ended");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["turn.ended", "completed"],
+      ["turn.started", "m2"],
+      ["turn.ended", "completed"],
+    ]);
+  });
+
+  it.each<[string, () => Promise<boolean>]>([
+    ["answers no", async () => false],
+    ["fails", () => Promise.reject(new Error("gone"))],
+    ["never answers", () => new Promise(() => {})],
+  ])(
+    "goes back when no word about it comes and the cancel %s",
+    async (_, onCancel) => {
+      const timers: (() => void)[] = [];
+      const sdk = fakeSDK([
+        async (ctx) => {
+          ctx.onCancel = onCancel;
+          const u1 = await begun(ctx);
+          await ctx.next(); // m2, of which nothing is heard
+          ctx.emit(result(u1));
+          await ctx.next();
+        },
+      ]);
+      const drafts: EventDraft[] = [];
+      const s = new Session(
+        {
+          sessionId: SID,
+          resume: false,
+          cwd: CWD,
+          mode: "ask",
+          claudeExecutable: "/usr/local/bin/claude",
+          settingsPath: "/etc/flow/claude-settings.json",
+        },
+        {
+          query: sdk.query,
+          emit: async (d) => {
+            drafts.push(d);
+            return true;
+          },
+          log: () => {},
+          env: {},
+          stderr: () => {},
+          setTimer: (fn) => {
+            timers.push(fn);
+            return () => void timers.splice(timers.indexOf(fn), 1);
+          },
+        },
+      );
+      const send = (messageId: string, over: object = {}) =>
+        s.handle({
+          v: 1,
+          id: messageId,
+          session: SID,
+          kind: "message.send",
+          data: { messageId, text: "x", origin: "user", ...over },
+        } as TypedCommand);
+      const has = (kind: string) => () => drafts.some((d) => d.kind === kind);
+      send("m1");
+      await waitFor(has("assistant.text"), "the turn running");
+      send("m2", { whenBusy: "steer" });
+      await waitFor(has("turn.ended"), "the turn's end");
+      await waitFor(() => sdk.calls[0].cancels.length > 0, "the cancel");
+      expect(has("message.queued")()).toBe(false);
+      for (const fn of [...timers]) fn();
+      await waitFor(has("message.queued"), "the message back");
+      await s.shutdown(false);
+      expect(drafts.filter((d) => d.kind === "message.queued")).toHaveLength(1);
+    },
+  );
+
+  it("a message that starts while the session ends: its turn starts and is stopped", async () => {
+    const { h, sdk } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      const u2 = await queued(ctx);
+      // Claude Code began it before the cancel came.
+      ctx.onCancel = async () => {
+        ctx.lifecycle(u2, "started");
+        return false;
+      };
+      ctx.emit(result(u1));
+      await ctx.interrupted();
+      expect(ctx.closed).toBe(false);
+      ctx.emit(interruptedResult(u2));
+      await ctx.next();
+    });
+    steer(h, "m2");
+    await h.kind("turn.ended");
+    h.send("host.shutdown", { reason: "stop", whenIdle: true });
+    await h.done;
+    expect(sdk.calls[0].interrupts).toBe(1);
+    expect(story(h)).toEqual([
+      ["turn.ended", "completed"],
+      ["turn.started", "m2"],
+      ["turn.ended", "interrupted"],
+    ]);
+  });
+
+  it("a session that ends hands a steered message back", async () => {
+    const end = gate();
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      await end.passed;
+      ctx.emit(result(u1));
+      await ctx.next();
+    });
+    h.send("host.shutdown", { reason: "stop", whenIdle: true });
+    steer(h, "m2");
+    expect((await h.kind("message.queued")).data).toEqual({ messageId: "m2" });
+    end.open();
+    await h.done;
   });
 
   it("a stopped turn takes no steered message", async () => {
