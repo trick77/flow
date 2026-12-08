@@ -2,7 +2,7 @@
 
 # Database schema
 
-28 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+29 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -693,6 +693,33 @@ Indexes:
 
 - `session_recap_entries_session` (`session_id`, `to_seq`)
 
+## session_requests
+
+Go types:
+
+- `sessions.Request` (internal/sessions): Request is a message one session sent another it did not start, and the reply owed for it.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `from_session` | TEXT | no |  |  |
+| `to_session` | TEXT | no |  |  |
+| `state` | TEXT | no | `'sent'` |  |
+| `outcome` | TEXT | no | `''` |  |
+| `reply` | TEXT | no | `''` |  |
+| `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+| `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+Foreign keys:
+
+- `to_session` → `sessions` (`id`), on delete CASCADE
+- `from_session` → `sessions` (`id`), on delete CASCADE
+
+Indexes:
+
+- `session_requests_from` (`from_session`, `created_at`)
+- `session_requests_to` (`to_session`, `state`)
+
 ## session_worktrees
 
 Go types:
@@ -784,6 +811,7 @@ Go types:
 | `works_in` | TEXT | yes |  |  |
 | `turn_interrupted` | INTEGER | no | `0` |  |
 | `turn_prompt` | TEXT | no | `''` |  |
+| `turn_origin` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -1160,6 +1188,16 @@ erDiagram
         TEXT text
         TEXT created_at
     }
+    session_requests {
+        TEXT id PK
+        TEXT from_session FK
+        TEXT to_session FK
+        TEXT state
+        TEXT outcome
+        TEXT reply
+        TEXT created_at
+        TEXT updated_at
+    }
     session_worktrees {
         TEXT id PK
         TEXT session_id FK
@@ -1223,9 +1261,12 @@ erDiagram
         TEXT works_in FK
         INTEGER turn_interrupted
         TEXT turn_prompt
+        TEXT turn_origin
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"
+    session_requests }o--|| sessions : "to_session"
+    session_requests }o--|| sessions : "from_session"
     session_worktrees }o--|| project_repos : "repo_id"
     session_worktrees }o--|| sessions : "session_id"
     sessions }o--o| sessions : "works_in"

@@ -168,6 +168,22 @@ func TestLoad_maxChildSessions(t *testing.T) {
 	}
 }
 
+// The messages a turn may send to other sessions: 5 by default, 1 to 50, anything else fails the start.
+func TestLoad_maxPeerMessages(t *testing.T) {
+	for value, want := range map[string]int{"": 5, "1": 1, "12": 12, "50": 50} {
+		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_MAX_PEER_MESSAGES": value})))
+		if err != nil || cfg.MaxPeerMessages != want {
+			t.Errorf("%q: %d, %v, want %d", value, cfg.MaxPeerMessages, err, want)
+		}
+	}
+	for _, value := range []string{"0", "51", "-1", "five"} {
+		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_MAX_PEER_MESSAGES": value}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_MAX_PEER_MESSAGES") {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+}
+
 // The host idle stop: 60 minutes by default, 0 turns it off, a negative or unparsable value fails the start.
 func TestLoad_sessionIdleStop(t *testing.T) {
 	for value, want := range map[string]time.Duration{"": time.Hour, "0": 0, "15m": 15 * time.Minute, "2h": 2 * time.Hour} {

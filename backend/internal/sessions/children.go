@@ -27,13 +27,16 @@ import (
 // own project, one level deep (a started session starts or manages none), at most MaxChildren neither archived nor
 // finished (done, failed) at a time, never above its own permission mode; an orchestrator's started session runs on
 // the composition's implementer, in the orchestrator's own worktrees where the composition implements in sessions.
-// Reading (get_status, list_sessions) reaches every session of every project, from a started session too. A
-// request flowd drops unanswered (its caller left, its hold ran out) stops being
+// Reading (get_status, list_sessions) reaches every session of every project, from a started session too. So does a
+// message, from a turn the owner's own message started: it is a request the other session's turn answers (replies.go).
+// A request flowd drops unanswered (its caller left, its hold ran out) stops being
 // decided: a child.wait lets its holds go, a child.create stops unless its session is being made.
 
 const (
 	// defaultMaxChildren is MaxChildren when 0.
 	defaultMaxChildren = 5
+	// defaultMaxPeerMessages is MaxPeerMessages when 0.
+	defaultMaxPeerMessages = 5
 	// childWaitTick is how often a child.wait reads its sessions' rows besides the hub's session.updated: the hub
 	// drops events when a subscriber's buffer is full.
 	childWaitTick = 2 * time.Second
@@ -234,9 +237,9 @@ func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out
 	default:
 		return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, string(r.Kind)+" is not decided by Flow yet")
 	}
-	callerOf := s.childCaller
-	if r.Kind == flowdproto.ControlChildStatus || r.Kind == flowdproto.ControlChildList {
-		callerOf = s.readCaller
+	callerOf := s.readCaller
+	if r.Kind == flowdproto.ControlChildCreate || r.Kind == flowdproto.ControlChildWait {
+		callerOf = s.childCaller
 	}
 	caller, err := callerOf(ctx, r.Session)
 	if err != nil {
@@ -421,7 +424,7 @@ func decodeData(raw json.RawMessage, v any) error {
 	return nil
 }
 
-// readCaller is the session a request came from, if it may read sessions: it exists and is not archived.
+// readCaller is the session a request came from, if it may read or message sessions: it exists and is not archived.
 func (s *Service) readCaller(ctx context.Context, id string) (Session, error) {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -904,8 +907,94 @@ func (s *Service) childRepos(ctx context.Context, caller Session, names []string
 	return ids, nil
 }
 
-// childSend sends a message to a session the caller started, queued behind a running turn; reqID is its message id.
-func (s *Service) childSend(ctx context.Context, reqID string, caller Session, in flowdproto.ChildSend) (any, error) {
+// childSend sends a message to another session, queued behind a running turn; reqID is its message id.
+func (s *Service) childSend(ctx context.Context, reqID string, caller Session, in flowdproto.ChildSend) (
+	flowdproto.ChildSent, error) {
+	target, err := s.Store.Get(ctx, in.Session)
+	if errors.Is(err, ErrNotFound) {
+		return flowdproto.ChildSent{}, apitypes.Fail(apitypes.ErrorCodeNotFound, "no session "+in.Session)
+	}
+	if err != nil {
+		return flowdproto.ChildSent{}, err
+	}
+	if target.ParentID == nil || *target.ParentID != caller.ID || target.ProjectID != caller.ProjectID {
+		return s.peerSend(ctx, reqID, caller, target, in.Text)
+	}
+	if caller, err = s.childCaller(ctx, caller.ID); err != nil {
+		return flowdproto.ChildSent{}, err
+	}
+	_, err = s.startedSend(ctx, reqID, caller, in)
+	return flowdproto.ChildSent{}, err
+}
+
+// peerSend sends a message to a session the caller did not start: a request, answered when its turn in target ends.
+func (s *Service) peerSend(ctx context.Context, reqID string, caller, target Session, text string) (
+	flowdproto.ChildSent, error) {
+	none := flowdproto.ChildSent{}
+	switch {
+	case target.ID == caller.ID:
+		return none, refuse("session %s is this session", target.ID)
+	case target.ArchivedAt != nil:
+		return none, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "session "+target.ID+" is archived")
+	case target.WorksIn != nil:
+		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+
+			" works in another session's worktrees: message that session")
+	// An origin without an open turn is a message whose turn has not started yet.
+	case caller.TurnOrigin != string(event.MessageOriginUser) || caller.TurnStartedAt == nil:
+		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "only a turn the owner's own message started may message "+
+			"a session this one did not start: tell the owner instead")
+	case ModeRank(event.PermissionMode(target.Mode)) > ModeRank(event.PermissionMode(caller.Mode)):
+		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+" runs in mode "+target.Mode+
+			", above this session's")
+	}
+	if field, ok := ValidMessage(reqID, text); !ok {
+		return none, refuse("the message's %s is blank or too long", field)
+	}
+	added, err := s.addRequest(ctx, reqID, caller, target)
+	if err != nil {
+		return none, err
+	}
+	if _, err := s.Command(ctx, target.ID, reqID, event.CmdMessageSend, event.MessageSend{MessageID: reqID,
+		Text: text, Origin: event.MessageOriginPeerSession, FromSession: caller.ID,
+		WhenBusy: event.WhenBusyQueue}); err != nil {
+		if added {
+			s.dropRequest(ctx, reqID)
+		}
+		return none, err
+	}
+	return flowdproto.ChildSent{Peer: true, WaitsForOwner: waitsForOwner(target.Status)}, nil
+}
+
+// addRequest records the request before its message is sent: an idle target starts at once, and its follower must
+// find the row. A request already there (a control request flowd sent again) counts once; a new one past
+// MaxPeerMessages in the caller's open turn is refused.
+func (s *Service) addRequest(ctx context.Context, reqID string, caller, target Session) (added bool, err error) {
+	defer s.Lock("peer-" + caller.ID)()
+	added, err = s.Store.AddRequest(ctx, Request{ID: reqID, FromSession: caller.ID, ToSession: target.ID})
+	if err != nil || !added {
+		return false, err
+	}
+	limit := cmp.Or(s.MaxPeerMessages, defaultMaxPeerMessages)
+	n, err := s.Store.RequestsSince(ctx, caller.ID, *caller.TurnStartedAt) // this one included
+	if err == nil && n > limit {
+		err = refuse("at most %d messages to other sessions per turn", limit)
+	}
+	if err != nil {
+		s.dropRequest(ctx, reqID)
+		return false, err
+	}
+	return true, nil
+}
+
+// dropRequest takes back a request whose message was not sent, also when ctx ended; a failure is logged.
+func (s *Service) dropRequest(ctx context.Context, id string) {
+	if err := s.Store.DropRequest(context.WithoutCancel(ctx), id); err != nil {
+		s.Log.Warn("control: dropping a request", "request", id, "err", err)
+	}
+}
+
+// startedSend is childSend to a session the caller started.
+func (s *Service) startedSend(ctx context.Context, reqID string, caller Session, in flowdproto.ChildSend) (any, error) {
 	target, err := s.childTarget(ctx, caller, in.Session)
 	if err != nil {
 		return nil, err

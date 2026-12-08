@@ -53,6 +53,10 @@ type Mirror struct {
 	// TurnPrompt is written as turn_prompt when SetTurnPrompt.
 	TurnPrompt    string
 	SetTurnPrompt bool
+	// TurnOrigin is written as turn_origin when SetTurnOrigin: with TurnStarted always, else (the message before its
+	// turn) only while no turn is open on the row. TurnEnded clears it.
+	TurnOrigin    string
+	SetTurnOrigin bool
 	// Background is written as background_tasks when set (session.background's count); nil keeps.
 	Background *int
 }
@@ -92,6 +96,24 @@ type Store interface {
 	Unreported(ctx context.Context) ([]Session, error)
 	// MarkReported records that the parent was told the session's status up to seq; it never moves backwards.
 	MarkReported(ctx context.Context, id string, seq int64) error
+	// AddRequest inserts a request in state sent; added false: one with its id exists, nothing is written.
+	AddRequest(ctx context.Context, r Request) (added bool, err error)
+	// DropRequest deletes a request whose send failed; one that is gone is none to delete.
+	DropRequest(ctx context.Context, id string) error
+	// RequestsSince counts the requests the session sent at or after since.
+	RequestsSince(ctx context.Context, from string, since time.Time) (int, error)
+	// StartRequest moves a request from sent to started; any other id or state is left as it is.
+	StartRequest(ctx context.Context, id string) error
+	// AnswerStarted stores the reply of the started requests to the session (state answered); n is how many.
+	AnswerStarted(ctx context.Context, to, outcome, reply string) (n int, err error)
+	// FailRequest answers a request not answered yet (sent or started) as failed; n is 0 or 1.
+	FailRequest(ctx context.Context, id, reply string) (n int, err error)
+	// FailRequestsTo is FailRequest for every request to the session not answered yet.
+	FailRequestsTo(ctx context.Context, to, reply string) (n int, err error)
+	// RequestsDue lists the requests whose reply is stored and not delivered (state answered), oldest first.
+	RequestsDue(ctx context.Context) ([]Request, error)
+	// RequestDelivered moves a request from answered to delivered; any other id or state is left as it is.
+	RequestDelivered(ctx context.Context, id string) error
 	MarkSeen(ctx context.Context, id string, seq int64) error
 	// SettleIdle sets aside (settled_at = now) every session quiet since before that nothing keeps in the main
 	// list: not archived, not set aside already, not pinned, seen, idle, done or failed, and not brought back by the
