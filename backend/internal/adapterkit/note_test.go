@@ -1,0 +1,19 @@
+package adapterkit_test
+
+import (
+	"testing"
+
+	"github.com/trick77/flow/internal/adapterkit"
+)
+
+// The note's exact text, kept apart from its source: a wording change needs the owner's word and shows here.
+func TestFlowNote(t *testing.T) {
+	t.Parallel()
+	const want = "`flow` MCP: `list_projects` when a task spans other repositories. " +
+		"Never ask for secrets in chat: `request_secret`. " +
+		"Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call `preview` and share " +
+		"its address."
+	if adapterkit.FlowNote != want {
+		t.Errorf("FlowNote %q, want %q", adapterkit.FlowNote, want)
+	}
+}
