@@ -1060,6 +1060,9 @@ export function SessionView({
                   )}
                   <Composer
                     sessionId={session.id}
+                    worksIn={session.worksIn}
+                    // With the sandbox down the stream reads nothing back.
+                    caughtUp={down || folded.ended}
                     provider={session.provider}
                     role={session.role}
                     composition={session.composition}

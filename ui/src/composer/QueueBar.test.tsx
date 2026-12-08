@@ -69,6 +69,24 @@ describe("QueueBar", () => {
     expect(document.querySelector(".q-from")).toBeNull();
   });
 
+  it("shows a message without buttons while locked", () => {
+    const props = {
+      sessionId: "s1",
+      queue: [
+        {
+          messageId: "p1",
+          text: "Also bump it",
+          origin: "parent_session" as const,
+        },
+      ],
+    };
+    const { rerender } = render(<QueueBar {...props} />);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    rerender(<QueueBar {...props} locked />);
+    expect(screen.getByText("Also bump it")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
   it("labels another session's reply, without buttons", () => {
     render(
       <QueueBar

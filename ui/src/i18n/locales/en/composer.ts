@@ -52,6 +52,9 @@ export const composer = {
   attachTotalTooLarge: "Images of one message may total 20 MB at most.",
   // The session's first message and its images are still being sent.
   firstSending: "Sending the first message…",
+  // In the box's place in a session that works in another's worktrees.
+  worksInLocked:
+    "This session takes its work from <owner>the session it works in</owner>. Write there.",
   // The context window's ring, last of the bar's left group after the "+" and
   // the cost icon.
   contextLabel: "Context window",
