@@ -1624,6 +1624,35 @@ func TestSteer_remove(t *testing.T) {
 	}
 }
 
+// A steered message carries the context of the bash-mode commands before it. Handed back unread, the context goes with
+// the next message instead, once.
+func TestSteer_shellContext(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{})
+	r.send("m1", "steerable")
+	r.waitCmds("message.send", 1)
+	r.shell("sh1", "echo out")
+	r.waitKind(event.KindToolFinished, 1)
+	const context = "<bash-input>echo out</bash-input>\n<bash-stdout>out\n</bash-stdout><bash-stderr></bash-stderr>\n\n"
+	sent := func(n int, want string) {
+		t.Helper()
+		var m event.MessageSend
+		if err := json.Unmarshal(r.waitCmds("message.send", n)[n-1].Data, &m); err != nil || m.Text != want {
+			t.Errorf("message %d to Claude Code %q, want %q (%v)", n, m.Text, want, err)
+		}
+	}
+	r.steer("m2", "hold")
+	sent(2, context+"hold")
+	if _, err := r.h.Command(command(t, "x1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m2"})); err != nil {
+		t.Fatal(err)
+	}
+	r.waitKind(event.KindMessageDequeued, 1)
+	r.steer("m3", "hold")
+	sent(3, context+"hold")
+	r.steer("m4", "hold")
+	sent(4, "hold")
+}
+
 // With no turn open, or one Claude Code began by itself, the sidecar never gets the message: it goes back.
 func TestSteer_tooLateForTheSidecar(t *testing.T) {
 	t.Parallel()

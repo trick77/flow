@@ -164,6 +164,9 @@ type Host struct {
 	// providerTurn: the open turn is one the adapter announced (startProviderTurn), not one a message started. Only
 	// such a turn is ended by a turn.ended the adapter marks as its announced turn's (strayEnd).
 	providerTurn bool
+	// turnFrom is the origin of the message that started the open turn; "" with no turn or one the provider began. The
+	// end of a turn another session's message started is that session's reply: nothing is steered into it (steers).
+	turnFrom event.MessageOrigin
 	// snaps are the open turn's start snapshots by repo, and snapTurn the turn they were taken for (facts.go): a
 	// turn's end compares against them, and endTurn drops them.
 	snaps    map[string]turnfacts.Snapshot
@@ -193,9 +196,11 @@ type Host struct {
 	queue   []event.MessageSend
 	// handed are the queued messages the adapter was given to put into the running turn (whenBusy steer) and has not
 	// said read, started or taken back yet; each is in queue too. removing maps those the owner removed meanwhile to
-	// the remove's command: they leave the queue once the adapter took them back. Memory only.
-	handed   map[string]bool
-	removing map[string]string
+	// the remove's command: they leave the queue once the adapter took them back. sendingNow likewise those the owner
+	// sent now: taken back they interrupt the turn and go first, read meanwhile they need nothing. Memory only.
+	handed     map[string]bool
+	removing   map[string]string
+	sendingNow map[string]string
 	// shells are the user's bash-mode runs (shell.run) the adapter has not reported finished, by runId; userTools
 	// maps the toolId of each one's tool.started to its runId. Both rows are written outside any turn: the user ran
 	// the command, not the agent. Not rebuilt from the log: a run dies with the host that started it. detached are
@@ -265,7 +270,7 @@ func New(cfg Config) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &Host{cfg: cfg, w: w, seen: map[string]bool{}, reported: map[string]bool{}, allowed: map[string]bool{}, handed: map[string]bool{}, removing: map[string]string{}, status: event.SessionStatusIdle,
+	h := &Host{cfg: cfg, w: w, seen: map[string]bool{}, reported: map[string]bool{}, allowed: map[string]bool{}, handed: map[string]bool{}, removing: map[string]string{}, sendingNow: map[string]string{}, status: event.SessionStatusIdle,
 		blocks: map[string]string{}, streams: map[string]*redact.Stream{}, shown: map[string]string{}, shells: map[string]bool{}, detached: map[string]bool{}, userTools: map[string]string{}, subs: map[chan hostproto.Frame]struct{}{}, stop: make(chan struct{}),
 		jobsWake: make(chan struct{}, 1), jobsEnd: make(chan struct{}), jobsDone: make(chan struct{}),
 		model: cfg.Spec.Session.Model, effort: cfg.Spec.Session.Effort,
@@ -387,9 +392,16 @@ func (h *Host) recover(events []event.Event) {
 		case *event.TurnStarted:
 			h.turns++
 			h.turn, h.turnStart, h.gateFailed = e.Turn, e.TS, false
-			h.providerTurn = p.Origin == event.TurnOriginProvider
+			if h.providerTurn = p.Origin == event.TurnOriginProvider; h.providerTurn {
+				h.turnFrom = ""
+			}
+		case *event.UserMessage:
+			// The message that starts a turn is logged just before the turn.started; one steered into it is not its.
+			if h.turn == "" {
+				h.turnFrom = p.Origin
+			}
 		case *event.TurnEnded:
-			h.turn, h.gateFailed, h.providerTurn = "", false, false
+			h.turn, h.gateFailed, h.providerTurn, h.turnFrom = "", false, false, ""
 			h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
 		case *event.GateFinished:
 			h.gateFailed = p.ExitCode != 0
@@ -743,16 +755,21 @@ func (h *Host) apply(c event.Command, p any) error {
 		if _, ok := h.removing[m.MessageID]; ok {
 			return &CommandError{Code: hostproto.CodeNotPending, Detail: "message is being removed"}
 		}
-		// Logged again at the head, so a restarted host drains in the order the owner chose.
-		if err := h.tryAppend(event.KindMessageQueued, cmd, h.turn, queued(m, true)); err != nil {
-			return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
+		if h.handed[m.MessageID] {
+			// The agent may be reading it right now, and then there is nothing to interrupt for: the adapter is asked
+			// to take it back, and steeredBack goes on when it did.
+			if _, ok := h.sendingNow[m.MessageID]; !ok {
+				r, err := event.NewCommand(cmd, h.cfg.Spec.Session.ID, event.CmdMessageRemove,
+					event.MessageRemove{MessageID: m.MessageID})
+				if err != nil {
+					return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
+				}
+				h.sendingNow[m.MessageID] = cmd
+				h.send(r)
+			}
+			return nil
 		}
-		h.queue = slices.Insert(slices.Delete(h.queue, i, i+1), 0, m)
-		if h.turn != "" {
-			h.interrupt(cmd)
-		} else {
-			h.drain() // a no-op while a shutdown waits until idle: the message stays first in the queue
-		}
+		return h.sendNow(cmd, m.MessageID)
 	case *event.MessageRemove:
 		i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
 		if i < 0 {
@@ -1309,7 +1326,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 			h.cfg.Log.Error("child.reported", "message", r.MessageID, "err", err)
 		}
 	}
-	h.openTurn(turn, cmd, m.MessageID)
+	h.openTurn(turn, cmd, m)
 	id := cmd
 	if id == "" {
 		id = m.MessageID
@@ -1334,11 +1351,11 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 }
 
 // openTurn opens the turn of a user message already logged; callers hold mu.
-func (h *Host) openTurn(turn, cmd, messageID string) {
+func (h *Host) openTurn(turn, cmd string, m event.MessageSend) {
 	h.turns++
-	h.turn, h.gateFailed, h.providerTurn = turn, false, false
+	h.turn, h.gateFailed, h.providerTurn, h.turnFrom = turn, false, false, m.Origin
 	h.turnStart = h.cfg.Now()
-	h.append(event.KindTurnStarted, cmd, event.TurnStarted{MessageID: messageID, Provider: h.cfg.Spec.Session.Provider,
+	h.append(event.KindTurnStarted, cmd, event.TurnStarted{MessageID: m.MessageID, Provider: h.cfg.Spec.Session.Provider,
 		Model: h.model, Effort: h.effort})
 	h.setStatus(event.SessionStatusWorking)
 }
@@ -1427,14 +1444,15 @@ func queued(m event.MessageSend, front bool) event.MessageQueued {
 }
 
 // steers reports whether m is handed into the open turn rather than queued behind it; callers hold mu. Not while the
-// turn waits for the owner, has ended at the adapter (its end facts are being read) or the host stops when idle. Nor
-// into a turn the provider started: a message that meets one at the sidecar becomes that turn's own, unannounced. The
-// replay plays a turn for every message.
+// turn waits for the owner, has ended at the adapter (its end facts are being read) or the host stops when idle. Only
+// into a turn the owner's own message started: what a turn of another session's message or report says last is that
+// session's answer, and the sidecar hands a message back that meets a turn the provider started. The replay plays a
+// turn for every message.
 func (h *Host) steers(m event.MessageSend) bool {
 	s := h.cfg.Spec.Session
 	return m.WhenBusy == event.WhenBusySteer && m.Origin == event.MessageOriginUser && len(m.Attachments) == 0 &&
-		s.Provider == event.ProviderClaude && !s.Replay && h.turn != "" && !h.providerTurn && h.ending == nil &&
-		h.pendingID == "" && !h.shutdownIdle
+		s.Provider == event.ProviderClaude && !s.Replay && h.turn != "" && !h.providerTurn &&
+		h.turnFrom == event.MessageOriginUser && h.ending == nil && h.pendingID == "" && !h.shutdownIdle
 }
 
 // steer queues m and hands it to the adapter for the open turn; callers hold mu. It stays in the queue until the
@@ -1466,11 +1484,41 @@ func draftMessage(d event.EventDraft) string {
 	return p.MessageID
 }
 
+// sendNow moves a queued message to the head and ends the open turn for it; callers hold mu. A failure to log it
+// leaves the queue as it is.
+func (h *Host) sendNow(cmd, id string) error {
+	if err := h.toHead(cmd, id); err != nil {
+		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
+	}
+	if h.turn != "" {
+		h.interrupt(cmd)
+	} else {
+		h.drain() // a no-op while a shutdown waits until idle: the message stays first in the queue
+	}
+	return nil
+}
+
+// toHead moves a queued message to the queue's head; callers hold mu. Logged again there, so a restarted host drains
+// in the order the owner chose.
+func (h *Host) toHead(cmd, id string) error {
+	i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == id })
+	if i < 0 {
+		return nil
+	}
+	m := h.queue[i]
+	if err := h.tryAppend(event.KindMessageQueued, cmd, h.turn, queued(m, true)); err != nil {
+		return err
+	}
+	h.queue = slices.Insert(slices.Delete(h.queue, i, i+1), 0, m)
+	return nil
+}
+
 // takeHanded takes a handed message the agent has read out of the queue and logs it sent; callers hold mu. A removal
-// that waits for it came too late.
+// or a send now that waits for it came too late.
 func (h *Host) takeHanded(id string) (m event.MessageSend, ok bool) {
 	delete(h.handed, id)
 	delete(h.removing, id)
+	delete(h.sendingNow, id)
 	i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == id })
 	if i < 0 {
 		return m, false
@@ -1481,10 +1529,12 @@ func (h *Host) takeHanded(id string) (m event.MessageSend, ok bool) {
 	return m, true
 }
 
-// steeredRead: the agent read a handed message inside the open turn; callers hold mu.
+// steeredRead: the agent read a handed message inside the open turn; callers hold mu. With no turn open it is not
+// taken: the message is an ordinary queued one again, as no second draft about it comes and the queue waits for one.
 func (h *Host) steeredRead(id string) {
 	if h.turn == "" || !h.handed[id] {
-		h.cfg.Log.Debug("read of a steered message ignored", "message", id, "turn", h.turn)
+		h.cfg.Log.Warn("read of a steered message ignored", "message", id, "handed", h.handed[id])
+		h.steeredBack(id)
 		return
 	}
 	if m, ok := h.takeHanded(id); ok {
@@ -1494,10 +1544,11 @@ func (h *Host) steeredRead(id string) {
 
 // steeredStart: a handed message came too late for its turn, and Claude Code began one for it by itself; callers hold
 // mu. The adapter runs it already: nothing is sent. Also while a shutdown waits until idle: the turn runs, and left
-// queued the message would run again after the next start.
+// queued the message would run again after the next start. With a turn open it is not taken, as in steeredRead.
 func (h *Host) steeredStart(id string) {
 	if h.turn != "" || !h.handed[id] {
-		h.cfg.Log.Debug("turn of a steered message ignored", "message", id, "turn", h.turn)
+		h.cfg.Log.Warn("turn of a steered message ignored", "message", id, "turn", h.turn, "handed", h.handed[id])
+		h.steeredBack(id)
 		return
 	}
 	m, ok := h.takeHanded(id)
@@ -1509,21 +1560,27 @@ func (h *Host) steeredStart(id string) {
 		h.cfg.Log.Error("starting a steered message", "message", id, "err", err)
 		return
 	}
-	h.openTurn(turn, "", id)
+	h.openTurn(turn, "", m)
 	h.carrySnapshots()
 }
 
 // steeredBack: the adapter gave a handed message back unread; callers hold mu. It is an ordinary queued message now,
-// at its place, or leaves the queue when the owner removed it.
+// at its place, leaves the queue when the owner removed it, or ends the turn and runs next when the owner sent it now.
 func (h *Host) steeredBack(id string) {
 	if !h.handed[id] {
 		h.cfg.Log.Debug("return of a steered message ignored", "message", id)
 		return
 	}
 	delete(h.handed, id)
+	now, sendingNow := h.sendingNow[id]
+	delete(h.sendingNow, id)
 	if cmd, ok := h.removing[id]; ok {
 		delete(h.removing, id)
 		h.removeQueued(cmd, id)
+	} else if sendingNow {
+		if err := h.sendNow(now, id); err != nil {
+			h.cfg.Log.Error("sending a steered message now", "message", id, "err", err)
+		}
 	} else if i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == id }); i >= 0 {
 		// Logging a message again moves it to the tail (recover): those behind it follow, so the order stands.
 		for _, m := range h.queue[i:] {
@@ -1536,12 +1593,18 @@ func (h *Host) steeredBack(id string) {
 }
 
 // clearHanded: the process that held the handed messages is gone; callers hold mu. They are ordinary queued messages
-// now; those the owner removed leave the queue.
+// now; those the owner removed leave the queue, those sent now go first in it.
 func (h *Host) clearHanded() {
 	for id, cmd := range h.removing {
 		h.removeQueued(cmd, id)
 	}
+	for id, cmd := range h.sendingNow {
+		if err := h.toHead(cmd, id); err != nil {
+			h.cfg.Log.Error("sending a steered message now", "message", id, "err", err)
+		}
+	}
 	clear(h.removing)
+	clear(h.sendingNow)
 	clear(h.handed)
 }
 
@@ -1603,7 +1666,7 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	// The adapter's marker is for the host alone: the log's turn.started already says who began the turn.
 	t.Origin = ""
 	h.append(event.KindTurnEnded, cmd, t)
-	h.turn, h.interruptCmd, h.providerTurn = "", "", false
+	h.turn, h.interruptCmd, h.providerTurn, h.turnFrom = "", "", false, ""
 	if processGone(t) {
 		h.clearHanded()
 	}

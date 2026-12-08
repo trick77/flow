@@ -70,9 +70,9 @@ export interface Turn {
   // another turn's (the provider turn it merged into), and ending on it
   // would leave the message with no turn.
   unsent?: number;
-  // unread is the turn's own message while one steered into an earlier turn
-  // is still ahead of it in Claude Code: a result that names only that one
-  // does not end the turn.
+  // unread is the turn's own message while one steered into an earlier turn,
+  // or a turn Claude Code began itself, is still ahead of it: a result that
+  // names only that one does not end the turn.
   unread?: string;
 }
 
@@ -542,10 +542,16 @@ export function compactUpdated(
   return out;
 }
 
-// answeredMessages are the uuids of the user messages a result answers.
-export function answeredMessages(m: SDKResultMessage): string[] {
+// answeredMessages are the uuids of the user messages a result, or any other
+// frame Claude Code stamps, answers.
+export function answeredMessages(m: SDKMessage): string[] {
+  const echo = m as {
+    user_message_uuid?: string;
+    user_message_uuids?: string[];
+  };
   return (
-    m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [])
+    echo.user_message_uuids ??
+    (echo.user_message_uuid ? [echo.user_message_uuid] : [])
   );
 }
 

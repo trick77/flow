@@ -86,6 +86,7 @@ export function Composer({
   queue = [],
   toolSince,
   questionId,
+  waiting = false,
   shellRunning = false,
   context,
   compactions,
@@ -131,6 +132,9 @@ export function Composer({
   toolSince?: string;
   // The request id of the question waiting for an answer, if any.
   questionId?: string;
+  // The turn waits for the owner (a permission, a question, a plan): a
+  // message sent now queues.
+  waiting?: boolean;
   // A command the owner ran in bash mode still runs: stop kills it.
   shellRunning?: boolean;
   // The session's context window, shown as a ring: the last of the bar's left
@@ -362,9 +366,13 @@ export function Composer({
   };
 
   // A message goes into the running turn, unless it is sent to the queue.
+  // Not into one that waits for the owner or that the agent began itself:
+  // the host queues it there.
   const steers =
     running &&
     !locked &&
+    !waiting &&
+    turnOrigin !== "provider" &&
     !bash &&
     !questionId &&
     attach.items.length === 0 &&

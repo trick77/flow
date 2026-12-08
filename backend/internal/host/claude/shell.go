@@ -275,25 +275,24 @@ func killGroup(group *adapterkit.ShellGroup) bool {
 }
 
 // withShellContext is a message.send whose text begins with the context of the user commands that finished since
-// the last message; the command itself when none did or it does not read. The context taken is kept in sentShell
-// until Claude Code shows it got the message (sentShellReached), so a message that never ran gives it back.
-func (r *run) withShellContext(c event.Command) event.Command {
+// the last message; the command itself when none did or it does not read. The caller keeps the context taken until
+// Claude Code shows it got the message (sentShell, steeredSend), so a message that never ran gives it back.
+func (r *run) withShellContext(c event.Command) (event.Command, shellCtx) {
 	var m event.MessageSend
 	if json.Unmarshal(c.Data, &m) != nil {
-		return c
+		return c, shellCtx{}
 	}
 	pending := r.shells.take()
 	if pending.empty() {
-		return c
+		return c, shellCtx{}
 	}
 	m.Text = pending.text() + "\n\n" + m.Text
 	out, err := event.NewCommand(c.ID, c.Session, c.Kind, m)
 	if err != nil {
 		r.shells.restore(pending)
-		return c
+		return c, shellCtx{}
 	}
-	r.sentShell = pending
-	return out
+	return out, pending
 }
 
 // sentShellReached takes a draft of the sidecar's during the turn. Only work on the message proves Claude Code took
