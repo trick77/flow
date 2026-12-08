@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, replyQuestion } from "../api";
@@ -71,6 +71,8 @@ function Choices({
   disabled,
   onPick,
   onOther,
+  onEnter,
+  otherRef,
   showText,
 }: {
   question: Question;
@@ -81,6 +83,10 @@ function Choices({
   disabled: boolean;
   onPick: (optionId: string) => void;
   onOther: (text: string) => void;
+  // Enter in a free answer holding text: sends, or moves on to an
+  // unanswered question.
+  onEnter: () => void;
+  otherRef: (el: HTMLInputElement | null) => void;
   // A card with several questions names each above its options.
   showText: boolean;
 }) {
@@ -115,13 +121,25 @@ function Choices({
           </label>
         ))}
         <input
+          ref={otherRef}
           className="q-other"
           type="text"
           aria-label={`${label}: ${t("questionOther")}`}
           placeholder={t("questionOther")}
           value={other}
-          disabled={disabled}
+          readOnly={disabled}
           onChange={(e) => onOther(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.repeat) return;
+            // Safari: the Enter confirming an IME candidate comes after
+            // compositionend, isComposing false, keyCode 229.
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+              return;
+            }
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            onEnter();
+          }}
         />
       </div>
     </div>
@@ -150,6 +168,7 @@ export function QuestionCard({
   const [other, setOther] = useState<Record<string, string>>({});
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<ErrorCode | null>(null);
+  const otherInputs = useRef(new Map<string, HTMLInputElement>());
   if (!item.open) return <Resolved item={item} />;
 
   const qs = item.request.questions;
@@ -172,9 +191,10 @@ export function QuestionCard({
       ...(text === "" ? {} : { text }),
     };
   });
-  const complete = answers.every(
+  const answered = answers.map(
     (a) => a.optionIds.length > 0 || a.text !== undefined,
   );
+  const complete = answered.every(Boolean);
 
   const send = () => {
     if (!complete || sent) return;
@@ -186,6 +206,24 @@ export function QuestionCard({
         setError(errorCode(err));
       },
     );
+  };
+
+  // Enter acts only from a free-answer box holding text: it sends a complete
+  // card, otherwise moves to the next unanswered question, wrapping around;
+  // if only the current one is open, nothing happens.
+  const enter = (i: number) => {
+    if ((other[qs[i].id] ?? "").trim() === "") return;
+    if (complete) {
+      send();
+      return;
+    }
+    for (let step = 1; step < qs.length; step++) {
+      const j = (i + step) % qs.length;
+      if (!answered[j]) {
+        otherInputs.current.get(qs[j].id)?.focus();
+        return;
+      }
+    }
   };
 
   const decline = () => {
@@ -217,7 +255,7 @@ export function QuestionCard({
         </div>
         <span className="label-pill pill-cold">{t("question")}</span>
       </div>
-      {qs.map((q) => (
+      {qs.map((q, i) => (
         <Choices
           key={q.id}
           question={q}
@@ -227,6 +265,11 @@ export function QuestionCard({
           disabled={sent}
           onPick={(id) => pick(q, id)}
           onOther={(text) => setOther((o) => ({ ...o, [q.id]: text }))}
+          onEnter={() => enter(i)}
+          otherRef={(el) => {
+            if (el) otherInputs.current.set(q.id, el);
+            else otherInputs.current.delete(q.id);
+          }}
           showText={qs.length > 1}
         />
       ))}
