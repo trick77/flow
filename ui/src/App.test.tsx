@@ -3271,6 +3271,43 @@ describe("App address", () => {
       act(() => app().emit("app", { kind: "session.removed", sessionId: id }));
     };
 
+    it("opens the preview address in a child's report through the child", async () => {
+      const { server } = open(main, family());
+      const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+      vi.stubGlobal(
+        "open",
+        vi.fn(() => tab),
+      );
+      await shows("Lead");
+      const url = `/api/sessions/${LEAD}/events`;
+      await waitFor(() =>
+        expect(FakeEventSource.forUrl(url)).not.toHaveLength(0),
+      );
+      const es = FakeEventSource.forUrl(url)[0];
+      const address = `https://preview-${shortId(KID)}-5173.example.com/app`;
+      act(() => {
+        es.open();
+        es.emit(
+          "flow",
+          mk(
+            "message.user",
+            {
+              messageId: "m1",
+              text: `Runs at ${address}`,
+              origin: "child_report",
+            },
+            { seq: 1 },
+          ),
+        );
+      });
+      fireEvent.click(await screen.findByRole("link", { name: address }));
+      await waitFor(() =>
+        expect(server.calls).toContain(
+          `/api/sessions/${KID}/previews/5173/ticket?to=%2Fapp`,
+        ),
+      );
+    });
+
     it("goes main, child, main under one address, without a history entry", async () => {
       open(main, family());
       await shows("Lead");

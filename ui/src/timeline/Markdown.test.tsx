@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
-import { PreviewProvider } from "../preview";
+import { PreviewProvider, SessionByShort } from "../preview";
 
 import { Markdown } from "./Markdown";
 
@@ -433,6 +433,50 @@ describe("Markdown addresses", () => {
     other.dispatchEvent(
       new MouseEvent("click", { bubbles: true, cancelable: true }),
     );
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("opens another listed session's preview address through that session", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ url: "https://t.example/" }), {
+            status: 201,
+          }),
+      ),
+    );
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.fn(() => tab);
+    vi.stubGlobal("open", open);
+    const OTHER = "0190a1b2-c3d4-7e5f-8a9b-ffffffffffff";
+    const { container } = render(
+      <SessionByShort.Provider
+        value={(short) => (short === "ffffffffffff" ? OTHER : undefined)}
+      >
+        <PreviewProvider sessionId={ID} enabled={false}>
+          <Markdown
+            text={
+              "https://preview-ffffffffffff-5173.example.com/app " +
+              "https://preview-eeeeeeeeeeee-5173.example.com/app"
+            }
+          />
+        </PreviewProvider>
+      </SessionByShort.Provider>,
+    );
+    const [listed, unknown] = [...container.querySelectorAll("a")];
+    expect(listed.getAttribute("rel")).toBe("noopener");
+    fireEvent.click(listed);
+    await act(async () => {});
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toBe(
+      `/api/sessions/${OTHER}/previews/5173/ticket?to=%2Fapp`,
+    );
+    expect(tab.location.href).toBe("https://t.example/");
+    // A session that is not listed: a plain link.
+    expect(unknown.getAttribute("rel")).toBe("noopener noreferrer");
+    open.mockClear();
+    unknown.addEventListener("click", (e) => e.preventDefault());
+    fireEvent.click(unknown);
     expect(open).not.toHaveBeenCalled();
   });
 

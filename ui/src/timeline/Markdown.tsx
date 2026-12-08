@@ -12,12 +12,12 @@ import remarkGfm from "remark-gfm";
 
 import { clear, show } from "../notify";
 import { openPreview } from "../preview/openPreview";
-import { usePreviewSession } from "../preview/PreviewContext";
-import { BARE_URL, parsePreviewLink, trimUrl } from "../preview/previewLink";
+import { SessionByShort, usePreviewSession } from "../preview/PreviewContext";
+import { BARE_URL, parsePreviewUrl, trimUrl } from "../preview/previewLink";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 
-// Link opens an address in a new tab. One of the session's preview hosts
-// opens through openPreview instead, on a click and a middle click: signed
+// Link opens an address in a new tab. A preview host of the session, or of
+// another listed one (a started session's report names its own), opens through openPreview instead, on a click and a middle click: signed
 // in, landing on its path. A failed open says why in a notice. Outside
 // a session (no PreviewProvider) every link is a plain one.
 // A preview link sends a referrer (rel without noreferrer): a navigation the
@@ -28,15 +28,22 @@ import { ErrorBoundary } from "../shell/ErrorBoundary";
 function Link({ href, children }: { href: string; children: ReactNode }) {
   const { t } = useTranslation("preview");
   const session = usePreviewSession();
-  const link = session ? parsePreviewLink(href, session.short) : null;
+  const byShort = useContext(SessionByShort);
+  const link = session ? parsePreviewUrl(href) : null;
+  const target =
+    link === null
+      ? undefined
+      : link.short === session?.short
+        ? session.sessionId
+        : byShort?.(link.short);
   const open = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (!session || !link) return;
+    if (!session || !link || target === undefined) return;
     e.preventDefault();
-    // The session's opens share one notice slot: another open takes the
+    // The shown session's opens share one notice slot: another open takes the
     // old failure down.
     const slot = `preview-open-${session.sessionId}`;
     clear(slot);
-    void openPreview(session.sessionId, link.port, link.to).then((r) => {
+    void openPreview(target, link.port, link.to).then((r) => {
       if (r === "opened") return;
       show(slot, {
         title: t("actionFailed", { ns: "notify" }),
@@ -57,9 +64,9 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
     <a
       href={href}
       target="_blank"
-      rel={link ? "noopener" : "noopener noreferrer"}
-      onClick={link ? open : undefined}
-      onAuxClick={link ? onAuxClick : undefined}
+      rel={target ? "noopener" : "noopener noreferrer"}
+      onClick={target ? open : undefined}
+      onAuxClick={target ? onAuxClick : undefined}
     >
       {children}
     </a>
