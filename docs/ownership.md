@@ -18,7 +18,7 @@ below. A change to a contract or a shared file goes through the coordinator.
 - `backend/cmd/flowd/main.go` (subcommands `host`, `term`, `job`, `mcp`, `git-credential`; the make shim: designed, not built; each area
   hands the coordinator a `Run(ctx, args)` entry point in its own package)
 - `backend/internal/layout`, `flowdproto`, `hostproto`, `event`, `apitypes`, `sandbox` (interfaces), `contractgen`,
-  `config` (new `BACKEND_*` settings: `BACKEND_MAX_CHILD_SESSIONS`, read by sessions; `BACKEND_GATE_CONCURRENCY`,
+  `contractfixture` (test support), `config` (new `BACKEND_*` settings: `BACKEND_MAX_CHILD_SESSIONS`, read by sessions; `BACKEND_GATE_CONCURRENCY`,
   read by no code yet; the sealing key, …)
 - `docs/architecture.md`, `docs/events.md`, `docs/ownership.md`, `AGENTS.md`; `docs/schema.md` is generated
 

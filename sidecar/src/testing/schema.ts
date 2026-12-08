@@ -133,6 +133,26 @@ export function fixtureLines<T>(name: string): T[] {
 // often it stands].
 export type FixtureText = [text: string, n: number][];
 
+// fixtureText joins the pieces; it throws on one that is not a string and a
+// positive integer.
 export function fixtureText(pieces: FixtureText): string {
-  return pieces.map(([s, n]) => s.repeat(n)).join("");
+  const list: unknown = pieces;
+  if (!Array.isArray(list))
+    throw new Error(`${JSON.stringify(list)}: want a list of pieces`);
+  return list
+    .map((p: unknown) => {
+      const [s, n] = Array.isArray(p) && p.length === 2 ? (p as unknown[]) : [];
+      if (
+        typeof s !== "string" ||
+        typeof n !== "number" ||
+        !Number.isInteger(n) ||
+        n < 1
+      ) {
+        throw new Error(
+          `piece ${JSON.stringify(p)}: want [string, positive integer]`,
+        );
+      }
+      return s.repeat(n);
+    })
+    .join("");
 }

@@ -1186,6 +1186,63 @@ describe("subagents", () => {
     }
   });
 
+  it.each([
+    ["ids of a usual length", "t1", 2000],
+    ["an id that takes the summary's room", "t".repeat(6000), undefined],
+  ])("keeps the biggest task end below the size cap: %s", (_name, id, kept) => {
+    const tr = translator();
+    const ctrl = String.fromCharCode(1);
+    const m = {
+      type: "system",
+      subtype: "task_notification",
+      task_id: id,
+      run_id: "01993f5e-7a52-7000-8000-000000000000",
+      tool_use_id: "toolu_01ABCDEFGHJKMNPQRSTUVWXY",
+      status: "completed",
+      reason: ctrl.repeat(5000),
+      summary: ctrl.repeat(5000),
+      usage: {
+        total_tokens: Number.MAX_SAFE_INTEGER,
+        tool_uses: Number.MAX_SAFE_INTEGER,
+        duration_ms: Number.MAX_SAFE_INTEGER,
+        models: "m".repeat(CAP),
+      },
+      duration_ms: Number.MAX_SAFE_INTEGER,
+      output_file: `/${"p".repeat(1021)}`,
+      skip_transcript: false,
+      ambient: false,
+      synthetic: false,
+      uuid: U,
+      session_id: SID,
+    };
+    const ds = valid(tr.translate(m as unknown as SDKMessage).drafts);
+    expect(ds).toHaveLength(1);
+    const data = ds[0].data as { raw: Record<string, unknown> };
+    expect(data).not.toHaveProperty("rawTruncated");
+    expect(data.raw.output_file).toBe(m.output_file);
+    expect(data.raw.usage).not.toHaveProperty("models");
+    const summary = data.raw.summary as string;
+    if (kept === undefined) expect(summary.length).toBeLessThan(2000);
+    else expect(summary).toBe(ctrl.repeat(kept));
+  });
+
+  it("leaves an output file's path out of a task end when it is too long", () => {
+    const m = {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "t1",
+      status: "completed",
+      summary: "done",
+      output_file: `/${"p".repeat(CAP)}`,
+      uuid: U,
+      session_id: SID,
+    };
+    const ds = valid(translator().translate(m as unknown as SDKMessage).drafts);
+    expect(ds[0].data).not.toHaveProperty("rawTruncated");
+    expect(ds[0].data).not.toHaveProperty("raw.output_file");
+    expect(ds[0].data).toHaveProperty("raw.summary", "done");
+  });
+
   it("lets a held task_progress out once its interval is over", () => {
     let now = 0;
     const tr = translator({ now: () => now });

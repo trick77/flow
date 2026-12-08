@@ -5,6 +5,7 @@ package contractfixture
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,20 +49,23 @@ func Read[T any](t *testing.T, raw json.RawMessage) T {
 // Text is a long text as a fixture writes it: pieces, each [text, how often it stands].
 type Text string
 
-// UnmarshalJSON joins the pieces.
+// UnmarshalJSON joins the pieces; one that is not a string and a positive integer is an error.
 func (t *Text) UnmarshalJSON(b []byte) error {
-	var pieces []json.RawMessage
+	var pieces [][]json.RawMessage
 	if err := json.Unmarshal(b, &pieces); err != nil {
 		return err
 	}
+	if pieces == nil {
+		return fmt.Errorf("%s: want a list of pieces", b)
+	}
 	var s strings.Builder
 	for _, p := range pieces {
-		var text string
+		var text *string
 		var n int
-		if err := json.Unmarshal(p, &[]any{&text, &n}); err != nil {
-			return err
+		if len(p) != 2 || json.Unmarshal(p[0], &text) != nil || text == nil || json.Unmarshal(p[1], &n) != nil || n < 1 {
+			return fmt.Errorf("piece %s: want [string, positive integer]", p)
 		}
-		s.WriteString(strings.Repeat(text, n))
+		s.WriteString(strings.Repeat(*text, n))
 	}
 	*t = Text(s.String())
 	return nil
