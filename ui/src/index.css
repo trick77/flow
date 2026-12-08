@@ -130,8 +130,8 @@
 }
 
 :root {
-  --dur-fast: 0.16s;
-  --dur: 0.2s;
+  --dur-fast: 0.2s;
+  --dur: 0.24s;
   --ease-settle: cubic-bezier(0.2, 0.7, 0.3, 1);
 }
 
