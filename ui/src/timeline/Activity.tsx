@@ -260,21 +260,26 @@ export function rawText(v: unknown): string {
 }
 
 // RawBlock is one labelled piece of raw content, marked when the writer cut it.
+// reveal: it is a disclosure's root and fades in; inside an element that
+// already does, it stays still (a nested fade doubles the settle).
 function RawBlock({
   label,
   value,
   truncated,
+  reveal = true,
 }: {
   label?: string;
   value: unknown;
   truncated?: boolean;
+  reveal?: boolean;
 }) {
   const { t } = useTranslation("timeline");
+  const r = reveal ? " reveal" : "";
   return (
     <>
-      {label && <div className="verb">{label}</div>}
-      <pre className="cmd">{rawText(value)}</pre>
-      {truncated && <div className="tsrc">{t("rawTruncated")}</div>}
+      {label && <div className={`verb${r}`}>{label}</div>}
+      <pre className={`cmd${r}`}>{rawText(value)}</pre>
+      {truncated && <div className={`tsrc${r}`}>{t("rawTruncated")}</div>}
     </>
   );
 }
@@ -711,7 +716,7 @@ function ScheduleDetails({ f, row }: { f: ScheduleFacts; row: ToolRow }) {
   // A failure says why in its text result; the list shows its jobs.
   const failed = fin !== undefined && fin.status !== "ok";
   return (
-    <div className="sched-details">
+    <div className="sched-details reveal">
       {fields.length > 0 && (
         <dl className="sched-fields">
           {fields.map(([k, v]) => (
@@ -741,6 +746,7 @@ function ScheduleDetails({ f, row }: { f: ScheduleFacts; row: ToolRow }) {
             label={t("rawResult")}
             value={fin.output}
             truncated={fin.outputTruncated}
+            reveal={false}
           />
         )}
     </div>
@@ -852,10 +858,10 @@ function CallRowView({
           </Toggle>
           {open && generic && <UnknownToolDetails row={row} />}
           {open && !generic && command && (
-            <pre className="cmd cmd-wrap">{row.command}</pre>
+            <pre className="cmd cmd-wrap reveal">{row.command}</pre>
           )}
           {open && exited && (
-            <div className="tsrc">
+            <div className="tsrc reveal">
               {t("exitCode", { code: formatNumber(exitCode) })}
             </div>
           )}
@@ -971,6 +977,8 @@ export function UserShellRow({
   const output = fin?.output ?? "";
   const lines = outputLines(output);
   const open = toggled ?? lines <= SHELL_OPEN_LINES;
+  // Only the owner's click fades the output in: a short output mounts open.
+  const reveal = toggled !== undefined ? " reveal" : "";
   const start = row.startedAt !== undefined ? Date.parse(row.startedAt) : NaN;
   return (
     <div className="u-shell" data-testid={itemKey}>
@@ -1011,9 +1019,11 @@ export function UserShellRow({
             <Toggle open={open} onToggle={() => setToggled(!open)}>
               {t("shellOutput", { count: lines, n: formatNumber(lines) })}
             </Toggle>
-            {open && <pre className="cmd cmd-wrap shell-out">{output}</pre>}
+            {open && (
+              <pre className={`cmd cmd-wrap shell-out${reveal}`}>{output}</pre>
+            )}
             {open && fin?.outputTruncated && (
-              <div className="tsrc">{t("rawTruncated")}</div>
+              <div className={`tsrc${reveal}`}>{t("rawTruncated")}</div>
             )}
           </div>
         )}
@@ -1579,7 +1589,7 @@ export function ActivityFold({
         {hasRows && <span className="chev" />}
       </button>
       {open && hasRows && (
-        <div className="fold-body">
+        <div className="fold-body reveal">
           {fold.rows.map((row) => (
             <Row
               key={row.key}

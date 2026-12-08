@@ -124,6 +124,12 @@
   --blur-scrim: 2px;
 }
 
+:root {
+  --dur-fast: 0.12s;
+  --dur: 0.16s;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
 html {
   color-scheme: dark;
 }
@@ -885,6 +891,18 @@ svg.i {
 }
 .fold-body {
   padding: 8px 0 2px;
+}
+/* What a disclosure reveals settles in; at rest no transform, no opacity. */
+@media (prefers-reduced-motion: no-preference) {
+  .reveal {
+    animation: reveal-in var(--dur) var(--ease-out);
+  }
+}
+@keyframes reveal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
 }
 .trow {
   position: relative;
