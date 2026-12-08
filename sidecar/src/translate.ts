@@ -29,7 +29,13 @@ import type {
   TurnEnded,
   Usage,
 } from "./contract/events.gen.js";
-import { capJSON, cutHeadTail, cutThinking } from "./limits.js";
+import {
+  byteLength,
+  CAP,
+  capJSON,
+  cutHeadTail,
+  cutThinking,
+} from "./limits.js";
 import { fromSDKMode } from "./modes.js";
 import {
   hasStructuredResult,
@@ -248,25 +254,54 @@ const PROGRESS_FIELDS = [
   "task_id",
   "run_id",
   "tool_use_id",
-  "usage",
   "uuid",
   "session_id",
 ] as const;
 
-// clip is s cut to its first max code points, as the host's task table clips.
-function clip(s: string, max: number): string {
-  if (s.length <= max) return s;
+// clip is s cut to its first max code points and size bytes of JSON, as the
+// host's task table clips.
+function clip(s: string, max: number, size = Infinity): string {
   let n = 0;
+  let bytes = 0;
   let end = 0;
   for (const ch of s) {
-    if (n === max) break;
+    bytes += jsonSize(ch);
+    if (n === max || bytes > size) break;
     n++;
     end += ch.length;
   }
   return s.slice(0, end);
 }
 
-// compactProgress is what a task_progress pass-through carries.
+// jsonSize is what a code point takes in a JSON string, the larger of Go's
+// and JSON.stringify's encoding where they differ: Go escapes <, >, & and
+// U+2028/9. U+FFFD, as which Go reads a lone surrogate, counts as the escape
+// JSON.stringify writes for one.
+function jsonSize(ch: string): number {
+  const c = ch.codePointAt(0) ?? 0;
+  if ('"\\\b\t\n\f\r'.includes(ch)) return 2;
+  if (c < 0x20 || "<>&".includes(ch)) return 6;
+  if (c === 0x2028 || c === 0x2029 || c === 0xfffd) return 6;
+  if (c >= 0xd800 && c <= 0xdfff) return 6;
+  if (c < 0x80) return 1;
+  if (c < 0x800) return 2;
+  return c < 0x10000 ? 3 : 4;
+}
+
+// taskUsage is the numbers of a task message's usage its readers take.
+function taskUsage(v: unknown): Record<string, number> | undefined {
+  const src = obj(v);
+  if (src === undefined) return undefined;
+  const out: Record<string, number> = {};
+  for (const k of ["total_tokens", "tool_uses", "duration_ms"] as const) {
+    const n = numOf(src[k]);
+    if (n !== undefined) out[k] = n;
+  }
+  return out;
+}
+
+// compactProgress is what a task_progress pass-through carries: at most 6.7 KB
+// as JSON, its two texts 3000 bytes each.
 export function compactProgress(
   m: Extract<SDKMessage, { subtype: "task_progress" }>,
 ): Record<string, unknown> {
@@ -275,6 +310,8 @@ export function compactProgress(
   for (const k of PROGRESS_FIELDS) {
     if (src[k] !== undefined) out[k] = src[k];
   }
+  const usage = taskUsage(src.usage);
+  if (usage !== undefined) out.usage = usage;
   for (const k of ["summary", "last_tool_name"] as const) {
     const v = src[k];
     if (typeof v === "string") out[k] = clip(v, PROGRESS_TEXT_MAX);
@@ -295,11 +332,6 @@ const NOTIFICATION_FIELDS = [
   "run_id",
   "tool_use_id",
   "status",
-  "reason",
-  "summary",
-  "usage",
-  "duration_ms",
-  "output_file",
   "skip_transcript",
   "ambient",
   "synthetic",
@@ -317,40 +349,30 @@ const NOTIFICATION_SUMMARY_MAX = 4000;
 const NOTIFICATION_REASON_MAX = 500;
 
 // SUMMARY_SIZE_MAX bounds a summary's bytes as JSON, the host's
-// adapterkit.MaxTaskSummarySize. With it a message stays below the size cap
-// (CAP): its one other free text, 500 characters, takes at most 3000 bytes.
+// adapterkit.MaxTaskSummarySize. The other fields leave it that room below
+// the size cap (CAP), so only ids beyond any real length shorten a summary
+// further (clipSummary).
 const SUMMARY_SIZE_MAX = 12_000;
 
-// clipSummary clips a summary as the host's task table does: to its first
-// NOTIFICATION_SUMMARY_MAX code points and SUMMARY_SIZE_MAX bytes of JSON.
-function clipSummary(s: string): string {
-  const head = clip(s, NOTIFICATION_SUMMARY_MAX);
-  let size = 0;
-  let end = 0;
-  for (const ch of head) {
-    size += jsonSize(ch);
-    if (size > SUMMARY_SIZE_MAX) break;
-    end += ch.length;
-  }
-  return head.slice(0, end);
+// REASON_SIZE_MAX bounds a reason's bytes as JSON: 500 characters of any
+// width, fewer only when they need escapes.
+const REASON_SIZE_MAX = 2000;
+
+// OUTPUT_FILE_MAX bounds an output_file's bytes as JSON. A longer path is
+// left out: cut, it would name another file.
+const OUTPUT_FILE_MAX = 1024;
+
+// clipSummary clips a summary as the host's task table does, and to what rest,
+// the message with an empty string in the summary's place, leaves of the size
+// cap.
+function clipSummary(s: string, rest: unknown): string {
+  const room = CAP - byteLength(JSON.stringify(rest));
+  return clip(s, NOTIFICATION_SUMMARY_MAX, Math.min(SUMMARY_SIZE_MAX, room));
 }
 
-// jsonSize is what a code point takes in a JSON string, the larger of Go's
-// and JSON.stringify's encoding where they differ: Go escapes <, >, & and
-// U+2028/9. U+FFFD, as which Go reads a lone surrogate, counts as the escape
-// JSON.stringify writes for one.
-function jsonSize(ch: string): number {
-  const c = ch.codePointAt(0) ?? 0;
-  if ('"\\\b\t\n\f\r'.includes(ch)) return 2;
-  if (c < 0x20 || "<>&".includes(ch)) return 6;
-  if (c === 0x2028 || c === 0x2029 || c === 0xfffd) return 6;
-  if (c >= 0xd800 && c <= 0xdfff) return 6;
-  if (c < 0x80) return 1;
-  if (c < 0x800) return 2;
-  return c < 0x10000 ? 3 : 4;
-}
-
-// compactNotification is what a task_notification pass-through carries.
+// compactNotification is what a task_notification pass-through carries: at
+// most 15700 bytes as JSON with ids of a usual length (summary 12000, reason
+// 2000, output_file 1024), and never over the size cap.
 export function compactNotification(
   m: Extract<SDKMessage, { subtype: "task_notification" }>,
 ): Record<string, unknown> {
@@ -359,11 +381,22 @@ export function compactNotification(
   for (const k of NOTIFICATION_FIELDS) {
     if (src[k] !== undefined) out[k] = src[k];
   }
-  if (typeof out.summary === "string") {
-    out.summary = clipSummary(out.summary);
+  const usage = taskUsage(src.usage);
+  if (usage !== undefined) out.usage = usage;
+  const duration = numOf(src.duration_ms);
+  if (duration !== undefined) out.duration_ms = duration;
+  const file = src.output_file;
+  if (
+    typeof file === "string" &&
+    byteLength(JSON.stringify(file)) <= OUTPUT_FILE_MAX
+  ) {
+    out.output_file = file;
   }
-  if (typeof out.reason === "string") {
-    out.reason = clip(out.reason, NOTIFICATION_REASON_MAX);
+  if (typeof src.reason === "string") {
+    out.reason = clip(src.reason, NOTIFICATION_REASON_MAX, REASON_SIZE_MAX);
+  }
+  if (typeof src.summary === "string") {
+    out.summary = clipSummary(src.summary, { ...out, summary: "" });
   }
   return out;
 }
@@ -386,7 +419,8 @@ const STARTED_FIELDS = [
   "session_id",
 ] as const;
 
-// compactStarted is what a task_started pass-through carries.
+// compactStarted is what a task_started pass-through carries: at most 6.7 KB as
+// JSON, its two texts 3000 bytes each.
 export function compactStarted(
   m: Extract<SDKMessage, { subtype: "task_started" }>,
 ): Record<string, unknown> {
@@ -414,7 +448,9 @@ const UPDATED_FIELDS = [
 ] as const;
 const UPDATED_PATCH_FIELDS = ["status", "is_backgrounded", "end_time"] as const;
 
-// compactUpdated is what a task_updated pass-through carries.
+// compactUpdated is what a task_updated pass-through carries: at most 15.5 KB
+// as JSON with ids of a usual length (error 12000 bytes, description 3000), and
+// never over the size cap.
 export function compactUpdated(
   m: Extract<SDKMessage, { subtype: "task_updated" }>,
 ): Record<string, unknown> {
@@ -432,7 +468,12 @@ export function compactUpdated(
     }
     if (typeof ps.description === "string")
       patch.description = clip(ps.description, PROGRESS_TEXT_MAX);
-    if (typeof ps.error === "string") patch.error = clipSummary(ps.error);
+    if (typeof ps.error === "string") {
+      patch.error = clipSummary(ps.error, {
+        ...out,
+        patch: { ...patch, error: "" },
+      });
+    }
     out.patch = patch;
   }
   return out;

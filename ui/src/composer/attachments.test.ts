@@ -1,9 +1,6 @@
-/// <reference types="node" />
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
 import { act, renderHook, waitFor } from "@testing-library/react";
 
+import { fixtureLines } from "../test/flowEvents";
 import {
   fileName,
   MAX_ATTACHMENTS,
@@ -87,17 +84,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// One fixture each for the browser, the server and the sidecar. vitest runs in
-// ui/.
+// One fixture each for the browser, the server and the sidecar.
 describe("shared attachment fixtures", () => {
   const fixture = (name: string) =>
-    readFileSync(
-      join(process.cwd(), "..", "contract", "fixtures", name),
-      "utf8",
-    )
-      .split("\n")
-      .filter((l) => l.trim() !== "")
-      .map((l) => JSON.parse(l) as { in: string; out: unknown });
+    fixtureLines(name).map(
+      (l) => JSON.parse(l) as { in: string; out: unknown },
+    );
 
   it("keep the limits", () => {
     const limits = Object.fromEntries(
