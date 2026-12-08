@@ -168,9 +168,26 @@ func TestNewAdapter_selection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg := oa.(*opencode.Adapter).Config(); !cfg.Implementer || cfg.MCPCommand != nil || cfg.MCPEnv != nil {
-		t.Errorf("implementer %v, tool server %v with %v, want an implementer without one", cfg.Implementer,
-			cfg.MCPCommand, cfg.MCPEnv)
+	if cfg := oa.(*opencode.Adapter).Config(); !cfg.Implementer || cfg.Reviewer != "" || cfg.MCPCommand != nil ||
+		cfg.MCPEnv != nil {
+		t.Errorf("implementer %v, reviewer %q, tool server %v with %v, want an implementer without one", cfg.Implementer,
+			cfg.Reviewer, cfg.MCPCommand, cfg.MCPEnv)
+	}
+	// One with a review role is its reviewer instead.
+	for _, role := range []string{flowdproto.ReviewRolePlan, flowdproto.ReviewRoleCode} {
+		oa, err = mkIn(append(slices.Clone(environ), opencode.PasswordVar+"=x"), func(s *Spec) {
+			s.Session.Provider = event.ProviderOpencode
+			s.Session.WorkIn = "lead"
+			s.Session.ReviewRole = role
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg := oa.(*opencode.Adapter).Config(); cfg.Implementer || cfg.Reviewer != role || cfg.MCPCommand != nil ||
+			cfg.MCPEnv != nil {
+			t.Errorf("implementer %v, reviewer %q, tool server %v with %v, want only the %s without one", cfg.Implementer,
+				cfg.Reviewer, cfg.MCPCommand, cfg.MCPEnv, role)
+		}
 	}
 }
 

@@ -26,8 +26,8 @@ func agentFor(mode event.PermissionMode, agent string) string {
 // holds for a child of plan as well (planRules). A child keeps what it inherited at its creation, so a mode change sends its rules
 // to every running child too, and a change to plan stops the running children instead (modeToChildren). Every list
 // ends with the rules of the flow tools (withSecretAsk, withPlanRule), the empty ones of auto and full access included:
-// every caller that sends rules takes them from here, for a child from childRulesFor, or for an implementer from
-// implementerRulesFor (run.rules, run.childRules).
+// every caller that sends rules takes them from here, for a child from childRulesFor, for an implementer from
+// implementerRulesFor, or for a reviewer from reviewerRulesFor (run.rules, run.childRules).
 func rulesFor(mode event.PermissionMode) []Rule {
 	effect := "deny"
 	if mode == event.PermissionModePlan {
@@ -75,6 +75,33 @@ func planRules() []Rule {
 // they win over a mode's shell ask. It proposes no plan in any mode: it has no flow tool server.
 func implementerRulesFor(mode event.PermissionMode) []Rule {
 	return withPlanRule(withSecretAsk(append(modeRules(mode), implementerDenies()...)), "deny")
+}
+
+// reviewerRulesFor is rulesFor for a reviewer (Config.Reviewer): an implementer's, with plan's edit deny in every mode,
+// and nothing that asks the owner (reviewerDenies, no secret): the session waiting for the review would wait for the
+// owner too. The denies follow the mode's rules, so they win over a mode's edit ask. A reviewer runs in plan, which has
+// no ask of its own.
+func reviewerRulesFor(mode event.PermissionMode) []Rule {
+	rules := modeRules(mode)
+	if mode != event.PermissionModePlan { // plan's hold them already
+		rules = append(rules, planRules()...)
+	}
+	rules = append(append(rules, reviewerDenies()...), implementerDenies()...)
+	return withPlanRule(append(rules, Rule{Action: secretAction, Resource: "*", Effect: "deny"}), "deny")
+}
+
+// reviewerDenies deny what opencode serve 2.4.5 itself brings to the owner in plan, read from its code: the plan agent's
+// own rules allow the question tool, and every agent's ask before reading an .env file (an .env.example is allowed). A
+// session's rules follow its agent's, and the last match wins. No other of its rules asks: every agent but explore starts
+// from an allow of everything (external_directory included, explore allows that itself), doom_loop is only a name in old
+// configs, plan_exit does not exist. A deny of external_directory would only take reading outside the worktree away.
+func reviewerDenies() []Rule {
+	return []Rule{
+		{Action: "question", Resource: "*", Effect: "deny"},
+		{Action: "read", Resource: "*.env", Effect: "deny"},
+		{Action: "read", Resource: "*.env.*", Effect: "deny"},
+		{Action: "read", Resource: "*.env.example", Effect: "allow"},
+	}
 }
 
 // implementerGit are the git commands that would move or wipe the worktree an implementer shares.
