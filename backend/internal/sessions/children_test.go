@@ -941,6 +941,392 @@ func TestChildWait_tick(t *testing.T) {
 	}
 }
 
+// end has Flow decide a child.end of target asked by caller.
+func end(t *testing.T, r *rig, caller, target string) flowdproto.ControlReply {
+	t.Helper()
+	raw, err := json.Marshal(flowdproto.ChildRef{Session: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, after := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "end-" + target, Session: caller,
+		Kind: flowdproto.ControlChildEnd, Data: raw})
+	if after != nil {
+		t.Error("an end returned an after")
+	}
+	return rep
+}
+
+// An orchestrator ends its working implementer: host stopped and removed, row archived. Again, nothing is stopped.
+func TestChildEnd_working(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	c := worker(t, r, "c1", lead)
+	move(t, r, c.ID, "working", 100, "x")
+	var stops []string
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
+	for range 2 {
+		if got := info(t, end(t, r, lead.ID, c.ID)); got.Session != c.ID || !got.Ended ||
+			got.Status != event.SessionStatusFailed || got.LastText != interruptedText+"\n\nx" {
+			t.Errorf("reply %+v", got)
+		}
+	}
+	got, after, err := r.svc.childWait(waittest.Context(t), lead, flowdproto.ChildWait{Sessions: []string{c.ID},
+		TimeoutSeconds: childWaitMax})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after(true)
+	if len(got) != 1 || !got[0].Ended || got[0].Status != event.SessionStatusFailed ||
+		got[0].LastText != interruptedText+"\n\nx" {
+		t.Errorf("a later wait %+v", got)
+	}
+	if row(t, r, c.ID).ArchivedAt == nil || !slices.Equal(stops, []string{"-" + c.ID}) {
+		t.Errorf("stops %v, row %+v", stops, row(t, r, c.ID))
+	}
+	if row(t, r, lead.ID).ArchivedAt != nil {
+		t.Error("the orchestrator is archived")
+	}
+}
+
+// Of a session archived mid-turn its parent is told the turn failed; one archived after it finished is told as it was.
+func TestChildInfo_endedMidTurn(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		status, told, text string
+		archived           *time.Time
+	}{
+		{"working", "failed", interruptedText + "\n\nx", &now},
+		{"queued", "failed", interruptedText + "\n\nx", &now},
+		{"done", "done", "x", &now},
+		{"failed", "failed", "x", &now},
+		{"working", "working", "x", nil},
+	} {
+		se := Session{Status: tc.status, LastText: "x", ArchivedAt: tc.archived}
+		if childStatus(se) != tc.told || childText(se) != tc.text {
+			t.Errorf("%+v: told %s %q", tc, childStatus(se), childText(se))
+		}
+	}
+}
+
+// An end that fails after the host was stopped, for another reason than work, says so; the turn it cut off is not
+// reported.
+func TestChildEnd_failsAfterStop(t *testing.T) {
+	for name, broken := range map[string]func(flowdproto.API, string) flowdproto.API{
+		"check":  func(api flowdproto.API, _ string) flowdproto.API { return &secondCheckFails{API: api} },
+		"remove": func(api flowdproto.API, id string) flowdproto.API { return failingRemove{API: api, id: id} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, lead := leadRig(t, apitypes.Orchestrated)
+			c := worker(t, r, "c1", lead)
+			move(t, r, c.ID, "working", 100, "x")
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: hookedStop{API: broken(r.sb.api, c.ID), id: c.ID,
+				first: func() { move(t, r, c.ID, "failed", 101, "cut off") }}}
+			rep := end(t, r, lead.ID, c.ID)
+			refused(t, rep, apitypes.ErrorCodeSandboxUnavailable)
+			if got := detail(t, rep); !strings.HasSuffix(got, ". It was stopped; `send_message` restarts it.") ||
+				!strings.HasPrefix(got, flowdproto.ErrUnavailable.Error()) {
+				t.Errorf("detail %q", got)
+			}
+			if row(t, r, c.ID).ArchivedAt != nil {
+				t.Error("archived")
+			}
+			noHolds(t, r)
+			r.svc.reportPass(t.Context(), map[string]reportBackoff{})
+			if got := reportsIn(t, r, lead.ID); len(got) != 0 {
+				t.Errorf("reports %+v", got)
+			}
+		})
+	}
+}
+
+// secondCheckFails is a flowd whose archive check works once.
+type secondCheckFails struct {
+	flowdproto.API
+	n atomic.Int32
+}
+
+func (f *secondCheckFails) ArchiveCheck(ctx context.Context, id string) (flowdproto.ArchiveLoss, error) {
+	if f.n.Add(1) > 1 {
+		return flowdproto.ArchiveLoss{}, flowdproto.ErrUnavailable
+	}
+	return f.API.ArchiveCheck(ctx, id)
+}
+
+// A caller archived while its end waited for the lock ends nothing.
+func TestChildEnd_callerArchivedMeanwhile(t *testing.T) {
+	r, lead := leadRig(t, apitypes.Orchestrated)
+	c := worker(t, r, "c1", lead)
+	var stops []string
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
+	unlock := r.svc.Lock("children-" + lead.ID)
+	ch := make(chan error, 1)
+	go func() {
+		_, err := r.svc.childEnd(t.Context(), lead, flowdproto.ChildRef{Session: c.ID})
+		ch <- err
+	}()
+	waittest.For(t, "the end waits for the lock", func() bool {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		return r.svc.locks["children-"+lead.ID].users == 2
+	})
+	if err := r.svc.Store.Archive(t.Context(), lead.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	failsWith(t, "an archived caller", waittest.Recv(t, "the end's answer", ch), apitypes.ErrorCodeSessionArchived)
+	if row(t, r, c.ID).ArchivedAt != nil || len(stops) != 0 {
+		t.Errorf("stops %v, row %+v", stops, row(t, r, c.ID))
+	}
+}
+
+// A started session with worktrees of its own is ended only when they hold no work; refused, its host runs on.
+func TestChildEnd_ownWorktrees(t *testing.T) {
+	for name, loss := range map[string]flowdproto.RepoLoss{
+		"uncommitted": {Repo: "trick77/ship", ChangedFiles: 1},
+		"unpushed":    {Repo: "trick77/ship", UnpushedCommits: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, lead := leadRig(t, apitypes.Orchestrated)
+			c := worker(t, r, "c1", lead)
+			if c.WorksIn != nil {
+				t.Fatal("the session works in the orchestrator's worktrees")
+			}
+			move(t, r, c.ID, "working", 100, "x")
+			var stops []string
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
+			r.sb.api.SetArchiveLoss(c.ID, flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{loss}})
+			refused(t, end(t, r, lead.ID, c.ID), apitypes.ErrorCodeWorkWouldBeLost)
+			if row(t, r, c.ID).ArchivedAt != nil || len(stops) != 0 {
+				t.Errorf("stops %v, row %+v", stops, row(t, r, c.ID))
+			}
+			noHolds(t, r)
+			r.sb.api.SetArchiveLoss(c.ID, flowdproto.ArchiveLoss{})
+			if !info(t, end(t, r, lead.ID, c.ID)).Ended || row(t, r, c.ID).ArchivedAt == nil ||
+				!slices.Equal(stops, []string{c.ID, c.ID, "-" + c.ID}) { // archiveLocked stops once more
+				t.Errorf("nothing to lose: stops %v, row %+v", stops, row(t, r, c.ID))
+			}
+		})
+	}
+}
+
+// detail is the sentence of a refusal.
+func detail(t *testing.T, rep flowdproto.ControlReply) string {
+	t.Helper()
+	var d string
+	if err := json.Unmarshal(rep.Data, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// A refused end says what would be lost, and a session whose host it left running still reports.
+func TestChildEnd_lossText(t *testing.T) {
+	r, lead := leadRig(t, apitypes.Orchestrated)
+	c := worker(t, r, "c1", lead)
+	move(t, r, c.ID, "failed", 100, "x")
+	for _, tc := range []struct {
+		loss flowdproto.ArchiveLoss
+		want string
+	}{
+		{flowdproto.ArchiveLoss{Stray: 2}, "session " + c.ID + " has stray files in its session directory: 2"},
+		{flowdproto.ArchiveLoss{Stray: 2, Repos: []flowdproto.RepoLoss{{Repo: "o/a", ChangedFiles: 1}, {Repo: "o/b"},
+			{Repo: "o/c", UnpushedCommits: 1}}},
+			"session " + c.ID + " has uncommitted or unpushed work in its own worktrees: o/a, o/c"},
+	} {
+		r.sb.api.SetArchiveLoss(c.ID, tc.loss)
+		rep := end(t, r, lead.ID, c.ID)
+		refused(t, rep, apitypes.ErrorCodeWorkWouldBeLost)
+		if got := detail(t, rep); got != tc.want {
+			t.Errorf("detail %q, want %q", got, tc.want)
+		}
+	}
+	if status, told := seqs(t, r, c.ID); status != 100 || told >= status {
+		t.Errorf("status seq %d, reported %d", status, told)
+	}
+}
+
+// Work written between the look and the stop refuses the end too, and the turn the stop ended is not reported, even
+// when its end is mirrored only after the refusal. So does a sandbox that cannot be looked into.
+func TestChildEnd_ownWorktreesLate(t *testing.T) {
+	r, lead := leadRig(t, apitypes.Orchestrated)
+	c := worker(t, r, "c1", lead)
+	move(t, r, c.ID, "working", 100, "x")
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: hookedStop{API: endedLog{API: r.sb.api, id: c.ID, seq: 102}, id: c.ID,
+		first: func() {
+			move(t, r, c.ID, "failed", 101, "cut off")
+			r.sb.api.SetArchiveLoss(c.ID, flowdproto.ArchiveLoss{Stray: 1})
+		}}}
+	rep := end(t, r, lead.ID, c.ID)
+	refused(t, rep, apitypes.ErrorCodeWorkWouldBeLost)
+	if got, want := detail(t, rep), "session "+c.ID+" has stray files in its session directory: 1. It was stopped; "+
+		"`send_message` restarts it."; got != want {
+		t.Errorf("detail %q, want %q", got, want)
+	}
+	noHolds(t, r)
+	if status, told := seqs(t, r, c.ID); status != 101 || told != 102 {
+		t.Errorf("status seq %d, reported %d", status, told)
+	}
+	move(t, r, c.ID, "question", 102, "late")
+	r.svc.reportPass(t.Context(), map[string]reportBackoff{})
+	if got := reportsIn(t, r, lead.ID); len(got) != 0 {
+		t.Errorf("reports %+v", got)
+	}
+	// A turn after the stop is reported again.
+	move(t, r, c.ID, "failed", 103, "x")
+	r.svc.reportPass(t.Context(), map[string]reportBackoff{})
+	if got := reportsIn(t, r, lead.ID); len(got) != 1 {
+		t.Errorf("reports of the next turn %+v", got)
+	}
+	cold := &coldSandboxes{fakeSandboxes: r.sb}
+	cold.cold.Store(true)
+	r.svc.Sandboxes = cold
+	refused(t, end(t, r, lead.ID, c.ID), apitypes.ErrorCodeWorkWouldBeLost)
+	if row(t, r, c.ID).ArchivedAt != nil {
+		t.Error("archived")
+	}
+}
+
+// A working review session that is ended gives its place back.
+func TestChildEnd_review(t *testing.T) {
+	r, lead := leadRig(t, apitypes.Orchestrated)
+	r.svc.MaxChildren = 1
+	rev := reviewer(t, r, "c1", lead, "reviewer")
+	move(t, r, rev.ID, "working", 100, "x")
+	_, err := r.svc.childCreate(t.Context(), "c2", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "reviewer"})
+	failsWith(t, "at the limit", err, apitypes.ErrorCodeTooManySessions)
+	if !info(t, end(t, r, lead.ID, rev.ID)).Ended {
+		t.Error("not ended")
+	}
+	list, err := r.svc.Store.Children(t.Context(), lead.ID)
+	if err != nil || unfinishedReviews(list) != 0 {
+		t.Errorf("%d review sessions count, %v", unfinishedReviews(list), err)
+	}
+	reviewer(t, r, "c3", lead, "reviewer")
+}
+
+// Only an orchestrator ends sessions, and only ones it started; a target must be named.
+func TestChildEnd_refusals(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	c := worker(t, r, "c1", lead)
+	other := "other"
+	for _, se := range []Session{
+		{ID: other, ProjectID: "p1", Name: "o", Provider: "claude", Model: "m", Mode: "auto"},
+		{ID: "others", ProjectID: "p1", ParentID: &other, Name: "oc", Provider: "claude", Model: "m", Mode: "auto"},
+	} {
+		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"nope", other, "others", lead.ID} {
+		refused(t, end(t, r, lead.ID, id), apitypes.ErrorCodeNotFound)
+	}
+	refused(t, end(t, r, lead.ID, ""), apitypes.ErrorCodeInvalidRequest)
+	refused(t, end(t, r, other, "others"), apitypes.ErrorCodeForbidden) // a standard session
+	refused(t, end(t, r, c.ID, c.ID), apitypes.ErrorCodeForbidden)      // a started one
+	for _, id := range []string{c.ID, other, "others", lead.ID} {
+		if row(t, r, id).ArchivedAt != nil {
+			t.Errorf("%s archived", id)
+		}
+	}
+}
+
+// A wait on a working session returns when it is ended.
+func TestChildEnd_wakesWait(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	c := worker(t, r, "c1", lead)
+	move(t, r, c.ID, "working", 100, "x")
+	gets := &countedGets{SQL: r.svc.Store.(SQL), id: c.ID}
+	r.svc.Store = gets
+	type answer struct {
+		infos []flowdproto.ChildInfo
+		err   error
+	}
+	ch := make(chan answer, 1)
+	ctx := waittest.Context(t)
+	go func() {
+		out, after, err := r.svc.childWait(ctx, lead, flowdproto.ChildWait{Sessions: []string{c.ID},
+			TimeoutSeconds: childWaitMax})
+		if after != nil {
+			after(true)
+		}
+		ch <- answer{out, err}
+	}()
+	// As TestChildWait_tick: after two reads, the first look saw it working.
+	waittest.For(t, "the wait's first look", func() bool { return gets.n.Load() >= 2 })
+	if !info(t, end(t, r, lead.ID, c.ID)).Ended {
+		t.Error("not ended")
+	}
+	got := waittest.Recv(t, "the wait's answer", ch)
+	if ctx.Err() != nil || got.err != nil || len(got.infos) != 1 || got.infos[0].Session != c.ID || !got.infos[0].Ended {
+		t.Errorf("wait %+v", got)
+	}
+	noHolds(t, r)
+}
+
+// endedLog has the log of session id end at seq.
+type endedLog struct {
+	flowdproto.API
+	id  string
+	seq int64
+}
+
+func (l endedLog) Session(ctx context.Context, id string) (flowdproto.SessionState, error) {
+	st, err := l.API.Session(ctx, id)
+	if id == l.id {
+		st.LastSeq = l.seq
+	}
+	return st, err
+}
+
+// hookedStop runs first before each stop of session id.
+type hookedStop struct {
+	flowdproto.API
+	id    string
+	first func()
+}
+
+func (h hookedStop) StopSession(ctx context.Context, id string, remove bool) error {
+	if id == h.id {
+		h.first()
+	}
+	return h.API.StopSession(ctx, id, remove)
+}
+
+// A session its parent ends is not reported, neither when the stop fails its turn before it is archived nor after;
+// another session's report in the same pass goes out.
+func TestChildEnd_noReport(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	ctx := t.Context()
+	c, other := worker(t, r, "c1", lead), worker(t, r, "c2", lead)
+	move(t, r, c.ID, "working", 100, "x")
+	pass := func() { r.svc.reportPass(ctx, map[string]reportBackoff{}) }
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: hookedStop{API: r.sb.api, id: c.ID, first: func() {
+		move(t, r, c.ID, "failed", 101, "cut off")
+		move(t, r, other.ID, "failed", 101, "x")
+		pass()
+	}}}
+	if !info(t, end(t, r, lead.ID, c.ID)).Ended {
+		t.Error("not ended")
+	}
+	if status, told := seqs(t, r, c.ID); status != 101 || told != 101 {
+		t.Errorf("status seq %d, reported %d", status, told)
+	}
+	move(t, r, other.ID, "question", 102, "which?")
+	pass()
+	got := reportsIn(t, r, lead.ID)
+	if len(got) == 0 {
+		t.Error("the other session's report is missing")
+	}
+	for _, rep := range got {
+		if rep.Session != other.ID {
+			t.Errorf("report %+v", rep)
+		}
+	}
+	if st := row(t, r, other.ID); st.ReportedSeq != 102 {
+		t.Errorf("the other session is reported up to %d", st.ReportedSeq)
+	}
+	noHolds(t, r)
+}
+
 // A request flowd delivers again while its first run still goes runs once.
 func TestControl_deliveredTwiceRunsOnce(t *testing.T) {
 	r, par, w := waitRig(t, true, "c1")

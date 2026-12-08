@@ -469,6 +469,7 @@ const (
 	ControlChildStatus ControlKind = "child.status"
 	ControlChildList   ControlKind = "child.list"
 	ControlChildWait   ControlKind = "child.wait"
+	ControlChildEnd    ControlKind = "child.end"
 	ControlGateAcquire ControlKind = "gate.acquire"
 	ControlGateRelease ControlKind = "gate.release"
 )
@@ -560,7 +561,7 @@ type ChildWait struct {
 	TimeoutSeconds int      `json:"timeoutSeconds"`
 }
 
-// ChildRef is the data of child.status.
+// ChildRef is the data of child.status and child.end.
 type ChildRef struct {
 	Session string `json:"session"`
 }
@@ -575,8 +576,8 @@ type ChildList struct {
 	Query string `json:"query,omitempty"`
 }
 
-// ChildInfo is what child.create and child.status answer; child.list and child.wait answer an array of them, one
-// per session.
+// ChildInfo is what child.create, child.status and child.end answer; child.list and child.wait answer an array of
+// them, one per session.
 type ChildInfo struct {
 	Session  string               `json:"session"`
 	Title    string               `json:"title"`
@@ -586,6 +587,8 @@ type ChildInfo struct {
 	LastText string               `json:"lastText,omitempty"`
 	// ReviewRole is what a review session reviews as (ReviewRolePlan, ReviewRoleCode), "" for any other.
 	ReviewRole string `json:"reviewRole,omitempty"`
+	// Ended: the session is archived.
+	Ended bool `json:"ended,omitempty"`
 	// Project is set only for child.status and child.list with scope "all", Task and Recap for child.status and
 	// child.list.
 	Project string `json:"project,omitempty"` // the project's name
