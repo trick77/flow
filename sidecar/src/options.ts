@@ -524,6 +524,12 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       CLAUDE_CODE_ENTRYPOINT: "sdk-ts",
       CLAUDE_AGENT_SDK_CLIENT_APP: `flow/${spec.version ?? "dev"}`,
     },
+    // Claude Code binds an inbox socket per session in a directory every session
+    // of the sandbox shares, and nothing documented stops that. Inbound is
+    // refused by the settings layer; without ListAgents a session cannot list
+    // the others either. SendMessage stays: it continues the session's own
+    // subagents, and one tool serves both.
+    disallowedTools: ["ListAgents"],
     stderr: st.stderr,
     // Without a display the API returns thinking blocks with empty text. Not
     // the thinking option: it would also force --thinking=adaptive over

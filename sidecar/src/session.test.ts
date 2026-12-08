@@ -994,6 +994,8 @@ describe("stdio loop against a stand-in SDK", () => {
       CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "0",
       CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "1",
     });
+    // Exactly this: SendMessage stays, it continues the session's subagents.
+    expect(o.disallowedTools).toEqual(["ListAgents"]);
     // One PreToolUse matcher for both names of the subagent tool.
     const pre = o.hooks?.PreToolUse;
     expect(pre).toHaveLength(1);
