@@ -76,6 +76,7 @@ func (h *Host) serveConn(ctx context.Context, conn net.Conn) {
 					var m event.MessageSend
 					if json.Unmarshal(req.Command.Data, &m) == nil {
 						resp.Queued = h.Queued(m.MessageID)
+						resp.Steered = h.Steered(m.MessageID)
 					}
 				case event.CmdChildReport:
 					resp.Queued = h.Queued(req.Command.ID) // a report waits under its command's id

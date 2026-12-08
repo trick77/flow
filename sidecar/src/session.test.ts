@@ -4592,20 +4592,56 @@ describe("steered messages", () => {
     ]);
   });
 
-  it("without an open turn it is a plain send", async () => {
+  it("without an open turn it goes back, and Claude Code never gets it", async () => {
+    let next: unknown;
     const { h } = await running(async (ctx) => {
       ctx.emit(result(await begun(ctx)));
-      ctx.emit(result(await ctx.next()));
+      const u = await ctx.next();
+      next = messageText(u);
+      ctx.emit(result(u));
       await ctx.next();
     });
     await h.kind("turn.ended");
     steer(h, "m2");
+    expect((await h.kind("message.queued")).data).toEqual({ messageId: "m2" });
+    h.send("message.send", { messageId: "m3", text: "x", origin: "user" });
     await h.kind("turn.ended");
     await h.close();
+    expect(next).toBe("x");
     expect(story(h)).toEqual([
       ["turn.ended", "completed"],
+      ["message.queued", "m2"],
       ["turn.ended", "completed"],
     ]);
+    expect(h.drafts.some((d) => d.kind === "notice")).toBe(false);
+  });
+
+  it("in a turn Claude Code began itself it goes back, and the turn stays Claude Code's", async () => {
+    const end = gate();
+    let next: unknown;
+    const { h } = await running(async (ctx) => {
+      ctx.emit(result(await begun(ctx)));
+      selfTurn(ctx, "the build finished");
+      await end.passed;
+      ctx.emit(result(undefined));
+      const u = await ctx.next();
+      next = messageText(u);
+      ctx.emit(result(u));
+      await ctx.next();
+    });
+    await h.kind("turn.ended");
+    await h.kind("turn.started");
+    steer(h, "m2");
+    expect((await h.kind("message.queued")).data).toEqual({ messageId: "m2" });
+    end.open();
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "completed",
+      origin: "provider",
+    });
+    h.send("message.send", { messageId: "m3", text: "x", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(next).toBe("x");
   });
 
   it("a plain message, or one with attachments, in a turn is refused", async () => {

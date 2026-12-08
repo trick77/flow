@@ -157,3 +157,8 @@ func (t providerTable) modelEfforts(p apitypes.Provider, model string) []apitype
 func (s *Service) SyncsConfig(provider string) bool {
 	return s.providers()[apitypes.Provider(provider)].SyncsConfig
 }
+
+// Steers reports whether a message can be handed into a running turn of the provider.
+func (s *Service) Steers(provider string) bool {
+	return s.providers()[apitypes.Provider(provider)].Capabilities.Steer
+}

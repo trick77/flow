@@ -2,6 +2,7 @@ package host
 
 import (
 	"encoding/json"
+	"net"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/hostproto"
 )
 
 // steerSpec is a Claude session on the adapter the test gives it (spec's is a replay, which takes no steered message).
@@ -90,6 +92,40 @@ func users(t *testing.T, evs []event.Event) []string {
 		out = append(out, m.MessageID)
 	}
 	return out
+}
+
+// The command's answer says whether the message was handed into the turn, also to a retry while it is unread.
+func TestSteer_answer(t *testing.T) {
+	r, f := steerRig(t)
+	ours, theirs := net.Pipe()
+	defer func() { _ = ours.Close() }()
+	go r.h.serveConn(t.Context(), theirs)
+	enc, dec := json.NewEncoder(ours), json.NewDecoder(ours)
+	answer := func(c event.Command) hostproto.Response {
+		t.Helper()
+		if err := enc.Encode(hostproto.Request{ID: "1", Op: hostproto.OpCommand, Command: &c}); err != nil {
+			t.Fatal(err)
+		}
+		var resp hostproto.Response
+		if err := dec.Decode(&resp); err != nil || resp.Error != "" {
+			t.Fatalf("answer %+v, %v", resp, err)
+		}
+		return resp
+	}
+	for _, dup := range []bool{false, true} {
+		if a := answer(steerMsg(t, "m2")); !a.Steered || !a.Queued || a.Duplicate != dup {
+			t.Errorf("handed: %+v", a)
+		}
+	}
+	sentMessage(t, f)
+	r.h.Draft(about(event.KindMessageUser, "m2"))
+	if a := answer(steerMsg(t, "m2")); a.Steered || a.Queued {
+		t.Errorf("read: %+v", a)
+	}
+	r.h.Draft(draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "p1", Tool: "Bash"}))
+	if a := answer(steerMsg(t, "m3")); a.Steered || !a.Queued {
+		t.Errorf("queued instead: %+v", a)
+	}
 }
 
 // The agent reads the message inside the open turn: logged there, with no turn of its own.
