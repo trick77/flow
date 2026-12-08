@@ -15,7 +15,7 @@ import { matches } from "../composer/Picker";
 import { formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
-import { byLastUse, isSettled } from "./group";
+import { byLastUse, shelved } from "./group";
 import { isScratch } from "./scratch";
 
 // How many projects the empty query's Recent group lists; with no more
@@ -73,12 +73,13 @@ export function ProjectLauncher({
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
 
-  // Open sessions per project: neither settled nor archived, as the
+  // Open sessions per project: neither shelved nor archived, as the
   // grouping by project counts them.
   const open = useMemo(() => {
+    const onShelf = shelved(sessions);
     const out = new Map<string, number>();
     for (const s of sessions) {
-      if (isSettled(s) || s.archivedAt) continue;
+      if (onShelf(s) || s.archivedAt) continue;
       out.set(s.projectId, (out.get(s.projectId) ?? 0) + 1);
     }
     return out;

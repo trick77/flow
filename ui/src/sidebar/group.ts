@@ -56,14 +56,32 @@ export const isSettled = (s: Pick<SessionSummary, "settled">) =>
 export const isPinned = (s: Pick<SessionSummary, "pinned">) =>
   s.pinned === true;
 
+// shelved tells which sessions stand on the Done shelf: a settled one, and
+// a quiet child (sectionOf idle, not unseen, not pinned) of a settled one,
+// though not settled itself.
+export function shelved(
+  sessions: readonly SessionSummary[],
+): (s: SessionSummary) => boolean {
+  const settled = new Set(sessions.filter(isSettled).map((s) => s.id));
+  return (s) =>
+    isSettled(s) ||
+    (!isPinned(s) &&
+      !s.unseen &&
+      s.parentId !== undefined &&
+      s.parentId !== s.id &&
+      settled.has(s.parentId) &&
+      sectionOf(s) === "idle");
+}
+
 // orderSessions is the sidebar's top-to-bottom order by status (also the
 // rail's order and the default selection's): pinned sessions first, then the
-// sections; settled sessions are left out, they must not be picked by
+// sections; shelved sessions are left out, they must not be picked by
 // default.
 export function orderSessions(
   sessions: readonly SessionSummary[],
 ): SessionSummary[] {
-  const open = sessions.filter((s) => !isSettled(s));
+  const onShelf = shelved(sessions);
+  const open = sessions.filter((s) => !onShelf(s));
   const pinned = open.filter(isPinned).sort(byActivity);
   const g = groupSessions(open.filter((s) => !isPinned(s)));
   return [...pinned, ...SECTION_ORDER.flatMap((id) => g[id])];
@@ -76,9 +94,10 @@ export interface Row {
   children: SessionSummary[];
 }
 
-// nest makes a session a child only when its parent is in the same list
-// (a parent elsewhere, settled or not loaded, must not hide it); rows keep
-// the input's order, children by latest activity.
+// nest makes a session a child only when its parent is in the same list: one
+// whose parent is elsewhere (on the shelf, pinned, not loaded) is a row of
+// its own. Which list a session is in is splitRows' rule. Rows keep the
+// input's order, children by latest activity.
 export function nest(sessions: readonly SessionSummary[]): Row[] {
   const ids = new Set(sessions.map((s) => s.id));
   const hasParent = (s: SessionSummary) =>
@@ -123,20 +142,23 @@ export function countSessions(rows: readonly Row[]): number {
 
 const byRowActivity = (a: Row, b: Row) => byActivity(a.session, b.session);
 
-// splitRows takes settled and pinned sessions out first and nests each part
-// on its own, as orderSessions orders them: a child that needs the owner is
-// never buried under a settled parent, a settled child leaves its parent,
-// and a pinned child is a row of its own in Pinned.
+// splitRows takes shelved and pinned sessions out first and nests each part
+// on its own, as orderSessions orders them: a child that needs the owner,
+// works, is queued or is unseen is never buried under a settled parent and
+// stays a row of its own; a quiet one follows the parent onto the shelf; a
+// settled child of an open parent leaves it; a pinned child is a row of its
+// own in Pinned.
 function splitRows(sessions: readonly SessionSummary[]): {
   pinned: Row[];
   open: Row[];
   settled: Row[];
 } {
-  const open = sessions.filter((s) => !isSettled(s));
+  const onShelf = shelved(sessions);
+  const open = sessions.filter((s) => !onShelf(s));
   return {
     pinned: nest(open.filter(isPinned)).sort(byRowActivity),
     open: nest(open.filter((s) => !isPinned(s))),
-    settled: nest(sessions.filter(isSettled)).sort(byRowActivity),
+    settled: nest(sessions.filter(onShelf)).sort(byRowActivity),
   };
 }
 
@@ -169,7 +191,7 @@ export interface ProjectRows {
   projectId: string | null;
   project?: Project;
   sessions: Row[];
-  // The project's sessions not set aside, pinned ones included: a project
+  // The project's sessions not on the shelf, pinned ones included: a project
   // with none is idle; one whose open sessions are all pinned is not.
   open: number;
 }
@@ -197,7 +219,8 @@ export function layoutByProject(
   );
   const other: ProjectRows = { projectId: null, sessions: [], open: 0 };
   const of = (projectId: string) => known.get(projectId) ?? other;
-  for (const s of sessions) if (!isSettled(s)) of(s.projectId).open++;
+  const onShelf = shelved(sessions);
+  for (const s of sessions) if (!onShelf(s)) of(s.projectId).open++;
   for (const r of open) of(r.session.projectId).sessions.push(r);
   const out = [...known.values(), other]
     .filter((sec) => sec.projectId !== null || sec.open > 0)

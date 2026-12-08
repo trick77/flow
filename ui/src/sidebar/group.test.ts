@@ -15,6 +15,7 @@ import {
   orderSessions,
   rowSection,
   sectionOf,
+  shelved,
   type Row,
 } from "./group";
 import { applyAnswer, applyAppEvent } from "./useSessions";
@@ -24,7 +25,10 @@ function s(
   status: SessionStatus,
   at: string,
   extra: Partial<
-    Pick<SessionSummary, "parentId" | "pinned" | "settled" | "projectId">
+    Pick<
+      SessionSummary,
+      "parentId" | "pinned" | "settled" | "projectId" | "unseen"
+    >
   > = {},
 ): SessionSummary {
   return {
@@ -261,6 +265,51 @@ describe("nest", () => {
   });
 });
 
+describe("shelved", () => {
+  const at = "2026-11-26T09:00:00Z";
+  const list = [
+    s("lead", "done", at, { settled: true }),
+    s("open", "idle", at),
+    s("idle", "idle", at, { parentId: "lead" }),
+    s("done", "done", at, { parentId: "lead" }),
+    s("failed", "failed", at, { parentId: "lead" }),
+    s("grandkid", "idle", at, { parentId: "done" }),
+    s("other", "idle", at, { parentId: "open" }),
+    s("lost", "idle", at, { parentId: "elsewhere" }),
+    s("self", "idle", at, { parentId: "self" }),
+    s("unseen", "done", at, { parentId: "lead", unseen: true }),
+    s("unseen-idle", "idle", at, { parentId: "lead", unseen: true }),
+    s("working", "working", at, { parentId: "lead" }),
+    s("queued", "queued", at, { parentId: "lead" }),
+    s("question", "question", at, { parentId: "lead" }),
+    s("pinned", "idle", at, { parentId: "lead", pinned: true }),
+  ];
+
+  it("holds settled sessions and the quiet, seen children of one", () => {
+    expect(list.filter(shelved(list)).map((x) => x.id)).toEqual([
+      "lead",
+      "idle",
+      "done",
+      "failed",
+    ]);
+  });
+
+  it("is what orderSessions leaves out", () => {
+    const onShelf = shelved(list);
+    expect(
+      orderSessions(list)
+        .map((x) => x.id)
+        .sort(),
+    ).toEqual(
+      list
+        .filter((x) => !onShelf(x))
+        .map((x) => x.id)
+        .sort(),
+    );
+    expect(orderSessions(list).map((x) => x.id)).not.toContain("done");
+  });
+});
+
 describe("layouts", () => {
   const proj = (id: string): Project => ({
     id,
@@ -276,6 +325,8 @@ describe("layouts", () => {
     // A settled parent whose child needs the owner.
     s("sp", "idle", "2026-11-26T09:00:00Z", { settled: true }),
     s("sp-child", "question", "2026-11-26T09:30:00Z", { parentId: "sp" }),
+    // Its quiet child.
+    s("sp-quiet", "done", "2026-11-26T09:40:00Z", { parentId: "sp" }),
     // A parent whose child is settled.
     s("op", "working", "2026-11-26T10:00:00Z"),
     s("op-child", "idle", "2026-11-26T10:30:00Z", {
@@ -301,7 +352,7 @@ describe("layouts", () => {
     ]);
     expect(ids(got.settled)).toEqual([
       ["op-child", []],
-      ["sp", []],
+      ["sp", ["sp-quiet"]],
     ]);
   });
 
@@ -332,11 +383,64 @@ describe("layouts", () => {
     ]);
     expect(ids(got.settled)).toEqual([
       ["op-child", []],
-      ["sp", []],
+      ["sp", ["sp-quiet"]],
     ]);
     expect(
       layoutByProject([], [proj("pc")]).projects.map((g) => g.projectId),
     ).toEqual(["pc"]);
+  });
+
+  it("keeps every other child of a settled parent a row of its own", () => {
+    const kid = (id: string, status: SessionStatus, extra = {}) =>
+      s(id, status, "2026-11-26T09:00:00Z", { parentId: "lead", ...extra });
+    const list = [
+      s("lead", "done", "2026-11-26T08:00:00Z", { settled: true }),
+      kid("fresh", "done", { unseen: true }),
+      kid("busy", "working"),
+      kid("asks", "question"),
+      kid("pinned", "done", { pinned: true }),
+    ];
+    const got = layoutByStatus(list);
+    expect(ids(got.pinned)).toEqual([["pinned", []]]);
+    expect(ids(got.sections.done)).toEqual([["fresh", []]]);
+    expect(ids(got.sections.working)).toEqual([["busy", []]]);
+    expect(ids(got.sections.needs)).toEqual([["asks", []]]);
+    expect(ids(got.settled)).toEqual([["lead", []]]);
+    const byProject = layoutByProject(list, [proj("p")]);
+    expect(ids(byProject.pinned)).toEqual([["pinned", []]]);
+    expect(ids(byProject.projects[0].sessions)).toEqual([
+      ["asks", []],
+      ["busy", []],
+      ["fresh", []],
+    ]);
+    expect(ids(byProject.settled)).toEqual([["lead", []]]);
+  });
+
+  it("counts a quiet child of a settled parent on the shelf, not as open", () => {
+    const list = [
+      s("lead", "done", "2026-11-26T08:00:00Z", { settled: true }),
+      s("kid", "done", "2026-11-26T09:00:00Z", { parentId: "lead" }),
+    ];
+    const got = layoutByStatus(list);
+    expect(countSessions(got.settled)).toBe(2);
+    expect(countSessions(got.sections.idle)).toBe(0);
+    const byProject = layoutByProject(list, [proj("p")]);
+    expect(countSessions(byProject.settled)).toBe(2);
+    expect(byProject.projects[0].open).toBe(0);
+    expect(byProject.projects[0].sessions).toEqual([]);
+  });
+
+  it("nests the same child under its parent in the open list once that is back", () => {
+    const list = [
+      s("lead", "done", "2026-11-26T08:00:00Z"),
+      s("kid", "done", "2026-11-26T09:00:00Z", { parentId: "lead" }),
+    ];
+    const got = layoutByStatus(list);
+    expect(ids(got.sections.idle)).toEqual([["lead", ["kid"]]]);
+    expect(got.settled).toEqual([]);
+    const byProject = layoutByProject(list, [proj("p")]);
+    expect(ids(byProject.projects[0].sessions)).toEqual([["lead", ["kid"]]]);
+    expect(byProject.projects[0].open).toBe(2);
   });
 
   it("makes a pinned child a row of its own in Pinned, its parent stays", () => {

@@ -1476,13 +1476,13 @@ agent and worktrees stay as they are. A session waiting for the owner (approval,
 aside: `conflict` (field `settled`), guarded in the UPDATE itself against a status mirrored meanwhile; a failed one
 may be. The mirror clears `settled_at` on whatever needs the owner: a turn start, a status approval, question, plan
 or failed, and an unseen mark the owner has not seen yet (`seen_seq` below the event's seq); a set-aside session
-never hides one. Bringing a session back, pinning it, or a seen mark that clears `unseen` stamps `unsettled_at`.
-The server sets aside by itself, hourly, a session quiet for `BACKEND_SESSION_SETTLE_DAYS` days (default 7, 0 off;
-`sessions.Service.RunSettle`) and announces it. It skips one that is pinned, unseen, working, queued or waiting for
-the owner, one whose `unsettled_at` falls within those days, and a parent while a child of it in the main list is
-unseen or not idle, done or failed.
-Archived sessions are out of the sidebar's list and come from
-`GET /api/sessions?archived=true`, each with its `archivedAt`.
+never hides one. The sidebar shows a quiet child, unless it is pinned, under its set-aside parent without setting
+it aside: the child's row and `settled_at` are untouched. Bringing a session back, pinning it, or a seen mark that
+clears `unseen` stamps `unsettled_at`. The server sets aside by itself, hourly, a session quiet for
+`BACKEND_SESSION_SETTLE_DAYS` days (default 7, 0 off; `sessions.Service.RunSettle`) and announces it. It skips one
+that is pinned, unseen, working, queued or waiting for the owner, one whose `unsettled_at` falls within those days,
+and a parent while a child of it in the main list is unseen or not idle, done or failed. Archived sessions are out
+of the sidebar's list and come from `GET /api/sessions?archived=true`, each with its `archivedAt`.
 
 **Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
 derived), and name, branch and worktree directories are made from it at creation. With a helper model

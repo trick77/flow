@@ -65,6 +65,8 @@ const sessions = [
   s({ id: "a1" }),
   s({ id: "a2" }),
   s({ id: "a3", settled: true }),
+  // Quiet, so on the shelf with its parent.
+  s({ id: "a4", status: "done", parentId: "a3" }),
   s({ id: "d1", projectId: "pd", archivedAt: at(21) }),
 ];
 
@@ -129,7 +131,7 @@ describe("ProjectLauncher", () => {
       "foxtrot",
       "golf",
     ]);
-    // Open sessions: neither settled nor archived.
+    // Open sessions: neither shelved nor archived.
     const alpha = screen.getAllByRole("option")[0];
     expect(alpha).toHaveTextContent("2 open sessions");
     const delta = screen.getAllByRole("option")[4];
