@@ -4819,6 +4819,125 @@ describe("context window limit", () => {
   });
 });
 
+describe("review session calls", () => {
+  const CREATE = "mcp__flow__create_session";
+  const WAIT = "mcp__flow__wait_for_sessions";
+  const STATUS = "mcp__flow__get_status";
+
+  // call plays one tool call through to its end. The owner denies a request;
+  // asked tells whether there was one.
+  async function call(
+    over: Record<string, unknown>,
+    name: string,
+    input: Record<string, unknown>,
+    agentID?: string,
+  ) {
+    let answer: PermissionResult | undefined;
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(init());
+        ctx.emit(
+          assistant("msg_1", [
+            { type: "tool_use", id: "toolu_1", name, input },
+          ]),
+        );
+        answer = await ctx.ask(name, input, {
+          toolUseID: "toolu_1",
+          requestId: "req_1",
+          ...(agentID !== undefined && { agentID }),
+        });
+        ctx.emit({
+          ...base,
+          type: "user",
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "toolu_1",
+                content: "x",
+                is_error: answer.behavior === "deny",
+              },
+            ],
+          },
+        });
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start(over);
+    h.send("message.send", { messageId: "m", text: "go", origin: "user" });
+    const first = await h.until(
+      (d) => d.kind === "permission.requested" || d.kind === "turn.ended",
+      "a request or the turn's end",
+    );
+    const asked = first.kind === "permission.requested";
+    if (asked) {
+      expect(first.data).toMatchObject({ requestId: "req_1", tool: name });
+      h.send("permission.reply", { requestId: "req_1", decision: "deny" });
+      await h.kind("turn.ended");
+    }
+    await h.close();
+    const kinds = h.drafts
+      .map((d) => d.kind as string)
+      .filter((k) => /^(tool|permission)\./.test(k));
+    const finished = h.drafts.find((d) => d.kind === "tool.finished");
+    return { asked, answer, kinds, finished };
+  }
+
+  const allowed: [string, Record<string, unknown>][] = [
+    [CREATE, { prompt: "p", role: "plan-reviewer" }],
+    [CREATE, { prompt: "p", role: "reviewer" }],
+    [WAIT, { ids: ["s1"] }],
+    [STATUS, { id: "s1" }],
+  ];
+
+  for (const mode of ["plan", "ask"]) {
+    it.each(allowed)(
+      `are allowed unasked with a role in ${mode} mode: %s %j`,
+      async (name, input) => {
+        const c = await call({ ...ROLE, mode }, name, input);
+        expect(c.answer).toEqual({ behavior: "allow", updatedInput: input });
+        expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
+        expect(c.finished?.data).toMatchObject({
+          toolId: "toolu_1",
+          status: "ok",
+        });
+      },
+    );
+  }
+
+  const asking: [
+    string,
+    Record<string, unknown>,
+    string,
+    Record<string, unknown>,
+    string?,
+  ][] = [
+    ["no role argument", ROLE, CREATE, { prompt: "p" }],
+    ["another role", ROLE, CREATE, { prompt: "p", role: "x" }],
+    ["a non-string role", ROLE, CREATE, { prompt: "p", role: 1 }],
+    ["a list as role", ROLE, CREATE, { prompt: "p", role: ["reviewer"] }],
+    ["another tool", ROLE, "mcp__flow__send_message", { role: "reviewer" }],
+    ...allowed.flatMap(([name, input]): typeof asking => [
+      [`a subagent's ${name}`, ROLE, name, input, "agent_1"],
+      [`${name} without a session role`, {}, name, input],
+    ]),
+  ];
+
+  it.each(asking)(
+    "ask the owner: %s",
+    async (_, over, name, input, agentID) => {
+      const c = await call({ ...over, mode: "plan" }, name, input, agentID);
+      expect(c.asked).toBe(true);
+      expect(c.answer).toMatchObject({ behavior: "deny" });
+    },
+  );
+});
+
 describe("plan gate", () => {
   const BOTH = ["planner", "plan-reviewer"];
   const REVIEWER = ["plan-reviewer"];

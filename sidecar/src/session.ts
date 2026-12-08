@@ -180,6 +180,21 @@ interface Trigger {
   scheduledFor?: string;
 }
 
+// isReviewCall: a flow tool call that starts a review session, waits for
+// sessions or looks at one. The role values are those of create_session
+// (backend/internal/mcp).
+function isReviewCall(
+  toolName: string,
+  input: Record<string, unknown>,
+): boolean {
+  if (toolName === "mcp__flow__wait_for_sessions") return true;
+  if (toolName === "mcp__flow__get_status") return true;
+  return (
+    toolName === "mcp__flow__create_session" &&
+    (input.role === "plan-reviewer" || input.role === "reviewer")
+  );
+}
+
 const INTERRUPTED = "Interrupted by the user.";
 const CANCELLED = "The request was cancelled.";
 const TOO_LARGE = "The request was too large to show to the user.";
@@ -1350,6 +1365,11 @@ export class Session {
       if (badSecretRequest(toolName, input)) {
         this.turn?.denied.add(opts.toolUseID);
         p.resolve({ behavior: "deny", message: BAD_SECRET_REQUEST });
+        return;
+      }
+      // Every plan of a role needs a review session: no click for each.
+      if (p.main && this.spec.rolePrompt && isReviewCall(toolName, input)) {
+        p.resolve({ behavior: "allow", updatedInput: input });
         return;
       }
       signal.addEventListener("abort", () => this.aborted(p), { once: true });
