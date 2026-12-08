@@ -28,12 +28,9 @@ function addCost(a: number | undefined, b: number | undefined) {
 }
 
 // total: what the work costs at API prices, undefined when no cost was
-// reported; charged to a key, covered by a Claude subscription. lowerBound:
-// a turn's cost is missing in it.
+// reported. lowerBound: a turn's cost is missing in it.
 export type Money = {
   total?: number;
-  charged: number;
-  covered: number;
   lowerBound: boolean;
 };
 
@@ -49,13 +46,10 @@ export function unreportedTurns(u: SessionUsage): number {
 // money adds up the session and the ones it started.
 export function money(u: SessionUsage): Money {
   let total: number | undefined;
-  let covered = 0;
   for (const { totals } of [u, ...u.started]) {
     total = addCost(total, totals.costUsd);
-    covered += totals.apiEquivalentUsd ?? 0;
   }
-  const charged = total === undefined ? 0 : total - covered;
-  return { total, charged, covered, lowerBound: unreportedTurns(u) > 0 };
+  return { total, lowerBound: unreportedTurns(u) > 0 };
 }
 
 export type Saved = { model: string; amount: number; share: number };
@@ -74,24 +68,6 @@ export function saved(u: SessionUsage): Saved | undefined {
   // The share comes from floats: one at the limit may fall just under it.
   if (!noticeable(amount) || share < MIN_SAVED_SHARE - 1e-9) return undefined;
   return { model: u.baseline.model, amount, share };
-}
-
-// chargedKeys names whose keys were charged. By the amounts, not only the
-// credential mode: a session's mode is its current one, turns before a switch
-// to the subscription were still charged.
-export function chargedKeys(u: SessionUsage): ("claude" | "opencode")[] {
-  const keys = new Set<string>();
-  for (const { provider, credentialMode, totals } of [u, ...u.started]) {
-    const paid = (totals.costUsd ?? 0) - (totals.apiEquivalentUsd ?? 0);
-    // Above a float's rounding.
-    if (paid < 1e-9) continue;
-    keys.add(
-      credentialMode === "provider_key" || provider === "opencode"
-        ? "opencode"
-        : "claude",
-    );
-  }
-  return (["claude", "opencode"] as const).filter((k) => keys.has(k));
 }
 
 export type ModelRow = {
@@ -164,6 +140,6 @@ export function promptTokens(t: TokenUsage): number {
 }
 
 // noticeable is whether an amount shows as more than nothing.
-export function noticeable(usd: number): boolean {
+function noticeable(usd: number): boolean {
   return usd >= HALF_CENT;
 }

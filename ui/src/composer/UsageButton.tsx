@@ -24,10 +24,8 @@ import { anyModelLabel, modelLabel } from "./catalog";
 import {
   allTokens,
   cacheShare,
-  chargedKeys,
   modelRows,
   money,
-  noticeable,
   promptTokens,
   saved,
   tokenTotal,
@@ -62,11 +60,6 @@ const KINDS = [
   cls: string;
 }[];
 
-const keyNames = {
-  claude: "usageKeyClaude",
-  opencode: "usageKeyOpenCode",
-} as const;
-
 // useCost writes an amount: a mark for one no provider reported, and as a
 // lower bound one some cost is missing in.
 function useCost(): (value: number | undefined, atLeast?: boolean) => string {
@@ -79,10 +72,9 @@ function useCost(): (value: number | undefined, atLeast?: boolean) => string {
 }
 
 // UsageButton opens the session's cost above the composer: what the work
-// costs at API prices and who paid, the cost per model, the tokens by kind
-// (of one model on a click), the sessions it started and the server's own
-// helper calls. The button carries no figure, and nothing is read until it
-// opens.
+// costs at API prices, the cost per model, the tokens by kind (of one model
+// on a click), the sessions it started and the server's own helper calls.
+// The button carries no figure, and nothing is read until it opens.
 export function UsageButton({
   sessionId,
   turn,
@@ -292,7 +284,7 @@ export function Hint({
   );
 }
 
-// Head: the one figure, who paid it, and how much work it was.
+// Head: the one figure and how much work it was.
 function Head({
   usage,
   catalog,
@@ -304,10 +296,7 @@ function Head({
 }) {
   const { t } = useTranslation("composer");
   const duration = useFormatDuration();
-  const { total, charged, covered, lowerBound } = money(usage);
-  const keys = chargedKeys(usage)
-    .map((k) => t(keyNames[k]))
-    .join(", ");
+  const { total, lowerBound } = money(usage);
   const { turns, durationMs } = usage.totals;
   const unreported = unreportedTurns(usage);
   const tokens = formatCompact(tokenTotal(allTokens(usage)));
@@ -329,24 +318,6 @@ function Head({
       ) : (
         <div className="usage-hero-n">{formatUsd(total)}</div>
       )}
-      {covered > 0 && noticeable(charged) ? (
-        <div className="usage-split">
-          <div>
-            <span>{t("usageCharged")}</span>
-            <em>{keys}</em>
-            <b>{formatUsd(charged)}</b>
-          </div>
-          <div>
-            <span>{t("usageNotChargedRow")}</span>
-            <em>{t("usageSubscription")}</em>
-            <b>{formatUsd(covered)}</b>
-          </div>
-        </div>
-      ) : covered > 0 ? (
-        <div className="usage-hero-s">{t("usageNothingCharged")}</div>
-      ) : charged > 0 ? (
-        <div className="usage-hero-s">{t("usageAllCharged", { keys })}</div>
-      ) : null}
       <div className="usage-facts">
         <span>{t("usageTurns", { count: turns, n: formatNumber(turns) })}</span>
         <span>{t("usageWorking", { duration: duration(durationMs) })}</span>
@@ -570,18 +541,10 @@ function Sessions({
     cost(totals.costUsd, totals.unreportedTurns > 0);
   const turnsOf = ({ turns }: UsageTotals) =>
     t("usageTurns", { count: turns, n: formatNumber(turns) });
-  const { costUsd, apiEquivalentUsd } = usage.totals;
   const own: string[] = [turnsOf(usage.totals)];
   const orchestrator =
     role === "orchestrator" || (role === undefined && !!usage.composition);
   if (orchestrator) own.unshift(t("usageRoleOrchestrator"));
-  if (
-    costUsd !== undefined &&
-    apiEquivalentUsd !== undefined &&
-    !noticeable(costUsd - apiEquivalentUsd)
-  ) {
-    own.push(t("usageNotCharged"));
-  }
   const noteOf = (s: UsageStarted) => {
     const note: string[] = [
       s.worksIn ? t("usageRoleImplementer") : t("usageRoleStarted"),

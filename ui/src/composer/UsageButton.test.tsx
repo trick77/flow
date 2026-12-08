@@ -52,7 +52,6 @@ const totals: UsageTotals = {
     cacheWriteTokens: 7000,
   },
   costUsd: 12.5,
-  apiEquivalentUsd: 12.5,
 };
 const opus: UsageModel = {
   provider: "claude",
@@ -65,7 +64,6 @@ const opus: UsageModel = {
     cacheWriteTokens: 6000,
   },
   costUsd: 11,
-  apiEquivalentUsd: 11,
 };
 const haiku: UsageModel = {
   provider: "claude",
@@ -78,7 +76,6 @@ const haiku: UsageModel = {
     cacheWriteTokens: 1000,
   },
   costUsd: 1,
-  apiEquivalentUsd: 1,
 };
 const standard: SessionUsage = {
   sessionId: "s1",
@@ -117,7 +114,6 @@ const mixed: SessionUsage = {
         ...totals,
         turns: 2,
         costUsd: 0.75,
-        apiEquivalentUsd: undefined,
         unreportedTurns: 1,
       },
       models: [],
@@ -131,7 +127,6 @@ const mixed: SessionUsage = {
         ...totals,
         turns: 1,
         costUsd: undefined,
-        apiEquivalentUsd: undefined,
       },
       models: [],
     },
@@ -146,7 +141,7 @@ const savedUsage: SessionUsage = {
   ...standard,
   composition: "orchestrated-claude",
   baseline: { model: "claude-fable-5-2", costUsd: 44 },
-  totals: { ...totals, costUsd: 26.4, apiEquivalentUsd: 26.4 },
+  totals: { ...totals, costUsd: 26.4 },
 };
 
 function show(answer: Answer | Answer[], turnOpen = false, role?: SessionRole) {
@@ -197,7 +192,6 @@ describe("UsageButton", () => {
     expect(await screen.findByText("$12.50")).toBeInTheDocument();
     expect(calls).toHaveLength(1);
     expect(button()).toHaveTextContent("");
-    expect(screen.getByText(en.usageNothingCharged)).toBeInTheDocument();
     expect(screen.getByText("2m 14s working")).toBeInTheDocument();
     const rows = dialog.querySelectorAll("button.usage-mrow");
     expect(rows).toHaveLength(2);
@@ -213,21 +207,13 @@ describe("UsageButton", () => {
     expect(screen.queryByText(en.usageNotInTotal)).toBeNull();
   });
 
-  it("splits charged from not charged and lists the sessions", async () => {
+  it("lists the sessions", async () => {
     show(json(200, mixed));
-    open();
-    const charged = await screen.findByText(en.usageCharged);
-    expect(charged.parentElement).toHaveTextContent(
-      `${en.usageCharged}${en.usageKeyOpenCode}$0.75`,
-    );
-    expect(
-      screen.getByText(en.usageNotChargedRow).parentElement,
-    ).toHaveTextContent(
-      `${en.usageNotChargedRow}${en.usageSubscription}$12.50`,
-    );
+    const dialog = open();
+    expect(await screen.findByText("≥ $13.25")).toBeInTheDocument();
+    expect(dialog.querySelector(".usage-split")).toBeNull();
     const row = (text: string) =>
       screen.getByText(text).closest<HTMLElement>(".usage-xrow")!;
-    expect(row(en.usageThisSession)).toHaveTextContent(en.usageNotCharged);
     expect(row("Write the fix")).toHaveTextContent(en.usageRoleImplementer);
     expect(row("Write the fix")).toHaveTextContent("2 turns");
     expect(row("Write the fix")).toHaveTextContent("≥ $0.75");
@@ -237,22 +223,6 @@ describe("UsageButton", () => {
       "9 calls · 15.3K tokens",
     );
     expect(row(en.usageHelperCalls)).toHaveTextContent("$0.01");
-  });
-
-  it("says who an API key session was charged to", async () => {
-    show(
-      json(200, {
-        ...standard,
-        credentialMode: "api_key",
-        totals: { ...totals, apiEquivalentUsd: undefined },
-      }),
-    );
-    open();
-    expect(
-      await screen.findByText(
-        en.usageAllCharged.replace("{{keys}}", en.usageKeyClaude),
-      ),
-    ).toBeInTheDocument();
   });
 
   it("marks a total with an unreported turn as a lower bound", async () => {
@@ -383,7 +353,6 @@ describe("UsageButton", () => {
           ...totals,
           unreportedTurns: 3,
           costUsd: undefined,
-          apiEquivalentUsd: undefined,
         },
       }),
     );

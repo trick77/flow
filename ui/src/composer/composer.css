@@ -1501,30 +1501,6 @@ button.bg-task-open:focus-visible {
   margin: 0;
   color: var(--color-muted);
 }
-.usage-split {
-  margin-top: 6px;
-}
-.usage-split div {
-  display: grid;
-  grid-template-columns: 86px minmax(0, 1fr) auto;
-  column-gap: 10px;
-  padding: 2px 0;
-}
-.usage-split span {
-  color: var(--color-ink-warm);
-}
-.usage-split em {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-muted);
-  font-size: 0.75rem;
-  font-style: normal;
-}
-.usage-split b {
-  color: var(--color-ink-bright);
-  font-weight: 500;
-}
 .usage-facts {
   display: flex;
   flex-wrap: wrap;
