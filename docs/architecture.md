@@ -100,8 +100,8 @@ against targeted escapes.
   (`internal/host/claude`) and `opencode` the OpenCode adapter (`internal/opencode`), which drives the sandbox's
   `opencode serve` at `127.0.0.1:4096` with the password flowd puts into the host unit's EnvironmentFile
   (`OPENCODE_PASSWORD`); the unit's `OPENCODE_CONFIG=/etc/flow/opencode.json` merges Flow's config over the owner's
-  (no public share links, no self-update, DeepSeek's peak rates). Before flowd starts such a host it makes sure the
-  unit is up, waiting up to 15 s for a start under way, and answers `provider_unavailable` when no provider key is stored, the code Flow passes to the
+  (no public share links, no self-update). Before flowd starts such a host it makes sure the unit is up, waiting up to 15 s for a
+  start under way, and answers `provider_unavailable` when no provider key is stored, the code Flow passes to the
   browser as it is. One start is the exception: resume reason `sandbox_start` only closes a turn a sandbox stop cut
   off, so it waits for `opencode serve` not at all, since no agent runs in it. The host forwards `host.shutdown` to
   the adapter in its own mode. `BACKEND_SESSION_REPLAY` (default off) has Flow send `replay` in every spec, for demos
@@ -705,13 +705,9 @@ against targeted escapes.
   ran in this boot, made there by flowd at that host start, since the password depends on no provider key. A restart
   or a stop waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the
   two, so a restarted flowd carries it out instead of losing it. The unit runs with
-  `OPENCODE_CONFIG=/etc/flow/opencode.json`, which flowd writes at its start (root 0644). The file sets
-  `share: disabled`, `autoupdate: false` and the cost of `deepseek-flash` and `deepseek-v4-pro` at DeepSeek's peak
-  rate, merged over the owner's global config. A public share link would publish the session's code on OpenCode's
-  service, outside Flow and the owner's view; the CLI is the image's, never updated in place. OpenCode prices a
-  DeepSeek step at the off-peak rate whatever the hour while peak hours bill double, so Flow sets the peak rate for
-  every hour: the cost shown is the bill in peak hours and up to twice the bill outside them. The rates are kept by
-  hand.
+  `OPENCODE_CONFIG=/etc/flow/opencode.json`, which flowd writes at its start (root 0644): `{"share": "disabled",
+  "autoupdate": false}`, merged over the owner's global config. A public share link would publish the session's code
+  on OpenCode's service, outside Flow and the owner's view; the CLI is the image's, never updated in place.
 - **Session secrets**: a value the owner typed for one secret request of one session. The server trims white space
   (Unicode White_Space and U+FEFF) off both ends and keeps the rest as typed; a value still holding a line break then
   ends in one `\n` (OpenSSH 10.5 refuses a private key file without its final newline). Its body bound applies
