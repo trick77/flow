@@ -75,12 +75,12 @@ func (s *Service) RunReports(ctx context.Context) {
 	// The back-offs live as long as this loop: a Flow restart sends to every parent at once again.
 	backoff := map[string]reportBackoff{}
 	for {
-		s.replyPass(ctx) // the replies to other sessions' messages (replies.go)
 		if next := s.reportPass(ctx, backoff); next > 0 {
 			due.Reset(next)
 		} else {
 			due.Stop()
 		}
+		s.replyPass(ctx) // the replies to other sessions' messages (replies.go)
 		if !waitReportWake(ctx, kick, tick.C, due.C, &updates) {
 			return
 		}

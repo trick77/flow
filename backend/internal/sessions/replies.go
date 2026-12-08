@@ -65,7 +65,7 @@ func (s *Service) mirrorRequests(ctx context.Context, id string, e event.Event, 
 		if um.Origin != event.MessageOriginPeerSession {
 			return nil
 		}
-		return s.Store.StartRequest(ctx, um.MessageID)
+		return s.Store.StartRequest(ctx, um.MessageID, e.Seq)
 	case event.KindMessageDequeued:
 		md := p.(*event.MessageDequeued)
 		if md.Reason != event.DequeueReasonRemoved {
@@ -95,8 +95,7 @@ func (s *Service) mirrorRequests(ctx context.Context, id string, e event.Event, 
 
 // sweepRequests settles the requests nothing moved for requestStale, so each ends in a reply: their session archived
 // or gone, their message lost on the way, an event the mirror missed. One whose message still waits or whose turn still
-// runs is left alone. It looks twice per requestStale, not at every pass: one that waits long has its session's log
-// read each time.
+// runs is left alone for another requestStale. It looks twice per requestStale, not at every pass.
 func (s *Service) sweepRequests(ctx context.Context) {
 	now, stale := s.now(), cmp.Or(s.requestStale, requestStale)
 	if now.Sub(s.requestsSweptAt) < stale/2 {
@@ -113,20 +112,21 @@ func (s *Service) sweepRequests(ctx context.Context) {
 	if len(list) == 0 {
 		return
 	}
-	byTarget := map[string][]string{}
+	byTarget := map[string][]Request{}
 	for _, r := range list {
 		if !s.deciding(r.ID) {
-			byTarget[r.ToSession] = append(byTarget[r.ToSession], r.ID)
+			byTarget[r.ToSession] = append(byTarget[r.ToSession], r)
 		}
 	}
 	api, apiErr := s.Sandboxes.Warm(ctx)
-	for to, ids := range byTarget {
+	for to, requests := range byTarget {
 		se, err := s.Store.Get(ctx, to)
 		switch {
 		case errors.Is(err, ErrNotFound) || err == nil && se.ArchivedAt != nil:
 			_, err = s.Store.FailRequestsTo(ctx, to, replyArchived)
+			s.kickReports()
 		case err == nil && apiErr == nil:
-			err = s.settleFromLog(ctx, api, to, ids)
+			err = s.settleFromLog(ctx, api, to, requests)
 		}
 		if err != nil && ctx.Err() == nil {
 			s.Log.Warn("replies: settling stale requests", "session", to, "err", err)
@@ -148,16 +148,24 @@ type loggedRequest struct {
 	reply                        string
 }
 
-// settleFromLog answers those of the requests ids to session to that its log shows over: their turn ended, the owner
-// removed them, or they neither wait nor were ever read. A log flowd does not know has none of them.
-func (s *Service) settleFromLog(ctx context.Context, api flowdproto.API, to string, ids []string) error {
+// settleFromLog answers those of the requests to session to that its log shows over: their turn ended, the owner
+// removed them, or they neither wait nor were ever read. The log is read from where the first of them begins. Not from
+// the row's turn_end_seq: a message queued before that turn's end and still waiting would count as lost. A log flowd
+// does not know has none of them.
+func (s *Service) settleFromLog(ctx context.Context, api flowdproto.API, to string, requests []Request) error {
 	found := map[string]*loggedRequest{}
-	for _, id := range ids {
-		found[id] = &loggedRequest{}
+	after := int64(math.MaxInt64)
+	for _, r := range requests {
+		found[r.ID] = &loggedRequest{}
+		begin := r.StartedSeq
+		if r.State == "started" {
+			begin-- // that event is the request's own
+		}
+		after = max(0, min(after, begin))
 	}
 	var open []*loggedRequest // read, their turn not ended yet
 	text := ""
-	err := readTurn(ctx, api, to, 0, math.MaxInt64, func(e event.Event) {
+	err := readTurn(ctx, api, to, after, math.MaxInt64, func(e event.Event) {
 		if e.Kind == event.KindTurnEnded {
 			for _, l := range open {
 				l.ended = true
@@ -199,6 +207,9 @@ func (s *Service) settleFromLog(ctx context.Context, api flowdproto.API, to stri
 		switch {
 		case l.ended:
 		case l.read || l.queued:
+			if err := s.Store.TouchRequest(ctx, id, s.now()); err != nil {
+				return err
+			}
 			continue
 		case l.removed:
 			l.outcome, l.reply = event.ReportOutcomeFailed, replyRemoved
@@ -208,15 +219,22 @@ func (s *Service) settleFromLog(ctx context.Context, api flowdproto.API, to stri
 		if _, err := s.Store.AnswerRequest(ctx, id, string(l.outcome), l.reply); err != nil {
 			return err
 		}
+		s.kickReports()
 	}
 	return nil
 }
 
-// replyPass sends the replies due, after sweepRequests, as reportPass the reports: never starting the sandbox, each sender's in order, the
+// replyPass sends the replies due, then sweeps: a slow read of a log holds up no reply. What the sweep answers goes out
+// with the pass it kicks.
+func (s *Service) replyPass(ctx context.Context) {
+	s.sendReplies(ctx)
+	s.sweepRequests(ctx)
+}
+
+// sendReplies sends the replies due as reportPass the reports: never starting the sandbox, each sender's in order, the
 // senders' side by side (at most reportParents at once), one whose send failed skipped until its back-off ends. A
 // back-off that ends is found by RunReports' tick.
-func (s *Service) replyPass(ctx context.Context) {
-	s.sweepRequests(ctx)
+func (s *Service) sendReplies(ctx context.Context) {
 	list, err := s.Store.RequestsDue(ctx)
 	if err != nil {
 		if ctx.Err() == nil {

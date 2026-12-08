@@ -938,7 +938,7 @@ func (s *Service) peerSend(ctx context.Context, reqID string, caller, target Ses
 	case err == nil && r.State != "sent":
 		return flowdproto.ChildSent{Peer: true, WaitsForOwner: waitsForOwner(target.Status)}, nil
 	case err == nil:
-		return s.sendRequest(ctx, reqID, caller, target, text) // may not have reached the host, which takes it once
+		return s.sendRequest(ctx, reqID, caller, target, text, true) // may not have reached the host, which takes it once
 	case !errors.Is(err, ErrNotFound):
 		return none, err
 	}
@@ -972,11 +972,12 @@ func (s *Service) peerSend(ctx context.Context, reqID string, caller, target Ses
 	if err := s.addRequest(ctx, reqID, caller, target, since); err != nil {
 		return none, err
 	}
-	return s.sendRequest(ctx, reqID, caller, target, text)
+	return s.sendRequest(ctx, reqID, caller, target, text, false)
 }
 
 // checkPeerHost refuses a session whose running host predates peer messages: it would hand its agent the text unmasked
-// and without saying that it is not the owner's. A host that does not run is started from the current build.
+// and without saying that it is not the owner's. A host that does not run is started from the current build, and one
+// that answers no hello yet is starting from it.
 func (s *Service) checkPeerHost(ctx context.Context, target Session) error {
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
@@ -987,7 +988,7 @@ func (s *Service) checkPeerHost(ctx context.Context, target Session) error {
 	case errors.Is(err, flowdproto.ErrNotFound): // never started
 	case err != nil:
 		return apitypes.OrSandboxUnavailable(err)
-	case (st.Unit == flowdproto.UnitActive || st.Unit == flowdproto.UnitActivating) && !st.PeerMessages:
+	case st.Hello && !st.PeerMessages:
 		return apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+" still runs on an earlier Flow build: "+
 			"it takes messages from other sessions after its next start")
 	}
@@ -1035,16 +1036,18 @@ func (s *Service) ownerTurn(ctx context.Context, se Session) (since time.Time, o
 	return since, ok
 }
 
-// sendRequest sends a request's message. A definite refusal drops the request; after any other failure the message
-// may have been taken, so it stays and sweepRequests settles it.
-func (s *Service) sendRequest(ctx context.Context, reqID string, caller, target Session, text string) (
+// sendRequest sends a request's message; again: an earlier try may have sent it. A definite refusal drops the request,
+// and so does a failure before anything was sent; after any other the message may have been taken, so the request stays
+// and sweepRequests settles it.
+func (s *Service) sendRequest(ctx context.Context, reqID string, caller, target Session, text string, again bool) (
 	flowdproto.ChildSent, error) {
-	if _, err := s.Command(ctx, target.ID, reqID, event.CmdMessageSend, event.MessageSend{MessageID: reqID,
+	if sent, err := s.commandSent(ctx, target.ID, reqID, event.CmdMessageSend, event.MessageSend{MessageID: reqID,
 		Text: text, Origin: event.MessageOriginPeerSession, FromSession: caller.ID,
 		WhenBusy: event.WhenBusyQueue}); err != nil {
 		var ae *apitypes.Error
-		if ctx.Err() == nil && errors.As(err, &ae) && ae.Code != apitypes.ErrorCodeSandboxUnavailable &&
-			ae.Code != apitypes.ErrorCodeInternal {
+		refused := ctx.Err() == nil && errors.As(err, &ae) && ae.Code != apitypes.ErrorCodeSandboxUnavailable &&
+			ae.Code != apitypes.ErrorCodeInternal
+		if refused || !sent && !again {
 			s.dropRequest(ctx, reqID)
 		}
 		return flowdproto.ChildSent{}, err
@@ -1052,11 +1055,36 @@ func (s *Service) sendRequest(ctx context.Context, reqID string, caller, target 
 	return flowdproto.ChildSent{Peer: true, WaitsForOwner: waitsForOwner(target.Status)}, nil
 }
 
+// commandSent is Command that tells whether the command went out: sent false, the host cannot have taken it.
+func (s *Service) commandSent(ctx context.Context, id, cmdID string, kind event.CommandKind, payload any) (sent bool,
+	err error) {
+	c, err := event.NewCommand(cmdID, id, kind, payload)
+	if err != nil {
+		return false, err
+	}
+	s.Touch(id) // as Command
+	api, err := s.hostForCommand(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	_, err = api.Command(ctx, c)
+	if errors.Is(err, flowdproto.ErrUnavailable) { // once more, as Command
+		if api, err = s.Host(ctx, id); err == nil {
+			_, err = api.Command(ctx, c)
+		}
+	}
+	if err == nil {
+		s.Log.Info("session command", "session", id, "kind", kind, "cmd", cmdID)
+	}
+	return true, commandError(err)
+}
+
 // addRequest records the request before its message is sent: an idle target starts at once, and its follower must
 // find the row. One past MaxPeerMessages since since, the caller's open turn's start, is refused.
 func (s *Service) addRequest(ctx context.Context, reqID string, caller, target Session, since time.Time) error {
 	defer s.Lock("peer-" + caller.ID)()
-	added, err := s.Store.AddRequest(ctx, Request{ID: reqID, FromSession: caller.ID, ToSession: target.ID})
+	added, err := s.Store.AddRequest(ctx, Request{ID: reqID, FromSession: caller.ID, ToSession: target.ID,
+		StartedSeq: target.LastSeq})
 	if err != nil || !added {
 		return err
 	}

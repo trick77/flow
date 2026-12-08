@@ -85,8 +85,9 @@ type RecapEntry struct {
 type Request struct {
 	ID          string // the message id
 	FromSession string
-	ToSession   string
+	ToSession   string // also after that session is gone
 	State       string // sent (queued or on its way), started (its turn runs), answered (reply stored), delivered
+	StartedSeq  int64  // seq of its message.user in the target's log; until started, the last seq known when it was sent
 	Outcome     string // done or failed, set with answered
 	Reply       string
 	CreatedAt   time.Time

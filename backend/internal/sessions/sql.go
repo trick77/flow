@@ -436,8 +436,8 @@ func (s SQL) MarkReported(ctx context.Context, id string, seq int64) error {
 // AddRequest implements Store.
 func (s SQL) AddRequest(ctx context.Context, r Request) (bool, error) {
 	now := store.Format(time.Now())
-	n, err := s.requests(ctx, `INSERT OR IGNORE INTO session_requests (id, from_session, to_session, created_at,
-		updated_at) VALUES (?, ?, ?, ?, ?)`, r.ID, r.FromSession, r.ToSession, now, now)
+	n, err := s.requests(ctx, `INSERT OR IGNORE INTO session_requests (id, from_session, to_session, started_seq,
+		created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`, r.ID, r.FromSession, r.ToSession, r.StartedSeq, now, now)
 	return n > 0, err
 }
 
@@ -462,9 +462,16 @@ func (s SQL) RequestsSince(ctx context.Context, from string, since time.Time) (i
 }
 
 // StartRequest implements Store.
-func (s SQL) StartRequest(ctx context.Context, id string) error {
-	_, err := s.requests(ctx, `UPDATE session_requests SET state = 'started', updated_at = ?
-		WHERE id = ? AND state = 'sent'`, store.Format(time.Now()), id)
+func (s SQL) StartRequest(ctx context.Context, id string, seq int64) error {
+	_, err := s.requests(ctx, `UPDATE session_requests SET state = 'started', started_seq = ?, updated_at = ?
+		WHERE id = ? AND state = 'sent'`, seq, store.Format(time.Now()), id)
+	return err
+}
+
+// TouchRequest implements Store.
+func (s SQL) TouchRequest(ctx context.Context, id string, now time.Time) error {
+	_, err := s.requests(ctx, `UPDATE session_requests SET updated_at = ? WHERE id = ? AND state IN ('sent', 'started')`,
+		store.Format(now), id)
 	return err
 }
 
@@ -498,12 +505,12 @@ func (s SQL) StaleRequests(ctx context.Context, before time.Time) ([]Request, er
 		store.Format(before))
 }
 
-const requestCols = `id, from_session, to_session, state, outcome, reply, created_at, updated_at`
+const requestCols = `id, from_session, to_session, state, started_seq, outcome, reply, created_at, updated_at`
 
 func scanRequest(sc interface{ Scan(...any) error }) (Request, error) {
 	var r Request
 	var created, updated string
-	err := sc.Scan(&r.ID, &r.FromSession, &r.ToSession, &r.State, &r.Outcome, &r.Reply, &created, &updated)
+	err := sc.Scan(&r.ID, &r.FromSession, &r.ToSession, &r.State, &r.StartedSeq, &r.Outcome, &r.Reply, &created, &updated)
 	r.CreatedAt, r.UpdatedAt = store.Parse(created), store.Parse(updated)
 	return r, err
 }

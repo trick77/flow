@@ -705,6 +705,7 @@ Go types:
 | `from_session` | TEXT | no |  |  |
 | `to_session` | TEXT | no |  |  |
 | `state` | TEXT | no | `'sent'` |  |
+| `started_seq` | INTEGER | no | `0` |  |
 | `outcome` | TEXT | no | `''` |  |
 | `reply` | TEXT | no | `''` |  |
 | `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
@@ -712,7 +713,6 @@ Go types:
 
 Foreign keys:
 
-- `to_session` → `sessions` (`id`), on delete CASCADE
 - `from_session` → `sessions` (`id`), on delete CASCADE
 
 Indexes:
@@ -1191,8 +1191,9 @@ erDiagram
     session_requests {
         TEXT id PK
         TEXT from_session FK
-        TEXT to_session FK
+        TEXT to_session
         TEXT state
+        INTEGER started_seq
         TEXT outcome
         TEXT reply
         TEXT created_at
@@ -1264,7 +1265,6 @@ erDiagram
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"
-    session_requests }o--|| sessions : "to_session"
     session_requests }o--|| sessions : "from_session"
     session_worktrees }o--|| project_repos : "repo_id"
     session_worktrees }o--|| sessions : "session_id"

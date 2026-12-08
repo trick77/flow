@@ -450,7 +450,7 @@ func TestSession_stalledHost(t *testing.T) {
 	if err != nil || time.Since(t0) > 10*time.Second {
 		t.Fatalf("session with a stalled host: %v after %s", err, time.Since(t0))
 	}
-	if st.ID != id || st.Unit != flowdproto.UnitActive || st.Status != event.SessionStatusIdle {
+	if st.ID != id || st.Unit != flowdproto.UnitActive || st.Hello || st.Status != event.SessionStatusIdle {
 		t.Errorf("stalled host reported as %+v", st)
 	}
 }
@@ -495,7 +495,7 @@ func TestSession_peerMessages(t *testing.T) {
 		}()
 		s := New(Options{Root: r.root, Units: r.units, Log: slog.New(slog.DiscardHandler)})
 		st, err := s.Session(t.Context(), c.id)
-		if err != nil || st.Unit != flowdproto.UnitActive || st.LastSeq != 7 || st.PeerMessages != c.want {
+		if err != nil || st.Unit != flowdproto.UnitActive || !st.Hello || st.LastSeq != 7 || st.PeerMessages != c.want {
 			t.Errorf("%s: %+v %v", c.id, st, err)
 		}
 	}
