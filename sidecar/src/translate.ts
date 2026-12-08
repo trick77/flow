@@ -153,17 +153,15 @@ function interruptMarker(raw: unknown): boolean {
 }
 
 // passthroughDisplay says how a passed-through message shows: no row for the
-// CLI's bookkeeping (a queued command's lifecycle, a rate limit check that
-// passed, the interrupt marker), the thinking indicator for the live thinking
-// estimate, the generic row for everything else. Nothing unknown is hidden.
+// CLI's bookkeeping (a queued command's lifecycle, the interrupt marker, a
+// rate limit check whatever its status: one comes per API response, and a
+// refusal or a warning is a notice), the thinking indicator for the live
+// thinking estimate, the generic row for every other message.
 function passthroughDisplay(name: string, raw: unknown): PassthroughDisplay {
   switch (name) {
     case "command_lifecycle":
-      return "hidden";
     case "rate_limit_event":
-      return obj(obj(raw)?.rate_limit_info)?.status === "allowed"
-        ? "hidden"
-        : "row";
+      return "hidden";
     case "user":
       return interruptMarker(raw) ? "hidden" : "row";
     case "system/thinking_tokens":

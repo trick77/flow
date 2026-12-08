@@ -3001,8 +3001,15 @@ describe("how a passed-through message shows", () => {
     expect(limit("allowed")).toEqual(hidden);
     expect(limit("allowed_warning")).toEqual([["notice", undefined]]);
     expect(limit("rejected")).toEqual([["notice", undefined]]);
-    // A status Flow does not know.
-    expect(limit("brand_new")).toEqual(row);
+    // A status Flow does not know, and an event over the cap.
+    expect(limit("brand_new")).toEqual(hidden);
+    expect(
+      shown({
+        ...base,
+        type: "rate_limit_event",
+        rate_limit_info: { status: "allowed", extra: "x".repeat(CAP) },
+      }),
+    ).toEqual(hidden);
   });
 
   it("hides a user message that is only the interrupt marker", () => {

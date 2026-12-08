@@ -135,4 +135,6 @@ func (t providerTable) modelEfforts(p apitypes.Provider, model string) []apitype
 }
 
 // SyncsConfig reports whether the owner's config is synced before a host of the provider starts.
-func SyncsConfig(provider string) bool { return providerSpecs[apitypes.Provider(provider)].SyncsConfig }
+func (s *Service) SyncsConfig(provider string) bool {
+	return s.providers()[apitypes.Provider(provider)].SyncsConfig
+}

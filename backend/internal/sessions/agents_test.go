@@ -253,8 +253,23 @@ func TestProviderSpecs(t *testing.T) {
 			t.Errorf("%s names no provider", m.ID)
 		}
 	}
-	if !SyncsConfig("claude") || SyncsConfig("opencode") || SyncsConfig("nope") {
+	svc := &Service{}
+	if !svc.SyncsConfig("claude") || svc.SyncsConfig("opencode") || svc.SyncsConfig("nope") {
 		t.Error("the config syncs before a Claude host, and no other")
+	}
+	svc.providerTable = providerTable{apitypes.ProviderOpencode: {SyncsConfig: true}}
+	if svc.SyncsConfig("claude") || !svc.SyncsConfig("opencode") {
+		t.Error("the service's own table does not count")
+	}
+}
+
+// A provider without models lists none, as an empty list: the contract's models is never null.
+func TestListAgents_noModels(t *testing.T) {
+	w := httptest.NewRecorder()
+	(&API{Service: &Service{providerTable: providerTable{apitypes.ProviderOpencode: {}}}}).
+		ListAgents(w, httptest.NewRequest("GET", "/api/agents", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"models":[]`) {
+		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
 
