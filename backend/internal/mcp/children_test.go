@@ -175,6 +175,14 @@ func TestListSessions_all(t *testing.T) {
 		`c4 "D" status=idle mode=ask project="p2"`)
 }
 
+func TestOneLine(t *testing.T) {
+	for in, want := range map[string]string{"a\r\nb": "a b", "a\rb": "a b", "a\n\n  b\n": "a b", "": ""} {
+		if got := oneLine(in); got != want {
+			t.Errorf("oneLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // An open turn shows its task first, waiting for the owner too.
 func TestListSessions_about(t *testing.T) {
 	for _, c := range []struct {

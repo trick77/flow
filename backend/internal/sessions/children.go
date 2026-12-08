@@ -280,7 +280,7 @@ func (s *Service) controlChild(ctx context.Context, caller Session, r flowdproto
 		if err != nil {
 			return nil, err
 		}
-		return s.peerInfo(ctx, target, s.worktreesOnce(ctx, target), map[string]string{})
+		return s.peerInfo(ctx, target, s.worktreesOnce(ctx, target), newNameCache())
 	default: // ControlChildList
 		var in flowdproto.ChildList
 		if err := decodeData(r.Data, &in); err != nil {
@@ -303,19 +303,16 @@ func (s *Service) listStarted(ctx context.Context, caller Session, query string)
 		return nil, err
 	}
 	out := []flowdproto.ChildInfo{}
-	projectNames := map[string]string{}
+	names := newNameCache()
 	for _, se := range list {
-		wts := s.worktreesOnce(ctx, se)
-		if ok, err := s.peerMatches(ctx, se, wts, projectNames, query); err != nil {
-			return nil, err
-		} else if !ok {
-			continue
-		}
-		info, err := s.infoOf(ctx, se, wts)
+		info, ok, err := s.listed(ctx, se, names, query)
 		if err != nil {
 			return nil, err
 		}
-		info.Task, info.Recap = se.TurnPrompt, apitypes.CutBytes(se.Recap, listRecapMax)
+		if !ok {
+			continue
+		}
+		info.Project = ""
 		out = append(out, info)
 	}
 	return out, nil
@@ -329,7 +326,7 @@ func (s *Service) listAll(ctx context.Context, caller Session, query string) ([]
 		return nil, err
 	}
 	out := []flowdproto.ChildInfo{}
-	projectNames := map[string]string{}
+	names := newNameCache()
 	for _, se := range list {
 		if len(out) == flowdproto.ListAllMax {
 			break
@@ -337,21 +334,46 @@ func (s *Service) listAll(ctx context.Context, caller Session, query string) ([]
 		if se.ID == caller.ID {
 			continue
 		}
-		wts := s.worktreesOnce(ctx, se)
-		if ok, err := s.peerMatches(ctx, se, wts, projectNames, query); err != nil {
-			return nil, err
-		} else if !ok {
-			continue
-		}
-		info, err := s.peerInfo(ctx, se, wts, projectNames)
+		info, ok, err := s.listed(ctx, se, names, query)
 		if err != nil {
 			return nil, err
 		}
-		info.LastText = ""
-		info.Recap = apitypes.CutBytes(info.Recap, listRecapMax)
-		out = append(out, info)
+		if ok {
+			out = append(out, info)
+		}
 	}
 	return out, nil
+}
+
+// listed is what a list tells of the session: peerInfo without its last text, its recap cut, and left out when the
+// last turn ended after it. ok is false when query does not match, or the session's project or repository is gone
+// (deleted since the list was read).
+func (s *Service) listed(ctx context.Context, se Session, names nameCache, query string) (info flowdproto.ChildInfo,
+	ok bool, err error) {
+	wts := s.worktreesOnce(ctx, se)
+	ok, err = s.peerMatches(ctx, se, wts, names, query)
+	if ok && err == nil {
+		info, err = s.peerInfo(ctx, se, wts, names)
+	}
+	if errors.Is(err, projects.ErrNotFound) {
+		return flowdproto.ChildInfo{}, false, nil
+	}
+	if err != nil || !ok {
+		return flowdproto.ChildInfo{}, false, err
+	}
+	info.LastText = ""
+	info.Recap = apitypes.CutBytes(info.Recap, listRecapMax)
+	if se.RecapSeq < se.TurnEndSeq {
+		info.Recap = ""
+	}
+	return info, true, nil
+}
+
+// nameCache holds the names one request has read so far, by project and repository id.
+type nameCache struct{ projects, repos map[string]string }
+
+func newNameCache() nameCache {
+	return nameCache{projects: map[string]string{}, repos: map[string]string{}}
 }
 
 // worktreesOnce reads the worktrees the session works in at its first call, its parent's for one that works in those;
@@ -363,13 +385,13 @@ func (s *Service) worktreesOnce(ctx context.Context, se Session) func() ([]Workt
 // peerMatches reports whether query is in the session's texts, branches, pull request titles, project or repository
 // names, whatever the case; an empty one always is. What is not on the row is read only when the row does not match.
 func (s *Service) peerMatches(ctx context.Context, se Session, worktrees func() ([]Worktree, error),
-	projectNames map[string]string, query string) (bool, error) {
+	names nameCache, query string) (bool, error) {
 	query = strings.ToLower(query)
 	matches := func(t string) bool { return strings.Contains(strings.ToLower(t), query) }
 	if slices.ContainsFunc([]string{se.Title, se.Recap, se.TurnPrompt, se.Branch}, matches) {
 		return true, nil
 	}
-	project, err := s.projectName(ctx, se.ProjectID, projectNames)
+	project, err := s.projectName(ctx, se.ProjectID, names)
 	if err != nil {
 		return false, err
 	}
@@ -377,7 +399,7 @@ func (s *Service) peerMatches(ctx context.Context, se Session, worktrees func() 
 	if err != nil {
 		return false, err
 	}
-	repos, err := s.repoNames(ctx, wts)
+	repos, err := s.repoNames(ctx, wts, names)
 	if err != nil {
 		return false, err
 	}
@@ -441,17 +463,17 @@ func (s *Service) childTarget(ctx context.Context, caller Session, id string) (S
 
 // childInfo is what a parent is told of a session it started.
 func (s *Service) childInfo(ctx context.Context, se Session) (flowdproto.ChildInfo, error) {
-	return s.infoOf(ctx, se, s.worktreesOnce(ctx, se))
+	return s.infoOf(ctx, se, s.worktreesOnce(ctx, se), newNameCache())
 }
 
 // infoOf is childInfo with the session's worktrees (worktreesOnce).
-func (s *Service) infoOf(ctx context.Context, se Session, worktrees func() ([]Worktree, error)) (flowdproto.ChildInfo,
-	error) {
+func (s *Service) infoOf(ctx context.Context, se Session, worktrees func() ([]Worktree, error), names nameCache) (
+	flowdproto.ChildInfo, error) {
 	wts, err := worktrees()
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	repos, err := s.repoNames(ctx, wts)
+	repos, err := s.repoNames(ctx, wts, names)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
@@ -461,12 +483,12 @@ func (s *Service) infoOf(ctx context.Context, se Session, worktrees func() ([]Wo
 
 // peerInfo is what any session is told of another: infoOf plus its project, task and recap.
 func (s *Service) peerInfo(ctx context.Context, se Session, worktrees func() ([]Worktree, error),
-	projectNames map[string]string) (flowdproto.ChildInfo, error) {
-	info, err := s.infoOf(ctx, se, worktrees)
+	names nameCache) (flowdproto.ChildInfo, error) {
+	info, err := s.infoOf(ctx, se, worktrees, names)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	project, err := s.projectName(ctx, se.ProjectID, projectNames)
+	project, err := s.projectName(ctx, se.ProjectID, names)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
@@ -474,28 +496,33 @@ func (s *Service) peerInfo(ctx context.Context, se Session, worktrees func() ([]
 	return info, nil
 }
 
-// projectName is a project's name; read holds those read so far, by id.
-func (s *Service) projectName(ctx context.Context, id string, read map[string]string) (string, error) {
-	if name, ok := read[id]; ok {
+// projectName is a project's name, read once per names.
+func (s *Service) projectName(ctx context.Context, id string, names nameCache) (string, error) {
+	if name, ok := names.projects[id]; ok {
 		return name, nil
 	}
 	p, err := s.Projects.Get(ctx, id)
 	if err != nil {
 		return "", err
 	}
-	read[id] = p.Name
+	names.projects[id] = p.Name
 	return p.Name, nil
 }
 
-// repoNames are the full names of the worktrees' repositories, in their order.
-func (s *Service) repoNames(ctx context.Context, wts []Worktree) ([]string, error) {
+// repoNames are the full names of the worktrees' repositories, in their order, each read once per names.
+func (s *Service) repoNames(ctx context.Context, wts []Worktree, names nameCache) ([]string, error) {
 	out := []string{}
 	for _, w := range wts {
-		r, err := s.Projects.Repo(ctx, w.RepoID)
-		if err != nil {
-			return nil, err
+		name, ok := names.repos[w.RepoID]
+		if !ok {
+			r, err := s.Projects.Repo(ctx, w.RepoID)
+			if err != nil {
+				return nil, err
+			}
+			name = r.FullName
+			names.repos[w.RepoID] = name
 		}
-		out = append(out, r.FullName)
+		out = append(out, name)
 	}
 	return out, nil
 }
@@ -1072,13 +1099,13 @@ func (s *Service) childLook(ctx context.Context, ids []string, last map[string]f
 		if err != nil {
 			return nil, 0, nil, err
 		}
-		last[id] = info
 		if childReady(se, now, quiet) {
 			ready++
 			seqs[id] = se.StatusSeq
-		} else if se.Status == string(event.SessionStatusWorking) {
+		} else if se.Status == string(event.SessionStatusWorking) || se.Status == string(event.SessionStatusQueued) {
 			info.LastText = "" // the open turn's text so far is no result
 		}
+		last[id] = info
 		out = append(out, info)
 	}
 	return out, ready, seqs, nil

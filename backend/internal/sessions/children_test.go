@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -347,7 +348,7 @@ func TestChildList_allMax(t *testing.T) {
 		}
 	}
 	got := infos(t, ask(t, r, "l1", par, flowdproto.ControlChildList, flowdproto.ChildList{Scope: "all"}))
-	if len(got) != 30 {
+	if len(got) != flowdproto.ListAllMax {
 		t.Errorf("%d sessions", len(got))
 	}
 }
@@ -370,6 +371,102 @@ func TestChildList_startedQuery(t *testing.T) {
 			flowdproto.ChildList{Scope: scope, Query: "no such text"})
 		if rep.Error != "" || string(rep.Data) != "[]" {
 			t.Errorf("%q, no match: %s %s", scope, rep.Error, rep.Data)
+		}
+	}
+}
+
+// A list tells a recap only when it covers the last turn; a status tells it either way.
+func TestChildList_staleRecap(t *testing.T) {
+	r, par, _ := waitRig(t, true, "c1")
+	for i, tc := range []struct {
+		recapSeq, turnEndSeq int64
+		want                 string
+	}{{4, 5, ""}, {5, 5, "Recap."}, {6, 5, "Recap."}} {
+		if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET status = 'done', recap = 'Recap.',
+			turn_prompt = 'Do it', recap_seq = ?, turn_end_seq = ? WHERE id = 'c1'`, tc.recapSeq, tc.turnEndSeq); err != nil {
+			t.Fatal(err)
+		}
+		for _, scope := range []string{"started", "all"} {
+			list := infos(t, ask(t, r, fmt.Sprintf("l%d-%s", i, scope), par, flowdproto.ControlChildList,
+				flowdproto.ChildList{Scope: scope}))
+			if len(list) != 1 || list[0].Task != "Do it" || list[0].Recap != tc.want {
+				t.Errorf("%s, %+v: %+v", scope, tc, list)
+			}
+		}
+		st := info(t, ask(t, r, fmt.Sprintf("s%d", i), par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: "c1"}))
+		if st.Task != "Do it" || st.Recap != "Recap." {
+			t.Errorf("status, %+v: %+v", tc, st)
+		}
+	}
+}
+
+// failingProjects answers getErr for project p2 and repoErr for repository r2 when set, and counts the reads of
+// repositories.
+type failingProjects struct {
+	projects.Store
+	getErr, repoErr error
+	repos           map[string]int
+}
+
+func (f failingProjects) Get(ctx context.Context, id string) (projects.Project, error) {
+	if id == "p2" && f.getErr != nil {
+		return projects.Project{}, f.getErr
+	}
+	return f.Store.Get(ctx, id)
+}
+
+func (f failingProjects) Repo(ctx context.Context, id string) (projects.Repo, error) {
+	f.repos[id]++
+	if id == "r2" && f.repoErr != nil {
+		return projects.Repo{}, f.repoErr
+	}
+	return f.Store.Repo(ctx, id)
+}
+
+// A session whose project or repository is gone is left out of a list, with and without a query; any other failure
+// fails it.
+func TestChildList_gone(t *testing.T) {
+	r, par := peersRig(t)
+	caller := row(t, r, par)
+	gone, broken := fmt.Errorf("%w: gone", projects.ErrNotFound), errors.New("database locked")
+	for _, tc := range []struct {
+		getErr, repoErr error
+		query           string
+		want            []string
+		err             error
+	}{
+		{gone, nil, "", []string{"here"}, nil},
+		{gone, nil, "trick77", []string{"here"}, nil},
+		{nil, gone, "", []string{"there"}, nil},
+		{nil, gone, "other", []string{"there"}, nil},
+		{broken, nil, "", nil, broken},
+		{nil, broken, "other", nil, broken},
+	} {
+		svc := &Service{Store: r.svc.Store, Projects: failingProjects{Store: r.svc.Projects, getErr: tc.getErr,
+			repoErr: tc.repoErr, repos: map[string]int{}}}
+		list, err := svc.listAll(t.Context(), caller, tc.query)
+		var got []string
+		for _, c := range list {
+			got = append(got, c.Session)
+		}
+		if !slices.Equal(got, tc.want) || !errors.Is(err, tc.err) {
+			t.Errorf("%+v: %v %v", tc, got, err)
+		}
+	}
+}
+
+// A list reads each repository once, however many sessions have it.
+func TestChildList_repoReads(t *testing.T) {
+	r, par := peersRig(t)
+	if err := r.svc.Store.Create(t.Context(), Session{ID: "here2", ProjectID: "p1", Name: "here2", Provider: "claude",
+		Model: "m", Mode: "auto"}, []Worktree{{ID: "w2", SessionID: "here2", RepoID: "r2", Branch: "b", Path: "/y"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"", "trick77/ship"} {
+		ps := failingProjects{Store: r.svc.Projects, repos: map[string]int{}}
+		list, err := (&Service{Store: r.svc.Store, Projects: ps}).listAll(t.Context(), row(t, r, par), query)
+		if err != nil || len(list) < 2 || ps.repos["r2"] != 1 {
+			t.Errorf("%q: %d sessions, reads %v, %v", query, len(list), ps.repos, err)
 		}
 	}
 }
@@ -599,7 +696,7 @@ func TestChildSend(t *testing.T) {
 		Text: "more"}), apitypes.ErrorCodeSessionArchived)
 }
 
-// status and list tell a finished turn's last text; a list of none is an empty array.
+// status tells a finished turn's last text, list does not; a list of none is an empty array.
 func TestChildStatusAndList(t *testing.T) {
 	r, par := childRig(t, parentAuto)
 	rep := ask(t, r, "l0", par, flowdproto.ControlChildList, struct{}{})
@@ -616,7 +713,7 @@ func TestChildStatusAndList(t *testing.T) {
 		t.Errorf("status %+v", got)
 	}
 	list := infos(t, ask(t, r, "l1", par, flowdproto.ControlChildList, struct{}{}))
-	if len(list) != 1 || list[0].Session != child.ID || list[0].LastText != "You said: hello" {
+	if len(list) != 1 || list[0].Session != child.ID || list[0].LastText != "" {
 		t.Errorf("list %+v", list)
 	}
 }
@@ -771,19 +868,42 @@ func TestChildWait_noOpenTurnText(t *testing.T) {
 		`UPDATE sessions SET last_text = 'so far' WHERE id = 'c1'`); err != nil {
 		t.Fatal(err)
 	}
-	got := infos(t, ask(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"},
-		TimeoutSeconds: 1}))
-	if !slices.Equal(statuses(got), []string{"c1=working"}) || got[0].LastText != "" {
-		t.Errorf("wait %+v", got)
+	for _, status := range []string{"working", "queued"} {
+		setStatus(t, r, "c1", status, true)
+		got := infos(t, ask(t, r, "w-"+status, par, flowdproto.ControlChildWait,
+			flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 1}))
+		if !slices.Equal(statuses(got), []string{"c1=" + status}) || got[0].LastText != "" {
+			t.Errorf("wait %+v", got)
+		}
 	}
 	st := info(t, ask(t, r, "s1", par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: "c1"}))
 	if st.LastText != "so far" {
 		t.Errorf("status %+v", st)
 	}
 	setStatus(t, r, "c1", "failed", true)
-	got = infos(t, ask(t, r, "w2", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"}}))
+	got := infos(t, ask(t, r, "w2", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"}}))
 	if len(got) != 1 || got[0].LastText != "so far" {
 		t.Errorf("wait on a failed one %+v", got)
+	}
+}
+
+// A session deleted while a wait saw it working is answered as last seen, without the open turn's text.
+func TestChildWait_deleted(t *testing.T) {
+	r, _, _ := waitRig(t, true, "c1")
+	db := r.svc.Store.(SQL).DB
+	if _, err := db.ExecContext(t.Context(), `UPDATE sessions SET last_text = 'so far' WHERE id = 'c1'`); err != nil {
+		t.Fatal(err)
+	}
+	last := map[string]flowdproto.ChildInfo{}
+	if _, ready, _, err := r.svc.childLook(t.Context(), []string{"c1"}, last); err != nil || ready != 0 {
+		t.Fatalf("first look: ready %d, %v", ready, err)
+	}
+	if _, err := db.ExecContext(t.Context(), `DELETE FROM sessions WHERE id = 'c1'`); err != nil {
+		t.Fatal(err)
+	}
+	got, ready, _, err := r.svc.childLook(t.Context(), []string{"c1"}, last)
+	if err != nil || ready != 1 || !slices.Equal(statuses(got), []string{"c1=working"}) || got[0].LastText != "" {
+		t.Errorf("after the delete: %+v, ready %d, %v", got, ready, err)
 	}
 }
 

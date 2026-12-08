@@ -943,7 +943,7 @@ write the address there.
 
 - **Decision.** Tools on the same server: `create_session`, `send_message`, `get_status`, `list_sessions`,
   `wait_for_sessions` (default 120 s, at most 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is
-  Flow's; a timeout is a normal answer, the sessions go on, and one not ready yet is answered without text). They relay through flowd as control requests, one per
+  Flow's; a timeout is a normal answer, the sessions go on, and one still working or queued is answered without its open turn's text). They relay through flowd as control requests, one per
   call, since Flow decides them; the server keeps no state of its own about started sessions. No tool answers a
   started session's requests or changes modes. Reading (`list_sessions`, `get_status`) reaches every session of every
   project and never wakes one: Flow answers from its own rows. `list_sessions` lists the caller's started sessions,
