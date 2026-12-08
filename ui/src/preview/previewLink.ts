@@ -1,10 +1,10 @@
-// Preview addresses: flow-<short>-<port>.<domain>[:port], short the session's
-// short id, port 0 the files of the session's directory
+// Preview addresses: preview-<short>-<port>.<domain>[:port], short the
+// session's short id, port 0 the files of the session's directory
 // (backend/internal/preview).
 
 const SHORT_LEN = 12;
 const HEX = /^[0-9a-f]+$/;
-const LABEL = /^flow-([0-9a-f]{12})-(0|[1-9]\d{0,4})$/;
+const LABEL = /^preview-([0-9a-f]{12})-(0|[1-9]\d{0,4})$/;
 
 // shortId is a session's short id, the last 12 hex digits of its id (a
 // UUIDv7's random last group); "" for an id that does not end in them.
@@ -15,7 +15,7 @@ export function shortId(sessionId: string): string {
   return HEX.test(tail) ? tail : "";
 }
 
-// parseLabel reads a preview host's first label, flow-<short>-<port>.
+// parseLabel reads a preview host's first label, preview-<short>-<port>.
 export function parseLabel(
   label: string,
 ): { short: string; port: number } | null {

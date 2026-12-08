@@ -54,7 +54,7 @@ describe("Timeline", () => {
             "assistant.text",
             {
               blockId: "b1",
-              text: "Dev server: https://flow-0123456789ab-5173.example.com/",
+              text: "Dev server: https://preview-0123456789ab-5173.example.com/",
             },
             { seq: 1 },
           ),

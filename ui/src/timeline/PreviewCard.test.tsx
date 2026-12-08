@@ -9,7 +9,8 @@ import { PreviewCard } from "./PreviewCard";
 
 const en = resources.en.timeline;
 const ID = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab";
-const host = (port: number) => `https://flow-0123456789ab-${port}.example.com`;
+const host = (port: number) =>
+  `https://preview-0123456789ab-${port}.example.com`;
 
 function serve(items: Preview[]) {
   const calls: string[] = [];

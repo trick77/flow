@@ -3511,7 +3511,7 @@ describe("foldEvents with the owner's shell commands", () => {
 
 describe("preview cards from the agent's text", () => {
   const S = "0123456789ab";
-  const host = (port: number) => `https://flow-${S}-${port}.example.com`;
+  const host = (port: number) => `https://preview-${S}-${port}.example.com`;
   const fold = (...texts: string[]) =>
     foldRaw(
       texts.map((text, i) =>
@@ -3523,7 +3523,7 @@ describe("preview cards from the agent's text", () => {
     const folded = withPreviews(
       fold(
         `Running at ${host(5173)}/. Files:\n\n\`\`\`\n${host(0)}/web/docs/a.html\n${host(0)}/web/b%20c.html?x=1\n${host(0)}/web/docs/a.html\n\`\`\`\nAgain ${host(5173)}/x and ${host(5173)}/x`,
-        "Nothing here: https://flow-ffffffffffff-3000.example.com/",
+        "Nothing here: https://preview-ffffffffffff-3000.example.com/",
       ),
       S,
     );

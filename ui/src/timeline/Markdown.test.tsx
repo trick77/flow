@@ -150,7 +150,7 @@ describe("Markdown", () => {
 describe("Markdown addresses", () => {
   const ID = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab";
   const host = (port: number) =>
-    `https://flow-0123456789ab-${port}.example.com`;
+    `https://preview-0123456789ab-${port}.example.com`;
 
   afterEach(() => {
     vi.unstubAllGlobals();
