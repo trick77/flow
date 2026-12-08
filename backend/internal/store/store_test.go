@@ -346,6 +346,63 @@ func TestMigration0032_backfillsPromptTokens(t *testing.T) {
 	}
 }
 
+// 0044 drops the two payer columns and keeps the rows' cost and token values.
+func TestMigration0044_dropsPayerColumns(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0044")
+	for _, q := range []string{
+		`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`,
+		`INSERT INTO sessions (id, project_id, name, provider, model, mode, branch)
+			VALUES ('s1', 'p1', 'demo', 'claude', 'm', 'ask', 'b')`,
+		`INSERT INTO metering_turns (id, session_id, project_id, seq, provider, credential_mode, started_at, ended_at,
+			duration_ms, outcome, input_tokens, cost_usd, api_equivalent_usd) VALUES
+			('t1', 's1', 'p1', 1, 'claude', 'subscription_token', '2026-12-01T10:00:00Z', '2026-12-01T10:01:00Z',
+			60000, 'completed', 100, 0.5, 1.5)`,
+		`INSERT INTO metering_turn_models (id, session_id, project_id, seq, provider, model, credential_mode,
+			input_tokens, cost_usd, api_equivalent_usd, ended_at) VALUES
+			('m1', 's1', 'p1', 1, 'claude', 'opus', 'subscription_token', 100, 0.5, 1.5, '2026-12-01T10:01:00Z')`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var in int64
+	var cost float64
+	if err := db.QueryRowContext(t.Context(), `SELECT input_tokens, cost_usd FROM metering_turns WHERE id = 't1'`).
+		Scan(&in, &cost); err != nil || in != 100 || cost != 0.5 {
+		t.Errorf("turn after 0044: %d tokens, cost %v, %v", in, cost, err)
+	}
+	if err := db.QueryRowContext(t.Context(), `SELECT input_tokens, cost_usd FROM metering_turn_models WHERE id = 'm1'`).
+		Scan(&in, &cost); err != nil || in != 100 || cost != 0.5 {
+		t.Errorf("model after 0044: %d tokens, cost %v, %v", in, cost, err)
+	}
+	for _, table := range []string{"metering_turns", "metering_turn_models"} {
+		rows, err := db.QueryContext(t.Context(), `SELECT name FROM pragma_table_info(?)`, table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Fatal(err)
+			}
+			if name == "credential_mode" || name == "api_equivalent_usd" {
+				t.Errorf("%s still has %s", table, name)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		_ = rows.Close()
+	}
+}
+
 // A database from before 0021 without a per-project sandbox passes: 0021 moves the empty table aside, 0027 drops it.
 func TestOpen_pre0021WithoutSandboxes(t *testing.T) {
 	path := open(t)

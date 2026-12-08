@@ -2860,7 +2860,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 	tools map[string]toolInfo, ns *noteState) {
 	last := se.LastSeq
 	ms := metering.Session{ID: se.ID, ProjectID: se.ProjectID, ParentID: se.ParentID, Provider: se.Provider,
-		ClaudeAuth: se.ClaudeAuth, Model: se.Model, Effort: rowEffort(se)}
+		Model: se.Model, Effort: rowEffort(se)}
 	// status follows the mirrored status events (se is read once per pass).
 	status := se.Status
 	mode := se.Mode // likewise
