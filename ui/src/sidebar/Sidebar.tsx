@@ -20,6 +20,7 @@ import type {
   SidebarGrouping,
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
+import { Roll } from "../Roll";
 import { AgentPill } from "../shell/AgentPill";
 import { shortBranch } from "../shell/branch";
 import { ProjectBadge } from "../shell/ProjectBadge";
@@ -746,45 +747,47 @@ function IdleProjects({
         open={open}
         onToggle={onToggle}
       />
-      {open && (
-        <>
-          <ul className="sb-plist">
-            {shown.map((p) => (
-              <li key={p.id}>
-                {onAdd ? (
-                  <button
-                    type="button"
-                    className="sb-prow"
-                    aria-label={t("newSessionIn", { project: p.name })}
-                    title={t("newSessionIn", { project: p.name })}
-                    onClick={() => onAdd(p.id)}
-                  >
-                    <ProjectBadge project={p} />
-                    <span className="nm">{p.name}</span>
-                  </button>
-                ) : (
-                  <div className="sb-prow">
-                    <ProjectBadge project={p} />
-                    <span className="nm">{p.name}</span>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-          {hidden > 0 && (
-            <button
-              type="button"
-              className="sb-more"
-              aria-expanded={expanded}
-              onClick={onExpand}
-            >
-              {expanded
-                ? t("showLess")
-                : t("showMore", { count: hidden, n: formatNumber(hidden) })}
-            </button>
-          )}
-        </>
-      )}
+      <Roll open={open}>
+        {() => (
+          <>
+            <ul className="sb-plist">
+              {shown.map((p) => (
+                <li key={p.id}>
+                  {onAdd ? (
+                    <button
+                      type="button"
+                      className="sb-prow"
+                      aria-label={t("newSessionIn", { project: p.name })}
+                      title={t("newSessionIn", { project: p.name })}
+                      onClick={() => onAdd(p.id)}
+                    >
+                      <ProjectBadge project={p} />
+                      <span className="nm">{p.name}</span>
+                    </button>
+                  ) : (
+                    <div className="sb-prow">
+                      <ProjectBadge project={p} />
+                      <span className="nm">{p.name}</span>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {hidden > 0 && (
+              <button
+                type="button"
+                className="sb-more"
+                aria-expanded={expanded}
+                onClick={onExpand}
+              >
+                {expanded
+                  ? t("showLess")
+                  : t("showMore", { count: hidden, n: formatNumber(hidden) })}
+              </button>
+            )}
+          </>
+        )}
+      </Roll>
     </section>
   );
 }
@@ -911,6 +914,9 @@ function RailList({
 // not Tab: they are not the drawer's first or last stop.
 const FOCUSABLE =
   'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+// Rows of a fold rolling up are inert: no focus target for the drawer's Tab
+// trap or the refocus after a row action.
+const focusable = (el: HTMLElement) => el.closest(".roll[inert]") === null;
 
 // Sidebar: the wordmark with the search and collapse buttons, New session,
 // the grouping and the sessions in their sections; the account at the foot.
@@ -1058,7 +1064,9 @@ export function Sidebar({
       return;
     }
     if (e.key !== "Tab") return;
-    const items = [...aside.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+    const items = [
+      ...aside.current.querySelectorAll<HTMLElement>(FOCUSABLE),
+    ].filter(focusable);
     if (items.length === 0) return;
     const first = items[0];
     const last = items[items.length - 1];
@@ -1177,11 +1185,12 @@ export function Sidebar({
     id: string;
     before: { el: HTMLElement; text: string | null } | null;
   } | null>(null);
-  const rowButtons = () => [
-    ...(aside.current?.querySelectorAll<HTMLElement>(
-      "nav.sb-list .srow-wrap > .srow",
-    ) ?? []),
-  ];
+  const rowButtons = () =>
+    [
+      ...(aside.current?.querySelectorAll<HTMLElement>(
+        "nav.sb-list .srow-wrap > .srow",
+      ) ?? []),
+    ].filter(focusable);
   const acted = (id: string) => {
     const at = rowButtons().findIndex(
       (b) => (b.parentElement as HTMLElement).dataset.session === id,
@@ -1360,7 +1369,7 @@ export function Sidebar({
         open={open}
         onToggle={() => folds.toggle("settled", true)}
       />,
-      open ? rows("settled", settled) : null,
+      <Roll open={open}>{() => rows("settled", settled)}</Roll>,
     );
   };
 
@@ -1433,7 +1442,7 @@ export function Sidebar({
                 onToggle={() => folds.toggle(key)}
                 onAdd={startNew}
               />,
-              open ? rows(key, g.sessions, true) : null,
+              <Roll open={open}>{() => rows(key, g.sessions, true)}</Roll>,
             );
           })}
           {idle.length > 0 && (
@@ -1470,11 +1479,15 @@ export function Sidebar({
               open={open}
               onToggle={() => folds.toggle(key)}
             />,
-            !open ? null : list.length === 0 ? (
-              <p className="sb-empty">{t("empty")}</p>
-            ) : (
-              rows(key, list)
-            ),
+            <Roll open={open}>
+              {() =>
+                list.length === 0 ? (
+                  <p className="sb-empty">{t("empty")}</p>
+                ) : (
+                  rows(key, list)
+                )
+              }
+            </Roll>,
           );
         })}
         {settledSection(layout.settled)}
