@@ -205,7 +205,8 @@ func (t *turn) resyncTool(p Part) []event.EventDraft {
 	if status == event.ToolStatusOk {
 		text, exit = outputText(p.State.Content), p.State.Exit
 	}
-	drafts = append(drafts, t.finishedDraft(p.ID, tool, status, exit, text, p.CompletedMs))
+	drafts = append(drafts, t.finishedDraft(p.ID, tool, status, exit, factsOf(tool.name, p.State.Metadata), text,
+		p.CompletedMs))
 	t.finish(p.ID)
 	return drafts
 }

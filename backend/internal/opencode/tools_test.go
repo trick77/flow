@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/trick77/flow/internal/contractfixture"
@@ -131,6 +132,128 @@ func TestOutputText(t *testing.T) {
 		if got := outputText(json.RawMessage(c.in)); got != c.want {
 			t.Errorf("outputText(%s) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+// finishedResult is the result a draft's JSON carries, "" without one: read raw, since event.ToolResult cannot tell a
+// zero from an absent count.
+func finishedResult(t *testing.T, d event.EventDraft) string {
+	t.Helper()
+	var f struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(d.Data, &f); err != nil {
+		t.Fatal(err)
+	}
+	return string(f.Result)
+}
+
+// Whatever a success frame's metadata holds, the call's row finishes; only counts that read as expected are on it.
+func TestTurn_resultFacts(t *testing.T) {
+	t.Parallel()
+	const ok, failed = event.ToolStatusOk, event.ToolStatusError
+	for _, c := range []struct {
+		tool, metadata string
+		status         event.ToolStatus
+		want           string
+	}{
+		{"edit", `{"files":[{"file":"a","patch":"p","status":"modified","additions":2,"deletions":1}],"truncated":false}`,
+			ok, `{"added":2,"removed":1}`},
+		{"patch", `{"files":[{"additions":2,"deletions":1},{"additions":3,"deletions":0}]}`, ok, `{"added":5,"removed":1}`},
+		{"edit", `{"files":[{"additions":0,"deletions":0}]}`, ok, `{"added":0,"removed":0}`},
+		{"edit", `{"files":[{"additions":2,"deletions":1},{"additions":3}]}`, ok, ""},
+		{"edit", `{"files":[{"additions":"2","deletions":1}]}`, ok, ""},
+		{"edit", `{"files":[{"additions":2.5,"deletions":1}]}`, ok, ""},
+		{"edit", `{"files":[{"additions":-2,"deletions":1}]}`, ok, ""},
+		{"edit", `{"files":[null]}`, ok, ""},
+		{"edit", `{"files":[]}`, ok, ""},
+		{"edit", `{"files":{"additions":2,"deletions":1}}`, ok, ""},
+		{"edit", `{"truncated":false}`, ok, ""},
+		{"edit", `{"exit":1,"files":[{"additions":2,"deletions":1}]}`, failed, `{"exitCode":1}`},
+		{"grep", `{"matches":2,"truncated":false}`, ok, `{"matches":2}`},
+		{"grep", `{"matches":0}`, ok, `{"matches":0}`},
+		{"grep", `{"count":2}`, ok, ""},
+		{"grep", `{"matches":"2"}`, ok, ""},
+		{"grep", `{"matches":null}`, ok, ""},
+		{"grep", `{"matches":-1}`, ok, ""},
+		{"grep", `{"matches":2,"exit":"odd"}`, ok, `{"matches":2}`},
+		{"grep", `{"matches":2,"exit":1}`, failed, `{"exitCode":1}`},
+		{"glob", `{"count":1,"truncated":false}`, ok, `{"matches":1}`},
+		{"glob", `{"matches":1}`, ok, ""},
+		{"list", `{"count":1,"matches":1}`, ok, ""},
+		{"write", `{"files":[{"additions":2,"deletions":1}]}`, ok, ""},
+		{"read", `{"truncated":false,"matches":1}`, ok, ""},
+		{"grep", `"odd"`, ok, ""},
+		{"grep", `[1]`, ok, ""},
+		{"grep", `null`, ok, ""},
+	} {
+		drafts, _ := through(t, &turn{},
+			envAt(t, "session.tool.input.started", 1, `{"id":"c","name":"`+c.tool+`"}`),
+			envAt(t, "session.tool.called", 2, `{"id":"c","input":{}}`),
+			envAt(t, "session.tool.success", 9,
+				`{"id":"c","content":[{"type":"text","text":"out"}],"metadata":`+c.metadata+`}`))
+		if len(drafts) != 2 || drafts[1].Kind != event.KindToolFinished {
+			t.Fatalf("%s %s: drafts %v", c.tool, c.metadata, kinds(drafts))
+		}
+		var tf event.ToolFinished
+		if err := json.Unmarshal(drafts[1].Data, &tf); err != nil {
+			t.Fatal(err)
+		}
+		if tf.ToolID != "c" || tf.Status != c.status || tf.Output != "out" || tf.DurationMs != 7 {
+			t.Errorf("%s %s: finish %+v", c.tool, c.metadata, tf)
+		}
+		if got := finishedResult(t, drafts[1]); got != c.want {
+			t.Errorf("%s %s: result %s, want %s", c.tool, c.metadata, got, c.want)
+		}
+	}
+}
+
+// A call that did not end ok shows no counts, also when its frame carries them.
+func TestTurn_resultFactsNotOk(t *testing.T) {
+	t.Parallel()
+	for _, errType := range []string{"tool.execution", "permission.rejected", "aborted"} {
+		drafts, _ := through(t, &turn{},
+			envAt(t, "session.tool.input.started", 1, `{"id":"c","name":"grep"}`),
+			envAt(t, "session.tool.called", 2, `{"id":"c","input":{}}`),
+			envAt(t, "session.tool.failed", 9,
+				`{"id":"c","error":{"type":"`+errType+`","message":"no"},"metadata":{"matches":2}}`))
+		if len(drafts) != 2 {
+			t.Fatalf("%s: drafts %v", errType, kinds(drafts))
+		}
+		if got := finishedResult(t, drafts[1]); got != "" {
+			t.Errorf("%s: result %s", errType, got)
+		}
+	}
+}
+
+// The recorded turn: what opencode serve's frames say about its edits, searches and write, as the rows carry it.
+func TestTurn_recordedResultFacts(t *testing.T) {
+	t.Parallel()
+	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
+	var got []string
+	name := ""
+	for _, f := range fixtureFrames(t, "../../../contract/fixtures/opencode/edit-search.sse") {
+		if f.SessionID == "" {
+			continue
+		}
+		drafts, _ := tr.translate(f)
+		for _, d := range drafts {
+			switch d.Kind {
+			case event.KindToolStarted:
+				var ts event.ToolStarted
+				_ = json.Unmarshal(d.Data, &ts)
+				name = ts.Name
+			case event.KindToolFinished:
+				var tf event.ToolFinished
+				_ = json.Unmarshal(d.Data, &tf)
+				got = append(got, name+" "+string(tf.Status)+" "+finishedResult(t, d))
+			}
+		}
+	}
+	want := []string{`edit ok {"added":2,"removed":1}`, `grep ok {"matches":2}`, `grep ok {"matches":0}`,
+		`glob ok {"matches":3}`, `glob ok {"matches":0}`, `edit error `, `write ok `}
+	if !slices.Equal(got, want) {
+		t.Errorf("rows %q\nwant %q", got, want)
 	}
 }
 

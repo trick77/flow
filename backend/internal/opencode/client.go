@@ -84,13 +84,15 @@ type ItemMetadata struct {
 }
 
 // UnmarshalJSON reads an entry's time the way a part's is read: the time sits in a "time" object beside the fields
-// the row uses, so the decode lifts its completion onto the entry.
+// the row uses, so the decode lifts its completion onto the entry. A metadata value of another type than expected is
+// left out: one odd entry must not cost the whole page.
 func (m *Message) UnmarshalJSON(b []byte) error {
 	type plain Message // the fields without this method
 	*m = Message{}
 	v := struct {
 		*plain
-		Time struct {
+		Metadata json.RawMessage `json:"metadata"`
+		Time     struct {
 			Completed int64 `json:"completed"`
 		} `json:"time"`
 	}{plain: (*plain)(m)}
@@ -98,6 +100,9 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	m.Done = v.Time.Completed != 0
+	// The decode goes on past a value it cannot read, but leaves an odd exit as a pointer to zero: read that apart.
+	_ = json.Unmarshal(v.Metadata, &m.Metadata)
+	m.Metadata.Exit = metadataExit(v.Metadata)
 	return nil
 }
 
@@ -143,11 +148,13 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 
 // ToolState is a tool call's state as an assistant entry holds it: its status, the input it was called with, its
 // output, the exit code of a command, and the shell a command that outlived its timeout went on in the background
-// as. A failed call's error, that exit code and the shell sit in nested objects, so the decode lifts them out.
+// as. A failed call's error, that exit code and the shell sit in nested objects, so the decode lifts them out; the
+// metadata stays as it came too, for the row's counts (factsOf).
 type ToolState struct {
 	Status       string          `json:"status"`
 	Input        json.RawMessage `json:"input"`
 	Content      json.RawMessage `json:"content"`
+	Metadata     json.RawMessage `json:"metadata"`
 	Exit         *float64        `json:"-"`
 	ShellID      string          `json:"-"`
 	ErrorType    string          `json:"-"`
@@ -155,16 +162,12 @@ type ToolState struct {
 }
 
 // UnmarshalJSON reads a state's nested values: the exit code sits in "metadata" and a failure in "error", so the
-// decode lifts them onto the state.
+// decode lifts them onto the state. A metadata value of another type than expected is left out, as on the stream.
 func (s *ToolState) UnmarshalJSON(b []byte) error {
 	type plain ToolState // the fields without this method
 	*s = ToolState{}
 	v := struct {
 		*plain
-		Metadata struct {
-			Exit    *float64 `json:"exit"`
-			ShellID string   `json:"shellID"`
-		} `json:"metadata"`
 		Error struct {
 			Type    string `json:"type"`
 			Message string `json:"message"`
@@ -173,7 +176,11 @@ func (s *ToolState) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
-	s.Exit, s.ShellID = v.Metadata.Exit, v.Metadata.ShellID
+	var shell struct {
+		ID string `json:"shellID"`
+	}
+	_ = json.Unmarshal(s.Metadata, &shell)
+	s.Exit, s.ShellID = metadataExit(s.Metadata), shell.ID
 	s.ErrorType, s.ErrorMessage = v.Error.Type, v.Error.Message
 	return nil
 }

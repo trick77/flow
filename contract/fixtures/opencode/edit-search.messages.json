@@ -1,0 +1,498 @@
+{
+  "data": [
+    {
+      "id": "msg_254e2f4c6001Jtpge6uv68g9Gq",
+      "time": {
+        "created": 1796720489670
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "msg_254e2ed8b001b5tWS51HHjbzi7",
+      "time": {
+        "created": 1796720487824,
+        "firstToken": 1796720489048,
+        "streamed": 1796720489662,
+        "completed": 1796720489664
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Step 8: patch tool — I don't have a patch tool. I have edit but that's not \"the patch tool\". The instruction says \"with the patch tool, if you have one, in ONE call change... skip this without that tool.\" I don't have a patch tool. So skip.\n\nAnswer: done.",
+          "native": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1796720489051,
+            "completed": 1796720489657
+          }
+        },
+        {
+          "type": "text",
+          "text": "Done. (Step 8 skipped — no patch tool available.)"
+        }
+      ],
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 9.078e-05,
+      "tokens": {
+        "input": 166,
+        "output": 14,
+        "reasoning": 67,
+        "cache": {
+          "read": 5760,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_254e2e7c30016jf7pMs3l6c7Od",
+      "time": {
+        "created": 1796720486342,
+        "firstToken": 1796720487694,
+        "streamed": 1796720487798,
+        "completed": 1796720487806
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_00_ET_cVcTEeMqQeUwD55KBho48846",
+          "name": "write",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "over.txt",
+              "content": "new"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Wrote file successfully: over.txt"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1796720487697,
+            "ran": 1796720487796,
+            "completed": 1796720487804
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 8.2446e-05,
+      "tokens": {
+        "input": 221,
+        "output": 54,
+        "reasoning": 0,
+        "cache": {
+          "read": 5632,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_254e2e2110018LkKTZcKMGMbKN",
+      "time": {
+        "created": 1796720484885,
+        "firstToken": 1796720486139,
+        "streamed": 1796720486318,
+        "completed": 1796720486327
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_00_ET_HbyZTnAqJyal1FI2HPzf6922",
+          "name": "edit",
+          "executed": false,
+          "state": {
+            "status": "error",
+            "input": {
+              "path": "other.txt",
+              "oldString": "not in the file",
+              "newString": "x"
+            },
+            "error": {
+              "type": "tool.execution",
+              "message": "Could not find oldString in other.txt. It must match exactly, including whitespace and indentation."
+            }
+          },
+          "time": {
+            "created": 1796720486141,
+            "ran": 1796720486316,
+            "completed": 1796720486325
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 9.5262e-05,
+      "tokens": {
+        "input": 225,
+        "output": 75,
+        "reasoning": 0,
+        "cache": {
+          "read": 5504,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_254e2dc1f001X0ws3quH71zUYz",
+      "time": {
+        "created": 1796720483362,
+        "firstToken": 1796720484769,
+        "streamed": 1796720484851,
+        "completed": 1796720484869
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_00_ET_yLao42iiYxWX7cbKvzIy0105",
+          "name": "glob",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "pattern": "*.nothing"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "No files found"
+              }
+            ],
+            "metadata": {
+              "count": 0,
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1796720484771,
+            "ran": 1796720484850,
+            "completed": 1796720484866
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 6.5112e-05,
+      "tokens": {
+        "input": 172,
+        "output": 38,
+        "reasoning": 0,
+        "cache": {
+          "read": 5504,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_254e2d606001PZkS5wEi0yfOIu",
+      "time": {
+        "created": 1796720481801,
+        "firstToken": 1796720483309,
+        "streamed": 1796720483334,
+        "completed": 1796720483351
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_00_ET_Rb2O2mvWOLqqsJ94ixim6291",
+          "name": "glob",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "pattern": "*.txt"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "/home/flow/work/.sessions/wal/other.txt\n/home/flow/work/.sessions/wal/over.txt\n/home/flow/work/.sessions/wal/notes.txt"
+              }
+            ],
+            "metadata": {
+              "count": 3,
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1796720483311,
+            "ran": 1796720483332,
+            "completed": 1796720483349
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 7.1178e-05,
+      "tokens": {
+        "input": 215,
+        "output": 38,
+        "reasoning": 0,
+        "cache": {
+          "read": 5376,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_254e2d0e6001WC55SECtbyc9se",
+      "time": {
+        "created": 1796720480489,
+        "firstToken": 1796720481649,
+        "streamed": 1796720481766,
+        "completed": 1796720481785
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_00_ET_OTW8P6OqrGKGlwVffYV63247",
+          "name": "grep",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "pattern": "zzznothing",
+              "path": "."
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "No matches found"
+              }
+            ],
+            "metadata": {
+              "matches": 0,
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1796720481652,
+            "ran": 1796720481763,
+            "completed": 1796720481783
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 7.0878e-05,
+      "tokens": {
+        "input": 145,
+        "output": 55,
+        "reasoning": 0,
+        "cache": {
+          "read": 5376,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_254e2c9aa001vAhY17u4zXR7l4",
+      "time": {
+        "created": 1796720478637,
+        "firstToken": 1796720480233,
+        "streamed": 1796720480457,
+        "completed": 1796720480476
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Step 2: grep alpha.",
+          "native": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1796720480234,
+            "completed": 1796720480452
+          }
+        },
+        {
+          "type": "tool",
+          "id": "call_00_nLv969Swz2nWu1JlYXxX9821",
+          "name": "grep",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "pattern": "alpha",
+              "path": "."
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Found 2 matches\n/home/flow/work/.sessions/wal/b.md:\n  Line 1: alpha\n\n\n/home/flow/work/.sessions/wal/a.md:\n  Line 1: alpha\n"
+              }
+            ],
+            "metadata": {
+              "matches": 2,
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1796720480340,
+            "ran": 1796720480455,
+            "completed": 1796720480474
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 7.5744e-05,
+      "tokens": {
+        "input": 160,
+        "output": 53,
+        "reasoning": 7,
+        "cache": {
+          "read": 5248,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_254e2be37001RwIWwlff6ebmFA",
+      "time": {
+        "created": 1796720475715,
+        "firstToken": 1796720477067,
+        "streamed": 1796720478611,
+        "completed": 1796720478623
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-flash",
+        "providerID": "deepseek",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Let me do the steps. First check files exist? Step 1 edit notes.txt. Let me just make the calls one per step. But I should probably know the content; edit doesn't require reading. Let me do step 1.\n\nActually, \"Do exactly these tool calls, one after the other, one per step, no others\". So each step separate message/tool call. Let me start.\n\nStep 1: edit notes.txt replace \"two\" with \"2\" and a second line \"two and a half\" below it (one edit call).\n\nSo newString should be something like \"2\\ntwo and a half\"? Hmm, \"replace 'two' with '2' and a second line 'two and a half' below it\". So replace \"two\" with \"2\\n two and a half\"? Interpreting: oldString \"two\" -> newString \"2\\ntwo and a half\". That's one edit call. Let's do that.\n\nBut I don't know if \"two\" appears multiple times — replaceAll default false requires unique. Let's just call.\n\nI need to not read first. Go.",
+          "native": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1796720477070,
+            "completed": 1796720478600
+          }
+        },
+        {
+          "type": "tool",
+          "id": "call_00_IZHEQuQVJCXjxtmGWiKC9039",
+          "name": "edit",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "notes.txt",
+              "oldString": "two",
+              "newString": "2\ntwo and a half"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Edited notes.txt (1 replacement)"
+              }
+            ],
+            "metadata": {
+              "files": [
+                {
+                  "file": "notes.txt",
+                  "patch": "Index: notes.txt\n===================================================================\n--- notes.txt\n+++ notes.txt\n@@ -1,3 +1,4 @@\n one\n-two\n+2\n+two and a half\n three\n",
+                  "status": "modified",
+                  "additions": 2,
+                  "deletions": 1
+                }
+              ],
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1796720478473,
+            "ran": 1796720478608,
+            "completed": 1796720478620
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0.0007607399999999999,
+      "tokens": {
+        "input": 3798,
+        "output": 77,
+        "reasoning": 235,
+        "cache": {
+          "read": 1280,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_254e2bde00019cBq9PoAvYpz2i",
+      "time": {
+        "created": 1796720475700
+      },
+      "text": "Do exactly these tool calls, one after the other, one per step, no others, and do not stop when one fails:\n1. edit notes.txt: replace \"two\" with \"2\" and a second line \"two and a half\" below it (one edit call).\n2. grep for the pattern alpha in this directory.\n3. grep for the pattern zzznothing in this directory.\n4. glob for *.txt\n5. glob for *.nothing\n6. edit other.txt: replace the text \"not in the file\" with \"x\" (it is not there; make the call anyway, once).\n7. write over.txt (it exists) with the content \"new\".\n8. with the patch tool, if you have one, in ONE call change \"alpha\" to \"ALPHA\" in both a.md and b.md; skip this without that tool.\nRead a file first only if the tool demands it. Then answer: done.",
+      "type": "user"
+    }
+  ],
+  "cursor": {
+    "previous": "eyJpZCI6Im1zZ18yNTRlMmY0YzYwMDFKdHBnZTZ1djY4ZzlHcSIsIm9yZGVyIjoiZGVzYyIsImRpcmVjdGlvbiI6InByZXZpb3VzIn0",
+    "next": "eyJpZCI6Im1zZ18yNTRlMmJkZTAwMDE5Y0JxOVBvQXZZcHoyaSIsIm9yZGVyIjoiZGVzYyIsImRpcmVjdGlvbiI6Im5leHQifQ"
+  }
+}

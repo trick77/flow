@@ -343,9 +343,7 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		var d struct {
 			ID       string          `json:"id"`
 			Content  json.RawMessage `json:"content"`
-			Metadata struct {
-				Exit *float64 `json:"exit"`
-			} `json:"metadata"`
+			Metadata json.RawMessage `json:"metadata"`
 		}
 		if json.Unmarshal(e.Data, &d) != nil || d.ID == "" {
 			return nil, false
@@ -358,7 +356,8 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		}
 		// The rule reads the output before it is cut for the event: a pull request's URL can sit past the bound. The
 		// row is built by the same helper the message list closes a call with, so a create both ways carries it.
-		draft := t.finishedDraft(d.ID, tool, event.ToolStatusOk, d.Metadata.Exit, outputText(d.Content), e.Created)
+		draft := t.finishedDraft(d.ID, tool, event.ToolStatusOk, metadataExit(d.Metadata),
+			factsOf(tool.name, d.Metadata), outputText(d.Content), e.Created)
 		t.finish(d.ID)
 		return []event.EventDraft{draft}, false
 	case "session.tool.failed":
@@ -384,7 +383,7 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 			// nothing.
 			status = event.ToolStatusInterrupted
 		}
-		draft := t.finishedDraft(d.ID, tool, status, nil, d.Error.Message, e.Created)
+		draft := t.finishedDraft(d.ID, tool, status, nil, nil, d.Error.Message, e.Created)
 		t.finish(d.ID)
 		return []event.EventDraft{draft}, false
 	case "session.created", "session.renamed", "session.inbox.enqueued", "session.inbox.delivered",
@@ -580,9 +579,10 @@ func (t *turn) toolStartedDraft(id, name string, input json.RawMessage) event.Ev
 // finishedDraft is a call's tool.finished: the output text, and a command's exit code, which makes a row that ran to
 // its end an error with the code in its result. It takes the call's tool, whose name, remembered input and start the
 // row needs, and the output text before it is cut for the event: a pull request's URL can sit past the bound.
-// completedMs is the call's end, zero when unknown. A frame and the message list close a call here.
-func (t *turn) finishedDraft(id string, tool *openTool, status event.ToolStatus, exit *float64, text string,
-	completedMs int64) event.EventDraft {
+// facts are the call's counts, nil when it has none; only a row that ends ok shows them. completedMs is the call's end,
+// zero when unknown. A frame and the message list close a call here.
+func (t *turn) finishedDraft(id string, tool *openTool, status event.ToolStatus, exit *float64, facts *resultFacts,
+	text string, completedMs int64) event.EventDraft {
 	tf := event.ToolFinished{ToolID: id, Status: status, DurationMs: since(completedMs, tool.startedMs)}
 	if status == event.ToolStatusOk {
 		if exit != nil && *exit != 0 {
@@ -599,6 +599,12 @@ func (t *turn) finishedDraft(id string, tool *openTool, status event.ToolStatus,
 		}
 	}
 	tf.Output, tf.OutputTruncated = adapterkit.CutHeadTail(text, adapterkit.Cap)
+	if facts != nil && tf.Status == event.ToolStatusOk && tf.Result == nil {
+		return adapterkit.Draft(event.KindToolFinished, struct {
+			event.ToolFinished
+			Result *resultFacts `json:"result"` // in place of the embedded one
+		}{tf, facts})
+	}
 	return adapterkit.Draft(event.KindToolFinished, tf)
 }
 

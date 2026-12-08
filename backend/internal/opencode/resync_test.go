@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,10 +16,78 @@ import (
 
 const messagesFixture = "../../../contract/fixtures/opencode/tool-turn.messages.json"
 
+// The same recorded turn live and through catch-up: each call's row ends with the same status and result.
+func TestResync_resultsAsLive(t *testing.T) {
+	t.Parallel()
+	results := func(drafts []event.EventDraft) map[string]string {
+		out := map[string]string{}
+		for _, d := range drafts {
+			if d.Kind != event.KindToolFinished {
+				continue
+			}
+			var tf event.ToolFinished
+			if err := json.Unmarshal(d.Data, &tf); err != nil {
+				t.Fatal(err)
+			}
+			out[tf.ToolID] = string(tf.Status) + " " + finishedResult(t, d)
+		}
+		return out
+	}
+	var frames []Envelope
+	for _, f := range fixtureFrames(t, "../../../contract/fixtures/opencode/edit-search.sse") {
+		if f.SessionID != "" {
+			frames = append(frames, f)
+		}
+	}
+	live, _ := through(t, &turn{}, frames...)
+	entries := readMessages(t, "../../../contract/fixtures/opencode/edit-search.messages.json")
+	slices.Reverse(entries)
+	caughtUp, _ := (&turn{}).resync(entries)
+	want, got := results(live), results(caughtUp)
+	if len(want) != 7 || !maps.Equal(got, want) {
+		t.Errorf("catch-up %q\nlive %q, want the same 7", got, want)
+	}
+}
+
+// Metadata of an unexpected type, a call's or an entry's, is left out: the page decodes with everything beside it.
+func TestMessage_oddMetadata(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ metadata, shell, job string }{
+		{`{"exit":"1","shellID":"sh_1","jobID":"job_1"}`, "sh_1", "job_1"},
+		{`{"exit":{},"shellID":7,"jobID":"job_1"}`, "", "job_1"},
+		{`{"exit":null,"shellID":"sh_1","jobID":[]}`, "sh_1", ""},
+		{`"odd"`, "", ""},
+		{`[1]`, "", ""},
+		{`null`, "", ""},
+	} {
+		var page messagePage
+		if err := json.Unmarshal([]byte(`{"data":[`+
+			`{"id":"msg_2","type":"synthetic","metadata":`+c.metadata+`},`+
+			`{"id":"msg_1","type":"assistant","time":{"completed":9},"content":[{"type":"tool","id":"c","name":"shell",`+
+			`"state":{"status":"completed","content":[],"metadata":`+c.metadata+`}}]}]}`), &page); err != nil {
+			t.Errorf("%s: %v", c.metadata, err)
+			continue
+		}
+		item, call := page.Data[0], page.Data[1]
+		if item.ID != "msg_2" || item.Metadata != (ItemMetadata{JobID: c.job}) {
+			t.Errorf("%s: entry %+v", c.metadata, item)
+		}
+		st := call.Parts[0].State
+		if !call.Done || st.Status != "completed" || st.Exit != nil || st.ShellID != c.shell {
+			t.Errorf("%s: entry %+v state %+v", c.metadata, call, st)
+		}
+	}
+}
+
 // fixtureMessages reads the recorded message list, newest first as the server serves it.
 func fixtureMessages(t *testing.T) []Message {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Clean(messagesFixture))
+	return readMessages(t, messagesFixture)
+}
+
+func readMessages(t *testing.T, path string) []Message {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		t.Fatal(err)
 	}
