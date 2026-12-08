@@ -249,6 +249,12 @@ export const composer = {
   usageTokensFact: "{{n}} tokens",
   // The turns and the time beside it are this session's alone.
   usageTokensFactAll: "{{n}} tokens with started sessions",
+  // What the composition saved against one model for everything: an estimate.
+  usageSavedAmount: "≈ {{amount}}",
+  usageSavedThan: "less than all on {{model}}",
+  usageSavedShare: "−{{share}}",
+  usageSavedHint:
+    "An estimate: the same tokens at {{model}}'s list price. One model would have used other tokens and cached differently.",
   usageUnreported_one:
     "{{n}} turn ended without a reported cost. The total is a lower bound.",
   usageUnreported_other:

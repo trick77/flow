@@ -50,6 +50,15 @@ export function formatUsd(value: number): string {
   );
 }
 
+// formatUsdRough is an estimated amount at two significant digits: $18,
+// $1'200, $4.30.
+export function formatUsdRough(value: number): string {
+  const r = Number(value.toPrecision(2));
+  return r >= 10
+    ? "$" + formatNumber(r, { maximumFractionDigits: 0 })
+    : formatUsd(r);
+}
+
 // formatShare is a ratio in whole percent; a share never rounds to 0% or
 // 100% unless it is.
 export function formatShare(ratio: number): string {

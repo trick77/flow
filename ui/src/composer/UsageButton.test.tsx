@@ -32,7 +32,10 @@ const catalog: AgentCatalog = {
         autoAsks: true,
         planApproval: true,
       },
-      models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
+      models: [
+        { id: "claude-opus-5-5", label: "Opus 5.5" },
+        { id: "claude-fable-5-2", label: "Fable 5.2" },
+      ],
     },
   ],
   modes: ["ask"],
@@ -137,6 +140,14 @@ const mixed: SessionUsage = {
 
 const T1 = "2026-12-01T10:00:00Z";
 const T2 = "2026-12-01T10:05:00Z";
+
+// An orchestrator whose composition saved against one model.
+const savedUsage: SessionUsage = {
+  ...standard,
+  composition: "orchestrated-claude",
+  baseline: { model: "claude-fable-5-2", costUsd: 44 },
+  totals: { ...totals, costUsd: 26.4, apiEquivalentUsd: 26.4 },
+};
 
 function show(answer: Answer | Answer[], turnOpen = false, role?: SessionRole) {
   const calls = routeFetch({ [USAGE]: answer });
@@ -264,6 +275,53 @@ describe("UsageButton", () => {
     expect(
       screen.getByText(en.usageTokensFactAll.replace("{{n}}", "300K")),
     ).toBeInTheDocument();
+  });
+
+  it("shows what the composition saved against one model", async () => {
+    show(json(200, savedUsage));
+    open();
+    const line = await screen.findByTitle(
+      en.usageSavedHint.replace("{{model}}", "Fable 5.2"),
+    );
+    expect(line).toHaveTextContent(
+      `${en.usageSavedAmount.replace("{{amount}}", "$18")} ${en.usageSavedThan.replace("{{model}}", "Fable 5.2")}`,
+    );
+    expect(line).toHaveTextContent(
+      en.usageSavedShare.replace("{{share}}", "40%"),
+    );
+  });
+
+  it("names the baseline model by its id without a catalog", async () => {
+    routeFetch({ [USAGE]: json(200, savedUsage) });
+    render(<UsageButton sessionId="s1" turn={{ open: false }} />);
+    open();
+    const line = await screen.findByTitle(
+      en.usageSavedHint.replace("{{model}}", "claude-fable-5-2"),
+    );
+    expect(line).toHaveTextContent(
+      en.usageSavedThan.replace("{{model}}", "claude-fable-5-2"),
+    );
+  });
+
+  it.each([
+    ["without a baseline", { ...savedUsage, baseline: undefined }],
+    [
+      "with a saving below one percent",
+      { ...savedUsage, baseline: { model: "claude-fable-5-2", costUsd: 26.5 } },
+    ],
+    [
+      "with a baseline below the total",
+      { ...savedUsage, baseline: { model: "claude-fable-5-2", costUsd: 20 } },
+    ],
+    [
+      "with an unreported turn",
+      { ...savedUsage, totals: { ...savedUsage.totals, unreportedTurns: 1 } },
+    ],
+  ])("shows no saved line %s", async (_, usage) => {
+    show(json(200, usage));
+    const dialog = open();
+    await screen.findByText(en.usageByModel);
+    expect(dialog.querySelector(".usage-saved")).toBeNull();
   });
 
   it.each([

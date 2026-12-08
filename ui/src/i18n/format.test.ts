@@ -9,6 +9,7 @@ import {
   formatTime,
   formatTimeSeconds,
   formatUsd,
+  formatUsdRough,
 } from "./format";
 
 // Local time on both sides: the same wall clock in every time zone the tests
@@ -54,6 +55,16 @@ describe("format", () => {
     expect(formatUsd(0.004)).toBe("<$0.01");
     expect(formatUsd(0.005)).toBe("$0.01");
     expect(formatUsd(0)).toBe("$0.00");
+  });
+
+  it("writes a rough amount at two significant digits", () => {
+    expect(formatUsdRough(18.37)).toBe("$18");
+    expect(formatUsdRough(1234.5)).toMatch(
+      new RegExp(`^\\$1${apostrophe}200$`),
+    );
+    expect(formatUsdRough(4.321)).toBe("$4.30");
+    expect(formatUsdRough(0.517)).toBe("$0.52");
+    expect(formatUsdRough(9.96)).toBe("$10");
   });
 
   it("rounds a share to 0% or 100% only when it is", () => {
