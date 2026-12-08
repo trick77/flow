@@ -22,7 +22,7 @@ func TestPreviewHostsAreNotAccessLogged(t *testing.T) {
 		})})
 
 	req := httptest.NewRequest("GET", "/src/main.tsx", nil)
-	req.Host = "flow-k3f9-5173.flow.example.com:443"
+	req.Host = "preview-0123456789ab-5173.flow.example.com:443"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadGateway {

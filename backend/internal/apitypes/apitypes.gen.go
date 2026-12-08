@@ -1513,7 +1513,7 @@ type TerminalExit struct {
 // Preview is part of the contract.
 type Preview struct {
 	Port int `json:"port"`
-	// https://flow-<session short id>-<port>.<preview domain>
+	// https://preview-<session short id>-<port>.<preview domain>
 	URL string `json:"url"`
 	// Something listens on the port right now.
 	Listening bool `json:"listening"`

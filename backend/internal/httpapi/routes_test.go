@@ -160,8 +160,8 @@ func TestPreviewOriginIsRefused(t *testing.T) {
 	h := New(Options{Static: http.NotFoundHandler(), Guard: passGuard{}, IsPreviewHost: isPreview,
 		Preview: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("proxied")) })})
 	for _, hdr := range []http.Header{
-		{"Origin": {"https://flow-k3f9-5173.flow.example.com"}},
-		{"Referer": {"https://FLOW-K3F9-5173.flow.example.com/app"}},
+		{"Origin": {"https://preview-0123456789ab-5173.flow.example.com"}},
+		{"Referer": {"https://PREVIEW-0123456789AB-5173.flow.example.com/app"}},
 		{"Origin": {"::not a url"}},
 	} {
 		rec := call(t, h, "GET", "/api/version", hdr)
@@ -175,7 +175,7 @@ func TestPreviewOriginIsRefused(t *testing.T) {
 		}
 	}
 	req := httptest.NewRequest("GET", "/", nil)
-	req.Host = "flow-k3f9-5173.flow.example.com:443"
+	req.Host = "preview-0123456789ab-5173.flow.example.com:443"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Body.String() != "proxied" {

@@ -95,10 +95,9 @@ type Config struct {
 	// renewal need only it, no client secret (docs/deploy.md, "GitHub App"). Empty: the GitHub connection is
 	// reported unavailable and repositories are reached anonymously.
 	GitHubClientID string
-	// PreviewDomain is the domain preview hosts live under, flow-<short>-<port>.<PreviewDomain>
-	// (BACKEND_PREVIEW_DOMAIN), typically a subdomain of Flow's (preview.example.com), never BACKEND_PUBLIC_FQDN
-	// itself. Unset: off in oidc mode, localhost in dev mode (browsers resolve *.localhost to loopback). Empty: previews
-	// are off.
+	// PreviewDomain is the domain preview hosts live under, preview-<short>-<port>.<PreviewDomain>
+	// (BACKEND_PREVIEW_DOMAIN): typically BACKEND_PUBLIC_FQDN itself, any other domain is allowed too. Unset: off in
+	// oidc mode, localhost in dev mode (browsers resolve *.localhost to loopback). Empty: previews are off.
 	PreviewDomain string
 	// PreviewDropCookies are cookie names the preview proxy never forwards to an app (BACKEND_PREVIEW_DROP_COOKIES,
 	// default DefaultPreviewDropCookies): a preview domain under Flow's shares its site, and the browser sends it the
@@ -334,10 +333,10 @@ func loadHelper(r *env.Reader, getenv func(string) string) Helper {
 }
 
 // loadPreviewDomain reads BACKEND_PREVIEW_DOMAIN, a bare host name of at least two labels (localhost aside),
-// lower-cased, not BACKEND_PUBLIC_FQDN itself. A subdomain of Flow's domain (preview.example.com) is the expected
-// setup: it shares Flow's site, so the browser sends its hosts every cookie of the parent domain, and
-// PreviewDropCookies keeps the identity provider's from the apps. Unset: localhost in dev mode, none in oidc mode
-// (previews off).
+// lower-cased. Flow's own FQDN is the expected setup (hosts preview-<short>-<port>.<fqdn>), any other domain is
+// allowed too. With a domain inside Flow's site the browser sends the preview hosts every cookie of the parent
+// domain, and PreviewDropCookies keeps the identity provider's from the apps. Unset: localhost in dev mode, none in
+// oidc mode (previews off).
 func loadPreviewDomain(r *env.Reader, cfg Config) string {
 	d := r.String("BACKEND_PREVIEW_DOMAIN", "")
 	if d == "" {
@@ -355,11 +354,6 @@ func loadPreviewDomain(r *env.Reader, cfg Config) string {
 	d = strings.ToLower(d)
 	if !strings.Contains(d, ".") && d != "localhost" {
 		r.Fail("BACKEND_PREVIEW_DOMAIN: want a domain of at least two labels such as example.com, got %q", d)
-		return ""
-	}
-	if fqdn := strings.TrimPrefix(cfg.OIDC.PublicURL, "https://"); fqdn != "" && fqdn == d {
-		r.Fail("BACKEND_PREVIEW_DOMAIN %q is BACKEND_PUBLIC_FQDN itself: preview hosts go under a domain of their "+
-			"own, e.g. preview.%s", d, d)
 		return ""
 	}
 	return d

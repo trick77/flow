@@ -170,7 +170,7 @@ func TestListPreviews_merges(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	u := func(port int) string { return fmt.Sprintf("https://flow-0123456789ab-%d.example.com", port) }
+	u := func(port int) string { return fmt.Sprintf("https://preview-0123456789ab-%d.example.com", port) }
 	want := []apitypes.Preview{
 		{Port: 3000, URL: u(3000), Listening: true, Process: "node"},
 		{Port: 5432, URL: u(5432), Listening: true, Shared: true, Process: "postgres"},
@@ -342,7 +342,7 @@ func TestOpenPreview_port(t *testing.T) {
 	w := r.call(api.OpenPreview, "POST", idA, "", `{"port":65535}`)
 	var p apitypes.Preview
 	_ = json.Unmarshal(w.Body.Bytes(), &p)
-	if w.Code != http.StatusCreated || p.Port != 65535 || p.Listening || p.URL != "https://flow-0123456789ab-65535.example.com" {
+	if w.Code != http.StatusCreated || p.Port != 65535 || p.Listening || p.URL != "https://preview-0123456789ab-65535.example.com" {
 		t.Errorf("open: %d %+v", w.Code, p)
 	}
 	// Nothing listens on it: the answer says so, not by leaving the field out.
@@ -417,7 +417,7 @@ func TestCreatePreviewTicket_files(t *testing.T) {
 		api.CreatePreviewTicket(w, req)
 		return w
 	}
-	const files = "flow-0123456789ab-0.example.com"
+	const files = "preview-0123456789ab-0.example.com"
 	w := ticket("0", "/repo/docs/index.html?v=2", true)
 	var tk apitypes.PreviewTicket
 	_ = json.Unmarshal(w.Body.Bytes(), &tk)
@@ -445,7 +445,7 @@ func TestDevURLs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := s.item(idA, 5173); p.URL != "http://flow-0123456789ab-5173.localhost:8080" {
+	if p := s.item(idA, 5173); p.URL != "http://preview-0123456789ab-5173.localhost:8080" {
 		t.Errorf("dev URL %q", p.URL)
 	}
 	if s.cookies.Name() != DevCookieName {

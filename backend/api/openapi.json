@@ -1599,7 +1599,7 @@
         "type": "object", "required": ["port", "url", "listening"],
         "properties": {
           "port": { "type": "integer" },
-          "url": { "type": "string", "description": "https://flow-<session short id>-<port>.<preview domain>" },
+          "url": { "type": "string", "description": "https://preview-<session short id>-<port>.<preview domain>" },
           "listening": { "type": "boolean", "description": "Something listens on the port right now." },
           "shared": { "type": "boolean", "description": "The listener belongs to no session (started outside one) and is no stray; every session's previews list it." },
           "stray": { "type": "boolean", "description": "Listening, owned by no session and not opened in this one: a process of an OpenCode session outside every session directory. Not among the session's previews until opened: a ticket for it, or a request to its preview host, opens it." },

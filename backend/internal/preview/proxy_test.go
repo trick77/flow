@@ -69,7 +69,7 @@ func TestProxy_signIn(t *testing.T) {
 		t.Errorf("with the cookie: %d %s", w.Code, w.Body)
 	}
 	// The cookie of one port's host is no good on another port's.
-	req = httptest.NewRequest("GET", "https://flow-0123456789ab-4000.example.com/", nil)
+	req = httptest.NewRequest("GET", "https://preview-0123456789ab-4000.example.com/", nil)
 	req.AddCookie(&http.Cookie{Name: cks[0].Name, Value: cks[0].Value})
 	w = httptest.NewRecorder()
 	r.s.Handler().ServeHTTP(w, req)
@@ -191,7 +191,7 @@ func TestProxy_crossSession(t *testing.T) {
 	}{
 		{"no origin", nil, http.StatusOK},
 		{"Flow's origin", map[string]string{"Origin": "https://flow.example.com"}, http.StatusOK},
-		{"same session, other port", map[string]string{"Origin": "https://flow-0123456789ab-4000.example.com"}, http.StatusOK},
+		{"same session, other port", map[string]string{"Origin": "https://preview-0123456789ab-4000.example.com"}, http.StatusOK},
 		{"other session's origin", map[string]string{"Origin": "https://" + hostB}, http.StatusForbidden},
 		{"other session's referer", map[string]string{"Referer": "https://" + hostB + "/x",
 			"Sec-Fetch-Site": "same-site"}, http.StatusForbidden},
@@ -212,9 +212,9 @@ func TestProxy_crossSession(t *testing.T) {
 			http.StatusForbidden},
 		{"origin of another session, referer of Flow", map[string]string{"Origin": "https://" + hostB,
 			"Referer": flowOrigin + "/", "Sec-Fetch-Site": "same-site"}, http.StatusForbidden},
-		{"same session's origin, same-site", map[string]string{"Origin": "https://flow-0123456789ab-4000.example.com",
+		{"same session's origin, same-site", map[string]string{"Origin": "https://preview-0123456789ab-4000.example.com",
 			"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors"}, http.StatusOK},
-		{"same session's referer, same-site", map[string]string{"Referer": "https://flow-0123456789ab-4000.example.com/",
+		{"same session's referer, same-site", map[string]string{"Referer": "https://preview-0123456789ab-4000.example.com/",
 			"Sec-Fetch-Site": "same-site"}, http.StatusOK},
 		{"Flow's origin, cross-site", map[string]string{"Origin": flowOrigin, "Sec-Fetch-Site": "cross-site"},
 			http.StatusOK},
@@ -224,6 +224,34 @@ func TestProxy_crossSession(t *testing.T) {
 		if w := r.get(hostA, "/", true, tc.hdr); w.Code != tc.want {
 			t.Errorf("%s: %d, want %d", tc.name, w.Code, tc.want)
 		}
+	}
+}
+
+// The preview domain may be Flow's own host: that host itself stays Flow's, and the site rule still tells Flow's
+// origin from another session's preview.
+func TestProxy_domainIsFlowsHost(t *testing.T) {
+	r := newRig(t)
+	const own = "flow.example.com"
+	s, err := New(Options{Domain: own, Scheme: "https", FlowOrigins: []string{"https://" + own},
+		Secret: strings.Repeat("s", 32), Sessions: r.store, Sandbox: r.sb, Activity: r.touches,
+		Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s = s
+	hostA := Host{Short: ShortID(idA), Port: 3000}.Name(own)
+	hostB := Host{Short: ShortID(idB), Port: 3000}.Name(own)
+	if s.IsPreviewHost(own) || !s.IsPreviewHost(hostA) {
+		t.Errorf("IsPreviewHost: %s %v, %s %v", own, s.IsPreviewHost(own), hostA, s.IsPreviewHost(hostA))
+	}
+	if w := r.get(hostA, "/", true, map[string]string{"Origin": "https://" + own,
+		"Sec-Fetch-Site": "same-site"}); w.Code != http.StatusOK {
+		t.Errorf("from Flow: %d %s", w.Code, w.Body)
+	}
+	if w := r.get(hostA, "/", true, map[string]string{"Origin": "https://" + hostB,
+		"Sec-Fetch-Site": "same-site"}); w.Code != http.StatusForbidden ||
+		!strings.Contains(w.Body.String(), "Only Flow and this session") {
+		t.Errorf("from another session's preview: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -297,11 +325,11 @@ func TestProxy_lookupAfterCookie(t *testing.T) {
 
 func TestProxy_states(t *testing.T) {
 	r := newRig(t)
-	if w := r.get("flow-cccccccccccc-3000.example.com", "/", true, nil); w.Code != http.StatusNotFound ||
+	if w := r.get("preview-cccccccccccc-3000.example.com", "/", true, nil); w.Code != http.StatusNotFound ||
 		!strings.Contains(w.Header().Get("Content-Type"), "text/html") {
 		t.Errorf("archived session: %d %v", w.Code, w.Header())
 	}
-	if w := r.get("flow-dddddddddddd-3000.example.com", "/", true, nil); w.Code != http.StatusNotFound {
+	if w := r.get("preview-dddddddddddd-3000.example.com", "/", true, nil); w.Code != http.StatusNotFound {
 		t.Errorf("unknown session: %d", w.Code)
 	}
 	if w := r.get("flow.example.com", "/", true, nil); w.Code != http.StatusNotFound {
@@ -332,7 +360,7 @@ func TestProxy_otherSession(t *testing.T) {
 	if w := r.get(hostB, "/", true, nil); w.Code != http.StatusOK || w.Body.String() != "preview of port 3000" {
 		t.Errorf("own port: %d %s", w.Code, w.Body)
 	}
-	for _, host := range []string{"flow-0123456789ab-5432.example.com", "flow-0123456789ab-9000.example.com"} {
+	for _, host := range []string{"preview-0123456789ab-5432.example.com", "preview-0123456789ab-9000.example.com"} {
 		if w := r.get(host, "/", true, nil); w.Code != http.StatusOK {
 			t.Errorf("%s: %d %s", host, w.Code, w.Body)
 		}
@@ -357,7 +385,7 @@ func TestProxy_stray(t *testing.T) {
 		}
 		return got.Items[i].Stray
 	}
-	if w := r.get("flow-0123456789ab-4000.example.com", "/", true, nil); w.Code != http.StatusForbidden {
+	if w := r.get("preview-0123456789ab-4000.example.com", "/", true, nil); w.Code != http.StatusForbidden {
 		t.Errorf("another session's port: %d %s", w.Code, w.Body)
 	}
 	if w := r.get(hostA, "/", false, nil); w.Code != http.StatusForbidden {
@@ -717,7 +745,7 @@ func TestProxy_files(t *testing.T) {
 	r := newRig(t)
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	r.s.now = func() time.Time { return now }
-	const files = "flow-0123456789ab-0.example.com"
+	const files = "preview-0123456789ab-0.example.com"
 	r.fake.SetFiles(idA, map[string]string{"repo/index.html": "<h1>hi</h1>"})
 	// Another session's listener on "port 0" does not matter: the files host is never checked against the scan.
 	r.fake.SetPorts([]flowdproto.Listener{{Port: 0, Session: idB}})
@@ -785,7 +813,7 @@ func TestProxy_files(t *testing.T) {
 // answers to an absolute path or URL becomes the "No such file" page, a relative one passes.
 func TestProxy_filesCleanPath(t *testing.T) {
 	r := newRig(t)
-	const files = "flow-0123456789ab-0.example.com"
+	const files = "preview-0123456789ab-0.example.com"
 	var got string
 	loc := ""
 	r.sb.api = filesHandler{API: r.fake, h: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -840,7 +868,7 @@ func TestProxy_filesCleanPath(t *testing.T) {
 // without looking the session up.
 func TestProxy_ticketToAndSignedOut(t *testing.T) {
 	r := newRig(t)
-	const files = "flow-0123456789ab-0.example.com"
+	const files = "preview-0123456789ab-0.example.com"
 	tok, _ := r.s.tickets.Issue(files, "/repo/a%20b.html?x=1")
 	w := r.get(files, ticketPath+"?t="+tok, false, nil)
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/repo/a%20b.html?x=1" {
@@ -850,7 +878,7 @@ func TestProxy_ticketToAndSignedOut(t *testing.T) {
 	*r.store.calls = 0
 	w = r.get(hostA, "/src/app.js?v=1&x=%3Cb%3E", false, nil)
 	body := w.Body.String()
-	want := `<a href="` + flowOrigin + `/?preview=flow-0123456789ab-3000&amp;to=%2Fsrc%2Fapp.js%3Fv%3D1%26x%3D%253Cb%253E">Open Flow</a>`
+	want := `<a href="` + flowOrigin + `/?preview=preview-0123456789ab-3000&amp;to=%2Fsrc%2Fapp.js%3Fv%3D1%26x%3D%253Cb%253E">Open Flow</a>`
 	if w.Code != http.StatusForbidden || !strings.Contains(body, want) ||
 		!strings.Contains(body, "Previews open from their session in Flow.") {
 		t.Errorf("signed out: %d %s", w.Code, body)
@@ -861,7 +889,7 @@ func TestProxy_ticketToAndSignedOut(t *testing.T) {
 
 	// A path a ticket would refuse (over maxTo) is left out; the label stays.
 	w = r.get(files, "/repo/index.html?q="+strings.Repeat("a", maxTo), false, nil)
-	want = `<a href="` + flowOrigin + `/?preview=flow-0123456789ab-0">Open Flow</a>`
+	want = `<a href="` + flowOrigin + `/?preview=preview-0123456789ab-0">Open Flow</a>`
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), want) {
 		t.Errorf("long path: %d %s", w.Code, w.Body)
 	}
@@ -890,7 +918,7 @@ func TestProxy_requestLog(t *testing.T) {
 		}
 	}))
 	r.fake.SetFiles(idA, map[string]string{"repo/a.txt": "a"})
-	const files = "flow-0123456789ab-0.example.com"
+	const files = "preview-0123456789ab-0.example.com"
 
 	r.get(hostA, "/", false, nil)                       // signed out: not recorded
 	r.get("nope.example.com", "/", true, nil)           // no preview host: not recorded

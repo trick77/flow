@@ -16,7 +16,7 @@ import (
 )
 
 // SessionCookie is the session cookie's name. The __Host- prefix makes a browser accept it only Secure, with
-// Path=/ and without Domain (kit sets exactly that), so a sibling host under the same parent domain (preview hosts,
+// Path=/ and without Domain (kit sets exactly that), so another host under the same parent domain (preview hosts,
 // other apps) can neither read it nor plant a same-named cookie for the parent domain that shadows it.
 const SessionCookie = "__Host-flow_session"
 

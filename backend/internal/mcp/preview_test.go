@@ -96,7 +96,7 @@ func TestPreviewListed(t *testing.T) {
 func TestPreviewPort(t *testing.T) {
 	s, _ := previewServer(t, prodPreview)
 	res := callWith(t, s, previewCall(`{"port":5173}`))
-	if res.IsError != nil || res.Content[0].Text != "5173: https://flow-6f1d2a3b4c5d-5173.preview.example.com" {
+	if res.IsError != nil || res.Content[0].Text != "5173: https://preview-6f1d2a3b4c5d-5173.preview.example.com" {
 		t.Errorf("%+v", res)
 	}
 }
@@ -105,8 +105,8 @@ func TestPreviewDevPort(t *testing.T) {
 	s, dir := previewServer(t, `{"scheme":"http","domain":"localhost","port":8080}`)
 	writeFile(t, filepath.Join(dir, "web", "index.html"))
 	res := callWith(t, s, previewCall(`{"port":3000,"paths":["index.html"]}`))
-	want := "3000: http://flow-6f1d2a3b4c5d-3000.localhost:8080\n" +
-		"index.html: http://flow-6f1d2a3b4c5d-0.localhost:8080/web/index.html"
+	want := "3000: http://preview-6f1d2a3b4c5d-3000.localhost:8080\n" +
+		"index.html: http://preview-6f1d2a3b4c5d-0.localhost:8080/web/index.html"
 	if res.IsError != nil || res.Content[0].Text != want {
 		t.Errorf("%+v", res)
 	}
@@ -118,8 +118,8 @@ func TestPreviewPaths(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "api", "report.html"))
 	abs := filepath.Join(dir, "api", "report.html")
 	res := callWith(t, s, previewCall(`{"paths":["./docs/a b#1.html",`+jsonString(abs)+`]}`))
-	want := "./docs/a b#1.html: https://flow-6f1d2a3b4c5d-0.preview.example.com/web/docs/a%20b%231.html\n" +
-		abs + ": https://flow-6f1d2a3b4c5d-0.preview.example.com/api/report.html"
+	want := "./docs/a b#1.html: https://preview-6f1d2a3b4c5d-0.preview.example.com/web/docs/a%20b%231.html\n" +
+		abs + ": https://preview-6f1d2a3b4c5d-0.preview.example.com/api/report.html"
 	if res.IsError != nil || res.Content[0].Text != want {
 		t.Errorf("%+v", res)
 	}
@@ -132,8 +132,8 @@ func TestPreviewDirsAndOwner(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "web", "index.html"))
 	writeFile(t, filepath.Join(dir, "web", "docs", "index.html"))
 	res := callWith(t, s, previewCall(`{"paths":[".","docs"]}`))
-	want := ".: https://flow-6f1d2a3b4c5d-0.preview.example.com/web/\n" +
-		"docs: https://flow-6f1d2a3b4c5d-0.preview.example.com/web/docs/"
+	want := ".: https://preview-6f1d2a3b4c5d-0.preview.example.com/web/\n" +
+		"docs: https://preview-6f1d2a3b4c5d-0.preview.example.com/web/docs/"
 	if res.IsError != nil || res.Content[0].Text != want {
 		t.Errorf("%+v", res)
 	}
@@ -166,7 +166,7 @@ func TestPreviewSessionDir(t *testing.T) {
 		"../web-other/docs":               "web-other/docs/",
 	} {
 		res := callWith(t, s, previewCall(`{"paths":[`+jsonString(p)+`]}`))
-		if res.IsError != nil || res.Content[0].Text != p+": https://flow-6f1d2a3b4c5d-0.preview.example.com/"+want {
+		if res.IsError != nil || res.Content[0].Text != p+": https://preview-6f1d2a3b4c5d-0.preview.example.com/"+want {
 			t.Errorf("%s: %+v, want %q", p, res, want)
 		}
 	}
@@ -221,7 +221,7 @@ func TestPreviewReservedName(t *testing.T) {
 	}
 	res := callWith(t, s, previewCall(`{"paths":["__flow/x.html"]}`))
 	if res.IsError != nil || res.Content[0].Text !=
-		"__flow/x.html: https://flow-6f1d2a3b4c5d-0.preview.example.com/web/__flow/x.html" {
+		"__flow/x.html: https://preview-6f1d2a3b4c5d-0.preview.example.com/web/__flow/x.html" {
 		t.Errorf("%+v", res)
 	}
 }
@@ -237,7 +237,7 @@ func TestPreviewNoWorktrees(t *testing.T) {
 	s.specFile = func(string) string { return spec }
 	res := callWith(t, s, previewCall(`{"paths":["page.html"]}`))
 	if res.IsError != nil || res.Content[0].Text !=
-		"page.html: https://flow-6f1d2a3b4c5d-0.preview.example.com/page.html" {
+		"page.html: https://preview-6f1d2a3b4c5d-0.preview.example.com/page.html" {
 		t.Errorf("%+v", res)
 	}
 }
@@ -510,7 +510,7 @@ func TestPreviewRequests(t *testing.T) {
 
 	s, _ = previewServer(t, prodPreview)
 	res := callWith(t, s, previewCall(`{"port":5173,"requests":1,"errors":true}`))
-	want := "5173: https://flow-6f1d2a3b4c5d-5173.preview.example.com\n\n" + header +
+	want := "5173: https://preview-6f1d2a3b4c5d-5173.preview.example.com\n\n" + header +
 		"14:05:03 POST /api → 500 · port 5173 · <1 ms"
 	if res.IsError != nil || res.Content[0].Text != want {
 		t.Errorf("port and requests: %+v", res)
