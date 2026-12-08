@@ -318,10 +318,11 @@ const (
 	MessageOriginUser          MessageOrigin = "user"
 	MessageOriginParentSession MessageOrigin = "parent_session"
 	MessageOriginChildReport   MessageOrigin = "child_report"
+	MessageOriginPeerSession   MessageOrigin = "peer_session"
 )
 
 // MessageOriginValues lists every MessageOrigin.
-var MessageOriginValues = []MessageOrigin{MessageOriginUser, MessageOriginParentSession, MessageOriginChildReport}
+var MessageOriginValues = []MessageOrigin{MessageOriginUser, MessageOriginParentSession, MessageOriginChildReport, MessageOriginPeerSession}
 
 // Attachment: A reference to an image stored with the session; the bytes never travel in a command or an event.
 type Attachment struct {
@@ -340,17 +341,18 @@ type UserMessage struct {
 	MessageID string        `json:"messageId"`
 	Text      string        `json:"text"`
 	Origin    MessageOrigin `json:"origin"`
-	// The sending session for origin parent_session and child_report.
+	// The sending session for origin parent_session, child_report and peer_session.
 	FromSession string       `json:"fromSession,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 // MessageQueued is part of the contract.
 type MessageQueued struct {
-	MessageID   string        `json:"messageId"`
-	Text        string        `json:"text"`
-	Origin      MessageOrigin `json:"origin"`
-	FromSession string        `json:"fromSession,omitempty"`
+	MessageID string        `json:"messageId"`
+	Text      string        `json:"text"`
+	Origin    MessageOrigin `json:"origin"`
+	// The sending session for origin parent_session, child_report and peer_session.
+	FromSession string `json:"fromSession,omitempty"`
 	// Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again
 	// under its id, which moves it to the head).
 	Front       bool         `json:"front,omitempty"`
@@ -882,6 +884,8 @@ type ChildReported struct {
 	Summary string `json:"summary,omitempty"`
 	// The started session's title.
 	Title string `json:"title,omitempty"`
+	// The reporting session was messaged by this one, not started by it: the report is its reply to that message.
+	Peer bool `json:"peer,omitempty"`
 }
 
 // WorktreeAdded is part of the contract.
@@ -1052,12 +1056,13 @@ var WhenBusyValues = []WhenBusy{WhenBusyQueue, WhenBusyInterrupt}
 // MessageSend: To the host: deliver now when idle, else queue (or interrupt). To the sidecar: start a turn with
 // this message now.
 type MessageSend struct {
-	MessageID   string        `json:"messageId"`
-	Text        string        `json:"text"`
-	Origin      MessageOrigin `json:"origin"`
-	FromSession string        `json:"fromSession,omitempty"`
-	WhenBusy    WhenBusy      `json:"whenBusy,omitempty"`
-	Attachments []Attachment  `json:"attachments,omitempty"`
+	MessageID string        `json:"messageId"`
+	Text      string        `json:"text"`
+	Origin    MessageOrigin `json:"origin"`
+	// The sending session for origin parent_session, child_report and peer_session.
+	FromSession string       `json:"fromSession,omitempty"`
+	WhenBusy    WhenBusy     `json:"whenBusy,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
 	// Set for origin child_report: the report this message delivers.
 	Report *ChildReport `json:"report,omitempty"`
 }
@@ -1187,6 +1192,8 @@ type ChildReport struct {
 	Summary string        `json:"summary,omitempty"`
 	// The started session's title.
 	Title string `json:"title,omitempty"`
+	// The reporting session was messaged by this one, not started by it: the report is its reply to that message.
+	Peer bool `json:"peer,omitempty"`
 }
 
 // ReportSent is part of the contract.

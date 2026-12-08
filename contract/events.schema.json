@@ -265,7 +265,7 @@
         "outcome": { "$ref": "#/$defs/ReportOutcome" }
       }
     },
-    "MessageOrigin": { "type": "string", "enum": ["user", "parent_session", "child_report"] },
+    "MessageOrigin": { "type": "string", "enum": ["user", "parent_session", "child_report", "peer_session"] },
     "Attachment": {
       "type": "object",
       "description": "A reference to an image stored with the session; the bytes never travel in a command or an event.",
@@ -284,7 +284,7 @@
         "messageId": { "type": "string" },
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/MessageOrigin" },
-        "fromSession": { "type": "string", "description": "The sending session for origin parent_session and child_report." },
+        "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report and peer_session." },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } }
       }
     },
@@ -295,7 +295,7 @@
         "messageId": { "type": "string" },
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/MessageOrigin" },
-        "fromSession": { "type": "string" },
+        "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report and peer_session." },
         "front": { "type": "boolean", "description": "Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again under its id, which moves it to the head)." },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
         "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." }
@@ -655,7 +655,8 @@
         "session": { "type": "string" },
         "outcome": { "$ref": "#/$defs/ReportOutcome" },
         "summary": { "type": "string", "description": "The started session's last assistant text, shortened; also delivered to the agent." },
-        "title": { "type": "string", "description": "The started session's title." }
+        "title": { "type": "string", "description": "The started session's title." },
+        "peer": { "type": "boolean", "description": "The reporting session was messaged by this one, not started by it: the report is its reply to that message." }
       }
     },
     "WorktreeAdded": {
@@ -786,7 +787,7 @@
         "messageId": { "type": "string" },
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/MessageOrigin" },
-        "fromSession": { "type": "string" },
+        "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report and peer_session." },
         "whenBusy": { "$ref": "#/$defs/WhenBusy" },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
         "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." }
@@ -883,7 +884,8 @@
         "session": { "type": "string" },
         "outcome": { "$ref": "#/$defs/ReportOutcome" },
         "summary": { "type": "string" },
-        "title": { "type": "string", "description": "The started session's title." }
+        "title": { "type": "string", "description": "The started session's title." },
+        "peer": { "type": "boolean", "description": "The reporting session was messaged by this one, not started by it: the report is its reply to that message." }
       }
     },
     "ReportSent": {

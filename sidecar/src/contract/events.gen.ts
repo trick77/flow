@@ -207,8 +207,8 @@ export interface SessionReported {
   outcome: ReportOutcome;
 }
 
-export type MessageOrigin = "user" | "parent_session" | "child_report";
-export const MESSAGE_ORIGIN_VALUES: readonly MessageOrigin[] = ["user", "parent_session", "child_report"];
+export type MessageOrigin = "user" | "parent_session" | "child_report" | "peer_session";
+export const MESSAGE_ORIGIN_VALUES: readonly MessageOrigin[] = ["user", "parent_session", "child_report", "peer_session"];
 
 /** A reference to an image stored with the session; the bytes never travel in a command or an event. */
 export interface Attachment {
@@ -229,7 +229,7 @@ export interface UserMessage {
   messageId: string;
   text: string;
   origin: MessageOrigin;
-  /** The sending session for origin parent_session and child_report. */
+  /** The sending session for origin parent_session, child_report and peer_session. */
   fromSession?: string;
   attachments?: Attachment[];
 }
@@ -238,6 +238,7 @@ export interface MessageQueued {
   messageId: string;
   text: string;
   origin: MessageOrigin;
+  /** The sending session for origin parent_session, child_report and peer_session. */
   fromSession?: string;
   /**
    * Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now
@@ -670,6 +671,11 @@ export interface ChildReported {
   summary?: string;
   /** The started session's title. */
   title?: string;
+  /**
+   * The reporting session was messaged by this one, not started by it: the report is its reply to that
+   * message.
+   */
+  peer?: boolean;
 }
 
 export interface WorktreeAdded {
@@ -806,6 +812,7 @@ export interface MessageSend {
   messageId: string;
   text: string;
   origin: MessageOrigin;
+  /** The sending session for origin parent_session, child_report and peer_session. */
   fromSession?: string;
   whenBusy?: WhenBusy;
   attachments?: Attachment[];
@@ -912,6 +919,11 @@ export interface ChildReport {
   summary?: string;
   /** The started session's title. */
   title?: string;
+  /**
+   * The reporting session was messaged by this one, not started by it: the report is its reply to that
+   * message.
+   */
+  peer?: boolean;
 }
 
 export interface ReportSent {
