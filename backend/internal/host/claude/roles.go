@@ -3,6 +3,7 @@ package claude
 import (
 	"slices"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -51,9 +52,9 @@ var orchestratorAgents = map[string]roleAgent{
 		disallowedTools: []string{"Agent", "Task"}},
 	"planner": {description: plannerDescription, prompt: plannerPrompt,
 		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"}, planGate: true},
-	"plan-reviewer": {description: planReviewerDescription, prompt: planReviewerPrompt,
+	"plan-reviewer": {description: planReviewerDescription, prompt: adapterkit.PlanReviewerPrompt,
 		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"}, planGate: true},
-	"reviewer": {description: reviewerDescription, prompt: reviewerPrompt,
+	"reviewer": {description: reviewerDescription, prompt: adapterkit.ReviewerPrompt,
 		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"},
 		efforts: []event.Effort{event.EffortMedium}},
 	"review-judge": {description: reviewJudgeDescription, prompt: reviewJudgePrompt,
@@ -192,23 +193,8 @@ Your whole answer is the plan in Markdown, nothing before or after it.`
 const planReviewerDescription = "Challenges a finished plan against the code, read-only. Reports OBJECTIONS: n with file:line. " +
 	"Once per plan, before ExitPlanMode."
 
-const planReviewerPrompt = `Read-only: no file changes, no writing commands. You get a plan another model wrote. Challenge it: read the code it names and check its claims. Report where it is wrong about the code, what it misses (callers, tests, migrations, docs), a simpler way to the same goal, a risk it does not name, a decision it settles without saying so. No wording remarks. "No objections" is a valid answer.
-End with exactly this block:
-OBJECTIONS: <n>
-<k>. <claim in the plan> → <evidence, file:line> → <what to change>`
-
 const reviewerDescription = "Reviews the whole branch against a base commit for defects, read-only. Reports FINDINGS: n with " +
 	"file:line. One round per call."
-
-const reviewerPrompt = `Read-only: no file changes, no writing commands. The brief names a LEVEL and, per worktree, its path and base commit.
-Review ` + "`git -C <path> diff <base>...HEAD`" + ` of every worktree as a whole; read the changed code and what calls it. Several worktrees: <file> starts with the worktree's path.
-Report defects the change adds: wrong behaviour, broken callers, lost data, races, missing error paths, tests that cannot fail, broken rules of the repository's AGENTS.md. No style remarks, no praise.
-LEVEL high: every defect you can name a failure scenario for; mark the uncertain ones.
-LEVEL medium: only defects you verified in the code.
-End with exactly this block:
-FINDINGS: <n>
-<k>. <file>:<line> <defect> → <failure scenario>
-NITS: <not counted, or "none">`
 
 const reviewJudgeDescription = "Judges the reports of one code review round, read-only: merges duplicates, checks every point " +
 	"in the code. Reports the confirmed FINDINGS: n."

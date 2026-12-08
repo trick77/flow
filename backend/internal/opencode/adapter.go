@@ -21,6 +21,7 @@ import (
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -107,6 +108,11 @@ type Config struct {
 	// gets an implementer's standing rules (implementerInstruction, implementerRulesFor) and no flow tool server: New
 	// drops MCPCommand.
 	Implementer bool
+	// Reviewer is the review role (SessionSpec.ReviewRole: "plan-reviewer" or "reviewer") of a session that reviews in
+	// another session's worktree, "" for any other; never set together with Implementer. It gets the role's text
+	// (reviewerInstruction), rules that let it edit nothing (reviewerRulesFor) and no flow tool server, like an
+	// implementer.
+	Reviewer string
 	// MCPCommand is the flow tool server's command, registered with serve for Dir on every connect; nil registers none.
 	MCPCommand []string
 	// MCPEnv is the environment of the flow tool server's process (the session, its project and the session's MCP
@@ -159,9 +165,9 @@ func New(cfg Config) *Adapter {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	if cfg.Implementer {
-		// A registration is per directory, with one session's id in its environment: an implementer's would replace that
-		// of the session whose directory it shares, and its removal would take it away.
+	if cfg.Implementer || cfg.Reviewer != "" {
+		// A registration is per directory, with one session's id in its environment: this one's would replace that of
+		// the session whose directory it shares, and its removal would take it away.
 		cfg.MCPCommand, cfg.MCPEnv = nil, nil
 	}
 	if cfg.Reconnect <= 0 {
@@ -1647,7 +1653,7 @@ func (r *run) mcpNeedsSync() bool {
 }
 
 // planWant is the state the plan entry should have: set in plan mode with the flow tool server registered, which an
-// implementer never has.
+// implementer or a reviewer never has.
 func (r *run) planWant() int {
 	if r.a.cfg.MCPCommand != nil && r.mcpOK.Load() && r.mode == event.PermissionModePlan {
 		return hintSet
@@ -4606,7 +4612,16 @@ func (r *run) adopt() error {
 		r.a.cfg.OwnerPrompt); err != nil {
 		return err
 	}
-	if r.a.cfg.Implementer {
+	if r.a.cfg.Reviewer != "" {
+		// Mandatory like the implementer's: the brief does not say what a reviewer may do or how it reports.
+		text, err := reviewerInstruction(r.a.cfg.Reviewer)
+		if err != nil {
+			return err
+		}
+		if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, reviewerInstructionKey, text); err != nil {
+			return err
+		}
+	} else if r.a.cfg.Implementer {
 		// Not a hint: an implementer that does not know its rules must not start on the brief.
 		if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, implementerInstructionKey,
 			implementerInstruction); err != nil {
@@ -4632,6 +4647,9 @@ func (r *run) adopt() error {
 
 // rules are the rules this session runs a mode with: every call that sends it rules takes them from here.
 func (r *run) rules(mode event.PermissionMode) []Rule {
+	if r.a.cfg.Reviewer != "" {
+		return reviewerRulesFor(mode)
+	}
 	if r.a.cfg.Implementer {
 		return implementerRulesFor(mode)
 	}
@@ -4640,6 +4658,9 @@ func (r *run) rules(mode event.PermissionMode) []Rule {
 
 // childRules are the rules a subagent's session gets for a mode.
 func (r *run) childRules(mode event.PermissionMode) []Rule {
+	if r.a.cfg.Reviewer != "" {
+		return reviewerRulesFor(mode)
+	}
 	if r.a.cfg.Implementer {
 		return implementerRulesFor(mode)
 	}
@@ -4709,6 +4730,26 @@ const implementerInstruction = `You implement one brief in a worktree you share 
 CHANGED: <files>
 CHECK: <command> -> pass | fail (<why>)
 OPEN: <points or none>`
+
+// reviewerInstructionKey is the key of the session instruction entry carrying a reviewer's role.
+const reviewerInstructionKey = "flow-reviewer"
+
+// reviewerInstruction is the text of a reviewer's role (Config.Reviewer), in place of toolsInstruction.
+func reviewerInstruction(role string) (string, error) {
+	var prompt string
+	switch role {
+	case flowdproto.ReviewRolePlan:
+		prompt = adapterkit.PlanReviewerPrompt
+	case flowdproto.ReviewRoleCode:
+		prompt = adapterkit.ReviewerPrompt
+	default:
+		return "", fmt.Errorf("opencode: unknown review role %q", role)
+	}
+	last := len(implementerGit) - 1
+	return prompt + "\nYou work in a worktree another session owns: change nothing in it. A `git -C <path>` command is " +
+		"refused when a later argument is `" + strings.Join(implementerGit[:last], "`, `") + "` or `" + implementerGit[last] +
+		"`: `cd` into the path instead. Your last message is only that block.", nil
+}
 
 // exists reports whether the server holds the session: this life ensured it, or a turn the server started runs in it
 // before this life's first message.
