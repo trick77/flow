@@ -25,7 +25,16 @@ const SettingsLayer = claude.BaseSettings + "\n"
 // OpenCodeConfig is Flow's OpenCode config (openCodeConfigPath), which OpenCode merges over the owner's global config
 // (OPENCODE_CONFIG): no public share links, since those publish a session's code on OpenCode's service, outside the
 // owner's view; no self-update, since the release pins the CLI. docs/architecture.md, "Sandbox layout".
-const OpenCodeConfig = `{"share": "disabled", "autoupdate": false}` + "\n"
+//
+// OpenCode 2.4.5 prices a DeepSeek step at the off-peak rate whatever the hour, while DeepSeek bills double on
+// weekdays 01:00-04:00 and 06:00-10:00 UTC (Chinese public holidays excepted). The config sets the peak rate (USD per
+// million tokens) for every hour: the shown cost is the bill in peak hours and up to twice the bill outside them,
+// rather than half the bill in peak hours. The numbers are DeepSeek's list prices of
+// https://api-docs.deepseek.com/quick_start/pricing, kept by hand: a price change there is followed here, and the
+// block goes once OpenCode prices peak hours itself.
+const OpenCodeConfig = `{"share": "disabled", "autoupdate": false, "provider": {"deepseek": {"models": {` +
+	`"deepseek-flash": {"cost": {"input": 0.3, "output": 1.2, "cache_read": 0.006}}, ` +
+	`"deepseek-v4-pro": {"cost": {"input": 1.32, "output": 3.96, "cache_read": 0.044}}}}}}` + "\n"
 
 // openCodeConfigPath is where flowd writes OpenCodeConfig, next to the Claude settings layer.
 const openCodeConfigPath = "/etc/flow/opencode.json"
