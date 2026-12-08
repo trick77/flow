@@ -24,7 +24,7 @@ func TestRole(t *testing.T) {
 	})
 	if !strings.HasPrefix(prompt, "## Orchestrated session") || strings.HasSuffix(prompt, "\n") ||
 		!strings.Contains(prompt, "the `Explore` subagent") || !strings.Contains(prompt, "`create_session`") ||
-		!strings.Contains(prompt, "`wait_for_sessions`") {
+		!strings.Contains(prompt, "`wait_for_sessions`") || !strings.Contains(prompt, "`end_session`") {
 		t.Errorf("prompt %q", prompt)
 	}
 	if len(defs) != 2 {
@@ -33,12 +33,13 @@ func TestRole(t *testing.T) {
 	ex, im := defs["Explore"], defs["implementer"]
 	if ex.Model != "claude-sonnet-5-5" || ex.Effort != event.EffortMedium || ex.Description == "" ||
 		!strings.HasPrefix(ex.Prompt, "Read-only: no file changes") ||
-		!slices.Equal(ex.Tools, []string{"Read", "Grep", "Glob", "Bash"}) || ex.DisallowedTools != nil {
+		!slices.Equal(ex.Tools, []string{"Read", "Grep", "Glob", "Bash"}) ||
+		!slices.Equal(ex.DisallowedTools, []string{"mcp__flow__end_session"}) {
 		t.Errorf("Explore %+v", ex)
 	}
 	if im.Model != "claude-opus-5-5" || im.Effort != event.EffortHigh || im.Description == "" ||
 		!strings.HasPrefix(im.Prompt, "You get one brief") || !strings.HasSuffix(im.Prompt, `or "none">`) ||
-		im.Tools != nil || !slices.Equal(im.DisallowedTools, []string{"Agent", "Task"}) {
+		im.Tools != nil || !slices.Equal(im.DisallowedTools, []string{"Agent", "Task", "mcp__flow__end_session"}) {
 		t.Errorf("implementer %+v", im)
 	}
 	if ex.PlanGate || ex.Efforts != nil || im.PlanGate || im.Efforts != nil {
@@ -108,7 +109,7 @@ func TestRole_reviewers(t *testing.T) {
 				!slices.Equal(d.Efforts, want.efforts) || d.Description == "" ||
 				!strings.HasPrefix(d.Prompt, "Read-only: no file changes") || !strings.Contains(d.Prompt, want.block) ||
 				!slices.Equal(d.Tools, []string{"Read", "Grep", "Glob", "Bash"}) ||
-				!slices.Equal(d.DisallowedTools, []string{"Agent", "Task"}) {
+				!slices.Equal(d.DisallowedTools, []string{"Agent", "Task", "mcp__flow__end_session"}) {
 				t.Errorf("%s: %s %+v", comp, want.name, d)
 			}
 			// The session may hold several worktrees, its directory then being no repository.
@@ -126,6 +127,16 @@ func TestRole_reviewers(t *testing.T) {
 	}
 }
 
+// Only the lead ends sessions: no subagent gets end_session.
+func TestRole_onlyLeadEnds(t *testing.T) {
+	t.Parallel()
+	for name, a := range orchestratorAgents {
+		if !slices.Contains(a.disallowedTools, "mcp__flow__end_session") {
+			t.Errorf("%s may end sessions: %v", name, a.disallowedTools)
+		}
+	}
+}
+
 // The composition decides who implements: started sessions (no implementer subagent, even if one is sent) for
 // orchestrated-opencode, the implementer subagent for every other, an unknown one included.
 func TestRole_composition(t *testing.T) {
@@ -137,7 +148,7 @@ func TestRole_composition(t *testing.T) {
 		prompt, defs, policy := Role(RoleOrchestrator, comp, agents)
 		// The digest pins the text byte for byte: it is assembled from parts the other text shares.
 		sum := sha256.Sum256([]byte(prompt))
-		if got := hex.EncodeToString(sum[:]); got != "0c28bbe1b37c5c04418229bfcabd082edb7b1c1c22e4f8c46aae54b93520e45b" {
+		if got := hex.EncodeToString(sum[:]); got != "05d7b8a5a1be9e9da785d78ce19c1c36071413fcb1fa63b66f5e7dc268de03b4" {
 			t.Errorf("composition %q: prompt changed (%s): %q", comp, got, prompt)
 		}
 		if len(defs) != 2 || !reflect.DeepEqual(defs, wantDefs) || !reflect.DeepEqual(policy, wantPolicy) {
@@ -156,7 +167,7 @@ func TestRole_composition(t *testing.T) {
 		}
 		for _, want := range []string{"## Orchestrated session\n", "`Explore` subagent", "propose a plan",
 			"A brief has: Goal", "YOUR worktree", "`provider`, `model` or `repos`", "`git rev-parse HEAD`",
-			"`wait_for_sessions`", "run the Check yourself", "disjoint files", "`send_message`", "provider_unavailable",
+			"`wait_for_sessions`", "`end_session`", "no session you started is left open", "run the Check yourself", "disjoint files", "`send_message`", "provider_unavailable",
 			"`run_in_background`", "`planner` subagent", "plan-reviewer", "review-judge", "LEVEL: medium"} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("prompt without %q: %q", want, prompt)
