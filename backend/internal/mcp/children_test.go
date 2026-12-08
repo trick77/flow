@@ -65,9 +65,9 @@ func (f *fakeFlowd) requests() []flowdproto.SocketControl {
 	return append([]flowdproto.SocketControl(nil), f.reqs...)
 }
 
-// childServer is a session's server with a token, talking to socket.
+// childServer is an orchestrator session's server with a token, talking to socket.
 func childServer(socket string) *server {
-	s := newServer("/nonexistent", "s1", "p1", "tok", false)
+	s := newServer("/nonexistent", "s1", "p1", "tok", false, true)
 	s.socket = socket
 	return s
 }
@@ -282,7 +282,8 @@ func TestWaitForSessions(t *testing.T) {
 	const other, review = `{"session":"c1","title":"A","mode":"plan","status":"working"}`,
 		`{"session":"c2","title":"B","mode":"plan","status":"working","reviewRole":"reviewer"}`
 	const otherLine, reviewLine = `c1 "A" status=working mode=plan`, `c2 "B" status=working mode=plan review=reviewer`
-	const noReport = "A review session sends no report: call `wait_for_sessions` again, or go on without it."
+	const noReport = "A review session sends no report: call `wait_for_sessions` again, or end it with `end_session` " +
+		"and go on without it."
 	for data, want := range map[string]string{
 		review:               reviewLine + "\n" + noReport,
 		other + "," + review: otherLine + "\n" + reviewLine + "\n" + childStillWorking + "\n" + noReport,
@@ -297,6 +298,13 @@ func TestWaitForSessions(t *testing.T) {
 	res, _ = relayed(t, `{"id":"r","data":[{"session":"c1","title":"A","mode":"plan","status":"failed"},`+
 		`{"session":"c2","title":"B","mode":"plan","status":"question"}]}`, "wait_for_sessions", `{"sessions":["c1","c2"]}`)
 	wantText(t, "settled", res, false, `c1 "A" status=failed mode=plan`+"\n"+`c2 "B" status=question mode=plan`)
+
+	// Nor does an ended session still work, whatever its status.
+	res, _ = relayed(t, `{"id":"r","data":[{"session":"c1","title":"A","mode":"plan","status":"working","ended":true},`+
+		`{"session":"c2","title":"B","mode":"plan","status":"idle","reviewRole":"reviewer","ended":true}]}`,
+		"wait_for_sessions", `{"sessions":["c1","c2"]}`)
+	wantText(t, "ended", res, false, `c1 "A" status=working ended mode=plan`+"\n"+
+		`c2 "B" status=idle ended mode=plan review=reviewer`)
 
 	for _, c := range []struct {
 		args string
@@ -313,6 +321,28 @@ func TestWaitForSessions(t *testing.T) {
 		if err := json.Unmarshal(req.Data, &data); err != nil || data.TimeoutSeconds != c.want || data.Any {
 			t.Errorf("%s: data %s, want timeout %d", c.args, req.Data, c.want)
 		}
+	}
+}
+
+func TestEndSession(t *testing.T) {
+	res, req := relayed(t,
+		`{"id":"r","data":{"session":"c1","title":"T","mode":"plan","status":"idle","ended":true,"lastText":"Done.\nBye."}}`,
+		"end_session", `{"session":"c1"}`)
+	if req.Kind != flowdproto.ControlChildEnd || string(req.Data) != `{"session":"c1"}` {
+		t.Errorf("request %s %s", req.Kind, req.Data)
+	}
+	wantText(t, "end", res, false, "Ended.\n"+`c1 "T" status=idle ended mode=plan`+"\n  Done.\n  Bye.")
+
+	res, _ = relayed(t, `{"id":"r","error":"forbidden","data":"not a session you started"}`, "end_session",
+		`{"session":"c9"}`)
+	wantText(t, "refused", res, true, "forbidden: not a session you started")
+
+	res, _ = relayed(t, `{"id":"r","data":"x"}`, "end_session", `{"session":"c1"}`)
+	wantText(t, "answer of the wrong shape", res, true, childBadReply)
+
+	tl := childServer("").endSessionTool()
+	if len(tl.annotations) != 1 || tl.annotations["destructiveHint"] != true {
+		t.Errorf("annotations %v", tl.annotations)
 	}
 }
 
@@ -348,7 +378,7 @@ func TestChildUnreachable(t *testing.T) {
 func TestChildNoToken(t *testing.T) {
 	f := startFlowd(t, `{"id":"r","data":[]}`)
 	for _, c := range []struct{ session, token string }{{"s1", ""}, {"", "tok"}} {
-		s := newServer("/nonexistent", c.session, "", c.token, false)
+		s := newServer("/nonexistent", c.session, "", c.token, false, false)
 		s.socket = f.path
 		res := callWith(t, s, toolCall("list_sessions", `{}`))
 		wantText(t, "session "+c.session+" token "+c.token, res, true, childNoSession)
@@ -372,6 +402,9 @@ func TestChildBadArgs(t *testing.T) {
 		{"send_message", `{"session":"c1","text":5}`, childSendArgs},
 		{"get_status", `{}`, childStatusArgs},
 		{"get_status", `{"session":["c1"]}`, childStatusArgs},
+		{"end_session", `{}`, childStatusArgs},
+		{"end_session", `{"session":""}`, childStatusArgs},
+		{"end_session", `{"session":["c1"]}`, childStatusArgs},
 		{"list_sessions", `{"scope":"mine"}`, childListArgs},
 		{"list_sessions", `{"scope":""}`, childListArgs},
 		{"list_sessions", `{"scope":1}`, childListArgs},

@@ -55,7 +55,7 @@ func TestProposePlan_onlyWithTheSwitch(t *testing.T) {
 		}
 	}
 
-	r := exchangeWith(t, newServer("/nonexistent", "", "", "", false), planCall(`{"plan":"# Plan"}`))
+	r := exchangeWith(t, newServer("/nonexistent", "", "", "", false, false), planCall(`{"plan":"# Plan"}`))
 	want := &rpcError{Code: codeInvalidParams, Message: "unknown tool: propose_plan"}
 	if len(r) != 1 || r[0].Result != nil || !reflect.DeepEqual(r[0].Error, want) {
 		t.Errorf("call without the switch: %+v, want the error %+v", r, want)
@@ -63,7 +63,7 @@ func TestProposePlan_onlyWithTheSwitch(t *testing.T) {
 }
 
 func TestProposePlan_definition(t *testing.T) {
-	tl := newServer("/nonexistent", "", "", "", true).proposePlanTool()
+	tl := newServer("/nonexistent", "", "", "", true, false).proposePlanTool()
 	if tl.name != "propose_plan" ||
 		tl.description != "Shows your finished plan to the owner for approval. Call it when the plan is complete." {
 		t.Errorf("tool %q: %q", tl.name, tl.description)
@@ -94,7 +94,7 @@ func TestProposePlan_call(t *testing.T) {
 		{`{}`, "Give the plan.", true},
 		{`null`, "Give the plan.", true},
 	} {
-		res := callWith(t, newServer("/nonexistent", "", "", "", true), planCall(c.args))
+		res := callWith(t, newServer("/nonexistent", "", "", "", true, false), planCall(c.args))
 		if isError := res.IsError != nil && *res.IsError; isError != c.isError || res.Content[0].Text != c.want {
 			t.Errorf("%s: %q, error %v, want %q, error %v", c.args, res.Content[0].Text, isError, c.want, c.isError)
 		}

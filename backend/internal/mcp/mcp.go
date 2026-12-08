@@ -57,6 +57,9 @@ const (
 	// PlanVar, set to anything, adds propose_plan to the tools. Only OpenCode's adapter sets it: Claude Code has a
 	// plan tool of its own.
 	PlanVar = "BACKEND_MCP_PLAN"
+	// LeadVar, set to anything, adds end_session to the tools. Only the Claude start spec of an orchestrator session
+	// sets it.
+	LeadVar = "BACKEND_MCP_LEAD"
 )
 
 // server holds what the tools read; tests point projectsFile, secretFile, previewFile, specFile and socket
@@ -76,8 +79,8 @@ type server struct {
 
 // Run is "flowd mcp": newline-delimited JSON-RPC 2.0 on stdin/stdout until stdin ends (exit status 0). stdout
 // carries only the protocol and nothing is logged (the environment may hold secrets); stderr only reports a failed
-// write to stdout, which ends the server with 1. Of the environment it reads SessionIDVar, ProjectIDVar, TokenVar
-// and PlanVar only.
+// write to stdout, which ends the server with 1. Of the environment it reads SessionIDVar, ProjectIDVar, TokenVar,
+// PlanVar and LeadVar only.
 func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	s := serverFromEnv(layout.ProjectsFile, os.Getenv)
 	if err := s.serve(context.Background(), stdin, stdout); err != nil {
@@ -87,23 +90,27 @@ func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// serverFromEnv builds the server with session, project, token and the plan switch from getenv, asked for those four
-// variables only.
+// serverFromEnv builds the server with session, project, token and the plan and lead switches from getenv, asked for
+// those five variables only.
 func serverFromEnv(projectsFile string, getenv func(string) string) *server {
 	sessionID := getenv(SessionIDVar)
 	projectID := getenv(ProjectIDVar)
 	token := getenv(TokenVar)
 	plan := getenv(PlanVar) != ""
-	return newServer(projectsFile, sessionID, projectID, token, plan)
+	lead := getenv(LeadVar) != ""
+	return newServer(projectsFile, sessionID, projectID, token, plan, lead)
 }
 
-// newServer builds the server; plan adds propose_plan to its tools.
-func newServer(projectsFile, sessionID, projectID, token string, plan bool) *server {
+// newServer builds the server; plan adds propose_plan to its tools, lead end_session.
+func newServer(projectsFile, sessionID, projectID, token string, plan, lead bool) *server {
 	s := &server{projectsFile: projectsFile, secretFile: layout.SecretFile, previewFile: layout.PreviewFile,
 		specFile: layout.SessionSpecFile, socket: layout.FlowdSocket, sessionID: sessionID, projectID: projectID,
 		token: token}
 	s.tools = []tool{s.listProjectsTool(), s.requestSecretTool(), s.previewTool(),
 		s.createSessionTool(), s.sendMessageTool(), s.getStatusTool(), s.listSessionsTool(), s.waitForSessionsTool()}
+	if lead {
+		s.tools = append(s.tools, s.endSessionTool())
+	}
 	if plan {
 		s.tools = append(s.tools, s.proposePlanTool())
 	}
