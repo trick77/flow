@@ -163,11 +163,9 @@ describe("BackgroundChip", () => {
     expect(calls.map((c) => c.body)).toEqual([{ taskId: "wf1" }]);
     expect(stop).toBeDisabled();
 
-    await act(async () =>
-      fireEvent.click(
-        within(pop).getByRole("button", { name: en.bgStopAllAria }),
-      ),
-    );
+    const stopAll = within(pop).getByRole("button", { name: en.bgStopAllAria });
+    expect(stopAll).toHaveTextContent(/^Stop all$/);
+    await act(async () => fireEvent.click(stopAll));
     // The one already stopping is not asked again.
     expect(calls.map((c) => c.body)).toEqual([
       { taskId: "wf1" },
@@ -229,11 +227,11 @@ describe("BackgroundChip", () => {
     expect(row).toHaveTextContent("· 7 tool uses");
     expect(row).toHaveTextContent("3m 05s");
     expect(within(row).queryByRole("button")).toBeNull();
-    await act(async () =>
-      fireEvent.click(
-        within(pop).getByRole("button", { name: en.bgStopAllAria }),
-      ),
-    );
+    const stopBackground = within(pop).getByRole("button", {
+      name: en.bgStopBackgroundAria,
+    });
+    expect(stopBackground).toHaveTextContent(/^Stop background$/);
+    await act(async () => fireEvent.click(stopBackground));
     expect(calls.map((c) => c.body)).toEqual([{ taskId: "sh1" }]);
   });
 
@@ -274,8 +272,11 @@ describe("BackgroundChip", () => {
         catalog={catalog}
       />,
     );
-    const row = within(open()).getByRole("listitem");
+    const pop = open();
+    const row = within(pop).getByRole("listitem");
+    // No button on the row, no stop in the header.
     expect(within(row).queryByRole("button")).toBeNull();
+    expect(within(pop).queryByRole("button", { name: /^Stop/ })).toBeNull();
     rerender(
       <BackgroundChip
         sessionId="s1"
@@ -288,6 +289,9 @@ describe("BackgroundChip", () => {
     expect(
       within(row).getByRole("button", { name: "Stop Write the fix" }),
     ).toBeInTheDocument();
+    expect(
+      within(pop).getByRole("button", { name: en.bgStopAllAria }),
+    ).toHaveTextContent(/^Stop all$/);
   });
 
   it("shows a failed stop and lets it be tried again", async () => {

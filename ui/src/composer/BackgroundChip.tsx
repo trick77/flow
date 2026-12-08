@@ -204,6 +204,7 @@ export function BackgroundChip({
     (task) => canStop(task) && !stops.stopping.has(task.taskId),
   );
   const anyStoppable = tasks.some(canStop);
+  const anyForeground = tasks.some((task) => task.foreground === true);
 
   const close = () => {
     setOpen(false);
@@ -281,13 +282,15 @@ export function BackgroundChip({
                   <button
                     className="bg-stop-all"
                     type="button"
-                    aria-label={t("bgStopAllAria")}
+                    aria-label={t(
+                      anyForeground ? "bgStopBackgroundAria" : "bgStopAllAria",
+                    )}
                     disabled={stopAll.length === 0}
                     onClick={() => {
                       for (const task of stopAll) stops.stop(task.taskId);
                     }}
                   >
-                    {t("bgStopAll")}
+                    {t(anyForeground ? "bgStopBackground" : "bgStopAll")}
                   </button>
                 )}
               </div>
