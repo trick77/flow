@@ -26,13 +26,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
-import {
-  parseStartSpec,
-  PLAN_FROM_SUBAGENT,
-  PLAN_UNREVIEWED,
-  systemAppend,
-  type StartSpec,
-} from "./options.js";
+import { parseStartSpec, systemAppend, type StartSpec } from "./options.js";
 import type { QueryFn } from "./session.js";
 import { messageUUID, Session } from "./session.js";
 import { DraftWriter, parseLine, runSidecar } from "./stdio.js";
@@ -80,30 +74,17 @@ const ROLE = {
   subagentPolicy: { inherit: ["Plan"], model: "haiku", effort: "low" },
 };
 
-// GATED is ROLE with two subagents that gate the plan and one whose calls may
-// choose an effort.
-const GATED = {
+// REVIEWING is ROLE with a subagent that has no tools.
+const REVIEWING = {
   ...ROLE,
   agents: {
     ...ROLE.agents,
-    planner: {
-      description: "Writes a plan",
-      prompt: "You plan.",
-      model: "opus",
-      planGate: true,
-    },
-    "plan-reviewer": {
-      description: "Challenges a plan",
-      prompt: "You challenge.",
-      model: "opus",
-      planGate: true,
-    },
     reviewer: {
       description: "Reviews",
       prompt: "Review it.",
       model: "opus",
       effort: "high",
-      efforts: ["medium"],
+      tools: [],
     },
   },
 };
@@ -1205,10 +1186,9 @@ describe("stdio loop against a stand-in SDK", () => {
       ownerPrompt: owner,
       ...ROLE,
       agents: {
-        ...GATED.agents,
+        ...ROLE.agents,
         // Fields outside the contract never reach the SDK.
         reviewer: {
-          efforts: ["medium"],
           description: "Reviews",
           prompt: "Review it.",
           model: "sonnet",
@@ -1235,16 +1215,6 @@ describe("stdio loop against a stand-in SDK", () => {
         prompt: "You search.",
         model: "sonnet",
       },
-      planner: {
-        description: "Writes a plan",
-        prompt: "You plan.",
-        model: "opus",
-      },
-      "plan-reviewer": {
-        description: "Challenges a plan",
-        prompt: "You challenge.",
-        model: "opus",
-      },
       reviewer: {
         description: "Reviews",
         prompt: "Review it.",
@@ -1264,6 +1234,25 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(pre?.[0].onFailure).toBe("block");
   });
 
+  it("passes a subagent's empty tool list on as empty", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start(REVIEWING);
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    const agents = sdk.calls[0].options.agents;
+    expect(agents?.reviewer.tools).toEqual([]);
+    // No list is no limit.
+    expect(agents?.Explore).not.toHaveProperty("tools");
+  });
+
   it("sets the model and effort of every subagent call by the policy", async () => {
     const sdk = fakeSDK([
       async (ctx) => {
@@ -1273,7 +1262,7 @@ describe("stdio loop against a stand-in SDK", () => {
       },
     ]);
     const h = harness(sdk.query);
-    h.start(GATED);
+    h.start(REVIEWING);
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await h.kind("turn.ended");
     await h.close();
@@ -1378,24 +1367,19 @@ describe("stdio loop against a stand-in SDK", () => {
         run_in_background: false,
       }),
     );
-    // Only an effort its efforts list stays; the model never does.
-    for (const [subagent_type, effort, kept] of [
-      ["reviewer", "medium", true],
-      ["reviewer", "low", false],
-      ["Explore", "medium", false],
-    ] as const) {
+    // With an effort in the definition or without one.
+    for (const subagent_type of ["reviewer", "Explore"]) {
       expect(
         await call("Agent", {
           prompt: "p",
           subagent_type,
           model: "opus",
-          effort,
+          effort: "medium",
         }),
       ).toEqual(
         rewritten({
           prompt: "p",
           subagent_type,
-          ...(kept && { effort }),
           run_in_background: false,
         }),
       );
@@ -1723,7 +1707,7 @@ describe("stdio loop against a stand-in SDK", () => {
       settingsPath: "/etc/flow/claude-settings.json",
     };
     expect(typeof parseStartSpec({ ...data, ...ROLE })).toBe("object");
-    expect(typeof parseStartSpec({ ...data, ...GATED })).toBe("object");
+    expect(typeof parseStartSpec({ ...data, ...REVIEWING })).toBe("object");
     expect(parseStartSpec({ ...data, rolePrompt: 1 })).toBe("rolePrompt");
     const agent = { description: "d", prompt: "p", model: "m" };
     for (const bad of [
@@ -1735,10 +1719,6 @@ describe("stdio loop against a stand-in SDK", () => {
       { a: { ...agent, effort: "huge" } },
       { a: { ...agent, tools: "Read" } },
       { a: { ...agent, disallowedTools: [1] } },
-      { a: { ...agent, planGate: "yes" } },
-      { a: { ...agent, efforts: "medium" } },
-      { a: { ...agent, efforts: ["default"] } },
-      { a: { ...agent, efforts: ["nope"] } },
     ]) {
       expect(parseStartSpec({ ...data, agents: bad })).toBe("agents");
     }
@@ -5584,11 +5564,18 @@ describe("lead calls", () => {
     h.start(over);
     h.send("message.send", { messageId: "m", text: "go", origin: "user" });
     const first = await h.until(
-      (d) => d.kind === "permission.requested" || d.kind === "turn.ended",
+      (d) =>
+        d.kind === "permission.requested" ||
+        d.kind === "plan.proposed" ||
+        d.kind === "turn.ended",
       "a request or the turn's end",
     );
-    const asked = first.kind === "permission.requested";
-    if (asked) {
+    const asked = first.kind !== "turn.ended";
+    if (first.kind === "plan.proposed") {
+      expect(first.data).toMatchObject({ requestId: "req_1", ...input });
+      h.send("plan.reply", { requestId: "req_1", decision: "rejected" });
+      await h.kind("turn.ended");
+    } else if (asked) {
       expect(first.data).toMatchObject({ requestId: "req_1", tool: name });
       h.send("permission.reply", { requestId: "req_1", decision: "deny" });
       await h.kind("turn.ended");
@@ -5596,14 +5583,13 @@ describe("lead calls", () => {
     await h.close();
     const kinds = h.drafts
       .map((d) => d.kind as string)
-      .filter((k) => /^(tool|permission)\./.test(k));
+      .filter((k) => /^(tool|permission|plan)\./.test(k));
     const finished = h.drafts.find((d) => d.kind === "tool.finished");
     return { asked, answer, kinds, finished };
   }
 
   const allowed: [string, Record<string, unknown>][] = [
     [CREATE, { prompt: "p", role: "plan-reviewer" }],
-    [CREATE, { prompt: "p", role: "reviewer" }],
     [WAIT, { sessions: ["s1"] }],
     [STATUS, { session: "s1" }],
     [END, { session: "s1" }],
@@ -5633,9 +5619,15 @@ describe("lead calls", () => {
   ][] = [
     ["no role argument", ROLE, CREATE, { prompt: "p" }],
     ["another role", ROLE, CREATE, { prompt: "p", role: "x" }],
+    ["the reviewer role", ROLE, CREATE, { prompt: "p", role: "reviewer" }],
     ["a non-string role", ROLE, CREATE, { prompt: "p", role: 1 }],
-    ["a list as role", ROLE, CREATE, { prompt: "p", role: ["reviewer"] }],
-    ["another tool", ROLE, "mcp__flow__send_message", { role: "reviewer" }],
+    ["a list as role", ROLE, CREATE, { prompt: "p", role: ["plan-reviewer"] }],
+    [
+      "another tool",
+      ROLE,
+      "mcp__flow__send_message",
+      { role: "plan-reviewer" },
+    ],
     ...allowed
       .filter(([name]) => name !== END)
       .map(([name, input]): (typeof asking)[number] => [
@@ -5677,6 +5669,31 @@ describe("lead calls", () => {
     );
   }
 
+  const PLAN = "ExitPlanMode";
+  const plan = { plan: "# Plan" };
+
+  it("a subagent proposes no plan with a role", async () => {
+    const c = await call({ ...ROLE, mode: "plan" }, PLAN, plan, "agent_1");
+    expect(c.asked).toBe(false);
+    expect(c.answer).toEqual({
+      behavior: "deny",
+      message: "Only the lead proposes a plan. Return yours as your answer.",
+    });
+    expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
+    expect(c.finished?.data).toMatchObject({ status: "denied" });
+  });
+
+  it.each([
+    ["the main thread's, with a role", ROLE, undefined],
+    ["the main thread's, without one", {}, undefined],
+    ["a subagent's, without one", {}, "agent_1"],
+  ] as const)("a plan reaches the owner: %s", async (_, over, agentID) => {
+    const c = await call({ ...over, mode: "plan" }, PLAN, plan, agentID);
+    expect(c.asked).toBe(true);
+    expect(c.kinds).toContain("plan.proposed");
+    expect(c.answer).toMatchObject({ behavior: "deny" });
+  });
+
   it.each(asking)(
     "ask the owner: %s",
     async (_, over, name, input, agentID) => {
@@ -5685,689 +5702,4 @@ describe("lead calls", () => {
       expect(c.answer).toMatchObject({ behavior: "deny" });
     },
   );
-});
-
-describe("plan gate", () => {
-  const BOTH = ["planner", "plan-reviewer"];
-  const REVIEWER = ["plan-reviewer"];
-  const deny = (missing: string[]): PermissionResult => ({
-    behavior: "deny",
-    message: PLAN_UNREVIEWED(missing),
-  });
-  // ONE is GATED with the plan-reviewer as its only gate.
-  const ONE = {
-    ...GATED,
-    agents: {
-      ...GATED.agents,
-      planner: { ...GATED.agents.planner, planGate: false },
-    },
-  };
-
-  const present = async (): Promise<AgentInfo[]> =>
-    Object.entries(GATED.agents).map(([name, a]) => ({
-      name,
-      description: String(a.description),
-    }));
-
-  // gated starts a plan-mode session and a turn; the test plays Claude Code.
-  // agents answers the check of the defined subagents.
-  async function gated(
-    over: Record<string, unknown> = GATED,
-    agents: Ctx["supportedAgents"] = present,
-  ) {
-    const taken: SDKUserMessage[] = [];
-    const script = async (c: Ctx) => {
-      c.supportedAgents = agents;
-      for (let u = await c.next(); u !== undefined; u = await c.next())
-        taken.push(u);
-    };
-    const sdk = fakeSDK([script, script]);
-    const h = harness(sdk.query);
-    h.start({ mode: "plan", ...over });
-    let n = 0;
-    const g = {
-      h,
-      ctx: () => sdk.calls[sdk.calls.length - 1],
-      async message() {
-        const had = taken.length;
-        h.send("message.send", {
-          messageId: `m${had}`,
-          text: "hi",
-          origin: "user",
-        });
-        await waitFor(() => taken.length > had, "the message");
-        g.ctx().emit(init());
-        if (over.agents === undefined) return;
-        // The answer is taken in the microtasks after the call.
-        await waitFor(() => g.ctx().agentQueries > 0, "the subagent check");
-      },
-      async endTurn() {
-        g.ctx().emit(result(taken[taken.length - 1]));
-        await h.kind("turn.ended");
-      },
-      call(
-        id: string,
-        name: string,
-        input: Record<string, unknown>,
-        parent: string | null = null,
-      ) {
-        g.ctx().emit({
-          ...assistant(`msg_${id}`, [{ type: "tool_use", id, name, input }]),
-          parent_tool_use_id: parent,
-        });
-      },
-      // finish gives the call's result and returns its tool.finished status.
-      async finish(
-        id: string,
-        isError = false,
-        parent: string | null = null,
-        structured: unknown = { status: "completed" },
-      ) {
-        g.ctx().emit({
-          tool_use_result: structured,
-          ...base,
-          type: "user",
-          parent_tool_use_id: parent,
-          message: {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: id,
-                content: "x",
-                is_error: isError,
-              },
-            ],
-          },
-        });
-        const d = await h.until(
-          (x) =>
-            x.kind === "tool.finished" &&
-            (x.data as { toolId: string }).toolId === id,
-          `the end of ${id}`,
-        );
-        return (d.data as { status: string }).status;
-      },
-      review(
-        id: string,
-        parent: string | null = null,
-        subagent_type = "plan-reviewer",
-      ) {
-        g.call(id, "Agent", { prompt: "p", subagent_type }, parent);
-      },
-      // ran completes a call of each subagent; reviewed of both gates.
-      async ran(...types: string[]) {
-        for (const type of types) {
-          const id = `toolu_review${n++}`;
-          g.review(id, null, type);
-          expect(await g.finish(id)).toBe("ok");
-        }
-      },
-      reviewed: () => g.ran(...BOTH),
-      row(id: string) {
-        return h.until(
-          (d) =>
-            d.kind === "tool.started" &&
-            (d.data as { toolId: string }).toolId === id,
-          `the row of ${id}`,
-        );
-      },
-      // propose asks for a plan; without row its tool call never shows up.
-      propose(agentID?: string, row = true) {
-        const id = `toolu_plan${n++}`;
-        const requestId = `req_${id}`;
-        if (row) g.call(id, "ExitPlanMode", {});
-        const answer = g.ctx().ask(
-          "ExitPlanMode",
-          { plan: "# Plan" },
-          {
-            toolUseID: id,
-            requestId,
-            ...(agentID !== undefined && { agentID }),
-          },
-        );
-        return { id, requestId, answer };
-      },
-      proposals: () => h.drafts.filter((d) => d.kind === "plan.proposed"),
-      // denied: the plan is refused for the missing subagents, no request of
-      // it ever shown; a subagent's (agentID) for being one.
-      async denied(missing = BOTH, agentID?: string) {
-        const before = g.proposals().length;
-        const p = g.propose(agentID);
-        expect(await p.answer).toEqual(
-          agentID === undefined
-            ? deny(missing)
-            : { behavior: "deny", message: PLAN_FROM_SUBAGENT },
-        );
-        expect(await g.finish(p.id, true)).toBe("denied");
-        const cmd = h.send("plan.reply", {
-          requestId: p.requestId,
-          decision: "approved",
-        });
-        const d = await h.until((x) => x.cmd === cmd, "the reply's notice");
-        expect(d.data).toMatchObject({
-          code: "sidecar_reply_not_pending",
-          params: { reason: "unknown" },
-        });
-        expect(g.proposals()).toHaveLength(before);
-      },
-      // passes: the plan reaches the owner, who answers with reply.
-      async passes(reply: Record<string, unknown>, agentID?: string) {
-        const p = g.propose(agentID);
-        const d = await h.kind("plan.proposed");
-        expect(d.data).toEqual({
-          requestId: p.requestId,
-          toolId: p.id,
-          plan: "# Plan",
-        });
-        h.send("plan.reply", { requestId: p.requestId, ...reply });
-        const r = await p.answer;
-        expect(r?.behavior).toBe(
-          reply.decision === "approved" ? "allow" : "deny",
-        );
-        await g.finish(p.id, reply.decision !== "approved");
-      },
-      async close() {
-        await h.close();
-        for (const d of h.drafts) expect(draftErrors(d), d.kind).toEqual([]);
-      },
-    };
-    await g.message();
-    return g;
-  }
-  const rejected = { decision: "rejected", feedback: "Smaller." };
-
-  it("refuses a plan until a reviewer call finished", async () => {
-    const g = await gated();
-    await g.denied();
-    await g.reviewed();
-    await g.passes(rejected);
-    await g.close();
-  });
-
-  it("needs every gate subagent and names the missing ones", async () => {
-    expect(PLAN_UNREVIEWED(BOTH)).toBe(
-      "ExitPlanMode is refused until these subagents ran in this turn: `planner`, `plan-reviewer`. Call them, then call ExitPlanMode again.",
-    );
-    const g = await gated();
-    await g.denied(["planner", "plan-reviewer"]);
-    await g.ran("planner");
-    await g.denied(["plan-reviewer"]);
-    await g.ran("plan-reviewer");
-    // The planner works the objections in.
-    await g.ran("planner");
-    await g.passes(rejected);
-    await g.endTurn();
-    await g.message();
-    await g.ran("plan-reviewer");
-    await g.denied(["planner"]);
-    await g.ran("planner");
-    await g.passes(rejected);
-    await g.close();
-  });
-
-  it("does not need a lost gate subagent, the other still", async () => {
-    const g = await gated(GATED, async () =>
-      (await present()).filter((a) => a.name !== "planner"),
-    );
-    await g.denied(["plan-reviewer"]);
-    await g.ran("plan-reviewer");
-    await g.passes(rejected);
-    await g.close();
-  });
-
-  it("works with one gate subagent", async () => {
-    const g = await gated(ONE);
-    await g.denied(["plan-reviewer"]);
-    await g.ran("plan-reviewer");
-    await g.passes(rejected);
-    await g.close();
-  });
-
-  it("a plan whose row never comes is decided", async () => {
-    const g = await gated();
-    await g.ran("planner");
-    expect(await g.propose(undefined, false).answer).toEqual(deny(REVIEWER));
-    // The missing row's wait does not end the wait for a running review: a
-    // request made after the plan is past that wait, the plan still held.
-    g.review("toolu_r");
-    await g.row("toolu_r");
-    const p = g.propose(undefined, false);
-    let answered = false;
-    void p.answer.then(() => (answered = true));
-    void g
-      .ctx()
-      .ask(
-        "Bash",
-        { command: "ls" },
-        { toolUseID: "toolu_b", requestId: "req_b" },
-      );
-    await g.h.kind("permission.requested");
-    expect(answered).toBe(false);
-    expect(g.proposals()).toEqual([]);
-    g.h.send("permission.reply", { requestId: "req_b", decision: "deny" });
-    expect(await g.finish("toolu_r")).toBe("ok");
-    expect((await g.h.kind("plan.proposed")).data).toMatchObject({
-      requestId: p.requestId,
-    });
-    await g.close();
-  });
-
-  it("a plan waits for a review called before it in the same response", async () => {
-    const g = await gated();
-    await g.ran("planner");
-    const review = (id: string) => ({
-      type: "tool_use",
-      id,
-      name: "Agent",
-      input: { prompt: "p", subagent_type: "plan-reviewer" },
-    });
-    const plan = (id: string) => ({
-      type: "tool_use",
-      id,
-      name: "ExitPlanMode",
-      input: {},
-    });
-    const ask = (id: string) =>
-      g
-        .ctx()
-        .ask(
-          "ExitPlanMode",
-          { plan: "# Plan" },
-          { toolUseID: id, requestId: `req_${id}` },
-        );
-    // A review that fails.
-    g.ctx().emit(assistant("msg_a", [review("toolu_r1"), plan("toolu_p1")]));
-    let answered = false;
-    const first = ask("toolu_p1");
-    void first.then(() => (answered = true));
-    await g.row("toolu_p1");
-    await g.ctx().drained();
-    expect(answered).toBe(false);
-    expect(await g.finish("toolu_r1", true)).toBe("error");
-    expect(await first).toEqual(deny(REVIEWER));
-    // One called after the plan is not waited for.
-    g.ctx().emit(assistant("msg_b", [plan("toolu_p2"), review("toolu_r2")]));
-    await g.row("toolu_r2");
-    expect(await ask("toolu_p2")).toEqual(deny(REVIEWER));
-    expect(await g.finish("toolu_r2", true)).toBe("error");
-    // One that completes.
-    g.ctx().emit(assistant("msg_c", [review("toolu_r3"), plan("toolu_p3")]));
-    const third = ask("toolu_p3");
-    await g.row("toolu_p3");
-    await g.ctx().drained();
-    expect(g.proposals()).toEqual([]);
-    expect(await g.finish("toolu_r3")).toBe("ok");
-    await g.h.kind("plan.proposed");
-    g.h.send("plan.reply", { requestId: "req_toolu_p3", ...rejected });
-    await third;
-    await g.close();
-  });
-
-  it("a message that fails to translate decides no held plan", async () => {
-    const g = await gated();
-    await g.ran("planner");
-    g.review("toolu_r");
-    const p = g.propose();
-    let answered = false;
-    void p.answer.then(() => (answered = true));
-    await g.row(p.id);
-    g.ctx().emit({ ...base, type: "rate_limit_event" });
-    await g.h.until(
-      (d) =>
-        d.kind === "notice" &&
-        (d.data as { code: string }).code === "sidecar_translate_failed",
-      "the failed message",
-    );
-    await g.ctx().drained();
-    expect(answered).toBe(false);
-    expect(g.proposals()).toEqual([]);
-    expect(await g.finish("toolu_r")).toBe("ok");
-    await g.h.kind("plan.proposed");
-    await g.close();
-  });
-
-  it("a review counts in a message with several results", async () => {
-    const g = await gated();
-    const both = async (i: number, isError: boolean) => {
-      g.review(`toolu_r${i}`);
-      g.call(`toolu_b${i}`, "Bash", { command: "ls" });
-      g.ctx().emit({
-        ...base,
-        type: "user",
-        parent_tool_use_id: null,
-        message: {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: `toolu_r${i}`,
-              content: "x",
-              is_error: isError,
-            },
-            {
-              type: "tool_result",
-              tool_use_id: `toolu_b${i}`,
-              content: "x",
-            },
-          ],
-        },
-      });
-      await g.h.until(
-        (d) =>
-          d.kind === "tool.finished" &&
-          (d.data as { toolId: string }).toolId === `toolu_b${i}`,
-        "the results",
-      );
-    };
-    await g.ran("planner");
-    await both(1, true);
-    await g.denied(REVIEWER);
-    await both(2, false);
-    await g.passes(rejected);
-    await g.close();
-  });
-
-  it("an approved plan forgets the review, gated or not", async () => {
-    let answer: (a: AgentInfo[]) => void = () => {};
-    const g = await gated(GATED, () => new Promise((r) => (answer = r)));
-    await g.reviewed();
-    await g.passes({ decision: "approved" });
-    answer(await present());
-    // The check takes its answer in the microtasks before this.
-    await new Promise((r) => setImmediate(r));
-    await g.denied();
-    await g.close();
-  });
-
-  it("an owner message that joins a provider turn forgets its review", async () => {
-    const g = await gated();
-    await g.endTurn();
-    g.ctx().emit(init());
-    g.ctx().emit(requesting());
-    await g.h.kind("turn.started");
-    await g.reviewed();
-    await g.message();
-    await g.denied();
-    await g.close();
-  });
-
-  it("a refused plan ends denied with no turn open", async () => {
-    const g = await gated();
-    await g.endTurn();
-    await g.denied();
-    await g.close();
-  });
-
-  it("a failed reviewer call, another subagent's or a nested one does not count", async () => {
-    const g = await gated();
-    await g.ran("planner");
-    g.review("toolu_failed");
-    expect(await g.finish("toolu_failed", true)).toBe("error");
-    await g.denied(REVIEWER);
-    for (const [i, structured] of [
-      { status: "async_launched" },
-      {},
-    ].entries()) {
-      g.review(`toolu_launched${i}`);
-      expect(
-        await g.finish(`toolu_launched${i}`, false, null, structured),
-      ).toBe("ok");
-      await g.denied(REVIEWER);
-    }
-    g.call("toolu_outer", "Agent", {
-      prompt: "p",
-      subagent_type: "implementer",
-    });
-    g.review("toolu_nested", "toolu_outer");
-    expect(await g.finish("toolu_nested", false, "toolu_outer")).toBe("ok");
-    await g.denied(REVIEWER);
-    expect(await g.finish("toolu_outer")).toBe("ok");
-    await g.denied(REVIEWER);
-    await g.close();
-  });
-
-  it("a review whose result fails to translate holds no plan and does not count", async () => {
-    const g = await gated();
-    await g.ran("planner");
-    const unreadable = [
-      (id: string) => ({
-        role: "user",
-        content: [{ type: "tool_result", tool_use_id: id, content: "x" }, null],
-      }),
-      () => null,
-    ];
-    for (const [i, message] of unreadable.entries()) {
-      const id = `toolu_r${i}`;
-      g.review(id);
-      const held = g.propose();
-      await g.row(held.id);
-      g.ctx().emit({
-        ...base,
-        type: "user",
-        parent_tool_use_id: null,
-        message: message(id),
-        tool_use_result: { status: "completed" },
-      });
-      expect(await held.answer).toEqual(deny(REVIEWER));
-      await g.denied(REVIEWER);
-    }
-    await g.reviewed();
-    await g.passes(rejected);
-    await g.close();
-  });
-
-  it("reviews with no turn open count in no turn", async () => {
-    const g = await gated();
-    await g.endTurn();
-    await g.reviewed();
-    await g.message();
-    await g.denied();
-    await g.endTurn();
-    await g.reviewed();
-    g.ctx().emit(init());
-    g.ctx().emit(requesting());
-    await g.h.kind("turn.started");
-    await g.denied();
-    await g.close();
-  });
-
-  it("a query that ends with no turn open leaves no review running", async () => {
-    const g = await gated();
-    await g.endTurn();
-    g.review("toolu_r");
-    const held = g.propose();
-    await g.row(held.id);
-    g.ctx().emit(new Error("exited"));
-    expect(await held.answer).toEqual({
-      behavior: "deny",
-      message: "The request was cancelled.",
-    });
-    await g.message();
-    await g.denied();
-    expect(g.proposals()).toEqual([]);
-    await g.close();
-  });
-
-  it("an answered plan, approved or rejected, needs new reviews for the next", async () => {
-    const g = await gated();
-    await g.reviewed();
-    await g.passes(rejected);
-    await g.denied();
-    await g.reviewed();
-    await g.passes({ decision: "approved", mode: "ask" });
-    await g.denied();
-    await g.reviewed();
-    await g.passes({ decision: "approved" });
-    await g.denied();
-    await g.close();
-  });
-
-  it("a subagent's plan is refused and leaves the main thread's reviews", async () => {
-    expect(PLAN_FROM_SUBAGENT).toBe(
-      "Only the main thread proposes a plan in this session. Return your plan as your answer.",
-    );
-    const g = await gated();
-    await g.reviewed();
-    await g.denied(undefined, "agent_1");
-    await g.passes(rejected);
-    await g.close();
-  });
-
-  it("a review counts in its own turn only", async () => {
-    const g = await gated();
-    // No plan is answered here: that would close the gate by itself.
-    await g.reviewed();
-    await g.endTurn();
-    await g.message();
-    await g.denied();
-    await g.reviewed();
-    // The turn ends with its query.
-    g.ctx().emit(new Error("exited"));
-    await g.h.kind("turn.ended");
-    await g.message();
-    await g.denied();
-    await g.close();
-  });
-
-  it("is off until the subagent check completed", async () => {
-    const g = await gated(GATED, () => new Promise<AgentInfo[]>(() => {}));
-    await g.passes(rejected);
-    await g.close();
-    const f = await gated(GATED, () => Promise.reject(new Error("gone")));
-    await waitFor(
-      () => f.h.stderr().includes("subagent check failed"),
-      "the failed check",
-    );
-    await f.passes(rejected);
-    await f.close();
-  });
-
-  it("decides after the messages before the plan, and on an abort at once", async () => {
-    const sdk = fakeSDK([
-      async (ctx) => {
-        ctx.supportedAgents = present;
-        while ((await ctx.next()) !== undefined);
-      },
-    ]);
-    const spec = parseStartSpec({
-      sessionId: SID,
-      resume: false,
-      cwd: CWD,
-      mode: "plan",
-      claudeExecutable: "/usr/local/bin/claude",
-      settingsPath: "/etc/flow/claude-settings.json",
-      ...ONE,
-    });
-    if (typeof spec === "string") throw new Error(spec);
-    const drafts: EventDraft[] = [];
-    let release = () => {};
-    const gate = new Promise<void>((r) => (release = r));
-    let held = false;
-    const s = new Session(spec, {
-      query: sdk.query,
-      emit: async (d) => {
-        drafts.push(d);
-        if (d.kind === "assistant.text") {
-          held = true;
-          await gate;
-        }
-        return true;
-      },
-      log: () => {},
-      env: {},
-      stderr: () => {},
-      interruptGraceMs: 0,
-    });
-    s.handle({
-      v: 1,
-      id: "c1",
-      session: SID,
-      kind: "message.send",
-      data: { messageId: "m", text: "hi", origin: "user" },
-    } as TypedCommand);
-    await waitFor(() => sdk.calls.length > 0, "the query");
-    const ctx = sdk.calls[0];
-    ctx.emit(init());
-    await waitFor(() => ctx.agentQueries > 0, "the subagent check");
-    ctx.emit(
-      assistant("msg_r", [
-        {
-          type: "tool_use",
-          id: "toolu_r",
-          name: "Agent",
-          input: { prompt: "p", subagent_type: "plan-reviewer" },
-        },
-      ]),
-    );
-    ctx.emit(assistant("msg_t", [{ type: "text", text: "Waiting." }]));
-    await waitFor(() => held, "the held write");
-    ctx.emit({
-      ...base,
-      type: "user",
-      parent_tool_use_id: null,
-      message: {
-        role: "user",
-        content: [
-          { type: "tool_result", tool_use_id: "toolu_r", content: "fine" },
-        ],
-      },
-      tool_use_result: { status: "completed" },
-    });
-    ctx.emit(
-      assistant("msg_p", [
-        { type: "tool_use", id: "toolu_p", name: "ExitPlanMode", input: {} },
-      ]),
-    );
-    const answers: unknown[] = [];
-    void ctx
-      .ask(
-        "ExitPlanMode",
-        { plan: "# Plan" },
-        { toolUseID: "toolu_p", requestId: "req_p" },
-      )
-      .then((r) => answers.push(r));
-    // Another one is withdrawn while it waits.
-    const abort = new AbortController();
-    const withdrawn = ctx.options.canUseTool!(
-      "ExitPlanMode",
-      { plan: "# Old" },
-      { signal: abort.signal, toolUseID: "toolu_q", requestId: "req_q" },
-    );
-    abort.abort();
-    expect(await withdrawn).toMatchObject({
-      behavior: "deny",
-      interrupt: true,
-    });
-    expect(answers).toEqual([]);
-    release();
-    await waitFor(
-      () =>
-        answers.length > 0 || drafts.some((d) => d.kind === "plan.proposed"),
-      "the decision",
-    );
-    expect(answers).toEqual([]);
-    await s.shutdown(false);
-  });
-
-  it("is off when its subagent did not start", async () => {
-    const g = await gated(GATED, async () => []);
-    await g.h.until(
-      (d) =>
-        d.kind === "notice" &&
-        (d.data as { code: string }).code === "agents_missing",
-      "agents_missing",
-    );
-    await g.passes(rejected);
-    await g.close();
-  });
-
-  it("is off in a session without a gate subagent", async () => {
-    for (const over of [ROLE, {}]) {
-      const g = await gated(over);
-      await g.passes(rejected);
-      await g.passes(rejected, "agent_1");
-      await g.close();
-    }
-  });
 });

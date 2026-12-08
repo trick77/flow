@@ -23,21 +23,13 @@ import type {
   PermissionResolved,
   PlanResolved,
   QuestionResolved,
-  ToolFinished,
-  ToolStarted,
   TurnEnded,
   TurnStarted,
   TurnTrigger,
   TypedCommand,
   WhenBusy,
 } from "./contract/events.gen.js";
-import {
-  buildOptions,
-  PLAN_FROM_SUBAGENT,
-  PLAN_UNREVIEWED,
-  type StartAgent,
-  type StartSpec,
-} from "./options.js";
+import { buildOptions, type StartAgent, type StartSpec } from "./options.js";
 import { toSDKMode, fromSDKMode } from "./modes.js";
 import {
   BAD_SECRET_REQUEST,
@@ -190,8 +182,6 @@ interface Pending {
   shown: boolean;
   // main: the main thread's request, not a subagent's.
   main: boolean;
-  // rowLate: its tool row did not come within ROW_WAIT_MS.
-  rowLate?: boolean;
   resolve: (r: PermissionResult) => void;
 }
 
@@ -227,16 +217,20 @@ const END_SESSION = "mcp__flow__end_session";
 // refused.
 const END_FROM_SUBAGENT = "Only the lead ends sessions.";
 
+// PLAN_FROM_SUBAGENT is the reason a subagent of a session with a role reads
+// when its ExitPlanMode is refused.
+const PLAN_FROM_SUBAGENT =
+  "Only the lead proposes a plan. Return yours as your answer.";
+
 // isLeadCall: a flow tool call an orchestrator makes to run its started
-// sessions: start a review session, wait, look at one, end one. The role
-// values are those of create_session (backend/internal/mcp).
+// sessions: start a plan review session, wait, look at one, end one. The role
+// value is one of create_session's (backend/internal/mcp).
 function isLeadCall(toolName: string, input: Record<string, unknown>): boolean {
   if (toolName === "mcp__flow__wait_for_sessions") return true;
   if (toolName === "mcp__flow__get_status") return true;
   if (toolName === END_SESSION) return true;
   return (
-    toolName === "mcp__flow__create_session" &&
-    (input.role === "plan-reviewer" || input.role === "reviewer")
+    toolName === "mcp__flow__create_session" && input.role === "plan-reviewer"
   );
 }
 
@@ -354,21 +348,6 @@ export class Session {
   private agentsChecking = false;
   private lostAgents: ReadonlySet<string> = new Set();
   private readonly agentsReported = new Set<string>();
-  // The plan gate: planGates are the subagents the start defines with
-  // planGate, planReviews the running calls of one (call id to subagent),
-  // planReviewed the subagents that completed a call. Both hold for one turn,
-  // until the owner answers a main-thread plan, approved or rejected, or their
-  // message joins it. heldPlans are the plans not decided yet, with the timer
-  // of their tool row (see planDue); refusedPlans the calls the gate refused
-  // whose result is still to come.
-  private readonly planGates: string[];
-  private readonly planReviews = new Map<string, string>();
-  private readonly planReviewed = new Set<string>();
-  private readonly heldPlans = new Map<
-    Pending,
-    ReturnType<typeof setTimeout>
-  >();
-  private readonly refusedPlans = new Set<string>();
   // schedules: what the session has scheduled, as the last Stop hook and the
   // tool results since tell.
   private readonly schedules: Schedules;
@@ -391,9 +370,6 @@ export class Session {
     this.model = spec.model;
     this.effort = spec.effort ?? "default";
     this.resumeNext = spec.resume;
-    this.planGates = Object.entries(spec.agents ?? {})
-      .filter(([, a]) => a.planGate === true)
-      .map(([name]) => name);
     this.translator = new Translator({
       cwd: spec.cwd,
       ...(spec.claudeAuth !== undefined && { claudeAuth: spec.claudeAuth }),
@@ -459,8 +435,7 @@ export class Session {
         });
         return;
       case "plan.reply":
-        this.settle(c.id, "plan", c.data.requestId, (req, p) => {
-          if (p.main) this.forgetReviews();
+        this.settle(c.id, "plan", c.data.requestId, (req) => {
           if (c.data.decision === "approved" && c.data.mode !== undefined) {
             this.mode = c.data.mode;
           }
@@ -526,9 +501,6 @@ export class Session {
       this.turn.interrupted = false;
       if (this.interruptTimer !== undefined) clearTimeout(this.interruptTimer);
       this.interruptTimer = undefined;
-      // A review of the provider's turn says nothing about a plan for the
-      // owner's message.
-      this.forgetReviews();
       this.deliver(this.turn, cmd, messageId, uuid, text, attachments, true);
       return;
     }
@@ -556,8 +528,6 @@ export class Session {
     this.turn = turn;
     // A schedule's command no turn took yet is not this turn's cause.
     this.trigger = undefined;
-    // Nor do reviews that ran with no turn open count in it.
-    this.forgetReviews();
     return turn;
   }
 
@@ -695,7 +665,6 @@ export class Session {
       // As a message that joins it in send: the result is stamped now.
       turn.cmd = h.cmd;
       turn.provider = false;
-      this.forgetReviews();
     }
     await this.emit({
       kind: "message.user",
@@ -923,9 +892,7 @@ export class Session {
 
   private ensureQuery(): void {
     if (this.q !== undefined) return;
-    this.refusedPlans.clear();
     this.startedTools.clear();
-    this.forgetReviews();
     const input = new Channel<SDKUserMessage>();
     const canUseTool: CanUseTool = (toolName, toolInput, opts) =>
       this.canUseTool(toolName, toolInput, opts);
@@ -971,11 +938,8 @@ export class Session {
     if (this.q === q) {
       this.q = undefined;
       this.input = undefined;
-      // Its requests first: forgetting the reviews must not decide a plan
-      // nobody waits for any more.
       this.cancelRequests(CANCELLED);
       this.startedTools.clear();
-      this.forgetReviews();
       // The background tasks went with the process. One that reported its
       // own end already has it, and an ambient one shows no run to end.
       for (const task of this.background) {
@@ -1157,7 +1121,6 @@ export class Session {
         provider: true,
         begun: true,
       };
-      this.forgetReviews();
       // A schedule that fired the command names the turn's cause.
       const data: TurnStarted = { origin: "provider" };
       const t = this.trigger;
@@ -1174,7 +1137,6 @@ export class Session {
     } catch (err) {
       // A message the mapping chokes on is shown as is; the turn goes on.
       this.deps.log(`translating ${messageName(m)} failed: ${errorText(err)}`);
-      this.dropReviews(m);
       t = {
         drafts: [
           notice("sidecar_translate_failed", "warning", {
@@ -1197,12 +1159,9 @@ export class Session {
         const mode = (d.data as { mode?: PermissionMode }).mode;
         if (mode !== undefined) this.mode = mode;
       }
-      if (this.planGates.length > 0) this.trackReview(d, m);
       await this.emit(d);
       if (d.kind === "tool.started")
         this.toolStarted((d.data as { toolId: string }).toolId);
-      // A review that just ended may be what a held plan waits for.
-      if (d.kind === "tool.finished") this.decidePlans();
     }
     if (!this.stopping) this.armProgress();
     // A schedule tool's result changes the list at once, right after its
@@ -1419,7 +1378,6 @@ export class Session {
     // Requests still open belong to the ended turn.
     this.cancelRequests(CANCELLED);
     this.startedTools.clear();
-    this.forgetReviews();
     this.watchHeld();
     for (const w of this.idleWaiters.splice(0)) w();
   }
@@ -1736,6 +1694,12 @@ export class Session {
         p.resolve({ behavior: "deny", message: END_FROM_SUBAGENT });
         return;
       }
+      // With a role, the plan the owner sees is the main thread's alone.
+      if (!p.main && this.spec.rolePrompt && p.kind === "plan") {
+        this.turn?.denied.add(opts.toolUseID);
+        p.resolve({ behavior: "deny", message: PLAN_FROM_SUBAGENT });
+        return;
+      }
       // A role starts review sessions for every plan, watches and ends its
       // started sessions: no click for each.
       if (p.main && this.spec.rolePrompt && isLeadCall(toolName, input)) {
@@ -1743,142 +1707,15 @@ export class Session {
         return;
       }
       signal.addEventListener("abort", () => this.aborted(p), { once: true });
-      // With a plan gate a subagent proposes no plan: it would go around the
-      // gate, and its approval would set the session's mode.
-      if (p.kind === "plan" && !p.main && this.requiredGates().length > 0) {
-        this.refusedPlans.add(opts.toolUseID);
-        p.resolve({ behavior: "deny", message: PLAN_FROM_SUBAGENT });
-        return;
-      }
-      // A plan the gate's subagents did not all work on never reaches the
-      // owner. This callback may overtake the message stream, the review's result in
-      // it included. The plan's own tool call comes after that result there,
-      // so the gate decides once that call's row is out (planDue).
-      if (p.kind === "plan" && p.main && this.requiredGates().length > 0) {
-        const timer = setTimeout(() => {
-          p.rowLate = true;
-          this.decidePlans();
-        }, ROW_WAIT_MS);
-        this.heldPlans.set(p, timer);
-        this.decidePlans();
-        return;
-      }
       this.queue.push(p);
       this.nextRequest();
     });
-  }
-
-  // requiredGates are the subagents that must each complete a call before the
-  // owner sees a plan; none when the start defines none, every one is lost,
-  // or the start check has not told yet whether the query has them.
-  private requiredGates(): string[] {
-    if (!this.agentsChecked) return [];
-    return this.planGates.filter((name) => !this.lostAgents.has(name));
-  }
-
-  // planDue: a held plan can be decided. Its row is out, or late, and no
-  // review called before it still runs. One called after it is not waited
-  // for: it may itself wait for the plan's answer, as Claude Code can run the
-  // calls of one response in turn.
-  private planDue(p: Pending): boolean {
-    if (!this.startedTools.has(p.req.toolUseID)) {
-      return p.rowLate === true && this.planReviews.size === 0;
-    }
-    for (const id of this.startedTools) {
-      if (id === p.req.toolUseID) return true;
-      if (this.planReviews.has(id)) return false;
-    }
-    return true;
-  }
-
-  // decidePlans takes the held plans that are due through the gate: to the
-  // owner, or refused.
-  private decidePlans(): void {
-    for (const p of [...this.heldPlans.keys()]) {
-      if (!this.planDue(p)) continue;
-      this.unholdPlan(p);
-      const missing = this.requiredGates().filter(
-        (name) => !this.planReviewed.has(name),
-      );
-      if (missing.length > 0) {
-        this.refusedPlans.add(p.req.toolUseID);
-        p.resolve({ behavior: "deny", message: PLAN_UNREVIEWED(missing) });
-        continue;
-      }
-      this.queue.push(p);
-      this.nextRequest();
-    }
-  }
-
-  private unholdPlan(p: Pending): void {
-    clearTimeout(this.heldPlans.get(p));
-    this.heldPlans.delete(p);
-  }
-
-  // forgetReviews: the next plan, a rejected one's revision too, needs reviews
-  // of its own; one still running does not count, so no held plan waits for
-  // it.
-  private forgetReviews(): void {
-    this.planReviewed.clear();
-    this.planReviews.clear();
-    this.decidePlans();
-  }
-
-  // dropReviews ends, uncounted, the running reviews whose results the message
-  // m carries, which could not be translated: no tool.finished will end them.
-  // All of them when its content cannot be read.
-  private dropReviews(m: SDKMessage): void {
-    if (m.type !== "user") return; // tool results come in no other message
-    const content = (m as { message?: { content?: unknown } | null }).message
-      ?.content;
-    if (Array.isArray(content)) {
-      for (const b of content as (Record<string, unknown> | null)[]) {
-        if (b?.type === "tool_result") {
-          this.planReviews.delete(String(b.tool_use_id));
-        }
-      }
-    } else if (typeof content !== "string") {
-      this.planReviews.clear();
-    }
-    this.decidePlans();
-  }
-
-  // trackReview follows the main thread's calls of the plan gate's subagents;
-  // d is a draft of the message m. Not every result without an error is a
-  // review: a call that went to the background answers async_launched.
-  private trackReview(d: EventDraft, m: SDKMessage): void {
-    if (d.kind === "tool.started") {
-      const { toolId, agentType } = d.data as ToolStarted;
-      if (
-        !d.parentTool &&
-        agentType !== undefined &&
-        this.planGates.includes(agentType) &&
-        !this.lostAgents.has(agentType)
-      ) {
-        this.planReviews.set(toolId, agentType);
-      }
-    } else if (d.kind === "tool.finished") {
-      const data = d.data as ToolFinished;
-      const name = this.planReviews.get(data.toolId);
-      this.planReviews.delete(data.toolId);
-      if (
-        name !== undefined &&
-        data.status === "ok" &&
-        completedCall(m, data.toolId)
-      ) {
-        this.planReviewed.add(name);
-      }
-      // Not through the turn's denied calls: Claude Code can work with no
-      // turn open here (its turn ended, its next one not announced yet).
-      if (this.refusedPlans.delete(data.toolId)) data.status = "denied";
-    }
   }
 
   // toolStarted notes a tool row that is out; a request held for it follows.
   private toolStarted(toolId: string): void {
     this.startedTools.add(toolId);
     if (this.holding?.req.toolUseID === toolId) this.showRequest();
-    this.decidePlans();
   }
 
   private nextRequest(): void {
@@ -1889,9 +1726,8 @@ export class Session {
     // The SDK calls canUseTool as soon as the CLI asks, possibly before the
     // assistant message with the tool call has come through the message
     // stream: the request waits for its tool row, so the timeline reads in
-    // order (briefly: a call that never shows up is asked anyway). A plan the
-    // gate held has waited for it already.
-    if (this.startedTools.has(p.req.toolUseID) || p.rowLate === true) {
+    // order (briefly: a call that never shows up is asked anyway).
+    if (this.startedTools.has(p.req.toolUseID)) {
       this.showRequest();
       return;
     }
@@ -1937,7 +1773,7 @@ export class Session {
     cmd: string,
     kind: RequestKind,
     requestId: string,
-    answer: (req: ToolRequest, p: Pending) => PermissionResult,
+    answer: (req: ToolRequest) => PermissionResult,
   ): void {
     const p = this.active;
     if (
@@ -1955,7 +1791,7 @@ export class Session {
     }
     this.active = undefined;
     this.answered.add(requestId);
-    p.resolve(answer(p.req, p));
+    p.resolve(answer(p.req));
     this.nextRequest();
   }
 
@@ -1964,7 +1800,6 @@ export class Session {
   // request can follow at once; a late reply for it is acknowledged as
   // answered and not applied.
   private aborted(p: Pending): void {
-    this.unholdPlan(p);
     const i = this.queue.indexOf(p);
     if (i >= 0) this.queue.splice(i, 1);
     if (this.active === p) {
@@ -1984,12 +1819,10 @@ export class Session {
     const all = [
       ...(this.active ? [this.active] : []),
       ...this.queue.splice(0),
-      ...this.heldPlans.keys(),
     ];
     this.active = undefined;
     this.unhold();
     for (const p of all) {
-      this.unholdPlan(p);
       this.answered.add(p.req.requestId);
       p.resolve({
         behavior: "deny",
@@ -2052,22 +1885,6 @@ export class Session {
     await Promise.race([ended, grace]);
     clearTimeout(timer);
   }
-}
-
-// completedCall: the message holds the result of the subagent call toolId,
-// and the call ran to its end. With several results in the message
-// tool_use_result names no one call; there a result without an error counts,
-// as the PreToolUse hook keeps every subagent call in the foreground.
-function completedCall(m: SDKMessage, toolId: string): boolean {
-  if (m.type !== "user" || !Array.isArray(m.message.content)) return false;
-  const results = m.message.content.flatMap((b) =>
-    b.type === "tool_result" ? [b] : [],
-  );
-  const own = results.find((b) => b.tool_use_id === toolId);
-  if (own === undefined || own.is_error === true) return false;
-  if (results.length > 1) return true;
-  const r = m.tool_use_result as { status?: unknown } | null | undefined;
-  return r?.status === "completed";
 }
 
 // expiredDraft closes a withdrawn request in the contract's terms.
