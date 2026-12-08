@@ -718,7 +718,8 @@ Foreign keys:
 Indexes:
 
 - `session_requests_from` (`from_session`, `created_at`)
-- `session_requests_to` (`to_session`, `state`)
+- `session_requests_open` (`state`, `updated_at`) where `state <> 'delivered'`
+- `session_requests_to_open` (`to_session`, `state`) where `state <> 'delivered'`
 
 ## session_worktrees
 
@@ -811,7 +812,6 @@ Go types:
 | `works_in` | TEXT | yes |  |  |
 | `turn_interrupted` | INTEGER | no | `0` |  |
 | `turn_prompt` | TEXT | no | `''` |  |
-| `turn_origin` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -1261,7 +1261,6 @@ erDiagram
         TEXT works_in FK
         INTEGER turn_interrupted
         TEXT turn_prompt
-        TEXT turn_origin
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"

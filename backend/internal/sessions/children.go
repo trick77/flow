@@ -931,6 +931,17 @@ func (s *Service) childSend(ctx context.Context, reqID string, caller Session, i
 func (s *Service) peerSend(ctx context.Context, reqID string, caller, target Session, text string) (
 	flowdproto.ChildSent, error) {
 	none := flowdproto.ChildSent{}
+	// A control request flowd sent again: it was decided, whatever the rules say by now.
+	switch r, err := s.Store.Request(ctx, reqID); {
+	case err == nil && (r.FromSession != caller.ID || r.ToSession != target.ID):
+		return none, refuse("request id %s is taken", reqID)
+	case err == nil && r.State != "sent":
+		return flowdproto.ChildSent{Peer: true, WaitsForOwner: waitsForOwner(target.Status)}, nil
+	case err == nil:
+		return s.sendRequest(ctx, reqID, caller, target, text) // may not have reached the host, which takes it once
+	case !errors.Is(err, ErrNotFound):
+		return none, err
+	}
 	switch {
 	case target.ID == caller.ID:
 		return none, refuse("session %s is this session", target.ID)
@@ -939,10 +950,10 @@ func (s *Service) peerSend(ctx context.Context, reqID string, caller, target Ses
 	case target.WorksIn != nil:
 		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+
 			" works in another session's worktrees: message that session")
-	// An origin without an open turn is a message whose turn has not started yet.
-	case caller.TurnOrigin != string(event.MessageOriginUser) || caller.TurnStartedAt == nil:
-		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "only a turn the owner's own message started may message "+
-			"a session this one did not start: tell the owner instead")
+	case target.ParentID != nil:
+		// Its turn's end is reported to its parent too: a third session woken.
+		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+" was started by session "+
+			*target.ParentID+": message that session")
 	case ModeRank(event.PermissionMode(target.Mode)) > ModeRank(event.PermissionMode(caller.Mode)):
 		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+" runs in mode "+target.Mode+
 			", above this session's")
@@ -950,40 +961,92 @@ func (s *Service) peerSend(ctx context.Context, reqID string, caller, target Ses
 	if field, ok := ValidMessage(reqID, text); !ok {
 		return none, refuse("the message's %s is blank or too long", field)
 	}
-	added, err := s.addRequest(ctx, reqID, caller, target)
-	if err != nil {
+	since, ok := s.ownerTurn(ctx, caller)
+	if !ok {
+		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "only a turn the owner's own message started may message "+
+			"a session this one did not start: tell the owner instead")
+	}
+	if err := s.addRequest(ctx, reqID, caller, target, since); err != nil {
 		return none, err
 	}
+	return s.sendRequest(ctx, reqID, caller, target, text)
+}
+
+// ownerTurn reports whether the session's open turn is one the owner's own message started, and since when it runs.
+// Its log decides, not its row: the mirror may lag behind, at an earlier turn. A log that cannot be read is a no.
+func (s *Service) ownerTurn(ctx context.Context, se Session) (since time.Time, ok bool) {
+	api, err := s.Sandboxes.Warm(ctx)
+	if err == nil {
+		origins := map[string]event.MessageOrigin{}
+		// Every turn up to the last one mirrored has ended.
+		err = readTurn(ctx, api, se.ID, se.TurnEndSeq, math.MaxInt64, func(e event.Event) {
+			switch e.Kind {
+			case event.KindMessageUser, event.KindTurnStarted, event.KindTurnEnded:
+			default:
+				return
+			}
+			p, err := e.Payload()
+			switch e.Kind {
+			case event.KindMessageUser:
+				if err == nil {
+					um := p.(*event.UserMessage)
+					origins[um.MessageID] = um.Origin
+				}
+			case event.KindTurnEnded:
+				ok = false
+			default: // KindTurnStarted
+				ok = false
+				if err == nil {
+					ts := p.(*event.TurnStarted)
+					since, ok = e.TS, ts.Origin != event.TurnOriginProvider && ts.MessageID != "" &&
+						origins[ts.MessageID] == event.MessageOriginUser
+				}
+			}
+		})
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("control: reading the open turn from the log", "session", se.ID, "err", err)
+		}
+		return time.Time{}, false
+	}
+	return since, ok
+}
+
+// sendRequest sends a request's message. A definite refusal drops the request; after any other failure the message
+// may have been taken, so it stays and sweepRequests settles it.
+func (s *Service) sendRequest(ctx context.Context, reqID string, caller, target Session, text string) (
+	flowdproto.ChildSent, error) {
 	if _, err := s.Command(ctx, target.ID, reqID, event.CmdMessageSend, event.MessageSend{MessageID: reqID,
 		Text: text, Origin: event.MessageOriginPeerSession, FromSession: caller.ID,
 		WhenBusy: event.WhenBusyQueue}); err != nil {
-		if added {
+		var ae *apitypes.Error
+		if ctx.Err() == nil && errors.As(err, &ae) && ae.Code != apitypes.ErrorCodeSandboxUnavailable &&
+			ae.Code != apitypes.ErrorCodeInternal {
 			s.dropRequest(ctx, reqID)
 		}
-		return none, err
+		return flowdproto.ChildSent{}, err
 	}
 	return flowdproto.ChildSent{Peer: true, WaitsForOwner: waitsForOwner(target.Status)}, nil
 }
 
 // addRequest records the request before its message is sent: an idle target starts at once, and its follower must
-// find the row. A request already there (a control request flowd sent again) counts once; a new one past
-// MaxPeerMessages in the caller's open turn is refused.
-func (s *Service) addRequest(ctx context.Context, reqID string, caller, target Session) (added bool, err error) {
+// find the row. One past MaxPeerMessages since since, the caller's open turn's start, is refused.
+func (s *Service) addRequest(ctx context.Context, reqID string, caller, target Session, since time.Time) error {
 	defer s.Lock("peer-" + caller.ID)()
-	added, err = s.Store.AddRequest(ctx, Request{ID: reqID, FromSession: caller.ID, ToSession: target.ID})
+	added, err := s.Store.AddRequest(ctx, Request{ID: reqID, FromSession: caller.ID, ToSession: target.ID})
 	if err != nil || !added {
-		return false, err
+		return err
 	}
 	limit := cmp.Or(s.MaxPeerMessages, defaultMaxPeerMessages)
-	n, err := s.Store.RequestsSince(ctx, caller.ID, *caller.TurnStartedAt) // this one included
+	n, err := s.Store.RequestsSince(ctx, caller.ID, since) // this one included
 	if err == nil && n > limit {
 		err = refuse("at most %d messages to other sessions per turn", limit)
 	}
 	if err != nil {
 		s.dropRequest(ctx, reqID)
-		return false, err
 	}
-	return true, nil
+	return err
 }
 
 // dropRequest takes back a request whose message was not sent, also when ctx ended; a failure is logged.

@@ -43,12 +43,10 @@ type Session struct {
 	RecapClosed     bool       // an archived session's final recap pass is done; a live one's means nothing
 	LastText        string     // last turn's last reply (the open turn's latest while it runs), cut; told the parent
 	TurnPrompt      string     // head of the message that started the current or last turn, cut; "": none yet
-	// TurnOrigin is what started the open turn: its message's origin or "provider"; "": no turn open, or not known.
-	TurnOrigin     string
-	TurnStartedAt  *time.Time
-	LastActivityAt time.Time
-	ArchivedAt     *time.Time
-	CleanupPending bool
+	TurnStartedAt   *time.Time
+	LastActivityAt  time.Time
+	ArchivedAt      *time.Time
+	CleanupPending  bool
 	// LogDropped: the archived session's log directory in the sandbox is removed (or was not there); a live one's
 	// means nothing.
 	LogDropped bool

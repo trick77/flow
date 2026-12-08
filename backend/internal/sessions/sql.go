@@ -19,7 +19,7 @@ var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
 	effort, role, composition, works_in, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
-	recap_at, recap_closed, last_text, turn_prompt, turn_origin, background_tasks, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
+	recap_at, recap_closed, last_text, turn_prompt, background_tasks, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
 	pinned, settled_at, unsettled_at, client_id, created_at, updated_at`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
@@ -29,7 +29,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &worksIn, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &s.LastText,
-		&s.TurnPrompt, &s.TurnOrigin, &s.BackgroundTasks, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
+		&s.TurnPrompt, &s.BackgroundTasks, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
 	if parent.Valid {
 		s.ParentID = &parent.String
 	}
@@ -399,15 +399,6 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	if m.SetTurnPrompt {
 		q, args = q+`, turn_prompt = ?`, append(args, m.TurnPrompt)
 	}
-	switch {
-	case m.TurnEnded:
-		q += `, turn_origin = ''`
-	case m.SetTurnOrigin && m.TurnStarted:
-		q, args = q+`, turn_origin = ?`, append(args, m.TurnOrigin)
-	case m.SetTurnOrigin:
-		q, args = q+`, turn_origin = CASE WHEN turn_started_at IS NULL THEN ? ELSE turn_origin END`,
-			append(args, m.TurnOrigin)
-	}
 	if m.Background != nil {
 		q, args = q+`, background_tasks = ?`, append(args, max(*m.Background, 0))
 	}
@@ -452,8 +443,14 @@ func (s SQL) AddRequest(ctx context.Context, r Request) (bool, error) {
 
 // DropRequest implements Store.
 func (s SQL) DropRequest(ctx context.Context, id string) error {
-	_, err := s.requests(ctx, `DELETE FROM session_requests WHERE id = ?`, id)
+	_, err := s.requests(ctx, `DELETE FROM session_requests WHERE id = ? AND state = 'sent'`, id)
 	return err
+}
+
+// Request implements Store.
+func (s SQL) Request(ctx context.Context, id string) (Request, error) {
+	r, err := scanRequest(s.DB.QueryRowContext(ctx, `SELECT `+requestCols+` FROM session_requests WHERE id = ?`, id))
+	return r, notFound(err, "request "+id)
 }
 
 // RequestsSince implements Store.
@@ -474,38 +471,57 @@ func (s SQL) StartRequest(ctx context.Context, id string) error {
 // AnswerStarted implements Store.
 func (s SQL) AnswerStarted(ctx context.Context, to, outcome, reply string) (int, error) {
 	return s.requests(ctx, `UPDATE session_requests SET state = 'answered', outcome = ?, reply = ?, updated_at = ?
-		WHERE to_session = ? AND state = 'started'`, outcome, reply, store.Format(time.Now()), to)
+		WHERE to_session = ? AND state = 'started' AND state <> 'delivered'`, outcome, reply, store.Format(time.Now()), to)
 }
 
-// FailRequest implements Store.
-func (s SQL) FailRequest(ctx context.Context, id, reply string) (int, error) {
-	return s.requests(ctx, `UPDATE session_requests SET state = 'answered', outcome = 'failed', reply = ?,
-		updated_at = ? WHERE id = ? AND state IN ('sent', 'started')`, reply, store.Format(time.Now()), id)
+// AnswerRequest implements Store.
+func (s SQL) AnswerRequest(ctx context.Context, id, outcome, reply string) (int, error) {
+	return s.requests(ctx, `UPDATE session_requests SET state = 'answered', outcome = ?, reply = ?,
+		updated_at = ? WHERE id = ? AND state IN ('sent', 'started')`, outcome, reply, store.Format(time.Now()), id)
 }
 
 // FailRequestsTo implements Store.
 func (s SQL) FailRequestsTo(ctx context.Context, to, reply string) (int, error) {
 	return s.requests(ctx, `UPDATE session_requests SET state = 'answered', outcome = 'failed', reply = ?,
-		updated_at = ? WHERE to_session = ? AND state IN ('sent', 'started')`, reply, store.Format(time.Now()), to)
+		updated_at = ? WHERE to_session = ? AND state IN ('sent', 'started') AND state <> 'delivered'`, reply,
+		store.Format(time.Now()), to)
 }
 
 // RequestsDue implements Store.
 func (s SQL) RequestsDue(ctx context.Context) ([]Request, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, from_session, to_session, state, outcome, reply, created_at, updated_at
-		FROM session_requests WHERE state = 'answered' ORDER BY created_at, rowid`)
+	return s.listRequests(ctx, `state = 'answered' AND state <> 'delivered'`)
+}
+
+// StaleRequests implements Store.
+func (s SQL) StaleRequests(ctx context.Context, before time.Time) ([]Request, error) {
+	return s.listRequests(ctx, `state IN ('sent', 'started') AND state <> 'delivered' AND updated_at < ?`,
+		store.Format(before))
+}
+
+const requestCols = `id, from_session, to_session, state, outcome, reply, created_at, updated_at`
+
+func scanRequest(sc interface{ Scan(...any) error }) (Request, error) {
+	var r Request
+	var created, updated string
+	err := sc.Scan(&r.ID, &r.FromSession, &r.ToSession, &r.State, &r.Outcome, &r.Reply, &created, &updated)
+	r.CreatedAt, r.UpdatedAt = store.Parse(created), store.Parse(updated)
+	return r, err
+}
+
+// listRequests lists the requests matching the constant condition where, oldest first.
+func (s SQL) listRequests(ctx context.Context, where string, args ...any) ([]Request, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+requestCols+` FROM session_requests WHERE `+where+ //nolint:gosec // constants only
+		` ORDER BY created_at, rowid`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var out []Request
 	for rows.Next() {
-		var r Request
-		var created, updated string
-		if err := rows.Scan(&r.ID, &r.FromSession, &r.ToSession, &r.State, &r.Outcome, &r.Reply, &created,
-			&updated); err != nil {
+		r, err := scanRequest(rows)
+		if err != nil {
 			return nil, err
 		}
-		r.CreatedAt, r.UpdatedAt = store.Parse(created), store.Parse(updated)
 		out = append(out, r)
 	}
 	return out, rows.Err()

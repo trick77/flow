@@ -138,8 +138,8 @@ type Service struct {
 	MaxPeerMessages int
 	// RecordWait records a child.wait as a metering wait (metering.Recorder.RecordWait); nil: not recorded.
 	RecordWait func(ctx context.Context, w metering.Wait) error
-	// childWaitTick and reportTick override the consts of the same names (tests); 0: the const.
-	childWaitTick, reportTick time.Duration
+	// childWaitTick, reportTick and requestStale override the consts of the same names (tests); 0: the const.
+	childWaitTick, reportTick, requestStale time.Duration
 	// providerTable overrides providerSpecs (tests), set before the service is used; nil: providerSpecs.
 	providerTable providerTable
 
@@ -154,8 +154,9 @@ type Service struct {
 	// reporting holds RunReports started by GoReports (WaitReports waits for it).
 	reporting sync.WaitGroup
 	// replyBackoff is the back-off of each session a reply's send to failed, by its id, in memory only; owned by
-	// RunReports' goroutine (replyPass).
-	replyBackoff map[string]reportBackoff
+	// RunReports' goroutine (replyPass), as requestsSweptAt, the last sweepRequests (zero: none yet).
+	replyBackoff    map[string]reportBackoff
+	requestsSweptAt time.Time
 	// titling holds the background title calls (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
 	// recovering holds the read-backs of the sessions' schedules after Start (tests wait for them); recoverOne lets
@@ -2916,18 +2917,15 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			// Logged right before its turn.started, which publishes the row. A started session's report is no task: the
 			// one before it stands.
 			if p, err := e.Payload(); err == nil {
-				um := p.(*event.UserMessage)
-				if um.Origin != event.MessageOriginChildReport {
+				if um := p.(*event.UserMessage); um.Origin != event.MessageOriginChildReport {
 					m.TurnPrompt, m.SetTurnPrompt = turnPrompt(um.Text), true
 				}
-				m.TurnOrigin, m.SetTurnOrigin = string(um.Origin), true
 			}
 		case event.KindTurnStarted:
 			m.TurnStarted, publish = true, true
 			// A turn the provider started (a schedule, a background task's end) answers no message.
 			if p, err := e.Payload(); err == nil && p.(*event.TurnStarted).Origin == event.TurnOriginProvider {
 				m.TurnPrompt, m.SetTurnPrompt = "", true
-				m.TurnOrigin, m.SetTurnOrigin = string(event.TurnOriginProvider), true
 			}
 			// A report never carries an earlier turn's text.
 			m.LastText, m.SetLastText = "", true
