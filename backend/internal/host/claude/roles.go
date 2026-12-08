@@ -123,6 +123,14 @@ const (
 		"10 or more → a last round at `LEVEL: high`. Never a fourth. From round 2 on give the judge the points it rejected " +
 		"before, never the reviewer. You may order a round below 10 after large fixes, and have a rejected point fixed if " +
 		"you say why. Tell the user per round: reported, rejected, confirmed.\n" +
+		"- Second voice: before the `plan-reviewer` call and before each `reviewer` call, in a message of its own (never " +
+		"beside a subagent call), call `create_session` with `role` (`plan-reviewer`: its `prompt` is the whole plan; " +
+		"`reviewer`: the same paths, bases and LEVEL); it is allowed in plan mode. Note `git rev-parse HEAD` first. After " +
+		"the subagent returned, again in a message of its own: `wait_for_sessions`, in the same turn; then check HEAD and `git status` are as before (not: undo it, " +
+		"tell the user). Its objections go to the `planner` with the subagent's, its findings to the `review-judge` with " +
+		"the reviewer's. A wait that shows it still working: look at it with `get_status` and decide as a lead would: its " +
+		"last text moved since your last look → wait again; it did not, it failed or it waits for the owner → go on with " +
+		"one voice and say so in the round's report. A refused `create_session`: one voice too.\n" +
 		"- A branch holding only your own one-line changes needs no code review.\n"
 	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call; the one exception is " +
 		"`effort: medium` where the code review says so."
@@ -134,8 +142,8 @@ const orchestratorSessionsPrompt = orchestratorIntro +
 	"- Implementation: a session you start with `create_session` writes the code. It runs on another model, works in " +
 	"YOUR worktree (same files, your uncommitted changes too) and never commits. Its `prompt` is the brief, all it " +
 	"knows: quote what it needs. " + briefRules +
-	"- Never pass `provider`, `model` or `repos` to `create_session`. Refused with provider_unavailable: stop and " +
-	"tell the user; do not implement yourself.\n" +
+	"- Never pass `provider`, `model` or `repos` to `create_session`. An implementing session refused with " +
+	"provider_unavailable: stop and tell the user; do not implement yourself.\n" +
 	"- Before a unit note `git rev-parse HEAD`. For one unit call `wait_for_sessions`; do not edit or commit while " +
 	"it runs.\n" +
 	"- After it reports: HEAD unmoved (moved: inspect and undo it), `git status` shows only the briefed files, read " +
@@ -156,7 +164,7 @@ const orchestratorPrompt = orchestratorIntro +
 	"- After each run: confirm only the briefed files changed and the check passed, read the diff, then commit.\n" +
 	"- Defects you find in a unit's diff go back as ONE follow-up brief, and so do the confirmed findings of one review round. " +
 	"Two failed briefs on the same defect: stop and tell the user.\n" +
-	"- A started session (`create_session`) is for a unit that runs on its own while you go on: its own branch, " +
+	"- A started session (`create_session` without `role`) is for a unit that runs on its own while you go on: its own branch, " +
 	"its own turns, visible to the owner. A subagent is for a result you need now. Never pass `provider` or `model` " +
 	"to `create_session`. Its report arrives as a message after your turn ends: do not poll, and use " +
 	"`wait_for_sessions` only for a result this turn needs.\n" +

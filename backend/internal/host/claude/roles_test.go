@@ -83,7 +83,9 @@ func TestRole_reviewers(t *testing.T) {
 		})
 		if !strings.Contains(prompt, reviewRules) || !strings.Contains(prompt, "fails twice") ||
 			!strings.Contains(prompt, "never `SendMessage`") || !strings.Contains(prompt, "no second review") ||
-			!strings.Contains(prompt, "A rejected plan:") {
+			!strings.Contains(prompt, "A rejected plan:") || !strings.Contains(prompt, "Second voice:") ||
+			!strings.Contains(prompt, "allowed in plan mode") || !strings.Contains(prompt, "in a message of its own") ||
+			!strings.Contains(prompt, "look at it with `get_status`") {
 			t.Errorf("%s: prompt without the review rules: %q", comp, prompt)
 		}
 		if len(defs) != 4 {
@@ -135,7 +137,7 @@ func TestRole_composition(t *testing.T) {
 		prompt, defs, policy := Role(RoleOrchestrator, comp, agents)
 		// The digest pins the text byte for byte: it is assembled from parts the other text shares.
 		sum := sha256.Sum256([]byte(prompt))
-		if got := hex.EncodeToString(sum[:]); got != "23556ee63ffc0926fcb986b8c8571f2117dd6a588aea916577554cc68fcd68ea" {
+		if got := hex.EncodeToString(sum[:]); got != "0c28bbe1b37c5c04418229bfcabd082edb7b1c1c22e4f8c46aae54b93520e45b" {
 			t.Errorf("composition %q: prompt changed (%s): %q", comp, got, prompt)
 		}
 		if len(defs) != 2 || !reflect.DeepEqual(defs, wantDefs) || !reflect.DeepEqual(policy, wantPolicy) {
