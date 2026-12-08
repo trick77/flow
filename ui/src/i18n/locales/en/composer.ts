@@ -281,6 +281,8 @@ export const composer = {
   usageThisSession: "This session",
   usageRoleOrchestrator: "Orchestrator",
   usageRoleImplementer: "Implementer",
+  usageRolePlanReviewer: "Plan reviewer",
+  usageRoleReviewer: "Reviewer",
   usageRoleStarted: "Started session",
   usageUntitled: "Untitled session",
   usageNotInTotal: "Not in the total",

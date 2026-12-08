@@ -459,6 +459,28 @@ func TestUsage_baselineScale(t *testing.T) {
 	}
 }
 
+func TestUsage_startedReviewRole(t *testing.T) {
+	r := newRig(t)
+	parent := "s1"
+	r.session(t, parent, "claude", "api_key")
+	want := map[string]apitypes.ReviewRole{"implementer": "", "plan": apitypes.ReviewRolePlanReviewer,
+		"code": apitypes.ReviewRoleReviewer, "standard": ""}
+	for id, role := range want {
+		r.session(t, id, "opencode", "")
+		r.exec(t, `UPDATE sessions SET parent_id = 's1', review_role = ? WHERE id = ?`, string(role), id)
+		if id != "standard" {
+			r.exec(t, `UPDATE sessions SET works_in = 's1' WHERE id = ?`, id)
+		}
+		r.turn(t, metering.Turn{SessionID: id, ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "opencode"})
+	}
+	u, _ := r.get(t, parent)
+	got := map[string]apitypes.ReviewRole{}
+	for _, s := range u.Started {
+		got[s.SessionID] = s.ReviewRole
+	}
+	same(t, "review roles", got, want)
+}
+
 func TestUsage_unknownSession(t *testing.T) {
 	w := newRig(t).serve(t, "nope", "", false)
 	var e apitypes.Error

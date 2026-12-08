@@ -108,6 +108,37 @@ func TestReview_create(t *testing.T) {
 	}
 }
 
+// The API tells a review session; an implementer's and the orchestrator's own summary carry no review role.
+func TestReview_summary(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	for _, tc := range []struct {
+		se   Session
+		want string
+	}{
+		{lead, ""},
+		{worker(t, r, "c1", lead), ""},
+		{reviewer(t, r, "c2", lead, "plan-reviewer"), "plan-reviewer"},
+		{reviewer(t, r, "c3", lead, "reviewer"), "reviewer"},
+	} {
+		sum, err := r.svc.Summary(t.Context(), tc.se)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(sum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(b, &body); err != nil {
+			t.Fatal(err)
+		}
+		got, has := body["reviewRole"]
+		if has != (tc.want != "") || (has && got != tc.want) {
+			t.Errorf("%s: reviewRole %v, want %q", tc.se.Title, got, tc.want)
+		}
+	}
+}
+
 // The model is the provider table's default, not the implementer's.
 func TestReview_defaultModel(t *testing.T) {
 	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
