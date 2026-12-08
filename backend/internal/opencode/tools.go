@@ -118,3 +118,58 @@ func outputText(content json.RawMessage) string {
 	}
 	return strings.Join(out, "\n")
 }
+
+// metadataExit is the exit code in a finished call's metadata; nil when there is none or it is no number.
+func metadataExit(metadata json.RawMessage) *float64 {
+	var m map[string]json.RawMessage
+	var exit *float64
+	if json.Unmarshal(metadata, &m) != nil || json.Unmarshal(m["exit"], &exit) != nil {
+		return nil
+	}
+	return exit
+}
+
+// resultFacts are the counts a call that ended ok puts on its row, under their names in event.ToolResult. Pointers,
+// because a count of zero is a fact ("0 results") that type's omitempty would drop; the sidecar sends zeros too.
+type resultFacts struct {
+	Matches *int `json:"matches,omitempty"`
+	Added   *int `json:"added,omitempty"`
+	Removed *int `json:"removed,omitempty"`
+}
+
+// factsOf reads a call's counts out of its metadata: an edit's lines, summed over its files, and a search's matches.
+// Nil when the tool has none or the metadata does not read as expected: a missing or odd count is never guessed.
+func factsOf(name string, metadata json.RawMessage) *resultFacts {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(metadata, &m) != nil {
+		return nil
+	}
+	if toolKind(name) == event.ToolKindEdit {
+		var files []struct {
+			Additions *int `json:"additions"`
+			Deletions *int `json:"deletions"`
+		}
+		if json.Unmarshal(m["files"], &files) != nil || len(files) == 0 {
+			return nil
+		}
+		added, removed := 0, 0
+		for _, f := range files {
+			if f.Additions == nil || f.Deletions == nil || *f.Additions < 0 || *f.Deletions < 0 {
+				return nil
+			}
+			added += *f.Additions
+			removed += *f.Deletions
+		}
+		return &resultFacts{Added: &added, Removed: &removed}
+	}
+	// grep and glob name their count differently; no other search tool was seen with one.
+	key, ok := map[string]string{"grep": "matches", "glob": "count"}[name]
+	if !ok {
+		return nil
+	}
+	var n *int
+	if json.Unmarshal(m[key], &n) != nil || n == nil || *n < 0 {
+		return nil
+	}
+	return &resultFacts{Matches: n}
+}
