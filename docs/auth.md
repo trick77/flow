@@ -40,7 +40,7 @@ to start. `BACKEND_PUBLIC_FQDN` must be a bare host name (no scheme, port, path 
 
 Flow admits an identity when its `sub` equals `BACKEND_OIDC_ALLOWED_SUBJECT` **or** its `groups` contain
 `BACKEND_OIDC_ALLOWED_GROUP`. Anyone else who signs in at the provider gets no session: the callback sends the
-browser to `/?signin=failed`, and the sign-in screen says only that sign-in did not work. Every failed callback
+browser to `/?signin=failed`, and the sign-in screen says only "Login did not work". Every failed callback
 (refused identity, bad state, provider error, timeout) ends there; the reason goes to the server log only, at info
 level, with the provider's error text dropped (anyone can call the callback). Providers often issue opaque
 subjects: to find the owner's, sign in once with only a group (or a placeholder subject) configured and read `sub`

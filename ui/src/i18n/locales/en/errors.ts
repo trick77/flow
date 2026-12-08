@@ -4,7 +4,7 @@ import type { ErrorCode } from "../../../api/types.gen";
 // type makes a missing or stale code a compile error.
 export const errors: Record<ErrorCode, string> = {
   not_implemented: "This part of Flow is not built yet.",
-  unauthenticated: "You are signed out. Sign in again.",
+  unauthenticated: "You are logged out. Log in again.",
   forbidden: "This account may not use Flow.",
   preview_origin: "Requests from a preview page are not allowed.",
   not_found: "Not found. It may have been deleted.",
@@ -20,7 +20,7 @@ export const errors: Record<ErrorCode, string> = {
   request_not_pending: "This request was already answered or has expired.",
   mode_above_cap:
     "This session cannot use a mode above the one its starting session allows.",
-  provider_unavailable: "This agent is not signed in or has no API key.",
+  provider_unavailable: "This agent is not logged in or has no API key.",
   repo_in_use: "A session still works in this repository.",
   too_many_sessions: "Too many sessions are running. Wait for one to finish.",
   sandbox_network_missing:

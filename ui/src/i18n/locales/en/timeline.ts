@@ -299,7 +299,7 @@ export const timeline = {
     rate_limited: "Rate limited. The agent waits and retries.",
     rate_limit_warning: "The agent is close to its rate limit.",
     api_retry: "The model provider did not answer. Retrying.",
-    auth_required: "The agent needs to sign in again.",
+    auth_required: "The agent needs to log in again.",
     provider_error: "The model provider answered with an error.",
     mode_change_failed:
       "The mode could not be changed. The previous one stays.",

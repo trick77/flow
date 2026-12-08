@@ -1565,7 +1565,7 @@ describe("Sidebar", () => {
     expect(account).not.toHaveAttribute("aria-describedby");
     fireEvent.click(account);
     const items = screen.getAllByRole("menuitem");
-    // Between Settings and Sign out.
+    // Between Settings and Log out.
     expect(items.map((i) => i.textContent)).toEqual([
       shell.settings,
       shell.log,
@@ -1598,7 +1598,9 @@ describe("Sidebar", () => {
     expect(dotted).toHaveAccessibleDescription(shell.logUnseen);
     expect(dotted.querySelector(".avatar .log-dot")).not.toBeNull();
     fireEvent.click(dotted);
-    const item = screen.getByRole("menuitem", { name: new RegExp(shell.log) });
+    const item = screen.getByRole("menuitem", {
+      name: new RegExp(`^${shell.log}(?! out)`),
+    });
     expect(item).toHaveAttribute("aria-current", "page");
     expect(
       within(item).getByRole("img", { name: shell.logUnseen }),

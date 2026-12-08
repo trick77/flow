@@ -155,7 +155,7 @@ export const composer = {
   starting: "Starting…",
   // Under the first message while the server makes the session.
   startingSession: "Starting the session…",
-  agentUnavailable: "Not signed in",
+  agentUnavailable: "Not logged in",
   agentNoKey: "No key stored",
   noAgent:
     "No agent can run yet: store a Claude token, an Anthropic API key or a DeepSeek API key in Settings.",
@@ -195,7 +195,7 @@ export const composer = {
   bgJob_one: "{{n}} job",
   bgJob_other: "{{n}} jobs",
   // Between the kinds of the chip: en spaces around the middot.
-  bgSeparator: " · ",
+  bgSeparator: `${EN}·${EN}`,
   bgChipLabel: "Running tasks: {{summary}}",
   bgRunning_one: "{{n}} running",
   bgRunning_other: "{{n}} running",
