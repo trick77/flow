@@ -1590,6 +1590,30 @@ describe("Composer attachments", () => {
   });
 });
 
+describe("Composer cost popover", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads again at the end of the log's turn, turnOpen aside", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      reply(500, { code: "internal" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const ui = (open: boolean) => (
+      <Composer sessionId="s1" running turnOpen usageTurn={{ open }} />
+    );
+    const { rerender } = render(ui(true));
+    fireEvent.click(
+      screen.getByRole("button", { name: en.composer.usageOpen }),
+    );
+    await screen.findByRole("alert");
+    const reads = () =>
+      fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/usage"));
+    expect(reads()).toHaveLength(1);
+    rerender(ui(false));
+    await waitFor(() => expect(reads()).toHaveLength(2));
+  });
+});
+
 describe("Composer context meter", () => {
   const c = en.composer;
   // The ring's circumference: radius 6.5 in its 18x18 viewBox.
@@ -1632,7 +1656,7 @@ describe("Composer context meter", () => {
     expect(meter.nextElementSibling).toBe(
       screen.getByRole("button", { name: c.send }),
     );
-    expect(meter.previousElementSibling).toHaveClass("grow");
+    expect(meter.previousElementSibling).toHaveClass("usage-wrap");
   });
 
   it("caps aria-valuenow and the percent at the limit", () => {

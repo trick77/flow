@@ -40,6 +40,24 @@ export function formatCompact(value: number): string {
   return formatNumber(value, { notation: "compact", maximumFractionDigits: 1 });
 }
 
+// formatUsd is an amount in dollars and cents: $1'234.50; one that would
+// round to nothing is <$0.01.
+export function formatUsd(value: number): string {
+  if (value > 0 && value < 0.005) return "<$0.01";
+  return (
+    "$" +
+    formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  );
+}
+
+// formatShare is a ratio in whole percent; a share never rounds to 0% or
+// 100% unless it is.
+export function formatShare(ratio: number): string {
+  if (ratio > 0 && ratio < 0.005) return "<1%";
+  if (ratio < 1 && ratio >= 0.995) return ">99%";
+  return formatNumber(ratio, { style: "percent", maximumFractionDigits: 0 });
+}
+
 // formatDate is the day as dd.mm.yyyy, in the browser's time zone.
 export function formatDate(date: Date): string {
   return dateFormat.format(date);
