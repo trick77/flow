@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { modeKeys } from "../composer/modes";
 import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
+import { Roll } from "../Roll";
 import { Icon } from "../shell/Icon";
 import { Lines, RunningClock, ToolTarget, useToolVerb } from "./Activity";
 import { AttachmentThumbs } from "./Attachments";
@@ -210,36 +211,38 @@ export function FilesCard({ item }: { item: FilesItem }) {
           )}
         </button>
       </div>
-      {open && (
-        <ul className="flist reveal">
-          {item.files.map((f) => (
-            <li key={f.path}>
-              <span className="path">
-                <bdi>{f.path}</bdi>
-              </span>
-              {f.change !== "modified" && (
-                <span className="tag">
-                  {f.change === "added"
-                    ? t("fileChange.added")
-                    : f.change === "deleted"
-                      ? t("fileChange.deleted")
-                      : t("fileChange.renamed")}
+      <Roll open={open}>
+        {() => (
+          <ul className="flist">
+            {item.files.map((f) => (
+              <li key={f.path}>
+                <span className="path">
+                  <bdi>{f.path}</bdi>
                 </span>
-              )}
-              {(f.added !== 0 || f.removed !== 0) && (
-                <span className="counts">
-                  <Lines added={f.added} removed={f.removed} always />
-                </span>
-              )}
-            </li>
-          ))}
-          {more > 0 && (
-            <li className="card-sub">
-              {t("filesMore", { count: more, n: formatNumber(more) })}
-            </li>
-          )}
-        </ul>
-      )}
+                {f.change !== "modified" && (
+                  <span className="tag">
+                    {f.change === "added"
+                      ? t("fileChange.added")
+                      : f.change === "deleted"
+                        ? t("fileChange.deleted")
+                        : t("fileChange.renamed")}
+                  </span>
+                )}
+                {(f.added !== 0 || f.removed !== 0) && (
+                  <span className="counts">
+                    <Lines added={f.added} removed={f.removed} always />
+                  </span>
+                )}
+              </li>
+            ))}
+            {more > 0 && (
+              <li className="card-sub">
+                {t("filesMore", { count: more, n: formatNumber(more) })}
+              </li>
+            )}
+          </ul>
+        )}
+      </Roll>
     </div>
   );
 }
