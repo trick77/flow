@@ -153,11 +153,7 @@ export const composer = {
   bgRunning_one: "{{n}} running",
   bgRunning_other: "{{n}} running",
   bgStopAll: "Stop all",
-  // Instead of "Stop all" while a foreground subagent is listed, which it leaves running.
-  bgStopBackground: "Stop background",
   bgStopAllAria: "Stop all background tasks",
-  bgStopBackgroundAria:
-    "Stop background tasks, the foreground subagent keeps running",
   bgStop: "Stop {{name}}",
   bgKind: {
     shell: "Shell",
