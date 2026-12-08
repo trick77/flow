@@ -90,10 +90,8 @@ export interface StartSpec {
 }
 
 // StartAgent is one subagent definition; effort is never default (the SDK
-// takes low|medium|high|xhigh|max). planGate and efforts are Flow's own and
-// never reach the SDK: ExitPlanMode is held back until a call of every
-// planGate subagent finished in the turn (Session.requiredGates), efforts are
-// the efforts a call may choose over the definition's (subagentHook).
+// takes low|medium|high|xhigh|max). An empty tools list is a subagent with no
+// tools.
 export interface StartAgent {
   description: string;
   prompt: string;
@@ -101,8 +99,6 @@ export interface StartAgent {
   effort?: Effort;
   tools?: string[];
   disallowedTools?: string[];
-  planGate?: boolean;
-  efforts?: Effort[];
 }
 
 // SubagentPolicy: inherit lists the subagent types that run on the session's
@@ -137,11 +133,7 @@ function isStartAgent(v: unknown): boolean {
     typeof v.model === "string" &&
     isAgentEffort(v.effort) &&
     (v.tools === undefined || isStringArray(v.tools)) &&
-    (v.disallowedTools === undefined || isStringArray(v.disallowedTools)) &&
-    (v.planGate === undefined || typeof v.planGate === "boolean") &&
-    (v.efforts === undefined ||
-      (Array.isArray(v.efforts) &&
-        v.efforts.every((e) => e !== undefined && isAgentEffort(e))))
+    (v.disallowedTools === undefined || isStringArray(v.disallowedTools))
   );
 }
 
@@ -318,17 +310,6 @@ export function systemAppend(spec: StartSpec): string {
 const FORK_REFUSED =
   "A fork runs on this session's model and effort, which this session's role does not allow. Use a named subagent instead.";
 
-// PLAN_UNREVIEWED is the reason the model reads when ExitPlanMode is refused
-// because no call of these subagents of the plan gate finished yet.
-export function PLAN_UNREVIEWED(names: string[]): string {
-  return `ExitPlanMode is refused until these subagents ran in this turn: ${names.map((n) => `\`${n}\``).join(", ")}. Call them, then call ExitPlanMode again.`;
-}
-
-// PLAN_FROM_SUBAGENT is the reason a subagent reads when its ExitPlanMode is
-// refused: in a session with a plan gate it would go around the gate.
-export const PLAN_FROM_SUBAGENT =
-  "Only the main thread proposes a plan in this session. Return your plan as your answer.";
-
 // subagentHook rewrites every subagent call's input. First, it sets the call
 // to the foreground of its turn. In this SDK version a subagent call without
 // run_in_background runs in the background: the turn's result then arrives
@@ -370,10 +351,9 @@ export const PLAN_FROM_SUBAGENT =
 // session role's composition is fixed, not the main model's to pick. The
 // Agent tool's own model and effort fields take precedence over a
 // definition's (measured on Claude Code 2.1.332), so a defined type loses
-// them and runs on its definition, except for an effort the definition's
-// efforts list, which stays. A type Flow did not define takes the policy's
-// effort, or none (Claude Code's own); one in the policy's inherit loses the
-// model field (the session's applies), every other, a call without
+// them and runs on its definition. A type Flow did not define takes the
+// policy's effort, or none (Claude Code's own); one in the policy's inherit
+// loses the model field (the session's applies), every other, a call without
 // subagent_type included, gets the policy's model. A fork is refused.
 //
 // lost names the defined subagents the start check found missing. Claude
@@ -415,13 +395,7 @@ export function subagentHook(
         !lost().has(type)
       ) {
         delete updated.model;
-        const effort = updated.effort;
-        if (
-          typeof effort !== "string" ||
-          !spec.agents[type].efforts?.includes(effort as Effort)
-        ) {
-          delete updated.effort;
-        }
+        delete updated.effort;
       } else if (typeof type === "string" && policy.inherit.includes(type)) {
         delete updated.model;
         if (policy.effort !== undefined) updated.effort = policy.effort;
