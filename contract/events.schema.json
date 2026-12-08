@@ -61,7 +61,7 @@
       "kinds": [
         { "kind": "message.send", "payload": "MessageSend", "sidecar": true },
         { "kind": "message.send_now", "payload": "MessageSendNow" },
-        { "kind": "message.remove", "payload": "MessageRemove" },
+        { "kind": "message.remove", "payload": "MessageRemove", "sidecar": true },
         { "kind": "turn.interrupt", "payload": "TurnInterrupt", "sidecar": true },
         { "kind": "permission.reply", "payload": "PermissionReply", "sidecar": true },
         { "kind": "question.reply", "payload": "QuestionReply", "sidecar": true },
@@ -297,6 +297,7 @@
         "origin": { "$ref": "#/$defs/MessageOrigin" },
         "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report and peer_session." },
         "front": { "type": "boolean", "description": "Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again under its id, which moves it to the head)." },
+        "steer": { "type": "boolean", "description": "Handed to the agent, not read yet." },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
         "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." }
       }
@@ -778,10 +779,14 @@
       "required": ["seq"],
       "properties": { "seq": { "type": "integer", "format": "int64" } }
     },
-    "WhenBusy": { "type": "string", "enum": ["queue", "interrupt"] },
+    "WhenBusy": {
+      "type": "string",
+      "description": "What a message does while a turn runs. queue: it waits until after the turn. interrupt: the turn ends, then this message. steer: it is handed into the running turn, the agent reads it after its running step.",
+      "enum": ["queue", "interrupt", "steer"]
+    },
     "MessageSend": {
       "type": "object",
-      "description": "To the host: deliver now when idle, else queue (or interrupt). To the sidecar: start a turn with this message now.",
+      "description": "To the host: deliver now when idle, else as whenBusy says. To the sidecar: start a turn with this message now, or with whenBusy steer hand it into the open one.",
       "required": ["messageId", "text", "origin"],
       "properties": {
         "messageId": { "type": "string" },

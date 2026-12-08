@@ -245,6 +245,8 @@ export interface MessageQueued {
    * (logged again under its id, which moves it to the head).
    */
   front?: boolean;
+  /** Handed to the agent, not read yet. */
+  steer?: boolean;
   attachments?: Attachment[];
   /** Set for origin child_report: the report this message delivers. */
   report?: ChildReport;
@@ -801,12 +803,17 @@ export interface StreamCaughtUp {
   seq: number;
 }
 
-export type WhenBusy = "queue" | "interrupt";
-export const WHEN_BUSY_VALUES: readonly WhenBusy[] = ["queue", "interrupt"];
+/**
+ * What a message does while a turn runs. queue: it waits until after the turn. interrupt: the turn
+ * ends, then this message. steer: it is handed into the running turn, the agent reads it after its
+ * running step.
+ */
+export type WhenBusy = "queue" | "interrupt" | "steer";
+export const WHEN_BUSY_VALUES: readonly WhenBusy[] = ["queue", "interrupt", "steer"];
 
 /**
- * To the host: deliver now when idle, else queue (or interrupt). To the sidecar: start a turn with
- * this message now.
+ * To the host: deliver now when idle, else as whenBusy says. To the sidecar: start a turn with this
+ * message now, or with whenBusy steer hand it into the open one.
  */
 export interface MessageSend {
   messageId: string;
@@ -1014,6 +1021,7 @@ export const EPHEMERAL_COMMAND_KINDS: readonly CommandKind[] = [];
 
 export const SIDECAR_COMMAND_KINDS: readonly CommandKind[] = [
   "message.send",
+  "message.remove",
   "turn.interrupt",
   "permission.reply",
   "question.reply",

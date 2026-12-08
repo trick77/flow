@@ -73,6 +73,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: true,
         autoAsks: true,
         planApproval: true,
+        steer: true,
       },
       claudeAuths: ["subscription_token"],
       models: [
@@ -89,6 +90,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: false,
         autoAsks: false,
         planApproval: false,
+        steer: false,
       },
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
@@ -939,6 +941,7 @@ describe("NewSession", () => {
             taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
+            steer: false,
           },
           models: [
             { id: "claude-opus-5-5", label: "Opus 5.5", via: "openrouter" },
@@ -1380,6 +1383,7 @@ describe("NewSession", () => {
               taskStopInTurn: false,
               autoAsks: false,
               planApproval: false,
+              steer: false,
             },
             models: [
               { id: "deepseek/deepseek-flash", label: "DeepSeek Flash" },
@@ -1445,6 +1449,7 @@ describe("NewSession", () => {
             taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
+            steer: false,
           },
           models: [{ id: "deepseek/deepseek-flash", label: "DeepSeek Flash" }],
         },

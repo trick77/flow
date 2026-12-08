@@ -31,6 +31,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: true,
         autoAsks: true,
         planApproval: true,
+        steer: true,
       },
       models: [
         { id: "claude-opus-5-5", label: "Opus 5.5" },

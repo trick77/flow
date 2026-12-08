@@ -18,12 +18,14 @@ const claudeCaps: ProviderCapabilities = {
   taskStopInTurn: true,
   autoAsks: true,
   planApproval: true,
+  steer: true,
 };
 const opencodeCaps: ProviderCapabilities = {
   taskStop: true,
   taskStopInTurn: false,
   autoAsks: false,
   planApproval: false,
+  steer: false,
 };
 
 function catalogWith(opencode: ProviderCapabilities): AgentCatalog {

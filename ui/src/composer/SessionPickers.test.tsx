@@ -27,6 +27,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: true,
         autoAsks: true,
         planApproval: true,
+        steer: true,
       },
       models: [
         { id: "claude-opus-5-5", label: "Opus 5.5" },
@@ -41,6 +42,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: false,
         autoAsks: false,
         planApproval: false,
+        steer: false,
       },
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
@@ -200,6 +202,7 @@ describe("SessionPickers", () => {
             taskStopInTurn: true,
             autoAsks: true,
             planApproval: true,
+            steer: true,
           },
         })),
       },

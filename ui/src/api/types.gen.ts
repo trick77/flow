@@ -583,8 +583,8 @@ export interface ProviderInfo {
   /** False without a sign-in or key. */
   available: boolean;
   /**
-   * What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval. The UI reads them for the
-   * task stop and the mode hints; where a capability exists, it decides, not the provider name.
+   * What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval, steer. The UI reads them
+   * for the task stop and the mode hints; where a capability exists, it decides, not the provider name.
    */
   capabilities: ProviderCapabilities;
   /**
@@ -623,6 +623,8 @@ export interface ProviderCapabilities {
    * read-only planning without an approval step.
    */
   planApproval: boolean;
+  /** A message can be handed into a running turn (whenBusy steer). */
+  steer: boolean;
 }
 
 /**
@@ -1091,12 +1093,25 @@ export interface SessionUsage {
   turns?: UsageTurn[];
 }
 
+/**
+ * What a message does while a turn runs. queue: it waits until after the turn. interrupt: the turn
+ * ends, then this message. steer: it is handed into the running turn, the agent reads it after its
+ * running step.
+ */
+export type WhenBusy = "queue" | "interrupt" | "steer";
+export const WHEN_BUSY_VALUES: readonly WhenBusy[] = ["queue", "interrupt", "steer"];
+
 export interface MessageCreate {
   /** UUID the browser picks; becomes the message id and the command id. */
   clientId: string;
   text: string;
-  /** Interrupt a running turn instead of queueing. */
+  /**
+   * Interrupt a running turn instead of queueing: the same as whenBusy interrupt. Together with another
+   * whenBusy: invalid_request.
+   */
   interrupt?: boolean;
+  /** Absent: queue, or interrupt with interrupt set. */
+  whenBusy?: WhenBusy;
   /** Run `text` as a shell command in the session (bash mode) instead of sending it to the agent. */
   shell?: boolean;
   /** Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell. */
@@ -1153,6 +1168,8 @@ export interface TaskOutput {
 export interface MessageAccepted {
   messageId: string;
   queued: boolean;
+  /** Handed into the running turn, not read yet. */
+  steered?: boolean;
 }
 
 export type ReplyDecision = "allow_once" | "allow_always" | "deny";

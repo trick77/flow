@@ -29,6 +29,7 @@ import type {
   TurnStarted,
   TurnTrigger,
   TypedCommand,
+  WhenBusy,
 } from "./contract/events.gen.js";
 import {
   buildOptions,
@@ -51,6 +52,7 @@ import {
 } from "./requests.js";
 import { Schedules } from "./schedules.js";
 import {
+  answeredMessages,
   messageName,
   notice,
   passthrough,
@@ -131,6 +133,32 @@ class Channel<T> implements AsyncIterable<T> {
 interface RunningTurn extends Turn {
   cmd: string;
   startedAt: number;
+}
+
+// Held is a steered message the agent has not read yet.
+interface Held {
+  uuid: string;
+  messageId: string;
+  cmd: string;
+  // pushed: it left for Claude Code; before that it waits for the messages
+  // ahead of it whose attachments are read.
+  pushed: boolean;
+  // queued: Claude Code said it has it, and starts a turn for it when the
+  // running one ends without reading it.
+  queued: boolean;
+}
+
+// QueueControl is what the Query object can do that its types leave out.
+interface QueueControl {
+  interrupt(o: {
+    cancelQueued: boolean;
+  }): Promise<{ still_queued: string[]; cancelled?: string[] } | undefined>;
+  // cancelAsyncMessage resolves false for a message already read.
+  cancelAsyncMessage(uuid: string): Promise<boolean>;
+}
+
+function queueControl(q: Query): QueueControl {
+  return q as unknown as QueueControl;
 }
 
 // BackgroundTask is one entry of background_tasks_changed: the run, so a
@@ -253,6 +281,9 @@ export class Session {
   private input: Channel<SDKUserMessage> | undefined;
   private pump: Promise<void> | undefined;
   private turn: RunningTurn | undefined;
+  // held: the steered messages not read yet, by uuid. Each leaves with one
+  // draft that says where it went (read, giveBack).
+  private readonly held = new Map<string, Held>();
   // background: the background tasks Claude Code runs right now, as its last
   // background_tasks_changed listed them.
   private background: BackgroundTask[] = [];
@@ -382,7 +413,13 @@ export class Session {
           c.data.messageId,
           c.data.text,
           c.data.attachments ?? [],
+          c.data.whenBusy,
         );
+        return;
+      case "message.remove":
+        for (const h of this.held.values()) {
+          if (h.messageId === c.data.messageId) void this.takeBack(h);
+        }
         return;
       case "turn.interrupt":
         if (c.data.taskId !== undefined) void this.stopTask(c.data.taskId);
@@ -432,6 +469,7 @@ export class Session {
     messageId: string,
     text: string,
     attachments: Attachment[],
+    whenBusy: WhenBusy | undefined,
   ): void {
     const uuid = messageUUID(messageId, cmd);
     if (this.turn?.provider === true) {
@@ -439,7 +477,7 @@ export class Session {
       // of the turn Claude Code began itself, and dropped the announcement:
       // both sides now mean the same turn. Claude Code pulls the message into
       // it and stamps its one result with this uuid.
-      this.turn.uuid = uuid;
+      this.turn.uuids = new Set([uuid]);
       this.turn.cmd = cmd;
       this.turn.provider = false;
       // The owner's message did not ask for the stop the provider turn got:
@@ -455,21 +493,196 @@ export class Session {
       return;
     }
     if (this.turn !== undefined) {
+      if (whenBusy === "steer" && attachments.length === 0) {
+        this.steer(this.turn, cmd, messageId, uuid, text);
+        return;
+      }
       void this.emit(notice("sidecar_busy", "error", { messageId }), cmd);
       return;
     }
-    this.turn = {
-      uuid,
+    const turn = this.openTurn(uuid, cmd);
+    // A steered message Claude Code has not read is ahead of this one.
+    if (this.held.size > 0) turn.unread = uuid;
+    this.deliver(turn, cmd, messageId, uuid, text, attachments, false);
+  }
+
+  // openTurn opens the turn of a user message.
+  private openTurn(uuid: string, cmd: string): RunningTurn {
+    const turn: RunningTurn = {
+      uuids: new Set([uuid]),
       cmd,
       startedAt: this.now(),
       interrupted: false,
       denied: new Set(),
     };
+    this.turn = turn;
     // A schedule's command no turn took yet is not this turn's cause.
     this.trigger = undefined;
     // Nor do reviews that ran with no turn open count in it.
     this.forgetReviews();
-    this.deliver(this.turn, cmd, messageId, uuid, text, attachments, false);
+    return turn;
+  }
+
+  // steer hands a message into the open turn: Claude Code reads it after the
+  // running step, or in a turn of its own when the turn is past its last one.
+  // A turn that is being stopped, or whose query is gone, takes none.
+  private steer(
+    turn: RunningTurn,
+    cmd: string,
+    messageId: string,
+    uuid: string,
+    text: string,
+  ): void {
+    const h: Held = { uuid, messageId, cmd, pushed: false, queued: false };
+    this.held.set(uuid, h);
+    const push = () => {
+      if (this.held.get(uuid) !== h) return;
+      if (turn.interrupted || this.input === undefined) {
+        this.giveBack(h);
+        return;
+      }
+      h.pushed = true;
+      this.push(uuid, text, []);
+    };
+    if (this.deliveries === 0) {
+      push();
+      return;
+    }
+    this.deliveries++;
+    this.deliveryChain = this.deliveryChain.then(() => {
+      this.deliveries--;
+      push();
+    });
+  }
+
+  // giveBack tells the host a steered message went unread: it is the host's
+  // again. Nothing when the message already left held.
+  private giveBack(h: Held): void {
+    if (this.held.get(h.uuid) !== h) return;
+    this.held.delete(h.uuid);
+    void this.emit({
+      kind: "message.queued",
+      data: { messageId: h.messageId },
+    });
+  }
+
+  // takeBack gives a steered message back once Claude Code dropped it. One it
+  // has read stays held: its frames say where it went.
+  private async takeBack(h: Held): Promise<void> {
+    const q = this.q;
+    if (q === undefined || !h.pushed) {
+      this.giveBack(h);
+      return;
+    }
+    try {
+      if (await queueControl(q).cancelAsyncMessage(h.uuid)) this.giveBack(h);
+    } catch (err) {
+      this.deps.log(
+        `taking message ${h.messageId} back failed: ${errorText(err)}`,
+      );
+    }
+  }
+
+  // read: the agent read a steered message, in the open turn or, with none
+  // open, in one Claude Code began for it.
+  private async read(h: Held): Promise<void> {
+    this.held.delete(h.uuid);
+    const turn = this.turn;
+    if (turn === undefined) {
+      this.openTurn(h.uuid, h.cmd);
+      await this.emit({
+        kind: "turn.started",
+        data: { messageId: h.messageId },
+      });
+      return;
+    }
+    turn.uuids.add(h.uuid);
+    if (turn.provider === true) {
+      // As a message that joins it in send: the result is stamped now.
+      turn.cmd = h.cmd;
+      turn.provider = false;
+      this.forgetReviews();
+    }
+    await this.emit({
+      kind: "message.user",
+      data: { messageId: h.messageId },
+    });
+  }
+
+  // steered follows the steered messages through Claude Code's frames.
+  private async steered(m: SDKMessage): Promise<void> {
+    if (m.type === "result") {
+      // Held still: the frame that says it was read was missed.
+      for (const uuid of answeredMessages(m)) {
+        const h = this.held.get(uuid);
+        if (h !== undefined) await this.read(h);
+      }
+      return;
+    }
+    const raw = m as Record<string, unknown>;
+    if (raw.type !== "command_lifecycle") return;
+    const uuid = raw.command_uuid;
+    if (typeof uuid !== "string") return;
+    if (raw.state === "started" && this.turn?.unread === uuid)
+      this.turn.unread = undefined;
+    const h = this.held.get(uuid);
+    if (h === undefined) return;
+    switch (raw.state) {
+      case "queued":
+        h.queued = true;
+        return;
+      case "started":
+        // A session that ends takes no new turn.
+        if (this.turn === undefined && (this.stopping || this.draining))
+          this.giveBack(h);
+        else await this.read(h);
+        return;
+      case "cancelled":
+        this.giveBack(h);
+        return;
+      case "completed":
+        // Read, though nothing said so before.
+        if (this.turn !== undefined) await this.read(h);
+        else this.held.delete(uuid);
+        return;
+    }
+  }
+
+  // settleHeld: a turn ended with its result. Stopped, it gives every message
+  // it held back. Else one Claude Code has queued stays held, as Claude Code
+  // starts its turn by itself; any other is taken back.
+  private settleHeld(stopped: boolean): void {
+    for (const h of [...this.held.values()]) {
+      if (stopped) this.giveBack(h);
+      else if (!h.queued) void this.takeBack(h);
+    }
+  }
+
+  // stopQuery interrupts Claude Code, with the steered messages it has not
+  // read: none of them may start a turn after the stop. One given back
+  // meanwhile (the turn's result overtook the answer) is cancelled all the
+  // same, unless the host sent it again by now.
+  private async stopQuery(q: Query): Promise<void> {
+    const control = queueControl(q);
+    const pushed = [...this.held.values()].filter((h) => h.pushed);
+    let receipt: Awaited<ReturnType<QueueControl["interrupt"]>>;
+    try {
+      receipt = await control.interrupt({ cancelQueued: true });
+    } catch (err) {
+      this.deps.log(`interrupt failed: ${errorText(err)}`);
+    }
+    for (const h of pushed) {
+      if (receipt?.cancelled?.includes(h.uuid)) {
+        this.giveBack(h);
+        continue;
+      }
+      const held = this.held.get(h.uuid) === h;
+      if (receipt !== undefined && !held) {
+        if (!receipt.still_queued.includes(h.uuid)) continue;
+      }
+      if (this.q !== q || this.turn?.uuids.has(h.uuid)) continue;
+      await this.takeBack(h);
+    }
   }
 
   // deliver pushes the message into the prompt stream, its images first. The
@@ -489,16 +702,7 @@ export class Session {
   ): void {
     const push = (images: ImageBlock[]) => {
       this.ensureQuery();
-      this.input?.push({
-        type: "user",
-        message: {
-          role: "user",
-          content:
-            images.length === 0 ? text : [...images, { type: "text", text }],
-        },
-        parent_tool_use_id: null,
-        uuid: uuid as SDKUserMessage["uuid"],
-      });
+      this.push(uuid, text, images);
     };
     if (attachments.length === 0 && this.deliveries === 0) {
       push([]);
@@ -510,11 +714,11 @@ export class Session {
     );
     this.deliveries++;
     // Until it is pushed, no result ends the turn (see Turn.unsent).
-    turn.unsent = true;
+    turn.unsent = (turn.unsent ?? 0) + 1;
     this.deliveryChain = this.deliveryChain.then(async () => {
       try {
         const r = await loaded;
-        turn.unsent = false;
+        turn.unsent = (turn.unsent ?? 1) - 1;
         // The turn ended while the files were read (the query was lost, a
         // shutdown): the message never reached the agent, and the owner is
         // told so. It is not sent again.
@@ -547,6 +751,19 @@ export class Session {
     });
   }
 
+  private push(uuid: string, text: string, images: ImageBlock[]): void {
+    this.input?.push({
+      type: "user",
+      message: {
+        role: "user",
+        content:
+          images.length === 0 ? text : [...images, { type: "text", text }],
+      },
+      parent_tool_use_id: null,
+      uuid: uuid as SDKUserMessage["uuid"],
+    });
+  }
+
   // undeliverable fails the turn of a message whose attachments could not
   // be read, the way a query that cannot start does.
   private async undeliverable(
@@ -571,11 +788,7 @@ export class Session {
       // The provider turn ran on and stood for this message, which never
       // reached it: it is stopped. Its result, unstamped, ends no turn of
       // the owner's.
-      try {
-        await q.interrupt();
-      } catch (err2) {
-        this.deps.log(`interrupt failed: ${errorText(err2)}`);
-      }
+      await this.stopQuery(q);
     }
   }
 
@@ -794,6 +1007,7 @@ export class Session {
     }
     if (m.type === "system") this.trackTask(m);
     this.lifecycle(m);
+    await this.steered(m);
     if (
       this.turn === undefined &&
       !this.stopping &&
@@ -806,7 +1020,7 @@ export class Session {
       // comes at the start of every turn, the user's too, while the status
       // names the messages it answers.
       this.turn = {
-        uuid: "",
+        uuids: new Set(),
         cmd: "",
         startedAt: this.now(),
         interrupted: false,
@@ -843,8 +1057,12 @@ export class Session {
     }
     for (const d of t.drafts) {
       // The host sends the next message as soon as it reads turn.ended: the
-      // turn is over here before that line goes out.
-      if (d.kind === "turn.ended" && t.endsTurn) this.endTurn();
+      // turn is over here before that line goes out, and the messages given
+      // back are the host's again.
+      if (d.kind === "turn.ended" && t.endsTurn) {
+        this.settleHeld(this.turn?.interrupted === true);
+        this.endTurn();
+      }
       if (d.kind === "session.settings") {
         const mode = (d.data as { mode?: PermissionMode }).mode;
         if (mode !== undefined) this.mode = mode;
@@ -1049,6 +1267,8 @@ export class Session {
   // The end of a turn the session announced is marked, as the result's is.
   private async lost(errorCode = "provider_exited"): Promise<void> {
     this.cancelRequests(CANCELLED);
+    // A query still there may run the steered messages: it drops them first.
+    for (const h of [...this.held.values()]) void this.takeBack(h);
     const turn = this.turn;
     if (turn === undefined) return;
     for (const d of this.translator.closeOpenTools()) await this.emit(d);
@@ -1088,8 +1308,15 @@ export class Session {
       if (turn === undefined) await this.stopBackground();
       return;
     }
-    if (turn === undefined) return;
+    if (turn === undefined) {
+      // Between two turns: a steered message starts none after the stop.
+      await Promise.all([...this.held.values()].map((h) => this.takeBack(h)));
+      return;
+    }
     turn.interrupted = true;
+    for (const h of [...this.held.values()]) {
+      if (!h.pushed) this.giveBack(h);
+    }
     // Requests waiting for the owner are answered as the interrupt they are.
     this.cancelRequests(INTERRUPTED, true);
     const q = this.q;
@@ -1101,11 +1328,7 @@ export class Session {
         q.close();
       }, this.deps.interruptGraceMs ?? 30_000);
     }
-    try {
-      await q.interrupt();
-    } catch (err) {
-      this.deps.log(`interrupt failed: ${errorText(err)}`);
-    }
+    await this.stopQuery(q);
   }
 
   // stopTask stops the one background task the command names, whether a turn

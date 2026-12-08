@@ -48,7 +48,7 @@ var providerSpecs = providerTable{
 			apitypes.EffortXhigh, apitypes.EffortMax},
 		DefaultEffort: apitypes.EffortDefault,
 		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: true, AutoAsks: true,
-			PlanApproval: true},
+			PlanApproval: true, Steer: true},
 		// An orchestrator session, a search subagent, an implementer, a planner and the reviewing subagents. They differ in
 		// the implementer: a subagent of the orchestrator's own process, or OpenCode sessions the orchestrator starts, which
 		// work in its worktrees. The orchestrator runs the loop on Opus; Fable writes the plan, reviews the code and judges;
@@ -98,7 +98,7 @@ var providerSpecs = providerTable{
 		// The adapter stops a background job by id, but drops that stop during the owner's turn
 		// (TestTaskStopInTurnIgnored); auto sends OpenCode no ask rules; a plan is proposed through the flow tool propose_plan.
 		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: false, AutoAsks: false,
-			PlanApproval: true},
+			PlanApproval: true, Steer: false},
 	},
 }
 

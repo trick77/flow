@@ -149,7 +149,7 @@ func TestListAgents(t *testing.T) {
 		}
 		// Capabilities belong to the harness, not to a stored key: the same whether or not a provider is available.
 		if want := (apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: true, AutoAsks: true,
-			PlanApproval: true}); p.Capabilities != want {
+			PlanApproval: true, Steer: true}); p.Capabilities != want {
 			t.Errorf("%s: claude capabilities %+v, want %+v", tc.name, p.Capabilities, want)
 		}
 		if want := (apitypes.ProviderCapabilities{TaskStop: true, PlanApproval: true}); oc.Capabilities != want {

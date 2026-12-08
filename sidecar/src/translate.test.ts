@@ -77,7 +77,12 @@ function translator(
 }
 
 function turn(over: Partial<Turn> = {}): Turn {
-  return { uuid: U, interrupted: false, denied: new Set(), ...over };
+  return {
+    uuids: new Set([U]),
+    interrupted: false,
+    denied: new Set(),
+    ...over,
+  };
 }
 
 function valid(drafts: EventDraft[]): EventDraft[] {
@@ -2313,6 +2318,23 @@ describe("turn results", () => {
     }
   });
 
+  it("a result for any of the turn's messages ends it, unless its own is unread or unsent", () => {
+    const steered = "11111111-1111-4111-8111-111111111111";
+    const uuids = new Set([U, steered]);
+    const ends = (answered: string[], over: Partial<Turn>) =>
+      translator().translate(
+        result({ user_message_uuids: answered }),
+        turn({ uuids, ...over }),
+      ).endsTurn;
+    expect(ends([U, steered], {})).toBe(true);
+    expect(ends([steered], {})).toBe(true);
+    expect(ends([steered], { unread: U })).toBe(false);
+    expect(ends([steered], { unread: U, interrupted: true })).toBe(true);
+    expect(ends([U, steered], { unread: U })).toBe(true);
+    expect(ends([U, steered], { unsent: 1 })).toBe(false);
+    expect(ends([U, steered], { unsent: 0 })).toBe(true);
+  });
+
   it("[docs only] a result for another message passes through", () => {
     const tr = translator();
     const t = tr.translate(
@@ -3154,7 +3176,7 @@ describe("turns Claude Code begins itself", () => {
     );
     const t = tr.translate(
       result({ total_cost_usd: 0.5, modelUsage: mu(0.5) }),
-      turn({ uuid: "", provider: true }),
+      turn({ uuids: new Set(), provider: true }),
     );
     expect(t.endsTurn).toBe(true);
     const ended = valid(t.drafts).at(-1);
@@ -3181,7 +3203,7 @@ describe("turns Claude Code begins itself", () => {
     stamped(tr);
     const t = tr.translate(
       result({ user_message_uuids: [U] }),
-      turn({ uuid: U, provider: false }),
+      turn({ provider: false }),
     );
     expect(t.endsTurn).toBe(true);
     const ended = valid(t.drafts).at(-1);
@@ -3194,7 +3216,7 @@ describe("turns Claude Code begins itself", () => {
     stamped(tr);
     const t = tr.translate(
       result({ user_message_uuid: U, user_message_uuids: [U] }),
-      turn({ uuid: "", provider: true }),
+      turn({ uuids: new Set(), provider: true }),
     );
     expect(t.endsTurn).toBe(false);
     expect(valid(t.drafts)[0]).toMatchObject({
