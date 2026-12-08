@@ -712,6 +712,97 @@ func TestSendMessage_shell(t *testing.T) {
 	}
 }
 
+// worker adds a session that works in the rig session's worktrees and returns its id.
+func (r *rig) worker(t *testing.T, id, reviewRole string) string {
+	t.Helper()
+	if err := r.api.Sessions.Store.Create(t.Context(), sessions.Session{ID: id, ProjectID: "p1", ParentID: &r.id,
+		WorksIn: &r.id, ReviewRole: reviewRole, Name: id, Provider: "claude", Model: "m", Mode: "ask"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// A session that works in another's worktrees, implementer or reviewer, takes no message, shell command, queue
+// operation or upload from the owner; replies and the interrupt reach its host as any other's.
+func TestWorksIn_refusesOwnerText(t *testing.T) {
+	for name, role := range map[string]string{"implementer": "", "reviewer": "reviewer"} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			base := "/s/" + r.worker(t, "w", role)
+			// The host runs and takes commands: a refusal below is the rule's, not a missing host's.
+			if c := r.post(t, base+"/questions/q1", `{"text":"yes"}`); c != http.StatusNoContent {
+				t.Fatalf("question reply: %d", c)
+			}
+			if c := r.fake.last(); c.Session != "w" || c.Kind != event.CmdQuestionReply || c.ID != "reply-q1" {
+				t.Errorf("question reply sent %s %s %s", c.Session, c.Kind, c.ID)
+			}
+			sent := func() int {
+				r.fake.mu.Lock()
+				defer r.fake.mu.Unlock()
+				return len(r.fake.sent)
+			}
+			before := sent()
+			ensures, _ := r.sb.counts()
+			for _, q := range []struct{ method, path, body string }{
+				{"POST", "/messages", `{"clientId":"m1","text":"go"}`},
+				{"POST", "/messages", `{"clientId":"m2","text":"go","interrupt":true}`},
+				{"POST", "/messages", `{"clientId":"sh1","text":"ls","shell":true}`},
+				{"POST", "/queue/m3/send-now", ""},
+				{"DELETE", "/queue/m3", ""},
+				{"PUT", "/attachments/a1", string(testPNG)},
+			} {
+				code, body := r.do(t, q.method, base+q.path, q.body)
+				var e apitypes.Error
+				// No field: the rule's refusal, not the validation's.
+				if code != http.StatusBadRequest || json.Unmarshal(body, &e) != nil ||
+					e.Code != apitypes.ErrorCodeInvalidRequest || e.Field != "" {
+					t.Errorf("%s %s %s: %d %s", q.method, q.path, q.body, code, body)
+				}
+				if n := sent(); n != before {
+					t.Errorf("%s %s %s sent %s", q.method, q.path, q.body, r.fake.last().Kind)
+					before = n
+				}
+			}
+			if n, _ := r.sb.counts(); n != ensures || r.fake.AttachmentPuts() != 0 {
+				t.Errorf("refusals asked for the sandbox %d times and uploaded %d", n-ensures, r.fake.AttachmentPuts())
+			}
+			// Invalid input answers as anywhere: the field.
+			if _, body := r.do(t, "POST", base+"/messages", `{"clientId":"m4","text":" "}`); !strings.Contains(string(body), `"text"`) {
+				t.Errorf("blank message: %s", body)
+			}
+			if c := r.post(t, base+"/interrupt", `{}`); c != http.StatusNoContent {
+				t.Errorf("interrupt: %d", c)
+			}
+			if c := r.fake.last(); c.Session != "w" || c.Kind != event.CmdTurnInterrupt {
+				t.Errorf("interrupt sent %s %s", c.Session, c.Kind)
+			}
+			if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"m1","text":"go"}`); c != http.StatusAccepted {
+				t.Errorf("message to the session it works in: %d", c)
+			}
+		})
+	}
+}
+
+// Archived comes before the refusal of the owner's text.
+func TestWorksIn_archived(t *testing.T) {
+	r := newRig(t)
+	base := "/s/" + r.worker(t, "w", "")
+	if err := r.api.Sessions.Archive(t.Context(), "w"); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []struct{ method, path, body string }{
+		{"POST", "/messages", `{"clientId":"m1","text":"go"}`},
+		{"POST", "/queue/m1/send-now", ""},
+		{"DELETE", "/queue/m1", ""},
+	} {
+		code, body := r.do(t, q.method, base+q.path, q.body)
+		var e apitypes.Error
+		if code != http.StatusConflict || json.Unmarshal(body, &e) != nil || e.Code != apitypes.ErrorCodeSessionArchived {
+			t.Errorf("%s %s: %d %s", q.method, q.path, code, body)
+		}
+	}
+}
+
 var testPNG = append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 24)...)
 
 // put uploads body as attachment id with the query name; it returns the status and the answer's body.

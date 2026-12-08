@@ -364,16 +364,16 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "post": {
         "tags": ["timeline"], "operationId": "sendMessage", "x-flow-area": "timeline",
-        "summary": "Send a message", "description": "Starts a turn, or queues it while one runs. clientId makes a retry harmless.",
+        "summary": "Send a message", "description": "Starts a turn, or queues it while one runs. clientId makes a retry harmless. Refused with invalid_request for a session that works in another's worktrees (worksIn): the owner writes to that session.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MessageCreate" } } } },
-        "responses": { "202": { "description": "Accepted.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MessageAccepted" } } } }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "responses": { "202": { "description": "Accepted.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MessageAccepted" } } } }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/sessions/{sessionId}/attachments/{attachmentId}": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/AttachmentID" }],
       "put": {
         "tags": ["timeline"], "operationId": "uploadAttachment", "x-flow-area": "timeline",
-        "summary": "Upload an image attachment", "description": "Stores the raw image bytes (PNG, JPEG, GIF or WebP, at most 3.7 MB) with the session under the id, for a later message to reference. A session holds at most 40 uploads no message used yet; one more is invalid_request, and archiving the session drops them. A repeat with the same id is harmless. Like sending a message it starts a stopped sandbox. A body too large, empty or not one of these images is invalid_request.",
+        "summary": "Upload an image attachment", "description": "Stores the raw image bytes (PNG, JPEG, GIF or WebP, at most 3.7 MB) with the session under the id, for a later message to reference. A session holds at most 40 uploads no message used yet; one more is invalid_request, and archiving the session drops them. A repeat with the same id is harmless. Like sending a message it starts a stopped sandbox. A body too large, empty or not one of these images is invalid_request. Refused with invalid_request for a session that works in another's worktrees (worksIn): the owner writes to that session.",
         "parameters": [{ "name": "name", "in": "query", "required": false, "description": "Original file name.", "schema": { "type": "string" } }],
         "requestBody": { "required": true, "description": "The raw image bytes.", "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
         "responses": { "200": { "description": "Stored.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Attachment" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
@@ -388,16 +388,16 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/MessageID" }],
       "post": {
         "tags": ["timeline"], "operationId": "sendQueuedNow", "x-flow-area": "timeline",
-        "summary": "Send a queued message now", "description": "Moves it to the head of the queue and interrupts the running turn, so it is sent next (between turns: at once). Like sending a message it starts a stopped sandbox. A message no longer queued (sent or removed) is not_found; a repeat is harmless.",
-        "responses": { "204": { "description": "Done." }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "summary": "Send a queued message now", "description": "Moves it to the head of the queue and interrupts the running turn, so it is sent next (between turns: at once). Like sending a message it starts a stopped sandbox. A message no longer queued (sent or removed) is not_found; a repeat is harmless. Refused with invalid_request for a session that works in another's worktrees (worksIn): the owner writes to that session.",
+        "responses": { "204": { "description": "Done." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/sessions/{sessionId}/queue/{messageId}": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/MessageID" }],
       "delete": {
         "tags": ["timeline"], "operationId": "removeQueued", "x-flow-area": "timeline",
-        "summary": "Remove a queued message", "description": "Drops it from the queue. A message no longer queued is not_found. Never starts a stopped sandbox: there the answer is sandbox_unavailable. A session whose agent is down (after a sandbox restart) is brought up without sending its queue, so the message removed is never the one sent.",
-        "responses": { "204": { "description": "Removed." }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "summary": "Remove a queued message", "description": "Drops it from the queue. A message no longer queued is not_found. Never starts a stopped sandbox: there the answer is sandbox_unavailable. A session whose agent is down (after a sandbox restart) is brought up without sending its queue, so the message removed is never the one sent. Refused with invalid_request for a session that works in another's worktrees (worksIn): the owner writes to that session.",
+        "responses": { "204": { "description": "Removed." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/sessions/{sessionId}/tasks/{taskId}/output": {

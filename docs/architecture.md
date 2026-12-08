@@ -997,8 +997,12 @@ write the address there.
   hard boundary is the sandbox.
 - **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts without `role`. `provider`, `model` and `repos`
   are refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message, the owner's
-  own too: an implementer cannot write there. The orchestrator's change to plan stops its implementers' hosts (an
-  interrupt alone would start the next queued message); a stop that failed is tried again, also after a Flow restart.
+  own too: an implementer cannot write there. The owner's own text never goes to a session that works in another's
+  worktrees, an implementer or a review session: a message, a shell command, and sending now or removing what its queue
+  holds are `invalid_request`; the owner writes to the orchestrator. Replies to its questions, permissions, secrets and
+  plans, the interrupt, archive and settings stay the owner's. The orchestrator's change to plan stops its implementers'
+  hosts (an interrupt alone would start the next queued message); a stop that failed is tried again, also after a Flow
+  restart.
   The turn ends interrupted, the queue stays for the next start out of plan. The host calls an interrupted turn done; an
   implementer's is told the orchestrator as `failed`, its text starting with the interruption. The
   session owns no worktrees and works in the orchestrator's, uncommitted changes included (`sessions.works_in`,
