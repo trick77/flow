@@ -7,8 +7,10 @@ import {
 } from "@testing-library/react";
 
 import * as api from "../api";
-import type { Session } from "../api/types.gen";
+import type { Session, SessionSummary } from "../api/types.gen";
 import type { TypedEvent } from "../contract/events.gen";
+import { resources } from "../i18n/resources";
+import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
 import { emptyStream, reduceStream } from "../timeline/state";
@@ -20,6 +22,7 @@ import {
   BRIDGE_MS,
   clearSends,
   forgetSends,
+  SessionView,
   shownTimeline,
   takeFailed,
   trackSend,
@@ -30,6 +33,9 @@ import {
 } from "./SessionView";
 
 vi.mock("../api", { spy: true });
+
+const shellEn = resources.en.shell;
+const terminalEn = resources.en.terminal;
 
 describe("useWorksInTitle", () => {
   const read = vi.mocked(api.getSession);
@@ -440,6 +446,69 @@ describe("sends across views", () => {
     // No turn followed: an idle session shows no row for long.
     act(() => vi.advanceTimersByTime(BRIDGE_MS));
     expect(back.result.current).toEqual({ list: [] });
+  });
+});
+
+describe("SessionView header", () => {
+  const session = {
+    id: "s1",
+    projectId: "p1",
+    title: "Fix flaky test",
+    provider: "claude",
+    model: "claude-opus",
+    mode: "ask",
+    status: "idle",
+    unseen: false,
+    repos: ["loom"],
+    branch: "flow/fix",
+    lastActivityAt: "2026-11-27T08:00:00Z",
+    createdAt: "2026-11-27T08:00:00Z",
+  } as SessionSummary;
+
+  beforeEach(() => {
+    FakeEventSource.reset();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ code: "not_found" }), { status: 404 }),
+        ),
+      ),
+    );
+    vi.mocked(api.listPreviews).mockResolvedValue({
+      items: [{ port: 5173, url: "https://p.example", listening: true }],
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(api.listPreviews).mockReset();
+  });
+
+  it("groups its icon buttons apart from the preview chip", async () => {
+    const { container } = render(
+      <SessionView
+        session={session}
+        sandbox={{ state: "warm" }}
+        EventSource={FakeEventSource}
+      />,
+    );
+    const preview = await waitFor(() => {
+      const el = container.querySelector(".hdr .pv-btn");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const plan = screen.getByRole("button", { name: shellEn.togglePlan });
+    const icons = plan.parentElement!;
+    expect(icons).toHaveClass("hdr-icons");
+    expect(
+      screen.getByRole("button", { name: terminalEn.toggle }).parentElement,
+    ).toBe(icons);
+    expect(
+      screen.getByRole("button", { name: shellEn.togglePanel }).parentElement,
+    ).toBe(icons);
+    expect(container.querySelectorAll(".hdr-icons")).toHaveLength(1);
+    expect(icons).not.toContainElement(preview as HTMLElement);
   });
 });
 
