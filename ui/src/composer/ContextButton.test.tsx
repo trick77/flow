@@ -38,7 +38,6 @@ function usageOf(contexts: (UsageContext | undefined)[]): SessionUsage {
     provider: "claude",
     model: "claude-opus-5-5",
     effort: "high",
-    credentialMode: "subscription_token",
     usage: tokens,
     context,
     models: [],
@@ -47,7 +46,6 @@ function usageOf(contexts: (UsageContext | undefined)[]): SessionUsage {
   return {
     sessionId: "s1",
     provider: "claude",
-    credentialMode: "subscription_token",
     totals: {
       turns: turns.length,
       unreportedTurns: 0,

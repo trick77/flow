@@ -113,13 +113,12 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 	}
 	ans := answer{SessionUsage: apitypes.SessionUsage{
 		SessionID: se.ID, Provider: se.Provider,
-		CredentialMode: metering.CredentialMode(metering.Session{Provider: se.Provider, ClaudeAuth: se.ClaudeAuth}),
-		Composition:    se.Composition,
-		Totals:         totals(turns, tokensByTurn(models), partial),
-		Models:         byModel(models),
-		Subagents:      byAgentType(subagents),
-		Helpers:        apitypes.UsageHelpers{Calls: calls, InputTokens: in, OutputTokens: out, CostUSD: cost},
-		Started:        started,
+		Composition: se.Composition,
+		Totals:      totals(turns, tokensByTurn(models), partial),
+		Models:      byModel(models),
+		Subagents:   byAgentType(subagents),
+		Helpers:     apitypes.UsageHelpers{Calls: calls, InputTokens: in, OutputTokens: out, CostUSD: cost},
+		Started:     started,
 	}}
 	ans.Baseline = baseline(se, ans.Totals, ans.Models, ans.Started)
 	if withTurns {
@@ -190,7 +189,7 @@ func (a *API) started(ctx context.Context, parentID string) ([]apitypes.UsageSta
 	first := map[string]time.Time{}
 	for id, own := range turnsOf {
 		newest := own[len(own)-1]
-		u := apitypes.UsageStarted{SessionID: id, Provider: newest.Provider, CredentialMode: newest.CredentialMode,
+		u := apitypes.UsageStarted{SessionID: id, Provider: newest.Provider,
 			Totals: totals(own, tokens, partial), Models: byModel(modelsOf[id])}
 		se, err := a.Sessions.Store.Get(ctx, id)
 		switch {
@@ -222,7 +221,6 @@ func totals(turns []metering.Turn, tokens map[turnKey]apitypes.TokenUsage, parti
 		out.DurationMs += t.DurationMs
 		addTokens(&out.Usage, turnTokens(t, tokens))
 		out.CostUSD = addCost(out.CostUSD, t.CostUSD)
-		out.APIEquivalentUSD = addCost(out.APIEquivalentUSD, t.APIEquivalentUSD)
 	}
 	return out
 }
@@ -242,7 +240,6 @@ func byModel(rows []metering.TurnModel) []apitypes.UsageModel {
 		u.Turns++
 		addTokens(&u.Usage, modelTokens(m))
 		u.CostUSD = addCost(u.CostUSD, m.CostUSD)
-		u.APIEquivalentUSD = addCost(u.APIEquivalentUSD, m.APIEquivalentUSD)
 	}
 	slices.SortFunc(out, func(x, y apitypes.UsageModel) int {
 		return cmp.Or(costDescending(x.CostUSD, y.CostUSD), cmp.Compare(x.Model, y.Model),
@@ -291,7 +288,7 @@ func turnList(turns []metering.Turn, models []metering.TurnModel, subagents []me
 	modelsOf, subagentsOf := map[int64][]apitypes.UsageTurnModel{}, map[string][]apitypes.UsageSubagent{}
 	for _, m := range models {
 		modelsOf[m.Seq] = append(modelsOf[m.Seq], apitypes.UsageTurnModel{Model: m.Model, Usage: modelTokens(m),
-			CostUSD: m.CostUSD, APIEquivalentUSD: m.APIEquivalentUSD})
+			CostUSD: m.CostUSD})
 	}
 	for _, x := range subagents {
 		if x.Turn == "" {
@@ -306,8 +303,8 @@ func turnList(turns []metering.Turn, models []metering.TurnModel, subagents []me
 	for _, t := range turns {
 		u := apitypes.UsageTurn{Seq: t.Seq, Turn: t.Turn, StartedAt: t.StartedAt, EndedAt: t.EndedAt,
 			DurationMs: t.DurationMs, Outcome: t.Outcome, ErrorCode: t.ErrorCode, Provider: t.Provider, Model: t.Model,
-			Effort: t.Effort, CredentialMode: t.CredentialMode, Usage: turnTokens(t, tokens), CostUSD: t.CostUSD,
-			APIEquivalentUSD: t.APIEquivalentUSD, Models: modelsOf[t.Seq], Subagents: subagentsOf[t.Turn]}
+			Effort: t.Effort, Usage: turnTokens(t, tokens), CostUSD: t.CostUSD,
+			Models: modelsOf[t.Seq], Subagents: subagentsOf[t.Turn]}
 		if t.ContextTokens != nil {
 			u.Context = &apitypes.UsageContext{Tokens: *t.ContextTokens}
 			if t.ContextLimit != nil {

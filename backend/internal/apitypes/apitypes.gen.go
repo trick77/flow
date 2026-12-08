@@ -1112,9 +1112,6 @@ type UsageTurnModel struct {
 	Usage TokenUsage `json:"usage"`
 	// The cost the provider reported for this model. Absent: none reported, not zero.
 	CostUSD *float64 `json:"costUsd,omitempty"`
-	// The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged
-	// = costUsd - apiEquivalentUsd.
-	APIEquivalentUSD *float64 `json:"apiEquivalentUsd,omitempty"`
 }
 
 // UsageSubagent: One finished subagent call.
@@ -1155,8 +1152,6 @@ type UsageTurn struct {
 	Model string `json:"model"`
 	// The effort asked for as the turn started.
 	Effort string `json:"effort"`
-	// The credential the turn ran on: subscription_token, subscription_login, api_key or provider_key.
-	CredentialMode string `json:"credentialMode"`
 	// The turn's tokens, per kind the larger of the per-model sum and the turn's own figure. The figure is
 	// approximate: a turn without per-model rows (the first after a resume when no baseline was known or it did not
 	// fit, an interrupted one) counts without its subagents, and after a turn that ended without model usage the
@@ -1164,9 +1159,6 @@ type UsageTurn struct {
 	Usage TokenUsage `json:"usage"`
 	// The cost the provider reported for the turn. Absent: none reported, not zero.
 	CostUSD *float64 `json:"costUsd,omitempty"`
-	// The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged
-	// = costUsd - apiEquivalentUsd.
-	APIEquivalentUSD *float64 `json:"apiEquivalentUsd,omitempty"`
 	// The context window's fill as the turn ended. Absent: the provider reported none.
 	Context *UsageContext `json:"context,omitempty"`
 	// The models that worked in the turn, by name.
@@ -1187,9 +1179,6 @@ type UsageModel struct {
 	Usage TokenUsage `json:"usage"`
 	// The sum of the costs the provider reported for this model. Absent: none reported, not zero.
 	CostUSD *float64 `json:"costUsd,omitempty"`
-	// The part of costUsd that was not charged because its turns ran on a Claude subscription. Absent: none. Charged
-	// = costUsd - apiEquivalentUsd.
-	APIEquivalentUSD *float64 `json:"apiEquivalentUsd,omitempty"`
 }
 
 // UsageSubagentType: A session's finished calls of one kind of subagent.
@@ -1232,9 +1221,6 @@ type UsageTotals struct {
 	Usage TokenUsage `json:"usage"`
 	// The sum of the costs the provider reported. Absent: none reported, not zero.
 	CostUSD *float64 `json:"costUsd,omitempty"`
-	// The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged
-	// = costUsd - apiEquivalentUsd.
-	APIEquivalentUSD *float64 `json:"apiEquivalentUsd,omitempty"`
 }
 
 // UsageStarted: A session this one started, with at least one ended turn.
@@ -1247,8 +1233,6 @@ type UsageStarted struct {
 	Provider string `json:"provider"`
 	// The session's model. Absent: the session is deleted.
 	Model string `json:"model,omitempty"`
-	// The credential of its last ended turn.
-	CredentialMode string `json:"credentialMode"`
 	// The id of the session whose worktrees it works in, set for a composition's implementer session. Absent: a
 	// session with its own worktrees, or a deleted one.
 	WorksIn string `json:"worksIn,omitempty"`
@@ -1276,8 +1260,6 @@ type SessionUsage struct {
 	SessionID string `json:"sessionId"`
 	// The session's provider.
 	Provider string `json:"provider"`
-	// The session's current credential mode: provider_key for opencode, else its claudeAuth.
-	CredentialMode string `json:"credentialMode"`
 	// The id of the composition the session was created with. Absent: a standard session.
 	Composition string `json:"composition,omitempty"`
 	// Present only for an orchestrator session with no unreported turn, its own or a started session's.

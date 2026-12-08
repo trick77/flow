@@ -1330,8 +1330,7 @@
         "properties": {
           "model": { "type": "string", "description": "The model's id; OpenCode's as <providerID>/<modelID>." },
           "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The model's tokens in this turn." },
-          "costUsd": { "type": "number", "description": "The cost the provider reported for this model. Absent: none reported, not zero." },
-          "apiEquivalentUsd": { "type": "number", "description": "The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged = costUsd - apiEquivalentUsd." }
+          "costUsd": { "type": "number", "description": "The cost the provider reported for this model. Absent: none reported, not zero." }
         }
       },
       "UsageSubagent": {
@@ -1346,7 +1345,7 @@
         }
       },
       "UsageTurn": {
-        "type": "object", "description": "One ended turn.", "required": ["seq", "turn", "startedAt", "endedAt", "durationMs", "outcome", "provider", "model", "effort", "credentialMode", "usage", "models", "subagents"],
+        "type": "object", "description": "One ended turn.", "required": ["seq", "turn", "startedAt", "endedAt", "durationMs", "outcome", "provider", "model", "effort", "usage", "models", "subagents"],
         "properties": {
           "seq": { "type": "integer", "format": "int64", "description": "The seq of the turn's turn.ended event in the session's log." },
           "turn": { "type": "string", "description": "The turn's id." },
@@ -1358,10 +1357,8 @@
           "provider": { "type": "string", "description": "The provider the turn ran on." },
           "model": { "type": "string", "description": "The turn's model, not the session's current one." },
           "effort": { "type": "string", "description": "The effort asked for as the turn started." },
-          "credentialMode": { "type": "string", "description": "The credential the turn ran on: subscription_token, subscription_login, api_key or provider_key." },
           "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The turn's tokens, per kind the larger of the per-model sum and the turn's own figure. The figure is approximate: a turn without per-model rows (the first after a resume when no baseline was known or it did not fit, an interrupted one) counts without its subagents, and after a turn that ended without model usage the next turn's rows count that turn's main-loop tokens again." },
           "costUsd": { "type": "number", "description": "The cost the provider reported for the turn. Absent: none reported, not zero." },
-          "apiEquivalentUsd": { "type": "number", "description": "The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged = costUsd - apiEquivalentUsd." },
           "context": { "$ref": "#/components/schemas/UsageContext", "description": "The context window's fill as the turn ended. Absent: the provider reported none." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTurnModel" }, "description": "The models that worked in the turn, by name." },
           "subagents": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSubagent" }, "description": "The turn's subagent calls, in the order they finished." }
@@ -1374,8 +1371,7 @@
           "model": { "type": "string", "description": "The model's id; OpenCode's as <providerID>/<modelID>." },
           "turns": { "type": "integer", "description": "Turns the model worked in." },
           "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The model's tokens." },
-          "costUsd": { "type": "number", "description": "The sum of the costs the provider reported for this model. Absent: none reported, not zero." },
-          "apiEquivalentUsd": { "type": "number", "description": "The part of costUsd that was not charged because its turns ran on a Claude subscription. Absent: none. Charged = costUsd - apiEquivalentUsd." }
+          "costUsd": { "type": "number", "description": "The sum of the costs the provider reported for this model. Absent: none reported, not zero." }
         }
       },
       "UsageSubagentType": {
@@ -1403,18 +1399,16 @@
           "unreportedTurns": { "type": "integer", "description": "Turns whose cost the provider did not report, or reported only in part." },
           "durationMs": { "type": "integer", "format": "int64", "description": "The turns' durations added up." },
           "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The turns' tokens added up, of each turn per kind the larger of the per-model sum and the turn's own figure. The figure is approximate: a turn without per-model rows (the first after a resume when no baseline was known or it did not fit, an interrupted one) counts without its subagents, and after a turn that ended without model usage the next turn's rows count that turn's main-loop tokens again." },
-          "costUsd": { "type": "number", "description": "The sum of the costs the provider reported. Absent: none reported, not zero." },
-          "apiEquivalentUsd": { "type": "number", "description": "The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged = costUsd - apiEquivalentUsd." }
+          "costUsd": { "type": "number", "description": "The sum of the costs the provider reported. Absent: none reported, not zero." }
         }
       },
       "UsageStarted": {
-        "type": "object", "description": "A session this one started, with at least one ended turn.", "required": ["sessionId", "provider", "credentialMode", "archived", "totals", "models"],
+        "type": "object", "description": "A session this one started, with at least one ended turn.", "required": ["sessionId", "provider", "archived", "totals", "models"],
         "properties": {
           "sessionId": { "type": "string", "description": "The started session's id." },
           "title": { "type": "string", "description": "Its title. Absent: none, or the session is deleted." },
           "provider": { "type": "string", "description": "The provider of its last ended turn." },
           "model": { "type": "string", "description": "The session's model. Absent: the session is deleted." },
-          "credentialMode": { "type": "string", "description": "The credential of its last ended turn." },
           "worksIn": { "type": "string", "description": "The id of the session whose worktrees it works in, set for a composition's implementer session. Absent: a session with its own worktrees, or a deleted one." },
           "archived": { "type": "boolean", "description": "It is archived; false for a deleted one." },
           "totals": { "$ref": "#/components/schemas/UsageTotals", "description": "Its own turns." },
@@ -1429,11 +1423,10 @@
         }
       },
       "SessionUsage": {
-        "type": "object", "description": "What a session used, from the usage ledger.", "required": ["sessionId", "provider", "credentialMode", "totals", "models", "subagents", "helpers", "started"],
+        "type": "object", "description": "What a session used, from the usage ledger.", "required": ["sessionId", "provider", "totals", "models", "subagents", "helpers", "started"],
         "properties": {
           "sessionId": { "type": "string", "description": "The session's id." },
           "provider": { "type": "string", "description": "The session's provider." },
-          "credentialMode": { "type": "string", "description": "The session's current credential mode: provider_key for opencode, else its claudeAuth." },
           "composition": { "type": "string", "description": "The id of the composition the session was created with. Absent: a standard session." },
           "baseline": { "$ref": "#/components/schemas/UsageBaseline", "description": "Present only for an orchestrator session with no unreported turn, its own or a started session's." },
           "totals": { "$ref": "#/components/schemas/UsageTotals", "description": "The session's own turns; neither helpers nor started sessions." },

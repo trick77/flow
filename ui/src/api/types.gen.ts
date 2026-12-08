@@ -899,11 +899,6 @@ export interface UsageTurnModel {
   usage: TokenUsage;
   /** The cost the provider reported for this model. Absent: none reported, not zero. */
   costUsd?: number;
-  /**
-   * The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent:
-   * none. Charged = costUsd - apiEquivalentUsd.
-   */
-  apiEquivalentUsd?: number;
 }
 
 /** One finished subagent call. */
@@ -947,8 +942,6 @@ export interface UsageTurn {
   model: string;
   /** The effort asked for as the turn started. */
   effort: string;
-  /** The credential the turn ran on: subscription_token, subscription_login, api_key or provider_key. */
-  credentialMode: string;
   /**
    * The turn's tokens, per kind the larger of the per-model sum and the turn's own figure. The figure is
    * approximate: a turn without per-model rows (the first after a resume when no baseline was known or
@@ -958,11 +951,6 @@ export interface UsageTurn {
   usage: TokenUsage;
   /** The cost the provider reported for the turn. Absent: none reported, not zero. */
   costUsd?: number;
-  /**
-   * The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent:
-   * none. Charged = costUsd - apiEquivalentUsd.
-   */
-  apiEquivalentUsd?: number;
   /** The context window's fill as the turn ended. Absent: the provider reported none. */
   context?: UsageContext;
   /** The models that worked in the turn, by name. */
@@ -983,11 +971,6 @@ export interface UsageModel {
   usage: TokenUsage;
   /** The sum of the costs the provider reported for this model. Absent: none reported, not zero. */
   costUsd?: number;
-  /**
-   * The part of costUsd that was not charged because its turns ran on a Claude subscription. Absent:
-   * none. Charged = costUsd - apiEquivalentUsd.
-   */
-  apiEquivalentUsd?: number;
 }
 
 /** A session's finished calls of one kind of subagent. */
@@ -1034,11 +1017,6 @@ export interface UsageTotals {
   usage: TokenUsage;
   /** The sum of the costs the provider reported. Absent: none reported, not zero. */
   costUsd?: number;
-  /**
-   * The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent:
-   * none. Charged = costUsd - apiEquivalentUsd.
-   */
-  apiEquivalentUsd?: number;
 }
 
 /** A session this one started, with at least one ended turn. */
@@ -1051,8 +1029,6 @@ export interface UsageStarted {
   provider: string;
   /** The session's model. Absent: the session is deleted. */
   model?: string;
-  /** The credential of its last ended turn. */
-  credentialMode: string;
   /**
    * The id of the session whose worktrees it works in, set for a composition's implementer session.
    * Absent: a session with its own worktrees, or a deleted one.
@@ -1086,8 +1062,6 @@ export interface SessionUsage {
   sessionId: string;
   /** The session's provider. */
   provider: string;
-  /** The session's current credential mode: provider_key for opencode, else its claudeAuth. */
-  credentialMode: string;
   /** The id of the composition the session was created with. Absent: a standard session. */
   composition?: string;
   /** Present only for an orchestrator session with no unreported turn, its own or a started session's. */

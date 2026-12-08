@@ -33,9 +33,9 @@ func (s SQL) StartedTurnModels(ctx context.Context, parentID string) ([]metering
 	return s.turnModels(ctx, `parent_session_id = ? ORDER BY session_id, seq, model`, parentID)
 }
 
-const turnCols = `session_id, seq, turn, provider, model, effort, credential_mode, started_at, ended_at, duration_ms,
+const turnCols = `session_id, seq, turn, provider, model, effort, started_at, ended_at, duration_ms,
 	outcome, error_code, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, context_tokens,
-	context_limit, cost_usd, api_equivalent_usd`
+	context_limit, cost_usd`
 
 func (s SQL) turns(ctx context.Context, where, id string) ([]metering.Turn, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+turnCols+` FROM metering_turns WHERE `+where, id) //nolint:gosec // constant fragments
@@ -48,22 +48,22 @@ func (s SQL) turns(ctx context.Context, where, id string) ([]metering.Turn, erro
 		var t metering.Turn
 		var started, ended string
 		var tokens, limit sql.NullInt64
-		var cost, equivalent sql.NullFloat64
-		if err := rows.Scan(&t.SessionID, &t.Seq, &t.Turn, &t.Provider, &t.Model, &t.Effort, &t.CredentialMode,
+		var cost sql.NullFloat64
+		if err := rows.Scan(&t.SessionID, &t.Seq, &t.Turn, &t.Provider, &t.Model, &t.Effort,
 			&started, &ended, &t.DurationMs, &t.Outcome, &t.ErrorCode, &t.InputTokens, &t.OutputTokens,
-			&t.CacheReadTokens, &t.CacheWriteTokens, &tokens, &limit, &cost, &equivalent); err != nil {
+			&t.CacheReadTokens, &t.CacheWriteTokens, &tokens, &limit, &cost); err != nil {
 			return nil, err
 		}
 		t.StartedAt, t.EndedAt = store.Parse(started), store.Parse(ended)
 		t.ContextTokens, t.ContextLimit = intPtr(tokens), intPtr(limit)
-		t.CostUSD, t.APIEquivalentUSD = floatPtr(cost), floatPtr(equivalent)
+		t.CostUSD = floatPtr(cost)
 		out = append(out, t)
 	}
 	return out, rows.Err()
 }
 
 const turnModelCols = `session_id, seq, turn, provider, model, input_tokens, output_tokens, cache_read_tokens,
-	cache_write_tokens, cost_usd, api_equivalent_usd`
+	cache_write_tokens, cost_usd`
 
 func (s SQL) turnModels(ctx context.Context, where, id string) ([]metering.TurnModel, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+turnModelCols+` FROM metering_turn_models WHERE `+where, id) //nolint:gosec // constant fragments
@@ -74,12 +74,12 @@ func (s SQL) turnModels(ctx context.Context, where, id string) ([]metering.TurnM
 	var out []metering.TurnModel
 	for rows.Next() {
 		var m metering.TurnModel
-		var cost, equivalent sql.NullFloat64
+		var cost sql.NullFloat64
 		if err := rows.Scan(&m.SessionID, &m.Seq, &m.Turn, &m.Provider, &m.Model, &m.InputTokens, &m.OutputTokens,
-			&m.CacheReadTokens, &m.CacheWriteTokens, &cost, &equivalent); err != nil {
+			&m.CacheReadTokens, &m.CacheWriteTokens, &cost); err != nil {
 			return nil, err
 		}
-		m.CostUSD, m.APIEquivalentUSD = floatPtr(cost), floatPtr(equivalent)
+		m.CostUSD = floatPtr(cost)
 		out = append(out, m)
 	}
 	return out, rows.Err()
