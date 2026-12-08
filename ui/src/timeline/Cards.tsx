@@ -211,7 +211,7 @@ export function FilesCard({ item }: { item: FilesItem }) {
         </button>
       </div>
       {open && (
-        <ul className="flist">
+        <ul className="flist reveal">
           {item.files.map((f) => (
             <li key={f.path}>
               <span className="path">
