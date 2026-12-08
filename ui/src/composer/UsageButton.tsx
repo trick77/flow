@@ -1,16 +1,8 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { errorCode, getSessionUsage } from "../api";
 import type {
   AgentCatalog,
-  ErrorCode,
   Provider,
   SessionRole,
   SessionUsage,
@@ -26,7 +18,6 @@ import {
 } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
 import { Icon } from "../shell/Icon";
-import { usePopup } from "../shell/useMenu";
 import { useFormatDuration } from "../timeline/time";
 import { modelLabel } from "./catalog";
 import {
@@ -42,11 +33,12 @@ import {
   unreportedTurns,
   type ModelRow,
 } from "./usage";
-
-// The wait before the second read after a turn's end.
-const RETRY_MS = 1500;
-// How long after a turn's end the server may still lack it.
-const SETTLE_MS = 3000;
+import {
+  useTurnEnded,
+  useUsagePopup,
+  useUsageRead,
+  type UsageTurn,
+} from "./usagePopup";
 
 // The token kinds in the order the bar and the legend show them.
 const KINDS = [
@@ -84,37 +76,6 @@ function useCost(): (value: number | undefined, atLeast?: boolean) => string {
   };
 }
 
-// The session's turn as its log has it. startedAt tells one turn from the
-// next.
-export type UsageTurn = { open: boolean; startedAt?: string };
-
-// useTurnEnds counts the turns seen to end: the open one closed, or another
-// is open in its place.
-function useTurnEnds({ open, startedAt }: UsageTurn, onEnd: () => void) {
-  const [ends, setEnds] = useState(0);
-  const last = useRef<UsageTurn>({ open, startedAt });
-  const ended = useRef(onEnd);
-  useEffect(() => {
-    ended.current = onEnd;
-  });
-  useEffect(() => {
-    const was = last.current;
-    const next =
-      was.startedAt !== undefined &&
-      startedAt !== undefined &&
-      was.startedAt !== startedAt;
-    // An open turn's start stays known while the log does not tell it.
-    last.current = {
-      open,
-      startedAt: open ? (startedAt ?? was.startedAt) : undefined,
-    };
-    if (!was.open || (open && !next)) return;
-    ended.current();
-    setEnds((n) => n + 1);
-  }, [open, startedAt]);
-  return ends;
-}
-
 // UsageButton opens the session's cost above the composer: what the work
 // costs at API prices and who paid, the cost per model, the tokens by kind
 // (of one model on a click), the sessions it started and the server's own
@@ -134,38 +95,25 @@ export function UsageButton({
   catalog?: AgentCatalog;
 }) {
   const { t } = useTranslation("composer");
-  const [open, setOpen, wrap] = usePopup();
-  const button = useRef<HTMLButtonElement>(null);
-  const dialog = useRef<HTMLDivElement>(null);
-  // The popover opened right after a turn's end.
-  const [justEnded, setJustEnded] = useState(false);
-
-  // When the last turn ended.
-  const endedAt = useRef(-Infinity);
-  const ends = useTurnEnds(turn, () => {
-    endedAt.current = performance.now();
-  });
-
-  // The focus in the popover: Escape closes it wherever the focus was.
-  useEffect(() => {
-    if (open) dialog.current?.focus({ preventScroll: true });
-  }, [open]);
-
-  const toggle = () => {
-    if (!open) setJustEnded(performance.now() - endedAt.current < SETTLE_MS);
-    setOpen(!open);
-  };
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!open || e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopPropagation();
-    setOpen(false);
-    button.current?.focus();
-  };
+  const {
+    open,
+    wrap,
+    button,
+    dialog,
+    toggle,
+    onKeyDown,
+    onBlur,
+    ends,
+    justEnded,
+  } = useUsagePopup(useTurnEnded(turn));
 
   return (
-    <div className="usage-wrap" ref={wrap} onKeyDown={onKeyDown}>
+    <div
+      className="usage-wrap"
+      ref={wrap}
+      onKeyDown={onKeyDown}
+      onBlur={onBlur}
+    >
       <button
         ref={button}
         className="usage-btn"
@@ -202,16 +150,7 @@ export function UsageButton({
   );
 }
 
-type UsageState =
-  | { state: "loading" }
-  | { state: "failed"; error: ErrorCode }
-  | { state: "ready"; usage: SessionUsage };
-
-// UsagePanel reads the usage as it opens and again when a turn ends, the
-// figures so far staying until the new ones are in (or the read failed). The
-// browser can see a turn end before the server has all of it in its ledger
-// (the turn and its models are written apart): after a turn's end it reads
-// once more.
+// UsagePanel reads the usage as it opens and again when a turn ends.
 function UsagePanel({
   sessionId,
   role,
@@ -230,35 +169,7 @@ function UsagePanel({
   catalog?: AgentCatalog;
 }) {
   const { t } = useTranslation("composer");
-  const [state, setState] = useState<UsageState>({ state: "loading" });
-  const [endsBefore] = useState(ends);
-  const twice = justEnded || ends !== endsBefore;
-
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = () =>
-      getSessionUsage(sessionId).then(
-        (usage) => {
-          if (!cancelled) setState({ state: "ready", usage });
-        },
-        (err: unknown) => {
-          if (cancelled) return;
-          setState((s) =>
-            s.state === "ready"
-              ? s
-              : { state: "failed", error: errorCode(err) },
-          );
-        },
-      );
-    void read().then(() => {
-      if (!cancelled && twice) timer = setTimeout(() => void read(), RETRY_MS);
-    });
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [sessionId, ends, twice]);
+  const state = useUsageRead(sessionId, ends, justEnded);
 
   if (state.state === "loading") {
     return <p className="usage-note">{t("usageLoading")}</p>;
@@ -273,6 +184,7 @@ function UsagePanel({
   return (
     <UsageView
       usage={state.usage}
+      stale={state.stale}
       role={role}
       turnOpen={turnOpen}
       catalog={catalog}
@@ -282,11 +194,14 @@ function UsagePanel({
 
 function UsageView({
   usage,
+  stale,
   role,
   turnOpen,
   catalog,
 }: {
   usage: SessionUsage;
+  // The last turn may lack in it.
+  stale: boolean;
   role?: SessionRole;
   turnOpen: boolean;
   catalog?: AgentCatalog;
@@ -296,17 +211,26 @@ function UsageView({
   const [picked, setPicked] = useState<string | null>(null);
 
   const helpers = usage.helpers.calls > 0 && <Helpers usage={usage} />;
-  const running = turnOpen && (
-    <Hint icon="info" calm>
-      {t("usageRunningTurn")}
-    </Hint>
+  const hints = (
+    <>
+      {stale && (
+        <Hint icon="info" calm>
+          {t("usageStale")}
+        </Hint>
+      )}
+      {turnOpen && (
+        <Hint icon="info" calm>
+          {t("usageRunningTurn")}
+        </Hint>
+      )}
+    </>
   );
   if (usage.totals.turns === 0 && usage.started.length === 0) {
     return (
       <>
         <section className="usage-sec">
           <p className="usage-hero-s">{t("usageEmpty")}</p>
-          {running}
+          {hints}
         </section>
         {helpers}
       </>
@@ -317,7 +241,7 @@ function UsageView({
   const row = rows.find((r) => rowKey(r) === picked);
   return (
     <>
-      <Head usage={usage}>{running}</Head>
+      <Head usage={usage}>{hints}</Head>
       <Models
         usage={usage}
         rows={rows}
@@ -347,7 +271,7 @@ function rowLabel(catalog: AgentCatalog | undefined, r: ModelRow): string {
   return modelLabel(catalog, r.provider as Provider, r.model);
 }
 
-function Hint({
+export function Hint({
   icon,
   calm = false,
   children,

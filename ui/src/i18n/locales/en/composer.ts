@@ -51,6 +51,49 @@ export const composer = {
   // The context window's ring before the send button.
   contextLabel: "Context window",
   contextUsage: "{{used}} of {{limit}} tokens in context",
+  // The ring's name; usage is contextUsage's text.
+  contextOpen: "Context window: {{usage}}",
+  // Its popover.
+  // "normally": with auto-compact off the limit is the model's window and nothing compacts.
+  contextSentenceCalm:
+    "{{used}} of {{limit}} tokens. At the limit the conversation is normally compacted.",
+  contextSentenceWarn:
+    "{{used}} of {{limit}} tokens. The limit is near; the conversation is normally compacted there.",
+  contextSentenceFull:
+    "{{used}} of {{limit}} tokens. The limit is all but reached; a compaction normally follows.",
+  contextSentenceNoLimit: "No limit is known right now.",
+  contextSentenceNoLimitUsed: "{{used}} tokens. No limit is known right now.",
+  contextSentenceCompacted:
+    "{{used}} of {{limit}} tokens, compacted from {{before}}.",
+  contextSentenceOpenCode:
+    "{{used}} of {{limit}} tokens, the model's limit. OpenCode compacts the conversation some way below it.",
+  contextCompactions_one: "{{n}} compaction",
+  contextCompactions_other: "{{n}} compactions",
+  contextNoCompactions: "No compactions",
+  contextPerTurn: "Per turn",
+  contextChartTop: "full height: the limit",
+  contextChartLabel_one:
+    "Context at the end of {{n}} turn, {{share}} at the last",
+  contextChartLabel_other:
+    "Context at the end of {{n}} turns, {{share}} at the last",
+  // The last turn reported no context.
+  contextChartLabelBare_one: "Context at the end of {{n}} turn",
+  contextChartLabelBare_other: "Context at the end of {{n}} turns",
+  contextChartCaption: "Context at the end of each turn",
+  // More turns than the chart draws.
+  contextChartCaptionLast: "Context at the end of the last {{n}} turns",
+  contextCompactedMark: "compacted",
+  contextOpenCodeDrops:
+    "OpenCode does not report its compactions. Where the curve drops, it compacted.",
+  contextLoading: "Loading the turns…",
+  contextNoTurns: "No turn has ended yet.",
+  contextNoContext: "The turns reported no context.",
+  contextTipTurn: `Turn {{n}}${EN}·${EN}{{time}}`,
+  contextTipContext: "Context",
+  contextTipOf: "{{used}} of {{limit}}",
+  contextTipShare: "Share",
+  contextTipCompacted: "Compacted",
+  contextTipFromTo: "{{before}} → {{after}}",
   modePlan: "Plan",
   modeAsk: "Ask",
   modeAcceptEdits: "Accept edits",
@@ -213,6 +256,8 @@ export const composer = {
   usageUnreportedAll_one: "{{n}} turn ended without a reported cost.",
   usageUnreportedAll_other: "{{n}} turns ended without a reported cost.",
   usageRunningTurn: "The running turn counts once it ends.",
+  // A turn ended and no read brought it, here and in the context popover.
+  usageStale: "The last turn may still be missing here.",
   usageByModel: "By model",
   usageByModelCols: `tokens${EN}·${EN}cost`,
   usageModelTurns: "{{n}} of {{of}} turns",

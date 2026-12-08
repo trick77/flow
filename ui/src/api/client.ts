@@ -500,9 +500,19 @@ export function interruptTurn(
 }
 
 // getSessionUsage reads what the session and the ones it started used, from
-// the server's ledger: no sandbox needed.
-export function getSessionUsage(sessionId: string): Promise<SessionUsage> {
-  return request<SessionUsage>("GET", `/api/sessions/${seg(sessionId)}/usage`);
+// the server's ledger: no sandbox needed. turns: the session's ended turns
+// with it. tail, only with turns: the server then lists the last n ended
+// turns; totals stay the session's.
+export function getSessionUsage(
+  sessionId: string,
+  opts?: { turns?: boolean; tail?: number },
+): Promise<SessionUsage> {
+  let path = `/api/sessions/${seg(sessionId)}/usage`;
+  if (opts?.turns) {
+    path += "?turns=true";
+    if (opts.tail !== undefined) path += `&tail=${opts.tail}`;
+  }
+  return request<SessionUsage>("GET", path);
 }
 
 // readTaskOutput reads what a background task wrote, at most 64 KiB from

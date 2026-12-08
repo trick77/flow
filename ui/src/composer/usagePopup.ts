@@ -1,0 +1,189 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
+
+import { errorCode, getSessionUsage } from "../api";
+import type { ErrorCode, SessionUsage } from "../api/types.gen";
+import { usePopup } from "../shell/useMenu";
+
+// The wait between the reads after a turn's end, and how many follow the
+// first.
+const RETRY_MS = 1500;
+const RETRIES = 3;
+// How long after a turn's end the server may still lack it.
+const SETTLE_MS = 3000;
+
+// The session's turn as its log has it. startedAt tells one turn from the
+// next.
+export type UsageTurn = { open: boolean; startedAt?: string };
+
+// useTurnEnds counts the turns seen to end: the open one closed, or another
+// is open in its place.
+export function useTurnEnds(
+  { open, startedAt }: UsageTurn,
+  onEnd: () => void,
+): number {
+  const [ends, setEnds] = useState(0);
+  const last = useRef<UsageTurn>({ open, startedAt });
+  const ended = useRef(onEnd);
+  useEffect(() => {
+    ended.current = onEnd;
+  });
+  useEffect(() => {
+    const was = last.current;
+    const next =
+      was.startedAt !== undefined &&
+      startedAt !== undefined &&
+      was.startedAt !== startedAt;
+    // An open turn's start stays known while the log does not tell it.
+    last.current = {
+      open,
+      startedAt: open ? (startedAt ?? was.startedAt) : undefined,
+    };
+    if (!was.open || (open && !next)) return;
+    ended.current();
+    setEnds((n) => n + 1);
+  }, [open, startedAt]);
+  return ends;
+}
+
+// When the session's turns ended, as one owner saw it: how many, and the last
+// one's time (performance.now).
+export type TurnEnded = { ends: number; endedAt: RefObject<number> };
+
+export function useTurnEnded(turn: UsageTurn): TurnEnded {
+  const endedAt = useRef(-Infinity);
+  const ends = useTurnEnds(turn, () => {
+    endedAt.current = performance.now();
+  });
+  return { ends, endedAt };
+}
+
+// useUsagePopup is a popover of the session's figures above the composer:
+// opening it focuses it, Escape closes it and focuses its button, the focus
+// moving out of wrap closes it. onKeyDown and onBlur go on wrap. ends counts
+// the turns seen to end, justEnded: it opened right after one did.
+export function useUsagePopup({ ends, endedAt }: TurnEnded): {
+  open: boolean;
+  wrap: RefObject<HTMLDivElement | null>;
+  button: RefObject<HTMLButtonElement | null>;
+  dialog: RefObject<HTMLDivElement | null>;
+  toggle: () => void;
+  onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void;
+  onBlur: (e: FocusEvent<HTMLDivElement>) => void;
+  ends: number;
+  justEnded: boolean;
+} {
+  const [open, setOpen, wrap] = usePopup();
+  const button = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  // The popover opened right after a turn's end.
+  const [justEnded, setJustEnded] = useState(false);
+
+  // The focus in the popover: Escape closes it wherever the focus was.
+  useEffect(() => {
+    if (open) dialog.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  const toggle = () => {
+    if (!open) setJustEnded(performance.now() - endedAt.current < SETTLE_MS);
+    setOpen(!open);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!open || e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    setOpen(false);
+    button.current?.focus();
+  };
+
+  const onBlur = (e: FocusEvent<HTMLDivElement>) => {
+    // null: the focus went nowhere, or the window lost it.
+    const to = e.relatedTarget;
+    if (to !== null && !e.currentTarget.contains(to)) setOpen(false);
+  };
+
+  return {
+    open,
+    wrap,
+    button,
+    dialog,
+    toggle,
+    onKeyDown,
+    onBlur,
+    ends,
+    justEnded,
+  };
+}
+
+export type UsageState =
+  | { state: "loading" }
+  | { state: "failed"; error: ErrorCode }
+  // stale: a turn ended and the figures could not be read since.
+  | { state: "ready"; usage: SessionUsage; stale: boolean };
+
+// useUsageRead reads the usage on mount and again when a turn ends, the
+// figures so far staying until the new ones are in (or the read failed). The
+// browser can see a turn end before the server has all of it in its ledger
+// (the turn and its models are written apart): after a turn's end it reads
+// once more, then on until an answer has more turns than the figures before
+// the end, RETRIES times in all. With no such figures to tell by, once more is
+// all. ends: the turn ends seen, before the mount too. justEnded: a turn ended
+// right before the mount. The caller keys it by session.
+export function useUsageRead(
+  sessionId: string,
+  ends: number,
+  justEnded: boolean,
+  opts?: { turns?: boolean; tail?: number },
+): UsageState {
+  const [state, setState] = useState<UsageState>({ state: "loading" });
+  const [endsBefore] = useState(ends);
+  const afterEnd = justEnded || ends !== endsBefore;
+  const turns = opts?.turns;
+  const tail = opts?.tail;
+  // The turns of the figures in state.
+  const held = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const before = held.current;
+    const retries = !afterEnd ? 0 : before === undefined ? 1 : RETRIES;
+
+    // read is the sequence's nth read, the first being 0.
+    const read = async (n: number) => {
+      let bringsTurn = false;
+      try {
+        const usage = await getSessionUsage(sessionId, { turns, tail });
+        if (cancelled) return;
+        bringsTurn = before !== undefined && usage.totals.turns > before;
+        held.current = usage.totals.turns;
+        setState({ state: "ready", usage, stale: false });
+      } catch (err) {
+        if (cancelled) return;
+        const last = n === retries;
+        setState((s) =>
+          s.state === "ready"
+            ? { ...s, stale: s.stale || last }
+            : { state: "failed", error: errorCode(err) },
+        );
+      }
+      if (n < retries && !(n > 0 && bringsTurn)) {
+        timer = setTimeout(() => void read(n + 1), RETRY_MS);
+      }
+    };
+    void read(0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [sessionId, ends, afterEnd, turns, tail]);
+
+  return state;
+}

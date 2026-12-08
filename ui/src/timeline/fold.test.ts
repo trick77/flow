@@ -245,6 +245,113 @@ describe("foldEvents on the kind fixtures", () => {
   });
 });
 
+describe("foldEvents compactions", () => {
+  const compacted = (
+    seq: number,
+    params?: Record<string, string>,
+    parentTool?: string,
+  ) =>
+    mk(
+      "notice",
+      { code: "context_compacted", level: "info", params },
+      { seq, parentTool },
+    );
+
+  it("lists the main conversation's, their notices staying", () => {
+    const f = foldGrown([
+      compacted(1, {
+        trigger: "auto",
+        preTokens: "180000",
+        postTokens: "32000",
+      }),
+      compacted(2, { preTokens: "170000" }, "toolu_1"),
+      mk("notice", { code: "api_retry", level: "warning" }, { seq: 3 }),
+      compacted(4, { trigger: "manual", preTokens: "many", postTokens: "0" }),
+      compacted(5),
+    ]);
+    expect(f.compactions).toStrictEqual([
+      {
+        seq: 1,
+        ts: TS,
+        trigger: "auto",
+        preTokens: 180_000,
+        postTokens: 32_000,
+      },
+      { seq: 4, ts: TS, trigger: "manual" },
+      { seq: 5, ts: TS },
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual(
+      [1, 2, 3, 4, 5].map((seq) => `notice:${seq}`),
+    );
+  });
+
+  it("is empty without one", () => {
+    expect(foldEvents(emptyStream).compactions).toEqual([]);
+  });
+
+  it("leaves an earlier fold's list as it was", () => {
+    const one = stateOf([compacted(1)]);
+    const before = foldEvents(one);
+    const after = foldEvents(
+      reduceStream(one, { type: "event", event: compacted(2) }),
+    );
+    expect(before.compactions.map((c) => c.seq)).toEqual([1]);
+    expect(after.compactions.map((c) => c.seq)).toEqual([1, 2]);
+  });
+
+  describe("the one the context still comes from", () => {
+    // The adapter reports the post figure rounded.
+    const params = { preTokens: "180000", postTokens: "31999.6" };
+    const report = (seq: number, tokens: number, parentTool?: string) =>
+      mk("context.updated", { tokens, limit: 200_000 }, { seq, parentTool });
+    const ended = (seq: number, tokens?: number) =>
+      mk(
+        "turn.ended",
+        {
+          outcome: "completed",
+          durationMs: 1,
+          ...(tokens !== undefined && { context: { tokens, limit: 200_000 } }),
+        },
+        { seq, turn: "t-1" },
+      );
+    const seqOf = (events: TypedEvent[]) => foldGrown(events).compactedNow?.seq;
+
+    it("is set by the notice and kept by its own report", () => {
+      const log = [report(1, 180_000), compacted(2, params)];
+      expect(seqOf(log)).toBe(2);
+      expect(seqOf([...log, report(3, 32_000)])).toBe(2);
+      expect(
+        seqOf([
+          ...log,
+          report(3, 32_000),
+          report(4, 5000, "toolu_1"),
+          ended(5, 32_000),
+        ]),
+      ).toBe(2);
+      expect(seqOf([...log, ended(3)])).toBe(2);
+    });
+
+    it("is cleared by a different report, for good", () => {
+      const log = [compacted(1, params), report(2, 32_000)];
+      expect(seqOf([...log, report(3, 40_000)])).toBeUndefined();
+      expect(seqOf([...log, ended(3, 40_000)])).toBeUndefined();
+      expect(
+        seqOf([...log, report(3, 40_000), report(4, 32_000)]),
+      ).toBeUndefined();
+    });
+
+    it("without a post figure is cleared by the first report", () => {
+      const log = [compacted(1, { preTokens: "180000" })];
+      expect(seqOf(log)).toBe(1);
+      expect(seqOf([...log, report(2, 32_000)])).toBeUndefined();
+    });
+
+    it("is never a subagent's", () => {
+      expect(seqOf([compacted(1, params, "toolu_1")])).toBeUndefined();
+    });
+  });
+});
+
 describe("foldEvents edge cases", () => {
   it("shows no row for the provider_session marker, but other notices", () => {
     const f = foldEvents(

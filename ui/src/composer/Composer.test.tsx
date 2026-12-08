@@ -10,6 +10,7 @@ import { formatCompact } from "../i18n/format";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { mk } from "../test/flowEvents";
+import { json, routeFetch } from "../test/routeFetch";
 import { foldEvents } from "../timeline/fold";
 import { emptyStream, reduceStream } from "../timeline/state";
 import type { FailedDraft } from "./attachments";
@@ -1623,7 +1624,18 @@ describe("Composer context meter", () => {
       .replace("{{used}}", formatCompact(used))
       .replace("{{limit}}", formatCompact(limit));
 
-  it("shows the context window as a ring with its percent before send", () => {
+  const ring = (used: number, limit: number) =>
+    screen.getByRole("button", {
+      name: c.contextOpen.replace("{{usage}}", usage(used, limit)),
+    });
+  const noRing = () => {
+    expect(
+      screen.queryByRole("button", { name: /^Context window/ }),
+    ).toBeNull();
+    expect(document.querySelector(".ctx-wrap")).toBeNull();
+  };
+
+  it("shows the context window as a ring before send", () => {
     render(
       <Composer
         sessionId="s1"
@@ -1631,35 +1643,33 @@ describe("Composer context meter", () => {
         context={{ tokens: 340000, limit: 367000 }}
       />,
     );
-    const meter = screen.getByRole("meter", { name: c.contextLabel });
-    expect(meter).toHaveClass("ctx-ring");
-    expect(meter).toHaveAttribute("aria-valuemin", "0");
-    expect(meter).toHaveAttribute("aria-valuemax", "367000");
-    expect(meter).toHaveAttribute("aria-valuenow", "340000");
-    expect(meter).toHaveAttribute("aria-valuetext", usage(340000, 367000));
-    // The figures are the tooltip of the ring inside, not the meter's
+    const button = ring(340000, 367000);
+    expect(button).toHaveClass("ctx-ring");
+    // The figures are the tooltip of the ring inside, not the button's
     // description.
-    expect(meter).not.toHaveAttribute("title");
-    expect(meter).toHaveAccessibleDescription("");
-    expect(meter.querySelector(".ctx-ring-in")).toHaveAttribute(
+    expect(button).not.toHaveAttribute("title");
+    expect(button).toHaveAccessibleDescription("");
+    expect(button.querySelector(".ctx-ring-in")).toHaveAttribute(
       "title",
       usage(340000, 367000),
     );
-    expect(meter).toHaveAttribute("data-tone", "full");
-    // 92.6% shows rounded down.
-    expect(meter).toHaveTextContent(/^92%$/);
-    expect(meter.querySelector(".ctx-ring-fill")).toHaveAttribute(
+    expect(button).toHaveAttribute("data-tone", "full");
+    expect(button).toHaveTextContent("");
+    expect(button.querySelector(".ctx-ring-fill")).toHaveAttribute(
       "stroke-dasharray",
       `${(340000 / 367000) * RING_C} ${RING_C}`,
     );
-    expect(meter.parentElement).toHaveClass("comp-bar");
-    expect(meter.nextElementSibling).toBe(
+    const wrap = button.parentElement;
+    expect(wrap).toHaveClass("ctx-wrap");
+    expect(wrap?.parentElement).toHaveClass("comp-bar");
+    expect(wrap?.nextElementSibling).toBe(
       screen.getByRole("button", { name: c.send }),
     );
-    expect(meter.previousElementSibling).toHaveClass("usage-wrap");
+    expect(wrap?.previousElementSibling).toHaveClass("usage-wrap");
+    expect(screen.queryByRole("meter")).toBeNull();
   });
 
-  it("caps aria-valuenow and the percent at the limit", () => {
+  it("caps the ring at the limit", () => {
     render(
       <Composer
         sessionId="s1"
@@ -1667,36 +1677,20 @@ describe("Composer context meter", () => {
         context={{ tokens: 400, limit: 300 }}
       />,
     );
-    const meter = screen.getByRole("meter");
-    expect(meter).toHaveAttribute("aria-valuenow", "300");
-    expect(meter).toHaveTextContent(/^100%$/);
-    expect(meter.querySelector(".ctx-ring-fill")).toHaveAttribute(
+    expect(ring(400, 300).querySelector(".ctx-ring-fill")).toHaveAttribute(
       "stroke-dasharray",
       `${RING_C} ${RING_C}`,
     );
   });
 
-  it("shows 1% for a window that is barely used", () => {
-    render(
-      <Composer
-        sessionId="s1"
-        running={false}
-        context={{ tokens: 40, limit: 10000 }}
-      />,
-    );
-    const meter = screen.getByRole("meter");
-    expect(meter).toHaveAttribute("data-tone", "calm");
-    expect(meter).toHaveTextContent(/^1%$/);
-  });
-
-  it("has no meter without a limit", () => {
+  it("has no ring without a limit", () => {
     render(
       <Composer sessionId="s1" running={false} context={{ tokens: 5000 }} />,
     );
-    expect(screen.queryByRole("meter")).toBeNull();
+    noRing();
   });
 
-  it("has no meter in bash mode", () => {
+  it("has no ring in bash mode", () => {
     render(
       <Composer
         sessionId="s1"
@@ -1704,10 +1698,74 @@ describe("Composer context meter", () => {
         context={{ tokens: 340000, limit: 367000 }}
       />,
     );
-    expect(screen.getByRole("meter")).toBeInTheDocument();
+    expect(ring(340000, 367000)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(c.placeholder), {
       target: { value: "!" },
     });
-    expect(screen.queryByRole("meter")).toBeNull();
+    noRing();
+  });
+
+  it("knows of a turn that ended while the ring was away", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls = routeFetch({
+        "GET /api/sessions/s1/usage": json(500, { code: "internal" }),
+      });
+      const ui = (open: boolean) => (
+        <Composer
+          sessionId="s1"
+          running={open}
+          usageTurn={{ open }}
+          context={{ tokens: 340000, limit: 367000 }}
+        />
+      );
+      const pass = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      const view = render(ui(true));
+      fireEvent.change(screen.getByLabelText(c.placeholder), {
+        target: { value: "!" },
+      });
+      noRing();
+      view.rerender(ui(false));
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+      fireEvent.click(ring(340000, 367000));
+      await pass(0);
+      expect(calls.map((call) => call.url)).toEqual([
+        "/api/sessions/s1/usage?turns=true&tail=60",
+      ]);
+      await pass(1500);
+      expect(calls).toHaveLength(2);
+      await pass(15_000);
+      expect(calls).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("closes the cost popover when the focus moves to the ring", async () => {
+    routeFetch({
+      "GET /api/sessions/s1/usage": json(500, { code: "internal" }),
+    });
+    try {
+      render(
+        <Composer
+          sessionId="s1"
+          running={false}
+          context={{ tokens: 340000, limit: 367000 }}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: c.usageOpen }));
+      expect(screen.getByRole("dialog")).toHaveAccessibleName(c.usageTitle);
+      const button = ring(340000, 367000);
+      act(() => button.focus());
+      fireEvent.click(button);
+      expect(screen.getByRole("dialog")).toHaveAccessibleName(c.contextLabel);
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

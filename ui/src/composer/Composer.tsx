@@ -20,17 +20,16 @@ import type {
   SessionRole,
 } from "../api/types.gen";
 import type { ContextUsage, TurnOrigin } from "../contract/events.gen";
-import { formatCompact, formatNumber } from "../i18n/format";
 import { clear, show, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
-import type { BackgroundTask } from "../timeline/fold";
+import type { BackgroundTask, Compaction } from "../timeline/fold";
 import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { uploadAll, useAttachments, type FailedDraft } from "./attachments";
 import { BackgroundChip } from "./BackgroundChip";
 import "./composer.css";
 import { ComposerActions } from "./ComposerActions";
-import { contextMeter } from "./contextMeter";
+import { ContextButton } from "./ContextButton";
 import { QueueBar, type Queued } from "./QueueBar";
 import { toggledMode } from "./catalog";
 import { modeKeys } from "./modes";
@@ -40,13 +39,10 @@ import {
   useSessionSettings,
   type SettingsPatch,
 } from "./SessionPickers";
-import { UsageButton, type UsageTurn } from "./UsageButton";
+import { UsageButton } from "./UsageButton";
+import { useTurnEnded, type UsageTurn } from "./usagePopup";
 
 const noTasks: readonly BackgroundTask[] = [];
-
-// The context ring's radius and circumference in its 18x18 viewBox.
-const RING_R = 6.5;
-const RING_C = 2 * Math.PI * RING_R;
 
 // SendOutcome is how a message's POST ended: returned, its text is back in
 // the box of the composer that sent it.
@@ -82,6 +78,8 @@ export function Composer({
   questionId,
   shellRunning = false,
   context,
+  compactions,
+  compactedNow,
   backgroundTasks = noTasks,
   turnOpen = false,
   turnOrigin,
@@ -121,6 +119,10 @@ export function Composer({
   shellRunning?: boolean;
   // The session's context window, shown as a ring before the send button.
   context?: ContextUsage;
+  // The main conversation's compactions, for the context popover.
+  compactions?: readonly Compaction[];
+  // The one of them that context still comes from.
+  compactedNow?: Compaction;
   // The session's running background tasks and the open turn's foreground
   // subagent calls: a chip left of the ring lists them. turnOpen: a turn of
   // the session is open, turnOrigin who started it (OpenCode ignores a task's
@@ -129,7 +131,7 @@ export function Composer({
   turnOpen?: boolean;
   turnOrigin?: TurnOrigin;
   // The log's open turn, whatever the sandbox does: its end renews the cost
-  // popover. Absent: turnOpen.
+  // and the context popover. Absent: turnOpen.
   usageTurn?: UsageTurn;
   inputRef?: Ref<HTMLTextAreaElement>;
   // A model, effort or mode change the server accepted.
@@ -159,6 +161,8 @@ export function Composer({
 }) {
   const { t } = useTranslation("composer");
   const inputId = useId();
+  const turn = usageTurn ?? { open: turnOpen };
+  const ended = useTurnEnded(turn);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -474,21 +478,6 @@ export function Composer({
       : running
         ? t("queue")
         : t("send");
-  const meter = bash ? undefined : contextMeter(context);
-  const meterText = meter
-    ? t("contextUsage", {
-        used: formatCompact(meter.tokens),
-        limit: formatCompact(meter.limit),
-      })
-    : "";
-  const percentText = meter
-    ? formatNumber(meter.whole / 100, { style: "percent" })
-    : "";
-  // The arc is the exact share, clamped to the full circle: a window below
-  // its limit always leaves a gap.
-  const ringFill = meter
-    ? (Math.min(meter.tokens, meter.limit) / meter.limit) * RING_C
-    : 0;
   return (
     <div className="dock-in">
       {!bash && (
@@ -555,38 +544,18 @@ export function Composer({
           />
           <UsageButton
             sessionId={sessionId}
-            turn={usageTurn ?? { open: turnOpen }}
+            turn={turn}
             role={role}
             catalog={catalog}
           />
-          {meter && (
-            <span
-              className="ctx-ring"
-              data-tone={meter.tone}
-              role="meter"
-              aria-label={t("contextLabel")}
-              aria-valuemin={0}
-              aria-valuemax={meter.limit}
-              aria-valuenow={Math.min(meter.tokens, meter.limit)}
-              aria-valuetext={meterText}
-            >
-              {/* The tooltip sits inside the meter: on the meter itself it
-                  would repeat the figures as its accessible description. */}
-              <span className="ctx-ring-in" title={meterText}>
-                <svg viewBox="0 0 18 18" aria-hidden="true">
-                  <circle className="ctx-ring-track" cx="9" cy="9" r={RING_R} />
-                  <circle
-                    className="ctx-ring-fill"
-                    cx="9"
-                    cy="9"
-                    r={RING_R}
-                    strokeDasharray={`${ringFill} ${RING_C}`}
-                  />
-                </svg>
-                <span className="ctx-ring-num">{percentText}</span>
-              </span>
-            </span>
-          )}
+          <ContextButton
+            sessionId={sessionId}
+            context={bash ? undefined : context}
+            ended={ended}
+            provider={provider}
+            compactions={compactions ?? []}
+            compacted={compactedNow}
+          />
           {canStop && (
             <button
               className="send stop"
