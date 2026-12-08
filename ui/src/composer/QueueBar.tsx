@@ -18,6 +18,8 @@ export interface Queued {
   text: string;
   origin?: MessageOrigin;
   attachments?: Attachment[];
+  // Handed into the running turn, not read yet.
+  steer?: boolean;
   // Origin child_report: the report this message delivers.
   report?: {
     session: string;
@@ -139,7 +141,7 @@ export function QueueBar({
               <div className="q-meta">
                 <span>
                   {!report
-                    ? t("queued")
+                    ? t(q.steer ? "queuedSteer" : "queued")
                     : q.report?.peer
                       ? t("queuedReply")
                       : t("queuedReport")}

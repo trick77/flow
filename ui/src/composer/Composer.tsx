@@ -35,7 +35,7 @@ import "./composer.css";
 import { ComposerActions } from "./ComposerActions";
 import { ContextButton } from "./ContextButton";
 import { QueueBar, type Queued } from "./QueueBar";
-import { toggledMode } from "./catalog";
+import { capabilitiesOf, toggledMode } from "./catalog";
 import { modeKeys } from "./modes";
 import {
   SessionPickers,
@@ -55,7 +55,9 @@ export type SendOutcome =
 
 // Composer: the message box of a session. Enter sends, Shift+Enter breaks
 // the line. While a turn runs a message queues (the server decides) and a
-// stop button interrupts the turn; the queue shows above the box. While the
+// stop button interrupts the turn; the queue shows above the box. With an
+// agent that can (capability steer) a plain message goes into the running
+// turn instead; Alt+Enter or the button next to send queues it. While the
 // agent waits on a question, the message answers it instead (the reply's
 // text, docs/events.md "question with options, Answer in the composer").
 // A "!" typed first switches to bash mode, as in the Claude Code CLI: the
@@ -359,7 +361,16 @@ export function Composer({
     attach.remove(id);
   };
 
-  const send = () => {
+  // A message goes into the running turn, unless it is sent to the queue.
+  const steers =
+    running &&
+    !locked &&
+    !bash &&
+    !questionId &&
+    attach.items.length === 0 &&
+    capabilitiesOf(catalog, provider)?.steer === true;
+
+  const send = (toQueue = false) => {
     if (locked) return;
     const body = text.trim();
     if (body === "" || busy || attach.busy || stranded) return;
@@ -384,6 +395,7 @@ export function Composer({
       const outcome = sendMessage(sessionId, {
         clientId: messageId,
         text: body,
+        ...(steers ? { whenBusy: toQueue ? "queue" : "steer" } : {}),
       }).then(
         (): SendOutcome => {
           draftId.current = null;
@@ -480,7 +492,7 @@ export function Composer({
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      send();
+      send(e.altKey);
       return;
     }
     if (
@@ -530,8 +542,9 @@ export function Composer({
     : bash
       ? t("runShell")
       : running
-        ? t("queue")
+        ? t(steers ? "steer" : "queue")
         : t("send");
+  const cantSend = busy || attach.busy || stranded || text.trim() === "";
   return (
     <div className="dock-in">
       {!bash && (
@@ -644,12 +657,25 @@ export function Composer({
               <span>{t("stopLabel")}</span>
             </button>
           )}
+          {steers && (
+            <button
+              className="comp-actions comp-later"
+              type="button"
+              aria-label={t("queueInstead")}
+              title={t("queueInstead")}
+              disabled={cantSend}
+              onClick={() => send(true)}
+            >
+              <Icon name="clock" />
+            </button>
+          )}
           {!locked && (
             <button
               className={bash ? "send run" : "send"}
               type="submit"
               aria-label={sendName}
-              disabled={busy || attach.busy || stranded || text.trim() === ""}
+              title={steers ? sendName : undefined}
+              disabled={cantSend}
             >
               <Icon name={bash ? "run" : "arrowUp"} />
               {bash && <span>{t("runLabel")}</span>}

@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { createRef } from "react";
 
+import type { AgentCatalog } from "../api/types.gen";
 import { formatCompact } from "../i18n/format";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
@@ -32,6 +33,25 @@ const sending = (shown: boolean) =>
 const PNG_SIG = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
 ]);
+
+// A catalog whose Claude Code takes messages into a running turn or not.
+const steerCatalog = (steer: boolean): AgentCatalog => ({
+  providers: [
+    {
+      provider: "claude",
+      available: true,
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: true,
+        autoAsks: true,
+        planApproval: true,
+        steer,
+      },
+      models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
+    },
+  ],
+  modes: ["ask"],
+});
 
 // Failures show in the app's notices: the stack is on the page in every
 // test, emptied after it.
@@ -353,6 +373,101 @@ describe("Composer", () => {
     fireEvent.change(box, { target: { value: "   " } });
     fireEvent.keyDown(box, { key: "Enter" });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  const sentBody = () =>
+    JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as object;
+  const button = (name: string) => screen.getByRole("button", { name });
+  // A composer of an agent with or without steer, a message in its box.
+  const typed = (steer: boolean, running: boolean) => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(reply(202, { messageId: "m", queued: running })),
+    );
+    render(
+      <Composer
+        sessionId="s1"
+        running={running}
+        provider="claude"
+        catalog={steerCatalog(steer)}
+      />,
+    );
+    const box = screen.getByLabelText(en.composer.placeholder);
+    fireEvent.change(box, { target: { value: "Use sqlite" } });
+    return box;
+  };
+
+  it.each<[string, string, (box: HTMLElement) => void]>([
+    ["Enter", "steer", (box) => fireEvent.keyDown(box, { key: "Enter" })],
+    [
+      "the send button",
+      "steer",
+      () => fireEvent.click(button(en.composer.steer)),
+    ],
+    [
+      "Alt+Enter",
+      "queue",
+      (box) => fireEvent.keyDown(box, { key: "Enter", altKey: true }),
+    ],
+    [
+      "the queue button",
+      "queue",
+      () => fireEvent.click(button(en.composer.queueInstead)),
+    ],
+  ])("sends during a turn with %s: %s", async (_, whenBusy, press) => {
+    const box = typed(true, true);
+    press(box);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sentBody()).toMatchObject({ text: "Use sqlite", whenBusy });
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+    // Nothing left to send.
+    expect(button(en.composer.steer)).toBeDisabled();
+    expect(button(en.composer.queueInstead)).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: en.composer.queue }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["the agent cannot take it into a turn", false, true, en.composer.queue],
+    ["no turn runs", true, false, en.composer.send],
+  ])("sends plainly when %s", async (_, steer, running, name) => {
+    const box = typed(steer, running);
+    expect(button(name)).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: en.composer.queueInstead }),
+    ).toBeNull();
+    fireEvent.keyDown(box, { key: "Enter", altKey: true });
+    expect(sentBody()).not.toHaveProperty("whenBusy");
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+  });
+
+  it("hands no shell command into the turn", async () => {
+    const box = typed(true, true);
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.change(box, { target: { value: "!ls" } });
+    expect(
+      screen.queryByRole("button", { name: en.composer.queueInstead }),
+    ).toBeNull();
+    fireEvent.click(button(en.composer.runShell));
+    expect(sentBody()).toMatchObject({ text: "ls", shell: true });
+    expect(sentBody()).not.toHaveProperty("whenBusy");
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+  });
+
+  it("hands no answer to a question into the turn", () => {
+    render(
+      <Composer
+        sessionId="s1"
+        running
+        questionId="q1"
+        provider="claude"
+        catalog={steerCatalog(true)}
+      />,
+    );
+    expect(button(en.composer.answer)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: en.composer.queueInstead }),
+    ).toBeNull();
   });
 
   it("queues while a turn runs and stops the turn", async () => {
@@ -1772,6 +1887,35 @@ describe("Composer attachments", () => {
     });
     expect(pasted).toBe(false);
     await waitFor(() => expect(thumbs()).toEqual(["image.png"]));
+  });
+
+  it("queues a message with images while a turn runs", async () => {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(reply(202, { messageId: "m", queued: true })),
+    );
+    const { container } = render(
+      <Composer
+        sessionId="s1"
+        running
+        provider="claude"
+        catalog={steerCatalog(true)}
+      />,
+    );
+    expect(screen.getByRole("button", { name: c.steer })).toBeInTheDocument();
+    pick(container, [png("a.png")]);
+    await waitFor(() => expect(thumbs()).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "Look" },
+    });
+    expect(screen.queryByRole("button", { name: c.queueInstead })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: c.queue }));
+    await waitFor(() => expect(thumbs()).toHaveLength(0));
+    const post = fetchMock.mock.calls.find(
+      ([url]) => url === "/api/sessions/s1/messages",
+    );
+    const body = JSON.parse(String(post?.[1]?.body)) as object;
+    expect(body).toHaveProperty("attachments");
+    expect(body).not.toHaveProperty("whenBusy");
   });
 
   it("blocks the send while images wait and bash mode is on", async () => {

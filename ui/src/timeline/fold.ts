@@ -277,8 +277,8 @@ export interface ChildReportedItem {
 }
 
 // A group of a turn's activity: the tool, gate and task rows between two of
-// the agent's texts, resolved plans or resolved questions. Each of them splits
-// the turn's activity, so a step always lands below the newest of them and
+// the agent's texts, messages read inside the turn, resolved plans or
+// resolved questions. Each of them splits the turn's activity, so a step always lands below the newest of them and
 // never pushes it down. A plan or question splits only once resolved: while
 // it is open, a row (a call sent along with it) joins the group above it if
 // that group is still open; after a text or another card's resolution it
@@ -364,6 +364,8 @@ export interface QueuedMessage {
   text: string;
   origin: MessageOrigin;
   attachments?: Attachment[];
+  // Handed into the running turn, not read yet.
+  steer?: boolean;
   // Origin child_report: the report this message delivers.
   report?: {
     session: string;
@@ -1000,8 +1002,8 @@ function createFolder(): Folder {
   const groups = new Map<string, FoldItem[]>();
   const turns = new Map<string, TurnInfo>();
   const foldTurn = new Map<FoldItem, string>();
-  // Groups an assistant text, a resolved plan or a resolved question of their
-  // turn followed: closed, the turn's next row opens a new group below it.
+  // Groups an assistant text, a message read inside the turn, a resolved plan
+  // or a resolved question of their turn followed: closed, the turn's next row opens a new group below it.
   const closed = new Set<FoldItem>();
   const tools = new Map<string, ToolRow>();
   // Subagents' texts on their subagent's row, by block id.
@@ -1037,6 +1039,8 @@ function createFolder(): Folder {
   let turnOpen = false;
   let turnOrigin: TurnOrigin | undefined;
   let openTurn: string | undefined;
+  // The open turn while no group of it follows a message read inside it.
+  let bubbleTurn: string | undefined;
   // The group a turn without a turn id started; its end ends that group,
   // wherever later items put it.
   let turnlessFold: FoldItem | undefined;
@@ -1114,8 +1118,8 @@ function createFolder(): Folder {
   };
 
   // openFold is the group the event's next row goes into, if there is one
-  // yet: its turn's latest group unless a text, a resolved plan or a resolved
-  // question of the turn followed it.
+  // yet: its turn's latest group unless a text, a message read inside the
+  // turn, a resolved plan or a resolved question of the turn followed it.
   const openFold = (e: TypedEvent): FoldItem | undefined => {
     if (e.turn !== undefined) {
       const gs = groups.get(e.turn);
@@ -1147,8 +1151,8 @@ function createFolder(): Folder {
 
   // foldFor finds or opens the group for the event's row, where the row
   // sits: a turn's first group is created by its first row (by turn.started
-  // for a turn the agent began), the next one after each text, resolved plan
-  // and resolved question of the turn. Events outside a turn share a group with
+  // for a turn the agent began), the next one after each text, message read
+  // inside the turn, resolved plan and resolved question of it. Events outside a turn share a group with
   // the turnless rows right before them.
   const foldFor = (e: TypedEvent): FoldItem => {
     const open = openFold(e);
@@ -1166,6 +1170,7 @@ function createFolder(): Folder {
       f.key =
         gs.length === 0 ? `turn:${e.turn}` : `turn:${e.turn}:${gs.length + 1}`;
       gs.push(f);
+      if (bubbleTurn === e.turn) bubbleTurn = undefined;
       groups.set(e.turn, gs);
       foldTurn.set(f, e.turn);
       syncTurn(e.turn);
@@ -1459,6 +1464,7 @@ function createFolder(): Folder {
           origin: e.data.origin,
         };
         if (e.data.attachments?.length) m.attachments = e.data.attachments;
+        if (e.data.steer) m.steer = true;
         if (e.data.report !== undefined) {
           const { session, title, outcome, peer } = e.data.report;
           m.report = { session, outcome };
@@ -1500,12 +1506,19 @@ function createFolder(): Folder {
           items.push(u);
           // Its cards follow it: the first one takes the bubble's place.
           if (e.data.origin === "child_report") reportBubble = u;
+          // Read inside the open turn: the turn's next step lands below it.
+          if (openTurn !== undefined) {
+            closeTurnFold(openTurn);
+            bubbleTurn = openTurn;
+          }
         }
         break;
       case "turn.started": {
         // A delivery's cards come before its turn.started.
         reportBubble = undefined;
         reportCards = 0;
+        // The message above began this turn: it was not read in another one.
+        bubbleTurn = undefined;
         const self = e.data.origin === "provider";
         // Only a turn the agent began has a schedule behind it.
         const trigger = self ? e.data.trigger : undefined;
@@ -1543,7 +1556,8 @@ function createFolder(): Folder {
       }
       case "turn.ended": {
         // A turn without a row still shows how long it took: its group,
-        // empty, opens here.
+        // empty, opens here. So does one with no row since a message read
+        // inside it: the turn's end stands below that bubble.
         if (e.turn === undefined) {
           const f = turnlessFold ?? foldFor(e);
           f.running = false;
@@ -1553,7 +1567,7 @@ function createFolder(): Folder {
           turnlessFold = undefined;
           // The turn's todo list is done: the next one is a new list.
           todos.delete("");
-        } else if (!groups.has(e.turn)) {
+        } else if (!groups.has(e.turn) || bubbleTurn === e.turn) {
           foldFor(e);
         }
         // Lost: the host that ran the turn is gone, and its tasks with it.
