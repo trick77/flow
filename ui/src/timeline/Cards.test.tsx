@@ -339,7 +339,7 @@ describe("ChildReportedCard", () => {
     );
     const body = container.querySelector(".card-b");
     expect(body).toHaveClass("answer", "report-body");
-    expect(body?.querySelector("h4")).toHaveTextContent("Done");
+    expect(body?.querySelector("h3")).toHaveTextContent("Done");
     expect(body?.querySelector("p")).toHaveTextContent("Fixed it.");
     expect(body?.querySelectorAll("ul > li")).toHaveLength(2);
     expect(body?.querySelectorAll("ol > li")).toHaveLength(2);

@@ -72,7 +72,8 @@ export function trimUrl(raw: string): string {
   return s;
 }
 
-const BARE_URL = /https?:\/\/[^\s<>"'`]+/g;
+// A bare address in text, before trimUrl.
+export const BARE_URL = /https?:\/\/[^\s<>"'`]+/g;
 
 // findUrls lists the http(s) addresses in text, trailing punctuation cut off.
 export function findUrls(text: string): string[] {
