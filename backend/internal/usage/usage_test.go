@@ -126,12 +126,14 @@ func (r *rig) subscription(t *testing.T) {
 	limit, tokens := int64(200000), int64(5000)
 	base := metering.Turn{SessionID: "s1", Provider: "claude", Model: "opus", CredentialMode: mode}
 	x := base
-	x.Seq, x.Turn, x.CostUSD, x.APIEquivalentUSD = 10, "t1", usd(0.5), usd(0.5)
+	x.Seq, x.Turn, x.CostUSD = 10, "t1", usd(0.5)
+	x.APIEquivalentUSD = x.CostUSD
 	x.InputTokens, x.OutputTokens, x.CacheReadTokens, x.CacheWriteTokens = 1, 2, 3, 4
 	x.ContextTokens, x.ContextLimit = &tokens, &limit
 	r.turn(t, x)
 	x = base
-	x.Seq, x.Turn, x.CostUSD, x.APIEquivalentUSD = 20, "t2", usd(1.5), usd(1.5)
+	x.Seq, x.Turn, x.CostUSD = 20, "t2", usd(1.5)
+	x.APIEquivalentUSD = x.CostUSD
 	x.InputTokens, x.OutputTokens, x.CacheReadTokens, x.CacheWriteTokens = 10, 20, 30, 40
 	x.ContextTokens = &tokens
 	r.turn(t, x)
@@ -148,7 +150,8 @@ func (r *rig) subscription(t *testing.T) {
 		{10, "t1", "opus", usd(0.5)}, {20, "t2", "opus", usd(0.75)}, {20, "t2", "a-haiku", usd(0.25)},
 		{30, "t3", "a-free", nil},
 	} {
-		m.Seq, m.Turn, m.Model, m.CostUSD, m.APIEquivalentUSD = row.seq, row.turn, row.model, row.cost, row.cost
+		m.Seq, m.Turn, m.Model, m.CostUSD = row.seq, row.turn, row.model, row.cost
+		m.APIEquivalentUSD = row.cost
 		m.InputTokens = 7
 		r.model(t, m)
 	}
@@ -159,15 +162,15 @@ func TestUsage_subscription(t *testing.T) {
 	r.subscription(t)
 	u, _ := r.get(t, "s1")
 
-	same(t, "head", []string{u.SessionID, u.Provider, u.CredentialMode}, []string{"s1", "claude", "subscription_token"})
+	same(t, "head", []string{u.SessionID, u.Provider}, []string{"s1", "claude"})
 	same(t, "totals", u.Totals, apitypes.UsageTotals{Turns: 3, UnreportedTurns: 1, DurationMs: 3000,
 		Usage:   apitypes.TokenUsage{InputTokens: 28, OutputTokens: 22, CacheReadTokens: 33, CacheWriteTokens: 44},
-		CostUSD: usd(2), APIEquivalentUSD: usd(2)})
+		CostUSD: usd(2)})
 	same(t, "models", u.Models, []apitypes.UsageModel{
 		{Provider: "claude", Model: "opus", Turns: 2, Usage: apitypes.TokenUsage{InputTokens: 14},
-			CostUSD: usd(1.25), APIEquivalentUSD: usd(1.25)},
+			CostUSD: usd(1.25)},
 		{Provider: "claude", Model: "a-haiku", Turns: 1, Usage: apitypes.TokenUsage{InputTokens: 7},
-			CostUSD: usd(0.25), APIEquivalentUSD: usd(0.25)},
+			CostUSD: usd(0.25)},
 		{Provider: "claude", Model: "a-free", Turns: 1, Usage: apitypes.TokenUsage{InputTokens: 7}},
 	})
 	if len(u.Turns) != 3 {
@@ -189,24 +192,10 @@ func TestUsage_subscription(t *testing.T) {
 	}
 }
 
-func TestUsage_apiKeyHasNoEquivalent(t *testing.T) {
-	r := newRig(t)
-	r.session(t, "s1", "claude", "api_key")
-	r.turn(t, metering.Turn{SessionID: "s1", Seq: 1, Turn: "t1", Provider: "claude", CredentialMode: "api_key", CostUSD: usd(0.5)})
-	r.model(t, metering.TurnModel{SessionID: "s1", Seq: 1, Turn: "t1", Provider: "claude", Model: "opus",
-		CredentialMode: "api_key", CostUSD: usd(0.5)})
-	u, body := r.get(t, "s1")
-	isUSD(t, "cost", u.Totals.CostUSD, 0.5)
-	if strings.Contains(body, `"apiEquivalentUsd"`) {
-		t.Errorf("apiEquivalentUsd in %s", body)
-	}
-}
-
 func TestUsage_noTurns(t *testing.T) {
 	r := newRig(t)
 	r.session(t, "s1", "opencode", "")
-	u, body := r.get(t, "s1")
-	same(t, "credential mode", u.CredentialMode, "provider_key")
+	_, body := r.get(t, "s1")
 	for _, k := range []string{"turns", "models", "started", "subagents"} {
 		if !strings.Contains(body, `"`+k+`":[]`) {
 			t.Errorf("%s is not [] in %s", k, body)
@@ -214,6 +203,27 @@ func TestUsage_noTurns(t *testing.T) {
 	}
 	if strings.Contains(body, `"costUsd"`) {
 		t.Errorf("costUsd in %s", body)
+	}
+}
+
+// The ledger records who paid; the answer does not say.
+func TestUsage_namesNoPayer(t *testing.T) {
+	r := newRig(t)
+	r.subscription(t)
+	parent := "s1"
+	r.session(t, "s2", "claude", "api_key")
+	r.turn(t, metering.Turn{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "claude",
+		CredentialMode: "api_key", CostUSD: usd(1)})
+	r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
+		Provider: "claude", Model: "opus", CredentialMode: "api_key", CostUSD: usd(1)})
+	_, body := r.get(t, parent)
+	for _, gone := range []string{"apiEquivalentUsd", "credentialMode", "subscription_token", "api_key"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("%s in %s", gone, body)
+		}
+	}
+	if !strings.Contains(body, `"started":[`) || !strings.Contains(body, `"turns":[`) {
+		t.Errorf("started or turns missing in %s", body)
 	}
 }
 
@@ -283,17 +293,16 @@ func TestUsage_startedSessions(t *testing.T) {
 	r.exec(t, `UPDATE sessions SET parent_id = 's1', works_in = 's1', archived_at = ? WHERE id = 'a-archived'`,
 		store.Format(t0))
 	r.session(t, "b-deleted", "opencode", "")
-	r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude", CredentialMode: "api_key",
-		CostUSD: usd(0.5)})
+	r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude", CostUSD: usd(0.5)})
 	// The archived one's first turn is the later: the order is by start, not by id.
 	r.turn(t, metering.Turn{SessionID: "a-archived", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "claude",
-		CredentialMode: "api_key", StartedAt: t0.Add(2 * time.Hour), CostUSD: usd(1)})
+		StartedAt: t0.Add(2 * time.Hour), CostUSD: usd(1)})
 	r.turn(t, metering.Turn{SessionID: "a-archived", ParentSessionID: &parent, Seq: 2, Turn: "t2", Provider: "claude",
-		CredentialMode: "subscription_token", StartedAt: t0.Add(3 * time.Hour), CostUSD: usd(2), APIEquivalentUSD: usd(2)})
+		StartedAt: t0.Add(3 * time.Hour), CostUSD: usd(2)})
 	r.turn(t, metering.Turn{SessionID: "b-deleted", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "opencode",
-		CredentialMode: "provider_key", StartedAt: t0.Add(time.Hour), CostUSD: usd(4)})
+		StartedAt: t0.Add(time.Hour), CostUSD: usd(4)})
 	r.model(t, metering.TurnModel{SessionID: "b-deleted", ParentSessionID: &parent, Seq: 1, Turn: "t1",
-		Provider: "opencode", Model: "x/y", CredentialMode: "provider_key", CostUSD: usd(4)})
+		Provider: "opencode", Model: "x/y", CostUSD: usd(4)})
 	r.exec(t, `DELETE FROM sessions WHERE id = 'b-deleted'`)
 
 	u, _ := r.get(t, parent)
@@ -302,12 +311,12 @@ func TestUsage_startedSessions(t *testing.T) {
 	isUSD(t, "parent's cost", u.Totals.CostUSD, 0.5)
 	same(t, "parent's models", u.Models, []apitypes.UsageModel{})
 	same(t, "started", u.Started, []apitypes.UsageStarted{
-		{SessionID: "b-deleted", Provider: "opencode", CredentialMode: "provider_key",
+		{SessionID: "b-deleted", Provider: "opencode",
 			Totals: apitypes.UsageTotals{Turns: 1, DurationMs: 1000, CostUSD: usd(4)},
 			Models: []apitypes.UsageModel{{Provider: "opencode", Model: "x/y", Turns: 1, CostUSD: usd(4)}}},
 		{SessionID: "a-archived", Title: "Title a-archived", Provider: "claude", Model: "session-model",
-			CredentialMode: "subscription_token", WorksIn: parent, Archived: true,
-			Totals: apitypes.UsageTotals{Turns: 2, DurationMs: 2000, CostUSD: usd(3), APIEquivalentUSD: usd(2)},
+			WorksIn: parent, Archived: true,
+			Totals: apitypes.UsageTotals{Turns: 2, DurationMs: 2000, CostUSD: usd(3)},
 			Models: []apitypes.UsageModel{}},
 	})
 }
@@ -576,15 +585,15 @@ func TestUsage_unpricedOpenCode(t *testing.T) {
 	for i, turn := range []string{"t1", "t2"} {
 		seq := int64(i + 1)
 		r.turn(t, metering.Turn{SessionID: "s1", ParentSessionID: &parent, Seq: seq, Turn: turn, Provider: "opencode",
-			CredentialMode: "provider_key", CostUSD: usd(0)})
+			CostUSD: usd(0)})
 		r.model(t, metering.TurnModel{SessionID: "s1", ParentSessionID: &parent, Seq: seq, Turn: turn,
-			Provider: "opencode", Model: "x/y", CredentialMode: "provider_key"})
+			Provider: "opencode", Model: "x/y"})
 	}
 	// The same seq as s1's first turn, but its model was priced: at 0.
 	r.turn(t, metering.Turn{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "opencode",
-		CredentialMode: "provider_key", CostUSD: usd(0)})
+		CostUSD: usd(0)})
 	r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "opencode",
-		Model: "x/free", CredentialMode: "provider_key", CostUSD: usd(0)})
+		Model: "x/free", CostUSD: usd(0)})
 
 	u, body := r.get(t, "s1")
 	same(t, "unreported", u.Totals.UnreportedTurns, 2)
@@ -623,10 +632,10 @@ func TestUsage_openCodeCostByItsModels(t *testing.T) {
 			r.session(t, parent, "claude", "api_key")
 			r.session(t, "s1", "opencode", "")
 			r.turn(t, metering.Turn{SessionID: "s1", ParentSessionID: &parent, Seq: 1, Turn: "t1",
-				Provider: "opencode", CredentialMode: "provider_key", CostUSD: &c.cost})
+				Provider: "opencode", CostUSD: &c.cost})
 			for i, cost := range c.models {
 				r.model(t, metering.TurnModel{SessionID: "s1", ParentSessionID: &parent, Seq: 1, Turn: "t1",
-					Provider: "opencode", Model: []string{"x/a", "x/b"}[i], CredentialMode: "provider_key", CostUSD: cost})
+					Provider: "opencode", Model: []string{"x/a", "x/b"}[i], CostUSD: cost})
 			}
 			want := apitypes.UsageTotals{Turns: 1, UnreportedTurns: c.unrep, DurationMs: 1000, CostUSD: c.want}
 			u, _ := r.get(t, "s1")

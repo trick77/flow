@@ -43,7 +43,6 @@ const model = (over: Partial<UsageModel> = {}): UsageModel => ({
 const started = (over: Partial<UsageStarted> = {}): UsageStarted => ({
   sessionId: "s2",
   provider: "opencode",
-  credentialMode: "provider_key",
   archived: false,
   totals: totals(),
   models: [],
@@ -53,7 +52,6 @@ const started = (over: Partial<UsageStarted> = {}): UsageStarted => ({
 const usage = (over: Partial<SessionUsage> = {}): SessionUsage => ({
   sessionId: "s1",
   provider: "claude",
-  credentialMode: "subscription_token",
   totals: totals(),
   models: [],
   subagents: [],

@@ -80,7 +80,6 @@ const haiku: UsageModel = {
 const standard: SessionUsage = {
   sessionId: "s1",
   provider: "claude",
-  credentialMode: "subscription_token",
   totals,
   models: [opus, haiku],
   subagents: [],
@@ -107,7 +106,6 @@ const mixed: SessionUsage = {
       title: "Write the fix",
       provider: "opencode",
       model: "deepseek/flash",
-      credentialMode: "provider_key",
       worksIn: "s1",
       archived: false,
       totals: {
@@ -121,7 +119,6 @@ const mixed: SessionUsage = {
     {
       sessionId: "s3",
       provider: "claude",
-      credentialMode: "api_key",
       archived: false,
       totals: {
         ...totals,
