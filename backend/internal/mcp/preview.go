@@ -60,10 +60,10 @@ func shortID(sessionID string) string {
 	return id[len(id)-shortLen:]
 }
 
-// origin is the preview origin of the session's sandbox port: scheme://flow-<short>-<port>.<domain>[:dev port], the
-// shape preview.URL builds. Port 0 serves the files of the session's directory, worktrees included.
+// origin is the preview origin of the session's sandbox port: scheme://preview-<short>-<port>.<domain>[:dev port],
+// the shape preview.URL builds. Port 0 serves the files of the session's directory, worktrees included.
 func (c previewConfig) origin(short string, port int) string {
-	name := "flow-" + short + "-" + strconv.Itoa(port) + "." + strings.ToLower(c.Domain)
+	name := "preview-" + short + "-" + strconv.Itoa(port) + "." + strings.ToLower(c.Domain)
 	if c.Port != 0 {
 		name = net.JoinHostPort(name, strconv.Itoa(c.Port))
 	}

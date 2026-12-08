@@ -221,7 +221,7 @@ type Env struct {
 	Preview *Preview `json:"preview,omitempty"`
 }
 
-// Preview is the scheme, domain and port of every preview address, scheme://flow-<short>-<port>.<domain>[:Port].
+// Preview is the scheme, domain and port of every preview address, scheme://preview-<short>-<port>.<domain>[:Port].
 type Preview struct {
 	Scheme string `json:"scheme"`
 	Domain string `json:"domain"`

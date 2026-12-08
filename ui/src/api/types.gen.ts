@@ -1281,7 +1281,7 @@ export interface TerminalExit {
 
 export interface Preview {
   port: number;
-  /** https://flow-<session short id>-<port>.<preview domain> */
+  /** https://preview-<session short id>-<port>.<preview domain> */
   url: string;
   /** Something listens on the port right now. */
   listening: boolean;

@@ -167,9 +167,9 @@ func TestOIDCSignIn(t *testing.T) {
 	}
 }
 
-// A sibling host under the parent domain (a preview, another app) can set a cookie for the whole domain. Under a
+// Another host under the parent domain (a preview, another app) can set a cookie for the whole domain. Under a
 // plain name it would shadow Flow's (the first of a name wins): every request 401, every callback failing. A
-// browser accepts a __Host- cookie only Secure, Path=/ and without Domain, so no sibling can plant one.
+// browser accepts a __Host- cookie only Secure, Path=/ and without Domain, so no other host can plant one.
 func TestOIDCCookiesAreHostPrefixed(t *testing.T) {
 	h := newHarness(t, "owner-sub", "")
 	hostOnly := func(c *http.Cookie) {

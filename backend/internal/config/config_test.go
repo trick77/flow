@@ -501,9 +501,8 @@ func TestAddr_matchesLoad(t *testing.T) {
 	}
 }
 
-// The preview domain has no default in oidc mode (previews off), localhost in dev; a set one is lower-cased, may
-// share Flow's site (a subdomain of Flow's domain is the expected setup) but is never Flow's FQDN itself; anything
-// but a bare domain fails the start.
+// The preview domain has no default in oidc mode (previews off), localhost in dev; a set one is lower-cased and
+// may be Flow's FQDN itself (the expected setup) or any other domain; anything but a bare domain fails the start.
 func TestLoad_previewDomain(t *testing.T) {
 	dev := map[string]string{"BACKEND_AUTH_MODE": "dev", "BACKEND_ADDR": "127.0.0.1:1"}
 	for _, tc := range []struct {
@@ -512,6 +511,10 @@ func TestLoad_previewDomain(t *testing.T) {
 		want string
 	}{
 		{"oidc unset: off", oidcVars(nil), ""},
+		{"oidc Flow's FQDN", oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": "flow.example.com"}),
+			"flow.example.com"},
+		{"oidc Flow's FQDN, mixed case", oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": "Flow.Example.COM"}),
+			"flow.example.com"},
 		{"oidc subdomain of Flow's domain", oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": "preview.example.com"}),
 			"preview.example.com"},
 		{"oidc Flow's parent", oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": "example.com"}), "example.com"},
@@ -535,13 +538,6 @@ func TestLoad_previewDomain(t *testing.T) {
 		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": bad}))); err == nil ||
 			!strings.Contains(err.Error(), "BACKEND_PREVIEW_DOMAIN") {
 			t.Errorf("BACKEND_PREVIEW_DOMAIN=%q: %v", bad, err)
-		}
-	}
-	// Flow's own FQDN is refused, whatever its case.
-	for _, preview := range []string{"flow.example.com", "Flow.Example.COM"} {
-		_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_PREVIEW_DOMAIN": preview})))
-		if err == nil || !strings.Contains(err.Error(), "BACKEND_PUBLIC_FQDN itself") {
-			t.Errorf("BACKEND_PREVIEW_DOMAIN=%s: %v", preview, err)
 		}
 	}
 }

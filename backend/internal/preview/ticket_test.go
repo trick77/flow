@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const hostA, hostB = "flow-0123456789ab-3000.example.com", "flow-bbbbbbbbbbbb-3000.example.com"
+const hostA, hostB = "preview-0123456789ab-3000.example.com", "preview-bbbbbbbbbbbb-3000.example.com"
 
 func TestTickets(t *testing.T) {
 	ts := NewTickets()

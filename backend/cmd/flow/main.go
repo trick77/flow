@@ -547,7 +547,7 @@ func githubService(cfg config.Config, creds *credentials.Service, hub *sse.Hub[a
 func wirePreviews(cfg config.Config, store preview.SessionStore, sandbox preview.Sandbox, svc *sessions.Service,
 	opts *httpapi.Options) (*preview.Service, error) {
 	if cfg.PreviewDomain == "" {
-		slog.Info("previews off: set BACKEND_PREVIEW_DOMAIN to a domain of its own")
+		slog.Info("previews off: set BACKEND_PREVIEW_DOMAIN, e.g. to BACKEND_PUBLIC_FQDN")
 		return nil, nil
 	}
 	o := preview.Options{Domain: cfg.PreviewDomain, Scheme: "https", Secret: cfg.OIDC.SessionSecret,

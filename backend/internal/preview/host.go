@@ -9,6 +9,9 @@ import (
 // shortLen is the length of a session's short id: the last group of its UUIDv7, all random bits.
 const shortLen = 12
 
+// labelPrefix starts every preview host's label.
+const labelPrefix = "preview-"
+
 // Host is a preview host: the session's short id and the sandbox port it serves; port 0 serves the files of
 // the session's directory.
 type Host struct {
@@ -19,8 +22,8 @@ type Host struct {
 // Files reports whether the host serves the files of the session's directory rather than a dev server's port.
 func (h Host) Files() bool { return h.Port == 0 }
 
-// ParseHost reads a preview host name, flow-<short>-<port>.<domain>: exactly one label before the domain, short 12
-// lowercase hex digits, port canonical 0-65535 (0: the session's files). host is compared lower-cased and must
+// ParseHost reads a preview host name, preview-<short>-<port>.<domain>: exactly one label before the domain, short
+// 12 lowercase hex digits, port canonical 0-65535 (0: the session's files). host is compared lower-cased and must
 // carry no port.
 func ParseHost(host, domain string) (Host, bool) {
 	host, domain = strings.ToLower(host), strings.ToLower(domain)
@@ -31,7 +34,7 @@ func ParseHost(host, domain string) (Host, bool) {
 	if !ok || strings.ContainsAny(label, ".:") {
 		return Host{}, false
 	}
-	rest, ok := strings.CutPrefix(label, "flow-")
+	rest, ok := strings.CutPrefix(label, labelPrefix)
 	if !ok || len(rest) < shortLen+2 || rest[shortLen] != '-' {
 		return Host{}, false
 	}
@@ -81,9 +84,9 @@ func ShortID(sessionID string) string {
 	return id[len(id)-shortLen:]
 }
 
-// Name is the host name, flow-<short>-<port>.<domain>.
+// Name is the host name, preview-<short>-<port>.<domain>.
 func (h Host) Name(domain string) string {
-	return "flow-" + h.Short + "-" + strconv.Itoa(h.Port) + "." + strings.ToLower(domain)
+	return labelPrefix + h.Short + "-" + strconv.Itoa(h.Port) + "." + strings.ToLower(domain)
 }
 
 // URL is the preview's origin, scheme://<name>[:port]; port is "" in production (Traefik's 443), Flow's listen
