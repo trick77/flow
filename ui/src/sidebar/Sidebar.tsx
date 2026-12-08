@@ -43,6 +43,7 @@ import {
   QUIET_LIMIT,
   SECTION_ORDER,
   sectionOf,
+  shelved,
   type Row,
   type SectionId,
 } from "./group";
@@ -63,11 +64,17 @@ const sectionKeys = {
 } as const satisfies Record<SectionId, string>;
 
 // RowStatus is the row's top right: the status word, or for an idle or a
-// seen done row how long ago its last activity was (showsTime). A settled
-// session always shows its time: the owner set it aside, its word is moot.
-function RowStatus({ session }: { session: SessionSummary }) {
+// seen done row how long ago its last activity was (showsTime). A row on
+// the shelf always shows its time: it is set aside, its word is moot.
+function RowStatus({
+  session,
+  onShelf,
+}: {
+  session: SessionSummary;
+  onShelf: boolean;
+}) {
   const { t } = useTranslation("sidebar");
-  if (showsTime(session) || isSettled(session)) {
+  if (showsTime(session) || onShelf) {
     return <RelativeTime className="s-time" at={session.lastActivityAt} />;
   }
   return (
@@ -97,15 +104,19 @@ const MENU_GAP = 4;
 // scroll that moves the button (the list's, an ancestor's, the page's) or a
 // resize closes it, never one elsewhere (the timeline following a streaming
 // turn). open: the Sidebar's one row whose menu is
-// open. Rename asks for the title first (onRename).
+// open. Rename asks for the title first (onRename). A row under a settled
+// parent (shelfChild) has neither Mark done nor Reopen: it stands there by
+// its parent.
 function RowMenu({
   session,
+  shelfChild,
   handlers,
   open,
   onOpen,
   onRename,
 }: {
   session: SessionSummary;
+  shelfChild: boolean;
   handlers: RowActionHandlers;
   open: boolean;
   onOpen: (open: boolean) => void;
@@ -204,7 +215,8 @@ function RowMenu({
           >
             {/* A session waiting for the owner (approval, question, plan) is
                 not put out of sight by hand: no Mark done. Reopen stays. */}
-            {(settled || sectionOf(session) !== "needs") &&
+            {!shelfChild &&
+              (settled || sectionOf(session) !== "needs") &&
               item(t(settled ? "unsettle" : "settle"), "check", () =>
                 handlers.onSettle(session.id, !settled),
               )}
@@ -370,10 +382,10 @@ const keyFocus = (el: HTMLElement) => el.matches(":focus-visible");
 // project line would repeat the head: the title takes its place, beside
 // the status. A child (a session another one started) sits indented under
 // its parent in that two-line layout too; a parent says how many it started
-// (childCount). A settled row drops the branch line: its counts and clock
-// (meta) move beside the project, or under the title in the two-line
-// layout. The row is one button; its actions (handlers) sit beside it in
-// the wrapper, not inside.
+// (childCount). A row on the Done shelf (onShelf) is quiet and drops the
+// branch line: its counts and clock (meta) move beside the project, or under
+// the title in the two-line layout. The row is one button; its actions
+// (handlers) sit beside it in the wrapper, not inside.
 function SessionRow({
   session,
   project,
@@ -382,6 +394,7 @@ function SessionRow({
   inProject = false,
   child = false,
   childCount = 0,
+  onShelf = false,
   handlers,
   actsOpen = false,
   onOpenActs,
@@ -397,6 +410,7 @@ function SessionRow({
   inProject?: boolean;
   child?: boolean;
   childCount?: number;
+  onShelf?: boolean;
   handlers?: RowActionHandlers;
   actsOpen?: boolean;
   onOpenActs?: (id: string, open: boolean) => void;
@@ -409,13 +423,12 @@ function SessionRow({
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
   const name = project?.name ?? "";
-  const settled = isSettled(session);
-  const unseen = session.unseen && !settled;
+  const unseen = session.unseen && !onShelf;
   const scheduled = session.scheduled === true;
   const twoLine = inProject || child;
   const status = (
     <span className="s-right s-stat">
-      <RowStatus session={session} />
+      <RowStatus session={session} onShelf={onShelf} />
     </span>
   );
   const title = <span className="s-title">{titleOf(session)}</span>;
@@ -432,7 +445,7 @@ function SessionRow({
     </span>
   );
   const multiRepo = session.repos.length > 1;
-  // Every part meta may show: a settled row beside its project drops it
+  // Every part meta may show: a shelf row beside its project drops it
   // when there is none.
   const hasMeta =
     multiRepo || childCount > 0 || scheduled || session.backgroundTasks > 0;
@@ -509,7 +522,7 @@ function SessionRow({
           "srow" +
           (unseen ? " unseen" : "") +
           (twoLine ? " in-proj" : "") +
-          (settled ? " settled" : "")
+          (onShelf ? " settled" : "")
         }
         type="button"
         aria-current={selected ? "true" : undefined}
@@ -523,13 +536,13 @@ function SessionRow({
         onMouseLeave={() => onLeave?.()}
         onBlur={() => onLeave?.()}
       >
-        {settled && twoLine ? (
+        {onShelf && twoLine ? (
           <>
             {title}
             {status}
             <span className="s-meta alone">{meta}</span>
           </>
-        ) : settled ? (
+        ) : onShelf ? (
           <>
             <span className="s-lead">
               {proj}
@@ -580,6 +593,7 @@ function SessionRow({
       {handlers && (
         <RowMenu
           session={session}
+          shelfChild={child && onShelf}
           handlers={handlers}
           open={actsOpen}
           onOpen={(o) => onOpenActs?.(session.id, o)}
@@ -874,9 +888,10 @@ function RailList({
 }) {
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
-  // The selected session shows when it is set aside too, after the others.
+  // The selected session shows when it is on the shelf too, after the others.
   const ordered = orderSessions(sessions);
-  const picked = sessions.find((s) => s.id === selectedId && isSettled(s));
+  const onShelf = shelved(sessions);
+  const picked = sessions.find((s) => s.id === selectedId && onShelf(s));
   const list = picked ? [...ordered, picked] : ordered;
   return (
     <nav className="rail-col rail-list" aria-label={t("railLabel")}>
@@ -1275,7 +1290,12 @@ export function Sidebar({
   };
   const sessionRow = (
     s: SessionSummary,
-    over: { inProject?: boolean; child?: boolean; childCount?: number },
+    over: {
+      inProject?: boolean;
+      child?: boolean;
+      childCount?: number;
+      onShelf?: boolean;
+    },
   ) => (
     <SessionRow
       key={s.id}
@@ -1296,25 +1316,31 @@ export function Sidebar({
   );
 
   // A row: its session, then the sessions it started, indented.
-  const rowView = (row: Row, inProject: boolean) => (
+  const rowView = (row: Row, inProject: boolean, onShelf = false) => (
     <Fragment key={row.session.id}>
       {sessionRow(row.session, {
         inProject,
         childCount: row.children.length,
+        onShelf,
       })}
-      {row.children.map((c) => sessionRow(c, { child: true }))}
+      {row.children.map((c) => sessionRow(c, { child: true, onShelf }))}
     </Fragment>
   );
 
   // rows is a list cut to its loud rows and the first quiet ones, with
   // "Show N more" below while rows are hidden, "Show less" once expanded.
-  const rows = (key: string, list: readonly Row[], inProject = false) => {
+  const rows = (
+    key: string,
+    list: readonly Row[],
+    inProject = false,
+    onShelf = false,
+  ) => {
     const cut = cutRows(list, selectedId);
     const expanded = more[key] === true;
     const shown = expanded ? list : cut.shown;
     return (
       <>
-        {shown.map((r) => rowView(r, inProject))}
+        {shown.map((r) => rowView(r, inProject, onShelf))}
         {cut.hidden > 0 && (
           <button
             type="button"
@@ -1367,7 +1393,7 @@ export function Sidebar({
     </section>
   );
 
-  // The settled sessions' shelf at the end, folded until opened.
+  // The Done shelf at the end, folded until opened.
   const settledSection = (settled: Row[]) => {
     if (settled.length === 0) return null;
     const open = !folds.isFolded("settled", true);
@@ -1381,7 +1407,7 @@ export function Sidebar({
         open={open}
         onToggle={() => folds.toggle("settled", true)}
       />,
-      <Roll open={open}>{() => rows("settled", settled)}</Roll>,
+      <Roll open={open}>{() => rows("settled", settled, false, true)}</Roll>,
     );
   };
 

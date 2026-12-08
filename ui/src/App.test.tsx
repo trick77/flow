@@ -479,7 +479,7 @@ describe("App", () => {
     expect(posts).toBe(0);
   });
 
-  it("reuses a scratch project whose sessions are all settled", async () => {
+  it("reuses a scratch project whose sessions are all on the shelf", async () => {
     window.localStorage.clear();
     let posts = 0;
     serve({
@@ -491,6 +491,8 @@ describe("App", () => {
           title: "Set aside",
           settled: true,
         }),
+        // Quiet: on the shelf with its parent.
+        summary({ id: "s3", projectId: "p2", title: "Kid", parentId: "s2" }),
       ],
       projects: [
         project,
@@ -1934,6 +1936,31 @@ describe("App", () => {
       await screen.findByRole("heading", { level: 2, name: "Newer aside" }),
     ).toBeInTheDocument();
     expect(screen.queryByText(en.shell.empty)).toBeNull();
+  });
+
+  it("opens a settled session, never its more recent quiet child, when no other is left", async () => {
+    serve({
+      sessions: [
+        summary({
+          id: "lead",
+          title: "Lead aside",
+          settled: true,
+          lastActivityAt: "2026-11-25T10:00:00Z",
+        }),
+        summary({
+          id: "kid",
+          title: "Quiet kid",
+          parentId: "lead",
+          lastActivityAt: "2026-11-26T10:00:00Z",
+        }),
+      ],
+      projects: [project],
+      calls: [],
+    });
+    render(<App EventSource={FakeEventSource} />);
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Lead aside" }),
+    ).toBeInTheDocument();
   });
 
   it("keeps the open session's view while its row's archive can be undone", async () => {

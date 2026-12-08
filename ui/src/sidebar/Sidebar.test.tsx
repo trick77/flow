@@ -1095,6 +1095,133 @@ describe("Sidebar", () => {
     expect(row).not.toHaveTextContent(en.statusQuestion);
   });
 
+  it("shelves a quiet child under its settled parent", () => {
+    renderSidebar({
+      sessions: [
+        s({ id: "plain", title: "Plain seen", status: "done" }),
+        s({
+          id: "lead",
+          title: "Lead",
+          status: "done",
+          role: "orchestrator",
+          settled: true,
+        }),
+        s({ id: "kid", title: "Kid", status: "done", parentId: "lead" }),
+      ],
+      onPin: vi.fn(),
+      onSettle: vi.fn(),
+      onRename: vi.fn(),
+      onArchive: vi.fn(),
+    });
+    const seen = screen.getByRole("region", { name: en.sectionIdle });
+    expect(
+      within(seen).getByRole("button", { name: /Plain seen/ }),
+    ).toBeInTheDocument();
+    expect(within(seen).queryByRole("button", { name: /Kid/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+    const shelf = screen.getByRole("region", { name: en.sectionSettled });
+    const [parent, child] = [...shelf.querySelectorAll(".srow")];
+    expect(parent).toHaveTextContent("Lead");
+    expect(parent).toHaveTextContent("1 started session");
+    expect(child).toHaveTextContent("Kid");
+    expect(child.parentElement).toHaveClass("srow-wrap", "child");
+    expect(within(seen).queryByRole("button", { name: /Kid/ })).toBeNull();
+    // It stands there by its parent: its menu neither sets it aside nor
+    // brings it back.
+    item(child.parentElement as HTMLElement, en.archiveRow);
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      en.pin,
+      en.rename,
+      en.archiveRow,
+    ]);
+  });
+
+  it("shows a settled session's quiet child as a shelf row", () => {
+    renderSidebar({
+      sessions: [
+        s({ id: "lead", title: "Lead", settled: true }),
+        s({
+          id: "kid",
+          title: "Kid",
+          status: "failed",
+          parentId: "lead",
+          branch: "flow/kid-branch",
+        }),
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+    const kid = screen.getByRole("button", { name: /Kid/ });
+    expect(kid).toHaveClass("settled");
+    expect(kid).not.toHaveTextContent(en.statusFailed);
+    expect(kid.querySelector(".s-time")).not.toBeNull();
+    expect(kid).not.toHaveTextContent("kid-branch");
+  });
+
+  it("shelves the selected child of a settled session too, once seen", () => {
+    const list = [
+      s({ id: "plain", title: "Plain seen", status: "done" }),
+      s({ id: "lead", title: "Lead", settled: true }),
+      s({
+        id: "kid",
+        title: "Kid",
+        status: "done",
+        unseen: true,
+        parentId: "lead",
+      }),
+    ];
+    function Owner() {
+      const [seen, setSeen] = useState<string[]>([]);
+      return (
+        <Sidebar
+          sessions={list.map((x) =>
+            seen.includes(x.id) ? { ...x, unseen: false } : x,
+          )}
+          projects={projects}
+          selectedId={seen[seen.length - 1]}
+          onSelect={(id) => setSeen((was) => [...was, id])}
+          loaded
+          error={null}
+        />
+      );
+    }
+    render(<Owner />);
+    const sec = (name: string) => within(screen.getByRole("region", { name }));
+    fireEvent.click(sec(en.sectionDone).getByRole("button", { name: /Kid/ }));
+    expect(
+      sec(en.sectionIdle).queryByRole("button", { name: /Kid/ }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+    const kid = sec(en.sectionSettled).getByRole("button", { name: /Kid/ });
+    expect(kid).toHaveAttribute("aria-current", "true");
+    expect(kid.parentElement).toHaveClass("child");
+  });
+
+  it("offers Reopen on a settled session, not on a settled child under it", () => {
+    renderSidebar({
+      sessions: [
+        s({ id: "lead", title: "Lead", settled: true }),
+        s({ id: "kid", title: "Kid", settled: true, parentId: "lead" }),
+      ],
+      onPin: vi.fn(),
+      onSettle: vi.fn(),
+      onRename: vi.fn(),
+      onArchive: vi.fn(),
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+    const menuOf = (name: RegExp) => {
+      const row = screen.getByRole("button", { name });
+      item(row.parentElement as HTMLElement, en.archiveRow);
+      return screen.getAllByRole("menuitem").map((i) => i.textContent);
+    };
+    expect(menuOf(/Lead/)).toEqual([
+      en.unsettle,
+      en.pin,
+      en.rename,
+      en.archiveRow,
+    ]);
+    expect(menuOf(/Kid/)).toEqual([en.pin, en.rename, en.archiveRow]);
+  });
+
   it("shows no branch on the row of a session without one, its meta stays", () => {
     renderSidebar({
       sessions: [
@@ -1712,6 +1839,23 @@ describe("Sidebar", () => {
       expect(section.querySelector(".sb-more")).toBeNull();
       cleanup();
     }
+  });
+
+  it("shows a settled session's quiet child in the rail only while selected", () => {
+    const list = [
+      s({ id: "open", title: "Open one" }),
+      s({ id: "lead", title: "Lead", settled: true }),
+      s({ id: "kid", title: "Kid", status: "done", parentId: "lead" }),
+    ];
+    const titles = () =>
+      [...document.querySelectorAll(".rail-sess")].map((b) =>
+        b.getAttribute("aria-label"),
+      );
+    renderSidebar({ sessions: list, rail: true, selectedId: "kid" });
+    expect(titles()).toEqual(["alpha: Open one", "alpha: Kid"]);
+    cleanup();
+    renderSidebar({ sessions: list, rail: true, selectedId: "open" });
+    expect(titles()).toEqual(["alpha: Open one"]);
   });
 
   it("shows the selected session in the rail when it is set aside, last", () => {

@@ -44,7 +44,7 @@ import {
   useSessions,
   type SessionPatch,
 } from "./sidebar";
-import { byActivity, isSettled } from "./sidebar/group";
+import { byActivity, isSettled, shelved } from "./sidebar/group";
 import { createScratch, isScratch, unusedScratch } from "./sidebar/scratch";
 import { OpenSession } from "./timeline/SessionLink";
 
@@ -387,11 +387,13 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       return;
     }
     if (scratching.current) return;
-    // An idle scratch project (no session but settled ones, so no head in
-    // the sidebar) is reused: New session on it, nothing made.
+    // An idle scratch project (no session but shelved ones, so no head in
+    // the sidebar) is reused: New session on it, nothing made. The shelf is
+    // the sidebar's: a hidden parent takes no child there.
+    const onShelf = shelved(sessions);
     const unused = unusedScratch(
       projects,
-      [...sessions, ...hidden].filter((s) => !isSettled(s)),
+      [...sessions, ...hidden].filter((s) => !onShelf(s)),
     );
     if (unused) {
       clear(SCRATCH_SLOT);
