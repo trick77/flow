@@ -49,11 +49,12 @@ var providerSpecs = providerTable{
 		DefaultEffort: apitypes.EffortDefault,
 		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: true, AutoAsks: true,
 			PlanApproval: true},
-		// An orchestrator session that plans and reviews, a search subagent, an implementer and the reviewing subagents.
-		// They differ in the implementer: a subagent of the orchestrator's own process, or OpenCode sessions the
-		// orchestrator starts, which work in its worktrees. The reviewer runs on the strong model that did not write the
-		// code (the implementer is Opus in one, DeepSeek in the other); the judge is always the orchestrator's model. Fixed
-		// by decision, not configurable; read by session creation, the host's spec and the child-session rules.
+		// An orchestrator session, a search subagent, an implementer, a planner and the reviewing subagents. They differ in
+		// the implementer: a subagent of the orchestrator's own process, or OpenCode sessions the orchestrator starts, which
+		// work in its worktrees. The orchestrator runs the loop on Opus; Fable writes the plan, reviews the code and judges;
+		// Opus challenges the plan. So nobody checks its own work (plan: Fable wrote, Opus challenges; code: Opus or DeepSeek
+		// wrote, Fable reviews). Fixed by decision, not configurable; read by session creation, the host's spec and the
+		// child-session rules.
 		Compositions: []apitypes.Composition{
 			{
 				ID:           apitypes.Orchestrated,
@@ -61,8 +62,9 @@ var providerSpecs = providerTable{
 				Subagents: []apitypes.CompositionRole{
 					exploreRole,
 					{Name: implementerName, Model: "claude-opus-5-5", Effort: apitypes.EffortMedium},
+					plannerRole,
 					planReviewerRole,
-					{Name: reviewerName, Model: "claude-fable-5-2", Effort: apitypes.EffortHigh},
+					reviewerRole,
 					reviewJudgeRole,
 				},
 			},
@@ -73,8 +75,9 @@ var providerSpecs = providerTable{
 					exploreRole,
 					{Name: implementerName, Provider: apitypes.ProviderOpencode, Session: true,
 						Model: opencodeDefaultModel},
+					plannerRole,
 					planReviewerRole,
-					{Name: reviewerName, Model: "claude-opus-5-5", Effort: apitypes.EffortHigh},
+					reviewerRole,
 					reviewJudgeRole,
 				},
 			},
@@ -104,9 +107,11 @@ const opencodeDefaultModel = "deepseek/deepseek-flash"
 
 // The roles every composition has.
 var (
-	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: "claude-fable-5-2", Effort: apitypes.EffortMedium}
+	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: "claude-opus-5-5", Effort: apitypes.EffortHigh}
 	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: "claude-sonnet-5-5", Effort: apitypes.EffortMedium}
 	planReviewerRole = apitypes.CompositionRole{Name: "plan-reviewer", Model: "claude-opus-5-5", Effort: apitypes.EffortHigh}
+	plannerRole      = apitypes.CompositionRole{Name: "planner", Model: "claude-fable-5-2", Effort: apitypes.EffortHigh}
+	reviewerRole     = apitypes.CompositionRole{Name: reviewerName, Model: "claude-fable-5-2", Effort: apitypes.EffortHigh}
 	reviewJudgeRole  = apitypes.CompositionRole{Name: "review-judge", Model: "claude-fable-5-2", Effort: apitypes.EffortHigh}
 )
 

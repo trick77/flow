@@ -1128,7 +1128,7 @@
       },
       "SessionRole": {
         "type": "string",
-        "description": "standard: a session on one model. orchestrator: a session that plans and reviews and hands search and implementation to the other roles of a fixed composition (subagents, or sessions it starts); set at creation.",
+        "description": "standard: a session on one model. orchestrator: a session that briefs, checks and commits and hands search, planning, implementation and review to the other roles of a fixed composition (subagents, or sessions it starts); set at creation.",
         "enum": ["standard", "orchestrator"]
       },
       "CompositionRole": {
