@@ -21,7 +21,7 @@ Flow is built to spec for one person's needs: one owner, one server, one workflo
 - **Sessions side by side.** Agent, model and effort per session. Follow-up messages queue up, files can be attached, a running turn can be interrupted, plan and auto mode can be switched mid-session.
 - **A readable timeline.** Tool calls fold away, and a live row shows what the agent is doing right now. Questions, plans, permission and secret requests appear as cards, answered right in the timeline.
 - **Projects with several repositories.** A session can span a backend and a frontend repository at once, each in its own worktree on the same branch. Diffs and pull requests are visible per session.
-- **Preview of dev servers.** Whatever the agent starts in the sandbox is reachable under its own subdomain, and the agent can read what the preview received.
+- **Preview of dev servers.** Whatever the agent starts in the sandbox is reachable under its own address, and the agent can read what the preview received.
 - **A terminal in the browser** for direct access to the sandbox.
 - **On the go.** Installable as an app, push notifications when an agent needs attention or is done, a layout for the phone.
 - **Secrets on request.** An agent can ask for a key; it is entered in the UI, masked in the log and gone when the session stops.

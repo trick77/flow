@@ -857,7 +857,7 @@ against targeted escapes.
   cannot reach the sandbox's loopback, so an agent that says "open localhost:5173" hands out a dead link. The tool
   answers one line per item, `<port>: <origin>` and `<path>: <port-0 origin>/<worktree dir name>/<path in it>`, for a
   path beside the worktrees `<path>: <port-0 origin>/<path in the session directory>`, for the session directory itself
-  `<port-0 origin>/index.html` (segments escaped), the origin built as `preview.URL` builds it (`flow-<short>-<port>.<domain>`, `:<port>` in dev
+  `<port-0 origin>/index.html` (segments escaped), the origin built as `preview.URL` builds it (`preview-<short>-<port>.<domain>`, `:<port>` in dev
   mode). Read-only (`readOnlyHint`), no channel to Flow: it reads `/run/flow/preview.json` and
   the session's spec (`layout.SessionSpecFile`, for `cwd`/`dir` and the worktrees) fresh on every call, and only
   builds addresses; whether something listens is the proxy's business. Errors: none of `port`, `paths`, `requests`,
@@ -1649,14 +1649,14 @@ owner: notifications isolate nothing between sessions.
 
 ## Previews
 
-A dev server a session runs in the sandbox is reached at `flow-<short>-<port>.<preview domain>`
+A dev server a session runs in the sandbox is reached at `preview-<short>-<port>.<preview domain>`
 (`BACKEND_PREVIEW_DOMAIN`; `localhost` in dev mode, where the URL carries Flow's port and http). Unset in oidc mode,
-previews are off; `BACKEND_PUBLIC_FQDN` itself is refused. The expected setup is a subdomain of Flow's domain
-(`preview.example.com` next to `flow.example.com`): it shares Flow's site, so the browser sends the preview hosts,
-which serve code the agents wrote, every cookie set for the parent domain (`Domain=example.com`), the identity
-provider's sign-in among them. The drop list (`BACKEND_PREVIEW_DROP_COOKIES`, default `authelia_session`) keeps
-those out of the apps; any other app's parent-domain cookie must be added to it. A preview domain of its own (another
-site) avoids the issue entirely: no cookie of Flow's site reaches it. `short` is the last 12 hex digits of the
+previews are off. The expected setup is Flow's own FQDN (`preview-<short>-<port>.flow.example.com`). Flow's own host
+is never a preview host, since it carries no label before the domain. The setup shares Flow's site, so the browser
+sends the preview hosts, which serve code the agents wrote, every cookie set for the parent domain
+(`Domain=example.com`), the identity provider's sign-in among them. The drop list (`BACKEND_PREVIEW_DROP_COOKIES`,
+default `authelia_session`) keeps those out of the apps; any other app's parent-domain cookie must be added to it. A
+preview domain on a site of its own avoids the issue entirely: no cookie of Flow's site reaches it. `short` is the last 12 hex digits of the
 session id (a UUIDv7's random last group), the port is canonical 0-65535; exactly one label sits before the domain. Flow dispatches such hosts before anything else, so a
 preview host never reaches `/api/*` or the UI; the request goes through flowd's `Port` reverse proxy (HTTP and
 WebSocket) to localhost:<port> inside the sandbox. A host whose short id matches no session, or more than one, or an
@@ -1747,9 +1747,10 @@ nothing (owner decision).
   `sandbox_unavailable`. The UI shows the list under the header's Preview button.
 - Residual risk: a preview page's script can still set a cookie with `Domain=<preview domain>` through
   `document.cookie`, which Flow cannot strip. It reaches every session's previews (one session's app could plant a
-  cookie in another's). On a subdomain of Flow's domain a script can also set one for the parent domain, which Flow
-  and the identity provider receive: it could fixate a cookie of the identity provider. Flow's own cookie is `__Host-`
-  and immune; a preview domain of its own closes the rest.
+  cookie in another's). Under Flow's FQDN that `Domain=<preview domain>` cookie reaches Flow itself as well; inside
+  Flow's site a script can also set one for the parent domain, which Flow and the identity provider receive: it could
+  fixate a cookie of the identity provider. Flow's own cookies are `__Host-` and immune; a preview domain on a site of
+  its own closes the rest.
 
 ## Failures
 
