@@ -790,6 +790,14 @@ against targeted escapes.
   commands), `planApproval` (a plan turn ends in a plan the owner approves or rejects). The UI reads them for the
   task stop and the mode hints; where a capability exists, it decides, not the provider name. A harness limit is
   declared there, not emulated.
+
+  The server follows the same rule: `providerSpecs` (`internal/sessions/providers.go`) describes each provider once
+  (models, default model, efforts, capabilities, the compositions it can lead, whether the config syncs before its
+  host starts), and the catalog, session creation and the config sync read it. A new provider or model is entered
+  there. Three things stay by provider name, because they are different mechanisms and not values of one property:
+  billing (metering counts and prices each provider's usage its own way), sign-in (Claude's credential modes and
+  login, OpenCode's key per model provider) and process management (each harness has its own host process, adapter
+  and terminal command).
 - Encryption at rest: `kit/secret` only compares secrets in constant time; it has no encryption. Flow seals with
   AES-256-GCM (standard library) behind `credentials.Sealer`, key from `BACKEND_SEAL_KEY` (32 bytes, base64),
   required in oidc mode; dev mode without it makes a key per start and says so loudly (stored credentials are lost

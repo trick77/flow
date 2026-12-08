@@ -1,0 +1,127 @@
+package sessions
+
+import (
+	"slices"
+
+	"github.com/trick77/flow/internal/apitypes"
+)
+
+// providerSpec describes an agent provider: what the server decides per provider, except sign-in, billing and process
+// management. The catalog is built from it.
+type providerSpec struct {
+	// Models are the models the composer offers, kept by hand: a provider accepts any model id, and Flow asks no API for
+	// a list. Via names the key that runs a model; a model without one runs on the provider's own sign-in.
+	Models []apitypes.ModelInfo
+	// DefaultModel is the model a new session gets unless the owner picks another; one of Models.
+	DefaultModel string
+	// Efforts are the efforts, least to most, of every model that names none of its own; DefaultEffort is the one a new
+	// session on such a model starts at ("": the provider has no efforts of its own).
+	Efforts       []apitypes.Effort
+	DefaultEffort apitypes.Effort
+	// Capabilities are what the provider's harness can do, whether or not a credential is stored.
+	Capabilities apitypes.ProviderCapabilities
+	// Compositions are the compositions a session of this provider can lead, in the catalog's order. A role without a
+	// provider runs on this one.
+	Compositions []apitypes.Composition
+	// SyncsConfig: the owner's config is synced before a host starts.
+	SyncsConfig bool
+}
+
+// providerSpecs are the providers. A new provider or model is entered here; the catalog lists the providers in the
+// contract's order.
+var providerSpecs = map[apitypes.Provider]providerSpec{
+	apitypes.ProviderClaude: {
+		Models: []apitypes.ModelInfo{
+			{ID: "claude-fable-5-2", Label: "Fable 5.2"},
+			{ID: "claude-opus-5-5", Label: "Opus 5.5"},
+			{ID: "claude-sonnet-5-5", Label: "Sonnet 5.5"},
+			{ID: "claude-haiku-5-5", Label: "Haiku 5.5"},
+		},
+		DefaultModel: "claude-opus-5-5",
+		// The efforts Claude Code takes (the SDK's EffortLevel), offered for every model: the levels a model supports are
+		// only known from a running query (supportedModels), and Claude Code lowers a level the model lacks by itself (max
+		// runs as high). A new session starts on Claude Code's own effort (default).
+		Efforts: []apitypes.Effort{apitypes.EffortLow, apitypes.EffortMedium, apitypes.EffortHigh,
+			apitypes.EffortXhigh, apitypes.EffortMax},
+		DefaultEffort: apitypes.EffortDefault,
+		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: true, AutoAsks: true,
+			PlanApproval: true},
+		// An orchestrator session that plans and reviews, a search subagent and an implementer. They differ in the
+		// implementer: a subagent of the orchestrator's own process, or OpenCode sessions the orchestrator starts, which
+		// work in its worktrees. Fixed by decision, not configurable; read by session creation, the host's spec and the
+		// child-session rules.
+		Compositions: []apitypes.Composition{
+			{
+				ID:           apitypes.Orchestrated,
+				Orchestrator: orchestratorRole,
+				Subagents: []apitypes.CompositionRole{
+					exploreRole,
+					{Name: implementerName, Model: "claude-opus-5-5", Effort: apitypes.EffortMedium},
+				},
+			},
+			{
+				ID:           apitypes.OrchestratedOpencode,
+				Orchestrator: orchestratorRole,
+				Subagents: []apitypes.CompositionRole{
+					exploreRole,
+					{Name: implementerName, Provider: apitypes.ProviderOpencode, Session: true,
+						Model: opencodeDefaultModel},
+				},
+			},
+		},
+		SyncsConfig: true,
+	},
+	apitypes.ProviderOpencode: {
+		// A model's id is "<providerID>/<modelID>" as the OpenCode adapter takes it, Via its OpenCode provider id. A key of
+		// a provider no model names runs nothing. A model's efforts are its variants in OpenCode: the adapter's variants
+		// table (backend/internal/opencode/modes.go) must name each; OpenCode has none for every model. deepseek-flash's
+		// default runs at high.
+		Models: []apitypes.ModelInfo{
+			{ID: opencodeDefaultModel, Label: "DeepSeek Flash", Via: "deepseek",
+				Efforts:       []apitypes.Effort{apitypes.EffortLow, apitypes.EffortHigh, apitypes.EffortMax},
+				DefaultEffort: apitypes.EffortDefault},
+		},
+		DefaultModel: opencodeDefaultModel,
+		// The adapter stops a background job by id, but drops that stop during the owner's turn
+		// (TestTaskStopInTurnIgnored); auto sends OpenCode no ask rules, and OpenCode has no plan approval of its own.
+		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: false, AutoAsks: false,
+			PlanApproval: false},
+	},
+}
+
+// opencodeDefaultModel is OpenCode's default model, which a composition's OpenCode implementer runs on too.
+const opencodeDefaultModel = "deepseek/deepseek-flash"
+
+// The roles every composition has.
+var (
+	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: "claude-fable-5-2", Effort: apitypes.EffortMedium}
+	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: "claude-sonnet-5-5", Effort: apitypes.EffortMedium}
+)
+
+// implementerName is the name of a composition's implementer role.
+const implementerName = "implementer"
+
+// model is the provider's catalog entry of a model; ok false for one it does not list.
+func (s providerSpec) model(id string) (m apitypes.ModelInfo, ok bool) {
+	i := slices.IndexFunc(s.Models, func(m apitypes.ModelInfo) bool { return m.ID == id })
+	if i < 0 {
+		return apitypes.ModelInfo{}, false
+	}
+	return s.Models[i], true
+}
+
+// defaultModel is the catalog's default model of a provider ("" for one the catalog does not list).
+func defaultModel(p apitypes.Provider) string { return providerSpecs[p].DefaultModel }
+
+// modelEfforts are the efforts a model takes: those its catalog entry names, else its provider's (a model the catalog
+// does not list included).
+func modelEfforts(p apitypes.Provider, model string) []apitypes.Effort {
+	spec := providerSpecs[p]
+	if m, _ := spec.model(model); len(m.Efforts) > 0 {
+		return m.Efforts
+	}
+	return spec.Efforts
+}
+
+// SyncsConfig reports whether the owner's config is synced before a host of the provider starts.
+func SyncsConfig(provider string) bool { return providerSpecs[apitypes.Provider(provider)].SyncsConfig }

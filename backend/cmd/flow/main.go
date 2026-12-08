@@ -374,12 +374,12 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	if err := cs.Recover(ctx); err != nil {
 		return nil, nil, nil, err
 	}
-	// A Claude host starts with the owner's config synced within hostFreshFor: older (or failed, or of another
-	// repository) it syncs first in a bounded wait; a sync that takes longer finishes on its own, a failed one leaves
-	// the last good checkout. Nothing syncs the config at a bring-up: the mark goes with the manager's, so a new
-	// instance's first host start syncs.
+	// A host of a provider that syncs the config starts with the owner's synced within hostFreshFor: older (or failed,
+	// or of another repository) it syncs first in a bounded wait; a sync that takes longer finishes on its own, a failed
+	// one leaves the last good checkout. Nothing syncs the config at a bring-up: the mark goes with the manager's, so a
+	// new instance's first host start syncs.
 	svc.BeforeHost = func(ctx context.Context, api flowdproto.API, provider string) {
-		if provider != string(event.ProviderClaude) {
+		if !sessions.SyncsConfig(provider) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(ctx, configSyncWait)

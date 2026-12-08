@@ -415,13 +415,11 @@ func TestEffortOfTheModel(t *testing.T) {
 // An effort is checked against the model the same update names; a change of the model alone sends the model
 // only, whatever effort the row holds: the row lags the log, so the adapter resets an effort the new model lacks.
 func TestUpdate_modelChangeAndEffort(t *testing.T) {
-	saved := opencodeProviders
-	t.Cleanup(func() { opencodeProviders = saved })
-	opencodeProviders = []opencodeProvider{{ID: "x", Models: []apitypes.ModelInfo{
+	setOpencodeModels(t, []apitypes.ModelInfo{
 		{ID: "x/a", Efforts: []apitypes.Effort{"high", "max"}},
 		{ID: "x/b", Efforts: []apitypes.Effort{"low", "high"}},
 		{ID: "x/none"},
-	}}}
+	})
 	for _, tc := range []struct {
 		effort, body string
 		want         event.SessionSettings
