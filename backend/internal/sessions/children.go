@@ -613,7 +613,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	create := apitypes.SessionCreate{ProjectID: caller.ProjectID, Mode: apitypes.PermissionMode(mode), Title: in.Title,
 		Message: &apitypes.MessageCreate{ClientID: reqID, Text: in.Prompt}}
 	impl, known := table.implementer(comp)
-	if orchestrates && !known {
+	if in.Role == "" && orchestrates && !known {
 		return flowdproto.ChildInfo{}, refuse("composition %s has no leading provider", comp.ID)
 	}
 	_, composed := table.compositionByID(in.Model)
@@ -807,10 +807,11 @@ func childText(se Session) string {
 
 // finishedWorker reports whether the row is a session that worked in another's worktrees, done (its turn not
 // interrupted) or failed, that status reported, with no command sent and no event logged within doneQuiet: a follow-up message may be about to start its
-// turn. A failure without a seq (a sandbox stop cut the turn off) has not been reported yet. A review session waiting
-// for the owner counts as finished (stuckReview).
+// turn. A failure without a seq (a sandbox stop cut the turn off) has not been reported yet. A review session is never
+// used again: one interrupted or cut off counts as finished too, and one waiting for the owner (stuckReview).
 func (s *Service) finishedWorker(se Session) bool {
-	if se.WorksIn == nil || se.ArchivedAt != nil || se.TurnInterrupted || se.StatusSeq == 0 || se.ReportedSeq < se.StatusSeq ||
+	mayGoOn := se.ReviewRole == "" && (se.TurnInterrupted || se.StatusSeq == 0)
+	if se.WorksIn == nil || se.ArchivedAt != nil || mayGoOn || se.ReportedSeq < se.StatusSeq ||
 		se.Status != string(event.SessionStatusDone) && se.Status != string(event.SessionStatusFailed) && !stuckReview(se) {
 		return false
 	}

@@ -1203,6 +1203,47 @@ func TestChildEnd_review(t *testing.T) {
 	reviewer(t, r, "c3", lead, "reviewer")
 }
 
+// The next create archives a review session whose turn was interrupted or cut off by a sandbox stop; an implementer
+// whose turn ended that way is left.
+func TestChildCreate_archivesInterruptedReview(t *testing.T) {
+	for name, stop := range map[string]func(*testing.T, *rig, string){
+		"interrupted": func(t *testing.T, r *rig, id string) {
+			finish(t, r, id)
+			interrupt(t, r, id)
+		},
+		"cut off": func(t *testing.T, r *rig, id string) {
+			settle(t, r, id, "working")
+			r.svc.turnCutOff(t.Context(), row(t, r, id))
+			if se := row(t, r, id); se.Status != "failed" || se.StatusSeq != 0 {
+				t.Fatalf("row %+v", se)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+			impl, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead, "reviewer")
+			stop(t, r, impl.ID)
+			stop(t, r, rev.ID)
+			reviewer(t, r, "c3", lead, "reviewer")
+			if row(t, r, rev.ID).ArchivedAt == nil {
+				t.Error("the review session stays")
+			}
+			worker(t, r, "c4", lead)
+			if row(t, r, impl.ID).ArchivedAt != nil {
+				t.Error("the implementer went")
+			}
+		})
+	}
+}
+
+// interrupt marks the session's last turn interrupted.
+func interrupt(t *testing.T, r *rig, id string) {
+	t.Helper()
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{TurnEnded: true, Interrupted: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Only an orchestrator ends sessions, and only ones it started; a target must be named.
 func TestChildEnd_refusals(t *testing.T) {
 	r, lead := leadRig(t, apitypes.OrchestratedOpencode)

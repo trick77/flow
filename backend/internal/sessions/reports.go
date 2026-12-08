@@ -140,7 +140,8 @@ func (s *Service) kickReports() {
 // pass sends nothing and the rows stay due. Each parent's reports go out in order, the parents' side by side (at most
 // reportParents at once); a parent whose send failed is backed off (backoff, by parent id) and skipped until its
 // back-off ends, the others are not held up. A back-off goes with a success and once its parent has nothing due (also
-// when the parent or its children were archived or deleted).
+// when the parent or its children were archived or deleted). A review session is marked reported whatever its parent's
+// back-off.
 func (s *Service) reportPass(ctx context.Context, backoff map[string]reportBackoff) time.Duration {
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
@@ -172,7 +173,10 @@ func (s *Service) reportPass(ctx context.Context, backoff map[string]reportBacko
 		if child.ParentID != nil {
 			par = *child.ParentID
 		}
-		due[par] = true
+		review := child.ReviewRole != ""
+		if !review { // nothing is sent for one: it keeps no back-off
+			due[par] = true
+		}
 		// A queued message starts the next turn within the quiet time: a done younger than that is not final.
 		if child.Status == string(event.SessionStatusDone) {
 			if wait := child.StatusAt.Add(quiet).Sub(now); wait > 0 {
@@ -181,6 +185,10 @@ func (s *Service) reportPass(ctx context.Context, backoff map[string]reportBacko
 			}
 		}
 		if s.reportHeld(child.ID) {
+			continue
+		}
+		if review {
+			s.report(ctx, api, child) // only marks it: neither its parent's back-off nor a failed send delays that
 			continue
 		}
 		if b, ok := backoff[par]; ok && now.Before(b.until) {

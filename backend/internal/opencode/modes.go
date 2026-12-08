@@ -91,7 +91,8 @@ func reviewerRulesFor(mode event.PermissionMode) []Rule {
 }
 
 // reviewerDenies deny what opencode serve 2.4.5 itself brings to the owner in plan, read from its code: the plan agent's
-// own rules allow the question tool, and every agent's ask before reading an .env file (an .env.example is allowed). A
+// own rules allow the question tool, and every agent's ask before reading an .env file (an .env.example is allowed; the
+// other names that hold no secrets are allowed here). A
 // session's rules follow its agent's, and the last match wins. No other of its rules asks: every agent but explore starts
 // from an allow of everything (external_directory included, explore allows that itself), doom_loop is only a name in old
 // configs, plan_exit does not exist. A deny of external_directory would only take reading outside the worktree away.
@@ -101,6 +102,9 @@ func reviewerDenies() []Rule {
 		{Action: "read", Resource: "*.env", Effect: "deny"},
 		{Action: "read", Resource: "*.env.*", Effect: "deny"},
 		{Action: "read", Resource: "*.env.example", Effect: "allow"},
+		{Action: "read", Resource: "*.env.sample", Effect: "allow"},
+		{Action: "read", Resource: "*.env.template", Effect: "allow"},
+		{Action: "read", Resource: "*.env.d.ts", Effect: "allow"},
 	}
 }
 
