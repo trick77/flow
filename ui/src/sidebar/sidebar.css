@@ -691,7 +691,7 @@ button.sb-prow:hover {
   white-space: nowrap;
 }
 .user-meta .nm {
-  color: var(--color-ink-bright);
+  color: var(--color-ink-dim);
 }
 .user-meta .sub {
   color: var(--color-muted-2);
