@@ -1827,6 +1827,80 @@ describe("Sidebar", () => {
     expect(document.activeElement).toHaveClass("srow");
   });
 
+  // jsdom has no Web Animations API: with it stubbed, a folded section's
+  // rows stay mounted, inert, until their roll-up finishes.
+  describe("while a section rolls up", () => {
+    let finish: (() => void)[] = [];
+    beforeEach(() => {
+      finish = [];
+      Object.defineProperty(Element.prototype, "animate", {
+        value: () => {
+          const finished = new Promise<void>((res) => finish.push(res));
+          return { finished, cancel: () => {} } as unknown as Animation;
+        },
+        configurable: true,
+        writable: true,
+      });
+    });
+    afterEach(() => {
+      delete (Element.prototype as { animate?: unknown }).animate;
+    });
+    const foldSeen = () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Seen/ }));
+      const rows = screen
+        .getByRole("button", { name: /Orphan/ })
+        .closest(".roll");
+      expect(rows).toHaveAttribute("inert");
+      return rows as HTMLElement;
+    };
+
+    it("keeps the drawer's Tab off the inert rows", async () => {
+      // No account at the foot: the folded Seen section ends the drawer.
+      render(
+        <Sidebar
+          sessions={sessions}
+          projects={projects}
+          onSelect={vi.fn()}
+          loaded
+          error={null}
+          onGrouping={vi.fn()}
+          narrow
+          rail
+          drawerOpen
+        />,
+      );
+      const first = screen.getByRole("radio", { name: en.groupByStatus });
+      expect(first).toHaveFocus();
+      foldSeen();
+      const last = screen.getByRole("button", { name: /^Seen/ });
+      fireEvent.keyDown(last, { key: "Tab" });
+      expect(first).toHaveFocus();
+      fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+      expect(last).toHaveFocus();
+      // Rolled up: the rows are gone.
+      await act(async () => finish.forEach((f) => f()));
+      expect(screen.queryByRole("button", { name: /Orphan/ })).toBeNull();
+    });
+
+    it("refocuses a row outside the inert rows after a row's action", async () => {
+      render(<Live withUndo={false} checked />);
+      // The last row before Seen: its successors are Seen's rows.
+      fireEvent.click(
+        item(
+          screen.getByRole("button", { name: /Done unseen/ })
+            .parentElement as HTMLElement,
+          en.archiveRow,
+        ),
+      );
+      const rows = foldSeen();
+      // The check answers while Seen still rolls up.
+      await act(async () => {});
+      expect(screen.queryByRole("button", { name: /Done unseen/ })).toBeNull();
+      expect(rows).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Beta work/ })).toHaveFocus();
+    });
+  });
+
   it("leaves keys from the search palette to the palette", () => {
     const { props } = renderSidebar({ narrow: true, drawerOpen: true });
     fireEvent.click(screen.getByRole("button", { name: en.search }));

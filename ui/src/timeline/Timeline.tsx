@@ -272,9 +272,12 @@ function useFollow(hasDock: boolean) {
   useEffect(() => {
     const el = content.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    // A fold rolling open looks "at the bottom" each frame: re-arming chases it.
+    const rollingDown = () =>
+      el.querySelector('[data-rolling="down"]') !== null;
     const ro = new ResizeObserver(() => {
       const sc = scroller.current;
-      if (sc && atBottom(sc)) stick.current = true;
+      if (sc && atBottom(sc) && !rollingDown()) stick.current = true;
       follow();
     });
     ro.observe(el);

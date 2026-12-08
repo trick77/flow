@@ -1479,6 +1479,33 @@ describe("Timeline scroll", () => {
       rerender(<Timeline sessionId="s1" folded={running(3)} working />);
       expect(el.scrollTop).toBe(1800);
     });
+
+    // A short session: the content fits, so every frame of a fold rolling
+    // open is "at the bottom". Only a roll-down keeps the follow off.
+    it.each([
+      ["rolling down", "down", 0],
+      ["rolling up", "up", 400],
+      ["at rest", null, 400],
+    ] as const)(
+      "re-arms the follow at the bottom after an open only when not %s",
+      (_, rolling, top) => {
+        const { container } = show(running(2), true);
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 500 };
+        layout(el, height);
+        resize();
+        expect(el.scrollTop).toBe(0);
+        fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
+        const fold = screen.getByRole("log").querySelector(".roll");
+        expect(fold).not.toBeNull();
+        if (rolling !== null) fold?.setAttribute("data-rolling", rolling);
+        // A first frame that still fits, then the fold overflows.
+        resize();
+        height.scroll = 900;
+        resize();
+        expect(el.scrollTop).toBe(top);
+      },
+    );
   });
 });
 
