@@ -343,7 +343,10 @@ against targeted escapes.
   also holds `crossSessionInbound: "refuse"` and `remoteControlAtStartup: false`, and the env sets
   `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0` and
   `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1`: Flow is the only channel to a session, and messages,
-  sessions, remote control or plugins arriving outside it are invisible to the owner. Workflows, `/loop`,
+  sessions, remote control or plugins arriving outside it are invisible to the owner. Sessions run without
+  `ListAgents` (`disallowedTools`); the inbox socket is still bound (`$XDG_RUNTIME_DIR/cc-socks/`, shared by all
+  sessions), inbound messages are dropped by `refuse`, and `SendMessage` to another session is therefore lost, not
+  delivered. Workflows, `/loop`,
   `ScheduleWakeup` and cron stay on deliberately: they run inside the session, and Flow shows them: the sidecar
   turns them into `schedule.updated` snapshots and marks the turn a schedule fired (`turn.started.trigger`), and a
   task row's stop stops that one task (`turn.interrupt {taskId}`). The SDK runs with `perTaskStopAffordance`, so a
