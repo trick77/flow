@@ -414,7 +414,7 @@ describe("Sidebar", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows a scratch project's name as a pill beside its badge, not in the rail", () => {
+  it("shows a scratch project as a pill beside its badge, not in the rail", () => {
     const scratchProps = {
       sessions: [
         s({ id: "x", projectId: "ps", title: "Try it" }),
@@ -429,7 +429,8 @@ describe("Sidebar", () => {
     const row = (title: string) =>
       screen.getByRole("button", { name: new RegExp(title) });
     const pill = row("Try it").querySelector(".s-proj .kind-pill");
-    expect(pill).toHaveTextContent("scratch 2");
+    expect(pill).toHaveTextContent(/^scratch$/);
+    expect(pill).toHaveAttribute("title", "scratch 2");
     expect(row("Try it").querySelector(".s-proj .mono-badge")).not.toBeNull();
     expect(row("Plain").querySelector(".kind-pill")).toBeNull();
 
@@ -439,8 +440,21 @@ describe("Sidebar", () => {
       </AccountContext.Provider>
     );
     rerender(wrap({ grouping: "project" }));
-    expect(head("scratch 2").querySelector(".nm")).toHaveClass("kind-pill");
+    // The head reads the kind; its "+" still names the project.
+    const scratchHead = head("scratch");
+    expect(scratchHead.querySelector(".nm")).toHaveClass("kind-pill");
+    expect(scratchHead.querySelector(".nm")).toHaveTextContent(/^scratch$/);
+    expect(scratchHead.querySelector(".nm")).toHaveAttribute(
+      "title",
+      "scratch 2",
+    );
+    expect(
+      within(scratchHead).getByRole("button", {
+        name: "New session in scratch 2",
+      }),
+    ).toBeInTheDocument();
     expect(head("alpha").querySelector(".nm")).not.toHaveClass("kind-pill");
+    expect(head("alpha").querySelector(".nm")).toHaveTextContent(/^alpha$/);
 
     rerender(wrap({ rail: true }));
     const rail = screen.getByRole("navigation", { name: en.railLabel });

@@ -119,9 +119,30 @@ export function SearchPalette({
     () => new Map(projects.map((p) => [p.id, p])),
     [projects],
   );
-  const projClass = (id: string) => {
+  // What a session row shows of its project, and so what the search looks
+  // at: the name, the kind for a scratch project (its number is hidden, a
+  // match on it would mark nothing). other: the text for a gone project.
+  const shownProject = useCallback(
+    (pid: string, other: string) => {
+      const p = byId.get(pid);
+      if (p && isScratch(p)) return t("scratchKind");
+      return names.get(pid) ?? other;
+    },
+    [byId, names, t],
+  );
+  // A row's project, highlighted; a scratch project's pill carries its name
+  // in the tooltip.
+  const proj = (id: string, parts: Part[]) => {
     const p = byId.get(id);
-    return p && isScratch(p) ? "pal-proj kind-pill" : "pal-proj";
+    const scratch = p !== undefined && isScratch(p);
+    return (
+      <span
+        className={scratch ? "pal-proj kind-pill" : "pal-proj"}
+        title={scratch ? p.name : undefined}
+      >
+        <Marked parts={parts} />
+      </span>
+    );
   };
   // A narrow palette shows a short recap line: a shorter snippet keeps its
   // hit in view.
@@ -130,17 +151,17 @@ export function SearchPalette({
     () =>
       searchSessions(
         sessions,
-        (pid) => names.get(pid) ?? "",
+        (pid) => shownProject(pid, ""),
         query,
         narrow ? NARROW_RECAP : undefined,
       ),
-    [sessions, names, query, narrow],
+    [sessions, shownProject, query, narrow],
   );
   // An archived session's project: "Other" for a gone one, as on the
   // archived page, so both find the same.
   const archivedProject = useCallback(
-    (pid: string) => names.get(pid) ?? t("otherProjects"),
-    [names, t],
+    (pid: string) => shownProject(pid, t("otherProjects")),
+    [shownProject, t],
   );
   // The archived matches: only for a query, never the recent list.
   const { items: archivedAll, total: archivedTotal } = useMemo(
@@ -357,9 +378,7 @@ export function SearchPalette({
                       )}
                     </span>
                     <span className="pal-sub">
-                      <span className={projClass(r.session.projectId)}>
-                        <Marked parts={r.project} />
-                      </span>
+                      {proj(r.session.projectId, r.project)}
                       {r.session.branch !== "" && (
                         <>
                           <Icon name="branch" />
@@ -407,7 +426,9 @@ export function SearchPalette({
                   >
                     <ProjectBadge
                       project={byId.get(r.session.projectId)}
-                      name={archivedProject(r.session.projectId)}
+                      name={
+                        names.get(r.session.projectId) ?? t("otherProjects")
+                      }
                     />
                     <span className="pal-main">
                       <span className="pal-title">
@@ -418,9 +439,7 @@ export function SearchPalette({
                         )}
                       </span>
                       <span className="pal-sub">
-                        <span className={projClass(r.session.projectId)}>
-                          <Marked parts={r.project} />
-                        </span>
+                        {proj(r.session.projectId, r.project)}
                         {r.session.branch !== "" && (
                           <>
                             <Icon name="branch" />

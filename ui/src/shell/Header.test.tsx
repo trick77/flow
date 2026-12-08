@@ -18,10 +18,12 @@ describe("Header", () => {
     expect(screen.getByText("riptide")).not.toHaveClass("kind-pill");
   });
 
-  it("shows a scratch project's name as a pill", () => {
-    render(<Header project="scratch" scratch title="Try it" branch="" />);
+  it("shows a scratch project as a pill, its name in the tooltip", () => {
+    render(<Header project="scratch 2" scratch title="Try it" branch="" />);
     const proj = screen.getByText("scratch");
     expect(proj).toHaveClass("proj", "kind-pill");
+    expect(proj).toHaveAttribute("title", "scratch 2");
+    expect(screen.queryByText("scratch 2")).toBeNull();
   });
 
   it("edits the title in place: Enter saves, Escape cancels", () => {
