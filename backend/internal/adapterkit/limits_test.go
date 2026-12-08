@@ -3,19 +3,17 @@ package adapterkit_test
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/adapterkit"
+	"github.com/trick77/flow/internal/contractfixture"
 	"github.com/trick77/flow/internal/event"
 )
 
-// limitsFixture holds the cases the sidecar suite reads too: one fixture, so the two adapters cannot drift apart.
-const limitsFixture = "../../../contract/fixtures/limits.jsonl"
-
-// limitCase is one line of it: out (and truncated) is what the sidecar's rule returns for in and cwd.
+// limitCase is one line of limits.jsonl, whose cases the sidecar suite reads too: out (and truncated) is what the
+// sidecar's rule returns for in and cwd.
 type limitCase struct {
 	Case      string          `json:"case"`
 	Fn        string          `json:"fn"`
@@ -26,54 +24,16 @@ type limitCase struct {
 	Truncated bool            `json:"truncated"`
 }
 
-// limitCases parses the fixture.
-func limitCases(t *testing.T) []limitCase {
-	t.Helper()
-	data, err := os.ReadFile(limitsFixture)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cases []limitCase
-	for _, line := range bytes.Split(data, []byte("\n")) {
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
-		var c limitCase
-		if err := json.Unmarshal(line, &c); err != nil {
-			t.Fatalf("%s: %v", line, err)
-		}
-		cases = append(cases, c)
-	}
-	return cases
-}
-
 // fixtureString reads a fixture field that carries a string.
 func fixtureString(t *testing.T, raw json.RawMessage) string {
 	t.Helper()
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return contractfixture.Read[string](t, raw)
 }
 
-// fixturePieces reads a fixture field that carries a long text: pieces, each with the number of times it stands.
+// fixturePieces reads a fixture field that carries a long text.
 func fixturePieces(t *testing.T, raw json.RawMessage) string {
 	t.Helper()
-	var pieces []json.RawMessage
-	if err := json.Unmarshal(raw, &pieces); err != nil {
-		t.Fatal(err)
-	}
-	var b strings.Builder
-	for _, p := range pieces {
-		var text string
-		var n int
-		if err := json.Unmarshal(p, &[]any{&text, &n}); err != nil {
-			t.Fatal(err)
-		}
-		b.WriteString(strings.Repeat(text, n))
-	}
-	return b.String()
+	return string(contractfixture.Read[contractfixture.Text](t, raw))
 }
 
 // compactText is b in its compact JSON form: the fixture may write an expected value with other spacing than the
@@ -91,7 +51,7 @@ func compactText(t *testing.T, b []byte) string {
 // checks the same lines against its own, the expected values were generated from there.
 func TestLimitsFixture(t *testing.T) {
 	seen := map[string]int{}
-	for _, c := range limitCases(t) {
+	for _, c := range contractfixture.Lines[limitCase](t, "limits.jsonl") {
 		seen[c.Fn]++
 		t.Run(c.Fn+"/"+c.Case, func(t *testing.T) {
 			switch c.Fn {

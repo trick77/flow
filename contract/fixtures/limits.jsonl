@@ -40,7 +40,7 @@
 {"case":"closer cut by the head","fn":"cutThinking","in":[["```go\n",1],["0123456789abcde\n",30],["```",1],[" ",600],["\n",1],["0123456789abcde\n",100]],"out":[["```go\n",1],["0123456789abcde\n",30],["```\n\n…\n\n",1],["0123456789abcde\n",97]],"truncated":true}
 {"case":"opener cut by the tail","fn":"cutThinking","in":[["0123456789abcde\n",100],["```",1],["y",600],["\n",1],["0123456789abcde\n",28],["```\n",1]],"out":[["0123456789abcde\n",63],["\n…\n\n```\n",1],["0123456789abcde\n",28],["```\n",1]],"truncated":true}
 {"case":"closer cut by the tail","fn":"cutThinking","in":[["0123456789abcde\n",100],["```\n",1],["0123456789abcde\n",10],["```",1],[" ",600],["\n",1],["0123456789abcde\n",28]],"out":[["0123456789abcde\n",63],["\n…\n\n",1],["0123456789abcde\n",28]],"truncated":true}
-{"case":"tail starts with a byte order mark","fn":"cutThinking","in":[["0123456789abcde\n",100],["﻿",1],["0123456789abcde\n",64]],"out":[["0123456789abcde\n",63],["\n…\n\n﻿",1],["0123456789abcde\n",64]],"truncated":true}
+{"case":"tail starts with a byte order mark","fn":"cutThinking","in":[["0123456789abcde\n",100],["\ufeff",1],["0123456789abcde\n",64]],"out":[["0123456789abcde\n",63],["\n…\n\n\ufeff",1],["0123456789abcde\n",64]],"truncated":true}
 {"case":"marker longer than the cap","fn":"cutThinking","in":[["`",3000]],"out":[["\n\n…\n\n",1],["`",2041]],"truncated":true}
 {"case":"long line between short ones","fn":"cutThinking","in":[["Intro.\n",1],["x",3000],["\nDone.",1]],"out":[["Intro.\n",1],["x",1013],["\n\n…\n\n",1],["x",1015],["\nDone.",1]],"truncated":true}
 {"case":"multi-byte long line between short ones","fn":"cutThinking","in":[["Intro.\n",1],["ä",2000],["\nDone.",1]],"out":[["Intro.\n",1],["ä",506],["\n\n…\n\n",1],["ä",508],["\nDone.",1]],"truncated":true}
@@ -53,10 +53,20 @@
 {"case":"400 emoji","fn":"taskText","in":[["😀",400]],"out":[["😀",400]]}
 {"case":"600 emoji","fn":"taskText","in":[["😀",600]],"out":[["😀",500]]}
 {"case":"emoji as the last character","fn":"taskText","in":[["a",499],["😀b",1]],"out":[["a",499],["😀",1]]}
-{"case":"combining mark past the limit","fn":"taskText","in":[["a",499],["é",1]],"out":[["a",499],["e",1]]}
-{"case":"lone surrogate within the limit","fn":"taskText","in":[["a",499],["\ud83d",1]],"out":[["a",499],["\ud83d",1]]}
-{"case":"lone surrogate past the limit","fn":"taskText","in":[["a",500],["\ud83d",1]],"out":[["a",500]]}
+{"case":"combining mark past the limit","fn":"taskText","in":[["a",499],["e\u0301",1]],"out":[["a",499],["e",1]]}
 {"case":"at the limit","fn":"taskSummary","in":[["ä",4000]],"out":[["ä",4000]]}
 {"case":"one over","fn":"taskSummary","in":[["ä",4001]],"out":[["ä",4000]]}
 {"case":"emoji within the limit","fn":"taskSummary","in":[["😀",2500]],"out":[["😀",2500]]}
 {"case":"emoji as the last character","fn":"taskSummary","in":[["a",3999],["😀b",1]],"out":[["a",3999],["😀",1]]}
+{"case":"emoji at the size bound","fn":"taskSummary","in":[["😀",3000]],"out":[["😀",3000]]}
+{"case":"emoji over the size bound","fn":"taskSummary","in":[["😀",3001]],"out":[["😀",3000]]}
+{"case":"3500 emoji","fn":"taskSummary","in":[["😀",3500]],"out":[["😀",3000]]}
+{"case":"size bound inside an emoji","fn":"taskSummary","in":[["a",1],["😀",4000]],"out":[["a",1],["😀",2999]]}
+{"case":"three-byte characters","fn":"taskSummary","in":[["\u4e2d",4001]],"out":[["\u4e2d",4000]]}
+{"case":"control characters","fn":"taskSummary","in":[["\u0001",4000]],"out":[["\u0001",2000]]}
+{"case":"control characters with a short escape","fn":"taskSummary","in":[["\b\t\n\f\r",801]],"out":[["\b\t\n\f\r",800]]}
+{"case":"quotes and backslashes","fn":"taskSummary","in":[["\"\\",2001]],"out":[["\"\\",2000]]}
+{"case":"delete characters","fn":"taskSummary","in":[["\u007f",4001]],"out":[["\u007f",4000]]}
+{"case":"characters Go escapes for HTML","fn":"taskSummary","in":[["<>&",1000]],"out":[["<>&",666],["<>",1]]}
+{"case":"line and paragraph separators","fn":"taskSummary","in":[["\u2028\u2029",1500]],"out":[["\u2028\u2029",1000]]}
+{"case":"replacement characters","fn":"taskSummary","in":[["\ufffd",2001]],"out":[["\ufffd",2000]]}

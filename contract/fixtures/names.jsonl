@@ -1,0 +1,15 @@
+{"case":"browser's UUID","in":"0193a8f2-5d1e-4c3a-9b2e-6f1d2a3b4c5d","out":true}
+{"case":"one character","in":"a","out":true}
+{"case":"every kind of character","in":"0a.b_c-9","out":true}
+{"case":"63 characters","in":"abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabc","out":true}
+{"case":"64 characters","in":"abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcd","out":false}
+{"case":"empty","in":"","out":false}
+{"case":"upper case","in":"aB","out":false}
+{"case":"upper case first","in":"A1","out":false}
+{"case":"leading dot","in":".a","out":false}
+{"case":"leading underscore","in":"_a","out":false}
+{"case":"parent directory","in":"../a","out":false}
+{"case":"slash","in":"a/b","out":false}
+{"case":"space","in":"a b","out":false}
+{"case":"trailing newline","in":"a\n","out":false}
+{"case":"letter outside ASCII","in":"aä","out":false}

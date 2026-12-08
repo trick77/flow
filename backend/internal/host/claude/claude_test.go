@@ -34,9 +34,6 @@ import (
 
 const sid = "0193a8f2-9000-7000-8000-0000000000c1"
 
-// mcpNote is the note every session with the flow MCP server gets.
-const mcpNote = adapterkit.FlowNote
-
 // syncBuffer is the journal: what the adapter logs.
 type syncBuffer struct {
 	mu sync.Mutex
@@ -375,7 +372,7 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 		MCPServers: map[string]claude.MCPServer{"flow": {Type: "stdio",
 			Command: "/opt/flow/releases/1.2.3/flowd", Args: []string{"mcp"},
 			Env: map[string]string{claude.MCPTokenVar: "mcp-token", "BACKEND_SESSION_ID": sid}}},
-		AppendSystemPrompt: mcpNote}
+		AppendSystemPrompt: adapterkit.FlowNote}
 	if raw(t, starts[0]) != raw(t, want) {
 		t.Errorf("first start\n got %s\nwant %s", raw(t, starts[0]), raw(t, want))
 	}
@@ -1110,11 +1107,11 @@ func TestStartSpec_mcpNote(t *testing.T) {
 		t.Errorf("no MCP command, no layout note: note %q, servers %v", s.AppendSystemPrompt, s.MCPServers)
 	}
 	if s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir + "/api", MCPCommand: exe},
-		adapterkit.AgentState{Worktrees: wts[:1]}); s.AppendSystemPrompt != mcpNote {
+		adapterkit.AgentState{Worktrees: wts[:1]}); s.AppendSystemPrompt != adapterkit.FlowNote {
 		t.Errorf("MCP command alone: note %q", s.AppendSystemPrompt)
 	}
 	if s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir, MCPCommand: exe},
-		adapterkit.AgentState{Worktrees: wts}); s.AppendSystemPrompt != layoutNote+"\n\n"+mcpNote {
+		adapterkit.AgentState{Worktrees: wts}); s.AppendSystemPrompt != layoutNote+"\n\n"+adapterkit.FlowNote {
 		t.Errorf("both: note %q", s.AppendSystemPrompt)
 	}
 }
@@ -1149,12 +1146,12 @@ func TestStartSpec_mcpEnv(t *testing.T) {
 		adapterkit.AgentState{})
 	want := claude.MCPServer{Type: "stdio", Command: exe, Args: []string{"mcp"},
 		Env: map[string]string{claude.MCPTokenVar: "tok", "BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1"}}
-	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != mcpNote {
+	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != adapterkit.FlowNote {
 		t.Errorf("with a project: %+v, note %q", s.MCPServers, s.AppendSystemPrompt)
 	}
 	s = claude.NewStartSpec(claude.Session{ID: "other", Cwd: "/w", MCPCommand: exe}, adapterkit.AgentState{})
 	want.Env = map[string]string{"BACKEND_SESSION_ID": "other"}
-	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != mcpNote {
+	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != adapterkit.FlowNote {
 		t.Errorf("without a project: %+v, note %q", s.MCPServers, s.AppendSystemPrompt)
 	}
 }
@@ -1272,7 +1269,7 @@ func TestRealSidecar_acceptsTheStartLine(t *testing.T) {
 			Worktrees: []event.WorktreeAdded{{Repo: "a/api", Branch: "flow/x", Path: "/nonexistent/x/api",
 				BaseRef: "origin/main"}}})
 	if !strings.HasPrefix(spec.AppendSystemPrompt, "The session's repositories") ||
-		!strings.HasSuffix(spec.AppendSystemPrompt, "\n\n"+mcpNote) || len(spec.AdditionalDirectories) != 1 {
+		!strings.HasSuffix(spec.AppendSystemPrompt, "\n\n"+adapterkit.FlowNote) || len(spec.AdditionalDirectories) != 1 {
 		t.Fatalf("start spec without the layout: %+v", spec)
 	}
 	start, err := claude.StartLine("start-1", spec)

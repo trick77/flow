@@ -2,6 +2,7 @@ package adapterkit
 
 import (
 	"slices"
+	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -13,6 +14,11 @@ const (
 	MaxTaskText    = 500
 	MaxTaskSummary = 4000
 )
+
+// MaxTaskSummarySize bounds a summary once more, in the bytes it takes as JSON (jsonSize). The sidecar needs the bound:
+// a task message over Cap as JSON never reaches the table, and at this size one fits with its other fields. The table
+// has it too, so that a summary reads the same whatever the provider.
+const MaxTaskSummarySize = 12000
 
 // MaxEndedTasks bounds the ended tasks kept to refuse a late report of their run and to revive them on a newer
 // run: a session can run tasks for days. The oldest end goes first; a task evicted is unknown again.
@@ -163,7 +169,7 @@ func (t *Tasks) Patch(p TaskPatch) (ds []event.EventDraft, ok bool) {
 	if p.State != "" && (p.State == event.TaskRunStatePaused) != h.paused {
 		h.paused, u.State, changed = p.State == event.TaskRunStatePaused, p.State, true
 	}
-	if summary := clipRunes(p.Summary, MaxTaskSummary); summary != "" && summary != h.summary {
+	if summary := clipSummary(p.Summary); summary != "" && summary != h.summary {
 		h.summary, u.Summary, changed = summary, summary, true
 	}
 	if usage := newUsage(p.Usage, h.usage); usage != nil {
@@ -203,7 +209,7 @@ func (t *Tasks) End(e TaskEnd) (ds []event.EventDraft, ok bool) {
 		h.ambient = true
 		ds = append(ds, taskDraft(event.KindTaskUpdated, event.TaskUpdated{TaskID: e.ID, Ambient: true}, h.parentTool))
 	}
-	d := event.TaskEnded{TaskID: e.ID, Status: e.Status, Summary: clipRunes(e.Summary, MaxTaskSummary)}
+	d := event.TaskEnded{TaskID: e.ID, Status: e.Status, Summary: clipSummary(e.Summary)}
 	if d.Summary != "" {
 		h.summary = d.Summary
 	}
@@ -289,7 +295,7 @@ func (t *Tasks) more(id string, h *heldTask, ambient bool, summary string, usage
 	if ambient && !h.ambient {
 		h.ambient, u.Ambient, changed = true, true, true
 	}
-	if s := clipRunes(summary, MaxTaskSummary); s != "" && s != h.summary {
+	if s := clipSummary(summary); s != "" && s != h.summary {
 		h.summary, u.Summary, changed = s, s, true
 	}
 	if nu := newUsage(usage, h.usage); nu != nil {
@@ -351,6 +357,33 @@ func newActivity(a, held *event.TaskActivity) *event.TaskActivity {
 		return nil
 	}
 	return &c
+}
+
+// clipSummary is s cut to its first MaxTaskSummary runes, and to the first MaxTaskSummarySize bytes of JSON.
+func clipSummary(s string) string {
+	s = clipRunes(s, MaxTaskSummary)
+	size := 0
+	for i, r := range s {
+		if size += jsonSize(r); size > MaxTaskSummarySize {
+			return s[:i]
+		}
+	}
+	return s
+}
+
+// jsonSize is what r takes in a JSON string, the larger of Go's and the sidecar's encoding where they differ: Go
+// escapes <, >, & and U+2028/9. U+FFFD counts as the escape the sidecar writes for the lone surrogate Go reads as it.
+func jsonSize(r rune) int {
+	switch r {
+	case '"', '\\', '\b', '\t', '\n', '\f', '\r':
+		return 2
+	case '<', '>', '&', 0x2028, 0x2029, utf8.RuneError:
+		return 6
+	}
+	if r < ' ' {
+		return 6
+	}
+	return utf8.RuneLen(r)
 }
 
 // clipRunes is s cut to its first n runes.

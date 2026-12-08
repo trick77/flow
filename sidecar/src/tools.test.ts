@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { fixtureLines } from "./testing/schema.js";
+import {
+  fixtureLines,
+  fixtureText,
+  type FixtureText,
+} from "./testing/schema.js";
 import { subagentFields } from "./tools.js";
 
 interface Case {
   case: string;
-  // A text and how often it stands.
-  in: [string, number];
-  out: [string, number];
+  in: FixtureText;
+  out: FixtureText;
 }
 
 // One fixture for both adapters: the Go rule
@@ -20,9 +23,9 @@ describe("shared agent type fixture", () => {
   });
 
   it.each(cases)("$case", (c) => {
-    const type = c.in[0].repeat(c.in[1]);
+    const type = fixtureText(c.in);
     expect(subagentFields("Agent", { subagent_type: type }).agentType).toBe(
-      c.out[0].repeat(c.out[1]),
+      fixtureText(c.out),
     );
   });
 });

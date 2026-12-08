@@ -7,7 +7,11 @@ import {
   cutThinking,
   THINKING_CAP,
 } from "./limits.js";
-import { fixtureLines } from "./testing/schema.js";
+import {
+  fixtureLines,
+  fixtureText,
+  type FixtureText,
+} from "./testing/schema.js";
 import { displayPath } from "./tools.js";
 import {
   compactNotification,
@@ -38,9 +42,9 @@ interface Case {
 // One fixture for both adapters: the Go rules (backend/internal/adapterkit/limits.go, tasks.go) read the same lines.
 const cases = fixtureLines<Case>("limits.jsonl");
 
-// joined is a long text as the fixture writes it: pieces, each with the number of times it stands.
+// joined is a field of pieces, read.
 function joined(pieces: unknown): string {
-  return (pieces as [string, number][]).map(([s, n]) => s.repeat(n)).join("");
+  return fixtureText(pieces as FixtureText);
 }
 
 describe("shared limit fixtures", () => {
@@ -126,5 +130,22 @@ describe("shared limit fixtures", () => {
       expect(compactNotification(message).summary, c.case).toBe(want);
       expect(compactUpdated(message).patch, c.case).toEqual({ error: want });
     }
+  });
+});
+
+// Not in the shared fixture: Go's JSON decoder reads a lone surrogate as U+FFFD.
+describe("task texts with a lone surrogate", () => {
+  const lone = String.fromCharCode(0xd83d);
+  const clipped = (description: string) =>
+    compactStarted({ description } as never).description;
+
+  it("count it as one character", () => {
+    expect(clipped("a".repeat(499) + lone)).toBe("a".repeat(499) + lone);
+    expect(clipped("a".repeat(500) + lone)).toBe("a".repeat(500));
+  });
+
+  it("count its escape in a summary's size", () => {
+    const m = { summary: lone.repeat(4000) } as never;
+    expect(compactNotification(m).summary).toBe(lone.repeat(2000));
   });
 });

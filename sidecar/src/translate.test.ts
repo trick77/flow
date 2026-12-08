@@ -1156,9 +1156,13 @@ describe("subagents", () => {
     });
   });
 
-  it("keeps task texts of four-byte characters below the size cap", () => {
+  it.each([
+    ["four-byte characters", "😀"],
+    ["control characters", String.fromCharCode(1)],
+    ["lone surrogates", String.fromCharCode(0xd83d)],
+  ])("keeps task texts of %s below the size cap", (_name, ch) => {
     const tr = translator();
-    const long = "😀".repeat(5000);
+    const long = ch.repeat(5000);
     const ids = { task_id: "t1", run_id: "r1", uuid: U, session_id: SID };
     for (const m of [
       {
