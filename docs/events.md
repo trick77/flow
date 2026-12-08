@@ -1,6 +1,8 @@
 # Event model
 
-Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI. The UI knows nothing else.
+Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI. Of an agent the UI knows
+these events and what the catalog declares (`GET /api/agents`: models, capabilities, …); what it decides by provider
+name instead is listed under "Pass-through".
 
 ## Source and bindings
 
@@ -82,8 +84,10 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   reopened, and `truncated` set. A subagent's thinking is not logged.
 - The UI renders `provider.passthrough` as a plain generic row (name, collapsible raw content) and an unknown tool
   as a tool row with its name, input and result. Proper rendering follows when the kind is mapped.
-- Exceptions, decided by name in the UI's fold (the events stay in the log and the metering): Claude's
-  `command_lifecycle`, `rate_limit_event` (a passing check; refusals and warnings are notices) and the user message
+- Outside the timeline's fold the UI goes by provider name for the agent's name and mark, and for a new session's
+  Claude sign-in choice and what an unavailable model lacks (Claude a sign-in, OpenCode a key).
+- Exceptions to the generic row, decided by provider and message name in the UI's fold (the events stay in the log
+  and the metering): Claude's `command_lifecycle`, `rate_limit_event` (a passing check; refusals and warnings are notices) and the user message
   that is only the interrupt marker (`[Request interrupted by user…]`) get no row; `system/thinking_tokens` becomes
   one "Thinking" indicator, on its own, while it is the running turn's latest activity. Seen as rows
   in a real session they were noise, one per message. Logs written before the typed `task.*` kinds (Background
@@ -104,8 +108,9 @@ Flow's provider-neutral contract between agent adapters, flowd, Flow and the UI.
   `task_id`, an unknown `status`, a `task_updated` without `patch`, a patch or an end of a task the table does not
   hold. A message the table reads but that changes nothing (an older run's late report, a repeated start, a patch
   with nothing new) is dropped: not logged. Every other name, any `user` message with more content, and of the task
-  messages a truncated `raw`, one without `task_id` (a job report without `id`), an unknown `status`, an unreadable
-  `patch`, and a `task_updated` for a task the log never started keep the generic row.
+  messages a truncated `raw` (a `task_progress` with one gets no row: the next report or the end says more), one
+  without `task_id` (a job report without `id`), an unknown `status`, an unreadable `patch`, and a `task_updated` or
+  `task_progress` for a task the log never started keep the generic row.
 - Every pass-through is counted in Flow's metering ledger (`internal/metering`, counter `passthrough`, class = name),
   so a new provider capability shows up in the numbers before anyone maps it. A task message the adapter turns into
   `task.*` is no pass-through and is not counted there.
