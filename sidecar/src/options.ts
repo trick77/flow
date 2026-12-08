@@ -91,9 +91,9 @@ export interface StartSpec {
 
 // StartAgent is one subagent definition; effort is never default (the SDK
 // takes low|medium|high|xhigh|max). planGate and efforts are Flow's own and
-// never reach the SDK: planGate holds ExitPlanMode back until a call of this
-// subagent finished (Session.planGate), efforts are the efforts a call may
-// choose over the definition's (subagentHook).
+// never reach the SDK: ExitPlanMode is held back until a call of every
+// planGate subagent finished in the turn (Session.requiredGates), efforts are
+// the efforts a call may choose over the definition's (subagentHook).
 export interface StartAgent {
   description: string;
   prompt: string;
@@ -318,10 +318,15 @@ const FORK_REFUSED =
   "A fork runs on this session's model and effort, which this session's role does not allow. Use a named subagent instead.";
 
 // PLAN_UNREVIEWED is the reason the model reads when ExitPlanMode is refused
-// because no call of the plan gate's subagent finished yet.
-export function PLAN_UNREVIEWED(name: string): string {
-  return `Have the plan challenged first: call the \`${name}\` subagent with the whole plan, work its objections in, then call ExitPlanMode again.`;
+// because no call of these subagents of the plan gate finished yet.
+export function PLAN_UNREVIEWED(names: string[]): string {
+  return `ExitPlanMode is refused until these subagents ran in this turn: ${names.map((n) => `\`${n}\``).join(", ")}. Call them, then call ExitPlanMode again.`;
 }
+
+// PLAN_FROM_SUBAGENT is the reason a subagent reads when its ExitPlanMode is
+// refused: in a session with a plan gate it would go around the gate.
+export const PLAN_FROM_SUBAGENT =
+  "Only the main thread proposes a plan in this session. Return your plan as your answer.";
 
 // subagentHook rewrites every subagent call's input. First, it sets the call
 // to the foreground of its turn. In this SDK version a subagent call without

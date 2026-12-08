@@ -32,6 +32,7 @@ import type {
 } from "./contract/events.gen.js";
 import {
   buildOptions,
+  PLAN_FROM_SUBAGENT,
   PLAN_UNREVIEWED,
   type StartAgent,
   type StartSpec,
@@ -286,14 +287,15 @@ export class Session {
   private lostAgents: ReadonlySet<string> = new Set();
   private readonly agentsReported = new Set<string>();
   // The plan gate: planGates are the subagents the start defines with
-  // planGate, planReviews the running calls of one, planReviewed whether one
-  // completed. Both hold for one turn, until the owner approves a plan or
-  // their message joins it. heldPlans are the plans not decided yet, with the
-  // timer of their tool row (see planDue); refusedPlans the calls the gate
-  // refused whose result is still to come.
+  // planGate, planReviews the running calls of one (call id to subagent),
+  // planReviewed the subagents that completed a call. Both hold for one turn,
+  // until the owner answers a main-thread plan, approved or rejected, or their
+  // message joins it. heldPlans are the plans not decided yet, with the timer
+  // of their tool row (see planDue); refusedPlans the calls the gate refused
+  // whose result is still to come.
   private readonly planGates: string[];
-  private readonly planReviews = new Set<string>();
-  private planReviewed = false;
+  private readonly planReviews = new Map<string, string>();
+  private readonly planReviewed = new Set<string>();
   private readonly heldPlans = new Map<
     Pending,
     ReturnType<typeof setTimeout>
@@ -382,9 +384,9 @@ export class Session {
         return;
       case "plan.reply":
         this.settle(c.id, "plan", c.data.requestId, (req, p) => {
-          if (c.data.decision === "approved") {
-            if (p.main) this.forgetReviews();
-            if (c.data.mode !== undefined) this.mode = c.data.mode;
+          if (p.main) this.forgetReviews();
+          if (c.data.decision === "approved" && c.data.mode !== undefined) {
+            this.mode = c.data.mode;
           }
           return planResult(req, c.data);
         });
@@ -446,6 +448,8 @@ export class Session {
     };
     // A schedule's command no turn took yet is not this turn's cause.
     this.trigger = undefined;
+    // Nor do reviews that ran with no turn open count in it.
+    this.forgetReviews();
     this.deliver(this.turn, cmd, messageId, uuid, text, attachments, false);
   }
 
@@ -559,6 +563,8 @@ export class Session {
   private ensureQuery(): void {
     if (this.q !== undefined) return;
     this.refusedPlans.clear();
+    this.startedTools.clear();
+    this.forgetReviews();
     const input = new Channel<SDKUserMessage>();
     const canUseTool: CanUseTool = (toolName, toolInput, opts) =>
       this.canUseTool(toolName, toolInput, opts);
@@ -604,6 +610,11 @@ export class Session {
     if (this.q === q) {
       this.q = undefined;
       this.input = undefined;
+      // Its requests first: forgetting the reviews must not decide a plan
+      // nobody waits for any more.
+      this.cancelRequests(CANCELLED);
+      this.startedTools.clear();
+      this.forgetReviews();
       // The background tasks went with the process. One that reported its
       // own end already has it, and an ambient one shows no run to end.
       for (const task of this.background) {
@@ -783,6 +794,7 @@ export class Session {
         denied: new Set(),
         provider: true,
       };
+      this.forgetReviews();
       // A schedule that fired the command names the turn's cause.
       const data: TurnStarted = { origin: "provider" };
       const t = this.trigger;
@@ -799,6 +811,7 @@ export class Session {
     } catch (err) {
       // A message the mapping chokes on is shown as is; the turn goes on.
       this.deps.log(`translating ${messageName(m)} failed: ${errorText(err)}`);
+      this.dropReviews(m);
       t = {
         drafts: [
           notice("sidecar_translate_failed", "warning", {
@@ -1340,12 +1353,18 @@ export class Session {
         return;
       }
       signal.addEventListener("abort", () => this.aborted(p), { once: true });
-      // A plan no gate subagent challenged never reaches the owner. A call
-      // with an agentID comes from a subagent: the gate is the main thread's.
-      // This callback may overtake the message stream, the review's result in
+      // With a plan gate a subagent proposes no plan: it would go around the
+      // gate, and its approval would set the session's mode.
+      if (p.kind === "plan" && !p.main && this.requiredGates().length > 0) {
+        this.refusedPlans.add(opts.toolUseID);
+        p.resolve({ behavior: "deny", message: PLAN_FROM_SUBAGENT });
+        return;
+      }
+      // A plan the gate's subagents did not all work on never reaches the
+      // owner. This callback may overtake the message stream, the review's result in
       // it included. The plan's own tool call comes after that result there,
       // so the gate decides once that call's row is out (planDue).
-      if (p.kind === "plan" && p.main && this.planGate() !== undefined) {
+      if (p.kind === "plan" && p.main && this.requiredGates().length > 0) {
         const timer = setTimeout(() => {
           p.rowLate = true;
           this.decidePlans();
@@ -1359,12 +1378,12 @@ export class Session {
     });
   }
 
-  // planGate is the subagent that must challenge a plan before the owner sees
-  // it; none when the start defines none, every one is lost, or the start
-  // check has not told yet whether the query has them.
-  private planGate(): string | undefined {
-    if (!this.agentsChecked) return undefined;
-    return this.planGates.find((name) => !this.lostAgents.has(name));
+  // requiredGates are the subagents that must each complete a call before the
+  // owner sees a plan; none when the start defines none, every one is lost,
+  // or the start check has not told yet whether the query has them.
+  private requiredGates(): string[] {
+    if (!this.agentsChecked) return [];
+    return this.planGates.filter((name) => !this.lostAgents.has(name));
   }
 
   // planDue: a held plan can be decided. Its row is out, or late, and no
@@ -1388,10 +1407,12 @@ export class Session {
     for (const p of [...this.heldPlans.keys()]) {
       if (!this.planDue(p)) continue;
       this.unholdPlan(p);
-      const gate = this.planGate();
-      if (gate !== undefined && !this.planReviewed) {
+      const missing = this.requiredGates().filter(
+        (name) => !this.planReviewed.has(name),
+      );
+      if (missing.length > 0) {
         this.refusedPlans.add(p.req.toolUseID);
-        p.resolve({ behavior: "deny", message: PLAN_UNREVIEWED(gate) });
+        p.resolve({ behavior: "deny", message: PLAN_UNREVIEWED(missing) });
         continue;
       }
       this.queue.push(p);
@@ -1404,11 +1425,31 @@ export class Session {
     this.heldPlans.delete(p);
   }
 
-  // forgetReviews: the next plan needs a review of its own; one still running
-  // does not count, so no held plan waits for it.
+  // forgetReviews: the next plan, a rejected one's revision too, needs reviews
+  // of its own; one still running does not count, so no held plan waits for
+  // it.
   private forgetReviews(): void {
-    this.planReviewed = false;
+    this.planReviewed.clear();
     this.planReviews.clear();
+    this.decidePlans();
+  }
+
+  // dropReviews ends, uncounted, the running reviews whose results the message
+  // m carries, which could not be translated: no tool.finished will end them.
+  // All of them when its content cannot be read.
+  private dropReviews(m: SDKMessage): void {
+    if (m.type !== "user") return; // tool results come in no other message
+    const content = (m as { message?: { content?: unknown } | null }).message
+      ?.content;
+    if (Array.isArray(content)) {
+      for (const b of content as (Record<string, unknown> | null)[]) {
+        if (b?.type === "tool_result") {
+          this.planReviews.delete(String(b.tool_use_id));
+        }
+      }
+    } else if (typeof content !== "string") {
+      this.planReviews.clear();
+    }
     this.decidePlans();
   }
 
@@ -1424,16 +1465,18 @@ export class Session {
         this.planGates.includes(agentType) &&
         !this.lostAgents.has(agentType)
       ) {
-        this.planReviews.add(toolId);
+        this.planReviews.set(toolId, agentType);
       }
     } else if (d.kind === "tool.finished") {
       const data = d.data as ToolFinished;
+      const name = this.planReviews.get(data.toolId);
+      this.planReviews.delete(data.toolId);
       if (
-        this.planReviews.delete(data.toolId) &&
+        name !== undefined &&
         data.status === "ok" &&
         completedCall(m, data.toolId)
       ) {
-        this.planReviewed = true;
+        this.planReviewed.add(name);
       }
       // Not through the turn's denied calls: Claude Code can work with no
       // turn open here (its turn ended, its next one not announced yet).
