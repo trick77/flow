@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -16,6 +17,9 @@ import (
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/sessions"
 )
+
+// maxTail is the most turns the tail parameter may ask for.
+const maxTail = 1000
 
 // Ledger is the read side of the usage ledger this area needs.
 type Ledger interface {
@@ -51,8 +55,9 @@ type answer struct {
 
 // GetSessionUsage implements httpapi.Usage.
 func (a *API) GetSessionUsage(w http.ResponseWriter, r *http.Request) {
-	withTurns := false
-	if q := r.URL.Query(); q.Has("turns") {
+	withTurns, tail := false, 0
+	q := r.URL.Query()
+	if q.Has("turns") {
 		switch q.Get("turns") {
 		case "true":
 			withTurns = true
@@ -62,11 +67,19 @@ func (a *API) GetSessionUsage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if q.Has("tail") {
+		n, err := strconv.Atoi(q.Get("tail"))
+		if err != nil || n < 1 || n > maxTail || !withTurns {
+			httpapi.WriteError(w, apitypes.Invalid("tail"))
+			return
+		}
+		tail = n
+	}
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
-	out, err := a.usage(r.Context(), se, withTurns)
+	out, err := a.usage(r.Context(), se, withTurns, tail)
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
@@ -74,7 +87,8 @@ func (a *API) GetSessionUsage(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
-func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool) (answer, error) {
+// usage lists the turns only withTurns, the last tail of them (0: all); everything else covers all turns.
+func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, tail int) (answer, error) {
 	var none answer
 	turns, err := a.Ledger.Turns(ctx, se.ID)
 	if err != nil {
@@ -108,7 +122,11 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool) (a
 		Started:        started,
 	}}
 	if withTurns {
-		ans.Turns = turnList(turns, models, subagents)
+		listed := turns
+		if tail > 0 {
+			listed = turns[max(0, len(turns)-tail):]
+		}
+		ans.Turns = turnList(listed, models, subagents)
 	}
 	return ans, nil
 }

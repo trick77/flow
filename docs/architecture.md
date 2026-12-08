@@ -1425,7 +1425,8 @@ one where only some do keeps its cost as a lower bound, one without any model ro
 not add up to the turn's. A turn's tokens are, per kind, the larger of its per-model rows' sum and its own figure: a
 Claude turn's own usage leaves subagents out, and the rows can be incomplete. The figure is approximate: a turn
 without per-model rows counts without its subagents, and after a turn that ended without model usage the next turn's
-rows count that turn's main-loop tokens again. The per-turn list comes only on request (`?turns=true`).
+rows count that turn's main-loop tokens again. The per-turn list comes only on request (`?turns=true`). `tail=N` cuts
+it to the last N turns; the totals stay the session's.
 
 ## Owner operations on projects and the profile
 

@@ -356,7 +356,7 @@
       "get": {
         "tags": ["usage"], "operationId": "getSessionUsage", "x-flow-area": "usage", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Read the session's usage", "description": "Read from the usage ledger, not from the session's log, so it answers for a stopped sandbox, an archived session and a dropped log. A turn counts once it has ended. An absent cost means the provider reported none, never zero. The sessions it started are listed apart and are not part of totals.",
-        "parameters": [{ "name": "turns", "in": "query", "required": false, "description": "Include the per-turn list.", "schema": { "type": "boolean" } }],
+        "parameters": [{ "name": "turns", "in": "query", "required": false, "description": "Include the per-turn list.", "schema": { "type": "boolean" } }, { "name": "tail", "in": "query", "required": false, "description": "With turns=true: only the last this many ended turns (at most 1000), in seq order; totals stay the session's. invalid_request without turns=true, below 1, above 1000 or not a number.", "schema": { "type": "integer" } }],
         "responses": { "200": { "description": "The usage.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionUsage" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
