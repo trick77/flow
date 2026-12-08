@@ -1418,6 +1418,12 @@ without an entry. Rejected: a step before a sandbox stop or rebuild that
 recaps open sessions first. The logs survive a rebuild and the next pass catches up; it would only have covered the
 minutes of the rebuild.
 
+**Session usage.** `GET /api/sessions/{id}/usage` reads the usage ledger per session, never the log, so it needs no
+sandbox; the sessions it started are found by the rows' `parent_session_id`, so a deleted one still counts. An absent
+cost means the provider reported none, not zero; an OpenCode turn whose models all lack a cost counts as not reported,
+one where only some do keeps its cost as a lower bound, one without any model row keeps its 0. Per-model rows need not add up to the turn's total. The per-turn list comes only
+on request (`?turns=true`).
+
 ## Owner operations on projects and the profile
 
 - **Project delete** (`DELETE /api/projects/{id}`). Refused with `project_has_sessions` while a session of the project

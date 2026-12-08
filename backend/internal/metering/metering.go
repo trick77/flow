@@ -1,6 +1,6 @@
 // Package metering is Flow's usage ledger (owner: metering area, docs/ownership.md): append-only rows in Flow's
 // database, collected from the first real session so usage can be charted later without the sandbox logs, which
-// can be deleted. Nothing reads them yet: no pages, charts or exports.
+// can be deleted. The usage area reads them for one session (internal/usage).
 //
 // Two ways in. Recorder.Observe takes every event the session follower reads and writes turn starts and turns,
 // status transitions, owner waits, permission requests and decisions, file-change counts, subagent calls, the

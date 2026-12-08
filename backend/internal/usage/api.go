@@ -1,0 +1,333 @@
+// Package usage answers what a session used, from the usage ledger internal/metering writes: httpapi.Usage. It only
+// reads, and never the session's log, so a stopped sandbox or a dropped log changes nothing. Owner: usage area
+// (docs/ownership.md).
+package usage
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/metering"
+	"github.com/trick77/flow/internal/sessions"
+)
+
+// Ledger is the read side of the usage ledger this area needs.
+type Ledger interface {
+	// Turns are the session's ended turns, in seq order.
+	Turns(ctx context.Context, sessionID string) ([]metering.Turn, error)
+	// TurnModels are the models of the session's turns, by seq and model.
+	TurnModels(ctx context.Context, sessionID string) ([]metering.TurnModel, error)
+	// Subagents are the session's finished subagent calls, in seq order.
+	Subagents(ctx context.Context, sessionID string) ([]metering.Subagent, error)
+	// Helpers adds up the backend's own model calls for the session: in is the prompts with their cache, cost is nil
+	// when none is known.
+	Helpers(ctx context.Context, sessionID string) (calls int, in, out int64, cost *float64, err error)
+	// StartedTurns are the ended turns of the sessions parentID started, by session and seq.
+	StartedTurns(ctx context.Context, parentID string) ([]metering.Turn, error)
+	// StartedTurnModels are the models of those turns, by session, seq and model.
+	StartedTurnModels(ctx context.Context, parentID string) ([]metering.TurnModel, error)
+}
+
+// API implements httpapi.Usage.
+type API struct {
+	Sessions *sessions.Service
+	Ledger   Ledger
+}
+
+var _ httpapi.Usage = (*API)(nil)
+
+// answer is SessionUsage whose turns, when asked for, are there even when empty: the generated field's omitempty
+// would drop them.
+type answer struct {
+	apitypes.SessionUsage
+	Turns []apitypes.UsageTurn `json:"turns,omitzero"`
+}
+
+// GetSessionUsage implements httpapi.Usage.
+func (a *API) GetSessionUsage(w http.ResponseWriter, r *http.Request) {
+	withTurns := false
+	if q := r.URL.Query(); q.Has("turns") {
+		switch q.Get("turns") {
+		case "true":
+			withTurns = true
+		case "false":
+		default:
+			httpapi.WriteError(w, apitypes.Invalid("turns"))
+			return
+		}
+	}
+	se, ok := a.Sessions.FromRequest(w, r)
+	if !ok {
+		return
+	}
+	out, err := a.usage(r.Context(), se, withTurns)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool) (answer, error) {
+	var none answer
+	turns, err := a.Ledger.Turns(ctx, se.ID)
+	if err != nil {
+		return none, err
+	}
+	models, err := a.Ledger.TurnModels(ctx, se.ID)
+	if err != nil {
+		return none, err
+	}
+	partial := dropUnpriced(turns, models)
+	subagents, err := a.Ledger.Subagents(ctx, se.ID)
+	if err != nil {
+		return none, err
+	}
+	calls, in, out, cost, err := a.Ledger.Helpers(ctx, se.ID)
+	if err != nil {
+		return none, err
+	}
+	started, err := a.started(ctx, se.ID)
+	if err != nil {
+		return none, err
+	}
+	ans := answer{SessionUsage: apitypes.SessionUsage{
+		SessionID: se.ID, Provider: se.Provider,
+		CredentialMode: metering.CredentialMode(metering.Session{Provider: se.Provider, ClaudeAuth: se.ClaudeAuth}),
+		Composition:    se.Composition,
+		Totals:         totals(turns, partial),
+		Models:         byModel(models),
+		Subagents:      byAgentType(subagents),
+		Helpers:        apitypes.UsageHelpers{Calls: calls, InputTokens: in, OutputTokens: out, CostUSD: cost},
+		Started:        started,
+	}}
+	if withTurns {
+		ans.Turns = turnList(turns, models, subagents)
+	}
+	return ans, nil
+}
+
+// turnKey names a turn across sessions.
+type turnKey struct {
+	session string
+	seq     int64
+}
+
+// dropUnpriced takes the cost off the turns whose provider knew none: OpenCode ends such a turn with a cost of 0 and
+// leaves the models' costs out (docs/events.md). A turn without a model did no work: its 0 is real. It returns the
+// OpenCode turns only some of whose models have a cost: theirs is a lower bound.
+func dropUnpriced(turns []metering.Turn, models []metering.TurnModel) (partial map[turnKey]bool) {
+	priced, unpriced := map[turnKey]bool{}, map[turnKey]bool{}
+	for _, m := range models {
+		k := turnKey{m.SessionID, m.Seq}
+		if m.CostUSD != nil {
+			priced[k] = true
+		} else {
+			unpriced[k] = true
+		}
+	}
+	partial = map[turnKey]bool{}
+	for i := range turns {
+		t := &turns[i]
+		k := turnKey{t.SessionID, t.Seq}
+		if t.Provider != "opencode" || !unpriced[k] {
+			continue
+		}
+		if priced[k] {
+			partial[k] = true
+		} else if t.CostUSD != nil && *t.CostUSD == 0 {
+			t.CostUSD = nil
+		}
+	}
+	return partial
+}
+
+// started lists the sessions parentID started as the ledger knows them: one whose row is gone still counts.
+func (a *API) started(ctx context.Context, parentID string) ([]apitypes.UsageStarted, error) {
+	turns, err := a.Ledger.StartedTurns(ctx, parentID)
+	if err != nil {
+		return nil, err
+	}
+	models, err := a.Ledger.StartedTurnModels(ctx, parentID)
+	if err != nil {
+		return nil, err
+	}
+	partial := dropUnpriced(turns, models)
+	turnsOf, modelsOf := map[string][]metering.Turn{}, map[string][]metering.TurnModel{}
+	for _, t := range turns {
+		turnsOf[t.SessionID] = append(turnsOf[t.SessionID], t)
+	}
+	for _, m := range models {
+		modelsOf[m.SessionID] = append(modelsOf[m.SessionID], m)
+	}
+	out := []apitypes.UsageStarted{}
+	first := map[string]time.Time{}
+	for id, own := range turnsOf {
+		newest := own[len(own)-1]
+		u := apitypes.UsageStarted{SessionID: id, Provider: newest.Provider, CredentialMode: newest.CredentialMode,
+			Totals: totals(own, partial), Models: byModel(modelsOf[id])}
+		se, err := a.Sessions.Store.Get(ctx, id)
+		switch {
+		case err == nil:
+			u.Title, u.Model, u.Archived = se.Title, se.Model, se.ArchivedAt != nil
+			if se.WorksIn != nil {
+				u.WorksIn = *se.WorksIn
+			}
+		case !errors.Is(err, sessions.ErrNotFound):
+			return nil, err
+		}
+		first[id] = own[0].StartedAt
+		out = append(out, u)
+	}
+	slices.SortFunc(out, func(x, y apitypes.UsageStarted) int {
+		return cmp.Or(first[x.SessionID].Compare(first[y.SessionID]), cmp.Compare(x.SessionID, y.SessionID))
+	})
+	return out, nil
+}
+
+// totals adds the turns up; partial are the ones whose cost was reported only in part.
+func totals(turns []metering.Turn, partial map[turnKey]bool) apitypes.UsageTotals {
+	out := apitypes.UsageTotals{Turns: len(turns)}
+	for _, t := range turns {
+		if t.CostUSD == nil || partial[turnKey{t.SessionID, t.Seq}] {
+			out.UnreportedTurns++
+		}
+		out.DurationMs += t.DurationMs
+		addTokens(&out.Usage, turnTokens(t))
+		out.CostUSD = addCost(out.CostUSD, t.CostUSD)
+		out.APIEquivalentUSD = addCost(out.APIEquivalentUSD, t.APIEquivalentUSD)
+	}
+	return out
+}
+
+// byModel groups the rows by provider and model, highest cost first, those without a cost last.
+func byModel(rows []metering.TurnModel) []apitypes.UsageModel {
+	out := []apitypes.UsageModel{}
+	for _, m := range rows {
+		i := slices.IndexFunc(out, func(u apitypes.UsageModel) bool {
+			return u.Provider == m.Provider && u.Model == m.Model
+		})
+		if i < 0 {
+			i = len(out)
+			out = append(out, apitypes.UsageModel{Provider: m.Provider, Model: m.Model})
+		}
+		u := &out[i]
+		u.Turns++
+		addTokens(&u.Usage, modelTokens(m))
+		u.CostUSD = addCost(u.CostUSD, m.CostUSD)
+		u.APIEquivalentUSD = addCost(u.APIEquivalentUSD, m.APIEquivalentUSD)
+	}
+	slices.SortFunc(out, func(x, y apitypes.UsageModel) int {
+		return cmp.Or(costDescending(x.CostUSD, y.CostUSD), cmp.Compare(x.Model, y.Model),
+			cmp.Compare(x.Provider, y.Provider))
+	})
+	return out
+}
+
+func costDescending(x, y *float64) int {
+	switch {
+	case x == nil && y == nil:
+		return 0
+	case x == nil:
+		return 1
+	case y == nil:
+		return -1
+	}
+	return cmp.Compare(*y, *x)
+}
+
+func byAgentType(rows []metering.Subagent) []apitypes.UsageSubagentType {
+	out := []apitypes.UsageSubagentType{}
+	type key struct{ agentType, turn string }
+	seen := map[key]bool{}
+	for _, x := range rows {
+		i := slices.IndexFunc(out, func(u apitypes.UsageSubagentType) bool { return u.AgentType == x.AgentType })
+		if i < 0 {
+			i = len(out)
+			out = append(out, apitypes.UsageSubagentType{AgentType: x.AgentType})
+		}
+		u := &out[i]
+		u.Calls++
+		u.DurationMs += x.DurationMs
+		if k := (key{x.AgentType, x.Turn}); x.Turn != "" && !seen[k] {
+			seen[k] = true
+			u.Turns++
+		}
+	}
+	slices.SortFunc(out, func(x, y apitypes.UsageSubagentType) int { return cmp.Compare(x.AgentType, y.AgentType) })
+	return out
+}
+
+// turnList gives each turn its model rows, by seq (both come from its turn.ended), and its subagent calls, by turn
+// id (a call's seq is its own tool.finished); a call without one belongs to none.
+func turnList(turns []metering.Turn, models []metering.TurnModel, subagents []metering.Subagent) []apitypes.UsageTurn {
+	modelsOf, subagentsOf := map[int64][]apitypes.UsageTurnModel{}, map[string][]apitypes.UsageSubagent{}
+	for _, m := range models {
+		modelsOf[m.Seq] = append(modelsOf[m.Seq], apitypes.UsageTurnModel{Model: m.Model, Usage: modelTokens(m),
+			CostUSD: m.CostUSD, APIEquivalentUSD: m.APIEquivalentUSD})
+	}
+	for _, x := range subagents {
+		if x.Turn == "" {
+			continue
+		}
+		subagentsOf[x.Turn] = append(subagentsOf[x.Turn], apitypes.UsageSubagent{ToolID: x.ToolID,
+			AgentType: x.AgentType, Background: x.Background, StartedAt: x.StartedAt, DurationMs: x.DurationMs,
+			Status: x.Status})
+	}
+	out := []apitypes.UsageTurn{}
+	for _, t := range turns {
+		u := apitypes.UsageTurn{Seq: t.Seq, Turn: t.Turn, StartedAt: t.StartedAt, EndedAt: t.EndedAt,
+			DurationMs: t.DurationMs, Outcome: t.Outcome, ErrorCode: t.ErrorCode, Provider: t.Provider, Model: t.Model,
+			Effort: t.Effort, CredentialMode: t.CredentialMode, Usage: turnTokens(t), CostUSD: t.CostUSD,
+			APIEquivalentUSD: t.APIEquivalentUSD, Models: modelsOf[t.Seq], Subagents: subagentsOf[t.Turn]}
+		if t.ContextTokens != nil {
+			u.Context = &apitypes.UsageContext{Tokens: *t.ContextTokens}
+			if t.ContextLimit != nil {
+				u.Context.Limit = *t.ContextLimit
+			}
+		}
+		if u.Models == nil {
+			u.Models = []apitypes.UsageTurnModel{}
+		}
+		if u.Subagents == nil {
+			u.Subagents = []apitypes.UsageSubagent{}
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+func turnTokens(t metering.Turn) apitypes.TokenUsage {
+	return apitypes.TokenUsage{InputTokens: t.InputTokens, OutputTokens: t.OutputTokens,
+		CacheReadTokens: t.CacheReadTokens, CacheWriteTokens: t.CacheWriteTokens}
+}
+
+func modelTokens(m metering.TurnModel) apitypes.TokenUsage {
+	return apitypes.TokenUsage{InputTokens: m.InputTokens, OutputTokens: m.OutputTokens,
+		CacheReadTokens: m.CacheReadTokens, CacheWriteTokens: m.CacheWriteTokens}
+}
+
+func addTokens(sum *apitypes.TokenUsage, u apitypes.TokenUsage) {
+	sum.InputTokens += u.InputTokens
+	sum.OutputTokens += u.OutputTokens
+	sum.CacheReadTokens += u.CacheReadTokens
+	sum.CacheWriteTokens += u.CacheWriteTokens
+}
+
+// addCost is sum plus c; nil (not reported) adds nothing and stays nil while nothing is reported.
+func addCost(sum, c *float64) *float64 {
+	if c == nil {
+		return sum
+	}
+	total := *c
+	if sum != nil {
+		total += *sum
+	}
+	return &total
+}

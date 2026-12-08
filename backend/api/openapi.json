@@ -15,6 +15,7 @@
     { "name": "sandboxes", "description": "The one sandbox all projects run in." },
     { "name": "sessions", "description": "Sessions, their worktrees and the agent catalog." },
     { "name": "timeline", "description": "Event streams, messages, commands and replies to requests." },
+    { "name": "usage", "description": "What a session used: turns, tokens and cost from the usage ledger." },
     { "name": "review", "description": "Diffs per repository and the pull-request set." },
     { "name": "terminals", "description": "Terminals in a sandbox, over WebSocket." },
     { "name": "previews", "description": "Preview hosts for dev servers in a sandbox." },
@@ -348,6 +349,15 @@
           { "name": "limit", "in": "query", "required": false, "description": "At most this many, default 500, 1 to 1000.", "schema": { "type": "integer" } }
         ],
         "responses": { "200": { "description": "The page.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EventPage" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/sessions/{sessionId}/usage": {
+      "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
+      "get": {
+        "tags": ["usage"], "operationId": "getSessionUsage", "x-flow-area": "usage", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Read the session's usage", "description": "Read from the usage ledger, not from the session's log, so it answers for a stopped sandbox, an archived session and a dropped log. A turn counts once it has ended. An absent cost means the provider reported none, never zero. The sessions it started are listed apart and are not part of totals.",
+        "parameters": [{ "name": "turns", "in": "query", "required": false, "description": "Include the per-turn list.", "schema": { "type": "boolean" } }],
+        "responses": { "200": { "description": "The usage.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionUsage" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/sessions/{sessionId}/messages": {
@@ -1297,6 +1307,133 @@
         "properties": {
           "events": { "type": "array", "items": {}, "description": "Flow events (contract/events.schema.json), in seq order." },
           "lastSeq": { "type": "integer", "format": "int64", "description": "The log's last seq now." }
+        }
+      },
+      "TokenUsage": {
+        "type": "object", "description": "Token counts.", "required": ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"],
+        "properties": {
+          "inputTokens": { "type": "integer", "format": "int64", "description": "Input tokens, cache reads excluded." },
+          "outputTokens": { "type": "integer", "format": "int64", "description": "Output tokens." },
+          "cacheReadTokens": { "type": "integer", "format": "int64", "description": "Input tokens read from the cache." },
+          "cacheWriteTokens": { "type": "integer", "format": "int64", "description": "Input tokens written to the cache." }
+        }
+      },
+      "UsageContext": {
+        "type": "object", "description": "The context window's fill as a turn ended.", "required": ["tokens"],
+        "properties": {
+          "tokens": { "type": "integer", "format": "int64", "description": "Tokens in the context window." },
+          "limit": { "type": "integer", "format": "int64", "description": "The limit tokens was measured against. Absent: the provider reported none." }
+        }
+      },
+      "UsageTurnModel": {
+        "type": "object", "description": "One model's share of a turn. The shares need not add up to the turn's own usage and cost.", "required": ["model", "usage"],
+        "properties": {
+          "model": { "type": "string", "description": "The model's id; OpenCode's as <providerID>/<modelID>." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The model's tokens in this turn." },
+          "costUsd": { "type": "number", "description": "The cost the provider reported for this model. Absent: none reported, not zero." },
+          "apiEquivalentUsd": { "type": "number", "description": "The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged = costUsd - apiEquivalentUsd." }
+        }
+      },
+      "UsageSubagent": {
+        "type": "object", "description": "One finished subagent call.", "required": ["toolId", "agentType", "background", "startedAt", "durationMs", "status"],
+        "properties": {
+          "toolId": { "type": "string", "description": "The tool call's id." },
+          "agentType": { "type": "string", "description": "The kind of subagent; empty when the provider named none." },
+          "background": { "type": "boolean", "description": "The call returned at once and its task ran on: durationMs and status are the launch's, not the task's." },
+          "startedAt": { "type": "string", "format": "date-time", "description": "When the call started." },
+          "durationMs": { "type": "integer", "format": "int64", "description": "How long the call took." },
+          "status": { "type": "string", "description": "The call's status: ok, error, denied or interrupted." }
+        }
+      },
+      "UsageTurn": {
+        "type": "object", "description": "One ended turn.", "required": ["seq", "turn", "startedAt", "endedAt", "durationMs", "outcome", "provider", "model", "effort", "credentialMode", "usage", "models", "subagents"],
+        "properties": {
+          "seq": { "type": "integer", "format": "int64", "description": "The seq of the turn's turn.ended event in the session's log." },
+          "turn": { "type": "string", "description": "The turn's id." },
+          "startedAt": { "type": "string", "format": "date-time", "description": "When the turn started." },
+          "endedAt": { "type": "string", "format": "date-time", "description": "When the turn ended." },
+          "durationMs": { "type": "integer", "format": "int64", "description": "How long the turn took." },
+          "outcome": { "type": "string", "description": "How the turn ended, as in turn.ended." },
+          "errorCode": { "type": "string", "description": "The error's code. Absent: none." },
+          "provider": { "type": "string", "description": "The provider the turn ran on." },
+          "model": { "type": "string", "description": "The turn's model, not the session's current one." },
+          "effort": { "type": "string", "description": "The effort asked for as the turn started." },
+          "credentialMode": { "type": "string", "description": "The credential the turn ran on: subscription_token, subscription_login, api_key or provider_key." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The turn's tokens." },
+          "costUsd": { "type": "number", "description": "The cost the provider reported for the turn. Absent: none reported, not zero." },
+          "apiEquivalentUsd": { "type": "number", "description": "The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged = costUsd - apiEquivalentUsd." },
+          "context": { "$ref": "#/components/schemas/UsageContext", "description": "The context window's fill as the turn ended. Absent: the provider reported none." },
+          "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTurnModel" }, "description": "The models that worked in the turn, by name." },
+          "subagents": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSubagent" }, "description": "The turn's subagent calls, in the order they finished." }
+        }
+      },
+      "UsageModel": {
+        "type": "object", "description": "One model's share of a session.", "required": ["provider", "model", "turns", "usage"],
+        "properties": {
+          "provider": { "type": "string", "description": "The provider the model ran on." },
+          "model": { "type": "string", "description": "The model's id; OpenCode's as <providerID>/<modelID>." },
+          "turns": { "type": "integer", "description": "Turns the model worked in." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The model's tokens." },
+          "costUsd": { "type": "number", "description": "The sum of the costs the provider reported for this model. Absent: none reported, not zero." },
+          "apiEquivalentUsd": { "type": "number", "description": "The part of costUsd that was not charged because its turns ran on a Claude subscription. Absent: none. Charged = costUsd - apiEquivalentUsd." }
+        }
+      },
+      "UsageSubagentType": {
+        "type": "object", "description": "A session's finished calls of one kind of subagent.", "required": ["agentType", "calls", "turns", "durationMs"],
+        "properties": {
+          "agentType": { "type": "string", "description": "The kind of subagent; empty when the provider named none." },
+          "calls": { "type": "integer", "description": "Finished calls, a running turn's included." },
+          "turns": { "type": "integer", "description": "Distinct turns with such a call." },
+          "durationMs": { "type": "integer", "format": "int64", "description": "The calls' durations added up; a background call counts its launch only." }
+        }
+      },
+      "UsageHelpers": {
+        "type": "object", "description": "The backend's own model calls for this session (titles, recaps, commit text); charged to the helper model's key; not part of totals.", "required": ["calls", "inputTokens", "outputTokens"],
+        "properties": {
+          "calls": { "type": "integer", "description": "Calls, failed ones included." },
+          "inputTokens": { "type": "integer", "format": "int64", "description": "The prompt tokens, cache included." },
+          "outputTokens": { "type": "integer", "format": "int64", "description": "Output tokens." },
+          "costUsd": { "type": "number", "description": "The sum of the calls' known costs. Absent: none known, not zero." }
+        }
+      },
+      "UsageTotals": {
+        "type": "object", "description": "A session's ended turns added up.", "required": ["turns", "unreportedTurns", "durationMs", "usage"],
+        "properties": {
+          "turns": { "type": "integer", "description": "Ended turns." },
+          "unreportedTurns": { "type": "integer", "description": "Turns whose cost the provider did not report, or reported only in part." },
+          "durationMs": { "type": "integer", "format": "int64", "description": "The turns' durations added up." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The turns' tokens." },
+          "costUsd": { "type": "number", "description": "The sum of the costs the provider reported. Absent: none reported, not zero." },
+          "apiEquivalentUsd": { "type": "number", "description": "The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged = costUsd - apiEquivalentUsd." }
+        }
+      },
+      "UsageStarted": {
+        "type": "object", "description": "A session this one started, with at least one ended turn.", "required": ["sessionId", "provider", "credentialMode", "archived", "totals", "models"],
+        "properties": {
+          "sessionId": { "type": "string", "description": "The started session's id." },
+          "title": { "type": "string", "description": "Its title. Absent: none, or the session is deleted." },
+          "provider": { "type": "string", "description": "The provider of its last ended turn." },
+          "model": { "type": "string", "description": "The session's model. Absent: the session is deleted." },
+          "credentialMode": { "type": "string", "description": "The credential of its last ended turn." },
+          "worksIn": { "type": "string", "description": "The id of the session whose worktrees it works in, set for a composition's implementer session. Absent: a session with its own worktrees, or a deleted one." },
+          "archived": { "type": "boolean", "description": "It is archived; false for a deleted one." },
+          "totals": { "$ref": "#/components/schemas/UsageTotals", "description": "Its own turns." },
+          "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Its models, highest cost first, those without one last." }
+        }
+      },
+      "SessionUsage": {
+        "type": "object", "description": "What a session used, from the usage ledger.", "required": ["sessionId", "provider", "credentialMode", "totals", "models", "subagents", "helpers", "started"],
+        "properties": {
+          "sessionId": { "type": "string", "description": "The session's id." },
+          "provider": { "type": "string", "description": "The session's provider." },
+          "credentialMode": { "type": "string", "description": "The session's current credential mode: provider_key for opencode, else its claudeAuth." },
+          "composition": { "type": "string", "description": "The id of the composition the session was created with. Absent: a standard session." },
+          "totals": { "$ref": "#/components/schemas/UsageTotals", "description": "The session's own turns; neither helpers nor started sessions." },
+          "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Highest cost first, those without one last. Need not add up to totals." },
+          "subagents": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSubagentType" }, "description": "The subagent calls by type." },
+          "helpers": { "$ref": "#/components/schemas/UsageHelpers", "description": "The backend's own model calls for the session." },
+          "started": { "type": "array", "items": { "$ref": "#/components/schemas/UsageStarted" }, "description": "The sessions it started, by their first turn's start." },
+          "turns": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTurn" }, "description": "The ended turns, in seq order. Present only when asked for with turns=true." }
         }
       },
       "MessageCreate": {

@@ -205,6 +205,10 @@ Go types:
 | `cache_write_tokens` | INTEGER | yes |  |  |
 | `reasoning_tokens` | INTEGER | yes |  |  |
 
+Indexes:
+
+- `metering_helper_calls_session` (`session_id`)
+
 Checks:
 
 - `CHECK (outcome IN ('ok', 'error'))`
@@ -387,6 +391,7 @@ Go types:
 
 Indexes:
 
+- `metering_turn_models_parent` (`parent_session_id`)
 - `metering_turn_models_time` (`ended_at`)
 - `sqlite_autoindex_metering_turn_models_2` (`session_id`, `seq`, `model`) unique
 
@@ -450,6 +455,7 @@ Go types:
 
 Indexes:
 
+- `metering_turns_parent` (`parent_session_id`)
 - `metering_turns_time` (`started_at`)
 - `sqlite_autoindex_metering_turns_2` (`session_id`, `seq`) unique
 

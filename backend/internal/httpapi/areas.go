@@ -88,6 +88,11 @@ type Timeline interface {
 	ReplyPlan(w http.ResponseWriter, r *http.Request)
 }
 
+// Usage is the usage area: what a session used, from the usage ledger.
+type Usage interface {
+	GetSessionUsage(w http.ResponseWriter, r *http.Request)
+}
+
 // Review is the review area: diffs and pull requests.
 type Review interface {
 	GetSessionDiff(w http.ResponseWriter, r *http.Request)
@@ -146,6 +151,7 @@ type Areas struct {
 	Sandboxes     Sandboxes
 	Sessions      Sessions
 	Timeline      Timeline
+	Usage         Usage
 	Review        Review
 	Terminals     Terminals
 	Previews      Previews
@@ -331,6 +337,9 @@ func (n NotImplemented) ReplyQuestion(w http.ResponseWriter, _ *http.Request) { 
 
 // ReplyPlan answers not_implemented.
 func (n NotImplemented) ReplyPlan(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetSessionUsage answers not_implemented.
+func (n NotImplemented) GetSessionUsage(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // GetSessionDiff answers not_implemented.
 func (n NotImplemented) GetSessionDiff(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
