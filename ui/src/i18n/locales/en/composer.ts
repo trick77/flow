@@ -238,15 +238,6 @@ export const composer = {
   // Between items on a line.
   usageSep: `${EN}·${EN}`,
   usageNotReported: "Not reported",
-  // Who paid.
-  usageCharged: "Charged",
-  usageNotChargedRow: "Not charged",
-  usageSubscription: "Claude subscription",
-  usageKeyClaude: "Claude API key",
-  usageKeyOpenCode: "OpenCode provider key",
-  usageNothingCharged:
-    "Nothing was charged. The Claude subscription covers it; this is what the work costs at API prices.",
-  usageAllCharged: "All of it was charged to the {{keys}}.",
   usageTurns_one: "{{n}} turn",
   usageTurns_other: "{{n}} turns",
   usageWorking: "{{duration}} working",
@@ -288,7 +279,6 @@ export const composer = {
     "of what the models read came from the cache: {{read}} of {{prompt}} prompt tokens.",
   usageSessions: "Sessions",
   usageThisSession: "This session",
-  usageNotCharged: "not charged",
   usageRoleOrchestrator: "Orchestrator",
   usageRoleImplementer: "Implementer",
   usageRoleStarted: "Started session",

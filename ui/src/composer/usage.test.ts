@@ -9,7 +9,6 @@ import {
   addTokens,
   allTokens,
   cacheShare,
-  chargedKeys,
   modelRows,
   money,
   saved,
@@ -63,66 +62,19 @@ const usage = (over: Partial<SessionUsage> = {}): SessionUsage => ({
   ...over,
 });
 
-describe("money and chargedKeys", () => {
-  it("covers a subscription session whole", () => {
-    const u = usage({ totals: totals({ costUsd: 2, apiEquivalentUsd: 2 }) });
-    expect(money(u)).toEqual({
-      total: 2,
-      charged: 0,
-      covered: 2,
-      lowerBound: false,
-    });
-    expect(chargedKeys(u)).toEqual([]);
-  });
-
-  it("charges an API key session whole", () => {
+describe("money", () => {
+  it("adds the session's and the started sessions' costs", () => {
     const u = usage({
-      credentialMode: "api_key",
-      totals: totals({ costUsd: 2 }),
+      totals: totals({ costUsd: 12.5 }),
+      started: [started({ totals: totals({ costUsd: 0.75 }) })],
     });
-    expect(money(u)).toMatchObject({ total: 2, charged: 2, covered: 0 });
-    expect(chargedKeys(u)).toEqual(["claude"]);
-  });
-
-  it("splits a subscription session and its started ones on a key", () => {
-    const u = usage({
-      totals: totals({ costUsd: 2, apiEquivalentUsd: 2 }),
-      started: [
-        started({ totals: totals({ costUsd: 0.5 }) }),
-        started({ sessionId: "s3", totals: totals({ costUsd: 0.25 }) }),
-      ],
-    });
-    expect(money(u)).toMatchObject({ total: 2.75, charged: 0.75, covered: 2 });
-    expect(chargedKeys(u)).toEqual(["opencode"]);
-  });
-
-  it("names both keys, Claude's first", () => {
-    const u = usage({
-      provider: "opencode",
-      credentialMode: "provider_key",
-      totals: totals({ costUsd: 1 }),
-      started: [
-        started({
-          provider: "claude",
-          credentialMode: "api_key",
-          totals: totals({ costUsd: 1 }),
-        }),
-      ],
-    });
-    expect(chargedKeys(u)).toEqual(["claude", "opencode"]);
-  });
-
-  it("names the key of turns from before a switch to the subscription", () => {
-    const u = usage({ totals: totals({ costUsd: 3, apiEquivalentUsd: 1 }) });
-    expect(chargedKeys(u)).toEqual(["claude"]);
+    expect(money(u)).toEqual({ total: 13.25, lowerBound: false });
   });
 
   it("has no total when none is reported", () => {
     const u = usage({ totals: totals({ unreportedTurns: 1 }) });
     expect(money(u)).toEqual({
       total: undefined,
-      charged: 0,
-      covered: 0,
       lowerBound: true,
     });
   });
@@ -145,7 +97,7 @@ describe("saved", () => {
       saved(
         usage({
           baseline,
-          totals: totals({ costUsd: 2, apiEquivalentUsd: 2 }),
+          totals: totals({ costUsd: 2 }),
           started: [started({ totals: totals({ costUsd: 0.5 }) })],
         }),
       ),
