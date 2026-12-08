@@ -14,6 +14,7 @@ import (
 
 	"github.com/trick77/ship/kit/waittest"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
@@ -499,6 +500,51 @@ func TestReport_backoffFreed(t *testing.T) {
 	*now = now.Add(time.Second)
 	if next := r.svc.reportPass(ctx, backoff); next != 0 || len(backoff) != 0 {
 		t.Errorf("next %s, back-off %+v", next, backoff)
+	}
+}
+
+// A review session is marked reported in the pass that finds it, its parent backed off or the send before it failing;
+// an implementer's report to that parent waits.
+func TestReport_backoffNotForReviews(t *testing.T) {
+	r, api, now := passRig(t)
+	ctx := t.Context()
+	par := "par"
+	for _, id := range []string{"rev1", "rev2"} {
+		if err := r.svc.Store.Create(ctx, Session{ID: id, ProjectID: "p1", ParentID: &par, WorksIn: &par, Name: id,
+			ReviewRole: "reviewer", Provider: "opencode", Model: "m", Mode: "plan", Status: "working"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api.fail[par] = true
+	backoff := map[string]reportBackoff{}
+	move(t, r, "c1", "failed", 3, "x")
+	move(t, r, "rev1", "failed", 4, "y")
+	r.svc.reportPass(ctx, backoff)
+	if _, rep := seqs(t, r, "rev1"); rep != 4 || len(api.sentTo(par)) != 1 {
+		t.Errorf("failed send: reported_seq %d, sent %v", rep, api.sentTo(par))
+	}
+	*now = now.Add(time.Second)
+	move(t, r, "rev2", "question", 5, "z")
+	if next := r.svc.reportPass(ctx, backoff); next != 4*time.Second || backoff[par].delay != reportBackoffMin {
+		t.Errorf("next %s, back-off %+v", next, backoff)
+	}
+	if _, rep := seqs(t, r, "rev2"); rep != 5 {
+		t.Errorf("backed off: reported_seq %d", rep)
+	}
+	if _, rep := seqs(t, r, "c1"); rep != 0 || len(api.sentTo(par)) != 1 {
+		t.Errorf("implementer: reported_seq %d, sent %v", rep, api.sentTo(par))
+	}
+}
+
+// An interrupted review session waiting for the owner is archived as any stuck one.
+func TestArchiveStuck_interrupted(t *testing.T) {
+	r, lead := leadRig(t, apitypes.Orchestrated)
+	id := reviewer(t, r, "c1", lead, "reviewer").ID
+	settle(t, r, id, "question")
+	interrupt(t, r, id)
+	r.svc.archiveStuck(t.Context(), map[string]reportBackoff{})
+	if row(t, r, id).ArchivedAt == nil {
+		t.Error("stays")
 	}
 }
 

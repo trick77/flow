@@ -164,6 +164,9 @@ func WantReviewerRules(own ...Rule) []Rule {
 		{Action: "read", Resource: "*.env", Effect: "deny"},
 		{Action: "read", Resource: "*.env.*", Effect: "deny"},
 		{Action: "read", Resource: "*.env.example", Effect: "allow"},
+		{Action: "read", Resource: "*.env.sample", Effect: "allow"},
+		{Action: "read", Resource: "*.env.template", Effect: "allow"},
+		{Action: "read", Resource: "*.env.d.ts", Effect: "allow"},
 	}, WantImplementerDenies(), []Rule{{Action: "flow_request_secret", Resource: "*", Effect: "deny"}, planDeny})
 }
 
