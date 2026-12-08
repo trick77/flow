@@ -117,16 +117,17 @@ export function Composer({
   questionId?: string;
   // A command the owner ran in bash mode still runs: stop kills it.
   shellRunning?: boolean;
-  // The session's context window, shown as a ring before the send button.
+  // The session's context window, shown as a ring: the last of the bar's left
+  // group, after the "+" and the cost icon.
   context?: ContextUsage;
   // The main conversation's compactions, for the context popover.
   compactions?: readonly Compaction[];
   // The one of them that context still comes from.
   compactedNow?: Compaction;
   // The session's running background tasks and the open turn's foreground
-  // subagent calls: a chip left of the ring lists them. turnOpen: a turn of
-  // the session is open, turnOrigin who started it (OpenCode ignores a task's
-  // stop during the owner's turn).
+  // subagent calls: a chip before stop and send lists them. turnOpen: a turn
+  // of the session is open, turnOrigin who started it (OpenCode ignores a
+  // task's stop during the owner's turn).
   backgroundTasks?: readonly BackgroundTask[];
   turnOpen?: boolean;
   turnOrigin?: TurnOrigin;
@@ -518,21 +519,37 @@ export function Composer({
         {drop.dragging && <DropOverlay />}
         <div className="comp-bar">
           {attachPicker.input}
-          <ComposerActions
-            disabled={busy}
-            actions={
-              attachOn
-                ? [
-                    {
-                      key: "attach",
-                      icon: "image",
-                      label: t("attach"),
-                      onSelect: attachPicker.open,
-                    },
-                  ]
-                : []
-            }
-          />
+          <div className="comp-tools">
+            <ComposerActions
+              disabled={busy}
+              actions={
+                attachOn
+                  ? [
+                      {
+                        key: "attach",
+                        icon: "image",
+                        label: t("attach"),
+                        onSelect: attachPicker.open,
+                      },
+                    ]
+                  : []
+              }
+            />
+            <UsageButton
+              sessionId={sessionId}
+              turn={turn}
+              role={role}
+              catalog={catalog}
+            />
+            <ContextButton
+              sessionId={sessionId}
+              context={bash ? undefined : context}
+              ended={ended}
+              provider={provider}
+              compactions={compactions ?? []}
+              compacted={compactedNow}
+            />
+          </div>
           <span className="grow" />
           <BackgroundChip
             sessionId={sessionId}
@@ -541,20 +558,6 @@ export function Composer({
             turnOrigin={turnOrigin}
             catalog={catalog}
             provider={provider}
-          />
-          <UsageButton
-            sessionId={sessionId}
-            turn={turn}
-            role={role}
-            catalog={catalog}
-          />
-          <ContextButton
-            sessionId={sessionId}
-            context={bash ? undefined : context}
-            ended={ended}
-            provider={provider}
-            compactions={compactions ?? []}
-            compacted={compactedNow}
           />
           {canStop && (
             <button
