@@ -54,8 +54,9 @@ const PASSTHROUGH = "provider.passthrough" satisfies EventKind;
 
 // Turn is what the session knows about the turn it runs.
 export interface Turn {
-  // uuid went out on the SDKUserMessage; the result echoes it.
-  uuid: string;
+  // uuids went out on the SDKUserMessages the turn answers: the one that
+  // began it and the steered ones read in it. The result echoes them.
+  uuids: Set<string>;
   interrupted: boolean;
   // Tool calls the owner denied through the permission callback.
   denied: Set<string>;
@@ -64,11 +65,15 @@ export interface Turn {
   // provider: Claude Code began this turn itself: no user message went out,
   // so no uuid is echoed.
   provider?: boolean;
-  // unsent: the turn's message waits for its attachments' files and has
-  // not gone out yet, so no result answers it: one that comes now is
+  // unsent counts the turn's messages that wait for their attachments' files
+  // and have not gone out yet. No result answers them: one that comes now is
   // another turn's (the provider turn it merged into), and ending on it
   // would leave the message with no turn.
-  unsent?: boolean;
+  unsent?: number;
+  // unread is the turn's own message while one steered into an earlier turn
+  // is still ahead of it in Claude Code: a result that names only that one
+  // does not end the turn.
+  unread?: string;
 }
 
 export interface TranslatorConfig {
@@ -535,6 +540,13 @@ export function compactUpdated(
     out.patch = patch;
   }
   return out;
+}
+
+// answeredMessages are the uuids of the user messages a result answers.
+export function answeredMessages(m: SDKResultMessage): string[] {
+  return (
+    m.user_message_uuids ?? (m.user_message_uuid ? [m.user_message_uuid] : [])
+  );
 }
 
 export class Translator {
@@ -1070,7 +1082,12 @@ export class Translator {
     const results = blocks.filter((b) => b.type === "tool_result");
     if (results.length === 0) {
       // The owner's own prompt echoed back is already logged as message.user.
-      if ("isReplay" in m && m.isReplay === true && m.uuid === turn?.uuid)
+      if (
+        "isReplay" in m &&
+        m.isReplay === true &&
+        m.uuid !== undefined &&
+        turn?.uuids.has(m.uuid)
+      )
         return [];
       return [passthrough("user", withoutImageData(m), m.parent_tool_use_id)];
     }
@@ -1214,12 +1231,18 @@ export class Translator {
   // CLI has never stamped a frame. A turn Claude Code began itself has no
   // uuid to echo: the unstamped result is its own, a stamped one is not.
   private belongs(m: SDKResultMessage, turn: Turn): boolean {
-    if (turn.unsent === true) return false;
-    const uuids =
-      m.user_message_uuids ??
-      (m.user_message_uuid ? [m.user_message_uuid] : []);
+    if ((turn.unsent ?? 0) > 0) return false;
+    const uuids = answeredMessages(m);
     if (turn.provider === true) return uuids.length === 0;
-    if (uuids.length > 0) return uuids.includes(turn.uuid);
+    if (uuids.length > 0) {
+      if (
+        turn.unread !== undefined &&
+        !turn.interrupted &&
+        !uuids.includes(turn.unread)
+      )
+        return false;
+      return uuids.some((u) => turn.uuids.has(u));
+    }
     return zeroed(m) || !this.echoes;
   }
 

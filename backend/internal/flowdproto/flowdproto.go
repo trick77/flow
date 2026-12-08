@@ -455,6 +455,8 @@ type CommandResult struct {
 	Duplicate bool `json:"duplicate,omitempty"`
 	// Queued: a message.send the host queued behind the running turn (also on a duplicate, while it waits).
 	Queued bool `json:"queued,omitempty"`
+	// Steered: a message.send the host handed into the running turn; the agent has not read it yet.
+	Steered bool `json:"steered,omitempty"`
 }
 
 // ControlKind is a request flowd raises for Flow to decide: the child-session tools and the gate queue. flowd raises

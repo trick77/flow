@@ -44,6 +44,7 @@ describe("taskStoppable", () => {
     taskStopInTurn: true,
     autoAsks: true,
     planApproval: true,
+    steer: true,
   };
   const outOfTurn = { ...inTurn, taskStopInTurn: false };
 
@@ -78,6 +79,7 @@ const claude: ProviderInfo = {
     taskStopInTurn: true,
     autoAsks: true,
     planApproval: true,
+    steer: true,
   },
   claudeAuths: ["api_key"],
   models: [
@@ -185,6 +187,7 @@ describe("agent catalog", () => {
             taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
+            steer: false,
           },
           models: [{ id: "opus", label: "Opus via OpenRouter", via: "x" }],
         },
@@ -217,6 +220,7 @@ describe("agent catalog", () => {
         taskStopInTurn: false,
         autoAsks: false,
         planApproval: false,
+        steer: false,
       },
       models: [{ id: "sonnet", label: "Sonnet" }],
     };
@@ -269,6 +273,7 @@ describe("agent catalog", () => {
             taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
+            steer: false,
           },
           models: [sonnet],
         },

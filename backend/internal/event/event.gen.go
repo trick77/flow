@@ -355,7 +355,9 @@ type MessageQueued struct {
 	FromSession string `json:"fromSession,omitempty"`
 	// Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again
 	// under its id, which moves it to the head).
-	Front       bool         `json:"front,omitempty"`
+	Front bool `json:"front,omitempty"`
+	// Handed to the agent, not read yet.
+	Steer       bool         `json:"steer,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// Set for origin child_report: the report this message delivers.
 	Report *ChildReport `json:"report,omitempty"`
@@ -1041,20 +1043,22 @@ type StreamCaughtUp struct {
 	Seq int64 `json:"seq"`
 }
 
-// WhenBusy is part of the contract.
+// WhenBusy: What a message does while a turn runs. queue: it waits until after the turn. interrupt: the turn
+// ends, then this message. steer: it is handed into the running turn, the agent reads it after its running step.
 type WhenBusy string
 
 // WhenBusy values.
 const (
 	WhenBusyQueue     WhenBusy = "queue"
 	WhenBusyInterrupt WhenBusy = "interrupt"
+	WhenBusySteer     WhenBusy = "steer"
 )
 
 // WhenBusyValues lists every WhenBusy.
-var WhenBusyValues = []WhenBusy{WhenBusyQueue, WhenBusyInterrupt}
+var WhenBusyValues = []WhenBusy{WhenBusyQueue, WhenBusyInterrupt, WhenBusySteer}
 
-// MessageSend: To the host: deliver now when idle, else queue (or interrupt). To the sidecar: start a turn with
-// this message now.
+// MessageSend: To the host: deliver now when idle, else as whenBusy says. To the sidecar: start a turn with this
+// message now, or with whenBusy steer hand it into the open one.
 type MessageSend struct {
 	MessageID string        `json:"messageId"`
 	Text      string        `json:"text"`
@@ -1281,7 +1285,7 @@ type CommandKindInfo struct {
 var CommandKindInfos = []CommandKindInfo{
 	{Kind: CmdMessageSend, Ephemeral: false, Sidecar: true, New: func() any { return new(MessageSend) }},
 	{Kind: CmdMessageSendNow, Ephemeral: false, Sidecar: false, New: func() any { return new(MessageSendNow) }},
-	{Kind: CmdMessageRemove, Ephemeral: false, Sidecar: false, New: func() any { return new(MessageRemove) }},
+	{Kind: CmdMessageRemove, Ephemeral: false, Sidecar: true, New: func() any { return new(MessageRemove) }},
 	{Kind: CmdTurnInterrupt, Ephemeral: false, Sidecar: true, New: func() any { return new(TurnInterrupt) }},
 	{Kind: CmdPermissionReply, Ephemeral: false, Sidecar: true, New: func() any { return new(PermissionReply) }},
 	{Kind: CmdQuestionReply, Ephemeral: false, Sidecar: true, New: func() any { return new(QuestionReply) }},

@@ -769,8 +769,8 @@ type ProviderInfo struct {
 	Provider Provider `json:"provider"`
 	// False without a sign-in or key.
 	Available bool `json:"available"`
-	// What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval. The UI reads them for the task stop
-	// and the mode hints; where a capability exists, it decides, not the provider name.
+	// What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval, steer. The UI reads them for the task
+	// stop and the mode hints; where a capability exists, it decides, not the provider name.
 	Capabilities ProviderCapabilities `json:"capabilities"`
 	// For claude, the credential modes usable now: subscription_token when a token is stored, subscription_login
 	// when the home volume holds a login, api_key when a key is stored.
@@ -801,6 +801,8 @@ type ProviderCapabilities struct {
 	// A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is read-only
 	// planning without an approval step.
 	PlanApproval bool `json:"planApproval"`
+	// A message can be handed into a running turn (whenBusy steer).
+	Steer bool `json:"steer"`
 }
 
 // SessionRole: standard: a session on one model. orchestrator: a session that briefs, checks and commits and
@@ -1295,13 +1297,30 @@ type SessionUsage struct {
 	Turns []UsageTurn `json:"turns,omitempty"`
 }
 
+// WhenBusy: What a message does while a turn runs. queue: it waits until after the turn. interrupt: the turn
+// ends, then this message. steer: it is handed into the running turn, the agent reads it after its running step.
+type WhenBusy string
+
+// WhenBusy values.
+const (
+	WhenBusyQueue     WhenBusy = "queue"
+	WhenBusyInterrupt WhenBusy = "interrupt"
+	WhenBusySteer     WhenBusy = "steer"
+)
+
+// WhenBusyValues lists every WhenBusy.
+var WhenBusyValues = []WhenBusy{WhenBusyQueue, WhenBusyInterrupt, WhenBusySteer}
+
 // MessageCreate is part of the contract.
 type MessageCreate struct {
 	// UUID the browser picks; becomes the message id and the command id.
 	ClientID string `json:"clientId"`
 	Text     string `json:"text"`
-	// Interrupt a running turn instead of queueing.
+	// Interrupt a running turn instead of queueing: the same as whenBusy interrupt. Together with another whenBusy:
+	// invalid_request.
 	Interrupt bool `json:"interrupt,omitempty"`
+	// Absent: queue, or interrupt with interrupt set.
+	WhenBusy WhenBusy `json:"whenBusy,omitempty"`
 	// Run `text` as a shell command in the session (bash mode) instead of sending it to the agent.
 	Shell bool `json:"shell,omitempty"`
 	// Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell.
@@ -1350,6 +1369,8 @@ type TaskOutput struct {
 type MessageAccepted struct {
 	MessageID string `json:"messageId"`
 	Queued    bool   `json:"queued"`
+	// Handed into the running turn, not read yet.
+	Steered bool `json:"steered,omitempty"`
 }
 
 // ReplyDecision is part of the contract.

@@ -439,14 +439,33 @@ it translates the status; its unstamped `result` ends it as `turn.ended` with `c
 difference to the previous `result`, like any turn, and a stamped one is not its own. A notification that arrives
 while a turn runs is part of that turn. A user message sent while such a turn runs is queued by the host as in any
 turn. When host and sidecar cross (the host started the message's turn before it read the announcement), the host
-drops the announcement, the message joins the running turn at the sidecar (dropping an interrupt the announced turn
-had got), and Claude Code stamps the one `result` with the message's uuid. The end of a turn the sidecar announced
+drops the announcement, the message joins the running turn at the sidecar, steered or not (dropping an interrupt the
+announced turn had got), and Claude Code stamps the one `result` with the message's uuid. The end of a turn the sidecar announced
 and no message joined carries `origin: provider` (also the adapter's end when the sidecar exits in it): the host
 ends only a turn it opened from an announcement with such an end, and drops it while a message's turn is open (the
 announcement was dropped, the message still on its way to the sidecar); that turn's spend is then lost to the
 turns, the smaller harm than closing the owner's turn early. The host never logs the marker. A sidecar that exits
 during such a turn ends it `{error, adapter_exited}` without `notice {message_may_not_have_run}`: no message of the
 owner's went unanswered.
+
+Messages steered into a running turn (`message.send` with `whenBusy: steer`, Claude only): the sidecar pushes the
+message into the prompt stream and holds it until Claude Code's `command_lifecycle` frames say what became of it.
+Measured (SDK 0.3.337): `started` is the moment the agent reads it, after the running tool call (a foreground subagent
+counts as one call); the turn's one `result` then names both uuids. Pushed too late, the `result` names only the first
+message and Claude Code starts a turn for the second by itself. Each held message leaves with one draft, of a kind
+the host interprets and never logs as it comes (`data` is `{messageId}` alone):
+
+| Draft | Says |
+|---|---|
+| `message.user` | the agent read it inside the open turn |
+| `turn.started`, no `origin` | it came too late: Claude Code started a turn of its own for it, which ends like any turn |
+| `message.queued` | it was taken back unread: `message.remove`, a stop, the query's end |
+
+A stop interrupts with `cancelQueued`: a plain `interrupt()` ends the turn and Claude Code at once starts one for each
+message it still has queued. After a turn that ended by itself a message Claude Code has queued stays held, as its
+turn is about to start. A `message.remove` that comes too late does nothing; the other two drafts tell. When the host
+starts another message's turn while one is still held, the held message is read inside that turn, and a `result` that
+names only the held message does not end it.
 
 Subagents in the foreground: in Claude Code 2.1.332 (SDK 0.3.332) a subagent call that does not set
 `run_in_background` runs in the background, and models leave the field out about every other time. A background
@@ -515,7 +534,7 @@ no sentence depends on them. Codes in use:
 | `sidecar_bad_command` | error | sidecar | an unreadable command line, a second start or a command before the start (`reason`, `id`) |
 | `sidecar_command_skipped` | warning | sidecar | a command of a kind the sidecar does not handle (`reason`, `kind`) |
 | `sidecar_shutting_down` | warning | sidecar | a command arrived while the sidecar stops (`kind`) |
-| `sidecar_busy` | error | sidecar | a `message.send` while a turn runs: the host's queue should have held it (`messageId`) |
+| `sidecar_busy` | error | sidecar | a `message.send` while a turn runs, without `whenBusy: steer` or with attachments: the host's queue should have held it (`messageId`) |
 | `sidecar_reply_not_pending` | warning | sidecar | a reply to a request the sidecar no longer holds (`requestId`, `reason`: `answered`, `unknown`, or `withdrawn` for one the SDK withdrew while it was shown) |
 | `github_token_expired` | error | flowd | the session's git asked for the GitHub token and flowd's copy had expired with no renewed one pushed (Flow unreachable, or its renewal failing); at most once per 10 minutes (docs/architecture.md, credentials) |
 | `github_disconnected` | error | flowd | the session's git asked for the GitHub token and GitHub is not connected, or must be connected again: the row says to connect it in Settings (notice rows carry no action); at most once per 10 minutes, a notice the host did not log counts for nothing |

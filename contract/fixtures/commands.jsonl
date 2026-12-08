@@ -1,4 +1,5 @@
 {"v":1,"id":"0193a8f2-6000-7000-8000-000000000001","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"message.send","data":{"messageId":"0193a8f2-6000-7000-8000-000000000001","text":"Persist the queue server-side so a reload doesn't lose it. Then run make check.","origin":"user","whenBusy":"queue"}}
+{"v":1,"id":"0193a8f2-6000-7000-8000-000000000009","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"message.send","data":{"messageId":"0193a8f2-6000-7000-8000-000000000009","text":"Keep the old column, only stop writing it.","origin":"user","whenBusy":"steer"}}
 {"v":1,"id":"0193a8f2-6000-7000-8000-000000000010","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"message.send_now","data":{"messageId":"0193a8f2-6000-7000-8000-000000000003"}}
 {"v":1,"id":"0193a8f2-6000-7000-8000-000000000011","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"message.remove","data":{"messageId":"0193a8f2-6000-7000-8000-000000000003"}}
 {"v":1,"id":"0193a8f2-6000-7000-8000-000000000012","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"turn.interrupt","data":{}}

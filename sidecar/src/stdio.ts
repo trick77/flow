@@ -135,6 +135,11 @@ function payloadError(c: TypedCommand): string | undefined {
       if (!has(d, "text", "string")) return "text";
       if (d.attachments !== undefined && !validAttachments(d.attachments))
         return "attachments";
+      if (d.whenBusy !== undefined && !has(d, "whenBusy", "string"))
+        return "whenBusy";
+      break;
+    case "message.remove":
+      if (!has(d, "messageId", "string")) return "messageId";
       break;
     case "permission.reply":
     case "question.reply":

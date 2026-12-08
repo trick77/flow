@@ -175,6 +175,16 @@ interface Ctx {
   // interrupts counts the query's interrupt() calls; stopped lists every
   // stopTask id in call order, failStop the ids whose stopTask rejects.
   interrupts: number;
+  // cancelQueued: each interrupt()'s cancelQueued; unread are the uuids of the
+  // messages the query holds unread (lifecycle keeps it), which such an
+  // interrupt cancels. leaveQueued makes it list them as still queued instead.
+  // cancels lists every cancelAsyncMessage uuid in call order.
+  cancelQueued: boolean[];
+  unread: Set<string>;
+  leaveQueued: boolean;
+  cancels: string[];
+  // lifecycle emits a message's command_lifecycle frame.
+  lifecycle(u: SDKUserMessage | undefined, state: string): void;
   stopped: string[];
   failStop: Set<string>;
   // drained resolves once the sidecar has taken every message emitted so
@@ -221,6 +231,21 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       contextQueries: 0,
       closed: false,
       interrupts: 0,
+      cancelQueued: [],
+      unread: new Set(),
+      leaveQueued: false,
+      cancels: [],
+      lifecycle: (u, state) => {
+        const uuid = String(u?.uuid);
+        if (state === "queued") ctx.unread.add(uuid);
+        else ctx.unread.delete(uuid);
+        out.push({
+          ...base,
+          type: "command_lifecycle",
+          command_uuid: uuid,
+          state,
+        });
+      },
       stopped: [],
       failStop: new Set(),
       next: async () => (await it.next()).value as SDKUserMessage | undefined,
@@ -250,10 +275,20 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       }
     })();
     return Object.assign(gen, {
-      interrupt: async () => {
+      interrupt: async (o?: { cancelQueued?: boolean }) => {
         ctx.interrupts++;
+        ctx.cancelQueued.push(o?.cancelQueued === true);
+        const unread = [...ctx.unread];
         onInterrupt?.();
-        return undefined;
+        if (unread.length === 0) return undefined;
+        if (ctx.leaveQueued || o?.cancelQueued !== true)
+          return { still_queued: unread };
+        ctx.unread.clear();
+        return { still_queued: [], cancelled: unread };
+      },
+      cancelAsyncMessage: async (uuid: string) => {
+        ctx.cancels.push(uuid);
+        return ctx.unread.delete(uuid);
       },
       stopTask: async (taskId: string) => {
         ctx.stopped.push(taskId);
@@ -3907,6 +3942,7 @@ describe("protocol", () => {
       const l = parseLine(JSON.stringify(c));
       const sidecar = [
         "message.send",
+        "message.remove",
         "turn.interrupt",
         "permission.reply",
         "question.reply",
@@ -4262,6 +4298,423 @@ describe("schedules from recorded Claude Code runs", () => {
     );
     expect(sdk.calls[0].interrupts).toBe(0);
     expect(sdk.calls[0].stopped).toEqual([]);
+  });
+});
+
+describe("steered messages", () => {
+  // story is what the host reads about turns and messages, in order.
+  const story = (h: ReturnType<typeof harness>) =>
+    h.drafts
+      .filter((d) =>
+        [
+          "message.user",
+          "message.queued",
+          "turn.started",
+          "turn.ended",
+        ].includes(d.kind),
+      )
+      .map((d) => {
+        const { messageId, outcome } = d.data as Record<string, unknown>;
+        return [d.kind, messageId ?? outcome];
+      });
+  const steer = (h: ReturnType<typeof harness>, messageId: string) =>
+    h.send("message.send", {
+      messageId,
+      text: `text of ${messageId}`,
+      origin: "user",
+      whenBusy: "steer",
+    });
+  // begun takes the turn's message and shows that it runs.
+  const begun = async (ctx: Ctx) => {
+    const u = await ctx.next();
+    ctx.emit(init());
+    ctx.emit(requesting(u));
+    ctx.emit(assistant("msg_b", [{ type: "text", text: "on it" }]));
+    return u;
+  };
+  const queued = async (ctx: Ctx) => {
+    const u = await ctx.next();
+    ctx.lifecycle(u, "queued");
+    return u;
+  };
+  const both = (
+    us: (SDKUserMessage | undefined)[],
+    over: Record<string, unknown> = {},
+  ) =>
+    result(us[us.length - 1], {
+      user_message_uuids: us.map((u) => u?.uuid),
+      ...over,
+    });
+  const interruptedResult = (u: SDKUserMessage | undefined) =>
+    result(u, {
+      subtype: "error_during_execution",
+      is_error: true,
+      errors: [],
+    });
+  // gate is a promise and what resolves it.
+  const gate = () => {
+    let open = () => {};
+    const passed = new Promise<void>((r) => (open = r));
+    return { passed, open };
+  };
+  const frame = (state: string) => (d: EventDraft) =>
+    d.kind === "provider.passthrough" &&
+    (d.data as { raw: { state?: string } }).raw.state === state;
+
+  async function running(
+    script: (ctx: Ctx) => Promise<void>,
+    attachmentsDir?: string,
+  ) {
+    const sdk = fakeSDK([script]);
+    const h = harness(sdk.query);
+    h.start(attachmentsDir === undefined ? {} : { attachmentsDir });
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    await h.kind("assistant.text");
+    return { h, sdk };
+  }
+
+  it("read inside the turn: one draft says so, one result ends the turn", async () => {
+    let text: unknown;
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      const u2 = await queued(ctx);
+      text = messageText(u2);
+      ctx.lifecycle(u2, "started");
+      ctx.lifecycle(u2, "completed");
+      ctx.emit(both([u1, u2]));
+      await ctx.next();
+    });
+    steer(h, "m2");
+    await h.kind("turn.ended");
+    await h.close();
+    expect(text).toBe("text of m2");
+    expect(story(h)).toEqual([
+      ["message.user", "m2"],
+      ["turn.ended", "completed"],
+    ]);
+    expect(h.drafts.find((d) => d.kind === "message.user")?.data).toEqual({
+      messageId: "m2",
+    });
+    expect(h.drafts.some((d) => d.kind === "notice")).toBe(false);
+  });
+
+  it("two messages in one turn", async () => {
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      const u2 = await queued(ctx);
+      const u3 = await queued(ctx);
+      ctx.lifecycle(u2, "started");
+      ctx.lifecycle(u3, "started");
+      ctx.emit(both([u1, u2, u3]));
+      await ctx.next();
+    });
+    steer(h, "m2");
+    steer(h, "m3");
+    await h.kind("turn.ended");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["message.user", "m2"],
+      ["message.user", "m3"],
+      ["turn.ended", "completed"],
+    ]);
+  });
+
+  it("too late: Claude Code's own turn for it starts and ends as one", async () => {
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      const u2 = await queued(ctx);
+      ctx.emit(result(u1, { total_cost_usd: 0.1 }));
+      ctx.lifecycle(u2, "started");
+      ctx.emit(init());
+      ctx.emit(requesting(u2));
+      ctx.emit(assistant("msg_2", [{ type: "text", text: "also" }]));
+      ctx.emit(result(u2, { total_cost_usd: 0.3 }));
+      await ctx.next();
+    });
+    steer(h, "m2");
+    await h.kind("turn.ended");
+    expect((await h.kind("turn.started")).data).toEqual({ messageId: "m2" });
+    const end = (await h.kind("turn.ended")).data;
+    expect(end).toMatchObject({ outcome: "completed", costUsd: 0.2 });
+    expect(end).not.toHaveProperty("origin");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["turn.ended", "completed"],
+      ["turn.started", "m2"],
+      ["turn.ended", "completed"],
+    ]);
+  });
+
+  it("too late with its started frame missed: the result opens and ends the turn", async () => {
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      const u2 = await queued(ctx);
+      ctx.emit(result(u1));
+      ctx.emit(result(u2));
+      await ctx.next();
+    });
+    steer(h, "m2");
+    await h.kind("turn.started");
+    await h.kind("turn.ended");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["turn.ended", "completed"],
+      ["turn.started", "m2"],
+      ["turn.ended", "completed"],
+    ]);
+  });
+
+  it("a message sent before Claude Code's turn for a late one keeps its own end", async () => {
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      const u2 = await queued(ctx);
+      ctx.emit(result(u1));
+      const u3 = await ctx.next();
+      ctx.lifecycle(u2, "started");
+      ctx.emit(result(u2));
+      ctx.lifecycle(u3, "started");
+      ctx.emit(result(u3));
+      await ctx.next();
+    });
+    steer(h, "m2");
+    await h.kind("turn.ended");
+    h.send("message.send", { messageId: "m3", text: "x", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["turn.ended", "completed"],
+      ["message.user", "m2"],
+      ["turn.ended", "completed"],
+    ]);
+  });
+
+  it.each([
+    ["cancelled by the interrupt", false],
+    ["still queued after it", true],
+  ])("a stop gives an unread message back: %s", async (_, leave) => {
+    let uuid = "";
+    const { h, sdk } = await running(async (ctx) => {
+      ctx.leaveQueued = leave;
+      const u1 = await begun(ctx);
+      const u2 = await queued(ctx);
+      uuid = String(u2?.uuid);
+      await ctx.interrupted();
+      // Claude Code starts no turn for a message once it is cancelled.
+      await waitFor(() => ctx.unread.size === 0, "the message cancelled");
+      ctx.emit(interruptedResult(u1));
+      await ctx.next();
+    });
+    steer(h, "m2");
+    await h.until(frame("queued"), "the message queued");
+    h.send("turn.interrupt", {});
+    await h.kind("turn.ended");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["message.queued", "m2"],
+      ["turn.ended", "interrupted"],
+    ]);
+    expect(h.drafts.find((d) => d.kind === "message.queued")?.data).toEqual({
+      messageId: "m2",
+    });
+    expect(sdk.calls[0].cancelQueued).toEqual([true]);
+    expect(sdk.calls[0].cancels).toEqual(leave ? [uuid] : []);
+  });
+
+  it("a stopped turn takes no steered message", async () => {
+    const end = gate();
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      await end.passed;
+      ctx.emit(interruptedResult(u1));
+      await ctx.next();
+    });
+    h.send("turn.interrupt", {});
+    steer(h, "m2");
+    await h.kind("message.queued");
+    end.open();
+    await h.kind("turn.ended");
+    await h.close();
+  });
+
+  it("remove takes an unread message back, and not one already read", async () => {
+    const end = gate();
+    const { h, sdk } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      const u2 = await queued(ctx);
+      const u3 = await queued(ctx);
+      ctx.lifecycle(u2, "started");
+      await end.passed;
+      ctx.lifecycle(u3, "cancelled");
+      ctx.emit(both([u1, u2]));
+      await ctx.next();
+    });
+    steer(h, "m2");
+    steer(h, "m3");
+    await h.kind("message.user");
+    for (const messageId of ["m2", "nope", "m3"])
+      h.send("message.remove", { messageId });
+    expect((await h.kind("message.queued")).data).toEqual({ messageId: "m3" });
+    end.open();
+    await h.kind("turn.ended");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["message.user", "m2"],
+      ["message.queued", "m3"],
+      ["turn.ended", "completed"],
+    ]);
+    expect(sdk.calls[0].cancels).toHaveLength(1);
+    expect(h.drafts.some((d) => d.kind === "notice")).toBe(false);
+  });
+
+  it("remove of a message read before its frame came: the frame tells", async () => {
+    const started = gate();
+    const { h, sdk } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      const u2 = await queued(ctx);
+      await ctx.drained();
+      ctx.unread.clear();
+      ctx.emit(assistant("msg_r", [{ type: "text", text: "read" }]));
+      await started.passed;
+      ctx.lifecycle(u2, "started");
+      ctx.emit(both([u1, u2]));
+      await ctx.next();
+    });
+    steer(h, "m2");
+    await h.kind("assistant.text");
+    h.send("message.remove", { messageId: "m2" });
+    await waitFor(() => sdk.calls[0].cancels.length === 1, "the cancel");
+    started.open();
+    await h.kind("turn.ended");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["message.user", "m2"],
+      ["turn.ended", "completed"],
+    ]);
+  });
+
+  it("without an open turn it is a plain send", async () => {
+    const { h } = await running(async (ctx) => {
+      ctx.emit(result(await begun(ctx)));
+      ctx.emit(result(await ctx.next()));
+      await ctx.next();
+    });
+    await h.kind("turn.ended");
+    steer(h, "m2");
+    await h.kind("turn.ended");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["turn.ended", "completed"],
+      ["turn.ended", "completed"],
+    ]);
+  });
+
+  it("a plain message, or one with attachments, in a turn is refused", async () => {
+    const end = gate();
+    const { h } = await running(async (ctx) => {
+      const u1 = await begun(ctx);
+      await end.passed;
+      ctx.emit(result(u1));
+      await ctx.next();
+    });
+    const cmds = [
+      h.send("message.send", { messageId: "m2", text: "x", origin: "user" }),
+      h.send("message.send", {
+        messageId: "m3",
+        text: "x",
+        origin: "user",
+        whenBusy: "steer",
+        attachments: [
+          { id: "img-1", name: "a.png", mediaType: "image/png", size: 9 },
+        ],
+      }),
+    ];
+    for (const cmd of cmds) {
+      const n = await h.kind("notice");
+      expect(n.cmd).toBe(cmd);
+      expect(n.data).toMatchObject({ code: "sidecar_busy" });
+    }
+    end.open();
+    await h.kind("turn.ended");
+    await h.close();
+  });
+
+  it("gives a held message back when Claude Code exits, before the turn's end", async () => {
+    const { h } = await running(async (ctx) => {
+      await begun(ctx);
+      await queued(ctx);
+    });
+    steer(h, "m2");
+    await h.kind("turn.ended");
+    await h.close();
+    expect(story(h)).toEqual([
+      ["message.queued", "m2"],
+      ["turn.ended", "error"],
+    ]);
+  });
+
+  it("gives a held message back when the sidecar ends, in a turn and after it", async () => {
+    for (const ended of [false, true]) {
+      const { h } = await running(async (ctx) => {
+        const u1 = await begun(ctx);
+        await queued(ctx);
+        if (ended) ctx.emit(result(u1));
+        else {
+          await ctx.interrupted();
+          ctx.emit(interruptedResult(u1));
+        }
+        await ctx.next();
+      });
+      steer(h, "m2");
+      await h.until(frame("queued"), "the message queued");
+      if (ended) await h.kind("turn.ended");
+      await h.close();
+      expect(story(h)).toContainEqual(["message.queued", "m2"]);
+      expect(story(h)).toHaveLength(2);
+    }
+  });
+
+  it("steered behind a message whose files are read, it goes out after it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
+    writeFileSync(
+      join(dir, "img-1"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]),
+    );
+    const got: unknown[] = [];
+    const { h } = await running(async (ctx) => {
+      ctx.emit(result(await begun(ctx)));
+      const u2 = await ctx.next();
+      const u3 = await ctx.next();
+      got.push(u2?.message.content, u3?.message.content);
+      ctx.lifecycle(u3, "started");
+      ctx.emit(both([u2, u3]));
+      await ctx.next();
+    }, dir);
+    await h.kind("turn.ended");
+    let release = () => {};
+    attachmentReads.gate = new Promise<void>((r) => (release = r));
+    try {
+      h.send("message.send", {
+        messageId: "m2",
+        text: "look",
+        origin: "user",
+        attachments: [
+          { id: "img-1", name: "a.png", mediaType: "image/png", size: 9 },
+        ],
+      });
+      steer(h, "m3");
+      await h.taken();
+    } finally {
+      attachmentReads.gate = undefined;
+      release();
+    }
+    await h.kind("turn.ended");
+    await h.close();
+    expect(got[0]).toMatchObject([{ type: "image" }, { text: "look" }]);
+    expect(got[1]).toBe("text of m3");
+    expect(story(h).slice(1)).toEqual([
+      ["message.user", "m3"],
+      ["turn.ended", "completed"],
+    ]);
   });
 });
 

@@ -1108,7 +1108,7 @@
         "properties": {
           "provider": { "$ref": "#/components/schemas/Provider" },
           "available": { "type": "boolean", "description": "False without a sign-in or key." },
-          "capabilities": { "$ref": "#/components/schemas/ProviderCapabilities", "description": "What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval. The UI reads them for the task stop and the mode hints; where a capability exists, it decides, not the provider name." },
+          "capabilities": { "$ref": "#/components/schemas/ProviderCapabilities", "description": "What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval, steer. The UI reads them for the task stop and the mode hints; where a capability exists, it decides, not the provider name." },
           "claudeAuths": { "type": "array", "items": { "$ref": "#/components/schemas/ClaudeAuth" }, "description": "For claude, the credential modes usable now: subscription_token when a token is stored, subscription_login when the home volume holds a login, api_key when a key is stored." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/ModelInfo" } },
           "defaultModel": { "type": "string", "description": "Id of the model a new session gets unless the owner picks another; one of models." },
@@ -1118,12 +1118,13 @@
         }
       },
       "ProviderCapabilities": {
-        "type": "object", "required": ["taskStop", "taskStopInTurn", "autoAsks", "planApproval"],
+        "type": "object", "required": ["taskStop", "taskStopInTurn", "autoAsks", "planApproval", "steer"],
         "properties": {
           "taskStop": { "type": "boolean", "description": "One background task can be stopped by its id (interrupt with taskId). See taskStopInTurn for when." },
           "taskStopInTurn": { "type": "boolean", "description": "A task stops by its id whatever turn is open. False: the stop acts only while no turn is open, or while a turn that covers a background subagent is open and the session's own run is not going; at any other time it is dropped without an error. A client offering the stop in a turn the agent began approximates that and must expect a taken stop to be dropped." },
           "autoAsks": { "type": "boolean", "description": "In mode auto risky commands still ask. False: auto asks nothing, only the sandbox limits apply." },
-          "planApproval": { "type": "boolean", "description": "A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is read-only planning without an approval step." }
+          "planApproval": { "type": "boolean", "description": "A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is read-only planning without an approval step." },
+          "steer": { "type": "boolean", "description": "A message can be handed into a running turn (whenBusy steer)." }
         }
       },
       "SessionRole": {
@@ -1444,12 +1445,18 @@
           "turns": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTurn" }, "description": "The ended turns, in seq order. Present only when asked for with turns=true." }
         }
       },
+      "WhenBusy": {
+        "type": "string",
+        "description": "What a message does while a turn runs. queue: it waits until after the turn. interrupt: the turn ends, then this message. steer: it is handed into the running turn, the agent reads it after its running step.",
+        "enum": ["queue", "interrupt", "steer"]
+      },
       "MessageCreate": {
         "type": "object", "required": ["clientId", "text"],
         "properties": {
           "clientId": { "type": "string", "description": "UUID the browser picks; becomes the message id and the command id." },
           "text": { "type": "string" },
-          "interrupt": { "type": "boolean", "description": "Interrupt a running turn instead of queueing." },
+          "interrupt": { "type": "boolean", "description": "Interrupt a running turn instead of queueing: the same as whenBusy interrupt. Together with another whenBusy: invalid_request." },
+          "whenBusy": { "$ref": "#/components/schemas/WhenBusy", "description": "Absent: queue, or interrupt with interrupt set." },
           "shell": { "type": "boolean", "description": "Run `text` as a shell command in the session (bash mode) instead of sending it to the agent." },
           "attachments": { "type": "array", "items": { "$ref": "#/components/schemas/Attachment" }, "description": "Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell." }
         }
@@ -1484,7 +1491,11 @@
       },
       "MessageAccepted": {
         "type": "object", "required": ["messageId", "queued"],
-        "properties": { "messageId": { "type": "string" }, "queued": { "type": "boolean" } }
+        "properties": {
+          "messageId": { "type": "string" },
+          "queued": { "type": "boolean" },
+          "steered": { "type": "boolean", "description": "Handed into the running turn, not read yet." }
+        }
       },
       "ReplyDecision": { "type": "string", "enum": ["allow_once", "allow_always", "deny"] },
       "PermissionAnswer": {
