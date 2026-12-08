@@ -35,12 +35,12 @@ type providerTable map[apitypes.Provider]providerSpec
 var providerSpecs = providerTable{
 	apitypes.ProviderClaude: {
 		Models: []apitypes.ModelInfo{
-			{ID: "claude-fable-5-2", Label: "Fable 5.2"},
-			{ID: "claude-opus-5-5", Label: "Opus 5.5"},
-			{ID: "claude-sonnet-5-5", Label: "Sonnet 5.5"},
-			{ID: "claude-haiku-5-5", Label: "Haiku 5.5"},
+			{ID: apitypes.ModelFable, Label: apitypes.ModelFableLabel},
+			{ID: apitypes.ModelOpus, Label: apitypes.ModelOpusLabel},
+			{ID: apitypes.ModelSonnet, Label: apitypes.ModelSonnetLabel},
+			{ID: apitypes.ModelHaiku, Label: apitypes.ModelHaikuLabel},
 		},
-		DefaultModel: "claude-opus-5-5",
+		DefaultModel: apitypes.ModelOpus,
 		// The efforts Claude Code takes (the SDK's EffortLevel), offered for every model: the levels a model supports are
 		// only known from a running query (supportedModels), and Claude Code lowers a level the model lacks by itself (max
 		// runs as high). A new session starts on Claude Code's own effort (default).
@@ -61,7 +61,7 @@ var providerSpecs = providerTable{
 				Orchestrator: orchestratorRole,
 				Subagents: []apitypes.CompositionRole{
 					exploreRole,
-					{Name: implementerName, Model: "claude-opus-5-5", Effort: apitypes.EffortMedium},
+					{Name: implementerName, Model: apitypes.ModelOpus, Effort: apitypes.EffortMedium},
 					plannerRole,
 					planReviewerRole,
 					reviewerRole,
@@ -107,12 +107,14 @@ const opencodeDefaultModel = "deepseek/deepseek-flash"
 
 // The roles every composition has.
 var (
-	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: "claude-opus-5-5", Effort: apitypes.EffortHigh}
-	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: "claude-sonnet-5-5", Effort: apitypes.EffortMedium}
-	planReviewerRole = apitypes.CompositionRole{Name: "plan-reviewer", Model: "claude-opus-5-5", Effort: apitypes.EffortHigh}
-	plannerRole      = apitypes.CompositionRole{Name: "planner", Model: "claude-fable-5-2", Effort: apitypes.EffortHigh}
-	reviewerRole     = apitypes.CompositionRole{Name: reviewerName, Model: "claude-fable-5-2", Effort: apitypes.EffortHigh}
-	reviewJudgeRole  = apitypes.CompositionRole{Name: "review-judge", Model: "claude-fable-5-2", Effort: apitypes.EffortHigh}
+	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: apitypes.ModelOpus, Effort: apitypes.EffortHigh}
+	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: apitypes.ModelSonnet, Effort: apitypes.EffortMedium}
+	planReviewerRole = apitypes.CompositionRole{
+		Name: "plan-reviewer", Model: apitypes.ModelOpus, Effort: apitypes.EffortHigh}
+	plannerRole     = apitypes.CompositionRole{Name: "planner", Model: apitypes.ModelFable, Effort: apitypes.EffortHigh}
+	reviewerRole    = apitypes.CompositionRole{Name: reviewerName, Model: apitypes.ModelFable, Effort: apitypes.EffortHigh}
+	reviewJudgeRole = apitypes.CompositionRole{
+		Name: "review-judge", Model: apitypes.ModelFable, Effort: apitypes.EffortHigh}
 )
 
 // implementerName is the name of a composition's implementer role.
