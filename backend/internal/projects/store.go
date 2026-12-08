@@ -25,6 +25,7 @@ type Patch struct {
 type Store interface {
 	List(ctx context.Context) ([]Project, error)
 	Get(ctx context.Context, id string) (Project, error)
+	// Create stores the project with its repositories; an empty kind is stored as standard.
 	Create(ctx context.Context, p Project, repos []Repo) error
 	// Update writes the patch's set fields in one statement; ErrNotFound for a missing project. A patch with neither
 	// field writes nothing and returns nil without looking. The caller validates (validName,
@@ -42,6 +43,7 @@ type Store interface {
 	CleanupDone(ctx context.Context, dir string) error
 	Repos(ctx context.Context, projectID string) ([]Repo, error)
 	Repo(ctx context.Context, id string) (Repo, error)
+	// AddRepo adds a repository last in order and makes a scratch project standard, in one transaction.
 	AddRepo(ctx context.Context, r Repo) error
 	// RemoveRepo removes a project's repository with the archived sessions that have a worktree of it, and records its
 	// RepoCleanup, in one transaction; it returns those sessions' ids. ErrNotFound when the project has no such

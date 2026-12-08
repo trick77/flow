@@ -1017,7 +1017,8 @@
           "setup": { "$ref": "#/components/schemas/ProjectSetup" },
           "createdAt": { "type": "string", "format": "date-time" },
           "defaultModel": { "type": "string", "description": "This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty for the owner's default." },
-          "color": { "$ref": "#/components/schemas/ProjectColor", "description": "Absent reads as auto; the server always sends it." }
+          "color": { "$ref": "#/components/schemas/ProjectColor", "description": "Absent reads as auto; the server always sends it." },
+          "kind": { "$ref": "#/components/schemas/ProjectKind", "description": "Absent reads as standard; the server always sends it." }
         }
       },
       "SetupState": {
@@ -1045,12 +1046,18 @@
         "description": "The badge colour; auto lets the UI derive one from the project id.",
         "enum": ["auto", "clay", "amber", "olive", "green", "teal", "blue", "purple", "rose"]
       },
+      "ProjectKind": {
+        "type": "string",
+        "description": "standard, or scratch: made without a repository as a throwaway place to work; the UI keeps it out of its recent and idle lists. Adding a repository makes a scratch project standard.",
+        "enum": ["standard", "scratch"]
+      },
       "ProjectList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } } } },
       "ProjectCreate": {
         "type": "object", "required": ["name", "repos"],
         "properties": {
           "name": { "type": "string" },
-          "repos": { "type": "array", "items": { "type": "string" }, "description": "owner/name of each repository." }
+          "repos": { "type": "array", "items": { "type": "string" }, "description": "owner/name of each repository." },
+          "kind": { "$ref": "#/components/schemas/ProjectKind", "description": "Absent means standard; scratch is refused together with repos." }
         }
       },
       "ProjectUpdate": {

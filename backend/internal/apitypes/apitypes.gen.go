@@ -578,6 +578,8 @@ type Project struct {
 	DefaultModel string `json:"defaultModel"`
 	// Absent reads as auto; the server always sends it.
 	Color ProjectColor `json:"color,omitempty"`
+	// Absent reads as standard; the server always sends it.
+	Kind ProjectKind `json:"kind,omitempty"`
 }
 
 // SetupState: none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every
@@ -629,6 +631,19 @@ const (
 // ProjectColorValues lists every ProjectColor.
 var ProjectColorValues = []ProjectColor{ProjectColorAuto, ProjectColorClay, ProjectColorAmber, ProjectColorOlive, ProjectColorGreen, ProjectColorTeal, ProjectColorBlue, ProjectColorPurple, ProjectColorRose}
 
+// ProjectKind: standard, or scratch: made without a repository as a throwaway place to work; the UI keeps it out
+// of its recent and idle lists. Adding a repository makes a scratch project standard.
+type ProjectKind string
+
+// ProjectKind values.
+const (
+	ProjectKindStandard ProjectKind = "standard"
+	ProjectKindScratch  ProjectKind = "scratch"
+)
+
+// ProjectKindValues lists every ProjectKind.
+var ProjectKindValues = []ProjectKind{ProjectKindStandard, ProjectKindScratch}
+
 // ProjectList is part of the contract.
 type ProjectList struct {
 	Items []Project `json:"items"`
@@ -639,6 +654,8 @@ type ProjectCreate struct {
 	Name string `json:"name"`
 	// owner/name of each repository.
 	Repos []string `json:"repos"`
+	// Absent means standard; scratch is refused together with repos.
+	Kind ProjectKind `json:"kind,omitempty"`
 }
 
 // ProjectUpdate is part of the contract.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/store"
 )
@@ -27,15 +28,15 @@ func notFound(err error, what string) error {
 func scanProject(sc interface{ Scan(...any) error }) (Project, error) {
 	var p Project
 	var created, updated string
-	err := sc.Scan(&p.ID, &p.Name, &p.Dir, &p.DefaultModel, &p.Color, &created, &updated)
+	err := sc.Scan(&p.ID, &p.Name, &p.Dir, &p.DefaultModel, &p.Color, &p.Kind, &created, &updated)
 	p.CreatedAt, p.UpdatedAt = store.Parse(created), store.Parse(updated)
 	return p, err
 }
 
 // List implements Store, oldest first.
 func (s SQL) List(ctx context.Context) ([]Project, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, dir, default_model, color, created_at, updated_at FROM projects
-		ORDER BY created_at, id`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, dir, default_model, color, kind, created_at, updated_at
+		FROM projects ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -53,8 +54,8 @@ func (s SQL) List(ctx context.Context) ([]Project, error) {
 
 // Get implements Store.
 func (s SQL) Get(ctx context.Context, id string) (Project, error) {
-	p, err := scanProject(s.DB.QueryRowContext(ctx, `SELECT id, name, dir, default_model, color, created_at, updated_at
-		FROM projects WHERE id = ?`, id))
+	p, err := scanProject(s.DB.QueryRowContext(ctx, `SELECT id, name, dir, default_model, color, kind, created_at,
+		updated_at FROM projects WHERE id = ?`, id))
 	return p, notFound(err, "project "+id)
 }
 
@@ -87,14 +88,18 @@ func (s SQL) FillDirs(ctx context.Context) error {
 	return nil
 }
 
-// Create implements Store: the project and its repositories in one transaction.
+// Create implements Store: the project and its repositories in one transaction. An empty kind is stored as standard.
 func (s SQL) Create(ctx context.Context, p Project, repos []Repo) error {
+	if p.Kind == "" {
+		p.Kind = string(apitypes.ProjectKindStandard)
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, dir) VALUES (?, ?, ?)`, p.ID, p.Name, p.Dir); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, dir, kind) VALUES (?, ?, ?, ?)`,
+		p.ID, p.Name, p.Dir, p.Kind); err != nil {
 		return err
 	}
 	for i, r := range repos {
@@ -269,12 +274,23 @@ func (s SQL) Repo(ctx context.Context, id string) (Repo, error) {
 	return r, notFound(err, "repo "+id)
 }
 
-// AddRepo implements Store, last in order.
+// AddRepo implements Store, last in order; a scratch project becomes standard in the same transaction.
 func (s SQL) AddRepo(ctx context.Context, r Repo) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO project_repos (id, project_id, full_name, default_branch, position)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO project_repos (id, project_id, full_name, default_branch, position)
 		VALUES (?, ?, ?, ?, (SELECT coalesce(max(position), -1) + 1 FROM project_repos WHERE project_id = ?))`,
-		r.ID, r.ProjectID, r.FullName, r.DefaultBranch, r.ProjectID)
-	return err
+		r.ID, r.ProjectID, r.FullName, r.DefaultBranch, r.ProjectID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET kind = 'standard', updated_at = ? WHERE id = ? AND kind = 'scratch'`,
+		store.Format(nowFunc()), r.ProjectID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetRepoSetup implements Store.

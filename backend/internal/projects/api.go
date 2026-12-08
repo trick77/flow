@@ -241,7 +241,7 @@ func (a *API) project(ctx context.Context, p Project) (apitypes.Project, error) 
 	}
 	out := apitypes.Project{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt, Repos: []apitypes.ProjectRepo{},
 		Setup: projectSetup(repos), DefaultModel: p.DefaultModel,
-		Color: apitypes.ProjectColor(p.Color)}
+		Color: apitypes.ProjectColor(p.Color), Kind: apitypes.ProjectKind(p.Kind)}
 	for _, r := range repos {
 		out.Repos = append(out.Repos, apitypes.ProjectRepo{ID: r.ID, FullName: r.FullName, DefaultBranch: r.DefaultBranch,
 			ArchivedSessions: archived[r.ID]})
@@ -331,7 +331,20 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Invalid("name"))
 		return
 	}
-	p := Project{ID: store.NewID(), Name: name}
+	// A scratch project is made without a repository; both refusals come before any repository lookup.
+	kind := in.Kind
+	if kind == "" {
+		kind = apitypes.ProjectKindStandard
+	}
+	if !slices.Contains(apitypes.ProjectKindValues, kind) {
+		httpapi.WriteError(w, apitypes.Invalid("kind"))
+		return
+	}
+	if kind == apitypes.ProjectKindScratch && len(in.Repos) > 0 {
+		httpapi.WriteError(w, apitypes.Invalid("repos"))
+		return
+	}
+	p := Project{ID: store.NewID(), Name: name, Kind: string(kind)}
 	p.Dir = layout.ProjectDir(name, p.ID)
 	// The delete's cleanup job is named after the directory (layout.CleanupJobID): one flowd would refuse would leave
 	// the project's work behind for good, so such a project is never made.
@@ -392,8 +405,7 @@ func (a *API) AddProjectRepo(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("projectId")
 	defer a.lock(id)()
-	p, err := a.Store.Get(r.Context(), id)
-	if err != nil {
+	if _, err := a.Store.Get(r.Context(), id); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 		}
@@ -427,9 +439,14 @@ func (a *API) AddProjectRepo(w http.ResponseWriter, r *http.Request) {
 	// The row is written: its event and setup follow even when the client went away meanwhile.
 	ctx, cancel := afterWrite(r)
 	defer cancel()
-	ap, err := a.project(ctx, p)
+	// Read again: the add made a scratch project standard.
+	p, err := a.Store.Get(ctx, id)
+	var ap apitypes.Project
+	if err == nil {
+		ap, err = a.project(ctx, p)
+	}
 	if err != nil {
-		a.Sandboxes.SetupProject(p.ID)
+		a.Sandboxes.SetupProject(id)
 		httpapi.WriteError(w, err)
 		return
 	}
