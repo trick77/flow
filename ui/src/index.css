@@ -1043,13 +1043,13 @@ svg.i {
   white-space: normal;
 }
 /* A heading in a thought: bold at the thought's own size, close margins. */
-.ttext > .answer.thought h4 {
-  margin: 0.5rem 0 0.15rem;
-  font-size: inherit;
-  line-height: inherit;
-}
-.ttext > .answer.thought > h4:first-child {
-  margin-top: 0;
+.ttext > .answer.thought {
+  --md-h3: 1em;
+  --md-h4: 1em;
+  --md-h5: 1em;
+  --md-h-line: 1.5;
+  --md-h-top: 0.5rem;
+  --md-h-bottom: 0.15rem;
 }
 /* A long thought: clamped, the last lines fade out. A mask, not a gradient
    onto the background colour: the row sits on more than one surface.
@@ -1111,8 +1111,18 @@ svg.i {
   }
 }
 
-/* assistant answer */
+/* assistant answer. --md-*: the Markdown's measures, which a card, a bubble
+   or a thought sets its own of: the space around a block, a heading's sizes
+   ("#" h3, "##" h4, below h5), weight, line height and margins. */
 .answer {
+  --md-gap: 0.75rem;
+  --md-h3: 1.15rem;
+  --md-h4: 1.05rem;
+  --md-h5: 1rem;
+  --md-h-weight: 560;
+  --md-h-line: 1.3;
+  --md-h-top: 1.1rem;
+  --md-h-bottom: 0.45rem;
   font-family: var(--font-serif);
   font-weight: 360;
   font-size: 1rem;
@@ -1124,21 +1134,58 @@ svg.i {
 .answer p,
 .answer ul,
 .answer ol,
+.answer blockquote,
 .answer .code-wrap,
 .answer .tbl {
-  margin: 0.75rem 0;
+  margin: var(--md-gap) 0;
 }
-.answer > :first-child {
+/* Inside an item: a list right below the item's text, a loose item's
+   paragraphs close to each other. */
+.answer li > :is(p, ul, ol) {
+  margin: 0.25rem 0;
+}
+.answer h3,
+.answer h4,
+.answer h5 {
+  margin: var(--md-h-top) 0 var(--md-h-bottom);
+  font-size: var(--md-h4);
+  font-weight: var(--md-h-weight);
+  line-height: var(--md-h-line);
+}
+.answer h3 {
+  font-size: var(--md-h3);
+}
+.answer h5 {
+  font-size: var(--md-h5);
+}
+/* In an item only a paragraph: any other block can be its item's first
+   element after bare text and keeps its space. */
+.answer > :first-child,
+.answer blockquote > :first-child,
+.answer li > p:first-child {
   margin-top: 0;
 }
-.answer > :last-child {
+.answer > :last-child,
+.answer blockquote > :last-child,
+.answer li > :last-child {
   margin-bottom: 0;
 }
-.answer h4 {
-  margin: 1.1rem 0 0.45rem;
-  font-size: 1.05rem;
-  font-weight: 560;
-  line-height: 1.3;
+.answer blockquote {
+  padding-left: 0.9rem;
+  border-left: 2px solid var(--color-border-strong);
+  color: var(--color-muted);
+}
+.answer hr {
+  margin: 1.1rem 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+.answer del {
+  color: var(--color-muted);
+}
+/* A text that could not be rendered, as it was written. */
+.answer .md-plain {
+  white-space: pre-wrap;
 }
 .answer strong {
   color: var(--color-ink);
@@ -1159,8 +1206,22 @@ svg.i {
 .answer ol {
   list-style: decimal;
 }
+.answer ul ul {
+  list-style: circle;
+}
 .answer li + li {
   margin-top: 0.25rem;
+}
+/* A task's checkbox stands where the bullet would. */
+.answer li.task-list-item {
+  list-style: none;
+}
+.answer li.task-list-item input {
+  width: 0.85rem;
+  height: 0.85rem;
+  margin: 0 0.15rem 0 -1.25rem;
+  vertical-align: -0.1em;
+  accent-color: var(--color-accent-strong);
 }
 .code-wrap {
   position: relative;
@@ -1184,11 +1245,16 @@ svg.i {
 }
 .code-lang {
   position: absolute;
-  top: 8px;
+  top: 6px;
   right: 10px;
   color: var(--color-faint);
   font-family: var(--font-sans);
   font-size: 0.6875rem;
+  line-height: 1rem;
+}
+/* The label's own line above the code. */
+.answer .code-lang + pre {
+  padding-top: 1.625rem;
 }
 .tbl {
   overflow-x: auto;
@@ -1426,51 +1492,37 @@ svg.i {
   line-height: 1.5;
   color: var(--color-ink-warm);
 }
-.card .plan-body h4 {
-  margin-top: 0.25rem;
+.card .plan-body {
+  --md-h-top: 0.25rem;
 }
 /* A report's summary: an answer's blocks at the card's own font and size;
    a heading one step up, bold. */
 .answer.report-body {
+  --md-gap: 0.5rem;
+  --md-h3: 1rem;
+  --md-h4: 0.9375rem;
+  --md-h5: 0.875rem;
+  --md-h-weight: 600;
+  --md-h-top: 0.75rem;
+  --md-h-bottom: 0.25rem;
   font-family: inherit;
   font-weight: inherit;
   font-size: inherit;
   line-height: 1.5;
   color: inherit;
 }
-.answer.report-body p,
-.answer.report-body ul,
-.answer.report-body ol,
-.answer.report-body .code-wrap,
-.answer.report-body .tbl {
-  margin: 0.5rem 0;
-}
-.answer.report-body > :first-child {
-  margin-top: 0;
-}
-.answer.report-body > :last-child {
-  margin-bottom: 0;
-}
-.answer.report-body h4 {
-  margin: 0.75rem 0 0.25rem;
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-.answer.report-body > h4:first-child {
-  margin-top: 0;
-}
 /* A message from another session: Markdown in the bubble's own type, as wide
    as the timeline. Its code blocks leave the fill they share with the bubble. */
 .bubble.answer {
+  --md-h3: 1.125rem;
+  --md-h4: 1.0625rem;
+  --md-h5: 1rem;
   max-width: 100%;
   min-width: 0;
   color: var(--color-ink-bright);
   font-size: 1rem;
   line-height: 1.4;
   white-space: normal;
-}
-.bubble.answer h4 {
-  font-size: 1.0625rem;
 }
 .bubble.answer pre {
   background: var(--color-card);

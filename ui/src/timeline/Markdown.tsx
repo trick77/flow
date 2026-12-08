@@ -1,172 +1,20 @@
-import { type MouseEvent, type ReactNode } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useId,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 import { clear, show } from "../notify";
 import { openPreview } from "../preview/openPreview";
 import { usePreviewSession } from "../preview/PreviewContext";
-import { parsePreviewLink, trimUrl } from "../preview/previewLink";
-
-// A small Markdown renderer for assistant text: paragraphs, headings, fenced
-// code, pipe tables, bullet and numbered lists; inline code, bold, italics,
-// http(s) links and bare http(s) addresses. It builds React nodes, never HTML strings, and copes with
-// half-written text (an open fence, a table without its separator yet).
-
-type Align = "left" | "right" | "center" | undefined;
-
-type Block =
-  | { type: "p"; text: string }
-  | { type: "h"; text: string }
-  | { type: "code"; lang: string; code: string }
-  | { type: "table"; head: string[]; align: Align[]; rows: string[][] }
-  | { type: "ul"; items: string[] }
-  | { type: "ol"; items: string[]; start: number };
-
-const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
-const HEADING = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
-// The item text is the last group; NUMBERED also captures the number.
-const BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
-const NUMBERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/;
-const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-
-function cells(line: string): string[] {
-  let s = line.trim();
-  if (s.startsWith("|")) s = s.slice(1);
-  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
-  return s.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
-}
-
-function alignOf(sep: string): Align {
-  const s = sep.trim();
-  const left = s.startsWith(":");
-  const right = s.endsWith(":");
-  if (left && right) return "center";
-  if (right) return "right";
-  if (left) return "left";
-  return undefined;
-}
-
-function isTableStart(lines: string[], i: number): boolean {
-  return (
-    lines[i].includes("|") &&
-    i + 1 < lines.length &&
-    lines[i + 1].includes("-") &&
-    TABLE_SEP.test(lines[i + 1])
-  );
-}
-
-function startsBlock(lines: string[], i: number): boolean {
-  const l = lines[i];
-  return (
-    FENCE.test(l) ||
-    HEADING.test(l) ||
-    BULLET.test(l) ||
-    NUMBERED.test(l) ||
-    isTableStart(lines, i)
-  );
-}
-
-export function parseBlocks(src: string): Block[] {
-  const lines = src.replace(/\r\n?/g, "\n").split("\n");
-  const blocks: Block[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (line.trim() === "") {
-      i++;
-      continue;
-    }
-    const fence = FENCE.exec(line);
-    if (fence) {
-      const marker = fence[1];
-      // Only a run of the same character, at least as long, and nothing
-      // after it closes: a fenced example inside the block (```js) does not.
-      const closing = new RegExp(`^\\s*${marker[0]}{${marker.length},}\\s*$`);
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !closing.test(lines[i])) {
-        body.push(lines[i]);
-        i++;
-      }
-      i++; // the closing fence, or past the end of half-written text
-      blocks.push({ type: "code", lang: fence[2], code: body.join("\n") });
-      continue;
-    }
-    const heading = HEADING.exec(line);
-    if (heading) {
-      blocks.push({ type: "h", text: heading[1] });
-      i++;
-      continue;
-    }
-    if (isTableStart(lines, i)) {
-      const head = cells(line);
-      const align = cells(lines[i + 1]).map(alignOf);
-      const rows: string[][] = [];
-      i += 2;
-      while (
-        i < lines.length &&
-        lines[i].includes("|") &&
-        lines[i].trim() !== ""
-      ) {
-        rows.push(cells(lines[i]));
-        i++;
-      }
-      blocks.push({ type: "table", head, align, rows });
-      continue;
-    }
-    const listRe = BULLET.test(line)
-      ? BULLET
-      : NUMBERED.test(line)
-        ? NUMBERED
-        : null;
-    if (listRe) {
-      const items: string[] = [];
-      while (i < lines.length) {
-        if (lines[i].trim() === "") {
-          // A loose list: blank lines between items keep one list going.
-          let next = i + 1;
-          while (next < lines.length && lines[next].trim() === "") next++;
-          if (next < lines.length && listRe.test(lines[next])) {
-            i = next;
-            continue;
-          }
-          break;
-        }
-        const m = listRe.exec(lines[i]);
-        if (m) {
-          items.push(m[m.length - 1]);
-        } else if (startsBlock(lines, i)) {
-          break;
-        } else {
-          // A continuation line of the item above.
-          items[items.length - 1] += " " + lines[i].trim();
-        }
-        i++;
-      }
-      if (listRe === BULLET) {
-        blocks.push({ type: "ul", items });
-      } else {
-        const start = Number(NUMBERED.exec(line)?.[1] ?? "1");
-        blocks.push({ type: "ol", items, start });
-      }
-      continue;
-    }
-    const para: string[] = [line.trim()];
-    i++;
-    while (
-      i < lines.length &&
-      lines[i].trim() !== "" &&
-      !startsBlock(lines, i)
-    ) {
-      para.push(lines[i].trim());
-      i++;
-    }
-    blocks.push({ type: "p", text: para.join(" ") });
-  }
-  return blocks;
-}
-
-const INLINE =
-  /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|\*\*(.+?)\*\*|__(.+?)__|\*(\S(?:.*?\S)?)\*|\b_(\S(?:.*?\S)?)_\b|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+)/g;
+import { BARE_URL, parsePreviewLink, trimUrl } from "../preview/previewLink";
+import { ErrorBoundary } from "../shell/ErrorBoundary";
 
 // Link opens an address in a new tab. One of the session's preview hosts
 // opens through openPreview instead, on a click and a middle click: signed
@@ -218,114 +66,220 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-// renderInline turns one line of text into nodes; keys are prefixed with key.
-// links: bare addresses become links; off inside a link's own text, which
-// must not hold a second link.
-export function renderInline(
-  text: string,
-  key = "i",
-  links = true,
-): ReactNode[] {
-  const out: ReactNode[] = [];
+const HTTP = /^https?:\/\//i;
+
+// Inside a link's own text, which must not hold a second link.
+const InLink = createContext(false);
+
+// The id of the task list item around a checkbox, which names it.
+const TaskItem = createContext<string | undefined>(undefined);
+
+function WebLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const inLink = useContext(InLink);
+  if (inLink || href === undefined || !HTTP.test(href)) return <>{children}</>;
+  return (
+    <InLink.Provider value={true}>
+      <Link href={href}>{children}</Link>
+    </InLink.Provider>
+  );
+}
+
+function ListItem({
+  className,
+  children,
+}: {
+  className?: string;
+  children?: ReactNode;
+}) {
+  const id = useId();
+  if (className !== "task-list-item") return <li>{children}</li>;
+  return (
+    <TaskItem.Provider value={id}>
+      <li id={id} className={className}>
+        {children}
+      </li>
+    </TaskItem.Provider>
+  );
+}
+
+function Checkbox({ checked }: { checked?: boolean }) {
+  const item = useContext(TaskItem);
+  return (
+    <input
+      type="checkbox"
+      checked={checked ?? false}
+      disabled
+      readOnly
+      aria-labelledby={item}
+    />
+  );
+}
+
+const H5: Components["h3"] = ({ children }) => <h5>{children}</h5>;
+
+const components: Components = {
+  a: ({ href, children }) => <WebLink href={href}>{children}</WebLink>,
+  // Never an <img>: the agent's text must not make the browser fetch an
+  // address.
+  img: ({ src, alt }) => {
+    const address = typeof src === "string" && HTTP.test(src) ? src : undefined;
+    return <WebLink href={address}>{alt || address}</WebLink>;
+  },
+  pre: ({ node }) => {
+    const code = node?.children[0];
+    if (code?.type !== "element") return null;
+    const text = code.children
+      .map((c) => (c.type === "text" ? c.value : ""))
+      .join("");
+    const names = code.properties.className;
+    const lang = Array.isArray(names)
+      ? String(names[0]).replace(/^language-/, "")
+      : "";
+    return (
+      <div className="code-wrap">
+        {lang !== "" && <span className="code-lang">{lang}</span>}
+        <pre>
+          <code>{text.replace(/\n$/, "")}</code>
+        </pre>
+      </div>
+    );
+  },
+  table: ({ children }) => (
+    <div className="tbl">
+      <table>{children}</table>
+    </div>
+  ),
+  li: ({ className, children }) => (
+    <ListItem className={className}>{children}</ListItem>
+  ),
+  input: ({ checked }) => <Checkbox checked={checked} />,
+  // The page's own headings stand above the text's.
+  h1: ({ children }) => <h3>{children}</h3>,
+  // The footnotes' generated heading is no text of the agent's.
+  h2: ({ id, children }) =>
+    id === "footnote-label" ? null : <h4>{children}</h4>,
+  h3: H5,
+  h4: H5,
+  h5: H5,
+  h6: H5,
+};
+
+type Plugin = Extract<
+  NonNullable<Options["remarkPlugins"]>[number],
+  (...args: never[]) => unknown
+>;
+
+// What the plugin below reads of a parsed node.
+interface Node {
+  type: string;
+  value?: string;
+  url?: string;
+  alt?: string | null;
+  children?: Node[];
+  position?: { start: { offset?: number } };
+}
+
+// Deeper than any text meant to be read. React and the browser walk the
+// tree recursively: a far deeper one runs out of stack.
+const MAX_DEPTH = 100;
+
+const textNode = (value: string): Node => ({ type: "text", value });
+
+function plainText(n: Node): string {
+  if (n.type === "image") return n.alt || (n.url ?? "");
+  return n.value ?? n.children?.map(plainText).join("") ?? "";
+}
+
+// bareLinks ends a bare address where findUrls does; what the parser took
+// along stays text, in which another address is a link of its own.
+function bareLinks(link: Node): Node[] {
+  const raw = plainText(link);
+  if (raw.search(BARE_URL) !== 0) return [link];
+  const out: Node[] = [];
   let last = 0;
-  let n = 0;
-  for (const m of text.matchAll(INLINE)) {
-    const at = m.index ?? 0;
-    if (at > last) out.push(text.slice(last, at));
-    const k = `${key}.${n++}`;
-    if (m[1] !== undefined) {
-      out.push(
-        <code key={k}>
-          {m[2].trim() === "" ? m[2] : m[2].replace(/^ (.*) $/, "$1")}
-        </code>,
-      );
-    } else if (m[3] !== undefined || m[4] !== undefined) {
-      out.push(<strong key={k}>{renderInline(m[3] ?? m[4], k, links)}</strong>);
-    } else if (m[5] !== undefined || m[6] !== undefined) {
-      out.push(<em key={k}>{renderInline(m[5] ?? m[6], k, links)}</em>);
-    } else if (!links) {
-      // Inside a link's text: an address or a link is text.
-      out.push(m[0]);
-    } else if (m[9] !== undefined) {
-      // A bare address: the sentence's punctuation after it stays text.
-      const url = trimUrl(m[9]);
-      out.push(
-        <Link key={k} href={url}>
-          {url}
-        </Link>,
-      );
-      if (url.length < m[9].length) out.push(m[9].slice(url.length));
-    } else {
-      out.push(
-        <Link key={k} href={m[8]}>
-          {renderInline(m[7], k, false)}
-        </Link>,
-      );
-    }
-    last = at + m[0].length;
+  for (const m of raw.matchAll(BARE_URL)) {
+    const url = trimUrl(m[0]);
+    if (url.length <= "https://".length) continue;
+    if (m.index > last) out.push(textNode(raw.slice(last, m.index)));
+    out.push({ type: "link", url, children: [textNode(url)] });
+    last = m.index + url.length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < raw.length) out.push(textNode(raw.slice(last)));
   return out;
 }
 
-function renderBlock(b: Block, i: number): ReactNode {
-  const k = `b${i}`;
-  switch (b.type) {
-    case "p":
-      return <p key={k}>{renderInline(b.text, k)}</p>;
-    case "h":
-      return <h4 key={k}>{renderInline(b.text, k)}</h4>;
-    case "code":
-      return (
-        <div key={k} className="code-wrap">
-          {b.lang !== "" && <span className="code-lang">{b.lang}</span>}
-          <pre>
-            <code>{b.code}</code>
-          </pre>
-        </div>
-      );
-    case "table":
-      return (
-        <div key={k} className="tbl">
-          <table>
-            <thead>
-              <tr>
-                {b.head.map((c, j) => (
-                  <th key={j} style={{ textAlign: b.align[j] }}>
-                    {renderInline(c, `${k}.h${j}`)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {b.rows.map((row, r) => (
-                <tr key={r}>
-                  {b.head.map((_, j) => (
-                    <td key={j} style={{ textAlign: b.align[j] }}>
-                      {renderInline(row[j] ?? "", `${k}.${r}.${j}`)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
-    case "ul":
-    case "ol": {
-      const items = b.items.map((item, j) => (
-        <li key={j}>{renderInline(item, `${k}.${j}`)}</li>
-      ));
-      if (b.type === "ul") return <ul key={k}>{items}</ul>;
-      return (
-        <ol key={k} start={b.start !== 1 ? b.start : undefined}>
-          {items}
-        </ol>
-      );
-    }
+// target shows a link or an image that leads nowhere in the browser (a file
+// of the sandbox) as its text and what it names.
+function target(n: Node): Node[] {
+  const url = n.url ?? "";
+  const text = plainText(n);
+  const image = n.type === "image";
+  const label = image ? (n.alt ? [textNode(n.alt)] : []) : (n.children ?? []);
+  if (url === "" || text === url || `mailto:${text}` === url) {
+    return label.length > 0 ? label : [textNode(url)];
   }
+  if (text === "") return [textNode(url)];
+  return [...label, textNode(` (${url})`)];
 }
 
-export function Markdown({ text }: { text: string }) {
-  return <>{parseBlocks(text).map(renderBlock)}</>;
+function rewrite(parent: Node, source: string, depth: number): void {
+  if (depth > MAX_DEPTH) throw new Error("Markdown nested too deeply");
+  parent.children = parent.children?.flatMap((n) => {
+    rewrite(n, source, depth + 1);
+    if (n.type !== "link" && n.type !== "image") return [n];
+    if (!HTTP.test(n.url ?? "")) return target(n);
+    if (n.type === "image") return [n];
+    // A bare address has no bracket of its own; one found after parsing
+    // has no position.
+    const at = n.position?.start.offset;
+    const bare = at === undefined || !"[<".includes(source.charAt(at));
+    return bare ? bareLinks(n) : [n];
+  });
 }
+
+// agentText reads Markdown as agents mean it. Off: HTML (tags are text, the
+// Markdown between them is not), reference definitions ("[WARN]: failed"
+// would vanish) and underlined headings (a list's first "-" would flash its
+// intro as a heading while it streams).
+const agentText: Plugin = function () {
+  const data = this.data() as { micromarkExtensions?: unknown[] };
+  (data.micromarkExtensions ??= []).push({
+    disable: {
+      null: ["setextUnderline", "htmlFlow", "htmlText", "definition"],
+    },
+  });
+  return (tree: Node, file: { toString(): string }) =>
+    rewrite(tree, file.toString(), 0);
+};
+
+// A single tilde is no strikethrough: "~4 min, ~5 min".
+const plugins: Options["remarkPlugins"] = [
+  [remarkGfm, { singleTilde: false }],
+  agentText,
+];
+
+// A footnote has no way back: its "#" links are text.
+const rehypeOptions: Options["remarkRehypeOptions"] = {
+  footnoteBackContent: () => "",
+};
+
+// Markdown renders an agent's text, half-written text too; one it cannot
+// render (nested too deeply) shows as written. Raw HTML in it is literal
+// text. Memoized: an unchanged message is not parsed again.
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  return (
+    <ErrorBoundary
+      label="Markdown"
+      resetKey={text}
+      fallback={() => <div className="md-plain">{text}</div>}
+    >
+      <ReactMarkdown
+        remarkPlugins={plugins}
+        remarkRehypeOptions={rehypeOptions}
+        components={components}
+      >
+        {text}
+      </ReactMarkdown>
+    </ErrorBoundary>
+  );
+});

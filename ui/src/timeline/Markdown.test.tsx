@@ -4,11 +4,21 @@ import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { PreviewProvider } from "../preview";
 
-import { Markdown, parseBlocks } from "./Markdown";
+import { Markdown } from "./Markdown";
 
 function html(text: string): HTMLElement {
   return render(<Markdown text={text} />).container;
 }
+
+// blocks lists the rendered top-level elements, "tag text" each.
+function blocks(el: HTMLElement): string[] {
+  return [...el.children].map(
+    (c) => `${c.className || c.tagName.toLowerCase()} ${c.textContent?.trim()}`,
+  );
+}
+
+const texts = (el: Element, selector: string) =>
+  [...el.querySelectorAll(selector)].map((e) => e.textContent);
 
 describe("Markdown", () => {
   it("renders the demo answer: inline code, a table, a closing paragraph", () => {
@@ -48,13 +58,10 @@ describe("Markdown", () => {
     const el = html(
       "# Plan\n\n- A **queued** message\n  wraps here\n- _Send now_ and *Remove*\n\n1. one\n2. [two](https://example.com/x)\n## Next",
     );
-    expect([...el.querySelectorAll("h4")].map((h) => h.textContent)).toEqual([
-      "Plan",
-      "Next",
-    ]);
+    expect(texts(el, "h3, h4")).toEqual(["Plan", "Next"]);
     const ul = el.querySelectorAll("ul li");
     expect(ul).toHaveLength(2);
-    expect(ul[0].textContent).toBe("A queued message wraps here");
+    expect(ul[0]).toHaveTextContent(/^A queued message wraps here$/);
     expect(ul[0].querySelector("strong")?.textContent).toBe("queued");
     expect([...ul[1].querySelectorAll("em")].map((e) => e.textContent)).toEqual(
       ["Send now", "Remove"],
@@ -73,76 +80,243 @@ describe("Markdown", () => {
     expect(el.querySelector("a")).toBeNull();
     expect(el.querySelector("b")).toBeNull();
     expect(el.textContent).toBe(
-      "a * b * c, snake_case_name, [no](javascript:alert(1)) <b>x</b>",
+      "a * b * c, snake_case_name, no (javascript:alert(1)) <b>x</b>",
+    );
+  });
+
+  it("shows what looks like a reference definition as text", () => {
+    const warn = html("[WARN]: failed\n\nnext");
+    expect(blocks(warn)).toEqual(["p [WARN]: failed", "p next"]);
+    const ref = html("[1]: https://a.example");
+    expect(ref.textContent).toBe("[1]: https://a.example");
+    expect(ref.querySelector("a")).toHaveAttribute("href", "https://a.example");
+  });
+
+  it("underlines no heading", () => {
+    expect(blocks(html("Here are the steps:\n-"))).toEqual([
+      "p Here are the steps:\n-",
+    ]);
+    expect(blocks(html("text\n---"))).toEqual(["p text", "hr "]);
+    expect(blocks(html("text\n==="))).toEqual(["p text\n==="]);
+  });
+
+  it("renders the Markdown between tags", () => {
+    const task = html("<task>\nline one\n- item **b**\n</task>\n\nafter");
+    expect(texts(task, "li strong")).toEqual(["b"]);
+    expect(task).toHaveTextContent("<task> line one item b </task> after");
+    const note = html("<!-- note\n\n# Head\n\n- a");
+    expect(blocks(note)).toEqual(["p <!-- note", "h3 Head", "ul a"]);
+  });
+
+  it.each([
+    ["lists", "- ".repeat(1000) + "x"],
+    ["quotes", ">".repeat(5000) + " x"],
+  ])("shows too deeply nested %s as written, then tries again", (_, deep) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { container, rerender } = render(<Markdown text={deep} />);
+    expect(container.querySelector(".md-plain")?.textContent).toBe(deep);
+    expect(error).toHaveBeenCalled();
+    rerender(<Markdown text="# fine" />);
+    expect(blocks(container)).toEqual(["h3 fine"]);
+    error.mockRestore();
+  });
+
+  it("shows raw HTML as literal text", () => {
+    const el = html(
+      "<script>alert(1)</script>\n\nA <b>x</b> and Map<string, T>.\n\n<img src=https://example.com/x.png>",
+    );
+    expect(el.querySelector("script, b, img, string")).toBeNull();
+    expect(el).toHaveTextContent(
+      "<script>alert(1)</script> A <b>x</b> and Map<string, T>. <img src=https://example.com/x.png>",
     );
   });
 
   it("reads a table header without separator as a paragraph", () => {
-    expect(parseBlocks("| a | b |")).toEqual([
-      { type: "p", text: "| a | b |" },
-    ]);
-    expect(parseBlocks("| a | b |\n| :-: | :-- |\n| 1 |")).toEqual([
-      {
-        type: "table",
-        head: ["a", "b"],
-        align: ["center", "left"],
-        rows: [["1"]],
-      },
-    ]);
+    expect(blocks(html("| a | b |"))).toEqual(["p | a | b |"]);
+    const el = html("| a | b |\n| :-: | :-- |\n| 1 |");
+    expect(el.querySelector(".tbl > table")).not.toBeNull();
+    expect(texts(el, "th")).toEqual(["a", "b"]);
+    expect(
+      [...el.querySelectorAll<HTMLElement>("th, td")].map(
+        (c) => c.style.textAlign,
+      ),
+    ).toEqual(["center", "left", "center", "left"]);
+    // A short row is filled up.
+    expect(texts(el, "td")).toEqual(["1", ""]);
+  });
+
+  it("keeps an escaped pipe inside its cell", () => {
+    const el = html("| a | b |\n| - | - |\n| x \\| y | `p \\| q` |");
+    expect(texts(el, "td")).toEqual(["x | y", "p | q"]);
   });
 
   it("ends a list at the next block", () => {
-    expect(parseBlocks("- a\n```\nx\n```\r\ntext\n1) b")).toEqual([
-      { type: "ul", items: ["a"] },
-      { type: "code", lang: "", code: "x" },
-      { type: "p", text: "text" },
-      { type: "ol", items: ["b"], start: 1 },
-    ]);
+    const el = html("- a\n```\nx\n```\r\ntext\n1) b");
+    expect(blocks(el)).toEqual(["ul a", "code-wrap x", "p text", "ol b"]);
   });
 
   it("keeps a numbered list split by blank lines as one list", () => {
-    expect(
-      parseBlocks("1. Add the route\n\n2. Wire the handler\n\n\n3. Test"),
-    ).toEqual([
-      {
-        type: "ol",
-        items: ["Add the route", "Wire the handler", "Test"],
-        start: 1,
-      },
+    const steps = html("1. Add the route\n\n2. Wire the handler\n\n\n3. Test");
+    expect(steps.querySelectorAll("ol")).toHaveLength(1);
+    expect(texts(steps, "ol > li > p")).toEqual([
+      "Add the route",
+      "Wire the handler",
+      "Test",
     ]);
     const el = html("1. a\n\n2. b\n\nAfter.\n\n- c\n\n- d");
     expect(el.querySelectorAll("ol")).toHaveLength(1);
     expect(el.querySelectorAll("ol li")).toHaveLength(2);
     expect(el.querySelector("ol")).not.toHaveAttribute("start");
     expect(el.querySelectorAll("ul li")).toHaveLength(2);
-    expect(el.querySelector("p")?.textContent).toBe("After.");
+    expect(texts(el, ":scope > p")).toEqual(["After."]);
   });
 
   it("starts a numbered list at its first item's number", () => {
     const el = html("Some text.\n\n3. foo\n4. bar");
     expect(el.querySelector("ol")).toHaveAttribute("start", "3");
-    expect(parseBlocks("3. foo")).toEqual([
-      { type: "ol", items: ["foo"], start: 3 },
-    ]);
+    const alone = html("3. foo");
+    expect(alone.querySelector("ol")).toHaveAttribute("start", "3");
+    expect(texts(alone, "li")).toEqual(["foo"]);
   });
 
   it("closes a fence only on a bare run of its character, at least as long", () => {
     // An inner fence with an info string does not close the block.
-    expect(parseBlocks("```markdown\n```bash\nmake\n```  \nafter")).toEqual([
-      { type: "code", lang: "markdown", code: "```bash\nmake" },
-      { type: "p", text: "after" },
+    const inner = html("```markdown\n```bash\nmake\n```  \nafter");
+    expect(texts(inner, ".code-lang, pre > code, p")).toEqual([
+      "markdown",
+      "```bash\nmake",
+      "after",
     ]);
     // A four-backtick block keeps a whole three-backtick example; a longer
     // run closes it.
-    expect(
-      parseBlocks("````md\n# Title\n```bash\nmake\n```\n`````\nafter"),
-    ).toEqual([
-      { type: "code", lang: "md", code: "# Title\n```bash\nmake\n```" },
-      { type: "p", text: "after" },
+    const four = html("````md\n# Title\n```bash\nmake\n```\n`````\nafter");
+    expect(texts(four, ".code-lang, pre > code, p")).toEqual([
+      "md",
+      "# Title\n```bash\nmake\n```",
+      "after",
     ]);
     // Tildes do not close a backtick block.
-    expect(parseBlocks("```\n~~~\nx\n```")).toEqual([
-      { type: "code", lang: "", code: "~~~\nx" },
+    const tildes = html("```\n~~~\nx\n```");
+    expect(texts(tildes, ".code-lang, pre > code")).toEqual(["~~~\nx"]);
+  });
+
+  it("drops only the code's closing newline and takes an empty block", () => {
+    expect(texts(html("```\na\n\n```"), "pre > code")).toEqual(["a\n"]);
+    expect(texts(html("```go\n```"), "pre > code")).toEqual([""]);
+  });
+
+  it("nests lists", () => {
+    const el = html("- a\n  - b\n    - c\n- d\n\n1. x\n   - y\n2. z");
+    expect(texts(el, ":scope > ul > li > ul > li > ul > li")).toEqual(["c"]);
+    expect(el.querySelectorAll(":scope > ul > li")).toHaveLength(2);
+    expect(texts(el, ":scope > ol > li > ul > li")).toEqual(["y"]);
+    expect(el.querySelectorAll(":scope > ol > li")).toHaveLength(2);
+  });
+
+  it("keeps three heading levels below the page's own", () => {
+    const el = html("# 1\n\n## 2\n\n### 3\n\n#### 4\n\n##### 5\n\n###### 6");
+    expect(blocks(el)).toEqual([
+      "h3 1",
+      "h4 2",
+      "h5 3",
+      "h5 4",
+      "h5 5",
+      "h5 6",
+    ]);
+  });
+
+  it("renders quotes and rules", () => {
+    const el = html("> quoted\n> - item\n\n---\n\nAfter");
+    expect(texts(el, "blockquote > p")).toEqual(["quoted"]);
+    expect(texts(el, "blockquote li")).toEqual(["item"]);
+    expect(el.querySelectorAll(":scope > hr")).toHaveLength(1);
+  });
+
+  it("strikes through only between double tildes", () => {
+    const el = html("~4 min, ~5 min, ~~gone~~");
+    expect(texts(el, "del")).toEqual(["gone"]);
+    expect(el.textContent).toBe("~4 min, ~5 min, gone");
+  });
+
+  it("renders a task list's boxes disabled, named by their items", () => {
+    const el = html("- [x] done\n- [ ] open\n- plain");
+    const done = screen.getByRole("checkbox", { name: "done" });
+    const open = screen.getByRole("checkbox", { name: "open" });
+    expect(done).toBeChecked();
+    expect(open).not.toBeChecked();
+    expect(done).toBeDisabled();
+    expect(open).toBeDisabled();
+    expect(texts(el, "li.task-list-item")).toHaveLength(2);
+  });
+
+  it("never renders an image, only a link to it", () => {
+    const el = html(
+      "![shot](https://example.com/a.png) ![](https://example.com/b.png) ![local](./c.png)",
+    );
+    expect(el.querySelector("img")).toBeNull();
+    expect(
+      [...el.querySelectorAll("a")].map((a) => [
+        a.getAttribute("href"),
+        a.textContent,
+      ]),
+    ).toEqual([
+      ["https://example.com/a.png", "shot"],
+      ["https://example.com/b.png", "https://example.com/b.png"],
+    ]);
+    expect(el.textContent).toContain("local (./c.png)");
+    expect(html("![](./shot.png)").textContent).toBe("./shot.png");
+  });
+
+  it("nests no link in an image's link", () => {
+    const el = html(
+      "[![build](https://example.com/b.svg)](https://example.com/ci)",
+    );
+    const links = el.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", "https://example.com/ci");
+    expect(links[0].textContent).toBe("build");
+    expect(el.querySelector("img")).toBeNull();
+  });
+
+  it.each([
+    ["[Cards](src/a.ts:42)", "Cards (src/a.ts:42)"],
+    ["[**Cards** x](src/a.ts)", "Cards x (src/a.ts)"],
+    ["[Ä](<src/ä b.ts>)", "Ä (src/ä b.ts)"],
+    ["[`src/a.ts:42`](src/a.ts:42)", "src/a.ts:42"],
+    ["[](src/a.ts:42)", "src/a.ts:42"],
+    ["[x]()", "x"],
+    ["[x](javascript:alert)", "x (javascript:alert)"],
+    ["[mail](mailto:a@example.com)", "mail (mailto:a@example.com)"],
+    ["a@example.com <b@example.com>", "a@example.com b@example.com"],
+    ["![alt](./shot.png)", "alt (./shot.png)"],
+  ])("shows the target of %s as text", (text, want) => {
+    const el = html(text);
+    expect(el.querySelector("a, img")).toBeNull();
+    expect(el.textContent).toBe(want);
+  });
+
+  it("keeps a footnote's links plain text", () => {
+    const el = html("note[^1]\n\n[^1]: the note");
+    expect(el.querySelector("a")).toBeNull();
+    expect(el).toHaveTextContent(/^note1 the note$/);
+  });
+
+  it("renders every prefix of a text being written", () => {
+    const doc =
+      "# T\n\nA **b** _c_ ~~d~~ `e` [f](https://example.com/f) ![g](https://example.com/g)\n\n- h\n  - [x] i\n\n1. j\n\n> k\n\n| l | m |\n| - | -: |\n| n | o |\n\n---\n\n<b>p</b>\n\n```go\nq\n```\n\nr[^1]\n\n[^1]: s\n";
+    const { container, rerender } = render(<Markdown text="" />);
+    for (let n = 1; n <= doc.length; n++) {
+      rerender(<Markdown text={doc.slice(0, n)} />);
+      expect(container.querySelector("img, b")).toBeNull();
+      expect(container.querySelector("a a")).toBeNull();
+    }
+    expect(texts(container, "h3, del, td, pre code, sup")).toEqual([
+      "T",
+      "d",
+      "n",
+      "o",
+      "q",
+      "1",
     ]);
   });
 });
@@ -171,6 +345,52 @@ describe("Markdown addresses", () => {
     expect(el.textContent).toBe(
       "See https://example.com/a?b=1. Then (http://x.example).",
     );
+  });
+
+  it("keeps an address's own port, path, query, fragment and parens", () => {
+    const urls = [
+      `${host(5173)}/a/b.html?c=d_e#f-1`,
+      `http://preview-0123456789ab-5173.localhost:8080/a?b=1#c`,
+      "http://localhost:5173/x",
+      "https://example.com/f(1)",
+    ];
+    const el = html(
+      urls.map((u) => `See ${u}. Bold **${u}**, quoted (${u}).`).join("\n\n"),
+    );
+    expect(
+      [...el.querySelectorAll("a")].map((a) => a.getAttribute("href")),
+    ).toEqual(urls.flatMap((u) => [u, u, u]));
+  });
+
+  it.each([
+    ['{"url":"https://x.example/a","b":1}', ["https://x.example/a"]],
+    ["{https://x.example/a}", ["https://x.example/a"]],
+    [
+      '{"a":"https://x.example/a","b":"https://y.example/b"}',
+      ["https://x.example/a", "https://y.example/b"],
+    ],
+    ["[see {https://x.example/a}", ["https://x.example/a"]],
+    ["<img src=https://x.example/a.png>", ["https://x.example/a.png"]],
+  ])("ends a bare address in %s", (text, want) => {
+    const el = html(text);
+    expect(
+      [...el.querySelectorAll("a")].map((a) => a.getAttribute("href")),
+    ).toEqual(want);
+    expect(texts(el, "a")).toEqual(want);
+    expect(el.textContent).toBe(text);
+  });
+
+  it("takes an address in brackets whole", () => {
+    const el = html("<https://x.example/a}> [t](https://x.example/b_)");
+    expect(
+      [...el.querySelectorAll("a")].map((a) => [
+        a.getAttribute("href"),
+        a.textContent,
+      ]),
+    ).toEqual([
+      ["https://x.example/a%7D", "https://x.example/a}"],
+      ["https://x.example/b_", "t"],
+    ]);
   });
 
   it("links no address in code", () => {
