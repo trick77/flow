@@ -476,8 +476,8 @@ var waitsWith = map[string]event.SessionStatus{sessions.NoteApproval: event.Sess
 // attachNotes has the sessions, the sandbox and GitHub tell n what the owner should hear of. What each hook runs
 // under, and reads:
 //   - sessions' Notify: the session's follower goroutine or its quiet timer, no lock (the note lock is released
-//     first). It reads the session (its title as stored now, not as the follower first read it) and the project's name, by
-//     primary key, bounded by changeLookupTimeout; the follower is the only one waiting.
+//     first). It reads the session (its title as stored now, not as the follower first read it), a child's parent and
+//     the project's name, by primary key, bounded by changeLookupTimeout; the follower is the only one waiting.
 //   - the manager's SetupFailed: the sandbox's or the project's lock. The project's name is read in n.Go, never
 //     under that lock; n's Wait waits for it, so nothing reads after shutdown closed the database.
 //   - the manager's Failed and StoppedUnexpectedly: the sandbox's lock; they read nothing.
@@ -486,6 +486,9 @@ var waitsWith = map[string]event.SessionStatus{sessions.NoteApproval: event.Sess
 // Order is n's: one worker delivers the notes in the order they were made. A session that cannot be read sends
 // nothing; a project that cannot be read, the note without its name. A waiting note is deferrable: Still holds
 // while the stored session is not archived and still has the status the note announced.
+//
+// A child (a session another one started) sends only its waiting notes, which name and open its parent (itself when
+// the parent cannot be read). Tag and Still stay the child's: the parent's own notes must not replace them.
 func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sandboxes.Manager, gh *github.Service,
 	ps projects.Store) {
 	project := func(id string) string {
@@ -499,14 +502,23 @@ func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sand
 	}
 	svc.Notify = func(id, what string, d sessions.NoteDetail) {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
+		defer cancel()
 		se, err := svc.Store.Get(sctx, id)
-		cancel()
 		if err != nil {
 			return
 		}
-		note, ok := notify.SessionNote(what, notify.SessionDetail{ID: se.ID, Title: se.Title,
-			Project: project(se.ProjectID), Provider: se.Provider, DurationMs: d.DurationMs, ErrorCode: d.ErrorCode,
-			Excerpt: d.Excerpt})
+		detail := notify.SessionDetail{ID: se.ID, Title: se.Title, Provider: se.Provider, DurationMs: d.DurationMs,
+			ErrorCode: d.ErrorCode, Excerpt: d.Excerpt}
+		if se.ParentID != nil {
+			if what == sessions.NoteDone || what == sessions.NoteFailed {
+				return
+			}
+			if parent, err := svc.Store.Get(sctx, *se.ParentID); err == nil {
+				detail.OpenID, detail.Title = parent.ID, parent.Title
+			}
+		}
+		detail.Project = project(se.ProjectID)
+		note, ok := notify.SessionNote(what, detail)
 		if !ok {
 			return
 		}

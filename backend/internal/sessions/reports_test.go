@@ -536,6 +536,33 @@ func TestReport_backoffNotForReviews(t *testing.T) {
 	}
 }
 
+// A started session with its own worktrees whose turn was interrupted is told its parent as failed, with the reason; it
+// is no finished worker, and a session nobody started stays done.
+func TestReports_interruptedChild(t *testing.T) {
+	r, par := reportRows(t, "c1")
+	ctx := t.Context()
+	for _, id := range []string{"c1", par} {
+		if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: 8, Status: "done", TurnEnded: true, Interrupted: true,
+			LastText: "so far", SetLastText: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	se := row(t, r, "c1")
+	if !r.svc.report(ctx, r.sb.api, se) {
+		t.Fatal("not reported")
+	}
+	if reps := reportsIn(t, r, par); len(reps) != 1 || reps[0].Outcome != event.ReportOutcomeFailed ||
+		reps[0].Summary != interruptedText+"\n\nso far" {
+		t.Errorf("reports %+v", reps)
+	}
+	if r.svc.finishedWorker(row(t, r, "c1")) {
+		t.Error("a finished worker")
+	}
+	if got := childStatus(row(t, r, par)); got != "done" {
+		t.Errorf("main session told as %s", got)
+	}
+}
+
 // An interrupted review session waiting for the owner is archived as any stuck one.
 func TestArchiveStuck_interrupted(t *testing.T) {
 	r, lead := leadRig(t, apitypes.Orchestrated)

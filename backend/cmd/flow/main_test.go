@@ -445,6 +445,50 @@ func TestAttachNotes(t *testing.T) {
 	}
 }
 
+// A child's end sends no note; its waiting note names and opens its parent, under the child's tag, and holds while the
+// child waits. A parent that cannot be read leaves the note the child's own.
+func TestAttachNotes_child(t *testing.T) {
+	ps := projects.SQL{DB: testDB(t)}
+	if err := ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo", Dir: "demo-p1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	n := &notes{}
+	par, gone := "par", "gone"
+	child := sessions.Session{ID: "c1", Title: "Child", ParentID: &par, ProjectID: "p1", Provider: "opencode",
+		Status: "approval"}
+	st := rows{m: map[string]sessions.Session{
+		"par": {ID: "par", Title: "Parent", ProjectID: "p1", Provider: "claude", Status: "working"},
+		"c1":  child,
+		"c2":  {ID: "c2", Title: "Orphan", ParentID: &gone, ProjectID: "p1", Provider: "claude", Status: "plan"}}}
+	svc := &sessions.Service{Store: st}
+	attachNotes(t.Context(), n, svc, &sandboxes.Manager{}, &github.Service{}, ps)
+	for _, what := range sessions.NoteValues {
+		svc.Notify("c1", what, sessions.NoteDetail{Excerpt: "x"})
+	}
+	svc.Notify("c2", sessions.NotePlan, sessions.NoteDetail{})
+	got := n.list()
+	if len(got) != 5 {
+		t.Fatalf("notes %+v", got)
+	}
+	for _, note := range got[:4] {
+		if note.Kind != notify.KindNeedsYou || note.URL != "/session/par" || note.Tag != "session-c1" ||
+			note.Body != "\"Parent\" · demo\nx" || note.Still == nil {
+			t.Errorf("child's note %+v", note)
+		}
+	}
+	if note := got[4]; note.URL != "/session/c2" || note.Body != "\"Orphan\" · demo" {
+		t.Errorf("note without a parent %+v", note)
+	}
+	if !got[0].Still(t.Context()) {
+		t.Error("the child's approval still open: Still not true")
+	}
+	child.Status = "working"
+	st.m["c1"] = child
+	if got[0].Still(t.Context()) {
+		t.Error("the child's approval answered: Still true")
+	}
+}
+
 // The setup hook runs under the manager's lock: it hands the project lookup to Go and returns at once, even while
 // the lookup is blocked.
 func TestAttachNotes_setupHookDoesNotWait(t *testing.T) {

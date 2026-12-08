@@ -1301,25 +1301,28 @@ func TestSQL(t *testing.T) {
 	}
 	// A turn's end the owner saw already (the session stream's mark ahead of the mirror) stays seen; a later one and a
 	// turn cut off by a stop (no seq) do not.
-	if err := s.ApplyMirror(ctx, "c", Mirror{LastSeq: 9, TurnEnded: true, Unseen: true}); err != nil {
+	if err := s.MarkSeen(ctx, "p", 9); err != nil {
 		t.Fatal(err)
 	}
-	if se, _ := s.Get(ctx, "c"); se.Unseen {
+	if err := s.ApplyMirror(ctx, "p", Mirror{LastSeq: 9, TurnEnded: true, Unseen: true}); err != nil {
+		t.Fatal(err)
+	}
+	if se, _ := s.Get(ctx, "p"); se.Unseen {
 		t.Error("a turn's end seen already marked unseen")
 	}
-	if err := s.ApplyMirror(ctx, "c", Mirror{LastSeq: 10, TurnEnded: true, Unseen: true}); err != nil {
+	if err := s.ApplyMirror(ctx, "p", Mirror{LastSeq: 10, TurnEnded: true, Unseen: true}); err != nil {
 		t.Fatal(err)
 	}
-	if se, _ := s.Get(ctx, "c"); !se.Unseen {
+	if se, _ := s.Get(ctx, "p"); !se.Unseen {
 		t.Error("a turn's end after the seen seq not marked unseen")
 	}
-	if err := s.MarkSeen(ctx, "c", 10); err != nil {
+	if err := s.MarkSeen(ctx, "p", 10); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyMirror(ctx, "c", Mirror{Status: "failed", Unseen: true}); err != nil {
+	if err := s.ApplyMirror(ctx, "p", Mirror{Status: "failed", Unseen: true}); err != nil {
 		t.Fatal(err)
 	}
-	if se, _ := s.Get(ctx, "c"); !se.Unseen {
+	if se, _ := s.Get(ctx, "p"); !se.Unseen {
 		t.Error("a turn cut off by a stop not marked unseen")
 	}
 	for _, err := range []error{s.Update(ctx, "x", Patch{}), s.ApplyMirror(ctx, "x", Mirror{}), s.MarkSeen(ctx, "x", 1),

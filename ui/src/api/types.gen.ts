@@ -704,6 +704,7 @@ export interface SessionSummary {
   /** Absent: not a review session. */
   reviewRole?: ReviewRole;
   status: SessionStatus;
+  /** Something happened the owner has not seen; never set on a session another one started. */
   unseen: boolean;
   /** Repository names (no owner). */
   repos: string[];
@@ -723,8 +724,12 @@ export interface SessionSummary {
   lastSeq?: number;
   lastActivityAt: string;
   createdAt: string;
+  /** Put at the top of the sidebar by the owner; a session another one started cannot be. */
   pinned?: boolean;
-  /** Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived. */
+  /**
+   * Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived. A session
+   * another one started cannot be.
+   */
   settled?: boolean;
   /** The session's host has prompts scheduled to run later: its last schedule.updated had items. */
   scheduled?: boolean;
@@ -814,7 +819,9 @@ export interface SessionUpdate {
   model?: string;
   effort?: Effort;
   mode?: PermissionMode;
+  /** True is conflict for a session another one started. */
   pinned?: boolean;
+  /** True is conflict for a session another one started, and while the session or one it started is busy. */
   settled?: boolean;
 }
 

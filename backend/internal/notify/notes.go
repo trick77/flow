@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -43,6 +44,8 @@ const (
 // either is cut.
 type SessionDetail struct {
 	ID, Title, Project, Provider string
+	// OpenID is the session the note links to; "" is ID.
+	OpenID string
 	// DurationMs and ErrorCode are the ended turn's, shown on a done or failed note only (ErrorCode on failed).
 	DurationMs int64
 	ErrorCode  string
@@ -51,7 +54,8 @@ type SessionDetail struct {
 
 // SessionNote is the note for a session: what is one of the sessions package's Note* values (false for another).
 // The title names the agent and the event; the body's first line the session's title, project, the turn's duration
-// and error code, its second line the excerpt. Empty parts drop out. It links to /session/<id>, the id path-escaped.
+// and error code, its second line the excerpt. Empty parts drop out. It links to /session/<id>, the id (OpenID,
+// else ID) path-escaped; the tag is ID's.
 func SessionNote(what string, d SessionDetail) (Note, bool) {
 	n, ok := sessionNotes[what]
 	if !ok {
@@ -80,8 +84,8 @@ func SessionNote(what string, d SessionDetail) (Note, bool) {
 	if e := excerpt(d.Excerpt, what == "approval" || what == "secret"); e != "" {
 		body += "\n" + e
 	}
-	return Note{Kind: n.kind, Title: agent + " " + n.title, Body: body, URL: "/session/" + url.PathEscape(d.ID),
-		Tag: "session-" + d.ID, Urgent: n.kind == KindNeedsYou}, true
+	return Note{Kind: n.kind, Title: agent + " " + n.title, Body: body,
+		URL: "/session/" + url.PathEscape(cmp.Or(d.OpenID, d.ID)), Tag: "session-" + d.ID, Urgent: n.kind == KindNeedsYou}, true
 }
 
 // duration reads a turn's length: "45 s" under a minute (at least 1 s), "4 min" under an hour (rounded down), else

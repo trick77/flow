@@ -35,6 +35,9 @@ func TestSessionNote(t *testing.T) {
 	if !ok || n.Title != "Claude is done" || n.Body != "Untitled session" {
 		t.Errorf("no title, project, duration, excerpt: %+v", n)
 	}
+	if n, _ := SessionNote("plan", SessionDetail{ID: "s1", OpenID: "p/1"}); n.URL != "/session/p%2F1" || n.Tag != "session-s1" {
+		t.Errorf("another session to open: %+v", n)
+	}
 	if _, ok := SessionNote("working", SessionDetail{ID: "s1", Title: "t"}); ok {
 		t.Error("an unknown what made a note")
 	}

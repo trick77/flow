@@ -95,6 +95,33 @@ func TestLogDrop_afterTheFinalRecap(t *testing.T) {
 	}
 }
 
+// A child has no final recap pass: with recaps on its archive drops the log at once, and a sweep drops the log of one
+// archived with its pass open.
+func TestLogDrop_child(t *testing.T) {
+	r := newRig(t)
+	r.svc.Recaps = &fakeRecapper{}
+	ctx := t.Context()
+	par, now, before := newSession(t, r), newSession(t, r), newSession(t, r)
+	childOf(t, r, par, now)
+	childOf(t, r, par, before)
+	if err := r.svc.Archive(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if se := row(t, r, now); !se.LogDropped || se.RecapClosed || !slices.Equal(r.sb.api.SessionLogDrops(), []string{now}) {
+		t.Errorf("archive: dropped %v, closed %v, drops %v", se.LogDropped, se.RecapClosed, r.sb.api.SessionLogDrops())
+	}
+	if err := r.sb.api.StopSession(ctx, before, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.Archive(ctx, before, false); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Sweep(ctx, r.sb.api)
+	if !row(t, r, before).LogDropped || !slices.Equal(r.sb.api.SessionLogDrops(), []string{now, before}) {
+		t.Errorf("sweep: drops %v", r.sb.api.SessionLogDrops())
+	}
+}
+
 // With recaps off the archive closes the final pass itself and drops the log at once.
 func TestLogDrop_recapsOff(t *testing.T) {
 	r := newRig(t)

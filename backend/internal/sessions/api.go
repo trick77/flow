@@ -35,17 +35,21 @@ func (s *Service) FromRequest(w http.ResponseWriter, r *http.Request) (Session, 
 	return se, true
 }
 
-// ListSessions implements httpapi.Sessions.
+// ListSessions implements httpapi.Sessions. The archived list leaves children out, here and not in Store.List: names
+// and the archive cleanup need them there.
 func (a *API) ListSessions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	list, err := a.Service.Store.List(r.Context(), ListFilter{ProjectID: q.Get("projectId"),
-		Archived: q.Get("archived") == "true"})
+	archived := q.Get("archived") == "true"
+	list, err := a.Service.Store.List(r.Context(), ListFilter{ProjectID: q.Get("projectId"), Archived: archived})
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
 	out := apitypes.SessionList{Items: []apitypes.SessionSummary{}}
 	for _, se := range list {
+		if archived && se.ParentID != nil {
+			continue
+		}
 		sum, err := a.Service.Summary(r.Context(), se)
 		if err != nil {
 			httpapi.WriteError(w, err)
