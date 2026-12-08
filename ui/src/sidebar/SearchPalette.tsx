@@ -18,6 +18,7 @@ import { ProjectBadge } from "../shell/ProjectBadge";
 import { Icon } from "../shell/Icon";
 import { useSessionTitle } from "../shell/sessionTitle";
 import { NARROW, useMediaQuery } from "../shell/useMediaQuery";
+import { isChild } from "./group";
 import {
   ARCHIVED_LIMIT,
   searchProjects,
@@ -182,12 +183,10 @@ export function SearchPalette({
   const archivedCount = archivedHits.length + (archivedMore > 0 ? 1 : 0);
   // Projects to start a session in, after the sessions: the matching ones,
   // or every one while there is no session to list.
+  const none = sessions.every(isChild);
   const projectHits = useMemo(
-    () =>
-      onNewSession
-        ? searchProjects(projects, query, sessions.length === 0)
-        : [],
-    [onNewSession, projects, query, sessions.length],
+    () => (onNewSession ? searchProjects(projects, query, none) : []),
+    [onNewSession, projects, query, none],
   );
   const count = results.length + archivedCount + projectHits.length;
   const keys = [

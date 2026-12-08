@@ -959,15 +959,17 @@ function ShellStop({
 // its command, its output (open at first unless long) and how it ended. It
 // spins until it finished, whether a turn runs or not; processes it left
 // running show as in the background until they end. Either can be stopped
-// here.
+// here, unless readOnly.
 export function UserShellRow({
   row,
   itemKey,
   sessionId,
+  readOnly = false,
 }: {
   row: ToolRow;
   itemKey: string;
   sessionId: string;
+  readOnly?: boolean;
 }) {
   const { t } = useTranslation("timeline");
   const [toggled, setToggled] = useState<boolean>();
@@ -1005,7 +1007,7 @@ export function UserShellRow({
               {t("shellBackground")}
             </span>
           )}
-          {live && (
+          {live && !readOnly && (
             <ShellStop row={row} sessionId={sessionId} onError={setError} />
           )}
           {!detached && <ShellStatus row={row} />}
@@ -1539,6 +1541,7 @@ export function ActivityFold({
   fold,
   sessionId,
   taskStop = false,
+  readOnly = false,
   live = false,
   thinking,
 }: {
@@ -1547,6 +1550,8 @@ export function ActivityFold({
   // The session's agent stops one task by its id now (turn.interrupt
   // taskId; taskStoppable on its capabilities and the turn's state).
   taskStop?: boolean;
+  // Only looked at: no stop of the owner's command.
+  readOnly?: boolean;
   live?: boolean;
   thinking?: Thinking;
 }) {
@@ -1556,7 +1561,12 @@ export function ActivityFold({
   const shell = fold.rows.length === 1 ? fold.rows[0] : undefined;
   if (shell?.type === "tool" && shell.origin === "user") {
     return (
-      <UserShellRow row={shell} itemKey={fold.key} sessionId={sessionId} />
+      <UserShellRow
+        row={shell}
+        itemKey={fold.key}
+        sessionId={sessionId}
+        readOnly={readOnly}
+      />
     );
   }
   const hasRows = fold.rows.length > 0;

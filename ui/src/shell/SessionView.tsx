@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -49,6 +50,7 @@ import {
 import { useColdRequests } from "../preview/PreviewButton";
 import { PreviewRequestsDialog } from "../preview/PreviewRequests";
 import type { SessionPatch } from "../sidebar";
+import { isBusy } from "../sidebar/group";
 import {
   TerminalDrawer,
   TerminalToggle,
@@ -71,6 +73,8 @@ import {
   type Folded,
   type UserItem,
 } from "../timeline/fold";
+import { OpenSession } from "../timeline/SessionLink";
+import { ChildRequests } from "./ChildRequests";
 import { Header, type RepoEntry } from "./Header";
 import { Icon } from "./Icon";
 import { RecapBar } from "./Recap";
@@ -692,10 +696,98 @@ export function shownTimeline(
   };
 }
 
-// SessionView is one session: header, timeline, composer, terminal drawer.
-// Mount it with key={session.id}: a switch starts a fresh stream.
+// SessionView is one session. Mount it with key={session.id}: a switch starts
+// a fresh stream. A child (main is its main session) is only looked at, any
+// other session worked with.
 export function SessionView({
+  main,
+  ...props
+}: Parameters<typeof MainView>[0] & { main?: SessionSummary }) {
+  return main ? <ChildView main={main} {...props} /> : <MainView {...props} />;
+}
+
+// ChildView is a session another one started: its log, read-only. What it
+// asks is asked in its main session's view (ChildRequests).
+function ChildView({
   session,
+  main,
+  sandbox,
+  projectName,
+  projectScratch,
+  EventSource,
+  onStatus,
+  hidden,
+}: {
+  session: SessionSummary;
+  main: SessionSummary;
+  sandbox?: Sandbox;
+  projectName?: string;
+  projectScratch?: boolean;
+  EventSource?: EventSourceCtor;
+  onStatus?: (status: SessionStatus) => void;
+  hidden?: boolean;
+}) {
+  const { t } = useTranslation("shell");
+  const titleOf = useSessionTitle();
+  const open = useContext(OpenSession);
+  // As in MainView: down, the row tells the truth.
+  const downState = sandbox?.state !== "warm" ? sandbox?.state : undefined;
+  const down = downState !== undefined;
+  const stream = useSessionStream(session.id, {
+    EventSource,
+    onStatus: down ? undefined : onStatus,
+    sinceSeq: session.lastSeq,
+  });
+  const shown = useMemo(() => {
+    const folded = foldEvents(stream);
+    return down ? hostGone(folded) : folded;
+  }, [stream, down]);
+  const status = down ? session.status : (shown.status ?? session.status);
+  return (
+    <section
+      className="view session-view"
+      aria-label={t("session")}
+      hidden={hidden}
+    >
+      <div className="view-col">
+        <Header
+          project={projectName}
+          scratch={projectScratch}
+          main={{ title: titleOf(main), onOpen: () => open?.(main.id) }}
+          title={session.title}
+          titlePending={session.titlePending}
+        />
+        <div className="center-body">
+          {downState && (
+            <SandboxNotice
+              key={`${downState}:${sandboxBusy(sandbox)}`}
+              state={downState}
+              busy={sandboxBusy(sandbox)}
+              step={sandbox}
+            />
+          )}
+          <Timeline
+            sessionId={session.id}
+            folded={shown}
+            working={status === "working"}
+            provider={session.provider}
+            turnOpen={!down && shown.turnOpen}
+            turnOrigin={down ? undefined : shown.turnOrigin}
+            sandboxWarm={sandbox?.state === "warm"}
+            readOnly
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const noSessions: readonly SessionSummary[] = [];
+
+// MainView is a main session: header, timeline, composer, terminal drawer.
+function MainView({
+  session,
+  started = noSessions,
   sandbox,
   projectName,
   projectScratch,
@@ -742,6 +834,9 @@ export function SessionView({
   // onUpdated gets the fields of an accepted rename, model or mode change.
   onUpdated?: (fields: SessionPatch) => void;
   session: SessionSummary;
+  // started: the session's children. What they ask shows after its timeline,
+  // the running ones in the composer's background chip.
+  started?: readonly SessionSummary[];
   // sandbox is the one sandbox, as the app stream keeps it.
   sandbox?: Sandbox;
   projectName?: string;
@@ -778,6 +873,17 @@ export function SessionView({
     () => chipTasks(folded, down),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [folded.backgroundTasks, folded.foregroundAgents, down],
+  );
+  const runningChildren = useMemo(
+    () =>
+      down
+        ? []
+        : started.filter(isBusy).map((s) => ({
+            id: s.id,
+            title: titleOf(s),
+            startedAt: s.turnStartedAt,
+          })),
+    [started, down, titleOf],
   );
   // The composer's sends the log does not hold yet (withSent).
   const sends = useSends(session.id, folded);
@@ -889,7 +995,6 @@ export function SessionView({
     wasWarm.current = warm;
   }, [warm, refresh]);
   const detail = useSessionDetail(session.id, rev);
-  const worksInTitle = useWorksInTitle(session.worksIn, panelOpen);
   const overlay = useMediaQuery(OVERLAY);
   const narrow = useMediaQuery(NARROW);
   const compact = useMediaQuery(COMPACT);
@@ -914,18 +1019,15 @@ export function SessionView({
     setView(null);
     (planOpen && !compact ? planToggle : panelToggle).current?.focus();
   };
-  // A session working in another's worktrees has none: its repositories'
-  // names only.
-  const repos: RepoEntry[] =
-    detail.worktrees && !session.worksIn
-      ? detail.worktrees.map((w) => ({
-          repoId: w.repoId,
-          name: w.repo,
-          added: w.added,
-          removed: w.removed,
-          path: w.path,
-        }))
-      : session.repos.map((name) => ({ name }));
+  const repos: RepoEntry[] = detail.worktrees
+    ? detail.worktrees.map((w) => ({
+        repoId: w.repoId,
+        name: w.repo,
+        added: w.added,
+        removed: w.removed,
+        path: w.path,
+      }))
+    : session.repos.map((name) => ({ name }));
 
   return (
     <PreviewProvider
@@ -950,7 +1052,6 @@ export function SessionView({
             onRename={renaming === null ? rename : undefined}
             branch={session.branch}
             repos={repos}
-            worksIn={Boolean(session.worksIn)}
             onOpenRepo={openRepo}
             actions={
               <>
@@ -1024,7 +1125,7 @@ export function SessionView({
             <ArchiveConfirm
               title={titleOf(session)}
               check={archiveAsk}
-              noRepos={Boolean(session.worksIn) || session.repos.length === 0}
+              noRepos={session.repos.length === 0}
               onConfirm={onConfirmArchive}
               onCancel={onCancelArchive}
             />
@@ -1051,6 +1152,15 @@ export function SessionView({
               mode={session.mode}
               role={session.role}
               onAnswerInComposer={() => composerInput.current?.focus()}
+              after={
+                !down && (
+                  <ChildRequests
+                    sessions={started}
+                    catalog={catalog}
+                    EventSource={EventSource}
+                  />
+                )
+              }
               dock={
                 <>
                   {schedule && (
@@ -1060,9 +1170,6 @@ export function SessionView({
                   )}
                   <Composer
                     sessionId={session.id}
-                    worksIn={session.worksIn}
-                    // With the sandbox down the stream reads nothing back.
-                    caughtUp={down || folded.ended}
                     provider={session.provider}
                     role={session.role}
                     composition={session.composition}
@@ -1100,6 +1207,7 @@ export function SessionView({
                     compactions={folded.compactions}
                     compactedNow={folded.compactedNow}
                     backgroundTasks={backgroundTasks}
+                    runningChildren={runningChildren}
                     turnOpen={liveTurnOpen}
                     turnOrigin={liveTurnOrigin}
                     usageTurn={{
@@ -1132,8 +1240,6 @@ export function SessionView({
             sessionId={session.id}
             branch={session.branch}
             noRepos={session.repos.length === 0}
-            worksIn={session.worksIn}
-            worksInTitle={worksInTitle}
             worktrees={detail.worktrees}
             worktreesError={detail.worktrees ? undefined : detail.error}
             repoId={diffRepo}
@@ -1177,34 +1283,6 @@ const OVERLAY = "(max-width: 1180px)";
 // COMPACT: phones, where the diff panel and plan toggles share one menu
 // (shell.css hides the sandbox and repos chips at the same width).
 const COMPACT = "(max-width: 420px)";
-
-// useWorksInTitle is the title of the session id (archived or not), read once
-// when the panel first shows it: undefined until then, null when the read
-// failed; the panel's next opening then reads again.
-export function useWorksInTitle(
-  id: string | undefined,
-  open: boolean,
-): string | null | undefined {
-  const titleOf = useSessionTitle();
-  const [owner, setOwner] = useState<SessionSummary | null>();
-  const known = Boolean(owner);
-  useEffect(() => {
-    if (!id || !open || known) return;
-    let live = true;
-    getSession(id).then(
-      (s) => {
-        if (live) setOwner(s.summary);
-      },
-      () => {
-        if (live) setOwner(null);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [id, open, known]);
-  return owner ? titleOf(owner) : owner;
-}
 
 // useSessionDetail reads the session's worktrees (getSession), again when
 // rev changes; a failure leaves the last ones (or none) and its code.

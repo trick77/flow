@@ -181,6 +181,44 @@
   flex: 0 0 auto;
   max-width: min(16rem, 40vw);
 }
+/* A child's header: its main session's title and its own share the room. */
+.hdr .crumb .main-ttl {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font: inherit;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.hdr .crumb .main-ttl:hover {
+  background: var(--color-raised);
+  color: var(--color-ink);
+}
+/* Phones: the project's name gives its room to both titles. */
+@media (max-width: 420px) {
+  .hdr .crumb:has(.main-ttl) .proj,
+  .hdr .crumb:has(.main-ttl) .proj + .sep {
+    display: none;
+  }
+}
+/* What a child asks of the owner, at the end of its main session's log. */
+.child-req {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.child-req-h {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
 .hdr .sbx-chip {
   flex-shrink: 1000000000000;
   /* Padding, border, the dot and its gap. */

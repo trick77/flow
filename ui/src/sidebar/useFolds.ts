@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
 
@@ -20,12 +20,16 @@ function readFolds(): Folds {
   }
 }
 
-// useFolds is which sidebar sections and project heads are folded, kept per
-// browser. Keys: section:<SectionId>, project:<projectId>, project:other,
-// settled, idle. byDefault is a key's state until the owner toggles it.
+// useFolds is which sidebar sections, project heads and groups of started
+// sessions are folded, kept per browser. Keys: section:<SectionId>,
+// project:<projectId>, project:other, settled, idle, children:<sessionId>.
+// byDefault is a key's state until the owner toggles it; forget puts keys
+// back to it; keys are those the owner toggled.
 export function useFolds(): {
   isFolded: (key: string, byDefault?: boolean) => boolean;
   toggle: (key: string, byDefault?: boolean) => void;
+  forget: (keys: string[]) => void;
+  keys: string[];
 } {
   const [folds, setFolds] = useState<Folds>(readFolds);
   const isFolded = useCallback(
@@ -39,5 +43,16 @@ export function useFolds(): {
       return next;
     });
   }, []);
-  return { isFolded, toggle };
+  const forget = useCallback((keys: string[]) => {
+    setFolds((prev) => {
+      if (!keys.some((k) => k in prev)) return prev;
+      const next = Object.fromEntries(
+        Object.entries(prev).filter(([k]) => !keys.includes(k)),
+      );
+      writeStored(STORAGE_KEYS.folds, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+  const keys = useMemo(() => Object.keys(folds), [folds]);
+  return { isFolded, toggle, forget, keys };
 }

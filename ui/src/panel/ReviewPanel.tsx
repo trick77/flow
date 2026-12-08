@@ -1,5 +1,5 @@
 import { type CSSProperties } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 
 import { sandboxStartable } from "../api";
 import type {
@@ -16,7 +16,6 @@ import { shortBranch } from "../shell/branch";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
 import { useSandboxStart } from "../shell/useSandboxStart";
-import { SessionLink } from "../timeline/SessionLink";
 import { diffTotals, numberHunk } from "./diff";
 import { PANEL_ID, PanelFrame } from "./PanelFrame";
 import { useDiff } from "./useDiff";
@@ -313,27 +312,6 @@ function PanelError({
   );
 }
 
-// WorksIn names the session whose directory this one works in, linked: that
-// one has the diff.
-function WorksIn({ id, title }: { id: string; title?: string | null }) {
-  const { t } = useTranslation("panel");
-  if (title === undefined) return null;
-  return (
-    <p className="rp-empty">
-      {title !== null ? (
-        <Trans
-          t={t}
-          i18nKey="worksIn"
-          values={{ title }}
-          components={{ owner: <SessionLink id={id}>{null}</SessionLink> }}
-        />
-      ) : (
-        t("worksInUnknown")
-      )}
-    </p>
-  );
-}
-
 // ReviewPanel is the session's diff beside the timeline: a switch per
 // repository, the changed files with their counts, the unified hunks; rev
 // changes ask for the diff again (the refresh button, a turn's end). Previews
@@ -343,8 +321,6 @@ export function ReviewPanel({
   sessionId,
   branch,
   noRepos,
-  worksIn,
-  worksInTitle,
   worktrees,
   worktreesError,
   repoId,
@@ -361,11 +337,6 @@ export function ReviewPanel({
   branch: string;
   // noRepos: the session has no repository, so it never gets a worktree.
   noRepos: boolean;
-  // The session whose worktree this one works in: it has no diff of its own,
-  // with or without repositories.
-  worksIn?: string;
-  // That session's title: undefined while it is being read, null: not known.
-  worksInTitle?: string | null;
   // undefined while the session's worktrees are being read.
   worktrees?: Worktree[];
   worktreesError?: ErrorCode;
@@ -382,7 +353,7 @@ export function ReviewPanel({
 }) {
   const { t } = useTranslation("panel");
   const picked = worktrees?.find((w) => w.repoId === repoId) ?? worktrees?.[0];
-  const state = useDiff(sessionId, worksIn ? undefined : picked?.repoId, rev);
+  const state = useDiff(sessionId, picked?.repoId, rev);
   // HTML files open in a tab while previews are on: the session's shared
   // poll reads the ports (not while the sandbox is stopped; off: not set up
   // on this server).
@@ -390,7 +361,6 @@ export function ReviewPanel({
   const pagesOn = previews?.sessionId === sessionId && previewsOn(previews);
 
   const content = () => {
-    if (worksIn) return <WorksIn id={worksIn} title={worksInTitle} />;
     const code = worktreesError ?? state.error;
     if (code) {
       return (
@@ -427,7 +397,7 @@ export function ReviewPanel({
     );
   };
 
-  const loading = !worksIn && (worktrees === undefined || state.loading);
+  const loading = worktrees === undefined || state.loading;
   return (
     <PanelFrame
       label={t("label")}

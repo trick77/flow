@@ -60,13 +60,27 @@ export interface CardContext {
   onAnswerInComposer?: () => void;
 }
 
+// waits: the item is a request the owner has not answered yet.
+export function waits(item: TimelineItem): boolean {
+  switch (item.type) {
+    case "question":
+    case "plan":
+      return item.open;
+    case "permission":
+      return item.decision === undefined;
+    default:
+      return false;
+  }
+}
+
 // Item is one timeline item. Memoized: the fold hands out the same object for
 // an item no new event changed, so an event re-renders only what it touched.
-const Item = memo(function Item({
+export const Item = memo(function Item({
   item,
   sessionId,
   provider,
   taskStop,
+  readOnly = false,
   live,
   thinking,
   modes,
@@ -80,6 +94,8 @@ const Item = memo(function Item({
   provider?: Provider;
   // A background task's stop is offered (taskStoppable).
   taskStop: boolean;
+  // Only looked at: no stop of the owner's command.
+  readOnly?: boolean;
   // The running turn's latest group as the last item: the live line.
   live: boolean;
   thinking?: Thinking;
@@ -113,6 +129,7 @@ const Item = memo(function Item({
           fold={item}
           sessionId={sessionId}
           taskStop={taskStop}
+          readOnly={readOnly}
           live={live}
           thinking={thinking}
         />
@@ -408,6 +425,8 @@ export function Timeline({
   turnOpen,
   turnOrigin,
   sandboxWarm = true,
+  readOnly = false,
+  after,
   dock,
   ...ctx
 }: {
@@ -422,6 +441,10 @@ export function Timeline({
   // The session's sandbox runs: images it could not read are read again
   // when it turns warm.
   sandboxWarm?: boolean;
+  // Only looked at: no request that waits, no stop of a task or command.
+  readOnly?: boolean;
+  // Shown after the last item, followed like one.
+  after?: ReactNode;
   // The composer, pinned to the scroller's bottom: the scrollbar runs the
   // full height behind it.
   dock?: ReactNode;
@@ -488,11 +511,16 @@ export function Timeline({
   // chip. The app shell loads the catalog; until it has, the stop stays
   // offered.
   const catalog = useLoadedCatalog();
-  const taskStop = taskStoppable(
-    capabilitiesOf(catalog, provider ?? folded.provider),
-    turnOpen ?? folded.turnOpen,
-    turnOpen === undefined ? folded.turnOrigin : turnOrigin,
-  );
+  const taskStop =
+    !readOnly &&
+    taskStoppable(
+      capabilitiesOf(catalog, provider ?? folded.provider),
+      turnOpen ?? folded.turnOpen,
+      turnOpen === undefined ? folded.turnOrigin : turnOrigin,
+    );
+  const items = readOnly
+    ? folded.items.filter((item) => !waits(item))
+    : folded.items;
 
   return (
     <div
@@ -508,7 +536,7 @@ export function Timeline({
         ref={content}
       >
         <SandboxWarm.Provider value={sandboxWarm}>
-          {folded.items.map((item) => (
+          {items.map((item) => (
             <Item
               key={item.key}
               item={item}
@@ -517,6 +545,7 @@ export function Timeline({
               // Only a group shows a stop: a turn's start or end leaves the
               // other memoised items alone.
               taskStop={item.type === "fold" && taskStop}
+              readOnly={readOnly}
               live={item === tail}
               thinking={item === tail ? folded.thinking : undefined}
               modes={ctx.modes}
@@ -536,6 +565,7 @@ export function Timeline({
             lateCount={folded.backgroundTasks.length}
           />
         )}
+        {after}
       </div>
       {/* The state of work for screen readers, once per change: the steps
           stay in the log, read on demand. */}

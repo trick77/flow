@@ -4,7 +4,8 @@ import type { AgentCatalog } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { json, routeFetch } from "../test/routeFetch";
 import type { BackgroundTask } from "../timeline/fold";
-import { BackgroundChip } from "./BackgroundChip";
+import { OpenSession } from "../timeline/SessionLink";
+import { BackgroundChip, type RunningChild } from "./BackgroundChip";
 import { STOP_PENDING_MS } from "./catalog";
 
 const en = resources.en.composer;
@@ -595,6 +596,115 @@ describe("BackgroundChip", () => {
     act(() => stop.focus());
     addAgent();
     expect(stop).toHaveFocus();
+  });
+
+  describe("with running children", () => {
+    const kid: RunningChild = {
+      id: "c1",
+      title: "Update loom",
+      startedAt: "2026-12-07T10:10:00Z",
+    };
+    const kid2: RunningChild = { id: "c2", title: "Update ship" };
+    const KID = "POST /api/sessions/c1/interrupt";
+    const KID2 = "POST /api/sessions/c2/interrupt";
+
+    it("shows with children alone and counts them as agents", () => {
+      const { container, rerender } = render(
+        <BackgroundChip
+          sessionId="s1"
+          tasks={[]}
+          runningChildren={[kid, kid2]}
+          turnOpen={false}
+        />,
+      );
+      expect(chip()).toHaveAccessibleName("Running tasks: 2 agents");
+      const pop = open();
+      expect(pop).toHaveAccessibleName("2 running");
+      const rows = within(pop).getAllByRole("listitem");
+      expect(rows[0]).toHaveTextContent("AgentUpdate loom");
+      expect(rows[0]).toHaveTextContent("2m 05s");
+      rerender(
+        <BackgroundChip
+          sessionId="s1"
+          tasks={[implementer]}
+          runningChildren={[kid]}
+          turnOpen
+        />,
+      );
+      expect(chip()).toHaveAccessibleName("Running tasks: 2 agents");
+      rerender(<BackgroundChip sessionId="s1" tasks={[]} turnOpen={false} />);
+      expect(container).toBeEmptyDOMElement();
+    });
+
+    it("opens a child from its row and closes", () => {
+      const openSession = vi.fn();
+      render(
+        <OpenSession.Provider value={openSession}>
+          <BackgroundChip
+            sessionId="s1"
+            tasks={[]}
+            runningChildren={[kid]}
+            turnOpen={false}
+          />
+        </OpenSession.Provider>,
+      );
+      fireEvent.click(within(open()).getByTitle("Open Update loom"));
+      expect(openSession).toHaveBeenCalledWith("c1");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("interrupts the child itself, whatever the agent can stop", async () => {
+      const calls = routeFetch({ [KID]: json(204) });
+      const view = (children: RunningChild[]) => (
+        <BackgroundChip
+          sessionId="s1"
+          tasks={[]}
+          runningChildren={children}
+          turnOpen
+          catalog={catalog}
+          provider="opencode"
+        />
+      );
+      const { rerender } = render(view([kid, kid2]));
+      open();
+      const stop = () =>
+        screen.getByRole("button", { name: "Stop Update loom" });
+      await act(async () => fireEvent.click(stop()));
+      expect(calls.map((c) => [c.url, c.body])).toEqual([
+        ["/api/sessions/c1/interrupt", undefined],
+      ]);
+      expect(stop()).toBeDisabled();
+      // Gone from the list and back: it runs again.
+      rerender(view([kid2]));
+      rerender(view([kid, kid2]));
+      expect(stop()).toBeEnabled();
+    });
+
+    it("stops them with Stop all", async () => {
+      const calls = routeFetch({
+        [INTERRUPT]: json(204),
+        [KID]: json(204),
+        [KID2]: json(204),
+      });
+      render(
+        <BackgroundChip
+          sessionId="s1"
+          tasks={[review]}
+          runningChildren={[kid, kid2]}
+          turnOpen={false}
+        />,
+      );
+      const all = within(open()).getByRole("button", {
+        name: en.bgStopAllAria,
+      });
+      await act(async () => fireEvent.click(all));
+      expect(calls.map((c) => [c.url, c.body])).toEqual([
+        ["/api/sessions/s1/interrupt", { taskId: "wf1" }],
+        ["/api/sessions/c1/interrupt", undefined],
+        ["/api/sessions/c2/interrupt", undefined],
+      ]);
+      expect(all).toBeDisabled();
+    });
   });
 
   it("goes away with the last task", () => {

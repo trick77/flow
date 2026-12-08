@@ -11,7 +11,6 @@ import type { Diff, Worktree } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { STORAGE_KEYS } from "../shell/storage";
 import { PreviewProvider } from "../preview";
-import { OpenSession } from "../timeline/SessionLink";
 import { ReviewPanel, worktreeDir } from "./ReviewPanel";
 
 const en = resources.en.panel;
@@ -326,70 +325,6 @@ describe("ReviewPanel", () => {
     rerender(<ReviewPanel {...props} worktrees={[]} />);
     expect(screen.getByText(en.noRepo)).toBeInTheDocument();
     expect(screen.queryByText(en.noWorktree)).toBeNull();
-  });
-
-  it("links the session whose worktree this one works in, without a diff", async () => {
-    const calls = serve({});
-    renderPanel({
-      worksIn: "lead",
-      worksInTitle: "The <b>lead",
-      worktreesError: "internal",
-    });
-    const link = await screen.findByRole("link", { name: "The <b>lead" });
-    expect(link.closest("p")).toHaveTextContent(
-      /^Works in the directory of The <b>lead$/,
-    );
-    expect(screen.queryByText(en.noWorktree)).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(calls).toEqual([]);
-  });
-
-  it("links it too when neither has a repository", async () => {
-    renderPanel({
-      branch: "",
-      noRepos: true,
-      worksIn: "lead",
-      worksInTitle: "Lead",
-      worktrees: [],
-    });
-    const link = await screen.findByRole("link", { name: "Lead" });
-    expect(link.closest("p")).toHaveTextContent(
-      /^Works in the directory of Lead$/,
-    );
-    expect(screen.queryByText(en.noRepo)).toBeNull();
-    expect(screen.queryByText(en.noWorktree)).toBeNull();
-  });
-
-  it("opens that session in place", () => {
-    const open = vi.fn();
-    const props = {
-      sessionId: "s1",
-      branch: "feat/x",
-      noRepos: false,
-      worksIn: "lead",
-      worksInTitle: "Lead",
-      worktrees: [],
-      onRepo: vi.fn(),
-      onRefresh: vi.fn(),
-      onClose: vi.fn(),
-    };
-    render(
-      <OpenSession.Provider value={open}>
-        <ReviewPanel {...props} rev={0} />
-      </OpenSession.Provider>,
-    );
-    fireEvent.click(screen.getByRole("link", { name: "Lead" }));
-    expect(open).toHaveBeenCalledWith("lead");
-  });
-
-  it("names no session while its title is being read or unknown", () => {
-    const { unmount } = renderPanel({ worksIn: "lead", worktrees: [] });
-    expect(screen.queryByText(en.worksInUnknown)).toBeNull();
-    expect(screen.queryByRole("link")).toBeNull();
-    unmount();
-    renderPanel({ worksIn: "lead", worksInTitle: null, worktrees: [] });
-    expect(screen.getByText(en.worksInUnknown)).toBeInTheDocument();
-    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("offers Start when the sandbox does not run, and says a refusal", async () => {

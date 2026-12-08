@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import { formatNumber } from "../i18n/format";
 import { Icon, type IconName } from "../shell/Icon";
 import { usePopup } from "../shell/useMenu";
 import type { BackgroundKind, BackgroundTask } from "../timeline/fold";
+import { OpenSession } from "../timeline/SessionLink";
 import { useFormatDuration, useNow } from "../timeline/time";
 import { capabilitiesOf, STOP_PENDING_MS, taskStoppable } from "./catalog";
 import { TaskOutputView } from "./TaskOutput";
@@ -67,11 +69,38 @@ function without(s: ReadonlySet<string>, id: string): ReadonlySet<string> {
   return next;
 }
 
-// useStops stops background tasks one by one through the provider. A stop
-// the server took stays pending until the task leaves the list, at most
-// STOP_PENDING_MS; a failed one can be tried again at once, its error shows
-// until the next try.
-function useStops(sessionId: string, tasks: readonly BackgroundTask[]) {
+// RunningChild is a session the composer's one started, while it runs.
+export interface RunningChild {
+  id: string;
+  title: string;
+  // When its turn began.
+  startedAt?: string;
+}
+
+// Listed is a row of the popover: a task, or a running child (session, its
+// id) as an agent.
+type Listed = BackgroundTask & { session?: string };
+
+const noChildren: readonly RunningChild[] = [];
+
+function childRow(c: RunningChild): Listed {
+  const key = `session:${c.id}`;
+  return {
+    taskId: key,
+    rowKey: key,
+    kind: "agent",
+    label: c.title,
+    startedAt: c.startedAt,
+    hasOutput: false,
+    session: c.id,
+  };
+}
+
+// useStops stops background tasks one by one through the provider, a child by
+// interrupting it. A stop the server took stays pending until the task leaves
+// the list, at most STOP_PENDING_MS; a failed one can be tried again at once,
+// its error shows until the next try.
+function useStops(sessionId: string, tasks: readonly Listed[]) {
   const [stopping, setStopping] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -105,12 +134,16 @@ function useStops(sessionId: string, tasks: readonly BackgroundTask[]) {
     setStopping((s) => without(s, taskId));
   };
 
-  const stop = (taskId: string) => {
+  const stop = ({ taskId, session }: Listed) => {
     clearTimeout(timers.current.get(taskId));
     timers.current.delete(taskId);
     setStopping((s) => new Set(s).add(taskId));
     setError(null);
-    interruptTurn(sessionId, { taskId }).then(
+    const sent =
+      session !== undefined
+        ? interruptTurn(session)
+        : interruptTurn(sessionId, { taskId });
+    sent.then(
       () => {
         timers.current.set(
           taskId,
@@ -126,17 +159,19 @@ function useStops(sessionId: string, tasks: readonly BackgroundTask[]) {
   return { stopping, error, stop };
 }
 
-// BackgroundChip names the session's running background tasks and the open
-// turn's foreground subagent calls in the composer's bar ("1 shell ·
-// 2 workflows"; on a phone the number alone) and opens their list above the
-// composer: each task's kind (a subagent's type), label, command, latest
-// activity, how long it runs and its stop. A foreground subagent has no stop
-// of its own: it ends with its call or its turn. A shell's or a Monitor's row
-// opens its output in the same popover. Nothing shows while none runs; the
-// popover closes when the last one ends, unless its output is open.
+// BackgroundChip names the session's running background tasks, the open
+// turn's foreground subagent calls and its running children in the composer's
+// bar ("1 shell · 2 workflows"; on a phone the number alone) and opens their
+// list above the composer: each task's kind (a subagent's type), label,
+// command, latest activity, how long it runs and its stop. A foreground
+// subagent has no stop of its own: it ends with its call or its turn. A
+// shell's or a Monitor's row opens its output in the same popover, a child's
+// its view. Nothing shows while none runs; the popover closes when the last
+// one ends, unless its output is open.
 export function BackgroundChip({
   sessionId,
-  tasks,
+  tasks: ownTasks,
+  runningChildren = noChildren,
   turnOpen,
   turnOrigin,
   catalog,
@@ -144,6 +179,7 @@ export function BackgroundChip({
 }: {
   sessionId: string;
   tasks: readonly BackgroundTask[];
+  runningChildren?: readonly RunningChild[];
   // A turn runs, and who started it: an agent without taskStopInTurn
   // ignores a task's stop during the owner's turn, not during one it began.
   turnOpen: boolean;
@@ -154,6 +190,8 @@ export function BackgroundChip({
   provider?: Provider;
 }) {
   const { t } = useTranslation("composer");
+  const openSession = useContext(OpenSession);
+  const tasks: Listed[] = [...ownTasks, ...runningChildren.map(childRow)];
   const [open, setOpen, wrap] = usePopup();
   const chip = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
@@ -183,12 +221,14 @@ export function BackgroundChip({
       ?.focus();
   }, [returnTo, detailId]);
 
-  // A foreground subagent and a task the agent offers no stop for have none.
-  // The header's stop shows only while it stops every listed task.
-  const canStop = (task: BackgroundTask) =>
-    task.foreground !== true &&
-    task.noStop !== true &&
-    stoppable(catalog, task, provider, turnOpen, turnOrigin);
+  // A foreground subagent and a task the agent offers no stop for have none;
+  // a child always has one. The header's stop shows only while it stops every
+  // listed task.
+  const canStop = (task: Listed) =>
+    task.session !== undefined ||
+    (task.foreground !== true &&
+      task.noStop !== true &&
+      stoppable(catalog, task, provider, turnOpen, turnOrigin));
   const allStoppable = tasks.length > 0 && tasks.every(canStop);
 
   // The header's stop went while it held focus: the chip takes it, so Escape
@@ -230,7 +270,7 @@ export function BackgroundChip({
     close();
   };
 
-  const stopButton = (task: BackgroundTask): ReactNode =>
+  const stopButton = (task: Listed): ReactNode =>
     canStop(task) ? (
       <button
         className="bg-stop"
@@ -238,7 +278,7 @@ export function BackgroundChip({
         disabled={stops.stopping.has(task.taskId)}
         aria-label={t("bgStop", { name: task.label })}
         title={t("bgStop", { name: task.label })}
-        onClick={() => stops.stop(task.taskId)}
+        onClick={() => stops.stop(task)}
       >
         <Icon name="stop" />
       </button>
@@ -304,7 +344,7 @@ export function BackgroundChip({
                       stopAllFocused.current = false;
                     }}
                     onClick={() => {
-                      for (const task of stopAll) stops.stop(task.taskId);
+                      for (const task of stopAll) stops.stop(task);
                     }}
                   >
                     {t("bgStopAll")}
@@ -320,6 +360,14 @@ export function BackgroundChip({
                   setReturnTo(null);
                   setDetail(task);
                 }}
+                onOpenSession={
+                  openSession
+                    ? (id) => {
+                        setOpen(false);
+                        openSession(id);
+                      }
+                    : undefined
+                }
               />
             </>
           )}
@@ -341,12 +389,14 @@ function TaskList({
   kindName,
   stopButton,
   onOpen,
+  onOpenSession,
 }: {
   listRef: Ref<HTMLUListElement>;
-  tasks: readonly BackgroundTask[];
+  tasks: readonly Listed[];
   kindName: (k: BackgroundKind) => string;
-  stopButton: (task: BackgroundTask) => ReactNode;
+  stopButton: (task: Listed) => ReactNode;
   onOpen: (task: BackgroundTask) => void;
+  onOpenSession?: (id: string) => void;
 }) {
   const { t } = useTranslation("composer");
   const now = useNow();
@@ -357,6 +407,20 @@ function TaskList({
         const start =
           task.startedAt !== undefined ? Date.parse(task.startedAt) : NaN;
         const agentType = task.kind === "agent" ? task.agentType : undefined;
+        const { session } = task;
+        // A child's row opens its view, one with an output that.
+        const opens =
+          session !== undefined
+            ? onOpenSession && {
+                title: t("bgOpenSession", { name: task.label }),
+                onClick: () => onOpenSession(session),
+              }
+            : task.hasOutput
+              ? {
+                  title: t("bgShowOutput", { name: task.label }),
+                  onClick: () => onOpen(task),
+                }
+              : undefined;
         const body = (
           <>
             <span className="bg-k" aria-hidden="true">
@@ -400,13 +464,8 @@ function TaskList({
         );
         return (
           <li key={task.taskId} className="bg-task" data-task={task.taskId}>
-            {task.hasOutput ? (
-              <button
-                className="bg-task-open"
-                type="button"
-                title={t("bgShowOutput", { name: task.label })}
-                onClick={() => onOpen(task)}
-              >
+            {opens ? (
+              <button className="bg-task-open" type="button" {...opens}>
                 {body}
               </button>
             ) : (

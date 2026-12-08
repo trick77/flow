@@ -1,6 +1,6 @@
 import type { SessionSummary } from "../api/types.gen";
 import { shortBranch } from "../shell/branch";
-import { byActivity } from "./group";
+import { byActivity, isChild } from "./group";
 
 // A part of a field: matched by a search term or not.
 export interface Part {
@@ -165,7 +165,7 @@ export interface SearchResults {
   total: number;
 }
 
-// searchSessions is the palette's list. Without terms: the most recently
+// searchSessions is the palette's list, main sessions only. Without terms: the most recently
 // active sessions. With terms: the sessions where every term occurs in the
 // title, the project name, the branch or the recap (case-insensitive); those
 // with more of the terms in the title first, then those that match without
@@ -202,15 +202,13 @@ export function searchSessions(
       ...(recap && { recap }),
     };
   };
+  const mains = sessions.filter((s) => !isChild(s));
   if (words.length === 0) {
-    const items = [...sessions]
-      .sort(byActivity)
-      .slice(0, RECENT_LIMIT)
-      .map(result);
+    const items = mains.sort(byActivity).slice(0, RECENT_LIMIT).map(result);
     return { items, total: items.length };
   }
   const scored: { s: SessionSummary; inTitle: number; byRecap: number }[] = [];
-  for (const s of sessions) {
+  for (const s of mains) {
     const recap = s.recap ?? "";
     const inTitle = words.filter((w) => contains(s.title, w)).length;
     const shown = showsTerm(s, projectName(s.projectId));

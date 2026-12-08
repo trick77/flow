@@ -2,20 +2,26 @@ import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SessionSummary } from "../api/types.gen";
-import { sectionOf } from "../sidebar/group";
+import { isChild, sectionOf } from "../sidebar/group";
 
 // The app icon the badge is drawn on.
 export const ICON = "/icon.svg";
 const SIZE = 64;
 
-// attentionCount: sessions waiting for the owner (Needs you) and those that
-// finished or failed unseen.
-export function attentionCount(
-  sessions: readonly Pick<SessionSummary, "status" | "unseen">[],
-): number {
+type Session = Pick<SessionSummary, "id" | "parentId" | "status" | "unseen">;
+
+// attentionCount: main sessions waiting for the owner (Needs you), themselves
+// or through a child, and those that finished or failed unseen.
+export function attentionCount(sessions: readonly Session[]): number {
+  const asked = new Set(
+    sessions
+      .filter((s) => isChild(s) && sectionOf(s) === "needs")
+      .map((s) => s.parentId),
+  );
   return sessions.filter((s) => {
+    if (isChild(s)) return false;
     const section = sectionOf(s);
-    return section === "needs" || section === "done";
+    return section === "needs" || section === "done" || asked.has(s.id);
   }).length;
 }
 
@@ -59,9 +65,7 @@ export function drawBadge(
 // useAttentionBadge shows how many sessions want attention in the tab: the
 // title reads "(3) Flow" and the favicon carries a red dot with the number.
 // At zero, and when unmounted, both are as the page shipped them.
-export function useAttentionBadge(
-  sessions: readonly Pick<SessionSummary, "status" | "unseen">[],
-): number {
+export function useAttentionBadge(sessions: readonly Session[]): number {
   const { t } = useTranslation("common");
   const count = useMemo(() => attentionCount(sessions), [sessions]);
   const name = t("appName");

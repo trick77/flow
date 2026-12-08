@@ -281,11 +281,12 @@ The count is the adapter's task table's: the adapter sends `session.background` 
 and the host logs it only when it differs from the last one logged.
 
 Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued; Unseen
-(id `done`) = done, failed while `unseen`; Seen (id `idle`) = the rest. A group of a parent and its children sorts under its most urgent
-member. The spec's "waiting" is `question`/`plan`; "needs approval" is `approval`. Two owner flags on the summary
-sit above the status: `pinned` sessions lead the list in their own section, `settled` ones (set aside, not archived)
-sit in a folded section below it. A child that is idle, done or failed, and seen, is listed there under its
-`settled` parent unless `pinned`; any other child of a `settled` parent keeps its own row.
+(id `done`) = done, failed while `unseen`; Seen (id `idle`) = the rest. The spec's "waiting" is `question`/`plan`;
+"needs approval" is `approval`. Two owner flags on the summary sit above the status: `pinned` sessions lead the list in
+their own section, `settled` ones (set aside, not archived) sit in a folded section below it. A child (`parentId`) is
+never a row of its own: it is a line folded under its main session, and shown nowhere while that is not listed. The
+main session's status and flags place the group; a child in Needs you or Working raises it to that section and keeps it
+off the `settled` one. A child's `unseen`, `pinned`, `settled`, done and failed count for nothing.
 
 ## Mock elements
 

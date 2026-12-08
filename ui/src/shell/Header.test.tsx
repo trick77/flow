@@ -205,21 +205,15 @@ describe("Header", () => {
     expect(chip.querySelector(".sr")).toHaveTextContent(full);
   });
 
-  it("promises no worktree to a session working in another's", () => {
+  it("names a child's main session before its title and opens it", () => {
+    const onOpen = vi.fn();
     render(
-      <Header
-        title="T"
-        branch="feat/x"
-        repos={[{ name: "app" }, { name: "lib" }]}
-        worksIn
-      />,
+      <Header project="app" main={{ title: "Lead", onOpen }} title="Kid" />,
     );
-    expect(document.querySelector(".branch-chip")).toHaveTextContent("feat/x");
-    fireEvent.click(
-      screen.getByRole("button", { name: "2 repositories in this session" }),
-    );
-    expect(screen.getAllByRole("menuitem")).toHaveLength(2);
-    expect(screen.queryByText(en.shell.repoNoWorktree)).toBeNull();
+    expect(document.querySelector(".crumb")).toHaveTextContent("app/Lead/Kid");
+    expect(document.querySelector(".branch-chip")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Lead" }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   it("lists a multi-repository session's repositories and opens one's diff", () => {
