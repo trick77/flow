@@ -511,7 +511,7 @@ func TestReport_backoffNotForReviews(t *testing.T) {
 	par := "par"
 	for _, id := range []string{"rev1", "rev2"} {
 		if err := r.svc.Store.Create(ctx, Session{ID: id, ProjectID: "p1", ParentID: &par, WorksIn: &par, Name: id,
-			ReviewRole: "reviewer", Provider: "opencode", Model: "m", Mode: "plan", Status: "working"}, nil); err != nil {
+			ReviewRole: "plan-reviewer", Provider: "opencode", Model: "m", Mode: "plan", Status: "working"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -539,7 +539,7 @@ func TestReport_backoffNotForReviews(t *testing.T) {
 // An interrupted review session waiting for the owner is archived as any stuck one.
 func TestArchiveStuck_interrupted(t *testing.T) {
 	r, lead := leadRig(t, apitypes.Orchestrated)
-	id := reviewer(t, r, "c1", lead, "reviewer").ID
+	id := reviewer(t, r, "c1", lead).ID
 	settle(t, r, id, "question")
 	interrupt(t, r, id)
 	r.svc.archiveStuck(t.Context(), map[string]reportBackoff{})

@@ -18,16 +18,13 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
-var (
-	reviewRoles  = []string{"plan-reviewer", "reviewer"}
-	compositions = []string{apitypes.Orchestrated, apitypes.OrchestratedOpencode}
-)
+var compositions = []string{apitypes.Orchestrated, apitypes.OrchestratedOpencode}
 
 // reviewer starts a review session of lead's.
-func reviewer(t *testing.T, r *rig, reqID string, lead Session, role string) Session {
+func reviewer(t *testing.T, r *rig, reqID string, lead Session) Session {
 	t.Helper()
 	got, err := r.svc.childCreate(t.Context(), reqID, lead, flowdproto.ChildCreate{Title: "Review " + reqID,
-		Prompt: "look at it", Role: role})
+		Prompt: "look at it", Role: flowdproto.ReviewRolePlan})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,42 +65,40 @@ func settle(t *testing.T, r *rig, id, status string) {
 // whatever mode was asked for and never above it, in the orchestrator's worktrees.
 func TestReview_create(t *testing.T) {
 	for _, composition := range compositions {
-		for _, role := range reviewRoles {
-			for _, mode := range []string{"plan", "auto"} {
-				t.Run(composition+"/"+role+"/"+mode, func(t *testing.T) {
-					r, lead := leadRig(t, composition)
-					lead = setMode(t, r, lead.ID, mode)
-					info, err := r.svc.childCreate(t.Context(), "c1", lead, flowdproto.ChildCreate{Title: "t",
-						Prompt: "p", Role: role, Mode: event.PermissionModeAuto})
-					if err != nil {
-						t.Fatal(err)
-					}
-					if info.Mode != event.PermissionModePlan || strings.Join(info.Repos, ",") != "trick77/toolkit,trick77/ship" {
-						t.Errorf("info %+v", info)
-					}
-					c := row(t, r, info.Session)
-					if c.Provider != "opencode" || c.Model != providerSpecs.defaultModel(apitypes.ProviderOpencode) ||
-						c.Effort != "default" || c.ClaudeAuth != "" || c.Role != "standard" || c.Composition != "" ||
-						c.Mode != "plan" || c.ModeCap != "plan" || c.Branch != "" || c.ReviewRole != role ||
-						c.ParentID == nil || *c.ParentID != lead.ID || c.WorksIn == nil || *c.WorksIn != lead.ID {
-						t.Errorf("row %+v", c)
-					}
-					sp, ok := r.sb.api.Spec(c.ID)
-					if !ok || sp.WorkIn != lead.ID || sp.ReviewRole != role || sp.Mode != event.PermissionModePlan ||
-						sp.ModeCap != event.PermissionModePlan || len(sp.Worktrees) != 0 {
-						t.Errorf("spec %+v", sp)
-					}
-					w := patch(t, r, c.ID, `{"mode":"auto"}`)
-					var e apitypes.Error
-					_ = json.Unmarshal(w.Body.Bytes(), &e)
-					if e.Code != apitypes.ErrorCodeModeAboveCap || w.Code != e.Code.Status() {
-						t.Errorf("raised to auto: %d %s", w.Code, w.Body)
-					}
-					if got := settingsOf(t, r, c.ID); len(got) != 0 {
-						t.Errorf("session.settings %+v", got)
-					}
-				})
-			}
+		for _, mode := range []string{"plan", "auto"} {
+			t.Run(composition+"/"+mode, func(t *testing.T) {
+				r, lead := leadRig(t, composition)
+				lead = setMode(t, r, lead.ID, mode)
+				info, err := r.svc.childCreate(t.Context(), "c1", lead, flowdproto.ChildCreate{Title: "t",
+					Prompt: "p", Role: "plan-reviewer", Mode: event.PermissionModeAuto})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode != event.PermissionModePlan || strings.Join(info.Repos, ",") != "trick77/toolkit,trick77/ship" {
+					t.Errorf("info %+v", info)
+				}
+				c := row(t, r, info.Session)
+				if c.Provider != "opencode" || c.Model != providerSpecs.defaultModel(apitypes.ProviderOpencode) ||
+					c.Effort != "default" || c.ClaudeAuth != "" || c.Role != "standard" || c.Composition != "" ||
+					c.Mode != "plan" || c.ModeCap != "plan" || c.Branch != "" || c.ReviewRole != "plan-reviewer" ||
+					c.ParentID == nil || *c.ParentID != lead.ID || c.WorksIn == nil || *c.WorksIn != lead.ID {
+					t.Errorf("row %+v", c)
+				}
+				sp, ok := r.sb.api.Spec(c.ID)
+				if !ok || sp.WorkIn != lead.ID || sp.ReviewRole != "plan-reviewer" || sp.Mode != event.PermissionModePlan ||
+					sp.ModeCap != event.PermissionModePlan || len(sp.Worktrees) != 0 {
+					t.Errorf("spec %+v", sp)
+				}
+				w := patch(t, r, c.ID, `{"mode":"auto"}`)
+				var e apitypes.Error
+				_ = json.Unmarshal(w.Body.Bytes(), &e)
+				if e.Code != apitypes.ErrorCodeModeAboveCap || w.Code != e.Code.Status() {
+					t.Errorf("raised to auto: %d %s", w.Code, w.Body)
+				}
+				if got := settingsOf(t, r, c.ID); len(got) != 0 {
+					t.Errorf("session.settings %+v", got)
+				}
+			})
 		}
 	}
 }
@@ -111,14 +106,16 @@ func TestReview_create(t *testing.T) {
 // The API tells a review session; an implementer's and the orchestrator's own summary carry no review role.
 func TestReview_summary(t *testing.T) {
 	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	past := reviewer(t, r, "c3", lead)
+	past.ReviewRole = "reviewer" // rows hold it, no create takes it
 	for _, tc := range []struct {
 		se   Session
 		want string
 	}{
 		{lead, ""},
 		{worker(t, r, "c1", lead), ""},
-		{reviewer(t, r, "c2", lead, "plan-reviewer"), "plan-reviewer"},
-		{reviewer(t, r, "c3", lead, "reviewer"), "reviewer"},
+		{reviewer(t, r, "c2", lead), "plan-reviewer"},
+		{past, "reviewer"},
 	} {
 		sum, err := r.svc.Summary(t.Context(), tc.se)
 		if err != nil {
@@ -150,7 +147,7 @@ func TestReview_defaultModel(t *testing.T) {
 	oc.DefaultModel = "other/model"
 	table[apitypes.ProviderOpencode] = oc
 	r.svc.providerTable = table
-	if c := reviewer(t, r, "c1", lead, "reviewer"); c.Model != "other/model" {
+	if c := reviewer(t, r, "c1", lead); c.Model != "other/model" {
 		t.Errorf("model %s", c.Model)
 	}
 }
@@ -162,10 +159,11 @@ func TestReview_refusals(t *testing.T) {
 		in          flowdproto.ChildCreate
 		want        string
 	}{
-		{"standard", "m", flowdproto.ChildCreate{Role: "reviewer"}, "role is for sessions an orchestrator starts"},
+		{"standard", "m", flowdproto.ChildCreate{Role: "plan-reviewer"}, "role is for sessions an orchestrator starts"},
 		{"unknown", "", flowdproto.ChildCreate{Role: "planner"}, "unknown role planner"},
-		{"provider", "", flowdproto.ChildCreate{Role: "reviewer", Provider: event.ProviderOpencode}, given},
-		{"model", "", flowdproto.ChildCreate{Role: "reviewer", Model: "m"}, given},
+		{"past", "", flowdproto.ChildCreate{Role: "reviewer"}, "unknown role reviewer"},
+		{"provider", "", flowdproto.ChildCreate{Role: "plan-reviewer", Provider: event.ProviderOpencode}, given},
+		{"model", "", flowdproto.ChildCreate{Role: "plan-reviewer", Model: "m"}, given},
 		{"repos", "", flowdproto.ChildCreate{Role: "plan-reviewer", Repos: []string{"ship"}}, given},
 	} {
 		models := compositions
@@ -196,7 +194,7 @@ func TestReview_limit(t *testing.T) {
 				move(t, r, workers[len(workers)-1], "working", 100, "x")
 			}
 			review := func(id string) {
-				reviews = append(reviews, reviewer(t, r, id, lead, "reviewer").ID)
+				reviews = append(reviews, reviewer(t, r, id, lead).ID)
 				move(t, r, reviews[len(reviews)-1], "working", 100, "x")
 			}
 			full := func(role, want string) {
@@ -214,13 +212,13 @@ func TestReview_limit(t *testing.T) {
 			for _, id := range []string{"r1", "r2", "r3", "r4", "r5"} {
 				review(id)
 			}
-			full("reviewer", "at most 5 review sessions at a time")
+			full("plan-reviewer", "at most 5 review sessions at a time")
 			finish(t, r, workers[0])
 			work("w6")
 			for i, status := range []string{"done", "failed", "approval", "question", "plan"} {
 				settle(t, r, reviews[i], status)
 				review("next-" + status)
-				full("reviewer", "at most 5 review sessions at a time")
+				full("plan-reviewer", "at most 5 review sessions at a time")
 			}
 		})
 	}
@@ -252,11 +250,11 @@ func TestReview_finishedMeanwhile(t *testing.T) {
 	for name, fails := range map[string]error{"read": nil, "unreadable": errors.New("unreadable")} {
 		t.Run(name, func(t *testing.T) {
 			r, lead := leadRig(t, apitypes.Orchestrated)
-			old := reviewer(t, r, "c1", lead, "reviewer")
+			old := reviewer(t, r, "c1", lead)
 			sql := r.svc.Store.(SQL)
 			store := &hookedChildren{SQL: sql, first: func() { finish(t, r, old.ID) }, err: fails}
 			r.svc.Store = store
-			next := reviewer(t, r, "c2", lead, "reviewer")
+			next := reviewer(t, r, "c2", lead)
 			r.svc.Store = sql
 			if got := row(t, r, old.ID).ArchivedAt != nil; store.reads != 2 || got != (fails == nil) {
 				t.Errorf("archived %v after %d reads", got, store.reads)
@@ -272,7 +270,7 @@ func TestReview_finishedMeanwhile(t *testing.T) {
 func TestReview_providerUnavailable(t *testing.T) {
 	r, lead := leadRig(t, apitypes.Orchestrated)
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: &unavailableEnsure{failingCommand: failingCommand{Fake: r.sb.api}}}
-	_, err := r.svc.childCreate(t.Context(), "c1", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "reviewer"})
+	_, err := r.svc.childCreate(t.Context(), "c1", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
 	failsWith(t, "no key", err, apitypes.ErrorCodeProviderUnavailable)
 	if list, err := r.svc.Store.Children(t.Context(), lead.ID); err != nil || len(list) != 0 {
 		t.Errorf("left %+v, %v", list, err)
@@ -284,7 +282,7 @@ func TestReview_providerUnavailable(t *testing.T) {
 func TestReview_leadInPlan(t *testing.T) {
 	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
 	ctx := t.Context()
-	impl, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead, "reviewer")
+	impl, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
 	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{ev(t, lead.LastSeq+1, 0, event.KindSessionSettings,
 		event.SessionSettings{Mode: event.PermissionModePlan})}}, row(t, r, lead.ID), map[string]bool{}, map[string]toolInfo{})
 	r.svc.planning.Wait()
@@ -318,10 +316,10 @@ func TestReview_archivesFinished(t *testing.T) {
 			t.Run(composition+"/"+status, func(t *testing.T) {
 				r, lead := leadRig(t, composition)
 				ctx := t.Context()
-				w, old := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead, "plan-reviewer")
+				w, old := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
 				finish(t, r, w.ID)
 				settle(t, r, old.ID, status)
-				in := flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "reviewer"}
+				in := flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"}
 				model, unknown, blank := in, in, in
 				model.Model, unknown.Role, blank.Prompt = "m", "planner", ""
 				for _, bad := range []flowdproto.ChildCreate{model, unknown, blank} {
@@ -336,7 +334,7 @@ func TestReview_archivesFinished(t *testing.T) {
 				if row(t, r, old.ID).ArchivedAt != nil {
 					t.Error("archived by a create that did not succeed")
 				}
-				next := reviewer(t, r, "c5", lead, "reviewer")
+				next := reviewer(t, r, "c5", lead)
 				if _, err := r.sb.api.Session(ctx, old.ID); row(t, r, old.ID).ArchivedAt == nil ||
 					!errors.Is(err, flowdproto.ErrNotFound) {
 					t.Errorf("the finished reviewer stays or its host does: %v", err)
@@ -360,7 +358,7 @@ func TestReview_workingSurvives(t *testing.T) {
 			t.Run(composition+"/"+status, func(t *testing.T) {
 				r, lead := leadRig(t, composition)
 				shortReports(r.svc)
-				w, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead, "reviewer")
+				w, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
 				finish(t, r, w.ID)
 				settle(t, r, rev.ID, status)
 				type answer struct {
@@ -378,7 +376,7 @@ func TestReview_workingSurvives(t *testing.T) {
 					answers <- answer{infos, err}
 				}()
 				waitHeld(t, r, rev.ID)
-				reviewer(t, r, "c3", lead, "reviewer")
+				reviewer(t, r, "c3", lead)
 				worker(t, r, "c4", lead)
 				if row(t, r, rev.ID).ArchivedAt != nil || hostUnit(t, r, rev.ID) != flowdproto.UnitActive {
 					t.Error("the reviewer at work went or its host did")
@@ -386,10 +384,10 @@ func TestReview_workingSurvives(t *testing.T) {
 				if got := row(t, r, w.ID).ArchivedAt != nil; got != (w.WorksIn != nil) {
 					t.Errorf("finished implementer archived %v", got)
 				}
-				move(t, r, rev.ID, "done", 100, "FINDINGS: 0")
+				move(t, r, rev.ID, "done", 100, "OBJECTIONS: 0")
 				got := waittest.Recv(t, "the wait", answers)
 				if got.err != nil || len(got.infos) != 1 || got.infos[0].Status != event.SessionStatusDone ||
-					got.infos[0].LastText != "FINDINGS: 0" {
+					got.infos[0].LastText != "OBJECTIONS: 0" {
 					t.Errorf("wait %+v", got)
 				}
 			})
@@ -413,7 +411,7 @@ func TestReview_stuckQueued(t *testing.T) {
 	r, lead := leadRig(t, apitypes.Orchestrated)
 	now := time.Now()
 	r.svc.Now = func() time.Time { return now }
-	id := reviewer(t, r, "c1", lead, "reviewer").ID
+	id := reviewer(t, r, "c1", lead).ID
 	settle(t, r, id, "question")
 	reads := 0
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: countedLog{reads: &reads, scripted: scripted{API: r.sb.api,
@@ -446,7 +444,7 @@ func (unreadableLog) Events(context.Context, string, int64) iter.Seq2[event.Even
 func TestReview_stuckBackoff(t *testing.T) {
 	r, lead := leadRig(t, apitypes.Orchestrated)
 	ctx := t.Context()
-	id := reviewer(t, r, "c1", lead, "reviewer").ID
+	id := reviewer(t, r, "c1", lead).ID
 	settle(t, r, id, "question")
 	backoff := map[string]reportBackoff{id: {delay: reportBackoffMax}} // grown while a message was queued
 	unlock := r.svc.Lock(id)
@@ -494,14 +492,14 @@ func TestReview_noReport(t *testing.T) {
 		told         event.SessionStatus
 		text         string
 	}{
-		{"done", "done", false, event.SessionStatusDone, "FINDINGS: 0"},
-		{"failed", "failed", false, event.SessionStatusFailed, "FINDINGS: 0"},
-		{"interrupted", "done", true, event.SessionStatusFailed, interruptedText + "\n\nFINDINGS: 0"},
-		{"approval", "approval", false, event.SessionStatusApproval, "FINDINGS: 0"},
-		{"question", "question", false, event.SessionStatusQuestion, "FINDINGS: 0"},
-		{"plan", "plan", false, event.SessionStatusPlan, "FINDINGS: 0"},
+		{"done", "done", false, event.SessionStatusDone, "OBJECTIONS: 0"},
+		{"failed", "failed", false, event.SessionStatusFailed, "OBJECTIONS: 0"},
+		{"interrupted", "done", true, event.SessionStatusFailed, interruptedText + "\n\nOBJECTIONS: 0"},
+		{"approval", "approval", false, event.SessionStatusApproval, "OBJECTIONS: 0"},
+		{"question", "question", false, event.SessionStatusQuestion, "OBJECTIONS: 0"},
+		{"plan", "plan", false, event.SessionStatusPlan, "OBJECTIONS: 0"},
 	} {
-		id := reviewer(t, r, tc.name, lead, "reviewer").ID
+		id := reviewer(t, r, tc.name, lead).ID
 		if tc.interrupted {
 			if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{TurnEnded: true, Interrupted: true, LastSeq: 90}); err != nil {
 				t.Fatal(err)
@@ -512,7 +510,7 @@ func TestReview_noReport(t *testing.T) {
 	}
 	impl := worker(t, r, "impl", lead)
 	for i, status := range []string{"done", "failed", "done", "approval", "question", "plan"} {
-		move(t, r, ids[i], status, 100, "FINDINGS: 0")
+		move(t, r, ids[i], status, 100, "OBJECTIONS: 0")
 	}
 	move(t, r, impl.ID, "done", 100, "CHANGED: a")
 	api := &parentReports{Fake: r.sb.api}
@@ -559,7 +557,7 @@ func TestSQL_stuckReviews(t *testing.T) {
 	move(t, r, "impl", "question", 1, "")
 	for i, status := range []string{"approval", "question", "plan", "working", "done", "failed", "idle", "archived"} {
 		if err := st.Create(ctx, Session{ID: status, ProjectID: "p1", ParentID: &par, WorksIn: &par, Name: status,
-			ReviewRole: "reviewer", Provider: "opencode", Model: "m", Mode: "plan"}, nil); err != nil {
+			ReviewRole: "plan-reviewer", Provider: "opencode", Model: "m", Mode: "plan"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if status == "archived" {
@@ -604,7 +602,7 @@ func (b blockedStop) StopSession(ctx context.Context, id string, remove bool) er
 func TestReview_stuckHoldsUpNoReport(t *testing.T) {
 	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
 	shortReports(r.svc)
-	impl, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead, "reviewer")
+	impl, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
 	move(t, r, rev.ID, "question", 100, "which?")
 	b := blockedStop{API: r.sb.api, id: rev.ID, entered: make(chan struct{}, 1), release: make(chan struct{})}
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: b}
@@ -627,7 +625,7 @@ func TestReview_stuckHoldsUpNoReport(t *testing.T) {
 func TestReview_stuckArchived(t *testing.T) {
 	r, lead := leadRig(t, apitypes.Orchestrated)
 	shortReports(r.svc)
-	rev := reviewer(t, r, "c1", lead, "reviewer")
+	rev := reviewer(t, r, "c1", lead)
 	move(t, r, rev.ID, "question", 100, "which?")
 	goReports(t, r.svc)
 	eventually(t, "the review session archived", func() bool { return row(t, r, rev.ID).ArchivedAt != nil })
@@ -646,8 +644,8 @@ func TestReview_stuckStays(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now()
 	r.svc.Now = func() time.Time { return now }
-	impl, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead, "reviewer")
-	works := reviewer(t, r, "c3", lead, "reviewer").ID
+	impl, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
+	works := reviewer(t, r, "c3", lead).ID
 	settle(t, r, impl.ID, "question")
 	settle(t, r, works, "working")
 	move(t, r, rev.ID, "question", 100, "which?")
@@ -686,15 +684,15 @@ func TestReview_stuckStays(t *testing.T) {
 func TestReview_roleFirst(t *testing.T) {
 	r, lead := leadRig(t, apitypes.Orchestrated)
 	info, err := r.svc.childCreate(t.Context(), "c1", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Role: "reviewer", Mode: "nonsense"})
-	if err != nil || info.Mode != event.PermissionModePlan || info.ReviewRole != "reviewer" {
+		Role: "plan-reviewer", Mode: "nonsense"})
+	if err != nil || info.Mode != event.PermissionModePlan || info.ReviewRole != "plan-reviewer" {
 		t.Errorf("unknown mode: %+v, %v", info, err)
 	}
 	worker(t, r, "w", lead)
 	r.svc.MaxChildren = 1
 	for want, in := range map[string]flowdproto.ChildCreate{
 		"unknown role planner":                {Title: "t", Prompt: "p", Role: "planner"},
-		"leave provider, model and repos out": {Title: "t", Prompt: "p", Role: "reviewer", Model: "m"},
+		"leave provider, model and repos out": {Title: "t", Prompt: "p", Role: "plan-reviewer", Model: "m"},
 	} {
 		_, err = r.svc.childCreate(t.Context(), "c2", lead, in)
 		failsWith(t, want+" at the limit", err, apitypes.ErrorCodeInvalidRequest)
@@ -702,7 +700,7 @@ func TestReview_roleFirst(t *testing.T) {
 			t.Errorf("%s at the limit: %v", want, err)
 		}
 	}
-	_, err = r.svc.childCreate(t.Context(), "c3", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "reviewer"})
+	_, err = r.svc.childCreate(t.Context(), "c3", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
 	failsWith(t, "at the limit", err, apitypes.ErrorCodeTooManySessions)
 }
 
@@ -713,7 +711,7 @@ func TestReview_waitingForOwner(t *testing.T) {
 		t.Run(status, func(t *testing.T) {
 			r, lead := leadRig(t, apitypes.OrchestratedOpencode)
 			r.svc.MaxChildren = 2
-			impl, old := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead, "reviewer")
+			impl, old := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
 			settle(t, r, impl.ID, status)
 			settle(t, r, old.ID, status)
 			next := worker(t, r, "c3", lead)
@@ -747,7 +745,7 @@ func TestArchive_standardTakesNoChildrenLock(t *testing.T) {
 func TestReview_archivedWithLead(t *testing.T) {
 	for _, composition := range compositions {
 		r, lead := leadRig(t, composition)
-		w, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead, "reviewer")
+		w, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
 		if err := r.svc.Archive(t.Context(), lead.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -758,7 +756,7 @@ func TestReview_archivedWithLead(t *testing.T) {
 			t.Errorf("%s: started session archived %v", composition, got)
 		}
 		// lead is the row from before the archive: the create looks again.
-		_, err := r.svc.childCreate(t.Context(), "c3", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "reviewer"})
+		_, err := r.svc.childCreate(t.Context(), "c3", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
 		failsWith(t, "archived", err, apitypes.ErrorCodeSessionArchived)
 	}
 }

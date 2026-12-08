@@ -853,16 +853,16 @@ func TestCreate_orchestrated(t *testing.T) {
 	}
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
-	if s.Summary.Model != "claude-opus-5-5" || s.Summary.Effort != apitypes.EffortHigh ||
+	if s.Summary.Model != "claude-fable-5-2" || s.Summary.Effort != apitypes.EffortMedium ||
 		s.Summary.Role != apitypes.SessionRoleOrchestrator {
 		t.Errorf("summary %+v", s.Summary)
 	}
-	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Model != "claude-opus-5-5" || se.Effort != "high" ||
+	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Model != "claude-fable-5-2" || se.Effort != "medium" ||
 		se.Role != "orchestrator" {
 		t.Errorf("row %+v", se)
 	}
 	spec, ok := r.sb.api.Spec(s.Summary.ID)
-	if !ok || spec.Model != "claude-opus-5-5" || spec.Effort != event.EffortHigh {
+	if !ok || spec.Model != "claude-fable-5-2" || spec.Effort != event.EffortMedium {
 		t.Errorf("spec %+v (found %v)", spec, ok)
 	}
 
@@ -893,19 +893,19 @@ func TestCreate_orchestrated(t *testing.T) {
 	}
 
 	// An effort that asks for no other one: default (a picker's "nothing chosen") or the composition's own.
-	for _, effort := range []string{"default", "high"} {
+	for _, effort := range []string{"default", "medium"} {
 		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask",
 			"title":"o-`+effort+`","effort":"`+effort+`"}`)
 		_ = json.Unmarshal(w.Body.Bytes(), &s)
-		if w.Code != http.StatusCreated || s.Summary.Effort != apitypes.EffortHigh ||
+		if w.Code != http.StatusCreated || s.Summary.Effort != apitypes.EffortMedium ||
 			s.Summary.Role != apitypes.SessionRoleOrchestrator {
 			t.Errorf("effort %s: %d %+v", effort, w.Code, s.Summary)
 		}
 	}
 
 	for body, field := range map[string]string{
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask","effort":"medium"}`: "effort",
-		`{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"orchestrated","mode":"ask"}`:                 "model",
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask","effort":"high"}`: "effort",
+		`{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"orchestrated","mode":"ask"}`:               "model",
 	} {
 		if w := create(t, r, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"field":"`+field+`"`) {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)

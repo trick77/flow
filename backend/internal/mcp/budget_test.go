@@ -21,7 +21,7 @@ var approved = map[string]int{
 	"list_projects":     194,
 	"request_secret":    350,
 	"preview":           416,
-	"create_session":    369,
+	"create_session":    344,
 	"send_message":      170,
 	"get_status":        77,
 	"list_sessions":     153,

@@ -36,7 +36,7 @@ const (
 		"`timeout_seconds` an integer."
 	childCreated = "It reports back as a message when its turn ends. Do not poll; end your turn when nothing " +
 		"else is left to do."
-	childReviewCreated = "It reviews in your worktree and sends no report. Call `wait_for_sessions` with it in this " +
+	childReviewCreated = "It checks the plan and sends no report. Call `wait_for_sessions` with it in this " +
 		"turn; the answer holds its result."
 	childSent     = "Sent."
 	childSentPeer = "Sent. It answers by itself with a message when its turn ends: do not wait for it, end your turn " +
@@ -48,8 +48,7 @@ const (
 	childNoneAll      = "No sessions found."
 	childStillWorking = "Still working: wait again, or end your turn and the report arrives by itself."
 	// childReviewWorking is childStillWorking for review sessions.
-	childReviewWorking = "A review session sends no report: call `wait_for_sessions` again, or end it with " +
-		"`end_session` and go on without it."
+	childReviewWorking = "A review session sends no report: end it with `end_session` and go on without it."
 )
 
 const (
@@ -245,7 +244,7 @@ func (s *server) createSessionTool() tool {
 				"provider": stringProp(""),
 				"model":    stringProp(""),
 				"mode":     stringProp("Permission mode, never above yours."),
-				"role":     stringProp("`plan-reviewer` | `reviewer`: reviews in your worktree, read-only."),
+				"role":     stringProp("`plan-reviewer`: checks a plan, no tools."),
 			},
 			"required": []string{"title", "prompt"},
 		},

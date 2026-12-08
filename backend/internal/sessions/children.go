@@ -574,7 +574,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		if !orchestrates {
 			return flowdproto.ChildInfo{}, refuse("role is for sessions an orchestrator starts")
 		}
-		if in.Role != flowdproto.ReviewRolePlan && in.Role != flowdproto.ReviewRoleCode {
+		if in.Role != flowdproto.ReviewRolePlan {
 			return flowdproto.ChildInfo{}, refuse("unknown role %s", in.Role)
 		}
 		if in.Provider != "" || in.Model != "" || len(in.Repos) > 0 {

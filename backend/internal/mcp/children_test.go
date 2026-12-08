@@ -118,7 +118,7 @@ func TestCreateSession(t *testing.T) {
 
 // A role is passed on as given, an unknown one included (Flow refuses it), and the answer says to wait in this turn.
 func TestCreateSessionRole(t *testing.T) {
-	for _, role := range []string{flowdproto.ReviewRolePlan, flowdproto.ReviewRoleCode, "other"} {
+	for _, role := range []string{flowdproto.ReviewRolePlan, "other"} {
 		res, req := relayed(t, `{"id":"r","data":{"session":"c1","title":"T","mode":"plan","status":"idle"}}`,
 			"create_session", `{"title":"T","prompt":"P","role":"`+role+`"}`)
 		var data flowdproto.ChildCreate
@@ -127,21 +127,21 @@ func TestCreateSessionRole(t *testing.T) {
 			t.Errorf("%s: request %s %s", role, req.Kind, req.Data)
 		}
 		wantText(t, role, res, false, `c1 "T" status=idle mode=plan`+"\n"+
-			"It reviews in your worktree and sends no report. Call `wait_for_sessions` with it in this turn; "+
+			"It checks the plan and sends no report. Call `wait_for_sessions` with it in this turn; "+
 			"the answer holds its result.")
 	}
 }
 
 // Every tool that shows a session says that it reviews, and as what.
 func TestReviewRoleShown(t *testing.T) {
-	const one = `{"session":"c1","title":"T","repos":["o/a"],"mode":"plan","status":"done","reviewRole":"reviewer"}`
-	const line = `c1 "T" status=done mode=plan review=reviewer repos=o/a`
+	const one = `{"session":"c1","title":"T","repos":["o/a"],"mode":"plan","status":"done","reviewRole":"plan-reviewer"}`
+	const line = `c1 "T" status=done mode=plan review=plan-reviewer repos=o/a`
 	for _, c := range []struct{ tool, args, data, want string }{
 		{"get_status", `{"session":"c1"}`, one, line},
 		{"list_sessions", `{}`, "[" + one + "]", line},
 		{"list_sessions", `{"scope":"all"}`, "[" + one + "]", line},
 		{"wait_for_sessions", `{"sessions":["c1"]}`, "[" + one + "]", line},
-		{"create_session", `{"title":"T","prompt":"P","role":"reviewer"}`, one, line + "\n" + childReviewCreated},
+		{"create_session", `{"title":"T","prompt":"P","role":"plan-reviewer"}`, one, line + "\n" + childReviewCreated},
 	} {
 		res, _ := relayed(t, `{"id":"r","data":`+c.data+`}`, c.tool, c.args)
 		wantText(t, c.tool+" "+c.args, res, false, c.want)
@@ -280,14 +280,13 @@ func TestWaitForSessions(t *testing.T) {
 
 	// A review session still working gets a line of its own.
 	const other, review = `{"session":"c1","title":"A","mode":"plan","status":"working"}`,
-		`{"session":"c2","title":"B","mode":"plan","status":"working","reviewRole":"reviewer"}`
-	const otherLine, reviewLine = `c1 "A" status=working mode=plan`, `c2 "B" status=working mode=plan review=reviewer`
-	const noReport = "A review session sends no report: call `wait_for_sessions` again, or end it with `end_session` " +
-		"and go on without it."
+		`{"session":"c2","title":"B","mode":"plan","status":"working","reviewRole":"plan-reviewer"}`
+	const otherLine, reviewLine = `c1 "A" status=working mode=plan`, `c2 "B" status=working mode=plan review=plan-reviewer`
+	const noReport = "A review session sends no report: end it with `end_session` and go on without it."
 	for data, want := range map[string]string{
 		review:               reviewLine + "\n" + noReport,
 		other + "," + review: otherLine + "\n" + reviewLine + "\n" + childStillWorking + "\n" + noReport,
-		`{"session":"c1","title":"A","mode":"plan","status":"done","reviewRole":"reviewer"},` + other: `c1 "A" status=done mode=plan review=reviewer` +
+		`{"session":"c1","title":"A","mode":"plan","status":"done","reviewRole":"plan-reviewer"},` + other: `c1 "A" status=done mode=plan review=plan-reviewer` +
 			"\n" + otherLine + "\n" + childStillWorking,
 	} {
 		res, _ = relayed(t, `{"id":"r","data":[`+data+`]}`, "wait_for_sessions", `{"sessions":["c1","c2"]}`)
@@ -301,10 +300,10 @@ func TestWaitForSessions(t *testing.T) {
 
 	// Nor does an ended session still work, whatever its status.
 	res, _ = relayed(t, `{"id":"r","data":[{"session":"c1","title":"A","mode":"plan","status":"working","ended":true},`+
-		`{"session":"c2","title":"B","mode":"plan","status":"idle","reviewRole":"reviewer","ended":true}]}`,
+		`{"session":"c2","title":"B","mode":"plan","status":"idle","reviewRole":"plan-reviewer","ended":true}]}`,
 		"wait_for_sessions", `{"sessions":["c1","c2"]}`)
 	wantText(t, "ended", res, false, `c1 "A" status=working ended mode=plan`+"\n"+
-		`c2 "B" status=idle ended mode=plan review=reviewer`)
+		`c2 "B" status=idle ended mode=plan review=plan-reviewer`)
 
 	for _, c := range []struct {
 		args string

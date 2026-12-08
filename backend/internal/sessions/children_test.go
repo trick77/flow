@@ -1189,9 +1189,9 @@ func TestChildEnd_ownWorktreesLate(t *testing.T) {
 func TestChildEnd_review(t *testing.T) {
 	r, lead := leadRig(t, apitypes.Orchestrated)
 	r.svc.MaxChildren = 1
-	rev := reviewer(t, r, "c1", lead, "reviewer")
+	rev := reviewer(t, r, "c1", lead)
 	move(t, r, rev.ID, "working", 100, "x")
-	_, err := r.svc.childCreate(t.Context(), "c2", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "reviewer"})
+	_, err := r.svc.childCreate(t.Context(), "c2", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
 	failsWith(t, "at the limit", err, apitypes.ErrorCodeTooManySessions)
 	if !info(t, end(t, r, lead.ID, rev.ID)).Ended {
 		t.Error("not ended")
@@ -1200,7 +1200,7 @@ func TestChildEnd_review(t *testing.T) {
 	if err != nil || unfinishedReviews(list) != 0 {
 		t.Errorf("%d review sessions count, %v", unfinishedReviews(list), err)
 	}
-	reviewer(t, r, "c3", lead, "reviewer")
+	reviewer(t, r, "c3", lead)
 }
 
 // The next create archives a review session whose turn was interrupted or cut off by a sandbox stop; an implementer
@@ -1221,10 +1221,10 @@ func TestChildCreate_archivesInterruptedReview(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, lead := leadRig(t, apitypes.OrchestratedOpencode)
-			impl, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead, "reviewer")
+			impl, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
 			stop(t, r, impl.ID)
 			stop(t, r, rev.ID)
-			reviewer(t, r, "c3", lead, "reviewer")
+			reviewer(t, r, "c3", lead)
 			if row(t, r, rev.ID).ArchivedAt == nil {
 				t.Error("the review session stays")
 			}

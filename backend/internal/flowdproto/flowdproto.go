@@ -355,8 +355,7 @@ type SessionSpec struct {
 	// Hello.Release differs and hands the connection out only once that release answers (sandboxes.Manager.greet).
 	Composition string `json:"composition,omitempty"`
 	WorkIn      string `json:"workIn,omitempty"`
-	// ReviewRole is set for a session that reviews in the worktrees of WorkIn (ReviewRolePlan or ReviewRoleCode); empty
-	// for any other.
+	// ReviewRole is set for a session that reviews for the session WorkIn (ReviewRolePlan); empty for any other.
 	ReviewRole string `json:"reviewRole,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and
 	// demos (BACKEND_SESSION_REPLAY), whichever provider the session names. Provider decides the adapter otherwise:
@@ -531,16 +530,12 @@ type ChildCreate struct {
 	Provider event.Provider       `json:"provider,omitempty"`
 	Model    string               `json:"model,omitempty"`
 	Mode     event.PermissionMode `json:"mode,omitempty"`
-	// Role makes the session an orchestrator's reviewer (ReviewRolePlan or ReviewRoleCode); empty: a normal one.
+	// Role makes the session an orchestrator's reviewer (ReviewRolePlan); empty: a normal one.
 	Role string `json:"role,omitempty"`
 }
 
-// The review roles (ChildCreate.Role, SessionSpec.ReviewRole): one challenges the orchestrator's plan, the other
-// reviews its finished branch.
-const (
-	ReviewRolePlan = "plan-reviewer"
-	ReviewRoleCode = "reviewer"
-)
+// ReviewRolePlan is the review role (ChildCreate.Role, SessionSpec.ReviewRole) that checks the orchestrator's plan.
+const ReviewRolePlan = "plan-reviewer"
 
 // ChildSend is the data of child.send.
 type ChildSend struct {
@@ -587,7 +582,7 @@ type ChildInfo struct {
 	Mode     event.PermissionMode `json:"mode"`
 	Status   event.SessionStatus  `json:"status"`
 	LastText string               `json:"lastText,omitempty"`
-	// ReviewRole is what a review session reviews as (ReviewRolePlan, ReviewRoleCode), "" for any other.
+	// ReviewRole is what a review session reviews as (ReviewRolePlan; a past one may hold "reviewer"), "" for any other.
 	ReviewRole string `json:"reviewRole,omitempty"`
 	// Ended: the session is archived.
 	Ended bool `json:"ended,omitempty"`

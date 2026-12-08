@@ -324,7 +324,7 @@ func TestUpdate_orchestratorKeepsItsModel(t *testing.T) {
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
-	for body, field := range map[string]string{`{"model":"claude-fable-5-2"}`: "model", `{"effort":"medium"}`: "effort"} {
+	for body, field := range map[string]string{`{"model":"claude-opus-5-5"}`: "model", `{"effort":"high"}`: "effort"} {
 		w := patch(t, r, id, body)
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"conflict"`) ||
 			!strings.Contains(w.Body.String(), `"field":"`+field+`"`) {
@@ -334,7 +334,7 @@ func TestUpdate_orchestratorKeepsItsModel(t *testing.T) {
 	if got := settingsOf(t, r, id); len(got) != 0 {
 		t.Errorf("session.settings %+v, want none for a refused change", got)
 	}
-	for _, body := range []string{`{"model":"claude-opus-5-5"}`, `{"model":"orchestrated"}`, `{"effort":"high"}`,
+	for _, body := range []string{`{"model":"claude-fable-5-2"}`, `{"model":"orchestrated"}`, `{"effort":"medium"}`,
 		`{"title":"Renamed"}`, `{"mode":"ask"}`} {
 		if w := patch(t, r, id, body); w.Code != http.StatusOK {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)
