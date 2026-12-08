@@ -788,9 +788,9 @@ against targeted escapes.
   covering a background subagent while the session's own run is not going, and is dropped silently otherwise; the
   UI approximates that as "no turn open, or the open turn is the agent's own" and releases a taken stop after a
   while so a dropped one can be tried again), `autoAsks` (auto still asks before risky
-  commands), `planApproval` (a plan turn ends in a plan the owner approves or rejects). The UI reads them for the
-  task stop and the mode hints; where a capability exists, it decides, not the provider name. A harness limit is
-  declared there, not emulated.
+  commands), `planApproval` (a plan turn ends in a plan the owner approves or rejects), `planReadOnly` (plan mode runs
+  no commands; OpenCode's denies only file edits, the shell stays). The UI reads them for the task stop and the mode
+  hints; where a capability exists, it decides, not the provider name. A harness limit is declared there, not emulated.
 
   The server follows the same rule: `providerSpecs` (`internal/sessions/providers.go`) describes each provider once
   (models, default model, efforts, capabilities, the compositions it can lead, whether the config syncs before its

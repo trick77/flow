@@ -1098,7 +1098,7 @@
         "properties": {
           "provider": { "$ref": "#/components/schemas/Provider" },
           "available": { "type": "boolean", "description": "False without a sign-in or key." },
-          "capabilities": { "$ref": "#/components/schemas/ProviderCapabilities", "description": "What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval. The UI reads them for the task stop and the mode hints; where a capability exists, it decides, not the provider name." },
+          "capabilities": { "$ref": "#/components/schemas/ProviderCapabilities", "description": "What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval, planReadOnly. The UI reads them for the task stop and the mode hints; where a capability exists, it decides, not the provider name." },
           "claudeAuths": { "type": "array", "items": { "$ref": "#/components/schemas/ClaudeAuth" }, "description": "For claude, the credential modes usable now: subscription_token when a token is stored, subscription_login when the home volume holds a login, api_key when a key is stored." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/ModelInfo" } },
           "defaultModel": { "type": "string", "description": "Id of the model a new session gets unless the owner picks another; one of models." },
@@ -1108,12 +1108,13 @@
         }
       },
       "ProviderCapabilities": {
-        "type": "object", "required": ["taskStop", "taskStopInTurn", "autoAsks", "planApproval"],
+        "type": "object", "required": ["taskStop", "taskStopInTurn", "autoAsks", "planApproval", "planReadOnly"],
         "properties": {
           "taskStop": { "type": "boolean", "description": "One background task can be stopped by its id (interrupt with taskId). See taskStopInTurn for when." },
           "taskStopInTurn": { "type": "boolean", "description": "A task stops by its id whatever turn is open. False: the stop acts only while no turn is open, or while a turn that covers a background subagent is open and the session's own run is not going; at any other time it is dropped without an error. A client offering the stop in a turn the agent began approximates that and must expect a taken stop to be dropped." },
           "autoAsks": { "type": "boolean", "description": "In mode auto risky commands still ask. False: auto asks nothing, only the sandbox limits apply." },
-          "planApproval": { "type": "boolean", "description": "A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is read-only planning without an approval step." }
+          "planApproval": { "type": "boolean", "description": "A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is read-only planning without an approval step." },
+          "planReadOnly": { "type": "boolean", "description": "Plan mode runs no commands. False: only file edits are denied, the shell stays." }
         }
       },
       "SessionRole": {

@@ -583,8 +583,9 @@ export interface ProviderInfo {
   /** False without a sign-in or key. */
   available: boolean;
   /**
-   * What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval. The UI reads them for the
-   * task stop and the mode hints; where a capability exists, it decides, not the provider name.
+   * What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval, planReadOnly. The UI reads
+   * them for the task stop and the mode hints; where a capability exists, it decides, not the provider
+   * name.
    */
   capabilities: ProviderCapabilities;
   /**
@@ -623,6 +624,8 @@ export interface ProviderCapabilities {
    * read-only planning without an approval step.
    */
   planApproval: boolean;
+  /** Plan mode runs no commands. False: only file edits are denied, the shell stays. */
+  planReadOnly: boolean;
 }
 
 /**

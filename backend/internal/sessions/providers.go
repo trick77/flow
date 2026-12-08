@@ -48,7 +48,7 @@ var providerSpecs = providerTable{
 			apitypes.EffortXhigh, apitypes.EffortMax},
 		DefaultEffort: apitypes.EffortDefault,
 		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: true, AutoAsks: true,
-			PlanApproval: true},
+			PlanApproval: true, PlanReadOnly: true},
 		// An orchestrator session that plans and reviews, a search subagent and an implementer. They differ in the
 		// implementer: a subagent of the orchestrator's own process, or OpenCode sessions the orchestrator starts, which
 		// work in its worktrees. Fixed by decision, not configurable; read by session creation, the host's spec and the
@@ -86,9 +86,10 @@ var providerSpecs = providerTable{
 		},
 		DefaultModel: opencodeDefaultModel,
 		// The adapter stops a background job by id, but drops that stop during the owner's turn
-		// (TestTaskStopInTurnIgnored); auto sends OpenCode no ask rules; a plan is proposed through the flow tool propose_plan.
+		// (TestTaskStopInTurnIgnored); auto sends OpenCode no ask rules; a plan is proposed through the flow tool propose_plan;
+		// plan mode denies file edits only, the shell stays (docs/events.md, "Plan mode").
 		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: false, AutoAsks: false,
-			PlanApproval: true},
+			PlanApproval: true, PlanReadOnly: false},
 	},
 }
 

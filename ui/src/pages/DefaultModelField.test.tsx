@@ -19,6 +19,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: true,
         autoAsks: true,
         planApproval: true,
+        planReadOnly: true,
       },
       models: [
         { id: "opus", label: "Opus" },
@@ -44,6 +45,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: false,
         autoAsks: false,
         planApproval: false,
+        planReadOnly: false,
       },
       models: [
         { id: "deepseek-chat", label: "DeepSeek Chat" },
@@ -233,6 +235,7 @@ describe("DefaultModelField", () => {
             taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
+            planReadOnly: false,
           },
           models: [{ id: "sonnet", label: "Sonnet" }],
         },
@@ -244,6 +247,7 @@ describe("DefaultModelField", () => {
             taskStopInTurn: true,
             autoAsks: true,
             planApproval: true,
+            planReadOnly: true,
           },
           models: [
             { id: "sonnet", label: "Sonnet" },

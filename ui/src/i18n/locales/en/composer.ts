@@ -54,6 +54,8 @@ export const composer = {
   modeAuto: "Auto",
   modeFullAccess: "Full access",
   modePlanHint: "Read and propose, no edits or commands",
+  modePlanHintCommandsRun:
+    "Read and propose, no file edits. Commands still run",
   modePlanHintNoApproval:
     "No file edits. No approval step: switch the mode to go on",
   modeAskHint: "Approve every edit and command",

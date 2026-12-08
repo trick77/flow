@@ -384,6 +384,7 @@ async function seedCatalog(taskStop = true) {
           taskStopInTurn: true,
           autoAsks: true,
           planApproval: true,
+          planReadOnly: true,
         },
         models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
       },

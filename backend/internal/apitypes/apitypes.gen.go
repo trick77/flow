@@ -769,8 +769,8 @@ type ProviderInfo struct {
 	Provider Provider `json:"provider"`
 	// False without a sign-in or key.
 	Available bool `json:"available"`
-	// What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval. The UI reads them for the task stop
-	// and the mode hints; where a capability exists, it decides, not the provider name.
+	// What the agent can do: taskStop, taskStopInTurn, autoAsks, planApproval, planReadOnly. The UI reads them for
+	// the task stop and the mode hints; where a capability exists, it decides, not the provider name.
 	Capabilities ProviderCapabilities `json:"capabilities"`
 	// For claude, the credential modes usable now: subscription_token when a token is stored, subscription_login
 	// when the home volume holds a login, api_key when a key is stored.
@@ -801,6 +801,8 @@ type ProviderCapabilities struct {
 	// A plan turn ends in a plan the owner approves or rejects (plan.proposed). False: plan mode is read-only
 	// planning without an approval step.
 	PlanApproval bool `json:"planApproval"`
+	// Plan mode runs no commands. False: only file edits are denied, the shell stays.
+	PlanReadOnly bool `json:"planReadOnly"`
 }
 
 // SessionRole: standard: a session on one model. orchestrator: a session that plans and reviews and hands search

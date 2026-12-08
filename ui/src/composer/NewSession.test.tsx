@@ -73,6 +73,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: true,
         autoAsks: true,
         planApproval: true,
+        planReadOnly: true,
       },
       claudeAuths: ["subscription_token"],
       models: [
@@ -89,6 +90,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: false,
         autoAsks: false,
         planApproval: false,
+        planReadOnly: false,
       },
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
@@ -939,6 +941,7 @@ describe("NewSession", () => {
             taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
+            planReadOnly: false,
           },
           models: [
             { id: "claude-opus-5-5", label: "Opus 5.5", via: "openrouter" },
@@ -1367,7 +1370,7 @@ describe("NewSession", () => {
   });
 
   describe("mode hints follow the agent's declared capabilities", () => {
-    const withOpencode = () =>
+    const withOpencode = (planApproval = false) =>
       serve({
         ...catalog,
         providers: [
@@ -1379,7 +1382,8 @@ describe("NewSession", () => {
               taskStop: true,
               taskStopInTurn: false,
               autoAsks: false,
-              planApproval: false,
+              planApproval,
+              planReadOnly: false,
             },
             models: [
               { id: "deepseek/deepseek-flash", label: "DeepSeek Flash" },
@@ -1421,6 +1425,15 @@ describe("NewSession", () => {
       pickOpencode();
       expect(hint(/^Plan/)).toContain(en.composer.modePlanHintNoApproval);
     });
+
+    it("hints Plan with commands running where planReadOnly is false", async () => {
+      withOpencode(true);
+      view();
+      await box();
+      expect(hint(/^Plan/)).toContain(en.composer.modePlanHint);
+      pickOpencode();
+      expect(hint(/^Plan/)).toContain(en.composer.modePlanHintCommandsRun);
+    });
   });
 
   it("starts on OpenCode without an effort control, keeping the stored effort", async () => {
@@ -1445,6 +1458,7 @@ describe("NewSession", () => {
             taskStopInTurn: false,
             autoAsks: false,
             planApproval: false,
+            planReadOnly: false,
           },
           models: [{ id: "deepseek/deepseek-flash", label: "DeepSeek Flash" }],
         },

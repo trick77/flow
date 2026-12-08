@@ -27,6 +27,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: true,
         autoAsks: true,
         planApproval: true,
+        planReadOnly: true,
       },
       models: [
         { id: "claude-opus-5-5", label: "Opus 5.5" },
@@ -41,6 +42,7 @@ const catalog: AgentCatalog = {
         taskStopInTurn: false,
         autoAsks: false,
         planApproval: false,
+        planReadOnly: false,
       },
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
@@ -167,6 +169,28 @@ describe("SessionPickers", () => {
     ).toHaveTextContent(en.composer.modePlanHintNoApproval);
   });
 
+  it("hints Plan by planReadOnly: commands still run where it is false", () => {
+    view({
+      provider: "opencode",
+      model: "qwen",
+      catalog: {
+        ...catalog,
+        providers: catalog.providers.map((p) => ({
+          ...p,
+          capabilities: {
+            ...p.capabilities,
+            planApproval: true,
+            planReadOnly: false,
+          },
+        })),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
+    expect(
+      screen.getByRole("menuitemradio", { name: /^Plan/ }),
+    ).toHaveTextContent(en.composer.modePlanHintCommandsRun);
+  });
+
   it("gives Auto and Plan no hint while the agent's capabilities are unknown", () => {
     // The catalog does not list the session's agent.
     view({
@@ -181,6 +205,7 @@ describe("SessionPickers", () => {
       expect(item).not.toHaveTextContent(en.composer.modeAutoHintNothingAsks);
       expect(item).not.toHaveTextContent(en.composer.modePlanHint);
       expect(item).not.toHaveTextContent(en.composer.modePlanHintNoApproval);
+      expect(item).not.toHaveTextContent(en.composer.modePlanHintCommandsRun);
     }
     expect(
       screen.getByRole("menuitemradio", { name: /^Ask/ }),
@@ -200,6 +225,7 @@ describe("SessionPickers", () => {
             taskStopInTurn: true,
             autoAsks: true,
             planApproval: true,
+            planReadOnly: true,
           },
         })),
       },
