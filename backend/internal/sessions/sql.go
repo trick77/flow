@@ -19,7 +19,7 @@ var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
 	effort, role, composition, works_in, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
-	recap_at, recap_closed, last_text, background_tasks, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
+	recap_at, recap_closed, last_text, turn_prompt, background_tasks, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
 	pinned, settled_at, unsettled_at, client_id, created_at, updated_at`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
@@ -29,7 +29,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &worksIn, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &s.LastText,
-		&s.BackgroundTasks, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
+		&s.TurnPrompt, &s.BackgroundTasks, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
 	if parent.Valid {
 		s.ParentID = &parent.String
 	}
@@ -395,6 +395,9 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	}
 	if m.SetLastText {
 		q, args = q+`, last_text = ?`, append(args, m.LastText)
+	}
+	if m.SetTurnPrompt {
+		q, args = q+`, turn_prompt = ?`, append(args, m.TurnPrompt)
 	}
 	if m.Background != nil {
 		q, args = q+`, background_tasks = ?`, append(args, max(*m.Background, 0))

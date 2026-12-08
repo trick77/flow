@@ -46,9 +46,13 @@ type Mirror struct {
 	Effort  string
 	Mode    string
 	ModeCap string
-	// LastText is written as last_text when SetLastText (an empty one too).
+	// LastText is written as last_text when SetLastText (an empty one too): the open turn's latest reply while it
+	// runs, the turn's last once it ended.
 	LastText    string
 	SetLastText bool
+	// TurnPrompt is written as turn_prompt when SetTurnPrompt.
+	TurnPrompt    string
+	SetTurnPrompt bool
 	// Background is written as background_tasks when set (session.background's count); nil keeps.
 	Background *int
 }
