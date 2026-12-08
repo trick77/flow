@@ -28,7 +28,7 @@ const (
 	childNoSession   = "This session cannot start sessions."
 	childBadReply    = "Flow's answer cannot be read."
 	childCreateArgs  = "The arguments do not fit: `title` and `prompt` are non-empty strings, `repos` an array of " +
-		"strings, `provider`, `model` and `mode` strings."
+		"strings, `provider`, `model`, `mode` and `role` strings."
 	childSendArgs   = "The arguments do not fit: `session` and `text` are non-empty strings."
 	childStatusArgs = "The arguments do not fit: `session` is a non-empty string."
 	childListArgs   = "The arguments do not fit: `scope` is \"started\" or \"all\", `query` a string."
@@ -36,6 +36,8 @@ const (
 		"`timeout_seconds` an integer."
 	childCreated = "It reports back as a message when its turn ends. Do not poll; end your turn when nothing " +
 		"else is left to do."
+	childReviewCreated = "It reviews in your worktree and sends no report. Call `wait_for_sessions` with it in this " +
+		"turn; the answer holds its result."
 	childSent     = "Sent."
 	childSentPeer = "Sent. It answers by itself with a message when its turn ends: do not wait for it, end your turn " +
 		"when nothing else is left to do."
@@ -44,6 +46,8 @@ const (
 	childNoMatch      = "No session matches."
 	childNoneAll      = "No sessions found."
 	childStillWorking = "Still working: wait again, or end your turn and the report arrives by itself."
+	// childReviewWorking is childStillWorking for review sessions.
+	childReviewWorking = "A review session sends no report: call `wait_for_sessions` again, or go on without it."
 )
 
 const (
@@ -139,9 +143,13 @@ func decodeArgs(args json.RawMessage, v any) bool {
 	return d.Decode(v) == nil
 }
 
-// infoLine renders a session as one line: <session> "<title>" status=<status> mode=<mode> repos=<a,b>.
+// infoLine renders a session as one line: <session> "<title>" status=<status> mode=<mode> review=<role> repos=<a,b>; a
+// session that does not review has no review, one without repositories no repos.
 func infoLine(c flowdproto.ChildInfo) string {
 	l := c.Session + " " + strconv.Quote(c.Title) + " status=" + string(c.Status) + " mode=" + string(c.Mode)
+	if c.ReviewRole != "" {
+		l += " review=" + c.ReviewRole
+	}
 	if len(c.Repos) > 0 {
 		l += " repos=" + strings.Join(c.Repos, ",")
 	}
@@ -229,6 +237,7 @@ func (s *server) createSessionTool() tool {
 				"provider": stringProp(""),
 				"model":    stringProp(""),
 				"mode":     stringProp("Permission mode, never above yours."),
+				"role":     stringProp("`plan-reviewer` | `reviewer`: reviews in your worktree, read-only."),
 			},
 			"required": []string{"title", "prompt"},
 		},
@@ -240,19 +249,23 @@ func (s *server) createSessionTool() tool {
 				Provider string   `json:"provider"`
 				Model    string   `json:"model"`
 				Mode     string   `json:"mode"`
+				Role     string   `json:"role"`
 			}
 			if !decodeArgs(args, &a) || a.Title == nil || *a.Title == "" || a.Prompt == nil || *a.Prompt == "" {
 				return childCreateArgs, true
 			}
 			reply, text, ok := s.relay(ctx, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: *a.Title,
 				Prompt: *a.Prompt, Repos: a.Repos, Provider: event.Provider(a.Provider), Model: a.Model,
-				Mode: event.PermissionMode(a.Mode)}, createHold)
+				Mode: event.PermissionMode(a.Mode), Role: a.Role}, createHold)
 			if !ok {
 				return text, true
 			}
 			var info flowdproto.ChildInfo
 			if json.Unmarshal(reply.Data, &info) != nil {
 				return childBadReply, true
+			}
+			if a.Role != "" {
+				return infoLine(info) + "\n" + childReviewCreated, false
 			}
 			return infoLine(info) + "\n" + childCreated, false
 		},
@@ -438,14 +451,20 @@ func (s *server) waitForSessionsTool() tool {
 			if len(reply.Data) > 0 && json.Unmarshal(reply.Data, &infos) != nil {
 				return childBadReply, true
 			}
-			lines := make([]string, 0, len(infos)+1)
-			working := false
+			lines := make([]string, 0, len(infos)+2)
+			working, reviewing := false, false
 			for _, c := range infos {
 				lines = append(lines, infoBlock(c))
-				working = working || stillWorking(c.Status)
+				if stillWorking(c.Status) {
+					working = working || c.ReviewRole == ""
+					reviewing = reviewing || c.ReviewRole != ""
+				}
 			}
 			if working {
 				lines = append(lines, childStillWorking)
+			}
+			if reviewing {
+				lines = append(lines, childReviewWorking)
 			}
 			return strings.Join(lines, "\n"), false
 		},
