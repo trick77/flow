@@ -1532,6 +1532,27 @@ button.bg-task-open:focus-visible {
   margin-top: 10px;
   color: var(--color-muted);
 }
+/* What the composition saved against one model: an estimate, so it stays quiet. */
+.usage-saved {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--color-muted);
+}
+.usage-saved b {
+  color: var(--color-ink-bright);
+  font-weight: 500;
+}
+.usage-saved .pct {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1px var(--color-border-strong);
+  color: var(--color-ink-dim);
+  font-size: 0.75rem;
+}
 .usage-hint {
   display: flex;
   gap: 7px;

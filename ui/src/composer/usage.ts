@@ -58,6 +58,24 @@ export function money(u: SessionUsage): Money {
   return { total, charged, covered, lowerBound: unreportedTurns(u) > 0 };
 }
 
+export type Saved = { model: string; amount: number; share: number };
+
+// Below this share a saving is inside the estimate's error.
+const MIN_SAVED_SHARE = 0.01;
+
+// saved is what the composition cost less than its baseline, one model for all
+// the tokens; undefined without a baseline, while the total is unknown or a
+// lower bound, or when less than a hundredth was saved.
+export function saved(u: SessionUsage): Saved | undefined {
+  const { total, lowerBound } = money(u);
+  if (!u.baseline || total === undefined || lowerBound) return undefined;
+  const amount = u.baseline.costUsd - total;
+  const share = amount / u.baseline.costUsd;
+  // The share comes from floats: one at the limit may fall just under it.
+  if (!noticeable(amount) || share < MIN_SAVED_SHARE - 1e-9) return undefined;
+  return { model: u.baseline.model, amount, share };
+}
+
 // chargedKeys names whose keys were charged. By the amounts, not only the
 // credential mode: a session's mode is its current one, turns before a switch
 // to the subscription were still charged.

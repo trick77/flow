@@ -15,11 +15,12 @@ import {
   formatNumber,
   formatShare,
   formatUsd,
+  formatUsdRough,
 } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
 import { Icon } from "../shell/Icon";
 import { useFormatDuration } from "../timeline/time";
-import { modelLabel } from "./catalog";
+import { anyModelLabel, modelLabel } from "./catalog";
 import {
   allTokens,
   cacheShare,
@@ -28,6 +29,7 @@ import {
   money,
   noticeable,
   promptTokens,
+  saved,
   tokenTotal,
   unattributed,
   unreportedTurns,
@@ -241,7 +243,9 @@ function UsageView({
   const row = rows.find((r) => rowKey(r) === picked);
   return (
     <>
-      <Head usage={usage}>{hints}</Head>
+      <Head usage={usage} catalog={catalog}>
+        {hints}
+      </Head>
       <Models
         usage={usage}
         rows={rows}
@@ -291,9 +295,11 @@ export function Hint({
 // Head: the one figure, who paid it, and how much work it was.
 function Head({
   usage,
+  catalog,
   children,
 }: {
   usage: SessionUsage;
+  catalog?: AgentCatalog;
   children?: ReactNode;
 }) {
   const { t } = useTranslation("composer");
@@ -305,6 +311,8 @@ function Head({
   const { turns, durationMs } = usage.totals;
   const unreported = unreportedTurns(usage);
   const tokens = formatCompact(tokenTotal(allTokens(usage)));
+  const saving = saved(usage);
+  const model = saving && anyModelLabel(catalog, saving.model);
   return (
     <section className="usage-sec">
       <div className="usage-hero-l">{t("usageApiCost")}</div>
@@ -348,6 +356,19 @@ function Head({
             : t("usageTokensFact", { n: tokens })}
         </span>
       </div>
+      {saving && (
+        <div className="usage-saved" title={t("usageSavedHint", { model })}>
+          <span>
+            <b>
+              {t("usageSavedAmount", { amount: formatUsdRough(saving.amount) })}
+            </b>{" "}
+            {t("usageSavedThan", { model })}
+          </span>
+          <span className="pct">
+            {t("usageSavedShare", { share: formatShare(saving.share) })}
+          </span>
+        </div>
+      )}
       {unreported > 0 && (
         <Hint icon="alert">
           {t(total === undefined ? "usageUnreportedAll" : "usageUnreported", {

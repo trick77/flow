@@ -12,6 +12,7 @@ import {
   chargedKeys,
   modelRows,
   money,
+  saved,
   tokenTotal,
   unattributed,
   unreportedTurns,
@@ -133,6 +134,71 @@ describe("money and chargedKeys", () => {
     });
     expect(money(u)).toMatchObject({ total: 1, lowerBound: true });
     expect(unreportedTurns(u)).toBe(2);
+  });
+});
+
+describe("saved", () => {
+  const baseline = { model: "fable", costUsd: 44 };
+
+  it("counts the started sessions' costs in the total", () => {
+    expect(
+      saved(
+        usage({
+          baseline,
+          totals: totals({ costUsd: 2, apiEquivalentUsd: 2 }),
+          started: [started({ totals: totals({ costUsd: 0.5 }) })],
+        }),
+      ),
+    ).toEqual({ model: "fable", amount: 41.5, share: 41.5 / 44 });
+  });
+
+  it("is undefined without a baseline", () => {
+    expect(saved(usage({ totals: totals({ costUsd: 10 }) }))).toBeUndefined();
+  });
+
+  it("is undefined while the total is unknown", () => {
+    expect(saved(usage({ baseline }))).toBeUndefined();
+  });
+
+  it("is undefined while the total is a lower bound", () => {
+    expect(
+      saved(
+        usage({
+          baseline,
+          totals: totals({ costUsd: 10, unreportedTurns: 1 }),
+        }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("is undefined when the baseline is equal to or below the total", () => {
+    for (const costUsd of [44, 50]) {
+      expect(
+        saved(usage({ baseline, totals: totals({ costUsd }) })),
+      ).toBeUndefined();
+    }
+  });
+
+  it("is undefined for a saving below one percent", () => {
+    expect(
+      saved(
+        usage({
+          baseline: { ...baseline, costUsd: 20 },
+          totals: totals({ costUsd: 19.95 }),
+        }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("keeps a saving of exactly one percent", () => {
+    const s = saved(
+      usage({
+        baseline: { ...baseline, costUsd: 20 },
+        totals: totals({ costUsd: 19.8 }),
+      }),
+    );
+    expect(s).toBeDefined();
+    expect(s?.share).toBeCloseTo(0.01);
   });
 });
 
