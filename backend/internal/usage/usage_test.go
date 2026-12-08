@@ -16,6 +16,7 @@ import (
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/toolkit/llmwire"
 )
 
 var t0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -309,6 +310,168 @@ func TestUsage_startedSessions(t *testing.T) {
 			Totals: apitypes.UsageTotals{Turns: 2, DurationMs: 2000, CostUSD: usd(3), APIEquivalentUSD: usd(2)},
 			Models: []apitypes.UsageModel{}},
 	})
+}
+
+// fableRates is the baseline model's list rate per lane, in nano-USD per million tokens.
+func fableRates(t *testing.T) (input, read, write, output float64) {
+	t.Helper()
+	p, err := llmwire.Default().Lookup("claude-fable-5-2")
+	if err != nil || p.Cost == nil {
+		t.Fatalf("lookup claude-fable-5-2: %v", err)
+	}
+	c := p.Cost
+	if c.Input == nil || c.CacheRead == nil || c.CacheWrite == nil || c.Output == nil {
+		t.Fatal("claude-fable-5-2: a lane is missing")
+	}
+	return float64(*c.Input), float64(*c.CacheRead), float64(*c.CacheWrite), float64(*c.Output)
+}
+
+func TestUsage_baseline(t *testing.T) {
+	r := newRig(t)
+	parent := "s1"
+	r.session(t, parent, "claude", "api_key")
+	r.exec(t, `UPDATE sessions SET role = 'orchestrator' WHERE id = 's1'`)
+	r.session(t, "s2", "claude", "api_key")
+	// Distinct counts per kind: a swapped lane does not add up.
+	r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude", Model: "claude-opus-5-5",
+		CostUSD: usd(3)})
+	r.model(t, metering.TurnModel{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude",
+		Model: "claude-opus-5-5", InputTokens: 1000, OutputTokens: 200, CacheReadTokens: 3000,
+		CacheWriteTokens: 400})
+	r.turn(t, metering.Turn{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "claude",
+		Model: "claude-opus-5-5", CostUSD: usd(1)})
+	r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
+		Provider: "claude", Model: "claude-opus-5-5", InputTokens: 10, OutputTokens: 5, CacheReadTokens: 20,
+		CacheWriteTokens: 7})
+
+	u, _ := r.get(t, parent)
+	if u.Baseline == nil {
+		t.Fatalf("no baseline: %+v", u.Totals)
+	}
+	if u.Baseline.Model != "claude-fable-5-2" {
+		t.Errorf("model %q", u.Baseline.Model)
+	}
+	in, read, write, out := fableRates(t)
+	own := (float64(1000)*in + float64(3000)*read + float64(400)*write + float64(200)*out) / 1e15
+	started := (float64(10)*in + float64(20)*read + float64(7)*write + float64(5)*out) / 1e15
+	want := own + started
+	if d := u.Baseline.CostUSD - want; d > 1e-9 || d < -1e-9 {
+		t.Errorf("cost %v, want %v", u.Baseline.CostUSD, want)
+	}
+	// Neither the own nor the started tokens alone reach it.
+	if !(want > own && want > started) {
+		t.Fatalf("%v is not above %v and %v", want, own, started)
+	}
+}
+
+// TestUsage_baselineCountsRowsOnce pins that the figure prices the per-model rows, not the turn totals that count a
+// turn's main-loop tokens again in the next turn's rows.
+func TestUsage_baselineCountsRowsOnce(t *testing.T) {
+	r := newRig(t)
+	parent := "s1"
+	r.session(t, parent, "claude", "api_key")
+	r.exec(t, `UPDATE sessions SET role = 'orchestrator' WHERE id = 's1'`)
+	// Turn 1 ended without model usage: its own tokens are all it has.
+	r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude", Model: "claude-opus-5-5",
+		CostUSD: usd(3), InputTokens: 1000, OutputTokens: 200, CacheReadTokens: 3000, CacheWriteTokens: 400})
+	// Turn 2's rows span both turns and are therefore larger than its own usage.
+	r.turn(t, metering.Turn{SessionID: parent, Seq: 2, Turn: "t2", Provider: "claude", Model: "claude-opus-5-5",
+		CostUSD: usd(1), InputTokens: 10, OutputTokens: 5, CacheReadTokens: 20, CacheWriteTokens: 7})
+	r.model(t, metering.TurnModel{SessionID: parent, Seq: 2, Turn: "t2", Provider: "claude",
+		Model: "claude-opus-5-5", InputTokens: 1000, OutputTokens: 200, CacheReadTokens: 3000,
+		CacheWriteTokens: 400})
+
+	u, _ := r.get(t, parent)
+	if u.Baseline == nil {
+		t.Fatalf("no baseline: %+v", u.Totals)
+	}
+	in, read, write, out := fableRates(t)
+	rows := (float64(1000)*in + float64(3000)*read + float64(400)*write + float64(200)*out) / 1e15
+	if d := u.Baseline.CostUSD - rows; d > 1e-9 || d < -1e-9 {
+		t.Errorf("cost %v, want the rows' %v", u.Baseline.CostUSD, rows)
+	}
+	// Totals.Usage counts turn 1's tokens as well, so pricing it would add them a second time.
+	double := (float64(2000)*in + float64(6000)*read + float64(800)*write + float64(400)*out) / 1e15
+	if u.Baseline.CostUSD >= double {
+		t.Errorf("cost %v is not below the totals' %v", u.Baseline.CostUSD, double)
+	}
+}
+
+func TestUsage_baselineAbsent(t *testing.T) {
+	price := func(priced bool) *float64 {
+		if !priced {
+			return nil
+		}
+		return usd(1)
+	}
+	for name, c := range map[string]struct {
+		role                   string
+		own, ownPriced         bool
+		started, startedPriced bool
+		rows                   bool
+	}{
+		"standard session":      {"standard", true, true, true, true, true},
+		"own turn unpriced":     {"orchestrator", true, false, true, true, true},
+		"started turn unpriced": {"orchestrator", true, true, true, false, true},
+		"no turns":              {"orchestrator", false, false, false, false, false},
+		"no model rows":         {"orchestrator", true, true, false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			parent := "s1"
+			r.session(t, parent, "claude", "api_key")
+			r.exec(t, `UPDATE sessions SET role = ? WHERE id = 's1'`, c.role)
+			if c.own {
+				r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude",
+					InputTokens: 1000, CostUSD: price(c.ownPriced)})
+				if c.rows {
+					r.model(t, metering.TurnModel{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude",
+						Model: "claude-opus-5-5", InputTokens: 1000, CostUSD: price(c.ownPriced)})
+				}
+			}
+			r.session(t, "s2", "claude", "api_key")
+			if c.started {
+				r.turn(t, metering.Turn{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
+					Provider: "claude", InputTokens: 10, CostUSD: price(c.startedPriced)})
+				if c.rows {
+					r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
+						Provider: "claude", Model: "claude-opus-5-5", InputTokens: 10,
+						CostUSD: price(c.startedPriced)})
+				}
+			}
+			w := r.serve(t, parent, "?turns=true", false)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			var body map[string]json.RawMessage
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := body["baseline"]; ok {
+				t.Errorf("baseline in %s", w.Body)
+			}
+		})
+	}
+}
+
+func TestUsage_baselineScale(t *testing.T) {
+	r := newRig(t)
+	parent := "s1"
+	r.session(t, parent, "claude", "api_key")
+	r.exec(t, `UPDATE sessions SET role = 'orchestrator' WHERE id = 's1'`)
+	r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude", Model: "claude-opus-5-5",
+		CostUSD: usd(1)})
+	r.model(t, metering.TurnModel{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude",
+		Model: "claude-opus-5-5", InputTokens: 1_000_000})
+
+	u, _ := r.get(t, parent)
+	if u.Baseline == nil {
+		t.Fatalf("no baseline: %+v", u.Totals)
+	}
+	// Fable's list input rate in USD per million: it moves with llmwire's table.
+	if d := u.Baseline.CostUSD - 8; d > 1e-9 || d < -1e-9 {
+		t.Errorf("cost %v, want 8", u.Baseline.CostUSD)
+	}
 }
 
 func TestUsage_unknownSession(t *testing.T) {

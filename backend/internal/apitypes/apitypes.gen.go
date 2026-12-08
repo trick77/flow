@@ -1260,6 +1260,16 @@ type UsageStarted struct {
 	Models []UsageModel `json:"models"`
 }
 
+// UsageBaseline: What the session's tokens would have cost on one model: an estimate, the same tokens at that
+// model's list rate.
+type UsageBaseline struct {
+	// The id of the model the tokens are priced at.
+	Model string `json:"model"`
+	// The per-model tokens of the session and of the sessions it started at that model's list rate; every cache
+	// write at the 5-minute rate. A turn without per-model rows adds nothing.
+	CostUSD float64 `json:"costUsd"`
+}
+
 // SessionUsage: What a session used, from the usage ledger.
 type SessionUsage struct {
 	// The session's id.
@@ -1270,6 +1280,8 @@ type SessionUsage struct {
 	CredentialMode string `json:"credentialMode"`
 	// The id of the composition the session was created with. Absent: a standard session.
 	Composition string `json:"composition,omitempty"`
+	// Present only for an orchestrator session with no unreported turn, its own or a started session's.
+	Baseline *UsageBaseline `json:"baseline,omitempty"`
 	// The session's own turns; neither helpers nor started sessions.
 	Totals UsageTotals `json:"totals"`
 	// Highest cost first, those without one last. Need not add up to totals.

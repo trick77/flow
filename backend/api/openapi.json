@@ -1421,6 +1421,13 @@
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Its models, highest cost first, those without one last." }
         }
       },
+      "UsageBaseline": {
+        "type": "object", "description": "What the session's tokens would have cost on one model: an estimate, the same tokens at that model's list rate.", "required": ["model", "costUsd"],
+        "properties": {
+          "model": { "type": "string", "description": "The id of the model the tokens are priced at." },
+          "costUsd": { "type": "number", "description": "The per-model tokens of the session and of the sessions it started at that model's list rate; every cache write at the 5-minute rate. A turn without per-model rows adds nothing." }
+        }
+      },
       "SessionUsage": {
         "type": "object", "description": "What a session used, from the usage ledger.", "required": ["sessionId", "provider", "credentialMode", "totals", "models", "subagents", "helpers", "started"],
         "properties": {
@@ -1428,6 +1435,7 @@
           "provider": { "type": "string", "description": "The session's provider." },
           "credentialMode": { "type": "string", "description": "The session's current credential mode: provider_key for opencode, else its claudeAuth." },
           "composition": { "type": "string", "description": "The id of the composition the session was created with. Absent: a standard session." },
+          "baseline": { "$ref": "#/components/schemas/UsageBaseline", "description": "Present only for an orchestrator session with no unreported turn, its own or a started session's." },
           "totals": { "$ref": "#/components/schemas/UsageTotals", "description": "The session's own turns; neither helpers nor started sessions." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Highest cost first, those without one last. Need not add up to totals." },
           "subagents": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSubagentType" }, "description": "The subagent calls by type." },
