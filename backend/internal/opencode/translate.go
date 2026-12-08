@@ -356,7 +356,12 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		}
 		// The rule reads the output before it is cut for the event: a pull request's URL can sit past the bound. The
 		// row is built by the same helper the message list closes a call with, so a create both ways carries it.
-		draft := t.finishedDraft(d.ID, tool, event.ToolStatusOk, metadataExit(d.Metadata),
+		status := event.ToolStatusOk
+		exit, readable := metadataExit(d.Metadata)
+		if !readable {
+			status = event.ToolStatusError
+		}
+		draft := t.finishedDraft(d.ID, tool, status, exit,
 			factsOf(tool.name, d.Metadata), outputText(d.Content), e.Created)
 		t.finish(d.ID)
 		return []event.EventDraft{draft}, false
@@ -844,12 +849,24 @@ func (t *turn) endedDraft(outcome event.TurnOutcome, code string) event.EventDra
 	return adapterkit.Draft(event.KindTurnEnded, te)
 }
 
-// frameError is a step's or execution's error, read loosely: the server sends at least one of these, but which one
-// is not fixed.
+// frameError is a call's, step's or execution's error, read loosely: the server sends at least one of these, but which
+// one is not fixed.
 type frameError struct {
 	Type    string `json:"type"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+}
+
+// UnmarshalJSON never fails: what failed still failed when its error is of another type. A string is the message, and
+// an object gives the fields that read as expected.
+func (e *frameError) UnmarshalJSON(b []byte) error {
+	type plain frameError // the fields without this method
+	var p plain
+	if json.Unmarshal(b, &p.Message) != nil {
+		_ = json.Unmarshal(b, &p) // goes on past a field it cannot read
+	}
+	*e = frameError(p)
+	return nil
 }
 
 // providerError is the notice for a failure the provider reported: its type (or code) and message, so the owner

@@ -176,15 +176,26 @@ func TestTurn_resultFacts(t *testing.T) {
 		{"grep", `{"matches":"2"}`, ok, ""},
 		{"grep", `{"matches":null}`, ok, ""},
 		{"grep", `{"matches":-1}`, ok, ""},
-		{"grep", `{"matches":2,"exit":"odd"}`, ok, `{"matches":2}`},
+		{"grep", `{"matches":100,"truncated":true}`, ok, ""},
+		{"grep", `{"matches":100,"truncated":"odd"}`, ok, ""},
+		{"glob", `{"count":100,"truncated":true}`, ok, ""},
+		{"edit", `{"files":[{"additions":2,"deletions":1}],"truncated":true}`, ok, ""},
+		// An exit that cannot be read is no success, and no code either.
+		{"grep", `{"matches":2,"exit":"odd"}`, failed, ""},
+		{"shell", `{"exit":"0"}`, failed, ""},
+		{"shell", `{"exit":{}}`, failed, ""},
+		{"shell", `{"exit":0.5}`, failed, ""},
+		{"shell", `{"exit":null}`, ok, ""},
+		{"shell", `{"exit":0}`, ok, ""},
+		{"shell", `"odd"`, failed, ""},
 		{"grep", `{"matches":2,"exit":1}`, failed, `{"exitCode":1}`},
 		{"glob", `{"count":1,"truncated":false}`, ok, `{"matches":1}`},
 		{"glob", `{"matches":1}`, ok, ""},
 		{"list", `{"count":1,"matches":1}`, ok, ""},
 		{"write", `{"files":[{"additions":2,"deletions":1}]}`, ok, ""},
 		{"read", `{"truncated":false,"matches":1}`, ok, ""},
-		{"grep", `"odd"`, ok, ""},
-		{"grep", `[1]`, ok, ""},
+		{"grep", `"odd"`, failed, ""},
+		{"grep", `[1]`, failed, ""},
 		{"grep", `null`, ok, ""},
 	} {
 		drafts, _ := through(t, &turn{},
@@ -206,6 +217,34 @@ func TestTurn_resultFacts(t *testing.T) {
 			t.Errorf("%s %s: result %s, want %s", c.tool, c.metadata, got, c.want)
 		}
 	}
+}
+
+// A failed call's error of another type than an object still ends its row as an error: a string is its output.
+func TestTurn_toolFailedOddError(t *testing.T) {
+	t.Parallel()
+	for errJSON, want := range oddErrors {
+		drafts, _ := through(t, &turn{},
+			envAt(t, "session.tool.called", 1, `{"id":"c","input":{}}`),
+			envAt(t, "session.tool.failed", 9, `{"id":"c","error":`+errJSON+`}`))
+		if len(drafts) != 2 {
+			t.Fatalf("%s: drafts %v", errJSON, kinds(drafts))
+		}
+		var tf event.ToolFinished
+		_ = json.Unmarshal(drafts[1].Data, &tf)
+		if tf.Status != event.ToolStatusError || tf.Output != want {
+			t.Errorf("%s: finish %+v, want an error %q", errJSON, tf, want)
+		}
+	}
+}
+
+// oddErrors are errors of a failed call that are no plain object, with the message each gives.
+var oddErrors = map[string]string{
+	`"it broke"`:                      "it broke",
+	`7`:                               "",
+	`["x"]`:                           "",
+	`null`:                            "",
+	`{"type":7,"message":"it broke"}`: "it broke",
+	`{"type":"boom","message":{}}`:    "",
 }
 
 // A call that did not end ok shows no counts, also when its frame carries them.

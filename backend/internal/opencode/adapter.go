@@ -1236,7 +1236,7 @@ func (r *run) recordJobs(msgs []Message) []event.EventDraft {
 	for _, m := range msgs {
 		switch m.Type {
 		case "synthetic":
-			if ended, ok := r.jobEnded(m.Metadata, ""); ok {
+			if ended, ok := r.jobEnded(m.Metadata); ok {
 				ds = append(ds, ended...)
 			}
 		case "assistant":
@@ -1328,7 +1328,7 @@ func (r *run) jobEndsSinceLastTurn() {
 		if m.Type != "synthetic" {
 			continue
 		}
-		if ended, ok := r.jobEnded(m.Metadata, ""); ok && !r.emitAll(ended) {
+		if ended, ok := r.jobEnded(m.Metadata); ok && !r.emitAll(ended) {
 			return
 		}
 	}
@@ -2829,7 +2829,7 @@ func (r *run) inboxFrame(env Envelope) {
 			InboxID string `json:"inboxID"`
 			Item    struct {
 				Payload struct {
-					Metadata jobItem `json:"metadata"`
+					Metadata ItemMetadata `json:"metadata"`
 				} `json:"payload"`
 			} `json:"item"`
 		}
@@ -2837,7 +2837,7 @@ func (r *run) inboxFrame(env Envelope) {
 			return
 		}
 		md := d.Item.Payload.Metadata
-		if userShellItem(md.ItemMetadata) {
+		if userShellItem(md) {
 			// The result of a command the owner ran: no job's, never muted, and no run starts for it (resume false).
 			// The next prompt takes it in, so the model sees it then.
 			if r.shellItems == nil {
@@ -2848,7 +2848,7 @@ func (r *run) inboxFrame(env Envelope) {
 		}
 		// A subagent's result item ends no job: the child's own end frame did (childEnded).
 		if md.ChildID == "" {
-			if ended, ok := r.jobEnded(md.ItemMetadata, md.ShellID); ok {
+			if ended, ok := r.jobEnded(md); ok {
 				r.emitAll(ended)
 			}
 		}
@@ -3078,7 +3078,7 @@ func (r *run) childJobFrame(env Envelope) {
 		var d struct {
 			Item struct {
 				Payload struct {
-					Metadata jobItem `json:"metadata"`
+					Metadata ItemMetadata `json:"metadata"`
 				} `json:"payload"`
 			} `json:"item"`
 		}
@@ -3086,10 +3086,10 @@ func (r *run) childJobFrame(env Envelope) {
 			return
 		}
 		md := d.Item.Payload.Metadata
-		if md.ChildID != "" || userShellItem(md.ItemMetadata) {
+		if md.ChildID != "" || userShellItem(md) {
 			return
 		}
-		if ended, ok := r.jobEnded(md.ItemMetadata, md.ShellID); ok {
+		if ended, ok := r.jobEnded(md); ok {
 			r.emitAll(ended)
 		}
 	}
@@ -3289,12 +3289,6 @@ func (r *run) jobDrafts() []event.EventDraft {
 // ownJob reports whether the job is this session's, not one of a subagent session's.
 func (r *run) ownJob(j Job) bool { return j.SessionID == "" || j.SessionID == r.sid }
 
-// jobItem is an inbox item's metadata with the shell a shell job's result names.
-type jobItem struct {
-	ItemMetadata
-	ShellID string `json:"shellID"`
-}
-
 // listedTask is the id of the task a listed job is: a shell's is the shell's id, which the frames of its call name too
 // (announceShell), whatever the job's own id is; any other job's is the job's.
 func (r *run) listedTask(j Job) string {
@@ -3331,11 +3325,11 @@ func taskKind(kind string) event.TaskKind {
 
 // jobEnded is the end of a job reported running, from the item that carries its result (an inbox frame, or a
 // synthetic entry of the record): completed with no exit or exit 0 is completed, completed with any other exit is a
-// failure, cancelled is a stop, and a state this build does not know is a failure rather than a success it cannot
-// vouch for. False for a job never reported started, or one whose end was reported already. shell is the shell the
-// item names, "" for none.
-func (r *run) jobEnded(md ItemMetadata, shell string) ([]event.EventDraft, bool) {
-	id, state, exit := r.jobTask(md.JobID, shell), md.State, md.Exit
+// failure, cancelled is a stop, and a state this build does not know, or a completed one whose exit it cannot read, is
+// a failure rather than a success it cannot vouch for. False for a job never reported started, or one whose end was
+// reported already.
+func (r *run) jobEnded(md ItemMetadata) ([]event.EventDraft, bool) {
+	id, state, exit := r.jobTask(md.JobID, md.ShellID), md.State, md.Exit
 	if id == "" || !r.reported[id] {
 		return nil, false
 	}
@@ -3347,7 +3341,7 @@ func (r *run) jobEnded(md ItemMetadata, shell string) ([]event.EventDraft, bool)
 	}
 	status := event.TaskEndStatusFailed
 	switch {
-	case state == "completed" && code == 0:
+	case state == "completed" && code == 0 && !md.ExitUnreadable:
 		status = event.TaskEndStatusCompleted
 	case state == "cancelled":
 		status = event.TaskEndStatusStopped
