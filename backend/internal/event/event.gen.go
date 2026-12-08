@@ -492,16 +492,30 @@ type TurnEnded struct {
 }
 
 // ProviderPassthrough: A provider message the adapter does not know, passed through instead of dropped. Readers
-// show it as a plain row: name plus collapsible raw content.
+// show it as a plain row, name plus collapsible raw content, unless display says otherwise.
 type ProviderPassthrough struct {
 	Provider Provider `json:"provider"`
 	// The provider's own name for the message (Claude: type, or type/subtype; OpenCode: the event type).
 	Name string `json:"name"`
 	// The provider message as received. Over 16 KiB of encoded JSON: the first 16 KiB of that JSON as a string, and
 	// rawTruncated set.
-	Raw          json.RawMessage `json:"raw"`
-	RawTruncated bool            `json:"rawTruncated,omitempty"`
+	Raw          json.RawMessage    `json:"raw"`
+	RawTruncated bool               `json:"rawTruncated,omitempty"`
+	Display      PassthroughDisplay `json:"display,omitempty"`
 }
+
+// PassthroughDisplay: How readers show a pass-through: hidden = no row, thinking = the agent thinks right now,
+// one indicator instead of a row per message. Absent = the plain row.
+type PassthroughDisplay string
+
+// PassthroughDisplay values.
+const (
+	PassthroughDisplayHidden   PassthroughDisplay = "hidden"
+	PassthroughDisplayThinking PassthroughDisplay = "thinking"
+)
+
+// PassthroughDisplayValues lists every PassthroughDisplay.
+var PassthroughDisplayValues = []PassthroughDisplay{PassthroughDisplayHidden, PassthroughDisplayThinking}
 
 // AssistantText: A complete assistant text block, Markdown.
 type AssistantText struct {

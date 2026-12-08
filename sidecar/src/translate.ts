@@ -22,6 +22,7 @@ import type {
   EventPayloads,
   ModelUsage,
   Notice,
+  PassthroughDisplay,
   PermissionMode,
   ToolFinished,
   ToolStarted,
@@ -120,6 +121,58 @@ export function messageName(m: { type: string; subtype?: unknown }): string {
   return typeof m.subtype === "string" ? `${m.type}/${m.subtype}` : m.type;
 }
 
+// Claude Code's interrupt marker: the user message it records when a turn is
+// stopped. The turn's outcome says so already.
+const INTERRUPT_MARKERS = new Set([
+  "[Request interrupted by user]",
+  "[Request interrupted by user for tool use]",
+]);
+
+// interruptMarker: the user message holds the marker and nothing else.
+function interruptMarker(raw: unknown): boolean {
+  if (raw === null || typeof raw !== "object") return false;
+  const content = (raw as { message?: { content?: unknown } }).message?.content;
+  const blocks: unknown[] =
+    typeof content === "string"
+      ? [{ type: "text", text: content }]
+      : Array.isArray(content)
+        ? content
+        : [];
+  return (
+    blocks.length > 0 &&
+    blocks.every((b) => {
+      if (b === null || typeof b !== "object") return false;
+      const { type, text } = b as { type?: unknown; text?: unknown };
+      return (
+        type === "text" &&
+        typeof text === "string" &&
+        INTERRUPT_MARKERS.has(text.trim())
+      );
+    })
+  );
+}
+
+// passthroughDisplay says how a passed-through message shows when not as the
+// generic row: no row for the CLI's bookkeeping (a queued command's
+// lifecycle, a rate limit check that passed: a refusal or a warning is a
+// notice and never gets here; the interrupt marker), the thinking indicator
+// for the live thinking estimate. Nothing unknown is hidden.
+function passthroughDisplay(
+  name: string,
+  raw: unknown,
+): PassthroughDisplay | undefined {
+  switch (name) {
+    case "command_lifecycle":
+    case "rate_limit_event":
+      return "hidden";
+    case "user":
+      return interruptMarker(raw) ? "hidden" : undefined;
+    case "system/thinking_tokens":
+      return "thinking";
+  }
+  return undefined;
+}
+
 export function passthrough(
   name: string,
   raw: unknown,
@@ -132,6 +185,8 @@ export function passthrough(
     raw: c.value,
   };
   if (c.truncated) data.rawTruncated = true;
+  const display = passthroughDisplay(name, c.value);
+  if (display !== undefined) data.display = display;
   return draft(PASSTHROUGH, data, parentTool);
 }
 

@@ -1048,6 +1048,64 @@ describe("provider messages the timeline does not show", () => {
     ).toBeUndefined();
   });
 
+  describe("marked by the adapter", () => {
+    const marked = (
+      display: "hidden" | "thinking",
+      seq: number,
+      over: { turn?: string } = { turn: t },
+    ) =>
+      mk(
+        "provider.passthrough",
+        { provider: "opencode", name: "some.message", raw: {}, display },
+        { seq, ...over },
+      );
+
+    it("hides by the field, whatever the provider and name", () => {
+      expect(foldRaw([marked("hidden", 1, {})]).items).toEqual([]);
+      const f = foldGrown([started, marked("hidden", 2)]);
+      expect(rows(f)).toEqual([]);
+      expect(f.thinking).toBeUndefined();
+    });
+
+    it("shows the thinking indicator by the field, until the next activity", () => {
+      const f = foldGrown([started, marked("thinking", 2)]);
+      expect(rows(f)).toEqual([]);
+      expect(f.thinking).toEqual({});
+      // A hidden message in between does not end it, a row does.
+      expect(
+        foldRaw([started, marked("thinking", 2), marked("hidden", 3)]).thinking,
+      ).toEqual({});
+      const g = foldRaw([
+        started,
+        marked("thinking", 2),
+        pt("system/workspace_indexed", {}, 3),
+      ]);
+      expect(g.thinking).toBeUndefined();
+      expect(rows(g).map((r) => r.key)).toEqual(["raw:3"]);
+    });
+
+    it("goes by the field before the name; a value it does not know is a row", () => {
+      const over = (name: string, display: string, seq: number) =>
+        mk(
+          "provider.passthrough",
+          {
+            provider: "claude",
+            name,
+            raw: {},
+            display: display as "hidden",
+          },
+          { seq, turn: t },
+        );
+      const f = foldRaw([
+        started,
+        over(THINKING, "hidden", 2),
+        over("command_lifecycle", "brand_new", 3),
+      ]);
+      expect(f.thinking).toBeUndefined();
+      expect(rows(f).map((r) => r.key)).toEqual(["raw:3"]);
+    });
+  });
+
   it("shows the indicator for a truncated thinking message too, no raw row", () => {
     const f = foldRaw([started, pt(THINKING, '{"estimated', 2, true)]);
     expect(rows(f)).toEqual([]);

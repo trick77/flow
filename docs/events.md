@@ -89,12 +89,14 @@ name instead is listed under "Pass-through".
   as a tool row with its name, input and result. Proper rendering follows when the kind is mapped.
 - Outside the timeline's fold the UI goes by provider name for the agent's name and mark, and for a new session's
   Claude sign-in choice and what an unavailable model lacks (Claude a sign-in, OpenCode a key).
-- Exceptions to the generic row, decided by provider and message name in the UI's fold (the events stay in the log
-  and the metering): Claude's `command_lifecycle`, `rate_limit_event` (a passing check; refusals and warnings are notices) and the user message
-  that is only the interrupt marker (`[Request interrupted by user…]`) get no row; `system/thinking_tokens` becomes
-  one "Thinking" indicator, on its own, while it is the running turn's latest activity. Seen as rows
-  in a real session they were noise, one per message. Logs written before the typed `task.*` kinds (Background
-  tasks, below) hold Claude's task messages (`system/task_started`, `task_updated`, `task_progress`,
+- Exceptions to the generic row: the adapter marks them with `display` (the events stay in the log and the metering).
+  `hidden` gets no row: Claude's `command_lifecycle`, `rate_limit_event` (a passing check; refusals and warnings are
+  notices) and the user message that is only the interrupt marker (`[Request interrupted by user…]`). `thinking`,
+  Claude's `system/thinking_tokens`, becomes one "Thinking" indicator, on its own, while it is the running turn's
+  latest activity. Seen as rows in a real session they were noise, one per message. In logs written before `display`
+  the UI's fold tells them by provider and message name.
+- The fold also reads older logs' tasks by provider and message name. Logs written before the typed `task.*` kinds
+  (Background tasks, below) hold Claude's task messages (`system/task_started`, `task_updated`, `task_progress`,
   `task_notification`, `parentTool` their `tool_use_id`) and OpenCode's job reports (provider `opencode`, names the
   adapter's own: `job/started {id, kind, title}`, `job/ended {id, status, exit?}`) as pass-through; the UI keeps
   reading them, by `task_id` (a job's `id`), into the same rows as the typed events: a start as `task.started` (a

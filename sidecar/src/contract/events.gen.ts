@@ -362,7 +362,7 @@ export interface TurnEnded {
 
 /**
  * A provider message the adapter does not know, passed through instead of dropped. Readers show it as
- * a plain row: name plus collapsible raw content.
+ * a plain row, name plus collapsible raw content, unless display says otherwise.
  */
 export interface ProviderPassthrough {
   provider: Provider;
@@ -374,7 +374,15 @@ export interface ProviderPassthrough {
    */
   raw: unknown;
   rawTruncated?: boolean;
+  display?: PassthroughDisplay;
 }
+
+/**
+ * How readers show a pass-through: hidden = no row, thinking = the agent thinks right now, one
+ * indicator instead of a row per message. Absent = the plain row.
+ */
+export type PassthroughDisplay = "hidden" | "thinking";
+export const PASSTHROUGH_DISPLAY_VALUES: readonly PassthroughDisplay[] = ["hidden", "thinking"];
 
 /** A complete assistant text block, Markdown. */
 export interface AssistantText {

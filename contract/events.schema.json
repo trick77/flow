@@ -383,14 +383,20 @@
     },
     "ProviderPassthrough": {
       "type": "object",
-      "description": "A provider message the adapter does not know, passed through instead of dropped. Readers show it as a plain row: name plus collapsible raw content.",
+      "description": "A provider message the adapter does not know, passed through instead of dropped. Readers show it as a plain row, name plus collapsible raw content, unless display says otherwise.",
       "required": ["provider", "name", "raw"],
       "properties": {
         "provider": { "$ref": "#/$defs/Provider" },
         "name": { "type": "string", "description": "The provider's own name for the message (Claude: type, or type/subtype; OpenCode: the event type)." },
         "raw": { "description": "The provider message as received. Over 16 KiB of encoded JSON: the first 16 KiB of that JSON as a string, and rawTruncated set." },
-        "rawTruncated": { "type": "boolean" }
+        "rawTruncated": { "type": "boolean" },
+        "display": { "$ref": "#/$defs/PassthroughDisplay" }
       }
+    },
+    "PassthroughDisplay": {
+      "type": "string",
+      "description": "How readers show a pass-through: hidden = no row, thinking = the agent thinks right now, one indicator instead of a row per message. Absent = the plain row.",
+      "enum": ["hidden", "thinking"]
     },
     "AssistantText": {
       "type": "object",
