@@ -4,8 +4,9 @@
 // (layout.SecretPendingFile) → the session's host, which moves it to layout.SecretFile when it accepts the reply. It
 // is asked for in the agent's permission step and never passes through this server; and preview, which turns a port
 // or files of the session's directory into the addresses the owner opens, from layout.PreviewFile and the session's
-// spec. The session tools (create_session, send_message, get_status, list_sessions, wait_for_sessions) relay each call to
-// flowd (layout.FlowdSocket, one flowdproto.SocketControl line per call) and answer what Flow decided.
+// spec. The session tools (create_session, send_message, get_status, list_sessions, wait_for_sessions, and
+// end_session, served only with LeadVar set: orchestrator sessions) relay each call to flowd (layout.FlowdSocket, one
+// flowdproto.SocketControl line per call) and answer what Flow decided.
 // propose_plan, served only with PlanVar set (OpenCode sessions), answers that the plan is approved: the owner approved
 // it in the agent's permission step.
 // Owner: flowd runtime area (docs/ownership.md).

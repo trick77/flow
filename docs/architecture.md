@@ -130,7 +130,7 @@ against targeted escapes.
   when `SessionSpec.record`), cwd = the agent's working directory (below), own process group. First stdin line `sidecar.start`
   (`StartSpec`): `sessionId`, `resume`, `cwd`, current `model`/`effort`/`mode`/`modeCap`, `claudeAuth`, `claudeExecutable` =
   `layout.ClaudeCLI`, `settingsPath` = `layout.Settings`, `settings` = the session's settings layer (below),
-  `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN, BACKEND_SESSION_ID, BACKEND_PROJECT_ID}` (the flow tool server, see 6; the sidecar
+  `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN, BACKEND_SESSION_ID, BACKEND_PROJECT_ID}`, an orchestrator's also with `BACKEND_MCP_LEAD` (the flow tool server, see 6; the sidecar
   states `mcpServersDelivery: "argv"`: the SDK's coming default `initialize` makes a Claude Code older than 2.1.261,
   which an existing sandbox's image may hold, exit at startup; argv puts the token on the command line, which counts
   as readable inside the sandbox anyway) and its note in `appendSystemPrompt`, `version` (the sidecar sets
@@ -232,8 +232,12 @@ against targeted escapes.
   include Bash, and subagents run in the session's permission mode), that the orchestrator passes the planner's plan on
   unchanged and stops and tells the user when a planning subagent fails twice, the second voice (that it is called at
   all, in a message of its own before the subagent call, so both run at the same time, waited for with `wait_for_sessions` in the same turn, that
-  one still working is checked with `get_status` and left for one voice when its last text did not move, and that HEAD and
-  `git status` are checked afterwards), and the code review: when the last unit is
+  one still working is checked with `get_status` and ended for one voice when its last text did not move, and that HEAD and
+  `git status` are checked afterwards), that the orchestrator ends the sessions it started with `end_session` (a review
+  session after reading its result or giving up on it, an implementer session after its unit is committed, or when it
+  hangs, undoing what that one left; one with its own branch after its work is merged or pushed; none left
+  open when it calls the work done), that a fix goes to a unit's session before the next unit starts (that create
+  puts a finished session away), and the code review: when the last unit is
   committed and the check is green, before a push or "done"; round 1 at `LEVEL: high`; 10 or more confirmed findings →
   round 2 at `LEVEL: medium` with `effort: medium` on both calls; again 10 or more → a last round at `LEVEL: high`,
   never a fourth; only the judge, never the reviewer, gets earlier rejected points; the orchestrator reports reported,
@@ -489,11 +493,12 @@ against targeted escapes.
   `BACKEND_MCP_TOKEN` in the session's env file (the record survives a flowd restart), queues the request in memory
   under a random id and sends every unanswered one again to each new control stream. Flow decides each in its own
   goroutine (one run per id at a time) and answers with `POST /v1/control/{id}`: the first reply wins, a later one is
-  `not_pending`. A caller that leaves, a hold that runs out (120 s; 300 s for `child.create`, 630 s for
-  `child.wait`; the caller gets `busy`) or flowd stopping drops the request; every open control stream gets an SSE
+  `not_pending`. A caller that leaves, a hold that runs out (120 s; 300 s for `child.create` and for
+  `child.end`, which waits for a create under way; 630 s for `child.wait`; the caller gets `busy`) or flowd stopping drops the request; every open control stream gets an SSE
   event `dropped` (`{"id":…}`), and a new stream gets the last 256 drops again, so one dropped while no stream is
   open still reaches Flow. Flow then stops deciding it and sends no reply: a `child.wait` lets its holds go without
-  marking anything reported, a `child.create` keeps a session it already began making (it reports as usual). Waiting requests take slots of their own (64), apart from the credential
+  marking anything reported, a `child.create` keeps a session it already began making (it reports as usual), a
+  `child.end` finishes an archive it already began. Waiting requests take slots of their own (64), apart from the credential
   helper's 32, so they never hold up a `get`. A Flow restart loses nothing while the caller still waits: the next
   stream carries the request again, and a `child.create` sent twice answers the session the first made. A flowd
   restart drops the open requests with their callers' connections: the tool call fails and the agent may call
@@ -855,20 +860,21 @@ against targeted escapes.
 ### 6. Flow tool server
 
 - **Decision.** One MCP stdio server, `flowd mcp` (`internal/mcp`: newline-delimited JSON-RPC on stdin/stdout, a
-  tool table), configured identically for every session of a provider (stable tool list: eight tools, a ninth,
-  `propose_plan`, under OpenCode only). Why stdio: it survives flowd restarts
+  tool table), configured identically for every session of a provider, orchestrators aside (stable tool list: eight
+  tools, plus `propose_plan` under OpenCode only and `end_session`, 109 B of text, in orchestrator sessions only; these
+  10 are the ceiling, `mcp/budget_test.go`). Why stdio: it survives flowd restarts
   (a tool that needs flowd reconnects to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in
   flowd (a flowd restart breaks the MCP session). The house `toolkit/mcpserver` is not used: it serves HTTP only,
   with a short tool timeout; the stdio subset is served in-house. A `tools/call` runs in its own goroutine, so a call
   that waits (`wait_for_sessions`) holds back no other request. `notifications/cancelled` cancels the call it names
   and the end of stdin cancels every running one: a canceled call closes its `flowd.sock` connection at once (flowd
-  drops the request) and writes no result. `create_session` waits up to 360 s (flowd's 300 s hold plus the way),
-  the other non-waiting tools 150 s.
+  drops the request) and writes no result. `create_session` and `end_session` wait up to 360 s (flowd's 300 s hold
+  plus the way), the other non-waiting tools 150 s.
 - **Caller.** Each adapter puts `BACKEND_SESSION_ID` (the Flow session), `BACKEND_PROJECT_ID` (its project,
   `SessionSpec.projectId`) and `BACKEND_MCP_TOKEN` (the session's token, when the host has one) into the server's own
   process environment (Claude: the start spec's `env`; OpenCode: the registration's `environment`), never the
   session's; `flowd mcp` reads these three once at start, and `BACKEND_MCP_PLAN`, set for OpenCode sessions only, which
-  offers `propose_plan`. Under OpenCode a subagent's call reaches its parent's
+  offers `propose_plan`, and `BACKEND_MCP_LEAD`, set for orchestrator sessions only, which offers `end_session`. Under OpenCode a subagent's call reaches its parent's
   process, so they name the parent session.
 - **`list_projects`**: returns the projects of `/run/flow/projects.json` (see 5), read fresh on
   every call, with `current` set on exactly the project `BACKEND_PROJECT_ID` names (none without it), whatever the
@@ -942,7 +948,7 @@ against targeted escapes.
 - **Identical prefix.** A session started by another (an implementer or review session aside) gets exactly what any session
   gets: the same system prompt preset, the same settings layer, the same MCP list and tools, the same MCP note; everything specific to it (the
   parent's instructions) is its first user message. So its prompt prefix matches the parent's and every other
-  session's and hits the cache. The `preview` sentence keeps it so: it names the tool, never an address.
+  session's and hits the cache (an orchestrator's aside: role text, `end_session`). The `preview` sentence keeps it so: it names the tool, never an address.
 
 **Why the timeline card comes from the agent's text.** Under OpenCode a call of `preview` reaches the event log as an
 `execute` call without structured arguments, and tool results carry no text, so neither the call nor its result
@@ -953,7 +959,7 @@ write the address there.
 **Child-session tools:**
 
 - **Decision.** Tools on the same server: `create_session`, `send_message`, `get_status`, `list_sessions`,
-  `wait_for_sessions` (default 120 s, at most 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is
+  `end_session` (orchestrator sessions only, "Ending" below) and `wait_for_sessions` (default 120 s, at most 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is
   Flow's; a timeout is a normal answer, the sessions go on, and one still working or queued is answered without its open turn's text). They relay through flowd as control requests, one per
   call, since Flow decides them; the server keeps no state of its own about started sessions. No tool answers a
   started session's requests or changes modes. Reading (`list_sessions`, `get_status`) reaches every session of every
@@ -1046,19 +1052,39 @@ write the address there.
   create: a loop beside the reports archives it once its waiting counts as reported and it is quiet for 3 s, so an
   owner's answer in flight is not cut off (a failure, and one left for a message in its queue, is tried again after a back-off, one no longer
   finished at the next tick; a sandbox not warm is left alone).
-  Its result is read with `wait_for_sessions` alone: it reports nothing by message ("Reports" below). Known
-  limit: one the orchestrator gave up on runs to its end, and one that hangs stays until its orchestrator is archived;
-  the orchestrator cannot end it.
+  Its result is read with `wait_for_sessions` alone: it reports nothing by message ("Reports" below). The
+  orchestrator ends it, working or hung, with `end_session` ("Ending" below); Flow's own archiving above
+  (`archiveFinished`, `archiveStuck`) is the net for one left open.
   The archive of an orchestrator waits for its `create_session` under way, so that none starts in worktrees being
   removed; no other session's archive does.
   Two limits, measured. The shell stays open: read-only is what the instruction and the mode ask for, no boundary, hence
   the orchestrator's check of HEAD and `git status`. And the git denials also catch a read-only
   `git -C <path> diff …` with a denied word as a later argument (a path named `config`); the instruction says so.
-  Sidecar: in a session with a role, the main thread's `create_session` with a review role, its `wait_for_sessions` and
-  its `get_status` are allowed without asking the owner, in every mode. Measured: in plan mode Claude Code asks
+  Sidecar: in a session with a role, the main thread's `create_session` with a review role, its `wait_for_sessions`,
+  its `get_status` and its `end_session` are allowed without asking the owner, in every mode. Measured: in plan mode Claude Code asks
   `canUseTool` for the `flow` tools, so every plan would cost the owner clicks. The `get_status` check sees a working
   session's last text, task and recap, but no timestamp and no running tool, so progress shows only between two looks.
   Known limit: the unasked `get_status` holds for any session id, not only the review sessions this one started.
+- **Ending.** `end_session` (`session`; control request `child.end`) stops a session and archives it for good. Offered
+  only to orchestrator sessions: the Claude start spec sets `BACKEND_MCP_LEAD` in the MCP server's `env`; every other
+  session's tool list goes without it, and Flow refuses `child.end` from any other caller, a started session too
+  (`forbidden`). Target: only a session the caller started (else `not_found`); one already archived is answered as it is.
+  One working in the orchestrator's worktrees (implementer or review session) is stopped mid-turn and archived as by an
+  owner's drop, whatever its queue holds; other sessions' open requests to it are answered `failed`. One with worktrees
+  of its own is ended only when nothing would be lost, else `work_would_be_lost` and it goes on working (the check runs
+  again after the stop: work written in between refuses too, and leaves it stopped, which the refusal says; the turn
+  that stop ended counts as reported, up to the log's end at the stop). The refusal names the repositories with work,
+  or with none the number of stray files in the session directory. Any other failure
+  after the stop says so too and counts the turn as reported. The caller is read again under the locks: one archived
+  meanwhile ends nothing. No subagent Flow defines may call it
+  (`disallowedTools`), and the sidecar denies every subagent's call unasked, in every mode: only the lead ends
+  sessions. It frees its place under the limit,
+  in either count. No report follows: its reports are held while it stops and its last state counts as reported. A
+  `wait_for_sessions` in flight on it returns (one for all its sessions once the others are ready too). The tool prints
+  `Ended.`, then the session's line with `ended` and its last text; one archived mid-turn (stored status
+  `working` or `queued`) is told as `failed`, its text starting with the interruption, there and in every later look.
+  Known gap: a report already past its hold check when
+  the end arrives still goes out.
 - **Reports.** Flow reports a started session once per status change: done (after 3 s without a further change, so
   a queued message's next turn comes first), failed, or waiting for the owner (approval, question, plan: outcome
   `needs_user`, sent at once, while the child's turn is still open). `sessions.status_seq` is the seq of the status
