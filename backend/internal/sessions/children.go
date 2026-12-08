@@ -966,10 +966,32 @@ func (s *Service) peerSend(ctx context.Context, reqID string, caller, target Ses
 		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "only a turn the owner's own message started may message "+
 			"a session this one did not start: tell the owner instead")
 	}
+	if err := s.checkPeerHost(ctx, target); err != nil {
+		return none, err
+	}
 	if err := s.addRequest(ctx, reqID, caller, target, since); err != nil {
 		return none, err
 	}
 	return s.sendRequest(ctx, reqID, caller, target, text)
+}
+
+// checkPeerHost refuses a session whose running host predates peer messages: it would hand its agent the text unmasked
+// and without saying that it is not the owner's. A host that does not run is started from the current build.
+func (s *Service) checkPeerHost(ctx context.Context, target Session) error {
+	api, err := s.Sandboxes.Warm(ctx)
+	if err != nil {
+		return apitypes.OrSandboxUnavailable(err)
+	}
+	st, err := api.Session(ctx, target.ID)
+	switch {
+	case errors.Is(err, flowdproto.ErrNotFound): // never started
+	case err != nil:
+		return apitypes.OrSandboxUnavailable(err)
+	case (st.Unit == flowdproto.UnitActive || st.Unit == flowdproto.UnitActivating) && !st.PeerMessages:
+		return apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+" still runs on an earlier Flow build: "+
+			"it takes messages from other sessions after its next start")
+	}
+	return nil
 }
 
 // ownerTurn reports whether the session's open turn is one the owner's own message started, and since when it runs.

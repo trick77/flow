@@ -455,6 +455,52 @@ func TestSession_stalledHost(t *testing.T) {
 	}
 }
 
+// Session passes on whether the running host takes messages of other sessions: a host from before says nothing.
+func TestSession_peerMessages(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		id, field string
+		want      bool
+	}{{"new", `,"peerMessages":true`, true}, {"old", "", false}} {
+		r := newRig(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		unit, done := layout.HostUnit(c.id), make(chan struct{})
+		go func() { <-ctx.Done(); close(done) }()
+		r.units.mu.Lock()
+		r.units.running[unit], r.units.done[unit] = cancel, done
+		r.units.mu.Unlock()
+		writeSpecFile(t, r.root, c.id)
+		sock := filepath.Join(r.root, layout.HostSocket(c.id))
+		if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				var req json.RawMessage
+				if json.NewDecoder(conn).Decode(&req) == nil {
+					_, _ = conn.Write([]byte(`{"id":"h","hello":{"protocol":1,"lastSeq":7,"status":"idle","busy":false` +
+						c.field + "}}\n"))
+				}
+				_ = conn.Close()
+			}
+		}()
+		s := New(Options{Root: r.root, Units: r.units, Log: slog.New(slog.DiscardHandler)})
+		st, err := s.Session(t.Context(), c.id)
+		if err != nil || st.Unit != flowdproto.UnitActive || st.LastSeq != 7 || st.PeerMessages != c.want {
+			t.Errorf("%s: %+v %v", c.id, st, err)
+		}
+	}
+}
+
 // writeSpecFile writes a session's spec as EnsureSession does.
 func writeSpecFile(t *testing.T, root, id string) {
 	t.Helper()

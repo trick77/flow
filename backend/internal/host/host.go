@@ -444,7 +444,7 @@ func (h *Host) Hello(pid int) hostproto.Hello {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return hostproto.Hello{Protocol: hostproto.Protocol, Version: h.cfg.Version, Session: h.cfg.Spec.Session.ID,
-		PID: pid, LastSeq: h.w.LastSeq(), Status: h.status, Busy: h.turn != ""}
+		PID: pid, LastSeq: h.w.LastSeq(), Status: h.status, Busy: h.turn != "", PeerMessages: true}
 }
 
 // append numbers and logs one durable event and announces it; callers hold mu. A failure is logged: callers whose

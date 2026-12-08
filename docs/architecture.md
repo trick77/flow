@@ -961,7 +961,8 @@ write the address there.
   goes on to message a third; the caller's log decides, as its row may lag behind it, and an unreadable log refuses),
   never a session another one started (its turn's end would also wake its parent: that one takes messages), at most `BACKEND_MAX_PEER_MESSAGES` (default 5, 1
   to 50) per turn, never a session in a mode above the caller's, never one working in another's worktrees (its
-  orchestrator takes messages), never an archived one. Starting, waiting, and messaging a started session: same project as the caller, read from
+  orchestrator takes messages), never an archived one. A running host from a build without peer messages (its `hello`
+  lacks `peerMessages`, and so does flowd's session state) gets none: it would not tell its agent who speaks. Starting, waiting, and messaging a started session: same project as the caller, read from
   `sessions.project_id` of the session the MCP token maps to (not from the sandbox, which every project shares); the
   target was started by the caller (`sessions.parent_id`; a foreign and a missing id get the same `not_found`); the
   caller has no parent (depth 1) and is not archived; at most `BACKEND_MAX_CHILD_SESSIONS` (default 5, 1 to 50)
