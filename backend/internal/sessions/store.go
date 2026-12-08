@@ -100,8 +100,10 @@ type Store interface {
 	DropRequest(ctx context.Context, id string) error
 	// RequestsSince counts the requests the session sent at or after since.
 	RequestsSince(ctx context.Context, from string, since time.Time) (int, error)
-	// StartRequest moves a request from sent to started; any other id or state is left as it is.
-	StartRequest(ctx context.Context, id string) error
+	// StartRequest moves a request from sent to started, its message.user at seq; any other id or state is left as it is.
+	StartRequest(ctx context.Context, id string, seq int64) error
+	// TouchRequest has a request not answered yet (sent or started) count as moved at now.
+	TouchRequest(ctx context.Context, id string, now time.Time) error
 	// AnswerStarted stores the reply of the started requests to the session (state answered); n is how many.
 	AnswerStarted(ctx context.Context, to, outcome, reply string) (n int, err error)
 	// AnswerRequest stores the reply of a request not answered yet (sent or started); n is 0 or 1.

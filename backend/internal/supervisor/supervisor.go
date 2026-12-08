@@ -1119,7 +1119,7 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 		st.Worktrees = []flowdproto.WorktreeState{}
 	}
 	if h, err := s.hostHello(ctx, id); err == nil {
-		st.LastSeq, st.Status, st.PeerMessages = h.LastSeq, h.Status, h.PeerMessages
+		st.Hello, st.LastSeq, st.Status, st.PeerMessages = true, h.LastSeq, h.Status, h.PeerMessages
 		return st, nil
 	}
 	// From the log, read on from where the last read ended.

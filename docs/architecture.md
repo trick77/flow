@@ -1042,9 +1042,10 @@ write the address there.
   `started` (its `message.user` was logged), `answered` (reply stored), `delivered`. The end of its turn answers it,
   once: outcome `done` for a completed turn, else `failed`, with the turn's last text cut to 4000 bytes. A message the
   owner removes from the queue, or whose session is archived before it answered, is answered `failed`, as is a turn
-  whose text cannot be read. A send that was refused drops the request; one that failed otherwise may have arrived and
-  keeps it. A request not answered that did not move for 2 min is settled from the target's log (every minute, only in
-  a running sandbox; an archived target needs none): still queued or running it is left alone, a turn's end the mirror
+  whose text cannot be read. A send that was refused, or failed before the command went out, drops the request; one that failed
+  otherwise may have arrived and keeps it. A request not answered that did not move for 2 min is settled from the
+  target's log, read from where the request begins (`started_seq`; only in a running sandbox; an archived or deleted
+  target needs none): still queued or running it is left alone for another 2 min, a turn's end the mirror
   missed answers it, and a message that never arrived is answered `failed`. Waiting for the
   owner mid-turn is no answer. The reply goes to the sender's host as `child.report` with `peer` (id
   `reply-<request>`), in the same passes as the reports and with the same back-off per recipient; a sender gone or
