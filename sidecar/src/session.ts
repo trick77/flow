@@ -765,7 +765,7 @@ export class Session {
           notice("sidecar_translate_failed", "warning", {
             name: messageName(m),
           }),
-          passthrough(messageName(m), m),
+          passthrough(messageName(m), m, undefined, "row"),
         ],
         endsTurn: false,
       };

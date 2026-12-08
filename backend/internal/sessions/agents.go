@@ -12,9 +12,9 @@ import (
 
 // ledComposition is the composition with this catalog id and the provider that leads it; ok false for any other text
 // (a model id).
-func ledComposition(id string) (lead apitypes.Provider, c apitypes.Composition, ok bool) {
+func (t providerTable) ledComposition(id string) (lead apitypes.Provider, c apitypes.Composition, ok bool) {
 	for _, p := range apitypes.ProviderValues {
-		for _, c := range providerSpecs[p].Compositions {
+		for _, c := range t[p].Compositions {
 			if c.ID == id {
 				return p, c, true
 			}
@@ -24,22 +24,22 @@ func ledComposition(id string) (lead apitypes.Provider, c apitypes.Composition, 
 }
 
 // compositionByID is the composition with this catalog id; ok false for any other text (a model id).
-func compositionByID(id string) (c apitypes.Composition, ok bool) {
-	_, c, ok = ledComposition(id)
+func (t providerTable) compositionByID(id string) (c apitypes.Composition, ok bool) {
+	_, c, ok = t.ledComposition(id)
 	return c, ok
 }
 
 // rowComposition is the composition of an orchestrator's row; ok false for a standard session. An orchestrator's row
 // without an id (one an older Flow wrote after the column came) or with one this Flow does not know is the orchestrated
 // one's.
-func rowComposition(se Session) (c apitypes.Composition, ok bool) {
+func (t providerTable) rowComposition(se Session) (c apitypes.Composition, ok bool) {
 	if rowRole(se) != apitypes.SessionRoleOrchestrator {
 		return apitypes.Composition{}, false
 	}
-	if c, ok := compositionByID(se.Composition); ok {
+	if c, ok := t.compositionByID(se.Composition); ok {
 		return c, true
 	}
-	return compositionByID(apitypes.Orchestrated)
+	return t.compositionByID(apitypes.Orchestrated)
 }
 
 // implementerRole is the composition's implementer role; ok false for a composition without one.
@@ -52,21 +52,26 @@ func implementerRole(c apitypes.Composition) (r apitypes.CompositionRole, ok boo
 }
 
 // implementer is what a session started by an orchestrator of this composition runs on: its implementer role, on the
-// leading provider when the role names none. No effort ("") is the model's default: OpenCode's efforts are per model,
-// and the model here is the catalog's to change.
-func implementer(c apitypes.Composition) (provider apitypes.Provider, model string, effort apitypes.Effort) {
-	lead, _, _ := ledComposition(c.ID)
-	r, ok := implementerRole(c)
+// leading provider when the role names none (the provider is always set), or the leading provider's default model for a
+// composition without one. No effort ("") is the model's default: OpenCode's efforts are per model, and the model here
+// is the catalog's to change. ok false for a composition the table does not list.
+func (t providerTable) implementer(c apitypes.Composition) (r apitypes.CompositionRole, ok bool) {
+	lead, _, ok := t.ledComposition(c.ID)
 	if !ok {
-		return lead, defaultModel(lead), apitypes.EffortDefault
+		return apitypes.CompositionRole{}, false
 	}
-	return cmp.Or(r.Provider, lead), r.Model, r.Effort
+	r, ok = implementerRole(c)
+	if !ok {
+		r = apitypes.CompositionRole{Name: implementerName, Model: t.defaultModel(lead), Effort: apitypes.EffortDefault}
+	}
+	r.Provider = cmp.Or(r.Provider, lead)
+	return r, true
 }
 
 // implementsInSessions reports whether the row is an orchestrator whose started sessions are its implementer and
 // work in its worktrees.
-func implementsInSessions(se Session) bool {
-	c, _ := rowComposition(se)
+func (t providerTable) implementsInSessions(se Session) bool {
+	c, _ := t.rowComposition(se)
 	r, _ := implementerRole(c)
 	return r.Session
 }
@@ -80,13 +85,13 @@ type Keys interface {
 	Keys(ctx context.Context) ([]apitypes.ApiKey, error)
 }
 
-// Catalog is the agent catalog: every provider's description (providerSpecs) and what the stored credentials make
-// available. Claude comes with the credential modes the stored keys allow, and subscription_login when signedIn says
+// catalog is the agent catalog: every provider's description and what the stored credentials make available. Claude comes with the credential modes the stored keys allow, and subscription_login when signedIn says
 // the home volume holds a login (flowd's Hello; nil: not known); OpenCode is available only when a stored provider key
 // runs one of its models. An unavailable provider still lists its models, so the picker can show them disabled and say
 // a key is missing: the contract's available=false means "no key", not "not built". A composition is available when
-// its leading provider is and its implementer's model can run.
-func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (apitypes.AgentCatalog, error) {
+// its leading provider is and its implementer's model is listed and can run.
+func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (
+	apitypes.AgentCatalog, error) {
 	var list []apitypes.ApiKey
 	if keys != nil {
 		var err error
@@ -103,7 +108,7 @@ func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool
 	out := apitypes.AgentCatalog{Modes: catalogModes}
 	available := map[apitypes.Provider]bool{}
 	for _, p := range apitypes.ProviderValues {
-		spec, ok := providerSpecs[p]
+		spec, ok := t[p]
 		if !ok {
 			continue
 		}
@@ -123,10 +128,10 @@ func Catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool
 	// Once every provider's availability is known: a composition's implementer may run on another one than its lead.
 	for i := range out.Providers {
 		info := &out.Providers[i]
-		for _, c := range providerSpecs[info.Provider].Compositions {
-			p, model, _ := implementer(c)
-			m, _ := providerSpecs[p].model(model)
-			c.Available = info.Available && available[p] && (m.Via == "" || keyed[m.Via])
+		for _, c := range t[info.Provider].Compositions {
+			r, known := t.implementer(c)
+			m, listed := t[r.Provider].model(r.Model)
+			c.Available = known && listed && info.Available && available[r.Provider] && (m.Via == "" || keyed[m.Via])
 			info.Compositions = append(info.Compositions, c)
 		}
 	}
@@ -153,7 +158,7 @@ func claudeAuths(keys []apitypes.ApiKey, login bool) []apitypes.ClaudeAuth {
 
 // ListAgents implements httpapi.Sessions.
 func (a *API) ListAgents(w http.ResponseWriter, r *http.Request) {
-	out, err := Catalog(r.Context(), a.Keys, a.ClaudeSignedIn)
+	out, err := a.Service.providers().catalog(r.Context(), a.Keys, a.ClaudeSignedIn)
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return

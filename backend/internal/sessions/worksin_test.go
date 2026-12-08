@@ -452,7 +452,7 @@ func TestComposition_createAndSpec(t *testing.T) {
 	}
 	// An orchestrator's row without an id, or with an unknown one, runs the orchestrated composition.
 	for _, id := range []string{"", "later"} {
-		if c, ok := rowComposition(Session{Role: "orchestrator", Composition: id}); !ok || c.ID != apitypes.Orchestrated {
+		if c, ok := providerSpecs.rowComposition(Session{Role: "orchestrator", Composition: id}); !ok || c.ID != apitypes.Orchestrated {
 			t.Errorf("row with id %q: %+v %v", id, c, ok)
 		}
 	}
@@ -493,7 +493,7 @@ func TestChildCreate_worksIn(t *testing.T) {
 		t.Errorf("info %+v", got)
 	}
 	c := row(t, r, got.Session)
-	if c.Provider != "opencode" || c.Model != defaultModel(apitypes.ProviderOpencode) || c.ClaudeAuth != "" ||
+	if c.Provider != "opencode" || c.Model != providerSpecs.defaultModel(apitypes.ProviderOpencode) || c.ClaudeAuth != "" ||
 		c.Effort != "default" || c.Role != "standard" || c.Composition != "" || c.Mode != "auto" || c.ModeCap != "auto" ||
 		c.ParentID == nil || *c.ParentID != lead.ID || c.WorksIn == nil || *c.WorksIn != lead.ID {
 		t.Errorf("row %+v", c)
@@ -551,22 +551,40 @@ func TestChildCreate_worksInRefusals(t *testing.T) {
 	failsWith(t, "orchestrating child", err, apitypes.ErrorCodeInvalidRequest)
 }
 
-// A composition's roles name no effort their model does not take; an implementer on OpenCode names none, so it runs at
-// its model's default whatever model the catalog lists first.
+// A composition's roles run on a model their provider lists and name no effort it does not take; an implementer on
+// OpenCode names none, so it runs at its model's default whatever model the catalog lists first.
 func TestComposition_efforts(t *testing.T) {
 	for lead, spec := range providerSpecs {
 		for _, c := range spec.Compositions {
 			for _, role := range append([]apitypes.CompositionRole{c.Orchestrator}, c.Subagents...) {
 				p := cmp.Or(role.Provider, lead)
-				if !takesEffort(p, role.Model, string(role.Effort)) {
+				if _, ok := providerSpecs[p].model(role.Model); !ok {
+					t.Errorf("%s: %s does not list %s's model %s", c.ID, p, role.Name, role.Model)
+				}
+				if !providerSpecs.takesEffort(p, role.Model, string(role.Effort)) {
 					t.Errorf("%s: %s on %s does not take %q", c.ID, role.Name, role.Model, role.Effort)
 				}
 			}
 		}
 	}
-	c, _ := compositionByID(apitypes.OrchestratedOpencode)
-	if p, m, e := implementer(c); p != apitypes.ProviderOpencode || m != defaultModel(p) || e != "" {
-		t.Errorf("implementer %s %s %q", p, m, e)
+	c, _ := providerSpecs.compositionByID(apitypes.OrchestratedOpencode)
+	if r, ok := providerSpecs.implementer(c); !ok || r.Provider != apitypes.ProviderOpencode ||
+		r.Model != providerSpecs.defaultModel(r.Provider) || r.Effort != "" {
+		t.Errorf("implementer %+v, %v", r, ok)
+	}
+}
+
+// A composition the table does not list has no implementer; a listed one without the role runs its lead's default model.
+func TestImplementer_unknownAndWithoutRole(t *testing.T) {
+	if r, ok := providerSpecs.implementer(apitypes.Composition{ID: "later"}); ok {
+		t.Errorf("unlisted: %+v", r)
+	}
+	c, _ := providerSpecs.compositionByID(apitypes.Orchestrated)
+	c.Subagents = nil
+	want := apitypes.CompositionRole{Name: implementerName, Provider: apitypes.ProviderClaude,
+		Model: "claude-opus-5-5", Effort: apitypes.EffortDefault}
+	if r, ok := providerSpecs.implementer(c); !ok || r != want {
+		t.Errorf("without the role: %+v, %v", r, ok)
 	}
 }
 

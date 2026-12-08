@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"reflect"
@@ -194,10 +195,10 @@ func TestListAgents_golden(t *testing.T) {
 
 // orchestrated-opencode is available by the key of its implementer's model, not by another OpenCode provider's.
 func TestListAgents_implementerKey(t *testing.T) {
-	setOpencodeModels(t, append(slices.Clone(providerSpecs[apitypes.ProviderOpencode].Models),
-		apitypes.ModelInfo{ID: "other/m", Label: "M", Via: "other"}))
+	table := withOpencodeModels(append(slices.Clone(providerSpecs[apitypes.ProviderOpencode].Models),
+		apitypes.ModelInfo{ID: "other/m", Label: "M", Via: "other"})...)
 	for provider, want := range map[string]bool{"other": false, "deepseek": true} {
-		got, err := Catalog(t.Context(), keyList{{kind: apitypes.ApiKeyKindAnthropic},
+		got, err := table.catalog(t.Context(), keyList{{kind: apitypes.ApiKeyKindAnthropic},
 			{kind: apitypes.ApiKeyKindOpencodeProvider, provider: provider}}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -208,14 +209,31 @@ func TestListAgents_implementerKey(t *testing.T) {
 	}
 }
 
-// setOpencodeModels makes these the OpenCode models for the test.
-func setOpencodeModels(t *testing.T, models []apitypes.ModelInfo) {
-	t.Helper()
-	saved := providerSpecs[apitypes.ProviderOpencode]
-	t.Cleanup(func() { providerSpecs[apitypes.ProviderOpencode] = saved })
-	spec := saved
+// A composition whose implementer's model its provider does not list is not available, whatever keys are stored.
+func TestListAgents_implementerModelUnlisted(t *testing.T) {
+	svc := &Service{providerTable: withOpencodeModels(apitypes.ModelInfo{ID: "other/m", Label: "M", Via: "other"})}
+	w := httptest.NewRecorder()
+	(&API{Service: svc, Keys: keyList{{kind: apitypes.ApiKeyKindAnthropic},
+		{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "other"},
+		{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}}).
+		ListAgents(w, httptest.NewRequest("GET", "/api/agents", nil))
+	var got apitypes.AgentCatalog
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	comps := got.Providers[0].Compositions
+	if !got.Providers[1].Available || !comps[0].Available || comps[1].Available {
+		t.Errorf("opencode %v, compositions %+v", got.Providers[1].Available, comps)
+	}
+}
+
+// withOpencodeModels is a copy of the provider table with these as the OpenCode models.
+func withOpencodeModels(models ...apitypes.ModelInfo) providerTable {
+	table := maps.Clone(providerSpecs)
+	spec := table[apitypes.ProviderOpencode]
 	spec.Models = models
-	providerSpecs[apitypes.ProviderOpencode] = spec
+	table[apitypes.ProviderOpencode] = spec
+	return table
 }
 
 // Every provider of the contract is described, its default model among its models; every OpenCode model names the

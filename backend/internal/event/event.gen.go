@@ -505,17 +505,19 @@ type ProviderPassthrough struct {
 }
 
 // PassthroughDisplay: How readers show a pass-through: hidden = no row, thinking = the agent thinks right now,
-// one indicator instead of a row per message. Absent = the plain row.
+// one indicator instead of a row per message, row = the plain row. Absent = the adapter does not say (a log from
+// before the field, or an adapter that never sets it): the reader decides.
 type PassthroughDisplay string
 
 // PassthroughDisplay values.
 const (
 	PassthroughDisplayHidden   PassthroughDisplay = "hidden"
 	PassthroughDisplayThinking PassthroughDisplay = "thinking"
+	PassthroughDisplayRow      PassthroughDisplay = "row"
 )
 
 // PassthroughDisplayValues lists every PassthroughDisplay.
-var PassthroughDisplayValues = []PassthroughDisplay{PassthroughDisplayHidden, PassthroughDisplayThinking}
+var PassthroughDisplayValues = []PassthroughDisplay{PassthroughDisplayHidden, PassthroughDisplayThinking, PassthroughDisplayRow}
 
 // AssistantText: A complete assistant text block, Markdown.
 type AssistantText struct {
