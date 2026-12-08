@@ -38,6 +38,7 @@ const (
 		"else is left to do."
 	childSent         = "Sent."
 	childNone         = "No sessions started."
+	childNoMatch      = "No session matches."
 	childNoneAll      = "No sessions found."
 	childStillWorking = "Still working: wait again, or end your turn and the report arrives by itself."
 )
@@ -167,12 +168,13 @@ func peerLine(c flowdproto.ChildInfo) string {
 // oneLine is text with its line breaks as spaces.
 func oneLine(text string) string { return strings.ReplaceAll(text, "\n", " ") }
 
-// listEntry is peerLine followed by a line on what the session works on, when told: its task while it works, else
-// its recap.
+// listEntry is peerLine followed by a line on what the session works on, when told: its recap when no
+// turn is open, else its task; the other one when that is missing.
 func listEntry(c flowdproto.ChildInfo) string {
-	about := cmp.Or(c.Recap, c.Task)
-	if c.Status == event.SessionStatusWorking {
-		about = cmp.Or(c.Task, c.Recap)
+	about := cmp.Or(c.Task, c.Recap)
+	switch c.Status {
+	case event.SessionStatusIdle, event.SessionStatusDone, event.SessionStatusFailed:
+		about = cmp.Or(c.Recap, c.Task)
 	}
 	if about == "" {
 		return peerLine(c)
@@ -351,7 +353,10 @@ func (s *server) listSessionsTool() tool {
 				return childBadReply, true
 			}
 			if len(infos) == 0 {
-				if in.Scope == "all" {
+				switch {
+				case in.Query != "":
+					return childNoMatch, false
+				case in.Scope == "all":
 					return childNoneAll, false
 				}
 				return childNone, false
@@ -359,6 +364,10 @@ func (s *server) listSessionsTool() tool {
 			lines := make([]string, 0, len(infos))
 			for _, c := range infos {
 				lines = append(lines, listEntry(c))
+			}
+			if in.Scope == "all" && len(infos) == flowdproto.ListAllMax {
+				lines = append(lines, strconv.Itoa(flowdproto.ListAllMax)+
+					" shown, the most recently active; more may exist: narrow with `query`.")
 			}
 			return strings.Join(lines, "\n"), false
 		},

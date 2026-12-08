@@ -541,6 +541,9 @@ type ChildRef struct {
 	Session string `json:"session"`
 }
 
+// ListAllMax is how many sessions child.list with scope "all" answers at most.
+const ListAllMax = 30
+
 // ChildList is the data of child.list. Scope "" or "started": the sessions the caller started; "all": every
 // session of every project. Query keeps the sessions it matches.
 type ChildList struct {
@@ -557,7 +560,8 @@ type ChildInfo struct {
 	Mode     event.PermissionMode `json:"mode"`
 	Status   event.SessionStatus  `json:"status"`
 	LastText string               `json:"lastText,omitempty"`
-	// Project, Task and Recap are set only for child.status and child.list with scope "all".
+	// Project is set only for child.status and child.list with scope "all", Task and Recap for child.status and
+	// child.list.
 	Project string `json:"project,omitempty"` // the project's name
 	Task    string `json:"task,omitempty"`    // head of the message that started the current or last turn
 	Recap   string `json:"recap,omitempty"`

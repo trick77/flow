@@ -2902,12 +2902,19 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 				m.Background, publish = &n, true
 			}
 		case event.KindMessageUser:
-			// Logged right before its turn.started, which publishes the row.
+			// Logged right before its turn.started, which publishes the row. A started session's report is no task: the
+			// one before it stands.
 			if p, err := e.Payload(); err == nil {
-				m.TurnPrompt, m.SetTurnPrompt = turnPrompt(p.(*event.UserMessage).Text), true
+				if um := p.(*event.UserMessage); um.Origin != event.MessageOriginChildReport {
+					m.TurnPrompt, m.SetTurnPrompt = turnPrompt(um.Text), true
+				}
 			}
 		case event.KindTurnStarted:
 			m.TurnStarted, publish = true, true
+			// A turn the provider started (a schedule, a background task's end) answers no message.
+			if p, err := e.Payload(); err == nil && p.(*event.TurnStarted).Origin == event.TurnOriginProvider {
+				m.TurnPrompt, m.SetTurnPrompt = "", true
+			}
 			// A report never carries an earlier turn's text.
 			m.LastText, m.SetLastText = "", true
 			ns.lost, ns.turnKnown = false, true

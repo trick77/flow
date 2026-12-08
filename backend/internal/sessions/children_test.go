@@ -293,11 +293,6 @@ func peersRig(t *testing.T) (*rig, string) {
 		last_text = 'Said.' WHERE id = 'there'`, "Zebra "+strings.Repeat("x", listRecapMax)); err != nil {
 		t.Fatal(err)
 	}
-	// The worktree's pull request, whatever an insert stores of it.
-	if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE session_worktrees SET pr_title =
-		'server: refuse stale cookies' WHERE id = 'w1'`); err != nil {
-		t.Fatal(err)
-	}
 	return r, par
 }
 
@@ -341,10 +336,10 @@ func TestChildList_all(t *testing.T) {
 		apitypes.ErrorCodeInvalidRequest)
 }
 
-// child.list of scope all answers at most listAllMax sessions.
+// child.list of scope all answers at most flowdproto.ListAllMax sessions.
 func TestChildList_allMax(t *testing.T) {
 	r, par := childRig(t, parentAuto)
-	for i := range listAllMax + 1 {
+	for i := range flowdproto.ListAllMax + 1 {
 		id := fmt.Sprintf("s%d", i)
 		if err := r.svc.Store.Create(t.Context(), Session{ID: id, ProjectID: "p1", Name: id, Provider: "claude",
 			Model: "m", Mode: "auto"}, nil); err != nil {
@@ -354,6 +349,58 @@ func TestChildList_allMax(t *testing.T) {
 	got := infos(t, ask(t, r, "l1", par, flowdproto.ControlChildList, flowdproto.ChildList{Scope: "all"}))
 	if len(got) != 30 {
 		t.Errorf("%d sessions", len(got))
+	}
+}
+
+// child.list of the default scope: task and cut recap, no project, filtered by the query.
+func TestChildList_startedQuery(t *testing.T) {
+	r, par, _ := waitRig(t, true, "c1", "c2")
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET recap = ?, turn_prompt = 'Do it'
+		WHERE id = 'c1'`, strings.Repeat("x", listRecapMax+1)); err != nil {
+		t.Fatal(err)
+	}
+	for i, scope := range []string{"", "started"} {
+		list := infos(t, ask(t, r, fmt.Sprintf("a%d", i), par, flowdproto.ControlChildList,
+			flowdproto.ChildList{Scope: scope, Query: "DO it"}))
+		if len(list) != 1 || list[0].Session != "c1" || list[0].Task != "Do it" || list[0].Project != "" ||
+			len(list[0].Recap) != listRecapMax {
+			t.Errorf("%q: %+v", scope, list)
+		}
+		rep := ask(t, r, fmt.Sprintf("n%d", i), par, flowdproto.ControlChildList,
+			flowdproto.ChildList{Scope: scope, Query: "no such text"})
+		if rep.Error != "" || string(rep.Data) != "[]" {
+			t.Errorf("%q, no match: %s %s", scope, rep.Error, rep.Data)
+		}
+	}
+}
+
+// countedWorktrees counts the reads of each session's worktrees.
+type countedWorktrees struct {
+	SQL
+	n map[string]int
+}
+
+func (c countedWorktrees) Worktrees(ctx context.Context, id string) ([]Worktree, error) {
+	c.n[id]++
+	return c.SQL.Worktrees(ctx, id)
+}
+
+// A list reads no session's worktrees twice, whether its row or only a worktree matches.
+func TestChildList_worktreeReads(t *testing.T) {
+	r, par := peersRig(t)
+	caller := row(t, r, par)
+	sq := r.svc.Store.(SQL)
+	for _, query := range []string{"", "login", "stale cookies"} {
+		// Its own service: the rig's loops do not read through the counting store.
+		st := countedWorktrees{SQL: sq, n: map[string]int{}}
+		svc := &Service{Store: st, Projects: r.svc.Projects}
+		list, err := svc.listAll(t.Context(), caller, query)
+		if err != nil || !slices.ContainsFunc(list, func(c flowdproto.ChildInfo) bool { return c.Session == "here" }) {
+			t.Errorf("%q: %+v %v", query, list, err)
+		}
+		if st.n["here"] != 1 || st.n["there"] != 1 {
+			t.Errorf("%q: reads %v", query, st.n)
+		}
 	}
 }
 
@@ -717,6 +764,29 @@ func TestChildWait_timeout(t *testing.T) {
 	}
 }
 
+// A wait's answer has no text of a session still working; its status has the turn's text so far.
+func TestChildWait_noOpenTurnText(t *testing.T) {
+	r, par, _ := waitRig(t, true, "c1")
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(),
+		`UPDATE sessions SET last_text = 'so far' WHERE id = 'c1'`); err != nil {
+		t.Fatal(err)
+	}
+	got := infos(t, ask(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"},
+		TimeoutSeconds: 1}))
+	if !slices.Equal(statuses(got), []string{"c1=working"}) || got[0].LastText != "" {
+		t.Errorf("wait %+v", got)
+	}
+	st := info(t, ask(t, r, "s1", par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: "c1"}))
+	if st.LastText != "so far" {
+		t.Errorf("status %+v", st)
+	}
+	setStatus(t, r, "c1", "failed", true)
+	got = infos(t, ask(t, r, "w2", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"}}))
+	if len(got) != 1 || got[0].LastText != "so far" {
+		t.Errorf("wait on a failed one %+v", got)
+	}
+}
+
 // countedGets counts the finished reads of session id.
 type countedGets struct {
 	SQL
@@ -866,8 +936,8 @@ func TestMirror_lastTextMidTurn(t *testing.T) {
 	}
 }
 
-// The message that starts a turn is the row's turn_prompt, collapsed and cut, whoever sent it; it outlives the turn's
-// end, and the next message replaces it.
+// The message that starts a turn is the row's turn_prompt, collapsed and cut, the owner's or a parent's; it outlives
+// the turn's end, and the next message replaces it. A report leaves it; a turn the provider started clears it.
 func TestMirror_turnPrompt(t *testing.T) {
 	r, _, _ := noteRig(t)
 	mirror := func(evs ...event.Event) string {
@@ -890,8 +960,18 @@ func TestMirror_turnPrompt(t *testing.T) {
 		turnEnded(t, 5, event.TurnOutcomeCompleted)); got != "and the docs" {
 		t.Errorf("a parent's message: %q", got)
 	}
-	if got := mirror(user(6, event.MessageOriginChildReport, "c1 is done")); got != "c1 is done" {
+	if got := mirror(user(6, event.MessageOriginChildReport, "c1 is done"), turnStarted(t, 7)); got != "and the docs" {
 		t.Errorf("a child's report: %q", got)
+	}
+	for i, trigger := range []event.TurnTrigger{event.TurnTriggerCron, ""} { // "": a background task ended
+		seq := int64(8 + 3*i)
+		if got := mirror(user(seq, event.MessageOriginUser, "go on"), turnStarted(t, seq+1)); got != "go on" {
+			t.Errorf("the next message: %q", got)
+		}
+		if got := mirror(ev(t, seq+2, 0, event.KindTurnStarted, event.TurnStarted{Origin: event.TurnOriginProvider,
+			Trigger: trigger})); got != "" {
+			t.Errorf("a provider's turn, trigger %q: %q", trigger, got)
+		}
 	}
 }
 

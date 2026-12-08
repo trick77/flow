@@ -943,11 +943,12 @@ write the address there.
 
 - **Decision.** Tools on the same server: `create_session`, `send_message`, `get_status`, `list_sessions`,
   `wait_for_sessions` (default 120 s, at most 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is
-  Flow's; a timeout is a normal answer, the sessions go on). They relay through flowd as control requests, one per
+  Flow's; a timeout is a normal answer, the sessions go on, and one not ready yet is answered without text). They relay through flowd as control requests, one per
   call, since Flow decides them; the server keeps no state of its own about started sessions. No tool answers a
   started session's requests or changes modes. Reading (`list_sessions`, `get_status`) reaches every session of every
-  project and never wakes one: Flow answers from its own rows. `list_sessions` lists the caller's started sessions;
-  with `scope` `all` the 30 most recently active others not archived, `query` keeping those whose title, recap, task,
+  project and never wakes one: Flow answers from its own rows. `list_sessions` lists the caller's started sessions,
+  with `scope` `all` the 30 most recently active others not archived (30 listed: the answer says there may be more);
+  in both `query` keeps those whose title, recap, task,
   branch, PR title, project or repository contains it. `get_status` takes any id, an archived session's too.
 - **Caller identity.** flowd writes `BACKEND_MCP_TOKEN` (random per host start) into the host unit's environment file;
   the host puts it only into the MCP server's `env`, not the agent's; `flowd mcp` sends it with each call; flowd
