@@ -4819,10 +4819,11 @@ describe("context window limit", () => {
   });
 });
 
-describe("review session calls", () => {
+describe("lead calls", () => {
   const CREATE = "mcp__flow__create_session";
   const WAIT = "mcp__flow__wait_for_sessions";
   const STATUS = "mcp__flow__get_status";
+  const END = "mcp__flow__end_session";
 
   // call plays one tool call through to its end. The owner denies a request;
   // asked tells whether there was one.
@@ -4891,8 +4892,9 @@ describe("review session calls", () => {
   const allowed: [string, Record<string, unknown>][] = [
     [CREATE, { prompt: "p", role: "plan-reviewer" }],
     [CREATE, { prompt: "p", role: "reviewer" }],
-    [WAIT, { ids: ["s1"] }],
-    [STATUS, { id: "s1" }],
+    [WAIT, { sessions: ["s1"] }],
+    [STATUS, { session: "s1" }],
+    [END, { session: "s1" }],
   ];
 
   for (const mode of ["plan", "ask"]) {
@@ -4922,11 +4924,46 @@ describe("review session calls", () => {
     ["a non-string role", ROLE, CREATE, { prompt: "p", role: 1 }],
     ["a list as role", ROLE, CREATE, { prompt: "p", role: ["reviewer"] }],
     ["another tool", ROLE, "mcp__flow__send_message", { role: "reviewer" }],
-    ...allowed.flatMap(([name, input]): typeof asking => [
-      [`a subagent's ${name}`, ROLE, name, input, "agent_1"],
-      [`${name} without a session role`, {}, name, input],
+    ...allowed
+      .filter(([name]) => name !== END)
+      .map(([name, input]): (typeof asking)[number] => [
+        `a subagent's ${name}`,
+        ROLE,
+        name,
+        input,
+        "agent_1",
+      ]),
+    ...allowed.map(([name, input]): (typeof asking)[number] => [
+      `${name} without a session role`,
+      {},
+      name,
+      input,
     ]),
   ];
+
+  for (const [what, over] of [
+    ["with a role", ROLE],
+    ["without one", {}],
+  ] as const) {
+    it.each(["plan", "ask", "auto"])(
+      `a subagent ends no session, ${what}, in %s mode`,
+      async (mode) => {
+        const c = await call(
+          { ...over, mode },
+          END,
+          { session: "s1" },
+          "agent_1",
+        );
+        expect(c.asked).toBe(false);
+        expect(c.answer).toEqual({
+          behavior: "deny",
+          message: "Only the lead ends sessions.",
+        });
+        expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
+        expect(c.finished?.data).toMatchObject({ status: "denied" });
+      },
+    );
+  }
 
   it.each(asking)(
     "ask the owner: %s",
