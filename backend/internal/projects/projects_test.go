@@ -865,6 +865,53 @@ func TestAPI_UpdateProject_kindRefused(t *testing.T) {
 	}
 }
 
+// A scratch project whose name changes becomes standard, in the row, the answer and the event; its current name, the
+// other fields or a refused rename leave the kind, and a standard project stays standard.
+func TestAPI_UpdateProject_renameKind(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, body string
+		code             int
+		want             string
+	}{
+		{"scratch renamed", "scratch", `{"name":"kept"}`, http.StatusOK, "standard"},
+		{"scratch same name", "scratch", `{"name":"demo"}`, http.StatusOK, "scratch"},
+		{"scratch color", "scratch", `{"color":"teal"}`, http.StatusOK, "scratch"},
+		{"scratch default model", "scratch", `{"defaultModel":"claude-sonnet-5-5"}`, http.StatusOK, "scratch"},
+		{"standard renamed", "standard", `{"name":"kept"}`, http.StatusOK, "standard"},
+		{"scratch name taken", "scratch", `{"name":"other"}`, http.StatusConflict, "scratch"},
+	} {
+		s := open(t)
+		if err := s.Create(t.Context(), Project{ID: "p1", Name: "demo", Kind: tc.kind}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Create(t.Context(), Project{ID: "p2", Name: "other"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		var events []apitypes.AppEvent
+		a := &API{Store: s, Sandboxes: &fakeSandboxes{}, Publish: func(e apitypes.AppEvent) { events = append(events, e) }}
+		w := call(t, a.UpdateProject, "PATCH", "/", tc.body, map[string]string{"projectId": "p1"})
+		if w.Code != tc.code {
+			t.Fatalf("%s: %d %s", tc.name, w.Code, w.Body)
+		}
+		if got, err := s.Get(t.Context(), "p1"); err != nil || got.Kind != tc.want {
+			t.Errorf("%s: stored %+v, %v", tc.name, got, err)
+		}
+		if tc.code != http.StatusOK {
+			if len(events) != 0 {
+				t.Errorf("%s: events %+v", tc.name, events)
+			}
+			continue
+		}
+		var p apitypes.Project
+		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || string(p.Kind) != tc.want {
+			t.Errorf("%s: answered %s, %v", tc.name, w.Body, err)
+		}
+		if len(events) != 1 || events[0].Project == nil || string(events[0].Project.Kind) != tc.want {
+			t.Errorf("%s: events %+v", tc.name, events)
+		}
+	}
+}
+
 // A repository added to a scratch project makes it standard, in the row, the answer and the event; a standard project
 // stays standard. The flip moves updated_at; a standard project's row keeps its own.
 func TestAPI_AddProjectRepo_kind(t *testing.T) {

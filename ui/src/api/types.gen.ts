@@ -507,7 +507,7 @@ export const PROJECT_COLOR_VALUES: readonly ProjectColor[] = ["auto", "clay", "a
 
 /**
  * standard, or scratch: made without a repository as a throwaway place to work; the UI keeps it out of
- * its recent and idle lists. Adding a repository makes a scratch project standard.
+ * its recent and idle lists. Adding a repository or renaming it makes a scratch project standard.
  */
 export type ProjectKind = "standard" | "scratch";
 export const PROJECT_KIND_VALUES: readonly ProjectKind[] = ["standard", "scratch"];

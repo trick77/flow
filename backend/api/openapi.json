@@ -161,7 +161,7 @@
       },
       "patch": {
         "tags": ["projects"], "operationId": "updateProject", "x-flow-area": "projects",
-        "summary": "Update a project", "description": "Absent fields stay as they are. The name is trimmed: invalid_request (field name) when empty or longer than 64 characters, conflict (field name) when another project has it, sandbox_busy while the project is being deleted. An empty defaultModel clears it (the owner's default applies); one with white space or a control character, or longer than 200 bytes, is invalid_request (field defaultModel). A color outside ProjectColor is invalid_request (field color).",
+        "summary": "Update a project", "description": "Absent fields stay as they are. The name is trimmed: invalid_request (field name) when empty or longer than 64 characters, conflict (field name) when another project has it, sandbox_busy while the project is being deleted. A changed name makes a scratch project standard. An empty defaultModel clears it (the owner's default applies); one with white space or a control character, or longer than 200 bytes, is invalid_request (field defaultModel). A color outside ProjectColor is invalid_request (field color).",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectUpdate" } } } },
         "responses": { "200": { "$ref": "#/components/responses/Project" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
@@ -1048,7 +1048,7 @@
       },
       "ProjectKind": {
         "type": "string",
-        "description": "standard, or scratch: made without a repository as a throwaway place to work; the UI keeps it out of its recent and idle lists. Adding a repository makes a scratch project standard.",
+        "description": "standard, or scratch: made without a repository as a throwaway place to work; the UI keeps it out of its recent and idle lists. Adding a repository or renaming it makes a scratch project standard.",
         "enum": ["standard", "scratch"]
       },
       "ProjectList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } } } },

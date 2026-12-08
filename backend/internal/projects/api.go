@@ -465,10 +465,11 @@ func afterWrite(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(r.Context()), afterWriteWait)
 }
 
-// UpdateProject implements httpapi.Projects: renames the project and sets or clears its default model. In this order:
-// not_found for a missing project; invalid_request for a field that is no name or default model; then both fields in one write (conflict when another project has the
-// name). Absent fields leave the project as it is (with neither, the answer is the project and no event goes out). The
-// name is display only: the sandbox, its directories and the sessions go by id.
+// UpdateProject implements httpapi.Projects: renames the project, sets or clears its default model and sets its badge
+// colour. In this order: not_found for a missing project; invalid_request for a field that is no name, default model
+// or colour; then the set fields in one write (conflict when another project has the name). Renaming a scratch project
+// makes it standard, in the same write. Absent fields leave the project as it is (with none, the answer is the project
+// and no event goes out). The name is display only: the sandbox, its directories and the sessions go by id.
 func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	// Pointers, unlike the generated type's omitempty strings: an absent field is no change, an empty name refused,
 	// an empty default model cleared.
@@ -494,6 +495,11 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			patch.Name = &name
+			// A scratch project the owner renames is one to keep, no longer a throwaway.
+			if p.Kind == string(apitypes.ProjectKindScratch) && name != p.Name {
+				standard := string(apitypes.ProjectKindStandard)
+				patch.Kind = &standard
+			}
 		}
 		if in.DefaultModel != nil && !apitypes.ValidDefaultModel(*in.DefaultModel) {
 			httpapi.WriteError(w, apitypes.Invalid("defaultModel"))

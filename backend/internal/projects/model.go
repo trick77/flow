@@ -16,7 +16,8 @@ type Project struct {
 	DefaultModel string
 	// Color is the badge colour, one of apitypes.ProjectColor; auto lets the UI derive one from the id.
 	Color string
-	// Kind is one of apitypes.ProjectKind, set at create; adding a repository makes a scratch project standard.
+	// Kind is one of apitypes.ProjectKind, set at create; adding a repository or renaming it makes a scratch
+	// project standard.
 	Kind      string
 	CreatedAt time.Time
 	UpdatedAt time.Time

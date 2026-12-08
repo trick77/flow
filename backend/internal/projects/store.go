@@ -15,10 +15,12 @@ var ErrHasSessions = errors.New("projects: a session is not archived")
 // ErrRepoInUse means a session that is not archived has a worktree of the repository: it is not removed.
 var ErrRepoInUse = errors.New("projects: a session not archived has a worktree of the repository")
 
-// Patch changes the fields of a project that are set: the name, the default model (empty clears it) and the badge
-// colour.
+// Patch changes the fields of a project that are set: the name, the default model (empty clears it), the badge
+// colour and the kind.
 type Patch struct {
 	Name, DefaultModel, Color *string
+	// Kind is set by the API only, when a rename makes a scratch project standard; it is no request field.
+	Kind *string
 }
 
 // Store keeps projects and their repositories.
@@ -27,9 +29,9 @@ type Store interface {
 	Get(ctx context.Context, id string) (Project, error)
 	// Create stores the project with its repositories; an empty kind is stored as standard.
 	Create(ctx context.Context, p Project, repos []Repo) error
-	// Update writes the patch's set fields in one statement; ErrNotFound for a missing project. A patch with neither
-	// field writes nothing and returns nil without looking. The caller validates (validName,
-	// apitypes.ValidDefaultModel).
+	// Update writes the patch's set fields in one statement; ErrNotFound for a missing project. A patch with no
+	// field set writes nothing and returns nil without looking. The caller validates every field (validName,
+	// apitypes.ValidDefaultModel, the colour and kind enums).
 	Update(ctx context.Context, id string, p Patch) error
 	// Delete removes the project with its repositories and archived sessions, and records its Cleanup
 	// in the same transaction; ErrHasSessions, and nothing removed or recorded, while another session exists (made

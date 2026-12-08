@@ -632,7 +632,7 @@ const (
 var ProjectColorValues = []ProjectColor{ProjectColorAuto, ProjectColorClay, ProjectColorAmber, ProjectColorOlive, ProjectColorGreen, ProjectColorTeal, ProjectColorBlue, ProjectColorPurple, ProjectColorRose}
 
 // ProjectKind: standard, or scratch: made without a repository as a throwaway place to work; the UI keeps it out
-// of its recent and idle lists. Adding a repository makes a scratch project standard.
+// of its recent and idle lists. Adding a repository or renaming it makes a scratch project standard.
 type ProjectKind string
 
 // ProjectKind values.

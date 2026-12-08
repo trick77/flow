@@ -118,7 +118,7 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	for _, f := range []struct {
 		col string
 		v   *string
-	}{{"name", p.Name}, {"default_model", p.DefaultModel}, {"color", p.Color}} {
+	}{{"name", p.Name}, {"default_model", p.DefaultModel}, {"color", p.Color}, {"kind", p.Kind}} {
 		if f.v != nil {
 			sets, args = append(sets, f.col+" = ?"), append(args, *f.v)
 		}

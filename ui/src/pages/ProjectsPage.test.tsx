@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import type {
   AgentCatalog,
@@ -669,9 +676,9 @@ describe("ProjectsPage", () => {
   });
 
   it("renames a project and hands the answer on", async () => {
-    const renamed = project({ name: "tools" });
+    const renamed = project({ name: "tools", kind: "standard" });
     const calls = serve([json(200, renamed)]);
-    const { events } = renderPage([project()]);
+    const { events } = renderPage([project({ kind: "standard" })]);
     fireEvent.click(screen.getByRole("button", { name: "Rename apps" }));
     const input = screen.getByRole("textbox", { name: "New name of apps" });
     fireEvent.change(input, { target: { value: "  tools " } });
@@ -686,11 +693,34 @@ describe("ProjectsPage", () => {
         kind: "project.updated",
         project: renamed,
         projectId: "p1",
-        set: ["name"],
-        was: { name: "apps" },
+        set: ["name", "kind"],
+        was: { name: "apps", kind: "standard" },
       },
     ]);
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("hands on the kind a renamed scratch project answers with", async () => {
+    const renamed = project({ name: "tools", kind: "standard", repos: [] });
+    serve([json(200, renamed)]);
+    const { events } = renderPage([project({ kind: "scratch", repos: [] })]);
+    fireEvent.click(screen.getByRole("button", { name: "Rename apps" }));
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "New name of apps" }),
+      { target: { value: "tools" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: en.save }));
+    await waitFor(() => {
+      expect(events).toEqual([
+        {
+          kind: "project.updated",
+          project: renamed,
+          projectId: "p1",
+          set: ["name", "kind"],
+          was: { name: "apps", kind: "scratch" },
+        },
+      ]);
+    });
   });
 
   it("picks a badge colour and hands the answer on, or says why not", async () => {
