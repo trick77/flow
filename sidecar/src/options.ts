@@ -90,7 +90,10 @@ export interface StartSpec {
 }
 
 // StartAgent is one subagent definition; effort is never default (the SDK
-// takes low|medium|high|xhigh|max).
+// takes low|medium|high|xhigh|max). planGate and efforts are Flow's own and
+// never reach the SDK: planGate holds ExitPlanMode back until a call of this
+// subagent finished (Session.planGate), efforts are the efforts a call may
+// choose over the definition's (subagentHook).
 export interface StartAgent {
   description: string;
   prompt: string;
@@ -98,6 +101,8 @@ export interface StartAgent {
   effort?: Effort;
   tools?: string[];
   disallowedTools?: string[];
+  planGate?: boolean;
+  efforts?: Effort[];
 }
 
 // SubagentPolicy: inherit lists the subagent types that run on the session's
@@ -131,7 +136,11 @@ function isStartAgent(v: unknown): boolean {
     typeof v.model === "string" &&
     isAgentEffort(v.effort) &&
     (v.tools === undefined || isStringArray(v.tools)) &&
-    (v.disallowedTools === undefined || isStringArray(v.disallowedTools))
+    (v.disallowedTools === undefined || isStringArray(v.disallowedTools)) &&
+    (v.planGate === undefined || typeof v.planGate === "boolean") &&
+    (v.efforts === undefined ||
+      (Array.isArray(v.efforts) &&
+        v.efforts.every((e) => e !== undefined && isAgentEffort(e))))
   );
 }
 
@@ -308,6 +317,12 @@ export function systemAppend(spec: StartSpec): string {
 const FORK_REFUSED =
   "A fork runs on this session's model and effort, which this session's role does not allow. Use a named subagent instead.";
 
+// PLAN_UNREVIEWED is the reason the model reads when ExitPlanMode is refused
+// because no call of the plan gate's subagent finished yet.
+export function PLAN_UNREVIEWED(name: string): string {
+  return `Have the plan challenged first: call the \`${name}\` subagent with the whole plan, work its objections in, then call ExitPlanMode again.`;
+}
+
 // subagentHook rewrites every subagent call's input. First, it sets the call
 // to the foreground of its turn. In this SDK version a subagent call without
 // run_in_background runs in the background: the turn's result then arrives
@@ -349,7 +364,8 @@ const FORK_REFUSED =
 // session role's composition is fixed, not the main model's to pick. The
 // Agent tool's own model and effort fields take precedence over a
 // definition's (measured on Claude Code 2.1.332), so a defined type loses
-// them and runs on its definition. A type Flow did not define must not run on
+// them and runs on its definition, except for an effort the definition's
+// efforts list, which stays. A type Flow did not define must not run on
 // the session's model unless the policy lists it in inherit: those lose the
 // model field (the session's applies) and take the policy's effort, or none
 // (Claude Code's own); every other type, a call without subagent_type
@@ -394,7 +410,13 @@ export function subagentHook(
         !lost().has(type)
       ) {
         delete updated.model;
-        delete updated.effort;
+        const effort = updated.effort;
+        if (
+          typeof effort !== "string" ||
+          !spec.agents[type].efforts?.includes(effort as Effort)
+        ) {
+          delete updated.effort;
+        }
       } else if (typeof type === "string" && policy.inherit.includes(type)) {
         delete updated.model;
         if (policy.effort !== undefined) updated.effort = policy.effort;
