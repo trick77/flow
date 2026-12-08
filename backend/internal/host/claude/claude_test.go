@@ -35,9 +35,7 @@ import (
 const sid = "0193a8f2-9000-7000-8000-0000000000c1"
 
 // mcpNote is the note every session with the flow MCP server gets.
-const mcpNote = "`flow` MCP: `list_projects` when a task spans other repositories. Never ask for secrets in chat: " +
-	"`request_secret`. Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
-	"`preview` and share its address."
+const mcpNote = adapterkit.FlowNote
 
 // syncBuffer is the journal: what the adapter logs.
 type syncBuffer struct {

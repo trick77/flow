@@ -4551,13 +4551,7 @@ const toolsInstructionKey = "flow-tools"
 
 // toolsInstruction tells the model the flow tool server exists: a registered server alone does not make it reach for
 // a tool.
-const toolsInstruction = "`flow` MCP: `list_projects` when a task spans other repositories. Never ask for secrets " +
-	"in chat: `request_secret`. " + previewSentence
-
-// previewSentence is the same in the Claude adapter's note (claude.mcpNote): nothing outside the sandbox opens its
-// loopback, so a dev server or a written file is reached only through the address preview returns.
-const previewSentence = "Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
-	"`preview` and share its address."
+const toolsInstruction = adapterkit.FlowNote
 
 // implementerInstructionKey is the key of the session instruction entry carrying an implementer's standing rules.
 const implementerInstructionKey = "flow-implementer"
