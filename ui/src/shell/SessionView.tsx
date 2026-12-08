@@ -698,6 +698,7 @@ export function SessionView({
   session,
   sandbox,
   projectName,
+  projectScratch,
   EventSource,
   WebSocket,
   createEmulator,
@@ -744,6 +745,7 @@ export function SessionView({
   // sandbox is the one sandbox, as the app stream keeps it.
   sandbox?: Sandbox;
   projectName?: string;
+  projectScratch?: boolean;
   EventSource?: EventSourceCtor;
   WebSocket?: WebSocketCtor;
   createEmulator?: EmulatorFactory;
@@ -942,6 +944,7 @@ export function SessionView({
         <div className="view-col">
           <Header
             project={projectName}
+            scratch={projectScratch}
             title={renaming ?? session.title}
             titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}

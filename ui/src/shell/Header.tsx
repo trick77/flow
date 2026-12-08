@@ -264,6 +264,7 @@ export function ReposMenu({
 // sidebar comes first.
 export function Header({
   project,
+  scratch = false,
   title,
   titlePending = false,
   branch,
@@ -274,6 +275,9 @@ export function Header({
   onOpenRepo,
 }: {
   project?: string;
+  // scratch: the project is a scratch project; its name reads as the kind
+  // of session.
+  scratch?: boolean;
   title: string;
   // titlePending: the helper model still names the session (useSessionTitle).
   titlePending?: boolean;
@@ -293,7 +297,9 @@ export function Header({
       <div className="crumb">
         {project && (
           <>
-            <span className="proj">{project}</span>
+            <span className={scratch ? "proj kind-pill" : "proj"}>
+              {project}
+            </span>
             <span className="sep" aria-hidden="true">
               {t("crumbSeparator")}
             </span>

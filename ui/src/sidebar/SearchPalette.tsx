@@ -24,6 +24,7 @@ import {
   searchSessions,
   type Part,
 } from "./search";
+import { isScratch } from "./scratch";
 import { statusClass, statusKey } from "./status";
 
 // The recap snippet's width on a narrow screen (search.ts snippet).
@@ -118,6 +119,10 @@ export function SearchPalette({
     () => new Map(projects.map((p) => [p.id, p])),
     [projects],
   );
+  const projClass = (id: string) => {
+    const p = byId.get(id);
+    return p && isScratch(p) ? "pal-proj kind-pill" : "pal-proj";
+  };
   // A narrow palette shows a short recap line: a shorter snippet keeps its
   // hit in view.
   const narrow = useMediaQuery(NARROW);
@@ -352,7 +357,7 @@ export function SearchPalette({
                       )}
                     </span>
                     <span className="pal-sub">
-                      <span className="pal-proj">
+                      <span className={projClass(r.session.projectId)}>
                         <Marked parts={r.project} />
                       </span>
                       {r.session.branch !== "" && (
@@ -413,7 +418,7 @@ export function SearchPalette({
                         )}
                       </span>
                       <span className="pal-sub">
-                        <span className="pal-proj">
+                        <span className={projClass(r.session.projectId)}>
                           <Marked parts={r.project} />
                         </span>
                         {r.session.branch !== "" && (

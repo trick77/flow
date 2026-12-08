@@ -15,6 +15,13 @@ describe("Header", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByText("riptide")).toBeInTheDocument();
+    expect(screen.getByText("riptide")).not.toHaveClass("kind-pill");
+  });
+
+  it("shows a scratch project's name as a pill", () => {
+    render(<Header project="scratch" scratch title="Try it" branch="" />);
+    const proj = screen.getByText("scratch");
+    expect(proj).toHaveClass("proj", "kind-pill");
   });
 
   it("edits the title in place: Enter saves, Escape cancels", () => {

@@ -104,6 +104,41 @@ describe("ArchivedPage", () => {
     expect(none).toBeEmptyDOMElement();
   });
 
+  it("shows a scratch project's name as a pill beside its badge, the match marked inside", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, {
+        items: [
+          s("sc", "ps", "2026-11-26T09:00:00Z"),
+          s("std", "pa", "2026-11-25T09:00:00Z"),
+        ],
+      }),
+    });
+    render(
+      <ArchivedPage
+        projects={[
+          proj("pa", "alpha"),
+          { ...proj("ps", "scratch 2"), kind: "scratch" },
+        ]}
+      />,
+    );
+    const list = await screen.findByRole("list", { name: en.archived });
+    const [scratch, standard] = within(list).getAllByRole("listitem");
+    expect(scratch.querySelector(".arch-proj .nm")).toHaveClass("kind-pill");
+    expect(scratch.querySelector(".arch-proj .nm")).toHaveTextContent(
+      "scratch 2",
+    );
+    expect(scratch.querySelector(".arch-proj .mono-badge")).not.toBeNull();
+    expect(standard.querySelector(".kind-pill")).toBeNull();
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: en.archivedFilterLabel }),
+      { target: { value: "scr" } },
+    );
+    expect(
+      within(list).getByRole("listitem").querySelector(".kind-pill mark"),
+    ).toHaveTextContent("scr");
+  });
+
   it("opens from the search with its query and at its session", async () => {
     routeFetch({
       "GET /api/sessions": json(200, {

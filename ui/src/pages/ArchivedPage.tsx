@@ -16,6 +16,7 @@ import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { useSessionTitle } from "../shell/sessionTitle";
 import { contains, highlight, terms } from "../sidebar/search";
+import { isScratch } from "../sidebar/scratch";
 import { Marked } from "../sidebar/SearchPalette";
 import { Page } from "./Page";
 
@@ -152,6 +153,10 @@ export function ArchivedPage({
   // filter looks at the same text.
   const projectName = (s: SessionSummary) =>
     byId.get(s.projectId)?.name ?? t("otherProjects", { ns: "sidebar" });
+  const projClass = (id: string) => {
+    const p = byId.get(id);
+    return p && isScratch(p) ? "nm kind-pill" : "nm";
+  };
   // A row stays when every term is in its title, project, full branch or
   // recap; the order stays (newest archive first).
   const shown = (items ?? []).filter((s) =>
@@ -215,7 +220,9 @@ export function ArchivedPage({
                   >
                     <span className="arch-proj">
                       <ProjectBadge project={byId.get(s.projectId)} />
-                      <span className="nm">{mark(projectName(s))}</span>
+                      <span className={projClass(s.projectId)}>
+                        {mark(projectName(s))}
+                      </span>
                     </span>
                     <span className="arch-title">{mark(titleOf(s))}</span>
                     <span className="arch-branch">
