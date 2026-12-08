@@ -434,7 +434,8 @@ svg.i {
   place-items: center;
   height: 15px;
   min-width: 20px;
-  padding: 0 3px;
+  /* 1px below: the capitals sit low in their line box. */
+  padding: 0 3px 1px;
   border-radius: 4px;
   font-family: var(--font-mono);
   font-size: 0.5625rem;
