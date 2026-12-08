@@ -60,7 +60,7 @@ a redirect without a password prompt while the provider's own session lasts). To
 
 - The session is kit's HMAC-signed cookie `__Host-flow_session` carrying the identity (no session table); the
   sign-in's transient state, nonce and PKCE cookies are `__Host-flow_oidc_*`. `__Host-` means `Secure`, `Path=/`,
-  no `Domain`: preview hosts (`flow-<id>-<port>.<domain>`) and other apps under the same parent domain never get
+  no `Domain`: preview hosts (`preview-<id>-<port>.<domain>`) and other apps under the same parent domain never get
   these cookies and cannot plant same-named ones for the parent domain to shadow them. Also `HttpOnly`,
   `SameSite=Lax`.
 - Sign-out (`POST /api/auth/logout`) is a public route that makes its own same-origin check, needs no valid

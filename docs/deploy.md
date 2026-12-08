@@ -258,19 +258,19 @@ owner turns notifications on for a device. It needs egress to those hosts on 443
 
 ## Previews
 
-A session's dev server is opened from Flow at `https://flow-<12 hex>-<port>.<BACKEND_PREVIEW_DOMAIN>`
-(docs/architecture.md, "Previews"). Set `BACKEND_PREVIEW_DOMAIN`, usually a subdomain of Flow's domain
-(`preview.example.com` next to `flow.example.com`; never `BACKEND_PUBLIC_FQDN` itself). It needs wildcard DNS
-`*.preview.example.com` pointing at Traefik and a certificate covering `*.preview.example.com` that Traefik serves: a
-`*.example.com` wildcard does not cover it (a wildcard covers one level only). Unset, previews are off (the start
-logs it). Such a subdomain shares Flow's site, so the browser sends the preview hosts every cookie set for
+A session's dev server is opened from Flow at `https://preview-<12 hex>-<port>.<BACKEND_PREVIEW_DOMAIN>`
+(docs/architecture.md, "Previews"). Set `BACKEND_PREVIEW_DOMAIN`, usually to the same name as `BACKEND_PUBLIC_FQDN`
+(`preview-….flow.example.com`). It needs wildcard DNS `*.flow.example.com` pointing at Traefik and a certificate
+covering `*.flow.example.com` that Traefik serves: a `*.example.com` wildcard does not cover it (a wildcard covers one
+level only). Any other domain works as well (`preview.example.com`, or a site of its own), with the same DNS and
+certificate for its names. Unset, previews are off (the start logs it). A preview domain inside Flow's site (Flow's
+FQDN or any other name under `example.com`) makes the browser send the preview hosts every cookie set for
 `example.com`: `BACKEND_PREVIEW_DROP_COOKIES` (default `authelia_session`) names the ones Flow keeps from the apps;
-add any other sign-in cookie your apps set for the parent domain. A preview domain of its own (another site, e.g.
-`example-preview.com`) avoids that entirely. `compose.yaml`'s second router,
-`flow-preview`, matches `flow-<12 hex>-<port>.` under any domain with Traefik v3's `HostRegexp` and sends it to the
-same service; Flow checks the exact host and answers 404 to any other. Other names under the domain stay with
-whatever serves them. Port 0 (`flow-<12 hex>-0.`, the files of a session's directory) matches the same `[0-9]{1,5}`: no
-new router, no new certificate, `compose.yaml` stays as it is.
+add any other sign-in cookie your apps set for the parent domain. A site of its own (`example-preview.com`) avoids
+that entirely. `compose.yaml`'s second router, `flow-preview`, matches `preview-<12 hex>-<port>.` under any domain
+with Traefik v3's `HostRegexp` and sends it to the same service; Flow checks the exact host and answers 404 to any
+other. Other names under the domain stay with whatever serves them. Port 0 (`preview-<12 hex>-0.`, the files of a
+session's directory) matches the same `[0-9]{1,5}`: no new router, no new certificate, `compose.yaml` stays as it is.
 
 ## Update
 
