@@ -16,6 +16,7 @@ import { formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { byLastUse, isSettled } from "./group";
+import { isScratch } from "./scratch";
 
 // How many projects the empty query's Recent group lists; with no more
 // projects than that, All lists them alone.
@@ -91,9 +92,11 @@ export function ProjectLauncher({
         heading: t("launcherAll"),
         projects: [...projects].sort((a, b) => a.name.localeCompare(b.name)),
       };
+      // Recent and its threshold leave scratch projects out; All keeps them.
+      const standard = byUse.filter((p) => !isScratch(p));
       const recent =
-        projects.length > RECENT
-          ? byUse.filter((p) => used.has(p.id)).slice(0, RECENT)
+        standard.length > RECENT
+          ? standard.filter((p) => used.has(p.id)).slice(0, RECENT)
           : [];
       return recent.length > 0
         ? [

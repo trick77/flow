@@ -396,15 +396,22 @@ describe("App", () => {
     const gate = new Promise<void>((resolve) => (answer = resolve));
     serve({
       sessions: [summary({})],
-      projects: [project, { ...project, id: "p2", name: "Scratch" }],
+      projects: [
+        project,
+        { ...project, id: "p2", name: "scratch", kind: "scratch" },
+      ],
       calls: [],
       extra: (url, init) => {
         if (url !== "/api/projects" || init?.method !== "POST") return;
-        const { name } = JSON.parse(String(init.body)) as { name: string };
+        const { name, kind } = JSON.parse(String(init.body)) as {
+          name: string;
+          kind?: string;
+        };
+        expect(kind).toBe("scratch");
         posts.push(name);
         return gate.then(
           () =>
-            new Response(JSON.stringify({ ...project, id: "p3", name }), {
+            new Response(JSON.stringify({ ...project, id: "p3", name, kind }), {
               status: 201,
             }),
         );
@@ -424,9 +431,9 @@ describe("App", () => {
     // Again while the first is under way: nothing.
     scratch();
     await act(async () => answer());
-    expect(await screen.findByText(startQuestion("Scratch 2"))).toBeVisible();
+    expect(await screen.findByText(startQuestion("scratch 2"))).toBeVisible();
     expect(screen.queryByText(startQuestion("scener"))).toBeNull();
-    expect(posts).toEqual(["Scratch 2"]);
+    expect(posts).toEqual(["scratch 2"]);
   });
 
   it("lists a scratch project without switching once the owner went elsewhere", async () => {
@@ -442,7 +449,12 @@ describe("App", () => {
           ? gate.then(
               () =>
                 new Response(
-                  JSON.stringify({ ...project, id: "p3", name: "Scratch" }),
+                  JSON.stringify({
+                    ...project,
+                    id: "p3",
+                    name: "scratch",
+                    kind: "scratch",
+                  }),
                   { status: 201 },
                 ),
             )
@@ -461,12 +473,12 @@ describe("App", () => {
     expect(
       await within(
         screen.getByRole("dialog", { name: en.sidebar.launcherLabel }),
-      ).findByTitle("Scratch"),
+      ).findByTitle("scratch"),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { level: 2, name: "Second one" }),
     ).toBeVisible();
-    expect(screen.queryByText(startQuestion("Scratch"))).toBeNull();
+    expect(screen.queryByText(startQuestion("scratch"))).toBeNull();
   });
 
   it("keeps a project picked while a scratch project is made", async () => {
@@ -482,7 +494,12 @@ describe("App", () => {
           ? gate.then(
               () =>
                 new Response(
-                  JSON.stringify({ ...project, id: "p3", name: "Scratch" }),
+                  JSON.stringify({
+                    ...project,
+                    id: "p3",
+                    name: "scratch",
+                    kind: "scratch",
+                  }),
                   { status: 201 },
                 ),
             )
@@ -502,10 +519,10 @@ describe("App", () => {
     expect(
       await within(
         screen.getByRole("dialog", { name: en.sidebar.launcherLabel }),
-      ).findByTitle("Scratch"),
+      ).findByTitle("scratch"),
     ).toBeInTheDocument();
     expect(screen.getByText(startQuestion("ovh-restock"))).toBeVisible();
-    expect(screen.queryByText(startQuestion("Scratch"))).toBeNull();
+    expect(screen.queryByText(startQuestion("scratch"))).toBeNull();
   });
 
   it("says a start runs instead of making a scratch project", async () => {
@@ -521,7 +538,12 @@ describe("App", () => {
         if (url !== "/api/projects" || init?.method !== "POST") return;
         made++;
         return new Response(
-          JSON.stringify({ ...project, id: "p3", name: "Scratch" }),
+          JSON.stringify({
+            ...project,
+            id: "p3",
+            name: "scratch",
+            kind: "scratch",
+          }),
           { status: 201 },
         );
       },
@@ -549,7 +571,7 @@ describe("App", () => {
     await act(async () => open());
     await screen.findByRole("heading", { level: 2, name: "Go" });
     scratch();
-    expect(await screen.findByText(startQuestion("Scratch"))).toBeVisible();
+    expect(await screen.findByText(startQuestion("scratch"))).toBeVisible();
     expect(made).toBe(1);
   });
 

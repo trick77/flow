@@ -230,6 +230,60 @@ describe("ProjectLauncher", () => {
     expect(names()).toEqual(["alpha", "bravo", "charlie", "delta", "echo"]);
   });
 
+  it("leaves a scratch project out of Recent, lists it in All and a query", () => {
+    const scratch = {
+      ...proj("ps", "scratch", at(8)),
+      kind: "scratch" as const,
+    };
+    const withScratch = [...projects, scratch];
+    const usedScratch = new Map([...used, ["ps", Date.parse(at(25))]]);
+    renderLauncher({ projects: withScratch, used: usedScratch });
+    expect(groupNames()).toEqual([en.launcherRecent, en.launcherAll]);
+    const [recent, all] = screen.getAllByRole("group");
+    const inGroup = (g: HTMLElement) =>
+      within(g)
+        .getAllByRole("option")
+        .map((o) => o.querySelector(".t")?.textContent);
+    expect(inGroup(recent)).toEqual([
+      "alpha",
+      "golf",
+      "foxtrot",
+      "echo",
+      "delta",
+    ]);
+    expect(inGroup(all)).toContain("scratch");
+    fireEvent.change(input(), { target: { value: "scra" } });
+    expect(names()).toEqual(["scratch"]);
+  });
+
+  it("counts only standard projects toward Recent's threshold", () => {
+    const scratch = {
+      ...proj("ps", "scratch", at(8)),
+      kind: "scratch" as const,
+    };
+    const usedScratch = new Map([...used, ["ps", Date.parse(at(25))]]);
+    // 5 standard + 1 scratch: no Recent.
+    renderLauncher({
+      projects: [...projects.slice(0, 5), scratch],
+      used: usedScratch,
+    });
+    expect(groupNames()).toEqual([en.launcherAll]);
+    expect(names()).toHaveLength(6);
+    cleanup();
+    // 6 standard + 1 used scratch: Recent without it.
+    renderLauncher({
+      projects: [...projects.slice(0, 6), scratch],
+      used: usedScratch,
+    });
+    expect(groupNames()).toEqual([en.launcherRecent, en.launcherAll]);
+    const [recent] = screen.getAllByRole("group");
+    expect(
+      within(recent)
+        .getAllByRole("option")
+        .map((o) => o.querySelector(".t")?.textContent),
+    ).toEqual(["alpha", "foxtrot", "echo", "delta", "charlie"]);
+  });
+
   it("keeps the active project when a live update reorders Recent", () => {
     const props = {
       projects,

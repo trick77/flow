@@ -649,6 +649,7 @@ function RepoEditor({
     setSending(true);
     setRemoving(null);
     const was = project.repos;
+    const wasKind = project.kind;
     addProjectRepo(project.id, { fullName: r.fullName }).then(
       (p) => {
         setSending(false);
@@ -656,8 +657,8 @@ function RepoEditor({
           kind: "project.updated",
           project: p,
           projectId: p.id,
-          set: ["repos"],
-          was: { repos: was },
+          set: ["repos", "kind"],
+          was: { repos: was, kind: wasKind },
         });
       },
       (err: unknown) => {

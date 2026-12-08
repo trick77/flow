@@ -32,11 +32,13 @@ export type SessionPatch = Partial<
 >;
 
 // The fields of a project the owner's own request sets (updateProject,
-// addProjectRepo, removeProjectRepo).
-export type ProjectField = "name" | "defaultModel" | "color" | "repos";
+// addProjectRepo, removeProjectRepo); adding a repository can also turn a
+// scratch project standard (kind).
+export type ProjectField = "name" | "defaultModel" | "color" | "repos" | "kind";
 
-// sameField: a project field holds the same value in both; repositories are
-// the same when their ids are, in the same order.
+// sameField: a project field holds the same value in both (an absent kind is
+// the same as another absent one); repositories are the same when their ids
+// are, in the same order.
 function sameField(f: ProjectField, a: unknown, b: unknown): boolean {
   if (f !== "repos") return a === b;
   const ids = (v: unknown) =>

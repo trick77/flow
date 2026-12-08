@@ -13,10 +13,10 @@ export const sidebar = {
   launcherOpen_one: "{{n}} open session",
   launcherOpen_other: "{{n}} open sessions",
   // Its last entry; scratchName is the project it makes (numbered once
-  // taken: Scratch 2).
+  // taken: scratch 2).
   launcherScratch: "New scratch project",
   launcherScratchHint: "No repository, an empty folder",
-  scratchName: "Scratch",
+  scratchName: "scratch",
   // The notice in its place while a session start runs.
   scratchWhileStarting: "A session is starting. Try again once it has started.",
   search: "Search sessions",
