@@ -119,9 +119,10 @@ export function Composer({
   shellRunning?: boolean;
   // The session's context window, shown as a ring before the send button.
   context?: ContextUsage;
-  // The session's running background tasks: a chip left of the ring lists
-  // them. turnOpen: a turn of the session is open, turnOrigin who started it
-  // (OpenCode ignores a task's stop during the owner's turn).
+  // The session's running background tasks and the open turn's foreground
+  // subagent calls: a chip left of the ring lists them. turnOpen: a turn of
+  // the session is open, turnOrigin who started it (OpenCode ignores a task's
+  // stop during the owner's turn).
   backgroundTasks?: readonly BackgroundTask[];
   turnOpen?: boolean;
   turnOrigin?: TurnOrigin;

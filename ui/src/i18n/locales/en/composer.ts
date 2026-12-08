@@ -134,7 +134,8 @@ export const composer = {
   authSubscriptionLogin: "Subscription login",
   authApiKey: "API key",
   orchestratedPlans: "An orchestrated session plans first",
-  // Background tasks: the chip in the bar while any runs, and its popover.
+  // Background tasks and foreground subagents: the chip in the bar while any
+  // runs, and its popover.
   // The chip names them by kind: "1 shell · 2 workflows".
   bgShell_one: "{{n}} shell",
   bgShell_other: "{{n}} shells",
@@ -148,9 +149,9 @@ export const composer = {
   bgJob_other: "{{n}} jobs",
   // Between the kinds of the chip: en spaces around the middot.
   bgSeparator: " · ",
-  bgChipLabel: "Background tasks: {{summary}}",
-  bgRunning_one: "{{n}} running in the background",
-  bgRunning_other: "{{n}} running in the background",
+  bgChipLabel: "Running tasks: {{summary}}",
+  bgRunning_one: "{{n}} running",
+  bgRunning_other: "{{n}} running",
   bgStopAll: "Stop all",
   bgStopAllAria: "Stop all background tasks",
   bgStop: "Stop {{name}}",
@@ -165,7 +166,7 @@ export const composer = {
   bgToolUses_other: "· {{n}} tool uses",
   // A shell or Monitor row opens its output in the popover.
   bgShowOutput: "Show output of {{name}}",
-  bgBack: "Back to background tasks",
+  bgBack: "Back to running tasks",
   bgOutputLabel: "Output of {{name}}",
   bgOutputLoading: "Reading output…",
   bgNoOutput: "No output yet",

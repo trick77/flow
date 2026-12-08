@@ -1081,6 +1081,22 @@ button.bg-task-open:focus-visible {
   color: var(--color-muted-2);
   font-size: 0.6875rem;
 }
+/* A list row's label keeps room beside a long agent type. */
+.bg-main > .bg-lbl {
+  display: flex;
+  align-items: baseline;
+}
+.bg-main .bg-kind {
+  flex: 0 0 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bg-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .bg-cmd {
   margin-top: 2px;
   overflow: hidden;

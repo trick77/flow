@@ -49,6 +49,19 @@ const job: BackgroundTask = {
   hasOutput: false,
   provider: "opencode",
 };
+const implementer: BackgroundTask = {
+  taskId: "ag1",
+  rowKey: "r5",
+  kind: "agent",
+  label: "Write the fix",
+  agentType: "implementer",
+  startedAt: "2026-12-07T10:09:00Z",
+  activity: { tool: "Edit" },
+  toolUses: 7,
+  hasOutput: false,
+  provider: "claude",
+  foreground: true,
+};
 
 const catalog: AgentCatalog = {
   providers: [
@@ -78,7 +91,7 @@ const catalog: AgentCatalog = {
   modes: ["plan", "auto"],
 };
 
-const chip = () => screen.getByRole("button", { name: /^Background tasks:/ });
+const chip = () => screen.getByRole("button", { name: /^Running tasks:/ });
 
 function open() {
   fireEvent.click(chip());
@@ -111,7 +124,7 @@ describe("BackgroundChip", () => {
       />,
     );
     const summary = `1 shell${SEP}2 workflows`;
-    expect(chip()).toHaveAccessibleName(`Background tasks: ${summary}`);
+    expect(chip()).toHaveAccessibleName(`Running tasks: ${summary}`);
     // The number alone is for phones (CSS shows one or the other).
     expect(chip().textContent).toBe(`${summary}3`);
     expect(chip()).toHaveAttribute("aria-expanded", "false");
@@ -119,7 +132,8 @@ describe("BackgroundChip", () => {
 
     const pop = open();
     expect(chip()).toHaveAttribute("aria-expanded", "true");
-    expect(pop).toHaveTextContent("3 running in the background");
+    expect(pop).toHaveAccessibleName("3 running");
+    expect(within(pop).getByText("3 running")).toBeInTheDocument();
     const rows = within(pop).getAllByRole("listitem");
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent("ShellDev server for the preview");
@@ -195,6 +209,85 @@ describe("BackgroundChip", () => {
     expect(
       within(pop).queryByRole("button", { name: en.bgStopAllAria }),
     ).toBeNull();
+  });
+
+  it("lists a foreground agent beside a shell, without a stop", async () => {
+    const calls = routeFetch({ [INTERRUPT]: json(204) });
+    render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[shell, implementer]}
+        turnOpen
+        catalog={catalog}
+      />,
+    );
+    expect(chip()).toHaveAccessibleName(`Running tasks: 1 shell${SEP}1 agent`);
+    const pop = open();
+    const row = within(pop).getAllByRole("listitem")[1];
+    expect(row).toHaveTextContent("implementerWrite the fix");
+    expect(row).toHaveTextContent("Edit");
+    expect(row).toHaveTextContent("· 7 tool uses");
+    expect(row).toHaveTextContent("3m 05s");
+    expect(within(row).queryByRole("button")).toBeNull();
+    await act(async () =>
+      fireEvent.click(
+        within(pop).getByRole("button", { name: en.bgStopAllAria }),
+      ),
+    );
+    expect(calls.map((c) => c.body)).toEqual([{ taskId: "sh1" }]);
+  });
+
+  it("names a long agent type in full in its title, beside the label", () => {
+    const agentType = "pr-review-toolkit:silent-failure-hunter";
+    render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[shell, { ...implementer, agentType }]}
+        turnOpen
+        catalog={catalog}
+      />,
+    );
+    const rows = within(open()).getAllByRole("listitem");
+    expect(within(rows[0]).getByText("Shell")).not.toHaveAttribute("title");
+    expect(within(rows[1]).getByTitle(agentType)).toHaveTextContent(agentType);
+    expect(within(rows[1]).getByText("Write the fix")).toBeInTheDocument();
+  });
+
+  it("offers no stop all for foreground agents alone", () => {
+    render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[implementer]}
+        turnOpen
+        catalog={catalog}
+      />,
+    );
+    expect(within(open()).queryByRole("button")).toBeNull();
+  });
+
+  it("keeps the row and offers a stop once the agent runs in the background", () => {
+    const { rerender } = render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[implementer]}
+        turnOpen
+        catalog={catalog}
+      />,
+    );
+    const row = within(open()).getByRole("listitem");
+    expect(within(row).queryByRole("button")).toBeNull();
+    rerender(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={[{ ...implementer, foreground: undefined }]}
+        turnOpen
+        catalog={catalog}
+      />,
+    );
+    expect(screen.getByRole("listitem")).toBe(row);
+    expect(
+      within(row).getByRole("button", { name: "Stop Write the fix" }),
+    ).toBeInTheDocument();
   });
 
   it("shows a failed stop and lets it be tried again", async () => {
@@ -512,7 +605,7 @@ describe("BackgroundChip", () => {
     rerender(<BackgroundChip sessionId="s1" tasks={[]} turnOpen={false} />);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /^Background tasks:/ }),
+      screen.queryByRole("button", { name: /^Running tasks:/ }),
     ).toBeNull();
   });
 });

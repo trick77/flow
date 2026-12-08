@@ -1062,7 +1062,7 @@ describe("App", () => {
     const late = "1 task runs in the background";
     expect(screen.getByText(late)).toBeVisible();
     expect(
-      screen.getByRole("button", { name: /^Background tasks:/ }),
+      screen.getByRole("button", { name: /^Running tasks:/ }),
     ).toBeInTheDocument();
     // The agent process went with the sandbox; no event says so.
     act(() => {
@@ -1073,7 +1073,7 @@ describe("App", () => {
     });
     expect(screen.queryByText(late)).toBeNull();
     expect(
-      screen.queryByRole("button", { name: /^Background tasks:/ }),
+      screen.queryByRole("button", { name: /^Running tasks:/ }),
     ).toBeNull();
     fireEvent.click(
       within(screen.getByTestId("turn:t1")).getByRole("button", {
@@ -1082,6 +1082,71 @@ describe("App", () => {
     );
     expect(screen.getByTestId("task:w:2")).toHaveTextContent(
       en.timeline.taskStatus.stopped,
+    );
+  });
+
+  it.each([
+    [
+      "its turn ends",
+      (es: FakeEventSource) =>
+        es.emit(
+          "flow",
+          mk(
+            "turn.ended",
+            { outcome: "completed", durationMs: 5 },
+            { seq: 4, turn: "t1" },
+          ),
+        ),
+    ],
+    [
+      "the sandbox goes down",
+      () =>
+        FakeEventSource.forUrl("/api/events")[0].emit("app", {
+          kind: "sandbox.updated",
+          sandbox: { state: "stopped" },
+        }),
+    ],
+  ])("lists a foreground subagent in the chip until %s", async (_, end) => {
+    serve({
+      sessions: [summary({ status: "working" })],
+      projects: [project],
+      calls: [],
+    });
+    render(<App EventSource={FakeEventSource} />);
+    const es = await doneStream();
+    act(() => {
+      es.open();
+      [
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t1" }),
+        mk(
+          "tool.started",
+          {
+            toolId: "ag",
+            name: "Agent",
+            kind: "subagent",
+            agentType: "implementer",
+            description: "write the fix",
+          },
+          { seq: 2, turn: "t1" },
+        ),
+        mk(
+          "task.started",
+          {
+            taskId: "k",
+            kind: "agent",
+            title: "write the fix",
+            background: false,
+            output: false,
+          },
+          { seq: 3, turn: "t1", parentTool: "ag" },
+        ),
+      ].forEach((e) => es.emit("flow", e));
+    });
+    const name = /^Running tasks: 1 agent/;
+    await screen.findByRole("button", { name });
+    act(() => end(es));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name })).toBeNull(),
     );
   });
 

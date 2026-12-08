@@ -126,12 +126,14 @@ function useStops(sessionId: string, tasks: readonly BackgroundTask[]) {
   return { stopping, error, stop };
 }
 
-// BackgroundChip names the session's running background tasks in the
-// composer's bar ("1 shell · 2 workflows"; on a phone the number alone) and
-// opens their list above the composer: each task's kind, label, command,
-// latest activity, how long it runs and its stop. A shell's or a Monitor's
-// row opens its output in the same popover. Nothing shows while none runs;
-// the popover closes when the last one ends, unless its output is open.
+// BackgroundChip names the session's running background tasks and the open
+// turn's foreground subagent calls in the composer's bar ("1 shell ·
+// 2 workflows"; on a phone the number alone) and opens their list above the
+// composer: each task's kind (a subagent's type), label, command, latest
+// activity, how long it runs and its stop. A foreground subagent has no stop
+// of its own: it ends with its call or its turn. A shell's or a Monitor's row
+// opens its output in the same popover. Nothing shows while none runs; the
+// popover closes when the last one ends, unless its output is open.
 export function BackgroundChip({
   sessionId,
   tasks,
@@ -192,8 +194,10 @@ export function BackgroundChip({
     .filter((s) => s !== undefined)
     .join(t("bgSeparator"));
 
-  // A task the agent offers no stop for is left out, stop all included.
+  // A foreground subagent and a task the agent offers no stop for are left
+  // out, stop all included.
   const canStop = (task: BackgroundTask) =>
+    task.foreground !== true &&
     task.noStop !== true &&
     stoppable(catalog, task, provider, turnOpen, turnOrigin);
   const stopAll = tasks.filter(
@@ -332,6 +336,7 @@ function TaskList({
       {tasks.map((task) => {
         const start =
           task.startedAt !== undefined ? Date.parse(task.startedAt) : NaN;
+        const agentType = task.kind === "agent" ? task.agentType : undefined;
         const body = (
           <>
             <span className="bg-k" aria-hidden="true">
@@ -339,8 +344,10 @@ function TaskList({
             </span>
             <span className="bg-main">
               <span className="bg-lbl" title={task.label}>
-                <span className="bg-kind">{kindName(task.kind)}</span>
-                {task.label}
+                <span className="bg-kind" title={agentType}>
+                  {agentType ?? kindName(task.kind)}
+                </span>
+                <span className="bg-name">{task.label}</span>
               </span>
               {task.command !== undefined && (
                 <span className="bg-cmd" title={task.command}>
