@@ -2985,7 +2985,7 @@ describe("how a passed-through message shows", () => {
   const text = (t: string) => ({ type: "text", text: t });
   const MARKER = "[Request interrupted by user]";
   const hidden = [["provider.passthrough", "hidden"]];
-  const row = [["provider.passthrough", undefined]];
+  const row = [["provider.passthrough", "row"]];
 
   it("hides a queued command's lifecycle", () => {
     for (const state of ["started", "completed"]) {
@@ -3001,6 +3001,8 @@ describe("how a passed-through message shows", () => {
     expect(limit("allowed")).toEqual(hidden);
     expect(limit("allowed_warning")).toEqual([["notice", undefined]]);
     expect(limit("rejected")).toEqual([["notice", undefined]]);
+    // A status Flow does not know.
+    expect(limit("brand_new")).toEqual(row);
   });
 
   it("hides a user message that is only the interrupt marker", () => {

@@ -379,10 +379,11 @@ export interface ProviderPassthrough {
 
 /**
  * How readers show a pass-through: hidden = no row, thinking = the agent thinks right now, one
- * indicator instead of a row per message. Absent = the plain row.
+ * indicator instead of a row per message, row = the plain row. Absent = the adapter does not say (a
+ * log from before the field, or an adapter that never sets it): the reader decides.
  */
-export type PassthroughDisplay = "hidden" | "thinking";
-export const PASSTHROUGH_DISPLAY_VALUES: readonly PassthroughDisplay[] = ["hidden", "thinking"];
+export type PassthroughDisplay = "hidden" | "thinking" | "row";
+export const PASSTHROUGH_DISPLAY_VALUES: readonly PassthroughDisplay[] = ["hidden", "thinking", "row"];
 
 /** A complete assistant text block, Markdown. */
 export interface AssistantText {

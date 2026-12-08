@@ -415,11 +415,11 @@ func TestEffortOfTheModel(t *testing.T) {
 // An effort is checked against the model the same update names; a change of the model alone sends the model
 // only, whatever effort the row holds: the row lags the log, so the adapter resets an effort the new model lacks.
 func TestUpdate_modelChangeAndEffort(t *testing.T) {
-	setOpencodeModels(t, []apitypes.ModelInfo{
-		{ID: "x/a", Efforts: []apitypes.Effort{"high", "max"}},
-		{ID: "x/b", Efforts: []apitypes.Effort{"low", "high"}},
-		{ID: "x/none"},
-	})
+	table := withOpencodeModels(
+		apitypes.ModelInfo{ID: "x/a", Efforts: []apitypes.Effort{"high", "max"}},
+		apitypes.ModelInfo{ID: "x/b", Efforts: []apitypes.Effort{"low", "high"}},
+		apitypes.ModelInfo{ID: "x/none"},
+	)
 	for _, tc := range []struct {
 		effort, body string
 		want         event.SessionSettings
@@ -431,6 +431,7 @@ func TestUpdate_modelChangeAndEffort(t *testing.T) {
 		{"max", `{"model":"x/b","effort":"low"}`, event.SessionSettings{Model: "x/b", Effort: "low"}},
 	} {
 		r := newRig(t)
+		r.svc.providerTable = table
 		id := createAt(t, r, "x/a", tc.effort, tc.effort)
 		if w := patch(t, r, id, tc.body); w.Code != http.StatusOK {
 			t.Errorf("%s at %s: %d %s", tc.body, tc.effort, w.Code, w.Body)
@@ -440,6 +441,7 @@ func TestUpdate_modelChangeAndEffort(t *testing.T) {
 		}
 	}
 	r := newRig(t)
+	r.svc.providerTable = table
 	id := createAt(t, r, "x/a", "max", "max")
 	if w := patch(t, r, id, `{"model":"x/b","effort":"max"}`); w.Code != http.StatusBadRequest ||
 		!strings.Contains(w.Body.String(), `"field":"effort"`) {

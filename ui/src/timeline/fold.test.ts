@@ -1084,6 +1084,40 @@ describe("provider messages the timeline does not show", () => {
       expect(rows(g).map((r) => r.key)).toEqual(["raw:3"]);
     });
 
+    it("shows a row for a message marked so, whatever its name", () => {
+      const names = ["command_lifecycle", THINKING, "rate_limit_event"];
+      const f = foldRaw([
+        started,
+        ...names.map((name, i) =>
+          mk(
+            "provider.passthrough",
+            { provider: "claude", name, raw: {}, display: "row" },
+            { seq: i + 2, turn: t },
+          ),
+        ),
+      ]);
+      expect(f.thinking).toBeUndefined();
+      expect(rows(f).map((r) => r.key)).toEqual(["raw:2", "raw:3", "raw:4"]);
+    });
+
+    // The sidecar's task messages carry the field too, and stay tasks.
+    it("keeps a task message marked as a row on its task's row", () => {
+      const f = foldRaw([
+        started,
+        mk(
+          "provider.passthrough",
+          {
+            provider: "claude",
+            name: TASK_STARTED,
+            raw: { type: "system", task_id: "k", skip_transcript: true },
+            display: "row",
+          },
+          { seq: 2, turn: t },
+        ),
+      ]);
+      expect(rows(f)).toEqual([]);
+    });
+
     it("goes by the field before the name; a value it does not know is a row", () => {
       const over = (name: string, display: string, seq: number) =>
         mk(

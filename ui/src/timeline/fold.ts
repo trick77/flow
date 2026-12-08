@@ -533,8 +533,8 @@ const HIDDEN_PASSTHROUGH = new Set(["command_lifecycle", "rate_limit_event"]);
 // THINKING_TOKENS is Claude's live thinking estimate.
 export const THINKING_TOKENS = "system/thinking_tokens";
 
-// legacyDisplay is the display of a pass-through in a log written before the
-// field: by Claude's message names.
+// legacyDisplay is the display of a pass-through without the field, by
+// Claude's message names. Frozen: today's sidecar sets display on every one.
 function legacyDisplay(d: ProviderPassthrough): PassthroughDisplay | undefined {
   if (d.provider !== "claude") return undefined;
   if (d.name === THINKING_TOKENS) return "thinking";
@@ -1702,6 +1702,7 @@ function createFolder(): Folder {
       }
       case "provider.passthrough": {
         const d = e.data;
+        // "row" and a value not known here go on to the rows below.
         const display = d.display ?? legacyDisplay(d);
         if (display === "thinking") {
           thinking = { turn: e.turn };

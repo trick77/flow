@@ -3323,6 +3323,31 @@ describe("stdio loop against a stand-in SDK", () => {
     await h.close();
   });
 
+  it("a message the mapping cannot handle gets its row, whatever its name", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        // No rate_limit_info.
+        ctx.emit({ ...base, type: "rate_limit_event" });
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "go", origin: "user" });
+    expect((await h.kind("notice")).data).toMatchObject({
+      code: "sidecar_translate_failed",
+      params: { name: "rate_limit_event" },
+    });
+    expect((await h.kind("provider.passthrough")).data).toMatchObject({
+      name: "rate_limit_event",
+      display: "row",
+    });
+    await h.kind("turn.ended");
+    await h.close();
+  });
+
   it("review 14: Flow's DISABLE_AUTOUPDATER and channel switches win over both environments", async () => {
     const sdk = fakeSDK([
       async (ctx) => {

@@ -93,8 +93,10 @@ name instead is listed under "Pass-through".
   `hidden` gets no row: Claude's `command_lifecycle`, `rate_limit_event` (a passing check; refusals and warnings are
   notices) and the user message that is only the interrupt marker (`[Request interrupted by user…]`). `thinking`,
   Claude's `system/thinking_tokens`, becomes one "Thinking" indicator, on its own, while it is the running turn's
-  latest activity. Seen as rows in a real session they were noise, one per message. In logs written before `display`
-  the UI's fold tells them by provider and message name.
+  latest activity. Seen as rows in a real session they were noise, one per message. The sidecar
+  sets `display` on every pass-through, `row` on all others (a message its mapping failed on included, whatever its
+  name; task messages are read as below all the same); OpenCode's adapter never sets it. Without it, as in logs written
+  before the field, the UI's fold tells Claude's by message name.
 - The fold also reads older logs' tasks by provider and message name. Logs written before the typed `task.*` kinds
   (Background tasks, below) hold Claude's task messages (`system/task_started`, `task_updated`, `task_progress`,
   `task_notification`, `parentTool` their `tool_use_id`) and OpenCode's job reports (provider `opencode`, names the

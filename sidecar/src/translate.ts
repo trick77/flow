@@ -152,41 +152,42 @@ function interruptMarker(raw: unknown): boolean {
   );
 }
 
-// passthroughDisplay says how a passed-through message shows when not as the
-// generic row: no row for the CLI's bookkeeping (a queued command's
-// lifecycle, a rate limit check that passed: a refusal or a warning is a
-// notice and never gets here; the interrupt marker), the thinking indicator
-// for the live thinking estimate. Nothing unknown is hidden.
-function passthroughDisplay(
-  name: string,
-  raw: unknown,
-): PassthroughDisplay | undefined {
+// passthroughDisplay says how a passed-through message shows: no row for the
+// CLI's bookkeeping (a queued command's lifecycle, a rate limit check that
+// passed, the interrupt marker), the thinking indicator for the live thinking
+// estimate, the generic row for everything else. Nothing unknown is hidden.
+function passthroughDisplay(name: string, raw: unknown): PassthroughDisplay {
   switch (name) {
     case "command_lifecycle":
-    case "rate_limit_event":
       return "hidden";
+    case "rate_limit_event":
+      return obj(obj(raw)?.rate_limit_info)?.status === "allowed"
+        ? "hidden"
+        : "row";
     case "user":
-      return interruptMarker(raw) ? "hidden" : undefined;
+      return interruptMarker(raw) ? "hidden" : "row";
     case "system/thinking_tokens":
       return "thinking";
   }
-  return undefined;
+  return "row";
 }
 
+// passthrough always sets display (passthroughDisplay's, or the one given):
+// to the UI an absent one means a log from before the field.
 export function passthrough(
   name: string,
   raw: unknown,
   parentTool?: string | null,
+  display?: PassthroughDisplay,
 ): EventDraft {
   const c = capJSON(raw);
   const data: EventPayloads[typeof PASSTHROUGH] = {
     provider: "claude",
     name,
     raw: c.value,
+    display: display ?? passthroughDisplay(name, c.value),
   };
   if (c.truncated) data.rawTruncated = true;
-  const display = passthroughDisplay(name, c.value);
-  if (display !== undefined) data.display = display;
   return draft(PASSTHROUGH, data, parentTool);
 }
 

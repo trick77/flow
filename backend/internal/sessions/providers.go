@@ -27,9 +27,12 @@ type providerSpec struct {
 	SyncsConfig bool
 }
 
+// providerTable describes the providers. Never written once in use: every goroutine reads it without a lock.
+type providerTable map[apitypes.Provider]providerSpec
+
 // providerSpecs are the providers. A new provider or model is entered here; the catalog lists the providers in the
 // contract's order.
-var providerSpecs = map[apitypes.Provider]providerSpec{
+var providerSpecs = providerTable{
 	apitypes.ProviderClaude: {
 		Models: []apitypes.ModelInfo{
 			{ID: "claude-fable-5-2", Label: "Fable 5.2"},
@@ -110,13 +113,21 @@ func (s providerSpec) model(id string) (m apitypes.ModelInfo, ok bool) {
 	return s.Models[i], true
 }
 
+// providers is the table the service goes by; a nil service (an API that only serves the catalog) has the package's.
+func (s *Service) providers() providerTable {
+	if s == nil || s.providerTable == nil {
+		return providerSpecs
+	}
+	return s.providerTable
+}
+
 // defaultModel is the catalog's default model of a provider ("" for one the catalog does not list).
-func defaultModel(p apitypes.Provider) string { return providerSpecs[p].DefaultModel }
+func (t providerTable) defaultModel(p apitypes.Provider) string { return t[p].DefaultModel }
 
 // modelEfforts are the efforts a model takes: those its catalog entry names, else its provider's (a model the catalog
 // does not list included).
-func modelEfforts(p apitypes.Provider, model string) []apitypes.Effort {
-	spec := providerSpecs[p]
+func (t providerTable) modelEfforts(p apitypes.Provider, model string) []apitypes.Effort {
+	spec := t[p]
 	if m, _ := spec.model(model); len(m.Efforts) > 0 {
 		return m.Efforts
 	}

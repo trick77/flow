@@ -376,7 +376,8 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	} else if !errors.Is(err, ErrNotFound) {
 		return flowdproto.ChildInfo{}, err
 	}
-	inWorktree := implementsInSessions(caller)
+	table := s.providers()
+	inWorktree := table.implementsInSessions(caller)
 	if inWorktree {
 		// An archive of the caller may have held the lock (archive): nothing may start in worktrees it removed.
 		var err error
@@ -409,8 +410,12 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	}
 	create := apitypes.SessionCreate{ProjectID: caller.ProjectID, Mode: apitypes.PermissionMode(mode), Title: in.Title,
 		Message: &apitypes.MessageCreate{ClientID: reqID, Text: in.Prompt}}
-	comp, orchestrates := rowComposition(caller)
-	_, composed := compositionByID(in.Model)
+	comp, orchestrates := table.rowComposition(caller)
+	impl, known := table.implementer(comp)
+	if orchestrates && !known {
+		return flowdproto.ChildInfo{}, fmt.Errorf("composition %q has no leading provider", comp.ID)
+	}
+	_, composed := table.compositionByID(in.Model)
 	switch {
 	case inWorktree:
 		if in.Provider != "" || in.Model != "" || len(in.Repos) > 0 {
@@ -423,13 +428,13 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		if mode == event.PermissionModePlan {
 			return flowdproto.ChildInfo{}, refuse("an implementer cannot write in plan")
 		}
-		create.Provider, create.Model, create.Effort = implementer(comp)
+		create.Provider, create.Model, create.Effort = impl.Provider, impl.Model, impl.Effort
 	case orchestrates:
 		if in.Provider != "" || in.Model != "" {
 			return flowdproto.ChildInfo{}, refuse("leave provider and model out: a session started here runs on " +
 				"the implementer's model")
 		}
-		create.Provider, create.Model, create.Effort = implementer(comp)
+		create.Provider, create.Model, create.Effort = impl.Provider, impl.Model, impl.Effort
 		create.ClaudeAuth = apitypes.ClaudeAuth(caller.ClaudeAuth)
 	case composed:
 		return flowdproto.ChildInfo{}, refuse("a started session cannot orchestrate")
@@ -440,7 +445,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 			create.Effort = apitypes.Effort(rowEffort(caller))
 			create.ClaudeAuth = apitypes.ClaudeAuth(caller.ClaudeAuth)
 		} else {
-			create.Model = cmp.Or(in.Model, defaultModel(create.Provider))
+			create.Model = cmp.Or(in.Model, table.defaultModel(create.Provider))
 		}
 	}
 	if !inWorktree {

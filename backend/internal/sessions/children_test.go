@@ -285,14 +285,15 @@ func TestChildCreate_orchestrator(t *testing.T) {
 	r, par := childRig(t, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","claudeAuth":"api_key",
 		"model":"orchestrated","mode":"auto","title":"lead"}`)
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
-	comp, _ := compositionByID(apitypes.Orchestrated)
-	p, m, e := implementer(comp)
-	if child.Role != "standard" || child.Provider != string(p) || child.Model != m || child.Effort != string(e) ||
-		child.ClaudeAuth != "api_key" || child.Mode != "plan" {
+	comp, _ := providerSpecs.compositionByID(apitypes.Orchestrated)
+	impl, ok := providerSpecs.implementer(comp)
+	if child.Role != "standard" || child.Provider != string(impl.Provider) || child.Model != impl.Model ||
+		child.Effort != string(impl.Effort) || child.ClaudeAuth != "api_key" || child.Mode != "plan" {
 		t.Errorf("child %+v", child)
 	}
-	if m != "claude-opus-5-5" || e != apitypes.EffortMedium {
-		t.Errorf("implementer %s %s %s", p, m, e)
+	if !ok || impl.Provider != apitypes.ProviderClaude || impl.Model != "claude-opus-5-5" ||
+		impl.Effort != apitypes.EffortMedium {
+		t.Errorf("implementer %+v, %v", impl, ok)
 	}
 	refused(t, ask(t, r, "c2", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
 		Provider: event.ProviderClaude}), apitypes.ErrorCodeInvalidRequest)
@@ -318,7 +319,7 @@ func TestChildCreate_providerAndModel(t *testing.T) {
 	r, par := childRig(t, parentAuto)
 	other := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p",
 		Provider: event.ProviderOpencode})
-	if other.Provider != "opencode" || other.Model != defaultModel(apitypes.ProviderOpencode) || other.Model == "" ||
+	if other.Provider != "opencode" || other.Model != providerSpecs.defaultModel(apitypes.ProviderOpencode) || other.Model == "" ||
 		other.ClaudeAuth != "" || other.Effort != "default" {
 		t.Errorf("other provider %+v", other)
 	}
@@ -331,7 +332,7 @@ func TestChildCreate_providerAndModel(t *testing.T) {
 	if picked.Model != "claude-haiku-5-5" || picked.Effort != "high" {
 		t.Errorf("picked model %+v", picked)
 	}
-	if defaultModel(apitypes.ProviderClaude) != "claude-opus-5-5" {
+	if providerSpecs.defaultModel(apitypes.ProviderClaude) != "claude-opus-5-5" {
 		t.Error("claude default model")
 	}
 }

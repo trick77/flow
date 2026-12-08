@@ -137,6 +137,8 @@ type Service struct {
 	RecordWait func(ctx context.Context, w metering.Wait) error
 	// childWaitTick and reportTick override the consts of the same names (tests); 0: the const.
 	childWaitTick, reportTick time.Duration
+	// providerTable overrides providerSpecs (tests), set before the service is used; nil: providerSpecs.
+	providerTable providerTable
 
 	// settling holds RunSettle started by GoSettle (WaitSettle waits for it).
 	settling sync.WaitGroup
@@ -373,11 +375,11 @@ type parentLink struct {
 // first message names the parent as its origin.
 func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent *parentLink) (apitypes.Session, error) {
 	// A started session never orchestrates: one level deep.
-	lead, comp, composed := ledComposition(in.Model)
+	lead, comp, composed := s.providers().ledComposition(in.Model)
 	if parent != nil && composed {
 		return apitypes.Session{}, apitypes.Invalid("model")
 	}
-	if _, ok := providerSpecs[in.Provider]; !ok {
+	if _, ok := s.providers()[in.Provider]; !ok {
 		return apitypes.Session{}, apitypes.Invalid("provider")
 	}
 	if !slices.Contains(event.PermissionModeValues, event.PermissionMode(in.Mode)) {
@@ -412,7 +414,7 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 	}
 	// An effort the model does not take is dropped and the session gets the default: one remembered from another agent,
 	// or a caller's inherited by a child on another model, must not fail a start.
-	if effort == "" || !takesEffort(in.Provider, model, effort) {
+	if effort == "" || !s.providers().takesEffort(in.Provider, model, effort) {
 		effort = string(event.EffortDefault)
 	}
 	title := ""
@@ -1415,9 +1417,9 @@ func validEffort(e string) bool {
 
 // takesEffort reports whether a session on the model can run at the effort: default (or none) always, another one
 // when the catalog offers it for the model (modelEfforts).
-func takesEffort(p apitypes.Provider, model string, effort string) bool {
+func (t providerTable) takesEffort(p apitypes.Provider, model string, effort string) bool {
 	return effort == "" || effort == string(event.EffortDefault) ||
-		slices.Contains(modelEfforts(p, model), apitypes.Effort(effort))
+		slices.Contains(t.modelEfforts(p, model), apitypes.Effort(effort))
 }
 
 // rowEffort is the row's effort, default for a row that holds none (a test or a store without the column).
@@ -1478,8 +1480,8 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	// it and the follower would mirror it into the row. On an orchestrator session the id of the composition it runs is
 	// no change; any other, and any on another session, asks for what a running session cannot take (conflict).
 	model := in.Model
-	if _, ok := compositionByID(model); ok {
-		if own, _ := rowComposition(se); own.ID != model {
+	if _, ok := s.providers().compositionByID(model); ok {
+		if own, _ := s.providers().rowComposition(se); own.ID != model {
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "model"}
 		}
 		model = ""
@@ -1491,7 +1493,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	// run at, so it is refused as invalid rather than silently dropped.
 	effort := string(in.Effort)
 	if effort != "" && (!validEffort(effort) ||
-		!takesEffort(apitypes.Provider(se.Provider), cmp.Or(model, se.Model), effort)) {
+		!s.providers().takesEffort(apitypes.Provider(se.Provider), cmp.Or(model, se.Model), effort)) {
 		return apitypes.Session{}, apitypes.Invalid("effort")
 	}
 	mode := event.PermissionMode(in.Mode)
@@ -1641,7 +1643,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	if se.WorksIn != nil {
 		spec.WorkIn = *se.WorksIn
 	}
-	if comp, ok := rowComposition(se); ok {
+	if comp, ok := s.providers().rowComposition(se); ok {
 		spec.Role, spec.Composition = se.Role, comp.ID
 		for _, a := range comp.Subagents {
 			if a.Session {
@@ -2028,7 +2030,7 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 		return err
 	}
 	var workers []Session
-	if implementsInSessions(se) { // fixed at creation: read before the lock
+	if s.providers().implementsInSessions(se) { // fixed at creation: read before the lock
 		defer s.Lock("children-" + id)()
 		if workers, err = s.worksIn(ctx, id); err != nil {
 			return err
@@ -2856,7 +2858,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 	passCtx, endPass := context.WithCancel(ctx)
 	defer endPass()
 	inPlan := func() {
-		if mode == string(event.PermissionModePlan) && implementsInSessions(se) {
+		if mode == string(event.PermissionModePlan) && s.providers().implementsInSessions(se) {
 			s.planning.Go(func() { s.keepWorkersStopped(ctx, passCtx, se.ID) })
 		}
 	}
