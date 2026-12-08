@@ -374,6 +374,61 @@ describe("Sidebar", () => {
     expect(within(idle).queryByRole("button", { name: /Show/ })).toBeNull();
   });
 
+  it("leaves idle scratch projects out of the idle list", () => {
+    renderSidebar({
+      sessions: [],
+      grouping: "project",
+      projects: [
+        proj("pa", "alpha"),
+        { ...proj("ps", "scratch"), kind: "scratch" },
+      ],
+    });
+    const idle = screen.getByRole("region", { name: en.noSessionsYet });
+    const shown = within(idle)
+      .getAllByRole("listitem")
+      .map((li) => li.querySelector(".nm")?.textContent);
+    expect(shown).toEqual(["alpha"]);
+    expect(idle.querySelector(".sb-section-h .n")).toHaveTextContent("1");
+    expect(screen.queryByText("scratch")).not.toBeInTheDocument();
+  });
+
+  it("keeps the head of a scratch project with an open session", () => {
+    renderSidebar({
+      sessions: [s({ id: "x", projectId: "ps", title: "Try it" })],
+      grouping: "project",
+      projects: [{ ...proj("ps", "scratch"), kind: "scratch" }],
+    });
+    const h = head("scratch");
+    expect(
+      within(h).getByRole("button", { name: "New session in scratch" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "scratch" })).getByRole(
+        "button",
+        { name: /Try it/ },
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: en.noSessionsYet }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says empty when the only projects are idle scratch projects", () => {
+    renderSidebar({
+      sessions: [],
+      grouping: "project",
+      projects: [
+        { ...proj("ps", "scratch"), kind: "scratch" },
+        { ...proj("pt", "scratch 2"), kind: "scratch" },
+      ],
+    });
+    expect(screen.getByText(en.empty)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: en.noSessionsYet }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("scratch")).not.toBeInTheDocument();
+  });
+
   it("keeps the + out of the heading, the project out of its rows", () => {
     renderSidebar({ grouping: "project" });
     const alpha = screen.getByRole("region", { name: "alpha" });

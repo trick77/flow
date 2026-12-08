@@ -47,6 +47,7 @@ import {
 } from "./group";
 import { RelativeTime } from "./RelativeTime";
 import { ProjectLauncher } from "./ProjectLauncher";
+import { isScratch } from "./scratch";
 import { SearchPalette } from "./SearchPalette";
 import { isSearchShortcut, shortcutKey } from "./shortcut";
 import { showsTime, statusClass, statusKey } from "./status";
@@ -1385,8 +1386,18 @@ export function Sidebar({
   const sectionList = () => {
     if (grouping === "project") {
       const layout = layoutByProject(sessions, projects);
+      // Idle: no session that is not set aside. A project whose open
+      // sessions are all pinned keeps its head (no rows under it); a scratch
+      // project is not listed here.
+      const idle = byLastUse(
+        layout.projects.flatMap((g) =>
+          g.project && g.open === 0 && !isScratch(g.project) ? [g.project] : [],
+        ),
+        used,
+      );
       if (
-        layout.projects.length === 0 &&
+        idle.length === 0 &&
+        layout.projects.every((g) => g.open === 0) &&
         layout.pinned.length === 0 &&
         layout.settled.length === 0
       )
@@ -1394,14 +1405,6 @@ export function Sidebar({
           noProjects ??
           (error ? null : <p className="sb-empty">{t("empty")}</p>)
         );
-      // Idle: no session that is not set aside. A project whose open
-      // sessions are all pinned keeps its head (no rows under it).
-      const idle = byLastUse(
-        layout.projects.flatMap((g) =>
-          g.project && g.open === 0 ? [g.project] : [],
-        ),
-        used,
-      );
       const idleOpen = !folds.isFolded("idle");
       const idleExpanded = more.idle === true;
       return (

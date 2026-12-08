@@ -339,4 +339,33 @@ describe("applyAnswer repos", () => {
       }),
     ).toBe(lists);
   });
+
+  it("takes the kind an added repository sets, unless the stream changed it", () => {
+    const scratch: Project = { ...p(["a"]), kind: "scratch" };
+    const answer = {
+      kind: "project.updated" as const,
+      projectId: "p1",
+      project: { ...p(["a", "b"]), kind: "standard" as const },
+      set: ["repos", "kind"] as const,
+      was: { repos: scratch.repos, kind: "scratch" as const },
+    };
+    const added = applyAnswer({ sessions: [], projects: [scratch] }, answer);
+    expect(added.projects).toEqual([{ ...p(["a", "b"]), kind: "standard" }]);
+    // The list's kind is no longer the one the request was sent with (the
+    // stream got there first): the answer's kind is not taken over it.
+    const streamed: Project = { ...p(["a", "b"]), kind: "scratch" };
+    const lists = { sessions: [], projects: [streamed] };
+    expect(
+      applyAnswer(lists, {
+        ...answer,
+        was: { repos: streamed.repos, kind: "standard" },
+      }),
+    ).toBe(lists);
+    // Neither the list nor the request knew a kind: the same, so taken.
+    const unknown = applyAnswer(
+      { sessions: [], projects: [p(["a"])] },
+      { ...answer, was: { repos: scratch.repos, kind: undefined } },
+    );
+    expect(unknown.projects[0].kind).toBe("standard");
+  });
 });

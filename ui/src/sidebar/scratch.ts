@@ -27,6 +27,10 @@ export function scratchName(
   return numbered(base, scratchNumber(projects, base, from));
 }
 
+// isScratch tells a scratch project; an absent kind reads as standard.
+export const isScratch = (p: Pick<Project, "kind">): boolean =>
+  p.kind === "scratch";
+
 // createScratch makes an empty project under the first free scratch name; a
 // name taken meanwhile (conflict on name) moves on to the next number, at
 // most five tries, then the error is thrown.
@@ -38,7 +42,11 @@ export async function createScratch(
   for (let tries = 1; ; tries++) {
     const n = scratchNumber(projects, base, from);
     try {
-      return await createProject({ name: numbered(base, n), repos: [] });
+      return await createProject({
+        name: numbered(base, n),
+        repos: [],
+        kind: "scratch",
+      });
     } catch (err) {
       const taken =
         err instanceof ApiError &&

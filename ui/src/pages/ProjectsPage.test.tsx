@@ -370,8 +370,8 @@ describe("ProjectsPage", () => {
           kind: "project.updated",
           project: added,
           projectId: "p1",
-          set: ["repos"],
-          was: { repos: project().repos },
+          set: ["repos", "kind"],
+          was: { repos: project().repos, kind: project().kind },
         },
       ]);
       fireEvent.click(within(ed).getByRole("button", { name: en.reposDone }));
