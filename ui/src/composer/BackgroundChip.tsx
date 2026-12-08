@@ -158,6 +158,8 @@ export function BackgroundChip({
   const chip = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  // The header's stop holds focus. Its unmount fires no blur: still set then.
+  const stopAllFocused = useRef(false);
   // The task whose output shows, as last listed.
   const [detail, setDetail] = useState<BackgroundTask | null>(null);
   // The row to focus once the list is back.
@@ -181,6 +183,25 @@ export function BackgroundChip({
       ?.focus();
   }, [returnTo, detailId]);
 
+  // A foreground subagent and a task the agent offers no stop for have none.
+  // The header's stop shows only while it stops every listed task.
+  const canStop = (task: BackgroundTask) =>
+    task.foreground !== true &&
+    task.noStop !== true &&
+    stoppable(catalog, task, provider, turnOpen, turnOrigin);
+  const allStoppable = tasks.length > 0 && tasks.every(canStop);
+
+  // The header's stop went while it held focus: the chip takes it, so Escape
+  // still closes the popover.
+  useEffect(() => {
+    if (open && allStoppable) return;
+    const hadFocus = stopAllFocused.current;
+    stopAllFocused.current = false;
+    if (!open || !hadFocus) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) chip.current?.focus();
+  }, [open, allStoppable]);
+
   const n = tasks.length;
   if (n === 0 && !(open && detail !== null)) return null;
 
@@ -194,17 +215,9 @@ export function BackgroundChip({
     .filter((s) => s !== undefined)
     .join(t("bgSeparator"));
 
-  // A foreground subagent and a task the agent offers no stop for are left
-  // out, stop all included.
-  const canStop = (task: BackgroundTask) =>
-    task.foreground !== true &&
-    task.noStop !== true &&
-    stoppable(catalog, task, provider, turnOpen, turnOrigin);
   const stopAll = tasks.filter(
     (task) => canStop(task) && !stops.stopping.has(task.taskId),
   );
-  const anyStoppable = tasks.some(canStop);
-  const anyForeground = tasks.some((task) => task.foreground === true);
 
   const close = () => {
     setOpen(false);
@@ -278,19 +291,23 @@ export function BackgroundChip({
               <div className="bg-pop-h">
                 <span>{t("bgRunning", { count: n, n: formatNumber(n) })}</span>
                 <span className="grow" />
-                {anyStoppable && (
+                {allStoppable && (
                   <button
                     className="bg-stop-all"
                     type="button"
-                    aria-label={t(
-                      anyForeground ? "bgStopBackgroundAria" : "bgStopAllAria",
-                    )}
+                    aria-label={t("bgStopAllAria")}
                     disabled={stopAll.length === 0}
+                    onFocus={() => {
+                      stopAllFocused.current = true;
+                    }}
+                    onBlur={() => {
+                      stopAllFocused.current = false;
+                    }}
                     onClick={() => {
                       for (const task of stopAll) stops.stop(task.taskId);
                     }}
                   >
-                    {t(anyForeground ? "bgStopBackground" : "bgStopAll")}
+                    {t("bgStopAll")}
                   </button>
                 )}
               </div>

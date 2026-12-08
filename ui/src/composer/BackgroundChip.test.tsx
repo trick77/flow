@@ -171,9 +171,11 @@ describe("BackgroundChip", () => {
       { taskId: "wf1" },
       { taskId: "sh1" },
     ]);
+    expect(stopAll).toBeInTheDocument();
+    expect(stopAll).toBeDisabled();
   });
 
-  it("offers no stop for a task the agent cannot stop, nor stops it with all", async () => {
+  it("offers no stop for a task the agent cannot stop, nor a stop all beside it", async () => {
     const calls = routeFetch({ [INTERRUPT]: json(204) });
     render(
       <BackgroundChip
@@ -183,12 +185,16 @@ describe("BackgroundChip", () => {
       />,
     );
     const pop = open();
+    const [shellRow, noStopRow] = within(pop).getAllByRole("listitem");
+    expect(within(noStopRow).queryByRole("button")).toBeNull();
     expect(
-      within(pop).queryByRole("button", { name: "Stop review-changes" }),
+      within(pop).queryByRole("button", { name: en.bgStopAllAria }),
     ).toBeNull();
     await act(async () =>
       fireEvent.click(
-        within(pop).getByRole("button", { name: en.bgStopAllAria }),
+        within(shellRow).getByRole("button", {
+          name: "Stop Dev server for the preview",
+        }),
       ),
     );
     expect(calls.map((c) => c.body)).toEqual([{ taskId: "sh1" }]);
@@ -221,17 +227,22 @@ describe("BackgroundChip", () => {
     );
     expect(chip()).toHaveAccessibleName(`Running tasks: 1 shell${SEP}1 agent`);
     const pop = open();
-    const row = within(pop).getAllByRole("listitem")[1];
+    const [shellRow, row] = within(pop).getAllByRole("listitem");
     expect(row).toHaveTextContent("implementerWrite the fix");
     expect(row).toHaveTextContent("Edit");
     expect(row).toHaveTextContent("· 7 tool uses");
     expect(row).toHaveTextContent("3m 05s");
     expect(within(row).queryByRole("button")).toBeNull();
-    const stopBackground = within(pop).getByRole("button", {
-      name: en.bgStopBackgroundAria,
-    });
-    expect(stopBackground).toHaveTextContent(/^Stop background$/);
-    await act(async () => fireEvent.click(stopBackground));
+    expect(
+      within(pop).queryByRole("button", { name: en.bgStopAllAria }),
+    ).toBeNull();
+    await act(async () =>
+      fireEvent.click(
+        within(shellRow).getByRole("button", {
+          name: "Stop Dev server for the preview",
+        }),
+      ),
+    );
     expect(calls.map((c) => c.body)).toEqual([{ taskId: "sh1" }]);
   });
 
@@ -333,9 +344,17 @@ describe("BackgroundChip", () => {
       />,
     );
     pop = screen.getByRole("dialog");
+    expect(
+      within(pop).queryByRole("button", { name: en.bgStopAllAria }),
+    ).toBeNull();
+    expect(
+      within(pop).queryByRole("button", { name: "Stop opencode job" }),
+    ).toBeNull();
     await act(async () =>
       fireEvent.click(
-        within(pop).getByRole("button", { name: en.bgStopAllAria }),
+        within(pop).getByRole("button", {
+          name: "Stop Dev server for the preview",
+        }),
       ),
     );
     expect(calls.map((c) => c.body)).toEqual([{ taskId: "sh1" }]);
@@ -520,6 +539,60 @@ describe("BackgroundChip", () => {
     open();
     fireEvent.mouseDown(screen.getByRole("button", { name: "outside" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  const stopAllFocus = () => {
+    const shells = [
+      shell,
+      { ...shell, taskId: "sh2", rowKey: "r6", label: "Watch the tests" },
+    ];
+    const { rerender } = render(
+      <BackgroundChip
+        sessionId="s1"
+        tasks={shells}
+        turnOpen
+        catalog={catalog}
+      />,
+    );
+    const pop = open();
+    const addAgent = () => {
+      rerender(
+        <BackgroundChip
+          sessionId="s1"
+          tasks={[...shells, implementer]}
+          turnOpen
+          catalog={catalog}
+        />,
+      );
+      expect(
+        within(pop).queryByRole("button", { name: en.bgStopAllAria }),
+      ).toBeNull();
+    };
+    return { pop, addAgent };
+  };
+
+  it("gives the chip the focus of a stop all that goes away", () => {
+    const { pop, addAgent } = stopAllFocus();
+    const stopAll = within(pop).getByRole("button", { name: en.bgStopAllAria });
+    act(() => stopAll.focus());
+    expect(stopAll).toHaveFocus();
+    addAgent();
+    expect(chip()).toHaveFocus();
+    fireEvent.keyDown(chip(), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves the focus elsewhere when the stop all goes away", () => {
+    const { pop, addAgent } = stopAllFocus();
+    const stop = within(pop).getByRole("button", {
+      name: "Stop Watch the tests",
+    });
+    act(() =>
+      within(pop).getByRole("button", { name: en.bgStopAllAria }).focus(),
+    );
+    act(() => stop.focus());
+    addAgent();
+    expect(stop).toHaveFocus();
   });
 
   it("goes away with the last task", () => {
