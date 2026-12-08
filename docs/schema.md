@@ -587,6 +587,7 @@ Go types:
 | `default_model` | TEXT | no | `''` |  |
 | `color` | TEXT | no | `'auto'` |  |
 | `dir` | TEXT | no | `''` |  |
+| `kind` | TEXT | no | `'standard'` |  |
 
 Indexes:
 
@@ -597,6 +598,7 @@ Checks:
 
 - `CHECK (length(CAST(default_model AS BLOB)) <= 200)`
 - `CHECK (color IN ('auto', 'clay', 'amber', 'olive', 'green', 'teal', 'blue', 'purple', 'rose'))`
+- `CHECK (kind IN ('standard', 'scratch'))`
 
 ## push_subscriptions
 
@@ -1110,6 +1112,7 @@ erDiagram
         TEXT default_model
         TEXT color
         TEXT dir
+        TEXT kind
     }
     push_subscriptions {
         TEXT id PK

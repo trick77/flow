@@ -1529,8 +1529,8 @@ func TestMigration0031_closesArchivedRows(t *testing.T) {
 		kitmigrate.Options{Dialect: kitmigrate.SQLite, Log: slog.New(slog.DiscardHandler)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := (projects.SQL{DB: db}).Create(ctx, projects.Project{ID: "p1", Name: "demo", Dir: "demo-p1"},
-		nil); err != nil {
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO projects (id, name, dir) VALUES ('p1', 'demo', 'demo-p1')`); err != nil {
 		t.Fatal(err)
 	}
 	// Rows as the schema before 0031 takes them: Create writes columns of later migrations.

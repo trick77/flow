@@ -272,6 +272,41 @@ func TestMigration0038_backfillsComposition(t *testing.T) {
 	}
 }
 
+// 0039 marks the scratch projects the UI made before the column (no repository, named Scratch or Scratch N) and
+// lowercases their names where the lowercase name is free.
+func TestMigration0039_marksScratchProjects(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0039")
+	for _, q := range []string{
+		`INSERT INTO projects (id, name, dir) VALUES ('a', 'Scratch', 'a'), ('b', 'Scratch 2', 'b'), ('c', 'Scratch 3', 'c'),
+			('d', 'Scratchpad', 'd'), ('e', 'Scratch 2x', 'e'), ('f', 'demo', 'f'), ('g', 'Scratch 4', 'g'),
+			('h', 'scratch 4', 'h'), ('i', 'Scratch 10', 'i'), ('j', 'Scratch 0', 'j')`,
+		`INSERT INTO project_repos (id, project_id, full_name, default_branch) VALUES ('r', 'c', 'a/b', 'main')`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for id, want := range map[string][2]string{
+		"a": {"scratch", "scratch"}, "b": {"scratch", "scratch 2"}, "c": {"standard", "Scratch 3"},
+		"d": {"standard", "Scratchpad"}, "e": {"standard", "Scratch 2x"}, "f": {"standard", "demo"},
+		"g": {"scratch", "Scratch 4"}, "h": {"standard", "scratch 4"}, "i": {"scratch", "scratch 10"},
+		"j": {"standard", "Scratch 0"},
+	} {
+		var kind, name string
+		if err := db.QueryRowContext(t.Context(), `SELECT kind, name FROM projects WHERE id = ?`, id).
+			Scan(&kind, &name); err != nil || kind != want[0] || name != want[1] {
+			t.Errorf("project %s: kind %q, name %q, %v; want %v", id, kind, name, err, want)
+		}
+	}
+}
+
 // 0032 backfills prompt_tokens from input_tokens for answered calls, which held llmwire's prompt total until then; a
 // failed call keeps NULL.
 func TestMigration0032_backfillsPromptTokens(t *testing.T) {

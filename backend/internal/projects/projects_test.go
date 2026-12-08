@@ -798,6 +798,118 @@ func TestAPI_UpdateProject_color(t *testing.T) {
 	}
 }
 
+// The kind is set at create: absent is standard, scratch only without repositories; refusals come before any
+// repository lookup and leave nothing behind.
+func TestAPI_CreateProject_kind(t *testing.T) {
+	for name, c := range map[string]struct {
+		body  string
+		code  int
+		kind  apitypes.ProjectKind
+		field string
+	}{
+		"absent":             {`{"name":"demo","repos":[]}`, http.StatusCreated, apitypes.ProjectKindStandard, ""},
+		"standard":           {`{"name":"demo","repos":["a/b"],"kind":"standard"}`, http.StatusCreated, apitypes.ProjectKindStandard, ""},
+		"scratch":            {`{"name":"scratch","repos":[],"kind":"scratch"}`, http.StatusCreated, apitypes.ProjectKindScratch, ""},
+		"unknown":            {`{"name":"demo","repos":[],"kind":"temp"}`, http.StatusBadRequest, "", "kind"},
+		"scratch with repos": {`{"name":"demo","repos":["a/b"],"kind":"scratch"}`, http.StatusBadRequest, "", "repos"},
+	} {
+		s := open(t)
+		var events []apitypes.AppEvent
+		lookups := 0
+		a := &API{Store: s, Sandboxes: &fakeSandboxes{},
+			DefaultBranch: func(context.Context, string) (string, error) { lookups++; return "main", nil },
+			Publish:       func(e apitypes.AppEvent) { events = append(events, e) }}
+		w := call(t, a.CreateProject, "POST", "/api/projects", c.body, nil)
+		if w.Code != c.code {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+		}
+		if c.code != http.StatusCreated {
+			var e apitypes.Error
+			_ = json.Unmarshal(w.Body.Bytes(), &e)
+			if e.Field != c.field || len(events) != 0 || lookups != 0 {
+				t.Errorf("%s: %s, events %+v, %d lookups", name, w.Body, events, lookups)
+			}
+			if n := countRows(t, s, `SELECT count(*) FROM projects`); n != 0 {
+				t.Errorf("%s: %d projects", name, n)
+			}
+			continue
+		}
+		var p apitypes.Project
+		_ = json.Unmarshal(w.Body.Bytes(), &p)
+		if p.Kind != c.kind {
+			t.Errorf("%s: answered %s", name, w.Body)
+		}
+		if got, err := s.Get(t.Context(), p.ID); err != nil || got.Kind != string(c.kind) {
+			t.Errorf("%s: stored %+v, %v", name, got, err)
+		}
+		if len(events) != 1 || events[0].Project == nil || events[0].Project.Kind != c.kind {
+			t.Errorf("%s: events %+v", name, events)
+		}
+	}
+}
+
+// The kind is not changed by an update: the key is refused and the stored kind stays.
+func TestAPI_UpdateProject_kindRefused(t *testing.T) {
+	s := open(t)
+	if err := s.Create(t.Context(), Project{ID: "p1", Name: "demo"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var events []apitypes.AppEvent
+	a := &API{Store: s, Sandboxes: &fakeSandboxes{}, Publish: func(e apitypes.AppEvent) { events = append(events, e) }}
+	w := call(t, a.UpdateProject, "PATCH", "/", `{"kind":"scratch"}`, map[string]string{"projectId": "p1"})
+	if w.Code != http.StatusBadRequest || len(events) != 0 {
+		t.Errorf("update: %d %s, events %+v", w.Code, w.Body, events)
+	}
+	if got, err := s.Get(t.Context(), "p1"); err != nil || got.Kind != "standard" {
+		t.Errorf("stored %+v, %v", got, err)
+	}
+}
+
+// A repository added to a scratch project makes it standard, in the row, the answer and the event; a standard project
+// stays standard. The flip moves updated_at; a standard project's row keeps its own.
+func TestAPI_AddProjectRepo_kind(t *testing.T) {
+	later := time.Date(2099, 1, 2, 3, 4, 5, 6e6, time.UTC)
+	defer func(f func() time.Time) { nowFunc = f }(nowFunc)
+	nowFunc = func() time.Time { return later }
+	for _, kind := range []string{"scratch", "standard"} {
+		s := open(t)
+		if err := s.Create(t.Context(), Project{ID: "p1", Name: "demo", Kind: kind}, nil); err != nil {
+			t.Fatal(err)
+		}
+		before, err := s.Get(t.Context(), "p1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var events []apitypes.AppEvent
+		a := &API{Store: s, Sandboxes: &fakeSandboxes{},
+			DefaultBranch: func(context.Context, string) (string, error) { return "main", nil },
+			Publish:       func(e apitypes.AppEvent) { events = append(events, e) }}
+		w := addRepo(t, a, "p1", `{"fullName":"a/b"}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", kind, w.Code, w.Body)
+		}
+		var p apitypes.Project
+		_ = json.Unmarshal(w.Body.Bytes(), &p)
+		if p.Kind != apitypes.ProjectKindStandard {
+			t.Errorf("%s: answered %s", kind, w.Body)
+		}
+		got, err := s.Get(t.Context(), "p1")
+		if err != nil || got.Kind != "standard" {
+			t.Errorf("%s: stored %+v, %v", kind, got, err)
+		}
+		want := before.UpdatedAt
+		if kind == "scratch" {
+			want = later
+		}
+		if !got.UpdatedAt.Equal(want) {
+			t.Errorf("%s: updated_at %v, want %v", kind, got.UpdatedAt, want)
+		}
+		if len(events) != 1 || events[0].Project == nil || events[0].Project.Kind != apitypes.ProjectKindStandard {
+			t.Errorf("%s: events %+v", kind, events)
+		}
+	}
+}
+
 // A project from before 0020 gets its directory at Flow's start; one that has a directory keeps it.
 func TestSQL_FillDirs(t *testing.T) {
 	s := open(t)

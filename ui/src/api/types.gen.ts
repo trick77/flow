@@ -474,6 +474,8 @@ export interface Project {
   defaultModel: string;
   /** Absent reads as auto; the server always sends it. */
   color?: ProjectColor;
+  /** Absent reads as standard; the server always sends it. */
+  kind?: ProjectKind;
 }
 
 /**
@@ -503,6 +505,13 @@ export interface ProjectSetup {
 export type ProjectColor = "auto" | "clay" | "amber" | "olive" | "green" | "teal" | "blue" | "purple" | "rose";
 export const PROJECT_COLOR_VALUES: readonly ProjectColor[] = ["auto", "clay", "amber", "olive", "green", "teal", "blue", "purple", "rose"];
 
+/**
+ * standard, or scratch: made without a repository as a throwaway place to work; the UI keeps it out of
+ * its recent and idle lists. Adding a repository makes a scratch project standard.
+ */
+export type ProjectKind = "standard" | "scratch";
+export const PROJECT_KIND_VALUES: readonly ProjectKind[] = ["standard", "scratch"];
+
 export interface ProjectList {
   items: Project[];
 }
@@ -511,6 +520,8 @@ export interface ProjectCreate {
   name: string;
   /** owner/name of each repository. */
   repos: string[];
+  /** Absent means standard; scratch is refused together with repos. */
+  kind?: ProjectKind;
 }
 
 export interface ProjectUpdate {

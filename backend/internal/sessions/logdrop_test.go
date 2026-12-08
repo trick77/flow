@@ -318,8 +318,8 @@ func TestMigration0033_archivedRowsDue(t *testing.T) {
 		kitmigrate.Options{Dialect: kitmigrate.SQLite, Log: slog.New(slog.DiscardHandler)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := (projects.SQL{DB: db}).Create(ctx, projects.Project{ID: "p1", Name: "demo", Dir: "demo-p1"},
-		nil); err != nil {
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO projects (id, name, dir) VALUES ('p1', 'demo', 'demo-p1')`); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"live", "closed", "open"} {
