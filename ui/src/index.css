@@ -454,8 +454,9 @@ svg.i {
   border: 1px solid var(--color-accent);
   color: var(--color-accent-strong);
 }
-/* A scratch project's name where a session shows its project: the kind of
-   session, not a project's name. Sized by the text it stands in. */
+/* A scratch project where a session shows its project: the kind word in a
+   pill, the project's name only in its tooltip; the session's title tells
+   scratch sessions apart. Sized by the text it stands in. */
 .kind-pill {
   display: inline-block;
   min-width: 0;

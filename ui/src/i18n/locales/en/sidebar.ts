@@ -17,6 +17,8 @@ export const sidebar = {
   launcherScratch: "New scratch project",
   launcherScratchHint: "No repository, an empty folder",
   scratchName: "scratch",
+  // The pill's word for any scratch project; may diverge from scratchName.
+  scratchKind: "scratch",
   // The notice in its place while a session start runs.
   scratchWhileStarting: "A session is starting. Try again once it has started.",
   search: "Search sessions",

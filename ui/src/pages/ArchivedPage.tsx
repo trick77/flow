@@ -149,13 +149,13 @@ export function ArchivedPage({
 
   const byId = new Map(projects.map((p) => [p.id, p]));
   const words = terms(query);
-  // What a row shows of its project: the name, "Other" for a gone one; the
-  // filter looks at the same text.
-  const projectName = (s: SessionSummary) =>
-    byId.get(s.projectId)?.name ?? t("otherProjects", { ns: "sidebar" });
-  const projClass = (id: string) => {
-    const p = byId.get(id);
-    return p && isScratch(p) ? "nm kind-pill" : "nm";
+  // What a row shows of its project, and so what the filter looks at: the
+  // name, "Other" for a gone one, the kind for a scratch project (its number
+  // is hidden, a match on it would mark nothing).
+  const projectName = (s: SessionSummary) => {
+    const p = byId.get(s.projectId);
+    if (p && isScratch(p)) return t("scratchKind", { ns: "sidebar" });
+    return p?.name ?? t("otherProjects", { ns: "sidebar" });
   };
   // A row stays when every term is in its title, project, full branch or
   // recap; the order stays (newest archive first).
@@ -169,6 +169,18 @@ export function ArchivedPage({
   // The terms marked; without any, the plain text.
   const mark = (text: string) =>
     words.length > 0 ? <Marked parts={highlight(text, words)} /> : text;
+  // A row's project, marked; a scratch project's pill carries its name in
+  // the tooltip.
+  const proj = (s: SessionSummary) => {
+    const p = byId.get(s.projectId);
+    return p && isScratch(p) ? (
+      <span className="nm kind-pill" title={p.name}>
+        {mark(projectName(s))}
+      </span>
+    ) : (
+      <span className="nm">{mark(projectName(s))}</span>
+    );
+  };
   return (
     <Page title={t("archivedTitle")} lead={t("archivedLead")} onBack={onBack}>
       {error ? (
@@ -220,9 +232,7 @@ export function ArchivedPage({
                   >
                     <span className="arch-proj">
                       <ProjectBadge project={byId.get(s.projectId)} />
-                      <span className={projClass(s.projectId)}>
-                        {mark(projectName(s))}
-                      </span>
+                      {proj(s)}
                     </span>
                     <span className="arch-title">{mark(titleOf(s))}</span>
                     <span className="arch-branch">

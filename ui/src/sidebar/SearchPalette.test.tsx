@@ -181,7 +181,7 @@ describe("SearchPalette", () => {
     expect(input()).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("shows a scratch project's name as a pill beside its badge, the match marked inside", () => {
+  it("shows a scratch project as a pill beside its badge, the match marked inside", () => {
     palette({
       projects: [
         ...projects,
@@ -194,16 +194,48 @@ describe("SearchPalette", () => {
     });
     const row = options().find((o) => o.textContent?.includes("Try a regex"))!;
     const pill = row.querySelector(".pal-proj.kind-pill");
-    expect(pill).toHaveTextContent("scratch 2");
+    expect(pill).toHaveTextContent(/^scratch$/);
+    expect(pill).toHaveAttribute("title", "scratch 2");
     expect(row.querySelector(".mono-badge")).not.toBeNull();
     const plain = options().find((o) => o.textContent?.includes("Tidy"))!;
     expect(plain.querySelector(".kind-pill")).toBeNull();
 
     fireEvent.change(input(), { target: { value: "scr" } });
     const hit = options()[0];
+    expect(hit).toHaveTextContent("Try a regex");
     expect(hit.querySelector(".pal-proj.kind-pill mark")).toHaveTextContent(
       "scr",
     );
+  });
+
+  it("searches a scratch session's project by the pill's word, not the hidden name", () => {
+    const titles = () =>
+      options().map((o) => o.querySelector(".pal-title")?.textContent);
+    palette({
+      projects: [
+        ...projects,
+        { ...projects[0], id: "ps", name: "scratch 2", kind: "scratch" },
+        { ...projects[0], id: "pp", name: "playground", kind: "scratch" },
+      ],
+      sessions: [
+        s("d", "Try a regex", "2026-11-28T10:00:00Z", { projectId: "ps" }),
+        s("e", "Upgrade to v2", "2026-11-27T10:00:00Z"),
+        s("f", "Sketch a parser", "2026-11-26T10:00:00Z", { projectId: "pp" }),
+        s("g", "Replay the log", "2026-11-25T10:00:00Z"),
+      ],
+    });
+    // The number is only in the tooltip: it finds the session that shows it.
+    fireEvent.change(input(), { target: { value: "2" } });
+    expect(titles()).toEqual(["Upgrade to v2"]);
+    // A scratch project named without the kind is found by the kind, its
+    // pill marked, and not by its name.
+    fireEvent.change(input(), { target: { value: "scratch" } });
+    expect(titles()).toEqual(["Try a regex", "Sketch a parser"]);
+    const pill = options()[1].querySelector(".pal-proj.kind-pill");
+    expect(pill).toHaveAttribute("title", "playground");
+    expect(pill?.querySelector("mark")).toHaveTextContent(/^scratch$/);
+    fireEvent.change(input(), { target: { value: "play" } });
+    expect(titles()).toEqual(["Replay the log"]);
   });
 
   it("finds a session by its recap and shows the matching part", () => {

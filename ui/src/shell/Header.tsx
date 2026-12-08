@@ -275,8 +275,8 @@ export function Header({
   onOpenRepo,
 }: {
   project?: string;
-  // scratch: the project is a scratch project; its name reads as the kind
-  // of session.
+  // scratch: the project is a scratch project; the pill shows the kind,
+  // the project's name only in its tooltip.
   scratch?: boolean;
   title: string;
   // titlePending: the helper model still names the session (useSessionTitle).
@@ -297,9 +297,13 @@ export function Header({
       <div className="crumb">
         {project && (
           <>
-            <span className={scratch ? "proj kind-pill" : "proj"}>
-              {project}
-            </span>
+            {scratch ? (
+              <span className="proj kind-pill" title={project}>
+                {t("scratchKind", { ns: "sidebar" })}
+              </span>
+            ) : (
+              <span className="proj">{project}</span>
+            )}
             <span className="sep" aria-hidden="true">
               {t("crumbSeparator")}
             </span>

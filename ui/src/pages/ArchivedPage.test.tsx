@@ -104,7 +104,7 @@ describe("ArchivedPage", () => {
     expect(none).toBeEmptyDOMElement();
   });
 
-  it("shows a scratch project's name as a pill beside its badge, the match marked inside", async () => {
+  it("shows a scratch project as a pill beside its badge, the match marked inside", async () => {
     routeFetch({
       "GET /api/sessions": json(200, {
         items: [
@@ -125,7 +125,14 @@ describe("ArchivedPage", () => {
     const [scratch, standard] = within(list).getAllByRole("listitem");
     expect(scratch.querySelector(".arch-proj .nm")).toHaveClass("kind-pill");
     expect(scratch.querySelector(".arch-proj .nm")).toHaveTextContent(
+      /^scratch$/,
+    );
+    expect(scratch.querySelector(".arch-proj .nm")).toHaveAttribute(
+      "title",
       "scratch 2",
+    );
+    expect(standard.querySelector(".arch-proj .nm")).toHaveTextContent(
+      /^alpha$/,
     );
     expect(scratch.querySelector(".arch-proj .mono-badge")).not.toBeNull();
     expect(standard.querySelector(".kind-pill")).toBeNull();
@@ -137,6 +144,59 @@ describe("ArchivedPage", () => {
     expect(
       within(list).getByRole("listitem").querySelector(".kind-pill mark"),
     ).toHaveTextContent("scr");
+  });
+
+  it("filters a scratch session's project by the pill's word, not the hidden name", async () => {
+    routeFetch({
+      "GET /api/sessions": json(200, {
+        items: [
+          s("sc", "ps", "2026-11-26T09:00:00Z"),
+          s("v2", "pa", "2026-11-25T09:00:00Z"),
+          s("pg", "pp", "2026-11-24T09:00:00Z"),
+          s("replay", "pa", "2026-11-23T09:00:00Z"),
+        ],
+      }),
+    });
+    render(
+      <ArchivedPage
+        projects={[
+          proj("pa", "alpha"),
+          { ...proj("ps", "scratch 2"), kind: "scratch" },
+          { ...proj("pp", "playground"), kind: "scratch" },
+        ]}
+      />,
+    );
+    const list = await screen.findByRole("list", { name: en.archived });
+    const type = (value: string) =>
+      fireEvent.change(
+        screen.getByRole("textbox", { name: en.archivedFilterLabel }),
+        { target: { value } },
+      );
+    const rows = () => within(list).getAllByRole("listitem");
+    const titles = () =>
+      rows().map((r) => r.querySelector(".arch-title")?.textContent);
+
+    type("scr");
+    expect(titles()).toEqual(["Title sc", "Title pg"]);
+    expect(rows()[0].querySelector(".kind-pill mark")).toHaveTextContent(
+      /^scr$/,
+    );
+    // The number is only in the tooltip: it keeps the row that shows it.
+    type("2");
+    expect(titles()).toEqual(["Title v2"]);
+    // A scratch project named without the kind is kept by the kind, not by
+    // its name.
+    type("scratch");
+    expect(titles()).toEqual(["Title sc", "Title pg"]);
+    expect(rows()[1].querySelector(".kind-pill")).toHaveAttribute(
+      "title",
+      "playground",
+    );
+    expect(rows()[1].querySelector(".kind-pill mark")).toHaveTextContent(
+      /^scratch$/,
+    );
+    type("play");
+    expect(titles()).toEqual(["Title replay"]);
   });
 
   it("opens from the search with its query and at its session", async () => {

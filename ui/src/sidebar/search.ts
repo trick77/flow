@@ -178,8 +178,9 @@ export function searchSessions(
   recapWidth?: number,
 ): SearchResults {
   const words = terms(query);
-  // A term the row shows already: in its title, project name or branch. A
-  // pending title still matches but shows the placeholder (useSessionTitle).
+  // A term the row shows already: in its title, project or branch (project:
+  // what projectName returns, the text the row shows). A pending title still
+  // matches but shows the placeholder (useSessionTitle).
   const showsTerm = (s: SessionSummary, project: string) => (w: string) =>
     (!s.titlePending && contains(s.title, w)) ||
     contains(project, w) ||
