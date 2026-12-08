@@ -120,22 +120,23 @@ func outputText(content json.RawMessage) string {
 	return strings.Join(out, "\n")
 }
 
-// metadataExit is the exit code in a call's or an item's metadata, nil when there is none. False when the metadata is
-// no object or its exit no whole number: whether the command succeeded is unknown then, and must not read as a success.
+// metadataExit is the exit code in a call's or an item's metadata, nil when there is none; metadata that is no
+// object has none. False when the exit is no whole number an int32 holds: whether the command succeeded is unknown
+// then, and must not read as a success.
 func metadataExit(metadata json.RawMessage) (*float64, bool) {
-	if len(metadata) == 0 {
-		return nil, true
-	}
 	var m map[string]json.RawMessage
 	if json.Unmarshal(metadata, &m) != nil {
-		return nil, false
+		return nil, true
 	}
 	raw, ok := m["exit"]
 	if !ok {
 		return nil, true
 	}
 	var exit *float64
-	if json.Unmarshal(raw, &exit) != nil || (exit != nil && *exit != math.Trunc(*exit)) {
+	if json.Unmarshal(raw, &exit) != nil {
+		return nil, false
+	}
+	if exit != nil && (*exit != math.Trunc(*exit) || *exit < math.MinInt32 || *exit > math.MaxInt32) {
 		return nil, false
 	}
 	return exit, true
@@ -151,17 +152,12 @@ type resultFacts struct {
 
 // factsOf reads a call's counts out of its metadata: an edit's lines, summed over its files, and a search's matches.
 // Nil when the tool has none or the metadata does not read as expected: a missing or odd count is never guessed. Nor is
-// a truncated one: it is only the number of results listed (opencode serve 2.4.5: 100 for 200 matches and for 2000).
+// a truncated search's: it is only the number of results listed (opencode serve 2.4.5: 100 for 200 matches and for
+// 2000).
 func factsOf(name string, metadata json.RawMessage) *resultFacts {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(metadata, &m) != nil {
 		return nil
-	}
-	if raw, ok := m["truncated"]; ok {
-		var truncated bool
-		if json.Unmarshal(raw, &truncated) != nil || truncated {
-			return nil
-		}
 	}
 	if toolKind(name) == event.ToolKindEdit {
 		var files []struct {
@@ -185,6 +181,12 @@ func factsOf(name string, metadata json.RawMessage) *resultFacts {
 	key, ok := map[string]string{"grep": "matches", "glob": "count"}[name]
 	if !ok {
 		return nil
+	}
+	if raw, ok := m["truncated"]; ok {
+		var truncated bool
+		if json.Unmarshal(raw, &truncated) != nil || truncated {
+			return nil
+		}
 	}
 	var n *int
 	if json.Unmarshal(m[key], &n) != nil || n == nil || *n < 0 {

@@ -84,17 +84,25 @@ type ItemMetadata struct {
 	Exit    *float64 `json:"-"`
 	// ExitUnreadable: there is an exit, but it is no code. Not the same as none, which is a success.
 	ExitUnreadable bool `json:"-"`
+	// OddField is the field whose type left the item empty, "metadata" when that is no object; "" for an item that
+	// was read.
+	OddField string `json:"-"`
 }
 
-// UnmarshalJSON never fails: one odd item must not cost the frame or the page it is on. An item with a value of another
+// UnmarshalJSON never fails: odd metadata does not cost the frame or the page it is on. An item with a value of another
 // type than expected is empty as a whole, since half of it reads as something else (a shell's result without its job
 // is the owner's command). Only an odd exit leaves the rest: the job did end, and not as a success (jobEnded).
 func (m *ItemMetadata) UnmarshalJSON(b []byte) error {
 	type plain ItemMetadata // the fields without this method
 	*m = ItemMetadata{}
 	var p plain
-	if json.Unmarshal(b, &p) != nil {
-		return nil //nolint:nilerr // an odd item is empty, never a failed page (see above)
+	if err := json.Unmarshal(b, &p); err != nil {
+		m.OddField = "metadata"
+		var bad *json.UnmarshalTypeError
+		if errors.As(err, &bad) && bad.Field != "" {
+			m.OddField = bad.Field
+		}
+		return nil //nolint:nilerr // odd metadata is empty, not a failed decode (see above)
 	}
 	*m = ItemMetadata(p)
 	exit, ok := metadataExit(b)
@@ -173,13 +181,13 @@ type ToolState struct {
 	ShellID      string          `json:"-"`
 	ErrorType    string          `json:"-"`
 	ErrorMessage string          `json:"-"`
-	// ExitUnreadable: the metadata may hold an exit, but not one that reads as a code (metadataExit).
+	// ExitUnreadable: the metadata holds an exit, but not one that reads as a code (metadataExit).
 	ExitUnreadable bool `json:"-"`
 }
 
 // UnmarshalJSON reads a state's nested values: the exit code sits in "metadata" and a failure in "error", so the
-// decode lifts them onto the state. Neither fails the decode when it is of another type than expected, as on the
-// stream.
+// decode lifts them onto the state. Those two may be of another type than expected, as on the stream; any other field
+// that is fails the decode, and the page with it.
 func (s *ToolState) UnmarshalJSON(b []byte) error {
 	type plain ToolState // the fields without this method
 	*s = ToolState{}

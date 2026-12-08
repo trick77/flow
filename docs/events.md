@@ -526,7 +526,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.tool.input.started` (`id`, `name`) | the call's name for `tool.started` (the frames after do not repeat it) |
 | `session.tool.called` (`id`, `input`) | `tool.started` |
 | `session.tool.progress` | `tool.progress` |
-| `session.tool.success` (`content`, `metadata`) | `tool.finished` ok, or error with `result.exitCode` when `metadata.exit` is non-zero, or error without a code when it cannot be read. An ok edit: `result.added` / `removed` = the sums of `metadata.files[].additions` / `deletions`; an ok search: `result.matches` = grep's `metadata.matches`, glob's `metadata.count`, zero included; missing or odd counts, or `metadata.truncated` (the count is then only that of the results listed, 100 by default): none of them. A write's metadata has no counts (opencode serve 2.4.5) |
+| `session.tool.success` (`content`, `metadata`) | `tool.finished` ok, or error with `result.exitCode` when `metadata.exit` is non-zero, or error without a code when it cannot be read. An ok edit: `result.added` / `removed` = the sums of `metadata.files[].additions` / `deletions`; an ok search: `result.matches` = grep's `metadata.matches`, glob's `metadata.count`, zero included; missing or odd counts: none of them, and none for a search with `metadata.truncated` (its count is then only that of the results listed, 100 by default). A write's metadata has no counts (opencode serve 2.4.5) |
 | `session.tool.failed` (`error.type`, `error.message`) | `tool.finished` denied when `error.type` is `permission.rejected`; interrupted when a stop cut the call off, as the calls a stop's end closes end: `error.type` `aborted`, or a shell call the interrupt killed, which opencode serve 2.4.2 sends (parent and child sessions alike) as `{"type":"tool.execution","message":"[no output; output file: /…/sh_….out]\n\nCommand interrupted by the user (shell ID: sh_…)."}` (matched on `Command interrupted by the user`); else error, also after a stop (one whose interrupt failed stopped nothing). The message list reads a tool part's error the same way |
 | `permission.asked` (`id`, `action`, `resources`, `save`, `source.id`) | `permission.requested`; reply `POST /api/session/{id}/permission/{requestID}/reply {decision: once\|always\|reject}` |
 | `permission.asked` with `action: flow_propose_plan` | `plan.proposed` (`requestId` = `id`, `plan` = `metadata.input.plan`, no `toolId`); `plan.reply` approved out of plan mode → the mode change, then `once`; rejected → `reject` with the feedback ("Plan mode" below) |
@@ -548,7 +548,9 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 A tool call arrives in pieces: `session.tool.input.started` names it, `session.tool.input.ended` carries the input as
 written, `session.tool.called` the parsed input, `session.tool.progress` optional metadata, and
 `session.tool.success` or `session.tool.failed` its end. A `success` whose `metadata.exit` is non-zero is
-`tool.finished` with status `error` and `result.exitCode`; a `failed` with `error.type` `permission.rejected` is
+`tool.finished` with status `error` and `result.exitCode`; one whose `metadata.exit` cannot be read (no whole number,
+or beyond int32) is `error` without a code, never `ok`; a search whose `metadata.truncated` is set shows no count; a
+`failed` with `error.type` `permission.rejected` is
 `denied`, any other failure `error`. A tool still open when the turn ends is `tool.finished` with status
 `interrupted`, before the `turn.ended`, in the order the tools started: the frame that would have finished it never
 came. Thinking block ids are `<assistantMessageID>:r<ordinal>`: text and reasoning number their ordinals separately,
@@ -781,7 +783,7 @@ call. The adapter reports jobs through its task table as `task.*` (Background ta
   forced (a catch-up that gave out, a stop that found the session gone); a list that cannot be read reports nothing.
 - `task.ended` (`status`, `exit`): from the synthetic item whose `jobID` is a reported job, its
   `session.inbox.enqueued` frame or its entry in a record a catch-up or a resume reads (`state: completed` with no
-  `exit` or `0` → `completed`, with another `exit` → `failed`, `cancelled` → `stopped`, any other state → `failed`;
+  `exit` or `0` → `completed`, with another `exit` or one that cannot be read → `failed`, `cancelled` → `stopped`, any other state → `failed`;
   `exit` when the item has one other than 0), or `stopped` at a turn's end for a reported job two list reads in a row
   no longer hold with no result in between: a job that just completed is missing too while its result is on its way.
   A job never reported started is not reported ended.

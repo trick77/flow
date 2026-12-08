@@ -1,7 +1,9 @@
 package opencode
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"math"
 	"os"
@@ -75,32 +77,40 @@ func TestResync_unreadableIsError(t *testing.T) {
 			t.Errorf("%s: finish %+v, want an error %q", errJSON, tf, want)
 		}
 	}
-	for _, metadata := range []string{`{"exit":"0"}`, `{"exit":{}}`, `{"exit":0.5}`, `"odd"`} {
+	for _, metadata := range []string{`{"exit":"0"}`, `{"exit":{}}`, `{"exit":0.5}`, `{"exit":1e30}`} {
 		tf := finished(`{"status":"completed","content":[{"type":"text","text":"out"}],"metadata":` + metadata + `}`)
 		if tf.Status != event.ToolStatusError || tf.Result != nil || tf.Output != "out" {
 			t.Errorf("%s: finish %+v, want an error without a code", metadata, tf)
 		}
 	}
+	// Metadata that is no object holds no exit: the call is what the server says it is.
+	for _, metadata := range []string{`"ok"`, `[1]`, `null`} {
+		if tf := finished(`{"status":"completed","metadata":` + metadata + `}`); tf.Status != event.ToolStatusOk {
+			t.Errorf("%s: finish %+v, want ok", metadata, tf)
+		}
+	}
 }
 
 // An item whose metadata reads only in part is acted on by none of it: neither the owner's command, nor a job's or a
-// stopped subagent's result, in the record and on the stream.
+// stopped subagent's result, in the record and on the stream. The log names it once, however often it is read.
 func TestItemMetadata_partlyUnreadable(t *testing.T) {
 	t.Parallel()
-	for _, metadata := range []string{
-		`{"source":"shell","jobID":7}`,
-		`{"source":"shell","jobID":"job_1","state":[]}`,
-		`{"source":7,"jobID":"job_1","state":"cancelled"}`,
-		`{"jobID":"job_1","state":"cancelled","childID":{}}`,
-		`{"jobID":7,"state":"cancelled","childID":"ses_child"}`,
-		`{"source":"shell","shellID":7}`,
-		`"odd"`,
+	for metadata, field := range map[string]string{
+		`{"source":"shell","jobID":7}`:                          "jobID",
+		`{"source":"shell","jobID":"job_1","state":[]}`:         "state",
+		`{"source":7,"jobID":"job_1","state":"cancelled"}`:      "source",
+		`{"jobID":"job_1","state":"cancelled","childID":{}}`:    "childID",
+		`{"jobID":7,"state":"cancelled","childID":"ses_child"}`: "jobID",
+		`{"source":"shell","shellID":7}`:                        "shellID",
+		`"odd"`:                                                 "metadata",
 	} {
 		var m Message
 		if err := json.Unmarshal([]byte(`{"id":"msg_1","type":"synthetic","metadata":`+metadata+`}`), &m); err != nil {
 			t.Fatal(err)
 		}
-		r := &run{reported: map[string]bool{"job_1": true}, cancelledJobs: map[string]bool{"job_1": true},
+		var log bytes.Buffer
+		r := &run{a: &Adapter{cfg: Config{Log: slog.New(slog.NewTextHandler(&log, nil))}}, sid: "ses_1",
+			subs: map[string]*subagent{"ses_sub": {}}, reported: map[string]bool{"job_1": true}, cancelledJobs: map[string]bool{"job_1": true},
 			stoppedChildren: map[string]bool{"ses_child": true}}
 		_, ended := r.jobEnded(m.Metadata)
 		if runTrigger([]Message{m}) != 0 || ended || r.mutedTrigger(m) {
@@ -111,11 +121,20 @@ func TestItemMetadata_partlyUnreadable(t *testing.T) {
 		if len(r.shellItems)+len(r.childItems)+len(r.muted) != 0 || !r.reported["job_1"] {
 			t.Errorf("%s: the frame's item was acted on", metadata)
 		}
+		r.recordJobs([]Message{m})
+		r.childJobFrame(envOf(t, "session.inbox.enqueued",
+			`{"sessionID":"ses_sub","inboxID":"msg_sub","item":{"type":"synthetic","payload":{"metadata":`+metadata+`}}}`))
+		got := log.String()
+		if strings.Count(got, "level=WARN") != 2 || strings.Count(got, "item=msg_1 field="+field+"\n") != 1 ||
+			strings.Count(got, "item=msg_sub field="+field+"\n") != 1 {
+			t.Errorf("%s: log %q, want each item once with field %s", metadata, got, field)
+		}
 	}
 }
 
-// Metadata of an unexpected type, a call's or an entry's, never costs the page: it decodes with everything beside it.
-func TestMessage_oddMetadata(t *testing.T) {
+// The metadata of a call or an entry does not fail the page when it, or a value in it, is of an unexpected type. Other
+// fields do.
+func TestMessage_oddMetadataDecodes(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		metadata, shell string
@@ -123,10 +142,10 @@ func TestMessage_oddMetadata(t *testing.T) {
 	}{
 		{`{"exit":"1","shellID":"sh_1","jobID":"job_1"}`, "sh_1",
 			ItemMetadata{JobID: "job_1", ShellID: "sh_1", ExitUnreadable: true}},
-		{`{"exit":{},"shellID":7,"jobID":"job_1"}`, "", ItemMetadata{}},
-		{`{"exit":null,"shellID":"sh_1","jobID":[]}`, "sh_1", ItemMetadata{}},
-		{`"odd"`, "", ItemMetadata{}},
-		{`[1]`, "", ItemMetadata{}},
+		{`{"exit":{},"shellID":7,"jobID":"job_1"}`, "", ItemMetadata{OddField: "shellID"}},
+		{`{"exit":null,"shellID":"sh_1","jobID":[]}`, "sh_1", ItemMetadata{OddField: "jobID"}},
+		{`"odd"`, "", ItemMetadata{OddField: "metadata"}},
+		{`[1]`, "", ItemMetadata{OddField: "metadata"}},
 		{`null`, "", ItemMetadata{}},
 	} {
 		var page messagePage

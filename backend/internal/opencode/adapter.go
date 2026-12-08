@@ -429,7 +429,9 @@ type run struct {
 	probe      *time.Ticker
 	probeC     <-chan time.Time
 	shellItems map[string]bool
-	unposted   bool
+	// oddItems are the inbox items logged as unreadable (oddItem): a record is read more than once.
+	oddItems map[string]bool
+	unposted bool
 	// closedRuns are the runIds of the last commands whose row ended before their start frame was seen, oldest first,
 	// at most maxClosedRuns: a start frame that still comes for one is killed, not shown (closeShell).
 	closedRuns []string
@@ -1236,6 +1238,7 @@ func (r *run) recordJobs(msgs []Message) []event.EventDraft {
 	for _, m := range msgs {
 		switch m.Type {
 		case "synthetic":
+			r.oddItem(m.ID, m.Metadata)
 			if ended, ok := r.jobEnded(m.Metadata); ok {
 				ds = append(ds, ended...)
 			}
@@ -1328,6 +1331,7 @@ func (r *run) jobEndsSinceLastTurn() {
 		if m.Type != "synthetic" {
 			continue
 		}
+		r.oddItem(m.ID, m.Metadata)
 		if ended, ok := r.jobEnded(m.Metadata); ok && !r.emitAll(ended) {
 			return
 		}
@@ -2837,6 +2841,7 @@ func (r *run) inboxFrame(env Envelope) {
 			return
 		}
 		md := d.Item.Payload.Metadata
+		r.oddItem(d.InboxID, md)
 		if userShellItem(md) {
 			// The result of a command the owner ran: no job's, never muted, and no run starts for it (resume false).
 			// The next prompt takes it in, so the model sees it then.
@@ -2877,6 +2882,19 @@ func (r *run) inboxFrame(env Envelope) {
 		delete(r.muted, id)
 		maps.DeleteFunc(r.childItems, func(_, item string) bool { return item == id })
 	}
+}
+
+// oddItem logs, once per item, that an inbox item's metadata could not be read and the item is taken as one without:
+// a job's result among them ends no job.
+func (r *run) oddItem(id string, md ItemMetadata) {
+	if md.OddField == "" || r.oddItems[id] {
+		return
+	}
+	if r.oddItems == nil {
+		r.oddItems = map[string]bool{}
+	}
+	r.oddItems[id] = true
+	r.a.cfg.Log.Warn("opencode inbox item's metadata not readable", "item", id, "field", md.OddField)
 }
 
 // muteRun stops a run the server started for the result of a job a background stop cancelled, before the model is
@@ -3086,6 +3104,7 @@ func (r *run) childJobFrame(env Envelope) {
 			return
 		}
 		md := d.Item.Payload.Metadata
+		r.oddItem(inboxID(env.Data), md)
 		if md.ChildID != "" || userShellItem(md) {
 			return
 		}
