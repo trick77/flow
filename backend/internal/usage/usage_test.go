@@ -124,23 +124,21 @@ func (r *rig) subscription(t *testing.T) {
 	const mode = "subscription_token"
 	r.session(t, "s1", "claude", mode)
 	limit, tokens := int64(200000), int64(5000)
-	base := metering.Turn{SessionID: "s1", Provider: "claude", Model: "opus", CredentialMode: mode}
+	base := metering.Turn{SessionID: "s1", Provider: "claude", Model: "opus"}
 	x := base
 	x.Seq, x.Turn, x.CostUSD = 10, "t1", usd(0.5)
-	x.APIEquivalentUSD = x.CostUSD
 	x.InputTokens, x.OutputTokens, x.CacheReadTokens, x.CacheWriteTokens = 1, 2, 3, 4
 	x.ContextTokens, x.ContextLimit = &tokens, &limit
 	r.turn(t, x)
 	x = base
 	x.Seq, x.Turn, x.CostUSD = 20, "t2", usd(1.5)
-	x.APIEquivalentUSD = x.CostUSD
 	x.InputTokens, x.OutputTokens, x.CacheReadTokens, x.CacheWriteTokens = 10, 20, 30, 40
 	x.ContextTokens = &tokens
 	r.turn(t, x)
 	x = base
 	x.Seq, x.Turn, x.ErrorCode = 30, "t3", "overloaded"
 	r.turn(t, x)
-	m := metering.TurnModel{SessionID: "s1", Provider: "claude", CredentialMode: mode}
+	m := metering.TurnModel{SessionID: "s1", Provider: "claude"}
 	for _, row := range []struct {
 		seq   int64
 		turn  string
@@ -151,7 +149,6 @@ func (r *rig) subscription(t *testing.T) {
 		{30, "t3", "a-free", nil},
 	} {
 		m.Seq, m.Turn, m.Model, m.CostUSD = row.seq, row.turn, row.model, row.cost
-		m.APIEquivalentUSD = row.cost
 		m.InputTokens = 7
 		r.model(t, m)
 	}
@@ -203,27 +200,6 @@ func TestUsage_noTurns(t *testing.T) {
 	}
 	if strings.Contains(body, `"costUsd"`) {
 		t.Errorf("costUsd in %s", body)
-	}
-}
-
-// The ledger records who paid; the answer does not say.
-func TestUsage_namesNoPayer(t *testing.T) {
-	r := newRig(t)
-	r.subscription(t)
-	parent := "s1"
-	r.session(t, "s2", "claude", "api_key")
-	r.turn(t, metering.Turn{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "claude",
-		CredentialMode: "api_key", CostUSD: usd(1)})
-	r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
-		Provider: "claude", Model: "opus", CredentialMode: "api_key", CostUSD: usd(1)})
-	_, body := r.get(t, parent)
-	for _, gone := range []string{"apiEquivalentUsd", "credentialMode", "subscription_token", "api_key"} {
-		if strings.Contains(body, gone) {
-			t.Errorf("%s in %s", gone, body)
-		}
-	}
-	if !strings.Contains(body, `"started":[`) || !strings.Contains(body, `"turns":[`) {
-		t.Errorf("started or turns missing in %s", body)
 	}
 }
 

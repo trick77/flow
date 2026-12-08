@@ -37,9 +37,7 @@ type Turn struct {
 	// Model is the model used for this turn, not the session's current one.
 	Model string
 	// Effort is the turn's effort as it started (TurnStart.Effort).
-	Effort string
-	// CredentialMode is subscription_token, subscription_login, api_key or provider_key.
-	CredentialMode   string
+	Effort           string
 	StartedAt        time.Time
 	EndedAt          time.Time
 	DurationMs       int64
@@ -54,10 +52,8 @@ type Turn struct {
 	// ContextLimit is the limit ContextTokens was measured against, nil when the provider reported none.
 	ContextLimit *int64
 	// CostUSD is the cost as the provider reported it, nil when it reported none.
-	CostUSD *float64
-	// APIEquivalentUSD is the turn at API prices, for subscription turns whose provider reports one.
-	APIEquivalentUSD *float64
-	RecordedAt       time.Time
+	CostUSD    *float64
+	RecordedAt time.Time
 }
 
 // TurnModel is one model's share of a turn, as turn.ended.models lists it: its tokens and, when the provider
@@ -74,19 +70,15 @@ type TurnModel struct {
 	Turn     string
 	Provider string
 	// Model is the model as turn.ended.model names models: Claude's model id, OpenCode's <providerID>/<modelID>.
-	Model string
-	// CredentialMode is subscription_token, subscription_login, api_key or provider_key.
-	CredentialMode   string
+	Model            string
 	InputTokens      int64
 	OutputTokens     int64
 	CacheReadTokens  int64
 	CacheWriteTokens int64
 	// CostUSD is this model's share of the turn's cost as the provider reported it, nil when it reported none.
-	CostUSD *float64
-	// APIEquivalentUSD is this model at API prices, for subscription turns whose provider reports one.
-	APIEquivalentUSD *float64
-	EndedAt          time.Time
-	RecordedAt       time.Time
+	CostUSD    *float64
+	EndedAt    time.Time
+	RecordedAt time.Time
 }
 
 // StatusChange is one session status transition: FromStatus held from FromAt until At.

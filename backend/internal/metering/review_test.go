@@ -32,13 +32,13 @@ func (f *failTurnOnce) RecordTurn(ctx context.Context, t Turn) error {
 	return f.SQL.RecordTurn(ctx, t)
 }
 
-func turnRow(t *testing.T, r *rig) (provider, model string, cost, apiEq sql.NullFloat64) {
+func turnRow(t *testing.T, r *rig) (provider, model string, cost sql.NullFloat64) {
 	t.Helper()
-	if err := r.db.QueryRowContext(t.Context(), `SELECT provider, model, cost_usd, api_equivalent_usd FROM metering_turns`).
-		Scan(&provider, &model, &cost, &apiEq); err != nil {
+	if err := r.db.QueryRowContext(t.Context(), `SELECT provider, model, cost_usd FROM metering_turns`).
+		Scan(&provider, &model, &cost); err != nil {
 		t.Fatal(err)
 	}
-	return provider, model, cost, apiEq
+	return provider, model, cost
 }
 
 // A turn row that failed to write is written by the follower's retry with the turn's own model.
@@ -57,7 +57,7 @@ func TestReview_turnRetryKeepsTheTurnsModel(t *testing.T) {
 	if err := rec.Observe(t.Context(), r.se, end); err != nil {
 		t.Fatal(err)
 	}
-	if _, m, _, _ := turnRow(t, r); m != "model-b" {
+	if _, m, _ := turnRow(t, r); m != "model-b" {
 		t.Errorf("model after a retry: %s, want model-b", m)
 	}
 }
@@ -67,13 +67,13 @@ func TestReview_absentCostIsNull(t *testing.T) {
 	r := newRig(t, demoSession, "claude", "subscription_token")
 	r.feed(t, r.rec(), []event.Event{ev(t, 1, "t-1", event.KindTurnEnded,
 		`{"outcome":"completed","durationMs":1000,"usage":{"inputTokens":10,"outputTokens":5}}`)})
-	if _, _, cost, apiEq := turnRow(t, r); cost.Valid || apiEq.Valid {
-		t.Errorf("absent cost stored as %v, api equivalent %v", cost, apiEq)
+	if _, _, cost := turnRow(t, r); cost.Valid {
+		t.Errorf("absent cost stored as %v", cost)
 	}
 	z := newRig(t, demoSession, "claude", "subscription_token")
 	z.feed(t, z.rec(), []event.Event{ev(t, 1, "t-1", event.KindTurnEnded,
 		`{"outcome":"interrupted","durationMs":10,"costUsd":0}`)})
-	if _, _, cost, _ := turnRow(t, z); !cost.Valid || cost.Float64 != 0 {
+	if _, _, cost := turnRow(t, z); !cost.Valid || cost.Float64 != 0 {
 		t.Errorf("reported zero cost stored as %v", cost)
 	}
 }

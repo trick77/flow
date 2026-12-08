@@ -80,7 +80,7 @@ func newRig(t *testing.T, sessionID, provider, claudeAuth string) *rig {
 			t.Fatal(err)
 		}
 	}
-	se := Session{ID: sessionID, ProjectID: "p1", Provider: provider, ClaudeAuth: claudeAuth, Model: "session-row-model"}
+	se := Session{ID: sessionID, ProjectID: "p1", Provider: provider, Model: "session-row-model"}
 	return &rig{db: db, se: se, rec: func() *Recorder { return &Recorder{Store: SQL{DB: db}} }}
 }
 
@@ -137,26 +137,26 @@ func TestObserve_demoStream(t *testing.T) {
 		}
 	}
 
-	var turn, repos, provider, model, mode, started, ended, outcome string
+	var turn, repos, provider, model, started, ended, outcome string
 	var seq, dur, in, out, cr, cw int64
-	var cost, apiEq sql.NullFloat64
+	var cost sql.NullFloat64
 	var parent sql.NullString
-	if err := r.db.QueryRowContext(t.Context(), `SELECT seq, turn, repos, provider, model, credential_mode, started_at,
-		ended_at, duration_ms, outcome, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
-		api_equivalent_usd, parent_session_id FROM metering_turns`).Scan(&seq, &turn, &repos, &provider, &model, &mode,
-		&started, &ended, &dur, &outcome, &in, &out, &cr, &cw, &cost, &apiEq, &parent); err != nil {
+	if err := r.db.QueryRowContext(t.Context(), `SELECT seq, turn, repos, provider, model, started_at, ended_at,
+		duration_ms, outcome, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
+		parent_session_id FROM metering_turns`).Scan(&seq, &turn, &repos, &provider, &model, &started, &ended, &dur,
+		&outcome, &in, &out, &cr, &cw, &cost, &parent); err != nil {
 		t.Fatal(err)
 	}
 	if seq != 27 || turn != "t-1" || repos != `["dev/scener"]` || provider != "claude" || model != "claude-opus-5-5" ||
-		mode != CredentialSubscriptionToken || outcome != "completed" || dur != 221000 || parent.Valid {
-		t.Errorf("turn %d %s %s %s %s %s %s %d %v", seq, turn, repos, provider, model, mode, outcome, dur, parent)
+		outcome != "completed" || dur != 221000 || parent.Valid {
+		t.Errorf("turn %d %s %s %s %s %s %d %v", seq, turn, repos, provider, model, outcome, dur, parent)
 	}
 	if !store.Parse(ended).Equal(ts("2026-11-26T12:52:31.1Z")) ||
 		!store.Parse(started).Equal(ts("2026-11-26T12:52:31.1Z").Add(-221*time.Second)) {
 		t.Errorf("turn from %s to %s", started, ended)
 	}
-	if in != 3810 || out != 2460 || cr != 141200 || cw != 18100 || cost.Float64 != 0.3121 || apiEq.Float64 != 0.3121 {
-		t.Errorf("usage %d %d %d %d cost %v api %v", in, out, cr, cw, cost, apiEq)
+	if in != 3810 || out != 2460 || cr != 141200 || cw != 18100 || cost.Float64 != 0.3121 {
+		t.Errorf("usage %d %d %d %d cost %v", in, out, cr, cw, cost)
 	}
 
 	var reason, from, to string
@@ -428,9 +428,9 @@ func TestObserve_contextPerTurn(t *testing.T) {
 	}
 }
 
-// A turn with a breakdown is one row per model that worked in it: the entry's numbers, the turn's provider and
-// credential mode, the parent session. An entry without a model is skipped, and handing the event on again, even
-// through a fresh recorder, adds nothing.
+// A turn with a breakdown is one row per model that worked in it: the entry's numbers, the turn's provider, the
+// parent session. An entry without a model is skipped, and handing the event on again, even through a fresh recorder,
+// adds nothing.
 func TestObserve_turnModels(t *testing.T) {
 	parent := "0193a8f2-9000-7000-8000-0000000000d0"
 	opusCost, haikuCost := 0.3, 0.2
@@ -449,13 +449,13 @@ func TestObserve_turnModels(t *testing.T) {
 	r.feed(t, r.rec(), []event.Event{ended}) // and a full re-follow through a fresh recorder
 
 	type row struct {
-		model, provider, mode, parent, turn string
-		in, out, cr, cw, seq                int64
-		cost, api                           sql.NullFloat64
+		model, provider, parent, turn string
+		in, out, cr, cw, seq          int64
+		cost                          sql.NullFloat64
 	}
-	rows, err := r.db.QueryContext(t.Context(), `SELECT model, provider, credential_mode, parent_session_id, turn,
-		input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, seq, cost_usd, api_equivalent_usd, ended_at
-		FROM metering_turn_models ORDER BY model`)
+	rows, err := r.db.QueryContext(t.Context(), `SELECT model, provider, parent_session_id, turn, input_tokens,
+		output_tokens, cache_read_tokens, cache_write_tokens, seq, cost_usd, ended_at FROM metering_turn_models
+		ORDER BY model`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,8 +464,8 @@ func TestObserve_turnModels(t *testing.T) {
 	for rows.Next() {
 		var x row
 		var endedAt string
-		if err := rows.Scan(&x.model, &x.provider, &x.mode, &x.parent, &x.turn, &x.in, &x.out, &x.cr, &x.cw,
-			&x.seq, &x.cost, &x.api, &endedAt); err != nil {
+		if err := rows.Scan(&x.model, &x.provider, &x.parent, &x.turn, &x.in, &x.out, &x.cr, &x.cw,
+			&x.seq, &x.cost, &endedAt); err != nil {
 			t.Fatal(err)
 		}
 		if !store.Parse(endedAt).Equal(ended.TS) {
@@ -477,12 +477,10 @@ func TestObserve_turnModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []row{
-		{model: "claude-haiku-5-5", provider: "claude", mode: CredentialSubscriptionToken, parent: parent, turn: "t-1",
-			in: 40, out: 8, cr: 3, cw: 1, seq: 27, cost: sql.NullFloat64{Float64: 0.2, Valid: true},
-			api: sql.NullFloat64{Float64: 0.2, Valid: true}},
-		{model: "claude-opus-5-5", provider: "claude", mode: CredentialSubscriptionToken, parent: parent, turn: "t-1",
-			in: 100, out: 20, cr: 5, cw: 2, seq: 27, cost: sql.NullFloat64{Float64: 0.3, Valid: true},
-			api: sql.NullFloat64{Float64: 0.3, Valid: true}},
+		{model: "claude-haiku-5-5", provider: "claude", parent: parent, turn: "t-1", in: 40, out: 8, cr: 3, cw: 1,
+			seq: 27, cost: sql.NullFloat64{Float64: 0.2, Valid: true}},
+		{model: "claude-opus-5-5", provider: "claude", parent: parent, turn: "t-1", in: 100, out: 20, cr: 5, cw: 2,
+			seq: 27, cost: sql.NullFloat64{Float64: 0.3, Valid: true}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("%d model rows after a re-read, want %d: %+v", len(got), len(want), got)
@@ -491,18 +489,6 @@ func TestObserve_turnModels(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("row %d: %+v, want %+v", i, got[i], want[i])
 		}
-	}
-
-	// An API-key session keeps the reported cost but has no API equivalent.
-	api := newRig(t, demoSession, "claude", "api_key")
-	api.feed(t, api.rec(), []event.Event{ended})
-	var apiSet int
-	if err := api.db.QueryRowContext(t.Context(), `SELECT count(*) FROM metering_turn_models
-		WHERE api_equivalent_usd IS NOT NULL`).Scan(&apiSet); err != nil {
-		t.Fatal(err)
-	}
-	if apiSet != 0 {
-		t.Errorf("%d API-key rows carry an API equivalent, want none", apiSet)
 	}
 }
 
@@ -523,14 +509,14 @@ func TestObserve_turnModelsSameModelSummed(t *testing.T) {
 		t.Fatalf("%d model rows for two entries of one model, want 1", n)
 	}
 	var in, out, cr, cw int64
-	var cost, api sql.NullFloat64
+	var cost sql.NullFloat64
 	if err := r.db.QueryRowContext(t.Context(), `SELECT input_tokens, output_tokens, cache_read_tokens,
-		cache_write_tokens, cost_usd, api_equivalent_usd FROM metering_turn_models`).
-		Scan(&in, &out, &cr, &cw, &cost, &api); err != nil {
+		cache_write_tokens, cost_usd FROM metering_turn_models`).
+		Scan(&in, &out, &cr, &cw, &cost); err != nil {
 		t.Fatal(err)
 	}
-	if in != 140 || out != 28 || cr != 8 || cw != 3 || cost.Float64 != 0.3 || api.Float64 != 0.3 {
-		t.Errorf("summed model %d %d %d %d cost %v api %v", in, out, cr, cw, cost, api)
+	if in != 140 || out != 28 || cr != 8 || cw != 3 || cost.Float64 != 0.3 {
+		t.Errorf("summed model %d %d %d %d cost %v", in, out, cr, cw, cost)
 	}
 }
 
@@ -550,13 +536,13 @@ func TestObserve_turnModelsNoCostNoBreakdown(t *testing.T) {
 	if n := r.count(t, "metering_turn_models"); n != 1 {
 		t.Fatalf("%d model rows, want 1", n)
 	}
-	var cost, api sql.NullFloat64
-	if err := r.db.QueryRowContext(t.Context(), `SELECT cost_usd, api_equivalent_usd FROM metering_turn_models`).
-		Scan(&cost, &api); err != nil {
+	var cost sql.NullFloat64
+	if err := r.db.QueryRowContext(t.Context(), `SELECT cost_usd FROM metering_turn_models`).
+		Scan(&cost); err != nil {
 		t.Fatal(err)
 	}
-	if cost.Valid || api.Valid {
-		t.Errorf("a model without a reported cost: cost %v api %v, want NULL", cost, api)
+	if cost.Valid {
+		t.Errorf("a model without a reported cost: cost %v, want NULL", cost)
 	}
 }
 
@@ -849,8 +835,8 @@ func TestObserve_filesChangedTotals(t *testing.T) {
 }
 
 // events.jsonl has every kind: pass-through, an unknown tool, a child's report; plus an unknown kind and a failed
-// turn of an API-key session.
-func TestObserve_countersAndCredentialModes(t *testing.T) {
+// turn.
+func TestObserve_countersAndOpenCodeTurn(t *testing.T) {
 	r := newRig(t, eventsSession, "claude", "api_key")
 	all := fixture(t, "events.jsonl")
 	var mine []event.Event
@@ -898,27 +884,17 @@ func TestObserve_countersAndCredentialModes(t *testing.T) {
 			t.Errorf("counter %s: %d, want %d (all: %v)", k, got[k], n, got)
 		}
 	}
-	var apiEq sql.NullFloat64
 	var cost sql.NullFloat64
-	var mode string
-	if err := r.db.QueryRowContext(t.Context(), `SELECT credential_mode, cost_usd, api_equivalent_usd FROM metering_turns
-		WHERE seq = 29`).Scan(&mode, &cost, &apiEq); err != nil {
+	if err := r.db.QueryRowContext(t.Context(), `SELECT cost_usd FROM metering_turns WHERE seq = 29`).
+		Scan(&cost); err != nil {
 		t.Fatal(err)
 	}
-	if mode != CredentialAPIKey || cost.Float64 != 0.4212 || apiEq.Valid {
-		t.Errorf("api-key turn: %s cost %v api equivalent %v", mode, cost, apiEq)
+	if cost.Float64 != 0.4212 {
+		t.Errorf("the fixture turn's cost %v", cost)
 	}
-	// The fixture's turn carries two models: one row each, with no API equivalent on an API-key session.
-	var models, equivalents int
-	if err := r.db.QueryRowContext(t.Context(), `SELECT count(*), count(api_equivalent_usd)
-		FROM metering_turn_models WHERE seq = 29`).Scan(&models, &equivalents); err != nil {
-		t.Fatal(err)
-	}
-	if models != 2 {
-		t.Errorf("the fixture turn's models: %d rows, want 2", models)
-	}
-	if equivalents != 0 {
-		t.Errorf("%d of the fixture turn's model rows carry an API equivalent, want none", equivalents)
+	// The fixture's turn carries two models: one row each.
+	if n := r.count(t, "metering_turn_models"); n != 2 {
+		t.Errorf("the fixture turn's models: %d rows, want 2", n)
 	}
 	var failedCost sql.NullFloat64
 	if err := r.db.QueryRowContext(t.Context(), `SELECT cost_usd FROM metering_turns WHERE seq = 91`).Scan(&failedCost); err != nil {
@@ -928,13 +904,30 @@ func TestObserve_countersAndCredentialModes(t *testing.T) {
 		t.Errorf("a turn that reported no cost has cost %v", failedCost)
 	}
 
+	// The same log through an OpenCode session: without a provider of their own the turn events take the session's.
 	oc := newRig(t, eventsSession, "opencode", "")
-	oc.feed(t, oc.rec(), mine)
-	if err := oc.db.QueryRowContext(t.Context(), `SELECT credential_mode FROM metering_turns`).Scan(&mode); err != nil {
+	ocMine := slices.Clone(mine)
+	for i, e := range ocMine {
+		switch e.Kind {
+		case event.KindSessionStarted, event.KindTurnStarted, event.KindTurnEnded:
+			var m map[string]any
+			if err := json.Unmarshal(e.Data, &m); err != nil {
+				t.Fatal(err)
+			}
+			delete(m, "provider")
+			ocMine[i].Data, _ = json.Marshal(m)
+		}
+	}
+	oc.feed(t, oc.rec(), ocMine)
+	if n := oc.count(t, "metering_turns"); n != 1 {
+		t.Errorf("%d OpenCode turns, want 1", n)
+	}
+	var provider string
+	if err := oc.db.QueryRowContext(t.Context(), `SELECT provider FROM metering_turns`).Scan(&provider); err != nil {
 		t.Fatal(err)
 	}
-	if mode != CredentialProviderKey {
-		t.Errorf("OpenCode credential mode %s", mode)
+	if provider != "opencode" {
+		t.Errorf("OpenCode turn provider %s", provider)
 	}
 }
 
@@ -1022,7 +1015,7 @@ func TestLedgerHoldsNoContent(t *testing.T) {
 	all := fixture(t, "events.jsonl")
 	rec := r.rec()
 	for _, e := range all {
-		se := Session{ID: e.Session, ProjectID: "p1", Provider: "claude", ClaudeAuth: "subscription_token", Model: "m"}
+		se := Session{ID: e.Session, ProjectID: "p1", Provider: "claude", Model: "m"}
 		if err := rec.Observe(t.Context(), se, e); err != nil {
 			t.Fatal(err)
 		}

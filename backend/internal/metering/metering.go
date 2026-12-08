@@ -35,14 +35,6 @@ import (
 	"github.com/trick77/flow/internal/store"
 )
 
-// Credential modes of a turn: the Claude ones as the session chose (event.ClaudeAuth), provider_key for OpenCode.
-const (
-	CredentialSubscriptionToken = "subscription_token"
-	CredentialSubscriptionLogin = "subscription_login"
-	CredentialAPIKey            = "api_key"
-	CredentialProviderKey       = "provider_key"
-)
-
 // Wait reasons.
 const (
 	WaitCheckQueue      = "check_queue"
@@ -118,11 +110,10 @@ func invalid(what string) error { return fmt.Errorf("%w: %s", ErrInvalid, what) 
 
 // Session is what the recorder needs of a followed session, as the sessions area's row has it.
 type Session struct {
-	ID         string
-	ProjectID  string
-	ParentID   *string
-	Provider   string
-	ClaudeAuth string
+	ID        string
+	ProjectID string
+	ParentID  *string
+	Provider  string
 	// Model is the session's model as the follower read it: the last fallback for a turn's.
 	Model string
 	// Effort likewise ("" reads as default).
@@ -351,14 +342,6 @@ func (r *Recorder) decision(ctx context.Context, se Session, e event.Event, p *e
 	return r.Store.RecordPermissionDecision(ctx, d)
 }
 
-// CredentialMode is a session's credential mode as the ledger names it.
-func CredentialMode(se Session) string {
-	if se.Provider == string(event.ProviderOpencode) {
-		return CredentialProviderKey
-	}
-	return se.ClaudeAuth
-}
-
 func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event.TurnEnded) error {
 	start, _, err := r.Store.TurnStart(ctx, se.ID, e.Turn, e.Seq)
 	if err != nil {
@@ -370,8 +353,8 @@ func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event
 	}
 	t := Turn{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID, ParentSessionID: se.ParentID, Seq: e.Seq,
 		Turn: e.Turn, Repos: repos, Provider: firstOf(string(p.Provider), start.Provider, se.Provider),
-		Model:  firstOf(p.Model, start.Model, se.Model),
-		Effort: firstOf(start.Effort, se.Effort, string(event.EffortDefault)), CredentialMode: CredentialMode(se),
+		Model:     firstOf(p.Model, start.Model, se.Model),
+		Effort:    firstOf(start.Effort, se.Effort, string(event.EffortDefault)),
 		StartedAt: e.TS.Add(-time.Duration(p.DurationMs) * time.Millisecond), EndedAt: e.TS, DurationMs: p.DurationMs,
 		Outcome: string(p.Outcome), ErrorCode: p.ErrorCode, CostUSD: p.CostUSD}
 	if p.Usage != nil {
@@ -385,7 +368,6 @@ func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event
 			t.ContextLimit = &limit
 		}
 	}
-	t.APIEquivalentUSD = apiEquivalent(t.Provider, t.CredentialMode, p.CostUSD)
 	if err := r.Store.RecordTurn(ctx, t); err != nil {
 		return err
 	}
@@ -425,7 +407,7 @@ func (r *Recorder) turnModels(ctx context.Context, se Session, e event.Event, t 
 			at[m.Model] = i
 			rows = append(rows, TurnModel{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
 				ParentSessionID: se.ParentID, Seq: e.Seq, Turn: e.Turn, Provider: t.Provider, Model: m.Model,
-				CredentialMode: t.CredentialMode, EndedAt: e.TS})
+				EndedAt: e.TS})
 		}
 		row := &rows[i]
 		row.InputTokens += m.InputTokens
@@ -440,22 +422,9 @@ func (r *Recorder) turnModels(ctx context.Context, se Session, e event.Event, t 
 		}
 	}
 	for i := range rows {
-		rows[i].APIEquivalentUSD = apiEquivalent(rows[i].Provider, rows[i].CredentialMode, rows[i].CostUSD)
 		if err := r.Store.RecordTurnModel(ctx, rows[i]); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// apiEquivalent is the API-equivalent cost of a turn's or a model's reported cost, nil when it is a charge (or there
-// is none). The Claude Agent SDK computes total_cost_usd client-side from its bundled price table, whatever the
-// credential (agent-sdk/cost-tracking: an estimate, not billing data): on a Claude subscription it is what the work
-// would have cost at API prices, not a charge.
-func apiEquivalent(provider, credential string, cost *float64) *float64 {
-	if cost != nil && provider == string(event.ProviderClaude) &&
-		(credential == CredentialSubscriptionToken || credential == CredentialSubscriptionLogin) {
-		return cost
 	}
 	return nil
 }

@@ -379,13 +379,11 @@ Go types:
 | `turn` | TEXT | no | `''` |  |
 | `provider` | TEXT | no |  |  |
 | `model` | TEXT | no |  |  |
-| `credential_mode` | TEXT | no | `''` |  |
 | `input_tokens` | INTEGER | no | `0` |  |
 | `output_tokens` | INTEGER | no | `0` |  |
 | `cache_read_tokens` | INTEGER | no | `0` |  |
 | `cache_write_tokens` | INTEGER | no | `0` |  |
 | `cost_usd` | REAL | yes |  |  |
-| `api_equivalent_usd` | REAL | yes |  |  |
 | `ended_at` | TEXT | no |  |  |
 | `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 
@@ -436,7 +434,6 @@ Go types:
 | `repos` | TEXT | no | `'[]'` |  |
 | `provider` | TEXT | no |  |  |
 | `model` | TEXT | no | `''` |  |
-| `credential_mode` | TEXT | no | `''` |  |
 | `started_at` | TEXT | no |  |  |
 | `ended_at` | TEXT | no |  |  |
 | `duration_ms` | INTEGER | no |  |  |
@@ -447,7 +444,6 @@ Go types:
 | `cache_read_tokens` | INTEGER | no | `0` |  |
 | `cache_write_tokens` | INTEGER | no | `0` |  |
 | `cost_usd` | REAL | yes |  |  |
-| `api_equivalent_usd` | REAL | yes |  |  |
 | `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `effort` | TEXT | no | `'default'` |  |
 | `context_tokens` | INTEGER | yes |  |  |
@@ -1034,13 +1030,11 @@ erDiagram
         TEXT turn
         TEXT provider
         TEXT model
-        TEXT credential_mode
         INTEGER input_tokens
         INTEGER output_tokens
         INTEGER cache_read_tokens
         INTEGER cache_write_tokens
         REAL cost_usd
-        REAL api_equivalent_usd
         TEXT ended_at
         TEXT recorded_at
     }
@@ -1066,7 +1060,6 @@ erDiagram
         TEXT repos
         TEXT provider
         TEXT model
-        TEXT credential_mode
         TEXT started_at
         TEXT ended_at
         INTEGER duration_ms
@@ -1077,7 +1070,6 @@ erDiagram
         INTEGER cache_read_tokens
         INTEGER cache_write_tokens
         REAL cost_usd
-        REAL api_equivalent_usd
         TEXT recorded_at
         TEXT effort
         INTEGER context_tokens

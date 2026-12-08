@@ -85,13 +85,13 @@ func TestFollowerFeedsTheLedger(t *testing.T) {
 		_ = w.db.QueryRowContext(t.Context(), `SELECT count(*) FROM metering_turns WHERE session_id = ?`, id).Scan(&n)
 		return n == 1
 	})
-	var model, mode, repos string
-	if err := w.db.QueryRowContext(t.Context(), `SELECT model, credential_mode, repos FROM metering_turns
-		WHERE session_id = ?`, id).Scan(&model, &mode, &repos); err != nil {
+	var model, repos string
+	if err := w.db.QueryRowContext(t.Context(), `SELECT model, repos FROM metering_turns
+		WHERE session_id = ?`, id).Scan(&model, &repos); err != nil {
 		t.Fatal(err)
 	}
-	if model != "claude-opus-5-5" || mode != metering.CredentialSubscriptionToken || repos != `["dev/scener"]` {
-		t.Errorf("followed turn: %s %s %s", model, mode, repos)
+	if model != "claude-opus-5-5" || repos != `["dev/scener"]` {
+		t.Errorf("followed turn: %s %s", model, repos)
 	}
 }
 
