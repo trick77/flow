@@ -808,6 +808,7 @@ Go types:
 | `works_in` | TEXT | yes |  |  |
 | `turn_interrupted` | INTEGER | no | `0` |  |
 | `turn_prompt` | TEXT | no | `''` |  |
+| `review_role` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -837,6 +838,7 @@ Checks:
 - `CHECK (role IN ('standard', 'orchestrator'))`
 - `CHECK (pinned IN (0, 1))`
 - `CHECK (title_pending IN (0, 1))`
+- `CHECK (review_role IN ('', 'plan-reviewer', 'reviewer'))`
 
 ## Diagram
 
@@ -1254,6 +1256,7 @@ erDiagram
         TEXT works_in FK
         INTEGER turn_interrupted
         TEXT turn_prompt
+        TEXT review_role
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"

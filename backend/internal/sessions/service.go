@@ -373,8 +373,10 @@ func (s *Service) Create(ctx context.Context, in apitypes.SessionCreate) (apityp
 // parentLink makes create start a session for another session (child.create); nil is the owner's create.
 type parentLink struct {
 	ID      string // the starting session
-	ModeCap string // its mode at the time: the started session never goes above it
+	ModeCap string // its mode at the time, plan for a review session: the started session never goes above it
 	WorksIn bool   // the started session works in its worktrees and has none of its own
+	// ReviewRole is what the started session reviews as ("": it does not); only with WorksIn.
+	ReviewRole string
 }
 
 // create is Create, for the owner (parent nil) or for a session starting another one. A started session's row holds
@@ -509,7 +511,7 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 		se.ParentID, se.ModeCap = &parent.ID, parent.ModeCap
 		origin, from = event.MessageOriginParentSession, parent.ID
 		if parent.WorksIn {
-			se.WorksIn = &parent.ID
+			se.WorksIn, se.ReviewRole = &parent.ID, parent.ReviewRole
 		}
 	}
 	// By name, sign-in: only a Claude session has a Claude credential mode.
@@ -1648,7 +1650,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		spec.ParentID = *se.ParentID
 	}
 	if se.WorksIn != nil {
-		spec.WorkIn = *se.WorksIn
+		spec.WorkIn, spec.ReviewRole = *se.WorksIn, se.ReviewRole
 	}
 	if comp, ok := s.providers().rowComposition(se); ok {
 		spec.Role, spec.Composition = se.Role, comp.ID
@@ -2027,7 +2029,8 @@ func (s *Service) ArchiveUnlessLoss(ctx context.Context, id string) error {
 
 // archive is Archive (drop) or ArchiveUnlessLoss. The sessions working in this one's worktrees are locked with it, and
 // no new one starts meanwhile (childCreate holds the same lock and looks again after it). Locks are always taken in
-// this order: children-<id>, its sessions, the session.
+// this order: children-<id>, its sessions, the session. Only an orchestrator has sessions working in its worktrees:
+// any other archive does not wait for a create_session of its own.
 func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -2037,7 +2040,7 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 		return err
 	}
 	var workers []Session
-	if s.providers().implementsInSessions(se) { // fixed at creation: read before the lock
+	if rowRole(se) == apitypes.SessionRoleOrchestrator { // fixed at creation: read before the lock
 		defer s.Lock("children-" + id)()
 		if workers, err = s.worksIn(ctx, id); err != nil {
 			return err
@@ -2864,7 +2867,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 	// status follows the mirrored status events (se is read once per pass).
 	status := se.Status
 	mode := se.Mode // likewise
-	// An orchestrator in plan has no implementer at work: looked at when the pass starts (a stop an earlier pass or
+	// An orchestrator in plan has no implementer at work (its reviewers go on): looked at when the pass starts (a stop an earlier pass or
 	// Flow did not get to) and on each change to plan. Beside the mirror: it waits for the children lock, which a create
 	// holds across a sandbox start.
 	passCtx, endPass := context.WithCancel(ctx)

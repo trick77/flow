@@ -24,7 +24,10 @@ type Session struct {
 	Composition string
 	// WorksIn is the session in whose worktrees (or plain directory, when that one has no repository) this one works,
 	// always its parent; it has no worktree rows. nil: a session in its own directory, which may have none either.
-	WorksIn         *string
+	WorksIn *string
+	// ReviewRole is plan-reviewer or reviewer for a session that reviews for the orchestrator it works in, fixed at
+	// creation; "" for any other session.
+	ReviewRole      string
 	Mode            string
 	ModeCap         string
 	Branch          string
