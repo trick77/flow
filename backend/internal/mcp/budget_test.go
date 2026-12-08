@@ -25,10 +25,11 @@ var approved = map[string]int{
 	"get_status":        58,
 	"list_sessions":     50,
 	"wait_for_sessions": 248,
+	"propose_plan":      111,
 }
 
 func TestToolTextBudget(t *testing.T) {
-	s := newServer("/nonexistent", "", "", "")
+	s := newServer("/nonexistent", "", "", "", true)
 	perTool := map[string]int{}
 	for _, tl := range s.tools {
 		perTool[tl.name] = len(tl.description) + schemaDescLen(tl.inputSchema)

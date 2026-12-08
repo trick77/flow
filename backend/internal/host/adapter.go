@@ -117,9 +117,10 @@ func attachmentsDir(logPath string) string {
 
 // mcpEnv names the session and, when it has one, its project to the flow tool server (mcp.SessionIDVar,
 // mcp.ProjectIDVar), and hands it the session's MCP token when the host has one (claude.MCPTokenVar), with which it
-// proves its session to flowd.
+// proves its session to flowd. It is the OpenCode session's only (the Claude start spec builds its own), so it turns
+// on propose_plan (mcp.PlanVar).
 func mcpEnv(sessionID, projectID, token string) map[string]string {
-	env := map[string]string{mcp.SessionIDVar: sessionID}
+	env := map[string]string{mcp.SessionIDVar: sessionID, mcp.PlanVar: "1"}
 	if projectID != "" {
 		env[mcp.ProjectIDVar] = projectID
 	}

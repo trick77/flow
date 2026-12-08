@@ -65,7 +65,7 @@ func (f *fakeFlowd) requests() []flowdproto.SocketControl {
 
 // childServer is a session's server with a token, talking to socket.
 func childServer(socket string) *server {
-	s := newServer("/nonexistent", "s1", "p1", "tok")
+	s := newServer("/nonexistent", "s1", "p1", "tok", false)
 	s.socket = socket
 	return s
 }
@@ -209,7 +209,7 @@ func TestChildUnreachable(t *testing.T) {
 func TestChildNoToken(t *testing.T) {
 	f := startFlowd(t, `{"id":"r","data":[]}`)
 	for _, c := range []struct{ session, token string }{{"s1", ""}, {"", "tok"}} {
-		s := newServer("/nonexistent", c.session, "", c.token)
+		s := newServer("/nonexistent", c.session, "", c.token, false)
 		s.socket = f.path
 		res := callWith(t, s, toolCall("list_sessions", `{}`))
 		wantText(t, "session "+c.session+" token "+c.token, res, true, childNoSession)

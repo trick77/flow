@@ -43,7 +43,7 @@ type tool struct {
 	call func(ctx context.Context, args, meta json.RawMessage) (text string, isError bool)
 }
 
-// The variables naming the caller to the tool server, set in its own process environment by the agent's adapter
+// The variables naming the caller to the tool server and choosing its tools, set in its own process environment by the agent's adapter
 // (the Claude start spec's MCP server env, OpenCode's MCP config environment), never in the session's.
 const (
 	// SessionIDVar is the Flow session that started the server. Under OpenCode a subagent's call reaches its
@@ -54,6 +54,9 @@ const (
 	// TokenVar is the session's MCP token, sent with every request to flowd; flowd checks it against the session's
 	// env file. A convenience that names the caller, not a boundary.
 	TokenVar = "BACKEND_MCP_TOKEN" //nolint:gosec // a variable's name, not a credential
+	// PlanVar, set to anything, adds propose_plan to the tools. Only OpenCode's adapter sets it: Claude Code has a
+	// plan tool of its own.
+	PlanVar = "BACKEND_MCP_PLAN"
 )
 
 // server holds what the tools read; tests point projectsFile, secretFile, previewFile, specFile and socket
@@ -73,8 +76,8 @@ type server struct {
 
 // Run is "flowd mcp": newline-delimited JSON-RPC 2.0 on stdin/stdout until stdin ends (exit status 0). stdout
 // carries only the protocol and nothing is logged (the environment may hold secrets); stderr only reports a failed
-// write to stdout, which ends the server with 1. Of the environment it reads SessionIDVar, ProjectIDVar and TokenVar
-// only.
+// write to stdout, which ends the server with 1. Of the environment it reads SessionIDVar, ProjectIDVar, TokenVar
+// and PlanVar only.
 func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	s := serverFromEnv(layout.ProjectsFile, os.Getenv)
 	if err := s.serve(context.Background(), stdin, stdout); err != nil {
@@ -84,21 +87,26 @@ func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// serverFromEnv builds the server with session, project and token from getenv, asked for those three variables
-// only.
+// serverFromEnv builds the server with session, project, token and the plan switch from getenv, asked for those four
+// variables only.
 func serverFromEnv(projectsFile string, getenv func(string) string) *server {
 	sessionID := getenv(SessionIDVar)
 	projectID := getenv(ProjectIDVar)
 	token := getenv(TokenVar)
-	return newServer(projectsFile, sessionID, projectID, token)
+	plan := getenv(PlanVar) != ""
+	return newServer(projectsFile, sessionID, projectID, token, plan)
 }
 
-func newServer(projectsFile, sessionID, projectID, token string) *server {
+// newServer builds the server; plan adds propose_plan to its tools.
+func newServer(projectsFile, sessionID, projectID, token string, plan bool) *server {
 	s := &server{projectsFile: projectsFile, secretFile: layout.SecretFile, previewFile: layout.PreviewFile,
 		specFile: layout.SessionSpecFile, socket: layout.FlowdSocket, sessionID: sessionID, projectID: projectID,
 		token: token}
 	s.tools = []tool{s.listProjectsTool(), s.requestSecretTool(), s.previewTool(),
 		s.createSessionTool(), s.sendMessageTool(), s.getStatusTool(), s.listSessionsTool(), s.waitForSessionsTool()}
+	if plan {
+		s.tools = append(s.tools, s.proposePlanTool())
+	}
 	return s
 }
 
