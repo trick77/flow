@@ -135,41 +135,6 @@ func TestImplementerRulesFor(t *testing.T) {
 	}
 }
 
-// A reviewer's list is WantReviewerRules of the mode's own rules, in every mode. In plan, the mode it runs in, nothing
-// asks the owner.
-func TestReviewerRulesFor(t *testing.T) {
-	t.Parallel()
-	for _, mode := range allModes {
-		want := WantReviewerRules(modeRules(mode)...)
-		if got := reviewerRulesFor(mode); !slices.Equal(got, want) {
-			t.Errorf("reviewerRulesFor(%q) = %v, want %v", mode, got, want)
-		}
-	}
-	for _, r := range reviewerRulesFor(event.PermissionModePlan) {
-		if r.Effect == "ask" {
-			t.Errorf("a reviewer in plan asks: %+v", r)
-		}
-	}
-}
-
-// WantReviewerRules are the rules a reviewer must get in a mode with these rules of its own, for the external tests too:
-// those, the edit deny (once), the denies of what asks the owner, the git denies, the denies of the flow tools.
-func WantReviewerRules(own ...Rule) []Rule {
-	rules := slices.Clone(own)
-	if edit := (Rule{Action: "edit", Resource: "*", Effect: "deny"}); !slices.Contains(rules, edit) {
-		rules = append(rules, edit)
-	}
-	return slices.Concat(rules, []Rule{
-		{Action: "question", Resource: "*", Effect: "deny"},
-		{Action: "read", Resource: "*.env", Effect: "deny"},
-		{Action: "read", Resource: "*.env.*", Effect: "deny"},
-		{Action: "read", Resource: "*.env.example", Effect: "allow"},
-		{Action: "read", Resource: "*.env.sample", Effect: "allow"},
-		{Action: "read", Resource: "*.env.template", Effect: "allow"},
-		{Action: "read", Resource: "*.env.d.ts", Effect: "allow"},
-	}, WantImplementerDenies(), []Rule{{Action: "flow_request_secret", Resource: "*", Effect: "deny"}, planDeny})
-}
-
 // WantImplementerDenies are the git denies an implementer must get, for the external tests too.
 func WantImplementerDenies() []Rule {
 	var rules []Rule

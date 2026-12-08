@@ -108,10 +108,10 @@ type Config struct {
 	// gets an implementer's standing rules (implementerInstruction, implementerRulesFor) and no flow tool server: New
 	// drops MCPCommand.
 	Implementer bool
-	// Reviewer is the review role (SessionSpec.ReviewRole: "plan-reviewer" or "reviewer") of a session that reviews in
-	// another session's worktree, "" for any other; never set together with Implementer. It gets the role's text
-	// (reviewerInstruction), rules that let it edit nothing (reviewerRulesFor) and no flow tool server, like an
-	// implementer.
+	// Reviewer is the review role (SessionSpec.ReviewRole) of a session that reviews for the session whose worktree it
+	// shares, "" for any other; never set together with Implementer. It gets the role's text (reviewerInstruction, which
+	// refuses any role but "plan-reviewer"), rules that leave it no tools (reviewerRules) and no flow tool server, like
+	// an implementer.
 	Reviewer string
 	// MCPCommand is the flow tool server's command, registered with serve for Dir on every connect; nil registers none.
 	MCPCommand []string
@@ -4648,7 +4648,7 @@ func (r *run) adopt() error {
 // rules are the rules this session runs a mode with: every call that sends it rules takes them from here.
 func (r *run) rules(mode event.PermissionMode) []Rule {
 	if r.a.cfg.Reviewer != "" {
-		return reviewerRulesFor(mode)
+		return reviewerRules()
 	}
 	if r.a.cfg.Implementer {
 		return implementerRulesFor(mode)
@@ -4659,7 +4659,7 @@ func (r *run) rules(mode event.PermissionMode) []Rule {
 // childRules are the rules a subagent's session gets for a mode.
 func (r *run) childRules(mode event.PermissionMode) []Rule {
 	if r.a.cfg.Reviewer != "" {
-		return reviewerRulesFor(mode)
+		return reviewerRules()
 	}
 	if r.a.cfg.Implementer {
 		return implementerRulesFor(mode)
@@ -4736,19 +4736,10 @@ const reviewerInstructionKey = "flow-reviewer"
 
 // reviewerInstruction is the text of a reviewer's role (Config.Reviewer), in place of toolsInstruction.
 func reviewerInstruction(role string) (string, error) {
-	var prompt string
-	switch role {
-	case flowdproto.ReviewRolePlan:
-		prompt = adapterkit.PlanReviewerPrompt
-	case flowdproto.ReviewRoleCode:
-		prompt = adapterkit.ReviewerPrompt
-	default:
+	if role != flowdproto.ReviewRolePlan {
 		return "", fmt.Errorf("opencode: unknown review role %q", role)
 	}
-	last := len(implementerGit) - 1
-	return prompt + "\nYou work in a worktree another session owns: change nothing in it. A `git -C <path>` command is " +
-		"refused when a later argument is `" + strings.Join(implementerGit[:last], "`, `") + "` or `" + implementerGit[last] +
-		"`: `cd` into the path instead. Your last message is only that block.", nil
+	return adapterkit.PlanReviewerPrompt, nil
 }
 
 // exists reports whether the server holds the session: this life ensured it, or a turn the server started runs in it

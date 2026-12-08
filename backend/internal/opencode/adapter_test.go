@@ -3643,68 +3643,52 @@ func TestImplementerModeChange(t *testing.T) {
 	}
 }
 
-// reviewerRules are a reviewer's rules in a mode with these rules of its own.
-func reviewerRules(own ...opencode.Rule) []opencode.Rule {
-	return opencode.WantReviewerRules(own...)
-}
+// reviewerRules are a reviewer's rules in every mode.
+var reviewerRules = []opencode.Rule{{Action: "*", Resource: "*", Effect: "deny"}}
 
 // A reviewer gets the owner's entry, its role's text and its own rules, never another entry, and never touches the
 // registration in the directory it shares: not on connect, reconnect or before a turn, and not when its idle host stops.
 func TestReviewer(t *testing.T) {
 	t.Parallel()
-	const line = "\nYou work in a worktree another session owns: change nothing in it. A `git -C <path>` command is " +
-		"refused when a later argument is `commit`, `push`, `stash`, `reset`, `restore`, `checkout`, `switch`, `rebase`, " +
-		"`merge`, `cherry-pick`, `revert`, `am`, `apply`, `clean`, `pull`, `rm`, `mv`, `config`, `worktree`, `branch -d`, " +
-		"`branch -D`, `branch -f`, `branch -m`, `branch -M`, `bisect`, `read-tree`, `checkout-index` or `update-ref`: " +
-		"`cd` into the path instead. Your last message is only that block."
-	for role, prompt := range map[string]string{
-		"plan-reviewer": adapterkit.PlanReviewerPrompt,
-		"reviewer":      adapterkit.ReviewerPrompt,
-	} {
-		for mode, own := range map[event.PermissionMode][]opencode.Rule{
-			event.PermissionModePlan: planRules[:len(planRules)-2],
-			event.PermissionModeAuto: nil,
-		} {
-			t.Run(role+" "+string(mode), func(t *testing.T) {
-				f := newFake(t)
-				f.assistantID = func(n int) string { return []string{fixtureMessage, "msg_second"}[n] }
-				r := newRig(t, opts{serve: f, mode: mode, ownerPrompt: ownerPromptText, reviewer: role,
-					mcpCommand: flowdMCP, mcpEnv: map[string]string{"BACKEND_SESSION_ID": sid}})
-				r.send("m1", "one")
-				r.waitKind(event.KindTurnEnded, 1)
-				connects := f.connectedCount()
-				f.closeStreams()
-				waittest.For(t, "the reconnect", func() bool { return f.connectedCount() > connects })
-				r.send("m2", "two")
-				r.waitKind(event.KindTurnEnded, 2)
-				r.stop()
+	for _, mode := range []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAuto} {
+		t.Run(string(mode), func(t *testing.T) {
+			f := newFake(t)
+			f.assistantID = func(n int) string { return []string{fixtureMessage, "msg_second"}[n] }
+			r := newRig(t, opts{serve: f, mode: mode, ownerPrompt: ownerPromptText, reviewer: "plan-reviewer",
+				mcpCommand: flowdMCP, mcpEnv: map[string]string{"BACKEND_SESSION_ID": sid}})
+			r.send("m1", "one")
+			r.waitKind(event.KindTurnEnded, 1)
+			connects := f.connectedCount()
+			f.closeStreams()
+			waittest.For(t, "the reconnect", func() bool { return f.connectedCount() > connects })
+			r.send("m2", "two")
+			r.waitKind(event.KindTurnEnded, 2)
+			r.stop()
 
-				want := reviewerRules(own...)
-				if got := f.createdBodies(); len(got) != 1 || !slices.Equal(*got[0].Permissions, want) {
-					t.Errorf("creates %+v, want one with the reviewer's rules", got)
+			if got := f.createdBodies(); len(got) != 1 || !slices.Equal(*got[0].Permissions, reviewerRules) {
+				t.Errorf("creates %+v, want one with the reviewer's rules", got)
+			}
+			if lists := f.ruleLists(); len(lists) != 1 || !slices.Equal(lists[0], reviewerRules) {
+				t.Errorf("rules %+v, want %+v once", lists, reviewerRules)
+			}
+			var keys []string
+			for _, s := range f.instructionSets() {
+				keys = append(keys, s.key)
+				if s.key == "flow-reviewer" && s.value != adapterkit.PlanReviewerPrompt {
+					t.Errorf("reviewer instruction %q", s.value)
 				}
-				if lists := f.ruleLists(); len(lists) != 1 || !slices.Equal(lists[0], want) {
-					t.Errorf("rules %+v, want %+v once", lists, want)
-				}
-				var keys []string
-				for _, s := range f.instructionSets() {
-					keys = append(keys, s.key)
-					if s.key == "flow-reviewer" && s.value != prompt+line {
-						t.Errorf("reviewer instruction %q", s.value)
-					}
-				}
-				if w := []string{"flow-preferences", "flow-reviewer"}; !slices.Equal(keys, w) {
-					t.Errorf("instruction sets %v, want %v", keys, w)
-				}
-				if dels := f.instructionDeleteKeys(); !slices.Contains(dels, "flow-tools") ||
-					!slices.Contains(dels, "flow-plan") {
-					t.Errorf("removals %v, want flow-tools and flow-plan", dels)
-				}
-				if puts, dels := f.mcpPuts(), f.mcpDeleted(); len(puts) != 0 || len(dels) != 0 {
-					t.Errorf("registrations %+v, removals %+v, want none", puts, dels)
-				}
-			})
-		}
+			}
+			if w := []string{"flow-preferences", "flow-reviewer"}; !slices.Equal(keys, w) {
+				t.Errorf("instruction sets %v, want %v", keys, w)
+			}
+			if dels := f.instructionDeleteKeys(); !slices.Contains(dels, "flow-tools") ||
+				!slices.Contains(dels, "flow-plan") {
+				t.Errorf("removals %v, want flow-tools and flow-plan", dels)
+			}
+			if puts, dels := f.mcpPuts(), f.mcpDeleted(); len(puts) != 0 || len(dels) != 0 {
+				t.Errorf("registrations %+v, removals %+v, want none", puts, dels)
+			}
+		})
 	}
 }
 
@@ -3712,8 +3696,8 @@ func TestReviewer(t *testing.T) {
 func TestReviewerInstructionFailure(t *testing.T) {
 	t.Parallel()
 	for role, status := range map[string]int{
-		"reviewer": http.StatusInternalServerError,
-		"judge":    http.StatusNoContent,
+		"plan-reviewer": http.StatusInternalServerError,
+		"reviewer":      http.StatusNoContent,
 	} {
 		t.Run(role, func(t *testing.T) {
 			f := newFake(t)
@@ -3730,29 +3714,22 @@ func TestReviewerInstructionFailure(t *testing.T) {
 	}
 }
 
-// A mode change keeps a reviewer's denies, for the session and for its child.
+// A mode change keeps a reviewer's denies, for the session and for a child.
 func TestReviewerModeChange(t *testing.T) {
 	t.Parallel()
 	const child = "ses_child"
-	r := subagentRigWith(t, opts{reviewer: "reviewer"}, func(f *fakeServe) { launch(f, "call_sub", child) })
+	r := subagentRigWith(t, opts{reviewer: "plan-reviewer"}, func(f *fakeServe) { launch(f, "call_sub", child) })
 	f := r.f
 	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
 	r.waitJobReports(event.KindTaskEnded, 1)
-	for i, step := range []struct {
-		mode event.PermissionMode
-		own  []opencode.Rule
-	}{
-		{event.PermissionModePlan, planRules[:len(planRules)-2]},
-		{event.PermissionModeAuto, nil},
-	} {
-		want := reviewerRules(step.own...)
-		r.settings(fmt.Sprintf("s%d", i), event.SettingsSet{Mode: step.mode})
+	for i, mode := range []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAuto} {
+		r.settings(fmt.Sprintf("s%d", i), event.SettingsSet{Mode: mode})
 		waittest.For(t, "the child's rules", func() bool { return len(f.childRuleLists(child)) >= i+1 })
-		if got := f.childRuleLists(child)[i]; !slices.Equal(got, want) {
-			t.Errorf("%s: child's rules %+v, want %+v", step.mode, got, want)
+		if got := f.childRuleLists(child)[i]; !slices.Equal(got, reviewerRules) {
+			t.Errorf("%s: child's rules %+v, want %+v", mode, got, reviewerRules)
 		}
-		if lists := f.ruleLists(); !slices.Equal(lists[len(lists)-1], want) {
-			t.Errorf("%s: session's rules %+v, want %+v last", step.mode, lists[len(lists)-1], want)
+		if lists := f.ruleLists(); !slices.Equal(lists[len(lists)-1], reviewerRules) {
+			t.Errorf("%s: session's rules %+v, want %+v last", mode, lists[len(lists)-1], reviewerRules)
 		}
 	}
 }

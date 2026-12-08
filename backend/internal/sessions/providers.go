@@ -49,12 +49,11 @@ var providerSpecs = providerTable{
 		DefaultEffort: apitypes.EffortDefault,
 		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: true, AutoAsks: true,
 			PlanApproval: true, Steer: true},
-		// An orchestrator session, a search subagent, an implementer, a planner and the reviewing subagents. They differ in
-		// the implementer: a subagent of the orchestrator's own process, or OpenCode sessions the orchestrator starts, which
-		// work in its worktrees. The orchestrator runs the loop on Opus; Fable writes the plan, reviews the code and judges;
-		// Opus challenges the plan. So nobody checks its own work (plan: Fable wrote, Opus challenges; code: Opus or DeepSeek
-		// wrote, Fable reviews). Fixed by decision, not configurable; read by session creation, the host's spec and the
-		// child-session rules.
+		// An orchestrator session, a search subagent, an implementer and a plan reviewer. They differ in the last two:
+		// subagents of the orchestrator's own process, or OpenCode sessions the orchestrator starts, the implementer's
+		// working in its worktrees. The orchestrator plans and runs the loop on Fable; another model checks the plan once,
+		// from its text alone, and writes the code. Fixed by decision, not configurable; read by session creation, the
+		// host's spec and the child-session rules.
 		Compositions: []apitypes.Composition{
 			{
 				ID:           apitypes.Orchestrated,
@@ -62,10 +61,7 @@ var providerSpecs = providerTable{
 				Subagents: []apitypes.CompositionRole{
 					exploreRole,
 					{Name: implementerName, Model: apitypes.ModelOpus, Effort: apitypes.EffortMedium},
-					plannerRole,
-					planReviewerRole,
-					reviewerRole,
-					reviewJudgeRole,
+					{Name: "plan-reviewer", Model: apitypes.ModelOpus, Effort: apitypes.EffortMedium},
 				},
 			},
 			{
@@ -75,10 +71,8 @@ var providerSpecs = providerTable{
 					exploreRole,
 					{Name: implementerName, Provider: apitypes.ProviderOpencode, Session: true,
 						Model: opencodeDefaultModel},
-					plannerRole,
-					planReviewerRole,
-					reviewerRole,
-					reviewJudgeRole,
+					{Name: "plan-reviewer", Provider: apitypes.ProviderOpencode, Session: true,
+						Model: opencodeDefaultModel},
 				},
 			},
 		},
@@ -102,26 +96,17 @@ var providerSpecs = providerTable{
 	},
 }
 
-// opencodeDefaultModel is OpenCode's default model, which a composition's OpenCode implementer runs on too.
+// opencodeDefaultModel is OpenCode's default model, which a composition's OpenCode roles run on too.
 const opencodeDefaultModel = "deepseek/deepseek-flash"
 
 // The roles every composition has.
 var (
-	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: apitypes.ModelOpus, Effort: apitypes.EffortHigh}
+	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: apitypes.ModelFable, Effort: apitypes.EffortMedium}
 	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: apitypes.ModelSonnet, Effort: apitypes.EffortMedium}
-	planReviewerRole = apitypes.CompositionRole{
-		Name: "plan-reviewer", Model: apitypes.ModelOpus, Effort: apitypes.EffortHigh}
-	plannerRole     = apitypes.CompositionRole{Name: "planner", Model: apitypes.ModelFable, Effort: apitypes.EffortHigh}
-	reviewerRole    = apitypes.CompositionRole{Name: reviewerName, Model: apitypes.ModelFable, Effort: apitypes.EffortHigh}
-	reviewJudgeRole = apitypes.CompositionRole{
-		Name: "review-judge", Model: apitypes.ModelFable, Effort: apitypes.EffortHigh}
 )
 
 // implementerName is the name of a composition's implementer role.
 const implementerName = "implementer"
-
-// reviewerName is the name of a composition's code reviewer role.
-const reviewerName = "reviewer"
 
 // model is the provider's catalog entry of a model; ok false for one it does not list.
 func (s providerSpec) model(id string) (m apitypes.ModelInfo, ok bool) {

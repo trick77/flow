@@ -628,16 +628,16 @@ export interface ProviderCapabilities {
 }
 
 /**
- * standard: a session on one model. orchestrator: a session that briefs, checks and commits and hands
- * search, planning, implementation and review to the other roles of a fixed composition (subagents, or
- * sessions it starts); set at creation.
+ * standard: a session on one model. orchestrator: a session that plans, briefs, checks and commits,
+ * hands search and implementation to other roles of a fixed composition (subagents, or sessions it
+ * starts) and has its plan checked by one; set at creation.
  */
 export type SessionRole = "standard" | "orchestrator";
 export const SESSION_ROLE_VALUES: readonly SessionRole[] = ["standard", "orchestrator"];
 
 /**
- * What a session an orchestrator started to review in its worktrees reviews. plan-reviewer: its plan.
- * reviewer: its finished branch.
+ * What a session an orchestrator started reviews. plan-reviewer: checks its plan. reviewer: only on
+ * past sessions, none is created any more.
  */
 export type ReviewRole = "plan-reviewer" | "reviewer";
 export const REVIEW_ROLE_VALUES: readonly ReviewRole[] = ["plan-reviewer", "reviewer"];

@@ -805,9 +805,9 @@ type ProviderCapabilities struct {
 	Steer bool `json:"steer"`
 }
 
-// SessionRole: standard: a session on one model. orchestrator: a session that briefs, checks and commits and
-// hands search, planning, implementation and review to the other roles of a fixed composition (subagents, or
-// sessions it starts); set at creation.
+// SessionRole: standard: a session on one model. orchestrator: a session that plans, briefs, checks and commits,
+// hands search and implementation to other roles of a fixed composition (subagents, or sessions it starts) and
+// has its plan checked by one; set at creation.
 type SessionRole string
 
 // SessionRole values.
@@ -819,8 +819,8 @@ const (
 // SessionRoleValues lists every SessionRole.
 var SessionRoleValues = []SessionRole{SessionRoleStandard, SessionRoleOrchestrator}
 
-// ReviewRole: What a session an orchestrator started to review in its worktrees reviews. plan-reviewer: its
-// plan. reviewer: its finished branch.
+// ReviewRole: What a session an orchestrator started reviews. plan-reviewer: checks its plan. reviewer: only on
+// past sessions, none is created any more.
 type ReviewRole string
 
 // ReviewRole values.
