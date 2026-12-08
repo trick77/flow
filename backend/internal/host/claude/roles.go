@@ -91,7 +91,8 @@ func Role(role, composition string, agents []flowdproto.AgentSpec) (prompt strin
 			Tools: slices.Clone(ra.tools), DisallowedTools: slices.Clone(ra.disallowedTools),
 			PlanGate: ra.planGate, Efforts: slices.Clone(ra.efforts)}
 	}
-	return prompt, defs, &SubagentPolicy{Inherit: []string{"Plan"}, Model: "opus", Effort: event.EffortMedium}
+	return prompt, defs, &SubagentPolicy{Inherit: []string{"Plan"}, Model: apitypes.ModelAliasOpus,
+		Effort: event.EffortMedium}
 }
 
 // The parts both orchestrator texts share.
