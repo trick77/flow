@@ -376,7 +376,8 @@ func (s *Supervisor) newPortScan() portScan {
 
 // listeners scans: every listening port an allowed process holds, attributed to its session, sorted by port. A port
 // with a socket a preview may not reach (flowd's, an unknown process's) is left out entirely. A socket bound to one
-// non-loopback address (--host 10.10.0.5) is ignored: the proxy dials loopback only and would never reach it.
+// non-loopback address (--host 10.10.0.5) is ignored: the proxy dials loopback only and would never reach it. A port
+// no session owns is a stray when all its sockets are OpenCode's unit's, else shared.
 func (p portScan) listeners(ctx context.Context) ([]flowdproto.Listener, error) {
 	all, err := p.sockets()
 	if err != nil {
@@ -399,6 +400,7 @@ func (p portScan) listeners(ctx context.Context) ([]flowdproto.Listener, error) 
 	type entry struct {
 		l       flowdproto.Listener
 		refused bool
+		shared  bool // an unattributed socket outside OpenCode's unit
 	}
 	byPort := map[int]*entry{}
 	for _, sk := range socks {
@@ -426,6 +428,7 @@ func (p portScan) listeners(ctx context.Context) ([]flowdproto.Listener, error) 
 		}
 		session, process := p.attribute(ctx, kind, id, info, sk.port, containers)
 		e.l.Session = session
+		e.shared = e.shared || session == "" && kind != unitOpenCode
 		if process != "" && (e.l.Process == "" || session != "") {
 			e.l.Process = process
 		}
@@ -433,6 +436,7 @@ func (p portScan) listeners(ctx context.Context) ([]flowdproto.Listener, error) 
 	out := []flowdproto.Listener{}
 	for _, e := range byPort {
 		if !e.refused {
+			e.l.Stray = e.l.Session == "" && !e.shared
 			out = append(out, e.l)
 		}
 	}
@@ -441,7 +445,8 @@ func (p portScan) listeners(ctx context.Context) ([]flowdproto.Listener, error) 
 }
 
 // attribute names the session owning an allowed listener and its process: the session unit's id, a terminal's
-// session, the session directory the process works in, a published container's compose directory; "" for none.
+// session, the session directory the process works in, a published container's compose directory; "" for none. In
+// OpenCode's unit, which runs every OpenCode session, only the directory tells.
 func (p portScan) attribute(ctx context.Context, kind, id string, info procInfo, port int,
 	containers func() []container) (session, process string) {
 	process = info.comm

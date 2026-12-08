@@ -73,7 +73,11 @@ export function PreviewCard({
     const slot = `preview-open-${sessionId}`;
     clear(slot);
     void openPreview(sessionId, port, to).then((r) => {
-      if (r === "opened") return;
+      if (r === "opened") {
+        // The header's list shows an opened stray at once.
+        if (port !== 0) refresh?.();
+        return;
+      }
       show(slot, {
         title: t("actionFailed", { ns: "notify" }),
         body:

@@ -1076,8 +1076,17 @@ export interface Preview {
   url: string;
   /** Something listens on the port right now. */
   listening: boolean;
-  /** The listener belongs to no session (started outside one); every session's previews list it. */
+  /**
+   * The listener belongs to no session (started outside one) and is no stray; every session's previews
+   * list it.
+   */
   shared?: boolean;
+  /**
+   * Listening, owned by no session and not opened in this one: a process of an OpenCode session outside
+   * every session directory. Not among the session's previews until opened: a ticket for it, or a
+   * request to its preview host, opens it.
+   */
+  stray?: boolean;
   /** The listening process's name, when known. */
   process?: string;
 }

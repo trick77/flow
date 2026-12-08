@@ -188,6 +188,116 @@ func TestListPreviews_merges(t *testing.T) {
 	}
 }
 
+// A stray listener is flagged in every session that did not open it, by a ticket or by hand, and never shared; a
+// ticket opens it only while it lives, and one for any other port lists nothing.
+func TestListPreviews_stray(t *testing.T) {
+	r := newRig(t)
+	api := r.s.API()
+	r.fake.SetPorts([]flowdproto.Listener{
+		{Port: 3000, Session: idA, Process: "node"},
+		{Port: 5432, Process: "postgres"},
+		{Port: 8765, Process: "python3", Stray: true},
+	})
+	check := func(when, id string, want ...apitypes.Preview) {
+		t.Helper()
+		w := r.call(api.ListPreviews, "GET", id, "", "")
+		var got apitypes.PreviewList
+		if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("%s: list: %d %s", when, w.Code, w.Body)
+		}
+		for i := range want {
+			want[i].URL = r.s.item(id, want[i].Port).URL
+		}
+		if fmt.Sprint(got.Items) != fmt.Sprint(want) {
+			t.Errorf("%s, session %s:\n got %+v\nwant %+v", when, id, got.Items, want)
+		}
+	}
+	ticket := func(id, port string) {
+		t.Helper()
+		if w := r.call(api.CreatePreviewTicket, "POST", id, port, ""); w.Code != http.StatusOK {
+			t.Fatalf("ticket for %s: %d %s", port, w.Code, w.Body)
+		}
+	}
+	node := apitypes.Preview{Port: 3000, Listening: true, Process: "node"}
+	postgres := apitypes.Preview{Port: 5432, Listening: true, Shared: true, Process: "postgres"}
+	python := apitypes.Preview{Port: 8765, Listening: true, Process: "python3"}
+
+	flagged := python
+	flagged.Stray = true
+
+	check("unopened", idA, node, postgres, flagged)
+	check("unopened", idB, postgres, flagged)
+
+	ticket(idA, "9000")
+	ticket(idB, "5432")
+	check("after tickets for other ports", idA, node, postgres, flagged)
+	check("after tickets for other ports", idB, postgres, flagged)
+
+	ticket(idA, "8765")
+	check("after A's ticket", idA, node, postgres, python)
+	check("after A's ticket", idB, postgres, flagged)
+	r.s.mu.Lock()
+	n := len(r.s.opened)
+	r.s.mu.Unlock()
+	if n != 0 {
+		t.Errorf("tickets opened ports by hand in %d sessions", n)
+	}
+
+	// A failed scan, or a flowd without one, says nothing about the stray: it stays opened.
+	for _, broken := range []flowdproto.API{scanFails{r.fake, flowdproto.ErrUnavailable}, noScan{r.fake}} {
+		r.s.dropWarm(r.fake)
+		r.sb.api = broken
+		_ = r.call(api.ListPreviews, "GET", idA, "", "")
+		r.s.dropWarm(broken)
+	}
+	r.sb.api = r.fake
+	check("after failed scans", idA, node, postgres, python)
+
+	// It exits: A lists nothing for its port, nor another session's listener that takes it; the next stray on it
+	// starts unopened.
+	r.fake.SetPorts(nil)
+	check("exited", idA)
+	r.s.mu.Lock()
+	_, kept := r.s.strays[idA]
+	r.s.mu.Unlock()
+	if kept {
+		t.Error("an exited stray is kept")
+	}
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 8765, Session: idB, Process: "node"}})
+	check("taken by B", idA)
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 8765, Process: "python3", Stray: true}})
+	check("a new stray", idA, flagged)
+
+	// A session's listener takes the port without a list in between.
+	r.s.openStray(idA, 8765, 0)
+	check("opened again", idA, python)
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 8765, Session: idB, Process: "node"}})
+	check("taken by B while opened", idA)
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 8765, Process: "python3", Stray: true}})
+
+	if w := r.call(api.OpenPreview, "POST", idB, "", `{"port":8765}`); w.Code != http.StatusCreated {
+		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	check("opened by hand", idB, python)
+}
+
+// A stray's ticket racing the session's archive opens nothing.
+func TestCreatePreviewTicket_strayForgotten(t *testing.T) {
+	r := newRig(t)
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 8765, Stray: true}})
+	r.sb.onWarm = func() { r.s.Forget(idA) }
+	w := r.call(r.s.API().CreatePreviewTicket, "POST", idA, "8765", "")
+	if errCode(t, w) != apitypes.ErrorCodeSessionArchived {
+		t.Errorf("ticket racing the archive: %d %s", w.Code, w.Body)
+	}
+	r.s.mu.Lock()
+	opened, left := len(r.s.strays), len(r.s.forgotten)
+	r.s.mu.Unlock()
+	if opened != 0 || left != 0 {
+		t.Errorf("%d sessions with opened strays,%d forgotten entries left", opened, left)
+	}
+}
+
 type noScan struct{ flowdproto.API }
 
 func (noScan) Ports(context.Context) ([]flowdproto.Listener, error) {
@@ -476,6 +586,8 @@ func TestService_Forget(t *testing.T) {
 	}
 	r.s.mu.Lock()
 	r.s.opened[idA] = map[int]bool{3000: true}
+	r.s.strays[idA] = map[int]bool{8765: true}
+	r.s.strays[idB] = map[int]bool{8765: true}
 	r.s.mu.Unlock()
 	archived := time.Now()
 	r.store.m[idA] = sessions.Session{ID: idA, ArchivedAt: &archived}
@@ -485,9 +597,21 @@ func TestService_Forget(t *testing.T) {
 	r.s.Forget(idA)
 	r.s.mu.Lock()
 	_, opened := r.s.opened[idA]
+	_, strays := r.s.strays[idA]
+	_, others := r.s.strays[idB]
 	r.s.mu.Unlock()
-	if opened {
-		t.Error("opened ports kept")
+	if opened || strays {
+		t.Errorf("kept: opened ports %v, opened strays %v", opened, strays)
+	}
+	if !others {
+		t.Error("another session's opened strays dropped")
+	}
+	r.s.forget(idB) // the lookups' archived path
+	r.s.mu.Lock()
+	_, others = r.s.strays[idB]
+	r.s.mu.Unlock()
+	if others {
+		t.Error("forget kept the opened strays")
 	}
 	if w := r.get(hostA, "/", true, nil); w.Code != http.StatusNotFound {
 		t.Errorf("after Forget: %d", w.Code)

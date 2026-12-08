@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { Preview } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
-import { PreviewProvider, usePreviewSession } from "../preview";
+import { PreviewButton, PreviewProvider, usePreviewSession } from "../preview";
 import type { PreviewItem } from "./fold";
 import { PreviewCard } from "./PreviewCard";
 
@@ -131,6 +131,39 @@ describe("PreviewCard", () => {
     await act(async () => {});
     expect(screen.getByText(en.previewStopped)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: en.previewOpen })).toBeDisabled();
+  });
+
+  it("opens a stray, which the header's button shows from then on", async () => {
+    const name = new RegExp(`^${resources.en.preview.button}`);
+    const items: Preview[] = [
+      { port: 3000, url: "", listening: true },
+      { port: 5173, url: "", listening: true, stray: true },
+    ];
+    const calls = serve(items);
+    const { tab } = stubOpen();
+    render(
+      <PreviewProvider sessionId={ID} enabled>
+        <PreviewButton sessionId={ID} sandboxWarm />
+        <PreviewCard item={port} sessionId={ID} />
+      </PreviewProvider>,
+    );
+    expect(await screen.findByRole("button", { name })).toHaveTextContent(
+      ":3000",
+    );
+    expect(screen.queryByText(en.previewStopped)).toBeNull();
+    const open = screen.getByRole("button", { name: en.previewOpen });
+    expect(open).toBeEnabled();
+    const reads = () => calls.filter((c) => c.endsWith("/previews")).length;
+    const before = reads();
+    // The ticket opens it: the next read says so.
+    items[1] = { ...items[1], stray: false };
+    fireEvent.click(open);
+    await act(async () => {});
+    expect(tab.location.href).toBe("https://t.example/x");
+    expect(reads()).toBe(before + 1);
+    expect(screen.getByRole("button", { name })).toHaveTextContent(
+      `${resources.en.preview.button}2`,
+    );
   });
 
   it("trusts only a read taken after it appeared", async () => {

@@ -1094,7 +1094,11 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   job, `flow-opencode` or Docker unit count; flowd's port 7433 and opencode serve's 4096 never. Attribution: the
   session unit's id; a terminal's session; a cwd inside a claimed session directory; for Docker's listener the container
   publishing the port (Engine API on the agent's socket, compose working_dir inside a session directory). Docker
-  unreachable → no session, never a failed scan. An older flowd answers 404: the client's `ErrUnsupported`.
+  unreachable → no session, never a failed scan. An unattributed listener of `flow-opencode` is a stray
+  (`Listener.stray`): the one unit runs every OpenCode session and only the cwd tells them apart, so a server started
+  outside the session directories (`/tmp/opencode`) belongs to an unknown session. No archive ends it: processes are
+  found by cwd. One more socket on the port from a Docker, job or terminal unit keeps it shared. An older flowd
+  answers 404: the client's `ErrUnsupported`.
   `/v1/ports/<port>/…` (any method, WebSocket upgrades included) proxies to that port on the sandbox's loopback
   (127.0.0.1, ::1 when that refuses), behind the same bearer token, only for a port the cached scan lists; any other
   is 404, refused and not listening alike, a dead upstream 502. The path below the prefix reaches the app with
@@ -1712,8 +1716,12 @@ nothing (owner decision).
   names another session's preview host. Previews of one session share its trust.
 - Listing: `listPreviews` reads flowd's port scan (`Ports`): the session's own listeners, unattributed ones
   (`shared`), and ports opened with `openPreview` (kept in Flow's memory, dropped once the session is found archived
-  or gone; `listening: false` while nothing listens). flowd's own error answer to the scan is `upstream`; a flowd that
-  cannot be reached is `sandbox_unavailable`. The UI shows the list under the header's Preview button.
+  or gone; `listening: false` while nothing listens). A stray (`Listener.stray`) is not `shared`: every
+  session's list flags it `stray` until it was opened there, by `openPreview`, a ticket for it or a request to its
+  host (any session's host proxies it). The UI keeps a flagged one out of the Preview button, while the timeline's
+  cards and links still open it. A ticket's or request's opening is kept in Flow's memory per session, only while the
+  scan shows the stray. flowd's own error answer to the scan is `upstream`; a flowd that cannot be reached is
+  `sandbox_unavailable`. The UI shows the list under the header's Preview button.
 - Residual risk: a preview page's script can still set a cookie with `Domain=<preview domain>` through
   `document.cookie`, which Flow cannot strip. It reaches every session's previews (one session's app could plant a
   cookie in another's). On a subdomain of Flow's domain a script can also set one for the parent domain, which Flow
