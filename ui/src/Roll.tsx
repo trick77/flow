@@ -6,8 +6,10 @@ import {
   type ReactNode,
 } from "react";
 
-// A roll's duration and easing (index.css's --ease-settle): the same time
-// whatever the height, a long fold rolls as briskly as a short one.
+// A roll's duration and easing: the same time whatever the height, a long
+// fold rolls as briskly as a short one. The easing is index.css's
+// --ease-settle; the 200 ms were tuned for the roll on their own, not taken
+// from --dur-fast.
 export const ROLL_MS = 200;
 export const ROLL_EASING = "cubic-bezier(0.2, 0.7, 0.3, 1)";
 
@@ -18,6 +20,15 @@ function canAnimate(): boolean {
     typeof Element.prototype.animate === "function" &&
     !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
   );
+}
+
+// Clipped and marked only while rolling: at rest a row's focus ring shows
+// whole, and the timeline's follow knows a fold is rolling open
+// (data-rolling="down") and does not chase it.
+function mark(el: HTMLElement, rolling: "down" | "up" | null) {
+  el.style.overflow = rolling === null ? "" : "hidden";
+  if (rolling === null) el.removeAttribute("data-rolling");
+  else el.setAttribute("data-rolling", rolling);
 }
 
 // Roll shows its content while open and rolls it open and closed: the
@@ -46,6 +57,12 @@ export function Roll({
   // The roll on the wrapper: running, or a finished roll-up holding its end
   // state until the wrapper is gone.
   const running = useRef<Animation | null>(null);
+  // The frame loop that follows the content's height while rolling open.
+  const frame = useRef(0);
+  const untrack = () => {
+    if (frame.current !== 0) cancelAnimationFrame(frame.current);
+    frame.current = 0;
+  };
   // The open state last rolled to: a roll that mounts open (page load, the
   // rail toggled back, a section appearing) does not roll, and StrictMode's
   // second effect run finds nothing changed either.
@@ -56,9 +73,10 @@ export function Roll({
     const el = ref.current;
     const was = running.current;
     running.current = null;
+    untrack();
     if (el === null || (open && !canAnimate())) {
       was?.cancel();
-      if (el !== null) el.style.overflow = "";
+      if (el !== null) mark(el, null);
       return;
     }
     // From what shows now: a fresh mount from nothing, an interrupted or
@@ -68,36 +86,53 @@ export function Roll({
     const opacity =
       was !== null ? Number(getComputedStyle(el).opacity) : open ? 0 : 1;
     was?.cancel();
+    const from = { height: `${height}px`, opacity };
+    let target = open ? el.scrollHeight : 0;
     const roll = el.animate(
-      [
-        { height: `${height}px`, opacity },
-        { height: `${open ? el.scrollHeight : 0}px`, opacity: open ? 1 : 0 },
-      ],
+      [from, { height: `${target}px`, opacity: open ? 1 : 0 }],
       // A roll-up holds its end: the unmount lands a render, and a paint,
       // after its last frame, and the wrapper would flash at full height.
       open
         ? { duration: ROLL_MS, easing: ROLL_EASING }
         : { duration: ROLL_MS, easing: ROLL_EASING, fill: "forwards" },
     );
-    // Clipped only while rolling: at rest a row's focus ring shows whole.
-    el.style.overflow = "hidden";
+    mark(el, open ? "down" : "up");
     running.current = roll;
+    // Content that grows or shrinks while it rolls open (a row arriving,
+    // "Show N more") moves the target in place, the timing runs on.
+    const effect = roll.effect as KeyframeEffect | null | undefined;
+    if (open && typeof effect?.setKeyframes === "function") {
+      const track = () => {
+        frame.current = 0;
+        if (running.current !== roll) return;
+        const now = el.scrollHeight;
+        if (now !== target) {
+          target = now;
+          effect.setKeyframes([from, { height: `${now}px`, opacity: 1 }]);
+        }
+        frame.current = requestAnimationFrame(track);
+      };
+      frame.current = requestAnimationFrame(track);
+    }
     roll.finished.then(
       () => {
         if (running.current !== roll) return;
-        // A finished roll-up stays held and clipped until the wrapper goes.
+        untrack();
+        // A finished roll-up stays held, clipped and marked until the
+        // wrapper goes.
         if (!open) {
           setClosing(false);
           return;
         }
         running.current = null;
-        el.style.overflow = "";
+        mark(el, null);
       },
       // Cancelled: a new roll took over, or the roll unmounted.
       () => {
         if (running.current !== roll) return;
+        untrack();
         running.current = null;
-        el.style.overflow = "";
+        mark(el, null);
       },
     );
   }, [open]);
@@ -106,10 +141,17 @@ export function Roll({
   const shown = open || closing;
   useLayoutEffect(() => {
     if (shown) return;
+    untrack();
     running.current?.cancel();
     running.current = null;
   }, [shown]);
-  useLayoutEffect(() => () => running.current?.cancel(), []);
+  useLayoutEffect(
+    () => () => {
+      untrack();
+      running.current?.cancel();
+    },
+    [],
+  );
 
   if (!shown) return null;
   return (
