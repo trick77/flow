@@ -8,6 +8,7 @@ import type {
 } from "../contract/events.gen";
 import { fixtureEvents, mk } from "../test/flowEvents";
 import {
+  chipTasks,
   type FilesItem,
   foldEvents,
   type FoldItem,
@@ -2961,6 +2962,7 @@ describe("foldEvents running tools", () => {
     const f = foldGrown(events);
     expect(f.runningTools?.map((r) => r.toolId)).toEqual(["sub", "make"]);
     expect(f.runningTools?.[1].startedAt).toBe("2026-11-26T12:00:04Z");
+    expect(f.foregroundAgents).toBeUndefined();
   });
 
   it("lists none once the turn is over", () => {
@@ -2973,6 +2975,233 @@ describe("foldEvents running tools", () => {
       ),
     ]);
     expect(f.runningTools).toBeUndefined();
+  });
+});
+
+describe("foldEvents foreground agents", () => {
+  const t = "t1";
+  const turn = mk("turn.started", { messageId: "m" }, { seq: 1, turn: t });
+  const call = mk(
+    "tool.started",
+    {
+      toolId: "ag",
+      name: "Agent",
+      kind: "subagent",
+      agentType: "implementer",
+      description: "write the fix",
+    },
+    { seq: 2, turn: t },
+  );
+  const pt = (name: string, raw: object, seq: number, parentTool = "ag") =>
+    mk(
+      "provider.passthrough",
+      {
+        provider: "claude",
+        name,
+        raw: { type: "system", task_id: "k", ...raw },
+      },
+      { seq, turn: t, parentTool },
+    );
+  const startedOf = (seq: number, raw: object = {}, parentTool = "ag") =>
+    pt(
+      TASK_STARTED,
+      {
+        tool_use_id: parentTool,
+        description: "write the fix",
+        task_type: "local_agent",
+        is_backgrounded: false,
+        ...raw,
+      },
+      seq,
+      parentTool,
+    );
+  const progress = (seq: number, tool: string, uses: number) =>
+    pt(
+      TASK_PROGRESS,
+      { last_tool_name: tool, usage: { tool_uses: uses } },
+      seq,
+    );
+  const running = [turn, call, startedOf(3), progress(4, "Edit", 7)];
+  const turnEnded = (seq: number) =>
+    mk(
+      "turn.ended",
+      { outcome: "interrupted", durationMs: 5 },
+      { seq, turn: t },
+    );
+
+  it("lists a running foreground subagent with its type and activity", () => {
+    const f = foldGrown(running);
+    expect(f.foregroundAgents).toEqual([
+      {
+        taskId: "k",
+        rowKey: "tool:ag",
+        kind: "agent",
+        label: "write the fix",
+        agentType: "implementer",
+        startedAt: TS,
+        activity: { tool: "Edit" },
+        toolUses: 7,
+        hasOutput: false,
+        foreground: true,
+      },
+    ]);
+    expect(f.backgroundTasks).toEqual([]);
+    expect(f.lateWork).toBe(false);
+  });
+
+  it("lists one its typed events report, and follows its updates", () => {
+    let s = stateOf([
+      turn,
+      call,
+      mk(
+        "task.started",
+        {
+          taskId: "k",
+          kind: "agent",
+          title: "write the fix",
+          background: false,
+          output: true,
+        },
+        { seq: 3, turn: t, parentTool: "ag" },
+      ),
+    ]);
+    const a = foldEvents(s);
+    expect(a.foregroundAgents).toMatchObject([
+      { taskId: "k", agentType: "implementer", hasOutput: false },
+    ]);
+    s = reduceStream(s, {
+      type: "event",
+      event: mk(
+        "task.updated",
+        { taskId: "k", activity: { tool: "Edit" }, usage: { toolUses: 7 } },
+        { seq: 4, turn: t, parentTool: "ag" },
+      ),
+    });
+    const b = foldEvents(s);
+    expect(b.foregroundAgents).not.toBe(a.foregroundAgents);
+    expect(b.foregroundAgents).toMatchObject([
+      { taskId: "k", activity: { tool: "Edit" }, toolUses: 7 },
+    ]);
+  });
+
+  it.each([
+    [
+      "its call finished",
+      mk("tool.finished", { toolId: "ag", status: "ok" }, { seq: 5, turn: t }),
+    ],
+    ["its task ended", pt(TASK_NOTIFICATION, { status: "completed" }, 5)],
+    ["its turn ended without a tool.finished", turnEnded(5)],
+    [
+      "a new host runs the session, the turn still open",
+      mk("session.resumed", { reason: "message" }, { seq: 5 }),
+    ],
+  ])("lists none once %s", (_, event) => {
+    expect(foldGrown(running).foregroundAgents).toHaveLength(1);
+    const f = foldGrown([...running, event]);
+    expect(f.foregroundAgents).toBeUndefined();
+    expect(f.backgroundTasks).toEqual([]);
+  });
+
+  it("moves to the background tasks once a patch backgrounds it", () => {
+    const before = foldGrown(running);
+    const after = foldGrown([
+      ...running,
+      pt(TASK_UPDATED, { patch: { is_backgrounded: true } }, 5),
+    ]);
+    expect(after.foregroundAgents).toBeUndefined();
+    expect(after.backgroundTasks.map((x) => x.taskId)).toEqual(["k"]);
+    for (const f of [before, after]) {
+      expect(
+        chipTasks(f, false).map((x) => [x.taskId, x.startedAt, x.agentType]),
+      ).toEqual([["k", TS, "implementer"]]);
+    }
+    expect(chipTasks(after, false)[0].foreground).toBeUndefined();
+  });
+
+  it("leaves out a nested subagent's call", () => {
+    const f = foldGrown([
+      ...running,
+      mk(
+        "tool.started",
+        { toolId: "inner", name: "Agent", kind: "subagent" },
+        { seq: 5, turn: t, parentTool: "ag" },
+      ),
+      startedOf(6, { task_id: "k2" }, "inner"),
+    ]);
+    expect(f.foregroundAgents?.map((x) => x.taskId)).toEqual(["k"]);
+  });
+
+  it.each([
+    ["an ambient task", [turn, call, startedOf(3, { ambient: true })]],
+    [
+      "a paused task",
+      [...running, pt(TASK_UPDATED, { patch: { status: "paused" } }, 5)],
+    ],
+    ["a subagent call without a task", [turn, call]],
+    [
+      "a bash call",
+      [
+        turn,
+        mk(
+          "tool.started",
+          { toolId: "sh", name: "Bash", kind: "bash", command: "make" },
+          { seq: 2, turn: t },
+        ),
+        startedOf(3, { task_type: "local_bash" }, "sh"),
+      ],
+    ],
+  ])("leaves out %s", (_, events) => {
+    const f = foldGrown(events);
+    expect(f.runningTools).toHaveLength(1);
+    expect(f.foregroundAgents).toBeUndefined();
+  });
+
+  it("keeps the same list while nothing changes", () => {
+    let s = stateOf(running);
+    const a = foldEvents(s);
+    s = reduceStream(s, {
+      type: "event",
+      event: mk(
+        "assistant.text",
+        { blockId: "b", text: "hi" },
+        { seq: 5, turn: t },
+      ),
+    });
+    const b = foldEvents(s);
+    expect(a.foregroundAgents).toHaveLength(1);
+    expect(b.foregroundAgents).toBe(a.foregroundAgents);
+  });
+
+  it("drops them once the host is gone", () => {
+    const f = foldGrown(running);
+    expect(hostGone(f).foregroundAgents).toBeUndefined();
+    expect(chipTasks(f, true)).toEqual([]);
+  });
+
+  it("gives the chip both lists, in start order", () => {
+    const shell = (seq: number, taskId: string, ts: string) =>
+      mk(
+        "task.started",
+        { taskId, kind: "shell", background: true, output: true },
+        { seq, turn: t, ts },
+      );
+    const f = foldGrown([
+      ...running,
+      shell(5, "late", "2026-11-26T12:00:09Z"),
+      shell(6, "early", "2026-11-26T11:59:00Z"),
+    ]);
+    expect(chipTasks(f, false).map((x) => x.taskId)).toEqual([
+      "early",
+      "k",
+      "late",
+    ]);
+    const ended = foldGrown([
+      ...running,
+      shell(5, "late", "2026-11-26T12:00:09Z"),
+      turnEnded(6),
+    ]);
+    expect(ended.backgroundTasks).toHaveLength(1);
+    expect(chipTasks(ended, false)).toBe(ended.backgroundTasks);
   });
 });
 

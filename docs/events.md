@@ -179,7 +179,10 @@ and with no turn running the indicator at the bottom says work runs in the backg
 is not warm (the app stream's state; no event says so), only while it is down: once warm again the log still shows
 the task running until the next `session.resumed`. `ambient` keeps a row quiet: no spinner, no step count, not the
 line's current step, not running work. The UI lists the running background tasks (the counted set) with kind,
-label, command, start, and the newest `activity`.
+label, command, start, and the newest `activity`. Beside them the composer's chip lists the open turn's running
+foreground subagent calls (a call of kind `subagent` whose task is not ambient, not paused and has no end, not nested):
+derived in the UI, not counted (`session.background` and the sidebar's number leave them out), and without a stop of
+their own; they end with their call or their turn.
 
 ## Model per turn
 
@@ -450,7 +453,8 @@ repository may take a built-in's name (`Explore`, `Plan`) with its own tools and
 launch now starts without the classifier's review. Not narrowed to Flow's own types: that brought the refusal back for
 every session without a role, which defines no types.
 `onFailure: "block"` makes a hook that fails block the call, where the default would let it go ahead in the background.
-Several calls in one message still run side by side, in the foreground. A hook, because `canUseTool` is not asked for
+Several calls in one message still run side by side, in the foreground; the composer's chip still lists each while it
+runs ("Background tasks"). A hook, because `canUseTool` is not asked for
 the Agent tool, and `background: false` on an agent definition has no effect. Not covered, and reported
 as background tasks (`task.*`, "Background tasks"): a subagent whose definition says
 `background: true` (a file under `.claude/agents` of the user or the repository), which runs in the background

@@ -62,8 +62,8 @@ import {
   Timeline,
   useSessionStream,
 } from "../timeline";
-import type { BackgroundTask } from "../timeline/fold";
 import {
+  chipTasks,
   latestPlan,
   previewFiles,
   shownSchedule,
@@ -770,6 +770,13 @@ export function SessionView({
     sinceSeq: session.lastSeq,
   });
   const folded = useMemo(() => foldEvents(stream), [stream]);
+  // The same list until one of its parts changes; every event makes a new
+  // folded.
+  const backgroundTasks = useMemo(
+    () => chipTasks(folded, down),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [folded.backgroundTasks, folded.foregroundAgents, down],
+  );
   // The composer's sends the log does not hold yet (withSent).
   const sends = useSends(session.id, folded);
   // The start's echo stands above the log until its own message.user is
@@ -1077,7 +1084,7 @@ export function SessionView({
                     background={!down && folded.lateWork}
                     shellRunning={shown.shellRunning}
                     context={folded.context}
-                    backgroundTasks={down ? noTasks : folded.backgroundTasks}
+                    backgroundTasks={backgroundTasks}
                     turnOpen={liveTurnOpen}
                     turnOrigin={liveTurnOrigin}
                   />
@@ -1145,9 +1152,6 @@ function oldestCommandStart(
   }
   return oldest;
 }
-
-// With the sandbox down no background task runs.
-const noTasks: readonly BackgroundTask[] = [];
 
 // OVERLAY: up to this width the review panel lies over the session.
 const OVERLAY = "(max-width: 1180px)";

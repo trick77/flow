@@ -45,6 +45,8 @@ export interface ToolRow {
   pattern?: string;
   url?: string;
   description?: string;
+  // The subagent type its call asked for.
+  agentType?: string;
   // The raw input: all a tool the adapter does not know shows of its call.
   input?: unknown;
   inputTruncated?: boolean;
@@ -186,7 +188,8 @@ export function isWorkflow(t: ToolTask | TaskRow | undefined): boolean {
 // workflow script, a subagent, or an OpenCode job of another kind.
 export type BackgroundKind = "shell" | "monitor" | "workflow" | "agent" | "job";
 
-// A background task that still runs (taskRuns on its row), turn open or not.
+// A background task that still runs (taskRuns on its row), turn open or not;
+// with foreground, the open turn's subagent call.
 export interface BackgroundTask {
   taskId: string;
   // The key of the row that shows this task in the transcript.
@@ -207,6 +210,11 @@ export interface BackgroundTask {
   // The agent offers no stop for this task.
   noStop?: boolean;
   provider?: string;
+  // The open turn's foreground subagent call: not in the counted set, ends
+  // with its call or its turn, no stop of its own.
+  foreground?: true;
+  // The subagent type its call asked for.
+  agentType?: string;
 }
 
 // A subagent's text (assistant.text with parentTool): under its subagent's
@@ -438,6 +446,9 @@ export interface Folded {
   lateWork: boolean;
   // Every background task still running, in start order, turn open or not.
   backgroundTasks: BackgroundTask[];
+  // The open turn's running foreground subagent calls, in start order: not
+  // the counted set. Absent when none runs.
+  foregroundAgents?: readonly BackgroundTask[];
   // The stream still reads the log back to where the session stood when it
   // was opened (StreamState.replayTo).
   replay: boolean;
@@ -873,6 +884,9 @@ function backgroundTask(
   if (rec.activity !== undefined) t.activity = rec.activity;
   if (rec.usage?.toolUses !== undefined) t.toolUses = rec.usage.toolUses;
   if (provider !== undefined) t.provider = provider;
+  if (row.type === "tool" && row.agentType !== undefined) {
+    t.agentType = row.agentType;
+  }
   return t;
 }
 
@@ -880,6 +894,11 @@ function backgroundTask(
 function startMs(t: BackgroundTask): number {
   const ms = t.startedAt !== undefined ? Date.parse(t.startedAt) : NaN;
   return Number.isNaN(ms) ? 0 : ms;
+}
+
+// sameTasks: two lists hold the same entries in the same order.
+function sameTasks(a: BackgroundTask[], b: BackgroundTask[]): boolean {
+  return a.length === b.length && a.every((t, i) => t === b[i]);
 }
 
 // Kinds that show the agent doing something else than thinking: an estimate
@@ -1008,6 +1027,9 @@ function createFolder(): Folder {
   // snapshot it was built from.
   let bgPrev: BackgroundTask[] = [];
   const bgSnaps = new WeakMap<object, BackgroundTask>();
+  // The same for the foreground subagents.
+  let fgPrev: BackgroundTask[] = [];
+  const fgSnaps = new WeakMap<object, BackgroundTask>();
 
   const touchRow = (row: ActivityRow) => {
     dirty.add(row);
@@ -1598,6 +1620,7 @@ function createFolder(): Folder {
           pattern: d.pattern,
           url: d.url,
           description: d.description,
+          agentType: d.agentType,
           input: d.input,
           inputTruncated: d.inputTruncated,
           nested: e.parentTool !== undefined,
@@ -2028,6 +2051,7 @@ function createFolder(): Folder {
       out.thinking = THINKING;
     }
     const runningTools: ToolRow[] = [];
+    const fg: BackgroundTask[] = [];
     for (const row of openTools) {
       const f = rowFold.get(row);
       const turn = f && foldTurn.get(f);
@@ -2046,9 +2070,31 @@ function createFolder(): Folder {
         !(row.task !== undefined && taskRuns(row.task))
       ) {
         runningTools.push(snap);
+        const task = row.kind === "subagent" ? row.task : undefined;
+        const rec = task && tasks.get(task.taskId);
+        if (
+          task !== undefined &&
+          rec?.row === row &&
+          task.status === undefined &&
+          !task.ambient
+        ) {
+          let a = fgSnaps.get(snap);
+          if (a === undefined || a.provider !== provider) {
+            a = {
+              ...backgroundTask(task.taskId, rec, row, provider),
+              foreground: true,
+              hasOutput: false,
+            };
+            fgSnaps.set(snap, a);
+          }
+          fg.push(a);
+        }
       }
     }
     if (runningTools.length > 0) out.runningTools = runningTools;
+    fg.sort((a, b) => startMs(a) - startMs(b));
+    if (!sameTasks(fg, fgPrev)) fgPrev = fg;
+    if (fgPrev.length > 0) out.foregroundAgents = fgPrev;
     // One record per task: a background task that runs on while no turn
     // of its row does.
     for (const rec of tasks.values()) {
@@ -2075,9 +2121,7 @@ function createFolder(): Folder {
       bg.push(t);
     }
     bg.sort((a, b) => startMs(a) - startMs(b));
-    if (bg.length !== bgPrev.length || bg.some((t, i) => t !== bgPrev[i])) {
-      bgPrev = bg;
-    }
+    if (!sameTasks(bg, bgPrev)) bgPrev = bg;
     out.backgroundTasks = bgPrev;
     return out;
   };
@@ -2124,7 +2168,7 @@ export function hostGone(folded: Folded): Folded {
     return rows.some((r, k) => r !== i.rows[k]) ? { ...i, rows } : i;
   });
   // Claude's schedules are session-only: they went with the process.
-  const { schedule: _, ...rest } = folded;
+  const { schedule: _, foregroundAgents: __, ...rest } = folded;
   return {
     ...rest,
     items,
@@ -2132,6 +2176,22 @@ export function hostGone(folded: Folded): Folded {
     backgroundTasks: [],
     shellRunning: false,
   };
+}
+
+const NO_TASKS: readonly BackgroundTask[] = Object.freeze([]);
+
+// The tasks the composer's chip lists: the running background tasks and the
+// open turn's foreground subagent calls. None while the sandbox is down.
+export function chipTasks(
+  folded: Folded,
+  down: boolean,
+): readonly BackgroundTask[] {
+  if (down) return NO_TASKS;
+  const { backgroundTasks, foregroundAgents = NO_TASKS } = folded;
+  const ids = new Set(backgroundTasks.map((t) => t.taskId));
+  const fg = foregroundAgents.filter((t) => !ids.has(t.taskId));
+  if (fg.length === 0) return backgroundTasks;
+  return [...backgroundTasks, ...fg].sort((a, b) => startMs(a) - startMs(b));
 }
 
 // previewOf is the preview card for an agent's text: its addresses of the
