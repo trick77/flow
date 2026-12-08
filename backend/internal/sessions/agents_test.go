@@ -271,6 +271,15 @@ func TestProviderSpecs(t *testing.T) {
 	}
 }
 
+func TestSteers(t *testing.T) {
+	svc := &Service{}
+	for provider, want := range map[string]bool{"claude": true, "opencode": false, "nope": false} {
+		if got := svc.Steers(provider); got != want {
+			t.Errorf("%s steers %v, want %v", provider, got, want)
+		}
+	}
+}
+
 // A provider without models lists none, as an empty list: the contract's models is never null.
 func TestListAgents_noModels(t *testing.T) {
 	w := httptest.NewRecorder()

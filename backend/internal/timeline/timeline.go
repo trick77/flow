@@ -428,8 +428,8 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Invalid("whenBusy"))
 		return
 	}
-	// Only Claude Code takes a message into a running turn (ProviderCapabilities.Steer), and only text.
-	if whenBusy == event.WhenBusySteer && (se.Provider != string(apitypes.ProviderClaude) || len(in.Attachments) > 0) {
+	// Not every agent takes a message into a running turn, and none takes attachments there.
+	if whenBusy == event.WhenBusySteer && (!a.Sessions.Steers(se.Provider) || len(in.Attachments) > 0) {
 		whenBusy = event.WhenBusyQueue
 	}
 	// flowd commits the uploaded attachments the command names before the host sees it, and refuses one never

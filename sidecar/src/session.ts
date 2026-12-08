@@ -472,6 +472,15 @@ export class Session {
     whenBusy: WhenBusy | undefined,
   ): void {
     const uuid = messageUUID(messageId, cmd);
+    if (
+      whenBusy === "steer" &&
+      (this.turn === undefined || this.turn.provider === true)
+    ) {
+      // The turn it was meant for ended while it was on its way. The host
+      // knows of no turn it could start or join here: it goes back.
+      void this.emit({ kind: "message.queued", data: { messageId } });
+      return;
+    }
     if (this.turn?.provider === true) {
       // The host started this message's turn before it read the announcement
       // of the turn Claude Code began itself, and dropped the announcement:

@@ -441,7 +441,7 @@ it translates the status; its unstamped `result` ends it as `turn.ended` with `c
 difference to the previous `result`, like any turn, and a stamped one is not its own. A notification that arrives
 while a turn runs is part of that turn. A user message sent while such a turn runs is queued by the host as in any
 turn. When host and sidecar cross (the host started the message's turn before it read the announcement), the host
-drops the announcement, the message joins the running turn at the sidecar, steered or not (dropping an interrupt the
+drops the announcement, the message joins the running turn at the sidecar (dropping an interrupt the
 announced turn had got), and Claude Code stamps the one `result` with the message's uuid. The end of a turn the sidecar announced
 and no message joined carries `origin: provider` (also the adapter's end when the sidecar exits in it): the host
 ends only a turn it opened from an announcement with such an end, and drops it while a message's turn is open (the
@@ -461,7 +461,7 @@ the host interprets and never logs as it comes (`data` is `{messageId}` alone):
 |---|---|
 | `message.user` | the agent read it inside the open turn |
 | `turn.started`, no `origin` | it came too late: Claude Code started a turn of its own for it, which ends like any turn |
-| `message.queued` | it was taken back unread: `message.remove`, a stop, the query's end |
+| `message.queued` | it was taken back unread: `message.remove`, a stop, the query's end; or it found no turn open, or one Claude Code began itself |
 
 A stop interrupts with `cancelQueued`: a plain `interrupt()` ends the turn and Claude Code at once starts one for each
 message it still has queued. After a turn that ended by itself a message Claude Code has queued stays held, as its
