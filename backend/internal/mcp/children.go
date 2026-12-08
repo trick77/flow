@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,12 +31,14 @@ const (
 		"strings, `provider`, `model` and `mode` strings."
 	childSendArgs   = "The arguments do not fit: `session` and `text` are non-empty strings."
 	childStatusArgs = "The arguments do not fit: `session` is a non-empty string."
+	childListArgs   = "The arguments do not fit: `scope` is \"started\" or \"all\", `query` a string."
 	childWaitArgs   = "The arguments do not fit: `sessions` is a non-empty array of strings, `any` a boolean, " +
 		"`timeout_seconds` an integer."
 	childCreated = "It reports back as a message when its turn ends. Do not poll; end your turn when nothing " +
 		"else is left to do."
 	childSent         = "Sent."
 	childNone         = "No sessions started."
+	childNoneAll      = "No sessions found."
 	childStillWorking = "Still working: wait again, or end your turn and the report arrives by itself."
 )
 
@@ -153,6 +156,42 @@ func infoBlock(c flowdproto.ChildInfo) string {
 	return b
 }
 
+// peerLine is infoLine followed by the session's project, when told.
+func peerLine(c flowdproto.ChildInfo) string {
+	if c.Project == "" {
+		return infoLine(c)
+	}
+	return infoLine(c) + " project=" + strconv.Quote(c.Project)
+}
+
+// oneLine is text with its line breaks as spaces.
+func oneLine(text string) string { return strings.ReplaceAll(text, "\n", " ") }
+
+// listEntry is peerLine followed by a line on what the session works on, when told: its task while it works, else
+// its recap.
+func listEntry(c flowdproto.ChildInfo) string {
+	about := cmp.Or(c.Recap, c.Task)
+	if c.Status == event.SessionStatusWorking {
+		about = cmp.Or(c.Task, c.Recap)
+	}
+	if about == "" {
+		return peerLine(c)
+	}
+	return peerLine(c) + "\n  " + oneLine(about)
+}
+
+// statusBlock is infoBlock with the session's project, task and recap, when told, before its last text.
+func statusBlock(c flowdproto.ChildInfo) string {
+	b := peerLine(c)
+	if c.Task != "" {
+		b += "\n  task: " + c.Task
+	}
+	if c.Recap != "" {
+		b += "\n  recap: " + oneLine(c.Recap)
+	}
+	return b + strings.TrimPrefix(infoBlock(c), infoLine(c))
+}
+
 // stillWorking reports whether a session has not yet reached a state wait_for_sessions returns for: done, failed,
 // or waiting for the owner (approval, plan, question).
 func stillWorking(status event.SessionStatus) bool {
@@ -247,7 +286,7 @@ func (s *server) sendMessageTool() tool {
 func (s *server) getStatusTool() tool {
 	return tool{
 		name:        "get_status",
-		description: "Returns the status and last text of a session you started.",
+		description: "Returns status, current task and last text of any session, without waking it.",
 		inputSchema: map[string]any{
 			"type":       "object",
 			"properties": map[string]any{"session": stringProp("")},
@@ -270,19 +309,40 @@ func (s *server) getStatusTool() tool {
 			if json.Unmarshal(reply.Data, &info) != nil {
 				return childBadReply, true
 			}
-			return infoBlock(info), false
+			return statusBlock(info), false
 		},
 	}
 }
 
 func (s *server) listSessionsTool() tool {
 	return tool{
-		name:        "list_sessions",
-		description: "Lists the sessions you started, with their status.",
-		inputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		name: "list_sessions",
+		description: "Lists sessions with status and what each works on. Default: the ones you started. " +
+			"`scope:\"all\"`: every session of every project; `query` filters by text.",
+		inputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"scope": map[string]any{"type": "string", "enum": []string{"started", "all"}},
+				"query": stringProp(""),
+			},
+		},
 		annotations: map[string]any{"readOnlyHint": true},
-		call: func(ctx context.Context, _, _ json.RawMessage) (string, bool) {
-			reply, text, ok := s.relay(ctx, flowdproto.ControlChildList, struct{}{}, controlHold)
+		call: func(ctx context.Context, args, _ json.RawMessage) (string, bool) {
+			var a struct {
+				Scope *string `json:"scope"`
+				Query *string `json:"query"`
+			}
+			if !decodeArgs(args, &a) || a.Scope != nil && *a.Scope != "started" && *a.Scope != "all" {
+				return childListArgs, true
+			}
+			var in flowdproto.ChildList
+			if a.Scope != nil {
+				in.Scope = *a.Scope
+			}
+			if a.Query != nil {
+				in.Query = *a.Query
+			}
+			reply, text, ok := s.relay(ctx, flowdproto.ControlChildList, in, controlHold)
 			if !ok {
 				return text, true
 			}
@@ -291,11 +351,14 @@ func (s *server) listSessionsTool() tool {
 				return childBadReply, true
 			}
 			if len(infos) == 0 {
+				if in.Scope == "all" {
+					return childNoneAll, false
+				}
 				return childNone, false
 			}
 			lines := make([]string, 0, len(infos))
 			for _, c := range infos {
-				lines = append(lines, infoLine(c))
+				lines = append(lines, listEntry(c))
 			}
 			return strings.Join(lines, "\n"), false
 		},

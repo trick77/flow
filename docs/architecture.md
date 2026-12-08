@@ -864,7 +864,7 @@ against targeted escapes.
   file marks; no socket, no token, no decision by Flow. Before the first push it answers an error saying the list
   is not delivered yet; a file that does not parse is an error too. Every session sees the names and repositories of all projects (owner decision). Work in another project's
   repositories goes through `gh`/`git` with the session's own credentials; the tool reaches no other
-  session.
+  session (reading those is `list_sessions` and `get_status`, "Child-session tools" below).
 - **`request_secret`** (`name`, a `layout.ValidName`; `purpose`, one sentence for the owner): the tool asks nobody.
   The agent's permission step asks the owner (kind `secret`). Flow has flowd stage the typed value for the request
   (white space around it dropped, a multi-line value ending in one newline),
@@ -945,13 +945,17 @@ write the address there.
   `wait_for_sessions` (default 120 s, at most 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is
   Flow's; a timeout is a normal answer, the sessions go on). They relay through flowd as control requests, one per
   call, since Flow decides them; the server keeps no state of its own about started sessions. No tool answers a
-  started session's requests or changes modes.
+  started session's requests or changes modes. Reading (`list_sessions`, `get_status`) reaches every session of every
+  project and never wakes one: Flow answers from its own rows. `list_sessions` lists the caller's started sessions;
+  with `scope` `all` the 30 most recently active others not archived, `query` keeping those whose title, recap, task,
+  branch, PR title, project or repository contains it. `get_status` takes any id, an archived session's too.
 - **Caller identity.** flowd writes `BACKEND_MCP_TOKEN` (random per host start) into the host unit's environment file;
   the host puts it only into the MCP server's `env`, not the agent's; `flowd mcp` sends it with each call; flowd
   compares it with the one in the session's environment file (no table in memory, so a restarted flowd still knows
   it) and raises a control request for that session. Spoofable inside the sandbox (see 3), so it is a convenience,
   not a boundary.
-- **Rules, enforced by Flow** on every control request: same project as the caller, read from
+- **Rules, enforced by Flow** on every control request. Reading: the caller exists and is not archived; a started
+  session may read. Starting, messaging and waiting: same project as the caller, read from
   `sessions.project_id` of the session the MCP token maps to (not from the sandbox, which every project shares); the
   target was started by the caller (`sessions.parent_id`; a foreign and a missing id get the same `not_found`); the
   caller has no parent (depth 1) and is not archived; at most `BACKEND_MAX_CHILD_SESSIONS` (default 5, 1 to 50)
@@ -965,7 +969,7 @@ write the address there.
   table); the orchestrator may name neither provider nor model. A refusal carries an API error code and one sentence for
   the agent (`ControlReply.data`, a JSON string; the tool prints `code: sentence`). Because every session's
   processes run as the same uid and can read each other's environment and files (see 3), the project rule, the
-  mode cap and the own-sessions-only rule guard against mistakes, not against a deliberately hostile agent; the
+  mode cap and the own-sessions-only rule of messaging and waiting guard against mistakes, not against a deliberately hostile agent; the
   hard boundary is the sandbox.
 - **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts. `provider`, `model` and `repos`
   are refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message, the owner's

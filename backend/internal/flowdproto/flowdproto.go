@@ -541,6 +541,13 @@ type ChildRef struct {
 	Session string `json:"session"`
 }
 
+// ChildList is the data of child.list. Scope "" or "started": the sessions the caller started; "all": every
+// session of every project. Query keeps the sessions it matches.
+type ChildList struct {
+	Scope string `json:"scope,omitempty"`
+	Query string `json:"query,omitempty"`
+}
+
 // ChildInfo is what child.create and child.status answer; child.list and child.wait answer an array of them, one
 // per session.
 type ChildInfo struct {
@@ -550,6 +557,10 @@ type ChildInfo struct {
 	Mode     event.PermissionMode `json:"mode"`
 	Status   event.SessionStatus  `json:"status"`
 	LastText string               `json:"lastText,omitempty"`
+	// Project, Task and Recap are set only for child.status and child.list with scope "all".
+	Project string `json:"project,omitempty"` // the project's name
+	Task    string `json:"task,omitempty"`    // head of the message that started the current or last turn
+	Recap   string `json:"recap,omitempty"`
 }
 
 // GateAcquire is the data of gate.acquire, to be raised by the make shim (designed, not built); Flow replies once
