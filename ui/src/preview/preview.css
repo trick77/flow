@@ -16,6 +16,7 @@
 .pop.down.pv-pop {
   left: auto;
   right: 0;
+  transform-origin: top right;
 }
 /* Phones (the More menu's list): the screen's width under the header. */
 .pop.down.pv-pop.pv-compact {
@@ -170,6 +171,14 @@
   -webkit-backdrop-filter: blur(var(--blur-scrim));
   backdrop-filter: blur(var(--blur-scrim));
 }
+@media (prefers-reduced-motion: no-preference) {
+  .pvr-scrim {
+    animation: scrim-in var(--dur-fast) var(--ease-out);
+  }
+  .pvr {
+    animation: dialog-in var(--dur-fast) var(--ease-out);
+  }
+}
 .pvr {
   display: flex;
   flex-direction: column;
@@ -184,6 +193,7 @@
   color: var(--color-ink-dim);
   font-size: 0.75rem;
   line-height: 1rem;
+  transform-origin: top center;
 }
 .pvr-h {
   display: flex;

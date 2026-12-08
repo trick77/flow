@@ -23,6 +23,7 @@
   right: 10px;
   width: auto;
   max-height: min(70vh, 560px);
+  transform-origin: top center;
 }
 /* The projects scroll, the scratch entry stays in sight below them. */
 .launcher-list {
@@ -51,6 +52,7 @@
   left: calc(100% + 6px);
   width: 300px;
   max-height: min(70vh, 560px);
+  transform-origin: top left;
 }
 .sidebar:has(.rail-launcher) {
   overflow: visible;
@@ -331,6 +333,7 @@
   position: fixed;
   z-index: 56;
   width: 200px;
+  transform-origin: center;
 }
 .row-pop .opt {
   align-items: center;
@@ -364,6 +367,14 @@
   background: var(--color-raised);
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
   outline: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rn-scrim {
+    animation: scrim-in var(--dur-fast) var(--ease-out);
+  }
+  .rn-dialog {
+    animation: dialog-in var(--dur-fast) var(--ease-out);
+  }
 }
 .rn-title {
   margin: 0 0 12px;
@@ -657,6 +668,7 @@ button.sb-prow:hover {
   right: 10px;
   width: auto;
   min-width: 220px;
+  transform-origin: bottom center;
 }
 .user-pop .opt {
   align-items: center;
@@ -685,6 +697,11 @@ button.sb-prow:hover {
   inset: 0;
   z-index: 45;
   background: rgba(0, 0, 0, 0.5);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scrim {
+    animation: scrim-in var(--dur-fast) var(--ease-out);
+  }
 }
 
 /* "· 4 repos" after the branch of a multi-repository session. */
@@ -775,6 +792,15 @@ button.sb-prow:hover {
   color: var(--color-ink-dim);
   font-size: 0.875rem;
   line-height: 1.25rem;
+  transform-origin: top center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pal-scrim {
+    animation: scrim-in var(--dur-fast) var(--ease-out);
+  }
+  .pal {
+    animation: dialog-in var(--dur-fast) var(--ease-out);
+  }
 }
 .pal-in {
   display: flex;

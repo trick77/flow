@@ -904,6 +904,24 @@ svg.i {
     transform: translateY(-3px);
   }
 }
+/* A popover or menu opening; a dialog's scrim fades in with scrim-in. */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+/* A dialog on a fading scrim fades with it: its own fade would square it. */
+@keyframes dialog-in {
+  from {
+    transform: scale(0.98);
+  }
+}
 .trow {
   position: relative;
   display: flex;
