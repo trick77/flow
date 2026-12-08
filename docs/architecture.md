@@ -957,8 +957,9 @@ write the address there.
   not a boundary.
 - **Rules, enforced by Flow** on every control request. Reading: the caller exists and is not archived; a started
   session may read. Messaging a session the caller did not start (any project; a started session may, its own parent
-  included): only in a turn the owner's own message started (`sessions.turn_origin` `user`, so no reply, report,
-  schedule or other session's message goes on to message a third), at most `BACKEND_MAX_PEER_MESSAGES` (default 5, 1
+  included): only in a turn the owner's own message started (so no reply, report, schedule or other session's message
+  goes on to message a third; the caller's log decides, as its row may lag behind it, and an unreadable log refuses),
+  never a session another one started (its turn's end would also wake its parent: that one takes messages), at most `BACKEND_MAX_PEER_MESSAGES` (default 5, 1
   to 50) per turn, never a session in a mode above the caller's, never one working in another's worktrees (its
   orchestrator takes messages), never an archived one. Starting, waiting, and messaging a started session: same project as the caller, read from
   `sessions.project_id` of the session the MCP token maps to (not from the sandbox, which every project shares); the
@@ -1039,7 +1040,11 @@ write the address there.
   `session_requests` under the message's id, written before the message is sent: `sent` (queued or on its way),
   `started` (its `message.user` was logged), `answered` (reply stored), `delivered`. The end of its turn answers it,
   once: outcome `done` for a completed turn, else `failed`, with the turn's last text cut to 4000 bytes. A message the
-  owner removes from the queue, or whose session is archived before it answered, is answered `failed`. Waiting for the
+  owner removes from the queue, or whose session is archived before it answered, is answered `failed`, as is a turn
+  whose text cannot be read. A send that was refused drops the request; one that failed otherwise may have arrived and
+  keeps it. A request not answered that did not move for 2 min is settled from the target's log (every minute, only in
+  a running sandbox; an archived target needs none): still queued or running it is left alone, a turn's end the mirror
+  missed answers it, and a message that never arrived is answered `failed`. Waiting for the
   owner mid-turn is no answer. The reply goes to the sender's host as `child.report` with `peer` (id
   `reply-<request>`), in the same passes as the reports and with the same back-off per recipient; a sender gone or
   archived counts as delivered. `wait_for_sessions` names only started sessions: nothing waits for a reply, it arrives

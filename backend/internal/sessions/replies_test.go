@@ -1,8 +1,11 @@
 package sessions
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"iter"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +22,12 @@ import (
 func peerRig(t *testing.T) (r *rig, par, target string) {
 	t.Helper()
 	r, par = childRig(t, parentAuto, shortReports)
-	r.sb.api.Script = func(text string) []event.EventDraft {
+	r.sb.api.Script = holdScript(t)
+	return r, par, peerSession(t, r, "target")
+}
+
+func holdScript(t *testing.T) flowdfake.Script {
+	return func(text string) []event.EventDraft {
 		if !strings.HasPrefix(text, "hold") {
 			return flowdfake.Echo(text)
 		}
@@ -29,7 +37,44 @@ func peerRig(t *testing.T) (r *rig, par, target string) {
 				Questions: []event.Question{{ID: "x", Text: "go on?", Options: []event.QuestionOption{}}}}),
 		}
 	}
-	return r, par, peerSession(t, r, "target")
+}
+
+// peerRows is a rig with sessions "par" and "target" as rows, which nothing follows; peerRig's script.
+func peerRows(t *testing.T) *rig {
+	t.Helper()
+	r, _ := reportRows(t)
+	if err := r.svc.Store.Create(t.Context(), Session{ID: "target", ProjectID: "p1", Name: "target", Title: "target",
+		Provider: "claude", Model: "m", Mode: "auto"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.sb.api.Script = holdScript(t)
+	return r
+}
+
+// say sends a session a message of that origin.
+func say(t *testing.T, r *rig, id, text string, origin event.MessageOrigin) {
+	t.Helper()
+	msg := "say-" + id + "-" + text
+	if _, err := r.svc.Command(t.Context(), id, msg, event.CmdMessageSend, event.MessageSend{MessageID: msg, Text: text,
+		Origin: origin}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// send is a child.send decided by the service itself, from the caller's row as it is.
+func send(t *testing.T, r *rig, reqID, from, to, text string) (flowdproto.ChildSent, error) {
+	t.Helper()
+	return r.svc.childSend(t.Context(), reqID, row(t, r, from), flowdproto.ChildSend{Session: to, Text: text})
+}
+
+// commandFails answers every command with err.
+type commandFails struct {
+	*flowdfake.Fake
+	err error
+}
+
+func (c commandFails) Command(context.Context, event.Command) (flowdproto.CommandResult, error) {
+	return flowdproto.CommandResult{}, c.err
 }
 
 // peerSession is another session the owner made.
@@ -46,13 +91,8 @@ func peerSession(t *testing.T, r *rig, title string) string {
 // ownerTurn opens a turn the owner's message starts, held open, and waits until the row shows it.
 func ownerTurn(t *testing.T, r *rig, id, text string) {
 	t.Helper()
-	if _, err := r.svc.Command(t.Context(), id, "owner-"+id+text, event.CmdMessageSend, event.MessageSend{
-		MessageID: "owner-" + id + text, Text: text, Origin: event.MessageOriginUser}); err != nil {
-		t.Fatal(err)
-	}
-	waitRow(t, r, id, func(se Session) bool {
-		return se.TurnOrigin == "user" && se.TurnStartedAt != nil && se.Status == "question"
-	})
+	say(t, r, id, text, event.MessageOriginUser)
+	waitRow(t, r, id, func(se Session) bool { return se.TurnStartedAt != nil && se.Status == "question" })
 }
 
 // release ends the held turn of the message text.
@@ -60,15 +100,6 @@ func release(t *testing.T, r *rig, id, text string) {
 	t.Helper()
 	if _, err := r.svc.Command(t.Context(), id, "release-"+id+text, event.CmdQuestionReply,
 		event.QuestionReply{RequestID: "q-" + text, Text: "yes"}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// rowTurn shows an open turn of that origin on the row alone.
-func rowTurn(t *testing.T, r *rig, id, origin string) {
-	t.Helper()
-	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{TurnStarted: true, TurnOrigin: origin,
-		SetTurnOrigin: true}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -134,7 +165,6 @@ func TestPeerSend(t *testing.T) {
 		ms[0].Text != "hold peer" {
 		t.Errorf("messages %+v", ms)
 	}
-	waitRow(t, r, target, func(se Session) bool { return se.TurnOrigin == "peer_session" })
 	release(t, r, target, "hold peer")
 	waitState(t, r, "req-1", "answered")
 	goReports(t, r.svc)
@@ -145,42 +175,94 @@ func TestPeerSend(t *testing.T) {
 		got[0].Outcome != event.ReportOutcomeDone || got[0].Summary != "heard hold peer" {
 		t.Errorf("reports %+v", got)
 	}
-	waitRow(t, r, par, func(se Session) bool { return se.Status == "done" && se.TurnOrigin == "" })
 }
 
-// Only a turn the owner's own message started sends to a session the caller did not start.
-func TestPeerSend_turnOrigin(t *testing.T) {
-	r, par, target := peerRig(t)
-	refused(t, sendTo(t, r, "none", par, target, "x"), apitypes.ErrorCodeForbidden)
-	for _, origin := range []string{"parent_session", "peer_session", "child_report", "provider", ""} {
-		rowTurn(t, r, par, origin)
-		rep := sendTo(t, r, "o-"+origin, par, target, "x")
-		refused(t, rep, apitypes.ErrorCodeForbidden)
-		if !strings.Contains(string(rep.Data), "tell the owner instead") {
-			t.Errorf("%q: %s", origin, rep.Data)
+// Only a turn the owner's own message started sends to a session the caller did not start: the caller's log says
+// which turn is open, not its row, which may show an earlier one or none.
+func TestPeerSend_ownerTurn(t *testing.T) {
+	r := peerRows(t)
+	no := func(id string) {
+		t.Helper()
+		_, err := send(t, r, id, "par", "target", "x")
+		failsWith(t, id, err, apitypes.ErrorCodeForbidden)
+		if err != nil && !strings.Contains(err.Error(), "tell the owner instead") {
+			t.Errorf("%s: %v", id, err)
 		}
 	}
-	if err := r.svc.Store.ApplyMirror(t.Context(), par, Mirror{TurnEnded: true}); err != nil {
+	yes := func(id string) {
+		t.Helper()
+		if got, err := send(t, r, id, "par", "target", "x"); err != nil || !got.Peer {
+			t.Errorf("%s: %+v %v", id, got, err)
+		}
+	}
+	no("no log")
+	say(t, r, "par", "hold 1", event.MessageOriginUser)
+	yes("owner, row without a turn")
+	release(t, r, "par", "hold 1")
+	// The row as a follower that stopped in the owner's turn left it.
+	if err := r.svc.Store.ApplyMirror(t.Context(), "par", Mirror{LastSeq: 3, Status: "working", TurnStarted: true}); err != nil {
 		t.Fatal(err)
 	}
-	// The owner's message is mirrored, its turn not yet.
-	if err := r.svc.Store.ApplyMirror(t.Context(), par, Mirror{TurnOrigin: "user", SetTurnOrigin: true}); err != nil {
+	no("ended")
+	for _, o := range []event.MessageOrigin{event.MessageOriginPeerSession, event.MessageOriginParentSession} {
+		text := "hold " + string(o)
+		say(t, r, "par", text, o)
+		no(string(o))
+		release(t, r, "par", text)
+	}
+	if _, err := r.svc.Command(t.Context(), "par", "report", event.CmdChildReport, event.ChildReport{Session: "target",
+		Outcome: event.ReportOutcomeDone, Summary: "hold report", Peer: true}); err != nil {
 		t.Fatal(err)
 	}
-	refused(t, sendTo(t, r, "early", par, target, "x"), apitypes.ErrorCodeForbidden)
-	rowTurn(t, r, par, "user")
-	sentPeer(t, r, "ok", par, target, "x")
-	if n, err := r.svc.Store.RequestsSince(t.Context(), par, time.Time{}); err != nil || n != 1 {
+	no("report")
+	release(t, r, "par", "hold report")
+	say(t, r, "par", "hold 2", event.MessageOriginUser)
+	yes("owner, row behind")
+	warm := r.svc.Sandboxes
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: failingLog{reads: new(int)}}
+	no("unreadable log")
+	r.svc.Sandboxes = &fakeSandboxes{warmErr: sandboxes.ErrNotWarm}
+	no("no sandbox")
+	r.svc.Sandboxes = warm
+	if n, err := r.svc.Store.RequestsSince(t.Context(), "par", time.Time{}); err != nil || n != 2 {
 		t.Errorf("%d requests, %v", n, err)
+	}
+}
+
+func TestOwnerTurn_log(t *testing.T) {
+	r, se, _ := noteRig(t)
+	at := func(seq int64, id string, o event.TurnOrigin) event.Event {
+		return ev(t, seq, 0, event.KindTurnStarted, event.TurnStarted{MessageID: id, Origin: o})
+	}
+	user := userMessage(t, 1, "m", event.MessageOriginUser)
+	for name, tc := range map[string]struct {
+		evs  []event.Event
+		want bool
+	}{
+		"owner":           {[]event.Event{user, at(2, "m", "")}, true},
+		"not started":     {[]event.Event{user}, false},
+		"provider":        {[]event.Event{user, at(2, "", event.TurnOriginProvider)}, false},
+		"no message":      {[]event.Event{at(2, "m", "")}, false},
+		"other message":   {[]event.Event{user, at(2, "n", "")}, false},
+		"crossed":         {[]event.Event{at(1, "", event.TurnOriginProvider), userMessage(t, 2, "m", event.MessageOriginUser)}, false},
+		"ended":           {[]event.Event{user, at(2, "m", ""), turnEnded(t, 3, event.TurnOutcomeCompleted)}, false},
+		"provider behind": {[]event.Event{user, at(2, "m", ""), turnEnded(t, 3, event.TurnOutcomeCompleted), at(4, "", event.TurnOriginProvider)}, false},
+	} {
+		r.svc.Sandboxes = &fakeSandboxesAPI{api: scripted{evs: tc.evs}}
+		since, ok := r.svc.ownerTurn(t.Context(), se)
+		if ok != tc.want || ok && !since.Equal(noteNow) {
+			t.Errorf("%s: %v %v", name, since, ok)
+		}
 	}
 }
 
 func TestPeerSend_target(t *testing.T) {
 	r, par, target := peerRig(t)
-	rowTurn(t, r, par, "user")
+	ownerTurn(t, r, par, "hold")
 	other := target
 	for _, se := range []Session{
 		{ID: "gone", Mode: "auto"},
+		{ID: "started", Mode: "auto", ParentID: &other},
 		{ID: "worker", Mode: "auto", ParentID: &other, WorksIn: &other},
 		{ID: "broad", Mode: "full_access"},
 	} {
@@ -192,14 +274,22 @@ func TestPeerSend_target(t *testing.T) {
 	if err := r.svc.Store.Archive(t.Context(), "gone", false); err != nil {
 		t.Fatal(err)
 	}
-	for id, code := range map[string]apitypes.ErrorCode{
-		par:      apitypes.ErrorCodeInvalidRequest,
-		"gone":   apitypes.ErrorCodeSessionArchived,
-		"worker": apitypes.ErrorCodeForbidden,
-		"broad":  apitypes.ErrorCodeForbidden,
-		"nope":   apitypes.ErrorCodeNotFound,
+	for id, want := range map[string]struct {
+		code apitypes.ErrorCode
+		text string
+	}{
+		par:       {apitypes.ErrorCodeInvalidRequest, "is this session"},
+		"gone":    {apitypes.ErrorCodeSessionArchived, "is archived"},
+		"started": {apitypes.ErrorCodeForbidden, "session started was started by session " + target + ": message that session"},
+		"worker":  {apitypes.ErrorCodeForbidden, "works in another session's worktrees"},
+		"broad":   {apitypes.ErrorCodeForbidden, "runs in mode full_access"},
+		"nope":    {apitypes.ErrorCodeNotFound, "no session nope"},
 	} {
-		refused(t, sendTo(t, r, "t-"+id, par, id, "x"), code)
+		rep := sendTo(t, r, "t-"+id, par, id, "x")
+		refused(t, rep, want.code)
+		if !strings.Contains(string(rep.Data), want.text) {
+			t.Errorf("%s: %s", id, rep.Data)
+		}
 	}
 	refused(t, sendTo(t, r, "blank", par, target, " "), apitypes.ErrorCodeInvalidRequest)
 	if n, err := r.svc.Store.RequestsSince(t.Context(), par, time.Time{}); err != nil || n != 0 {
@@ -210,7 +300,7 @@ func TestPeerSend_target(t *testing.T) {
 // At most MaxPeerMessages per turn; a request flowd sends again counts once and sends once; the next turn starts anew.
 func TestPeerSend_limit(t *testing.T) {
 	r, par, target := peerRig(t)
-	rowTurn(t, r, par, "user")
+	ownerTurn(t, r, par, "hold")
 	for i := range 5 {
 		sentPeer(t, r, fmt.Sprintf("m%d", i), par, target, "x")
 		raw, _ := json.Marshal(flowdproto.ChildSend{Session: target, Text: "x"})
@@ -230,28 +320,100 @@ func TestPeerSend_limit(t *testing.T) {
 			t.Errorf("m%d: %d messages", i, n)
 		}
 	}
-	if err := r.svc.Store.ApplyMirror(t.Context(), par, Mirror{At: time.Now().Add(time.Minute), TurnStarted: true}); err != nil {
-		t.Fatal(err)
-	}
+	release(t, r, par, "hold")
+	waitRow(t, r, par, func(se Session) bool { return se.Status == "done" })
+	ownerTurn(t, r, par, "hold again")
 	sentPeer(t, r, "m6", par, target, "x")
 }
 
-// A send that fails leaves no request behind.
+// A definite refusal of the message leaves no request behind; any other failure may have sent it: the request stays.
 func TestPeerSend_fails(t *testing.T) {
-	r, par := reportRows(t, "c1")
-	if err := r.svc.Store.Create(t.Context(), Session{ID: "target", ProjectID: "p1", Name: "target", Provider: "claude",
-		Model: "m", Mode: "auto"}, nil); err != nil {
-		t.Fatal(err)
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"refused":     {flowdproto.ErrInvalid, ""},
+		"unreachable": {flowdproto.ErrUnavailable, "sent"},
+		"timeout":     {context.DeadlineExceeded, "sent"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := peerRows(t)
+			say(t, r, "par", "hold", event.MessageOriginUser)
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: commandFails{r.sb.api, tc.err}}
+			if _, err := send(t, r, "req-1", "par", "target", "x"); err == nil {
+				t.Error("no error")
+			}
+			if st := requestState(t, r, "req-1"); st != tc.want {
+				t.Errorf("state %q, want %q", st, tc.want)
+			}
+		})
 	}
-	rowTurn(t, r, par, "user")
-	caller := row(t, r, par)
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: &failingCommand{Fake: r.sb.api}}
-	if _, err := r.svc.childSend(t.Context(), "req-1", caller, flowdproto.ChildSend{Session: "target", Text: "x"}); err == nil {
+}
+
+// cancelsCommand cancels the caller's context in the middle of a command and then refuses it.
+type cancelsCommand struct {
+	*flowdfake.Fake
+	cancel context.CancelFunc
+}
+
+func (c cancelsCommand) Command(context.Context, event.Command) (flowdproto.CommandResult, error) {
+	c.cancel()
+	return flowdproto.CommandResult{}, flowdproto.ErrInvalid
+}
+
+func TestPeerSend_cancelled(t *testing.T) {
+	r := peerRows(t)
+	say(t, r, "par", "hold", event.MessageOriginUser)
+	ctx, cancel := context.WithCancel(t.Context())
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: cancelsCommand{r.sb.api, cancel}}
+	if _, err := r.svc.childSend(ctx, "req-1", row(t, r, "par"), flowdproto.ChildSend{Session: "target", Text: "x"}); err == nil {
 		t.Error("no error")
 	}
-	if st := requestState(t, r, "req-1"); st != "" {
+	if st := requestState(t, r, "req-1"); st != "sent" {
 		t.Errorf("state %q", st)
 	}
+}
+
+// A request that was started is not dropped by a refusal that comes late.
+func TestDropRequest_started(t *testing.T) {
+	r := requestRig(t)
+	if err := r.svc.Store.StartRequest(t.Context(), "req-1"); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.dropRequest(t.Context(), "req-1")
+	if st := requestState(t, r, "req-1"); st != "started" {
+		t.Errorf("state %q", st)
+	}
+}
+
+// A control request that comes again is answered as sent whatever the rules say by then; its message is sent again only
+// while nothing tells that it arrived.
+func TestPeerSend_retried(t *testing.T) {
+	r := peerRows(t)
+	say(t, r, "par", "hold", event.MessageOriginUser)
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: commandFails{r.sb.api, flowdproto.ErrUnavailable}}
+	if _, err := send(t, r, "req-1", "par", "target", "x"); err == nil {
+		t.Error("no error")
+	}
+	r.svc.Sandboxes = r.sb
+	release(t, r, "par", "hold") // the turn is over
+	for range 2 {                // the second one finds the message taken, the host takes it once
+		if got, err := send(t, r, "req-1", "par", "target", "x"); err != nil || !got.Peer {
+			t.Errorf("again: %+v %v", got, err)
+		}
+	}
+	if n := len(messagesIn(t, r, "target", "req-1")); n != 1 {
+		t.Errorf("%d messages", n)
+	}
+	if err := r.svc.Store.StartRequest(t.Context(), "req-1"); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: commandFails{r.sb.api, flowdproto.ErrInvalid}} // a command would fail
+	if got, err := send(t, r, "req-1", "par", "target", "x"); err != nil || !got.Peer {
+		t.Errorf("started: %+v %v", got, err)
+	}
+	_, err := send(t, r, "req-1", "target", "par", "x")
+	failsWith(t, "another caller's id", err, apitypes.ErrorCodeInvalidRequest)
 }
 
 // A started session sends in a turn the owner started, its own parent included.
@@ -275,12 +437,16 @@ func TestPeerReply_two(t *testing.T) {
 	r, par, target := peerRig(t)
 	second := peerSession(t, r, "second")
 	ownerTurn(t, r, target, "hold")
-	rowTurn(t, r, par, "user")
-	rowTurn(t, r, second, "user")
+	ownerTurn(t, r, par, "hold")
+	ownerTurn(t, r, second, "hold")
 	sentPeer(t, r, "a", par, target, "from par")
 	sentPeer(t, r, "b", second, target, "from second")
 	release(t, r, target, "hold")
 	goReports(t, r.svc)
+	waitState(t, r, "a", "delivered")
+	waitState(t, r, "b", "delivered")
+	release(t, r, par, "hold")
+	release(t, r, second, "hold")
 	for id, want := range map[string]string{par: "You said: from par", second: "You said: from second"} {
 		if got := waitReports(t, r, id, 1); len(got) != 1 || !got[0].Peer || got[0].Summary != want ||
 			got[0].Outcome != event.ReportOutcomeDone {
@@ -301,8 +467,9 @@ func TestPeerReply_unread(t *testing.T) {
 		t.Run(want, func(t *testing.T) {
 			r, par, target := peerRig(t)
 			ownerTurn(t, r, target, "hold")
-			rowTurn(t, r, par, "user")
+			ownerTurn(t, r, par, "hold")
 			sentPeer(t, r, "req-1", par, target, "x")
+			release(t, r, par, "hold")
 			if err := end(r, target); err != nil {
 				t.Fatal(err)
 			}
@@ -403,30 +570,166 @@ func TestPeerReply_replayed(t *testing.T) {
 	}
 }
 
-// turn_origin is the message's that started the turn, or the provider's; a message logged into an open turn changes
-// nothing, and the turn's end clears it.
-func TestMirror_turnOrigin(t *testing.T) {
+// oneRead streams the events once; every later read of the log fails.
+type oneRead struct {
+	flowdproto.API
+	evs   []event.Event
+	reads *int
+}
+
+func (o oneRead) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
+	if *o.reads++; *o.reads > 1 {
+		return failingLog{reads: new(int)}.Events(ctx, id, after)
+	}
+	return scripted{evs: o.evs}.Events(ctx, id, after)
+}
+
+// A turn whose text cannot be read is no turn that said nothing.
+func TestPeerReply_unreadable(t *testing.T) {
 	r := requestRig(t)
-	seq := int64(0)
-	next := func() int64 { seq++; return seq }
-	for _, o := range event.MessageOriginValues {
-		if se := followed(t, r, userMessage(t, next(), "m", o), turnStarted(t, next())); se.TurnOrigin != string(o) {
-			t.Errorf("%s: %q", o, se.TurnOrigin)
-		}
-		if se := followed(t, r, turnEnded(t, next(), event.TurnOutcomeCompleted)); se.TurnOrigin != "" {
-			t.Errorf("%s ended: %q", o, se.TurnOrigin)
+	followed(t, r, userMessage(t, 1, "req-1", event.MessageOriginPeerSession), turnStarted(t, 2))
+	reads := 0
+	r.svc.mirror(t.Context(), oneRead{evs: []event.Event{turnEnded(t, 9, event.TurnOutcomeCompleted)}, reads: &reads},
+		row(t, r, "s1"), map[string]bool{}, map[string]toolInfo{})
+	due, err := r.svc.Store.RequestsDue(t.Context())
+	if err != nil || len(due) != 1 || due[0].Outcome != "failed" || due[0].Reply != replyUnreadable || reads != 2 {
+		t.Errorf("%+v %v, %d reads", due, err, reads)
+	}
+}
+
+// failingFail refuses every FailRequestsTo.
+type failingFail struct{ SQL }
+
+func (failingFail) FailRequestsTo(context.Context, string, string) (int, error) {
+	return 0, errors.New("database locked")
+}
+
+// The sweep settles what nothing else moved; young requests and those still waiting or running are left alone.
+func TestSweepRequests(t *testing.T) {
+	q := func(seq int64, id string) event.Event {
+		return ev(t, seq, 0, event.KindMessageQueued, event.MessageQueued{MessageID: id, Origin: event.MessageOriginPeerSession})
+	}
+	d := func(seq int64, id string, why event.DequeueReason) event.Event {
+		return ev(t, seq, 0, event.KindMessageDequeued, event.MessageDequeued{MessageID: id, Reason: why})
+	}
+	u := func(seq int64) event.Event { return userMessage(t, seq, "req-1", event.MessageOriginPeerSession) }
+	ended := func(o event.TurnOutcome) []event.Event {
+		return []event.Event{turnStarted(t, 1), text(t, 2, "earlier"), turnEnded(t, 3, event.TurnOutcomeCompleted), u(4),
+			turnStarted(t, 5), text(t, 6, "mine"), turnEnded(t, 7, o), turnStarted(t, 8), text(t, 9, "later"),
+			turnEnded(t, 10, event.TurnOutcomeCompleted)}
+	}
+	for name, tc := range map[string]struct {
+		evs            []event.Event
+		outcome, reply string // "": left alone
+	}{
+		"never arrived":     {nil, "failed", replyLost},
+		"dequeued, no turn": {[]event.Event{q(1, "req-1"), d(2, "req-1", event.DequeueReasonSent)}, "failed", replyLost},
+		"removed":           {[]event.Event{q(1, "req-1"), d(2, "req-1", event.DequeueReasonRemoved)}, "failed", replyRemoved},
+		"ended":             {ended(event.TurnOutcomeCompleted), "done", "mine"},
+		"interrupted":       {ended(event.TurnOutcomeInterrupted), "failed", "mine"},
+		"silent":            {[]event.Event{u(1), turnStarted(t, 2), turnEnded(t, 3, event.TurnOutcomeCompleted)}, "done", replyEmpty},
+		"queued":            {[]event.Event{q(1, "req-1"), q(2, "other"), d(3, "other", event.DequeueReasonSent)}, "", ""},
+		"running":           {[]event.Event{u(1), turnStarted(t, 2), text(t, 3, "so far")}, "", ""},
+	} {
+		for _, state := range []string{"sent", "started"} {
+			t.Run(name+" "+state, func(t *testing.T) {
+				r := requestRig(t)
+				ctx := t.Context()
+				if state == "started" {
+					if err := r.svc.Store.StartRequest(ctx, "req-1"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r.svc.Sandboxes = &fakeSandboxesAPI{api: scripted{evs: tc.evs}}
+				now := time.Now()
+				r.svc.Now = func() time.Time { return now }
+				r.svc.sweepRequests(ctx)
+				if st := requestState(t, r, "req-1"); st != state {
+					t.Errorf("young: %s", st)
+				}
+				now = now.Add(requestStale + time.Second)
+				r.svc.sweepRequests(ctx)
+				got, err := r.svc.Store.Request(ctx, "req-1")
+				want := "answered"
+				if tc.reply == "" {
+					want = state
+				}
+				if err != nil || got.State != want || got.Outcome != tc.outcome || got.Reply != tc.reply {
+					t.Errorf("%+v %v", got, err)
+				}
+			})
 		}
 	}
-	if se := followed(t, r, ev(t, next(), 0, event.KindTurnStarted, event.TurnStarted{Origin: event.TurnOriginProvider}),
-		userMessage(t, next(), "m", event.MessageOriginUser)); se.TurnOrigin != "provider" {
-		t.Errorf("provider: %q", se.TurnOrigin)
+}
+
+// A request whose log cannot be read, whose sandbox does not run or whose message is being sent is left alone.
+func TestSweepRequests_leftAlone(t *testing.T) {
+	r := requestRig(t)
+	now := time.Now()
+	r.svc.Now = func() time.Time { return now }
+	sweep := func(want string) {
+		t.Helper()
+		now = now.Add(requestStale + time.Second)
+		r.svc.sweepRequests(t.Context())
+		if st := requestState(t, r, "req-1"); st != want {
+			t.Errorf("state %s, want %s", st, want)
+		}
+	}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: failingLog{reads: new(int)}}
+	sweep("sent")
+	r.svc.Sandboxes = &fakeSandboxes{warmErr: sandboxes.ErrNotWarm}
+	sweep("sent")
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: scripted{}}
+	r.svc.inflight = map[string]bool{"req-1": true}
+	sweep("sent")
+	r.svc.inflight = nil
+	sweep("answered")
+}
+
+// An archive whose own answer failed is made up for, with no sandbox too.
+func TestSweepRequests_archived(t *testing.T) {
+	r := requestRig(t)
+	st := r.svc.Store
+	r.svc.Store = failingFail{st.(SQL)}
+	if err := r.svc.Archive(t.Context(), "s1"); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Store = st
+	if got := requestState(t, r, "req-1"); got != "sent" {
+		t.Fatalf("state %s", got)
+	}
+	r.svc.Sandboxes = &fakeSandboxes{warmErr: sandboxes.ErrNotWarm}
+	r.svc.Now = func() time.Time { return time.Now().Add(requestStale + time.Second) }
+	r.svc.replyPass(t.Context())
+	due, err := st.RequestsDue(t.Context())
+	if err != nil || len(due) != 1 || due[0].Outcome != "failed" || due[0].Reply != replyArchived {
+		t.Errorf("%+v %v", due, err)
+	}
+}
+
+// The open requests are found by their indexes, not by a scan of every request ever sent.
+func TestRequests_indexes(t *testing.T) {
+	r := requestRig(t)
+	for cond, index := range map[string]string{
+		`state = 'answered' AND state <> 'delivered'`:                                "session_requests_open",
+		`state IN ('sent', 'started') AND state <> 'delivered' AND updated_at < 'x'`: "session_requests_open",
+		`to_session = 'x' AND state = 'started' AND state <> 'delivered'`:            "session_requests_to_open",
+		`to_session = 'x' AND state IN ('sent', 'started') AND state <> 'delivered'`: "session_requests_to_open",
+		`from_session = 'x' AND created_at >= 'x'`:                                   "session_requests_from",
+	} {
+		var id, parent, unused int
+		var detail string
+		if err := r.svc.Store.(SQL).DB.QueryRowContext(t.Context(), `EXPLAIN QUERY PLAN SELECT reply FROM session_requests WHERE `+
+			cond).Scan(&id, &parent, &unused, &detail); err != nil || !strings.Contains(detail, "INDEX "+index+" ") {
+			t.Errorf("%s: %s %v", cond, detail, err)
+		}
 	}
 }
 
 // A sender archived before its reply is told nothing; the reply counts as delivered.
 func TestReplyPass_senderArchived(t *testing.T) {
 	r := requestRig(t)
-	if _, err := r.svc.Store.FailRequest(t.Context(), "req-1", "x"); err != nil {
+	if _, err := r.svc.Store.AnswerRequest(t.Context(), "req-1", "failed", "x"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.svc.Store.Archive(t.Context(), "sender", false); err != nil {
@@ -450,7 +753,7 @@ func TestReplyPass_backoff(t *testing.T) {
 		if _, err := r.svc.Store.AddRequest(ctx, Request{ID: id, FromSession: from, ToSession: "c1"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.svc.Store.FailRequest(ctx, id, "x"); err != nil {
+		if _, err := r.svc.Store.AnswerRequest(ctx, id, "failed", "x"); err != nil {
 			t.Fatal(err)
 		}
 	}

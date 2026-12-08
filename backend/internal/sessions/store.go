@@ -53,10 +53,6 @@ type Mirror struct {
 	// TurnPrompt is written as turn_prompt when SetTurnPrompt.
 	TurnPrompt    string
 	SetTurnPrompt bool
-	// TurnOrigin is written as turn_origin when SetTurnOrigin: with TurnStarted always, else (the message before its
-	// turn) only while no turn is open on the row. TurnEnded clears it.
-	TurnOrigin    string
-	SetTurnOrigin bool
 	// Background is written as background_tasks when set (session.background's count); nil keeps.
 	Background *int
 }
@@ -98,7 +94,9 @@ type Store interface {
 	MarkReported(ctx context.Context, id string, seq int64) error
 	// AddRequest inserts a request in state sent; added false: one with its id exists, nothing is written.
 	AddRequest(ctx context.Context, r Request) (added bool, err error)
-	// DropRequest deletes a request whose send failed; one that is gone is none to delete.
+	// Request is one request (ErrNotFound: none).
+	Request(ctx context.Context, id string) (Request, error)
+	// DropRequest deletes a request in state sent, whose message was refused; any other is left as it is.
 	DropRequest(ctx context.Context, id string) error
 	// RequestsSince counts the requests the session sent at or after since.
 	RequestsSince(ctx context.Context, from string, since time.Time) (int, error)
@@ -106,10 +104,12 @@ type Store interface {
 	StartRequest(ctx context.Context, id string) error
 	// AnswerStarted stores the reply of the started requests to the session (state answered); n is how many.
 	AnswerStarted(ctx context.Context, to, outcome, reply string) (n int, err error)
-	// FailRequest answers a request not answered yet (sent or started) as failed; n is 0 or 1.
-	FailRequest(ctx context.Context, id, reply string) (n int, err error)
-	// FailRequestsTo is FailRequest for every request to the session not answered yet.
+	// AnswerRequest stores the reply of a request not answered yet (sent or started); n is 0 or 1.
+	AnswerRequest(ctx context.Context, id, outcome, reply string) (n int, err error)
+	// FailRequestsTo answers every request to the session not answered yet as failed.
 	FailRequestsTo(ctx context.Context, to, reply string) (n int, err error)
+	// StaleRequests lists the requests not answered yet (sent or started) that last moved before before, oldest first.
+	StaleRequests(ctx context.Context, before time.Time) ([]Request, error)
 	// RequestsDue lists the requests whose reply is stored and not delivered (state answered), oldest first.
 	RequestsDue(ctx context.Context) ([]Request, error)
 	// RequestDelivered moves a request from answered to delivered; any other id or state is left as it is.

@@ -4,10 +4,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"math"
 	"sync"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 )
 
 // The replies: a message one session sends another it did not start is a request (session_requests) that its turn's
@@ -16,10 +19,32 @@ import (
 // and the command id names the request: a Flow restart loses no reply and the host answers a repeat as a duplicate.
 
 const (
-	replyEmpty    = "The turn ended without a reply."
-	replyRemoved  = "The owner removed the message before it was read."
-	replyArchived = "The session was archived before it answered."
+	replyEmpty      = "The turn ended without a reply."
+	replyRemoved    = "The owner removed the message before it was read."
+	replyArchived   = "The session was archived before it answered."
+	replyLost       = "The message was lost before the session read it."
+	replyUnreadable = "The reply could not be read: ask again or read the session with get_status."
 )
+
+// requestStale is how long a request stays unanswered without moving before sweepRequests looks after it.
+const requestStale = 2 * time.Minute
+
+// turnAnswer is what a request is answered when its turn ended with outcome, having said text last.
+func turnAnswer(outcome event.TurnOutcome, text string) (event.ReportOutcome, string) {
+	out := event.ReportOutcomeFailed
+	if outcome == event.TurnOutcomeCompleted {
+		out = event.ReportOutcomeDone
+	}
+	return out, cmp.Or(apitypes.CutBytes(text, reportSummaryMax), replyEmpty)
+}
+
+// turnOutcome is a turn.ended's outcome, "" when it cannot be read.
+func turnOutcome(e event.Event) event.TurnOutcome {
+	if p, err := e.Payload(); err == nil {
+		return p.(*event.TurnEnded).Outcome
+	}
+	return ""
+}
 
 // mirrorRequests moves the requests to session id along with its log's event e; m is e's mirror, not applied yet.
 // Repeating it for the same event changes nothing.
@@ -46,22 +71,21 @@ func (s *Service) mirrorRequests(ctx context.Context, id string, e event.Event, 
 		if md.Reason != event.DequeueReasonRemoved {
 			return nil
 		}
-		n, err = s.Store.FailRequest(ctx, md.MessageID, replyRemoved)
+		n, err = s.Store.AnswerRequest(ctx, md.MessageID, string(event.ReportOutcomeFailed), replyRemoved)
 	default: // KindTurnEnded
-		outcome := event.ReportOutcomeFailed
-		if err == nil && p.(*event.TurnEnded).Outcome == event.TurnOutcomeCompleted {
-			outcome = event.ReportOutcomeDone
-		}
-		text := m.LastText
-		if !m.SetLastText { // the row holds the turn's text already (turnText)
+		outcome, reply := turnAnswer(turnOutcome(e), m.LastText)
+		if !m.SetLastText {
+			// turnText leaves the row's text standing: it is the turn's, or there is none and the log was unreadable (a turn
+			// that said nothing sets the empty text).
 			se, err := s.Store.Get(ctx, id)
 			if err != nil {
 				return err
 			}
-			text = se.LastText
+			if outcome, reply = turnAnswer(turnOutcome(e), se.LastText); se.LastText == "" {
+				outcome, reply = event.ReportOutcomeFailed, replyUnreadable
+			}
 		}
-		n, err = s.Store.AnswerStarted(ctx, id, string(outcome),
-			cmp.Or(apitypes.CutBytes(text, reportSummaryMax), replyEmpty))
+		n, err = s.Store.AnswerStarted(ctx, id, string(outcome), reply)
 	}
 	if n > 0 {
 		s.kickReports()
@@ -69,10 +93,130 @@ func (s *Service) mirrorRequests(ctx context.Context, id string, e event.Event, 
 	return err
 }
 
-// replyPass sends the replies due, as reportPass the reports: never starting the sandbox, each sender's in order, the
+// sweepRequests settles the requests nothing moved for requestStale, so each ends in a reply: their session archived
+// or gone, their message lost on the way, an event the mirror missed. One whose message still waits or whose turn still
+// runs is left alone. It looks twice per requestStale, not at every pass: one that waits long has its session's log
+// read each time.
+func (s *Service) sweepRequests(ctx context.Context) {
+	now, stale := s.now(), cmp.Or(s.requestStale, requestStale)
+	if now.Sub(s.requestsSweptAt) < stale/2 {
+		return
+	}
+	s.requestsSweptAt = now
+	list, err := s.Store.StaleRequests(ctx, now.Add(-stale))
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("replies: reading the stale requests", "err", err)
+		}
+		return
+	}
+	if len(list) == 0 {
+		return
+	}
+	byTarget := map[string][]string{}
+	for _, r := range list {
+		if !s.deciding(r.ID) {
+			byTarget[r.ToSession] = append(byTarget[r.ToSession], r.ID)
+		}
+	}
+	api, apiErr := s.Sandboxes.Warm(ctx)
+	for to, ids := range byTarget {
+		se, err := s.Store.Get(ctx, to)
+		switch {
+		case errors.Is(err, ErrNotFound) || err == nil && se.ArchivedAt != nil:
+			_, err = s.Store.FailRequestsTo(ctx, to, replyArchived)
+		case err == nil && apiErr == nil:
+			err = s.settleFromLog(ctx, api, to, ids)
+		}
+		if err != nil && ctx.Err() == nil {
+			s.Log.Warn("replies: settling stale requests", "session", to, "err", err)
+		}
+	}
+}
+
+// deciding reports whether a control request is being decided: its message may be on its way now.
+func (s *Service) deciding(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inflight[id]
+}
+
+// loggedRequest is what a session's log tells of a request to it.
+type loggedRequest struct {
+	queued, removed, read, ended bool
+	outcome                      event.ReportOutcome // with ended, as reply
+	reply                        string
+}
+
+// settleFromLog answers those of the requests ids to session to that its log shows over: their turn ended, the owner
+// removed them, or they neither wait nor were ever read. A log flowd does not know has none of them.
+func (s *Service) settleFromLog(ctx context.Context, api flowdproto.API, to string, ids []string) error {
+	found := map[string]*loggedRequest{}
+	for _, id := range ids {
+		found[id] = &loggedRequest{}
+	}
+	var open []*loggedRequest // read, their turn not ended yet
+	text := ""
+	err := readTurn(ctx, api, to, 0, math.MaxInt64, func(e event.Event) {
+		if e.Kind == event.KindTurnEnded {
+			for _, l := range open {
+				l.ended = true
+				l.outcome, l.reply = turnAnswer(turnOutcome(e), text)
+			}
+			open = nil
+			return
+		}
+		p, err := e.Payload()
+		if err != nil {
+			return
+		}
+		switch p := p.(type) {
+		case *event.MessageQueued:
+			if l := found[p.MessageID]; l != nil {
+				l.queued = true
+			}
+		case *event.MessageDequeued:
+			if l := found[p.MessageID]; l != nil {
+				l.queued, l.removed = false, p.Reason == event.DequeueReasonRemoved
+			}
+		case *event.UserMessage:
+			if l := found[p.MessageID]; l != nil && !l.read {
+				l.read = true
+				open = append(open, l)
+			}
+		case *event.TurnStarted:
+			text = ""
+		case *event.AssistantText:
+			if e.ParentTool == "" {
+				text = p.Text
+			}
+		}
+	})
+	if err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		return err
+	}
+	for id, l := range found {
+		switch {
+		case l.ended:
+		case l.read || l.queued:
+			continue
+		case l.removed:
+			l.outcome, l.reply = event.ReportOutcomeFailed, replyRemoved
+		default:
+			l.outcome, l.reply = event.ReportOutcomeFailed, replyLost
+		}
+		if _, err := s.Store.AnswerRequest(ctx, id, string(l.outcome), l.reply); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// replyPass sends the replies due, after sweepRequests, as reportPass the reports: never starting the sandbox, each sender's in order, the
 // senders' side by side (at most reportParents at once), one whose send failed skipped until its back-off ends. A
 // back-off that ends is found by RunReports' tick.
 func (s *Service) replyPass(ctx context.Context) {
+	s.sweepRequests(ctx)
 	list, err := s.Store.RequestsDue(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
