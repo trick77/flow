@@ -11,7 +11,8 @@ import (
 // RoleOrchestrator is the role of a session that runs a composition.
 const RoleOrchestrator = "orchestrator"
 
-// Agent is one subagent definition as the sidecar passes it to the SDK (its AgentDefinition).
+// Agent is one subagent definition as the sidecar passes it to the SDK (its AgentDefinition), plus the rules the sidecar
+// itself applies: PlanGate and Efforts.
 type Agent struct {
 	Description     string       `json:"description"`
 	Prompt          string       `json:"prompt"`
@@ -19,6 +20,10 @@ type Agent struct {
 	Effort          event.Effort `json:"effort,omitempty"`
 	Tools           []string     `json:"tools,omitempty"`
 	DisallowedTools []string     `json:"disallowedTools,omitempty"`
+	// PlanGate: the session's ExitPlanMode is refused until a call of this subagent finished.
+	PlanGate bool `json:"planGate,omitempty"`
+	// Efforts are the efforts a call may set itself; any other falls back to Effort.
+	Efforts []event.Effort `json:"efforts,omitempty"`
 }
 
 // SubagentPolicy is what a call of a subagent Flow did not define runs on. Inherit: the types that keep the
@@ -29,12 +34,14 @@ type SubagentPolicy struct {
 	Effort  event.Effort `json:"effort,omitempty"`
 }
 
-// roleAgent is the host's part of a subagent definition: its text and tools.
+// roleAgent is the host's part of a subagent definition: its text, its tools and the rules for its calls.
 type roleAgent struct {
 	description     string
 	prompt          string
 	tools           []string
 	disallowedTools []string
+	planGate        bool
+	efforts         []event.Effort
 }
 
 // orchestratorAgents are the subagents an orchestrator session may define, by the name the agent calls them.
@@ -42,11 +49,19 @@ var orchestratorAgents = map[string]roleAgent{
 	"Explore": {description: exploreDescription, prompt: explorePrompt, tools: []string{"Read", "Grep", "Glob", "Bash"}},
 	"implementer": {description: implementerDescription, prompt: implementerPrompt,
 		disallowedTools: []string{"Agent", "Task"}},
+	"plan-reviewer": {description: planReviewerDescription, prompt: planReviewerPrompt,
+		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"}, planGate: true},
+	"reviewer": {description: reviewerDescription, prompt: reviewerPrompt,
+		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"},
+		efforts: []event.Effort{event.EffortMedium}},
+	"review-judge": {description: reviewJudgeDescription, prompt: reviewJudgePrompt,
+		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"},
+		efforts: []event.Effort{event.EffortMedium}},
 }
 
 // Role is what a session's role adds to its start: the role's text, its subagents' definitions (one per entry whose
-// name the role knows, with the entry's model and effort; an unknown name is skipped) and the policy for every other
-// subagent. Nothing for the standard role or an unknown one. Where the composition implements in started sessions, the
+// name the role knows, with the entry's model and effort and the role's PlanGate and Efforts; an unknown name is
+// skipped) and the policy for every other subagent. Nothing for the standard role or an unknown one. Where the composition implements in started sessions, the
 // text says so and there is no implementer subagent; with any other composition, none or an unknown one, there is.
 func Role(role, composition string, agents []flowdproto.AgentSpec) (prompt string, defs map[string]Agent,
 	policy *SubagentPolicy) {
@@ -71,7 +86,8 @@ func Role(role, composition string, agents []flowdproto.AgentSpec) (prompt strin
 			effort = ""
 		}
 		defs[a.Name] = Agent{Description: ra.description, Prompt: ra.prompt, Model: a.Model, Effort: effort,
-			Tools: slices.Clone(ra.tools), DisallowedTools: slices.Clone(ra.disallowedTools)}
+			Tools: slices.Clone(ra.tools), DisallowedTools: slices.Clone(ra.disallowedTools),
+			PlanGate: ra.planGate, Efforts: slices.Clone(ra.efforts)}
 	}
 	return prompt, defs, &SubagentPolicy{Inherit: []string{"Plan"}, Model: "opus", Effort: event.EffortMedium}
 }
@@ -90,7 +106,19 @@ const (
 		"Constraints, Check (one command), Report (CHANGED / CHECK / OPEN). " +
 		"Explore before briefing; never brief \"find where X\". " +
 		"Exception: a one-line change in one file you make yourself.\n"
-	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call."
+	reviewRules = "- Plan review: plan written → before `ExitPlanMode`, in the same turn, call the `plan-reviewer` subagent once with " +
+		"the whole plan (the call is refused without it). Work its objections in; one you reject goes into the plan as an " +
+		"open decision with your reason. The subagent fails twice: stop and tell the user.\n" +
+		"- Code review: last unit committed and the full check green → before you push or call the work done, the " +
+		"`reviewer` subagent reviews the whole branch; its brief: the base commit and `LEVEL: high`. Then the " +
+		"`review-judge` subagent gets the reviewer's report and the base, and returns the confirmed findings. Fix them, " +
+		"run the check. 10 or more confirmed → one more round at `LEVEL: medium`, both calls with `effort: medium`; again " +
+		"10 or more → a last round at `LEVEL: high`. Never a fourth. From round 2 on give the judge the points it rejected " +
+		"before, never the reviewer. You may order a round below 10 after large fixes, and have a rejected point fixed if " +
+		"you say why. Tell the user per round: reported, rejected, confirmed.\n" +
+		"- A branch holding only your own one-line changes needs no code review.\n"
+	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call; the one exception is " +
+		"`effort: medium` where the code review says so."
 )
 
 // orchestratorSessionsPrompt is the text of an orchestrator whose implementers are sessions it starts, working in its
@@ -110,6 +138,8 @@ const orchestratorSessionsPrompt = orchestratorIntro +
 	"check, then commit per unit.\n" +
 	"- A fix for a unit goes with `send_message` to the same session, before you start the next unit (a finished " +
 	"session is archived then). Two failed fixes on the same defect: stop and tell the user.\n" +
+	reviewRules +
+	"- The confirmed findings of one round: ONE new session with them as its brief.\n" +
 	orchestratorOutro
 
 // orchestratorPrompt is the text of an orchestrator whose implementer is a subagent.
@@ -117,12 +147,13 @@ const orchestratorPrompt = orchestratorIntro +
 	"- Implementation: the `implementer` subagent writes code. " + briefRules +
 	"- Several implementer calls at once only on disjoint files, all in one message.\n" +
 	"- After each run: confirm only the briefed files changed and the check passed, read the diff, then commit.\n" +
-	"- Review findings for one unit go back as ONE follow-up brief. " +
+	"- Defects you find in a unit's diff go back as ONE follow-up brief, and so do the confirmed findings of one review round. " +
 	"Two failed briefs on the same defect: stop and tell the user.\n" +
 	"- A started session (`create_session`) is for a unit that runs on its own while you go on: its own branch, " +
 	"its own turns, visible to the owner. A subagent is for a result you need now. Never pass `provider` or `model` " +
 	"to `create_session`. Its report arrives as a message after your turn ends: do not poll, and use " +
 	"`wait_for_sessions` only for a result this turn needs.\n" +
+	reviewRules +
 	orchestratorOutro
 
 const exploreDescription = "Read-only search across the codebase: finds code, patterns and facts, reports them " +
@@ -143,3 +174,36 @@ const implementerPrompt = `You get one brief (Goal / Files / Change / Constraint
   CHANGED: <one path per line>
   CHECK: <command> → pass | fail (<what failed>)
   OPEN: <what the orchestrator has to know or decide, or "none">`
+
+const planReviewerDescription = "Challenges a finished plan against the code, read-only. Reports OBJECTIONS: n with file:line. " +
+	"Once per plan, before ExitPlanMode."
+
+const planReviewerPrompt = `Read-only: no file changes, no writing commands. You get a plan another model wrote. Challenge it: read the code it names and check its claims. Report where it is wrong about the code, what it misses (callers, tests, migrations, docs), a simpler way to the same goal, a risk it does not name, a decision it settles without saying so. No wording remarks. "No objections" is a valid answer.
+End with exactly this block:
+OBJECTIONS: <n>
+<k>. <claim in the plan> → <evidence, file:line> → <what to change>`
+
+const reviewerDescription = "Reviews the whole branch against a base commit for defects, read-only. Reports FINDINGS: n with " +
+	"file:line. One round per call."
+
+const reviewerPrompt = `Read-only: no file changes, no writing commands. The brief names a base commit and a LEVEL.
+Review ` + "`git diff <base>...HEAD`" + ` as a whole; read the changed code and what calls it.
+Report defects the change adds: wrong behaviour, broken callers, lost data, races, missing error paths, tests that cannot fail, broken rules of the repository's AGENTS.md. No style remarks, no praise.
+LEVEL high: every defect you can name a failure scenario for; mark the uncertain ones.
+LEVEL medium: only defects you verified in the code.
+End with exactly this block:
+FINDINGS: <n>
+<k>. <file>:<line> <defect> → <failure scenario>
+NITS: <not counted, or "none">`
+
+const reviewJudgeDescription = "Judges the reports of one code review round, read-only: merges duplicates, checks every point " +
+	"in the code. Reports the confirmed FINDINGS: n."
+
+const reviewJudgePrompt = `Read-only: no file changes, no writing commands. You get the reports of one review round (one or more reviewers), the base commit and, from round 2 on, the points rejected in earlier rounds.
+The same defect at the same place is one point. Check every point in the code at its line: does its failure scenario hold on ` + "`git diff <base>...HEAD`" + ` as it is now? Confirmed: the defect is real and needs a code change. Rejected: say why in one line. A point rejected before stays rejected unless the code changed there. A defect you notice while checking is a finding too: mark it NEW.
+End with exactly this block:
+FINDINGS: <n>
+<k>. <file>:<line> <defect> → <failure scenario>
+REJECTED: <m>
+<k>. <file>:<line> <claim> → <why not>
+NITS: <not counted, or "none">`

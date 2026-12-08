@@ -422,14 +422,18 @@ func failsWith(t *testing.T, what string, err error, code apitypes.ErrorCode) {
 // API; the spec names it and only the roles that are subagents. A standard session has none of it.
 func TestComposition_createAndSpec(t *testing.T) {
 	explore := flowdproto.AgentSpec{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium}
+	planReviewer := flowdproto.AgentSpec{Name: "plan-reviewer", Model: "claude-opus-5-5", Effort: event.EffortHigh}
+	judge := flowdproto.AgentSpec{Name: "review-judge", Model: "claude-fable-5-2", Effort: event.EffortHigh}
 	for _, tc := range []struct {
 		model, composition, role, runs, mode string
 		agents                               []flowdproto.AgentSpec
 	}{
 		{"orchestrated", "orchestrated", "orchestrator", "claude-fable-5-2", "plan", []flowdproto.AgentSpec{explore,
-			{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortMedium}}},
+			{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortMedium},
+			planReviewer, {Name: "reviewer", Model: "claude-fable-5-2", Effort: event.EffortHigh}, judge}},
 		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "claude-fable-5-2", "plan",
-			[]flowdproto.AgentSpec{explore}},
+			[]flowdproto.AgentSpec{explore, planReviewer,
+				{Name: "reviewer", Model: "claude-opus-5-5", Effort: event.EffortHigh}, judge}},
 		{"m", "", "standard", "m", "ask", nil},
 	} {
 		r := newRig(t)
