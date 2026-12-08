@@ -772,7 +772,8 @@ svg.i {
   white-space: nowrap;
   transition:
     background-color 0.12s,
-    color 0.12s;
+    color 0.12s,
+    transform var(--dur-fast);
 }
 .shell-stop svg.i {
   width: 10px;
@@ -783,6 +784,9 @@ svg.i {
 .shell-stop:not(:disabled):hover {
   background: var(--color-raised);
   color: var(--color-ink);
+}
+.shell-stop:not(:disabled):active {
+  transform: scale(0.97);
 }
 .shell-stop:disabled {
   opacity: 0.55;
@@ -920,6 +924,18 @@ svg.i {
 @keyframes dialog-in {
   from {
     transform: scale(0.98);
+  }
+}
+/* A copy button's confirmation; only the non-idle states carry .swap, so a
+   page's idle labels do not fade in on mount. */
+@media (prefers-reduced-motion: no-preference) {
+  .swap {
+    animation: swap-in var(--dur-fast) var(--ease-out);
+  }
+}
+@keyframes swap-in {
+  from {
+    opacity: 0;
   }
 }
 .trow {
@@ -1441,11 +1457,15 @@ svg.i {
   transition:
     background-color 0.12s,
     border-color 0.12s,
-    color 0.12s;
+    color 0.12s,
+    transform var(--dur-fast);
 }
 .btn:not(:disabled):hover {
   background: var(--color-raised);
   color: var(--color-ink);
+}
+.btn:not(:disabled):active {
+  transform: scale(0.97);
 }
 .btn.primary {
   border-color: var(--color-accent);
@@ -2027,10 +2047,15 @@ svg.i {
   border-radius: 8px;
   background: var(--color-accent);
   color: var(--color-ink-btn);
-  transition: background-color 0.12s;
+  transition:
+    background-color 0.12s,
+    transform var(--dur-fast);
 }
 .send:not(:disabled):hover {
   background: var(--color-accent-strong);
+}
+.send:not(:disabled):active {
+  transform: scale(0.97);
 }
 .send:disabled {
   opacity: 0.5;
