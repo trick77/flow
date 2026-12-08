@@ -130,8 +130,8 @@
 }
 
 :root {
-  --dur-fast: 0.12s;
-  --dur: 0.16s;
+  --dur-fast: 0.16s;
+  --dur: 0.2s;
   --ease-settle: cubic-bezier(0.2, 0.7, 0.3, 1);
 }
 
@@ -910,14 +910,14 @@ svg.i {
 @keyframes reveal-in {
   from {
     opacity: 0;
-    transform: translateY(-3px);
+    transform: translateY(-6px);
   }
 }
 /* A popover or menu opening; a dialog's scrim fades in with scrim-in. */
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: scale(0.98);
+    transform: scale(0.96);
   }
 }
 @keyframes scrim-in {
@@ -928,7 +928,7 @@ svg.i {
 /* A dialog on a fading scrim fades with it: its own fade would square it. */
 @keyframes dialog-in {
   from {
-    transform: scale(0.98);
+    transform: scale(0.96);
   }
 }
 /* A copy button's confirmation; only the non-idle states carry .swap, so a
