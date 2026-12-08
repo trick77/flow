@@ -554,11 +554,13 @@ func TestChildCreate_worksInRefusals(t *testing.T) {
 // A composition's roles name no effort their model does not take; an implementer on OpenCode names none, so it runs at
 // its model's default whatever model the catalog lists first.
 func TestComposition_efforts(t *testing.T) {
-	for _, c := range compositions {
-		for _, role := range append([]apitypes.CompositionRole{c.Orchestrator}, c.Subagents...) {
-			p := cmp.Or(role.Provider, apitypes.ProviderClaude)
-			if !takesEffort(p, role.Model, string(role.Effort)) {
-				t.Errorf("%s: %s on %s does not take %q", c.ID, role.Name, role.Model, role.Effort)
+	for lead, spec := range providerSpecs {
+		for _, c := range spec.Compositions {
+			for _, role := range append([]apitypes.CompositionRole{c.Orchestrator}, c.Subagents...) {
+				p := cmp.Or(role.Provider, lead)
+				if !takesEffort(p, role.Model, string(role.Effort)) {
+					t.Errorf("%s: %s on %s does not take %q", c.ID, role.Name, role.Model, role.Effort)
+				}
 			}
 		}
 	}

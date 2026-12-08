@@ -373,11 +373,11 @@ type parentLink struct {
 // first message names the parent as its origin.
 func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent *parentLink) (apitypes.Session, error) {
 	// A started session never orchestrates: one level deep.
-	comp, composed := compositionByID(in.Model)
+	lead, comp, composed := ledComposition(in.Model)
 	if parent != nil && composed {
 		return apitypes.Session{}, apitypes.Invalid("model")
 	}
-	if !slices.Contains(event.ProviderValues, event.Provider(in.Provider)) {
+	if _, ok := providerSpecs[in.Provider]; !ok {
 		return apitypes.Session{}, apitypes.Invalid("provider")
 	}
 	if !slices.Contains(event.PermissionModeValues, event.PermissionMode(in.Mode)) {
@@ -390,7 +390,7 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 	// orchestrator. Past this point the composition's id is only recorded, the model is the one it resolves to.
 	model, effort, role, mode := in.Model, string(in.Effort), string(apitypes.SessionRoleStandard), string(in.Mode)
 	if composed {
-		if in.Provider != apitypes.ProviderClaude {
+		if in.Provider != lead {
 			return apitypes.Session{}, apitypes.Invalid("model")
 		}
 		// An effort that asks for no other one is taken: none, default (what an effort picker sends when nothing was
@@ -503,6 +503,7 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 			se.WorksIn = &parent.ID
 		}
 	}
+	// By name, sign-in: only a Claude session has a Claude credential mode.
 	if in.Provider == apitypes.ProviderClaude {
 		se.ClaudeAuth = string(apitypes.ClaudeAuthSubscriptionToken)
 		if in.ClaudeAuth != "" {

@@ -285,7 +285,8 @@ func TestChildCreate_orchestrator(t *testing.T) {
 	r, par := childRig(t, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","claudeAuth":"api_key",
 		"model":"orchestrated","mode":"auto","title":"lead"}`)
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
-	p, m, e := implementer(compositions[0])
+	comp, _ := compositionByID(apitypes.Orchestrated)
+	p, m, e := implementer(comp)
 	if child.Role != "standard" || child.Provider != string(p) || child.Model != m || child.Effort != string(e) ||
 		child.ClaudeAuth != "api_key" || child.Mode != "plan" {
 		t.Errorf("child %+v", child)
@@ -330,7 +331,7 @@ func TestChildCreate_providerAndModel(t *testing.T) {
 	if picked.Model != "claude-haiku-5-5" || picked.Effort != "high" {
 		t.Errorf("picked model %+v", picked)
 	}
-	if defaultModel(apitypes.ProviderClaude) != claudeDefaultModel {
+	if defaultModel(apitypes.ProviderClaude) != "claude-opus-5-5" {
 		t.Error("claude default model")
 	}
 }
