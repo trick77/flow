@@ -2,7 +2,9 @@ package supervisor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -178,6 +181,39 @@ func TestCommand_reportsQueued(t *testing.T) {
 	}
 	if res, err := r.api.Command(ctx, msg("m2")); err != nil || !res.Queued || !res.Duplicate {
 		t.Errorf("retry of the queued message: %+v, %v", res, err)
+	}
+}
+
+// The host's word that it steered a message reaches the command's result.
+func TestCommand_reportsSteered(t *testing.T) {
+	t.Parallel()
+	s, _, _ := credSupervisor(t)
+	sock := s.p(layout.HostSocket("s1"))
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		var req hostproto.Request
+		if json.NewDecoder(conn).Decode(&req) == nil {
+			_ = json.NewEncoder(conn).Encode(hostproto.Response{ID: req.ID, Queued: true, Steered: true})
+		}
+	}()
+	c, err := event.NewCommand("m1", "s1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, _, err := s.relayCommand(context.Background(), c); err != nil || !res.Queued || !res.Steered {
+		t.Errorf("result %+v, %v", res, err)
 	}
 }
 

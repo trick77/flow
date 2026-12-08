@@ -1,0 +1,371 @@
+package host
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/trick77/ship/kit/waittest"
+
+	"github.com/trick77/flow/internal/event"
+)
+
+// steerSpec is a Claude session on the adapter the test gives it (spec's is a replay, which takes no steered message).
+func steerSpec() Spec {
+	s := spec()
+	s.Session.Replay = false
+	return s
+}
+
+// steerRig is a host whose turn m1 runs.
+func steerRig(t *testing.T) (*rig, *fakeAdapter) {
+	t.Helper()
+	f := newFake()
+	r := startCfg(t, Config{Spec: steerSpec(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+	openTurn(t, r, f)
+	return r, f
+}
+
+func steerMsg(t *testing.T, id string) event.Command {
+	t.Helper()
+	return cmd(t, id, event.CmdMessageSend, event.MessageSend{MessageID: id, Text: "also " + id,
+		Origin: event.MessageOriginUser, WhenBusy: event.WhenBusySteer})
+}
+
+func command(t *testing.T, r *rig, c event.Command) {
+	t.Helper()
+	if _, err := r.h.Command(c); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// steerOne steers id into the open turn and takes the command the adapter gets for it.
+func steerOne(t *testing.T, r *rig, f *fakeAdapter, id string) {
+	t.Helper()
+	command(t, r, steerMsg(t, id))
+	if !r.h.Queued(id) || !r.h.Steered(id) {
+		t.Fatalf("%s: queued %v, steered %v", id, r.h.Queued(id), r.h.Steered(id))
+	}
+	m := sentMessage(t, f)
+	if m.MessageID != id || m.WhenBusy != event.WhenBusySteer || m.Text != "also "+id {
+		t.Fatalf("the adapter got %+v", m)
+	}
+}
+
+// sentMessage is the next command the adapter got, a message.send.
+func sentMessage(t *testing.T, f *fakeAdapter) event.MessageSend {
+	t.Helper()
+	c := waittest.Recv(t, "a command for the adapter", f.got)
+	var m event.MessageSend
+	if c.Kind != event.CmdMessageSend || json.Unmarshal(c.Data, &m) != nil {
+		t.Fatalf("the adapter got %s %s", c.Kind, c.Data)
+	}
+	return m
+}
+
+// about is a draft of kind about a steered message.
+func about(kind event.EventKind, id string) event.EventDraft {
+	return draft(kind, map[string]string{"messageId": id})
+}
+
+func turnEnd(o event.TurnOutcome, code string) event.EventDraft {
+	return draft(event.KindTurnEnded, event.TurnEnded{Outcome: o, ErrorCode: code})
+}
+
+// nothingSent asserts that the host handed the adapter nothing more: a command queued now is the next it gets.
+func nothingSent(t *testing.T, r *rig, f *fakeAdapter) {
+	t.Helper()
+	command(t, r, cmd(t, "probe", event.CmdSettingsSet, event.SettingsSet{Model: "m"}))
+	if c := waittest.Recv(t, "the probe", f.got); c.ID != "probe" {
+		t.Fatalf("the adapter got %s %s", c.Kind, c.Data)
+	}
+}
+
+// users are the ids of the logged user messages, in order.
+func users(t *testing.T, evs []event.Event) []string {
+	t.Helper()
+	var out []string
+	for _, m := range payloads[event.UserMessage](t, evs, event.KindMessageUser) {
+		out = append(out, m.MessageID)
+	}
+	return out
+}
+
+// The agent reads the message inside the open turn: logged there, with no turn of its own.
+func TestSteer_readInTheTurn(t *testing.T) {
+	r, f := steerRig(t)
+	from := len(r.events())
+	steerOne(t, r, f, "m2")
+	if dup, err := r.h.Command(steerMsg(t, "m2")); !dup || err != nil || !r.h.Steered("m2") {
+		t.Errorf("retry: duplicate %v, %v", dup, err)
+	}
+	r.h.Draft(about(event.KindMessageUser, "other"))
+	r.h.Draft(about(event.KindMessageUser, "m2"))
+	r.h.Draft(about(event.KindMessageUser, "m2")) // no second time
+	if r.h.Queued("m2") || r.h.Steered("m2") {
+		t.Error("still queued after it was read")
+	}
+	r.h.Draft(turnEnd(event.TurnOutcomeCompleted, ""))
+	evs := r.events()[from:]
+	want := []event.EventKind{event.KindMessageQueued, event.KindMessageDequeued, event.KindMessageUser,
+		event.KindTurnEnded, event.KindSessionStatus}
+	if got := kinds(evs); !slices.Equal(got, want) {
+		t.Fatalf("log %v, want %v", got, want)
+	}
+	if q := payloads[event.MessageQueued](t, evs, event.KindMessageQueued)[0]; !q.Steer {
+		t.Errorf("message.queued %+v", q)
+	}
+	if d := payloads[event.MessageDequeued](t, evs, event.KindMessageDequeued)[0]; d.Reason != event.DequeueReasonSent {
+		t.Errorf("message.dequeued %+v", d)
+	}
+	if u := userMessage(t, evs[2]); evs[2].Turn != "t-1" || u.MessageID != "m2" || u.Text != "also m2" ||
+		u.Origin != event.MessageOriginUser {
+		t.Errorf("message.user %+v in %q", u, evs[2].Turn)
+	}
+	nothingSent(t, r, f)
+}
+
+// It came too late: the turn's end starts nothing while the adapter holds it, whatever else is queued; Claude Code's
+// own turn for it opens without a second send, and the queue runs on after that one.
+func TestSteer_lateStart(t *testing.T) {
+	for _, end := range []event.EventDraft{turnEnd(event.TurnOutcomeCompleted, ""),
+		turnEnd(event.TurnOutcomeError, "rate_limit")} { // the process runs on after an error like that
+		r, f := steerRig(t)
+		command(t, r, send(t, "m0", "before"))
+		steerOne(t, r, f, "m2")
+		command(t, r, send(t, "m3", "behind"))
+		r.h.Draft(about(event.KindTurnStarted, "m2")) // a turn is open: ignored
+		r.h.Draft(end)
+		command(t, r, send(t, "m4", "last"))
+		r.h.Draft(about(event.KindTurnStarted, "m3")) // not handed: ignored
+		if n := count(r.events(), event.KindTurnStarted); n != 1 || !r.h.Steered("m2") {
+			t.Fatalf("%d turns, steered %v", n, r.h.Steered("m2"))
+		}
+		nothingSent(t, r, f)
+		r.h.Draft(about(event.KindTurnStarted, "m2"))
+		evs := r.events()
+		p, turn := turnStartedOf(t, evs, 2)
+		if want := (event.TurnStarted{MessageID: "m2", Provider: event.ProviderClaude, Model: "m",
+			Effort: event.EffortDefault}); p != want || turn != "t-2" {
+			t.Errorf("turn.started %+v in %q", p, turn)
+		}
+		if h := r.h.Hello(0); !h.Busy || h.Status != event.SessionStatusWorking {
+			t.Errorf("hello %+v", h)
+		}
+		if got := users(t, evs); !slices.Equal(got, []string{"m1", "m2"}) {
+			t.Errorf("user messages %v", got)
+		}
+		r.h.Draft(turnEnd(event.TurnOutcomeCompleted, ""))
+		if m := sentMessage(t, f); m.MessageID != "m0" {
+			t.Errorf("after it the adapter got %+v", m)
+		}
+		r.stop()
+	}
+}
+
+// A stop hands it back: an ordinary queued message at its place, sent once by the queue. The order holds across a
+// restart.
+func TestSteer_handBackAfterInterrupt(t *testing.T) {
+	r, f := steerRig(t)
+	steerOne(t, r, f, "m2")
+	command(t, r, send(t, "m3", "behind"))
+	command(t, r, cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{}))
+	if c := waittest.Recv(t, "the interrupt", f.got); c.Kind != event.CmdTurnInterrupt {
+		t.Fatalf("the adapter got %s", c.Kind)
+	}
+	r.h.Draft(about(event.KindMessageQueued, "m2"))
+	r.h.Draft(about(event.KindMessageQueued, "m2")) // no second time
+	qs := payloads[event.MessageQueued](t, r.events(), event.KindMessageQueued)
+	var got []string
+	for _, q := range qs {
+		got = append(got, q.MessageID)
+	}
+	if !slices.Equal(got, []string{"m2", "m3", "m2", "m3"}) || !qs[0].Steer || qs[2].Steer || r.h.Steered("m2") {
+		t.Fatalf("message.queued %v, steered %v", got, r.h.Steered("m2"))
+	}
+	r.h.Draft(turnEnd(event.TurnOutcomeInterrupted, ""))
+	if m := sentMessage(t, f); m.MessageID != "m2" || m.WhenBusy != "" {
+		t.Errorf("the adapter got %+v", m)
+	}
+	nothingSent(t, r, f)
+	if got := users(t, r.events()); !slices.Equal(got, []string{"m1", "m2"}) {
+		t.Errorf("user messages %v", got)
+	}
+}
+
+// Sent now, it is handed back by the interrupt and starts ahead of what is queued.
+func TestSteer_sendNow(t *testing.T) {
+	r, f := steerRig(t)
+	command(t, r, send(t, "m0", "before"))
+	steerOne(t, r, f, "m2")
+	command(t, r, cmd(t, "n1", event.CmdMessageSendNow, event.MessageSendNow{MessageID: "m2"}))
+	if c := waittest.Recv(t, "the interrupt", f.got); c.Kind != event.CmdTurnInterrupt {
+		t.Fatalf("the adapter got %s", c.Kind)
+	}
+	r.h.Draft(about(event.KindMessageQueued, "m2"))
+	r.h.Draft(turnEnd(event.TurnOutcomeInterrupted, ""))
+	if m := sentMessage(t, f); m.MessageID != "m2" {
+		t.Errorf("the adapter got %+v", m)
+	}
+}
+
+// A removal waits for the adapter's word: unread, the message leaves removed; read, it stays.
+func TestSteer_remove(t *testing.T) {
+	remove := func(t *testing.T) (*rig, *fakeAdapter) {
+		r, f := steerRig(t)
+		steerOne(t, r, f, "m2")
+		command(t, r, cmd(t, "x1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m2"}))
+		if c := waittest.Recv(t, "the removal", f.got); c.Kind != event.CmdMessageRemove {
+			t.Fatalf("the adapter got %s", c.Kind)
+		}
+		if count(r.events(), event.KindMessageDequeued) != 0 {
+			t.Error("removed before the adapter took it back")
+		}
+		return r, f
+	}
+	dequeued := func(t *testing.T, r *rig, reason event.DequeueReason) event.Event {
+		t.Helper()
+		evs := r.events()
+		i := slices.Index(kinds(evs), event.KindMessageDequeued)
+		ds := payloads[event.MessageDequeued](t, evs, event.KindMessageDequeued)
+		if len(ds) != 1 || ds[0].Reason != reason || r.h.Queued("m2") {
+			t.Fatalf("message.dequeued %d, queued %v", len(ds), r.h.Queued("m2"))
+		}
+		return evs[i]
+	}
+	t.Run("unread", func(t *testing.T) {
+		r, f := remove(t)
+		r.h.Draft(about(event.KindMessageQueued, "m2"))
+		if e := dequeued(t, r, event.DequeueReasonRemoved); e.Cmd != "x1" {
+			t.Errorf("cmd %q", e.Cmd)
+		}
+		r.h.Draft(turnEnd(event.TurnOutcomeCompleted, ""))
+		nothingSent(t, r, f)
+	})
+	t.Run("read", func(t *testing.T) {
+		r, _ := remove(t)
+		r.h.Draft(about(event.KindMessageUser, "m2"))
+		dequeued(t, r, event.DequeueReasonSent)
+		if got := users(t, r.events()); !slices.Equal(got, []string{"m1", "m2"}) {
+			t.Errorf("user messages %v", got)
+		}
+	})
+	t.Run("started", func(t *testing.T) {
+		r, _ := remove(t)
+		r.h.Draft(turnEnd(event.TurnOutcomeCompleted, ""))
+		r.h.Draft(about(event.KindTurnStarted, "m2"))
+		dequeued(t, r, event.DequeueReasonSent)
+	})
+	t.Run("process gone", func(t *testing.T) {
+		r, f := remove(t)
+		r.h.Draft(turnEnd(event.TurnOutcomeError, "provider_exited"))
+		dequeued(t, r, event.DequeueReasonRemoved)
+		nothingSent(t, r, f)
+	})
+}
+
+// What cannot be steered queues as ever.
+func TestSteer_downgrades(t *testing.T) {
+	plain := func(t *testing.T, r *rig, f *fakeAdapter, c event.Command) {
+		t.Helper()
+		command(t, r, c)
+		qs := payloads[event.MessageQueued](t, r.events(), event.KindMessageQueued)
+		if len(qs) != 1 || qs[0].Steer || !r.h.Queued("m2") || r.h.Steered("m2") {
+			t.Errorf("%d message.queued, queued %v, steered %v", len(qs), r.h.Queued("m2"), r.h.Steered("m2"))
+		}
+		nothingSent(t, r, f)
+	}
+	with := func(t *testing.T, edit func(*event.MessageSend)) event.Command {
+		m := event.MessageSend{MessageID: "m2", Text: "x", Origin: event.MessageOriginUser, WhenBusy: event.WhenBusySteer}
+		edit(&m)
+		return cmd(t, "m2", event.CmdMessageSend, m)
+	}
+	t.Run("pending request", func(t *testing.T) {
+		r, f := steerRig(t)
+		r.h.Draft(draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "p1", Tool: "Bash"}))
+		plain(t, r, f, steerMsg(t, "m2"))
+	})
+	t.Run("attachments", func(t *testing.T) {
+		r, f := steerRig(t)
+		plain(t, r, f, with(t, func(m *event.MessageSend) { m.Attachments = []event.Attachment{{ID: "a1"}} }))
+	})
+	t.Run("origin", func(t *testing.T) {
+		r, f := steerRig(t)
+		plain(t, r, f, with(t, func(m *event.MessageSend) { m.Origin = event.MessageOriginParentSession }))
+	})
+	for name, edit := range map[string]func(*Spec){
+		"opencode": func(s *Spec) { s.Session.Provider = event.ProviderOpencode },
+		"replay":   func(s *Spec) { s.Session.Replay = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := steerSpec()
+			edit(&s)
+			f := newFake()
+			r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+			openTurn(t, r, f)
+			plain(t, r, f, steerMsg(t, "m2"))
+		})
+	}
+	t.Run("provider turn", func(t *testing.T) {
+		f := newFake()
+		r := startCfg(t, Config{Spec: steerSpec(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+		r.h.Draft(providerTurn())
+		plain(t, r, f, steerMsg(t, "m2"))
+	})
+	t.Run("idle", func(t *testing.T) {
+		f := newFake()
+		r := startCfg(t, Config{Spec: steerSpec(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+		command(t, r, steerMsg(t, "m2"))
+		if m := sentMessage(t, f); m.WhenBusy != "" || r.h.Queued("m2") {
+			t.Errorf("the adapter got %+v", m)
+		}
+	})
+}
+
+// The provider process goes with the turn: the message runs from the queue, once.
+func TestSteer_processGone(t *testing.T) {
+	for _, code := range []string{"adapter_exited", "provider_exited"} {
+		r, f := steerRig(t)
+		steerOne(t, r, f, "m2")
+		r.h.Draft(turnEnd(event.TurnOutcomeError, code))
+		if m := sentMessage(t, f); m.MessageID != "m2" || m.WhenBusy != "" {
+			t.Errorf("%s: the adapter got %+v", code, m)
+		}
+		r.h.Draft(about(event.KindMessageQueued, "m2")) // the late word about it changes nothing
+		nothingSent(t, r, f)
+		if got := users(t, r.events()); !slices.Equal(got, []string{"m1", "m2"}) {
+			t.Errorf("%s: user messages %v", code, got)
+		}
+	}
+}
+
+// The adapter exits or the host stops with a message handed: the next host sends it once.
+func TestSteer_restart(t *testing.T) {
+	for name, end := range map[string]func(*rig, *fakeAdapter){
+		"adapter exit": func(r *rig, f *fakeAdapter) { close(f.out); r.waitKind(event.KindTurnEnded, 1) },
+		"stop":         func(*rig, *fakeAdapter) {},
+		"shutdown": func(r *rig, _ *fakeAdapter) {
+			command(r.t, r, cmd(r.t, "down", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop}))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, f := steerRig(t)
+			steerOne(t, r, f, "m2")
+			end(r, f)
+			r.stop()
+			if r.h.Steered("m2") {
+				t.Error("still handed")
+			}
+			f = newFake()
+			r = startCfg(t, Config{Spec: steerSpec(), LogPath: r.path, Adapter: f})
+			if m := sentMessage(t, f); m.MessageID != "m2" || m.WhenBusy != "" || r.h.Steered("m2") {
+				t.Errorf("the adapter got %+v", m)
+			}
+			nothingSent(t, r, f)
+			if got := users(t, r.events()); !slices.Equal(got, []string{"m1", "m2"}) {
+				t.Errorf("user messages %v", got)
+			}
+		})
+	}
+}

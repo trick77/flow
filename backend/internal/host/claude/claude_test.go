@@ -1518,6 +1518,128 @@ func TestCrash_afterStrayProviderEnd(t *testing.T) {
 	}
 }
 
+func (r *rig) steer(id, text string) {
+	r.t.Helper()
+	if _, err := r.h.Command(command(r.t, id, event.CmdMessageSend, event.MessageSend{MessageID: id, Text: text,
+		Origin: event.MessageOriginUser, WhenBusy: event.WhenBusySteer})); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// sends counts the message.sends of a message the sidecars got.
+func (r *rig) sends(id string) (steered, plain int) {
+	for _, d := range r.dumped() {
+		var m event.MessageSend
+		if d.Type != "cmd" || d.Kind != string(event.CmdMessageSend) || json.Unmarshal(d.Data, &m) != nil || m.MessageID != id {
+			continue
+		}
+		if m.WhenBusy == event.WhenBusySteer {
+			steered++
+		} else {
+			plain++
+		}
+	}
+	return steered, plain
+}
+
+// notRun are the messages the log says may not have run.
+func notRun(evs []event.Event) []string {
+	var out []string
+	for _, e := range evs {
+		var n event.Notice
+		if e.Kind == event.KindNotice && json.Unmarshal(e.Data, &n) == nil && n.Code == adapterkit.NoticeNotRun {
+			out = append(out, n.Params["messageId"])
+		}
+	}
+	return out
+}
+
+// The sidecar dies with a steered message unread: only the turn's own message may not have run, the steered one runs
+// next in a new sidecar.
+func TestSteer_crash(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{})
+	r.send("m1", "steerable")
+	r.steer("m2", "die")
+	evs := r.waitKind(event.KindTurnStarted, 2)
+	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn ended %+v", te)
+	}
+	if got := notRun(evs); !slices.Equal(got, []string{"m1"}) {
+		t.Errorf("not run: %v", got)
+	}
+	if n := count(evs, event.KindMessageUser); n != 2 {
+		t.Errorf("%d message.user", n)
+	}
+	waittest.For(t, "m2 sent again", func() bool { _, plain := r.sends("m2"); return plain > 0 })
+	if steered, plain := r.sends("m2"); steered != 1 || plain != 1 {
+		t.Errorf("m2 sent %d× steered, %d× plain", steered, plain)
+	}
+}
+
+// Claude Code starts the steered message's turn by itself: that turn is the owner's, so a sidecar that dies in it
+// ends it and names the message.
+func TestSteer_lateStartThenCrash(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{})
+	r.send("m1", "steerable")
+	r.steer("m2", "late")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn ended %+v", te)
+	}
+	if got := notRun(evs); !slices.Equal(got, []string{"m2"}) {
+		t.Errorf("not run: %v", got)
+	}
+	if _, plain := r.sends("m2"); plain != 0 {
+		t.Errorf("m2 sent again %d×", plain)
+	}
+}
+
+// A removal reaches the sidecar only for a message it holds.
+func TestSteer_remove(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{})
+	r.send("m1", "steerable")
+	r.steer("m2", "hold")
+	if _, err := r.h.Command(command(t, "x1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m2"})); err != nil {
+		t.Fatal(err)
+	}
+	evs := r.waitKind(event.KindMessageDequeued, 1)
+	if n := count(evs, event.KindMessageUser); n != 1 {
+		t.Errorf("%d message.user", n)
+	}
+	a := newAdapterRun(t)
+	a.send("m1", "steerable")
+	for _, c := range []event.Command{
+		command(t, "x1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m9"}), // the fake would hand it back
+		command(t, "m2", event.CmdMessageSend, event.MessageSend{MessageID: "m2", Text: "read", WhenBusy: event.WhenBusySteer}),
+	} {
+		_ = a.a.Send(c)
+	}
+	for _, d := range a.until(kindIs(event.KindMessageUser)) {
+		if d.Kind == event.KindMessageQueued {
+			t.Errorf("the sidecar was told to remove a message it does not hold: %s", d.Data)
+		}
+	}
+}
+
+// With no turn open, or one Claude Code began by itself, the sidecar never gets the message: it goes back.
+func TestSteer_tooLateForTheSidecar(t *testing.T) {
+	t.Parallel()
+	for text, last := range map[string]event.EventKind{"hello": event.KindTurnEnded, "announce": event.KindTurnStarted} {
+		r := newAdapterRun(t)
+		r.send("m1", text)
+		r.until(kindIs(last))
+		_ = r.a.Send(command(t, "m2", event.CmdMessageSend, event.MessageSend{MessageID: "m2", Text: "die",
+			WhenBusy: event.WhenBusySteer}))
+		got := r.until(kindIs(event.KindMessageQueued))
+		if d := got[len(got)-1]; string(d.Data) != `{"messageId":"m2"}` {
+			t.Errorf("%s: draft %s", text, d.Data)
+		}
+	}
+}
+
 // taskEnds are the task.ended drafts among drafts, by task id; a second end of a task fails the test.
 func taskEnds(t *testing.T, drafts []event.EventDraft) map[string]event.EventDraft {
 	t.Helper()

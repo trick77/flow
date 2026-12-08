@@ -575,7 +575,7 @@ func (f *Fake) Command(_ context.Context, c event.Command) (flowdproto.CommandRe
 // hostCommand is the host's part of Command; callers hold mu.
 func (f *Fake) hostCommand(h *host, c event.Command) (flowdproto.CommandResult, error) {
 	if h.cmds[c.ID] {
-		return flowdproto.CommandResult{ID: c.ID, Duplicate: true, Queued: queued(h, c)}, nil
+		return flowdproto.CommandResult{ID: c.ID, Duplicate: true, Queued: queued(h, c), Steered: steered(h, c)}, nil
 	}
 	p, err := c.Payload()
 	if err != nil {
@@ -600,7 +600,7 @@ func (f *Fake) hostCommand(h *host, c event.Command) (flowdproto.CommandResult, 
 	h.cmds[c.ID] = true
 	f.apply(h, c.ID, p)
 	f.notify()
-	return flowdproto.CommandResult{ID: c.ID, Queued: queued(h, c)}, nil
+	return flowdproto.CommandResult{ID: c.ID, Queued: queued(h, c), Steered: steered(h, c)}, nil
 }
 
 // replyTaken reports whether the host takes a permission reply, as the real host decides for secrets: a secret
@@ -630,13 +630,31 @@ func queued(h *host, c event.Command) bool {
 	return slices.ContainsFunc(h.queue, func(q event.MessageSend) bool { return q.MessageID == id })
 }
 
+// steered reports, as the real host does, whether a message.send waits handed into the running turn. The fake's agent
+// never reads one: it runs after the turn, as any queued message.
+func steered(h *host, c event.Command) bool {
+	var m event.MessageSend
+	if c.Kind != event.CmdMessageSend || json.Unmarshal(c.Data, &m) != nil || h.turn == "" {
+		return false
+	}
+	return slices.ContainsFunc(h.queue, func(q event.MessageSend) bool {
+		return q.MessageID == m.MessageID && q.WhenBusy == event.WhenBusySteer
+	})
+}
+
 func (f *Fake) apply(h *host, cmd string, p any) {
 	switch p := p.(type) {
 	case *event.MessageSend:
 		if h.turn != "" && p.WhenBusy != event.WhenBusyInterrupt {
-			h.queue = append(h.queue, *p)
+			m := *p
+			if h.waitFor != "" || m.Origin != event.MessageOriginUser || len(m.Attachments) > 0 ||
+				h.spec.Provider != event.ProviderClaude {
+				m.WhenBusy = event.WhenBusyQueue
+			}
+			h.queue = append(h.queue, m)
 			f.append(h, event.KindMessageQueued, cmd, event.MessageQueued{MessageID: p.MessageID, Text: p.Text,
-				Origin: p.Origin, FromSession: p.FromSession, Attachments: p.Attachments})
+				Origin: p.Origin, FromSession: p.FromSession, Steer: m.WhenBusy == event.WhenBusySteer,
+				Attachments: p.Attachments})
 			return
 		}
 		if h.turn != "" {

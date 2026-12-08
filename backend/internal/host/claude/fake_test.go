@@ -197,6 +197,30 @@ func (f *fake) turn(id, text string) (code int, stop bool) {
 	case "announce": // the turn ends, Claude Code begins one by itself, and the sidecar waits for the next command
 		f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
 		f.emit(event.KindTurnStarted, event.TurnStarted{Origin: event.TurnOriginProvider})
+	case "steerable": // a turn that takes steered messages: what happens to each, its text names
+		for {
+			m, ok := f.next()
+			if !ok {
+				return f.exit(), true
+			}
+			var p event.MessageSend
+			_ = json.Unmarshal(m["data"], &p)
+			about := map[string]string{"messageId": p.MessageID}
+			switch k := str(m, "kind"); {
+			case k == "host.shutdown":
+				return 0, true
+			case k == "message.remove":
+				f.emit(event.KindMessageQueued, about)
+			case k == "message.send" && p.Text == "read":
+				f.emit(event.KindMessageUser, about)
+			case k == "message.send" && p.Text == "die":
+				return 3, true
+			case k == "message.send" && p.Text == "late":
+				f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
+				f.emit(event.KindTurnStarted, about)
+				return 3, true
+			}
+		}
 	case "marked-crash": // the provider turn's end, marked, then the sidecar dies in the owner's turn
 		t := ended(event.TurnOutcomeCompleted, 0)
 		t.Origin = event.TurnOriginProvider
