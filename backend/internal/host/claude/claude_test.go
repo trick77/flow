@@ -1318,7 +1318,7 @@ func TestRealSidecar_acceptsTheStartLine(t *testing.T) {
 	var in bytes.Buffer
 	in.Write(start)
 	for _, c := range []event.Command{
-		command(t, "x1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m"}), // not a sidecar kind
+		command(t, "x1", event.CmdMessageSendNow, event.MessageSendNow{MessageID: "m"}), // not a sidecar kind
 		command(t, "s1", event.CmdSettingsSet, event.SettingsSet{Mode: event.PermissionModePlan}),
 		command(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: "stop"}),
 	} {
