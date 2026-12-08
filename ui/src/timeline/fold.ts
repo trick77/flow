@@ -426,6 +426,18 @@ export type Thinking = Record<string, never>;
 // memoized items it reaches re-render only when it comes or goes.
 const THINKING: Thinking = {};
 
+// One compaction of the main conversation, from its context_compacted notice.
+export interface Compaction {
+  // The notice's seq.
+  seq: number;
+  // The notice's ts.
+  ts: string;
+  // "auto" | "manual" as the provider names it.
+  trigger?: string;
+  preTokens?: number;
+  postTokens?: number;
+}
+
 export interface Folded {
   items: TimelineItem[];
   thinking?: Thinking;
@@ -483,6 +495,10 @@ export interface Folded {
   schedule?: readonly ScheduleItem[];
   // The main conversation's context window as last reported.
   context?: ContextUsage;
+  // The main conversation's compactions, in log order.
+  compactions: Compaction[];
+  // The compaction the context as last reported still comes from.
+  compactedNow?: Compaction;
 }
 
 // open: a request of this turn that has no resolution yet. A request whose
@@ -940,8 +956,8 @@ interface Folder {
   snapshot(live: OpenBlock[], read: ReadState): Folded;
 }
 
-// readShare reads a notice param, free-form text, as a share above 0.
-function readShare(value: unknown): number | undefined {
+// readPositive reads a notice param, free-form text, as a number above 0.
+function readPositive(value: unknown): number | undefined {
   const n = typeof value === "string" ? Number(value) : NaN;
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
@@ -951,7 +967,8 @@ function readShare(value: unknown): number | undefined {
 // rounded, as the row shows it.
 function rateLimitStep(params: NoticeItem["params"]): number | undefined {
   const share =
-    readShare(params?.utilization) ?? readShare(params?.surpassedThreshold);
+    readPositive(params?.utilization) ??
+    readPositive(params?.surpassedThreshold);
   if (share === undefined) return 0;
   const percent = Math.round(share * 100);
   // The agent warns from 25% of a week's limit when the pace is high.
@@ -1021,6 +1038,17 @@ function createFolder(): Folder {
   let schedule: readonly ScheduleItem[] | undefined;
   // The main conversation's context window: the last report wins.
   let context: ContextUsage | undefined;
+  // Replaced, never changed: snapshots hold it.
+  let compactions: Compaction[] = [];
+  let compactedNow: Compaction | undefined;
+  // The adapter reports a compaction's own figure after its notice, rounded.
+  const reportContext = (c: ContextUsage) => {
+    context = c;
+    const post = compactedNow?.postTokens;
+    if (post === undefined || c.tokens !== Math.round(post)) {
+      compactedNow = undefined;
+    }
+  };
 
   // Items and rows changed since the last snapshot, and what each snapshot
   // handed out.
@@ -1538,7 +1566,7 @@ function createFolder(): Folder {
             }
           }
         }
-        if (e.data.context !== undefined) context = e.data.context;
+        if (e.data.context !== undefined) reportContext(e.data.context);
         turnOpen = false;
         turnOrigin = undefined;
         break;
@@ -1902,7 +1930,7 @@ function createFolder(): Folder {
         break;
       case "context.updated":
         // A subagent's own window is not the session's.
-        if (e.parentTool === undefined) context = e.data;
+        if (e.parentTool === undefined) reportContext(e.data);
         break;
       case "notice":
         // provider_session is the host's marker that the provider has the
@@ -1919,6 +1947,21 @@ function createFolder(): Folder {
             if (step <= (rateLimitShown.get(limit) ?? -1)) break;
             rateLimitShown.set(limit, step);
           }
+        }
+        if (
+          e.data.code === "context_compacted" &&
+          e.parentTool === undefined &&
+          e.seq !== undefined
+        ) {
+          const p = e.data.params;
+          const c: Compaction = { seq: e.seq, ts: e.ts };
+          const pre = readPositive(p?.preTokens);
+          const post = readPositive(p?.postTokens);
+          if (p?.trigger) c.trigger = p.trigger;
+          if (pre !== undefined) c.preTokens = pre;
+          if (post !== undefined) c.postTokens = post;
+          compactions = [...compactions, c];
+          compactedNow = c;
         }
         items.push({
           type: "notice",
@@ -2014,6 +2057,7 @@ function createFolder(): Folder {
       items: items.map(emit),
       turnOpen,
       queue,
+      compactions,
       status,
       provider,
       lateWork: false,
@@ -2023,6 +2067,7 @@ function createFolder(): Folder {
     };
     if (schedule !== undefined && schedule.length > 0) out.schedule = schedule;
     if (context !== undefined) out.context = context;
+    if (compactedNow !== undefined) out.compactedNow = compactedNow;
     if (turnOrigin !== undefined) out.turnOrigin = turnOrigin;
     const nextLive = new Map<string, TextItem>();
     for (const b of live) {

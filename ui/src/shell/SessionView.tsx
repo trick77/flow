@@ -1084,6 +1084,8 @@ export function SessionView({
                     background={!down && folded.lateWork}
                     shellRunning={shown.shellRunning}
                     context={folded.context}
+                    compactions={folded.compactions}
+                    compactedNow={folded.compactedNow}
                     backgroundTasks={backgroundTasks}
                     turnOpen={liveTurnOpen}
                     turnOrigin={liveTurnOrigin}

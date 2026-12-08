@@ -426,14 +426,29 @@ describe("UsageButton", () => {
       expect(calls).toHaveLength(1);
     });
 
-    it("reads once more, then stops", async () => {
+    it("reads three times more without the turn, then stops", async () => {
       const calls = await endTurn(json(200, standard));
-      await pass(1499);
-      expect(calls).toHaveLength(2);
-      await pass(1);
-      expect(calls).toHaveLength(3);
+      for (const reads of [3, 4, 5]) {
+        await pass(1499);
+        expect(calls).toHaveLength(reads - 1);
+        await pass(1);
+        expect(calls).toHaveLength(reads);
+      }
       await pass(15_000);
-      expect(calls).toHaveLength(3);
+      expect(calls).toHaveLength(5);
+      expect(screen.queryByText(en.usageStale)).toBeNull();
+    });
+
+    it("reads on when the second read fails with the turn in", async () => {
+      const calls = await endTurn(
+        json(200, standard),
+        json(200, later),
+        json(500, { code: "internal" }),
+        json(200, later),
+      );
+      await pass(15_000);
+      expect(calls).toHaveLength(4);
+      expect(screen.queryByText(en.usageStale)).toBeNull();
     });
 
     it("shows what the second read brings", async () => {
@@ -515,6 +530,20 @@ describe("UsageButton", () => {
       await pass(15_000);
       expect(calls).toHaveLength(2);
     });
+  });
+
+  it("says when the reads after a turn's end fail", async () => {
+    const { calls, setTurn } = show(
+      [json(200, standard), json(500, { code: "internal" })],
+      true,
+    );
+    open();
+    expect(await screen.findByText("$12.50")).toBeInTheDocument();
+    setTurn(false);
+    await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(5));
+    expect(await screen.findByText(en.usageStale)).toBeInTheDocument();
+    expect(calls).toHaveLength(5);
+    expect(screen.getByText("$12.50")).toBeInTheDocument();
   });
 
   it("shows an error", async () => {
