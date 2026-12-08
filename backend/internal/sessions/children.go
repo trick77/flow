@@ -771,10 +771,10 @@ func hasQueued(ctx context.Context, api flowdproto.API, id string) (bool, error)
 // interruptedText stands before the last text of a started session whose turn was interrupted.
 const interruptedText = "The turn was interrupted before it finished."
 
-// interruptedWorker reports whether the row is a session working in another's worktrees whose last turn was
-// interrupted. The host calls that done; its parent is told it failed, and interruptedText.
-func interruptedWorker(se Session) bool {
-	return se.WorksIn != nil && se.TurnInterrupted && se.Status == string(event.SessionStatusDone)
+// interruptedChild reports whether the row is a started session whose last turn was interrupted. The host calls that
+// done; its parent is told it failed, and interruptedText.
+func interruptedChild(se Session) bool {
+	return se.ParentID != nil && se.TurnInterrupted && se.Status == string(event.SessionStatusDone)
 }
 
 // endedMidTurn reports whether the row is a session archived while its turn ran or waited: its log is no longer followed,
@@ -785,7 +785,7 @@ func endedMidTurn(se Session) bool {
 }
 
 // cutShort reports whether a parent is told that the session's last turn did not finish.
-func cutShort(se Session) bool { return interruptedWorker(se) || endedMidTurn(se) }
+func cutShort(se Session) bool { return interruptedChild(se) || endedMidTurn(se) }
 
 // childStatus and childText are the status and the last text a parent is told of a session it started.
 func childStatus(se Session) string {
@@ -830,10 +830,10 @@ func refusePlan() error {
 	return refuse("approve the plan first: an implementer cannot write in plan")
 }
 
-// RefuseOwnerText is the refusal of the owner's text, shell command and queue operation in a session that works in
-// another's worktrees: its work comes from that session.
+// RefuseOwnerText is the refusal of the owner's text, shell command and queue operation in a session another one
+// started: its work comes from that session.
 func RefuseOwnerText() error {
-	return refuse("write to the session it works in: this one takes no text from the owner")
+	return refuse("write to the session that started it: this one takes no text from the owner")
 }
 
 // stopWorkers stops the hosts of the implementers working in an orchestrator's worktrees, for its change to plan; its

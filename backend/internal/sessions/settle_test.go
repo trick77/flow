@@ -9,6 +9,7 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/store"
 )
 
 const day = 24 * time.Hour
@@ -210,8 +211,7 @@ func TestSettleIdle_seenCountsFromTheMark(t *testing.T) {
 	}
 }
 
-// A parent is not set aside while a child it started is live in the main list (unseen, or busy); with a quiet seen
-// child it is, and the child by its own rule.
+// A parent is not set aside while a child it started is busy; with a quiet one it is. A child never is.
 func TestSettleIdle_liveChildKeepsTheParent(t *testing.T) {
 	r := newRig(t)
 	s := r.svc.Store.(SQL)
@@ -229,11 +229,10 @@ func TestSettleIdle_liveChildKeepsTheParent(t *testing.T) {
 	for _, c := range []struct {
 		parent, child string
 		m             Mirror
-		settled       bool
 	}{
-		{"p-unseen", "c-unseen", Mirror{At: long, Status: "done", Unseen: true}, false},
-		{"p-working", "c-working", Mirror{At: long, Status: "working"}, false},
-		{"p-quiet", "c-quiet", Mirror{At: long, Status: "done"}, true},
+		{"p-unseen", "c-unseen", Mirror{At: long, Status: "done", Unseen: true}},
+		{"p-working", "c-working", Mirror{At: long, Status: "working"}},
+		{"p-quiet", "c-quiet", Mirror{At: long, Status: "done"}},
 	} {
 		parent := c.parent
 		mk(c.parent, nil)
@@ -243,11 +242,19 @@ func TestSettleIdle_liveChildKeepsTheParent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A mark and a set-aside flag left on a child's row keep nothing: only its status counts.
+	if _, err := s.DB.ExecContext(t.Context(), `UPDATE sessions SET unseen = 1 WHERE id = 'c-unseen'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(t.Context(), `UPDATE sessions SET settled_at = ? WHERE id = 'c-working'`,
+		store.Format(long)); err != nil {
+		t.Fatal(err)
+	}
 	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 2 {
 		t.Errorf("settled %d, %v", n, err)
 	}
-	for id, want := range map[string]bool{"p-unseen": false, "c-unseen": false, "p-working": false,
-		"c-working": false, "p-quiet": true, "c-quiet": true} {
+	for id, want := range map[string]bool{"p-unseen": true, "c-unseen": false, "p-working": false, "p-quiet": true,
+		"c-quiet": false} {
 		if got := settledRow(t, r, id); got != want {
 			t.Errorf("%s: settled %v, want %v", id, got, want)
 		}

@@ -376,13 +376,13 @@ func (a *API) StreamAppEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// takesOwnerText reports whether the session takes the owner's text; if not, it has answered why: archived, or working
-// in another's worktrees.
+// takesOwnerText reports whether the session takes the owner's text; if not, it has answered why: archived, or started
+// by another session.
 func takesOwnerText(w http.ResponseWriter, se sessions.Session) bool {
 	switch {
 	case se.ArchivedAt != nil:
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSessionArchived, ""))
-	case se.WorksIn != nil:
+	case se.ParentID != nil:
 		httpapi.WriteError(w, sessions.RefuseOwnerText())
 	default:
 		return true
@@ -391,7 +391,7 @@ func takesOwnerText(w http.ResponseWriter, se sessions.Session) bool {
 }
 
 // SendMessage implements httpapi.Timeline: the browser's clientId is the message id and the command id, so a retry
-// is acknowledged as a duplicate. A session that works in another's worktrees takes none (RefuseOwnerText).
+// is acknowledged as a duplicate. A session another one started takes none (RefuseOwnerText).
 func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -801,7 +801,7 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 // SendQueuedNow implements httpapi.Timeline: the queued message moves to the head and the running turn is
 // interrupted (or, between turns, it starts at once). Like sending a message, it starts a stopped sandbox. A message
 // no longer queued (sent or removed already) is not_found. The command id is the message's, so a retry or second
-// click is acknowledged, not applied twice. Refused in a session that works in another's worktrees (RefuseOwnerText).
+// click is acknowledged, not applied twice. Refused in a session another one started (RefuseOwnerText).
 func (a *API) SendQueuedNow(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -820,7 +820,7 @@ func (a *API) SendQueuedNow(w http.ResponseWriter, r *http.Request) {
 // RemoveQueued implements httpapi.Timeline: drops a queued message. A host that is down (after a sandbox restart,
 // which leaves queues as they are) is started without sending its queue's head, then stopped again. Never starts a
 // stopped sandbox: the answer there is sandbox_unavailable. A message no longer queued is not_found. Refused in a
-// session that works in another's worktrees (RefuseOwnerText).
+// session another one started (RefuseOwnerText).
 func (a *API) RemoveQueued(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {

@@ -888,7 +888,8 @@ type SessionSummary struct {
 	// Absent: not a review session.
 	ReviewRole ReviewRole    `json:"reviewRole,omitempty"`
 	Status     SessionStatus `json:"status"`
-	Unseen     bool          `json:"unseen"`
+	// Something happened the owner has not seen; never set on a session another one started.
+	Unseen bool `json:"unseen"`
 	// Repository names (no owner).
 	Repos []string `json:"repos"`
 	// The session's branch; empty for a session without a repository.
@@ -905,8 +906,10 @@ type SessionSummary struct {
 	LastSeq        int       `json:"lastSeq,omitempty"`
 	LastActivityAt time.Time `json:"lastActivityAt"`
 	CreatedAt      time.Time `json:"createdAt"`
-	Pinned         bool      `json:"pinned,omitempty"`
-	// Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived.
+	// Put at the top of the sidebar by the owner; a session another one started cannot be.
+	Pinned bool `json:"pinned,omitempty"`
+	// Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived. A session another
+	// one started cannot be.
 	Settled bool `json:"settled,omitempty"`
 	// The session's host has prompts scheduled to run later: its last schedule.updated had items.
 	Scheduled bool `json:"scheduled,omitempty"`
@@ -1000,12 +1003,14 @@ type SessionCreate struct {
 
 // SessionUpdate is part of the contract.
 type SessionUpdate struct {
-	Title   string         `json:"title,omitempty"`
-	Model   string         `json:"model,omitempty"`
-	Effort  Effort         `json:"effort,omitempty"`
-	Mode    PermissionMode `json:"mode,omitempty"`
-	Pinned  bool           `json:"pinned,omitempty"`
-	Settled bool           `json:"settled,omitempty"`
+	Title  string         `json:"title,omitempty"`
+	Model  string         `json:"model,omitempty"`
+	Effort Effort         `json:"effort,omitempty"`
+	Mode   PermissionMode `json:"mode,omitempty"`
+	// True is conflict for a session another one started.
+	Pinned bool `json:"pinned,omitempty"`
+	// True is conflict for a session another one started, and while the session or one it started is busy.
+	Settled bool `json:"settled,omitempty"`
 }
 
 // SeenMark is part of the contract.

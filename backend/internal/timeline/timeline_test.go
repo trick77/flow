@@ -795,13 +795,27 @@ func (r *rig) worker(t *testing.T, id, reviewRole string) string {
 	return id
 }
 
-// A session that works in another's worktrees, implementer or reviewer, takes no message, shell command, queue
-// operation or upload from the owner; replies and the interrupt reach its host as any other's.
-func TestWorksIn_refusesOwnerText(t *testing.T) {
-	for name, role := range map[string]string{"implementer": "", "reviewer": "reviewer"} {
+// child adds a session the rig session started, with its own directory, and returns its id.
+func (r *rig) child(t *testing.T, id string) string {
+	t.Helper()
+	if err := r.api.Sessions.Store.Create(t.Context(), sessions.Session{ID: id, ProjectID: "p1", ParentID: &r.id,
+		Name: id, Provider: "claude", Model: "m", Mode: "ask"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// A session another one started, in that one's worktrees (implementer or reviewer) or its own, takes no message, shell
+// command, queue operation or upload from the owner; replies and the interrupt reach its host as any other's.
+func TestChild_refusesOwnerText(t *testing.T) {
+	for name, add := range map[string]func(*rig, *testing.T) string{
+		"implementer": func(r *rig, t *testing.T) string { return r.worker(t, "w", "") },
+		"reviewer":    func(r *rig, t *testing.T) string { return r.worker(t, "w", "reviewer") },
+		"own":         func(r *rig, t *testing.T) string { return r.child(t, "w") },
+	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
-			base := "/s/" + r.worker(t, "w", role)
+			base := "/s/" + add(r, t)
 			// The host runs and takes commands: a refusal below is the rule's, not a missing host's.
 			if c := r.post(t, base+"/questions/q1", `{"text":"yes"}`); c != http.StatusNoContent {
 				t.Fatalf("question reply: %d", c)
@@ -850,7 +864,7 @@ func TestWorksIn_refusesOwnerText(t *testing.T) {
 				t.Errorf("interrupt sent %s %s", c.Session, c.Kind)
 			}
 			if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"m1","text":"go"}`); c != http.StatusAccepted {
-				t.Errorf("message to the session it works in: %d", c)
+				t.Errorf("message to the session that started it: %d", c)
 			}
 		})
 	}

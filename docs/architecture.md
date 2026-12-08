@@ -976,14 +976,14 @@ write the address there.
   hard boundary is the sandbox.
 - **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts without `role`. `provider`, `model` and `repos`
   are refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message, the owner's
-  own too: an implementer cannot write there. The owner's own text never goes to a session that works in another's
-  worktrees, an implementer or a review session: a message, a shell command, and sending now or removing what its queue
-  holds are `invalid_request`; the owner writes to the orchestrator. Replies to its questions, permissions, secrets and
-  plans, the interrupt, archive and settings stay the owner's. The orchestrator's change to plan stops its implementers'
+  own too: an implementer cannot write there. The owner's own text never goes to a started session
+  (`parent_id`), with worktrees of its own or not: a message, an upload, a shell command, and sending now or removing
+  what its queue holds are `invalid_request`; the owner writes to the session that started it. Replies to its questions,
+  permissions, secrets and plans, the interrupt, archive, model, effort and mode stay the owner's. The orchestrator's change to plan stops its implementers'
   hosts (an interrupt alone would start the next queued message); a stop that failed is tried again, also after a Flow
   restart.
-  The turn ends interrupted, the queue stays for the next start out of plan. The host calls an interrupted turn done; an
-  implementer's is told the orchestrator as `failed`, its text starting with the interruption. The
+  The turn ends interrupted, the queue stays for the next start out of plan. The host calls an interrupted turn done; any
+  started session's is told its parent as `failed`, its text starting with the interruption. An implementer
   session owns no worktrees and works in the orchestrator's, uncommitted changes included (`sessions.works_in`,
   `SessionSpec.workIn`); that field, not the missing worktrees, makes it one: a session without a repository has none
   either. An orchestrator without repositories starts implementers too: they work in its session directory. No effort
@@ -1416,7 +1416,8 @@ whole afterwards, under the same per-session lock as the archive. It refuses wit
 nothing, while the host unit runs or the claim of the spec's session directory still names the session (the archive
 is not finished: retry it first); a log directory that is not there answers `not_found`, which counts as done; a
 removal that fails is an error. The server calls it once nothing reads the log any more: the archive's cleanup is done
-(`cleanup_pending` 0) and the final recap pass is closed (`recap_closed` 1), nothing else; done or `not_found` sets
+(`cleanup_pending` 0) and the final recap pass is closed (`recap_closed` 1; a child has no recap, so its pass counts as
+closed whatever the column says), nothing else; done or `not_found` sets
 the row's `log_dropped`. An archive made with recaps off (no helper model) closes its pass itself, so its log is due
 at once and a later switch to recaps finds nothing open; a row an earlier run left open keeps its log until a recap
 pass closes it, also while recaps are off: one start without the helper model must not delete logs a final pass still
@@ -1429,7 +1430,7 @@ again, so the next sweep retries the cleanup and then the log. Never before the 
 on a log it cannot find, and would end without a recap. A pass that gives up (a log unreadable through every pause)
 closes too, and its log goes: nothing reads an archived session's log after the close. The server's session stream
 ends on a log flowd does not know once the row is archived (a live session's is dialled again), and flowd caches no
-reader for a log directory that is gone. So an archived session keeps its row, recap and recap entries in Flow's database, and
+reader for a log directory that is gone. So an archived session keeps its row and any recap and recap entries in Flow's database, and
 loses its log and attachments in the sandbox. A session directory whose claim names another session id, or a spec naming a
 directory flowd did not make, is left untouched by the archive; what the archived session's id alone names goes all
 the same (its Claude state, its OpenCode session on serve), and its log directory may be dropped. The confirm comes
@@ -1468,17 +1469,18 @@ a stopped sandbox for it), one warning per session and failed try.
 **Session flags.** The owner pins a session (`pinned`) or sets it aside (`settled_at`) through `PATCH
 /api/sessions/{id}`: both touch only the row, never start a sandbox or move `last_activity_at`, and exclude each
 other (setting one clears the other; both in one request is `invalid_request`). Set aside is not archived: host,
-agent and worktrees stay as they are. A session waiting for the owner (approval, question, plan) is never set
-aside: `conflict` (field `settled`), guarded in the UPDATE itself against a status mirrored meanwhile; a failed one
-may be. The mirror clears `settled_at` on whatever needs the owner: a turn start, a status approval, question, plan
+agent and worktrees stay as they are. A session that is working, queued or waiting for the
+owner (approval, question, plan), or has a child not archived that is, is never set aside: `conflict` (field
+`settled`), guarded in the UPDATE itself against a status mirrored meanwhile; a failed one may be. A child (a session
+another one started, also once that one is archived) belongs to its parent: pinning it, setting it aside or giving it
+a title is `conflict` (that field), clearing a flag is not, and it is never marked unseen. The mirror clears `settled_at` on whatever needs the owner: a turn start, a status approval, question, plan
 or failed, and an unseen mark the owner has not seen yet (`seen_seq` below the event's seq); a set-aside session
-never hides one. The sidebar shows a quiet child, unless it is pinned, under its set-aside parent without setting
-it aside: the child's row and `settled_at` are untouched. Bringing a session back, pinning it, or a seen mark that
+never hides one. Bringing a session back, pinning it, or a seen mark that
 clears `unseen` stamps `unsettled_at`. The server sets aside by itself, hourly, a session quiet for
-`BACKEND_SESSION_SETTLE_DAYS` days (default 7, 0 off; `sessions.Service.RunSettle`) and announces it. It skips one
-that is pinned, unseen, working, queued or waiting for the owner, one whose `unsettled_at` falls within those days,
-and a parent while a child of it in the main list is unseen or not idle, done or failed. Archived sessions are out
-of the sidebar's list and come from `GET /api/sessions?archived=true`, each with its `archivedAt`.
+`BACKEND_SESSION_SETTLE_DAYS` days (default 7, 0 off; `sessions.Service.RunSettle`) and announces it. It skips a
+child, one that is pinned, unseen, working, queued or waiting for the owner, one whose `unsettled_at` falls within
+those days, and a parent while a child of it, not archived, is not idle, done or failed. Archived sessions are out of
+the sidebar's list and come from `GET /api/sessions?archived=true`, each with its `archivedAt`, children left out.
 
 **Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
 derived), and name, branch and worktree directories are made from it at creation. With a helper model
@@ -1511,7 +1513,8 @@ recap text the model rebuilds from all entries on every call: a bad answer costs
 earlier stage. Both live in Flow's database, not in the session log: the log sits in the sandbox and is unreadable
 while that is stopped, which is when a recap is wanted, and the log has one writer, the session host. The trigger is
 state, not a timer: a session is due while `turn_end_seq > recap_seq`, read every minute, so a restart, a crash or a
-stopped sandbox only delay it; the pass never starts the sandbox. Archiving opens one final pass (`recap_closed = 0`)
+stopped sandbox only delay it; the pass never starts the sandbox. A child is never due, live or archived: its parent's
+recap covers the work. Archiving opens one final pass (`recap_closed = 0`)
 that reads the log to its end whatever was mirrored, counts a cut-off last turn with owner or agent text as a stage
 and, for a session without a recap, re-reads from the start and recaps its first stage however short, so a short
 session still gets one; sessions archived before the column existed are closed by its migration unless turns were
@@ -1731,6 +1734,10 @@ Web Push to the owner's browsers (`internal/notify`, `internal/webpush`), one sw
   recorded warm is found
   stopped behind Flow's back (Warm's look or its reconnect; never the owner's stop, a rebuild or a delete), a
   repository's setup turns failed, the GitHub connection is lost (refused or expired refresh token).
+
+A child (a session another one started) sends only its `needs you` notes: its end is told its parent, not the owner.
+Such a note names and opens the parent; its tag and the check that it still waits are the child's, so the parent's own
+notes do not replace it.
 
 The session follower sends on a status change it mirrored, never for a turn ended `lost` (the mark lasts across
 stream reconnects until the next `turn.started` or status change) nor for the cut-off after a sandbox stop: a stop

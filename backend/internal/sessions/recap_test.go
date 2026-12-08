@@ -1044,6 +1044,37 @@ func TestRecap_archivedNoText(t *testing.T) {
 	}
 }
 
+// A child is never due, live with a finished turn or archived with its final pass open; its parent is.
+func TestRecapDue_noChild(t *testing.T) {
+	r, now, _, _ := recapRig(t)
+	ctx := t.Context()
+	par := newSession(t, r)
+	for _, archived := range []bool{false, true} {
+		id := newSession(t, r)
+		childOf(t, r, par, id)
+		if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: 1000, TurnEnded: true, At: *now}); err != nil {
+			t.Fatal(err)
+		}
+		if archived {
+			if err := r.svc.Store.Archive(ctx, id, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := r.svc.Store.ApplyMirror(ctx, par, Mirror{LastSeq: 1000, TurnEnded: true, At: *now}); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := r.svc.Store.RecapDue(ctx, *now); err != nil || len(due) != 1 || due[0].ID != par {
+		t.Errorf("due live %v %v", due, err)
+	}
+	if err := r.svc.Store.Archive(ctx, par, false); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := r.svc.Store.RecapDue(ctx, *now); err != nil || len(due) != 1 || due[0].ID != par {
+		t.Errorf("due archived %v %v", due, err)
+	}
+}
+
 // An archived log of more than recapMaxChunks stages stays open after the first run and closes after the last.
 func TestRecap_archivedChunkCap(t *testing.T) {
 	r, now, rc, lg := recapRig(t)

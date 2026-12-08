@@ -32,7 +32,7 @@ func eventAttachments(atts []apitypes.Attachment) []event.Attachment {
 // by the request's Content-Type) of at most flowdproto.MaxAttachment bytes, stored in the session's sandbox under
 // the id the browser chose, pending until a message references it. Like sending a message, it starts a stopped
 // sandbox. A body too large, empty or no image is invalid_request: the error codes carry no 413. Refused, as a message
-// is, in a session that works in another's worktrees (RefuseOwnerText).
+// is, in a session another one started (RefuseOwnerText).
 func (a *API) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {

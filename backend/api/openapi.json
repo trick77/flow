@@ -254,8 +254,8 @@
     "/api/sessions": {
       "get": {
         "tags": ["sessions"], "operationId": "listSessions", "x-flow-area": "sessions", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
-        "summary": "Sessions", "description": "Everything the sidebar shows, archived sessions left out; with archived=true only the archived ones.",
-        "parameters": [{ "name": "projectId", "in": "query", "required": false, "description": "Only this project.", "schema": { "type": "string" } }, { "name": "archived", "in": "query", "required": false, "description": "Only archived sessions, instead of the sidebar's.", "schema": { "type": "boolean" } }],
+        "summary": "Sessions", "description": "Everything the sidebar shows, archived sessions left out; with archived=true only the archived ones, without those another session started (parentId).",
+        "parameters": [{ "name": "projectId", "in": "query", "required": false, "description": "Only this project.", "schema": { "type": "string" } }, { "name": "archived", "in": "query", "required": false, "description": "Only archived sessions no other session started, instead of the sidebar's.", "schema": { "type": "boolean" } }],
         "responses": { "200": { "description": "The sessions.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionList" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
       "post": {
@@ -274,7 +274,7 @@
       },
       "patch": {
         "tags": ["sessions"], "operationId": "updateSession", "x-flow-area": "sessions",
-        "summary": "Change a session", "description": "Title, model, effort or permission mode; absent or empty fields stay as they are (effort default puts the agent back on its own). A mode above the cap is mode_above_cap; an empty title after trimming, a title or model id with a control (C1 included), bidi control, zero-width space, word joiner or BOM, or a model id with white space is invalid_request. A model, effort or mode change reaches the agent as a settings change (logged as session.settings, applied to a running agent at once, else at its next start); like sending a message it starts a stopped sandbox, since the log is what a restarted agent takes its settings from. A title change touches only the session. A session with role orchestrator refuses a model or effort that differs from its own with conflict (field model or effort). A model that is a composition's id is conflict (field model) on a session without the role orchestrator, and no change on one with it. pinned and settled touch only the session and never start a sandbox; setting settled clears pinned, setting pinned clears settled, both true in one request is invalid_request (field settled). Setting aside a session whose status is approval, question or plan is conflict (field settled); a failed one may be set aside. session.updated follows on the app stream.",
+        "summary": "Change a session", "description": "Title, model, effort or permission mode; absent or empty fields stay as they are (effort default puts the agent back on its own). A mode above the cap is mode_above_cap; an empty title after trimming, a title or model id with a control (C1 included), bidi control, zero-width space, word joiner or BOM, or a model id with white space is invalid_request. A model, effort or mode change reaches the agent as a settings change (logged as session.settings, applied to a running agent at once, else at its next start); like sending a message it starts a stopped sandbox, since the log is what a restarted agent takes its settings from. A title change touches only the session. A session with role orchestrator refuses a model or effort that differs from its own with conflict (field model or effort). A model that is a composition's id is conflict (field model) on a session without the role orchestrator, and no change on one with it. pinned and settled touch only the session and never start a sandbox; setting settled clears pinned, setting pinned clears settled, both true in one request is invalid_request (field settled). Setting aside a session is conflict (field settled) while its status, or that of a session it started that is not archived, is working, queued, approval, question or plan; a failed one may be set aside. A session another one started (parentId) refuses pinned true, settled true and a title with conflict (that field). session.updated follows on the app stream.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionUpdate" } } } },
         "responses": { "200": { "$ref": "#/components/responses/Session" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
@@ -364,7 +364,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "post": {
         "tags": ["timeline"], "operationId": "sendMessage", "x-flow-area": "timeline",
-        "summary": "Send a message", "description": "Starts a turn, or queues it while one runs. clientId makes a retry harmless. Refused with invalid_request for a session that works in another's worktrees (worksIn): the owner writes to that session.",
+        "summary": "Send a message", "description": "Starts a turn, or queues it while one runs. clientId makes a retry harmless. Refused with invalid_request for a session another one started (parentId): the owner writes to that one.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MessageCreate" } } } },
         "responses": { "202": { "description": "Accepted.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MessageAccepted" } } } }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -373,7 +373,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/AttachmentID" }],
       "put": {
         "tags": ["timeline"], "operationId": "uploadAttachment", "x-flow-area": "timeline",
-        "summary": "Upload an image attachment", "description": "Stores the raw image bytes (PNG, JPEG, GIF or WebP, at most 3.7 MB) with the session under the id, for a later message to reference. A session holds at most 40 uploads no message used yet; one more is invalid_request, and archiving the session drops them. A repeat with the same id is harmless. Like sending a message it starts a stopped sandbox. A body too large, empty or not one of these images is invalid_request. Refused with invalid_request for a session that works in another's worktrees (worksIn): the owner writes to that session.",
+        "summary": "Upload an image attachment", "description": "Stores the raw image bytes (PNG, JPEG, GIF or WebP, at most 3.7 MB) with the session under the id, for a later message to reference. A session holds at most 40 uploads no message used yet; one more is invalid_request, and archiving the session drops them. A repeat with the same id is harmless. Like sending a message it starts a stopped sandbox. A body too large, empty or not one of these images is invalid_request. Refused with invalid_request for a session another one started (parentId): the owner writes to that one.",
         "parameters": [{ "name": "name", "in": "query", "required": false, "description": "Original file name.", "schema": { "type": "string" } }],
         "requestBody": { "required": true, "description": "The raw image bytes.", "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
         "responses": { "200": { "description": "Stored.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Attachment" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
@@ -388,7 +388,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/MessageID" }],
       "post": {
         "tags": ["timeline"], "operationId": "sendQueuedNow", "x-flow-area": "timeline",
-        "summary": "Send a queued message now", "description": "Moves it to the head of the queue and interrupts the running turn, so it is sent next (between turns: at once). Like sending a message it starts a stopped sandbox. A message no longer queued (sent or removed) is not_found; a repeat is harmless. Refused with invalid_request for a session that works in another's worktrees (worksIn): the owner writes to that session.",
+        "summary": "Send a queued message now", "description": "Moves it to the head of the queue and interrupts the running turn, so it is sent next (between turns: at once). Like sending a message it starts a stopped sandbox. A message no longer queued (sent or removed) is not_found; a repeat is harmless. Refused with invalid_request for a session another one started (parentId): the owner writes to that one.",
         "responses": { "204": { "description": "Done." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
@@ -396,7 +396,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/MessageID" }],
       "delete": {
         "tags": ["timeline"], "operationId": "removeQueued", "x-flow-area": "timeline",
-        "summary": "Remove a queued message", "description": "Drops it from the queue. A message no longer queued is not_found. Never starts a stopped sandbox: there the answer is sandbox_unavailable. A session whose agent is down (after a sandbox restart) is brought up without sending its queue, so the message removed is never the one sent. Refused with invalid_request for a session that works in another's worktrees (worksIn): the owner writes to that session.",
+        "summary": "Remove a queued message", "description": "Drops it from the queue. A message no longer queued is not_found. Never starts a stopped sandbox: there the answer is sandbox_unavailable. A session whose agent is down (after a sandbox restart) is brought up without sending its queue, so the message removed is never the one sent. Refused with invalid_request for a session another one started (parentId): the owner writes to that one.",
         "responses": { "204": { "description": "Removed." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
@@ -1184,7 +1184,7 @@
           "worksIn": { "type": "string", "description": "The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent (empty): a session with its own worktrees." },
           "reviewRole": { "$ref": "#/components/schemas/ReviewRole", "description": "Absent: not a review session." },
           "status": { "$ref": "#/components/schemas/SessionStatus" },
-          "unseen": { "type": "boolean" },
+          "unseen": { "type": "boolean", "description": "Something happened the owner has not seen; never set on a session another one started." },
           "repos": { "type": "array", "items": { "type": "string" }, "description": "Repository names (no owner)." },
           "branch": { "type": "string", "description": "The session's branch; empty for a session without a repository." },
           "gatePosition": { "type": "integer", "description": "Position in the check queue while status is queued." },
@@ -1194,8 +1194,8 @@
           "lastSeq": { "type": "integer", "description": "The last seq of the session's log Flow has mirrored: what a mark as seen names while the log cannot be read (sandbox stopped)." },
           "lastActivityAt": { "type": "string", "format": "date-time" },
           "createdAt": { "type": "string", "format": "date-time" },
-          "pinned": { "type": "boolean" },
-          "settled": { "type": "boolean", "description": "Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived." },
+          "pinned": { "type": "boolean", "description": "Put at the top of the sidebar by the owner; a session another one started cannot be." },
+          "settled": { "type": "boolean", "description": "Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived. A session another one started cannot be." },
           "scheduled": { "type": "boolean", "description": "The session's host has prompts scheduled to run later: its last schedule.updated had items." },
           "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." },
           "recap": { "type": "string", "description": "What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one." },
@@ -1259,8 +1259,8 @@
           "model": { "type": "string" },
           "effort": { "$ref": "#/components/schemas/Effort" },
           "mode": { "$ref": "#/components/schemas/PermissionMode" },
-          "pinned": { "type": "boolean" },
-          "settled": { "type": "boolean" }
+          "pinned": { "type": "boolean", "description": "True is conflict for a session another one started." },
+          "settled": { "type": "boolean", "description": "True is conflict for a session another one started, and while the session or one it started is busy." }
         }
       },
       "SeenMark": { "type": "object", "required": ["seq"], "properties": { "seq": { "type": "integer", "format": "int64" } } },

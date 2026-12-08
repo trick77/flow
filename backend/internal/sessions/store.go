@@ -16,8 +16,9 @@ var ErrNotFound = errors.New("sessions: not found")
 // ErrClientIDTaken means Create found a session made with the same message clientId.
 var ErrClientIDTaken = errors.New("sessions: client id taken")
 
-// ErrNeedsOwner means Update refused to set aside a session that waits for the owner (approval, question, plan).
-var ErrNeedsOwner = errors.New("sessions: session waits for the owner")
+// ErrBusy means Update refused to set aside a session that is working, queued or waiting for the owner (approval,
+// question, plan), or has a child not archived that is.
+var ErrBusy = errors.New("sessions: session or one it started is busy")
 
 // ListFilter narrows List; zero values match everything that is not archived.
 type ListFilter struct {
@@ -34,7 +35,8 @@ type Mirror struct {
 	At     time.Time
 	Status string
 	// Unseen marks the session unseen: with a LastSeq only when the owner has not seen that seq (a mark from the
-	// session stream may be ahead of the mirror); without one (a turn cut off by a stop, in no event) always.
+	// session stream may be ahead of the mirror); without one (a turn cut off by a stop, in no event) always. A child
+	// is never marked.
 	Unseen            bool
 	ProviderSessionID string
 	TurnStarted       bool
@@ -76,7 +78,7 @@ type Store interface {
 	// Create inserts the session and its worktrees; ErrClientIDTaken when a session holds its ClientID.
 	Create(ctx context.Context, s Session, worktrees []Worktree) error
 	// Update writes only the patch's fields, so it cannot undo a mirror written meanwhile. Settled true on a session
-	// that waits for the owner writes nothing and is ErrNeedsOwner, in the statement's own guard.
+	// that is busy, or has a busy child, writes nothing and is ErrBusy, in the statement's own guard.
 	Update(ctx context.Context, id string, p Patch) error
 	// HelperTitle replaces a derived title with the helper model's (title_source helper) and ends its pending state,
 	// in the statement's own guard: a title the owner gave or changed meanwhile, or an archived session, stays as it
@@ -120,8 +122,8 @@ type Store interface {
 	RequestDelivered(ctx context.Context, id string) error
 	MarkSeen(ctx context.Context, id string, seq int64) error
 	// SettleIdle sets aside (settled_at = now) every session quiet since before that nothing keeps in the main
-	// list: not archived, not set aside already, not pinned, seen, idle, done or failed, and not brought back by the
-	// owner since before, and no session it started still unseen or busy in the main list. Returns their ids.
+	// list: no child, not archived, not set aside already, not pinned, seen, idle, done or failed, and not brought
+	// back by the owner since before, and every child not archived idle, done or failed. Returns their ids.
 	SettleIdle(ctx context.Context, before, now time.Time) ([]string, error)
 	// Archive marks a session archived; cleanupPending: its sandbox was stopped, so its host and worktrees are still
 	// there, to be removed at the next bring-up (CleanedUp then). It opens the session's final recap pass
@@ -134,7 +136,7 @@ type Store interface {
 	// though the row said so. A live session is ErrNotFound.
 	CleanupAgain(ctx context.Context, id string) error
 	// LogsDue lists up to limit archived sessions whose log directory is due to go, longest archived first: cleanup
-	// done, log not dropped yet, and the final recap pass closed.
+	// done, log not dropped yet, and the final recap pass closed (a child has none, so its counts as closed).
 	LogsDue(ctx context.Context, limit int) ([]Session, error)
 	// LogDropped marks an archived session's log directory removed (log_dropped 1).
 	LogDropped(ctx context.Context, id string) error
@@ -143,7 +145,8 @@ type Store interface {
 	Delete(ctx context.Context, id string) error
 	// RecapDue lists the live sessions with a finished turn that no recap entry covers yet (turn_end_seq >
 	// recap_seq), no turn running and their last activity not after quietBefore, and the archived sessions whose
-	// final recap pass is open (recap_closed 0), whatever their seqs. Longest quiet first.
+	// final recap pass is open (recap_closed 0), whatever their seqs. Never a child: it gets no recap. Longest quiet
+	// first.
 	RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, error)
 	// AddRecap moves a session's recap cursor from after to to and, in the same transaction, appends an entry
 	// covering (after, to] when entry is not "" and replaces the recap when recap is not "" (recap_at = now with either). It

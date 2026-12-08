@@ -1447,6 +1447,13 @@ func rowRole(se Session) apitypes.SessionRole {
 	return apitypes.SessionRole(se.Role)
 }
 
+// blocksSettle reports whether the session's status keeps it, and its parent, from being set aside: working, queued or
+// waiting for the owner. SQL.Update's guard is the same rule.
+func blocksSettle(se Session) bool {
+	return se.Status == string(event.SessionStatusWorking) || se.Status == string(event.SessionStatusQueued) ||
+		waitsForOwner(se.Status)
+}
+
 // Flags are the owner's sidebar flags in an update; nil keeps one. Both true is invalid (field settled).
 type Flags struct {
 	Pinned, Settled *bool
@@ -1459,6 +1466,9 @@ type Flags struct {
 // the record a restarted host takes its settings from, over the spec, so a change only written to the row would be
 // undone at the next start. It therefore starts a stopped sandbox and host, as sending a message does. A title
 // change alone touches only the row, as do the flags f.
+//
+// A child belongs to the session that started it, also once that one is archived: pinning it, setting it aside or
+// giving it a title is conflict (that field); clearing a flag and the settings stay open.
 func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpdate, f Flags) (apitypes.Session, error) {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -1470,13 +1480,34 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	if se.ArchivedAt != nil {
 		return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
-	if f.Pinned != nil && *f.Pinned && f.Settled != nil && *f.Settled {
+	pin, settle := f.Pinned != nil && *f.Pinned, f.Settled != nil && *f.Settled
+	if se.ParentID != nil {
+		field := ""
+		switch {
+		case pin:
+			field = "pinned"
+		case settle:
+			field = "settled"
+		case in.Title != "":
+			field = "title"
+		}
+		if field != "" {
+			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: field}
+		}
+	}
+	if pin && settle {
 		return apitypes.Session{}, apitypes.Invalid("settled")
 	}
-	// A session waiting for the owner is never set aside; a failure may be put away. Checked before any command goes
-	// out; the store's write guards it again against a status mirrored meanwhile.
-	if f.Settled != nil && *f.Settled && needsOwner(se.Status) && se.Status != string(event.SessionStatusFailed) {
-		return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
+	// A busy session, or one with a busy child, is never set aside; a failure may be put away. Checked before any
+	// command goes out; the store's write guards it again against a status mirrored meanwhile.
+	if settle {
+		children, err := s.Store.Children(ctx, id)
+		if err != nil {
+			return apitypes.Session{}, err
+		}
+		if blocksSettle(se) || slices.ContainsFunc(children, blocksSettle) {
+			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
+		}
 	}
 	title := ""
 	if in.Title != "" {
@@ -1525,12 +1556,12 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	// Only the title and the flags reach the row here: model, effort and mode reach it through the session.settings
 	// the host logged for the command, which the follower mirrors, as it mirrors the agent's correction after it.
 	// Written here as well, a write landing after a mirrored correction would put the refused value back. The row
-	// write goes first: its guard (no setting aside of a session waiting for the owner) refuses the request before
-	// anything reached the agent.
+	// write goes first: its guard (no setting aside of a busy session) refuses the request before anything reached the
+	// agent.
 	rowChange := title != "" || f.Pinned != nil || f.Settled != nil
 	if rowChange {
 		err := s.Store.Update(ctx, id, Patch{Title: title, Pinned: f.Pinned, Settled: f.Settled})
-		if errors.Is(err, ErrNeedsOwner) {
+		if errors.Is(err, ErrBusy) {
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
 		}
 		if err != nil {
@@ -2243,9 +2274,10 @@ const logDropBatch = 50
 
 // logDue: the archived session's log directory may go. Its cleanup is done (flowd refuses before) and its final
 // recap pass is closed: nothing reads the log any more. A pass left open keeps its log until a recap pass closes it,
-// also while recaps are off (an archive made then closes its pass itself). LogsDue is the same rule.
+// also while recaps are off (an archive made then closes its pass itself). A child has no recap: its pass counts as
+// closed. LogsDue is the same rule.
 func logDue(se Session) bool {
-	return se.ArchivedAt != nil && !se.CleanupPending && !se.LogDropped && se.RecapClosed
+	return se.ArchivedAt != nil && !se.CleanupPending && !se.LogDropped && (se.RecapClosed || se.ParentID != nil)
 }
 
 // dropLogs drops the log directory of up to logDropBatch archived sessions that are due (logDue), longest archived

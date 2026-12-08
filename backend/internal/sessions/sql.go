@@ -239,10 +239,12 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	switch {
 	case p.Settled == nil:
 	case *p.Settled:
-		// A session waiting for the owner is never set aside, also when the mirror wrote that status after the
-		// caller read the row.
+		// A busy session, or one with a busy child, is never set aside, also when the mirror wrote that status after
+		// the caller read the rows (blocksSettle).
 		q, args = q+`, settled_at = ?, pinned = 0`, append(args, args[0])
-		where += ` AND status NOT IN ('approval', 'question', 'plan')`
+		where += ` AND status NOT IN ('working', 'queued', 'approval', 'question', 'plan')
+			AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.parent_id = sessions.id AND c.archived_at IS NULL
+				AND c.status IN ('working', 'queued', 'approval', 'question', 'plan'))`
 	default:
 		q, args = q+`, settled_at = NULL, unsettled_at = ?`, append(args, args[0])
 	}
@@ -252,7 +254,7 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 			if _, err := s.Get(ctx, id); err != nil {
 				return err
 			}
-			return fmt.Errorf("%w: session %s", ErrNeedsOwner, id)
+			return fmt.Errorf("%w: session %s", ErrBusy, id)
 		}
 	}
 	return affected(res, err, "session "+id)
@@ -347,11 +349,13 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 				append(args, m.Status, m.Status)
 		}
 	}
+	// A child is the business of the session that started it: never unseen.
 	switch {
 	case m.Unseen && m.LastSeq > 0:
-		q, args = q+`, unseen = CASE WHEN seen_seq >= ? THEN unseen ELSE 1 END`, append(args, m.LastSeq)
+		q, args = q+`, unseen = CASE WHEN parent_id IS NULL AND seen_seq < ? THEN 1 ELSE unseen END`,
+			append(args, m.LastSeq)
 	case m.Unseen:
-		q += `, unseen = 1`
+		q += `, unseen = CASE WHEN parent_id IS NULL THEN 1 ELSE unseen END`
 	}
 	if m.ProviderSessionID != "" {
 		q += `, provider_session_id = ?`
@@ -561,15 +565,15 @@ func (s SQL) requests(ctx context.Context, q string, args ...any) (int, error) {
 }
 
 // SettleIdle implements Store in one statement, so a mirror or an owner's change between a read and the write cannot
-// be overwritten: the guard is the UPDATE's own. A parent stays while a child it started is live in the main list
-// (unseen, or busy or waiting): the sidebar groups the child under it.
+// be overwritten: the guard is the UPDATE's own. A child is never set aside; its parent stays in the main list while it
+// is busy or waiting.
 func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, error) {
 	b := store.Format(before)
 	rows, err := s.DB.QueryContext(ctx, `UPDATE sessions SET settled_at = ?
-		WHERE archived_at IS NULL AND settled_at IS NULL AND pinned = 0 AND unseen = 0
+		WHERE parent_id IS NULL AND archived_at IS NULL AND settled_at IS NULL AND pinned = 0 AND unseen = 0
 		AND status IN ('idle', 'done', 'failed') AND last_activity_at < ? AND (unsettled_at IS NULL OR unsettled_at < ?)
 		AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.parent_id = sessions.id AND c.archived_at IS NULL
-			AND c.settled_at IS NULL AND (c.unseen = 1 OR c.status NOT IN ('idle', 'done', 'failed')))
+			AND c.status NOT IN ('idle', 'done', 'failed'))
 		RETURNING id`, store.Format(now), b, b)
 	if err != nil {
 		return nil, err
@@ -590,8 +594,9 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, e
 // whatever was mirrored, and a turn a sandbox stop cut off keeps turn_started_at.
 func (s SQL) RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
-		WHERE (archived_at IS NULL AND turn_end_seq > recap_seq AND turn_started_at IS NULL AND last_activity_at <= ?)
-		OR (archived_at IS NOT NULL AND recap_closed = 0)
+		WHERE parent_id IS NULL AND (
+			(archived_at IS NULL AND turn_end_seq > recap_seq AND turn_started_at IS NULL AND last_activity_at <= ?)
+			OR (archived_at IS NOT NULL AND recap_closed = 0))
 		ORDER BY last_activity_at, id`, store.Format(quietBefore))
 	if err != nil {
 		return nil, err
@@ -705,10 +710,12 @@ func (s SQL) CleanupAgain(ctx context.Context, id string) error {
 	return affected(res, err, "archived session "+id)
 }
 
-// LogsDue implements Store, longest archived first. A live session is never due: its log is the session.
+// LogsDue implements Store, longest archived first. A live session is never due: its log is the session. A child's
+// final recap pass counts as closed: RecapDue never lists it, so nothing would close it.
 func (s SQL) LogsDue(ctx context.Context, limit int) ([]Session, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
-		WHERE archived_at IS NOT NULL AND cleanup_pending = 0 AND log_dropped = 0 AND recap_closed = 1
+		WHERE archived_at IS NOT NULL AND cleanup_pending = 0 AND log_dropped = 0
+			AND (recap_closed = 1 OR parent_id IS NOT NULL)
 		ORDER BY archived_at, id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
