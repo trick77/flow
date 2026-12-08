@@ -413,7 +413,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	comp, orchestrates := table.rowComposition(caller)
 	impl, known := table.implementer(comp)
 	if orchestrates && !known {
-		return flowdproto.ChildInfo{}, fmt.Errorf("composition %q has no leading provider", comp.ID)
+		return flowdproto.ChildInfo{}, refuse("composition %s has no leading provider", comp.ID)
 	}
 	_, composed := table.compositionByID(in.Model)
 	switch {

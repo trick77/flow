@@ -379,7 +379,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// one leaves the last good checkout. Nothing syncs the config at a bring-up: the mark goes with the manager's, so a
 	// new instance's first host start syncs.
 	svc.BeforeHost = func(ctx context.Context, api flowdproto.API, provider string) {
-		if !sessions.SyncsConfig(provider) {
+		if !svc.SyncsConfig(provider) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(ctx, configSyncWait)

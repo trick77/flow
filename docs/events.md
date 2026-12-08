@@ -90,8 +90,8 @@ name instead is listed under "Pass-through".
 - Outside the timeline's fold the UI goes by provider name for the agent's name and mark, and for a new session's
   Claude sign-in choice and what an unavailable model lacks (Claude a sign-in, OpenCode a key).
 - Exceptions to the generic row: the adapter marks them with `display` (the events stay in the log and the metering).
-  `hidden` gets no row: Claude's `command_lifecycle`, `rate_limit_event` (a passing check; refusals and warnings are
-  notices) and the user message that is only the interrupt marker (`[Request interrupted by user…]`). `thinking`,
+  `hidden` gets no row: Claude's `command_lifecycle`, `rate_limit_event` (whatever its status; refusals and warnings are
+  notices instead) and the user message that is only the interrupt marker (`[Request interrupted by user…]`). `thinking`,
   Claude's `system/thinking_tokens`, becomes one "Thinking" indicator, on its own, while it is the running turn's
   latest activity. Seen as rows in a real session they were noise, one per message. The sidecar
   sets `display` on every pass-through, `row` on all others (a message its mapping failed on included, whatever its

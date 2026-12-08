@@ -114,6 +114,9 @@ func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(con
 		}
 		info := apitypes.ProviderInfo{Provider: p, Models: spec.Models, DefaultModel: spec.DefaultModel,
 			Efforts: spec.Efforts, DefaultEffort: spec.DefaultEffort, Capabilities: spec.Capabilities}
+		if info.Models == nil {
+			info.Models = []apitypes.ModelInfo{} // required by the contract: never null
+		}
 		// By name, sign-in: Claude has its own credential modes, OpenCode a key per model's provider.
 		switch p {
 		case apitypes.ProviderClaude:
