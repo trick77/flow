@@ -339,8 +339,8 @@ func tokensByTurn(models []metering.TurnModel) map[turnKey]apitypes.TokenUsage {
 // turnTokens is per kind the larger of the turn's model rows (byTurn, from tokensByTurn) and its own usage. The rows
 // cover subagents, a Claude turn's own usage does not; but they can be incomplete (written one by one after the turn's
 // row; a counter the SDK recounted downward yields no growth), so they never lower the figure. A turn has no rows when
-// it is the first after a resume, an interrupted Claude turn with an empty modelUsage, an OpenCode turn that names no
-// model, or read before they are written.
+// it is the first after a resume when no baseline was known or it did not fit, an interrupted Claude turn with an empty
+// modelUsage, an OpenCode turn that names no model, or read before they are written.
 //
 // Known: after a Claude turn that ended without model usage the next turn's rows span both, so the earlier one's
 // main-loop tokens count twice; the ledger cannot tell that turn from the first one after a resume.

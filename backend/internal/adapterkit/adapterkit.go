@@ -27,8 +27,11 @@ type AgentState struct {
 	// PriorCostUSD sums the costs the provider reported for its turns, rounded to 1e-9; turns without one add
 	// nothing, so their spend lands in the next reported turn, as within one agent process.
 	PriorCostUSD float64
-	Model        string
-	Effort       event.Effort
+	// PriorModelUsage is the provider's cumulative usage per model as the last of those turns that reported it has it
+	// (turn.ended.modelTotals); nil when none did.
+	PriorModelUsage []event.ModelUsage
+	Model           string
+	Effort          event.Effort
 	// Mode is held to ModeCap.
 	Mode    event.PermissionMode
 	ModeCap event.PermissionMode

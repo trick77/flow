@@ -85,6 +85,10 @@ export interface TranslatorConfig {
   // first start; on a resume the host's sum of earlier turns, or undefined
   // when unknown (the first turn after it then reports no cost).
   priorCostUsd?: number;
+  // priorModelUsage is likewise the SDK's cumulative usage per model before
+  // this process, read on a resume only; undefined when unknown (the first
+  // turn after it then lists no models).
+  priorModelUsage?: readonly ModelUsage[];
   // contextLimit is the size at which the conversation compacts now, or the
   // model's window; undefined while unknown.
   contextLimit?: () => number | undefined;
@@ -544,8 +548,11 @@ export class Translator {
   private readonly todos: TodoList;
   private costTotal: number | undefined;
   // modelTotals is the cumulative modelUsage as of the last result that set
-  // it; undefined until one has.
-  private modelTotals: Record<string, SDKModelUsage> | undefined;
+  // it, before one what the session starts from; undefined while unknown.
+  private modelTotals: Record<string, ModelTotals> | undefined;
+  // unchecked: modelTotals is the host's word (priorModelUsage), which no
+  // result has confirmed yet (continues).
+  private unchecked = false;
   // echoes: Claude Code stamps frames with the uuid of the user message
   // they answer (user_message_uuid); once seen, a result without the stamp
   // belongs to a turn it started itself.
@@ -571,11 +578,15 @@ export class Translator {
     this.todos = new TodoList(cfg.resumed !== true);
     this.costTotal = cfg.priorCostUsd;
     // A session that was not resumed has done nothing yet, so its baseline is
-    // empty. A resumed one may run in a fresh SDK process whose modelUsage
-    // still holds the earlier turns: it has no baseline until a result sets
-    // one, whatever priorCostUsd says (a resume whose earlier turns reported
-    // no cost sends 0).
-    this.modelTotals = cfg.resumed === true ? undefined : {};
+    // empty. A resumed one runs in a fresh SDK process whose modelUsage still
+    // holds the earlier turns: its baseline is what they used. When that is
+    // unknown it has none until a result sets one, whatever priorCostUsd says
+    // (a resume whose earlier turns reported no cost sends 0).
+    if (cfg.resumed !== true) this.modelTotals = {};
+    else if (cfg.priorModelUsage !== undefined) {
+      this.modelTotals = priorTotals(cfg.priorModelUsage);
+      this.unchecked = true;
+    }
   }
 
   // seedStreamMessage sets the open stream message as a message_start would
@@ -1242,7 +1253,12 @@ export class Translator {
     const reset = spend?.reset === true;
     // The baseline before this result: the turn's model reads it, and only
     // then is it extended.
-    const prev = this.modelTotals;
+    let prev = this.modelTotals;
+    if (this.unchecked && (reset || snap !== undefined)) {
+      this.unchecked = false;
+      if (snap !== undefined && !reset && !continues(prev ?? {}, snap))
+        prev = undefined;
+    }
     let model: string | undefined;
     let models: ModelUsage[] = [];
     if (snap === undefined) {
@@ -1259,7 +1275,8 @@ export class Translator {
       model = entryModel(models);
       this.modelTotals = snap;
     } else if (prev === undefined) {
-      // No baseline yet (a resumed session): this result's totals hold the
+      // No baseline yet (a resumed session whose earlier usage is unknown, or
+      // not what this process counts on from): this result's totals hold the
       // session's earlier work, so they only become the baseline.
       model = turnModel(snap);
       this.modelTotals = snap;
@@ -1290,6 +1307,8 @@ export class Translator {
     if (usage !== undefined) t.usage = usage;
     if (cost !== undefined) t.costUsd = cost;
     if (models.length > 0) t.models = models;
+    if (snap !== undefined && this.modelTotals !== undefined)
+      t.modelTotals = reportTotals(this.modelTotals);
     if (this.context !== undefined) t.context = { ...this.context };
     if (model !== undefined) {
       t.provider = "claude";
@@ -1327,9 +1346,75 @@ function num(v: unknown): number {
   return numOf(v) ?? 0;
 }
 
-// counters are the fields of a cumulative modelUsage entry the turn's numbers
+// ModelTotals is the part of a cumulative modelUsage entry the turn's numbers
 // rest on.
-function counters(u: SDKModelUsage) {
+type ModelTotals = Pick<
+  SDKModelUsage,
+  | "inputTokens"
+  | "outputTokens"
+  | "cacheReadInputTokens"
+  | "cacheCreationInputTokens"
+> & { costUSD: number | undefined };
+
+// continues: the snapshot counts on from the baseline. Cumulative totals only
+// grow, so a process that counts from zero or from another point shows as a
+// missing model or a lower counter. That covers a /clear earlier in the
+// session too, whose effect on a resumed process's totals is not measured.
+function continues(
+  baseline: Record<string, ModelTotals>,
+  snap: Record<string, SDKModelUsage>,
+): boolean {
+  return Object.entries(baseline).every(([model, b]) => {
+    const u = snap[model];
+    if (u === undefined) return false;
+    const now = counters(u);
+    const before = counters(b);
+    return (
+      now.inputTokens >= before.inputTokens &&
+      now.outputTokens >= before.outputTokens &&
+      now.cacheRead >= before.cacheRead &&
+      now.cacheWrite >= before.cacheWrite &&
+      now.cost >= before.cost - COST_TOLERANCE
+    );
+  });
+}
+
+// reportTotals is the cumulative usage as turn.ended.modelTotals carries it,
+// priorTotals the way back.
+function reportTotals(totals: Record<string, ModelTotals>): ModelUsage[] {
+  return Object.entries(totals).map(([model, u]) => {
+    const c = counters(u);
+    const e: ModelUsage = {
+      model,
+      inputTokens: c.inputTokens,
+      outputTokens: c.outputTokens,
+      cacheReadTokens: c.cacheRead,
+      cacheWriteTokens: c.cacheWrite,
+    };
+    if (numOf(u.costUSD) !== undefined) e.costUsd = round(c.cost);
+    return e;
+  });
+}
+
+function priorTotals(
+  models: readonly ModelUsage[],
+): Record<string, ModelTotals> {
+  return Object.fromEntries(
+    models.map((m) => [
+      m.model,
+      {
+        inputTokens: m.inputTokens,
+        outputTokens: m.outputTokens,
+        cacheReadInputTokens: m.cacheReadTokens ?? 0,
+        cacheCreationInputTokens: m.cacheWriteTokens ?? 0,
+        costUSD: m.costUsd,
+      },
+    ]),
+  );
+}
+
+// counters reads an entry's numbers.
+function counters(u: ModelTotals) {
   return {
     inputTokens: num(u.inputTokens),
     outputTokens: num(u.outputTokens),
@@ -1383,7 +1468,7 @@ function entryModel(models: ModelUsage[]): string | undefined {
 // nothing in the turn and gets no entry. The entries need not add up to usage:
 // the SDK reports that per turn on its own.
 function modelUsageDelta(
-  prev: Record<string, SDKModelUsage>,
+  prev: Record<string, ModelTotals>,
   usage: Record<string, SDKModelUsage>,
   reset: boolean,
 ): ModelUsage[] {

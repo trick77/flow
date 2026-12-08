@@ -135,16 +135,16 @@ against targeted escapes.
   which an existing sandbox's image may hold, exit at startup; argv puts the token on the command line, which counts
   as readable inside the sandbox anyway) and its note in `appendSystemPrompt`, `version` (the sidecar sets
   `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` from it; `CLAUDE_CODE_ENTRYPOINT=sdk-ts` it always sets itself),
-  `priorCostUsd` on a resume. All of it is read from the log at each sidecar start, never from the sidecar. `resume`:
-  the first
-  `session.started` draft (the SDK's `system/init`) inside a turn is logged once as `notice {provider_session}`, the
-  only evidence the provider has the session (the host's own `session.started` proves nothing; the replay, also in
-  logs from before the marker, never reports an init). `priorCostUsd` = sum of the reported `turn.ended.costUsd` of
-  turns ended after the marker (turns without one add nothing, so their spend lands in the next reported turn, as
-  inside one SDK process). Model, effort and modes from `session.settings` and approved plans, the mode held to the cap (a
-  lower cap pulls the mode in force down; the host logs and sends that mode). **Provisional:** what Claude Code does
-  with `sessionId` for a session it has (an init with no transcript written yet) and with `resume` for one it lacks
-  is not verified.
+  `priorCostUsd` and `priorModelUsage` on a resume. All of it is read from the log at each sidecar start, never from
+  the sidecar. `resume`: the first `session.started` draft (the SDK's `system/init`) inside a turn is logged once as
+  `notice {provider_session}`, the only evidence the provider has the session (the host's own `session.started` proves
+  nothing; the replay, also in logs from before the marker, never reports an init). `priorCostUsd` = sum of the
+  reported `turn.ended.costUsd` of turns ended after the marker (turns without one add nothing, so their spend lands in
+  the next reported turn, as inside one SDK process). `priorModelUsage` = the `modelTotals` of the last `turn.ended`
+  after the marker that has it, absent when none has. Model, effort and modes from `session.settings` and approved
+  plans, the mode held to the cap (a lower cap pulls the mode in force down; the host logs and sends that mode).
+  **Provisional:** what Claude Code does with `sessionId` for a session it has (an init with no transcript written yet)
+  and with `resume` for one it lacks is not verified.
 - **Agent working directory** (owner decision, deviates from the spec's "cwd = session directory"). A session made
   with one repository works in that worktree, one made with several or with none in the session directory (one with
   none has no branch, `branch` is empty): in the session directory a single-repo agent wrote files beside its

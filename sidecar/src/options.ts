@@ -19,6 +19,7 @@ import {
   PERMISSION_MODE_VALUES,
   type ClaudeAuth,
   type Effort,
+  type ModelUsage,
   type PermissionMode,
 } from "./contract/events.gen.js";
 import { allowsFullAccess, toSDKMode } from "./modes.js";
@@ -79,6 +80,10 @@ export interface StartSpec {
   // priorCostUsd: on a resume, the cost of the session's earlier turns (the
   // SDK's total continues from it). Absent: the first turn reports no cost.
   priorCostUsd?: number;
+  // priorModelUsage: on a resume, the last turn.ended.modelTotals of those
+  // turns (the SDK's modelUsage continues from it). Absent: not known, the
+  // first turn lists no models.
+  priorModelUsage?: ModelUsage[];
   // attachmentsDir: absolute directory of the session's attachment files,
   // one per attachment, named by its id, no extension.
   attachmentsDir?: string;
@@ -136,6 +141,20 @@ function isSubagentPolicy(v: unknown): boolean {
     isStringArray(v.inherit) &&
     typeof v.model === "string" &&
     isAgentEffort(v.effort)
+  );
+}
+
+// isModelUsage: the contract's ModelUsage; the host leaves a zero cache count
+// and an unreported cost out.
+function isModelUsage(v: unknown): boolean {
+  return (
+    isObject(v) &&
+    typeof v.model === "string" &&
+    typeof v.inputTokens === "number" &&
+    typeof v.outputTokens === "number" &&
+    [v.cacheReadTokens, v.cacheWriteTokens, v.costUsd].every(
+      (n) => n === undefined || typeof n === "number",
+    )
   );
 }
 
@@ -245,6 +264,12 @@ export function parseStartSpec(v: unknown): StartSpec | string {
     return "version";
   if (s.priorCostUsd !== undefined && typeof s.priorCostUsd !== "number")
     return "priorCostUsd";
+  if (
+    s.priorModelUsage !== undefined &&
+    !(Array.isArray(s.priorModelUsage) && s.priorModelUsage.every(isModelUsage))
+  ) {
+    return "priorModelUsage";
+  }
   return s as unknown as StartSpec;
 }
 

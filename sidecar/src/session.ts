@@ -303,6 +303,9 @@ export class Session {
       ...(spec.resume
         ? spec.priorCostUsd !== undefined && { priorCostUsd: spec.priorCostUsd }
         : { priorCostUsd: 0 }),
+      ...(spec.priorModelUsage !== undefined && {
+        priorModelUsage: spec.priorModelUsage,
+      }),
       now: this.now,
     });
   }

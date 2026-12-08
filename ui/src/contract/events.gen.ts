@@ -344,6 +344,11 @@ export interface TurnEnded {
    * up to usage: a provider may count calls in one that it leaves out of the other.
    */
   models?: ModelUsage[];
+  /**
+   * Claude only: the provider's cumulative usage per model as of this turn's result, the baseline a
+   * resumed process continues from. Not the turn's work (that is models).
+   */
+  modelTotals?: ModelUsage[];
   /** The context window as the turn ended; absent when the provider reported none. */
   context?: ContextUsage;
   /** The turn's cost as the provider reports it; absent when it reports none (not the same as 0). */

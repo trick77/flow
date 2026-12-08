@@ -373,6 +373,7 @@
         "durationMs": { "type": "integer", "format": "int64" },
         "usage": { "$ref": "#/$defs/Usage" },
         "models": { "type": "array", "items": { "$ref": "#/$defs/ModelUsage" }, "description": "The turn's work per model, one entry per model, when the adapter can tell: a turn whose subagents ran on another model has several. Absent when the adapter has no breakdown. The entries need not add up to usage: a provider may count calls in one that it leaves out of the other." },
+        "modelTotals": { "type": "array", "items": { "$ref": "#/$defs/ModelUsage" }, "description": "Claude only: the provider's cumulative usage per model as of this turn's result, the baseline a resumed process continues from. Not the turn's work (that is models)." },
         "context": { "$ref": "#/$defs/ContextUsage", "description": "The context window as the turn ended; absent when the provider reported none." },
         "costUsd": { "type": "number", "description": "The turn's cost as the provider reports it; absent when it reports none (not the same as 0)." },
         "errorCode": { "type": "string", "description": "A code, never a sentence: max_turns, budget, provider_error, ..." },

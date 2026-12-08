@@ -3,8 +3,10 @@ package host
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +110,57 @@ func TestAgentState_fromTheLog(t *testing.T) {
 	_, _ = r.h.Command(cmd(t, "s2", event.CmdSettingsSet, event.SettingsSet{Effort: event.EffortDefault}))
 	if got = r.h.AgentState(); got.Effort != event.EffortDefault || got.Model != "m2" {
 		t.Errorf("after effort default: %+v", got)
+	}
+}
+
+// The usage per model a resumed agent continues from is the last one a turn after the provider marker reported.
+func TestAgentState_priorModelUsage(t *testing.T) {
+	marker := event.Notice{Code: NoticeProviderSession, Level: "info"}
+	opus := func(n int64, usd float64) event.ModelUsage {
+		return event.ModelUsage{Model: "opus", InputTokens: n, OutputTokens: 2 * n, CacheReadTokens: 3 * n,
+			CacheWriteTokens: 4 * n, CostUSD: cost(usd)}
+	}
+	free := event.ModelUsage{Model: "free", InputTokens: 5, OutputTokens: 1}
+	total := func(totals ...event.ModelUsage) event.TurnEnded {
+		return event.TurnEnded{Outcome: "completed", CostUSD: cost(0.1), Models: []event.ModelUsage{opus(1, 0.1)},
+			ModelTotals: totals}
+	}
+	for _, tc := range []struct {
+		name string
+		// before and after the marker; a nil after leaves the marker out.
+		before, after []event.TurnEnded
+		want          []event.ModelUsage
+	}{
+		{"the last one", nil, []event.TurnEnded{total(opus(10, 0.1)), total(opus(12, 0.2), free)},
+			[]event.ModelUsage{opus(12, 0.2), free}},
+		{"a later turn without it", nil, []event.TurnEnded{total(opus(10, 0.1)), {Outcome: "lost"}, total()},
+			[]event.ModelUsage{opus(10, 0.1)}},
+		{"an earlier turn without it", nil, []event.TurnEnded{total(), total(opus(10, 0.1))},
+			[]event.ModelUsage{opus(10, 0.1)}},
+		{"no turn has it", nil, []event.TurnEnded{total(), total()}, nil},
+		{"only before the marker", []event.TurnEnded{total(opus(10, 0.1))}, []event.TurnEnded{total()}, nil},
+		{"no marker", []event.TurnEnded{total(opus(10, 0.1))}, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.jsonl")
+			evs := []event.Event{ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m0",
+				Mode: event.PermissionModeAsk, Cwd: "/"})}
+			for i, ended := range slices.Concat(tc.before, tc.after) {
+				turn := fmt.Sprintf("t-%d", i)
+				evs = append(evs, ev(t, event.KindTurnStarted, turn, event.TurnStarted{MessageID: turn, Provider: "claude"}))
+				if i == len(tc.before) {
+					evs = append(evs, ev(t, event.KindNotice, turn, marker))
+				}
+				evs = append(evs, ev(t, event.KindTurnEnded, turn, ended))
+			}
+			writeLog(t, path, evs...)
+			r := start(t, path, newFake())
+			if got := r.h.AgentState().PriorModelUsage; !reflect.DeepEqual(got, tc.want) {
+				g, _ := json.Marshal(got)
+				w, _ := json.Marshal(tc.want)
+				t.Errorf("PriorModelUsage = %s, want %s", g, w)
+			}
+		})
 	}
 }
 

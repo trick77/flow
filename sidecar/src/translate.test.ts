@@ -19,8 +19,10 @@ import { describe, expect, it } from "vitest";
 
 import type {
   EventDraft,
+  ModelUsage,
   PermissionMode,
   ToolStarted,
+  TurnEnded,
 } from "./contract/events.gen.js";
 import {
   CAP,
@@ -58,6 +60,7 @@ function translator(
     mode?: PermissionMode;
     prior?: number;
     resumed?: boolean;
+    priorModels?: ModelUsage[];
     contextLimit?: () => number | undefined;
   } = {},
 ) {
@@ -67,6 +70,7 @@ function translator(
     mode: () => opts.mode ?? "ask",
     priorCostUsd: opts.prior ?? 0,
     resumed: opts.resumed,
+    priorModelUsage: opts.priorModels,
     contextLimit: opts.contextLimit,
     now: opts.now ?? (() => 0),
   });
@@ -1817,6 +1821,297 @@ describe("turn results", () => {
         },
       ],
     });
+  });
+
+  // Measured on a live session: the first turn, and the first result of the
+  // SDK process that resumed it, which counts on from there. The split of the
+  // second cost across the models is made up; its sum is the measured total.
+  const MEASURED_PRIOR: ModelUsage[] = [
+    {
+      model: "fable",
+      inputTokens: 4,
+      outputTokens: 621,
+      cacheReadTokens: 36705,
+      cacheWriteTokens: 11142,
+      costUsd: 0.210485,
+    },
+    {
+      model: "sonnet",
+      inputTokens: 6,
+      outputTokens: 1217,
+      cacheReadTokens: 8344,
+      cacheWriteTokens: 5494,
+      costUsd: 0.0267514,
+    },
+    { model: "haiku", inputTokens: 1219, outputTokens: 19, costUsd: 0.0001314 },
+  ];
+  const MEASURED_RESULT = {
+    total_cost_usd: 0.3154491,
+    modelUsage: {
+      fable: entry(10, 1087, 86076, 12718, 0.262),
+      sonnet: entry(10, 2447, 15145, 10020, 0.0533177),
+      haiku: entry(1219, 19, 0, 0, 0.0001314),
+    },
+  };
+
+  it("a turn carries the totals after its result, every model's, and none without a snapshot", () => {
+    const tr = translator();
+    const ended = (over: Record<string, unknown>) =>
+      valid(tr.translate(result(over), turn()).drafts)[0].data as TurnEnded;
+    expect(
+      ended({
+        total_cost_usd: 0.3,
+        modelUsage: {
+          opus: entry(100, 40, 1000, 100, 0.25),
+          haiku: entry(10, 5, 0, 0, 0.05),
+        },
+      }).modelTotals,
+    ).toHaveLength(2);
+    // The second one lists only opus: haiku did nothing and keeps its entry.
+    const second = ended({
+      total_cost_usd: 0.4,
+      modelUsage: { opus: entry(120, 50, 1500, 100, 0.35) },
+    });
+    expect(second.models).toHaveLength(1);
+    expect(second.modelTotals).toEqual([
+      {
+        model: "opus",
+        inputTokens: 120,
+        outputTokens: 50,
+        cacheReadTokens: 1500,
+        cacheWriteTokens: 100,
+        costUsd: 0.35,
+      },
+      {
+        model: "haiku",
+        inputTokens: 10,
+        outputTokens: 5,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 0.05,
+      },
+    ]);
+    expect(ended({ total_cost_usd: 0.4, modelUsage: {} })).not.toHaveProperty(
+      "modelTotals",
+    );
+  });
+
+  it("a resumed session's first turn lists its own models when the earlier usage is known", () => {
+    const tr = translator({
+      resumed: true,
+      prior: 0.2373678,
+      priorModels: MEASURED_PRIOR,
+    });
+    const d = valid(tr.translate(result(MEASURED_RESULT), turn()).drafts)[0]
+      .data as TurnEnded;
+    expect(d).toMatchObject({ costUsd: 0.0780813, model: "fable" });
+    expect(d.models).toEqual([
+      {
+        model: "fable",
+        inputTokens: 6,
+        outputTokens: 466,
+        cacheReadTokens: 49371,
+        cacheWriteTokens: 1576,
+        costUsd: 0.051515,
+      },
+      {
+        model: "sonnet",
+        inputTokens: 4,
+        outputTokens: 1230,
+        cacheReadTokens: 6801,
+        cacheWriteTokens: 4526,
+        costUsd: 0.0265663,
+      },
+    ]);
+  });
+
+  it("a costed turn without a modelUsage after the baseline's leaves the baseline fitting", () => {
+    // The earlier turns cost more than the baseline's models add up to.
+    const tr = translator({
+      resumed: true,
+      prior: 0.25,
+      priorModels: MEASURED_PRIOR,
+    });
+    const d = valid(tr.translate(result(MEASURED_RESULT), turn()).drafts)[0]
+      .data as TurnEnded;
+    expect(d.costUsd).toBe(0.0654491);
+    expect(d.models).toMatchObject([
+      { model: "fable", inputTokens: 6, outputTokens: 466 },
+      { model: "sonnet", inputTokens: 4, outputTokens: 1230 },
+    ]);
+  });
+
+  const { sonnet, haiku } = MEASURED_RESULT.modelUsage;
+  it.each([
+    ["lacks a model", { fable: entry(10, 1087, 86076, 12718, 0.262) }],
+    [
+      "has fewer input tokens",
+      { fable: entry(3, 1087, 86076, 12718, 0.262), sonnet, haiku },
+    ],
+    [
+      "has fewer output tokens",
+      { fable: entry(10, 620, 86076, 12718, 0.262), sonnet, haiku },
+    ],
+    [
+      "has fewer cache reads",
+      { fable: entry(10, 1087, 36704, 12718, 0.262), sonnet, haiku },
+    ],
+    [
+      "has fewer cache writes",
+      { fable: entry(10, 1087, 86076, 11141, 0.262), sonnet, haiku },
+    ],
+    [
+      "has a lower model cost",
+      { fable: entry(10, 1087, 86076, 12718, 0.21), sonnet, haiku },
+    ],
+  ])(
+    "a resumed session whose first modelUsage does not fit the baseline (%s) lists no models, then counts on",
+    (_, modelUsage) => {
+      const tr = translator({
+        resumed: true,
+        prior: 0.2373678,
+        priorModels: MEASURED_PRIOR,
+      });
+      const ended = (over: Record<string, unknown>) =>
+        valid(tr.translate(result(over), turn()).drafts)[0].data as TurnEnded;
+      const first = ended({ total_cost_usd: 0.3154491, modelUsage });
+      expect(first).toMatchObject({ costUsd: 0.0780813 });
+      expect(first).not.toHaveProperty("models");
+      // Adopted as it is: nothing of the old baseline is left.
+      const f = modelUsage.fable;
+      expect(first.modelTotals?.map((m) => m.model)).toEqual(
+        Object.keys(modelUsage),
+      );
+      expect(first.modelTotals?.[0]).toEqual({
+        model: "fable",
+        inputTokens: f.inputTokens,
+        outputTokens: f.outputTokens,
+        cacheReadTokens: f.cacheReadInputTokens,
+        cacheWriteTokens: f.cacheCreationInputTokens,
+        costUsd: f.costUSD,
+      });
+      const second = ended({
+        total_cost_usd: 0.4154491,
+        modelUsage: {
+          ...modelUsage,
+          fable: entry(
+            f.inputTokens + 10,
+            f.outputTokens + 100,
+            f.cacheReadInputTokens + 500,
+            f.cacheCreationInputTokens,
+            f.costUSD + 0.1,
+          ),
+        },
+      });
+      expect(second.models).toEqual([
+        {
+          model: "fable",
+          inputTokens: 10,
+          outputTokens: 100,
+          cacheReadTokens: 500,
+          costUsd: 0.1,
+        },
+      ]);
+    },
+  );
+
+  it("a baseline model without a cost stays without one after a resume", () => {
+    const tr = translator({
+      resumed: true,
+      prior: 0,
+      priorModels: [{ model: "free", inputTokens: 10, outputTokens: 5 }],
+    });
+    const d = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0,
+          modelUsage: {
+            free: { ...entry(12, 6, 0, 0, 0), costUSD: undefined },
+          },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data as TurnEnded;
+    expect(d.models).toEqual([
+      { model: "free", inputTokens: 2, outputTokens: 1 },
+    ]);
+    expect(d.modelTotals).toEqual([
+      {
+        model: "free",
+        inputTokens: 12,
+        outputTokens: 6,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+    ]);
+  });
+
+  it("only the first snapshot after a resume is checked, a result without one is passed over", () => {
+    const tr = translator({
+      resumed: true,
+      prior: 0.2373678,
+      priorModels: MEASURED_PRIOR,
+    });
+    const ended = (over: Record<string, unknown>) =>
+      valid(tr.translate(result(over), turn()).drafts)[0].data as TurnEnded;
+    expect(ended({ total_cost_usd: 0.25, modelUsage: {} })).not.toHaveProperty(
+      "models",
+    );
+    expect(ended(MEASURED_RESULT).models).toHaveLength(2);
+    // Sonnet and haiku are missing: no longer looked at.
+    expect(
+      ended({
+        total_cost_usd: 0.32,
+        modelUsage: { fable: entry(20, 1087, 86076, 12718, 0.9) },
+      }).models,
+    ).toMatchObject([{ model: "fable", inputTokens: 10 }]);
+  });
+
+  it("a resumed session's first turn lists no models when the earlier usage is not known", () => {
+    const tr = translator({ resumed: true, prior: 0.2373678 });
+    const d = valid(tr.translate(result(MEASURED_RESULT), turn()).drafts)[0]
+      .data;
+    expect(d).toMatchObject({ costUsd: 0.0780813 });
+    expect(d).not.toHaveProperty("models");
+  });
+
+  it("a resumed session with no earlier work lists its first result as it is", () => {
+    const tr = translator({ resumed: true, prior: 0, priorModels: [] });
+    const d = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.3,
+          modelUsage: { haiku: entry(10, 5, 0, 0, 0.3) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(d).toMatchObject({
+      models: [
+        { model: "haiku", inputTokens: 10, outputTokens: 5, costUsd: 0.3 },
+      ],
+    });
+  });
+
+  it("a resumed session whose first total fell below the earlier cost counts from zero, the earlier usage aside", () => {
+    const tr = translator({
+      resumed: true,
+      prior: 0.2373678,
+      priorModels: MEASURED_PRIOR,
+    });
+    const d = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 0.05,
+          modelUsage: { fable: entry(10, 700, 0, 0, 0.05) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data as TurnEnded;
+    expect(d).toMatchObject({ costUsd: 0.05, model: "fable" });
+    expect(d.models).toEqual([
+      { model: "fable", inputTokens: 10, outputTokens: 700, costUsd: 0.05 },
+    ]);
   });
 
   it("a resumed session lists nothing until a result has set the baseline", () => {

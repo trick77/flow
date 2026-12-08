@@ -147,13 +147,15 @@ type Host struct {
 	// mode and modeCap are the session's now (spec, then session.settings and approved plans): what a restarted
 	// agent is started with.
 	mode, modeCap event.PermissionMode
-	// costUSD sums the turns' reported costs; provider is set once the log shows the provider ran a turn (see
-	// providerKinds). Both go into a restarted agent's start: resume and the cost its totals continue from.
-	costUSD   float64
-	provider  bool
-	worktrees []event.WorktreeAdded
-	started   bool
-	turn      string
+	// costUSD sums the turns' reported costs, modelTotals is the last usage per model they reported; provider is set
+	// once the log shows the provider ran a turn (see providerKinds). All go into a restarted agent's start: resume,
+	// and the cost and usage its totals continue from.
+	costUSD     float64
+	modelTotals []event.ModelUsage
+	provider    bool
+	worktrees   []event.WorktreeAdded
+	started     bool
+	turn        string
 	// providerTurn: the open turn is one the adapter announced (startProviderTurn), not one a message started. Only
 	// such a turn is ended by a turn.ended the adapter marks as its announced turn's (strayEnd).
 	providerTurn bool
@@ -496,7 +498,8 @@ func (h *Host) tryWrite(e event.Event) error {
 const NoticeProviderSession = "provider_session"
 
 // observe keeps what a restarted agent is started with up to date with every logged event (on recovery and as
-// written): model, mode, cap, the summed cost, whether the provider has a session, and the worktrees.
+// written): model, mode, cap, the summed cost, the last usage per model, whether the provider has a session, and the
+// worktrees.
 func (h *Host) observe(turn string, p any) {
 	switch p := p.(type) {
 	case *event.Notice:
@@ -523,8 +526,14 @@ func (h *Host) observe(turn string, p any) {
 	case *event.SessionBackground:
 		h.background = p.Count
 	case *event.TurnEnded:
-		if p.CostUSD != nil && h.provider {
+		if !h.provider {
+			break
+		}
+		if p.CostUSD != nil {
 			h.costUSD += *p.CostUSD
+		}
+		if len(p.ModelTotals) > 0 {
+			h.modelTotals = p.ModelTotals
 		}
 	case *event.WorktreeAdded:
 		// The log, not the spec: a worktree added while the host runs is only in the log until the next start.
@@ -559,8 +568,9 @@ type AgentState = adapterkit.AgentState
 func (h *Host) AgentState() AgentState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return AgentState{Resume: h.provider, PriorCostUSD: math.Round(h.costUSD*1e9) / 1e9, Model: h.model,
-		Effort: h.effort, Mode: capped(h.mode, h.modeCap), ModeCap: h.modeCap, Worktrees: slices.Clone(h.worktrees)}
+	return AgentState{Resume: h.provider, PriorCostUSD: math.Round(h.costUSD*1e9) / 1e9,
+		PriorModelUsage: slices.Clone(h.modelTotals), Model: h.model, Effort: h.effort,
+		Mode: capped(h.mode, h.modeCap), ModeCap: h.modeCap, Worktrees: slices.Clone(h.worktrees)}
 }
 
 func (h *Host) broadcast(f hostproto.Frame) {
