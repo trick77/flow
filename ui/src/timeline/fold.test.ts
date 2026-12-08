@@ -788,6 +788,105 @@ describe("foldEvents: questions, plans, the queue", () => {
   });
 });
 
+describe("foldEvents on a message read inside a turn", () => {
+  const t = "t";
+  const step = (id: string, seq: number) =>
+    mk(
+      "tool.started",
+      { toolId: id, name: "Read", kind: "read", path: `${id}.go` },
+      { seq, turn: t },
+    );
+  const message = { messageId: "m2", text: "Use sqlite", origin: "user" };
+  const queued = (seq: number, steer: boolean) =>
+    mk(
+      "message.queued",
+      { ...message, origin: "user", ...(steer ? { steer } : {}) },
+      { seq, turn: t },
+    );
+  const before = [
+    mk(
+      "message.user",
+      { messageId: "m1", text: "Go", origin: "user" },
+      { seq: 1 },
+    ),
+    mk("turn.started", { messageId: "m1" }, { seq: 2, turn: t }),
+    step("a", 3),
+    queued(4, true),
+  ];
+  const read = [
+    ...before,
+    mk(
+      "message.dequeued",
+      { messageId: "m2", reason: "sent" },
+      { seq: 5, turn: t },
+    ),
+    mk("message.user", { ...message, origin: "user" }, { seq: 6, turn: t }),
+  ];
+  const end = (seq: number) =>
+    mk(
+      "turn.ended",
+      { outcome: "completed", durationMs: 5000 },
+      { seq, turn: t },
+    );
+  // The groups that say how long the turn took.
+  const clocks = (f: ReturnType<typeof foldRaw>) =>
+    f.items
+      .filter((i) => i.type === "fold" && i.latest && i.durationMs === 5000)
+      .map((i) => i.key);
+
+  it("keeps steer on the queued message until it is taken back", () => {
+    expect(foldGrown(before).queue).toEqual([{ ...message, steer: true }]);
+    expect(foldGrown([...before, queued(5, false)]).queue).toEqual([message]);
+    expect(foldGrown(read).queue).toEqual([]);
+  });
+
+  it("splits the turn's activity at the bubble, one clock at its end", () => {
+    const f = foldGrown([...read, step("b", 7), end(8)]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "msg:m1:1",
+      "turn:t",
+      "msg:m2:6",
+      "turn:t:2",
+    ]);
+    const folds = f.items.filter((i): i is FoldItem => i.type === "fold");
+    expect(folds.map((g) => g.rows.map((r) => r.key))).toEqual([
+      ["tool:a"],
+      ["tool:b"],
+    ]);
+    expect(clocks(f)).toEqual(["turn:t:2"]);
+  });
+
+  it("ends the turn below the bubble with no step after it", () => {
+    const f = foldGrown([
+      ...read,
+      mk("assistant.text", { blockId: "x", text: "Done" }, { seq: 7, turn: t }),
+      end(8),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "msg:m1:1",
+      "turn:t",
+      "msg:m2:6",
+      "text:x",
+      "turn:t:2",
+    ]);
+    expect(clocks(f)).toEqual(["turn:t:2"]);
+  });
+
+  it("adds no group when the message's own turn starts after it", () => {
+    const f = foldGrown([
+      ...before,
+      mk("message.user", { ...message, origin: "user" }, { seq: 5 }),
+      mk("turn.started", { messageId: "m2" }, { seq: 6, turn: "t2" }),
+      end(7),
+    ]);
+    expect(f.items.map((i) => i.key)).toEqual([
+      "msg:m1:1",
+      "turn:t",
+      "msg:m2:5",
+    ]);
+  });
+});
+
 describe("foldEvents on started sessions", () => {
   const started = (seq: number) =>
     mk(

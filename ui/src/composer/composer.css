@@ -169,7 +169,9 @@ button.picker:disabled:hover .prov-cc {
 .q-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 8px;
   margin-top: 2px;
   color: var(--color-muted-2);
   font-size: 0.75rem;
@@ -854,6 +856,10 @@ button.picker:disabled:hover .prov-cc {
 .comp-actions svg.i {
   width: 15px;
   height: 15px;
+}
+/* The queue button between stop and send. */
+.comp-later {
+  margin-left: 4px;
 }
 .pop.comp-actions-pop {
   width: auto;

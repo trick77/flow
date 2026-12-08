@@ -7,10 +7,15 @@ export const composer = {
   placeholder: "Describe a task or ask a question",
   send: "Send message",
   queue: "Queue message",
+  // While a turn runs: the message goes into it, or waits until after it.
+  steer: "Send to the running turn",
+  queueInstead: "Queue for after the turn",
   stop: "Stop the running turn",
   stopLabel: "Stop",
   stopBackground: "Stop background work",
   queued: "Queued",
+  // Handed into the running turn, not read yet.
+  queuedSteer: "Sent to the running turn · read after its current step",
   // A started session's report: the host delivers it, the owner cannot
   // send or remove it.
   queuedReport: "Report · delivered when the turn ends",

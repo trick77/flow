@@ -133,6 +133,29 @@ describe("QueueBar", () => {
     ).toBeInTheDocument();
   });
 
+  it("says a message went into the running turn and keeps both buttons", () => {
+    render(
+      <QueueBar
+        sessionId="s1"
+        queue={[
+          { messageId: "m1", text: "Use sqlite", steer: true },
+          { messageId: "m2", text: "Then tag it" },
+        ]}
+      />,
+    );
+    const rows = [...document.querySelectorAll<HTMLElement>(".queued")];
+    expect(rows).toHaveLength(2);
+    expect(
+      within(rows[0]).getByText(en.composer.queuedSteer),
+    ).toBeInTheDocument();
+    expect(within(rows[1]).getByText(en.composer.queued)).toBeInTheDocument();
+    for (const row of rows) {
+      for (const name of [en.composer.sendNow, en.composer.remove]) {
+        expect(within(row).getByRole("button", { name })).toBeEnabled();
+      }
+    }
+  });
+
   it("shows nothing for an empty queue", () => {
     const { container } = render(<QueueBar sessionId="s1" queue={[]} />);
     expect(container).toBeEmptyDOMElement();
