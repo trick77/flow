@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import type { Project, SessionSummary } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
@@ -211,25 +217,31 @@ describe("ArchivedPage", () => {
     });
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
-    render(
-      <ArchivedPage
-        projects={[proj("pa", "alpha")]}
-        initialQuery="title one"
-        focusId="one"
-      />,
-    );
-    const list = await screen.findByRole("list", { name: en.archived });
-    expect(
-      screen.getByRole("textbox", { name: en.archivedFilterLabel }),
-    ).toHaveValue("title one");
-    const rows = within(list).getAllByRole("listitem");
-    expect(
-      rows.map((r) => r.querySelector(".arch-title")?.textContent),
-    ).toEqual(["Title one"]);
-    expect(rows[0]).toHaveClass("arch-row", "hit", "open");
-    expect(scroll).toHaveBeenCalledWith({ block: "center" });
-    // @ts-expect-error jsdom has none: the test's own goes again.
-    delete Element.prototype.scrollIntoView;
+    try {
+      render(
+        <ArchivedPage
+          projects={[proj("pa", "alpha")]}
+          initialQuery="title one"
+          focusId="one"
+        />,
+      );
+      const list = await screen.findByRole("list", { name: en.archived });
+      expect(
+        screen.getByRole("textbox", { name: en.archivedFilterLabel }),
+      ).toHaveValue("title one");
+      const rows = within(list).getAllByRole("listitem");
+      expect(
+        rows.map((r) => r.querySelector(".arch-title")?.textContent),
+      ).toEqual(["Title one"]);
+      expect(rows[0]).toHaveClass("arch-row", "hit", "open");
+      // The scroll is in a passive effect: it may come after the list is in.
+      await waitFor(() =>
+        expect(scroll).toHaveBeenCalledWith({ block: "center" }),
+      );
+    } finally {
+      // @ts-expect-error jsdom has none: the test's own goes again.
+      delete Element.prototype.scrollIntoView;
+    }
   });
 
   it("reads the list again when a session is removed", async () => {
