@@ -588,7 +588,7 @@ func TestMessageMetadata(t *testing.T) {
 		`"shellID":"sh_1","jobID":"sh_1","state":"cancelled"},"time":{"created":1796219023912}}`), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Metadata != (ItemMetadata{Source: "shell", JobID: "sh_1", State: "cancelled"}) {
+	if m.Metadata != (ItemMetadata{Source: "shell", JobID: "sh_1", ShellID: "sh_1", State: "cancelled"}) {
 		t.Errorf("metadata %+v", m.Metadata)
 	}
 }

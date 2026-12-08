@@ -73,26 +73,43 @@ type Message struct {
 }
 
 // ItemMetadata is what a synthetic inbox item says about the background result it carries: the job it is the result
-// of, the state that job ended in (completed, cancelled, …), a shell's exit code when it has one, and the subagent
-// session whose result it is (source subagent).
+// of, the state that job ended in (completed, cancelled, …), the shell it ran and its exit code when it has one, and
+// the subagent session whose result it is (source subagent). An inbox frame and the message list carry the same.
 type ItemMetadata struct {
 	Source  string   `json:"source"`
 	JobID   string   `json:"jobID"`
 	State   string   `json:"state"`
-	Exit    *float64 `json:"exit"`
+	ShellID string   `json:"shellID"`
 	ChildID string   `json:"childID"`
+	Exit    *float64 `json:"-"`
+	// ExitUnreadable: there is an exit, but it is no code. Not the same as none, which is a success.
+	ExitUnreadable bool `json:"-"`
+}
+
+// UnmarshalJSON never fails: one odd item must not cost the frame or the page it is on. An item with a value of another
+// type than expected is empty as a whole, since half of it reads as something else (a shell's result without its job
+// is the owner's command). Only an odd exit leaves the rest: the job did end, and not as a success (jobEnded).
+func (m *ItemMetadata) UnmarshalJSON(b []byte) error {
+	type plain ItemMetadata // the fields without this method
+	*m = ItemMetadata{}
+	var p plain
+	if json.Unmarshal(b, &p) != nil {
+		return nil //nolint:nilerr // an odd item is empty, never a failed page (see above)
+	}
+	*m = ItemMetadata(p)
+	exit, ok := metadataExit(b)
+	m.Exit, m.ExitUnreadable = exit, !ok
+	return nil
 }
 
 // UnmarshalJSON reads an entry's time the way a part's is read: the time sits in a "time" object beside the fields
-// the row uses, so the decode lifts its completion onto the entry. A metadata value of another type than expected is
-// left out: one odd entry must not cost the whole page.
+// the row uses, so the decode lifts its completion onto the entry.
 func (m *Message) UnmarshalJSON(b []byte) error {
 	type plain Message // the fields without this method
 	*m = Message{}
 	v := struct {
 		*plain
-		Metadata json.RawMessage `json:"metadata"`
-		Time     struct {
+		Time struct {
 			Completed int64 `json:"completed"`
 		} `json:"time"`
 	}{plain: (*plain)(m)}
@@ -100,9 +117,6 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	m.Done = v.Time.Completed != 0
-	// The decode goes on past a value it cannot read, but leaves an odd exit as a pointer to zero: read that apart.
-	_ = json.Unmarshal(v.Metadata, &m.Metadata)
-	m.Metadata.Exit = metadataExit(v.Metadata)
 	return nil
 }
 
@@ -159,19 +173,19 @@ type ToolState struct {
 	ShellID      string          `json:"-"`
 	ErrorType    string          `json:"-"`
 	ErrorMessage string          `json:"-"`
+	// ExitUnreadable: the metadata may hold an exit, but not one that reads as a code (metadataExit).
+	ExitUnreadable bool `json:"-"`
 }
 
 // UnmarshalJSON reads a state's nested values: the exit code sits in "metadata" and a failure in "error", so the
-// decode lifts them onto the state. A metadata value of another type than expected is left out, as on the stream.
+// decode lifts them onto the state. Neither fails the decode when it is of another type than expected, as on the
+// stream.
 func (s *ToolState) UnmarshalJSON(b []byte) error {
 	type plain ToolState // the fields without this method
 	*s = ToolState{}
 	v := struct {
 		*plain
-		Error struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-		} `json:"error"`
+		Error frameError `json:"error"`
 	}{plain: (*plain)(s)}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
@@ -180,7 +194,8 @@ func (s *ToolState) UnmarshalJSON(b []byte) error {
 		ID string `json:"shellID"`
 	}
 	_ = json.Unmarshal(s.Metadata, &shell)
-	s.Exit, s.ShellID = metadataExit(s.Metadata), shell.ID
+	exit, ok := metadataExit(s.Metadata)
+	s.Exit, s.ExitUnreadable, s.ShellID = exit, !ok, shell.ID
 	s.ErrorType, s.ErrorMessage = v.Error.Type, v.Error.Message
 	return nil
 }

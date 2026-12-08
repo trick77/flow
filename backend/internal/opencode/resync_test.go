@@ -49,16 +49,85 @@ func TestResync_resultsAsLive(t *testing.T) {
 	}
 }
 
-// Metadata of an unexpected type, a call's or an entry's, is left out: the page decodes with everything beside it.
+// Caught up, a failed call's odd error and a completed call's unreadable exit end their rows as errors, as on the
+// stream, with the output the call has.
+func TestResync_unreadableIsError(t *testing.T) {
+	t.Parallel()
+	finished := func(state string) event.ToolFinished {
+		var m Message
+		if err := json.Unmarshal([]byte(`{"id":"msg_1","type":"assistant","content":[{"type":"tool","id":"c",`+
+			`"name":"shell","time":{"ran":1},"state":`+state+`}]}`), &m); err != nil {
+			t.Fatalf("%s: %v", state, err)
+		}
+		drafts, _ := (&turn{}).resync([]Message{m})
+		if !slices.Equal(kinds(drafts), []event.EventKind{event.KindToolStarted, event.KindToolFinished}) {
+			t.Fatalf("%s: drafts %v", state, kinds(drafts))
+		}
+		var tf event.ToolFinished
+		if err := json.Unmarshal(drafts[1].Data, &tf); err != nil {
+			t.Fatal(err)
+		}
+		return tf
+	}
+	for errJSON, want := range oddErrors {
+		if tf := finished(`{"status":"error","error":` + errJSON + `}`); tf.Status != event.ToolStatusError ||
+			tf.Output != want {
+			t.Errorf("%s: finish %+v, want an error %q", errJSON, tf, want)
+		}
+	}
+	for _, metadata := range []string{`{"exit":"0"}`, `{"exit":{}}`, `{"exit":0.5}`, `"odd"`} {
+		tf := finished(`{"status":"completed","content":[{"type":"text","text":"out"}],"metadata":` + metadata + `}`)
+		if tf.Status != event.ToolStatusError || tf.Result != nil || tf.Output != "out" {
+			t.Errorf("%s: finish %+v, want an error without a code", metadata, tf)
+		}
+	}
+}
+
+// An item whose metadata reads only in part is acted on by none of it: neither the owner's command, nor a job's or a
+// stopped subagent's result, in the record and on the stream.
+func TestItemMetadata_partlyUnreadable(t *testing.T) {
+	t.Parallel()
+	for _, metadata := range []string{
+		`{"source":"shell","jobID":7}`,
+		`{"source":"shell","jobID":"job_1","state":[]}`,
+		`{"source":7,"jobID":"job_1","state":"cancelled"}`,
+		`{"jobID":"job_1","state":"cancelled","childID":{}}`,
+		`{"jobID":7,"state":"cancelled","childID":"ses_child"}`,
+		`{"source":"shell","shellID":7}`,
+		`"odd"`,
+	} {
+		var m Message
+		if err := json.Unmarshal([]byte(`{"id":"msg_1","type":"synthetic","metadata":`+metadata+`}`), &m); err != nil {
+			t.Fatal(err)
+		}
+		r := &run{reported: map[string]bool{"job_1": true}, cancelledJobs: map[string]bool{"job_1": true},
+			stoppedChildren: map[string]bool{"ses_child": true}}
+		_, ended := r.jobEnded(m.Metadata)
+		if runTrigger([]Message{m}) != 0 || ended || r.mutedTrigger(m) {
+			t.Errorf("%s: the record's entry was acted on: %+v", metadata, m.Metadata)
+		}
+		r.inboxFrame(envOf(t, "session.inbox.enqueued",
+			`{"inboxID":"msg_1","item":{"type":"synthetic","payload":{"metadata":`+metadata+`}}}`))
+		if len(r.shellItems)+len(r.childItems)+len(r.muted) != 0 || !r.reported["job_1"] {
+			t.Errorf("%s: the frame's item was acted on", metadata)
+		}
+	}
+}
+
+// Metadata of an unexpected type, a call's or an entry's, never costs the page: it decodes with everything beside it.
 func TestMessage_oddMetadata(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ metadata, shell, job string }{
-		{`{"exit":"1","shellID":"sh_1","jobID":"job_1"}`, "sh_1", "job_1"},
-		{`{"exit":{},"shellID":7,"jobID":"job_1"}`, "", "job_1"},
-		{`{"exit":null,"shellID":"sh_1","jobID":[]}`, "sh_1", ""},
-		{`"odd"`, "", ""},
-		{`[1]`, "", ""},
-		{`null`, "", ""},
+	for _, c := range []struct {
+		metadata, shell string
+		item            ItemMetadata
+	}{
+		{`{"exit":"1","shellID":"sh_1","jobID":"job_1"}`, "sh_1",
+			ItemMetadata{JobID: "job_1", ShellID: "sh_1", ExitUnreadable: true}},
+		{`{"exit":{},"shellID":7,"jobID":"job_1"}`, "", ItemMetadata{}},
+		{`{"exit":null,"shellID":"sh_1","jobID":[]}`, "sh_1", ItemMetadata{}},
+		{`"odd"`, "", ItemMetadata{}},
+		{`[1]`, "", ItemMetadata{}},
+		{`null`, "", ItemMetadata{}},
 	} {
 		var page messagePage
 		if err := json.Unmarshal([]byte(`{"data":[`+
@@ -69,7 +138,7 @@ func TestMessage_oddMetadata(t *testing.T) {
 			continue
 		}
 		item, call := page.Data[0], page.Data[1]
-		if item.ID != "msg_2" || item.Metadata != (ItemMetadata{JobID: c.job}) {
+		if item.ID != "msg_2" || item.Metadata != c.item {
 			t.Errorf("%s: entry %+v", c.metadata, item)
 		}
 		st := call.Parts[0].State

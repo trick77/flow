@@ -202,7 +202,7 @@ func (t *turn) resyncTool(p Part) []event.EventDraft {
 		return drafts
 	}
 	text, exit := p.State.ErrorMessage, (*float64)(nil)
-	if status == event.ToolStatusOk {
+	if p.State.Status == "completed" {
 		text, exit = outputText(p.State.Content), p.State.Exit
 	}
 	drafts = append(drafts, t.finishedDraft(p.ID, tool, status, exit, factsOf(tool.name, p.State.Metadata), text,
@@ -220,6 +220,9 @@ func finalStatus(st *ToolState) (event.ToolStatus, bool) {
 	}
 	switch st.Status {
 	case "completed":
+		if st.ExitUnreadable {
+			return event.ToolStatusError, true
+		}
 		return event.ToolStatusOk, true
 	case "error":
 		switch {

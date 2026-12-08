@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 
 	"github.com/trick77/flow/internal/adapterkit"
@@ -119,14 +120,25 @@ func outputText(content json.RawMessage) string {
 	return strings.Join(out, "\n")
 }
 
-// metadataExit is the exit code in a finished call's metadata; nil when there is none or it is no number.
-func metadataExit(metadata json.RawMessage) *float64 {
-	var m map[string]json.RawMessage
-	var exit *float64
-	if json.Unmarshal(metadata, &m) != nil || json.Unmarshal(m["exit"], &exit) != nil {
-		return nil
+// metadataExit is the exit code in a call's or an item's metadata, nil when there is none. False when the metadata is
+// no object or its exit no whole number: whether the command succeeded is unknown then, and must not read as a success.
+func metadataExit(metadata json.RawMessage) (*float64, bool) {
+	if len(metadata) == 0 {
+		return nil, true
 	}
-	return exit
+	var m map[string]json.RawMessage
+	if json.Unmarshal(metadata, &m) != nil {
+		return nil, false
+	}
+	raw, ok := m["exit"]
+	if !ok {
+		return nil, true
+	}
+	var exit *float64
+	if json.Unmarshal(raw, &exit) != nil || (exit != nil && *exit != math.Trunc(*exit)) {
+		return nil, false
+	}
+	return exit, true
 }
 
 // resultFacts are the counts a call that ended ok puts on its row, under their names in event.ToolResult. Pointers,
@@ -138,11 +150,18 @@ type resultFacts struct {
 }
 
 // factsOf reads a call's counts out of its metadata: an edit's lines, summed over its files, and a search's matches.
-// Nil when the tool has none or the metadata does not read as expected: a missing or odd count is never guessed.
+// Nil when the tool has none or the metadata does not read as expected: a missing or odd count is never guessed. Nor is
+// a truncated one: it is only the number of results listed (opencode serve 2.4.5: 100 for 200 matches and for 2000).
 func factsOf(name string, metadata json.RawMessage) *resultFacts {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(metadata, &m) != nil {
 		return nil
+	}
+	if raw, ok := m["truncated"]; ok {
+		var truncated bool
+		if json.Unmarshal(raw, &truncated) != nil || truncated {
+			return nil
+		}
 	}
 	if toolKind(name) == event.ToolKindEdit {
 		var files []struct {

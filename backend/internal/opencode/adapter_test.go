@@ -7860,6 +7860,39 @@ func TestJobReportsEndStates(t *testing.T) {
 	}
 }
 
+// A job whose exit cannot be read ended, but not as a success: its result says failed, on the stream and in the record.
+func TestJobReportsUnreadableExit(t *testing.T) {
+	t.Parallel()
+	for _, record := range []bool{false, true} {
+		t.Run(fmt.Sprintf("record %v", record), func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			r := jobShellRig(t, f)
+			if record {
+				list := readMessages(t, backgroundShellMessages)[1:] // the run still going, as in the test above
+				for _, m := range list {
+					if m["type"] == "synthetic" {
+						m["metadata"].(map[string]any)["exit"] = "0"
+					}
+				}
+				f.mu.Lock()
+				f.messageList = list
+				f.active = true
+				f.mu.Unlock()
+				f.closeStreams()
+			} else {
+				f.push(jsonFrame("session.inbox.enqueued", map[string]any{"inboxID": "msg_result", "sessionID": f.sid,
+					"item": map[string]any{"type": "synthetic", "payload": map[string]any{"text": "done",
+						"metadata": map[string]any{"source": "shell", "jobID": shellJob, "state": "completed",
+							"exit": "0"}}}}))
+			}
+			if e := r.waitJobReports(event.KindTaskEnded, 1)[0]; e.raw["id"] != shellJob || e.raw["status"] != "failed" {
+				t.Errorf("task.ended %+v, want failed", e.raw)
+			}
+		})
+	}
+}
+
 // selfStopRig: m1's post gets no answer and cannot be taken back, so it ends as not started; the server then runs m1
 // by itself, the adapter stops that run at m1's delivery, and m2 crosses the run while it winds down. It returns once
 // m2 is posted.
