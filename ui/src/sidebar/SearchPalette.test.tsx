@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Project, SessionSummary } from "../api/types.gen";
 import { formatDateTime, formatNumber } from "../i18n/format";
+import { resources } from "../i18n/resources";
 import { json, routeFetch } from "../test/routeFetch";
 import { SearchPalette } from "./SearchPalette";
 import { Sidebar } from "./Sidebar";
@@ -117,8 +118,9 @@ describe("SearchPalette", () => {
     const [lead, worker, chief] = options();
     expect(chief.querySelector(".prov-or")).toHaveTextContent(/^CC/);
     expect(within(lead).getByText("OR")).toHaveAttribute("aria-hidden", "true");
-    expect(within(lead).getByTitle("Orchestrated")).toHaveClass("prov-or");
-    expect(lead).toHaveAccessibleName(expect.stringContaining("Orchestrated"));
+    const mixed = resources.en.common.agentOrchestrated;
+    expect(lead.querySelector(".prov-or")).toHaveAttribute("title", mixed);
+    expect(lead).toHaveAccessibleName(expect.stringContaining(mixed));
     expect(within(lead).queryByText("CC")).toBeNull();
     expect(within(worker).getByText("CC")).toBeInTheDocument();
     expect(within(worker).getByTitle("Claude Code")).toHaveClass("prov-cc");

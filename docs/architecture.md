@@ -181,7 +181,7 @@ against targeted escapes.
   `implementer` on `claude-opus-5-5` at `medium` (one brief per call, no further subagents).
   `orchestrated-opencode`: no such subagent; the sessions the orchestrator starts implement, on OpenCode's default
   model at that model's default effort, in its worktrees (see 6, "Implementer sessions"); available only with that model's provider key. The UI labels
-  `orchestrated` "Orchestrated · Claude" and `orchestrated-opencode` "Orchestrated": stored default models name the
+  `orchestrated` "Orchestrated · Claude only" and `orchestrated-opencode` "Orchestrated · Mixed": stored default models name the
   id `orchestrated` and must keep their mode.
   Path: the row's role → `SessionSpec.role`, `composition` and `agents` (name, model, effort per subagent), sent on
   every start, so flowd takes none of them from its stored spec; an older flowd ignores what it does not know, at

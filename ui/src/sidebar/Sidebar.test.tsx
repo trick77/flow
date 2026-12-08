@@ -266,8 +266,9 @@ describe("Sidebar", () => {
     expect(within(kid).getByTitle("OpenCode")).toHaveClass("prov-oc");
     const lead = screen.getByRole("button", { name: /Lead/ });
     expect(within(lead).getByText("OR")).toHaveAttribute("aria-hidden", "true");
-    expect(within(lead).getByTitle("Orchestrated")).toHaveClass("prov-or");
-    expect(lead).toHaveAccessibleName(expect.stringContaining("Orchestrated"));
+    const mixed = resources.en.common.agentOrchestrated;
+    expect(lead.querySelector(".prov-or")).toHaveAttribute("title", mixed);
+    expect(lead).toHaveAccessibleName(expect.stringContaining(mixed));
     expect(within(lead).queryByText("CC")).toBeNull();
     const worker = screen.getByRole("button", { name: /Worker/ });
     expect(within(worker).getByText("CC")).toBeInTheDocument();
