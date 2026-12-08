@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -422,9 +423,14 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteJSON(w, http.StatusAccepted, apitypes.MessageAccepted{MessageID: in.ClientID, Queued: false})
 		return
 	}
-	whenBusy := event.WhenBusyQueue
-	if in.Interrupt {
-		whenBusy = event.WhenBusyInterrupt
+	whenBusy, ok := messageWhenBusy(in)
+	if !ok {
+		httpapi.WriteError(w, apitypes.Invalid("whenBusy"))
+		return
+	}
+	// Only Claude Code takes a message into a running turn (ProviderCapabilities.Steer), and only text.
+	if whenBusy == event.WhenBusySteer && (se.Provider != string(apitypes.ProviderClaude) || len(in.Attachments) > 0) {
+		whenBusy = event.WhenBusyQueue
 	}
 	// flowd commits the uploaded attachments the command names before the host sees it, and refuses one never
 	// uploaded (invalid_request).
@@ -435,8 +441,21 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	// The host says whether it queued the message: the mirrored status read before sending can be stale.
-	httpapi.WriteJSON(w, http.StatusAccepted, apitypes.MessageAccepted{MessageID: in.ClientID, Queued: res.Queued})
+	// The host says what it did with the message: the mirrored status read before sending can be stale.
+	httpapi.WriteJSON(w, http.StatusAccepted, apitypes.MessageAccepted{MessageID: in.ClientID, Queued: res.Queued,
+		Steered: res.Steered})
+}
+
+// messageWhenBusy is what a message asks for while a turn runs: interrupt is whenBusy interrupt, neither is queue. ok
+// false: an unknown value, or the two contradict each other.
+func messageWhenBusy(in apitypes.MessageCreate) (b event.WhenBusy, ok bool) {
+	switch {
+	case in.Interrupt:
+		return event.WhenBusyInterrupt, in.WhenBusy == "" || in.WhenBusy == apitypes.WhenBusyInterrupt
+	case in.WhenBusy == "":
+		return event.WhenBusyQueue, true
+	}
+	return event.WhenBusy(in.WhenBusy), slices.Contains(apitypes.WhenBusyValues, in.WhenBusy)
 }
 
 // InterruptTurn implements httpapi.Timeline. Nothing runs in a stopped sandbox: there the interrupt is a no-op,

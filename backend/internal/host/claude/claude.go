@@ -159,6 +159,8 @@ type run struct {
 	provider bool
 	// sent is the turn's message.send.
 	sent event.Command
+	// steered are the message.sends handed into the turn (whenBusy steer) whose fate the sidecar has not told yet.
+	steered []event.Command
 	// tasks is the table of Claude Code's tasks, fed from the task messages the sidecar passes through: a sidecar
 	// process that dies takes its tasks along and reports none of their ends, so ended does.
 	tasks adapterkit.Tasks
@@ -505,7 +507,20 @@ func (r *run) command(c event.Command) {
 		// The adapter runs it itself; the sidecar never hears of it.
 		r.shell(c)
 		return
+	case event.CmdMessageRemove:
+		// Only a steered message is still the sidecar's to take back; any other is the host's own.
+		var p event.MessageRemove
+		if json.Unmarshal(c.Data, &p) != nil || r.steeredAt(p.MessageID) < 0 {
+			return
+		}
 	case event.CmdMessageSend:
+		var m event.MessageSend
+		_ = json.Unmarshal(c.Data, &m)
+		if m.WhenBusy == event.WhenBusySteer {
+			r.steer(c, m.MessageID)
+			return
+		}
+		r.settleSteered(m.MessageID)
 		if r.p == nil {
 			p, err := r.a.spawn()
 			if err != nil {
@@ -557,6 +572,50 @@ func (r *run) command(c event.Command) {
 	}
 }
 
+// steer hands a message into the open turn. The turn may have ended, or Claude Code begun one by itself, while the
+// message was on its way: the sidecar would run it there without a word to the host, so it goes back instead.
+func (r *run) steer(c event.Command, messageID string) {
+	if r.p == nil || !r.turn || r.provider {
+		r.handBack(messageID)
+		return
+	}
+	r.steered = append(r.steered, c)
+	r.p.write(c)
+}
+
+// steeredMessage is the payload of a draft about a steered message, all it carries.
+type steeredMessage struct {
+	MessageID string `json:"messageId"`
+}
+
+// messageIDOf is the messageId of a command's or draft's data.
+func messageIDOf(data json.RawMessage) string {
+	var m steeredMessage
+	_ = json.Unmarshal(data, &m)
+	return m.MessageID
+}
+
+// handBack tells the host a steered message went unread.
+func (r *run) handBack(messageID string) {
+	r.send(adapterkit.Draft(event.KindMessageQueued, steeredMessage{MessageID: messageID}))
+}
+
+// steeredAt is the index of a message in r.steered, -1 without.
+func (r *run) steeredAt(messageID string) int {
+	return slices.IndexFunc(r.steered, func(c event.Command) bool { return messageIDOf(c.Data) == messageID })
+}
+
+// settleSteered forgets a steered message whose fate is known and returns its message.send.
+func (r *run) settleSteered(messageID string) (c event.Command, ok bool) {
+	i := r.steeredAt(messageID)
+	if i < 0 {
+		return c, false
+	}
+	c = r.steered[i]
+	r.steered = slices.Delete(r.steered, i, i+1)
+	return c, true
+}
+
 func (r *run) draft(d event.EventDraft) {
 	if d.Kind == event.KindNotice && d.Cmd == r.p.startID {
 		// The sidecar refused its start line: it would never run a turn. Stop it; the turn fails as an exit.
@@ -570,10 +629,14 @@ func (r *run) draft(d event.EventDraft) {
 
 func (r *run) forward(d event.EventDraft) {
 	switch d.Kind {
+	case event.KindMessageUser, event.KindMessageQueued:
+		r.settleSteered(messageIDOf(d.Data))
 	case event.KindTurnStarted:
 		// The sidecar announces a turn Claude Code began by itself; with a turn open the host drops the
-		// announcement, and so does this state.
-		if !r.turn {
+		// announcement, and so does this state. One begun for a steered message is the owner's turn like any other.
+		if c, ok := r.settleSteered(messageIDOf(d.Data)); ok && !r.turn {
+			r.turn, r.interrupted, r.provider, r.sent = true, false, false, c
+		} else if !r.turn {
 			r.turn, r.interrupted, r.provider = true, false, true
 		}
 	case event.KindTurnEnded:
@@ -655,6 +718,11 @@ func (r *run) ended() {
 	// those ends passed above; the rest get theirs here. Before the turn's end, so they land inside a turn still
 	// open, as the sidecar's own do.
 	r.endTasks()
+	// So did the steered messages the agent had not read: they are the host's to send again.
+	for _, c := range r.steered {
+		r.handBack(messageIDOf(c.Data))
+	}
+	r.steered = nil
 	if !r.turn {
 		return
 	}

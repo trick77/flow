@@ -2868,6 +2868,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 	// status follows the mirrored status events (se is read once per pass).
 	status := se.Status
 	mode := se.Mode // likewise
+	turnOpen := se.TurnStartedAt != nil
 	// An orchestrator in plan has no implementer at work (its reviewers go on): looked at when the pass starts (a stop an earlier pass or
 	// Flow did not get to) and on each change to plan. Beside the mirror: it waits for the children lock, which a create
 	// holds across a sandbox start.
@@ -2919,14 +2920,14 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			}
 		case event.KindMessageUser:
 			// Logged right before its turn.started, which publishes the row. A started session's report is no task: the
-			// one before it stands.
-			if p, err := e.Payload(); err == nil {
+			// one before it stands. Nor is a message of a turn already open: it was steered into it.
+			if p, err := e.Payload(); err == nil && (!turnOpen || e.Turn == "") {
 				if um := p.(*event.UserMessage); um.Origin != event.MessageOriginChildReport {
 					m.TurnPrompt, m.SetTurnPrompt = turnPrompt(um.Text), true
 				}
 			}
 		case event.KindTurnStarted:
-			m.TurnStarted, publish = true, true
+			m.TurnStarted, publish, turnOpen = true, true, true
 			// A turn the provider started (a schedule, a background task's end) answers no message.
 			if p, err := e.Payload(); err == nil && p.(*event.TurnStarted).Origin == event.TurnOriginProvider {
 				m.TurnPrompt, m.SetTurnPrompt = "", true
@@ -2938,7 +2939,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			ns.dropDone()   // the next queued turn: the session is not finished
 			ns.stopRename() // nor is its branch free to rename
 		case event.KindTurnEnded:
-			m.TurnEnded, m.Unseen, publish = true, true, true
+			m.TurnEnded, m.Unseen, publish, turnOpen = true, true, true, false
 			// The turn's text is still there: note clears it only at the done or failed status after this event.
 			m.LastText, m.SetLastText = s.turnText(ctx, api, se.ID, ns, e.Seq)
 			if p, err := e.Payload(); err == nil {

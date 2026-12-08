@@ -1525,6 +1525,33 @@ func TestMirror_turnPrompt(t *testing.T) {
 	}
 }
 
+// A message steered into the open turn is not the turn's task, in the pass that saw the turn start and in a later one
+// (Flow restarted meanwhile). The next turn's message is.
+func TestMirror_turnPromptSteered(t *testing.T) {
+	r, _, _ := noteRig(t)
+	mirror := func(evs ...event.Event) string {
+		t.Helper()
+		r.svc.mirror(t.Context(), scripted{API: r.sb.api, evs: evs}, row(t, r, "s1"), map[string]bool{},
+			map[string]toolInfo{})
+		return row(t, r, "s1").TurnPrompt
+	}
+	in := func(turn string, e event.Event) event.Event { e.Turn = turn; return e }
+	user := func(seq int64, turn, s string) event.Event {
+		return in(turn, ev(t, seq, 0, event.KindMessageUser, event.UserMessage{MessageID: s, Text: s,
+			Origin: event.MessageOriginUser}))
+	}
+	if got := mirror(user(1, "t-1", "task"), in("t-1", turnStarted(t, 2)), user(3, "t-1", "by the way")); got != "task" {
+		t.Errorf("steered: %q", got)
+	}
+	if got := mirror(user(4, "t-1", "one more")); got != "task" {
+		t.Errorf("steered, a later pass: %q", got)
+	}
+	if got := mirror(in("t-1", turnEnded(t, 5, event.TurnOutcomeCompleted)), user(6, "t-2", "next"),
+		in("t-2", turnStarted(t, 7))); got != "next" {
+		t.Errorf("the next turn: %q", got)
+	}
+}
+
 func TestTurnPrompt(t *testing.T) {
 	a := strings.Repeat("a", turnPromptMax-1)
 	for _, c := range []struct{ in, want string }{

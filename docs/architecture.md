@@ -325,8 +325,9 @@ against targeted escapes.
   is taken (stderr to its end, bounded), then the adapter logs `notice {message_may_not_have_run, messageId}` and ends
   the turn `error` / `adapter_exited` (`interrupted` when an interrupt was pending); the host expires the open
   request, and the next message starts a new sidecar that resumes. The message is never sent again by itself (owner
-  decision: it may have started work, and running it twice can repeat commands); the owner re-sends. Exit between
-  turns: restarted on the next message. Start failure: the turn ends `error` / `adapter`. A sidecar refusing its start
+  decision: it may have started work, and running it twice can repeat commands); the owner re-sends. A message
+  steered into the turn and not reported read goes back to the host's queue and runs next: a new sidecar does not
+  inherit Claude Code's queue. Exit between turns: restarted on the next message. Start failure: the turn ends `error` / `adapter`. A sidecar refusing its start
   line is killed. Host stop: `host.shutdown` (the host's own, or an immediate one), stdin closed, 40 s (past the
   sidecar's 30 s interrupt grace, so Claude Code closes in order), SIGTERM, 5 s, SIGKILL to the process group: at
   most 45 s (`claude.StopLimit`) for a sidecar that holds nothing open, below systemd's 90 s stop timeout; a process
@@ -486,8 +487,8 @@ against targeted escapes.
   then `permission.resolved {allow_always, remembered}`, the agent allowed, the session never waits. In memory only,
   rebuilt from the log on start (the owner's resolutions, not the remembered ones), gone with the session. A rule the
   provider offers stays the provider's (the SDK's session rule, unchanged).
-- **Command results** say whether a `message.send` was queued (`CommandResult.queued`, from the host): the browser's
-  `MessageAccepted.queued` is that, not the mirrored status.
+- **Command results** say whether a `message.send` was queued (`CommandResult.queued`, from the host) and whether it
+  was handed into the running turn (`steered`): the browser's `MessageAccepted` is that, not the mirrored status.
 - **flowd → Flow requests** ride the control stream. They come in on `flowd.sock` (op `control`, one JSON line in,
   one `ControlReply` line out, a connection per call) from `flowd mcp`; flowd checks the caller's token against
   `BACKEND_MCP_TOKEN` in the session's env file (the record survives a flowd restart), queues the request in memory
@@ -839,7 +840,8 @@ against targeted escapes.
   covering a background subagent while the session's own run is not going, and is dropped silently otherwise; the
   UI approximates that as "no turn open, or the open turn is the agent's own" and releases a taken stop after a
   while so a dropped one can be tried again), `autoAsks` (auto still asks before risky
-  commands), `planApproval` (a plan turn ends in a plan the owner approves or rejects). The UI reads them for the
+  commands), `planApproval` (a plan turn ends in a plan the owner approves or rejects), `steer` (a message can be
+  handed into a running turn). The UI reads them for the
   task stop and the mode hints; where a capability exists, it decides, not the provider name. A harness limit is
   declared there, not emulated.
 

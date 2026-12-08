@@ -49,8 +49,10 @@ type Response struct {
 	Hello     *Hello `json:"hello,omitempty"`
 	Duplicate bool   `json:"duplicate,omitempty"`
 	// Queued: the command was a message.send that waits in the queue behind the running turn.
-	Queued bool        `json:"queued,omitempty"`
-	Task   *TaskOutput `json:"task,omitempty"`
+	Queued bool `json:"queued,omitempty"`
+	// Steered: the command was a message.send handed into the running turn; the agent has not read it yet.
+	Steered bool        `json:"steered,omitempty"`
+	Task    *TaskOutput `json:"task,omitempty"`
 }
 
 // TaskRead names a read of a background task's output: at most Limit bytes from Offset; a negative Offset is the

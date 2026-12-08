@@ -1603,7 +1603,8 @@ func (s *Supervisor) relayCommand(ctx context.Context, c event.Command) (res flo
 	}
 	switch resp.Error {
 	case "":
-		return flowdproto.CommandResult{ID: c.ID, Duplicate: resp.Duplicate, Queued: resp.Queued}, false, nil
+		return flowdproto.CommandResult{ID: c.ID, Duplicate: resp.Duplicate, Queued: resp.Queued,
+			Steered: resp.Steered}, false, nil
 	case hostproto.CodeNotPending:
 		return flowdproto.CommandResult{}, true, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, c.ID)
 	case hostproto.CodeShutdown:

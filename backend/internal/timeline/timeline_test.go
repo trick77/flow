@@ -589,6 +589,79 @@ func TestSendMessage_queuedComesFromTheHost(t *testing.T) {
 	}
 }
 
+// whenBusy goes to the host as asked, interrupt being the older way to ask for one of its values; steer only where the
+// agent takes it. steered in the answer is the host's word.
+func TestSendMessage_whenBusy(t *testing.T) {
+	r := newRig(t)
+	// The fake's turn stays open at a request; one without an id is none the owner could answer, so the turn runs on.
+	r.fake.Script = func(string) []event.EventDraft {
+		return []event.EventDraft{{Kind: event.KindPermissionRequested, Data: json.RawMessage(`{}`)}}
+	}
+	post := func(id, body string) (int, apitypes.MessageAccepted) {
+		t.Helper()
+		resp, err := http.Post(r.srv.URL+"/s/"+id+"/messages", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var a apitypes.MessageAccepted
+		_ = json.NewDecoder(resp.Body).Decode(&a)
+		return resp.StatusCode, a
+	}
+	sent := func() event.WhenBusy {
+		t.Helper()
+		var m event.MessageSend
+		if c := r.fake.last(); c.Kind != event.CmdMessageSend || json.Unmarshal(c.Data, &m) != nil {
+			t.Fatalf("command %s %s", c.Kind, c.Data)
+		}
+		return m.WhenBusy
+	}
+	if c, a := post(r.id, `{"clientId":"m1","text":"go"}`); c != http.StatusAccepted || a.Steered {
+		t.Fatalf("first message: %d %+v", c, a)
+	}
+	for range 2 { // the second is a retry
+		if c, a := post(r.id, `{"clientId":"m2","text":"x","whenBusy":"steer"}`); c != http.StatusAccepted || !a.Queued || !a.Steered {
+			t.Errorf("steered: %d %+v", c, a)
+		}
+	}
+	if b := sent(); b != event.WhenBusySteer {
+		t.Errorf("steer sent as %q", b)
+	}
+	for i, tc := range []struct {
+		fields string
+		want   event.WhenBusy // "": refused
+	}{
+		{``, event.WhenBusyQueue},
+		{`,"whenBusy":"queue"`, event.WhenBusyQueue},
+		{`,"interrupt":true`, event.WhenBusyInterrupt},
+		{`,"whenBusy":"interrupt"`, event.WhenBusyInterrupt},
+		{`,"interrupt":true,"whenBusy":"interrupt"`, event.WhenBusyInterrupt},
+		{`,"interrupt":true,"whenBusy":"steer"`, ""},
+		{`,"interrupt":true,"whenBusy":"queue"`, ""},
+		{`,"whenBusy":"later"`, ""},
+		{`,"whenBusy":"steer","attachments":[{"id":"a1","name":"a.png","mediaType":"image/png","size":1}]`, event.WhenBusyQueue},
+	} {
+		c, a := post(r.id, `{"clientId":"w`+strconv.Itoa(i)+`","text":"x"`+tc.fields+`}`)
+		switch {
+		case tc.want == "":
+			if c != http.StatusBadRequest {
+				t.Errorf("%s: %d", tc.fields, c)
+			}
+		case sent() != tc.want || a.Steered:
+			t.Errorf("%s: %d, sent %q, answer %+v", tc.fields, c, sent(), a)
+		}
+	}
+	s, err := r.api.Sessions.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
+		Provider: "opencode", Model: "deepseek/deepseek-flash", Mode: "auto", Title: "oc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(s.Summary.ID, `{"clientId":"o1","text":"go"}`)
+	if _, a := post(s.Summary.ID, `{"clientId":"o2","text":"x","whenBusy":"steer"}`); !a.Queued || a.Steered || sent() != event.WhenBusyQueue {
+		t.Errorf("opencode: %+v, sent %q", a, sent())
+	}
+}
+
 func TestAppEvents(t *testing.T) {
 	r := newRig(t)
 	ctx, cancel := context.WithTimeout(t.Context(), waittest.HangGuard)
