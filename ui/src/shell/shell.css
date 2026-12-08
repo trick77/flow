@@ -14,14 +14,14 @@
   transition:
     background-color 0.12s,
     color 0.12s,
-    transform var(--dur-fast);
+    filter var(--dur-fast);
 }
 .icon-btn:not(:disabled):hover {
   background: var(--color-raised);
   color: var(--color-ink);
 }
 .icon-btn:not(:disabled):active {
-  transform: scale(0.97);
+  filter: brightness(0.9);
 }
 /* unavailable, not busy: a busy one (aria-busy) keeps its look */
 .icon-btn:disabled:not([aria-busy="true"]) {
@@ -329,7 +329,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .recap-pop:not(.inline) {
-    animation: pop-in var(--dur-fast) var(--ease-out);
+    animation: pop-in var(--dur-fast) var(--ease-settle);
   }
 }
 .recap-pop.inline {

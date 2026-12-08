@@ -77,7 +77,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .imgv-scrim {
-    animation: scrim-in var(--dur-fast) var(--ease-out);
+    animation: scrim-in var(--dur-fast) var(--ease-settle);
   }
 }
 .imgv {

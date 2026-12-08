@@ -173,10 +173,10 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .pvr-scrim {
-    animation: scrim-in var(--dur-fast) var(--ease-out);
+    animation: scrim-in var(--dur-fast) var(--ease-settle);
   }
   .pvr {
-    animation: dialog-in var(--dur-fast) var(--ease-out);
+    animation: dialog-in var(--dur-fast) var(--ease-settle);
   }
 }
 .pvr {

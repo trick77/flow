@@ -370,10 +370,10 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .rn-scrim {
-    animation: scrim-in var(--dur-fast) var(--ease-out);
+    animation: scrim-in var(--dur-fast) var(--ease-settle);
   }
   .rn-dialog {
-    animation: dialog-in var(--dur-fast) var(--ease-out);
+    animation: dialog-in var(--dur-fast) var(--ease-settle);
   }
 }
 .rn-title {
@@ -700,7 +700,7 @@ button.sb-prow:hover {
 }
 @media (prefers-reduced-motion: no-preference) {
   .scrim {
-    animation: scrim-in var(--dur-fast) var(--ease-out);
+    animation: scrim-in var(--dur-fast) var(--ease-settle);
   }
 }
 
@@ -796,10 +796,10 @@ button.sb-prow:hover {
 }
 @media (prefers-reduced-motion: no-preference) {
   .pal-scrim {
-    animation: scrim-in var(--dur-fast) var(--ease-out);
+    animation: scrim-in var(--dur-fast) var(--ease-settle);
   }
   .pal {
-    animation: dialog-in var(--dur-fast) var(--ease-out);
+    animation: dialog-in var(--dur-fast) var(--ease-settle);
   }
 }
 .pal-in {

@@ -526,7 +526,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .rpk-pop {
-    animation: pop-in var(--dur-fast) var(--ease-out);
+    animation: pop-in var(--dur-fast) var(--ease-settle);
   }
 }
 .rpk-search {

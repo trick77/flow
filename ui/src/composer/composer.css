@@ -276,7 +276,7 @@ button.picker:disabled:hover .prov-cc {
 }
 @media (prefers-reduced-motion: no-preference) {
   .pop {
-    animation: pop-in var(--dur-fast) var(--ease-out);
+    animation: pop-in var(--dur-fast) var(--ease-settle);
   }
   /* A picker measures its open menu with getBoundingClientRect to scroll
      the checked or active option into view (revealIn): a scaled menu would
@@ -986,7 +986,7 @@ button.picker:disabled:hover .prov-cc {
 }
 @media (prefers-reduced-motion: no-preference) {
   .bg-pop {
-    animation: pop-in var(--dur-fast) var(--ease-out);
+    animation: pop-in var(--dur-fast) var(--ease-settle);
   }
 }
 .bg-pop.wide {
