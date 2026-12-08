@@ -165,8 +165,8 @@ func peerLine(c flowdproto.ChildInfo) string {
 	return infoLine(c) + " project=" + strconv.Quote(c.Project)
 }
 
-// oneLine is text with its line breaks as spaces.
-func oneLine(text string) string { return strings.ReplaceAll(text, "\n", " ") }
+// oneLine is text on one line, each run of white space a space.
+func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 // listEntry is peerLine followed by a line on what the session works on, when told: its recap when no
 // turn is open, else its task; the other one when that is missing.
