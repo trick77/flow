@@ -212,7 +212,7 @@ func TestTurn_permissionBlocksUntilTheReply(t *testing.T) {
 		t.Fatalf("the turn went on without a reply: %v", kinds(evs))
 	}
 	evs = evs[:len(evs)-1]
-	if r.h.Hello(1).Status != event.SessionStatusApproval || !r.h.Hello(1).Busy {
+	if h := r.h.Hello(1); h.Status != event.SessionStatusApproval || !h.Busy || !h.PeerMessages {
 		t.Errorf("hello = %+v", r.h.Hello(1))
 	}
 	var req event.PermissionRequested

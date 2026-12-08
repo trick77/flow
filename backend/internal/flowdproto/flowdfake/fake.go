@@ -356,6 +356,9 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 		f.append(h, event.KindSessionResumed, "", event.SessionResumed{Reason: reason, ProviderSessionID: s.ID})
 	}
 	h.state.Unit = flowdproto.UnitActive
+	if started {
+		h.state.PeerMessages = true
+	}
 	h.released = false // the start claims the session directory again
 	f.notify()
 	st := h.state
@@ -380,6 +383,14 @@ func (f *Fake) Session(_ context.Context, id string) (flowdproto.SessionState, e
 		return flowdproto.SessionState{}, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
 	}
 	return h.state, nil
+}
+
+// SetPeerMessages sets whether a running session's host takes messages of other sessions (false: one of an earlier
+// build); its next start sets true again.
+func (f *Fake) SetPeerMessages(id string, v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions[id].state.PeerMessages = v
 }
 
 // Seed puts a stopped session with the log events as it is (gaps and all) and lastSeq as Session reports it, for a
@@ -415,7 +426,7 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	if h.turn != "" {
 		f.endTurn(h, event.TurnOutcomeLost, "")
 	}
-	h.state.Unit = flowdproto.UnitInactive
+	h.state.Unit, h.state.PeerMessages = flowdproto.UnitInactive, false
 	f.dropSecrets(id)
 	f.pruneAttachments(id)
 	if remove {

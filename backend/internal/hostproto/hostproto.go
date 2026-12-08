@@ -97,6 +97,8 @@ type Hello struct {
 	Status  event.SessionStatus `json:"status"`
 	// Busy: a turn runs; flowd upgrades an old host only when it is not.
 	Busy bool `json:"busy"`
+	// PeerMessages: the host heads and masks a message of origin peer_session. Absent from a host from before.
+	PeerMessages bool `json:"peerMessages,omitempty"`
 }
 
 // Frame is one item of a subscription.

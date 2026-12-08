@@ -410,6 +410,9 @@ type SessionState struct {
 	Worktrees []WorktreeState     `json:"worktrees"`
 	// Started: this EnsureSession started the host (it did not run before). Set only in EnsureSession's answer.
 	Started bool `json:"started,omitempty"`
+	// PeerMessages: the running host takes messages of origin peer_session (hostproto.Hello). False for one started by
+	// a build from before, or that does not answer, or none.
+	PeerMessages bool `json:"peerMessages,omitempty"`
 }
 
 // ArchiveLoss is what removing a session would drop: per worktree with something to lose its changed files and its

@@ -229,6 +229,47 @@ func TestPeerSend_ownerTurn(t *testing.T) {
 	}
 }
 
+// sessionFails answers every read of a session's state with an error.
+type sessionFails struct{ *flowdfake.Fake }
+
+func (sessionFails) Session(context.Context, string) (flowdproto.SessionState, error) {
+	return flowdproto.SessionState{}, errors.New("flowd busy")
+}
+
+// A running host of a build without peer messages gets none; one that stopped starts from the current build.
+func TestPeerSend_oldHost(t *testing.T) {
+	r := peerRows(t)
+	say(t, r, "par", "hold", event.MessageOriginUser)
+	say(t, r, "target", "hold", event.MessageOriginUser)
+	nothing := func(id string) {
+		t.Helper()
+		if st := requestState(t, r, id); st != "" || queuedIn(t, r, "target") != 0 || len(messagesIn(t, r, "target", id)) != 0 {
+			t.Errorf("%s: request %q, something sent", id, st)
+		}
+	}
+	r.sb.api.SetPeerMessages("target", false)
+	_, err := send(t, r, "old", "par", "target", "x")
+	failsWith(t, "old host", err, apitypes.ErrorCodeForbidden)
+	if err != nil && !strings.Contains(err.Error(), "session target still runs on an earlier Flow build") {
+		t.Error(err)
+	}
+	nothing("old")
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: sessionFails{r.sb.api}}
+	_, err = send(t, r, "unread", "par", "target", "x")
+	failsWith(t, "unreadable state", err, apitypes.ErrorCodeSandboxUnavailable)
+	nothing("unread")
+	r.svc.Sandboxes = r.sb
+	if err := r.sb.api.StopSession(t.Context(), "target", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := send(t, r, "stopped", "par", "target", "x"); err != nil || !got.Peer {
+		t.Errorf("stopped: %+v %v", got, err)
+	}
+	if n := len(messagesIn(t, r, "target", "stopped")); n != 1 {
+		t.Errorf("%d messages", n)
+	}
+}
+
 func TestOwnerTurn_log(t *testing.T) {
 	r, se, _ := noteRig(t)
 	at := func(seq int64, id string, o event.TurnOrigin) event.Event {
