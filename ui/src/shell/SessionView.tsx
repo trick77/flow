@@ -955,13 +955,15 @@ export function SessionView({
             actions={
               <>
                 {!compact && (
-                  <>
-                    <PreviewButton
-                      sessionId={session.id}
-                      sandboxWarm={warm}
-                      shown={!hidden}
-                      files={files}
-                    />
+                  <PreviewButton
+                    sessionId={session.id}
+                    sandboxWarm={warm}
+                    shown={!hidden}
+                    files={files}
+                  />
+                )}
+                <div className="hdr-icons">
+                  {!compact && (
                     <button
                       ref={planToggle}
                       type="button"
@@ -975,39 +977,39 @@ export function SessionView({
                     >
                       <Icon name="map" />
                     </button>
-                  </>
-                )}
-                <TerminalToggle
-                  pressed={terminalOpen}
-                  onToggle={() => setTerminalOpen((o) => !o)}
-                />
-                {compact ? (
-                  <MoreMenu
-                    buttonRef={panelToggle}
-                    panelOpen={panelOpen}
-                    onTogglePanel={togglePanel}
-                    planOpen={planOpen}
-                    hasPlan={plan !== undefined}
-                    onTogglePlan={togglePlan}
-                    sessionId={session.id}
-                    previewsOn={previewsOn}
-                    coldOn={!warm && !hidden}
-                    files={files}
+                  )}
+                  <TerminalToggle
+                    pressed={terminalOpen}
+                    onToggle={() => setTerminalOpen((o) => !o)}
                   />
-                ) : (
-                  <button
-                    ref={panelToggle}
-                    type="button"
-                    className="icon-btn"
-                    aria-label={t("togglePanel")}
-                    title={t("togglePanel")}
-                    aria-pressed={panelOpen}
-                    aria-controls={panelOpen ? PANEL_ID : undefined}
-                    onClick={togglePanel}
-                  >
-                    <Icon name="panelRight" />
-                  </button>
-                )}
+                  {compact ? (
+                    <MoreMenu
+                      buttonRef={panelToggle}
+                      panelOpen={panelOpen}
+                      onTogglePanel={togglePanel}
+                      planOpen={planOpen}
+                      hasPlan={plan !== undefined}
+                      onTogglePlan={togglePlan}
+                      sessionId={session.id}
+                      previewsOn={previewsOn}
+                      coldOn={!warm && !hidden}
+                      files={files}
+                    />
+                  ) : (
+                    <button
+                      ref={panelToggle}
+                      type="button"
+                      className="icon-btn"
+                      aria-label={t("togglePanel")}
+                      title={t("togglePanel")}
+                      aria-pressed={panelOpen}
+                      aria-controls={panelOpen ? PANEL_ID : undefined}
+                      onClick={togglePanel}
+                    >
+                      <Icon name="panelRight" />
+                    </button>
+                  )}
+                </div>
               </>
             }
           />

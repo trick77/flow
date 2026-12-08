@@ -3,6 +3,19 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+/* The session header's icon buttons: 2px apart, as the sidebar's .sb-top-btns. */
+.hdr-icons {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+@media (pointer: coarse) {
+  /* Finger taps: the icon buttons keep the header's 10px between them. */
+  .hdr-icons {
+    gap: 10px;
+  }
+}
 .icon-btn {
   display: grid;
   place-items: center;
