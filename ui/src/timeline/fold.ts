@@ -5,12 +5,14 @@ import type {
   MessageOrigin,
   NoticeLevel,
   OpenBlock,
+  PassthroughDisplay,
   PermissionDecision,
   PermissionMode,
   PermissionRequested,
   PlanProposed,
   PlanResolved,
   Provider,
+  ProviderPassthrough,
   QuestionAsked,
   QuestionResolved,
   ReportOutcome,
@@ -417,7 +419,7 @@ export type TimelineItem =
   | ChildReportedItem;
 
 // The agent thinks right now: the open turn's latest activity is a thinking
-// estimate (Claude's system/thinking_tokens). A marker without data.
+// estimate (a pass-through with display thinking). A marker without data.
 export type Thinking = Record<string, never>;
 
 // THINKING is the one marker every fold hands out: the same object, so the
@@ -494,6 +496,9 @@ function stillOpen(
   return item.turn === undefined || !ended.has(item.turn);
 }
 
+// Logs before ProviderPassthrough.display only, down to legacyDisplay: the
+// adapter says now which messages get no row and which one is the indicator.
+//
 // Claude Code's interrupt marker: the user message it records when a turn is
 // stopped. The turn's outcome says so already.
 const INTERRUPT_MARKERS = new Set([
@@ -523,25 +528,24 @@ function interruptMarker(raw: unknown): boolean {
   );
 }
 
-// Claude's CLI bookkeeping the timeline does not show (it stays in the log):
-// a queued command's lifecycle, a rate limit check that passed (a refusal or
-// a warning is a notice), the interrupt marker. Every other provider message
-// keeps its generic row: nothing unknown is hidden.
 const HIDDEN_PASSTHROUGH = new Set(["command_lifecycle", "rate_limit_event"]);
 
-function hiddenPassthrough(
-  provider: Provider,
-  name: string,
-  raw: unknown,
-): boolean {
-  if (provider !== "claude") return false;
-  if (HIDDEN_PASSTHROUGH.has(name)) return true;
-  return name === "user" && interruptMarker(raw);
-}
-
-// THINKING_TOKENS is Claude's live thinking estimate: one indicator for the
-// running turn, not a row per message.
+// THINKING_TOKENS is Claude's live thinking estimate.
 export const THINKING_TOKENS = "system/thinking_tokens";
+
+// legacyDisplay is the display of a pass-through in a log written before the
+// field: by Claude's message names.
+function legacyDisplay(d: ProviderPassthrough): PassthroughDisplay | undefined {
+  if (d.provider !== "claude") return undefined;
+  if (d.name === THINKING_TOKENS) return "thinking";
+  if (
+    HIDDEN_PASSTHROUGH.has(d.name) ||
+    (d.name === "user" && interruptMarker(d.raw))
+  ) {
+    return "hidden";
+  }
+  return undefined;
+}
 
 // Claude's task messages: the bookends of a subagent or background task and
 // the patches in between. The sidecar passes them through with parentTool set
@@ -1698,13 +1702,14 @@ function createFolder(): Folder {
       }
       case "provider.passthrough": {
         const d = e.data;
-        if (d.provider === "claude" && d.name === THINKING_TOKENS) {
+        const display = d.display ?? legacyDisplay(d);
+        if (display === "thinking") {
           thinking = { turn: e.turn };
           break;
         }
         // Checked before a group is found: a hidden message makes no empty
         // fold.
-        if (hiddenPassthrough(d.provider, d.name, d.raw)) break;
+        if (display === "hidden") break;
         // A progress cut short cannot be read; the next one, or the task's
         // end, says the same and more: no raw row for it.
         if (

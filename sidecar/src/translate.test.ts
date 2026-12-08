@@ -2968,6 +2968,96 @@ describe("user messages passed through", () => {
   });
 });
 
+describe("how a passed-through message shows", () => {
+  const base = { uuid: U, session_id: SID };
+  const shown = (m: object) =>
+    valid(translator().translate(m as SDKMessage).drafts).map((d) => [
+      d.kind,
+      (d.data as { display?: string }).display,
+    ]);
+  const user = (content: unknown) =>
+    shown({
+      ...base,
+      type: "user",
+      parent_tool_use_id: null,
+      message: { role: "user", content },
+    });
+  const text = (t: string) => ({ type: "text", text: t });
+  const MARKER = "[Request interrupted by user]";
+  const hidden = [["provider.passthrough", "hidden"]];
+  const row = [["provider.passthrough", undefined]];
+
+  it("hides a queued command's lifecycle", () => {
+    for (const state of ["started", "completed"]) {
+      expect(
+        shown({ ...base, type: "command_lifecycle", command_uuid: U, state }),
+      ).toEqual(hidden);
+    }
+  });
+
+  it("hides a rate limit check that passed; a refusal or warning is a notice", () => {
+    const limit = (status: string) =>
+      shown({ ...base, type: "rate_limit_event", rate_limit_info: { status } });
+    expect(limit("allowed")).toEqual(hidden);
+    expect(limit("allowed_warning")).toEqual([["notice", undefined]]);
+    expect(limit("rejected")).toEqual([["notice", undefined]]);
+  });
+
+  it("hides a user message that is only the interrupt marker", () => {
+    expect(user(MARKER)).toEqual(hidden);
+    expect(user([text(` ${MARKER}\n`)])).toEqual(hidden);
+    expect(
+      user([text(MARKER), text("[Request interrupted by user for tool use]")]),
+    ).toEqual(hidden);
+    // What is left of a message beside its tool result.
+    expect(
+      user([
+        { type: "tool_result", tool_use_id: "t", content: "x" },
+        text(MARKER),
+      ]),
+    ).toEqual([["tool.finished", undefined], ...hidden]);
+  });
+
+  it("keeps the row of a user message with anything else in it", () => {
+    expect(user([text(MARKER), text("and more")])).toEqual(row);
+    expect(user(`${MARKER} and more`)).toEqual(row);
+    expect(user([text(MARKER), { type: "document" }])).toEqual(row);
+    expect(user([])).toEqual(row);
+    expect(user("")).toEqual(row);
+    // Over the cap: the marker cannot be read.
+    expect(
+      shown({
+        ...base,
+        type: "user",
+        parent_tool_use_id: null,
+        message: { role: "user", content: MARKER },
+        extra: "x".repeat(CAP),
+      }),
+    ).toEqual(row);
+  });
+
+  it("marks the live thinking estimate, also one over the cap", () => {
+    const estimate = {
+      ...base,
+      type: "system",
+      subtype: "thinking_tokens",
+      estimated_tokens: 120,
+    };
+    const thinking = [["provider.passthrough", "thinking"]];
+    expect(shown(estimate)).toEqual(thinking);
+    expect(shown({ ...estimate, extra: "x".repeat(CAP) })).toEqual(thinking);
+  });
+
+  it("leaves every other message its row", () => {
+    expect(
+      shown({ ...base, type: "system", subtype: "workspace_indexed" }),
+    ).toEqual(row);
+    expect(
+      shown({ ...base, type: "command_lifecycle", subtype: "other" }),
+    ).toEqual(row);
+  });
+});
+
 describe("context window", () => {
   const base = { uuid: U, session_id: SID };
 
