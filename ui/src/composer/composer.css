@@ -816,6 +816,13 @@ button.picker:disabled:hover .prov-cc {
 .att-x:focus-visible {
   outline-offset: 0;
 }
+.comp-tools {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+  gap: 2px;
+}
 .comp-actions {
   display: grid;
   place-items: center;
@@ -870,9 +877,9 @@ button.picker:disabled:hover .prov-cc {
   color: var(--color-accent);
 }
 
-/* The context window before the send button: a ring that fills clockwise.
-   Grey, yellow from 75%, red from 90% of the size at which the session
-   compacts. */
+/* The context window, last of the bar's left group after the "+": a ring that
+   fills clockwise. Grey, yellow from 75%, red from 90% of the size at which
+   the session compacts. Its popover is left-aligned (.usage-pop). */
 .ctx-wrap {
   display: inline-flex;
   flex: 0 0 auto;
@@ -1044,9 +1051,9 @@ button.picker:disabled:hover .prov-cc {
   font-style: normal;
 }
 
-/* Background tasks: the chip left of the context ring while any runs, and
-   its popover above the composer, right-aligned to it (.composer is the
-   positioned box: the wrapper stays static). */
+/* Background tasks: the chip right of the bar's spacer, before stop and send,
+   while any runs, and its popover above the composer, right-aligned to it
+   (.composer is the positioned box: the wrapper stays static). */
 .bg-wrap {
   display: inline-flex;
   flex: 0 0 auto;
@@ -1383,8 +1390,9 @@ button.bg-task-open:focus-visible {
   }
 }
 
-/* The session's cost: an icon left of the context ring, its popover in the
-   background tasks' box (.bg-pop), above the composer. */
+/* The session's cost: an icon in the bar's left group after the "+", its
+   popover in the background tasks' box (.bg-pop), above the composer and
+   left-aligned to it. */
 .usage-wrap {
   display: inline-flex;
   flex: 0 0 auto;
@@ -1408,6 +1416,9 @@ button.bg-task-open:focus-visible {
   height: 16px;
 }
 .usage-pop {
+  right: auto;
+  left: 0;
+  transform-origin: bottom left;
   max-height: min(72vh, 640px);
   color: var(--color-ink-dim);
   font-variant-numeric: tabular-nums;

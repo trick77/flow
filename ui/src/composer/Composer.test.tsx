@@ -1635,7 +1635,7 @@ describe("Composer context meter", () => {
     expect(document.querySelector(".ctx-wrap")).toBeNull();
   };
 
-  it("shows the context window as a ring before send", () => {
+  it("shows the context window as a ring at the end of the left tools", () => {
     render(
       <Composer
         sessionId="s1"
@@ -1661,12 +1661,47 @@ describe("Composer context meter", () => {
     );
     const wrap = button.parentElement;
     expect(wrap).toHaveClass("ctx-wrap");
-    expect(wrap?.parentElement).toHaveClass("comp-bar");
-    expect(wrap?.nextElementSibling).toBe(
-      screen.getByRole("button", { name: c.send }),
-    );
+    const tools = wrap?.parentElement;
+    expect(tools).toHaveClass("comp-tools");
+    expect(tools?.parentElement).toHaveClass("comp-bar");
+    expect(tools?.nextElementSibling).toHaveClass("grow");
     expect(wrap?.previousElementSibling).toHaveClass("usage-wrap");
+    expect(wrap?.nextElementSibling).toBeNull();
     expect(screen.queryByRole("meter")).toBeNull();
+  });
+
+  it("groups the actions, the cost and the ring, apart from send", () => {
+    const { container } = render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        context={{ tokens: 340000, limit: 367000 }}
+      />,
+    );
+    const tools = container.querySelector(".comp-tools")!;
+    expect([...tools.children].map((el) => el.className)).toEqual([
+      "pick-wrap",
+      "usage-wrap",
+      "ctx-wrap",
+    ]);
+    expect(tools.children[0]).toContainElement(
+      screen.getByRole("button", { name: c.actions }),
+    );
+    const send = screen.getByRole("button", { name: c.send });
+    expect(container.querySelector(".comp-bar")!.lastElementChild).toBe(send);
+    expect(tools).not.toContainElement(send);
+  });
+
+  it("groups the cost alone without attachments and a context", () => {
+    const { container } = render(<Composer sessionId="s1" running={false} />);
+    // Bash mode takes no attachments.
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!" },
+    });
+    const tools = container.querySelector(".comp-tools")!;
+    expect([...tools.children].map((el) => el.className)).toEqual([
+      "usage-wrap",
+    ]);
   });
 
   it("caps the ring at the limit", () => {

@@ -60,9 +60,10 @@ interface Props {
   compacted?: Compaction;
 }
 
-// ContextButton is the context window's ring before the send button. It opens
-// a popover above the composer: the window's fill, and the context at the end
-// of each turn with the compactions marked. The turns are read as it opens.
+// ContextButton is the context window's ring, the last of the bar's left group
+// after the "+" and the cost icon. It opens a popover above the composer: the
+// window's fill, and the context at the end of each turn with the compactions
+// marked. The turns are read as it opens.
 export function ContextButton({
   sessionId,
   context,
