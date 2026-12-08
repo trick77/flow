@@ -75,6 +75,11 @@
   -webkit-backdrop-filter: blur(var(--blur-scrim));
   backdrop-filter: blur(var(--blur-scrim));
 }
+@media (prefers-reduced-motion: no-preference) {
+  .imgv-scrim {
+    animation: scrim-in var(--dur-fast) var(--ease-out);
+  }
+}
 .imgv {
   position: relative;
   display: flex;

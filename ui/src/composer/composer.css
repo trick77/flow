@@ -267,10 +267,23 @@ button.picker:disabled:hover .prov-cc {
 .pop.up {
   bottom: calc(100% + 8px);
   left: 0;
+  transform-origin: bottom left;
 }
 .pop.down {
   top: calc(100% + 6px);
   left: 0;
+  transform-origin: top left;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pop {
+    animation: pop-in var(--dur-fast) var(--ease-out);
+  }
+  /* A picker measures its open menu with getBoundingClientRect to scroll
+     the checked or active option into view (revealIn): a scaled menu would
+     scroll it 2% short. Its menu only fades. */
+  .pick-wrap .pop:not(.comp-actions-pop) {
+    animation-name: scrim-in;
+  }
 }
 .pop-h {
   padding: 6px 14px 4px;
@@ -969,6 +982,12 @@ button.picker:disabled:hover .prov-cc {
   box-shadow: 0 18px 32px rgba(0, 0, 0, 0.38);
   font-size: 0.8125rem;
   line-height: 1.25rem;
+  transform-origin: bottom right;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bg-pop {
+    animation: pop-in var(--dur-fast) var(--ease-out);
+  }
 }
 .bg-pop.wide {
   width: min(720px, 100%);

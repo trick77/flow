@@ -89,6 +89,7 @@
 .pop.down.repos-pop {
   left: auto;
   right: 0;
+  transform-origin: top right;
 }
 .repos-pop .opt {
   align-items: center;
@@ -213,6 +214,7 @@
   left: auto;
   right: 0;
   width: 220px;
+  transform-origin: top right;
 }
 .more-pop .opt {
   align-items: center;
@@ -319,6 +321,12 @@
   font-family: var(--font-sans);
   font-size: 0.875rem;
   line-height: 1.4rem;
+  transform-origin: top center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .recap-pop:not(.inline) {
+    animation: pop-in var(--dur-fast) var(--ease-out);
+  }
 }
 .recap-pop.inline {
   position: static;
