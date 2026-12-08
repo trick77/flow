@@ -136,7 +136,12 @@ export function PreviewCard({
                   className="btn sm ghost"
                   onClick={() => copy(p.url)}
                 >
-                  {copied === p.url ? t("previewCopied") : t("previewCopy")}
+                  <span
+                    key={copied === p.url ? "copied" : "idle"}
+                    className={copied === p.url ? "swap" : undefined}
+                  >
+                    {copied === p.url ? t("previewCopied") : t("previewCopy")}
+                  </span>
                 </button>
               </span>
             </div>

@@ -58,6 +58,8 @@ export function PlanPanel({
           }
         >
           <Icon
+            key={copy}
+            className={copy !== "idle" ? "swap" : undefined}
             name={
               copy === "copied" ? "check" : copy === "failed" ? "x" : "copy"
             }

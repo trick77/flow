@@ -550,11 +550,13 @@ function RecordDetail({ record }: { record: LogRecord }) {
           )
         }
       >
-        {copy === "copied"
-          ? t("copied")
-          : copy === "failed"
-            ? t("copyFailed")
-            : t("copy")}
+        <span key={copy} className={copy !== "idle" ? "swap" : undefined}>
+          {copy === "copied"
+            ? t("copied")
+            : copy === "failed"
+              ? t("copyFailed")
+              : t("copy")}
+        </span>
       </button>
     </div>
   );

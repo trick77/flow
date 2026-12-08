@@ -106,8 +106,19 @@ export function DevicePanel({
         </output>
         <div className="row-inline">
           <button type="button" className="btn sm" onClick={copy}>
-            <Icon name={copied === "ok" ? "check" : "file"} />
-            {copied === "ok" ? t("deviceCopied") : t("deviceCopy")}
+            {/* Icon and label keyed apart: each stays a flex item of the
+                button, its gap unchanged. */}
+            <Icon
+              key={copied === "ok" ? "icon-ok" : "icon-idle"}
+              className={copied === "ok" ? "swap" : undefined}
+              name={copied === "ok" ? "check" : "file"}
+            />
+            <span
+              key={copied === "ok" ? "label-ok" : "label-idle"}
+              className={copied === "ok" ? "swap" : undefined}
+            >
+              {copied === "ok" ? t("deviceCopied") : t("deviceCopy")}
+            </span>
           </button>
           {url && (
             <a
