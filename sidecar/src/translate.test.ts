@@ -1148,12 +1148,38 @@ describe("subagents", () => {
         status: "failed",
         description: "d".repeat(500),
         end_time: 1796426415868,
-        error: "e".repeat(500),
+        error: "e".repeat(4000),
         is_backgrounded: true,
       },
       uuid: U,
       session_id: SID,
     });
+  });
+
+  it("keeps task texts of four-byte characters below the size cap", () => {
+    const tr = translator();
+    const long = "😀".repeat(5000);
+    const ids = { task_id: "t1", run_id: "r1", uuid: U, session_id: SID };
+    for (const m of [
+      {
+        type: "system",
+        subtype: "task_notification",
+        ...ids,
+        status: "failed",
+        summary: long,
+        reason: long,
+      },
+      {
+        type: "system",
+        subtype: "task_updated",
+        ...ids,
+        patch: { status: "failed", description: long, error: long },
+      },
+    ]) {
+      const ds = valid(tr.translate(m as unknown as SDKMessage).drafts);
+      expect(ds).toHaveLength(1);
+      expect(ds[0].data, m.subtype).not.toHaveProperty("rawTruncated");
+    }
   });
 
   it("lets a held task_progress out once its interval is over", () => {

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import type { Attachment } from "./contract/events.gen.js";
+import { NAME_RE } from "./requests.js";
 
 type ContentBlock = Exclude<
   SDKUserMessage["message"]["content"],
@@ -28,8 +29,8 @@ export const MAX_IMAGE_BYTES = 3_700_000;
 export const MAX_ATTACHMENTS = 10;
 
 // ATTACHMENT_ID: an id that names a file in the attachment directory and
-// nothing else (no separator, no leading dot).
-export const ATTACHMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+// nothing else (no separator, no leading dot), the rule the host checks it by.
+export const ATTACHMENT_ID = NAME_RE;
 
 function startsWith(b: Uint8Array, at: number, sig: readonly number[]) {
   if (b.length < at + sig.length) return false;

@@ -24,3 +24,39 @@
 {"case":"empty cwd","fn":"displayPath","in":"/home/flow/work/a.ts","cwd":"","out":"/home/flow/work/a.ts"}
 {"case":"sibling sharing a prefix","fn":"displayPath","in":"/a/bc","cwd":"/a/b","out":"/a/bc"}
 {"case":"file name starting with ..","fn":"displayPath","in":"/a/b/..hidden.ts","cwd":"/a/b","out":"/a/b/..hidden.ts"}
+{"case":"short","fn":"cutThinking","in":[["a thought\n",1]],"out":[["a thought\n",1]],"truncated":false}
+{"case":"at the cap","fn":"cutThinking","in":[["x",2048]],"out":[["x",2048]],"truncated":false}
+{"case":"line boundaries","fn":"cutThinking","in":[["0123456789abcde\n",200]],"out":[["0123456789abcde\n",63],["\n…\n\n",1],["0123456789abcde\n",64]],"truncated":true}
+{"case":"fence open in the head","fn":"cutThinking","in":[["```go\n",1],["0123456789abcde\n",100],["```\n",1],["0123456789abcde\n",100]],"out":[["```go\n",1],["0123456789abcde\n",63],["```\n\n…\n\n",1],["0123456789abcde\n",64]],"truncated":true}
+{"case":"fence open in the tail","fn":"cutThinking","in":[["0123456789abcde\n",100],["  ```go\n",1],["0123456789abcde\n",100],["```\n",1]],"out":[["0123456789abcde\n",63],["\n…\n\n```\n",1],["0123456789abcde\n",64],["```\n",1]],"truncated":true}
+{"case":"one fence around all","fn":"cutThinking","in":[["```\n",1],["0123456789abcde\n",200],["```",1]],"out":[["```\n",1],["0123456789abcde\n",63],["```\n\n…\n\n```\n",1],["0123456789abcde\n",63],["```",1]],"truncated":true}
+{"case":"tilde fence","fn":"cutThinking","in":[["~~~\n",1],["0123456789abcde\n",100],["~~~\n",1],["0123456789abcde\n",100]],"out":[["~~~\n",1],["0123456789abcde\n",63],["~~~\n\n…\n\n",1],["0123456789abcde\n",64]],"truncated":true}
+{"case":"four backticks","fn":"cutThinking","in":[["````md\n```go\n",1],["0123456789abcde\n",100],["```\n````\n",1],["0123456789abcde\n",100]],"out":[["````md\n```go\n",1],["0123456789abcde\n",62],["````\n\n…\n\n",1],["0123456789abcde\n",64]],"truncated":true}
+{"case":"fence indented four spaces","fn":"cutThinking","in":[["    ```go\n",1],["0123456789abcde\n",200]],"out":[["    ```go\n",1],["0123456789abcde\n",63],["\n…\n\n",1],["0123456789abcde\n",64]],"truncated":true}
+{"case":"closer indented four spaces","fn":"cutThinking","in":[["```go\n",1],["0123456789abcde\n",10],["    ```\n",1],["0123456789abcde\n",200]],"out":[["```go\n",1],["0123456789abcde\n",10],["    ```\n",1],["0123456789abcde\n",52],["\n…\n\n",1],["0123456789abcde\n",64]],"truncated":true}
+{"case":"opener indented with a tab","fn":"cutThinking","in":[["\t```go\n",1],["0123456789abcde\n",200]],"out":[["\t```go\n",1],["0123456789abcde\n",63],["```\n\n…\n\n```\n",1],["0123456789abcde\n",63]],"truncated":true}
+{"case":"backticks inside a tilde fence","fn":"cutThinking","in":[["~~~\n```go\n",1],["0123456789abcde\n",200]],"out":[["~~~\n```go\n",1],["0123456789abcde\n",62],["~~~\n\n…\n\n~~~\n",1],["0123456789abcde\n",64]],"truncated":true}
+{"case":"closer as the tail's first line","fn":"cutThinking","in":[["```go\n",1],["0123456789abcde\n",200],["```\n",1],["0123456789abcde\n",63]],"out":[["```go\n",1],["0123456789abcde\n",63],["```\n\n…\n\n",1],["0123456789abcde\n",63]],"truncated":true}
+{"case":"closer cut by the head","fn":"cutThinking","in":[["```go\n",1],["0123456789abcde\n",30],["```",1],[" ",600],["\n",1],["0123456789abcde\n",100]],"out":[["```go\n",1],["0123456789abcde\n",30],["```\n\n…\n\n",1],["0123456789abcde\n",97]],"truncated":true}
+{"case":"opener cut by the tail","fn":"cutThinking","in":[["0123456789abcde\n",100],["```",1],["y",600],["\n",1],["0123456789abcde\n",28],["```\n",1]],"out":[["0123456789abcde\n",63],["\n…\n\n```\n",1],["0123456789abcde\n",28],["```\n",1]],"truncated":true}
+{"case":"closer cut by the tail","fn":"cutThinking","in":[["0123456789abcde\n",100],["```\n",1],["0123456789abcde\n",10],["```",1],[" ",600],["\n",1],["0123456789abcde\n",28]],"out":[["0123456789abcde\n",63],["\n…\n\n",1],["0123456789abcde\n",28]],"truncated":true}
+{"case":"tail starts with a byte order mark","fn":"cutThinking","in":[["0123456789abcde\n",100],["﻿",1],["0123456789abcde\n",64]],"out":[["0123456789abcde\n",63],["\n…\n\n﻿",1],["0123456789abcde\n",64]],"truncated":true}
+{"case":"marker longer than the cap","fn":"cutThinking","in":[["`",3000]],"out":[["\n\n…\n\n",1],["`",2041]],"truncated":true}
+{"case":"long line between short ones","fn":"cutThinking","in":[["Intro.\n",1],["x",3000],["\nDone.",1]],"out":[["Intro.\n",1],["x",1013],["\n\n…\n\n",1],["x",1015],["\nDone.",1]],"truncated":true}
+{"case":"multi-byte long line between short ones","fn":"cutThinking","in":[["Intro.\n",1],["ä",2000],["\nDone.",1]],"out":[["Intro.\n",1],["ä",506],["\n\n…\n\n",1],["ä",508],["\nDone.",1]],"truncated":true}
+{"case":"opener as the head's last line","fn":"cutThinking","in":[["0123456789abcde\n",63],["```markdown\n",1],["0123456789abcde\n",100],["```\n",1],["0123456789abcde\n",100]],"out":[["0123456789abcde\n",63],["\n…\n\n",1],["0123456789abcde\n",64]],"truncated":true}
+{"case":"one long line","fn":"cutThinking","in":[["x",3000]],"out":[["x",1020],["\n\n…\n\n",1],["x",1021]],"truncated":true}
+{"case":"multi-byte runes","fn":"cutThinking","in":[["ä",2000]],"out":[["ä",510],["\n\n…\n\n",1],["ä",510]],"truncated":true}
+{"case":"newline at the ends only","fn":"cutThinking","in":[["\n",1],["x",3000],["\n",1]],"out":[["\n",1],["x",1019],["\n\n…\n\n",1],["x",1020],["\n",1]],"truncated":true}
+{"case":"at the limit","fn":"taskText","in":[["ä",500]],"out":[["ä",500]]}
+{"case":"one over","fn":"taskText","in":[["ä",501]],"out":[["ä",500]]}
+{"case":"400 emoji","fn":"taskText","in":[["😀",400]],"out":[["😀",400]]}
+{"case":"600 emoji","fn":"taskText","in":[["😀",600]],"out":[["😀",500]]}
+{"case":"emoji as the last character","fn":"taskText","in":[["a",499],["😀b",1]],"out":[["a",499],["😀",1]]}
+{"case":"combining mark past the limit","fn":"taskText","in":[["a",499],["é",1]],"out":[["a",499],["e",1]]}
+{"case":"lone surrogate within the limit","fn":"taskText","in":[["a",499],["\ud83d",1]],"out":[["a",499],["\ud83d",1]]}
+{"case":"lone surrogate past the limit","fn":"taskText","in":[["a",500],["\ud83d",1]],"out":[["a",500]]}
+{"case":"at the limit","fn":"taskSummary","in":[["ä",4000]],"out":[["ä",4000]]}
+{"case":"one over","fn":"taskSummary","in":[["ä",4001]],"out":[["ä",4000]]}
+{"case":"emoji within the limit","fn":"taskSummary","in":[["😀",2500]],"out":[["😀",2500]]}
+{"case":"emoji as the last character","fn":"taskSummary","in":[["a",3999],["😀b",1]],"out":[["a",3999],["😀",1]]}
