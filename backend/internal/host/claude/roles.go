@@ -45,21 +45,26 @@ type roleAgent struct {
 	efforts         []event.Effort
 }
 
+// endSessionTool is what no subagent gets: only the lead ends sessions.
+const endSessionTool = "mcp__flow__end_session"
+
 // orchestratorAgents are the subagents an orchestrator session may define, by the name the agent calls them.
 var orchestratorAgents = map[string]roleAgent{
-	"Explore": {description: exploreDescription, prompt: explorePrompt, tools: []string{"Read", "Grep", "Glob", "Bash"}},
+	"Explore": {description: exploreDescription, prompt: explorePrompt, tools: []string{"Read", "Grep", "Glob", "Bash"},
+		disallowedTools: []string{endSessionTool}},
 	"implementer": {description: implementerDescription, prompt: implementerPrompt,
-		disallowedTools: []string{"Agent", "Task"}},
-	"planner": {description: plannerDescription, prompt: plannerPrompt,
-		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"}, planGate: true},
+		disallowedTools: []string{"Agent", "Task", endSessionTool}},
+	"planner": {description: plannerDescription, prompt: plannerPrompt, tools: []string{"Read", "Grep", "Glob", "Bash"},
+		disallowedTools: []string{"Agent", "Task", endSessionTool}, planGate: true},
 	"plan-reviewer": {description: planReviewerDescription, prompt: adapterkit.PlanReviewerPrompt,
-		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"}, planGate: true},
+		tools:           []string{"Read", "Grep", "Glob", "Bash"},
+		disallowedTools: []string{"Agent", "Task", endSessionTool}, planGate: true},
 	"reviewer": {description: reviewerDescription, prompt: adapterkit.ReviewerPrompt,
-		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"},
-		efforts: []event.Effort{event.EffortMedium}},
+		tools:           []string{"Read", "Grep", "Glob", "Bash"},
+		disallowedTools: []string{"Agent", "Task", endSessionTool}, efforts: []event.Effort{event.EffortMedium}},
 	"review-judge": {description: reviewJudgeDescription, prompt: reviewJudgePrompt,
-		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{"Agent", "Task"},
-		efforts: []event.Effort{event.EffortMedium}},
+		tools:           []string{"Read", "Grep", "Glob", "Bash"},
+		disallowedTools: []string{"Agent", "Task", endSessionTool}, efforts: []event.Effort{event.EffortMedium}},
 }
 
 // Role is what a session's role adds to its start: the role's text, its subagents' definitions (one per entry whose
@@ -129,8 +134,9 @@ const (
 		"the subagent returned, again in a message of its own: `wait_for_sessions`, in the same turn; then check HEAD and `git status` are as before (not: undo it, " +
 		"tell the user). Its objections go to the `planner` with the subagent's, its findings to the `review-judge` with " +
 		"the reviewer's. A wait that shows it still working: look at it with `get_status` and decide as a lead would: its " +
-		"last text moved since your last look → wait again; it did not, it failed or it waits for the owner → go on with " +
-		"one voice and say so in the round's report. A refused `create_session`: one voice too.\n" +
+		"last text moved since your last look → wait again; it did not, it failed or it waits for the owner → " +
+		"`end_session`, go on with one voice and say so in the round's report. Its result read: `end_session` too. " +
+		"A refused `create_session`: one voice too.\n" +
 		"- A branch holding only your own one-line changes needs no code review.\n"
 	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call; the one exception is " +
 		"`effort: medium` where the code review says so."
@@ -152,7 +158,11 @@ const orchestratorSessionsPrompt = orchestratorIntro +
 	"While ANY unit runs: no commit, no repo-wide check, no edits of your own. When all have reported: one full " +
 	"check, then commit per unit.\n" +
 	"- A fix for a unit goes with `send_message` to the same session, before you start the next unit (a finished " +
-	"session is archived then). Two failed fixes on the same defect: stop and tell the user.\n" +
+	"session is put away then). Unit committed → `end_session`. " +
+	"A session that hangs (its `get_status` text does not move) → `end_session`, undo what it left (`git status`), " +
+	"then a new one with the same brief. " +
+	"Two failed fixes on the same defect: stop and tell the user. When you call the work done, no session you started " +
+	"is left open.\n" +
 	reviewRules +
 	"- The confirmed findings of one round: ONE new session with them as its brief.\n" +
 	orchestratorOutro
@@ -167,7 +177,8 @@ const orchestratorPrompt = orchestratorIntro +
 	"- A started session (`create_session` without `role`) is for a unit that runs on its own while you go on: its own branch, " +
 	"its own turns, visible to the owner. A subagent is for a result you need now. Never pass `provider` or `model` " +
 	"to `create_session`. Its report arrives as a message after your turn ends: do not poll, and use " +
-	"`wait_for_sessions` only for a result this turn needs.\n" +
+	"`wait_for_sessions` only for a result this turn needs. Its work merged or pushed → `end_session`; that is refused while " +
+	"it holds work no remote has.\n" +
 	reviewRules +
 	orchestratorOutro
 
