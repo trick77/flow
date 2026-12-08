@@ -24,7 +24,7 @@ sandbox (Incus system container `flow-sandbox`, one for all projects)
 | Flow | DB, credentials (sealed), browser streams; child-session rules and reports; gate queue (designed, not built) | nothing in the sandbox depends on it staying up |
 | flowd | unit management, credential delivery, diffs, repo/worktree git; control requests | restart and update: no unit is its child |
 | session host | the session's event log (single writer), command socket, message queue, status | flowd restarts and updates |
-| sidecar | Claude Agent SDK translation only (no product logic) | — it is the host's child |
+| sidecar | Claude Agent SDK translation, plus what only the SDK's process knows or must happen before the pipe (open point 1) | — it is the host's child |
 | opencode serve | all OpenCode sessions of the sandbox, every project's (one instance, `flow-opencode.service`) | flowd and host restarts |
 | terminal | PTY, scrollback ring | flowd restarts |
 
@@ -71,10 +71,18 @@ against targeted escapes.
   writer of the session's log and owns `layout.HostSocket`. For Claude it runs the Node sidecar as its child over
   stdio (stdin: `Command` lines, kinds marked sidecar; stdout: `EventDraft` lines); for OpenCode it drives the one
   `flow-opencode.service` per sandbox. Terminals: `flow-term-<id>` running `flowd term`.
-  Why: units outlive any client (spike 11); a Go host keeps log, seq, queue and idempotency in one tested place
-  while the sidecar stays translation-only as the spec demands. Rejected: sidecar writes the log itself (Node has
-  no flock, product logic would creep into it); flowd translates OpenCode in-process (flowd restarts would drop
-  events and need resync every time).
+  Why: units outlive any client (spike 11); a Go host keeps log, seq, queue and idempotency in one tested place.
+  Rejected: sidecar writes the log itself (Node has no flock, and those rules would move into Node for Claude alone);
+  flowd translates OpenCode in-process (flowd restarts would drop events and need resync every time).
+- **The sidecar's share.** It translates, and holds what only the SDK's process knows or must happen before the pipe:
+  the queue of open requests (`canUseTool` waits in-process for its answer, the host shows one at a time); the
+  subagent policy (an SDK hook, `PreToolUse`, refuses or rewrites a call before it runs); cost and usage
+  baselines (the SDK reports running totals, a turn is the difference); the todo list (the Task tools report single
+  items, the event is the whole list); schedules (the Stop hook and tool results each tell a part); the running
+  background tasks (the SDK lists them, stopping all means stopping each on the query); attachments (images go inline
+  into the SDK's message, the command carries only ids); the size caps (the host drops a line over `MaxLine`, so it
+  must fit before it is written). Rule: nothing both harnesses need lives only in the sidecar; it has a host-side home
+  or a Go twin held to it by a shared fixture (`limits.jsonl`, `pullrequest.jsonl`).
 - **Adapter boundary** (`host.Adapter`): sidecar-marked `Command`s in, `EventDraft`s out, `Send` never blocks, one
   `turn.ended` per `message.send` and one per turn it announced itself (`turn.started` draft, a turn the provider
   began; `docs/events.md`, "Envelope, ids, ordering"). The host writes `session.started` (from its spec, on the first start) and
