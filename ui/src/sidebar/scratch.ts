@@ -31,6 +31,17 @@ export function scratchName(
 export const isScratch = (p: Pick<Project, "kind">): boolean =>
   p.kind === "scratch";
 
+// unusedScratch is the first scratch project in the list (oldest first) none
+// of the given sessions belongs to; the caller passes the ones that count
+// (the open ones). A new scratch project reuses it instead of making one.
+export function unusedScratch(
+  projects: readonly Project[],
+  sessions: readonly { projectId: string }[],
+): Project | undefined {
+  const used = new Set(sessions.map((s) => s.projectId));
+  return projects.find((p) => isScratch(p) && !used.has(p.id));
+}
+
 // createScratch makes an empty project under the first free scratch name; a
 // name taken meanwhile (conflict on name) moves on to the next number, at
 // most five tries, then the error is thrown.

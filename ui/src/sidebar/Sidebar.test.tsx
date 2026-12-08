@@ -414,6 +414,8 @@ describe("Sidebar", () => {
   });
 
   it("says empty when the only projects are idle scratch projects", () => {
+    const onOpenProjects = vi.fn();
+    const onNewScratch = vi.fn(async () => {});
     renderSidebar({
       sessions: [],
       grouping: "project",
@@ -421,12 +423,20 @@ describe("Sidebar", () => {
         { ...proj("ps", "scratch"), kind: "scratch" },
         { ...proj("pt", "scratch 2"), kind: "scratch" },
       ],
+      onOpenProjects,
+      onNewScratch,
     });
     expect(screen.getByText(en.empty)).toBeInTheDocument();
+    expect(screen.queryByText(en.noProjects)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("region", { name: en.noSessionsYet }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText("scratch")).not.toBeInTheDocument();
+    // The same links as without any project.
+    fireEvent.click(screen.getByRole("button", { name: en.addProject }));
+    expect(onOpenProjects).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: en.launcherScratch }));
+    expect(onNewScratch).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the + out of the heading, the project out of its rows", () => {
@@ -574,6 +584,8 @@ describe("Sidebar", () => {
     ).toBeNull();
     cleanup();
     renderSidebar({ ...over, onNewScratch });
+    expect(screen.getByText(en.noProjects)).toBeInTheDocument();
+    expect(screen.queryByText(en.empty)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: en.launcherScratch }));
     expect(onNewScratch).toHaveBeenCalledTimes(1);
   });

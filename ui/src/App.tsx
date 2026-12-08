@@ -45,7 +45,7 @@ import {
   type SessionPatch,
 } from "./sidebar";
 import { byActivity, isSettled } from "./sidebar/group";
-import { createScratch } from "./sidebar/scratch";
+import { createScratch, unusedScratch } from "./sidebar/scratch";
 import { OpenSession } from "./timeline/SessionLink";
 
 // The notice slot of a scratch project that could not be made.
@@ -387,6 +387,17 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       return;
     }
     if (scratching.current) return;
+    // An idle scratch project (no session but settled ones, so no head in
+    // the sidebar) is reused: New session on it, nothing made.
+    const unused = unusedScratch(
+      projects,
+      [...sessions, ...hidden].filter((s) => !isSettled(s)),
+    );
+    if (unused) {
+      clear(SCRATCH_SLOT);
+      startNew(unused.id);
+      return;
+    }
     scratching.current = true;
     clear(SCRATCH_SLOT);
     const atView = viewRef.current;
@@ -415,7 +426,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     } finally {
       scratching.current = false;
     }
-  }, [projects, t, apply, startNew]);
+  }, [projects, sessions, hidden, t, apply, startNew]);
   // The archived page shows at once; an archive still waiting for its undo
   // is sent now, and the page reads its list again once it is.
   const flush = actions.flush;

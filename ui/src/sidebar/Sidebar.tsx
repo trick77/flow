@@ -1366,22 +1366,26 @@ export function Sidebar({
 
   // Without any project there is nothing to start: say so and point to the
   // projects page (unless the list failed to load; the error shows then).
+  // With projects but none to show (only idle scratch projects) the same
+  // links point on, under the empty text.
+  const none = (text: string) => (
+    <div className="sb-none">
+      <p className="sb-empty">{text}</p>
+      {openProjects && (
+        <button type="button" className="sb-link" onClick={openProjects}>
+          {t("addProject")}
+        </button>
+      )}
+      {newScratch && (
+        <button type="button" className="sb-link" onClick={newScratch}>
+          {t("launcherScratch")}
+        </button>
+      )}
+    </div>
+  );
+  const linked = !projectsError && !error;
   const noProjects =
-    projects.length === 0 && !projectsError && !error ? (
-      <div className="sb-none">
-        <p className="sb-empty">{t("noProjects")}</p>
-        {openProjects && (
-          <button type="button" className="sb-link" onClick={openProjects}>
-            {t("addProject")}
-          </button>
-        )}
-        {newScratch && (
-          <button type="button" className="sb-link" onClick={newScratch}>
-            {t("launcherScratch")}
-          </button>
-        )}
-      </div>
-    ) : null;
+    projects.length === 0 && linked ? none(t("noProjects")) : null;
 
   const sectionList = () => {
     if (grouping === "project") {
@@ -1403,7 +1407,11 @@ export function Sidebar({
       )
         return (
           noProjects ??
-          (error ? null : <p className="sb-empty">{t("empty")}</p>)
+          (error ? null : linked ? (
+            none(t("empty"))
+          ) : (
+            <p className="sb-empty">{t("empty")}</p>
+          ))
         );
       const idleOpen = !folds.isFolded("idle");
       const idleExpanded = more.idle === true;

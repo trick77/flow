@@ -1,6 +1,11 @@
 import { ApiError, createProject } from "../api";
 import type { Project } from "../api/types.gen";
-import { createScratch, isScratch, scratchName } from "./scratch";
+import {
+  createScratch,
+  isScratch,
+  scratchName,
+  unusedScratch,
+} from "./scratch";
 
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
@@ -45,6 +50,36 @@ describe("isScratch", () => {
 
   it("reads an absent kind as standard", () => {
     expect(isScratch({})).toBe(false);
+  });
+});
+
+describe("unusedScratch", () => {
+  const p = (id: string, kind?: Project["kind"]) =>
+    ({ id, name: id, kind }) as Project;
+  const on = (...ids: string[]) => ids.map((projectId) => ({ projectId }));
+
+  it("picks the scratch project no session belongs to", () => {
+    const free = p("b", "scratch");
+    expect(unusedScratch([p("a"), free], on("a"))).toBe(free);
+  });
+
+  it("skips a scratch project with a session", () => {
+    const free = p("c", "scratch");
+    expect(unusedScratch([p("a", "scratch"), free], on("a"))).toBe(free);
+  });
+
+  it("skips standard projects without sessions", () => {
+    expect(unusedScratch([p("a"), p("b", "standard")], [])).toBeUndefined();
+  });
+
+  it("takes the first in list order", () => {
+    const first = p("a", "scratch");
+    expect(unusedScratch([first, p("b", "scratch")], [])).toBe(first);
+  });
+
+  it("is undefined without one", () => {
+    expect(unusedScratch([], [])).toBeUndefined();
+    expect(unusedScratch([p("a", "scratch")], on("a"))).toBeUndefined();
   });
 });
 

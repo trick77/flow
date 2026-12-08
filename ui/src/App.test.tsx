@@ -395,7 +395,16 @@ describe("App", () => {
     let answer = () => {};
     const gate = new Promise<void>((resolve) => (answer = resolve));
     serve({
-      sessions: [summary({})],
+      // The scratch project there has an open session: a new one is made.
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          projectId: "p2",
+          title: "In scratch",
+          settled: false,
+        }),
+      ],
       projects: [
         project,
         { ...project, id: "p2", name: "scratch", kind: "scratch" },
@@ -434,6 +443,83 @@ describe("App", () => {
     expect(await screen.findByText(startQuestion("scratch 2"))).toBeVisible();
     expect(screen.queryByText(startQuestion("scener"))).toBeNull();
     expect(posts).toEqual(["scratch 2"]);
+  });
+
+  it("opens New session on an unused scratch project instead of making one", async () => {
+    window.localStorage.clear();
+    let posts = 0;
+    serve({
+      sessions: [summary({})],
+      projects: [
+        project,
+        { ...project, id: "p2", name: "scratch", kind: "scratch" },
+      ],
+      calls: [],
+      extra: (url, init) => {
+        if (url !== "/api/projects" || init?.method !== "POST") return;
+        posts++;
+        return new Response(
+          JSON.stringify({
+            ...project,
+            id: "p3",
+            name: "scratch 2",
+            kind: "scratch",
+          }),
+          { status: 201 },
+        );
+      },
+    });
+    render(<App EventSource={FakeEventSource} />);
+    await doneStream();
+    fireEvent.click(
+      screen.getByRole("button", { name: en.sidebar.newSession }),
+    );
+    fireEvent.click(screen.getByText(en.sidebar.launcherScratch));
+    expect(await screen.findByText(startQuestion("scratch"))).toBeVisible();
+    expect(posts).toBe(0);
+  });
+
+  it("reuses a scratch project whose sessions are all settled", async () => {
+    window.localStorage.clear();
+    let posts = 0;
+    serve({
+      sessions: [
+        summary({}),
+        summary({
+          id: "s2",
+          projectId: "p2",
+          title: "Set aside",
+          settled: true,
+        }),
+      ],
+      projects: [
+        project,
+        { ...project, id: "p2", name: "scratch", kind: "scratch" },
+      ],
+      calls: [],
+      extra: (url, init) => {
+        if (url !== "/api/projects" || init?.method !== "POST") return;
+        posts++;
+        return new Response(
+          JSON.stringify({
+            ...project,
+            id: "p3",
+            name: "scratch 2",
+            kind: "scratch",
+          }),
+          { status: 201 },
+        );
+      },
+    });
+    render(<App EventSource={FakeEventSource} />);
+    await doneStream();
+    fireEvent.click(
+      screen.getByRole("button", { name: en.sidebar.newSession }),
+    );
+    fireEvent.click(screen.getByText(en.sidebar.launcherScratch));
+    expect(await screen.findByText(startQuestion("scratch"))).toBeVisible();
+    expect(posts).toBe(0);
+    expect(screen.queryByText(startQuestion("scratch 2"))).toBeNull();
   });
 
   it("lists a scratch project without switching once the owner went elsewhere", async () => {
