@@ -15,26 +15,26 @@ const ticketURL = (port: number) => `/api/sessions/s1/previews/${port}/ticket`;
 
 const vite: Preview = {
   port: 5173,
-  url: "https://flow-s1-5173.example.com/",
+  url: "https://preview-s1-5173.example.com/",
   listening: true,
   process: "node",
 };
 const api: Preview = {
   port: 8081,
-  url: "https://flow-s1-8081.example.com/",
+  url: "https://preview-s1-8081.example.com/",
   listening: true,
   shared: true,
   process: "api",
 };
 const silent: Preview = {
   port: 3000,
-  url: "https://flow-s1-3000.example.com/",
+  url: "https://preview-s1-3000.example.com/",
   listening: false,
 };
 
 const stray: Preview = {
   port: 8765,
-  url: "https://flow-s1-8765.example.com/",
+  url: "https://preview-s1-8765.example.com/",
   listening: true,
   stray: true,
   process: "python3",
@@ -469,7 +469,7 @@ describe("PreviewButton", () => {
           posted.push(body);
           return {
             status: 201,
-            body: { port: 8080, url: "https://flow-s1-8080.example.com/" },
+            body: { port: 8080, url: "https://preview-s1-8080.example.com/" },
           };
         }
         if (method === "POST" && url === ticketURL(8080)) {

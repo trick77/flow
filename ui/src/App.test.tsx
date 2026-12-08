@@ -1593,7 +1593,7 @@ describe("App", () => {
     window.history.replaceState(
       null,
       "",
-      "/?x=1&preview=flow-0123456789ab-0&to=%2Fweb%2Fa.html",
+      "/?x=1&preview=preview-0123456789ab-0&to=%2Fweb%2Fa.html",
     );
     try {
       render(<App EventSource={FakeEventSource} />);
@@ -1634,7 +1634,11 @@ describe("App", () => {
 
   it("ignores a preview parameter naming no session", async () => {
     serve({ sessions: [summary({})], projects: [project], calls: [] });
-    window.history.replaceState(null, "", "/?preview=flow-ffffffffffff-5173");
+    window.history.replaceState(
+      null,
+      "",
+      "/?preview=preview-ffffffffffff-5173",
+    );
     try {
       render(<App EventSource={FakeEventSource} />);
       await screen.findByRole("heading", {
@@ -3147,7 +3151,7 @@ describe("App address", () => {
   });
 
   it("adds no entry for a preview's ask", async () => {
-    const { before } = open("/?preview=flow-ffffffffffff-5173");
+    const { before } = open("/?preview=preview-ffffffffffff-5173");
     await screen.findByRole("heading", { level: 2, name: first });
     await at("/session/s-done");
     expect(window.history.length).toBe(before);

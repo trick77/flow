@@ -20,17 +20,18 @@ describe("shortId", () => {
 });
 
 describe("parseLabel", () => {
-  it("reads flow-<short>-<port>", () => {
-    expect(parseLabel(`flow-${SHORT}-5173`)).toEqual({
+  it("reads preview-<short>-<port>", () => {
+    expect(parseLabel(`preview-${SHORT}-5173`)).toEqual({
       short: SHORT,
       port: 5173,
     });
-    expect(parseLabel(`flow-${SHORT}-0`)).toEqual({ short: SHORT, port: 0 });
+    expect(parseLabel(`preview-${SHORT}-0`)).toEqual({ short: SHORT, port: 0 });
   });
   it("refuses other labels", () => {
-    expect(parseLabel(`flow-${SHORT}-05173`)).toBeNull();
-    expect(parseLabel(`flow-${SHORT}-70000`)).toBeNull();
-    expect(parseLabel("flow-0123-5173")).toBeNull();
+    expect(parseLabel(`preview-${SHORT}-05173`)).toBeNull();
+    expect(parseLabel(`preview-${SHORT}-70000`)).toBeNull();
+    expect(parseLabel("preview-0123-5173")).toBeNull();
+    expect(parseLabel("flow-0123456789ab-5173")).toBeNull();
     expect(parseLabel("example")).toBeNull();
   });
 });
@@ -39,25 +40,33 @@ describe("parsePreviewLink", () => {
   it("reads the session's port and the path it lands on", () => {
     expect(
       parsePreviewLink(
-        `https://flow-${SHORT}-5173.dev.example.com:8443/app?x=1`,
+        `https://preview-${SHORT}-5173.dev.example.com:8443/app?x=1`,
         SHORT,
       ),
     ).toEqual({
       port: 5173,
       to: "/app?x=1",
-      url: `https://flow-${SHORT}-5173.dev.example.com:8443/app?x=1`,
+      url: `https://preview-${SHORT}-5173.dev.example.com:8443/app?x=1`,
     });
+  });
+  it("reads a preview host below the app host", () => {
+    expect(
+      parsePreviewLink(
+        `https://preview-${SHORT}-5173.flow.example.com/x?y#z`,
+        SHORT,
+      ),
+    ).toMatchObject({ port: 5173, to: "/x?y#z" });
   });
   it("keeps the fragment", () => {
     expect(
       parsePreviewLink(
-        `https://flow-${SHORT}-5173.example.com/#/settings`,
+        `https://preview-${SHORT}-5173.example.com/#/settings`,
         SHORT,
       )?.to,
     ).toBe("/#/settings");
     expect(
       parsePreviewLink(
-        `https://flow-${SHORT}-0.example.com/web/docs.html#install`,
+        `https://preview-${SHORT}-0.example.com/web/docs.html#install`,
         SHORT,
       )?.to,
     ).toBe("/web/docs.html#install");
@@ -65,12 +74,12 @@ describe("parsePreviewLink", () => {
 
   it("refuses another session's host and other addresses", () => {
     expect(
-      parsePreviewLink("https://flow-ffffffffffff-5173.example.com/", SHORT),
+      parsePreviewLink("https://preview-ffffffffffff-5173.example.com/", SHORT),
     ).toBeNull();
     expect(parsePreviewLink("https://example.com/", SHORT)).toBeNull();
     expect(parsePreviewLink("not a url", SHORT)).toBeNull();
     expect(
-      parsePreviewLink(`https://flow-${SHORT}-5173.example.com/`, ""),
+      parsePreviewLink(`https://preview-${SHORT}-5173.example.com/`, ""),
     ).toBeNull();
   });
 });

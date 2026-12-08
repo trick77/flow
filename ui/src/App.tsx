@@ -816,7 +816,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
 }
 
 // readPreviewQuery reads ?preview=<host label>&to=<path>: the session's
-// short id and the port of the label (flow-<short>-<port>), the path the
+// short id and the port of the label (preview-<short>-<port>), the path the
 // page was on. undefined without the parameter; null for a label that is
 // none.
 function readPreviewQuery(
