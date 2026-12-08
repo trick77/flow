@@ -18,6 +18,7 @@ import {
   type TurnTrigger,
 } from "../contract/events.gen";
 import { formatCompact, formatNumber, formatTime } from "../i18n/format";
+import { Roll } from "../Roll";
 import { Icon, type IconName } from "../shell/Icon";
 import {
   type ActivityRow,
@@ -1588,18 +1589,20 @@ export function ActivityFold({
         <FoldLine fold={fold} live={live} thinking={thinking} late={late} />
         {hasRows && <span className="chev" />}
       </button>
-      {open && hasRows && (
-        <div className="fold-body reveal">
-          {fold.rows.map((row) => (
-            <Row
-              key={row.key}
-              row={row}
-              live={late ? late.has(row) : fold.running}
-              sessionId={stopIn}
-            />
-          ))}
-        </div>
-      )}
+      <Roll open={open && hasRows}>
+        {() => (
+          <div className="fold-body">
+            {fold.rows.map((row) => (
+              <Row
+                key={row.key}
+                row={row}
+                live={late ? late.has(row) : fold.running}
+                sessionId={stopIn}
+              />
+            ))}
+          </div>
+        )}
+      </Roll>
     </div>
   );
 }
