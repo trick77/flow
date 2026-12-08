@@ -1,8 +1,6 @@
 package layout
 
 import (
-	"bytes"
-	"encoding/json"
 	"io/fs"
 	"math"
 	"os"
@@ -11,38 +9,17 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/trick77/flow/internal/contractfixture"
 )
 
-// ValidName takes the attachment ids contract/fixtures/attachments.jsonl calls valid, and no other; the sidecar's suite
-// checks the same lines against its own rule.
-func TestValidName_attachmentFixture(t *testing.T) {
-	data, err := os.ReadFile("../../../contract/fixtures/attachments.jsonl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := 0
-	for line := range bytes.Lines(data) {
-		var c struct {
-			Case, Fn, In string
-			Out          json.RawMessage
+// ValidName, the rule of an attachment's id, takes the names contract/fixtures/names.jsonl calls valid, and no other;
+// the sidecar's suite checks the same lines against its own rule.
+func TestValidName_fixture(t *testing.T) {
+	for _, c := range contractfixture.Lines[contractfixture.Name](t, "names.jsonl") {
+		if got := ValidName(c.In); got != c.Out {
+			t.Errorf("%s: ValidName(%q) = %t, want %t", c.Case, c.In, got, c.Out)
 		}
-		if err := json.Unmarshal(line, &c); err != nil {
-			t.Fatalf("%s: %v", line, err)
-		}
-		if c.Fn != "id" {
-			continue
-		}
-		ids++
-		var want bool
-		if err := json.Unmarshal(c.Out, &want); err != nil {
-			t.Fatalf("%s: %v", line, err)
-		}
-		if got := ValidName(c.In); got != want {
-			t.Errorf("%s: ValidName(%q) = %t, want %t", c.Case, c.In, got, want)
-		}
-	}
-	if ids == 0 {
-		t.Error("fixture carries no id case")
 	}
 }
 

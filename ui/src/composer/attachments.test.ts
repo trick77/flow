@@ -87,27 +87,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// One fixture for the browser, the server and the sidecar. vitest runs in ui/.
-describe("shared attachment fixture", () => {
-  const cases = readFileSync(
-    join(process.cwd(), "..", "contract", "fixtures", "attachments.jsonl"),
-    "utf8",
-  )
-    .split("\n")
-    .filter((l) => l.trim() !== "")
-    .map(
-      (l) =>
-        JSON.parse(l) as {
-          case: string;
-          fn: "limit" | "id";
-          in: string;
-          out: unknown;
-        },
-    );
+// One fixture each for the browser, the server and the sidecar. vitest runs in
+// ui/.
+describe("shared attachment fixtures", () => {
+  const fixture = (name: string) =>
+    readFileSync(
+      join(process.cwd(), "..", "contract", "fixtures", name),
+      "utf8",
+    )
+      .split("\n")
+      .filter((l) => l.trim() !== "")
+      .map((l) => JSON.parse(l) as { in: string; out: unknown });
 
-  it("keeps the limits", () => {
+  it("keep the limits", () => {
     const limits = Object.fromEntries(
-      cases.filter((c) => c.fn === "limit").map((c) => [c.in, c.out]),
+      fixture("attachments.jsonl").map((c) => [c.in, c.out]),
     );
     expect({
       maxBytes: MAX_BYTES,
@@ -116,13 +110,13 @@ describe("shared attachment fixture", () => {
     }).toEqual(limits);
   });
 
-  it("makes ids of the form the fixture calls valid", async () => {
+  it("hold an id of the form made here, as valid", async () => {
     stubImages({ width: 10, height: 10 });
     stubUrls();
     const { result } = renderHook(() => useAttachments());
     await act(() => result.current.add([file("a.png", "image/png")]));
     const form = (id: string) => id.replace(/[0-9a-f]/g, "x");
-    const valid = cases.filter((c) => c.fn === "id" && c.out === true);
+    const valid = fixture("names.jsonl").filter((c) => c.out === true);
     expect(valid.map((c) => form(c.in))).toContain(
       form(result.current.items[0].id),
     );

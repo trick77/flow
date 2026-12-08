@@ -1,6 +1,6 @@
-{"case":"short","in":["Explore",1],"out":["Explore",1]}
-{"case":"at the bound","in":["x",100],"out":["x",100]}
-{"case":"one byte over","in":["x",101],"out":["x",100]}
-{"case":"two-byte characters at the bound","in":["ä",60],"out":["ä",50]}
-{"case":"cut inside a three-byte character","in":["…",40],"out":["…",33]}
-{"case":"cut inside an emoji","in":["a😀",21],"out":["a😀",20]}
+{"case":"short","in":[["Explore",1]],"out":[["Explore",1]]}
+{"case":"at the bound","in":[["x",100]],"out":[["x",100]]}
+{"case":"one byte over","in":[["x",101]],"out":[["x",100]]}
+{"case":"two-byte characters at the bound","in":[["ä",60]],"out":[["ä",50]]}
+{"case":"cut inside a three-byte character","in":[["…",40]],"out":[["…",33]]}
+{"case":"cut inside an emoji","in":[["a",1],["😀",25]],"out":[["a",1],["😀",24]]}

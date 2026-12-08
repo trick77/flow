@@ -17,3 +17,16 @@ func TestFlowNote(t *testing.T) {
 		t.Errorf("FlowNote %q, want %q", adapterkit.FlowNote, want)
 	}
 }
+
+// The note goes into every session, whatever the provider, and is paid on every request.
+// No slack: every character costs on every request, so any change in length needs the approved number moved.
+func TestFlowNoteBudget(t *testing.T) {
+	t.Parallel()
+	const approved = 237
+	switch n := len(adapterkit.FlowNote); {
+	case n > approved:
+		t.Errorf("FlowNote %d chars, approved %d: a longer note needs the owner's word", n, approved)
+	case n < approved:
+		t.Errorf("FlowNote %d chars, approved %d: lower the number in the same commit", n, approved)
+	}
+}

@@ -29,7 +29,7 @@ import type {
   TurnEnded,
   Usage,
 } from "./contract/events.gen.js";
-import { capJSON, cutHeadTail, cutThinking, headBytes } from "./limits.js";
+import { capJSON, cutHeadTail, cutThinking } from "./limits.js";
 import { fromSDKMode } from "./modes.js";
 import {
   hasStructuredResult,
@@ -316,14 +316,38 @@ const NOTIFICATION_FIELDS = [
 const NOTIFICATION_SUMMARY_MAX = 4000;
 const NOTIFICATION_REASON_MAX = 500;
 
-// clipSummary clips a summary. 4000 characters of four bytes would pass the
-// size cap with the other fields, so the bytes are bounded too, at three per
-// character.
+// SUMMARY_SIZE_MAX bounds a summary's bytes as JSON, the host's
+// adapterkit.MaxTaskSummarySize. With it a message stays below the size cap
+// (CAP): its one other free text, 500 characters, takes at most 3000 bytes.
+const SUMMARY_SIZE_MAX = 12_000;
+
+// clipSummary clips a summary as the host's task table does: to its first
+// NOTIFICATION_SUMMARY_MAX code points and SUMMARY_SIZE_MAX bytes of JSON.
 function clipSummary(s: string): string {
-  return headBytes(
-    clip(s, NOTIFICATION_SUMMARY_MAX),
-    3 * NOTIFICATION_SUMMARY_MAX,
-  );
+  const head = clip(s, NOTIFICATION_SUMMARY_MAX);
+  let size = 0;
+  let end = 0;
+  for (const ch of head) {
+    size += jsonSize(ch);
+    if (size > SUMMARY_SIZE_MAX) break;
+    end += ch.length;
+  }
+  return head.slice(0, end);
+}
+
+// jsonSize is what a code point takes in a JSON string, the larger of Go's
+// and JSON.stringify's encoding where they differ: Go escapes <, >, & and
+// U+2028/9. U+FFFD, as which Go reads a lone surrogate, counts as the escape
+// JSON.stringify writes for one.
+function jsonSize(ch: string): number {
+  const c = ch.codePointAt(0) ?? 0;
+  if ('"\\\b\t\n\f\r'.includes(ch)) return 2;
+  if (c < 0x20 || "<>&".includes(ch)) return 6;
+  if (c === 0x2028 || c === 0x2029 || c === 0xfffd) return 6;
+  if (c >= 0xd800 && c <= 0xdfff) return 6;
+  if (c < 0x80) return 1;
+  if (c < 0x800) return 2;
+  return c < 0x10000 ? 3 : 4;
 }
 
 // compactNotification is what a task_notification pass-through carries.

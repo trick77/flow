@@ -128,3 +128,11 @@ export function fixtureLines<T>(name: string): T[] {
     .filter((l) => l.trim() !== "")
     .map((l) => JSON.parse(l) as T);
 }
+
+// FixtureText is a long text as a fixture writes it: pieces, each [text, how
+// often it stands].
+export type FixtureText = [text: string, n: number][];
+
+export function fixtureText(pieces: FixtureText): string {
+  return pieces.map(([s, n]) => s.repeat(n)).join("");
+}

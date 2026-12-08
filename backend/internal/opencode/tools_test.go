@@ -1,46 +1,22 @@
 package opencode
 
 import (
-	"bytes"
 	"encoding/json"
-	"os"
-	"strings"
 	"testing"
 
+	"github.com/trick77/flow/internal/contractfixture"
 	"github.com/trick77/flow/internal/event"
 )
-
-// repeated is a text of contract/fixtures/agenttype.jsonl: [text, how often it stands].
-type repeated string
-
-func (r *repeated) UnmarshalJSON(b []byte) error {
-	var text string
-	var n int
-	if err := json.Unmarshal(b, &[]any{&text, &n}); err != nil {
-		return err
-	}
-	*r = repeated(strings.Repeat(text, n))
-	return nil
-}
 
 // TestAgentTypeFixture checks every case of contract/fixtures/agenttype.jsonl against the Go rule; the sidecar's suite
 // checks the same lines against its own.
 func TestAgentTypeFixture(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("../../../contract/fixtures/agenttype.jsonl")
-	if err != nil {
-		t.Fatal(err)
+	type agentType struct {
+		Case    string
+		In, Out contractfixture.Text
 	}
-	cases := 0
-	for line := range bytes.Lines(data) {
-		var c struct {
-			Case    string
-			In, Out repeated
-		}
-		if err := json.Unmarshal(line, &c); err != nil {
-			t.Fatalf("%s: %v", line, err)
-		}
-		cases++
+	for _, c := range contractfixture.Lines[agentType](t, "agenttype.jsonl") {
 		input, err := json.Marshal(map[string]string{"agent": string(c.In)})
 		if err != nil {
 			t.Fatal(err)
@@ -48,9 +24,6 @@ func TestAgentTypeFixture(t *testing.T) {
 		if got := subagentType(event.ToolKindSubagent, input); got != string(c.Out) {
 			t.Errorf("%s: subagentType = %q, want %q", c.Case, got, c.Out)
 		}
-	}
-	if cases == 0 {
-		t.Error("fixture carries no case")
 	}
 }
 
@@ -167,18 +140,5 @@ func TestImplementerInstructionSize(t *testing.T) {
 	const ceiling = 700
 	if n := len(implementerInstruction); n > ceiling {
 		t.Errorf("implementerInstruction %d bytes, ceiling %d", n, ceiling)
-	}
-}
-
-// toolsInstruction goes into every session's instructions and is paid on every request.
-// No slack: every character costs on every request, so any change in length needs the approved number moved.
-func TestToolsInstructionBudget(t *testing.T) {
-	t.Parallel()
-	const approved = 237
-	switch n := len(toolsInstruction); {
-	case n > approved:
-		t.Errorf("toolsInstruction %d chars, approved %d: a longer note needs the owner's word", n, approved)
-	case n < approved:
-		t.Errorf("toolsInstruction %d chars, approved %d: lower the number in the same commit", n, approved)
 	}
 }

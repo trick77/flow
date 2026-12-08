@@ -1,15 +1,3 @@
-{"case":"bytes of one image","fn":"limit","in":"maxBytes","out":3700000}
-{"case":"images of one message","fn":"limit","in":"maxCount","out":10}
-{"case":"bytes of one message's images","fn":"limit","in":"maxTotalBytes","out":20971520}
-{"case":"browser's UUID","fn":"id","in":"0193a8f2-5d1e-4c3a-9b2e-6f1d2a3b4c5d","out":true}
-{"case":"one character","fn":"id","in":"a","out":true}
-{"case":"every kind of character","fn":"id","in":"0a.b_c-9","out":true}
-{"case":"63 characters","fn":"id","in":"abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabc","out":true}
-{"case":"64 characters","fn":"id","in":"abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcd","out":false}
-{"case":"empty","fn":"id","in":"","out":false}
-{"case":"upper case","fn":"id","in":"aB","out":false}
-{"case":"upper case first","fn":"id","in":"A1","out":false}
-{"case":"leading dot","fn":"id","in":".a","out":false}
-{"case":"parent directory","fn":"id","in":"../a","out":false}
-{"case":"slash","fn":"id","in":"a/b","out":false}
-{"case":"trailing newline","fn":"id","in":"a\n","out":false}
+{"case":"bytes of one image","in":"maxBytes","out":3700000}
+{"case":"images of one message","in":"maxCount","out":10}
+{"case":"bytes of one message's images","in":"maxTotalBytes","out":20971520}

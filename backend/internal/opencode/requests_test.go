@@ -1,7 +1,6 @@
 package opencode
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,73 +12,66 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/trick77/flow/internal/contractfixture"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/layout"
 )
 
 // TestSecretRequestFixture checks every case of contract/fixtures/secretrequest.jsonl against the Go rules; the
 // sidecar's suite checks the same lines against its own.
 func TestSecretRequestFixture(t *testing.T) {
-	data, err := os.ReadFile("../../../contract/fixtures/secretrequest.jsonl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	read := func(raw json.RawMessage, v any) {
-		t.Helper()
-		if err := json.Unmarshal(raw, v); err != nil {
-			t.Fatalf("%s: %v", raw, err)
-		}
+	// Purpose, when set, is in's purpose. Out: what the agent hears at once, null when the owner is asked.
+	type secretCase struct {
+		Case, Fn string
+		In       json.RawMessage
+		Purpose  contractfixture.Text
+		Out      string
 	}
 	seen := map[string]int{}
-	for line := range bytes.Lines(data) {
-		var c struct {
-			Case, Fn     string
-			In, Out      json.RawMessage
-			PurposeTimes int
-		}
-		read(line, &c)
+	for _, c := range contractfixture.Lines[secretCase](t, "secretrequest.jsonl") {
 		seen[c.Fn]++
 		switch c.Fn {
 		case "request":
 			input := c.In
-			if c.PurposeTimes > 0 {
-				var in map[string]string
-				read(c.In, &in)
-				in["purpose"] = strings.Repeat(in["purpose"], c.PurposeTimes)
+			if c.Purpose != "" {
+				in := contractfixture.Read[map[string]string](t, c.In)
+				in["purpose"] = string(c.Purpose)
+				var err error
 				if input, err = json.Marshal(in); err != nil {
 					t.Fatal(err)
 				}
 			}
-			got, want := "", "" // what the agent hears at once, "" when the owner is asked
-			read(c.Out, &want)
+			got := ""
 			if _, _, ok := secretInput(input); !ok {
 				got = badSecretRequest
 			}
-			if got != want {
-				t.Errorf("%s: refused with %q, want %q", c.Case, got, want)
-			}
-		case "name":
-			var name string
-			var want bool
-			read(c.In, &name)
-			read(c.Out, &want)
-			if got := layout.ValidName(name); got != want {
-				t.Errorf("%s: ValidName(%q) = %t, want %t", c.Case, name, got, want)
+			if got != c.Out {
+				t.Errorf("%s: refused with %q, want %q", c.Case, got, c.Out)
 			}
 		case "declined":
-			var note, want string
-			read(c.In, &note)
-			read(c.Out, &want)
-			if got := secretRejection(note); got != want {
-				t.Errorf("%s: secretRejection(%q) = %q, want %q", c.Case, note, got, want)
+			note := contractfixture.Read[string](t, c.In)
+			if got := secretRejection(note); got != c.Out {
+				t.Errorf("%s: secretRejection(%q) = %q, want %q", c.Case, note, got, c.Out)
 			}
 		default:
 			t.Fatalf("unknown fn %q", c.Fn)
 		}
 	}
-	for _, fn := range []string{"request", "name", "declined"} {
+	for _, fn := range []string{"request", "declined"} {
 		if seen[fn] == 0 {
 			t.Errorf("fixture carries no %s case", fn)
+		}
+	}
+}
+
+// A secret request's name is valid as contract/fixtures/names.jsonl says; the sidecar's suite checks the same lines.
+func TestSecretRequestNames(t *testing.T) {
+	for _, c := range contractfixture.Lines[contractfixture.Name](t, "names.jsonl") {
+		input, err := json.Marshal(map[string]string{"name": c.In, "purpose": "p"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := secretInput(input); ok != c.Out {
+			t.Errorf("%s: name %q taken %t, want %t", c.Case, c.In, ok, c.Out)
 		}
 	}
 }
