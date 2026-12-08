@@ -556,7 +556,8 @@ func (f *recapFolder) add(e event.Event) {
 	}
 	switch p := p.(type) {
 	case *event.UserMessage:
-		if p.Origin == event.MessageOriginUser || p.Origin == event.MessageOriginParentSession {
+		switch p.Origin {
+		case event.MessageOriginUser, event.MessageOriginParentSession, event.MessageOriginPeerSession:
 			f.cur = append(f.cur, recapItem(helper.RecapOwner, p.Text))
 		}
 	case *event.AssistantText:

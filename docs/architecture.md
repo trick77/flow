@@ -956,7 +956,11 @@ write the address there.
   it) and raises a control request for that session. Spoofable inside the sandbox (see 3), so it is a convenience,
   not a boundary.
 - **Rules, enforced by Flow** on every control request. Reading: the caller exists and is not archived; a started
-  session may read. Starting, messaging and waiting: same project as the caller, read from
+  session may read. Messaging a session the caller did not start (any project; a started session may, its own parent
+  included): only in a turn the owner's own message started (`sessions.turn_origin` `user`, so no reply, report,
+  schedule or other session's message goes on to message a third), at most `BACKEND_MAX_PEER_MESSAGES` (default 5, 1
+  to 50) per turn, never a session in a mode above the caller's, never one working in another's worktrees (its
+  orchestrator takes messages), never an archived one. Starting, waiting, and messaging a started session: same project as the caller, read from
   `sessions.project_id` of the session the MCP token maps to (not from the sandbox, which every project shares); the
   target was started by the caller (`sessions.parent_id`; a foreign and a missing id get the same `not_found`); the
   caller has no parent (depth 1) and is not archived; at most `BACKEND_MAX_CHILD_SESSIONS` (default 5, 1 to 50)
@@ -970,7 +974,7 @@ write the address there.
   table); the orchestrator may name neither provider nor model. A refusal carries an API error code and one sentence for
   the agent (`ControlReply.data`, a JSON string; the tool prints `code: sentence`). Because every session's
   processes run as the same uid and can read each other's environment and files (see 3), the project rule, the
-  mode cap and the own-sessions-only rule of messaging and waiting guard against mistakes, not against a deliberately hostile agent; the
+  mode cap, the own-sessions-only rule of waiting and the rules of messaging guard against mistakes, not against a deliberately hostile agent; the
   hard boundary is the sandbox.
 - **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts. `provider`, `model` and `repos`
   are refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message, the owner's
@@ -1031,6 +1035,15 @@ write the address there.
   wait: a `child.wait` in flight holds the reports of the sessions it names, and once its answer was delivered the
   states it showed count as reported. A wait flowd drops (its caller left or its hold ran out) counts as not
   delivered: its holds go at once and the held reports follow.
+  **Replies.** A message to a session the sender did not start (origin `peer_session`) is a request, a row of
+  `session_requests` under the message's id, written before the message is sent: `sent` (queued or on its way),
+  `started` (its `message.user` was logged), `answered` (reply stored), `delivered`. The end of its turn answers it,
+  once: outcome `done` for a completed turn, else `failed`, with the turn's last text cut to 4000 bytes. A message the
+  owner removes from the queue, or whose session is archived before it answered, is answered `failed`. Waiting for the
+  owner mid-turn is no answer. The reply goes to the sender's host as `child.report` with `peer` (id
+  `reply-<request>`), in the same passes as the reports and with the same back-off per recipient; a sender gone or
+  archived counts as delivered. `wait_for_sessions` names only started sessions: nothing waits for a reply, it arrives
+  as a message.
 
 ## Sandbox network
 

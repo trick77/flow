@@ -227,12 +227,11 @@ func TestChildCreate_limit(t *testing.T) {
 	startChild(t, r, "c6", par, finish)
 }
 
-// A started session neither starts, messages nor waits for sessions, whatever it asks.
+// A started session neither starts nor waits for sessions, whatever it asks.
 func TestChild_startedSessionForbidden(t *testing.T) {
 	r, par := childRig(t, parentAuto)
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
-	for i, kind := range []flowdproto.ControlKind{flowdproto.ControlChildCreate, flowdproto.ControlChildSend,
-		flowdproto.ControlChildWait} {
+	for i, kind := range []flowdproto.ControlKind{flowdproto.ControlChildCreate, flowdproto.ControlChildWait} {
 		rep := ask(t, r, "f"+string(rune('0'+i)), child.ID, kind, map[string]any{"title": "t", "prompt": "p",
 			"session": child.ID, "text": "x", "sessions": []string{child.ID}})
 		refused(t, rep, apitypes.ErrorCodeForbidden)
@@ -517,8 +516,8 @@ func TestChildStatus_any(t *testing.T) {
 		apitypes.ErrorCodeNotFound)
 }
 
-// A message's or a wait's target must be a session the caller started in its project: another parent's, another
-// project's and an unknown id get the same not_found. A status reaches all but the unknown one.
+// A wait's target must be a session the caller started in its project: another parent's, another project's and an
+// unknown id get the same not_found. A status reaches all but the unknown one, a message too, in an owner's turn only.
 func TestChild_targetNotFound(t *testing.T) {
 	r, par := childRig(t, parentAuto)
 	ps := r.svc.Projects.(projects.SQL)
@@ -544,8 +543,12 @@ func TestChild_targetNotFound(t *testing.T) {
 		} else if got := info(t, st); got.Session != id || got.Project != project {
 			t.Errorf("status of %s: %+v", id, got)
 		}
+		sendCode := apitypes.ErrorCodeForbidden
+		if id == "nope" {
+			sendCode = apitypes.ErrorCodeNotFound
+		}
 		refused(t, ask(t, r, "sd-"+id, par, flowdproto.ControlChildSend, flowdproto.ChildSend{Session: id, Text: "x"}),
-			apitypes.ErrorCodeNotFound)
+			sendCode)
 		refused(t, ask(t, r, "wt-"+id, par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{id}}),
 			apitypes.ErrorCodeNotFound)
 	}

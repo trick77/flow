@@ -72,6 +72,9 @@ type Config struct {
 	// MaxChildSessions is how many sessions one session may have started and not yet archived
 	// (sessions.Service.MaxChildren).
 	MaxChildSessions int
+	// MaxPeerMessages is how many messages one turn may send to sessions its session did not start
+	// (sessions.Service.MaxPeerMessages).
+	MaxPeerMessages int
 	// SessionIdleStop: a running session host without activity that long is stopped (sessions.Service.RunIdle);
 	// 0 turns the rule off.
 	SessionIdleStop time.Duration
@@ -172,6 +175,13 @@ const DefaultMaxChildSessions = 5
 // sandbox.
 const maxMaxChildSessions = 50
 
+// DefaultMaxPeerMessages is BACKEND_MAX_PEER_MESSAGES when unset.
+const DefaultMaxPeerMessages = 5
+
+// maxMaxPeerMessages bounds BACKEND_MAX_PEER_MESSAGES: every message is a turn of another session and one for its
+// reply.
+const maxMaxPeerMessages = 50
+
 // DefaultJanitorHours is the janitor's interval when BACKEND_JANITOR_HOURS is unset: once a day.
 const DefaultJanitorHours = 24
 
@@ -210,6 +220,7 @@ func Load(getenv func(string) string) (Config, error) {
 		SessionReplay:       r.Bool("BACKEND_SESSION_REPLAY", false),
 		SessionSettleDays:   r.Int("BACKEND_SESSION_SETTLE_DAYS", DefaultSessionSettleDays),
 		MaxChildSessions:    r.Int("BACKEND_MAX_CHILD_SESSIONS", DefaultMaxChildSessions),
+		MaxPeerMessages:     r.Int("BACKEND_MAX_PEER_MESSAGES", DefaultMaxPeerMessages),
 		SessionIdleStop:     r.Duration("BACKEND_SESSION_IDLE_STOP", DefaultSessionIdleStop),
 		JanitorHours:        r.Int("BACKEND_JANITOR_HOURS", DefaultJanitorHours),
 		JanitorCacheGB:      r.Int("BACKEND_JANITOR_CACHE_GB", DefaultJanitorCacheGB),
@@ -241,6 +252,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.MaxChildSessions < 1 || cfg.MaxChildSessions > maxMaxChildSessions {
 		r.Fail("BACKEND_MAX_CHILD_SESSIONS: want 1 to %d", maxMaxChildSessions)
+	}
+	if cfg.MaxPeerMessages < 1 || cfg.MaxPeerMessages > maxMaxPeerMessages {
+		r.Fail("BACKEND_MAX_PEER_MESSAGES: want 1 to %d", maxMaxPeerMessages)
 	}
 	if cfg.SessionIdleStop < 0 {
 		r.Fail("BACKEND_SESSION_IDLE_STOP: want 0 (off) or a duration above zero")

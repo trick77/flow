@@ -122,6 +122,21 @@ func TestSendMessage(t *testing.T) {
 		t.Errorf("request %s %s", req.Kind, req.Data)
 	}
 	wantText(t, "send", res, false, childSent)
+
+	for data, want := range map[string]string{
+		`{}`:            "Sent.",
+		`{"peer":true}`: "Sent. It answers by itself with a message when its turn ends: do not wait for it, end your turn when nothing else is left to do.",
+		`{"peer":true,"waitsForOwner":true}`: "Sent. It answers by itself with a message when its turn ends: do not wait for it, end your turn when nothing else is left to do." +
+			" It waits for the owner now, so that can take a while.",
+	} {
+		res, req = relayed(t, `{"id":"r","data":`+data+`}`, "send_message", `{"session":"c1","text":"Go on."}`)
+		if string(req.Data) != `{"session":"c1","text":"Go on."}` {
+			t.Errorf("request %s", req.Data)
+		}
+		wantText(t, data, res, false, want)
+	}
+	res, _ = relayed(t, `{"id":"r","data":"x"}`, "send_message", `{"session":"c1","text":"Go on."}`)
+	wantText(t, "answer of the wrong shape", res, true, childBadReply)
 }
 
 func TestGetStatus(t *testing.T) {

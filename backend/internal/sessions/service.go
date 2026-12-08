@@ -133,6 +133,9 @@ type Service struct {
 	// MaxChildren is how many sessions one session may have started, neither archived nor finished
 	// (BACKEND_MAX_CHILD_SESSIONS); 0: defaultMaxChildren.
 	MaxChildren int
+	// MaxPeerMessages is how many messages one turn may send to sessions its session did not start
+	// (BACKEND_MAX_PEER_MESSAGES); 0: defaultMaxPeerMessages.
+	MaxPeerMessages int
 	// RecordWait records a child.wait as a metering wait (metering.Recorder.RecordWait); nil: not recorded.
 	RecordWait func(ctx context.Context, w metering.Wait) error
 	// childWaitTick and reportTick override the consts of the same names (tests); 0: the const.
@@ -150,6 +153,9 @@ type Service struct {
 	controlling sync.WaitGroup
 	// reporting holds RunReports started by GoReports (WaitReports waits for it).
 	reporting sync.WaitGroup
+	// replyBackoff is the back-off of each session a reply's send to failed, by its id, in memory only; owned by
+	// RunReports' goroutine (replyPass).
+	replyBackoff map[string]reportBackoff
 	// titling holds the background title calls (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
 	// recovering holds the read-backs of the sessions' schedules after Start (tests wait for them); recoverOne lets
@@ -2123,6 +2129,11 @@ func (s *Service) archiveLocked(ctx context.Context, id string, workers []Sessio
 	// ErrNotFound: archived meanwhile by another call.
 	archived := err == nil
 	s.setWorktreesUnsure(id, false) // archived: never started again
+	if n, err := s.Store.FailRequestsTo(ctx, id, replyArchived); err != nil {
+		s.Log.Warn("answering the messages to an archived session", "session", id, "err", err)
+	} else if n > 0 {
+		s.kickReports()
+	}
 	if s.Recaps == nil && archived {
 		// No final pass runs for it now: closed here, so its log is due and a later switch to recaps finds nothing
 		// open. Rows an earlier run left open stay as they are.
@@ -2905,15 +2916,18 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			// Logged right before its turn.started, which publishes the row. A started session's report is no task: the
 			// one before it stands.
 			if p, err := e.Payload(); err == nil {
-				if um := p.(*event.UserMessage); um.Origin != event.MessageOriginChildReport {
+				um := p.(*event.UserMessage)
+				if um.Origin != event.MessageOriginChildReport {
 					m.TurnPrompt, m.SetTurnPrompt = turnPrompt(um.Text), true
 				}
+				m.TurnOrigin, m.SetTurnOrigin = string(um.Origin), true
 			}
 		case event.KindTurnStarted:
 			m.TurnStarted, publish = true, true
 			// A turn the provider started (a schedule, a background task's end) answers no message.
 			if p, err := e.Payload(); err == nil && p.(*event.TurnStarted).Origin == event.TurnOriginProvider {
 				m.TurnPrompt, m.SetTurnPrompt = "", true
+				m.TurnOrigin, m.SetTurnOrigin = string(event.TurnOriginProvider), true
 			}
 			// A report never carries an earlier turn's text.
 			m.LastText, m.SetLastText = "", true
@@ -2982,6 +2996,13 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 				}
 				return
 			}
+		}
+		// Before the apply: one that fails replays the event, which repeats this harmlessly.
+		if err := s.mirrorRequests(ctx, se.ID, e, m); err != nil {
+			if ctx.Err() == nil {
+				s.Log.Error("mirror: requests", "session", se.ID, "seq", e.Seq, "err", err)
+			}
+			return
 		}
 		if err := s.Store.ApplyMirror(ctx, se.ID, m); err != nil {
 			s.Log.Error("mirror", "session", se.ID, "err", err)

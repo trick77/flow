@@ -528,6 +528,13 @@ type ChildSend struct {
 	Text    string `json:"text"`
 }
 
+// ChildSent answers child.send; the zero value for a session the caller started. Peer: the caller did not start the
+// session, which replies by itself when its turn ends. WaitsForOwner: that session waits for the owner now.
+type ChildSent struct {
+	Peer          bool `json:"peer,omitempty"`
+	WaitsForOwner bool `json:"waitsForOwner,omitempty"`
+}
+
 // ChildWait is the data of child.wait; Flow answers when one (Any) or all of the sessions are done, failed or need
 // the owner, or after TimeoutSeconds (at most 600).
 type ChildWait struct {

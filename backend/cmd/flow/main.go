@@ -355,6 +355,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.Replay = cfg.SessionReplay
 	svc.SettleAfter = time.Duration(cfg.SessionSettleDays) * 24 * time.Hour
 	svc.MaxChildren = cfg.MaxChildSessions
+	svc.MaxPeerMessages = cfg.MaxPeerMessages
 	svc.IdleStopAfter = cfg.SessionIdleStop
 	if err := attachHelper(svc, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
 		return nil, nil, nil, err

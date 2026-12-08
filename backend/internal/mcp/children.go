@@ -36,7 +36,10 @@ const (
 		"`timeout_seconds` an integer."
 	childCreated = "It reports back as a message when its turn ends. Do not poll; end your turn when nothing " +
 		"else is left to do."
-	childSent         = "Sent."
+	childSent     = "Sent."
+	childSentPeer = "Sent. It answers by itself with a message when its turn ends: do not wait for it, end your turn " +
+		"when nothing else is left to do."
+	childPeerWaits    = " It waits for the owner now, so that can take a while."
 	childNone         = "No sessions started."
 	childNoMatch      = "No session matches."
 	childNoneAll      = "No sessions found."
@@ -258,8 +261,9 @@ func (s *server) createSessionTool() tool {
 
 func (s *server) sendMessageTool() tool {
 	return tool{
-		name:        "send_message",
-		description: "Sends a message to a session you started.",
+		name: "send_message",
+		description: "Sends a message to a session. One you started: any time. Any other: only in a turn the owner " +
+			"started; it answers by itself with a message when its turn ends. Do not poll.",
 		inputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -276,9 +280,20 @@ func (s *server) sendMessageTool() tool {
 			if !decodeArgs(args, &a) || a.Session == nil || *a.Session == "" || a.Text == nil || *a.Text == "" {
 				return childSendArgs, true
 			}
-			if _, text, ok := s.relay(ctx, flowdproto.ControlChildSend,
-				flowdproto.ChildSend{Session: *a.Session, Text: *a.Text}, controlHold); !ok {
+			reply, text, ok := s.relay(ctx, flowdproto.ControlChildSend,
+				flowdproto.ChildSend{Session: *a.Session, Text: *a.Text}, controlHold)
+			if !ok {
 				return text, true
+			}
+			var sent flowdproto.ChildSent
+			if len(reply.Data) > 0 && json.Unmarshal(reply.Data, &sent) != nil {
+				return childBadReply, true
+			}
+			switch {
+			case sent.Peer && sent.WaitsForOwner:
+				return childSentPeer + childPeerWaits, false
+			case sent.Peer:
+				return childSentPeer, false
 			}
 			return childSent, false
 		},

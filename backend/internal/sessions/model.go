@@ -43,10 +43,12 @@ type Session struct {
 	RecapClosed     bool       // an archived session's final recap pass is done; a live one's means nothing
 	LastText        string     // last turn's last reply (the open turn's latest while it runs), cut; told the parent
 	TurnPrompt      string     // head of the message that started the current or last turn, cut; "": none yet
-	TurnStartedAt   *time.Time
-	LastActivityAt  time.Time
-	ArchivedAt      *time.Time
-	CleanupPending  bool
+	// TurnOrigin is what started the open turn: its message's origin or "provider"; "": no turn open, or not known.
+	TurnOrigin     string
+	TurnStartedAt  *time.Time
+	LastActivityAt time.Time
+	ArchivedAt     *time.Time
+	CleanupPending bool
 	// LogDropped: the archived session's log directory in the sandbox is removed (or was not there); a live one's
 	// means nothing.
 	LogDropped bool
@@ -77,6 +79,20 @@ type RecapEntry struct {
 	ToSeq     int64 // last log seq the entry covers
 	Text      string
 	CreatedAt time.Time
+}
+
+// Request is a message one session sent another it did not start, and the reply owed for it.
+//
+// Table: session_requests
+type Request struct {
+	ID          string // the message id
+	FromSession string
+	ToSession   string
+	State       string // sent (queued or on its way), started (its turn runs), answered (reply stored), delivered
+	Outcome     string // done or failed, set with answered
+	Reply       string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // Worktree is one repository of a session, on the session's branch, with its pull request.
