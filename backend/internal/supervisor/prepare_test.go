@@ -5,10 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -64,14 +62,9 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 	if m := mode(oc); m != 0o644 {
 		t.Errorf("opencode config %v, want 0644", m)
 	}
-	b, err := os.ReadFile(oc) //nolint:gosec // test path
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) != OpenCodeConfig {
+	if b, _ := os.ReadFile(oc); string(b) != `{"share": "disabled", "autoupdate": false}`+"\n" { //nolint:gosec // test path
 		t.Errorf("opencode config %q", b)
 	}
-	checkOpenCodeConfig(t, b)
 	for _, d := range layout.HomeDirs {
 		if m := mode(root + d.Path); m != os.FileMode(d.Mode) {
 			t.Errorf("%s: %v, want %v", d.Path, m, os.FileMode(d.Mode))
@@ -87,37 +80,6 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 	}
 	if err := s.prepare(filepath.Join(root, "missing.json")); err == nil {
 		t.Error("prepare without a config succeeded")
-	}
-}
-
-// checkOpenCodeConfig checks the config's values: no sharing, no self-update, DeepSeek's peak rates.
-func checkOpenCodeConfig(t *testing.T, b []byte) {
-	t.Helper()
-	var got struct {
-		Share      string `json:"share"`
-		Autoupdate *bool  `json:"autoupdate"`
-		Provider   map[string]struct {
-			Models map[string]struct {
-				Cost map[string]float64 `json:"cost"`
-			} `json:"models"`
-		} `json:"provider"`
-	}
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatalf("opencode config: %v", err)
-	}
-	if got.Share != "disabled" {
-		t.Errorf("share %q, want disabled", got.Share)
-	}
-	if got.Autoupdate == nil || *got.Autoupdate {
-		t.Error("autoupdate is not false")
-	}
-	for model, want := range map[string]map[string]float64{
-		"deepseek-flash":  {"input": 0.3, "output": 1.2, "cache_read": 0.006},
-		"deepseek-v4-pro": {"input": 1.32, "output": 3.96, "cache_read": 0.044},
-	} {
-		if cost := got.Provider["deepseek"].Models[model].Cost; !maps.Equal(cost, want) {
-			t.Errorf("%s cost %v, want %v", model, cost, want)
-		}
 	}
 }
 
