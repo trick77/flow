@@ -220,7 +220,8 @@ export function readsOf(session: PreviewSession | null): number {
   return session?.state.kind === "ready" ? session.state.reads : 0;
 }
 
-// portStatus is port's status as of the reads after since (readsOf).
+// portStatus is port's status as of the reads after since (readsOf). A stray
+// listens like any other: opening its address is how it becomes a target.
 export function portStatus(
   session: PreviewSession | null,
   port: number,

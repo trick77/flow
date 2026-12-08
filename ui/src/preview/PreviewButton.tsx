@@ -68,7 +68,9 @@ export function usePreviewTargets(
     };
   }
   if (state.kind !== "ready") return null;
-  const ports = state.items;
+  // A stray (no session's, not opened here) is no target: cards and links
+  // open it by its address, then it is one.
+  const ports = state.items.filter((p) => !p.stray);
   const count = ports.filter((p) => p.listening).length + files.length;
   return { ports, files, count, refresh };
 }
@@ -230,7 +232,11 @@ export function PreviewPopup({
   const open = (port: number, to?: string) => {
     clear(slot);
     setInvalid(false);
-    void openPreview(sessionId, port, to).then(done);
+    void openPreview(sessionId, port, to).then((r) => {
+      // Opening a port can change the list (a stray is listed from then on).
+      if (r === "opened" && port !== 0) targets?.refresh();
+      done(r);
+    });
   };
 
   // openByNumber opens the tab inside the submit, then makes the port the

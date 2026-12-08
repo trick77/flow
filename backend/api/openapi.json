@@ -501,7 +501,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "get": {
         "tags": ["previews"], "operationId": "listPreviews", "x-flow-area": "previews",
-        "summary": "Previews", "description": "The ports a preview host can serve: listeners in the sandbox started by this session, unattributed ones (shared), and ports opened by hand (listening false while nothing listens). Only a warm sandbox is read; one that is not is never started for it (sandbox_unavailable). An archived session is session_archived.",
+        "summary": "Previews", "description": "The ports a preview host can serve: listeners in the sandbox started by this session, unattributed ones (shared, or flagged stray until opened in this session), and ports opened by hand (listening false while nothing listens). Only a warm sandbox is read; one that is not is never started for it (sandbox_unavailable). An archived session is session_archived.",
         "responses": { "200": { "description": "The previews.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewList" } } } }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
       "post": {
@@ -526,7 +526,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/Port" }],
       "post": {
         "tags": ["previews"], "operationId": "createPreviewTicket", "x-flow-area": "previews",
-        "summary": "Preview sign-in ticket", "description": "A one-use URL, valid for 60 seconds and bound to the port's preview host, that sets that host's own cookie (12 hours) and redirects to to, or its root; the app's cookie never reaches a preview host. Port 0 is the host of the files of the session's directory. A sandbox that is not warm is sandbox_unavailable and never started for it.",
+        "summary": "Preview sign-in ticket", "description": "A one-use URL, valid for 60 seconds and bound to the port's preview host, that sets that host's own cookie (12 hours) and redirects to to, or its root; the app's cookie never reaches a preview host. Port 0 is the host of the files of the session's directory. A stray's ticket opens its port in the session. A sandbox that is not warm is sandbox_unavailable and never started for it.",
         "parameters": [{ "name": "to", "in": "query", "required": false, "description": "A path on the preview host, query allowed, the redeem redirects to instead of the root: a single leading slash, no backslash, no control characters, at most 2048 bytes; anything else is invalid_request.", "schema": { "type": "string" } }],
         "responses": { "200": { "description": "The ticket.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewTicket" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -1464,7 +1464,8 @@
           "port": { "type": "integer" },
           "url": { "type": "string", "description": "https://flow-<session short id>-<port>.<preview domain>" },
           "listening": { "type": "boolean", "description": "Something listens on the port right now." },
-          "shared": { "type": "boolean", "description": "The listener belongs to no session (started outside one); every session's previews list it." },
+          "shared": { "type": "boolean", "description": "The listener belongs to no session (started outside one) and is no stray; every session's previews list it." },
+          "stray": { "type": "boolean", "description": "Listening, owned by no session and not opened in this one: a process of an OpenCode session outside every session directory. Not among the session's previews until opened: a ticket for it, or a request to its preview host, opens it." },
           "process": { "type": "string", "description": "The listening process's name, when known." }
         }
       },

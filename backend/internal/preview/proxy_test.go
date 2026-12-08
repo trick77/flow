@@ -339,6 +339,60 @@ func TestProxy_otherSession(t *testing.T) {
 	}
 }
 
+// A stray is served under any session's host, and a request to one opens it in that session alone, no ticket needed;
+// a refused request and one racing the archive open nothing.
+func TestProxy_stray(t *testing.T) {
+	r := newRig(t)
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 3000, Stray: true}, {Port: 4000, Session: idB}})
+	flagged := func(id string) bool {
+		t.Helper()
+		w := r.call(r.s.API().ListPreviews, "GET", id, "", "")
+		var got apitypes.PreviewList
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("list: %d %s", w.Code, w.Body)
+		}
+		i := slices.IndexFunc(got.Items, func(p apitypes.Preview) bool { return p.Port == 3000 })
+		if i < 0 {
+			t.Fatalf("session %s does not list the stray: %+v", id, got.Items)
+		}
+		return got.Items[i].Stray
+	}
+	if w := r.get("flow-0123456789ab-4000.example.com", "/", true, nil); w.Code != http.StatusForbidden {
+		t.Errorf("another session's port: %d %s", w.Code, w.Body)
+	}
+	if w := r.get(hostA, "/", false, nil); w.Code != http.StatusForbidden {
+		t.Errorf("signed out: %d", w.Code)
+	}
+	if !flagged(idA) || !flagged(idB) {
+		t.Error("the stray counts as opened before any request was served")
+	}
+	for range 2 {
+		if w := r.get(hostA, "/", true, nil); w.Code != http.StatusOK || w.Body.String() != "preview of port 3000" {
+			t.Errorf("A's host: %d %s", w.Code, w.Body)
+		}
+	}
+	if flagged(idA) || !flagged(idB) {
+		t.Errorf("after A's request: flagged in A %v, in B %v", flagged(idA), flagged(idB))
+	}
+	if w := r.get(hostB, "/", true, nil); w.Code != http.StatusOK {
+		t.Errorf("B's host: %d %s", w.Code, w.Body)
+	}
+	if flagged(idB) {
+		t.Error("B's request did not open the stray")
+	}
+
+	r = newRig(t)
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 3000, Stray: true}})
+	r.sb.onWarm = func() { r.s.Forget(idA) }
+	r.get(hostA, "/", true, nil)
+	r.s.mu.Lock()
+	n := len(r.s.strays)
+	r.s.mu.Unlock()
+	if n != 0 {
+		t.Error("a request racing the archive opened the stray")
+	}
+}
+
 // flowd's own refusal of a port nothing listens on becomes a page; an app's own 404 passes as it is, and the marker
 // header never reaches the browser.
 func TestProxy_nothingListening(t *testing.T) {

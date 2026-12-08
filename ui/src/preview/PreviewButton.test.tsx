@@ -32,6 +32,14 @@ const silent: Preview = {
   listening: false,
 };
 
+const stray: Preview = {
+  port: 8765,
+  url: "https://flow-s1-8765.example.com/",
+  listening: true,
+  stray: true,
+  process: "python3",
+};
+
 type Answer = { status: number; body: unknown };
 type Handler = (
   method: string,
@@ -137,6 +145,46 @@ describe("PreviewButton", () => {
       />,
     );
     expect(previewButton()).toHaveTextContent(`${en.button}3`);
+  });
+
+  it("leaves a stray out of its rows and count", async () => {
+    serve(list([vite, stray]));
+    const one = renderButton();
+    await flush();
+    expect(previewButton()).toHaveTextContent(`${en.button}:5173`);
+    fireEvent.click(previewButton());
+    const rows = within(
+      screen.getByRole("menu", { name: en.listLabel }),
+    ).getAllByRole("menuitem");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent(":5173");
+    one.unmount();
+
+    serve(list([stray]));
+    renderButton();
+    await flush();
+    expect(previewButton()).toHaveClass("pv-btn-idle");
+    fireEvent.click(previewButton());
+    expect(screen.getByText(en.nothingRunning)).toBeInTheDocument();
+  });
+
+  it("reads the ports again once it opened one", async () => {
+    const calls = serve(
+      list([vite], (method, url) => {
+        if (method === "POST" && url === ticketURL(5173)) {
+          return ticket("https://t.example/5173");
+        }
+        throw new Error(`no answer for ${method} ${url}`);
+      }),
+    );
+    vi.spyOn(window, "open").mockReturnValue(fakeWindow() as unknown as Window);
+    renderButton();
+    await flush();
+    expect(gets(calls)).toHaveLength(1);
+    fireEvent.click(previewButton());
+    fireEvent.click(screen.getByRole("menuitem", { name: /:5173/ }));
+    await flush();
+    expect(gets(calls)).toHaveLength(2);
   });
 
   it("is muted with nothing listening, listing a port that waits", async () => {

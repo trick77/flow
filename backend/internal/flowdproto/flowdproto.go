@@ -762,6 +762,9 @@ type Listener struct {
 	Loopback bool   `json:"loopback,omitempty"` // bound to 127.0.0.1/::1 only
 	Session  string `json:"session,omitempty"`  // owning session id, "" when no session owns it
 	Process  string `json:"process,omitempty"`  // comm of the listening process (docker-proxy, rootlesskit on a rootless image: the container name)
+	// Stray: no session owns it, and it runs in OpenCode's unit: some session's process outside every session
+	// directory, not a service the sessions share. Listed only where it was opened.
+	Stray bool `json:"stray,omitempty"`
 }
 
 // JournalQuery asks for the tail of one unit's systemd journal. Unit is a name, never a systemd unit: "flowd"

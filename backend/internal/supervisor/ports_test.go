@@ -251,7 +251,7 @@ func TestListenersAttribution(t *testing.T) {
 		{Port: 3003, Session: "s3", Process: "npm"},
 		{Port: 3004, Session: "s3", Process: "proj-web-1"},
 		{Port: 3005, Process: "plain"},
-		{Port: 3006, Process: "opencode"},
+		{Port: 3006, Process: "opencode", Stray: true},
 		{Port: 3009, Loopback: true, Process: "npm"},
 		{Port: 3012, Loopback: true, Session: "s1", Process: "node"},
 	}
@@ -260,6 +260,42 @@ func TestListenersAttribution(t *testing.T) {
 	}
 	if f.csHits != 1 {
 		t.Errorf("docker asked %d times in one scan", f.csHits)
+	}
+}
+
+// A port with several sockets is a stray only when all of them are unattributed ones of OpenCode's unit, whatever
+// their order.
+func TestListenersStray(t *testing.T) {
+	t.Parallel()
+	const stray, owned, docker = 1, 2, 3
+	procs := map[int]procInfo{
+		stray:  {cg("flow-opencode.service"), "python3", "/tmp/opencode"},
+		owned:  {cg("flow-opencode.service"), "node", layout.SessionDir("proj", "fix-bug") + "/repo"},
+		docker: {cg("docker.service"), "docker-proxy", "/"},
+	}
+	for _, c := range []struct {
+		name    string
+		a, b    int // the pids holding the port's sockets
+		session string
+		stray   bool
+	}{
+		{"both stray", stray, stray, "", true},
+		{"stray, owned", stray, owned, "s1", false},
+		{"owned, stray", owned, stray, "s1", false},
+		{"stray, docker", stray, docker, "", false},
+		{"docker, stray", docker, stray, "", false},
+		{"docker, owned", docker, owned, "s1", false},
+	} {
+		f := &fakeScan{
+			socks:  []sock{{3000, 1, true, false}, {3000, 2, true, false}},
+			pids:   map[uint64]int{1: c.a, 2: c.b},
+			procs:  procs,
+			claims: map[string]string{"proj/fix-bug": "s1"},
+		}
+		got, err := f.scan().listeners(context.Background())
+		if err != nil || len(got) != 1 || got[0].Session != c.session || got[0].Stray != c.stray {
+			t.Errorf("%s: %+v, %v", c.name, got, err)
+		}
 	}
 }
 

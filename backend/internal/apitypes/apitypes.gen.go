@@ -1323,8 +1323,12 @@ type Preview struct {
 	URL string `json:"url"`
 	// Something listens on the port right now.
 	Listening bool `json:"listening"`
-	// The listener belongs to no session (started outside one); every session's previews list it.
+	// The listener belongs to no session (started outside one) and is no stray; every session's previews list it.
 	Shared bool `json:"shared,omitempty"`
+	// Listening, owned by no session and not opened in this one: a process of an OpenCode session outside every
+	// session directory. Not among the session's previews until opened: a ticket for it, or a request to its preview
+	// host, opens it.
+	Stray bool `json:"stray,omitempty"`
 	// The listening process's name, when known.
 	Process string `json:"process,omitempty"`
 }

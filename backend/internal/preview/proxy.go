@@ -74,7 +74,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 		page(w, status, "Sandbox not running", "The sandbox is not running. Start it from Flow, then reload.")
 		return
 	}
-	if !h.Files() && s.otherSession(r.Context(), api, id, h.Port) {
+	var l flowdproto.Listener // stays zero for the files
+	if !h.Files() {
+		l = s.listener(r.Context(), api, h.Port)
+	}
+	if ownedByOther(l, id) {
 		status = http.StatusForbidden
 		page(w, status, "Another session's port",
 			"This port belongs to another session. Open it from that session in Flow.")
@@ -86,6 +90,10 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	if h.Files() {
 		status = s.files(w, out, api, id, gen, end)
 		return
+	}
+	if l.Stray {
+		// The host's cookie outlives a restart of Flow: a tab still in use opens the port again without a new ticket.
+		s.openStray(id, h.Port, gen)
 	}
 	s.touch(id, gen)
 	end()
