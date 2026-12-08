@@ -26,7 +26,8 @@ import (
 // and wait_for_sessions calls on its control stream, and Flow decides them here. A session starts sessions in its
 // own project, one level deep (a started session starts or manages none), at most MaxChildren neither archived nor
 // finished (done, failed) at a time, never above its own permission mode; an orchestrator's started session runs on
-// the composition's implementer, in the orchestrator's own worktrees where the composition implements in sessions. A
+// the composition's implementer, in the orchestrator's own worktrees where the composition implements in sessions.
+// Reading (get_status, list_sessions) reaches every session of every project, from a started session too. A
 // request flowd drops unanswered (its caller left, its hold ran out) stops being
 // decided: a child.wait lets its holds go, a child.create stops unless its session is being made.
 
@@ -40,6 +41,9 @@ const (
 	// waitMax).
 	childWaitDefault = 120
 	childWaitMax     = 600
+	// listAllMax and listRecapMax bound a child.list of scope "all": its sessions, and the bytes of each one's recap.
+	listAllMax   = 30
+	listRecapMax = 300
 )
 
 // GoControl runs RunControl in the background, held for WaitControl.
@@ -231,7 +235,11 @@ func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out
 	default:
 		return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, string(r.Kind)+" is not decided by Flow yet")
 	}
-	caller, err := s.childCaller(ctx, r.Session)
+	callerOf := s.childCaller
+	if r.Kind == flowdproto.ControlChildStatus || r.Kind == flowdproto.ControlChildList {
+		callerOf = s.readCaller
+	}
+	caller, err := callerOf(ctx, r.Session)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -266,26 +274,94 @@ func (s *Service) controlChild(ctx context.Context, caller Session, r flowdproto
 		if err := decodeData(r.Data, &in); err != nil {
 			return nil, err
 		}
-		target, err := s.childTarget(ctx, caller, in.Session)
+		target, err := s.Store.Get(ctx, in.Session)
+		if errors.Is(err, ErrNotFound) {
+			return nil, apitypes.Fail(apitypes.ErrorCodeNotFound, "no session "+in.Session)
+		}
 		if err != nil {
 			return nil, err
 		}
-		return s.childInfo(ctx, target)
+		return s.peerInfo(ctx, target, map[string]string{})
 	default: // ControlChildList
-		list, err := s.Store.Children(ctx, caller.ID)
+		var in flowdproto.ChildList
+		if err := decodeData(r.Data, &in); err != nil {
+			return nil, err
+		}
+		switch in.Scope {
+		case "", "started":
+			return s.listStarted(ctx, caller)
+		case "all":
+			return s.listAll(ctx, caller, in.Query)
+		}
+		return nil, refuse("scope %q is neither started nor all", in.Scope)
+	}
+}
+
+// listStarted is what caller is told of the sessions it started.
+func (s *Service) listStarted(ctx context.Context, caller Session) ([]flowdproto.ChildInfo, error) {
+	list, err := s.Store.Children(ctx, caller.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := []flowdproto.ChildInfo{}
+	for _, se := range list {
+		info, err := s.childInfo(ctx, se)
 		if err != nil {
 			return nil, err
 		}
-		out := []flowdproto.ChildInfo{}
-		for _, se := range list {
-			info, err := s.childInfo(ctx, se)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, info)
-		}
-		return out, nil
+		out = append(out, info)
 	}
+	return out, nil
+}
+
+// listAll is what caller is told of every other session not archived that query matches, most recently active
+// first, at most listAllMax.
+func (s *Service) listAll(ctx context.Context, caller Session, query string) ([]flowdproto.ChildInfo, error) {
+	list, err := s.Store.List(ctx, ListFilter{})
+	if err != nil {
+		return nil, err
+	}
+	out := []flowdproto.ChildInfo{}
+	projectNames := map[string]string{}
+	for _, se := range list {
+		if len(out) == listAllMax {
+			break
+		}
+		if se.ID == caller.ID {
+			continue
+		}
+		info, err := s.peerInfo(ctx, se, projectNames)
+		if err != nil {
+			return nil, err
+		}
+		if ok, err := s.peerMatches(ctx, se, info, query); err != nil {
+			return nil, err
+		} else if !ok {
+			continue
+		}
+		info.LastText = ""
+		info.Recap = apitypes.CutBytes(info.Recap, listRecapMax)
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// peerMatches reports whether query is in the session's texts, branches, pull request titles, project or repository
+// names, whatever the case; an empty one always is.
+func (s *Service) peerMatches(ctx context.Context, se Session, info flowdproto.ChildInfo, query string) (bool, error) {
+	if query == "" {
+		return true, nil
+	}
+	wts, err := s.Store.Worktrees(ctx, workplaceID(se))
+	if err != nil {
+		return false, err
+	}
+	in := append([]string{se.Title, se.Recap, se.TurnPrompt, se.Branch, info.Project}, info.Repos...)
+	for _, w := range wts {
+		in = append(in, w.Branch, w.PRTitle)
+	}
+	query = strings.ToLower(query)
+	return slices.ContainsFunc(in, func(t string) bool { return strings.Contains(strings.ToLower(t), query) }), nil
 }
 
 // decodeData reads a request's data; invalid_request when it does not fit.
@@ -299,9 +375,8 @@ func decodeData(raw json.RawMessage, v any) error {
 	return nil
 }
 
-// childCaller is the session a request came from, if it may start or manage sessions: it exists, is not archived and
-// was not started by another session itself.
-func (s *Service) childCaller(ctx context.Context, id string) (Session, error) {
+// readCaller is the session a request came from, if it may read sessions: it exists and is not archived.
+func (s *Service) readCaller(ctx context.Context, id string) (Session, error) {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return Session{}, apitypes.Fail(apitypes.ErrorCodeNotFound, "no session "+id)
@@ -311,6 +386,16 @@ func (s *Service) childCaller(ctx context.Context, id string) (Session, error) {
 	}
 	if se.ArchivedAt != nil {
 		return Session{}, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "this session is archived")
+	}
+	return se, nil
+}
+
+// childCaller is the session a request came from, if it may start or manage sessions: it exists, is not archived and
+// was not started by another session itself.
+func (s *Service) childCaller(ctx context.Context, id string) (Session, error) {
+	se, err := s.readCaller(ctx, id)
+	if err != nil {
+		return Session{}, err
 	}
 	if se.ParentID != nil {
 		return Session{}, apitypes.Fail(apitypes.ErrorCodeForbidden, "a started session cannot start or manage sessions")
@@ -339,6 +424,27 @@ func (s *Service) childInfo(ctx context.Context, se Session) (flowdproto.ChildIn
 	}
 	return flowdproto.ChildInfo{Session: se.ID, Title: se.Title, Repos: repos, Mode: event.PermissionMode(se.Mode),
 		Status: event.SessionStatus(childStatus(se)), LastText: childText(se)}, nil
+}
+
+// peerInfo is what any session is told of another: childInfo plus its project, task and recap. projectNames holds the
+// project names read so far, by id.
+func (s *Service) peerInfo(ctx context.Context, se Session, projectNames map[string]string) (flowdproto.ChildInfo,
+	error) {
+	info, err := s.childInfo(ctx, se)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	name, ok := projectNames[se.ProjectID]
+	if !ok {
+		p, err := s.Projects.Get(ctx, se.ProjectID)
+		if err != nil {
+			return flowdproto.ChildInfo{}, err
+		}
+		name = p.Name
+		projectNames[se.ProjectID] = name
+	}
+	info.Project, info.Task, info.Recap = name, se.TurnPrompt, se.Recap
+	return info, nil
 }
 
 // repoNames are the full names of the repositories of a session's worktrees, in their order.

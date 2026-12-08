@@ -22,8 +22,8 @@ var approved = map[string]int{
 	"preview":           416,
 	"create_session":    303,
 	"send_message":      41,
-	"get_status":        58,
-	"list_sessions":     50,
+	"get_status":        77,
+	"list_sessions":     153,
 	"wait_for_sessions": 248,
 	"propose_plan":      111,
 }

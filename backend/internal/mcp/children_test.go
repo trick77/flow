@@ -144,6 +144,42 @@ func TestListSessions(t *testing.T) {
 	wantText(t, "list", res, false, `c1 "A" status=working mode=plan repos=o/a`+"\n"+`c2 "B" status=done mode=default`)
 }
 
+func TestListSessions_args(t *testing.T) {
+	for _, c := range []struct{ args, data, none string }{
+		{`{"scope":"started"}`, `{"scope":"started"}`, childNone},
+		{`{"query":"x"}`, `{"query":"x"}`, childNone},
+		{`{"scope":"all"}`, `{"scope":"all"}`, childNoneAll},
+		{`{"scope":"all","query":"login"}`, `{"scope":"all","query":"login"}`, childNoneAll},
+	} {
+		res, req := relayed(t, `{"id":"r","data":[]}`, "list_sessions", c.args)
+		if req.Kind != flowdproto.ControlChildList || string(req.Data) != c.data {
+			t.Errorf("%s: request %s %s", c.args, req.Kind, req.Data)
+		}
+		wantText(t, c.args, res, false, c.none)
+	}
+}
+
+// With scope all each session has its project and a line on its work: the task while it works, else the recap, else
+// the task.
+func TestListSessions_all(t *testing.T) {
+	res, _ := relayed(t, `{"id":"r","data":[`+
+		`{"session":"c1","title":"A","repos":["o/a"],"mode":"plan","status":"working","project":"my \"p\"","task":"Fix it","recap":"Old."},`+
+		`{"session":"c2","title":"B","mode":"ask","status":"done","project":"p2","task":"Fix it","recap":"Done\nand merged."},`+
+		`{"session":"c3","title":"C","mode":"ask","status":"done","project":"p2","task":"Look"},`+
+		`{"session":"c4","title":"D","mode":"ask","status":"idle","project":"p2"}]}`, "list_sessions", `{"scope":"all"}`)
+	wantText(t, "list all", res, false, `c1 "A" status=working mode=plan repos=o/a project="my \"p\""`+"\n  Fix it\n"+
+		`c2 "B" status=done mode=ask project="p2"`+"\n  Done and merged.\n"+
+		`c3 "C" status=done mode=ask project="p2"`+"\n  Look\n"+
+		`c4 "D" status=idle mode=ask project="p2"`)
+}
+
+func TestGetStatus_peer(t *testing.T) {
+	res, _ := relayed(t, `{"id":"r","data":{"session":"c1","title":"T","mode":"ask","status":"done","project":"p2",`+
+		`"task":"Fix it","recap":"Fixed\nit.","lastText":"Done.\nAll green."}}`, "get_status", `{"session":"c1"}`)
+	wantText(t, "status", res, false, `c1 "T" status=done mode=ask project="p2"`+
+		"\n  task: Fix it\n  recap: Fixed it.\n  Done.\n  All green.")
+}
+
 func TestWaitForSessions(t *testing.T) {
 	const working = `{"id":"r","data":[{"session":"c1","title":"A","mode":"plan","status":"done","lastText":"ok"},` +
 		`{"session":"c2","title":"B","mode":"plan","status":"working"}]}`
@@ -232,6 +268,10 @@ func TestChildBadArgs(t *testing.T) {
 		{"send_message", `{"session":"c1","text":5}`, childSendArgs},
 		{"get_status", `{}`, childStatusArgs},
 		{"get_status", `{"session":["c1"]}`, childStatusArgs},
+		{"list_sessions", `{"scope":"mine"}`, childListArgs},
+		{"list_sessions", `{"scope":""}`, childListArgs},
+		{"list_sessions", `{"scope":1}`, childListArgs},
+		{"list_sessions", `{"query":["x"]}`, childListArgs},
 		{"wait_for_sessions", `{}`, childWaitArgs},
 		{"wait_for_sessions", `{"sessions":[]}`, childWaitArgs},
 		{"wait_for_sessions", `{"sessions":[""]}`, childWaitArgs},

@@ -226,20 +226,155 @@ func TestChildCreate_limit(t *testing.T) {
 	startChild(t, r, "c6", par, finish)
 }
 
-// A started session neither starts nor manages sessions, whatever it asks.
+// A started session neither starts, messages nor waits for sessions, whatever it asks.
 func TestChild_startedSessionForbidden(t *testing.T) {
 	r, par := childRig(t, parentAuto)
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
 	for i, kind := range []flowdproto.ControlKind{flowdproto.ControlChildCreate, flowdproto.ControlChildSend,
-		flowdproto.ControlChildStatus, flowdproto.ControlChildList, flowdproto.ControlChildWait} {
+		flowdproto.ControlChildWait} {
 		rep := ask(t, r, "f"+string(rune('0'+i)), child.ID, kind, map[string]any{"title": "t", "prompt": "p",
 			"session": child.ID, "text": "x", "sessions": []string{child.ID}})
 		refused(t, rep, apitypes.ErrorCodeForbidden)
 	}
 }
 
-// A target must be a session the caller started in its project: another parent's, another project's and an unknown
-// id get the same not_found.
+// A started session reads any session; an archived caller reads none.
+func TestChild_startedSessionReads(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+	for _, id := range []string{par, child.ID} {
+		got := info(t, ask(t, r, "st-"+id, child.ID, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: id}))
+		if got.Session != id || got.Project != "demo" {
+			t.Errorf("status of %s: %+v", id, got)
+		}
+	}
+	rep := ask(t, r, "l1", child.ID, flowdproto.ControlChildList, flowdproto.ChildList{Scope: "started"})
+	if rep.Error != "" || string(rep.Data) != "[]" {
+		t.Errorf("started: %s %s", rep.Error, rep.Data)
+	}
+	got := infos(t, ask(t, r, "l2", child.ID, flowdproto.ControlChildList, flowdproto.ChildList{Scope: "all"}))
+	if len(got) != 1 || got[0].Session != par {
+		t.Errorf("all: %+v", got)
+	}
+	if err := r.svc.Store.Archive(t.Context(), child.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, ask(t, r, "l3", child.ID, flowdproto.ControlChildList, flowdproto.ChildList{Scope: "all"}),
+		apitypes.ErrorCodeSessionArchived)
+}
+
+// peersRig is a childRig with rows besides the parent: "here" in its project with a worktree, "there" in project p2
+// ("other") and the archived "gone".
+func peersRig(t *testing.T) (*rig, string) {
+	t.Helper()
+	r, par := childRig(t, parentAuto)
+	ctx := t.Context()
+	if err := r.svc.Projects.(projects.SQL).Create(ctx, projects.Project{ID: "p2", Name: "other", Dir: "other-p2"},
+		nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.Create(ctx, Session{ID: "here", ProjectID: "p1", Name: "here", Title: "Fix the Login",
+		Provider: "claude", Model: "m", Mode: "auto", Branch: "flow/here"}, []Worktree{{ID: "w1", SessionID: "here",
+		RepoID: "r2", Branch: "flow/wt-branch", Path: "/x", PRTitle: "server: refuse stale cookies"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, se := range []Session{
+		{ID: "there", ProjectID: "p2", Name: "there", Title: "Something", Provider: "claude", Model: "m", Mode: "auto"},
+		{ID: "gone", ProjectID: "p1", Name: "gone", Title: "Fix the login", Provider: "claude", Model: "m", Mode: "auto"},
+	} {
+		if err := r.svc.Store.Create(ctx, se, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.svc.Store.Archive(ctx, "gone", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE sessions SET recap = ?, turn_prompt = 'Do it',
+		last_text = 'Said.' WHERE id = 'there'`, "Zebra "+strings.Repeat("x", listRecapMax)); err != nil {
+		t.Fatal(err)
+	}
+	// The worktree's pull request, whatever an insert stores of it.
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE session_worktrees SET pr_title =
+		'server: refuse stale cookies' WHERE id = 'w1'`); err != nil {
+		t.Fatal(err)
+	}
+	return r, par
+}
+
+// child.list of scope all: every session not archived but the caller, with its project, filtered by the query.
+func TestChildList_all(t *testing.T) {
+	r, par := peersRig(t)
+	for i, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"", []string{"here", "there"}},
+		{"fix the LOGIN", []string{"here"}},      // title; the archived one's does not count
+		{"stale cookies", []string{"here"}},      // pull request title
+		{"WT-branch", []string{"here"}},          // worktree's branch
+		{"flow/here", []string{"here"}},          // session's branch
+		{"trick77/ship", []string{"here"}},       // repository
+		{"zebra", []string{"there"}},             // recap
+		{"do it", []string{"there"}},             // turn prompt
+		{"other", []string{"there"}},             // project name
+		{"no such text anywhere", []string(nil)}, // an empty array
+	} {
+		rep := ask(t, r, fmt.Sprintf("l%d", i), par, flowdproto.ControlChildList,
+			flowdproto.ChildList{Scope: "all", Query: tc.query})
+		if len(tc.want) == 0 && string(rep.Data) != "[]" {
+			t.Errorf("%q: %s", tc.query, rep.Data)
+		}
+		var got []string
+		for _, c := range infos(t, rep) {
+			got = append(got, c.Session)
+			if c.Session == "there" && (c.Project != "other" || c.Task != "Do it" || c.LastText != "" ||
+				len(c.Recap) != listRecapMax || !strings.HasPrefix(c.Recap, "Zebra ")) {
+				t.Errorf("%q: %+v", tc.query, c)
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%q: %v, want %v", tc.query, got, tc.want)
+		}
+	}
+	refused(t, ask(t, r, "bad", par, flowdproto.ControlChildList, flowdproto.ChildList{Scope: "mine"}),
+		apitypes.ErrorCodeInvalidRequest)
+}
+
+// child.list of scope all answers at most listAllMax sessions.
+func TestChildList_allMax(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	for i := range listAllMax + 1 {
+		id := fmt.Sprintf("s%d", i)
+		if err := r.svc.Store.Create(t.Context(), Session{ID: id, ProjectID: "p1", Name: id, Provider: "claude",
+			Model: "m", Mode: "auto"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := infos(t, ask(t, r, "l1", par, flowdproto.ControlChildList, flowdproto.ChildList{Scope: "all"}))
+	if len(got) != 30 {
+		t.Errorf("%d sessions", len(got))
+	}
+}
+
+// child.status answers any session, archived ones too, with its project, task and recap.
+func TestChildStatus_any(t *testing.T) {
+	r, par := peersRig(t)
+	got := info(t, ask(t, r, "s1", par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: "there"}))
+	if got.Session != "there" || got.Project != "other" || got.Task != "Do it" || got.LastText != "Said." ||
+		len(got.Recap) != len("Zebra ")+listRecapMax {
+		t.Errorf("there: %+v", got)
+	}
+	got = info(t, ask(t, r, "s2", par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: "gone"}))
+	if got.Session != "gone" || got.Title != "Fix the login" || got.Project != "demo" {
+		t.Errorf("gone: %+v", got)
+	}
+	refused(t, ask(t, r, "s3", par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: "nope"}),
+		apitypes.ErrorCodeNotFound)
+}
+
+// A message's or a wait's target must be a session the caller started in its project: another parent's, another
+// project's and an unknown id get the same not_found. A status reaches all but the unknown one.
 func TestChild_targetNotFound(t *testing.T) {
 	r, par := childRig(t, parentAuto)
 	ps := r.svc.Projects.(projects.SQL)
@@ -259,8 +394,12 @@ func TestChild_targetNotFound(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"foreign", "elsewhere", "nope"} {
-		refused(t, ask(t, r, "st-"+id, par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: id}),
-			apitypes.ErrorCodeNotFound)
+		st := ask(t, r, "st-"+id, par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: id})
+		if project := map[string]string{"foreign": "demo", "elsewhere": "other"}[id]; project == "" {
+			refused(t, st, apitypes.ErrorCodeNotFound)
+		} else if got := info(t, st); got.Session != id || got.Project != project {
+			t.Errorf("status of %s: %+v", id, got)
+		}
 		refused(t, ask(t, r, "sd-"+id, par, flowdproto.ControlChildSend, flowdproto.ChildSend{Session: id, Text: "x"}),
 			apitypes.ErrorCodeNotFound)
 		refused(t, ask(t, r, "wt-"+id, par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{id}}),
