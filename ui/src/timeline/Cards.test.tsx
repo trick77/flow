@@ -216,6 +216,39 @@ describe("UserMessage", () => {
     expect(screen.getByText(en.timeline.fromPeer)).toHaveClass("u-from");
     expect(screen.queryByRole("link")).toBeNull();
   });
+
+  const markdown = "# Title\n\n- first\n- run `make`";
+
+  it.each(["parent_session", "child_report", "peer_session"] as const)(
+    "renders a %s message as Markdown",
+    (origin) => {
+      render(
+        <UserMessage item={user({ origin, text: markdown })} sessionId="s1" />,
+      );
+      const heading = screen.getByRole("heading", { name: "Title" });
+      expect(heading.parentElement).toHaveClass(
+        "bubble",
+        "answer",
+        "report-body",
+      );
+      expect(
+        screen.getAllByRole("listitem").map((li) => li.textContent),
+      ).toEqual(["first", "run make"]);
+      expect(screen.getByText("make").tagName).toBe("CODE");
+    },
+  );
+
+  it("keeps the owner's own text literal", () => {
+    const { container } = render(
+      <UserMessage item={user({ text: markdown })} sessionId="s1" />,
+    );
+    const bubble = container.querySelector(".bubble");
+    expect(bubble?.textContent).toBe(markdown);
+    expect(bubble).not.toHaveClass("answer");
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
+    expect(container.querySelector("code")).toBeNull();
+  });
 });
 
 describe("ChildStartedCard", () => {

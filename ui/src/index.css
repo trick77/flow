@@ -1459,6 +1459,22 @@ svg.i {
 .answer.report-body > h4:first-child {
   margin-top: 0;
 }
+/* A message from another session: Markdown in the bubble's own type, as wide
+   as the timeline. Its code blocks leave the fill they share with the bubble. */
+.bubble.answer {
+  max-width: 100%;
+  min-width: 0;
+  color: var(--color-ink-bright);
+  font-size: 1rem;
+  line-height: 1.4;
+  white-space: normal;
+}
+.bubble.answer h4 {
+  font-size: 1.0625rem;
+}
+.bubble.answer pre {
+  background: var(--color-card);
+}
 .plan-feedback {
   flex-direction: column;
   align-items: stretch;
