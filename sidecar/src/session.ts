@@ -180,15 +180,19 @@ interface Trigger {
   scheduledFor?: string;
 }
 
-// isReviewCall: a flow tool call that starts a review session, waits for
-// sessions or looks at one. The role values are those of create_session
-// (backend/internal/mcp).
-function isReviewCall(
-  toolName: string,
-  input: Record<string, unknown>,
-): boolean {
+const END_SESSION = "mcp__flow__end_session";
+
+// END_FROM_SUBAGENT is the reason a subagent reads when its end_session is
+// refused.
+const END_FROM_SUBAGENT = "Only the lead ends sessions.";
+
+// isLeadCall: a flow tool call an orchestrator makes to run its started
+// sessions: start a review session, wait, look at one, end one. The role
+// values are those of create_session (backend/internal/mcp).
+function isLeadCall(toolName: string, input: Record<string, unknown>): boolean {
   if (toolName === "mcp__flow__wait_for_sessions") return true;
   if (toolName === "mcp__flow__get_status") return true;
+  if (toolName === END_SESSION) return true;
   return (
     toolName === "mcp__flow__create_session" &&
     (input.role === "plan-reviewer" || input.role === "reviewer")
@@ -1367,8 +1371,15 @@ export class Session {
         p.resolve({ behavior: "deny", message: BAD_SECRET_REQUEST });
         return;
       }
-      // Every plan of a role needs a review session: no click for each.
-      if (p.main && this.spec.rolePrompt && isReviewCall(toolName, input)) {
+      // A subagent of any type, Claude Code's own too, ends no session.
+      if (!p.main && toolName === END_SESSION) {
+        this.turn?.denied.add(opts.toolUseID);
+        p.resolve({ behavior: "deny", message: END_FROM_SUBAGENT });
+        return;
+      }
+      // A role starts review sessions for every plan, watches and ends its
+      // started sessions: no click for each.
+      if (p.main && this.spec.rolePrompt && isLeadCall(toolName, input)) {
         p.resolve({ behavior: "allow", updatedInput: input });
         return;
       }
