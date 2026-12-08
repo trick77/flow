@@ -273,12 +273,15 @@ type run struct {
 	// registrations in flight, which Run waits for before it unregisters, and mcpPending is closed once the last
 	// connect's answered (nil before the first). mcpHint is what this run last left the session's tools entry at
 	// (hintUnknown, hintSet, hintRemoved). mcpKeep: something of the session still ran when the host stopped, so the
-	// registration stays (unregisterMCP).
+	// registration stays (unregisterMCP). planHint is mcpHint for the plan entry (syncPlan).
+	// mcpDoneC is mcpPending until the loop saw it closed.
 	mcpOK      atomic.Bool
 	mcpGen     atomic.Uint64
 	mcpWG      sync.WaitGroup
 	mcpPending chan struct{}
+	mcpDoneC   <-chan struct{}
 	mcpHint    int
+	planHint   int
 	mcpKeep    bool
 	// openFailed: the current run of failed opens was already logged.
 	openFailed bool
@@ -534,7 +537,7 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 			}
 			return r.turn.lookup(id)
 		},
-		log: a.cfg.Log}
+		leavePlan: r.leavePlan, log: a.cfg.Log}
 	r.loop()
 	r.unregisterMCP()
 	return nil
@@ -564,6 +567,12 @@ func (r *run) loop() {
 			r.shellGraceOver(sh)
 		case a := <-r.limitsC:
 			r.limitsAnswered(a)
+		case <-r.mcpDoneC:
+			r.mcpDoneC = nil
+			if r.exists() {
+				// A change into plan while the registration was in flight left the plan entry out.
+				r.syncPlan()
+			}
 		case <-r.probeC:
 			r.probeDetached()
 		case <-r.a.q.Wake():
@@ -1419,7 +1428,7 @@ func (r *run) pendingRequests(retry bool) {
 }
 
 // pendingFor asks one session's two pending lists and routes what they hold as that session's frames; false when a
-// read failed. t is the turn open, nil for none: then what the lists hold is refused, as such a frame would be.
+// read failed, or the answer to a plan not to be shown (pendingPlan). t is the turn open, nil for none: then what the lists hold is refused, as such a frame would be.
 func (r *run) pendingFor(id string, t *turn) bool {
 	message := ""
 	if t != nil {
@@ -1429,7 +1438,13 @@ func (r *run) pendingFor(id string, t *turn) bool {
 	if permsErr != nil {
 		r.a.cfg.Log.Warn("opencode pending permissions not read", "session", id, "message", message, "err", permsErr)
 	}
+	var planErr error
 	for _, p := range perms {
+		// Until this life posted something, the run may be an earlier host's, which showed the plan already.
+		if handled, err := r.requests.pendingPlan(r.ctx, id, p, !r.ensured || r.unposted); handled {
+			planErr = errors.Join(planErr, err)
+			continue
+		}
 		r.requestFrame(Envelope{Type: "permission.asked", SessionID: id, Data: p})
 	}
 	forms, formsErr := r.a.cfg.Client.PendingForms(r.ctx, id)
@@ -1440,7 +1455,7 @@ func (r *run) pendingFor(id string, t *turn) bool {
 		// A form frame carries the form inside its data, where the request code looks for the session it belongs to.
 		r.requestFrame(Envelope{Type: "form.created", Data: json.RawMessage(`{"form":` + string(f) + `}`)})
 	}
-	return permsErr == nil && formsErr == nil
+	return permsErr == nil && formsErr == nil && planErr == nil
 }
 
 // ownSessions are the sessions whose requests are the owner's to answer: this one, and every subagent session the run
@@ -1576,7 +1591,7 @@ const (
 	mcpUnregisterTimeout = 5 * time.Second
 )
 
-// The states of the session's tools entry as this run last left it (run.mcpHint).
+// The states of the session's tools and plan entries as this run last left them (run.mcpHint, run.planHint).
 const (
 	hintUnknown = iota // not touched by this run yet, or the last call failed
 	hintSet
@@ -1595,7 +1610,7 @@ func (r *run) registerMCP() {
 	r.mcpOK.Store(false)
 	gen := r.mcpGen.Add(1)
 	done := make(chan struct{})
-	r.mcpPending = done
+	r.mcpPending, r.mcpDoneC = done, done
 	r.mcpWG.Go(func() {
 		defer close(done)
 		if err := r.a.cfg.Client.RegisterMCP(r.ctx, r.a.cfg.Dir, mcpName, r.a.cfg.MCPCommand, r.a.cfg.MCPEnv); err != nil {
@@ -1621,18 +1636,48 @@ func (r *run) mcpInFlight() bool {
 	}
 }
 
-// mcpNeedsSync says the tools entry may not match the registration before a turn: the server is not registered, or
-// the entry was not left set. A matching state costs no call.
+// mcpNeedsSync says the tools or the plan entry may not match the registration before a turn: the server is not
+// registered, or an entry was not left as it should be. A matching state costs no call.
 func (r *run) mcpNeedsSync() bool {
-	return r.a.cfg.MCPCommand != nil && (!r.mcpOK.Load() || r.mcpHint != hintSet)
+	return r.a.cfg.MCPCommand != nil && (!r.mcpOK.Load() || r.mcpHint != hintSet || r.planHint != r.planWant())
 }
 
-// syncMCP makes the session's tools entry match the registration. One not in place since the last connect is waited
+// planWant is the state the plan entry should have: set in plan mode with the flow tool server registered, which an
+// implementer never has.
+func (r *run) planWant() int {
+	if r.a.cfg.MCPCommand != nil && r.mcpOK.Load() && r.mode == event.PermissionModePlan {
+		return hintSet
+	}
+	return hintRemoved
+}
+
+// syncPlan makes the session's plan entry match the mode and the registration; a matching state costs no call. Only a
+// hint, like the tools entry: a failed call is logged, and the next turn tries again.
+func (r *run) syncPlan() {
+	want := r.planWant()
+	if r.planHint == want {
+		return
+	}
+	var err error
+	if want == hintSet {
+		err = r.a.cfg.Client.SetInstruction(r.ctx, r.sid, planInstructionKey, planInstruction)
+	} else {
+		err = r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, planInstructionKey)
+	}
+	r.planHint = want
+	if err != nil {
+		r.planHint = hintUnknown
+		r.a.cfg.Log.Warn("opencode plan instruction not updated", "set", want == hintSet, "err", err)
+	}
+}
+
+// syncMCP makes the session's tools entry match the registration, then the plan entry (syncPlan). One not in place since the last connect is waited
 // for while it is in flight, and tried once more only when none is: never a second registration beside the connect's.
 // Both waits are bounded by mcpRetryTimeout. The model is told of the server only when it is registered, and the entry
 // is touched only when it does not match already (mcpHint). It is only a hint, so neither a failed removal nor a failed
 // set stops the turn: the session then merely lacks it, and the next turn tries again.
 func (r *run) syncMCP() {
+	defer r.syncPlan() // last: it follows the registration as this leaves it
 	if !r.mcpOK.Load() && r.mcpInFlight() {
 		t := time.NewTimer(mcpRetryTimeout)
 		select {
@@ -3611,9 +3656,10 @@ func (r *run) command(c event.Command) {
 		r.permissionReply(c)
 	case event.CmdQuestionReply:
 		r.questionReply(c)
+	case event.CmdPlanReply:
+		r.planReply(c)
 	default:
-		// plan.reply follows nothing here: OpenCode has no plan approval of its own, so a plan needs no answer from
-		// the server. A host.shutdown needs nothing either: the OpenCode session lives in the server.
+		// A host.shutdown needs nothing: the OpenCode session lives in the server.
 	}
 }
 
@@ -3637,6 +3683,78 @@ func (r *run) questionReply(c event.Command) {
 	r.emitAll(r.requests.questionReply(r.ctx, p))
 }
 
+// planReply settles a proposed plan. An approval changes the mode first, so the call the agent waits on returns with
+// the new mode's agent and rules in force; a change that fails sends the plan back and is reported as a settings.set's.
+// Measured, opencode serve 2.4.5: the pending call runs after the change, its deny rule included, and the agent writes
+// files in the same turn. An approval that leaves plan in force rejects the call too, since its result would tell the
+// plan agent to implement. The host has logged the resolution already, so an approval's mode is applied even when the
+// plan is not held any more.
+func (r *run) planReply(c event.Command) {
+	var p event.PlanReply
+	if err := json.Unmarshal(c.Data, &p); err != nil {
+		r.a.cfg.Log.Error("opencode plan.reply unreadable", "err", err)
+		return
+	}
+	req := r.requests.takePlan(p.RequestID)
+	// Only an explicit approval approves.
+	decision, message := "reject", planRejection(c, p)
+	if p.Decision == event.PlanReplyDecisionApproved {
+		decision, message = "once", ""
+		var err error
+		if p.Mode != "" && p.Mode != r.mode {
+			if err = r.setMode(p.Mode); err != nil {
+				r.modeRefused(c, p.Mode, err, &event.SessionSettings{Mode: r.mode})
+			}
+		}
+		switch {
+		case err != nil:
+			decision, message = "reject", planModeFailed
+		case r.mode == event.PermissionModePlan:
+			decision, message = "reject", planStays
+		}
+	}
+	r.requests.rememberPlan(p.RequestID, decision, message)
+	if req == nil {
+		return
+	}
+	r.emitAll(r.requests.answerPrompt(r.ctx, req, decision, message))
+}
+
+// leavePlan brings the server's session to the mode in force when it still is in plan (requests.planAsked). One that
+// fails is reported and leaves Flow's mode, the owner's, as it is: the next plan proposed tries again.
+func (r *run) leavePlan() error {
+	err := r.switchMode(event.PermissionModePlan, r.mode)
+	if err != nil {
+		r.modeRefused(event.Command{}, r.mode, err, nil)
+	}
+	return err
+}
+
+// setMode makes mode the one in force, for the session and its subagents; one that fails leaves the mode as it was.
+func (r *run) setMode(mode event.PermissionMode) error {
+	return r.switchMode(r.mode, mode)
+}
+
+// switchMode is setMode for a session the server holds in the mode from.
+func (r *run) switchMode(from, mode event.PermissionMode) error {
+	if err := r.applyMode(from, mode); err != nil {
+		return err
+	}
+	r.mode = mode
+	if r.exists() {
+		r.syncPlan()
+	}
+	r.modeToChildren(mode)
+	return nil
+}
+
+// modeRefused reports a mode change the server did not take; back are the settings still in force.
+func (r *run) modeRefused(c event.Command, mode event.PermissionMode, err error, back *event.SessionSettings) {
+	r.a.cfg.Log.Error("opencode mode not set", "mode", mode, "err", err)
+	r.refused(c, event.Notice{Code: "mode_change_failed", Level: event.NoticeLevelError,
+		Params: map[string]string{"mode": string(mode)}}, back)
+}
+
 // settings applies a settings.set: the host logged the change already and leaves out what did not change. The mode
 // is applied on its own, model and effort in one call (the effort picks the model's variant), so one refusal does not
 // hold the other back; a call that fails is reported with a notice and the `session.settings` frame that puts the
@@ -3651,8 +3769,7 @@ func (r *run) settings(c event.Command) {
 	// The host caps the mode before it sends it, so a cap needs no call of its own: it holds once the mode it pulled
 	// down does.
 	if s.Mode != "" && s.Mode != r.mode {
-		if err := r.applyMode(s.Mode); err != nil {
-			r.a.cfg.Log.Error("opencode mode not set", "mode", s.Mode, "err", err)
+		if err := r.setMode(s.Mode); err != nil {
 			// The host logged the new cap already and holds its view of the mode to it; a cap left there would show a
 			// mode stricter than the rules OpenCode still runs, so the frame puts the cap back too. No cap is the most
 			// permissive one, since a frame cannot clear a field: host, sessions and UI compare a cap by rank, so a
@@ -3664,14 +3781,9 @@ func (r *run) settings(c event.Command) {
 					back.ModeCap = event.PermissionModeFullAccess
 				}
 			}
-			r.refused(c, event.Notice{Code: "mode_change_failed", Level: event.NoticeLevelError,
-				Params: map[string]string{"mode": string(s.Mode)}}, back)
-		} else {
-			r.mode = s.Mode
-			if s.ModeCap != "" {
-				r.cap = s.ModeCap
-			}
-			r.modeToChildren(s.Mode)
+			r.modeRefused(c, s.Mode, err, back)
+		} else if s.ModeCap != "" {
+			r.cap = s.ModeCap
 		}
 	} else if s.ModeCap != "" {
 		r.cap = s.ModeCap
@@ -4488,12 +4600,15 @@ func (r *run) adopt() error {
 			return err
 		}
 	}
+	// What an earlier life left of the plan entry is unknown here: syncPlan sets or removes it.
+	r.planHint = hintUnknown
 	// The same for the tool server's entry: a session without the server registered must not be told of it (syncMCP).
 	// The entry is only a hint, so a failed removal does not stop the turn: the session then merely keeps it.
 	if r.a.cfg.MCPCommand == nil {
 		if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, toolsInstructionKey); err != nil {
 			r.a.cfg.Log.Warn("opencode flow tools instruction not removed", "err", err)
 		}
+		r.syncPlan()
 		return nil
 	}
 	// A session found again or created again holds whatever entry an earlier life left: this run knows nothing of it.
@@ -4502,12 +4617,20 @@ func (r *run) adopt() error {
 	return nil
 }
 
-// rules are the rules this session and its children run a mode with: every call that sends rules takes them from here.
+// rules are the rules this session runs a mode with: every call that sends it rules takes them from here.
 func (r *run) rules(mode event.PermissionMode) []Rule {
 	if r.a.cfg.Implementer {
 		return implementerRulesFor(mode)
 	}
 	return rulesFor(mode)
+}
+
+// childRules are the rules a subagent's session gets for a mode.
+func (r *run) childRules(mode event.PermissionMode) []Rule {
+	if r.a.cfg.Implementer {
+		return implementerRulesFor(mode)
+	}
+	return childRulesFor(mode)
 }
 
 // legacyTries bounds the failed removals of the legacy entry in one adapter's life.
@@ -4553,6 +4676,14 @@ const toolsInstructionKey = "flow-tools"
 // a tool.
 const toolsInstruction = adapterkit.FlowNote
 
+// planInstructionKey is the key of the session instruction entry telling the model how a plan reaches the owner.
+const planInstructionKey = "flow-plan"
+
+// planInstruction is the session's while it is in plan mode (syncPlan): left to itself, the plan agent ends by telling
+// the owner to switch agents.
+const planInstruction = "Plan mode: when your plan is complete, call `propose_plan` with it instead of telling the " +
+	"owner to switch agents. The owner approves it or sends it back."
+
 // implementerInstructionKey is the key of the session instruction entry carrying an implementer's standing rules.
 const implementerInstructionKey = "flow-implementer"
 
@@ -4566,18 +4697,21 @@ CHANGED: <files>
 CHECK: <command> -> pass | fail (<why>)
 OPEN: <points or none>`
 
-// applyMode switches the session's agent and rules; before the first create the create carries both, so there is
+// exists reports whether the server holds the session: this life ensured it, or a turn the server started runs in it
+// before this life's first message.
+func (r *run) exists() bool { return r.ensured || r.turn != nil }
+
+// applyMode switches the session's agent and rules from the mode old; before the first create the create carries both, so there is
 // nothing to do. Each call leaves the session holding the old and the new side for a moment, so the state in between
 // is the stricter one: entering plan, the plan agent comes first, since it decides what it may touch; leaving plan,
 // the rules come first, since they already narrow what the agent then allows, and two modes outside plan run the same
 // agent. A second call that fails undoes the first, best effort, so the session matches the mode Flow keeps reporting.
 // Both calls go to this session: a child inherits the rules at its creation, and the known ones get the change once it
 // took (modeToChildren).
-func (r *run) applyMode(mode event.PermissionMode) error {
-	if !r.ensured {
+func (r *run) applyMode(old, mode event.PermissionMode) error {
+	if !r.exists() {
 		return nil
 	}
-	old := r.mode
 	if mode == event.PermissionModePlan {
 		if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode, r.a.cfg.Agent)); err != nil {
 			return err
@@ -4609,7 +4743,7 @@ func (r *run) applyMode(mode event.PermissionMode) error {
 // write, so it is stopped rather than left to run on. Each gets the plan rules before its interrupt, so one whose
 // interrupt fails at least loses the file tools; such a child gets the notice of a stop that did not take.
 func (r *run) modeToChildren(mode event.PermissionMode) {
-	rules := r.rules(mode)
+	rules := r.childRules(mode)
 	for _, id := range slices.Sorted(maps.Keys(r.children)) {
 		if err := r.a.cfg.Client.SetPermissions(r.ctx, id, rules); err != nil {
 			r.a.cfg.Log.Warn("opencode subagent rules not set", "session", id, "mode", mode, "err", err)

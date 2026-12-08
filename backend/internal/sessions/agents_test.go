@@ -144,7 +144,7 @@ func TestListAgents(t *testing.T) {
 			PlanApproval: true}); p.Capabilities != want {
 			t.Errorf("%s: claude capabilities %+v, want %+v", tc.name, p.Capabilities, want)
 		}
-		if want := (apitypes.ProviderCapabilities{TaskStop: true}); oc.Capabilities != want {
+		if want := (apitypes.ProviderCapabilities{TaskStop: true, PlanApproval: true}); oc.Capabilities != want {
 			t.Errorf("%s: opencode capabilities %+v, want %+v", tc.name, oc.Capabilities, want)
 		}
 	}

@@ -21,13 +21,15 @@ type replier interface {
 	WithdrawForm(ctx context.Context, sessionID, formID string) error
 }
 
-// requestKind tells a permission prompt from a question form: the two settle through different calls and different
-// resolution events.
+// requestKind tells a permission prompt, a question form and a proposed plan apart: they settle through different
+// calls or different resolution events.
 type requestKind int
 
 const (
 	permissionRequest requestKind = iota
 	questionRequest
+	// planRequest is a propose_plan prompt: a permission prompt to the server, a plan to the owner (planAsked).
+	planRequest
 )
 
 // entry is one prompt the owner sees: the draft that shows it, and what answering it needs.
@@ -61,6 +63,11 @@ type requests struct {
 	// tool is the turn's memory of a tool call: its name and the input it was called with.
 	tool func(id string) (name string, input json.RawMessage, ok bool)
 	log  *slog.Logger
+
+	// leavePlan brings the server's session, still in plan, to the mode in force; it reports its own error.
+	leavePlan func() error
+	// answered are the plans answered in this run, by their ids (rememberPlan).
+	answered map[string]planAnswer
 
 	// queue are the prompts waiting for the shown one to settle; shown is the one the owner sees (nil: none).
 	queue []*entry
@@ -143,6 +150,9 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 		_ = json.Unmarshal(e.Data, &head)
 		q.refuseUnreadable(ctx, e, head.ID, e.SessionID, permissionRequest)
 		return nil
+	}
+	if d.Action == planAction {
+		return q.planAsked(ctx, e, d.ID, d.Metadata.Input, live)
 	}
 	// The turn's tool memory holds this session's own calls: a subagent's prompt names the action and carries no
 	// input, so a tool id it shares with the parent turn must not resolve to the parent's tool.
@@ -251,14 +261,171 @@ func secretInput(input json.RawMessage) (name, purpose string, ok bool) {
 // (a child's included), with a note telling the agent how to call it: a model that calls the deferred tool before
 // loading its schema sends {}, and the owner could not hand a value over for it. Nothing is shown.
 func (q *requests) refuseSecret(ctx context.Context, id, sid string) {
+	_ = q.reject(ctx, id, sid, badSecretRequest, "opencode secret request without a valid name or purpose refused")
+}
+
+// reject answers a permission prompt of the session sid that is not shown to the owner: message is what the agent
+// hears, why what the log says. One already held or answered is left alone. An error says the prompt still waits.
+func (q *requests) reject(ctx context.Context, id, sid, message, why string) error {
 	if q.held(id) || q.replied[id] {
-		return
+		return nil
 	}
-	q.log.Warn("opencode secret request without a valid name or purpose refused", "request", id)
-	q.markReplied(id)
-	if err := q.r.ReplyPermission(ctx, sid, id, "reject", badSecretRequest); err != nil {
+	q.log.Warn(why, "request", id)
+	err := q.replyTwice(ctx, id, sid, "reject", message)
+	if err != nil {
 		q.log.Warn("opencode permission not refused", "request", id, "err", err)
 	}
+	return err
+}
+
+// replyTwice answers a permission prompt the owner is not waiting on, with a second try as answer makes one. Only a
+// reply that arrived marks the id, so a prompt that still waits can be answered when it comes again.
+func (q *requests) replyTwice(ctx context.Context, id, sid, decision, message string) error {
+	err := q.r.ReplyPermission(ctx, sid, id, decision, message)
+	if err != nil && !gone(err) {
+		err = q.r.ReplyPermission(ctx, sid, id, decision, message)
+	}
+	if err != nil && !gone(err) {
+		return err
+	}
+	q.markReplied(id)
+	return nil
+}
+
+// What the agent hears for a propose_plan prompt that does not end in an approval.
+const (
+	emptyPlan       = "Give the whole plan in `plan`."
+	planNotPlanMode = "Not in plan mode: nothing to approve."
+	planExpired     = "The plan request expired: propose the plan again."
+	planModeFailed  = "The mode change failed: propose the plan again."
+	planStays       = "The owner approved the plan. This session stays in plan mode: do not implement it, end your turn."
+	planKeep        = "The owner wants you to keep planning."
+	planSentBack    = "The owner sent the plan back: "
+	planNotShown    = "Flow could not show the plan to the owner. End your turn and say so."
+	planSubagent    = "Only the session itself proposes a plan, not a subagent: hand your result back."
+	planNoTurn      = "No turn is open for a plan request. End your turn."
+	planLeft        = "The plan is approved and the session has left plan mode: implement it."
+)
+
+// planAnswer is how a plan was answered: what the server was told, or could not be.
+type planAnswer struct{ decision, message string }
+
+// planAsked turns a propose_plan prompt (see withPlanRule) into a plan for the owner. The frame is shaped like a
+// request_secret prompt's (secretAsked), the plan in metadata.input.plan. The event names no tool: the call arrives
+// inside OpenCode's execute tool, whose row is not the plan's. A prompt without a plan or from a subagent (which
+// inherits the session's rules at its creation, but runs its own agent) is rejected at once, and one answered before
+// gets that answer again. One in a session whose mode is not plan says the server still runs the plan agent: the host
+// died between the logged approval and the mode change. The change is made up for (leavePlan), and the agent told.
+func (q *requests) planAsked(ctx context.Context, e Envelope, id string, input json.RawMessage,
+	live bool) []event.EventDraft {
+	if q.held(id) || q.replied[id] {
+		return nil
+	}
+	if e.SessionID != q.sid {
+		_ = q.reject(ctx, id, e.SessionID, planSubagent, "opencode plan of a subagent refused")
+		return nil
+	}
+	if handled, _ := q.resendPlan(ctx, id); handled {
+		return nil
+	}
+	if mode, _ := q.modes(); live && mode != event.PermissionModePlan {
+		message := planLeft
+		if q.leavePlan() != nil {
+			message = planNotPlanMode
+		}
+		_ = q.reject(ctx, id, e.SessionID, message, "opencode plan outside plan mode refused")
+		return nil
+	}
+	plan := planInput(input)
+	if plan == "" {
+		_ = q.reject(ctx, id, e.SessionID, emptyPlan, "opencode plan request without a plan refused")
+		return nil
+	}
+	return q.add(ctx, &entry{kind: planRequest, id: id, sid: e.SessionID,
+		draft: adapterkit.Draft(event.KindPlanProposed, event.PlanProposed{RequestID: id, Plan: plan})}, live)
+}
+
+// planInput is a propose_plan call's plan, "" for none.
+func planInput(input json.RawMessage) string {
+	var in struct {
+		Plan any `json:"plan"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return ""
+	}
+	plan, _ := in.Plan.(string)
+	if strings.TrimSpace(plan) == "" {
+		return ""
+	}
+	return plan
+}
+
+// pendingPlan answers a pending prompt of the session sid that is a propose_plan prompt not to be shown: one answered
+// before, whose answer did not arrive, gets it again. expire: the caller knows that an earlier host may have shown the
+// plan, whose log expired it, and an id already resolved cannot be shown again; it is rejected, and the agent proposes
+// the plan anew. handled when the prompt was one; err when it still waits for the answer.
+func (q *requests) pendingPlan(ctx context.Context, sid string, data json.RawMessage, expire bool) (handled bool, err error) {
+	var d struct {
+		ID     string `json:"id"`
+		Action string `json:"action"`
+	}
+	_ = json.Unmarshal(data, &d) // a frame that does not parse names no plan
+	if d.ID == "" || d.Action != planAction {
+		return false, nil
+	}
+	if handled, err := q.resendPlan(ctx, d.ID); handled {
+		return true, err
+	}
+	if !expire {
+		return false, nil
+	}
+	return true, q.reject(ctx, d.ID, sid, planExpired, "opencode plan request of an earlier host refused")
+}
+
+// rememberPlan keeps how the plan with that id was answered, for the run's life: the log has it resolved, so it is
+// never proposed again.
+func (q *requests) rememberPlan(id, decision, message string) {
+	if q.answered == nil {
+		q.answered = map[string]planAnswer{}
+	}
+	q.answered[id] = planAnswer{decision, message}
+}
+
+// resendPlan gives a plan that comes again the answer it had; handled is false for one that had none.
+func (q *requests) resendPlan(ctx context.Context, id string) (handled bool, err error) {
+	a, ok := q.answered[id]
+	if !ok {
+		return false, nil
+	}
+	if q.replied[id] {
+		return true, nil
+	}
+	if err := q.replyTwice(ctx, id, q.sid, a.decision, a.message); err != nil {
+		q.log.Warn("opencode plan not answered again", "request", id, "err", err)
+		return true, err
+	}
+	return true, nil
+}
+
+// planRejection is the message of a rejected plan: the owner's, or the host's own refusal (adapterkit.Refusal) of a plan
+// the owner never saw, told apart by its command's id.
+func planRejection(c event.Command, p event.PlanReply) string {
+	if own, err := adapterkit.Refusal(c.Session, event.KindPlanProposed, p.RequestID); err == nil && c.ID == own.ID {
+		return planNotShown
+	}
+	if p.Feedback == "" {
+		return planKeep
+	}
+	return planSentBack + p.Feedback
+}
+
+// takePlan removes the plan with that id, nil when it is not held: the caller settles it with answerPrompt.
+func (q *requests) takePlan(id string) *entry {
+	req := q.take(id, planRequest)
+	if req == nil {
+		q.log.Warn("opencode plan.reply not shown", "request", id)
+	}
+	return req
 }
 
 // kindFor is the Flow kind of a permission's action: a shell command, a file edit, a write, a read, a fetch or a
@@ -434,6 +601,11 @@ func (q *requests) permissionReply(ctx context.Context, p event.PermissionReply)
 	if decision == "reject" && req.secret {
 		message = secretRejection(message)
 	}
+	return q.answerPrompt(ctx, req, decision, message)
+}
+
+// answerPrompt settles a prompt already taken, with the decision and the message the agent reads.
+func (q *requests) answerPrompt(ctx context.Context, req *entry, decision, message string) []event.EventDraft {
 	return q.answer(req, func() error {
 		return q.r.ReplyPermission(ctx, req.sid, req.id, decision, message)
 	})
@@ -532,12 +704,17 @@ func (q *requests) settled(data json.RawMessage, key string) []event.EventDraft 
 
 // expired is the resolution of a request the owner may no longer answer.
 func expired(req *entry) event.EventDraft {
-	if req.kind == questionRequest {
+	switch req.kind {
+	case questionRequest:
 		return adapterkit.Draft(event.KindQuestionResolved,
 			event.QuestionResolved{RequestID: req.id, Outcome: event.QuestionOutcomeExpired})
+	case planRequest:
+		return adapterkit.Draft(event.KindPlanResolved,
+			event.PlanResolved{RequestID: req.id, Decision: event.PlanDecisionExpired})
+	default:
+		return adapterkit.Draft(event.KindPermissionResolved,
+			event.PermissionResolved{RequestID: req.id, Decision: event.PermissionDecisionExpired})
 	}
-	return adapterkit.Draft(event.KindPermissionResolved,
-		event.PermissionResolved{RequestID: req.id, Decision: event.PermissionDecisionExpired})
 }
 
 // answer makes the call that settles a request. A failed call is tried once more: the first may have arrived without
@@ -623,6 +800,10 @@ func (q *requests) markReplied(id string) {
 // refuse answers a request nobody can see: a permission is rejected, a form withdrawn, so the agent goes on instead
 // of waiting for good.
 func (q *requests) refuse(ctx context.Context, req *entry) {
+	if req.kind == planRequest {
+		_ = q.reject(ctx, req.id, req.sid, planNoTurn, "opencode plan outside a turn refused")
+		return
+	}
 	q.markReplied(req.id)
 	if req.kind == questionRequest {
 		q.withdraw(ctx, req.sid, req.id)

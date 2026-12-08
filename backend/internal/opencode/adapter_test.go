@@ -171,9 +171,12 @@ type fakeServe struct {
 	mcpStatusFor func(n int) int
 	mcpC         chan struct{}
 	mcpDeletes   []mcpPut
-	// mcpHold, when set (with mcpHeld), holds the first registration's answer until it is closed; mcpHeld is closed
-	// once that registration arrived.
+	// mcpHold, when set (with mcpHeld), holds the answer of registration mcpHoldAt (from zero) until it is closed;
+	// mcpHeld is closed once that registration arrived.
 	mcpHold, mcpHeld chan struct{}
+	mcpHoldAt        int
+	// replyStatusFor refuses the n-th permission reply, from zero; a refused one is recorded too.
+	replyStatusFor func(n int) int
 	// decisions, messages, answers and withdraws are the request calls, in order; replyPaths are the paths the
 	// permission replies were posted to; hold is what a replayed turn waits on at a request until the reply that
 	// answers it arrives.
@@ -752,7 +755,7 @@ func (f *fakeServe) mcp(w http.ResponseWriter, r *http.Request) {
 	if f.mcpStatusFor != nil {
 		status = f.mcpStatusFor(len(f.mcps))
 	}
-	hold := len(f.mcps) == 0 && f.mcpHold != nil
+	hold := len(f.mcps) == f.mcpHoldAt && f.mcpHold != nil
 	f.mcps = append(f.mcps, mcpPut{name: pathKey(r.URL.Path), dir: r.URL.Query().Get("location[directory]"),
 		command: body.Config.Command, env: body.Config.Environment})
 	f.mu.Unlock()
@@ -805,12 +808,16 @@ func (f *fakeServe) permissionReply(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	f.mu.Lock()
 	f.order = append(f.order, "permission reply")
+	status := 0
+	if f.replyStatusFor != nil {
+		status = f.replyStatusFor(len(f.decisions))
+	}
 	f.decisions = append(f.decisions, body.Decision)
 	f.messages = append(f.messages, body.Message)
 	f.replyPaths = append(f.replyPaths, r.URL.Path)
 	hold := f.hold
 	f.mu.Unlock()
-	answer(w, 0)
+	answer(w, status)
 	release(hold)
 }
 
@@ -1763,22 +1770,31 @@ func (r *rig) settings(id string, s event.SettingsSet) {
 	}
 }
 
-// secretRule is the rule every mode's list ends with: a request_secret call always asks the owner.
-var secretRule = opencode.Rule{Action: "flow_request_secret", Resource: "*", Effect: "ask"}
+// secretRule, then planDeny (a session in plan mode: planAsk), are the rules every mode's list ends with: a
+// request_secret call always asks the owner, a propose_plan call only in plan mode.
+var (
+	secretRule = opencode.Rule{Action: "flow_request_secret", Resource: "*", Effect: "ask"}
+	planAsk    = opencode.Rule{Action: "flow_propose_plan", Resource: "*", Effect: "ask"}
+	planDeny   = opencode.Rule{Action: "flow_propose_plan", Resource: "*", Effect: "deny"}
+)
 
-// planRules is what plan sends: file changes denied, nothing else but the secret ask, since the plan agent decides
-// what it touches and its children inherit the deny.
-var planRules = []opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretRule}
+// planRules is what plan sends: file changes denied, nothing else but the flow tools' rules, since the plan agent
+// decides what it touches and its children inherit the deny. childPlanRules is what a child gets.
+var (
+	planRules      = []opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretRule, planAsk}
+	childPlanRules = []opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretRule, planDeny}
+)
 
-// askRules is what the ask mode asks for: shell and edit, the whole resource, then the secret ask.
+// askRules is what the ask mode asks for: shell and edit, the whole resource, then the flow tools' rules.
 var askRules = []opencode.Rule{
 	{Action: "shell", Resource: "*", Effect: "ask"},
 	{Action: "edit", Resource: "*", Effect: "ask"},
 	secretRule,
+	planDeny,
 }
 
-// acceptEditsRules is what accept_edits asks for: shell only, then the secret ask.
-var acceptEditsRules = []opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretRule}
+// acceptEditsRules is what accept_edits asks for: shell only, then the flow tools' rules.
+var acceptEditsRules = []opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretRule, planDeny}
 
 // findNotice is the first notice with the code, nil without one.
 func findNotice(t *testing.T, evs []event.Event, code string) *event.Notice {
@@ -2606,8 +2622,8 @@ func TestOwnerInstruction(t *testing.T) {
 	if got[0].value != ownerPromptText {
 		t.Errorf("instruction %q, want %q", got[0].value, ownerPromptText)
 	}
-	if got := f.instructionDeleteKeys(); !slices.Equal(got, []string{"flow-owner", "flow-tools"}) {
-		t.Errorf("removals %v, want flow-owner and flow-tools, no flow-preferences with a prompt", got)
+	if got := f.instructionDeleteKeys(); !slices.Equal(got, []string{"flow-owner", "flow-tools", "flow-plan"}) {
+		t.Errorf("removals %v, want flow-owner, flow-tools and flow-plan, no flow-preferences with a prompt", got)
 	}
 	r.send("m2", "two")
 	r.waitKind(event.KindTurnEnded, 2)
@@ -2629,8 +2645,8 @@ func TestOwnerInstructionRemoved(t *testing.T) {
 	r := newRig(t, opts{serve: f})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
-	if got := f.instructionDeleteKeys(); !slices.Equal(got, []string{"flow-owner", "flow-preferences", "flow-tools"}) {
-		t.Errorf("removals %v, want flow-owner, flow-preferences and flow-tools once", got)
+	if got := f.instructionDeleteKeys(); !slices.Equal(got, []string{"flow-owner", "flow-preferences", "flow-tools", "flow-plan"}) {
+		t.Errorf("removals %v, want flow-owner, flow-preferences, flow-tools and flow-plan once", got)
 	}
 	if n := len(f.instructionSets()); n != 0 {
 		t.Errorf("%d instruction sets, want none without a prompt", n)
@@ -2984,9 +3000,542 @@ func TestMCPNone(t *testing.T) {
 	}
 }
 
-// implementerRules are an implementer's rules in a mode: the mode's own, the git denies, the secret ask.
+// The plan entry stands while the session is in plan mode with the tool server: set with the first turn, removed by a
+// change out of plan and set again by one into it. A turn in between costs no call.
+func TestPlanInstruction(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.assistantID = func(n int) string { return []string{fixtureMessage, "msg_second"}[n] }
+	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan, mcpCommand: flowdMCP})
+	f.mcpTaken(1)
+	planSets := func() (n int) {
+		for _, s := range f.instructionSets() {
+			if s.key == "flow-plan" {
+				n++
+				if !strings.Contains(s.value, "`propose_plan`") {
+					t.Errorf("instruction %q", s.value)
+				}
+			}
+		}
+		return n
+	}
+	removed := func() bool { return slices.Contains(f.instructionDeleteKeys(), "flow-plan") }
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	if n := planSets(); n != 1 || removed() {
+		t.Errorf("%d sets, removed %t after two turns in plan, want one set", n, removed())
+	}
+	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAuto})
+	waitFor(t, "the entry removed", removed)
+	r.settings("s2", event.SettingsSet{Mode: event.PermissionModePlan})
+	waitFor(t, "the entry set again", func() bool { return planSets() >= 2 })
+	if n := planSets(); n != 2 {
+		t.Errorf("%d sets, want two", n)
+	}
+}
+
+// Outside plan mode, without the tool server, with one that refuses its registration and for an implementer, the plan
+// entry is never set.
+func TestPlanInstructionNotSet(t *testing.T) {
+	t.Parallel()
+	for name, o := range map[string]opts{
+		"auto":        {mode: event.PermissionModeAuto, mcpCommand: flowdMCP},
+		"no server":   {mode: event.PermissionModePlan},
+		"refused":     {mode: event.PermissionModePlan, mcpCommand: flowdMCP},
+		"implementer": {mode: event.PermissionModePlan, mcpCommand: flowdMCP, implementer: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			if name == "refused" {
+				f.mcpStatus = http.StatusNotFound
+			}
+			o.serve = f
+			r := newRig(t, o)
+			r.send("m1", "one")
+			r.waitKind(event.KindTurnEnded, 1)
+			for _, s := range f.instructionSets() {
+				if s.key == "flow-plan" {
+					t.Errorf("flow-plan set to %q", s.value)
+				}
+			}
+			if keys := f.instructionDeleteKeys(); !slices.Contains(keys, "flow-plan") {
+				t.Errorf("removals %v, want flow-plan", keys)
+			}
+		})
+	}
+}
+
+// planPrompt is the prompt of a propose_plan call in the session, as the frame's data.
+func planPrompt(session string) map[string]any {
+	return map[string]any{"id": "per_plan", "sessionID": session, "action": "flow_propose_plan",
+		"resources": []string{"*"}, "save": []string{"*"},
+		"metadata": map[string]any{"input": map[string]any{"plan": "# Plan\n1. do it"}},
+		"source":   map[string]any{"type": "tool", "messageID": "msg_1", "id": "call_execute"}}
+}
+
+// planRig is a session in plan mode whose running turn proposed a plan, the card shown.
+func planRig(t *testing.T, f *fakeServe) *rig {
+	t.Helper()
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("permission.asked", planPrompt(f.sid)))
+	}
+	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan, mcpCommand: flowdMCP})
+	r.send("m1", "plan it")
+	var got event.PlanProposed
+	turnEvent(t, r.waitKind(event.KindPlanProposed, 1), event.KindPlanProposed, &got)
+	if want := (event.PlanProposed{RequestID: "per_plan", Plan: "# Plan\n1. do it"}); got != want {
+		t.Fatalf("plan.proposed %+v, want %+v", got, want)
+	}
+	return r
+}
+
+// planDone lets the turn go on after the owner's reply: the server's frame for the reply, then the turn's end. The log
+// then holds the host's one resolution of the plan and no permission.
+func planDone(t *testing.T, r *rig, decision string) []event.Event {
+	t.Helper()
+	f := r.f
+	f.push(jsonFrame("permission.replied", map[string]any{"sessionID": f.sid, "requestID": "per_plan",
+		"reply": decision}))
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the same turn completed", te)
+	}
+	if n, p := count(evs, event.KindPlanResolved), count(evs, event.KindPermissionRequested)+
+		count(evs, event.KindPermissionResolved); n != 1 || p != 0 {
+		t.Errorf("%d plan.resolved and %d permission events, want one and none", n, p)
+	}
+	return evs
+}
+
+func (r *rig) planReply(p event.PlanReply) {
+	r.t.Helper()
+	p.RequestID = "per_plan"
+	if _, err := r.h.Command(command(r.t, "p1", event.CmdPlanReply, p)); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// An approved plan changes the mode before the call is allowed, and the same turn goes on; an approval that leaves plan
+// in force, by naming no mode or plan itself, changes nothing and rejects the call: its result says to implement.
+func TestPlanApproved(t *testing.T) {
+	t.Parallel()
+	const stays = "The owner approved the plan. This session stays in plan mode: do not implement it, end your turn."
+	for _, tc := range []struct {
+		mode              event.PermissionMode
+		want              []string
+		decision, message string
+	}{
+		{event.PermissionModeAuto, []string{"permissions", "agent", "instruction delete", "permission reply"}, "once", ""},
+		{"", []string{"permission reply"}, "reject", stays},
+		{event.PermissionModePlan, []string{"permission reply"}, "reject", stays},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			f := newFake(t)
+			r := planRig(t, f)
+			before := len(f.requests())
+			r.planReply(event.PlanReply{Decision: event.PlanReplyDecisionApproved, Mode: tc.mode})
+			waitFor(t, "the reply", func() bool { d, _ := f.permissionReplies(); return len(d) > 0 })
+			if got := f.orderSince(before); !slices.Equal(got, tc.want) {
+				t.Errorf("requests %v, want %v", got, tc.want)
+			}
+			if d, m := f.permissionReplies(); !slices.Equal(d, []string{tc.decision}) || m[0] != tc.message {
+				t.Errorf("reply %v %q, want %s %q", d, m, tc.decision, tc.message)
+			}
+			if tc.mode == event.PermissionModeAuto {
+				lists, agents := f.ruleLists(), f.agentCalls()
+				if !slices.Equal(lists[len(lists)-1], []opencode.Rule{secretRule, planDeny}) ||
+					agents[len(agents)-1] != "build" {
+					t.Errorf("rules %+v, agents %v, want auto's", lists, agents)
+				}
+			}
+			planDone(t, r, tc.decision)
+		})
+	}
+}
+
+// A plan sent back rejects the call with the owner's feedback, and the turn goes on in plan mode.
+func TestPlanSentBack(t *testing.T) {
+	t.Parallel()
+	for feedback, want := range map[string]string{
+		"smaller": "The owner sent the plan back: smaller",
+		"":        "The owner wants you to keep planning.",
+	} {
+		t.Run(feedback, func(t *testing.T) {
+			f := newFake(t)
+			r := planRig(t, f)
+			before := len(f.requests())
+			r.planReply(event.PlanReply{Decision: event.PlanReplyDecisionRejected, Feedback: feedback,
+				Mode: event.PermissionModeAuto})
+			waitFor(t, "the reply", func() bool { d, _ := f.permissionReplies(); return len(d) > 0 })
+			if got := f.orderSince(before); !slices.Equal(got, []string{"permission reply"}) {
+				t.Errorf("requests %v, want the reply alone", got)
+			}
+			if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject"}) || m[0] != want {
+				t.Errorf("reply %v %q, want reject %q", d, m, want)
+			}
+			planDone(t, r, "reject")
+		})
+	}
+}
+
+// An approval whose mode change the server refuses sends the plan back, and the log says plan is still in force.
+func TestPlanApprovedModeRefused(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.permissionsStatusFor = func(n int) int {
+		if n == 1 { // call 0 is the create's
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := planRig(t, f)
+	r.planReply(event.PlanReply{Decision: event.PlanReplyDecisionApproved, Mode: event.PermissionModeAuto})
+	waitFor(t, "the reply", func() bool { d, _ := f.permissionReplies(); return len(d) > 0 })
+	if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject"}) ||
+		m[0] != "The mode change failed: propose the plan again." {
+		t.Errorf("reply %v %q", d, m)
+	}
+	evs := planDone(t, r, "reject")
+	if n := findNotice(t, evs, "mode_change_failed"); n == nil || n.Params["mode"] != "auto" {
+		t.Errorf("notice %+v, want auto refused", n)
+	}
+	if got := settingsBy(t, evs, "p1"); len(got) != 1 || got[0].Mode != event.PermissionModePlan {
+		t.Errorf("session.settings %+v, want plan still in force", got)
+	}
+}
+
+// A plan the server settles by itself frees the host's slot: the card expires.
+func TestPlanWithdrawn(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	r := planRig(t, f)
+	evs := planDone(t, r, "reject")
+	var got event.PlanResolved
+	turnEvent(t, evs, event.KindPlanResolved, &got)
+	if got.RequestID != "per_plan" || got.Decision != event.PlanDecisionExpired {
+		t.Errorf("plan.resolved %+v, want expired", got)
+	}
+}
+
+// A subagent's propose_plan call is rejected on the child's session: only the session itself is in plan mode.
+func TestSubagentPlanRejected(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		f.push(jsonFrame("permission.asked", planPrompt(child)))
+	}
+	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan})
+	r.send("m1", "plan it")
+	waitFor(t, "the reply", func() bool { return len(f.permissionPaths()) >= 1 })
+	if got, want := f.permissionPaths(), []string{"/api/session/" + child + "/permission/per_plan/reply"}; !slices.Equal(got, want) {
+		t.Errorf("paths %q, want %q", got, want)
+	}
+	if n := count(r.events(), event.KindPlanProposed); n != 0 {
+		t.Errorf("%d plan.proposed, want none", n)
+	}
+}
+
+// A plan pending in a run an earlier host left is not shown again under the id its log expired: it is rejected, and
+// the agent proposes it anew, which shows. Its approval reaches the running session, though this life posted nothing.
+func TestPlanOfEarlierHostExpired(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.messageList = readMessages(t, backgroundShellMessages)[1:]
+	f.active = true
+	f.pendingPermissions = []map[string]any{planPrompt(f.sid)}
+	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan})
+	waitFor(t, "the connect", func() bool { return f.connectedCount() >= 1 })
+	f.closeStreams()
+	earlierPlanExpired(t, r)
+	again := planPrompt(f.sid)
+	again["id"] = "per_again"
+	f.push(jsonFrame("permission.asked", again))
+	r.waitKind(event.KindPlanProposed, 1)
+	if _, err := r.h.Command(command(t, "p1", event.CmdPlanReply, event.PlanReply{RequestID: "per_again",
+		Decision: event.PlanReplyDecisionApproved, Mode: event.PermissionModeAuto})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the approval", func() bool { d, _ := f.permissionReplies(); return len(d) >= 2 })
+	if d, _ := f.permissionReplies(); !slices.Equal(d, []string{"reject", "once"}) {
+		t.Errorf("replies %v, want the expired plan's and the approval", d)
+	}
+	if got := f.agentCalls(); !slices.Equal(got, []string{"build"}) {
+		t.Errorf("agents %v, want the approval's", got)
+	}
+}
+
+// earlierPlanExpired waits for the reconnect to take the run up and checks that its pending plan was rejected unseen.
+func earlierPlanExpired(t *testing.T, r *rig) {
+	t.Helper()
+	f := r.f
+	r.waitKind(event.KindTurnStarted, 1)
+	waitFor(t, "the reply", func() bool {
+		d, _ := f.permissionReplies()
+		return len(d) >= 1 || count(r.events(), event.KindPlanProposed) >= 1
+	})
+	if n := count(r.events(), event.KindPlanProposed); n != 0 {
+		t.Fatalf("%d plan.proposed, want none", n)
+	}
+	if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject"}) ||
+		m[0] != "The plan request expired: propose the plan again." {
+		t.Errorf("reply %v %q", d, m)
+	}
+}
+
+// A command of the owner's creates the session but posts no message, so an earlier host's run may still be the one
+// that runs: its pending plan is expired all the same.
+func TestPlanOfEarlierHostExpiredAfterShell(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.messageList = readMessages(t, backgroundShellMessages)[1:]
+	f.active = true
+	f.pendingPermissions = []map[string]any{planPrompt(f.sid)}
+	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan})
+	r.shellRun(userShellRun, "true")
+	waitFor(t, "the command", func() bool { posts, _ := f.shellCalls(); return len(posts) >= 1 })
+	f.closeStreams()
+	earlierPlanExpired(t, r)
+}
+
+// An expiry the server did not take is tried again after the reconnect wait, so the prompt does not stay pending.
+func TestPlanOfEarlierHostExpiryRetried(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.messageList = readMessages(t, backgroundShellMessages)[1:]
+	f.active = true
+	f.pendingPermissions = []map[string]any{planPrompt(f.sid)}
+	f.replyStatusFor = func(n int) int {
+		if n < 2 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan})
+	waitFor(t, "the connect", func() bool { return f.connectedCount() >= 1 })
+	f.closeStreams()
+	waitFor(t, "the reply taken", func() bool { d, _ := f.permissionReplies(); return len(d) >= 3 })
+	if d, _ := f.permissionReplies(); !slices.Equal(d, []string{"reject", "reject", "reject"}) {
+		t.Errorf("replies %v, want three rejections", d)
+	}
+	if n := count(r.events(), event.KindPlanProposed); n != 0 {
+		t.Errorf("%d plan.proposed, want none", n)
+	}
+}
+
+// approvedRestart is a new host life in auto, the mode an approval logged before the last host died, over a server
+// session still in plan whose pending plan this life expired. The agent then proposes the plan again.
+func approvedRestart(t *testing.T, f *fakeServe) *rig {
+	t.Helper()
+	f.messageList = readMessages(t, backgroundShellMessages)[1:]
+	f.active = true
+	f.pendingPermissions = []map[string]any{planPrompt(f.sid)}
+	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan, state: func() opencode.State {
+		return opencode.State{Model: model, Mode: event.PermissionModeAuto, ModeCap: event.PermissionModeAuto}
+	}})
+	waitFor(t, "the connect", func() bool { return f.connectedCount() >= 1 })
+	f.closeStreams()
+	earlierPlanExpired(t, r)
+	again := planPrompt(f.sid)
+	again["id"] = "per_again"
+	f.push(jsonFrame("permission.asked", again))
+	waitFor(t, "the second reply", func() bool { d, _ := f.permissionReplies(); return len(d) >= 2 })
+	if n := count(r.events(), event.KindPlanProposed); n != 0 {
+		t.Errorf("%d plan.proposed, want none", n)
+	}
+	return r
+}
+
+// A host that died between the logged approval and the mode change leaves the server in plan: the next plan proposed
+// has the change made up for, and the agent implements.
+func TestPlanApprovedBeforeRestart(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	approvedRestart(t, f)
+	if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject", "reject"}) ||
+		m[1] != "The plan is approved and the session has left plan mode: implement it." {
+		t.Errorf("replies %v %q", d, m)
+	}
+	if lists, agents := f.ruleLists(), f.agentCalls(); len(lists) != 1 ||
+		!slices.Equal(lists[0], []opencode.Rule{secretRule, planDeny}) || !slices.Equal(agents, []string{"build"}) {
+		t.Errorf("rules %+v, agents %v, want auto's", lists, agents)
+	}
+}
+
+// A change that cannot be made up for is reported, and the agent does not implement.
+func TestPlanApprovedBeforeRestartModeRefused(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.permissionsStatusFor = func(int) int { return http.StatusInternalServerError }
+	r := approvedRestart(t, f)
+	if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject", "reject"}) ||
+		m[1] != "Not in plan mode: nothing to approve." {
+		t.Errorf("replies %v %q", d, m)
+	}
+	if n := findNotice(t, r.waitNotice("mode_change_failed"), "mode_change_failed"); n == nil || n.Params["mode"] != "auto" {
+		t.Errorf("notice %+v, want auto refused", n)
+	}
+}
+
+// An answer the server did not take is sent again when the plan comes again: the owner has answered it, so it is not
+// proposed a second time.
+func TestPlanAnswerSentAgain(t *testing.T) {
+	t.Parallel()
+	for name, deliver := range map[string]func(f *fakeServe){
+		"frame": func(f *fakeServe) { f.push(jsonFrame("permission.asked", planPrompt(f.sid))) },
+		"pending after a reconnect": func(f *fakeServe) {
+			f.mu.Lock()
+			f.pendingPermissions = []map[string]any{planPrompt(f.sid)}
+			f.active = true
+			f.mu.Unlock()
+			f.closeStreams()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.replyStatusFor = func(n int) int {
+				if n < 2 {
+					return http.StatusInternalServerError
+				}
+				return 0
+			}
+			r := planRig(t, f)
+			r.planReply(event.PlanReply{Decision: event.PlanReplyDecisionRejected, Feedback: "smaller"})
+			r.waitNotice("reply_failed")
+			deliver(f)
+			waitFor(t, "the answer sent again", func() bool {
+				d, _ := f.permissionReplies()
+				return len(d) >= 3 || count(r.events(), event.KindPlanProposed) >= 2
+			})
+			const want = "The owner sent the plan back: smaller"
+			if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject", "reject", "reject"}) ||
+				!slices.Equal(m, []string{want, want, want}) {
+				t.Errorf("replies %v %q", d, m)
+			}
+			if n := count(r.events(), event.KindPlanProposed); n != 1 {
+				t.Errorf("%d plan.proposed, want the first alone", n)
+			}
+		})
+	}
+}
+
+// A change into plan while the tool server's registration is in flight gets the plan entry once the registration is
+// in place, without a further turn.
+func TestPlanInstructionAfterRegistration(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.mcpHold, f.mcpHeld, f.mcpHoldAt = make(chan struct{}), make(chan struct{}), 1
+	r := newRig(t, opts{serve: f, mode: event.PermissionModeAuto, mcpCommand: flowdMCP})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	f.closeStreams()
+	<-f.mcpHeld
+	r.settings("s1", event.SettingsSet{Mode: event.PermissionModePlan})
+	// The model's call is the mark that the mode change before it is done.
+	models := len(f.modelCalls())
+	r.settings("s2", event.SettingsSet{Model: "anthropic/claude-sonnet-4"})
+	waitFor(t, "the model", func() bool { return len(f.modelCalls()) > models })
+	set := func() (n int) {
+		for _, s := range f.instructionSets() {
+			if s.key == "flow-plan" {
+				n++
+			}
+		}
+		return n
+	}
+	if n := set(); n != 0 {
+		t.Errorf("%d sets while the registration is in flight, want none", n)
+	}
+	close(f.mcpHold)
+	waitFor(t, "the plan entry", func() bool { return set() >= 1 })
+	if n := set(); n != 1 {
+		t.Errorf("%d sets, want one", n)
+	}
+}
+
+// A plan the host cannot log (over event.MaxLine once encoded) is refused in Flow's name, not the owner's.
+func TestPlanNotShown(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	plan := strings.Repeat("<", event.MaxLine/5)
+	prompt := planPrompt(f.sid)
+	prompt["metadata"] = map[string]any{"input": map[string]any{"plan": plan}}
+	// Each < is one byte in the frame, six in the log.
+	var frame strings.Builder
+	enc := json.NewEncoder(&frame)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]any{"type": "permission.asked", "data": prompt}); err != nil {
+		t.Fatal(err)
+	}
+	line, err := json.Marshal(event.PlanProposed{RequestID: "per_plan", Plan: plan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frame.Len() >= event.MaxLine || len(line) < event.MaxLine {
+		t.Fatalf("frame %d bytes, log line %d, want only the line over %d", frame.Len(), len(line), event.MaxLine)
+	}
+	f.onPrompt = func(_ int, id string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": id}))
+		f.push(strings.TrimSpace(frame.String()))
+	}
+	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan})
+	r.send("m1", "plan it")
+	waitFor(t, "the reply", func() bool { d, _ := f.permissionReplies(); return len(d) >= 1 })
+	if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject"}) ||
+		m[0] != "Flow could not show the plan to the owner. End your turn and say so." {
+		t.Errorf("reply %v %q", d, m)
+	}
+	if n := count(r.events(), event.KindPlanProposed); n != 0 {
+		t.Errorf("%d plan.proposed, want none", n)
+	}
+}
+
+// A reply to a plan the adapter does not hold answers nothing on the server, but the host has logged the mode of an
+// approval, so that mode is applied; nothing else is.
+func TestPlanReplyNotHeld(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	r, a := buildRig(t, opts{serve: f, mode: event.PermissionModePlan})
+	ctx, cancel := context.WithCancel(context.Background())
+	r.cancel = cancel
+	go func() { r.done <- r.h.Pump(ctx) }()
+	t.Cleanup(func() { r.stop() })
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	before := len(f.requests())
+	for i, p := range []event.PlanReply{
+		{Decision: event.PlanReplyDecisionRejected, Mode: event.PermissionModeAuto},
+		{Decision: event.PlanReplyDecisionApproved},
+		{Decision: event.PlanReplyDecisionApproved, Mode: event.PermissionModePlan},
+		{Decision: event.PlanReplyDecisionApproved, Mode: event.PermissionModeAuto},
+	} {
+		p.RequestID = "per_gone"
+		if err := a.Send(command(t, fmt.Sprintf("p%d", i), event.CmdPlanReply, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The last reply's two calls; those before it are handled by then.
+	waitFor(t, "the mode change", func() bool { return len(f.orderSince(before)) >= 2 })
+	// A further turn is the mark that nothing follows them.
+	r.send("m2", "two")
+	waitFor(t, "the next prompt", func() bool { return f.promptCount() >= 2 })
+	if got := f.orderSince(before); !slices.Equal(got, []string{"permissions", "agent", "prompt"}) {
+		t.Errorf("requests %v, want the mode change and the next prompt alone", got)
+	}
+	if lists := f.ruleLists(); !slices.Equal(lists[len(lists)-1], []opencode.Rule{secretRule, planDeny}) {
+		t.Errorf("rules %+v, want auto's last", lists)
+	}
+}
+
+// implementerRules are an implementer's rules in a mode: the mode's own, the git denies, the flow tools' rules.
 func implementerRules(own ...opencode.Rule) []opencode.Rule {
-	return append(append(slices.Clone(own), opencode.WantImplementerDenies()...), secretRule)
+	return append(append(slices.Clone(own), opencode.WantImplementerDenies()...), secretRule, planDeny)
 }
 
 // An implementer gets the owner's entry and its own rules, never the tools entry, and never touches the registration in
@@ -3000,7 +3549,7 @@ func TestImplementer(t *testing.T) {
 	}
 	o := opts{serve: f, ownerPrompt: ownerPromptText, implementer: true, mcpCommand: flowdMCP,
 		mcpEnv: map[string]string{"BACKEND_SESSION_ID": sid}}
-	want := implementerRules(askRules[:len(askRules)-1]...)
+	want := implementerRules(askRules[:len(askRules)-2]...)
 	check := func(lives int) {
 		t.Helper()
 		var keys []string
@@ -3076,8 +3625,8 @@ func TestImplementerModeChange(t *testing.T) {
 		mode event.PermissionMode
 		own  []opencode.Rule
 	}{
-		{event.PermissionModeAcceptEdits, acceptEditsRules[:len(acceptEditsRules)-1]},
-		{event.PermissionModePlan, planRules[:len(planRules)-1]},
+		{event.PermissionModeAcceptEdits, acceptEditsRules[:len(acceptEditsRules)-2]},
+		{event.PermissionModePlan, planRules[:len(planRules)-2]},
 		{event.PermissionModeAuto, nil},
 	} {
 		want := implementerRules(step.own...)
@@ -9451,7 +10000,7 @@ func TestSubagentModeChangeReachesChildren(t *testing.T) {
 	n := len(f.requests())
 	r.settings("s2", event.SettingsSet{Mode: event.PermissionModePlan})
 	waitFor(t, "the child's stop", func() bool { return slices.Equal(f.childInterrupts(), []string{child}) })
-	if got := f.childRuleLists(child); len(got) != 2 || !slices.Equal(got[1], planRules) {
+	if got := f.childRuleLists(child); len(got) != 2 || !slices.Equal(got[1], childPlanRules) {
 		t.Errorf("child's rule lists %+v, want the plan rules last", got)
 	}
 	var forChild []string
@@ -9585,21 +10134,27 @@ func TestSubagentModeChangeReachesIdleChild(t *testing.T) {
 	for i, step := range []struct {
 		mode  event.PermissionMode
 		rules []opencode.Rule
+		// session are the session's own rules where they differ: it alone may propose a plan.
+		session []opencode.Rule
 	}{
-		{event.PermissionModeAcceptEdits, acceptEditsRules},
-		{event.PermissionModePlan, planRules},
-		{event.PermissionModeAsk, askRules},
-		// A mode without rules of its own still sends the secret ask, to the session and to the child (the rig's cap
-		// is auto, so full access, which sends the same list, cannot be set here).
-		{event.PermissionModeAuto, []opencode.Rule{secretRule}},
+		{event.PermissionModeAcceptEdits, acceptEditsRules, nil},
+		{event.PermissionModePlan, childPlanRules, planRules},
+		{event.PermissionModeAsk, askRules, nil},
+		// A mode without rules of its own still sends the flow tools' rules, to the session and to the child (the rig's
+		// cap is auto, so full access, which sends the same list, cannot be set here).
+		{event.PermissionModeAuto, []opencode.Rule{secretRule, planDeny}, nil},
 	} {
+		session := step.session
+		if session == nil {
+			session = step.rules
+		}
 		r.settings(fmt.Sprintf("s%d", i), event.SettingsSet{Mode: step.mode})
 		waitFor(t, "the child's rules", func() bool { return len(f.childRuleLists(child)) == i+1 })
 		if got := f.childRuleLists(child)[i]; !slices.Equal(got, step.rules) {
 			t.Errorf("%s: child's rules %+v, want %+v", step.mode, got, step.rules)
 		}
-		if lists := f.ruleLists(); len(lists) == 0 || !slices.Equal(lists[len(lists)-1], step.rules) {
-			t.Errorf("%s: session's rule lists %+v, want %+v last", step.mode, lists, step.rules)
+		if lists := f.ruleLists(); len(lists) == 0 || !slices.Equal(lists[len(lists)-1], session) {
+			t.Errorf("%s: session's rule lists %+v, want %+v last", step.mode, lists, session)
 		}
 	}
 	if got := f.childInterrupts(); len(got) != 0 {
@@ -9627,7 +10182,7 @@ func TestSubagentModeChangePlanStopsEveryChild(t *testing.T) {
 		t.Errorf("children stopped %v, want both, the unmapped one too", got)
 	}
 	for _, id := range []string{child, stray} {
-		if got := f.childRuleLists(id); len(got) != 1 || !slices.Equal(got[0], planRules) {
+		if got := f.childRuleLists(id); len(got) != 1 || !slices.Equal(got[0], childPlanRules) {
 			t.Errorf("%s: rule lists %+v, want the plan rules", id, got)
 		}
 		var reqs []string

@@ -168,7 +168,7 @@ func fixtureTools(t *testing.T) func(string) (string, json.RawMessage, bool) {
 func newRequests(r replier, tool func(string) (string, json.RawMessage, bool)) *requests {
 	return &requests{r: r, sid: requestSID, cwd: "/home/flow/work/.sessions/wal",
 		modes: func() (event.PermissionMode, event.PermissionMode) { return event.PermissionModeAsk, "" },
-		tool:  tool, log: slog.New(slog.DiscardHandler)}
+		tool:  tool, leavePlan: func() error { return nil }, log: slog.New(slog.DiscardHandler)}
 }
 
 // frameOf is an envelope of a type with a data object, as the stream hands it over.
@@ -1157,6 +1157,112 @@ func TestRequests_secretWithoutName(t *testing.T) {
 	if badSecretRequest != "request_secret needs a name (lowercase letters, digits, `.`, `_`, `-`) and a purpose of "+
 		"at most 1000 characters. Load the tool's schema and call it again with both." {
 		t.Errorf("note %q", badSecretRequest)
+	}
+}
+
+// planFrame is a propose_plan prompt with that input, from the session sid.
+func planFrame(sid, input string) Envelope {
+	return Envelope{Type: "permission.asked", SessionID: sid, Data: json.RawMessage(`{"id":"per_plan",` +
+		`"sessionID":"` + sid + `","action":"flow_propose_plan","resources":["*"],"save":["*"],` +
+		`"metadata":{"input":` + input + `},"source":{"type":"tool","messageID":"msg_1","id":"call_execute"}}`)}
+}
+
+// newPlanRequests is newRequests in plan mode.
+func newPlanRequests(r replier) *requests {
+	q := newRequests(r, nil)
+	q.modes = func() (event.PermissionMode, event.PermissionMode) { return event.PermissionModePlan, "" }
+	return q
+}
+
+// A propose_plan prompt nobody can approve is rejected at once with what the agent should do, and neither it nor the
+// server's frame for that reply becomes an event.
+func TestRequests_planRefused(t *testing.T) {
+	t.Parallel()
+	const plan = `{"plan":"# Plan"}`
+	for _, tc := range []struct {
+		name  string
+		mode  event.PermissionMode
+		sid   string
+		input string
+		live  bool
+		want  string
+	}{
+		{"no input", event.PermissionModePlan, requestSID, `null`, true, "Give the whole plan in `plan`."},
+		{"no plan", event.PermissionModePlan, requestSID, `{}`, true, "Give the whole plan in `plan`."},
+		{"blank plan", event.PermissionModePlan, requestSID, `{"plan":" \n"}`, true, "Give the whole plan in `plan`."},
+		{"no text", event.PermissionModePlan, requestSID, `{"plan":["a"]}`, true, "Give the whole plan in `plan`."},
+		{"auto", event.PermissionModeAuto, requestSID, plan, true,
+			"The plan is approved and the session has left plan mode: implement it."},
+		{"auto, no turn", event.PermissionModeAuto, requestSID, plan, false,
+			"No turn is open for a plan request. End your turn."},
+		{"subagent", event.PermissionModePlan, "ses_child", plan, true,
+			"Only the session itself proposes a plan, not a subagent: hand your result back."},
+		{"no turn", event.PermissionModePlan, requestSID, plan, false,
+			"No turn is open for a plan request. End your turn."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &fakeReplier{}
+			q := newRequests(r, nil)
+			q.modes = func() (event.PermissionMode, event.PermissionMode) { return tc.mode, "" }
+			if drafts := q.frame(t.Context(), planFrame(tc.sid, tc.input), tc.live); len(drafts) != 0 {
+				t.Errorf("%d drafts, want none", len(drafts))
+			}
+			want := replyCall{kind: "permission", id: "per_plan", decision: "reject", message: tc.want}
+			if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) || r.sids[0] != tc.sid {
+				t.Errorf("calls %+v on %v, want %+v on %s", r.calls, r.sids, want, tc.sid)
+			}
+			if drafts := q.frame(t.Context(), repliedFrame(t, "per_plan", "reject"), true); len(drafts) != 0 {
+				t.Errorf("%d drafts for our own reply frame, want none", len(drafts))
+			}
+		})
+	}
+}
+
+// A rejection the server did not take is tried once more at once; one that fails twice leaves the prompt unanswered, so
+// the same prompt is rejected when it comes again.
+func TestRequests_planRejectRetried(t *testing.T) {
+	t.Parallel()
+	for _, fail := range []int{1, 2} {
+		r := &fakeReplier{fail: fail}
+		q := newPlanRequests(r)
+		data := planFrame(requestSID, `{"plan":"# Plan"}`).Data
+		handled, err := q.pendingPlan(t.Context(), requestSID, data, true)
+		if !handled || (err != nil) != (fail == 2) {
+			t.Errorf("%d failures: handled %t, %v", fail, handled, err)
+		}
+		if handled, err := q.pendingPlan(t.Context(), requestSID, data, true); !handled || err != nil {
+			t.Errorf("%d failures, again: handled %t, %v", fail, handled, err)
+		}
+		if len(r.calls) != fail+1 || r.calls[fail].message != planExpired {
+			t.Errorf("%d failures: calls %+v, want one more", fail, r.calls)
+		}
+	}
+}
+
+// A shown plan stays shown when its prompt arrives again after the mode changed, and only a plan's reply takes it: a
+// permission's reply under its id does not, nor a plan's reply another prompt.
+func TestRequests_planHeld(t *testing.T) {
+	t.Parallel()
+	r := &fakeReplier{}
+	q := newPlanRequests(r)
+	frame := planFrame(requestSID, `{"plan":"# Plan"}`)
+	if drafts := q.frame(t.Context(), frame, true); len(drafts) != 1 || drafts[0].Kind != event.KindPlanProposed {
+		t.Fatalf("drafts %+v, want the plan", drafts)
+	}
+	q.modes = func() (event.PermissionMode, event.PermissionMode) { return event.PermissionModeAuto, "" }
+	q.frame(t.Context(), frame, true)
+	_, _ = q.pendingPlan(t.Context(), requestSID, frame.Data, true)
+	q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_plan", Decision: event.ReplyDecisionAllowOnce})
+	if len(r.calls) != 0 {
+		t.Errorf("calls %+v, want none", r.calls)
+	}
+	if q.takePlan("per_plan") == nil {
+		t.Error("the plan is not held any more")
+	}
+	q.frame(t.Context(), secretFrame(requestSID), true)
+	handled, _ := q.pendingPlan(t.Context(), requestSID, secretFrame(requestSID).Data, true)
+	if q.takePlan("per_secret") != nil || handled {
+		t.Error("a secret prompt was taken for a plan")
 	}
 }
 

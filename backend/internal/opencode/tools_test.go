@@ -142,3 +142,12 @@ func TestImplementerInstructionSize(t *testing.T) {
 		t.Errorf("implementerInstruction %d bytes, ceiling %d", n, ceiling)
 	}
 }
+
+// planInstruction is paid on every request in plan mode.
+func TestPlanInstructionSize(t *testing.T) {
+	t.Parallel()
+	const ceiling = 203
+	if n := len(planInstruction); n > ceiling {
+		t.Errorf("planInstruction %d bytes, ceiling %d", n, ceiling)
+	}
+}
