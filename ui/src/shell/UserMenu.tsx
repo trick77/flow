@@ -153,6 +153,9 @@ export function UserMenu({
               )}
             </button>
           )}
+          {(onOpenProjects || onOpenSettings || onOpenLogs) && (
+            <div className="pop-sep" role="separator" />
+          )}
           <button
             className="opt"
             type="button"

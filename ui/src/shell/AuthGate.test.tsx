@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { App } from "../App";
 import { getProfile } from "../api";
@@ -175,6 +175,10 @@ describe("AuthGate", () => {
     const signOutItem = screen.getByRole("menuitem", {
       name: en.shell.signOut,
     });
+    const menu = screen.getByRole("menu");
+    const separators = within(menu).getAllByRole("separator");
+    expect(separators).toHaveLength(1);
+    expect(signOutItem.previousElementSibling).toBe(separators[0]);
     expect(projectsItem).toHaveFocus();
     fireEvent.keyDown(projectsItem, { key: "ArrowDown" });
     expect(settingsItem).toHaveFocus();
