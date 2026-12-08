@@ -9,6 +9,7 @@ import (
 	"math"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,13 +23,14 @@ import (
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
-// The child-session rules: flowd raises a session's create_session, send_message, get_status, list_sessions
-// and wait_for_sessions calls on its control stream, and Flow decides them here. A session starts sessions in its
+// The child-session rules: flowd raises a session's create_session, send_message, get_status, list_sessions and
+// wait_for_sessions calls, and its child.end, on its control stream, and Flow decides them here. A session starts sessions in its
 // own project, one level deep (a started session starts or manages none), at most MaxChildren neither archived nor
 // finished (done, failed) at a time, never above its own permission mode; an orchestrator's started session runs on
 // the composition's implementer, in the orchestrator's own worktrees where the composition implements in sessions; one
 // started with a review role reviews there instead, in plan, under every composition; those have a count of
-// their own under the same limit.
+// their own under the same limit. An orchestrator ends a session it started, working or not, with child.end: archived
+// for good, no report; one with worktrees of its own only when no work in them would be lost.
 // Reading (get_status, list_sessions) reaches every session of every project, from a started session too. So does a
 // message, from a turn the owner's own message started: it is a request the other session's turn answers (replies.go).
 // A request flowd drops unanswered (its caller left, its hold ran out) stops being
@@ -235,12 +237,13 @@ func (s *Service) decide(ctx context.Context, r flowdproto.ControlRequest) (repl
 func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out any, after func(bool), err error) {
 	switch r.Kind {
 	case flowdproto.ControlChildCreate, flowdproto.ControlChildSend, flowdproto.ControlChildStatus,
-		flowdproto.ControlChildList, flowdproto.ControlChildWait:
+		flowdproto.ControlChildList, flowdproto.ControlChildWait, flowdproto.ControlChildEnd:
 	default:
 		return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, string(r.Kind)+" is not decided by Flow yet")
 	}
 	callerOf := s.readCaller
-	if r.Kind == flowdproto.ControlChildCreate || r.Kind == flowdproto.ControlChildWait {
+	switch r.Kind {
+	case flowdproto.ControlChildCreate, flowdproto.ControlChildWait, flowdproto.ControlChildEnd:
 		callerOf = s.childCaller
 	}
 	caller, err := callerOf(ctx, r.Session)
@@ -286,6 +289,12 @@ func (s *Service) controlChild(ctx context.Context, caller Session, r flowdproto
 			return nil, err
 		}
 		return s.peerInfo(ctx, target, s.worktreesOnce(ctx, target), newNameCache())
+	case flowdproto.ControlChildEnd:
+		var in flowdproto.ChildRef
+		if err := decodeData(r.Data, &in); err != nil {
+			return nil, err
+		}
+		return s.childEnd(ctx, caller, in)
 	default: // ControlChildList
 		var in flowdproto.ChildList
 		if err := decodeData(r.Data, &in); err != nil {
@@ -483,7 +492,8 @@ func (s *Service) infoOf(ctx context.Context, se Session, worktrees func() ([]Wo
 		return flowdproto.ChildInfo{}, err
 	}
 	return flowdproto.ChildInfo{Session: se.ID, Title: se.Title, Repos: repos, Mode: event.PermissionMode(se.Mode),
-		Status: event.SessionStatus(childStatus(se)), ReviewRole: se.ReviewRole, LastText: childText(se)}, nil
+		Status: event.SessionStatus(childStatus(se)), ReviewRole: se.ReviewRole, LastText: childText(se),
+		Ended: se.ArchivedAt != nil}, nil
 }
 
 // peerInfo is what any session is told of another: infoOf plus its project, task and recap.
@@ -767,9 +777,19 @@ func interruptedWorker(se Session) bool {
 	return se.WorksIn != nil && se.TurnInterrupted && se.Status == string(event.SessionStatusDone)
 }
 
+// endedMidTurn reports whether the row is a session archived while its turn ran or waited: its log is no longer followed,
+// so the row never says how that turn ended.
+func endedMidTurn(se Session) bool {
+	return se.ArchivedAt != nil &&
+		(se.Status == string(event.SessionStatusWorking) || se.Status == string(event.SessionStatusQueued))
+}
+
+// cutShort reports whether a parent is told that the session's last turn did not finish.
+func cutShort(se Session) bool { return interruptedWorker(se) || endedMidTurn(se) }
+
 // childStatus and childText are the status and the last text a parent is told of a session it started.
 func childStatus(se Session) string {
-	if interruptedWorker(se) {
+	if cutShort(se) {
 		return string(event.SessionStatusFailed)
 	}
 	return se.Status
@@ -777,7 +797,7 @@ func childStatus(se Session) string {
 
 func childText(se Session) string {
 	switch {
-	case !interruptedWorker(se):
+	case !cutShort(se):
 		return se.LastText
 	case se.LastText == "":
 		return interruptedText
@@ -914,7 +934,8 @@ func (s *Service) worksIn(ctx context.Context, id string) ([]Session, error) {
 
 // unfinished counts the started sessions that hold a place under MaxChildren: all but done and failed ones (idle,
 // working, queued and those waiting for the owner count). A review session never does: there is one per review round,
-// never used again, and its orchestrator has no means yet to end one it gave up on. unfinishedReviews counts those.
+// never used again, and one its orchestrator gave up on but did not end (childEnd) must not keep implementers from
+// starting. unfinishedReviews counts those.
 func unfinished(children []Session) int {
 	n := 0
 	for _, c := range children {
@@ -1209,6 +1230,129 @@ func (s *Service) startedSend(ctx context.Context, reqID string, caller Session,
 		return nil, err
 	}
 	return struct{}{}, nil
+}
+
+// childEnd archives a session the orchestrator caller started, whatever its turn and its queue hold; one with worktrees
+// of its own only when that loses no work (endUnlessLoss). One archived already is answered as it is. The caller hears no report of it: held while the stop may end the
+// turn, then marked told, also when refused after the stop. Locks as archive's: children-<caller>, then the session; a create under way is waited for.
+func (s *Service) childEnd(ctx context.Context, caller Session, in flowdproto.ChildRef) (flowdproto.ChildInfo, error) {
+	none := flowdproto.ChildInfo{}
+	if rowRole(caller) != apitypes.SessionRoleOrchestrator {
+		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "only an orchestrator ends sessions")
+	}
+	if in.Session == "" {
+		return none, refuse("name a session")
+	}
+	target, err := s.childTarget(ctx, caller, in.Session)
+	if err != nil {
+		return none, err
+	}
+	if target.ArchivedAt != nil {
+		return s.childInfo(ctx, target)
+	}
+	defer s.Lock("children-" + caller.ID)()
+	defer s.Lock(target.ID)()
+	// Read again: an archive of the caller may have held the lock.
+	if caller, err = s.childCaller(ctx, caller.ID); err != nil {
+		return none, err
+	}
+	if rowRole(caller) != apitypes.SessionRoleOrchestrator {
+		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "only an orchestrator ends sessions")
+	}
+	if target, err = s.childTarget(ctx, caller, target.ID); err != nil {
+		return none, err
+	}
+	if target.ArchivedAt != nil {
+		return s.childInfo(ctx, target)
+	}
+	// From here on a drop of the request no longer stops it: no archive is left half done.
+	if err := ctx.Err(); err != nil {
+		return none, err
+	}
+	ctx = undropped(ctx)
+	ids := []string{target.ID}
+	var told map[string]int64
+	s.holdReports(ids)
+	defer func() { s.releaseReports(ctx, ids, told) }()
+	if target.WorksIn != nil {
+		err = s.archiveLocked(ctx, target.ID, nil, true)
+	} else {
+		var stopped bool
+		if stopped, err = s.endUnlessLoss(ctx, target.ID); stopped {
+			// The stop's end of the turn may not be mirrored yet: told up to the log's end at the stop.
+			s.mu.Lock()
+			seq := s.stoppedSeq[target.ID]
+			s.mu.Unlock()
+			if se, err := s.Store.Get(ctx, target.ID); err == nil {
+				seq = max(seq, se.StatusSeq)
+			}
+			told = map[string]int64{target.ID: seq}
+		}
+	}
+	if err != nil {
+		return none, err
+	}
+	if target, err = s.Store.Get(ctx, target.ID); err != nil {
+		return none, err
+	}
+	told = map[string]int64{target.ID: target.StatusSeq}
+	return s.childInfo(ctx, target)
+}
+
+// endUnlessLoss is ArchiveUnlessLoss with the session's lock held and a sentence for the agent in its refusal. It also
+// checks before the stop: a session with work to lose goes on working. stopped: it failed with the host stopped, be it
+// for work that appeared after that check or any other failure; err says so to the agent.
+func (s *Service) endUnlessLoss(ctx context.Context, id string) (stopped bool, err error) {
+	check, err := s.CheckArchive(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if losesWork(check) {
+		return false, &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, Detail: lossText(id, check),
+			ArchiveCheck: &check}
+	}
+	// Stopped here, not left to archiveLocked (whose own stop then finds nothing running): its error does not tell
+	// whether it came before or after the stop. A sandbox not warm is archiveLocked's to refuse.
+	if api, werr := s.Sandboxes.Warm(ctx); werr == nil {
+		if err := s.stop(ctx, api, id, false); err != nil {
+			return false, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+		}
+		stopped = true
+	}
+	err = s.archiveLocked(ctx, id, nil, false)
+	if err == nil {
+		return false, nil
+	}
+	fail := apitypes.Error{Code: apitypes.ErrorCodeInternal, Detail: "Flow could not end session " + id}
+	var ae *apitypes.Error
+	if errors.As(err, &ae) {
+		fail = *ae
+	} else {
+		s.Log.Error("control: ending a started session", "session", id, "err", err)
+	}
+	if fail.Code == apitypes.ErrorCodeWorkWouldBeLost && fail.ArchiveCheck != nil {
+		fail.Detail = lossText(id, *fail.ArchiveCheck)
+	}
+	if stopped {
+		fail.Detail = strings.TrimPrefix(strings.TrimSuffix(fail.Detail, ".")+
+			". It was stopped; `send_message` restarts it.", ". ")
+	}
+	return stopped, &fail
+}
+
+// lossText tells the agent why the check keeps the session from being ended.
+func lossText(id string, c apitypes.ArchiveCheck) string {
+	switch {
+	case !c.Reachable:
+		return "the sandbox is stopped: session " + id + "'s worktrees cannot be checked for work"
+	case len(c.Repos) == 0:
+		return "session " + id + " has stray files in its session directory: " + strconv.Itoa(c.StrayFiles)
+	}
+	repos := make([]string, 0, len(c.Repos))
+	for _, r := range c.Repos {
+		repos = append(repos, r.Repo)
+	}
+	return "session " + id + " has uncommitted or unpushed work in its own worktrees: " + strings.Join(repos, ", ")
 }
 
 // childWait answers once one (Any) or all of the named sessions are ready (childReady), at the timeout, or when ctx

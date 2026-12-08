@@ -344,11 +344,12 @@ func TestControlDroppedHoldOver(t *testing.T) {
 	}
 }
 
-// child.create waits 300 s for Flow, child.wait 630 s, the rest 120 s.
+// child.create and child.end wait 300 s for Flow, child.wait 630 s, the rest 120 s.
 func TestControlHolds(t *testing.T) {
 	q := newControlQueue()
 	for kind, want := range map[flowdproto.ControlKind]time.Duration{
 		flowdproto.ControlChildCreate: 300 * time.Second, flowdproto.ControlChildWait: 630 * time.Second,
+		flowdproto.ControlChildEnd:  300 * time.Second,
 		flowdproto.ControlChildList: 120 * time.Second, flowdproto.ControlChildSend: 120 * time.Second,
 	} {
 		if got := q.holdFor(kind); got != want {
