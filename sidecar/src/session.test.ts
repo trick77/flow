@@ -28,6 +28,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
 import {
   parseStartSpec,
+  PLAN_FROM_SUBAGENT,
   PLAN_UNREVIEWED,
   systemAppend,
   type StartSpec,
@@ -79,12 +80,18 @@ const ROLE = {
   subagentPolicy: { inherit: ["Plan"], model: "haiku", effort: "low" },
 };
 
-// GATED is ROLE with a subagent that gates the plan and one whose calls may
+// GATED is ROLE with two subagents that gate the plan and one whose calls may
 // choose an effort.
 const GATED = {
   ...ROLE,
   agents: {
     ...ROLE.agents,
+    planner: {
+      description: "Writes a plan",
+      prompt: "You plan.",
+      model: "opus",
+      planGate: true,
+    },
     "plan-reviewer": {
       description: "Challenges a plan",
       prompt: "You challenge.",
@@ -1181,6 +1188,11 @@ describe("stdio loop against a stand-in SDK", () => {
         description: "Searches",
         prompt: "You search.",
         model: "sonnet",
+      },
+      planner: {
+        description: "Writes a plan",
+        prompt: "You plan.",
+        model: "opus",
       },
       "plan-reviewer": {
         description: "Challenges a plan",
@@ -4806,9 +4818,19 @@ describe("context window limit", () => {
 });
 
 describe("plan gate", () => {
-  const DENY: PermissionResult = {
+  const BOTH = ["planner", "plan-reviewer"];
+  const REVIEWER = ["plan-reviewer"];
+  const deny = (missing: string[]): PermissionResult => ({
     behavior: "deny",
-    message: PLAN_UNREVIEWED("plan-reviewer"),
+    message: PLAN_UNREVIEWED(missing),
+  });
+  // ONE is GATED with the plan-reviewer as its only gate.
+  const ONE = {
+    ...GATED,
+    agents: {
+      ...GATED.agents,
+      planner: { ...GATED.agents.planner, planGate: false },
+    },
   };
 
   const present = async (): Promise<AgentInfo[]> =>
@@ -4896,19 +4918,22 @@ describe("plan gate", () => {
         );
         return (d.data as { status: string }).status;
       },
-      review(id: string, parent: string | null = null) {
-        g.call(
-          id,
-          "Agent",
-          { prompt: "p", subagent_type: "plan-reviewer" },
-          parent,
-        );
+      review(
+        id: string,
+        parent: string | null = null,
+        subagent_type = "plan-reviewer",
+      ) {
+        g.call(id, "Agent", { prompt: "p", subagent_type }, parent);
       },
-      async reviewed() {
-        const id = `toolu_review${n++}`;
-        g.review(id);
-        expect(await g.finish(id)).toBe("ok");
+      // ran completes a call of each subagent; reviewed of both gates.
+      async ran(...types: string[]) {
+        for (const type of types) {
+          const id = `toolu_review${n++}`;
+          g.review(id, null, type);
+          expect(await g.finish(id)).toBe("ok");
+        }
       },
+      reviewed: () => g.ran(...BOTH),
       row(id: string) {
         return h.until(
           (d) =>
@@ -4934,11 +4959,16 @@ describe("plan gate", () => {
         return { id, requestId, answer };
       },
       proposals: () => h.drafts.filter((d) => d.kind === "plan.proposed"),
-      // denied: the plan is refused, no request of it ever shown.
-      async denied() {
+      // denied: the plan is refused for the missing subagents, no request of
+      // it ever shown; a subagent's (agentID) for being one.
+      async denied(missing = BOTH, agentID?: string) {
         const before = g.proposals().length;
-        const p = g.propose();
-        expect(await p.answer).toEqual(DENY);
+        const p = g.propose(agentID);
+        expect(await p.answer).toEqual(
+          agentID === undefined
+            ? deny(missing)
+            : { behavior: "deny", message: PLAN_FROM_SUBAGENT },
+        );
         expect(await g.finish(p.id, true)).toBe("denied");
         const cmd = h.send("plan.reply", {
           requestId: p.requestId,
@@ -4985,9 +5015,49 @@ describe("plan gate", () => {
     await g.close();
   });
 
+  it("needs every gate subagent and names the missing ones", async () => {
+    expect(PLAN_UNREVIEWED(BOTH)).toBe(
+      "ExitPlanMode is refused until these subagents ran in this turn: `planner`, `plan-reviewer`. Call them, then call ExitPlanMode again.",
+    );
+    const g = await gated();
+    await g.denied(["planner", "plan-reviewer"]);
+    await g.ran("planner");
+    await g.denied(["plan-reviewer"]);
+    await g.ran("plan-reviewer");
+    // The planner works the objections in.
+    await g.ran("planner");
+    await g.passes(rejected);
+    await g.endTurn();
+    await g.message();
+    await g.ran("plan-reviewer");
+    await g.denied(["planner"]);
+    await g.ran("planner");
+    await g.passes(rejected);
+    await g.close();
+  });
+
+  it("does not need a lost gate subagent, the other still", async () => {
+    const g = await gated(GATED, async () =>
+      (await present()).filter((a) => a.name !== "planner"),
+    );
+    await g.denied(["plan-reviewer"]);
+    await g.ran("plan-reviewer");
+    await g.passes(rejected);
+    await g.close();
+  });
+
+  it("works with one gate subagent", async () => {
+    const g = await gated(ONE);
+    await g.denied(["plan-reviewer"]);
+    await g.ran("plan-reviewer");
+    await g.passes(rejected);
+    await g.close();
+  });
+
   it("a plan whose row never comes is decided", async () => {
     const g = await gated();
-    expect(await g.propose(undefined, false).answer).toEqual(DENY);
+    await g.ran("planner");
+    expect(await g.propose(undefined, false).answer).toEqual(deny(REVIEWER));
     // The missing row's wait does not end the wait for a running review: a
     // request made after the plan is past that wait, the plan still held.
     g.review("toolu_r");
@@ -5015,6 +5085,7 @@ describe("plan gate", () => {
 
   it("a plan waits for a review called before it in the same response", async () => {
     const g = await gated();
+    await g.ran("planner");
     const review = (id: string) => ({
       type: "tool_use",
       id,
@@ -5044,11 +5115,11 @@ describe("plan gate", () => {
     await g.ctx().drained();
     expect(answered).toBe(false);
     expect(await g.finish("toolu_r1", true)).toBe("error");
-    expect(await first).toEqual(DENY);
+    expect(await first).toEqual(deny(REVIEWER));
     // One called after the plan is not waited for.
     g.ctx().emit(assistant("msg_b", [plan("toolu_p2"), review("toolu_r2")]));
     await g.row("toolu_r2");
-    expect(await ask("toolu_p2")).toEqual(DENY);
+    expect(await ask("toolu_p2")).toEqual(deny(REVIEWER));
     expect(await g.finish("toolu_r2", true)).toBe("error");
     // One that completes.
     g.ctx().emit(assistant("msg_c", [review("toolu_r3"), plan("toolu_p3")]));
@@ -5065,6 +5136,7 @@ describe("plan gate", () => {
 
   it("a message that fails to translate decides no held plan", async () => {
     const g = await gated();
+    await g.ran("planner");
     g.review("toolu_r");
     const p = g.propose();
     let answered = false;
@@ -5118,8 +5190,9 @@ describe("plan gate", () => {
         "the results",
       );
     };
+    await g.ran("planner");
     await both(1, true);
-    await g.denied();
+    await g.denied(REVIEWER);
     await both(2, false);
     await g.passes(rejected);
     await g.close();
@@ -5158,9 +5231,10 @@ describe("plan gate", () => {
 
   it("a failed reviewer call, another subagent's or a nested one does not count", async () => {
     const g = await gated();
+    await g.ran("planner");
     g.review("toolu_failed");
     expect(await g.finish("toolu_failed", true)).toBe("error");
-    await g.denied();
+    await g.denied(REVIEWER);
     for (const [i, structured] of [
       { status: "async_launched" },
       {},
@@ -5169,7 +5243,7 @@ describe("plan gate", () => {
       expect(
         await g.finish(`toolu_launched${i}`, false, null, structured),
       ).toBe("ok");
-      await g.denied();
+      await g.denied(REVIEWER);
     }
     g.call("toolu_outer", "Agent", {
       prompt: "p",
@@ -5177,18 +5251,80 @@ describe("plan gate", () => {
     });
     g.review("toolu_nested", "toolu_outer");
     expect(await g.finish("toolu_nested", false, "toolu_outer")).toBe("ok");
-    await g.denied();
+    await g.denied(REVIEWER);
     expect(await g.finish("toolu_outer")).toBe("ok");
-    await g.denied();
-    // A plan of a subagent is not gated.
-    await g.passes(rejected, "agent_1");
+    await g.denied(REVIEWER);
     await g.close();
   });
 
-  it("an approved plan needs a new review for the next, a rejected one does not", async () => {
+  it("a review whose result fails to translate holds no plan and does not count", async () => {
+    const g = await gated();
+    await g.ran("planner");
+    const unreadable = [
+      (id: string) => ({
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: id, content: "x" }, null],
+      }),
+      () => null,
+    ];
+    for (const [i, message] of unreadable.entries()) {
+      const id = `toolu_r${i}`;
+      g.review(id);
+      const held = g.propose();
+      await g.row(held.id);
+      g.ctx().emit({
+        ...base,
+        type: "user",
+        parent_tool_use_id: null,
+        message: message(id),
+        tool_use_result: { status: "completed" },
+      });
+      expect(await held.answer).toEqual(deny(REVIEWER));
+      await g.denied(REVIEWER);
+    }
+    await g.reviewed();
+    await g.passes(rejected);
+    await g.close();
+  });
+
+  it("reviews with no turn open count in no turn", async () => {
+    const g = await gated();
+    await g.endTurn();
+    await g.reviewed();
+    await g.message();
+    await g.denied();
+    await g.endTurn();
+    await g.reviewed();
+    g.ctx().emit(init());
+    g.ctx().emit(requesting());
+    await g.h.kind("turn.started");
+    await g.denied();
+    await g.close();
+  });
+
+  it("a query that ends with no turn open leaves no review running", async () => {
+    const g = await gated();
+    await g.endTurn();
+    g.review("toolu_r");
+    const held = g.propose();
+    await g.row(held.id);
+    g.ctx().emit(new Error("exited"));
+    expect(await held.answer).toEqual({
+      behavior: "deny",
+      message: "The request was cancelled.",
+    });
+    await g.message();
+    await g.denied();
+    expect(g.proposals()).toEqual([]);
+    await g.close();
+  });
+
+  it("an answered plan, approved or rejected, needs new reviews for the next", async () => {
     const g = await gated();
     await g.reviewed();
     await g.passes(rejected);
+    await g.denied();
+    await g.reviewed();
     await g.passes({ decision: "approved", mode: "ask" });
     await g.denied();
     await g.reviewed();
@@ -5197,23 +5333,25 @@ describe("plan gate", () => {
     await g.close();
   });
 
-  it("a subagent's approved plan leaves the main thread's review", async () => {
+  it("a subagent's plan is refused and leaves the main thread's reviews", async () => {
+    expect(PLAN_FROM_SUBAGENT).toBe(
+      "Only the main thread proposes a plan in this session. Return your plan as your answer.",
+    );
     const g = await gated();
     await g.reviewed();
-    await g.passes({ decision: "approved" }, "agent_1");
+    await g.denied(undefined, "agent_1");
     await g.passes(rejected);
     await g.close();
   });
 
   it("a review counts in its own turn only", async () => {
     const g = await gated();
+    // No plan is answered here: that would close the gate by itself.
     await g.reviewed();
-    await g.passes(rejected);
     await g.endTurn();
     await g.message();
     await g.denied();
     await g.reviewed();
-    await g.passes(rejected);
     // The turn ends with its query.
     g.ctx().emit(new Error("exited"));
     await g.h.kind("turn.ended");
@@ -5249,7 +5387,7 @@ describe("plan gate", () => {
       mode: "plan",
       claudeExecutable: "/usr/local/bin/claude",
       settingsPath: "/etc/flow/claude-settings.json",
-      ...GATED,
+      ...ONE,
     });
     if (typeof spec === "string") throw new Error(spec);
     const drafts: EventDraft[] = [];
@@ -5358,6 +5496,7 @@ describe("plan gate", () => {
     for (const over of [ROLE, {}]) {
       const g = await gated(over);
       await g.passes(rejected);
+      await g.passes(rejected, "agent_1");
       await g.close();
     }
   });
