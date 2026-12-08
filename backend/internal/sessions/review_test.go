@@ -728,20 +728,57 @@ func TestReview_waitingForOwner(t *testing.T) {
 	}
 }
 
-// The archive of a standard session does not wait for its own create_session under way.
-func TestArchive_standardTakesNoChildrenLock(t *testing.T) {
+// A create_session of a standard session that races its archive does not survive it: one under way is waited for and
+// taken along, one that waited for the archive is refused.
+func TestArchive_standardWaitsForItsCreate(t *testing.T) {
 	r, se := leadRig(t, "m")
-	defer r.svc.Lock("children-" + se.ID)()
-	done := make(chan error, 1)
 	ctx := t.Context()
+	lock := "children-" + se.ID
+	waits := func(what string) {
+		t.Helper()
+		waittest.For(t, what, func() bool {
+			r.svc.mu.Lock()
+			defer r.svc.mu.Unlock()
+			return r.svc.locks[lock] != nil && r.svc.locks[lock].users == 2
+		})
+	}
+	unlock := r.svc.Lock(lock) // a create under way
+	done := make(chan error, 1)
 	go func() { done <- r.svc.Archive(ctx, se.ID) }()
-	if err := waittest.Recv(t, "the archive", done); err != nil || row(t, r, se.ID).ArchivedAt == nil {
-		t.Errorf("archive: %v", err)
+	waits("the archive waits for the create")
+	created, err := r.svc.create(ctx, apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
+		Provider: apitypes.ProviderClaude, ClaudeAuth: apitypes.ClaudeAuthAPIKey, Model: "m", Mode: "auto", Title: "t"},
+		&parentLink{ID: se.ID, ModeCap: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err := waittest.Recv(t, "the archive", done); err != nil {
+		t.Fatal(err)
+	}
+	if row(t, r, se.ID).ArchivedAt == nil || row(t, r, created.Summary.ID).ArchivedAt == nil {
+		t.Error("the session or the one it was starting stays")
+	}
+
+	r, se = leadRig(t, "m")
+	lock = "children-" + se.ID
+	unlock = r.svc.Lock(lock) // an archive under way
+	go func() {
+		_, err := r.svc.childCreate(ctx, "c1", se, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
+		done <- err
+	}()
+	waits("the create waits for the archive")
+	if err := r.svc.archiveLocked(ctx, se.ID, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	failsWith(t, "archived meanwhile", waittest.Recv(t, "the create", done), apitypes.ErrorCodeSessionArchived)
+	if list, err := r.svc.Store.Children(ctx, se.ID); err != nil || len(list) != 0 {
+		t.Errorf("started %v, %v", list, err)
 	}
 }
 
-// Archiving an orchestrator of either composition takes its review sessions along; a started session with its own
-// worktrees stays.
+// Archiving an orchestrator of either composition takes its review sessions and the others it started along.
 func TestReview_archivedWithLead(t *testing.T) {
 	for _, composition := range compositions {
 		r, lead := leadRig(t, composition)
@@ -752,8 +789,8 @@ func TestReview_archivedWithLead(t *testing.T) {
 		if row(t, r, rev.ID).ArchivedAt == nil || row(t, r, lead.ID).ArchivedAt == nil {
 			t.Errorf("%s: the reviewer or the orchestrator stays", composition)
 		}
-		if got := row(t, r, w.ID).ArchivedAt != nil; got != (w.WorksIn != nil) {
-			t.Errorf("%s: started session archived %v", composition, got)
+		if row(t, r, w.ID).ArchivedAt == nil {
+			t.Errorf("%s: the started session stays", composition)
 		}
 		// lead is the row from before the archive: the create looks again.
 		_, err := r.svc.childCreate(t.Context(), "c3", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})

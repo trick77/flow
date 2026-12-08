@@ -47,13 +47,13 @@ type Store interface {
 	Repo(ctx context.Context, id string) (Repo, error)
 	// AddRepo adds a repository last in order and makes a scratch project standard, in one transaction.
 	AddRepo(ctx context.Context, r Repo) error
-	// RemoveRepo removes a project's repository with the archived sessions that have a worktree of it, and records its
-	// RepoCleanup, in one transaction; it returns those sessions' ids. ErrNotFound when the project has no such
-	// repository, ErrRepoInUse while a session that is not archived has a worktree of it; nothing is removed or
+	// RemoveRepo removes a project's repository with the archived sessions that have a worktree of it and the archived
+	// ones those started, and records its RepoCleanup, in one transaction; it returns those sessions' ids.
+	// ErrNotFound when the project has no such repository, ErrRepoInUse while a session that is not archived has a worktree of it; nothing is removed or
 	// recorded then.
 	RemoveRepo(ctx context.Context, projectID, repoID string) (sessionIDs []string, err error)
-	// ArchivedSessions counts, per repository id of the project, the archived sessions with a worktree of it (what
-	// RemoveRepo would delete); repositories with none are absent.
+	// ArchivedSessions counts, per repository id of the project, the archived sessions RemoveRepo would delete;
+	// repositories with none are absent.
 	ArchivedSessions(ctx context.Context, projectID string) (map[string]int, error)
 	// RepoCleanups are the pending repository cleanups, oldest first.
 	RepoCleanups(ctx context.Context) ([]RepoCleanup, error)

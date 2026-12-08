@@ -207,8 +207,8 @@ type Service struct {
 	// inflight holds the control requests a run is under way for, by request id: flowd sends an unanswered one again
 	// on every new stream. An entry goes when its run replied.
 	inflight map[string]bool
-	// waitHolds counts, per session, the child.waits running that name it: its report waits for them, as the
-	// wait's answer may tell the parent the same state. An entry goes with its last wait.
+	// waitHolds counts, per session, what holds its report: the child.waits running that name it, as a wait's answer
+	// may tell the parent the same state, its end by the parent and its parent's archive. An entry goes with the last.
 	waitHolds map[string]int
 	// reportKick wakes RunReports (kickReports); made on first use.
 	reportKick chan struct{}
@@ -2043,25 +2043,28 @@ func cleanupIncomplete(err error) bool {
 // its cleanup pending, which the sandbox's next bring-up does (Sweep), its log drop after it. One that is not warm
 // while its instance may run fails the archive. A remove that stopped the host but left leftovers
 // (flowdproto.ErrCleanupIncomplete, and no other failure) archives the session with its cleanup pending too.
-// The sessions working in its worktrees are stopped before anything of it is removed and archived right after, before
-// it is; one that fails fails the archive. Archiving an archived session again changes nothing.
+// Every session it started goes along, in its worktrees or their own: stopped before anything of it is removed and
+// archived right after, before it is; one that fails fails the archive. A started session itself is conflict while
+// the one that started it is live: it goes with that one, or that one ends it. Archiving an archived session again
+// changes nothing.
 func (s *Service) Archive(ctx context.Context, id string) error {
 	return s.archive(ctx, id, true)
 }
 
-// ArchiveUnlessLoss is Archive for an owner who has not confirmed a loss. Under the session's lock it stops the host
-// and closes the terminals first, so nothing writes any more, then runs ArchiveCheck: an archive the check finds work
-// in is refused with work_would_be_lost and the check, and the session stays stopped, not archived (its next message
-// starts the host again with resume). A stopped sandbox cannot be checked and is refused the same way (reachable
-// false); a failing check is sandbox_unavailable.
+// ArchiveUnlessLoss is Archive for an owner who has not confirmed a loss. Under the locks it stops the hosts and closes
+// the terminals of the session and those it started first, so nothing writes any more, then checks them all (lossOf): an
+// archive the check finds work in is refused with work_would_be_lost and the check, and the sessions stay stopped, not
+// archived (the next message to one starts its host again with resume). A stopped sandbox cannot be checked and is
+// refused the same way (reachable false); a failing check is sandbox_unavailable.
 func (s *Service) ArchiveUnlessLoss(ctx context.Context, id string) error {
 	return s.archive(ctx, id, false)
 }
 
-// archive is Archive (drop) or ArchiveUnlessLoss. The sessions working in this one's worktrees are locked with it, and
-// no new one starts meanwhile (childCreate holds the same lock and looks again after it). Locks are always taken in
-// this order: children-<id>, its sessions, the session. Only an orchestrator has sessions working in its worktrees:
-// any other archive does not wait for a create_session of its own.
+// archive is Archive (drop) or ArchiveUnlessLoss. The sessions this one started are locked with it, and no new one
+// starts meanwhile (childCreate holds the same lock and looks again after it): it waits for a create_session under way.
+// Locks are always taken in this order: children-<id>, its sessions, the session. The started sessions' reports are held
+// meanwhile; refused or failed, the turns its stops cut off count as told (cutOff): a report would start this session's
+// host again.
 func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -2070,22 +2073,101 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 	if err != nil {
 		return err
 	}
-	var workers []Session
-	if rowRole(se) == apitypes.SessionRoleOrchestrator { // fixed at creation: read before the lock
-		defer s.Lock("children-" + id)()
-		if workers, err = s.worksIn(ctx, id); err != nil {
-			return err
-		}
-		for _, c := range workers {
-			defer s.Lock(c.ID)()
-		}
+	if se.ArchivedAt != nil {
+		return nil
+	}
+	if err := s.ownerArchives(ctx, se); err != nil {
+		return err
+	}
+	defer s.Lock("children-" + id)()
+	started, err := s.Store.Children(ctx, id)
+	if err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(started))
+	for _, c := range started {
+		defer s.Lock(c.ID)()
+		ids = append(ids, c.ID)
 	}
 	defer s.Lock(id)()
-	return s.archiveLocked(ctx, id, workers, drop)
+	var told map[string]int64
+	s.holdReports(ids)
+	defer func() { s.releaseReports(ctx, ids, told) }()
+	// Read again under the locks and the holds: the state the stops meet.
+	for i := range started {
+		if started[i], err = s.Store.Get(ctx, ids[i]); err != nil {
+			return err
+		}
+	}
+	if err := s.archiveLocked(ctx, id, started, drop); err != nil {
+		told = s.cutOff(ctx, started)
+		return err
+	}
+	return nil
 }
 
-// archiveLocked is archive with the locks held; workers are the sessions working in this one's worktrees.
-func (s *Service) archiveLocked(ctx context.Context, id string, workers []Session, drop bool) error {
+// ownerArchives refuses (conflict) the owner's archive of a session another one started, while that one is live. With
+// it archived or its row gone nothing else would ever archive this one: the owner may.
+func (s *Service) ownerArchives(ctx context.Context, se Session) error {
+	if se.ParentID == nil {
+		return nil
+	}
+	parent, err := s.Store.Get(ctx, *se.ParentID)
+	if errors.Is(err, ErrNotFound) || err == nil && parent.ArchivedAt != nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return apitypes.Fail(apitypes.ErrorCodeConflict, "archive the session that started it: this one goes along")
+}
+
+// cutOff is, for a failed archive, each of started whose turn its stop cut off with the seq it counts as told up to: the
+// log's end at the stop, as the turn's end may not be mirrored yet. started are the rows from before the stops. One not
+// archived, whose host does not run and whose turn was open at the stop: the row's, carried on by what the log holds
+// after it. A turn that ended by itself before the stop is reported as any other. Also for a request given up meanwhile.
+func (s *Service) cutOff(ctx context.Context, started []Session) map[string]int64 {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reportSendTimeout)
+	defer cancel()
+	api, err := s.Sandboxes.Warm(ctx)
+	if err != nil {
+		return nil // nothing was stopped
+	}
+	told := map[string]int64{}
+	for _, c := range started {
+		if running, err := hostRunning(ctx, api, c.ID); err != nil || running {
+			continue
+		}
+		cur, err := s.Store.Get(ctx, c.ID)
+		if err != nil || cur.ArchivedAt != nil {
+			continue
+		}
+		s.mu.Lock()
+		end := s.stoppedSeq[c.ID]
+		s.mu.Unlock()
+		cut := c.TurnStartedAt != nil || blocksSettle(c)
+		if err := readTurn(ctx, api, c.ID, c.LastSeq, end+1, func(e event.Event) {
+			switch e.Kind {
+			case event.KindTurnStarted:
+				cut = true
+			case event.KindTurnEnded:
+				if p, err := e.Payload(); err == nil {
+					o := p.(*event.TurnEnded).Outcome
+					cut = o == event.TurnOutcomeInterrupted || o == event.TurnOutcomeLost
+				}
+			}
+		}); err != nil {
+			s.Log.Warn("reading how a stopped session's turn ended", "session", c.ID, "err", err)
+		}
+		if cut {
+			told[c.ID] = max(end, cur.StatusSeq)
+		}
+	}
+	return told
+}
+
+// archiveLocked is archive with the locks held, of any session; started are the sessions to take along.
+func (s *Service) archiveLocked(ctx context.Context, id string, started []Session, drop bool) error {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
@@ -2107,10 +2189,10 @@ func (s *Service) archiveLocked(ctx context.Context, id string, workers []Sessio
 		check := unchecked()
 		return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
 	}
-	// The sessions working in its worktrees are only stopped before its own removal worked: an archive refused or failed
-	// until then leaves them as it leaves this one, not archived.
+	// The sessions it started are only stopped before its own removal worked: an archive refused or failed until then
+	// leaves them as it leaves this one, not archived.
 	if !pending {
-		for _, c := range workers {
+		for _, c := range started {
 			if err := s.stop(ctx, api, c.ID, false); err != nil {
 				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 			}
@@ -2121,11 +2203,11 @@ func (s *Service) archiveLocked(ctx context.Context, id string, workers []Sessio
 		if err := s.stop(ctx, api, id, false); err != nil {
 			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
-		l, err := api.ArchiveCheck(ctx, id)
+		check, err := lossOf(ctx, api, id, started)
 		if err != nil {
 			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
-		if check := archiveCheck(l); losesWork(check) {
+		if losesWork(check) {
 			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
 		}
 	}
@@ -2152,7 +2234,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, workers []Sessio
 				"err", err)
 		}
 	}
-	for _, c := range workers {
+	for _, c := range started {
 		if err := s.archiveLocked(ctx, c.ID, nil, true); err != nil {
 			return err // a retry removes nothing twice and archives the rest
 		}
@@ -2190,9 +2272,8 @@ func (s *Service) archiveLocked(ctx context.Context, id string, workers []Sessio
 	return nil
 }
 
-// CheckArchive reports what archiving the session would lose now. A sandbox that does not run is never started for
-// it: reachable false, nothing listed. One that may run but is not reachable, or a failing check, is
-// sandbox_unavailable. An archived session is session_archived.
+// CheckArchive reports what archiving the session, and with it those it started, would lose now (checkLoss). An archived
+// session is session_archived, one a live session started conflict (ownerArchives).
 func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.ArchiveCheck, error) {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -2204,6 +2285,19 @@ func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.Archive
 	if se.ArchivedAt != nil {
 		return apitypes.ArchiveCheck{}, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
+	if err := s.ownerArchives(ctx, se); err != nil {
+		return apitypes.ArchiveCheck{}, err
+	}
+	started, err := s.Store.Children(ctx, id)
+	if err != nil {
+		return apitypes.ArchiveCheck{}, err
+	}
+	return s.checkLoss(ctx, id, started)
+}
+
+// checkLoss is lossOf in the sandbox as it is. One that does not run is never started for it: reachable false, nothing
+// listed. One that may run but is not reachable, or a failing check, is sandbox_unavailable.
+func (s *Service) checkLoss(ctx context.Context, id string, started []Session) (apitypes.ArchiveCheck, error) {
 	api, err := s.Sandboxes.Warm(ctx)
 	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) {
 		return unchecked(), nil
@@ -2214,11 +2308,47 @@ func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.Archive
 	if err != nil {
 		return apitypes.ArchiveCheck{}, err
 	}
-	l, err := api.ArchiveCheck(ctx, id)
+	check, err := lossOf(ctx, api, id, started)
 	if err != nil {
 		return apitypes.ArchiveCheck{}, apitypes.OrSandboxUnavailable(err)
 	}
-	return archiveCheck(l), nil
+	return check, nil
+}
+
+// lossOf sums what archiving the session and those of started with worktrees or a directory of their own would lose; the
+// work of one in this session's worktrees is in this session's check.
+func lossOf(ctx context.Context, api flowdproto.API, id string, started []Session) (apitypes.ArchiveCheck, error) {
+	l, err := api.ArchiveCheck(ctx, id)
+	if err != nil {
+		return apitypes.ArchiveCheck{}, err
+	}
+	check := archiveCheck(l)
+	for _, c := range started {
+		if c.WorksIn != nil {
+			continue
+		}
+		l, err := api.ArchiveCheck(ctx, c.ID)
+		if err != nil {
+			return apitypes.ArchiveCheck{}, err
+		}
+		addLoss(&check, archiveCheck(l))
+	}
+	return check, nil
+}
+
+// addLoss adds src to dst, a repository in both under its one name.
+func addLoss(dst *apitypes.ArchiveCheck, src apitypes.ArchiveCheck) {
+	dst.Reachable = dst.Reachable && src.Reachable
+	dst.StrayFiles += src.StrayFiles
+	for _, r := range src.Repos {
+		i := slices.IndexFunc(dst.Repos, func(d apitypes.RepoLoss) bool { return d.Repo == r.Repo })
+		if i < 0 {
+			dst.Repos = append(dst.Repos, r)
+			continue
+		}
+		dst.Repos[i].ChangedFiles += r.ChangedFiles
+		dst.Repos[i].UnpushedCommits += r.UnpushedCommits
+	}
 }
 
 // unchecked is the check of a sandbox that does not run: nothing could be looked at.
@@ -2616,7 +2746,7 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 	sum := apitypes.SessionSummary{ID: se.ID, ProjectID: se.ProjectID, Title: se.Title, TitlePending: se.TitlePending,
 		Provider: apitypes.Provider(se.Provider), ClaudeAuth: apitypes.ClaudeAuth(se.ClaudeAuth), Model: se.Model,
 		Effort: apitypes.Effort(rowEffort(se)), Mode: apitypes.PermissionMode(se.Mode), ModeCap: apitypes.PermissionMode(se.ModeCap),
-		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen, Repos: []string{}, Branch: branch, Composition: se.Composition,
+		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen && se.ParentID == nil, Repos: []string{}, Branch: branch, Composition: se.Composition,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
 		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt,
 		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0),

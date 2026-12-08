@@ -979,7 +979,7 @@ write the address there.
   own too: an implementer cannot write there. The owner's own text never goes to a started session
   (`parent_id`), with worktrees of its own or not: a message, an upload, a shell command, and sending now or removing
   what its queue holds are `invalid_request`; the owner writes to the session that started it. Replies to its questions,
-  permissions, secrets and plans, the interrupt, archive, model, effort and mode stay the owner's. The orchestrator's change to plan stops its implementers'
+  permissions, secrets and plans, the interrupt, model, effort and mode stay the owner's. The orchestrator's change to plan stops its implementers'
   hosts (an interrupt alone would start the next queued message); a stop that failed is tried again, also after a Flow
   restart.
   The turn ends interrupted, the queue stays for the next start out of plan. The host calls an interrupted turn done; any
@@ -1003,9 +1003,8 @@ write the address there.
   turn at a time, and a session without worktrees takes none.
   Those done or failed, reported and quiet for 3 s, whose last turn was not interrupted and whose queue is empty, are
   archived once the orchestrator's next `create_session` without `role` succeeded (a failure is only logged): one with
-  `role` archives no implementer session. Archiving the
-  orchestrator stops its implementer sessions, removes its own directory, then archives them, then itself: a failure up
-  to that removal archives nothing, one after it fails the archive. Their own archive leaves
+  `role` archives no implementer session. They go with the
+  orchestrator's archive, as every started session does (see "Session" below). Their own archive leaves
   the shared worktrees or directory alone, and leftover processes and containers in the shared directory too: those are found by a
   session's own directory, so they go with the orchestrator's. Therefore every archive, a Claude session's too, ends
   the processes of opencode serve's unit in the session's directory.
@@ -1029,8 +1028,6 @@ write the address there.
   Its result is read with `wait_for_sessions` alone: it reports nothing by message ("Reports" below). The
   orchestrator ends it, working or hung, with `end_session` ("Ending" below); Flow's own archiving above
   (`archiveFinished`, `archiveStuck`) is the net for one left open.
-  The archive of an orchestrator waits for its `create_session` under way, so that none starts in worktrees being
-  removed; no other session's archive does.
   Sidecar: in a session with a role, the main thread's `create_session` with `role: plan-reviewer`, its `wait_for_sessions`,
   its `get_status` and its `end_session` are allowed without asking the owner, in every mode. Measured: in plan mode Claude Code asks
   `canUseTool` for the `flow` tools, so every plan would cost the owner clicks.
@@ -1403,7 +1400,12 @@ sandbox, so a token reader cannot bring one up.
 **Session.** create (DB row, name, branch) → worktrees on fresh `origin/<default>` → `PUT /v1/sessions/{id}` starts the
 host → `session.started` → turns → idle, the host alive until the 60 min idle stop (see "Session idle") → archive (`DELETE /api/sessions/{id}`)
 closes the session's terminal (a shell would keep its credential), stops the host and drops the session's work,
-then publishes `session.removed` and ends the session's follower. Archive is the owner's drop (confirmed in the UI):
+then publishes `session.removed` and ends the session's follower. The owner archives main sessions only: a child is
+`conflict`, it goes with its parent or is ended by it (`end_session`); one whose parent is archived or gone the owner
+archives like a main session, nothing else would. The archive takes every session the main session
+started along, with worktrees of its own or not: it waits for a `create_session` under way (one that waited for the
+archive is `session_archived`), stops them all, removes the main session's directory, archives each of them, then the
+main session. A failure up to that removal archives nothing, one after it fails the archive. Archive is the owner's drop (confirmed in the UI):
 worktrees go dirty or not, branches with commits of their own or not, then the session directory and its claim, and
 the agent's state, best effort (a failure is logged, never the archive's): Claude's `projects/<cwd>/<id>.jsonl`,
 `projects/<cwd>/<id>/` and `session-env/<id>` (an emptied `projects/<cwd>` too; links on the way are not
@@ -1416,8 +1418,8 @@ whole afterwards, under the same per-session lock as the archive. It refuses wit
 nothing, while the host unit runs or the claim of the spec's session directory still names the session (the archive
 is not finished: retry it first); a log directory that is not there answers `not_found`, which counts as done; a
 removal that fails is an error. The server calls it once nothing reads the log any more: the archive's cleanup is done
-(`cleanup_pending` 0) and the final recap pass is closed (`recap_closed` 1; a child has no recap, so its pass counts as
-closed whatever the column says), nothing else; done or `not_found` sets
+(`cleanup_pending` 0) and the final recap pass is closed (`recap_closed` 1; a child has no recap, so its archive sets
+it at once, and its pass counts as closed whatever the column says), nothing else; done or `not_found` sets
 the row's `log_dropped`. An archive made with recaps off (no helper model) closes its pass itself, so its log is due
 at once and a later switch to recaps finds nothing open; a row an earlier run left open keeps its log until a recap
 pass closes it, also while recaps are off: one start without the helper model must not delete logs a final pass still
@@ -1439,10 +1441,13 @@ from a check: flowd's
 `git cherry` finds no equivalent of in the base (a branch rebase-merged upstream counts none), plus the other entries
 of the session directory; gitignored files (`.env`, local databases, build output) are not counted, or
 `node_modules` would always ask, and the confirm says they go too. `GET /api/sessions/{id}/archive-check` reports
-it. A `DELETE` without `drop=true`, under the session's lock, first stops the host and closes the terminals (nothing
-writes after the check), then checks: anything to lose answers `work_would_be_lost` with the check and leaves the
-session stopped, not archived (its next message resumes it); a stopped sandbox, which cannot be checked, answers the
-same with `reachable` false; a check that fails is `sandbox_unavailable`. Archiving never starts a sandbox (owner
+it, summed over the session and those it started (a repository in several of them once; one in the main session's
+worktrees is not checked beside it). A `DELETE` without `drop=true`, under all their locks, first stops their hosts and
+closes their terminals (nothing writes after the check), then checks the same sum: anything to lose answers
+`work_would_be_lost` with the check and leaves them stopped, not archived (the next message to one resumes it; the
+children's reports are held during the archive, and refused or failed the turns its stops cut off count as reported, or
+a report would start the main session again); one check that fails fails the whole; a stopped
+sandbox, which cannot be checked, answers the same with `reachable` false; a check that fails is `sandbox_unavailable`. Archiving never starts a sandbox (owner
 decision): in a stopped one nothing of the session runs, so the row is marked archived with `cleanup_pending`, and
 the sandbox's next bring-up (start, or Flow's reconnect) removes host and worktrees (`sessions.Service.Sweep`). Only
 "not warm" with the instance stopped or gone, or "no sandbox", counts as stopped; a sandbox not warm by the records
@@ -1563,9 +1568,9 @@ it to the last N turns; the totals stay the session's.
   for instead, bounded by the request and two minutes; a project delete waits the same way); `repo_in_use` while a
   session that is not archived has a worktree of it (decided in the transaction, which checks `not_found` again).
   Then, in one transaction under both locks, the archived sessions with a worktree of it (their worktree rows
-  cascade), a `repo_cleanups` record (`<project-dir>`, owner/name, those session ids) and the repository's row; a
-  session made after the count fails the worktree's `ON DELETE RESTRICT` and rolls all of it back as `repo_in_use`. A
-  failed setup of the repository goes with it: the project is no longer blocked. After the commit, `session.removed`
+  cascade) and the archived ones those started, a `repo_cleanups` record (`<project-dir>`, owner/name, those session
+  ids) and the repository's row; a session made after the count fails the worktree's `ON DELETE RESTRICT`
+  and rolls all of it back as `repo_in_use`. A failed setup of the repository goes with it: the project is no longer blocked. After the commit, `session.removed`
   for each deleted archived session (another client's archived list drops them), then `project.updated` (it re-pushes
   the project list), also when the client disconnected after the commit. `ProjectRepo.archivedSessions` shows
   beforehand how many go. A project may have no repository: created with an empty list, or its last one removed.

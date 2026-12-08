@@ -397,6 +397,279 @@ func TestArchive_refusedWhenWorkWouldBeLost(t *testing.T) {
 	}
 }
 
+// archiveStarted archives a started session as Flow itself does.
+func archiveStarted(t *testing.T, r *rig, id string) {
+	t.Helper()
+	defer r.svc.Lock(id)()
+	if err := r.svc.archiveLocked(t.Context(), id, nil, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Archiving a standard session takes the sessions it started with worktrees of their own along: stopped first, then
+// archived and removed.
+func TestArchive_startedGoAlong(t *testing.T) {
+	for name, archive := range map[string]func(*Service, context.Context, string) error{
+		"drop": (*Service).Archive, "unless loss": (*Service).ArchiveUnlessLoss} {
+		r, main := leadRig(t, "m")
+		a, b := worker(t, r, "a", main), worker(t, r, "b", main)
+		if a.WorksIn != nil || b.WorksIn != nil {
+			t.Fatal("the started sessions have no worktrees of their own")
+		}
+		other := worker(t, r, "c", row(t, r, newSession(t, r)))
+		var stops []string
+		r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
+		if err := archive(r.svc, t.Context(), main.ID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		removed := slices.DeleteFunc(slices.Clone(stops), func(s string) bool { return s[0] != '-' })
+		if want := []string{"-" + main.ID, "-" + a.ID, "-" + b.ID}; !slices.Equal(stops[:2], []string{a.ID, b.ID}) ||
+			!slices.Equal(removed, want) {
+			t.Errorf("%s: stops %v", name, stops)
+		}
+		for _, id := range []string{main.ID, a.ID, b.ID} {
+			if se := row(t, r, id); se.ArchivedAt == nil || se.CleanupPending {
+				t.Errorf("%s: %+v", name, se)
+			}
+		}
+		if row(t, r, other.ID).ArchivedAt != nil {
+			t.Errorf("%s: another session's went along", name)
+		}
+	}
+}
+
+// Work only in a started session refuses the main session's archive without drop, with the sum of all of them; nothing
+// is archived. CheckArchive answers the same.
+func TestArchive_startedWorkWouldBeLost(t *testing.T) {
+	r, main := leadRig(t, "m")
+	ctx := t.Context()
+	a, b := worker(t, r, "a", main), worker(t, r, "b", main)
+	r.sb.api.SetArchiveLoss(a.ID, flowdproto.ArchiveLoss{Stray: 1, Repos: []flowdproto.RepoLoss{
+		{Repo: "o/x", ChangedFiles: 2, UnpushedCommits: 1}}})
+	lost := func(want apitypes.ArchiveCheck) {
+		t.Helper()
+		got, err := r.svc.CheckArchive(ctx, main.ID)
+		if err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("check %+v, %v, want %+v", got, err, want)
+		}
+		var ae *apitypes.Error
+		if err := r.svc.ArchiveUnlessLoss(ctx, main.ID); !errors.As(err, &ae) ||
+			ae.Code != apitypes.ErrorCodeWorkWouldBeLost || ae.ArchiveCheck == nil ||
+			fmt.Sprint(*ae.ArchiveCheck) != fmt.Sprint(want) {
+			t.Errorf("archive: %v", err)
+		}
+		for _, id := range []string{main.ID, a.ID, b.ID} {
+			if row(t, r, id).ArchivedAt != nil || hostUnit(t, r, id) != flowdproto.UnitInactive {
+				t.Errorf("%s archived or running", id)
+			}
+		}
+	}
+	lost(apitypes.ArchiveCheck{Reachable: true, StrayFiles: 1,
+		Repos: []apitypes.RepoLoss{{Repo: "o/x", ChangedFiles: 2, UnpushedCommits: 1}}})
+	r.sb.api.SetArchiveLoss(main.ID, flowdproto.ArchiveLoss{Stray: 4, Repos: []flowdproto.RepoLoss{
+		{Repo: "o/x", ChangedFiles: 1, UnpushedCommits: 5}}})
+	r.sb.api.SetArchiveLoss(b.ID, flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{{Repo: "o/y", ChangedFiles: 7}}})
+	lost(apitypes.ArchiveCheck{Reachable: true, StrayFiles: 5, Repos: []apitypes.RepoLoss{
+		{Repo: "o/x", ChangedFiles: 3, UnpushedCommits: 6}, {Repo: "o/y", ChangedFiles: 7}}})
+}
+
+// checkFailsFor is a flowd whose archive check fails for one session.
+type checkFailsFor struct {
+	flowdproto.API
+	id string
+}
+
+func (f checkFailsFor) ArchiveCheck(ctx context.Context, id string) (flowdproto.ArchiveLoss, error) {
+	if id == f.id {
+		return flowdproto.ArchiveLoss{}, flowdproto.ErrUnavailable
+	}
+	return f.API.ArchiveCheck(ctx, id)
+}
+
+// A started session whose check fails fails the main session's check and archive without drop.
+func TestArchive_startedCheckFails(t *testing.T) {
+	r, main := leadRig(t, "m")
+	c := worker(t, r, "c", main)
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: checkFailsFor{API: r.sb.api, id: c.ID}}
+	_, err := r.svc.CheckArchive(t.Context(), main.ID)
+	failsWith(t, "check", err, apitypes.ErrorCodeSandboxUnavailable)
+	failsWith(t, "archive", r.svc.ArchiveUnlessLoss(t.Context(), main.ID), apitypes.ErrorCodeSandboxUnavailable)
+	if row(t, r, main.ID).ArchivedAt != nil || row(t, r, c.ID).ArchivedAt != nil {
+		t.Error("archived")
+	}
+}
+
+// A session working in the main session's worktrees is not checked beside it: its work is there.
+func TestCheckArchive_workerNotCountedTwice(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	c := worker(t, r, "c", lead)
+	for _, id := range []string{lead.ID, c.ID} {
+		r.sb.api.SetArchiveLoss(id, flowdproto.ArchiveLoss{Stray: 1, Repos: []flowdproto.RepoLoss{
+			{Repo: "o/x", ChangedFiles: 2}}})
+	}
+	want := apitypes.ArchiveCheck{Reachable: true, StrayFiles: 1, Repos: []apitypes.RepoLoss{{Repo: "o/x", ChangedFiles: 2}}}
+	if got, err := r.svc.CheckArchive(t.Context(), lead.ID); err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("check %+v, %v", got, err)
+	}
+}
+
+// The owner does not archive a started session, in its own worktrees or not: conflict before any lock, nothing stopped.
+// One archived already is what any other is.
+func TestArchive_childRefused(t *testing.T) {
+	for _, model := range []string{"m", apitypes.OrchestratedOpencode} {
+		r, main := leadRig(t, model)
+		c := worker(t, r, "c", main)
+		ctx := t.Context()
+		var stops []string
+		r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
+		unlock := []func(){r.svc.Lock("children-" + main.ID), r.svc.Lock("children-" + c.ID), r.svc.Lock(c.ID)}
+		failsWith(t, "archive", r.svc.Archive(ctx, c.ID), apitypes.ErrorCodeConflict)
+		failsWith(t, "archive unless loss", r.svc.ArchiveUnlessLoss(ctx, c.ID), apitypes.ErrorCodeConflict)
+		_, err := r.svc.CheckArchive(ctx, c.ID)
+		failsWith(t, "check", err, apitypes.ErrorCodeConflict)
+		for _, f := range unlock {
+			f()
+		}
+		if len(stops) != 0 || row(t, r, c.ID).ArchivedAt != nil || hostUnit(t, r, c.ID) != flowdproto.UnitActive {
+			t.Errorf("%s: stops %v, row %+v", model, stops, row(t, r, c.ID))
+		}
+		archiveStarted(t, r, c.ID)
+		if err := r.svc.Archive(ctx, c.ID); err != nil {
+			t.Errorf("archived again: %v", err)
+		}
+		_, err = r.svc.CheckArchive(ctx, c.ID)
+		failsWith(t, "check of an archived one", err, apitypes.ErrorCodeSessionArchived)
+	}
+}
+
+// A child whose parent is archived is the owner's to archive, checked as a main session. The parent's row gone, it has
+// no parent.
+func TestArchive_orphan(t *testing.T) {
+	r, main := leadRig(t, "m")
+	ctx := t.Context()
+	a, b, c := worker(t, r, "a", main), worker(t, r, "b", main), worker(t, r, "c", main)
+	if err := r.svc.Store.Archive(ctx, main.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	r.sb.api.SetArchiveLoss(a.ID, flowdproto.ArchiveLoss{Stray: 2})
+	if check, err := r.svc.CheckArchive(ctx, a.ID); err != nil || check.StrayFiles != 2 {
+		t.Errorf("check %+v, %v", check, err)
+	}
+	failsWith(t, "with work", r.svc.ArchiveUnlessLoss(ctx, a.ID), apitypes.ErrorCodeWorkWouldBeLost)
+	if err := r.svc.Archive(ctx, a.ID); err != nil {
+		t.Error(err)
+	}
+	if err := r.svc.ArchiveUnlessLoss(ctx, b.ID); err != nil {
+		t.Error(err)
+	}
+	if err := r.svc.Store.Delete(ctx, main.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Archive(ctx, c.ID); err != nil {
+		t.Error(err)
+	}
+	for _, se := range []Session{a, b, c} {
+		if row(t, r, se.ID).ArchivedAt == nil {
+			t.Errorf("%s not archived", se.Title)
+		}
+	}
+}
+
+// A refused archive, and a failed one, leaves the hosts stopped: the turn its stop cut off in a started session is not
+// reported, neither during the archive nor when its end is mirrored after it. Another session's report goes out in the
+// same passes, and the next turn of the started one is reported again.
+func TestArchive_refusedReportsNoCutOffTurn(t *testing.T) {
+	for _, name := range []string{"refused", "failed"} {
+		t.Run(name, func(t *testing.T) {
+			r, main := leadRig(t, "m")
+			beside := row(t, r, newSession(t, r))
+			c, other := worker(t, r, "c1", main), worker(t, r, "c2", beside)
+			ctx := t.Context()
+			pass := func() { r.svc.reportPass(ctx, map[string]reportBackoff{}) }
+			move(t, r, c.ID, "working", 100, "x")
+			var api flowdproto.API = hookedStop{API: endedLog{API: r.sb.api, id: c.ID, seq: 102}, id: c.ID,
+				first: func() {
+					move(t, r, c.ID, "failed", 101, "cut off")
+					move(t, r, other.ID, "failed", 101, "x")
+					pass()
+				}}
+			want := apitypes.ErrorCodeWorkWouldBeLost
+			if name == "failed" {
+				api, want = checkFailsFor{API: api, id: main.ID}, apitypes.ErrorCodeSandboxUnavailable
+			} else {
+				r.sb.api.SetArchiveLoss(c.ID, flowdproto.ArchiveLoss{Stray: 1})
+			}
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: api}
+			failsWith(t, "archive", r.svc.ArchiveUnlessLoss(ctx, main.ID), want)
+			if n := len(reportsIn(t, r, beside.ID)); n != 1 {
+				t.Errorf("the other session's reports during the archive: %d", n)
+			}
+			noHolds(t, r)
+			move(t, r, c.ID, "question", 102, "late")
+			move(t, r, other.ID, "question", 102, "which?")
+			pass()
+			if n := len(reportsIn(t, r, beside.ID)); n != 2 {
+				t.Errorf("the other session's reports after the archive: %d", n)
+			}
+			if got := reportsIn(t, r, main.ID); len(got) != 0 {
+				t.Errorf("reports %+v", got)
+			}
+			for _, id := range []string{main.ID, c.ID} {
+				if u := hostUnit(t, r, id); u != flowdproto.UnitInactive {
+					t.Errorf("%s: host %s", id, u)
+				}
+			}
+			move(t, r, c.ID, "failed", 103, "next")
+			pass()
+			if got := reportsIn(t, r, main.ID); len(got) != 1 {
+				t.Errorf("reports of the next turn %+v", got)
+			}
+		})
+	}
+}
+
+// Only the cut-off turn's report is swallowed by a refused archive: one that stood before it goes out, and so does that
+// of a turn that ended by itself right before the stop, mirrored only later.
+func TestArchive_refusedKeepsStandingReports(t *testing.T) {
+	ended := func(o event.TurnOutcome) []event.Event {
+		return []event.Event{turnEnded(t, 101, o), status(t, 102, event.SessionStatusDone),
+			ev(t, 0, 0, event.KindStreamCaughtUp, event.StreamCaughtUp{})}
+	}
+	for name, tc := range map[string]struct {
+		status string
+		log    []event.Event
+		told   bool
+	}{
+		"stood before":       {status: "failed"},
+		"ended by itself":    {status: "working", log: ended(event.TurnOutcomeCompleted)},
+		"interrupted":        {status: "working", log: ended(event.TurnOutcomeInterrupted), told: true},
+		"killed without end": {status: "working", told: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, main := leadRig(t, "m")
+			c := worker(t, r, "c1", main)
+			move(t, r, c.ID, tc.status, 100, "x")
+			api := endedLog{API: r.sb.api, id: c.ID, seq: 100}
+			if tc.log != nil {
+				api = endedLog{API: scripted{API: r.sb.api, evs: tc.log}, id: c.ID, seq: 102}
+			}
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: api}
+			r.sb.api.SetArchiveLoss(c.ID, flowdproto.ArchiveLoss{Stray: 1})
+			failsWith(t, "archive", r.svc.ArchiveUnlessLoss(t.Context(), main.ID), apitypes.ErrorCodeWorkWouldBeLost)
+			if _, reported := seqs(t, r, c.ID); (reported >= 100) != tc.told {
+				t.Errorf("reported up to %d", reported)
+			}
+			if tc.status == "failed" {
+				r.svc.reportPass(t.Context(), map[string]reportBackoff{})
+				if got := reportsIn(t, r, main.ID); len(got) != 1 {
+					t.Errorf("reports %+v", got)
+				}
+			}
+			noHolds(t, r)
+		})
+	}
+}
+
 // A stopped sandbox cannot be checked and is never started for it: without drop the archive is refused as
 // unreachable, with drop it is archived with its cleanup pending.
 func TestArchive_stoppedSandboxNeedsDrop(t *testing.T) {

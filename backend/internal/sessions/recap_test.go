@@ -1059,6 +1059,13 @@ func TestRecapDue_noChild(t *testing.T) {
 			if err := r.svc.Store.Archive(ctx, id, false); err != nil {
 				t.Fatal(err)
 			}
+			if !row(t, r, id).RecapClosed {
+				t.Error("a child's archive left its recap open")
+			}
+			if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE sessions SET recap_closed = 0 WHERE id = ?`,
+				id); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if err := r.svc.Store.ApplyMirror(ctx, par, Mirror{LastSeq: 1000, TurnEnded: true, At: *now}); err != nil {

@@ -562,7 +562,8 @@ type ProjectRepo struct {
 	ID            string `json:"id"`
 	FullName      string `json:"fullName"`
 	DefaultBranch string `json:"defaultBranch"`
-	// Archived sessions with a worktree of it: a removal deletes them. Absent when none.
+	// Archived sessions with a worktree of it and the archived ones those started: a removal deletes them. Absent
+	// when none.
 	ArchivedSessions int `json:"archivedSessions,omitempty"`
 }
 
