@@ -1326,7 +1326,7 @@
         }
       },
       "UsageTurnModel": {
-        "type": "object", "description": "One model's share of a turn. The shares need not add up to the turn's own usage and cost.", "required": ["model", "usage"],
+        "type": "object", "description": "One model's share of a turn. The shares need not add up to the turn's usage or cost.", "required": ["model", "usage"],
         "properties": {
           "model": { "type": "string", "description": "The model's id; OpenCode's as <providerID>/<modelID>." },
           "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The model's tokens in this turn." },
@@ -1359,7 +1359,7 @@
           "model": { "type": "string", "description": "The turn's model, not the session's current one." },
           "effort": { "type": "string", "description": "The effort asked for as the turn started." },
           "credentialMode": { "type": "string", "description": "The credential the turn ran on: subscription_token, subscription_login, api_key or provider_key." },
-          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The turn's tokens." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The turn's tokens, per kind the larger of the per-model sum and the turn's own figure. The figure is approximate: a turn without per-model rows (the first after a resume, an interrupted one) counts without its subagents, and after a turn that ended without model usage the next turn's rows count that turn's main-loop tokens again." },
           "costUsd": { "type": "number", "description": "The cost the provider reported for the turn. Absent: none reported, not zero." },
           "apiEquivalentUsd": { "type": "number", "description": "The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged = costUsd - apiEquivalentUsd." },
           "context": { "$ref": "#/components/schemas/UsageContext", "description": "The context window's fill as the turn ended. Absent: the provider reported none." },
@@ -1402,7 +1402,7 @@
           "turns": { "type": "integer", "description": "Ended turns." },
           "unreportedTurns": { "type": "integer", "description": "Turns whose cost the provider did not report, or reported only in part." },
           "durationMs": { "type": "integer", "format": "int64", "description": "The turns' durations added up." },
-          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The turns' tokens." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The turns' tokens added up, of each turn per kind the larger of the per-model sum and the turn's own figure. The figure is approximate: a turn without per-model rows (the first after a resume, an interrupted one) counts without its subagents, and after a turn that ended without model usage the next turn's rows count that turn's main-loop tokens again." },
           "costUsd": { "type": "number", "description": "The sum of the costs the provider reported. Absent: none reported, not zero." },
           "apiEquivalentUsd": { "type": "number", "description": "The part of costUsd that was not charged because the turn ran on a Claude subscription. Absent: none. Charged = costUsd - apiEquivalentUsd." }
         }

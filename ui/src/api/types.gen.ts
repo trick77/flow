@@ -891,7 +891,7 @@ export interface UsageContext {
   limit?: number;
 }
 
-/** One model's share of a turn. The shares need not add up to the turn's own usage and cost. */
+/** One model's share of a turn. The shares need not add up to the turn's usage or cost. */
 export interface UsageTurnModel {
   /** The model's id; OpenCode's as <providerID>/<modelID>. */
   model: string;
@@ -949,7 +949,12 @@ export interface UsageTurn {
   effort: string;
   /** The credential the turn ran on: subscription_token, subscription_login, api_key or provider_key. */
   credentialMode: string;
-  /** The turn's tokens. */
+  /**
+   * The turn's tokens, per kind the larger of the per-model sum and the turn's own figure. The figure is
+   * approximate: a turn without per-model rows (the first after a resume, an interrupted one) counts
+   * without its subagents, and after a turn that ended without model usage the next turn's rows count
+   * that turn's main-loop tokens again.
+   */
   usage: TokenUsage;
   /** The cost the provider reported for the turn. Absent: none reported, not zero. */
   costUsd?: number;
@@ -1020,7 +1025,12 @@ export interface UsageTotals {
   unreportedTurns: number;
   /** The turns' durations added up. */
   durationMs: number;
-  /** The turns' tokens. */
+  /**
+   * The turns' tokens added up, of each turn per kind the larger of the per-model sum and the turn's own
+   * figure. The figure is approximate: a turn without per-model rows (the first after a resume, an
+   * interrupted one) counts without its subagents, and after a turn that ended without model usage the
+   * next turn's rows count that turn's main-loop tokens again.
+   */
   usage: TokenUsage;
   /** The sum of the costs the provider reported. Absent: none reported, not zero. */
   costUsd?: number;

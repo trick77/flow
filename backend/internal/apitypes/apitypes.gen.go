@@ -1104,7 +1104,7 @@ type UsageContext struct {
 	Limit int64 `json:"limit,omitempty"`
 }
 
-// UsageTurnModel: One model's share of a turn. The shares need not add up to the turn's own usage and cost.
+// UsageTurnModel: One model's share of a turn. The shares need not add up to the turn's usage or cost.
 type UsageTurnModel struct {
 	// The model's id; OpenCode's as <providerID>/<modelID>.
 	Model string `json:"model"`
@@ -1157,7 +1157,10 @@ type UsageTurn struct {
 	Effort string `json:"effort"`
 	// The credential the turn ran on: subscription_token, subscription_login, api_key or provider_key.
 	CredentialMode string `json:"credentialMode"`
-	// The turn's tokens.
+	// The turn's tokens, per kind the larger of the per-model sum and the turn's own figure. The figure is
+	// approximate: a turn without per-model rows (the first after a resume, an interrupted one) counts without its
+	// subagents, and after a turn that ended without model usage the next turn's rows count that turn's main-loop
+	// tokens again.
 	Usage TokenUsage `json:"usage"`
 	// The cost the provider reported for the turn. Absent: none reported, not zero.
 	CostUSD *float64 `json:"costUsd,omitempty"`
@@ -1222,7 +1225,10 @@ type UsageTotals struct {
 	UnreportedTurns int `json:"unreportedTurns"`
 	// The turns' durations added up.
 	DurationMs int64 `json:"durationMs"`
-	// The turns' tokens.
+	// The turns' tokens added up, of each turn per kind the larger of the per-model sum and the turn's own figure.
+	// The figure is approximate: a turn without per-model rows (the first after a resume, an interrupted one) counts
+	// without its subagents, and after a turn that ended without model usage the next turn's rows count that turn's
+	// main-loop tokens again.
 	Usage TokenUsage `json:"usage"`
 	// The sum of the costs the provider reported. Absent: none reported, not zero.
 	CostUSD *float64 `json:"costUsd,omitempty"`

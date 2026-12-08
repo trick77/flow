@@ -160,7 +160,7 @@ func TestUsage_subscription(t *testing.T) {
 
 	same(t, "head", []string{u.SessionID, u.Provider, u.CredentialMode}, []string{"s1", "claude", "subscription_token"})
 	same(t, "totals", u.Totals, apitypes.UsageTotals{Turns: 3, UnreportedTurns: 1, DurationMs: 3000,
-		Usage:   apitypes.TokenUsage{InputTokens: 11, OutputTokens: 22, CacheReadTokens: 33, CacheWriteTokens: 44},
+		Usage:   apitypes.TokenUsage{InputTokens: 28, OutputTokens: 22, CacheReadTokens: 33, CacheWriteTokens: 44},
 		CostUSD: usd(2), APIEquivalentUSD: usd(2)})
 	same(t, "models", u.Models, []apitypes.UsageModel{
 		{Provider: "claude", Model: "opus", Turns: 2, Usage: apitypes.TokenUsage{InputTokens: 14},
@@ -456,6 +456,77 @@ func TestUsage_subagentsWithoutATurn(t *testing.T) {
 	}
 	for _, turn := range u.Turns {
 		same(t, "a turn's calls", turn.Subagents, []apitypes.UsageSubagent{})
+	}
+}
+
+func TestUsage_tokensTakeInSubagents(t *testing.T) {
+	tok := func(in, out, read, write int64) apitypes.TokenUsage {
+		return apitypes.TokenUsage{InputTokens: in, OutputTokens: out, CacheReadTokens: read, CacheWriteTokens: write}
+	}
+	// A turn's own usage, its models' rows (the main one's, then the subagent's), and what it counts as.
+	type turn struct {
+		own  apitypes.TokenUsage
+		rows []apitypes.TokenUsage
+		want apitypes.TokenUsage
+	}
+	withRows := turn{tok(1000, 100, 0, 0), []apitypes.TokenUsage{tok(1000, 100, 0, 0), tok(5000, 400, 30, 4)},
+		tok(6000, 500, 30, 4)}
+	noRows := turn{own: tok(1000, 100, 20, 3), want: tok(1000, 100, 20, 3)}
+	for name, c := range map[string]struct {
+		provider string
+		turns    []turn
+		total    apitypes.TokenUsage
+	}{
+		"model rows":    {"claude", []turn{withRows}, tok(6000, 500, 30, 4)},
+		"no model rows": {"claude", []turn{noRows}, tok(1000, 100, 20, 3)},
+		"mixed":         {"claude", []turn{noRows, withRows}, tok(7000, 600, 50, 7)},
+		"larger per kind": {"claude", []turn{{tok(1000, 900, 10, 8),
+			[]apitypes.TokenUsage{tok(1000, 300, 40, 2), tok(500, 200, 0, 1)}, tok(1500, 900, 40, 8)}},
+			tok(1500, 900, 40, 8)},
+		"only the subagent's row": {"claude", []turn{{tok(6000, 100, 0, 0), []apitypes.TokenUsage{tok(400, 10, 0, 0)},
+			tok(6000, 100, 0, 0)}}, tok(6000, 100, 0, 0)},
+		"opencode, rows equal": {"opencode", []turn{{tok(1500, 300, 40, 5),
+			[]apitypes.TokenUsage{tok(1000, 200, 30, 5), tok(500, 100, 10, 0)}, tok(1500, 300, 40, 5)}},
+			tok(1500, 300, 40, 5)},
+		// A step named no model: it is in the turn's own usage only.
+		"opencode, rows fall short": {"opencode", []turn{{tok(1500, 300, 40, 5),
+			[]apitypes.TokenUsage{tok(1000, 200, 30, 4)}, tok(1500, 300, 40, 5)}}, tok(1500, 300, 40, 5)},
+		// The known double count turnTokens documents: the second turn's rows span both turns, 3000 in all.
+		"rows spanning two turns": {"claude", []turn{{own: tok(1000, 0, 0, 0), want: tok(1000, 0, 0, 0)},
+			{tok(2000, 0, 0, 0), []apitypes.TokenUsage{tok(3000, 0, 0, 0)}, tok(3000, 0, 0, 0)}}, tok(4000, 0, 0, 0)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			parent := "s0"
+			r.session(t, parent, "claude", "api_key")
+			r.session(t, "s1", c.provider, "api_key")
+			var want []apitypes.TokenUsage
+			for i, x := range c.turns {
+				seq, id := int64(i+1), []string{"t1", "t2"}[i]
+				r.turn(t, metering.Turn{SessionID: "s1", ParentSessionID: &parent, Seq: seq, Turn: id,
+					Provider: c.provider, InputTokens: x.own.InputTokens, OutputTokens: x.own.OutputTokens,
+					CacheReadTokens: x.own.CacheReadTokens, CacheWriteTokens: x.own.CacheWriteTokens})
+				for j, m := range x.rows {
+					r.model(t, metering.TurnModel{SessionID: "s1", ParentSessionID: &parent, Seq: seq, Turn: id,
+						Provider: c.provider, Model: []string{"opus", "haiku"}[j], InputTokens: m.InputTokens,
+						OutputTokens: m.OutputTokens, CacheReadTokens: m.CacheReadTokens,
+						CacheWriteTokens: m.CacheWriteTokens})
+				}
+				want = append(want, x.want)
+			}
+			u, _ := r.get(t, "s1")
+			same(t, "total", u.Totals.Usage, c.total)
+			var got []apitypes.TokenUsage
+			for _, x := range u.Turns {
+				got = append(got, x.Usage)
+			}
+			same(t, "turns", got, want)
+			u, _ = r.get(t, parent)
+			if len(u.Started) != 1 {
+				t.Fatalf("started: %+v", u.Started)
+			}
+			same(t, "started total", u.Started[0].Totals.Usage, c.total)
+		})
 	}
 }
 
