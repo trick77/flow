@@ -60,6 +60,13 @@ export function usePreviewSession(): PreviewSession | null {
   return useContext(Ctx);
 }
 
+// SessionByShort finds the listed session with a short id, for the preview
+// links of sessions other than the one shown; null (no provider): none is
+// known.
+export const SessionByShort = createContext<
+  ((short: string) => string | undefined) | null
+>(null);
+
 // typing: the focus is in a field; a list opening by itself would take it.
 function typing(): boolean {
   const el = document.activeElement;

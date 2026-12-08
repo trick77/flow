@@ -33,13 +33,11 @@ export interface PreviewLink {
   url: string;
 }
 
-// parsePreviewLink reads url as a preview address of the session with the
-// short id short; null for any other address.
-export function parsePreviewLink(
+// parsePreviewUrl reads url as a preview address of any session, short its
+// short id; null for any other address.
+export function parsePreviewUrl(
   url: string,
-  short: string,
-): PreviewLink | null {
-  if (short === "") return null;
+): (PreviewLink & { short: string }) | null {
   let u: URL;
   try {
     u = new URL(url);
@@ -48,8 +46,19 @@ export function parsePreviewLink(
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
   const label = parseLabel(u.hostname.split(".")[0] ?? "");
-  if (!label || label.short !== short) return null;
-  return { port: label.port, to: u.pathname + u.search + u.hash, url };
+  if (!label) return null;
+  return { ...label, to: u.pathname + u.search + u.hash, url };
+}
+
+// parsePreviewLink reads url as a preview address of the session with the
+// short id short; null for any other address.
+export function parsePreviewLink(
+  url: string,
+  short: string,
+): PreviewLink | null {
+  const link = parsePreviewUrl(url);
+  if (link?.short !== short) return null;
+  return { port: link.port, to: link.to, url };
 }
 
 // Characters a bare address does not end in: the sentence's punctuation or
