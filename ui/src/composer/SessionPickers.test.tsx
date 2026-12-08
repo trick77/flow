@@ -518,10 +518,10 @@ describe("SessionPickers", () => {
     expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
     const model = screen.getByRole("img", {
-      name: "Model: Claude Code, Orchestrated",
+      name: `Model: Claude Code, ${en.common.agentOrchestrated}`,
     });
     expect(model).toHaveTextContent("OR");
-    expect(model).toHaveTextContent("Orchestrated");
+    expect(model.textContent).toContain(en.common.agentOrchestrated);
     fireEvent.click(
       screen.getByRole("button", { name: "Permission mode: Ask" }),
     );

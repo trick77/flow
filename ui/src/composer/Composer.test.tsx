@@ -426,7 +426,9 @@ describe("Composer", () => {
       />,
     );
     expect(
-      screen.getByRole("img", { name: "Model: Claude Code, Orchestrated" }),
+      screen.getByRole("img", {
+        name: `Model: Claude Code, ${en.common.agentOrchestrated}`,
+      }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /effort/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();

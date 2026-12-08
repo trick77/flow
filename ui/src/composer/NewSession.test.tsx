@@ -487,7 +487,7 @@ describe("NewSession", () => {
     view();
     fireEvent.click(await modelButton("Opus 5.5"));
     const item = within(screen.getByRole("menu")).getByRole("menuitemradio", {
-      name: new RegExp(en.common.agentOrchestrated),
+      name: new RegExp(claudeOnly),
     });
     expect(item).toBeEnabled();
     expect(item).toHaveTextContent("Opus 5.5, Sonnet 5.5, Haiku 5.5");
@@ -541,7 +541,7 @@ describe("NewSession", () => {
     fireEvent.click(await modelButton("Opus 5.5"));
     fireEvent.click(
       within(screen.getByRole("menu")).getByRole("menuitemradio", {
-        name: new RegExp(en.common.agentOrchestrated),
+        name: new RegExp(claudeOnly),
       }),
     );
     expect(fireEvent.keyDown(input, { key: "Tab", shiftKey: true })).toBe(true);
@@ -563,7 +563,7 @@ describe("NewSession", () => {
     fireEvent.click(await modelButton("Opus 5.5"));
     fireEvent.click(
       within(screen.getByRole("menu")).getByRole("menuitemradio", {
-        name: new RegExp(en.common.agentOrchestrated),
+        name: new RegExp(claudeOnly),
       }),
     );
     expect(fixedPlan()).toBeInTheDocument();
@@ -581,7 +581,7 @@ describe("NewSession", () => {
       await screen.findByRole("button", { name: "Permission mode: Plan" }),
     );
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Auto/ }));
-    pickModel("Opus 5.5", new RegExp(en.common.agentOrchestrated));
+    pickModel("Opus 5.5", new RegExp(claudeOnly));
     expect(fixedPlan()).toBeInTheDocument();
     pickModel(claudeOnly, /^Haiku 5\.5/);
     expect(
@@ -621,7 +621,7 @@ describe("NewSession", () => {
     serve({ ...composed(), modes: ["ask", "auto"] });
     const props = view();
     await modelButton("Opus 5.5");
-    pickModel("Opus 5.5", new RegExp(en.common.agentOrchestrated));
+    pickModel("Opus 5.5", new RegExp(claudeOnly));
     expect(fixedPlan()).toBeInTheDocument();
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
@@ -635,7 +635,7 @@ describe("NewSession", () => {
     view({ projects: withDefaults("orchestrated") });
     fireEvent.click(await modelButton("Haiku 5.5"));
     const item = within(screen.getByRole("menu")).getByRole("menuitemradio", {
-      name: new RegExp(en.common.agentOrchestrated),
+      name: new RegExp(claudeOnly),
     });
     expect(item).toBeDisabled();
     expect(item).toHaveTextContent(en.composer.agentUnavailable);
@@ -678,7 +678,7 @@ describe("NewSession", () => {
   };
   const modeItems = () =>
     within(screen.getByRole("menu")).getAllByRole("menuitemradio", {
-      name: new RegExp(en.common.agentOrchestrated),
+      name: new RegExp(`${claudeOnly}|${en.common.agentOrchestrated}`),
     });
 
   it("lists both orchestrated modes by name, with their models", async () => {
@@ -1739,7 +1739,7 @@ describe("NewSession", () => {
       await box();
       pickItem(/DeepSeek Flash/);
       pickItem("Low");
-      pickItem(/^Orchestrated/);
+      pickItem(new RegExp(`^${claudeOnly}`));
       noEffort();
       await go();
       await waitFor(() => expect(props.onCreated).toHaveBeenCalled());

@@ -13,8 +13,8 @@ export const common = {
   agentOpencodeShort: "OC",
   // An orchestrated session by its composition: OpenCode implements, Claude
   // implements too, one this UI does not know.
-  agentOrchestrated: "Orchestrated",
-  agentOrchestratedClaude: `Orchestrated${EN}·${EN}Claude`,
+  agentOrchestrated: `Orchestrated${EN}·${EN}Mixed`,
+  agentOrchestratedClaude: `Orchestrated${EN}·${EN}Claude only`,
   agentOrchestratedOther: "Orchestrated {{id}}",
   agentOrchestratedShort: "OR",
 };

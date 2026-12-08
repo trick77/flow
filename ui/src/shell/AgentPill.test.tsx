@@ -26,7 +26,7 @@ const matrix: Row[] = [
     "orchestrated-opencode",
     "OR",
     "prov-or",
-    "Orchestrated",
+    `Orchestrated${EN}·${EN}Mixed`,
   ],
   [
     "claude",
@@ -34,7 +34,7 @@ const matrix: Row[] = [
     "orchestrated",
     "CC",
     "prov-or",
-    `Orchestrated${EN}·${EN}Claude`,
+    `Orchestrated${EN}·${EN}Claude only`,
   ],
   [
     "claude",
@@ -42,7 +42,7 @@ const matrix: Row[] = [
     undefined,
     "CC",
     "prov-or",
-    `Orchestrated${EN}·${EN}Claude`,
+    `Orchestrated${EN}·${EN}Claude only`,
   ],
   ["claude", "orchestrator", "later", "OR", "prov-or", "Orchestrated later"],
 ];
