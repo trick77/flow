@@ -334,8 +334,9 @@ export class Session {
   private stopping = false;
   private wakeStop: (() => void) | undefined;
   private closing: Promise<void> | undefined;
-  // settingsChain passes settings.set changes to settingsQuery one after
-  // another; each step catches its own errors, so a failed one never stops
+  // settingsChain passes settings.set changes (and a mode re-assert) to
+  // settingsQuery one after another, so the SDK ends in the mode asked last;
+  // each step catches its own errors, so a failed one never stops
   // the next. A new query starts a new chain: one left waiting on a gone
   // query holds nothing up.
   private settingsChain: Promise<void> = Promise.resolve();
@@ -950,7 +951,7 @@ export class Session {
   ): Promise<void> {
     try {
       for await (const m of q) {
-        await this.message(m);
+        await this.message(m, q);
       }
     } catch (err) {
       this.deps.log(`query ended with an error: ${errorText(err)}`);
@@ -1117,7 +1118,9 @@ export class Session {
     this.trigger = t;
   }
 
-  private async message(m: SDKMessage): Promise<void> {
+  // message takes m from q's stream: a late one from a query already replaced
+  // reports no mode for the new one.
+  private async message(m: SDKMessage, q: Query): Promise<void> {
     this.deps.record?.({ message: m });
     if (m.type === "system" && m.subtype === "init") {
       // The session exists now: a restarted query resumes it.
@@ -1127,7 +1130,7 @@ export class Session {
       this.trackTask(m);
       this.admission?.taskMessage(m);
       if (m.subtype === "init" || m.subtype === "status") {
-        this.sdkModeReported(this.q, m.permissionMode);
+        this.sdkModeReported(q, m.permissionMode);
       }
     }
     this.admission?.toolResults(m);
@@ -1526,6 +1529,15 @@ export class Session {
       this.effort = effort;
       steps.push(() => this.effortStep(q, cmd, effort, c));
     }
+    this.onSettingsChain(q, steps);
+  }
+
+  // onSettingsChain puts steps for q on the settings chain, a new one when q
+  // is not the chain's query.
+  private onSettingsChain(
+    q: Query | undefined,
+    steps: (() => Promise<void>)[],
+  ): void {
     if (this.settingsQuery !== q) {
       this.settingsQuery = q;
       this.settingsChain = Promise.resolve();
@@ -1544,23 +1556,15 @@ export class Session {
   // sdkModeReported looks at a mode the SDK reports for q (init, status, a
   // setPermissionMode answer). One Flow has no mode for (default, dontAsk)
   // would run the agent unlike what Flow shows: Flow's mode is put back once,
-  // and when the SDK still reports such a mode after that (before reporting
-  // a mode Flow has by itself), the owner is told once (mode_unmapped)
-  // instead. Never a loop of re-asserts.
-  private sdkModeReported(
-    q: Query | undefined,
-    sdkMode: unknown,
-    reassert = false,
-  ): void {
+  // and when the SDK answers that with such a mode again, the owner is told
+  // once (mode_unmapped) instead. Never a loop of re-asserts. A mode Flow has
+  // ends the drift: a later one is put back once again.
+  private sdkModeReported(q: Query | undefined, sdkMode: unknown): void {
     if (typeof sdkMode !== "string" || q === undefined || this.q !== q) {
       return;
     }
     if (fromSDKMode(sdkMode) !== undefined) {
-      // A mode Flow has, reported by the SDK on its own: a later drift is a
-      // new one, put back once again. The re-assert's own answer does not
-      // count, else an SDK that drifts right after it would be re-asserted
-      // without end.
-      if (!reassert && this.modeDrift?.q === q) this.modeDrift = undefined;
+      if (this.modeDrift?.q === q) this.modeDrift = undefined;
       return;
     }
     const state = this.modeDrift?.q === q ? this.modeDrift.state : undefined;
@@ -1573,14 +1577,36 @@ export class Session {
       return;
     }
     this.modeDrift = { q, state: "reasserted" };
+    // On the settings chain: an owner's change made meanwhile reaches the SDK
+    // after the re-assert, never before it.
+    this.onSettingsChain(q, [() => this.reassertMode(q, sdkMode)]);
+  }
+
+  // reassertMode puts Flow's mode back on q after the SDK drifted to sdkMode.
+  // An answer Flow has no mode for again is reported (sdkModeReported), a
+  // different mode Flow has is taken as the session's, as modeStep does.
+  private async reassertMode(q: Query, sdkMode: string): Promise<void> {
+    if (this.q !== q) return;
     const mode = this.mode;
-    void q.setPermissionMode(toSDKMode(mode)).then(
-      (r) => this.sdkModeReported(q, r?.mode, true),
-      (err: unknown) => {
-        this.deps.log(`setPermissionMode failed: ${errorText(err)}`);
-        this.sdkModeReported(q, sdkMode, true);
-      },
-    );
+    let answer: string | undefined;
+    try {
+      answer = (await q.setPermissionMode(toSDKMode(mode)))?.mode;
+    } catch (err) {
+      this.deps.log(`setPermissionMode failed: ${errorText(err)}`);
+      answer = sdkMode;
+    }
+    if (this.q !== q) return;
+    const now = fromSDKMode(answer);
+    if (now === undefined) {
+      this.sdkModeReported(q, answer);
+      return;
+    }
+    if (this.modeDrift?.q === q) this.modeDrift = undefined;
+    // An owner's change since then stands: its own step follows on the chain.
+    if (now !== mode && this.mode === mode && this.modeChange === undefined) {
+      this.mode = now;
+      await this.emit({ kind: "session.settings", data: { mode: now } });
+    }
   }
 
   // running is the query a change was made for while it still runs.

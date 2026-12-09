@@ -3234,7 +3234,7 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(sdk.calls[1].efforts).toEqual(["low"]);
   });
 
-  it("puts Flow's mode back once when the SDK reports one Flow has none for, then tells the owner", async () => {
+  it("puts Flow's mode back when the SDK reports one Flow has none for, again for a later drift", async () => {
     const status = (permissionMode: string) => ({
       ...base,
       type: "system",
@@ -3249,7 +3249,6 @@ describe("stdio loop against a stand-in SDK", () => {
         ctx.emit(result(u));
         const v = await ctx.next();
         ctx.emit(status("dontAsk"));
-        ctx.emit(status("default"));
         ctx.emit(result(v));
         await ctx.next();
       },
@@ -3258,31 +3257,111 @@ describe("stdio loop against a stand-in SDK", () => {
     h.start({ mode: "auto" });
     h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
     await h.kind("turn.ended");
+    await waitFor(() => sdk.calls[0].modes.length >= 1, "the re-assert");
+    // The re-assert's answer was auto: the drift is over, a new one is put
+    // back again instead of going straight to the owner.
     h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
-    expect(
-      await h.until(
-        (d) =>
-          d.kind === "notice" &&
-          (d.data as { code: string }).code === "mode_unmapped",
-        "the drift notice",
-      ),
-    ).toMatchObject({
-      data: {
-        level: "warning",
-        params: { mode: "auto", sdkMode: "dontAsk" },
-      },
-    });
-    await h.kind("turn.ended");
+    await waitFor(() => sdk.calls[0].modes.length >= 2, "the second re-assert");
     await h.close();
-    // One re-assert, one notice: no loop.
-    expect(sdk.calls[0].modes).toEqual(["auto"]);
+    expect(sdk.calls[0].modes).toEqual(["auto", "auto"]);
     expect(
       h.drafts.filter(
         (d) =>
           d.kind === "notice" &&
           (d.data as { code: string }).code === "mode_unmapped",
       ),
-    ).toHaveLength(1);
+    ).toEqual([]);
+    expect(h.drafts.filter((d) => d.kind === "session.settings")).toEqual([]);
+  });
+
+  it("takes a mode Flow has that the re-assert answers instead of the one asked", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit({
+          ...base,
+          type: "system",
+          subtype: "status",
+          status: null,
+          permissionMode: "default",
+        });
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const asked: string[] = [];
+    const query: QueryFn = (params) =>
+      Object.assign(sdk.query(params), {
+        setPermissionMode: async (mode: string) => {
+          asked.push(mode);
+          return { mode: "plan" };
+        },
+      });
+    const h = harness(query);
+    h.start({ mode: "auto" });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    const s = await h.kind("session.settings");
+    expect(s).toMatchObject({ data: { mode: "plan" } });
+    expect(s.cmd).toBeUndefined();
+    await h.close();
+    expect(asked).toEqual(["auto"]);
+    expect(
+      h.drafts.filter(
+        (d) =>
+          d.kind === "notice" &&
+          (d.data as { code: string }).code === "mode_unmapped",
+      ),
+    ).toEqual([]);
+  });
+
+  it("an owner's mode change made during a re-assert reaches the SDK after it", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit({
+          ...base,
+          type: "system",
+          subtype: "status",
+          status: null,
+          permissionMode: "default",
+        });
+        ctx.emit(result(u));
+        ctx.emit(result(await ctx.next()));
+        await ctx.next();
+      },
+    ]);
+    // The re-assert's answer waits until the test lets it go.
+    const asked: string[] = [];
+    let release: (() => void) | undefined;
+    const query: QueryFn = (params) =>
+      Object.assign(sdk.query(params), {
+        setPermissionMode: async (mode: string) => {
+          asked.push(mode);
+          if (asked.length === 1) {
+            await new Promise<void>((r) => (release = r));
+          }
+          return { mode };
+        },
+      });
+    const h = harness(query);
+    h.start({ mode: "auto" });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    await h.kind("turn.ended");
+    await waitFor(() => release !== undefined, "the re-assert");
+    h.send("settings.set", { mode: "accept_edits" });
+    // A turn after the change: the sidecar took the change by its end, and
+    // the change goes to the SDK only after the re-assert's answer.
+    h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
+    await waitFor(
+      () => h.drafts.filter((d) => d.kind === "turn.ended").length >= 2,
+      "the second turn's end",
+    );
+    expect(asked).toEqual(["auto"]);
+    release?.();
+    await waitFor(() => asked.length >= 2, "the owner's change");
+    await h.close();
+    expect(asked).toEqual(["auto", "acceptEdits"]);
+    // The re-assert's answer does not override the owner's change.
     expect(h.drafts.filter((d) => d.kind === "session.settings")).toEqual([]);
   });
 
