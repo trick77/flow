@@ -40,6 +40,7 @@ import {
   type SettingsPatch,
 } from "./SessionPickers";
 import { UsageButton } from "./UsageButton";
+import { useShiftTabMode } from "./useShiftTabMode";
 import { useTurnEnded, type UsageTurn } from "./usagePopup";
 
 const noTasks: readonly BackgroundTask[] = [];
@@ -445,6 +446,21 @@ export function Composer({
     send();
   };
 
+  // As in the Claude Code CLI: plan and auto back and forth. Nothing to
+  // switch to: false. A press while a switch is under way is taken, not
+  // passed on as focus movement.
+  const dockRef = useRef<HTMLDivElement>(null);
+  const toggleMode = () => {
+    const next =
+      provider && model && mode && mode in modeKeys && catalog
+        ? toggledMode(settings.pending.mode ?? mode, catalog.modes, modeCap)
+        : undefined;
+    if (!next) return false;
+    if (!settingsBusy(settings.pending)) settings.change({ mode: next });
+    return true;
+  };
+  useShiftTabMode(dockRef, toggleMode);
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter" && !e.shiftKey) {
@@ -459,17 +475,7 @@ export function Composer({
       !e.altKey &&
       !e.metaKey
     ) {
-      // As in the Claude Code CLI: plan and auto back and forth. Nothing to
-      // switch to, the focus moves back as usual. A second press while the
-      // first switch is under way is dropped, never the focus moved.
-      const next =
-        provider && model && mode && mode in modeKeys && catalog
-          ? toggledMode(settings.pending.mode ?? mode, catalog.modes, modeCap)
-          : undefined;
-      if (next) {
-        e.preventDefault();
-        if (!settingsBusy(settings.pending)) settings.change({ mode: next });
-      }
+      if (toggleMode()) e.preventDefault();
       return;
     }
     if (
@@ -503,7 +509,7 @@ export function Composer({
         : t("send");
   const cantSend = busy || attach.busy || stranded || text.trim() === "";
   return (
-    <div className="dock-in">
+    <div className="dock-in" ref={dockRef}>
       {!bash && (
         <QueueBar sessionId={sessionId} queue={queue} toolSince={toolSince} />
       )}

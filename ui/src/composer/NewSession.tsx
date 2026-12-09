@@ -58,6 +58,7 @@ import { Picker, type PickerOption } from "./Picker";
 import { useStartProfile } from "./identity";
 import { loadPrefs, modelEffortKey, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
+import { useShiftTabMode } from "./useShiftTabMode";
 
 // The form's notice slots: a new start or another set of images takes the
 // old failure down.
@@ -449,6 +450,17 @@ export function NewSession({
     e.preventDefault();
     start();
   };
+  // Plan and auto back and forth, as in a session's composer; a composition
+  // always starts in plan. Nothing to switch to: false.
+  const toggleMode = () => {
+    const next =
+      !composition && sentMode ? toggledMode(sentMode, modes) : undefined;
+    if (!next) return false;
+    if (!busy) setMode(next);
+    return true;
+  };
+  useShiftTabMode(textarea, toggleMode);
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
@@ -463,14 +475,7 @@ export function NewSession({
       !e.altKey &&
       !e.metaKey
     ) {
-      // Plan and auto back and forth, as in a session's composer; a
-      // composition always starts in plan.
-      const next =
-        !composition && sentMode ? toggledMode(sentMode, modes) : undefined;
-      if (next) {
-        e.preventDefault();
-        if (!busy) setMode(next);
-      }
+      if (toggleMode()) e.preventDefault();
     }
   };
 
