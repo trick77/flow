@@ -751,6 +751,16 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 			return
 		}
 		f.deliverReports(h, cmd, []event.MessageSend{m}, false)
+	case *event.ReportWithdraw:
+		// As the host: every queued report of the session but a peer's reply goes, logged as removed.
+		h.queue = slices.DeleteFunc(h.queue, func(m event.MessageSend) bool {
+			if m.Report == nil || m.Report.Peer || !slices.Contains(p.Sessions, m.Report.Session) {
+				return false
+			}
+			f.append(h, event.KindMessageDequeued, cmd, event.MessageDequeued{MessageID: m.MessageID,
+				Reason: event.DequeueReasonRemoved})
+			return true
+		})
 	case *event.ReportSent:
 		f.append(h, event.KindSessionReported, cmd, event.SessionReported(*p))
 	case *event.WorktreeAdd:

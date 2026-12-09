@@ -1680,6 +1680,56 @@ func TestReport_waitsForTheTurn(t *testing.T) {
 	}
 }
 
+// report.withdraw drops the queued reports of its session, each logged as removed under its command; another
+// session's report, the session's reply to a message and the owner's message stay. Nothing queued: no event.
+func TestReport_withdrawn(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	openTurn(t, r, f)
+	for _, c := range []event.Command{
+		report(t, "r1", "c1", event.ReportOutcomeDone, "one", "old state"),
+		report(t, "r2", "c2", event.ReportOutcomeDone, "two", "other"),
+		cmd(t, "r3", event.CmdChildReport, event.ChildReport{Session: "c1", Outcome: event.ReportOutcomeDone,
+			Summary: "my answer", Peer: true}),
+		report(t, "r4", "c1", event.ReportOutcomeFailed, "one", "older still"),
+		report(t, "r5", "c3", event.ReportOutcomeDone, "three", "third"),
+		send(t, "m1", "and then"),
+	} {
+		if _, err := r.h.Command(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := len(r.events())
+	if _, err := r.h.Command(cmd(t, "w1", event.CmdReportWithdraw, event.ReportWithdraw{Sessions: []string{"c1", "c3"}})); err != nil {
+		t.Fatal(err)
+	}
+	evs := r.events()
+	var gone []string
+	for _, e := range evs[before:] {
+		var d event.MessageDequeued
+		if e.Kind != event.KindMessageDequeued || json.Unmarshal(e.Data, &d) != nil ||
+			d.Reason != event.DequeueReasonRemoved || e.Cmd != "w1" {
+			t.Fatalf("logged %s %s (cmd %q)", e.Kind, e.Data, e.Cmd)
+		}
+		gone = append(gone, d.MessageID)
+	}
+	if !slices.Equal(gone, []string{"r1", "r4", "r5"}) {
+		t.Errorf("dequeued %v", gone)
+	}
+	for id, want := range map[string]bool{"r1": false, "r4": false, "r5": false, "r2": true, "r3": true} {
+		if r.h.Queued(id) != want {
+			t.Errorf("%s queued %v, want %v", id, !want, want)
+		}
+	}
+	before = len(r.events())
+	if _, err := r.h.Command(cmd(t, "w2", event.CmdReportWithdraw, event.ReportWithdraw{Sessions: []string{"c9"}})); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(r.events()) - before; n != 0 {
+		t.Errorf("a withdraw with nothing queued logged %d events", n)
+	}
+}
+
 // An idle host delivers a report at once, without queueing it; needs_user adds the line about the owner, and an
 // empty summary leaves just the header.
 func TestReport_idleStartsATurn(t *testing.T) {

@@ -71,6 +71,7 @@
         { "kind": "child.start", "payload": "ChildStart" },
         { "kind": "child.report", "payload": "ChildReport" },
         { "kind": "report.sent", "payload": "ReportSent" },
+        { "kind": "report.withdraw", "payload": "ReportWithdraw" },
         { "kind": "worktree.add", "payload": "WorktreeAdd" },
         { "kind": "pull_requests.set", "payload": "PullRequestsSet" },
         { "kind": "shell.run", "payload": "ShellRun" },
@@ -891,6 +892,14 @@
         "summary": { "type": "string" },
         "title": { "type": "string", "description": "The started session's title." },
         "peer": { "type": "boolean", "description": "The reporting session was messaged by this one, not started by it: the report is its reply to that message." }
+      }
+    },
+    "ReportWithdraw": {
+      "type": "object",
+      "description": "To a parent's host: a delivered wait_for_sessions answer told it these sessions' state, so every report of theirs still queued is dropped (message.dequeued, removed), a peer reply excepted. None queued: nothing happens.",
+      "required": ["sessions"],
+      "properties": {
+        "sessions": { "type": "array", "items": { "type": "string" } }
       }
     },
     "ReportSent": {

@@ -942,6 +942,8 @@ func (h *Host) apply(c event.Command, p any) error {
 		default:
 			return h.deliverReports(cmd, []event.MessageSend{m}, false)
 		}
+	case *event.ReportWithdraw:
+		h.withdrawReports(cmd, p.Sessions)
 	case *event.ReportSent:
 		h.append(event.KindSessionReported, cmd, event.SessionReported(*p))
 	case *event.GateUpdate:
@@ -1618,6 +1620,22 @@ func (h *Host) removeQueued(cmd, id string) {
 	h.queue = slices.Delete(h.queue, i, i+1)
 	h.append(event.KindMessageDequeued, cmd, event.MessageDequeued{MessageID: id, Reason: event.DequeueReasonRemoved})
 	h.removeAttachments(removed.Attachments)
+}
+
+// withdrawReports drops every queued report of sessions, logged as removed: a wait_for_sessions answer told the parent
+// that state already, delivered it would start a turn about it again. A peer's reply stays: it answers a message, a
+// wait tells only the state. A report is never handed to the adapter (enqueued behind the turn, never steered), so
+// nothing is asked of it. Callers hold mu.
+func (h *Host) withdrawReports(cmd string, sessions []string) {
+	var ids []string
+	for _, m := range h.queue {
+		if m.Report != nil && !m.Report.Peer && slices.Contains(sessions, m.Report.Session) && !h.handed[m.MessageID] {
+			ids = append(ids, m.MessageID)
+		}
+	}
+	for _, id := range ids {
+		h.removeQueued(cmd, id)
+	}
 }
 
 // processGone reports an end of a turn whose provider process went with it. Any other error (a refused request, a

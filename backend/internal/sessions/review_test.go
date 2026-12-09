@@ -368,7 +368,7 @@ func TestReview_workingSurvives(t *testing.T) {
 				answers := make(chan answer, 1)
 				ctx := t.Context()
 				go func() {
-					infos, after, err := r.svc.childWait(ctx, lead, flowdproto.ChildWait{Sessions: []string{rev.ID},
+					infos, after, err := r.svc.childWait(ctx, "w-test", lead, flowdproto.ChildWait{Sessions: []string{rev.ID},
 						TimeoutSeconds: childWaitMax})
 					if err == nil {
 						after(true)
@@ -532,7 +532,7 @@ func TestReview_noReport(t *testing.T) {
 	}
 	pass("first")
 	pass("restarted")
-	infos, after, err := r.svc.childWait(ctx, lead, flowdproto.ChildWait{Sessions: ids})
+	infos, after, err := r.svc.childWait(ctx, "w-test", lead, flowdproto.ChildWait{Sessions: ids})
 	if err != nil {
 		t.Fatal(err)
 	}

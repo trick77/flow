@@ -1200,6 +1200,13 @@ type ChildReport struct {
 	Peer bool `json:"peer,omitempty"`
 }
 
+// ReportWithdraw: To a parent's host: a delivered wait_for_sessions answer told it these sessions' state, so
+// every report of theirs still queued is dropped (message.dequeued, removed), a peer reply excepted. None
+// queued: nothing happens.
+type ReportWithdraw struct {
+	Sessions []string `json:"sessions"`
+}
+
 // ReportSent is part of the contract.
 type ReportSent struct {
 	ParentSession string        `json:"parentSession"`
@@ -1264,6 +1271,7 @@ const (
 	CmdChildStart      CommandKind = "child.start"
 	CmdChildReport     CommandKind = "child.report"
 	CmdReportSent      CommandKind = "report.sent"
+	CmdReportWithdraw  CommandKind = "report.withdraw"
 	CmdWorktreeAdd     CommandKind = "worktree.add"
 	CmdPullRequestsSet CommandKind = "pull_requests.set"
 	CmdShellRun        CommandKind = "shell.run"
@@ -1295,6 +1303,7 @@ var CommandKindInfos = []CommandKindInfo{
 	{Kind: CmdChildStart, Ephemeral: false, Sidecar: false, New: func() any { return new(ChildStart) }},
 	{Kind: CmdChildReport, Ephemeral: false, Sidecar: false, New: func() any { return new(ChildReport) }},
 	{Kind: CmdReportSent, Ephemeral: false, Sidecar: false, New: func() any { return new(ReportSent) }},
+	{Kind: CmdReportWithdraw, Ephemeral: false, Sidecar: false, New: func() any { return new(ReportWithdraw) }},
 	{Kind: CmdWorktreeAdd, Ephemeral: false, Sidecar: false, New: func() any { return new(WorktreeAdd) }},
 	{Kind: CmdPullRequestsSet, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsSet) }},
 	{Kind: CmdShellRun, Ephemeral: false, Sidecar: false, New: func() any { return new(ShellRun) }},

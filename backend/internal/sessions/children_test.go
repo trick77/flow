@@ -969,7 +969,7 @@ func TestChildEnd_working(t *testing.T) {
 			t.Errorf("reply %+v", got)
 		}
 	}
-	got, after, err := r.svc.childWait(waittest.Context(t), lead, flowdproto.ChildWait{Sessions: []string{c.ID},
+	got, after, err := r.svc.childWait(waittest.Context(t), "w-test", lead, flowdproto.ChildWait{Sessions: []string{c.ID},
 		TimeoutSeconds: childWaitMax})
 	if err != nil {
 		t.Fatal(err)
@@ -1284,7 +1284,7 @@ func TestChildEnd_wakesWait(t *testing.T) {
 	ch := make(chan answer, 1)
 	ctx := waittest.Context(t)
 	go func() {
-		out, after, err := r.svc.childWait(ctx, lead, flowdproto.ChildWait{Sessions: []string{c.ID},
+		out, after, err := r.svc.childWait(ctx, "w-test", lead, flowdproto.ChildWait{Sessions: []string{c.ID},
 			TimeoutSeconds: childWaitMax})
 		if after != nil {
 			after(true)
