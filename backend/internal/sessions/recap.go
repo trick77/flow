@@ -18,8 +18,11 @@ import (
 
 const (
 	// DefaultRecapQuiet is how long a session stays quiet before its finished turns are recapped when RecapQuiet is
-	// 0: an owner still at it would get an entry per message.
+	// 0: an owner still at it would get an entry per message (DefaultRecapEvery takes their finished turns anyway).
 	DefaultRecapQuiet = 15 * time.Minute
+	// DefaultRecapEvery is how long finished turns wait before a recap in a session that never goes quiet. A small
+	// slice alone waits for what follows it, and a turn still running waits for its end.
+	DefaultRecapEvery = 15 * time.Minute
 	// DefaultRecapTick is how often RunRecap looks when RecapTick is 0.
 	DefaultRecapTick = time.Minute
 )
@@ -141,7 +144,8 @@ func (s *Service) RecapPass(ctx context.Context) (int, error) {
 	}
 	// Archived sessions are listed at once: their log stays readable while the sandbox is warm until their final
 	// pass closes, and no follower exists for them.
-	due, err := s.Store.RecapDue(ctx, s.now().Add(-cmp.Or(s.RecapQuiet, DefaultRecapQuiet)))
+	due, err := s.Store.RecapDue(ctx, s.now().Add(-cmp.Or(s.RecapQuiet, DefaultRecapQuiet)),
+		s.now().Add(-DefaultRecapEvery))
 	if err != nil {
 		return 0, err
 	}
@@ -173,8 +177,8 @@ func (s *Service) RecapPass(ctx context.Context) (int, error) {
 
 // recapPick prunes the failure state counted on another cursor than the due one or older than recapStateTTL, and
 // the busy state to the due list, and marks busy the due sessions neither busy nor paused, which it returns. A
-// session that left the due list keeps its failures: the owner's next message takes it out until the next quiet
-// period, and its count must still reach the pause and the skip.
+// session that left the due list keeps its failures: it comes back when a turn ends or its pending turn's interval
+// runs out, and its count must still reach the pause and the skip.
 func (s *Service) recapPick(due []Session) []Session {
 	now := s.now()
 	s.mu.Lock()
@@ -336,7 +340,8 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 		// without the move the session would be read every pass.
 		s.Log.Warn("session recap: nothing readable in the log, cursor moved", "session", se.ID,
 			"from", se.RecapSeq+1, "to", se.TurnEndSeq, "err", err)
-		if _, err := s.Store.AddRecap(ctx, se.ID, false, se.RecapSeq, se.TurnEndSeq, "", ""); err != nil {
+		if _, err := s.Store.AddRecap(ctx, se.ID, false, se.RecapSeq, se.TurnEndSeq, se.TurnEndSeq, "", "",
+			s.now()); err != nil {
 			s.recapStoreFailed(ctx, se.ID, err)
 		}
 		s.recapSucceeded(se.ID)
@@ -351,9 +356,12 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 	s.recapReadOK(se.ID, se.RecapSeq)
 	skip := fails.input >= recapSkipAfter
 	archived := se.ArchivedAt != nil
+	now := s.now()
+	quiet := se.TurnStartedAt == nil &&
+		!se.LastActivityAt.After(now.Add(-cmp.Or(s.RecapQuiet, DefaultRecapQuiet)))
 	after, recap := se.RecapSeq, se.Recap
 	stored, handled := 0, 0
-	for _, c := range chunks {
+	for i, c := range chunks {
 		if ctx.Err() != nil {
 			break
 		}
@@ -365,7 +373,15 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 		// anymore, and would otherwise end with none.
 		first := archived && recap == "" && stored == 0 && recapHasText(c.items)
 		if skip || (recapSmall(c.items) && !first) {
-			applied, err := s.Store.AddRecap(ctx, se.ID, archived, after, c.to, "", "")
+			// A small slice alone in a session still at work would be skipped for good; postpone it and pack it
+			// with what follows. A quiet session or one with turns left past this chunk keeps today's cursor move.
+			if !skip && !archived && !quiet && i == len(chunks)-1 && c.to >= se.TurnEndSeq {
+				if err := s.Store.RecapPostpone(ctx, se.ID, after, now); err != nil {
+					s.recapStoreFailed(ctx, se.ID, err)
+				}
+				break
+			}
+			applied, err := s.Store.AddRecap(ctx, se.ID, archived, after, c.to, se.TurnEndSeq, "", "", now)
 			if err != nil || !applied {
 				s.recapStoreFailed(ctx, se.ID, err)
 				break
@@ -403,7 +419,7 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 			break
 		}
 		next := nextRecap(recap, res)
-		applied, err := s.Store.AddRecap(ctx, se.ID, archived, after, c.to, res.Entry, next)
+		applied, err := s.Store.AddRecap(ctx, se.ID, archived, after, c.to, se.TurnEndSeq, res.Entry, next, now)
 		if err != nil || !applied { // applied false: another run wrote this delta, or the session was archived
 			s.recapStoreFailed(ctx, se.ID, err)
 			break

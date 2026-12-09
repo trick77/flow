@@ -1438,11 +1438,11 @@ func TestSQL_archiveRecap(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if ok, err := s.AddRecap(ctx, "recapped", false, 0, 5, "entry", "recap"); !ok || err != nil {
+	if ok, err := s.AddRecap(ctx, "recapped", false, 0, 5, 5, "entry", "recap", time.Now()); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	// A stage too short for an entry: the cursor moved, nothing stored.
-	if ok, err := s.AddRecap(ctx, "short", false, 0, 5, "", ""); !ok || err != nil {
+	if ok, err := s.AddRecap(ctx, "short", false, 0, 5, 5, "", "", time.Now()); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	if es, err := s.RecapEntries(ctx, "short"); err != nil || len(es) != 0 {
@@ -1461,7 +1461,7 @@ func TestSQL_archiveRecap(t *testing.T) {
 	}
 	dueIDs := func() []string {
 		t.Helper()
-		due, err := s.RecapDue(ctx, time.Now().Add(-time.Hour))
+		due, err := s.RecapDue(ctx, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1492,14 +1492,14 @@ func TestSQL_archiveRecap(t *testing.T) {
 	}
 	// A run that saw the row live writes nothing once it is archived; one that saw it archived does.
 	for _, entry := range []string{"", "entry"} {
-		if ok, err := s.AddRecap(ctx, "short", false, 0, 5, entry, entry); ok || err != nil {
+		if ok, err := s.AddRecap(ctx, "short", false, 0, 5, 5, entry, entry, time.Now()); ok || err != nil {
 			t.Errorf("live run after the archive, entry %q: applied %v %v", entry, ok, err)
 		}
 	}
 	if se, _ := s.Get(ctx, "short"); se.RecapSeq != 0 || se.Recap != "" {
 		t.Errorf("live run moved the cursor to %d, recap %q", se.RecapSeq, se.Recap)
 	}
-	if ok, err := s.AddRecap(ctx, "short", true, 0, 5, "entry", "recap"); !ok || err != nil {
+	if ok, err := s.AddRecap(ctx, "short", true, 0, 5, 5, "entry", "recap", time.Now()); !ok || err != nil {
 		t.Errorf("final pass: applied %v %v", ok, err)
 	}
 }
@@ -1612,7 +1612,7 @@ func TestSQL_recapDue(t *testing.T) {
 			}
 		}
 		if c.recap {
-			if ok, err := s.AddRecap(ctx, c.id, false, 0, c.end, "entry", "recap"); !ok || err != nil {
+			if ok, err := s.AddRecap(ctx, c.id, false, 0, c.end, c.end, "entry", "recap", quiet); !ok || err != nil {
 				t.Fatalf("recap %s: %v %v", c.id, ok, err)
 			}
 		}
@@ -1627,7 +1627,8 @@ func TestSQL_recapDue(t *testing.T) {
 			}
 		}
 	}
-	due, err := s.RecapDue(ctx, quiet)
+	// Only the quiet trigger decides here: pendingBefore lies before every row's stamp.
+	due, err := s.RecapDue(ctx, quiet, quiet.Add(-10*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1638,6 +1639,114 @@ func TestSQL_recapDue(t *testing.T) {
 	want := []string{"oldest", "quiet", "edge", "archived", "cut off", "archived empty", "archived recapped"}
 	if !slices.Equal(ids, want) {
 		t.Errorf("due %v, want %v", ids, want)
+	}
+}
+
+// recap_pending_at holds the first uncovered turn end until a recap covers it; a covered turn end stamps nothing. A
+// child, a closed archived row and a row without a stamp whose turn runs are never due through the time branch.
+func TestSQL_recapPending(t *testing.T) {
+	r := newRig(t)
+	s := r.svc.Store.(SQL)
+	ctx := t.Context()
+	first := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	second := first.Add(10 * time.Minute)
+	mk := func(id string) {
+		t.Helper()
+		if err := s.Create(ctx, Session{ID: id, ProjectID: "p1", Name: id, Provider: "claude", Model: "m",
+			Mode: "ask", Branch: "b"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("kept")
+	if err := s.ApplyMirror(ctx, "kept", Mirror{LastSeq: 3, At: first, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if se, _ := s.Get(ctx, "kept"); se.RecapPendingAt == nil || !se.RecapPendingAt.Equal(first) {
+		t.Fatalf("first turn end: pending %v", se.RecapPendingAt)
+	}
+	if err := s.ApplyMirror(ctx, "kept", Mirror{LastSeq: 6, At: second, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if se, _ := s.Get(ctx, "kept"); se.RecapPendingAt == nil || !se.RecapPendingAt.Equal(first) {
+		t.Errorf("second turn end moved pending to %v, want %v", se.RecapPendingAt, first)
+	}
+
+	mk("covered")
+	if err := s.ApplyMirror(ctx, "covered", Mirror{LastSeq: 5, At: first, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.AddRecap(ctx, "covered", false, 0, 5, 5, "entry", "recap", first); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := s.ApplyMirror(ctx, "covered", Mirror{LastSeq: 5, At: second, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if se, _ := s.Get(ctx, "covered"); se.RecapPendingAt != nil {
+		t.Errorf("a covered turn end stamped %v", se.RecapPendingAt)
+	}
+
+	mk("parent")
+	mk("child")
+	childOf(t, r, "parent", "child")
+	if err := s.ApplyMirror(ctx, "child", Mirror{LastSeq: 3, At: first, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyMirror(ctx, "child", Mirror{LastSeq: 4, At: second, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	mk("closed")
+	if err := s.ApplyMirror(ctx, "closed", Mirror{LastSeq: 3, At: first, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Archive(ctx, "closed", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CloseRecap(ctx, "closed"); err != nil {
+		t.Fatal(err)
+	}
+	mk("running")
+	if err := s.ApplyMirror(ctx, "running", Mirror{LastSeq: 3, At: second, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	due, err := s.RecapDue(ctx, first, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, se := range due {
+		ids = append(ids, se.ID)
+	}
+	if !slices.Equal(ids, []string{"kept"}) {
+		t.Errorf("due %v, want [kept]", ids)
+	}
+
+	// A run that read up to its turn end and a turn ended meanwhile restamps; one that stopped below the read end
+	// keeps the old stamp for the next pass.
+	third := second.Add(10 * time.Minute)
+	mk("inflight")
+	if err := s.ApplyMirror(ctx, "inflight", Mirror{LastSeq: 5, At: first, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyMirror(ctx, "inflight", Mirror{LastSeq: 9, At: second, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.AddRecap(ctx, "inflight", false, 0, 5, 5, "entry", "recap", third); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if se, _ := s.Get(ctx, "inflight"); se.RecapPendingAt == nil || !se.RecapPendingAt.Equal(third) {
+		t.Errorf("turn ended during the run: pending %v, want %v", se.RecapPendingAt, third)
+	}
+
+	mk("leftover")
+	if err := s.ApplyMirror(ctx, "leftover", Mirror{LastSeq: 9, At: first, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.AddRecap(ctx, "leftover", false, 0, 5, 9, "entry", "recap", third); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if se, _ := s.Get(ctx, "leftover"); se.RecapPendingAt == nil || !se.RecapPendingAt.Equal(first) {
+		t.Errorf("run stopped below the read end: pending %v, want %v", se.RecapPendingAt, first)
 	}
 }
 
@@ -1689,7 +1798,8 @@ func TestSQL_addRecap(t *testing.T) {
 			store.Format(old)); err != nil {
 			t.Fatal(err)
 		}
-		applied, err := s.AddRecap(ctx, "s", archived && !step.stale, step.after, step.to, step.entry, step.recap)
+		applied, err := s.AddRecap(ctx, "s", archived && !step.stale, step.after, step.to, step.to, step.entry,
+			step.recap, time.Now())
 		if err != nil || applied != step.applied {
 			t.Errorf("%s: applied %v, %v; want %v", step.name, applied, err, step.applied)
 		}
@@ -1722,11 +1832,11 @@ func TestSQL_addRecap(t *testing.T) {
 		t.Errorf("entries %v, want %v", got, want)
 	}
 	for _, c := range [][2]int64{{11, 11}, {11, 9}} {
-		if applied, err := s.AddRecap(ctx, "s", false, c[0], c[1], "x", "y"); err == nil || applied {
+		if applied, err := s.AddRecap(ctx, "s", false, c[0], c[1], c[1], "x", "y", time.Now()); err == nil || applied {
 			t.Errorf("recap %d..%d: applied %v, err %v", c[0], c[1], applied, err)
 		}
 	}
-	if applied, err := s.AddRecap(ctx, "x", false, 0, 1, "x", "y"); applied || err != nil {
+	if applied, err := s.AddRecap(ctx, "x", false, 0, 1, 1, "x", "y", time.Now()); applied || err != nil {
 		t.Errorf("unknown session: applied %v, err %v", applied, err)
 	}
 	if err := s.Delete(ctx, "s"); err != nil {

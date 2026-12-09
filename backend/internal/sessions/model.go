@@ -43,6 +43,7 @@ type Session struct {
 	Recap           string     // consolidated recap of all entries; "": none yet
 	RecapSeq        int64      // the log is recapped up to this seq
 	RecapAt         *time.Time // when Recap was last written
+	RecapPendingAt  *time.Time // since when uncovered finished turns wait for their recap; nil: none
 	RecapClosed     bool       // an archived session's final recap pass is done; a live one's means nothing
 	LastText        string     // last turn's last reply (the open turn's latest while it runs), cut; told the parent
 	TurnPrompt      string     // head of the message that started the current or last turn, cut; "": none yet

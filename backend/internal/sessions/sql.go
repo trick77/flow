@@ -19,16 +19,16 @@ var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
 	effort, role, composition, works_in, review_role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
-	recap_at, recap_closed, last_text, turn_prompt, background_tasks, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
+	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, background_tasks, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
 	pinned, settled_at, unsettled_at, client_id, created_at, updated_at`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
-	var parent, worksIn, recapAt, turn, archived, settled, unsettled, clientID sql.NullString
+	var parent, worksIn, recapAt, recapPending, turn, archived, settled, unsettled, clientID sql.NullString
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &worksIn, &s.ReviewRole, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
-		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &s.RecapClosed, &s.LastText,
+		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &recapPending, &s.RecapClosed, &s.LastText,
 		&s.TurnPrompt, &s.BackgroundTasks, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &created, &updated)
 	if parent.Valid {
 		s.ParentID = &parent.String
@@ -38,6 +38,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	}
 	s.ClientID = clientID.String
 	s.RecapAt = store.ParseNull(recapAt)
+	s.RecapPendingAt = store.ParseNull(recapPending)
 	s.TurnStartedAt, s.ArchivedAt = store.ParseNull(turn), store.ParseNull(archived)
 	s.SettledAt, s.UnsettledAt = store.ParseNull(settled), store.ParseNull(unsettled)
 	s.StatusAt, s.LastActivityAt = store.Parse(statusAt), store.Parse(activity)
@@ -372,6 +373,11 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 		if m.LastSeq > 0 {
 			q += `, turn_end_seq = CASE WHEN archived_at IS NULL THEN max(turn_end_seq, ?) ELSE turn_end_seq END`
 			args = append(args, m.LastSeq)
+			// The first turn end no entry covers stamps when the recap is due at the latest. A repeated turn end the
+			// recap already covers must not stamp: the next real turn would inherit an old stamp and be due at once.
+			q += `, recap_pending_at = CASE WHEN archived_at IS NULL AND recap_pending_at IS NULL AND ? > recap_seq
+				THEN ? ELSE recap_pending_at END`
+			args = append(args, m.LastSeq, at)
 		}
 	}
 	// A set-aside session never hides something that needs the owner: it comes back to the main list. An unseen mark
@@ -590,14 +596,17 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, e
 	return ids, rows.Err()
 }
 
-// RecapDue implements Store. An archived row is due by recap_closed alone: its final pass reads the log to its end,
-// whatever was mirrored, and a turn a sandbox stop cut off keeps turn_started_at.
-func (s SQL) RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, error) {
+// RecapDue implements Store. A live row is due while a finished turn no entry covers waits: quiet with no turn
+// running, or its pending stamp is not after pendingBefore, also mid-turn; only the turn running now waits for its
+// end. An archived row is due by recap_closed alone: its final pass reads the log to its end, whatever was mirrored,
+// and a turn a sandbox stop cut off keeps turn_started_at.
+func (s SQL) RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time) ([]Session, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
 		WHERE parent_id IS NULL AND (
-			(archived_at IS NULL AND turn_end_seq > recap_seq AND turn_started_at IS NULL AND last_activity_at <= ?)
+			(archived_at IS NULL AND turn_end_seq > recap_seq AND
+				((turn_started_at IS NULL AND last_activity_at <= ?) OR recap_pending_at <= ?))
 			OR (archived_at IS NOT NULL AND recap_closed = 0))
-		ORDER BY last_activity_at, id`, store.Format(quietBefore))
+		ORDER BY last_activity_at, id`, store.Format(quietBefore), store.Format(pendingBefore))
 	if err != nil {
 		return nil, err
 	}
@@ -615,8 +624,10 @@ func (s SQL) RecapDue(ctx context.Context, quietBefore time.Time) ([]Session, er
 
 // AddRecap implements Store. updated_at and last_activity_at stay: a recap is no activity of the session. recap_at
 // moves with every stored entry, also when the recap text stays: the UI reloads the entries when it changes.
-func (s SQL) AddRecap(ctx context.Context, id string, archived bool, after, to int64, entry, recap string) (bool,
-	error) {
+// recap_pending_at restamps to now when the run covered everything it read (to reached upTo) and a turn ended since;
+// a run that stopped before that keeps the old stamp, so the next pass takes the turns it knew about.
+func (s SQL) AddRecap(ctx context.Context, id string, archived bool, after, to, upTo int64, entry, recap string,
+	now time.Time) (bool, error) {
 	if to <= after {
 		return false, fmt.Errorf("sessions: recap of session %s up to %d not after %d", id, to, after)
 	}
@@ -629,9 +640,13 @@ func (s SQL) AddRecap(ctx context.Context, id string, archived bool, after, to i
 	// state: a live run in flight at the archive must not move the cursor its final pass starts from.
 	res, err := tx.ExecContext(ctx, `UPDATE sessions SET recap_seq = ?,
 		recap = CASE WHEN ? = '' THEN recap ELSE ? END,
-		recap_at = CASE WHEN ? = '' AND ? = '' THEN recap_at ELSE ? END
+		recap_at = CASE WHEN ? = '' AND ? = '' THEN recap_at ELSE ? END,
+		recap_pending_at = CASE
+			WHEN turn_end_seq <= ? THEN NULL
+			WHEN ? < ? THEN recap_pending_at
+			ELSE ? END
 		WHERE id = ? AND recap_seq = ? AND (archived_at IS NOT NULL) = ?`,
-		to, recap, recap, recap, entry, store.Format(time.Now()), id, after, archived)
+		to, recap, recap, recap, entry, store.Format(now), to, to, upTo, store.Format(now), id, after, archived)
 	if err != nil {
 		return false, err
 	}
@@ -640,7 +655,7 @@ func (s SQL) AddRecap(ctx context.Context, id string, archived bool, after, to i
 	}
 	if entry != "" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO session_recap_entries (session_id, from_seq, to_seq, text,
-			created_at) VALUES (?, ?, ?, ?, ?)`, id, after+1, to, entry, store.Format(time.Now())); err != nil {
+			created_at) VALUES (?, ?, ?, ?, ?)`, id, after+1, to, entry, store.Format(now)); err != nil {
 			return false, err
 		}
 	}
@@ -648,6 +663,14 @@ func (s SQL) AddRecap(ctx context.Context, id string, archived bool, after, to i
 		return false, err
 	}
 	return true, nil
+}
+
+// RecapPostpone implements Store.
+func (s SQL) RecapPostpone(ctx context.Context, id string, after int64, now time.Time) error {
+	// The cursor is the guard: another run that stored this delta meanwhile has already dealt with the stamp.
+	_, err := s.DB.ExecContext(ctx, `UPDATE sessions SET recap_pending_at = ?
+		WHERE id = ? AND recap_seq = ? AND archived_at IS NULL`, store.Format(now), id, after)
+	return err
 }
 
 // RecapEntries implements Store.

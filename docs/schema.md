@@ -813,6 +813,7 @@ Go types:
 | `turn_interrupted` | INTEGER | no | `0` |  |
 | `turn_prompt` | TEXT | no | `''` |  |
 | `review_role` | TEXT | no | `''` |  |
+| `recap_pending_at` | TEXT | yes |  |  |
 
 Foreign keys:
 
@@ -1261,6 +1262,7 @@ erDiagram
         INTEGER turn_interrupted
         TEXT turn_prompt
         TEXT review_role
+        TEXT recap_pending_at
     }
     project_repos }o--|| projects : "project_id"
     session_recap_entries }o--|| sessions : "session_id"

@@ -1525,9 +1525,11 @@ every `title_pending` left (nothing answers it any more).
 recap text the model rebuilds from all entries on every call: a bad answer costs at most that call's recap, never an
 earlier stage. Both live in Flow's database, not in the session log: the log sits in the sandbox and is unreadable
 while that is stopped, which is when a recap is wanted, and the log has one writer, the session host. The trigger is
-state, not a timer: a session is due while `turn_end_seq > recap_seq`, read every minute, so a restart, a crash or a
-stopped sandbox only delay it; the pass never starts the sandbox. A child is never due, live or archived: its parent's
-recap covers the work. Archiving opens one final pass (`recap_closed = 0`)
+state, not a timer: a session is due while `turn_end_seq > recap_seq` and either it has been quiet for 15 minutes with
+no turn running, or its uncovered finished turns have waited (`recap_pending_at`, since the first turn end, a
+postponement or a restarted run) for 15 minutes, also mid-turn; the pass reads that every minute, so a restart, a
+crash or a stopped sandbox only delay it; the pass never starts the sandbox. A
+child is never due, live or archived: its parent's recap covers the work. Archiving opens one final pass (`recap_closed = 0`)
 that reads the log to its end whatever was mirrored, counts a cut-off last turn with owner or agent text as a stage
 and, for a session without a recap, re-reads from the start and recaps its first stage however short, so a short
 session still gets one; sessions archived before the column existed are closed by its migration unless turns were
