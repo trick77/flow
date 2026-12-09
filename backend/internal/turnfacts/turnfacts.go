@@ -61,6 +61,8 @@ type Snapshot struct {
 	// Skipped names the paths left out for their size, tracked or untracked, at most maxSkipped of them. A path left out
 	// at either end of a turn is not part of its comparison.
 	Skipped []string
+	// At is when the snapshot began: a push to the base since then is the turn's own (rebasedStart).
+	At time.Time
 }
 
 // Base is the worktree's base: the ref (origin/<default>) and the commit it named when the worktree was made.
@@ -150,10 +152,12 @@ func takeFrom(ctx context.Context, dir string, st store, start Snapshot) (Snapsh
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
+	at := time.Now()
 	s, err := heads(ctx, dir)
 	if err != nil {
 		return Snapshot{}, err
 	}
+	s.At = at
 	index, err := gitPath(ctx, dir, "--git-path", "index")
 	if err != nil {
 		return Snapshot{}, err
@@ -455,7 +459,9 @@ func Facts(ctx context.Context, dir, repo string, start Snapshot, base Base) (*e
 	}
 	var files *event.FilesChanged
 	if err == nil {
-		files, err = changedFiles(ctx, dir, st.env, repo, start, end)
+		from := start
+		from.Tree = rebasedStart(ctx, dir, st, start, end, base)
+		files, err = changedFiles(ctx, dir, st.env, repo, from, end)
 	}
 	commits, cerr := addedCommits(ctx, dir, repo, start, end, base)
 	return files, commits, snap, errors.Join(err, cerr)
@@ -648,21 +654,9 @@ func addedCommits(ctx context.Context, dir, repo string, start, end Snapshot, ba
 			return nil, nil
 		}
 	}
-	// The two base strings reach git as arguments: one that begins with a dash would be read as its option.
-	for _, s := range []string{base.Ref, base.SHA} {
-		if strings.HasPrefix(s, "-") {
-			return nil, fmt.Errorf("turnfacts: base %q begins with a dash", s)
-		}
-	}
-	b := base.SHA
-	if base.Ref != "" {
-		if out, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10,
-			args: []string{"rev-parse", "--verify", base.Ref + "^{commit}"}}); err == nil {
-			b = strings.TrimSpace(string(out))
-		}
-		// The ref as it stands now is the base, not the commit stored when the worktree was made: a branch rebased onto
-		// the moved ref does not then count the base branch's commits as its own. The stored SHA stands in only for a
-		// ref that no longer resolves here (a fetch that never reached this worktree).
+	b, err := baseCommit(ctx, dir, base)
+	if err != nil {
+		return nil, err
 	}
 	if b == "" {
 		b = start.Head // no base at all: the branch has what it had when the turn began
@@ -679,6 +673,146 @@ func addedCommits(ctx context.Context, dir, repo string, start, end Snapshot, ba
 		return nil, err
 	}
 	return &event.CommitsAdded{Repo: repo, Count: count, Ahead: ahead, Head: end.Head}, nil
+}
+
+// baseCommit is the commit the base names now, "" without one. The ref as it stands now is the base, not the commit
+// stored when the worktree was made: a branch rebased onto the moved ref does not then count the base branch's commits
+// or files as its own. The stored SHA stands in only for a ref that no longer resolves here (a fetch that never
+// reached this worktree).
+func baseCommit(ctx context.Context, dir string, base Base) (string, error) {
+	// The two base strings reach git as arguments: one that begins with a dash would be read as its option.
+	for _, s := range []string{base.Ref, base.SHA} {
+		if strings.HasPrefix(s, "-") {
+			return "", fmt.Errorf("turnfacts: base %q begins with a dash", s)
+		}
+	}
+	b := base.SHA
+	if base.Ref != "" {
+		if out, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10,
+			args: []string{"rev-parse", "--verify", base.Ref + "^{commit}"}}); err == nil {
+			b = strings.TrimSpace(string(out))
+		}
+	}
+	return b, nil
+}
+
+// rebasedStart is the start tree moved onto the base the end stands on. A turn that rebased onto, merged or pulled a
+// moved base brings in the base branch's own changes: compared with the plain start tree they read as the turn's
+// (a one-line session once showed 101 files, all of them master's).
+//
+// The moved start is the base's tree at the end's fork point (to), with the start's content on two kinds of path: the
+// ones the work tree had changed at the start against its fork point (from), and the ones where the end differs from
+// to. Everything else the base changed, the end holds as the base has it, so it is no change; what the turn changed
+// itself, or kept from before the base moved (a merge with -s ours, a conflict resolved to its own side, a file the
+// base renamed), compares against the start. Both lists are the session's and the turn's own changes, not the base's,
+// so a large base move costs nothing extra.
+//
+// Whatever stands in the way (no base, no fork point, a list past the read bound, a turn that moved the base itself
+// by a push, an index git refuses) leaves the plain start tree: the comparison is then as it was, never none at all.
+func rebasedStart(ctx context.Context, dir string, st store, start, end Snapshot, base Base) string {
+	if start.Head == "" || end.Head == "" {
+		return start.Tree
+	}
+	// A merge the turn left uncommitted (--no-commit, or one that stopped) holds the base's changes while HEAD has
+	// not moved: its other side counts as the end's.
+	tips := []string{end.Head}
+	if m, err := answer(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"rev-parse", "-q", "--verify", "MERGE_HEAD^{commit}"}}); err == nil && m != "" {
+		tips = append(tips, m)
+	}
+	if len(tips) == 1 && start.Head == end.Head {
+		return start.Tree
+	}
+	b, err := baseCommit(ctx, dir, base)
+	if err != nil || b == "" {
+		return start.Tree
+	}
+	from, err := answer(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"merge-base", start.Head, b}})
+	if err != nil || from == "" {
+		return start.Tree
+	}
+	// merge-base with more than two commits: the base against a merge of the end's tips.
+	to, err := answer(ctx, gitCall{dir: dir, limit: 1 << 10, args: append([]string{"merge-base", b}, tips...)})
+	if err != nil || to == "" || to == from {
+		return start.Tree
+	}
+	// Only a fork point that moved forward is the base's doing. One that moved back is the branch reset below the
+	// base: what that reverted is the turn's change.
+	if _, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10,
+		args: []string{"merge-base", "--is-ancestor", from, to}}); err != nil {
+		return start.Tree
+	}
+	// A base the turn pushed to holds the turn's own commits: taken as the base's, they would hide the turn's change.
+	if pushedSince(ctx, dir, base.Ref, start.At) {
+		return start.Tree
+	}
+	// Both trees live in the side store, so the comparisons run with its object environment.
+	own, err := runGit(ctx, gitCall{dir: dir, env: st.env, limit: diffLimit,
+		args: []string{"diff-tree", "-r", "-z", "--no-renames", "--name-only", from, start.Tree}})
+	if err != nil || len(own) > diffLimit {
+		return start.Tree
+	}
+	differs, err := runGit(ctx, gitCall{dir: dir, env: st.env, limit: diffLimit,
+		args: []string{"diff-tree", "-r", "-z", "--no-renames", "--name-only", to, end.Tree}})
+	if err != nil || len(differs) > diffLimit {
+		return start.Tree
+	}
+	keep := append(own, differs...)
+	tmp := filepath.Join(st.dir, "index-"+gitdiff.RandomHex())
+	defer func() { _ = os.Remove(tmp); _ = os.Remove(tmp + ".lock") }()
+	env := append(append(make([]string, 0, len(st.env)+1), st.env...), "GIT_INDEX_FILE="+tmp)
+	if _, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"read-tree", to}}); err != nil {
+		return start.Tree
+	}
+	// A reset over paths moves neither HEAD nor the work tree: the temporary index takes the start's entries. A path
+	// the start does not hold leaves the index; one neither holds is no error (restore has no --ignore-unmatch and
+	// fails on it). Literal: a name from a tree is a name.
+	if len(keep) > 0 {
+		if _, err := runGit(ctx, gitCall{dir: dir, env: env, stdin: keep, limit: 1 << 10,
+			args: []string{"--literal-pathspecs", "reset", "-q", "--no-refresh", start.Tree,
+				"--pathspec-from-file=-", "--pathspec-file-nul"}}); err != nil {
+			return start.Tree
+		}
+	}
+	tree, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"write-tree"}})
+	if err != nil {
+		return start.Tree
+	}
+	return strings.TrimSpace(string(tree))
+}
+
+// pushedSince reports whether the reflog of ref records a push since t ("update by push"): the base then moved by the
+// turn's own hand, not the base branch's. No reflog reads as no push.
+func pushedSince(ctx context.Context, dir, ref string, t time.Time) bool {
+	if ref == "" || strings.HasPrefix(ref, "-") {
+		return false
+	}
+	out, err := runGit(ctx, gitCall{dir: dir, limit: 64 << 10,
+		args: []string{"log", "-g", "-n", "200", "--date=unix", "--format=%gd%x09%gs", ref, "--"}})
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		sel, subject, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		i, j := strings.LastIndex(sel, "@{"), strings.LastIndex(sel, "}")
+		if i < 0 || j < i {
+			continue
+		}
+		sec, err := strconv.ParseInt(sel[i+2:j], 10, 64)
+		if err != nil {
+			continue
+		}
+		// Whole seconds on both sides: a push in the second the turn began still counts.
+		if sec < t.Unix() {
+			break // newest first: the rest is older still
+		}
+		if strings.HasPrefix(subject, "update by push") {
+			return true
+		}
+	}
+	return false
 }
 
 // revCount counts the commits reachable from args.

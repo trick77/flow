@@ -803,9 +803,187 @@ func TestFacts_rebased(t *testing.T) {
 	git(t, dir, "checkout", "-q", "main")
 	git(t, dir, "rebase", "-q", "base")
 
-	_, commits := facts(t, dir, s, base)
+	files, commits := facts(t, dir, s, base)
 	if commits == nil || commits.Count != 1 || commits.Ahead != 1 {
 		t.Fatalf("%+v", commits)
+	}
+	// c.txt came with the base, not with the turn.
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != "b.txt" || files.Added != 1 || files.Removed != 0 {
+		t.Fatalf("%+v", files)
+	}
+}
+
+// movedBase makes a repository whose base branch gains a commit after the start snapshot: it edits a.txt, adds c.txt
+// and deletes d.txt. The work branch edits b.txt in the turn.
+func movedBase(t *testing.T) (string, Snapshot, Base) {
+	t.Helper()
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	write(t, dir, "d.txt", []byte("d\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	s := take(t, dir)
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two")
+
+	git(t, dir, "checkout", "-q", "base")
+	write(t, dir, "a.txt", []byte("one\nmore\n"))
+	write(t, dir, "c.txt", []byte("c\n"))
+	git(t, dir, "rm", "-q", "d.txt")
+	commit(t, dir, "three")
+	git(t, dir, "checkout", "-q", "main")
+	return dir, s, base
+}
+
+func paths(files *event.FilesChanged) []string {
+	if files == nil {
+		return nil
+	}
+	var out []string
+	for _, f := range files.Files {
+		out = append(out, f.Path)
+	}
+	return out
+}
+
+// A merge of the moved base brings its edits, additions and deletions: none of them is the turn's.
+func TestFacts_mergedBase(t *testing.T) {
+	dir, s, base := movedBase(t)
+	git(t, dir, "merge", "-q", "--no-edit", "base")
+
+	files, _ := facts(t, dir, s, base)
+	if got := paths(files); len(got) != 1 || got[0] != "b.txt" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// The base moved but the turn never took it in: its changes are not in the work tree, and nothing is moved.
+func TestFacts_baseMovedNotTaken(t *testing.T) {
+	dir, s, base := movedBase(t)
+
+	files, _ := facts(t, dir, s, base)
+	if got := paths(files); len(got) != 1 || got[0] != "b.txt" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// A path the work tree had changed at the start and the base changed too keeps the start's content: the turn's
+// rebase changed it, and the comparison shows that whole change rather than hiding it.
+func TestFacts_rebasedBothChanged(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\ntwo\nthree\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	write(t, dir, "a.txt", []byte("one\ntwo\nthree\nmine\n"))
+	commit(t, dir, "mine")
+	s := take(t, dir)
+
+	git(t, dir, "checkout", "-q", "base")
+	write(t, dir, "a.txt", []byte("theirs\none\ntwo\nthree\n"))
+	write(t, dir, "c.txt", []byte("c\n"))
+	commit(t, dir, "theirs")
+	git(t, dir, "checkout", "-q", "main")
+	git(t, dir, "rebase", "-q", "base")
+
+	files, _ := facts(t, dir, s, base)
+	if got := paths(files); len(got) != 1 || got[0] != "a.txt" || files.Added != 1 || files.Removed != 0 {
+		t.Fatalf("%v %+v", got, files)
+	}
+}
+
+// A turn that pushed its own commit to the base moved the base itself: the commit is still the turn's change.
+func TestFacts_pushedToBase(t *testing.T) {
+	remote := t.TempDir()
+	git(t, remote, "init", "-q", "--bare", "-b", "main", ".")
+	dir := repo(t)
+	git(t, dir, "remote", "add", "origin", remote)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	git(t, dir, "push", "-q", "origin", "main")
+	base := Base{Ref: "refs/remotes/origin/main", SHA: head(t, dir)}
+	s := take(t, dir)
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two")
+	git(t, dir, "push", "-q", "origin", "main")
+
+	files, _ := facts(t, dir, s, base)
+	if got := paths(files); len(got) != 1 || got[0] != "b.txt" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// The base renamed a file the branch had changed: after the rebase the turn moved the branch's edit along with the
+// rename, which reads as that rename, not as the whole old file deleted.
+func TestFacts_baseRenamedChangedFile(t *testing.T) {
+	dir := repo(t)
+	var body []byte
+	for i := range 50 {
+		body = fmt.Appendf(body, "line %d\n", i)
+	}
+	write(t, dir, "old.txt", body)
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	write(t, dir, "old.txt", append(append([]byte{}, body...), "mine\n"...))
+	commit(t, dir, "mine")
+	s := take(t, dir)
+
+	git(t, dir, "checkout", "-q", "base")
+	git(t, dir, "mv", "old.txt", "new.txt")
+	commit(t, dir, "rename")
+	git(t, dir, "checkout", "-q", "main")
+	git(t, dir, "rebase", "-q", "base")
+
+	files, _ := facts(t, dir, s, base)
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != "new.txt" ||
+		files.Files[0].Change != event.FileChangeKindRenamed || files.Removed != 0 {
+		t.Fatalf("%+v", files)
+	}
+}
+
+// A merge of the base left uncommitted holds its changes while HEAD has not moved: they are still not the turn's.
+func TestFacts_mergeNotCommitted(t *testing.T) {
+	dir, s, base := movedBase(t)
+	git(t, dir, "merge", "-q", "--no-commit", "--no-ff", "base")
+
+	files, _ := facts(t, dir, s, base)
+	if got := paths(files); len(got) != 1 || got[0] != "b.txt" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// A merge that records the base but keeps the branch's content took none of the base's changes: the turn reverted
+// nothing.
+func TestFacts_mergeOurs(t *testing.T) {
+	dir, s, base := movedBase(t)
+	git(t, dir, "merge", "-q", "-s", "ours", "--no-edit", "base")
+
+	files, _ := facts(t, dir, s, base)
+	if got := paths(files); len(got) != 1 || got[0] != "b.txt" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// The branch's work landed on the base upstream (a rebase merge rewrites its commits) and the turn reset onto it:
+// the work tree ends where it began, plus whatever else the base brought, so the turn changed nothing.
+func TestFacts_resetOntoMergedBase(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two")
+	s := take(t, dir)
+
+	git(t, dir, "checkout", "-q", "base")
+	write(t, dir, "c.txt", []byte("c\n"))
+	commit(t, dir, "other")
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two, rewritten")
+	git(t, dir, "checkout", "-q", "main")
+	git(t, dir, "reset", "-q", "--hard", "base")
+
+	if files, _ := facts(t, dir, s, base); files != nil {
+		t.Fatalf("%+v", files)
 	}
 }
 
