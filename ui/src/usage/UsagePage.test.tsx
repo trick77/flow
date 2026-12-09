@@ -425,6 +425,32 @@ describe("UsagePage", () => {
     );
   });
 
+  it("names a helper model by the server's label, else by its id", async () => {
+    const report = base();
+    const helper = { usage: tok(10, 5), turns: 0, costUsd: 0.5 };
+    report.models = [
+      ...report.models,
+      {
+        provider: "zai",
+        model: "glm-5.3-flash",
+        label: "GLM 5.3 Flash",
+        ...helper,
+      },
+      { provider: "openai", model: "mini", ...helper },
+    ];
+    routeFetch(routes(report));
+    render(<UsagePage />);
+    const opener = await screen.findByRole("button", {
+      name: /Open GLM 5.3 Flash/,
+    });
+    expect(screen.queryByText("glm-5.3-flash")).toBeNull();
+    expect(screen.getByRole("button", { name: /Open mini/ })).toBeTruthy();
+    fireEvent.click(opener);
+    expect(
+      screen.getByRole("dialog", { name: "GLM 5.3 Flash" }),
+    ).toBeInTheDocument();
+  });
+
   it("clears another range's report when the new read fails", async () => {
     routeFetch({
       "GET /api/agents": json(200, catalog),

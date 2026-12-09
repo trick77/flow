@@ -175,7 +175,7 @@ export function UsageModelDialog({
   const label =
     model.model === ""
       ? t("unknownModel")
-      : anyModelLabel(catalog, model.model);
+      : (model.label ?? anyModelLabel(catalog, model.model));
   const color = colors.get(key) ?? "var(--color-series-other)";
   const tokens = total(model.usage);
   const effective: Measure = byCost ? measure : "tokens";
