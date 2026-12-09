@@ -3232,7 +3232,7 @@ type noteState struct {
 	// held is a note not sent yet, heldStatus its status: a waiting note (approval, secret, question, plan) whose
 	// status event was older than noteMaxAge (the session may still wait, or the follower is catching up on
 	// history), or a fresh done (the host writes done at every turn's end, also right before it starts the next
-	// queued message, and around a gate run). heldDetail is its detail as it was when held.
+	// queued message). heldDetail is its detail as it was when held.
 	held, heldStatus string
 	heldDetail       NoteDetail
 	// fails counts the reads of the row that failed for held; at maxHeldFails it is dropped.
@@ -3260,7 +3260,7 @@ func (s *Service) note(id string, ns *noteState, status string, fresh bool) {
 	ns.secret, ns.lost = false, false
 	d := ns.detail(what)
 	if what == NoteDone || what == NoteFailed {
-		// The turn's end is told: a later done or failed without a turn (the host's after a gate run) has none.
+		// The turn's end is told: a later done or failed without a turn has none.
 		ns.lastText, ns.durationMs, ns.errorCode = "", 0, ""
 	}
 	ns.mu.Lock()

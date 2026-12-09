@@ -217,8 +217,6 @@ type Host struct {
 	shown        map[string]string
 	subs         map[chan hostproto.Frame]struct{}
 	shutdownIdle bool
-	// gateFailed: the open turn's last check run (gate.finished) had a non-zero exit, so the turn ends failed.
-	gateFailed bool
 	// gateWaits are the open turn's shell calls flowd's load admission holds now (gate.queued, not yet gate.started
 	// nor finished), by tool id: the status is queued while one waits and nothing else asks the owner.
 	gateWaits map[string]bool
@@ -394,7 +392,7 @@ func (h *Host) recover(events []event.Event) {
 			h.status = p.Status
 		case *event.TurnStarted:
 			h.turns++
-			h.turn, h.turnStart, h.gateFailed = e.Turn, e.TS, false
+			h.turn, h.turnStart = e.Turn, e.TS
 			if h.providerTurn = p.Origin == event.TurnOriginProvider; h.providerTurn {
 				h.turnFrom = ""
 			}
@@ -404,10 +402,8 @@ func (h *Host) recover(events []event.Event) {
 				h.turnFrom = p.Origin
 			}
 		case *event.TurnEnded:
-			h.turn, h.gateFailed, h.providerTurn, h.turnFrom = "", false, false, ""
+			h.turn, h.providerTurn, h.turnFrom = "", false, ""
 			h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
-		case *event.GateFinished:
-			h.gateFailed = p.ExitCode != 0
 		case *event.PermissionRequested:
 			h.pendingID, h.pendingKind, h.pendingPerm = p.RequestID, e.Kind, p
 		case *event.QuestionAsked:
@@ -984,38 +980,23 @@ func (h *Host) apply(c event.Command, p any) error {
 }
 
 func (h *Host) gate(cmd string, p *event.GateUpdate) {
-	switch p.State {
-	case event.GateStateQueued:
-		h.append(event.KindGateQueued, cmd, event.GateQueued{Position: p.Position, ToolID: p.ToolID, Repo: p.Repo,
-			AheadRepo: p.AheadRepo})
-		// Only a working turn waits for the queue: a pending request stays the owner's to answer, and a call outside
-		// any turn (a background agent's) leaves the status alone.
-		if h.turn != "" {
-			if h.gateWaits == nil {
-				h.gateWaits = map[string]bool{}
-			}
-			h.gateWaits[p.ToolID] = true
-			if h.status == event.SessionStatusWorking {
-				h.setStatus(event.SessionStatusQueued)
-			}
-		}
-	case event.GateStateStarted:
-		h.append(event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs, Repo: p.Repo})
+	if p.State != event.GateStateQueued {
+		h.append(event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs})
 		h.gateLeft(p.ToolID)
-	default:
-		h.append(event.KindGateFinished, cmd, event.GateFinished{Repo: p.Repo, ExitCode: p.ExitCode,
-			DurationMs: p.DurationMs})
-		// docs/events.md, Status: a turn's last check run decides done or failed with its outcome. A run that finishes
-		// while the turn waits in the queue (withdrawn, never started) puts it back to working.
-		h.gateFailed = p.ExitCode != 0
-		switch {
-		case h.turn != "" && h.status == event.SessionStatusQueued:
-			h.setStatus(event.SessionStatusWorking)
-		case h.turn == "" && h.gateFailed:
-			h.setStatus(event.SessionStatusFailed)
-		case h.turn == "" && (h.status == event.SessionStatusQueued || h.status == event.SessionStatusWorking):
-			h.setStatus(event.SessionStatusDone) // a run outside a turn (a terminal's make) leaves nothing working
-		}
+		return
+	}
+	h.append(event.KindGateQueued, cmd, event.GateQueued{ToolID: p.ToolID, Position: p.Position})
+	// Only a working turn waits for the queue: a pending request stays the owner's to answer, and a call outside any
+	// turn (a background agent's) leaves the status alone.
+	if h.turn == "" {
+		return
+	}
+	if h.gateWaits == nil {
+		h.gateWaits = map[string]bool{}
+	}
+	h.gateWaits[p.ToolID] = true
+	if h.status == event.SessionStatusWorking {
+		h.setStatus(event.SessionStatusQueued)
 	}
 }
 
@@ -1381,7 +1362,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 // openTurn opens the turn of a user message already logged; callers hold mu.
 func (h *Host) openTurn(turn, cmd string, m event.MessageSend) {
 	h.turns++
-	h.turn, h.gateFailed, h.providerTurn, h.turnFrom = turn, false, false, m.Origin
+	h.turn, h.providerTurn, h.turnFrom = turn, false, m.Origin
 	h.turnStart = h.cfg.Now()
 	h.append(event.KindTurnStarted, cmd, event.TurnStarted{MessageID: m.MessageID, Provider: h.cfg.Spec.Session.Provider,
 		Model: h.model, Effort: h.effort})
@@ -1416,7 +1397,7 @@ func providerTrigger(d event.EventDraft) event.TurnStarted {
 func (h *Host) startProviderTurn(fired event.TurnStarted) {
 	turn := "t-" + strconv.Itoa(h.turns+1)
 	h.turns++
-	h.turn, h.gateFailed = turn, false
+	h.turn = turn
 	h.turnStart = h.cfg.Now()
 	if err := h.tryAppend(event.KindTurnStarted, "", turn, event.TurnStarted{Origin: event.TurnOriginProvider,
 		Provider: h.cfg.Spec.Session.Provider, Model: h.model, Effort: h.effort, Trigger: fired.Trigger,
@@ -1723,10 +1704,10 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	h.blocks, h.blockOrder = map[string]string{}, nil
 	h.streams, h.shown = map[string]*redact.Stream{}, map[string]string{}
 	status := event.SessionStatusDone
-	if t.Outcome == event.TurnOutcomeError || t.Outcome == event.TurnOutcomeLost || h.gateFailed {
+	if t.Outcome == event.TurnOutcomeError || t.Outcome == event.TurnOutcomeLost {
 		status = event.SessionStatusFailed
 	}
-	h.gateFailed, h.gateWaits = false, nil
+	h.gateWaits = nil
 	h.setStatus(status)
 	if t.Outcome == event.TurnOutcomeLost {
 		h.setBackground(0) // the process that ran the tasks died with the host before

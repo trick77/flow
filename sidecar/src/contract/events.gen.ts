@@ -754,27 +754,18 @@ export interface PullRequestsUpdated {
   items: PullRequestItem[];
 }
 
+/** A shell call flowd's load admission holds before it runs (docs/architecture.md, Load admission). */
 export interface GateQueued {
-  /** 1 runs next. */
+  toolId: string;
+  /** Its place in the queue; 1 runs next. */
   position: number;
-  /** The shell call flowd's load admission holds. */
-  toolId?: string;
-  repo?: string;
-  /** Repo of the run directly ahead. */
-  aheadRepo?: string;
 }
 
+/** The held call was admitted. */
 export interface GateStarted {
-  toolId?: string;
+  toolId: string;
   /** How long the call was held. */
-  waitedMs?: number;
-  repo?: string;
-}
-
-export interface GateFinished {
-  repo?: string;
-  exitCode: number;
-  durationMs: number;
+  waitedMs: number;
 }
 
 export type NoticeLevel = "info" | "warning" | "error";
@@ -902,18 +893,14 @@ export interface SettingsSet {
   modeCap?: PermissionMode;
 }
 
-export type GateState = "queued" | "started" | "finished";
-export const GATE_STATE_VALUES: readonly GateState[] = ["queued", "started", "finished"];
+export type GateState = "queued" | "started";
+export const GATE_STATE_VALUES: readonly GateState[] = ["queued", "started"];
 
 export interface GateUpdate {
   state: GateState;
+  toolId: string;
   position?: number;
-  toolId?: string;
   waitedMs?: number;
-  repo?: string;
-  aheadRepo?: string;
-  exitCode?: number;
-  durationMs?: number;
 }
 
 export interface ChildStart {
@@ -1087,7 +1074,6 @@ export interface EventPayloads {
   "pull_requests.updated": PullRequestsUpdated;
   "gate.queued": GateQueued;
   "gate.started": GateStarted;
-  "gate.finished": GateFinished;
   "notice": Notice;
   "live.snapshot": LiveSnapshot;
   "stream.caught_up": StreamCaughtUp;
@@ -1142,7 +1128,6 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "pull_requests.updated",
   "gate.queued",
   "gate.started",
-  "gate.finished",
   "notice",
   "live.snapshot",
   "stream.caught_up",

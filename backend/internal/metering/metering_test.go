@@ -103,7 +103,7 @@ func (r *rig) count(t *testing.T, table string) int {
 }
 
 var ledgerTables = []string{"metering_turn_starts", "metering_turns", "metering_turn_models", "metering_status_changes",
-	"metering_waits", "metering_check_runs", "metering_helper_calls", "metering_permission_requests",
+	"metering_waits", "metering_helper_calls", "metering_permission_requests",
 	"metering_permission_decisions", "metering_pull_requests", "metering_file_changes", "metering_subagent_starts",
 	"metering_subagents", "metering_commits", "metering_counters"}
 
@@ -128,7 +128,8 @@ func ts(s string) time.Time {
 func TestObserve_demoStream(t *testing.T) {
 	r := newRig(t, demoSession, "claude", "subscription_token")
 	r.feed(t, r.rec(), fixture(t, "demo.jsonl"))
-	want := map[string]int{"metering_turn_starts": 1, "metering_turns": 1, "metering_status_changes": 4, "metering_waits": 1,
+	want := map[string]int{"metering_turn_starts": 1, "metering_turns": 1, "metering_status_changes": 4,
+		"metering_waits":               2, // the approval and the held make check
 		"metering_permission_requests": 1, "metering_permission_decisions": 1, "metering_file_changes": 1}
 	got := r.counts(t)
 	for _, tb := range ledgerTables {
@@ -161,7 +162,8 @@ func TestObserve_demoStream(t *testing.T) {
 
 	var reason, from, to string
 	var wait int64
-	if err := r.db.QueryRowContext(t.Context(), `SELECT reason, started_at, ended_at, duration_ms FROM metering_waits`).
+	if err := r.db.QueryRowContext(t.Context(), `SELECT reason, started_at, ended_at, duration_ms FROM metering_waits
+		WHERE reason = 'owner_approval'`).
 		Scan(&reason, &from, &to, &wait); err != nil {
 		t.Fatal(err)
 	}
@@ -1176,7 +1178,6 @@ func TestRecordAPI(t *testing.T) {
 	ctx := t.Context()
 	sid := demoSession
 	pos := int64(2)
-	exit := int64(1)
 	cost := 0.0004
 	prompt, cacheRead, cacheWrite, reasoning := int64(120), int64(15), int64(5), int64(300)
 
@@ -1189,11 +1190,6 @@ func TestRecordAPI(t *testing.T) {
 		func() error {
 			return rec.RecordWait(ctx, Wait{ProjectID: "p1", Reason: WaitSandboxStart, StartedAt: now,
 				EndedAt: now.Add(time.Second)})
-		},
-		func() error {
-			return rec.RecordCheckRun(ctx, CheckRun{ID: "c1", SessionID: sid, ProjectID: "p1", Repo: "dev/scener",
-				StartedAt: now, DurationMs: 61000, QueueWaitMs: 90000, Result: CheckFailed, ExitCode: &exit,
-				FailingStep: "go test"})
 		},
 		func() error {
 			return rec.RecordHelperCall(ctx, HelperCall{ID: "h1", Task: "title", ProjectID: "p1", Provider: "zai",
@@ -1231,8 +1227,6 @@ func TestRecordAPI(t *testing.T) {
 		func() error {
 			return rec.RecordWait(ctx, Wait{Reason: WaitRateLimit, StartedAt: now, EndedAt: now.Add(-1)})
 		},
-		func() error { return rec.RecordCheckRun(ctx, CheckRun{Result: "green"}) },
-		func() error { return rec.RecordCheckRun(ctx, CheckRun{Result: CheckPassed}) },
 		func() error { return rec.RecordHelperCall(ctx, HelperCall{Outcome: "maybe"}) },
 		func() error { return rec.RecordHelperCall(ctx, HelperCall{Outcome: HelperOK}) },
 		func() error { return rec.RecordPullRequest(ctx, PullRequest{Action: "reopened"}) },
@@ -1244,7 +1238,7 @@ func TestRecordAPI(t *testing.T) {
 			t.Errorf("bad call %d: %v, want ErrInvalid", i, err)
 		}
 	}
-	want := map[string]int{"metering_waits": 2, "metering_check_runs": 1, "metering_helper_calls": 2,
+	want := map[string]int{"metering_waits": 2, "metering_helper_calls": 2,
 		"metering_pull_requests": 1, "metering_counters": 2}
 	for tb, n := range want {
 		if got := r.count(t, tb); got != n {

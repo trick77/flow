@@ -23,7 +23,6 @@ import { Icon, type IconName } from "../shell/Icon";
 import {
   type ActivityRow,
   type FoldItem,
-  type GateRow,
   isWorkflow,
   type NoteRow,
   type RawRow,
@@ -1135,67 +1134,6 @@ function RawHead({ row }: { row: RawRow }) {
   );
 }
 
-// GateHead is a check's state and its repo.
-function GateHead({ row }: { row: GateRow }) {
-  const { t } = useTranslation("timeline");
-  return (
-    <>
-      <Verb
-        text={
-          row.state === "queued"
-            ? t("gateWaiting")
-            : t(row.state === "finished" ? "gateRan" : "gateRunning")
-        }
-        followed={!!row.repo}
-      />
-      {row.repo && <span className="mono">{row.repo}</span>}
-    </>
-  );
-}
-
-function GateRowView({ row, live }: { row: GateRow; live: boolean }) {
-  const { t } = useTranslation("timeline");
-  const duration = useFormatDuration();
-  const running = live && row.state === "started";
-  if (row.state === "queued") {
-    return (
-      <div className="trow" data-testid={row.key}>
-        <TraceIcon spin={false} name="clock" />
-        <span className="ttext">
-          <GateHead row={row} />
-        </span>
-        {row.position !== undefined && (
-          <Summary>
-            {row.aheadRepo
-              ? t("gatePositionAfter", {
-                  n: formatNumber(row.position),
-                  repo: row.aheadRepo,
-                })
-              : t("gatePosition", { n: formatNumber(row.position) })}
-          </Summary>
-        )}
-      </div>
-    );
-  }
-  const done = row.state === "finished";
-  const failed = rowFailed(row);
-  return (
-    <div className="trow" data-testid={row.key}>
-      <TraceIcon spin={running} name="shield" />
-      <span className="ttext">
-        <GateHead row={row} />
-      </span>
-      {done && (
-        <Summary tone={failed ? "bad" : "ok"}>
-          {t(failed ? "gateFailed" : "gatePassed")}
-          {row.durationMs !== undefined &&
-            t("separator") + duration(row.durationMs)}
-        </Summary>
-      )}
-    </div>
-  );
-}
-
 // TaskRowView is a subagent or background task without a tool row to sit on
 // here: what it was asked and how it ended. As on a call's row (ToolSummary),
 // only a background task says that it still runs.
@@ -1358,8 +1296,6 @@ function Row({
   sessionId?: string;
 }) {
   switch (row.type) {
-    case "gate":
-      return <GateRowView row={row} live={live} />;
     case "raw":
       return <RawRowView row={row} />;
     case "task":
@@ -1374,12 +1310,10 @@ function Row({
 }
 
 // rowRunning: the row's work goes on: a call that has not returned, its
-// background task, a check run, a task without an end. Ambient tasks are
+// background task, a task without an end. Ambient tasks are
 // not activity (the SDK asks hosts to keep them out of activity indicators).
 function rowRunning(row: ActivityRow): boolean {
   switch (row.type) {
-    case "gate":
-      return row.state !== "finished";
     case "raw":
     case "note":
     case "thought":
@@ -1425,14 +1359,12 @@ function lateRows(rows: ActivityRow[]): Set<ActivityRow> {
 
 // rowFailed is a step whose row shows a failure, the one rule for the row's
 // tone and the folded line's count, so a failure is never hidden in a closed
-// group. A finished check failed unless it exited 0; a call the owner denied
+// group. A call the owner denied
 // did not fail. A command that ran and exited non-zero is the agent's business
 // (an existence check, a grep without a match), not a failure the owner must
 // see; the owner's own shell says its exit code itself.
 function rowFailed(row: ActivityRow): boolean {
   switch (row.type) {
-    case "gate":
-      return row.state === "finished" && row.exitCode !== 0;
     case "raw":
     case "note":
     case "thought":
@@ -1458,8 +1390,6 @@ function StepHead({ row }: { row: ActivityRow }) {
   switch (row.type) {
     case "tool":
       return <ToolHead row={row} running={!row.finished} />;
-    case "gate":
-      return <GateHead row={row} />;
     case "raw":
       return <RawHead row={row} />;
     case "task":

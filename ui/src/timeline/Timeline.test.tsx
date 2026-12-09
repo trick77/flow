@@ -259,7 +259,7 @@ describe("Timeline", () => {
     expect(screen.getByRole("log", { name: en.timeline.label })).toBeVisible();
     expect(screen.getByText(/clamp it server-side/)).toBeInTheDocument();
     const fold = screen.getByRole("button", {
-      name: line("Worked for 3m 41s", "7 steps"),
+      name: line("Worked for 3m 41s", "6 steps"),
     });
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("tool:toolu_d1")).toBeNull();
@@ -276,11 +276,6 @@ describe("Timeline", () => {
     expect(row("tool:toolu_d3")).toHaveTextContent(/\+5$/);
     expect(row("tool:toolu_d4")).toHaveTextContent("+15 −4");
     expect(row("tool:toolu_d6")).toHaveTextContent("Ran make check");
-    expect(row("gate:22")).toHaveTextContent(
-      // toHaveTextContent folds the en spaces around the middot to spaces.
-      "Ran the checks dev/scenerpassed · 1m 01s",
-    );
-    expect(row("gate:22").querySelector(".tsrc.ok")).not.toBeNull();
 
     // Todo list, resolved permission, answer table, files card.
     expect(screen.getByText(en.timeline.todos)).toBeInTheDocument();
@@ -675,7 +670,7 @@ describe("Timeline", () => {
     expect(screen.queryByRole("button", { name: /^Working for / })).toBeNull();
   });
 
-  it("renders the kind fixtures: errors, subagents, gates, dividers, notices", () => {
+  it("renders the kind fixtures: errors, subagents, a held call, dividers, notices", () => {
     const events = fixtureEvents("events.jsonl");
     show(foldEvents({ ...emptyStream, events }));
     // The turn's text splits it: the steps before it, then the rest with the
@@ -694,9 +689,7 @@ describe("Timeline", () => {
       "Subagent review migrations",
     );
     expect(row("tool:toolu_06")).toHaveClass("nested");
-    expect(row("gate:24")).toHaveTextContent(
-      "Ran the checks dev/riptidepassed",
-    );
+    expect(row("tool:toolu_07")).toHaveTextContent(/^Ran go test/);
     expect(screen.getByRole("separator")).toHaveTextContent(
       "Session resumed · 26.11.2026",
     );
@@ -926,17 +919,10 @@ describe("Timeline", () => {
         { toolId: "i", status: "error", result: { testsPassed: 3 } },
         { seq: 19, turn: t },
       ),
-      mk("gate.queued", { position: 2 }, { seq: 20, turn: t }),
       mk(
         "turn.ended",
         { outcome: "interrupted", durationMs: 3_725_000 },
         { seq: 21, turn: t },
-      ),
-      mk("gate.started", { repo: "o/r" }, { seq: 22 }),
-      mk(
-        "gate.finished",
-        { repo: "o/r", exitCode: 2, durationMs: 4000 },
-        { seq: 23 },
       ),
       mk("notice", { code: "brand_new", level: "warning" }, { seq: 24 }),
       mk(
@@ -947,7 +933,7 @@ describe("Timeline", () => {
     ];
     show(foldEvents(stateOf(events)));
     const fold = screen.getByRole("button", {
-      name: line("Worked for 1h 02m", "interrupted", "10 steps", "2 failed"),
+      name: line("Worked for 1h 02m", "interrupted", "9 steps", "2 failed"),
     });
     fireEvent.click(fold);
     // A command that ran and exited non-zero is no failure: its code shows
@@ -976,16 +962,6 @@ describe("Timeline", () => {
     expect(row("tool:i").querySelector(".tsrc.bad")).toHaveTextContent(
       "3 passed",
     );
-    expect(row("gate:20")).toHaveTextContent(
-      "Waiting for the check queueposition 2",
-    );
-    // The turnless gate gets its own fold.
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: line("Activity", "1 step", "1 failed"),
-      }),
-    );
-    expect(row("gate:22")).toHaveTextContent("Ran the checks o/rfailed");
     expect(screen.getByText("Notice: brand_new")).toBeInTheDocument();
     expect(screen.getByText(en.timeline.fromParent)).toBeInTheDocument();
   });
@@ -1089,23 +1065,6 @@ describe("Timeline", () => {
     expect(
       screen.getByRole("button", { name: "Worked for 41s" }),
     ).toBeDisabled();
-  });
-
-  it("shows queued gates after another repo", () => {
-    show(
-      foldEvents(
-        stateOf([
-          mk(
-            "gate.queued",
-            { position: 3, repo: "a/b", aheadRepo: "c/d" },
-            { seq: 1, turn: "t" },
-          ),
-          mk("turn.started", { messageId: "m" }, { seq: 2, turn: "t" }),
-        ]),
-      ),
-    );
-    fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
-    expect(row("gate:1")).toHaveTextContent("position 3, after c/d");
   });
 });
 
@@ -2727,34 +2686,6 @@ describe("Timeline: one live indication, at the bottom", () => {
     expect(
       screen.getByRole("button", { name: line("Worked for 5s", "2 steps") }),
     ).toBeVisible();
-  });
-
-  it("counts a finished check without an exit code as failed, as its row says", () => {
-    const events = [
-      start,
-      mk("gate.started", { repo: "o/r" }, { seq: 2, turn: t }),
-      {
-        ...mk(
-          "gate.finished",
-          { repo: "o/r", exitCode: 0, durationMs: 1000 },
-          { seq: 3, turn: t },
-        ),
-        data: { repo: "o/r", durationMs: 1000 },
-      } as TypedEvent,
-      mk(
-        "turn.ended",
-        { outcome: "completed", durationMs: 2000 },
-        { seq: 4, turn: t },
-      ),
-    ];
-    show(foldEvents(stateOf(events)));
-    const fold = screen.getByRole("button", {
-      name: line("Worked for 2s", "1 step", "1 failed"),
-    });
-    fireEvent.click(fold);
-    expect(row("gate:2").querySelector(".tsrc.bad")).toHaveTextContent(
-      "failed",
-    );
   });
 });
 

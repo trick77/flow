@@ -895,8 +895,6 @@ type SessionSummary struct {
 	Repos []string `json:"repos"`
 	// The session's branch; empty for a session without a repository.
 	Branch string `json:"branch"`
-	// Position in the check queue while status is queued.
-	GatePosition int `json:"gatePosition,omitempty"`
 	// Messages waiting in the session's queue.
 	Queued int `json:"queued,omitempty"`
 	// Background tasks of the session that run now; 0 when none or unknown. Never negative.

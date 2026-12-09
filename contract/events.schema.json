@@ -47,7 +47,6 @@
         { "kind": "pull_requests.updated", "payload": "PullRequestsUpdated" },
         { "kind": "gate.queued", "payload": "GateQueued" },
         { "kind": "gate.started", "payload": "GateStarted" },
-        { "kind": "gate.finished", "payload": "GateFinished" },
         { "kind": "notice", "payload": "Notice" },
         { "kind": "live.snapshot", "payload": "LiveSnapshot", "ephemeral": true },
         { "kind": "stream.caught_up", "payload": "StreamCaughtUp", "ephemeral": true },
@@ -729,29 +728,20 @@
     },
     "GateQueued": {
       "type": "object",
-      "required": ["position"],
+      "description": "A shell call flowd's load admission holds before it runs (docs/architecture.md, Load admission).",
+      "required": ["toolId", "position"],
       "properties": {
-        "position": { "type": "integer", "description": "1 runs next." },
-        "toolId": { "type": "string", "description": "The shell call flowd's load admission holds." },
-        "repo": { "type": "string" },
-        "aheadRepo": { "type": "string", "description": "Repo of the run directly ahead." }
+        "toolId": { "type": "string" },
+        "position": { "type": "integer", "description": "Its place in the queue; 1 runs next." }
       }
     },
     "GateStarted": {
       "type": "object",
+      "description": "The held call was admitted.",
+      "required": ["toolId", "waitedMs"],
       "properties": {
         "toolId": { "type": "string" },
-        "waitedMs": { "type": "integer", "format": "int64", "description": "How long the call was held." },
-        "repo": { "type": "string" }
-      }
-    },
-    "GateFinished": {
-      "type": "object",
-      "required": ["exitCode", "durationMs"],
-      "properties": {
-        "repo": { "type": "string" },
-        "exitCode": { "type": "integer" },
-        "durationMs": { "type": "integer", "format": "int64" }
+        "waitedMs": { "type": "integer", "format": "int64", "description": "How long the call was held." }
       }
     },
     "NoticeLevel": { "type": "string", "enum": ["info", "warning", "error"] },
@@ -864,19 +854,15 @@
         "modeCap": { "$ref": "#/$defs/PermissionMode" }
       }
     },
-    "GateState": { "type": "string", "enum": ["queued", "started", "finished"] },
+    "GateState": { "type": "string", "enum": ["queued", "started"] },
     "GateUpdate": {
       "type": "object",
-      "required": ["state"],
+      "required": ["state", "toolId"],
       "properties": {
         "state": { "$ref": "#/$defs/GateState" },
-        "position": { "type": "integer" },
         "toolId": { "type": "string" },
-        "waitedMs": { "type": "integer", "format": "int64" },
-        "repo": { "type": "string" },
-        "aheadRepo": { "type": "string" },
-        "exitCode": { "type": "integer" },
-        "durationMs": { "type": "integer", "format": "int64" }
+        "position": { "type": "integer" },
+        "waitedMs": { "type": "integer", "format": "int64" }
       }
     },
     "ChildStart": {

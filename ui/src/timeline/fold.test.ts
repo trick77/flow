@@ -12,7 +12,6 @@ import {
   type FilesItem,
   foldEvents,
   type FoldItem,
-  type GateRow,
   hostGone,
   isWorkflow,
   JOB_ENDED,
@@ -93,7 +92,7 @@ describe("foldEvents on the demo turn", () => {
     expect(folded.provider).toBe("claude");
   });
 
-  it("puts every tool and the gate into the turn's fold", () => {
+  it("puts every tool into the turn's fold, the held call's too", () => {
     const fold = folded.items[1] as FoldItem;
     expect(fold.running).toBe(false);
     expect(fold.durationMs).toBe(221000);
@@ -106,7 +105,6 @@ describe("foldEvents on the demo turn", () => {
       "tool:toolu_d4",
       "tool:toolu_d5",
       "tool:toolu_d6",
-      "gate:22",
     ]);
     const search = fold.rows[1] as ToolRow;
     expect(search).toMatchObject({
@@ -115,13 +113,8 @@ describe("foldEvents on the demo turn", () => {
       path: "scener/ui/src",
       finished: { status: "ok", result: { matches: 9 } },
     });
-    const gate = fold.rows[6] as GateRow;
-    expect(gate).toMatchObject({
-      state: "finished",
-      repo: "dev/scener",
-      exitCode: 0,
-      durationMs: 61000,
-    });
+    // Held, then admitted: no longer marked.
+    expect((fold.rows[5] as ToolRow).held).toBeUndefined();
   });
 
   it("resolves the permission request", () => {
@@ -210,9 +203,9 @@ describe("foldEvents on the kind fixtures", () => {
     expect(folded.pendingQuestion).toBeUndefined();
   });
 
-  it("nests subagent tools and pairs queued, started and finished gates", () => {
+  it("nests subagent tools and ends a held call's hold at its start", () => {
     // The turn's text splits its activity: the steps before it, then the
-    // subagent and the gate after it.
+    // subagent and the held call after it.
     const first = folded.items.find((i) => i.key === "turn:t-0001") as FoldItem;
     const fold = folded.items.find(
       (i) => i.key === "turn:t-0001:2",
@@ -223,14 +216,9 @@ describe("foldEvents on the kind fixtures", () => {
     expect(first.durationMs).toBeUndefined();
     const nested = fold.rows.find((r) => r.key === "tool:toolu_06") as ToolRow;
     expect(nested.nested).toBe(true);
-    const gates = fold.rows.filter((r) => r.type === "gate");
-    expect(gates).toHaveLength(1);
-    expect(gates[0]).toMatchObject({
-      state: "finished",
-      position: 2,
-      aheadRepo: "dev/toolkit",
-      exitCode: 0,
-    });
+    const held = fold.rows.find((r) => r.key === "tool:toolu_07") as ToolRow;
+    expect(held.command).toBe("go test ./...");
+    expect(held.held).toBeUndefined();
     const bash = first.rows.find((r) => r.key === "tool:toolu_03") as ToolRow;
     expect(bash.finished?.status).toBe("error");
   });
@@ -579,34 +567,43 @@ describe("foldEvents edge cases", () => {
     expect(f.items[3]).toMatchObject({ items: [{ text: "b" }] });
   });
 
-  it("groups turnless activity and starts gates without a queue entry", () => {
+  it("marks a held call on its row, a hold logged first once the row comes", () => {
     const f = foldRaw([
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+      mk("gate.queued", { toolId: "a", position: 2 }, { seq: 2, turn: "t" }),
       mk(
         "tool.started",
         { toolId: "a", name: "Bash", kind: "bash" },
-        { seq: 1 },
-      ),
-      mk("gate.started", {}, { seq: 2 }),
-      mk("gate.finished", { exitCode: 2, durationMs: 5 }, { seq: 3 }),
-      mk(
-        "gate.finished",
-        { repo: "r", exitCode: 0, durationMs: 1 },
-        { seq: 4 },
+        { seq: 3, turn: "t" },
       ),
       mk(
-        "message.user",
-        { messageId: "m", text: "hi", origin: "user" },
-        { seq: 5 },
+        "tool.started",
+        { toolId: "b", name: "Bash", kind: "bash" },
+        { seq: 4, turn: "t" },
       ),
-      mk("gate.queued", { position: 1 }, { seq: 6 }),
+      mk("gate.queued", { toolId: "b", position: 1 }, { seq: 5, turn: "t" }),
+      mk("gate.started", { toolId: "b", waitedMs: 9 }, { seq: 6, turn: "t" }),
+      mk("gate.queued", { toolId: "c", position: 1 }, { seq: 7, turn: "t" }),
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 1 },
+        { seq: 8, turn: "t" },
+      ),
+      mk(
+        "tool.started",
+        { toolId: "c", name: "Bash", kind: "bash" },
+        { seq: 9 },
+      ),
     ]);
-    expect(f.items.map((i) => i.key)).toEqual(["fold:1", "msg:m:5", "fold:6"]);
-    const rows = (f.items[0] as FoldItem).rows;
-    expect(rows.map((r) => r.key)).toEqual(["tool:a", "gate:2", "gate:4"]);
-    expect(rows[1]).toMatchObject({ state: "finished", exitCode: 2 });
-    expect((f.items[2] as FoldItem).rows[0]).toMatchObject({
-      state: "queued",
-      position: 1,
+    const rows = f.items.flatMap((i) => (i.type === "fold" ? i.rows : []));
+    const held = Object.fromEntries(
+      rows.map((r) => [r.key, r.type === "tool" ? r.held : undefined]),
+    );
+    // c's hold was dropped with its turn.
+    expect(held).toEqual({
+      "tool:a": 2,
+      "tool:b": undefined,
+      "tool:c": undefined,
     });
   });
 });
@@ -3681,13 +3678,17 @@ describe("foldEvents with the owner's shell commands", () => {
     const f = foldGrown([
       shell("shell-r1", 1),
       shell("shell-r2", 2, "pwd"),
-      mk("gate.started", {}, { seq: 3 }),
+      mk(
+        "tool.started",
+        { toolId: "a", name: "Bash", kind: "bash" },
+        { seq: 3 },
+      ),
     ]);
     const folds = f.items as FoldItem[];
     expect(folds.map((g) => g.rows.map((r) => r.key))).toEqual([
       ["tool:shell-r1"],
       ["tool:shell-r2"],
-      ["gate:3"],
+      ["tool:a"],
     ]);
   });
 

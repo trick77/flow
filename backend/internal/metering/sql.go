@@ -149,14 +149,6 @@ func (s SQL) RecordWait(ctx context.Context, w Wait) error {
 		w.Resource, w.Position, w.HolderSessionID, w.HolderRepo, w.Seq)
 }
 
-// RecordCheckRun implements Store.
-func (s SQL) RecordCheckRun(ctx context.Context, r CheckRun) error {
-	return s.insert(ctx, `INSERT INTO metering_check_runs (id, session_id, project_id, repo, started_at, duration_ms,
-		queue_wait_ms, result, exit_code, failing_step) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, r.SessionID, r.ProjectID, r.Repo, store.Format(r.StartedAt), r.DurationMs, r.QueueWaitMs, r.Result,
-		r.ExitCode, r.FailingStep)
-}
-
 // RecordHelperCall implements Store.
 func (s SQL) RecordHelperCall(ctx context.Context, c HelperCall) error {
 	return s.insert(ctx, `INSERT INTO metering_helper_calls (id, task, session_id, project_id, provider, model,

@@ -2,7 +2,7 @@
 
 # Database schema
 
-29 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+28 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -78,30 +78,6 @@ Indexes:
 Checks:
 
 - `CHECK (level IN ('INFO', 'WARN', 'ERROR'))`
-
-## metering_check_runs
-
-Go types:
-
-- `metering.CheckRun` (internal/metering): CheckRun is one run of the gate for a session's repository.
-
-| Column | Type | Null | Default | PK |
-| --- | --- | --- | --- | --- |
-| `id` | TEXT | no |  | 1 |
-| `session_id` | TEXT | no |  |  |
-| `project_id` | TEXT | no |  |  |
-| `repo` | TEXT | no |  |  |
-| `started_at` | TEXT | no |  |  |
-| `duration_ms` | INTEGER | no |  |  |
-| `queue_wait_ms` | INTEGER | no | `0` |  |
-| `result` | TEXT | no |  |  |
-| `exit_code` | INTEGER | yes |  |  |
-| `failing_step` | TEXT | no | `''` |  |
-| `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
-
-Checks:
-
-- `CHECK (result IN ('passed', 'failed', 'error', 'cancelled'))`
 
 ## metering_commits
 
@@ -881,19 +857,6 @@ erDiagram
         TEXT project
         TEXT sandbox
         TEXT session
-    }
-    metering_check_runs {
-        TEXT id PK
-        TEXT session_id
-        TEXT project_id
-        TEXT repo
-        TEXT started_at
-        INTEGER duration_ms
-        INTEGER queue_wait_ms
-        TEXT result
-        INTEGER exit_code
-        TEXT failing_step
-        TEXT recorded_at
     }
     metering_commits {
         TEXT id PK

@@ -119,25 +119,6 @@ type Wait struct {
 	RecordedAt time.Time
 }
 
-// CheckRun is one run of the gate for a session's repository.
-//
-// Table: metering_check_runs
-type CheckRun struct {
-	ID          string
-	SessionID   string
-	ProjectID   string
-	Repo        string
-	StartedAt   time.Time
-	DurationMs  int64
-	QueueWaitMs int64
-	// Result is passed, failed, error or cancelled.
-	Result   string
-	ExitCode *int64
-	// FailingStep is the name of the step that failed, never its output.
-	FailingStep string
-	RecordedAt  time.Time
-}
-
 // HelperCall is one of the backend's own model calls (titles, branch names, summaries, commit and PR text).
 //
 // Table: metering_helper_calls

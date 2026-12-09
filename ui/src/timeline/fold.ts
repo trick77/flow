@@ -104,18 +104,6 @@ export interface RawRow {
   nested: boolean;
 }
 
-// One run of the check queue: gate.queued, gate.started, gate.finished.
-export interface GateRow {
-  type: "gate";
-  key: string;
-  repo?: string;
-  state: "queued" | "started" | "finished";
-  position?: number;
-  aheadRepo?: string;
-  exitCode?: number;
-  durationMs?: number;
-}
-
 // Where a task stands: absent while it runs; how it ended (Claude's
 // task_notification status), or paused (task_updated); continued: a later
 // turn runs it again on a row of its own.
@@ -246,8 +234,7 @@ export interface ThoughtRow {
   truncated?: boolean;
 }
 
-export type ActivityRow =
-  ToolRow | GateRow | RawRow | TaskRow | NoteRow | ThoughtRow;
+export type ActivityRow = ToolRow | RawRow | TaskRow | NoteRow | ThoughtRow;
 
 export interface UserItem {
   type: "user";
@@ -284,7 +271,7 @@ export interface ChildReportedItem {
   peer?: boolean;
 }
 
-// A group of a turn's activity: the tool, gate and task rows between two of
+// A group of a turn's activity: the tool and task rows between two of
 // the agent's texts, messages read inside the turn, resolved plans or
 // resolved questions. Each of them splits the turn's activity, so a step always lands below the newest of them and
 // never pushes it down. A plan or question splits only once resolved: while
@@ -1041,7 +1028,6 @@ function createFolder(): Folder {
   const perms = new Map<string, PermissionItem>();
   const todos = new Map<string, TodoListItem>();
   const texts = new Map<string, TextItem>();
-  const gates: GateRow[] = [];
   const questions = new Map<string, QuestionItem>();
   const plans = new Map<string, PlanItem>();
   // Shown plans and questions by their own call's tool id.
@@ -1259,26 +1245,6 @@ function createFolder(): Folder {
     f.rows.splice(at, 0, row);
     rowFold.set(row, f);
     dirty.add(f);
-  };
-
-  // openGate is the latest gate row of repo that has not finished.
-  const openGate = (repo?: string): GateRow | undefined => {
-    for (let i = gates.length - 1; i >= 0; i--) {
-      const g = gates[i];
-      if (g.repo === repo && g.state !== "finished") return g;
-    }
-    return undefined;
-  };
-  const addGate = (e: TypedEvent, repo?: string): GateRow => {
-    const g: GateRow = {
-      type: "gate",
-      key: `gate:${e.seq}`,
-      repo,
-      state: "queued",
-    };
-    gates.push(g);
-    addRow(e, g);
-    return g;
   };
 
   const rowTurn = (row: ActivityRow): string | undefined => {
@@ -2026,44 +1992,22 @@ function createFolder(): Folder {
       case "gate.queued": {
         // A shell call the load admission holds: its own row says so, once
         // it is there.
-        if (e.data.toolId !== undefined) {
-          const row = tools.get(e.data.toolId);
-          if (!row) {
-            heldEarly.set(e.data.toolId, e.data.position);
-          } else if (!row.finished) {
-            row.held = e.data.position;
-            touchRow(row);
-          }
-          break;
+        const row = tools.get(e.data.toolId);
+        if (!row) {
+          heldEarly.set(e.data.toolId, e.data.position);
+        } else if (!row.finished) {
+          row.held = e.data.position;
+          touchRow(row);
         }
-        const g = openGate(e.data.repo) ?? addGate(e, e.data.repo);
-        g.state = "queued";
-        g.position = e.data.position;
-        g.aheadRepo = e.data.aheadRepo;
-        touchRow(g);
         break;
       }
       case "gate.started": {
-        if (e.data.toolId !== undefined) {
-          heldEarly.delete(e.data.toolId);
-          const row = tools.get(e.data.toolId);
-          if (row?.held !== undefined) {
-            delete row.held;
-            touchRow(row);
-          }
-          break;
+        heldEarly.delete(e.data.toolId);
+        const row = tools.get(e.data.toolId);
+        if (row?.held !== undefined) {
+          delete row.held;
+          touchRow(row);
         }
-        const g = openGate(e.data.repo) ?? addGate(e, e.data.repo);
-        g.state = "started";
-        touchRow(g);
-        break;
-      }
-      case "gate.finished": {
-        const g = openGate(e.data.repo) ?? addGate(e, e.data.repo);
-        g.state = "finished";
-        g.exitCode = e.data.exitCode;
-        g.durationMs = e.data.durationMs;
-        touchRow(g);
         break;
       }
       case "child.started":

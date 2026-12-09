@@ -5,7 +5,7 @@
 // Two ways in. Recorder.Observe takes every event the session follower reads and writes turn starts and turns,
 // status transitions, owner waits, permission requests and decisions, file-change counts, subagent calls, the
 // commits a turn added, the pull requests a tool's result names and the counters below.
-// The Record* methods take what the stream does not carry (check runs, helper-model calls, pull requests,
+// The Record* methods take what the stream does not carry (helper-model calls, pull requests,
 // rate-limit and other waits, restart and renewal counters); their owners call them. The package imports no area:
 // every area can call it (sessions does, for its follower).
 //
@@ -50,14 +50,6 @@ const (
 	WaitRenewal = "credential_renewal"
 )
 
-// Check-run results.
-const (
-	CheckPassed    = "passed"
-	CheckFailed    = "failed"
-	CheckError     = "error"
-	CheckCancelled = "cancelled"
-)
-
 // Helper-call outcomes.
 const (
 	HelperOK    = "ok"
@@ -90,7 +82,6 @@ const (
 var (
 	waitReasons = []string{WaitCheckQueue, WaitSandboxStart, WaitSandboxResume, WaitOwnerApproval, WaitOwnerQuestion,
 		WaitOwnerPlan, WaitRateLimit, WaitProviderRetry, WaitStartedSessions, WaitRenewal}
-	checkResults   = []string{CheckPassed, CheckFailed, CheckError, CheckCancelled}
 	helperOutcomes = []string{HelperOK, HelperError}
 	prActions      = []string{PullRequestOpened, PullRequestReopened, PullRequestMerged, PullRequestClosed}
 	counters       = []string{CounterTurnError, CounterTurnLost, CounterProviderError, CounterPassthrough,
@@ -469,18 +460,6 @@ func (r *Recorder) RecordWait(ctx context.Context, w Wait) error {
 	}
 	w.ID = r.id(w.ID)
 	return r.Store.RecordWait(ctx, w)
-}
-
-// RecordCheckRun records one gate run (owner: gate).
-func (r *Recorder) RecordCheckRun(ctx context.Context, c CheckRun) error {
-	if !slices.Contains(checkResults, c.Result) {
-		return invalid("check result " + c.Result)
-	}
-	if c.SessionID == "" || c.Repo == "" || c.StartedAt.IsZero() {
-		return invalid("check run session, repo or start")
-	}
-	c.ID = r.id(c.ID)
-	return r.Store.RecordCheckRun(ctx, c)
 }
 
 // RecordHelperCall records one helper-model call (owner: helper).
