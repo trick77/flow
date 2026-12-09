@@ -107,10 +107,10 @@ body.marks [data-new]::after { content: attr(data-new); position: absolute; z-in
 .cycle { flex: 0 0 auto; margin: -1px 14px 0 0; padding: 1px 7px; border: 1px solid var(--color-border-strong); border-radius: 6px; color: var(--color-muted); font-size: .6875rem; white-space: nowrap; }
 .ph { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr); grid-template-rows: 16px auto auto; padding: 0 0 2px; border-radius: 6px; }
 .ph.cur { flex: 3.4 1 0; }
-.ph:last-child { flex: 0 1 auto; }
+button.ph:last-of-type { flex: 0 1 auto; }
 .ph:hover .lb, .ph[aria-expanded="true"] .lb { text-decoration: underline; text-decoration-color: var(--color-border-strong); text-underline-offset: 3px; }
 .ph .ln { align-self: center; height: 2px; margin: 0 5px; border-radius: 1px; background: var(--color-track); }
-.ph:last-child .ln { visibility: hidden; }
+button.ph:last-of-type .ln { visibility: hidden; }
 .ph.done .ln, .ph.noresult .ln { background: rgba(95,169,122,.45); }
 .ph .lb { grid-column: 1 / 3; margin-top: 5px; padding-right: 8px; color: var(--color-muted); font-size: .75rem; line-height: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ph .rb { margin-left: 7px; color: var(--color-muted); font-size: .6875rem; }
@@ -177,13 +177,14 @@ body.marks [data-new]::after { content: attr(data-new); position: absolute; z-in
 .panel h3 { margin: 0 0 8px; display: flex; align-items: center; font: 560 .8125rem/1.2 var(--font-sans); color: var(--color-ink-dim); }
 .panel h3 .cycle { margin: 0 0 0 auto; }
 .pd { position: relative; padding: 7px 0 9px; }
-.panel .pd:not(:last-of-type)::before { content: ""; position: absolute; left: 7.5px; top: 27px; bottom: -5px; width: 1px; background: var(--color-trace-line); }
+.panel .pd:has(+ .pd)::before { content: ""; position: absolute; left: 7.5px; top: 27px; bottom: -5px; width: 1px; background: var(--color-trace-line); }
 .pd.pending .pd-h { color: var(--color-faint); }
 .panel .pd.pending .stp { display: none; }
 .panel .pd-h { cursor: pointer; }
 .panel .pd.done:not(.x) > :not(.pd-h) { display: none; }
 .panel .pd.done:not(.x) .ps { display: inline; }
-.v-strip .panel, .v-panel .strip, .kid .strip, .kid .panel, .kid .compact { display: none !important; }
+.v-panel .strip, .kid .strip, .kid .panel, .kid .compact { display: none !important; }
+@media (min-width: 901px) { .v-strip .panel { display: none !important; } }
 .v-panel .compact { display: inline-flex; }
 body.today .strip, body.today .panel, body.today .compact, body.today .mark, body.today .partof { display: none !important; }
 
@@ -340,7 +341,7 @@ const OTHER = {
 
 const $ = (x) => document.querySelector(x);
 const q = new URLSearchParams(location.search);
-let cur = Number(q.get("s") || 4), openId = null, mode = q.get("m") || "new", variant = q.get("v") || "strip", marks = !q.get("nomarks"), sel = q.get("kid"), kidsOpen = true;
+let cur = S[Number(q.get("s"))] && q.get("s") ? Number(q.get("s")) : 4, openId = null, mode = q.get("m") || "new", variant = q.get("v") || "strip", marks = !q.get("nomarks"), sel = q.get("kid"), kidsOpen = true;
 const dot = (st) => `<span class="dot">${GLYPH[st] || ""}</span>`;
 const mini = (states) => `<span class="mini">${states.map((x) => `<i class="${x}"></i>`).join("")}</span>`;
 const last = (p) => p.rounds[p.rounds.length - 1];
@@ -355,7 +356,7 @@ function short(sn) { const c = current(sn), a = active(c); return phaseLabel(c.l
 // the started sessions of a scenario, in start order, each with the phase and step it last served
 function kidsOf(sn) {
   const m = new Map();
-  for (const p of sn.phases) for (const x of steps(p)) if (x.kid && x.state !== P) m.set(x.kid, { id: x.kid, title: KIDS[x.kid], phase: m.get(x.kid)?.phase || p, step: x, first: m.get(x.kid)?.first || x });
+  for (const p of sn.phases) for (const x of steps(p)) if (x.kid && x.state !== P) m.set(x.kid, { id: x.kid, title: KIDS[x.kid], phase: p, step: x, first: m.get(x.kid)?.first || x });
   return [...m.values()];
 }
 const stat = (txt, cls) => /^\d|now$/.test(txt) ? `<span class="time">${txt}</span>` : `<span class="stat ${cls || ""}">${txt}</span>`;
@@ -467,7 +468,7 @@ document.addEventListener("click", (e) => {
   if ((b = hit("#scen button"))) { cur = Number(b.dataset.i); sel = null; return render(); }
   if ((b = hit("[data-kid]"))) { sel = b.dataset.kid; return render(); }
   if ((b = hit("[data-back]"))) { sel = null; render(); return openPop(b.dataset.back); }
-  if (hit("[data-fold]")) { if (sel) sel = null; else kidsOpen = !kidsOpen; if (sel === null && !kidsOpen) kidsOpen = false; return render(); }
+  if (hit("[data-fold]")) { kidsOpen = !(kidsOpen || !!sel); if (!kidsOpen) sel = null; return render(); }
   if (hit("[data-main]")) { sel = null; return render(); }
   if ((b = hit(".ev"))) { jump(b.dataset.j); if (matchMedia("(max-width: 900px)").matches) $("#panel").classList.remove("open"); return; }
   if ((b = hit(".ph"))) return openPop(b.dataset.id);
