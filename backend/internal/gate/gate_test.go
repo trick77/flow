@@ -324,6 +324,38 @@ func TestContextEndRemovesWaiter(t *testing.T) {
 	})
 }
 
+// A ticket whose end never comes stops counting as running heavy at MaxHeld, without learning from its run; its late
+// release changes nothing.
+func TestHeldPastCapDropped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.a.cfg.MaxWait = 2 * r.cfg.MaxHeld // only the cap lets the waiter in
+		key := Key("r", heavyCmd)
+		first := mustAdmit(t, r, r.req("a", heavyCmd))
+		r.u.add("u-a", 10*time.Second)
+		ch := r.admitAsync(t.Context(), r.req("b", heavyCmd))
+		time.Sleep(r.cfg.MaxHeld - time.Second)
+		synctest.Wait()
+		if r.p.readCount() == 0 || !pending(ch) {
+			t.Fatalf("reads %d, pending %v below the cap", r.p.readCount(), pending(ch))
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		b := recv(t, ch)
+		if b.err != nil || b.t.Waited != r.cfg.MaxHeld {
+			t.Fatalf("%v waited %v", b.err, b.t.Waited)
+		}
+		first.Release()
+		r.a.mu.Lock()
+		running, learnt := r.a.running, r.a.table[key].CoreSeconds
+		r.a.mu.Unlock()
+		if running != 1 || learnt != 600 {
+			t.Errorf("running %d, learnt %v after the late release", running, learnt)
+		}
+		b.t.Release()
+	})
+}
+
 // Light and unknown commands never wait and never count as a running heavy call.
 func TestLightNeverWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

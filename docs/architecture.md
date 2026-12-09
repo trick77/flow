@@ -487,7 +487,8 @@ against targeted escapes.
   time after the last heavy admission; FIFO, in memory. It never fails a call: at the longest wait (10 min), a busy
   pool, an unknown caller (terminal, job) or flowd stopping all admit. Heavy is learnt, not listed: the CPU time of
   the caller's unit from admission to release, per repository and normalized command (EWMA,
-  `/var/lib/flow/gate-heavy.json`). Identity: the caller's cgroup names a Claude session; in the shared opencode
+  `/var/lib/flow/gate-heavy.json`). A ticket held an hour is dropped unlearnt: a release that never comes (a
+  stuck hook, a lost task end) must not count as a running heavy command for good. Identity: the caller's cgroup names a Claude session; in the shared opencode
   unit the request names it. `admit.cancel` from the session's own host ends its waiters (an OpenCode interrupt
   does not reach the waiting hook). Thresholds are placeholders until the pressure sampler's data. Claude (`sidecar/src/admit.ts`, socket
   from the start spec's `admitSocket`): the Bash matcher has `timeout: 3600` and the hook gives up itself at 11 min,

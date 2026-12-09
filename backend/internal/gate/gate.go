@@ -40,6 +40,11 @@ type Config struct {
 	HeavyCoreSeconds float64
 	// MaxEntries caps the learning table; the entries seen longest ago go first.
 	MaxEntries int
+	// MaxHeld: a ticket held this long is dropped (no learning). A caller whose end never comes (a hook process
+	// stuck, a background task whose end message got lost) must not count as running heavy for ever and hold every
+	// later heavy call to MaxWait; a light one would mark every later run in its unit overlapped, so none is learnt.
+	// Longer than any check's run. 0: no cap.
+	MaxHeld time.Duration
 }
 
 // DefaultConfig returns the thresholds. Placeholders until the pressure sampler's data (deploy/pressure-sample.sh)
@@ -52,6 +57,7 @@ func DefaultConfig() Config {
 		Poll:             2 * time.Second,
 		HeavyCoreSeconds: 120,
 		MaxEntries:       500,
+		MaxHeld:          time.Hour,
 	}
 }
 
@@ -246,7 +252,9 @@ type Ticket struct {
 	measured bool
 	// overlapped: another run in the same unit ran meanwhile (under a.mu), so this one's usage is not its own.
 	overlapped bool
-	once       sync.Once
+	// held drops the ticket at MaxHeld; stopped (under a.mu) when it ends.
+	held *time.Timer
+	once sync.Once
 }
 
 func (a *Admitter) ticketLocked(req Request, key string, heavy bool, waited time.Duration) *Ticket {
@@ -261,6 +269,9 @@ func (a *Admitter) ticketLocked(req Request, key string, heavy bool, waited time
 			o.overlapped, t.overlapped = true, true
 		}
 		others[t] = struct{}{}
+	}
+	if a.cfg.MaxHeld > 0 {
+		t.held = time.AfterFunc(a.cfg.MaxHeld, t.Drop)
 	}
 	return t
 }
@@ -295,6 +306,9 @@ func (t *Ticket) end(learn bool) {
 		}
 		a := t.a
 		a.mu.Lock()
+		if t.held != nil {
+			t.held.Stop()
+		}
 		if others := a.units[t.unit]; others != nil {
 			delete(others, t)
 			if len(others) == 0 {
