@@ -498,7 +498,10 @@ against targeted escapes.
   fires then), a light one releases at launch. A refused or failed call, the turn's end and the query's end release
   what is left. OpenCode (`supervisor/opencode-admit/server.js`, embedded in flowd, written to
   `/etc/flow/opencode-admit/` and loaded by `opencode.json`'s `plugins` with the socket as its option; serve runs it
-  in its Bun): `execute.before` of the `shell` tool admits under the call's `sessionID` and gives up at 11 min;
+  in its Bun): `execute.before` of the `shell` tool admits under the call's `sessionID` and gives up at 11 min; a
+  subagent's session (OpenCode's own id, no Flow session) is mapped to the root of its parents from `session.created`
+  `parentID`, so its calls are held and counted as the Flow session's (one created before the plugin loaded: its own
+  id, admitted at once);
   `execute.after` (which also comes for a command its interrupt killed, status `error`) reports done for a completed
   call, closes for any other; a heavy call moved to the background (metadata status `running`) keeps its ticket until
   `shell.exited`. OpenCode 2.4.5 awaits `execute.before` without a timeout and tells it of no interrupt, but its

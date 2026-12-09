@@ -21,10 +21,15 @@ const MAX_COMMAND = 4096;
 const MAX_ANSWER = 4096;
 // MAX_EXITED bounds the shell ends remembered for a background launch whose execute.after is still to come.
 const MAX_EXITED = 256;
+// MAX_PARENTS bounds the subagent sessions remembered; MAX_DEPTH the parents followed up to the root.
+const MAX_PARENTS = 1024;
+const MAX_DEPTH = 16;
 const DONE_LINE = '{"done":true}\n';
 
-// ENDS are the events that end tickets or waits.
+// ENDS are the events that end tickets or waits, and those that tell a subagent session's parent.
 export const ENDS = [
+  "session.created",
+  "session.deleted",
   "session.tool.success",
   "session.tool.failed",
   "session.execution.succeeded",
@@ -133,16 +138,30 @@ export async function repoOf(cwd) {
 // keeps a heavy ticket until its shell exits, a light one is released at launch. Only a command that ran to its end
 // reports done. The events end what the hooks miss: a call's failure or its session's end aborts its wait and closes
 // its foreground ticket.
+//
+// A subagent's call runs in a session OpenCode created under the Flow session's (session.created with parentID), whose
+// id is OpenCode's own and names no Flow session: flowd is asked under the root of its parents, so the call is held
+// and shown as the Flow session's. A child created before this plugin loaded is asked under its own id: flowd admits
+// that at once.
 export class Admission {
   constructor({ socket, directory = "", deadlineMs = DEADLINE_MS }) {
     this.socket = socket;
     this.directory = directory;
     this.deadlineMs = deadlineMs;
-    // waiting and running by call id, each with its session; background by shell id; exited: shell id to status.
+    // waiting and running by call id, each with its session; background by shell id; exited: shell id to status;
+    // parents: subagent session id to its parent's.
     this.waiting = new Map();
     this.running = new Map();
     this.background = new Map();
     this.exited = new Map();
+    this.parents = new Map();
+  }
+
+  // root is the session a call of session counts for: the top of its parents.
+  root(session) {
+    let s = session;
+    for (let i = 0; i < MAX_DEPTH && this.parents.has(s); i++) s = this.parents.get(s);
+    return s;
   }
 
   async before(e) {
@@ -160,7 +179,8 @@ export class Admission {
         const workdir = typeof e.input.workdir === "string" ? e.input.workdir : "";
         const dir = workdir !== "" ? resolve(this.directory || "/", workdir) : this.directory;
         const repo = dir ? await repoOf(dir) : "";
-        const t = await admit(this.socket, { session, toolId: id, command, repo }, abort.signal, this.deadlineMs);
+        const t = await admit(this.socket, { session: this.root(session), toolId: id, command, repo }, abort.signal,
+          this.deadlineMs);
         if (t === null) return;
         if (abort.signal.aborted) {
           t.close();
@@ -209,6 +229,15 @@ export class Admission {
     const data = ev?.data;
     if (data === null || typeof data !== "object") return;
     switch (ev.type) {
+      case "session.created":
+        if (typeof data.sessionID === "string" && typeof data.parentID === "string" && data.parentID !== "") {
+          this.parents.set(data.sessionID, data.parentID);
+          if (this.parents.size > MAX_PARENTS) this.parents.delete(this.parents.keys().next().value);
+        }
+        break;
+      case "session.deleted":
+        this.parents.delete(data.sessionID);
+        break;
       case "session.tool.success":
         this.waiting.get(data.id)?.abort.abort();
         break;
