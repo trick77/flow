@@ -56,8 +56,8 @@ export interface CardContext {
   modeCap?: PermissionMode;
   mode?: PermissionMode;
   role?: SessionRole;
-  // Hands a question over to the composer.
-  onAnswerInComposer?: () => void;
+  // Hands a question, by its request id, over to the composer.
+  onAnswerInComposer?: (requestId: string) => void;
 }
 
 // waits: the item is a request the owner has not answered yet.
@@ -750,7 +750,10 @@ export function Timeline({
   });
   const hasAnswer = ctx.onAnswerInComposer !== undefined;
   const onAnswerInComposer = useMemo(
-    () => (hasAnswer ? () => answer.current?.() : undefined),
+    () =>
+      hasAnswer
+        ? (requestId: string) => answer.current?.(requestId)
+        : undefined,
     [hasAnswer],
   );
   const state = workState(working, folded.status);

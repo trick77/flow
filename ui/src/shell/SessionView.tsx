@@ -1197,7 +1197,20 @@ function MainView({
                 modeCap={session.modeCap}
                 mode={session.mode}
                 role={session.role}
-                onAnswerInComposer={() => composerInput.current?.focus()}
+                onAnswerInComposer={(requestId) => {
+                  // The box takes the focus; text already typed in it is
+                  // the answer, sent as the composer would send it. Only
+                  // for the question the composer answers: another card's
+                  // click would send the text to the wrong question.
+                  const box = composerInput.current;
+                  box?.focus();
+                  if (
+                    box &&
+                    box.value.trim() !== "" &&
+                    requestId === folded.pendingQuestion?.request.requestId
+                  )
+                    box.form?.requestSubmit();
+                }}
                 after={
                   !down && (
                     <ChildRequests

@@ -248,7 +248,7 @@ describe("Timeline", () => {
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.answerInComposer }),
     );
-    expect(onAnswerInComposer).toHaveBeenCalled();
+    expect(onAnswerInComposer).toHaveBeenCalledWith("q");
     // Capped at ask: the only mode to continue in, no picker.
     expect(row("plan:p")).toHaveTextContent("Go");
     expect(screen.queryByRole("button", { name: /^Continue in/ })).toBeNull();
