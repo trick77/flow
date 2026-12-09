@@ -119,13 +119,38 @@ func TestLogDrop_child(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !row(t, r, par).LogDropped || row(t, r, open).ArchivedAt == nil {
-		t.Fatalf("parent's archive: parent dropped %v, drops %v", row(t, r, par).LogDropped,
-			r.sb.api.SessionLogDrops())
+		t.Fatalf("parent's archive: parent dropped %v, open child archived %v, drops %v", row(t, r, par).LogDropped,
+			row(t, r, open).ArchivedAt != nil, r.sb.api.SessionLogDrops())
 	}
 	r.svc.Sweep(ctx, r.sb.api)
 	drops := r.sb.api.SessionLogDrops()
 	if !row(t, r, ended).LogDropped || !row(t, r, open).LogDropped || len(drops) != 3 || drops[0] != par {
 		t.Errorf("sweep after the parent's archive: drops %v", drops)
+	}
+}
+
+// With recaps on a parent archived with its final pass open still has its log: so do its children, through a sweep.
+// Once the pass closed, a sweep drops the parent's log and the next one its children's.
+func TestLogDrop_childRecapsOn(t *testing.T) {
+	r := newRig(t)
+	r.svc.Recaps = &fakeRecapper{}
+	ctx := t.Context()
+	par, child := newSession(t, r), newSession(t, r)
+	childOf(t, r, par, child)
+	if err := r.svc.Archive(ctx, par); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Sweep(ctx, r.sb.api)
+	if row(t, r, par).LogDropped || row(t, r, child).LogDropped || len(r.sb.api.SessionLogDrops()) != 0 {
+		t.Fatalf("pass open: drops %v", r.sb.api.SessionLogDrops())
+	}
+	if err := r.svc.Store.CloseRecap(ctx, par); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Sweep(ctx, r.sb.api)
+	r.svc.Sweep(ctx, r.sb.api)
+	if drops := r.sb.api.SessionLogDrops(); !row(t, r, child).LogDropped || !slices.Equal(drops, []string{par, child}) {
+		t.Errorf("pass closed: drops %v", drops)
 	}
 }
 

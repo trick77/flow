@@ -41,7 +41,9 @@ for 14 days, and named volumes outside a live session no container referenced an
 runs in the sandbox; systemd-tmpfiles ages `/tmp` and `/var/tmp` (7 and 14 days, from the image built with it and a
 sandbox rebuilt on that). What stays unbounded is the work of live sessions (worktrees, logs) and running containers. An archived session's
 log and attachments go once its final recap pass closed (an archive made without recaps closes it at once; one
-left open by an earlier run keeps its log until a recap pass closes it), up to 50 per sweep, retried at every sandbox start and
+left open by an earlier run keeps its log until a recap pass closes it); a session another one started (a plan check,
+an implementer) keeps its log, ended or not, until the starting session's log went, so a long-lived lead piles up its
+children's logs. Up to 50 per sweep, retried at every sandbox start and
 every 10 minutes while it is warm; a flowd too old for that keeps them until it is updated. Where that matters, give the pool a partition of its own with `POOL_PATH` (below), which caps it at the
 partition's size. Watch `/` with the host's usual disk monitoring.
 
