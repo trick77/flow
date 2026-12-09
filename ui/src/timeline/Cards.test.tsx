@@ -39,7 +39,10 @@ function item(over: Partial<FilesItem> = {}): FilesItem {
   };
 }
 
-function withDiff(ui: ReactNode, open: (repo: string) => void = () => {}) {
+function withDiff(
+  ui: ReactNode,
+  open: (repo: string, card: HTMLElement) => void = () => {},
+) {
   return render(<OpenDiff.Provider value={open}>{ui}</OpenDiff.Provider>);
 }
 
@@ -83,7 +86,7 @@ describe("FilesCard", () => {
     const head = screen.getByRole("button", { name: /3 files changed/ });
     expect(head).toHaveAttribute("title", en.timeline.filesShowDiff);
     fireEvent.click(head);
-    expect(open).toHaveBeenCalledExactlyOnceWith("dev/riptide");
+    expect(open).toHaveBeenCalledExactlyOnceWith("dev/riptide", head);
   });
 
   it("is no button without a diff panel", () => {

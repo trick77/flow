@@ -2704,6 +2704,40 @@ describe("App", () => {
     // dev/helpers' diff, the panel's own pick, is never read for it.
     expect(server.calls).toContain("/api/sessions/s-done/repos/r1/diff");
     expect(server.calls).not.toContain("/api/sessions/s-done/repos/r2/diff");
+
+    // Closed and opened again, the panel stays on the card's repository.
+    const toggle = screen.getByRole("button", { name: en.shell.togglePanel });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    const scenerRadio = () =>
+      within(
+        screen.getByRole("radiogroup", { name: en.panel.repository }),
+      ).getByRole("radio", { name: "scener" });
+    expect(
+      await screen.findByRole("radiogroup", { name: en.panel.repository }),
+    ).toBeInTheDocument();
+    expect(scenerRadio()).toHaveAttribute("aria-checked", "true");
+
+    // A repository the next read still lacks ends the wait: the panel
+    // shows its own pick, never "loading" for good.
+    fireEvent.click(toggle);
+    worktrees = [helpers, docs];
+    const reads = server.calls.filter(
+      (c) => c === "/api/sessions/s-done",
+    ).length;
+    fireEvent.click(screen.getByRole("button", { name: /3 files changed/ }));
+    await waitFor(() =>
+      expect(
+        server.calls.filter((c) => c === "/api/sessions/s-done").length,
+      ).toBeGreaterThan(reads),
+    );
+    await waitFor(() =>
+      expect(
+        within(
+          screen.getByRole("radiogroup", { name: en.panel.repository }),
+        ).getByRole("radio", { name: "helpers" }),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
   });
 
   it("shows the session's latest plan from the header, enabled once there is one", async () => {
