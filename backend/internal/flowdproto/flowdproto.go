@@ -2,8 +2,7 @@
 // client, over the Incus bridge to the sandbox's flowd on Port. API is the one interface both ends implement: the
 // HTTP client in Flow (flowd runtime area), flowd's core behind its HTTP server, and flowdfake for Flow's tests.
 // docs/architecture.md explains the rules; this file holds the wire names. The control stream (RouteControl,
-// ControlRequest and its data types): flowd raises requests from flowd.sock and serves them, Flow decides the child
-// kinds; only the gate kinds are not built.
+// ControlRequest and its data types): flowd raises requests from flowd.sock and serves them, Flow decides them.
 //
 // Authentication: every request carries "Authorization: Bearer <token>", the sandbox's token Flow generated and
 // pushed to /etc/flow/flowd.json through the Incus file API; it authenticates Flow to flowd, since anything on the
@@ -458,9 +457,7 @@ type CommandResult struct {
 	Steered bool `json:"steered,omitempty"`
 }
 
-// ControlKind is a request flowd raises for Flow to decide: the child-session tools and the gate queue. flowd raises
-// the child kinds and Flow decides them; the gate kinds are not built (nothing raises them, Flow answers
-// not_implemented).
+// ControlKind is a request flowd raises for Flow to decide: the child-session tools.
 type ControlKind string
 
 // ControlKind values.
@@ -471,15 +468,13 @@ const (
 	ControlChildList   ControlKind = "child.list"
 	ControlChildWait   ControlKind = "child.wait"
 	ControlChildEnd    ControlKind = "child.end"
-	ControlGateAcquire ControlKind = "gate.acquire"
-	ControlGateRelease ControlKind = "gate.release"
 )
 
 // ControlRequest is one item of the control stream. flowd keeps unanswered requests and sends
 // them again to every new control stream until replied to; Flow treats ID as an idempotency key.
 type ControlRequest struct {
 	ID string `json:"id"`
-	// Session is the calling session as flowd identified it (MCP token, gate shim's session directory). Flow checks
+	// Session is the calling session as flowd identified it (MCP token). Flow checks
 	// it belongs to this sandbox's project and applies the child-session rules itself.
 	Session string          `json:"session"`
 	Kind    ControlKind     `json:"kind"`
@@ -642,19 +637,6 @@ type ChildInfo struct {
 	Project string `json:"project,omitempty"` // the project's name
 	Task    string `json:"task,omitempty"`    // head of the message that started the current or last turn
 	Recap   string `json:"recap,omitempty"`
-}
-
-// GateAcquire is the data of gate.acquire, to be raised by the make shim (designed, not built); Flow replies once
-// the run may start, and sends gate.update commands to the session while it waits.
-type GateAcquire struct {
-	Repo string `json:"repo"`
-	Dir  string `json:"dir"`
-}
-
-// GateRelease is the data of gate.release.
-type GateRelease struct {
-	ExitCode   int   `json:"exitCode"`
-	DurationMs int64 `json:"durationMs"`
 }
 
 // JobKind is a long sandbox-wide task flowd runs as its own unit (layout.JobUnit), logging to layout.JobLog: it
