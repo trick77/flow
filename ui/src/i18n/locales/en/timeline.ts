@@ -354,6 +354,8 @@ export const timeline = {
     provider_error: "The model provider answered with an error.",
     mode_change_failed:
       "The mode could not be changed. The previous one stays.",
+    mode_unmapped:
+      "The agent switched to a permission mode Flow does not show and did not switch back. It may ask before every action.",
     model_change_failed: "The model could not be changed.",
     effort_change_failed:
       "The effort could not be changed. The previous one stays.",

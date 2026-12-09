@@ -2758,6 +2758,17 @@ describe("permission callback", () => {
     });
   });
 
+  it("a plan approved in plan (a cap of plan) keeps the agent planning", () => {
+    const r = req("ExitPlanMode", { plan: "# Plan" });
+    expect(
+      planResult(r, { requestId: "req_9", decision: "approved", mode: "plan" }),
+    ).toEqual({
+      behavior: "deny",
+      message:
+        "The owner approved the plan. This session stays in plan mode: do not implement it, end your turn.",
+    });
+  });
+
   it("[docs only] a plan without a plan field is read from the plan file the input names", () => {
     const dir = mkdtempSync(join(tmpdir(), "flow-sidecar-"));
     const file = join(dir, "plan.md");

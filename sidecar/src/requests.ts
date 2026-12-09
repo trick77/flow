@@ -273,15 +273,26 @@ export function questionResult(
   return { behavior: "allow", updatedInput: { ...req.input, answers } };
 }
 
+// PLAN_STAYS is what the agent hears when the plan is approved but the
+// session stays in plan (a cap of plan). Word for word planStays of the
+// OpenCode adapter (backend/internal/opencode).
+const PLAN_STAYS =
+  "The owner approved the plan. This session stays in plan mode: do not implement it, end your turn.";
+
 // planResult: approve = allow, with the mode the session continues in as a
 // session-scoped setMode update; reject = deny with the owner's feedback
-// (provisional: the SDK documents no approval path for ExitPlanMode).
+// (provisional: the SDK documents no approval path for ExitPlanMode). An
+// approval that keeps plan is denied with PLAN_STAYS: allowing ExitPlanMode
+// would tell the agent to implement.
 export function planResult(
   req: ToolRequest,
   reply: PlanReply,
 ): PermissionResult {
   if (reply.decision !== "approved") {
     return { behavior: "deny", message: reply.feedback || PLAN_REJECTED };
+  }
+  if (reply.mode === "plan") {
+    return { behavior: "deny", message: PLAN_STAYS };
   }
   const result: PermissionResult = {
     behavior: "allow",

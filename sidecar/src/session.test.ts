@@ -556,7 +556,7 @@ describe("stdio loop against a stand-in SDK", () => {
           subtype: "init",
           cwd: CWD,
           model: "claude-opus-5-5",
-          permissionMode: "default",
+          permissionMode: "auto",
           tools: [],
           mcp_servers: [],
           apiKeySource: "none",
@@ -1685,7 +1685,7 @@ describe("stdio loop against a stand-in SDK", () => {
           subtype: "init",
           cwd: CWD,
           model: "claude-opus-5-5",
-          permissionMode: "default",
+          permissionMode: "auto",
           tools: [],
           mcp_servers: [],
           apiKeySource: "none",
@@ -3234,6 +3234,176 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(sdk.calls[1].efforts).toEqual(["low"]);
   });
 
+  it("puts Flow's mode back once when the SDK reports one Flow has none for, then tells the owner", async () => {
+    const status = (permissionMode: string) => ({
+      ...base,
+      type: "system",
+      subtype: "status",
+      status: null,
+      permissionMode,
+    });
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(status("default"));
+        ctx.emit(result(u));
+        const v = await ctx.next();
+        ctx.emit(status("dontAsk"));
+        ctx.emit(status("default"));
+        ctx.emit(result(v));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ mode: "auto" });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
+    expect(
+      await h.until(
+        (d) =>
+          d.kind === "notice" &&
+          (d.data as { code: string }).code === "mode_unmapped",
+        "the drift notice",
+      ),
+    ).toMatchObject({
+      data: {
+        level: "warning",
+        params: { mode: "auto", sdkMode: "dontAsk" },
+      },
+    });
+    await h.kind("turn.ended");
+    await h.close();
+    // One re-assert, one notice: no loop.
+    expect(sdk.calls[0].modes).toEqual(["auto"]);
+    expect(
+      h.drafts.filter(
+        (d) =>
+          d.kind === "notice" &&
+          (d.data as { code: string }).code === "mode_unmapped",
+      ),
+    ).toHaveLength(1);
+    expect(h.drafts.filter((d) => d.kind === "session.settings")).toEqual([]);
+  });
+
+  it("tells the owner when the re-assert answers a mode Flow has none for", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit({
+          ...base,
+          type: "system",
+          subtype: "status",
+          status: null,
+          permissionMode: "default",
+        });
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const asked: string[] = [];
+    const query: QueryFn = (params) =>
+      Object.assign(sdk.query(params), {
+        setPermissionMode: async (mode: string) => {
+          asked.push(mode);
+          return { mode: "default" };
+        },
+      });
+    const h = harness(query);
+    h.start({ mode: "plan" });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    expect(
+      await h.until(
+        (d) =>
+          d.kind === "notice" &&
+          (d.data as { code: string }).code === "mode_unmapped",
+        "the drift notice",
+      ),
+    ).toMatchObject({ data: { params: { mode: "plan", sdkMode: "default" } } });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(asked).toEqual(["plan"]);
+  });
+
+  it("puts Flow's mode back when init reports one Flow has none for, again after the SDK reported a mode Flow has", async () => {
+    const status = (permissionMode: string) => ({
+      ...base,
+      type: "system",
+      subtype: "status",
+      status: null,
+      permissionMode,
+    });
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit({ ...init(), permissionMode: "default" });
+        ctx.emit(result(u));
+        const v = await ctx.next();
+        ctx.emit(status("acceptEdits"));
+        ctx.emit(status("dontAsk"));
+        ctx.emit(result(v));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ mode: "accept_edits" });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
+    await waitFor(
+      () => h.drafts.filter((d) => d.kind === "turn.ended").length >= 2,
+      "the second turn's end",
+    );
+    await waitFor(
+      () => sdk.calls[0].modes.length === 2,
+      "the second re-assert",
+    );
+    await h.close();
+    expect(sdk.calls[0].modes).toEqual(["acceptEdits", "acceptEdits"]);
+    expect(
+      h.drafts.filter(
+        (d) =>
+          d.kind === "notice" &&
+          (d.data as { code: string }).code === "mode_unmapped",
+      ),
+    ).toEqual([]);
+  });
+
+  it("puts Flow's mode back when a mode change answers one Flow has none for", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.emit(result(await ctx.next()));
+        await ctx.next();
+      },
+    ]);
+    const asked: string[] = [];
+    const query: QueryFn = (params) =>
+      Object.assign(sdk.query(params), {
+        setPermissionMode: async (mode: string) => {
+          asked.push(mode);
+          return { mode: "default" };
+        },
+      });
+    const h = harness(query);
+    h.start({ mode: "auto" });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    await h.kind("turn.ended");
+    h.send("settings.set", { mode: "accept_edits" });
+    expect(
+      await h.until(
+        (d) =>
+          d.kind === "notice" &&
+          (d.data as { code: string }).code === "mode_unmapped",
+        "the drift notice",
+      ),
+    ).toMatchObject({
+      data: { params: { mode: "accept_edits", sdkMode: "default" } },
+    });
+    await h.close();
+    // The change, then one re-assert.
+    expect(asked).toEqual(["acceptEdits", "acceptEdits"]);
+  });
+
   it("settings: a call refused after its query was replaced puts nothing back", async () => {
     const exits = async (ctx: Ctx) => {
       ctx.emit(result(await ctx.next()));
@@ -3777,7 +3947,7 @@ function init() {
     subtype: "init",
     cwd: CWD,
     model: "claude-opus-5-5",
-    permissionMode: "default",
+    permissionMode: "auto",
     tools: [],
     mcp_servers: [],
     apiKeySource: "none",
