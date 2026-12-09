@@ -1418,8 +1418,9 @@ whole afterwards, under the same per-session lock as the archive. It refuses wit
 nothing, while the host unit runs or the claim of the spec's session directory still names the session (the archive
 is not finished: retry it first); a log directory that is not there answers `not_found`, which counts as done; a
 removal that fails is an error. The server calls it once nothing reads the log any more: the archive's cleanup is done
-(`cleanup_pending` 0) and the final recap pass is closed (`recap_closed` 1; a child has no recap, so its archive sets
-it at once, and its pass counts as closed whatever the column says), nothing else; done or `not_found` sets
+(`cleanup_pending` 0) and the final recap pass is closed (`recap_closed` 1), nothing else. A child has no recap, but
+the owner reads it from its parent (a plan check, an implementer's turn) long after `end_session`: its log goes only
+once its parent's `log_dropped` is set, whatever its own recap columns say; the parent's archive takes its children along, the next sweep drops their logs. Done or `not_found` sets
 the row's `log_dropped`. An archive made with recaps off (no helper model) closes its pass itself, so its log is due
 at once and a later switch to recaps finds nothing open; a row an earlier run left open keeps its log until a recap
 pass closes it, also while recaps are off: one start without the helper model must not delete logs a final pass still

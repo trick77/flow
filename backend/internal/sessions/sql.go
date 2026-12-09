@@ -712,12 +712,13 @@ func (s SQL) CleanupAgain(ctx context.Context, id string) error {
 	return affected(res, err, "archived session "+id)
 }
 
-// LogsDue implements Store, longest archived first. A live session is never due: its log is the session. A child's
-// final recap pass counts as closed whatever its row says: RecapDue never lists it, so nothing would close it.
+// LogsDue implements Store, longest archived first. A live session is never due: its log is the session. A child is
+// due once its parent's log was dropped (logDue), whatever its own recap columns say: RecapDue never lists it.
 func (s SQL) LogsDue(ctx context.Context, limit int) ([]Session, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
 		WHERE archived_at IS NOT NULL AND cleanup_pending = 0 AND log_dropped = 0
-			AND (recap_closed = 1 OR parent_id IS NOT NULL)
+			AND (parent_id IS NULL AND recap_closed = 1
+				OR EXISTS (SELECT 1 FROM sessions p WHERE p.id = sessions.parent_id AND p.log_dropped = 1))
 		ORDER BY archived_at, id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err

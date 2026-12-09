@@ -335,9 +335,9 @@ func TestReview_archivesFinished(t *testing.T) {
 					t.Error("archived by a create that did not succeed")
 				}
 				next := reviewer(t, r, "c5", lead)
-				if _, err := r.sb.api.Session(ctx, old.ID); row(t, r, old.ID).ArchivedAt == nil ||
-					!errors.Is(err, flowdproto.ErrNotFound) {
-					t.Errorf("the finished reviewer stays or its host does: %v", err)
+				if st, err := r.sb.api.Session(ctx, old.ID); row(t, r, old.ID).ArchivedAt == nil || err != nil ||
+					st.Unit != flowdproto.UnitInactive {
+					t.Errorf("the finished reviewer stays, its host runs or its log went: %v, %v", st.Unit, err)
 				}
 				if row(t, r, next.ID).ArchivedAt != nil || row(t, r, w.ID).ArchivedAt != nil {
 					t.Error("the new reviewer or the implementer went")
@@ -632,8 +632,8 @@ func TestReview_stuckArchived(t *testing.T) {
 	if n, q := len(reportsIn(t, r, lead.ID)), queuedIn(t, r, lead.ID); n != 0 || q != 0 {
 		t.Errorf("%d reports, %d queued", n, q)
 	}
-	if _, err := r.sb.api.Session(t.Context(), rev.ID); !errors.Is(err, flowdproto.ErrNotFound) {
-		t.Errorf("its host stays: %v", err)
+	if st, err := r.sb.api.Session(t.Context(), rev.ID); err != nil || st.Unit != flowdproto.UnitInactive {
+		t.Errorf("its host runs or its log went: %v, %v", st.Unit, err)
 	}
 }
 
@@ -715,9 +715,9 @@ func TestReview_waitingForOwner(t *testing.T) {
 			settle(t, r, impl.ID, status)
 			settle(t, r, old.ID, status)
 			next := worker(t, r, "c3", lead)
-			if _, err := r.sb.api.Session(t.Context(), old.ID); row(t, r, old.ID).ArchivedAt == nil ||
-				!errors.Is(err, flowdproto.ErrNotFound) {
-				t.Errorf("the waiting reviewer stays or its host does: %v", err)
+			if st, err := r.sb.api.Session(t.Context(), old.ID); row(t, r, old.ID).ArchivedAt == nil || err != nil ||
+				st.Unit != flowdproto.UnitInactive {
+				t.Errorf("the waiting reviewer stays, its host runs or its log went: %v, %v", st.Unit, err)
 			}
 			if row(t, r, impl.ID).ArchivedAt != nil || row(t, r, next.ID).ArchivedAt != nil {
 				t.Error("the waiting implementer or the new one went")
