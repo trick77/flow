@@ -762,6 +762,91 @@ func TestReport_waitAllHolds(t *testing.T) {
 	}
 }
 
+// dequeuedIn is the message ids the parent's log dequeued as removed, by their command.
+func dequeuedIn(t *testing.T, r *rig, par string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, e := range logOf(t, r, par) {
+		var d event.MessageDequeued
+		if e.Kind == event.KindMessageDequeued && json.Unmarshal(e.Data, &d) == nil &&
+			d.Reason == event.DequeueReasonRemoved {
+			out[d.MessageID] = e.Cmd
+		}
+	}
+	return out
+}
+
+// busyParent opens a turn in par that waits for the owner, so a report queues behind it.
+func busyParent(t *testing.T, r *rig, par string) {
+	t.Helper()
+	r.sb.api.Script = holdScript(t)
+	say(t, r, par, "hold on", event.MessageOriginUser)
+	eventually(t, "the parent's turn waits for the owner", func() bool {
+		for _, e := range logOf(t, r, par) {
+			if e.Kind == event.KindQuestionAsked {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// A report queued behind the parent's open turn (no wait ran when it was decided) is withdrawn once a wait told the
+// parent that state: it would start a turn about it again. Another session's queued report stays.
+func TestReport_waitWithdrawsTheQueuedReport(t *testing.T) {
+	r, par := reportRig(t, "c1", "c2")
+	busyParent(t, r, par)
+	move(t, r, "c1", "done", 3, "ok")
+	move(t, r, "c2", "done", 4, "ok too")
+	eventually(t, "both reports queued", func() bool { return queuedIn(t, r, par) >= 2 })
+	if got := infos(t, ask(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{
+		Sessions: []string{"c1"}, TimeoutSeconds: 30})); got[0].Status != event.SessionStatusDone {
+		t.Fatalf("wait %v", statuses(got))
+	}
+	noHolds(t, r)
+	var gone map[string]string
+	eventually(t, "c1's report never left the queue", func() bool {
+		gone = dequeuedIn(t, r, par)
+		return len(gone) >= 1
+	})
+	if len(gone) != 1 || gone["report-c1-3"] != "withdraw-w1" {
+		t.Errorf("dequeued %v", gone)
+	}
+	// The owner answers, the turn ends: only c2's report is delivered.
+	release(t, r, par, "hold on")
+	if got := waitReports(t, r, par, 1); len(got) != 1 || got[0].Session != "c2" {
+		t.Errorf("delivered %+v", got)
+	}
+}
+
+// A wait whose answer never reached the parent withdraws nothing: the queued report is all it has.
+func TestReport_waitNotDeliveredKeepsTheQueuedReport(t *testing.T) {
+	r, par := reportRig(t, "c1")
+	busyParent(t, r, par)
+	move(t, r, "c1", "done", 3, "ok")
+	eventually(t, "the report queued", func() bool { return queuedIn(t, r, par) >= 1 })
+	raw, _ := json.Marshal(flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 30})
+	api := refusedReply{Fake: r.sb.api, replied: make(chan struct{}, 1)}
+	r.svc.dispatch(t.Context(), api, flowdproto.ControlRequest{ID: "w1", Session: par,
+		Kind: flowdproto.ControlChildWait, Data: raw})
+	waittest.Recv(t, "the wait's answer", api.replied)
+	noHolds(t, r) // the hold goes only after the refused answer's after(false), which would withdraw
+	if gone := dequeuedIn(t, r, par); len(gone) != 0 {
+		t.Errorf("dequeued %v", gone)
+	}
+}
+
+// refusedReply is notPending that tells on replied when it refused a reply.
+type refusedReply struct {
+	*flowdfake.Fake
+	replied chan struct{}
+}
+
+func (f refusedReply) ReplyControl(context.Context, flowdproto.ControlReply) error {
+	f.replied <- struct{}{}
+	return flowdproto.ErrNotPending
+}
+
 // notPending refuses every control reply: the caller left.
 type notPending struct{ *flowdfake.Fake }
 

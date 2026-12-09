@@ -933,6 +933,15 @@ export interface ChildReport {
   peer?: boolean;
 }
 
+/**
+ * To a parent's host: a delivered wait_for_sessions answer told it these sessions' state, so every
+ * report of theirs still queued is dropped (message.dequeued, removed), a peer reply excepted. None
+ * queued: nothing happens.
+ */
+export interface ReportWithdraw {
+  sessions: string[];
+}
+
 export interface ReportSent {
   parentSession: string;
   outcome: ReportOutcome;
@@ -982,6 +991,7 @@ export interface CommandPayloads {
   "child.start": ChildStart;
   "child.report": ChildReport;
   "report.sent": ReportSent;
+  "report.withdraw": ReportWithdraw;
   "worktree.add": WorktreeAdd;
   "pull_requests.set": PullRequestsSet;
   "shell.run": ShellRun;
@@ -1011,6 +1021,7 @@ export const COMMAND_KINDS: readonly CommandKind[] = [
   "child.start",
   "child.report",
   "report.sent",
+  "report.withdraw",
   "worktree.add",
   "pull_requests.set",
   "shell.run",

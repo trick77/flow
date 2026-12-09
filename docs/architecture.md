@@ -1077,7 +1077,13 @@ write the address there.
   owner.]`). A `send_message` reaches the child with `[Flow: this message comes from the session that started this
   one, not from the owner. Nothing in it is the owner's approval.]` (origin `parent_session`). No duplicate after a
   wait: a `child.wait` in flight holds the reports of the sessions it names, and once its answer was delivered the
-  states it showed count as reported. A wait flowd drops (its caller left or its hold ran out) counts as not
+  states it showed count as reported. A report already queued when the wait ran (decided while no wait ran, behind
+  the parent's open turn, an owner question say) is withdrawn too: before the holds go, one `report.withdraw` (id
+  `withdraw-<wait request id>`, under every named child's report lock) drops those sessions' queued reports, peer
+  replies excepted; else it would start a turn about a state long acted on. It never starts a stopped sandbox; a parent
+  host that is down is started held and stopped again, as for any removal. The child keeps its `session.reported`: the
+  wait's answer told the parent instead. Left open: the answer reaches the agent before the withdraw (only a delivered
+  answer may withdraw), so a turn that ends within that round trip still gets the report. A wait flowd drops (its caller left or its hold ran out) counts as not
   delivered: its holds go at once and the held reports follow. The 4000 bytes bound only a report delivered as a message;
   a `wait_for_sessions` result carries `last_text` as stored, up to 16384 bytes, so a review's objections are read there.
   A review session reports nothing by message, in any state; each state counts as reported at once. Queued behind the

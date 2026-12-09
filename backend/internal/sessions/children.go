@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"slices"
@@ -255,7 +256,7 @@ func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out
 		if err := decodeData(r.Data, &in); err != nil {
 			return nil, nil, err
 		}
-		return s.childWait(ctx, caller, in)
+		return s.childWait(ctx, r.ID, caller, in)
 	}
 	out, err = s.controlChild(ctx, caller, r)
 	return out, nil, err
@@ -1361,7 +1362,7 @@ func lossText(id string, c apitypes.ArchiveCheck) string {
 // after, returned with an answer, must be called once the answer was sent: delivered, the parent has seen every
 // session ready in it, so each is marked reported up to the status it was answered with; then the holds go and the
 // reports run. On an error the holds are gone already.
-func (s *Service) childWait(ctx context.Context, caller Session, in flowdproto.ChildWait) (
+func (s *Service) childWait(ctx context.Context, reqID string, caller Session, in flowdproto.ChildWait) (
 	[]flowdproto.ChildInfo, func(delivered bool), error) {
 	if len(in.Sessions) == 0 {
 		return nil, nil, refuse("name at least one session")
@@ -1383,8 +1384,33 @@ func (s *Service) childWait(ctx context.Context, caller Session, in flowdproto.C
 		if !delivered {
 			seen = nil
 		}
+		// Before the holds go: a newer report waits behind them and is never withdrawn.
+		if len(seen) > 0 {
+			s.withdrawReports(ctx, reqID, caller.ID, slices.Sorted(maps.Keys(seen)))
+		}
 		s.releaseReports(ctx, in.Sessions, seen)
 	}, nil
+}
+
+// withdrawReports drops from parent's queue the reports of children still waiting there (decided while no wait ran,
+// behind an open turn, an owner question say): the wait reqID answered told their state. One command for all, under
+// every child's report lock (sorted, as report takes one: no lock cycle), so a report being sent right now is queued
+// first and none is sent before the withdraw. Sent as CommandIfRunning: a stopped sandbox is not started; a host that
+// is down is started held and stopped again, as for any removal, so the queue does not drain first. A failure is
+// logged; the reports then arrive late.
+//
+// Not closed: the answer reaches the agent first (only a delivered one may withdraw), so a turn that ends within that
+// round trip still delivers the queued report.
+func (s *Service) withdrawReports(ctx context.Context, reqID, parent string, children []string) {
+	for _, id := range children {
+		defer s.Lock("report-" + id)()
+	}
+	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reportSendTimeout)
+	defer cancel()
+	if _, _, err := s.CommandIfRunning(sendCtx, parent, "withdraw-"+reqID, event.CmdReportWithdraw,
+		event.ReportWithdraw{Sessions: children}); err != nil {
+		s.Log.Warn("withdrawing queued reports", "parent", parent, "sessions", children, "err", err)
+	}
 }
 
 // holdReports counts a hold on each named session's report (waitHolds); releaseReports ends it.
