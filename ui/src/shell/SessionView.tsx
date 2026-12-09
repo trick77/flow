@@ -73,6 +73,7 @@ import {
   type Folded,
   type UserItem,
 } from "../timeline/fold";
+import { OpenDiff } from "../timeline/OpenDiff";
 import { OpenSession } from "../timeline/SessionLink";
 import { ChildRequests } from "./ChildRequests";
 import { Header, type RepoEntry } from "./Header";
@@ -976,6 +977,8 @@ function MainView({
   const panelOpen = panelView === "diff";
   const planOpen = panelView === "plan";
   const [diffRepo, setDiffRepo] = useState<string | undefined>();
+  // pendingRepo: a files card's repository the worktrees do not list yet.
+  const [pendingRepo, setPendingRepo] = useState<string | undefined>();
   const [rev, setRev] = useState(0);
   const refresh = useCallback(() => setRev((r) => r + 1), []);
   const turnOpen = folded.turnOpen;
@@ -1005,18 +1008,70 @@ function MainView({
   // back to the shown view's toggle when the panel closes.
   const panelToggle = useRef<HTMLButtonElement>(null);
   const planToggle = useRef<HTMLButtonElement>(null);
+  // opener: the files card that opened the panel gets the focus back.
+  const opener = useRef<HTMLElement | null>(null);
   const togglePanel = () => {
+    opener.current = null;
+    setPendingRepo(undefined);
     if (!panelOpen) refresh();
     setView(panelOpen ? null : "diff");
   };
-  const togglePlan = () => setView(planOpen || !plan ? null : "plan");
-  const openRepo = (repoId: string) => {
+  const togglePlan = () => {
+    opener.current = null;
+    setView(planOpen || !plan ? null : "plan");
+  };
+  const pickRepo = (repoId: string) => {
+    setPendingRepo(undefined);
     setDiffRepo(repoId);
+  };
+  const openRepo = (repoId: string) => {
+    opener.current = null;
+    pickRepo(repoId);
     if (!panelOpen) refresh();
     setView("diff");
   };
+  // A files card names its repository. One the worktrees do not list yet
+  // (added this turn, read before it) waits for the next read, which the
+  // refresh asks for; the panel's own pick never stands in for it. A files
+  // card's repository is always one of the session's worktrees.
+  const openDiff = (repo: string) => {
+    const w = detail.worktrees?.find((w) => w.repo === repo);
+    if (w) {
+      openRepo(w.repoId);
+    } else {
+      setPendingRepo(repo);
+      refresh();
+      setView("diff");
+    }
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+  };
+  const openDiffNow = useRef(openDiff);
+  useEffect(() => {
+    openDiffNow.current = openDiff;
+  });
+  // Stable: a new value would re-render every files card on each render.
+  const openDiffStable = useCallback(
+    (repo: string) => openDiffNow.current(repo),
+    [],
+  );
+  const pendingId =
+    pendingRepo === undefined
+      ? undefined
+      : detail.worktrees?.find((w) => w.repo === pendingRepo)?.repoId;
+  // Until the card's repository is read, the panel loads.
+  const waiting = pendingRepo !== undefined && pendingId === undefined;
   const closePanel = () => {
     setView(null);
+    setPendingRepo(undefined);
+    const back = opener.current;
+    opener.current = null;
+    if (back?.isConnected) {
+      back.focus();
+      return;
+    }
     (planOpen && !compact ? planToggle : panelToggle).current?.focus();
   };
   const repos: RepoEntry[] = detail.worktrees
@@ -1139,85 +1194,87 @@ function MainView({
                 step={sandbox}
               />
             )}
-            <Timeline
-              sessionId={session.id}
-              folded={shown}
-              working={status === "working" || sentView.working}
-              provider={session.provider}
-              turnOpen={liveTurnOpen}
-              turnOrigin={liveTurnOrigin}
-              sandboxWarm={warm}
-              modes={catalog?.modes}
-              modeCap={session.modeCap}
-              mode={session.mode}
-              role={session.role}
-              onAnswerInComposer={() => composerInput.current?.focus()}
-              after={
-                !down && (
-                  <ChildRequests
-                    sessions={started}
-                    catalog={catalog}
-                    EventSource={EventSource}
-                  />
-                )
-              }
-              dock={
-                <>
-                  {schedule && (
-                    <div className="dock-in">
-                      <ScheduleBar items={schedule} />
-                    </div>
-                  )}
-                  <Composer
-                    sessionId={session.id}
-                    provider={session.provider}
-                    role={session.role}
-                    composition={session.composition}
-                    model={session.model}
-                    effort={session.effort}
-                    mode={session.mode}
-                    modeCap={session.modeCap}
-                    catalog={catalog}
-                    queue={folded.queue}
-                    toolSince={oldestCommandStart(folded.runningTools)}
-                    questionId={folded.pendingQuestion?.request.requestId}
-                    waiting={
-                      status === "approval" ||
-                      status === "question" ||
-                      status === "plan"
-                    }
-                    inputRef={composerInput}
-                    onUpdated={onUpdated}
-                    onSend={send}
-                    failedSend={
-                      failedSend?.failed && {
-                        messageId: failedSend.messageId,
-                        text: failedSend.text,
-                        error: failedSend.failed,
+            <OpenDiff.Provider value={openDiffStable}>
+              <Timeline
+                sessionId={session.id}
+                folded={shown}
+                working={status === "working" || sentView.working}
+                provider={session.provider}
+                turnOpen={liveTurnOpen}
+                turnOrigin={liveTurnOrigin}
+                sandboxWarm={warm}
+                modes={catalog?.modes}
+                modeCap={session.modeCap}
+                mode={session.mode}
+                role={session.role}
+                onAnswerInComposer={() => composerInput.current?.focus()}
+                after={
+                  !down && (
+                    <ChildRequests
+                      sessions={started}
+                      catalog={catalog}
+                      EventSource={EventSource}
+                    />
+                  )
+                }
+                dock={
+                  <>
+                    {schedule && (
+                      <div className="dock-in">
+                        <ScheduleBar items={schedule} />
+                      </div>
+                    )}
+                    <Composer
+                      sessionId={session.id}
+                      provider={session.provider}
+                      role={session.role}
+                      composition={session.composition}
+                      model={session.model}
+                      effort={session.effort}
+                      mode={session.mode}
+                      modeCap={session.modeCap}
+                      catalog={catalog}
+                      queue={folded.queue}
+                      toolSince={oldestCommandStart(folded.runningTools)}
+                      questionId={folded.pendingQuestion?.request.requestId}
+                      waiting={
+                        status === "approval" ||
+                        status === "question" ||
+                        status === "plan"
                       }
-                    }
-                    initialDraft={draft}
-                    onDraftTaken={onDraftTaken}
-                    firstPending={firstPending}
-                    onFailedTaken={(id) => takeFailed(session.id, id)}
-                    running={running}
-                    background={!down && folded.lateWork}
-                    shellRunning={shown.shellRunning}
-                    context={folded.context}
-                    compactions={folded.compactions}
-                    compactedNow={folded.compactedNow}
-                    backgroundTasks={backgroundTasks}
-                    runningChildren={runningChildren}
-                    turnOpen={liveTurnOpen}
-                    turnOrigin={liveTurnOrigin}
-                    usageTurn={{
-                      open: folded.turnOpen,
-                      startedAt: folded.turnStartedAt,
-                    }}
-                  />
-                </>
-              }
-            />
+                      inputRef={composerInput}
+                      onUpdated={onUpdated}
+                      onSend={send}
+                      failedSend={
+                        failedSend?.failed && {
+                          messageId: failedSend.messageId,
+                          text: failedSend.text,
+                          error: failedSend.failed,
+                        }
+                      }
+                      initialDraft={draft}
+                      onDraftTaken={onDraftTaken}
+                      firstPending={firstPending}
+                      onFailedTaken={(id) => takeFailed(session.id, id)}
+                      running={running}
+                      background={!down && folded.lateWork}
+                      shellRunning={shown.shellRunning}
+                      context={folded.context}
+                      compactions={folded.compactions}
+                      compactedNow={folded.compactedNow}
+                      backgroundTasks={backgroundTasks}
+                      runningChildren={runningChildren}
+                      turnOpen={liveTurnOpen}
+                      turnOrigin={liveTurnOrigin}
+                      usageTurn={{
+                        open: folded.turnOpen,
+                        startedAt: folded.turnStartedAt,
+                      }}
+                    />
+                  </>
+                }
+              />
+            </OpenDiff.Provider>
             <TerminalDrawer
               tab={tab}
               open={terminalOpen}
@@ -1240,10 +1297,10 @@ function MainView({
             sessionId={session.id}
             branch={session.branch}
             noRepos={session.repos.length === 0}
-            worktrees={detail.worktrees}
+            worktrees={waiting ? undefined : detail.worktrees}
             worktreesError={detail.worktrees ? undefined : detail.error}
-            repoId={diffRepo}
-            onRepo={setDiffRepo}
+            repoId={pendingId ?? diffRepo}
+            onRepo={pickRepo}
             rev={rev}
             onRefresh={refresh}
             onClose={closePanel}

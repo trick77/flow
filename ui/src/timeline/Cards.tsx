@@ -1,10 +1,9 @@
 import type { TFunction } from "i18next";
-import { useState } from "react";
+import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 
 import { modeKeys } from "../composer/modes";
 import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
-import { Roll } from "../Roll";
 import { Icon } from "../shell/Icon";
 import { Lines, RunningClock, ToolTarget, useToolVerb } from "./Activity";
 import { AttachmentThumbs } from "./Attachments";
@@ -21,6 +20,7 @@ import type {
   UserItem,
 } from "./fold";
 import { Markdown } from "./Markdown";
+import { OpenDiff } from "./OpenDiff";
 import { SessionLink } from "./SessionLink";
 import { WorkingDots } from "./WorkingDots";
 
@@ -194,67 +194,43 @@ export function TodoList({ item }: { item: TodoListItem }) {
 
 export function FilesCard({ item }: { item: FilesItem }) {
   const { t } = useTranslation("timeline");
-  const [open, setOpen] = useState(false);
+  const openDiff = useContext(OpenDiff);
   // The event's totals cover the files its list leaves out; without them the
   // list is the whole turn.
   const added = item.added ?? item.files.reduce((n, f) => n + f.added, 0);
   const removed = item.removed ?? item.files.reduce((n, f) => n + f.removed, 0);
   const count = item.totalFiles ?? item.files.length;
-  const more =
-    item.totalFiles !== undefined ? item.totalFiles - item.files.length : 0;
+  const head = (
+    <>
+      <span className="card-title">
+        {t("filesChanged", { count, n: formatNumber(count) })}
+      </span>
+      <span className="card-sub mono">{item.repo}</span>
+      {(added !== 0 || removed !== 0) && (
+        <span className="counts">
+          <Lines added={added} removed={removed} always />
+        </span>
+      )}
+    </>
+  );
+  // The diffs are the review panel's: the card opens it on its repository.
   return (
     <div className="card">
       <div className="card-h">
-        <button
-          className="files-toggle grow"
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <span className="chev" />
-          <span className="card-title">
-            {t("filesChanged", { count, n: formatNumber(count) })}
-          </span>
-          <span className="card-sub mono">{item.repo}</span>
-          {(added !== 0 || removed !== 0) && (
-            <span className="counts">
-              <Lines added={added} removed={removed} always />
-            </span>
-          )}
-        </button>
-      </div>
-      <Roll open={open}>
-        {() => (
-          <ul className="flist">
-            {item.files.map((f) => (
-              <li key={f.path}>
-                <span className="path">
-                  <bdi>{f.path}</bdi>
-                </span>
-                {f.change !== "modified" && (
-                  <span className="tag">
-                    {f.change === "added"
-                      ? t("fileChange.added")
-                      : f.change === "deleted"
-                        ? t("fileChange.deleted")
-                        : t("fileChange.renamed")}
-                  </span>
-                )}
-                {(f.added !== 0 || f.removed !== 0) && (
-                  <span className="counts">
-                    <Lines added={f.added} removed={f.removed} always />
-                  </span>
-                )}
-              </li>
-            ))}
-            {more > 0 && (
-              <li className="card-sub">
-                {t("filesMore", { count: more, n: formatNumber(more) })}
-              </li>
-            )}
-          </ul>
+        {openDiff ? (
+          <button
+            className="files-open grow"
+            type="button"
+            title={t("filesShowDiff")}
+            onClick={() => openDiff(item.repo)}
+          >
+            {head}
+            <Icon name="panelRight" className="files-ic" />
+          </button>
+        ) : (
+          <div className="files-open grow">{head}</div>
         )}
-      </Roll>
+      </div>
     </div>
   );
 }

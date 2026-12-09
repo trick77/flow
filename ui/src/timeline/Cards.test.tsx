@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 
 import type { FileChange } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
@@ -16,6 +17,7 @@ import type {
   FilesItem,
   UserItem,
 } from "./fold";
+import { OpenDiff } from "./OpenDiff";
 import { MainSession } from "./SessionLink";
 
 const en = resources.en;
@@ -37,24 +39,19 @@ function item(over: Partial<FilesItem> = {}): FilesItem {
   };
 }
 
-function open(head: HTMLElement): HTMLElement {
-  fireEvent.click(head);
-  return document.querySelector(".flist") as HTMLElement;
+function withDiff(ui: ReactNode, open: (repo: string) => void = () => {}) {
+  return render(<OpenDiff.Provider value={open}>{ui}</OpenDiff.Provider>);
 }
 
 describe("FilesCard", () => {
   it("counts the list when the event has no totals", () => {
-    render(<FilesCard item={item()} />);
+    withDiff(<FilesCard item={item()} />);
     const head = screen.getByRole("button", { name: /3 files changed/ });
     expect(head).toHaveTextContent("+6 −3");
-    const list = open(head);
-    const entries = within(list).getAllByRole("listitem");
-    expect(entries).toHaveLength(3);
-    expect(entries[2]).toHaveTextContent("c.go+2 −1");
   });
 
-  it("shows the turn's totals and how many files the list leaves out", () => {
-    render(
+  it("shows the turn's totals over the files the list leaves out", () => {
+    withDiff(
       <FilesCard
         item={item({ totalFiles: 5_000, added: 90_000, removed: 1_234 })}
       />,
@@ -65,22 +62,6 @@ describe("FilesCard", () => {
     expect(head).toHaveTextContent(
       `+${formatNumber(90_000)} −${formatNumber(1_234)}`,
     );
-    const list = open(head);
-    const entries = within(list).getAllByRole("listitem");
-    expect(entries).toHaveLength(4);
-    const more = entries[3];
-    expect(more).toHaveClass("card-sub");
-    expect(more).toHaveTextContent(`and ${formatNumber(5_000 - 3)} more files`);
-    expect(more.querySelector(".counts")).toBeNull();
-  });
-
-  it("shows no extra line for totals over a complete list", () => {
-    render(<FilesCard item={item({ added: 10, removed: 5 })} />);
-    const head = screen.getByRole("button", { name: /3 files changed/ });
-    expect(head).toHaveTextContent("+10 −5");
-    const list = open(head);
-    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
-    expect(list).not.toHaveTextContent(/more file/);
   });
 
   it("shows no counts for files without lines", () => {
@@ -90,25 +71,26 @@ describe("FilesCard", () => {
       added: 0,
       removed: 0,
     };
-    const { unmount } = render(
-      <FilesCard item={item({ files: [png, file("b.go")] })} />,
-    );
-    let head = screen.getByRole("button", { name: /2 files changed/ });
-    expect(head).toHaveTextContent("+2 −1");
-    let entries = within(open(head)).getAllByRole("listitem");
-    expect(entries[0]).toHaveTextContent(".shots/a.png");
-    expect(entries[0]).not.toHaveTextContent(/\+0|−0/);
-    expect(entries[0].querySelector(".counts")).toBeNull();
-    expect(entries[1]).toHaveTextContent("b.go+2 −1");
-    unmount();
-
-    render(<FilesCard item={item({ files: [png] })} />);
-    head = screen.getByRole("button", { name: /1 file changed/ });
+    withDiff(<FilesCard item={item({ files: [png] })} />);
+    const head = screen.getByRole("button", { name: /1 file changed/ });
     expect(head).not.toHaveTextContent(/\+0|−0/);
     expect(head.querySelector(".counts")).toBeNull();
-    entries = within(open(head)).getAllByRole("listitem");
-    expect(entries[0]).not.toHaveTextContent(/\+0|−0/);
-    expect(entries[0].querySelector(".counts")).toBeNull();
+  });
+
+  it("opens the diff panel on its repository", () => {
+    const open = vi.fn();
+    withDiff(<FilesCard item={item()} />, open);
+    const head = screen.getByRole("button", { name: /3 files changed/ });
+    expect(head).toHaveAttribute("title", en.timeline.filesShowDiff);
+    fireEvent.click(head);
+    expect(open).toHaveBeenCalledExactlyOnceWith("dev/riptide");
+  });
+
+  it("is no button without a diff panel", () => {
+    render(<FilesCard item={item()} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText("3 files changed")).toBeInTheDocument();
+    expect(document.querySelector(".card")).toHaveTextContent("+6 −3");
   });
 });
 

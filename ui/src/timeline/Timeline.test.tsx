@@ -292,13 +292,9 @@ describe("Timeline", () => {
       "Allowed once make check",
     );
     expect(screen.getByRole("table")).toHaveTextContent("1'284 passed");
-    const files = screen.getByRole("button", { name: /3 files changed/ });
+    const files = screen.getByText("3 files changed").closest(".card");
     expect(files).toHaveTextContent("+31 −7");
     expect(screen.queryByText("ui/src/chat/SidebarResizer.tsx")).toBeNull();
-    fireEvent.click(files);
-    const list = document.querySelector(".flist") as HTMLElement;
-    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
-    expect(within(list).getByText(en.timeline.fileChange.added)).toBeVisible();
     // Finished when opened: the live region says nothing.
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
     expect(document.querySelector(".working")).toBeNull();
