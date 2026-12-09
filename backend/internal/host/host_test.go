@@ -367,9 +367,8 @@ func TestOtherCommandsAndDrafts(t *testing.T) {
 	f := newFake()
 	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
 	for i, c := range []event.Command{
-		cmd(t, "g1", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateQueued, Position: 2}),
-		cmd(t, "g2", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateStarted}),
-		cmd(t, "g3", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateFinished}),
+		cmd(t, "g1", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateQueued, ToolID: "t1", Position: 2}),
+		cmd(t, "g2", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateStarted, ToolID: "t1"}),
 		cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: "m"}),
 		cmd(t, "w1", event.CmdWorktreeAdd, event.WorktreeAdd{Repo: "a/b", Branch: "x", Path: "/p", BaseRef: "origin/main"}),
 		cmd(t, "p1", event.CmdPullRequestsSet, event.PullRequestsSet{Items: []event.PullRequestItem{}}),
@@ -473,39 +472,6 @@ func TestSubscribe_snapshotLeavesOutSubagentBlocks(t *testing.T) {
 	}
 	if len(snap.Blocks) != 1 || snap.Blocks[0] != (event.OpenBlock{BlockID: "b", Text: "Hel"}) {
 		t.Errorf("snapshot %+v", snap.Blocks)
-	}
-}
-
-// Status after check runs follows docs/events.md: a run finished while the turn waited in the queue puts it back to
-// working, and a turn whose last run failed ends failed although the turn itself completed.
-func TestGate_statusFollowsTheDocs(t *testing.T) {
-	f := newFake()
-	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
-	_, _ = r.h.Command(send(t, "m1", "hi"))
-	<-f.got
-	for _, c := range []event.Command{
-		cmd(t, "g1", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateQueued, Position: 1}),
-		cmd(t, "g2", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateFinished, ExitCode: 2}),
-	} {
-		if _, err := r.h.Command(c); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if st := r.h.Hello(0).Status; st != event.SessionStatusWorking {
-		t.Errorf("status after a withdrawn wait %s, want working", st)
-	}
-	f.out <- event.EventDraft{Kind: event.KindTurnEnded, Data: []byte(`{"outcome":"completed","durationMs":1}`)}
-	r.waitKind(event.KindTurnEnded, 1)
-	if st := r.h.Hello(0).Status; st != event.SessionStatusFailed {
-		t.Errorf("status after a turn whose check failed %s, want failed", st)
-	}
-	_, _ = r.h.Command(send(t, "m2", "again"))
-	<-f.got
-	_, _ = r.h.Command(cmd(t, "g3", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateFinished}))
-	f.out <- event.EventDraft{Kind: event.KindTurnEnded, Data: []byte(`{"outcome":"completed","durationMs":1}`)}
-	r.waitKind(event.KindTurnEnded, 2)
-	if st := r.h.Hello(0).Status; st != event.SessionStatusDone {
-		t.Errorf("status after a passing check %s, want done", st)
 	}
 }
 

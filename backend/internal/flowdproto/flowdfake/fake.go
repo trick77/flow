@@ -156,6 +156,8 @@ type host struct {
 	waitSecret bool
 	waitName   string
 	started    time.Time
+	// gateWaits: the turn's calls the load admission holds, by tool id (the host's rule).
+	gateWaits map[string]bool
 }
 
 // New returns a fake flowd.
@@ -725,19 +727,7 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 			h.spec.Effort = p.Effort
 		}
 	case *event.GateUpdate:
-		switch p.State {
-		case event.GateStateQueued:
-			f.append(h, event.KindGateQueued, cmd, event.GateQueued{Position: p.Position, ToolID: p.ToolID,
-				Repo: p.Repo, AheadRepo: p.AheadRepo})
-			f.setStatus(h, event.SessionStatusQueued)
-		case event.GateStateStarted:
-			f.append(h, event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs,
-				Repo: p.Repo})
-			f.setStatus(h, event.SessionStatusWorking)
-		default:
-			f.append(h, event.KindGateFinished, cmd, event.GateFinished{Repo: p.Repo, ExitCode: p.ExitCode,
-				DurationMs: p.DurationMs})
-		}
+		f.gate(h, cmd, p)
 	case *event.ChildStart:
 		f.append(h, event.KindChildStarted, cmd, event.ChildStarted(*p))
 	case *event.ChildReport:
@@ -823,6 +813,38 @@ func (f *Fake) deliverReports(h *host, cmd string, batch []event.MessageSend, fr
 	f.startTurn(h, cmd, msg, reports)
 }
 
+// gate is the host's gate.update: a working turn is queued while one of its calls is held, back to working once
+// none is; outside a turn the status stays.
+func (f *Fake) gate(h *host, cmd string, p *event.GateUpdate) {
+	if p.State != event.GateStateQueued {
+		f.append(h, event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs})
+		f.gateLeft(h, p.ToolID)
+		return
+	}
+	f.append(h, event.KindGateQueued, cmd, event.GateQueued{ToolID: p.ToolID, Position: p.Position})
+	if h.turn == "" {
+		return
+	}
+	if h.gateWaits == nil {
+		h.gateWaits = map[string]bool{}
+	}
+	h.gateWaits[p.ToolID] = true
+	if h.state.Status == event.SessionStatusWorking {
+		f.setStatus(h, event.SessionStatusQueued)
+	}
+}
+
+// gateLeft drops a held call (started, or finished without starting).
+func (f *Fake) gateLeft(h *host, toolID string) {
+	if !h.gateWaits[toolID] {
+		return
+	}
+	delete(h.gateWaits, toolID)
+	if len(h.gateWaits) == 0 && h.turn != "" && h.state.Status == event.SessionStatusQueued {
+		f.setStatus(h, event.SessionStatusWorking)
+	}
+}
+
 // resume plays the turn's drafts until one waits for the owner or the script ends.
 func (f *Fake) resume(h *host) {
 	h.waitFor, h.waitKind, h.waitSecret, h.waitName = "", "", false, ""
@@ -838,6 +860,12 @@ func (f *Fake) resume(h *host) {
 			continue // the fake has no live channel
 		}
 		f.appendEvent(h, e)
+		if d.Kind == event.KindToolFinished && len(h.gateWaits) > 0 {
+			var tf event.ToolFinished
+			if json.Unmarshal(d.Data, &tf) == nil {
+				f.gateLeft(h, tf.ToolID)
+			}
+		}
 		var req struct {
 			RequestID string `json:"requestId"`
 		}
@@ -885,7 +913,7 @@ func (f *Fake) endTurn(h *host, outcome event.TurnOutcome, cmd string) {
 	h.pending = nil
 	f.append(h, event.KindTurnEnded, cmd, event.TurnEnded{Outcome: outcome,
 		DurationMs: f.Now().Sub(h.started).Milliseconds()})
-	h.turn = ""
+	h.turn, h.gateWaits = "", nil
 	status := event.SessionStatusDone
 	if outcome == event.TurnOutcomeError || outcome == event.TurnOutcomeLost {
 		status = event.SessionStatusFailed

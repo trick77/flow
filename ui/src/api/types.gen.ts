@@ -713,8 +713,6 @@ export interface SessionSummary {
   repos: string[];
   /** The session's branch; empty for a session without a repository. */
   branch: string;
-  /** Position in the check queue while status is queued. */
-  gatePosition?: number;
   /** Messages waiting in the session's queue. */
   queued?: number;
   /** Background tasks of the session that run now; 0 when none or unknown. Never negative. */

@@ -19,7 +19,6 @@ type Store interface {
 	// LastStatusChange is the session's latest transition before seq; ok is false when there is none.
 	LastStatusChange(ctx context.Context, sessionID string, beforeSeq int64) (c StatusChange, ok bool, err error)
 	RecordWait(ctx context.Context, w Wait) error
-	RecordCheckRun(ctx context.Context, r CheckRun) error
 	RecordHelperCall(ctx context.Context, c HelperCall) error
 	RecordPermissionRequest(ctx context.Context, r PermissionRequest) error
 	// PermissionRequest is the session's latest request with requestID before seq (the id is the provider's and

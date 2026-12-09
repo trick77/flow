@@ -292,9 +292,9 @@ func TestInjectedCommands(t *testing.T) {
 	f := newSession(t)
 	for i, c := range []event.Command{
 		cmd(t, "1", event.CmdSettingsSet, event.SettingsSet{Mode: event.PermissionModeAuto}),
-		cmd(t, "2", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateQueued, Position: 2}),
-		cmd(t, "3", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateStarted}),
-		cmd(t, "4", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateFinished, ExitCode: 2}),
+		cmd(t, "2", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateQueued, ToolID: "t1", Position: 2}),
+		cmd(t, "3", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", WaitedMs: 5}),
+		cmd(t, "4", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateQueued, ToolID: "t2", Position: 1}),
 		cmd(t, "5", event.CmdChildStart, event.ChildStart{Session: "c1", Title: "t", Mode: event.PermissionModeAsk}),
 		cmd(t, "6", event.CmdChildReport, event.ChildReport{Session: "c1", Outcome: event.ReportOutcomeDone}),
 		cmd(t, "7", event.CmdReportSent, event.ReportSent{ParentSession: "p", Outcome: event.ReportOutcomeDone}),
@@ -306,8 +306,9 @@ func TestInjectedCommands(t *testing.T) {
 		}
 	}
 	got := strings.Join(kinds(t, f), " ")
-	want := "session.started worktree.added session.settings gate.queued status:queued gate.started status:working " +
-		"gate.finished child.started message.user child.reported turn.started assistant.text turn.ended status:done " +
+	// Outside a turn a held call leaves the status alone, as the host does.
+	want := "session.started worktree.added session.settings gate.queued gate.started gate.queued child.started " +
+		"message.user child.reported turn.started status:working assistant.text turn.ended status:done " +
 		"session.reported worktree.added pull_requests.updated"
 	if got != want {
 		t.Errorf("log:\n got %s\nwant %s", got, want)
@@ -401,7 +402,7 @@ func TestReplayDemo(t *testing.T) {
 	}
 	send(t, f, cmd(t, "p", event.CmdPermissionReply, event.PermissionReply{RequestID: "perm-d1", Decision: event.ReplyDecisionAllowOnce}))
 	got := strings.Join(kinds(t, f), " ")
-	if !strings.HasSuffix(got, "permission.resolved status:working tool.started gate.started gate.finished tool.finished "+
+	if !strings.HasSuffix(got, "permission.resolved status:working tool.started gate.queued gate.started tool.finished "+
 		"assistant.text files.changed turn.ended status:done") {
 		t.Errorf("demo log: %s", got)
 	}

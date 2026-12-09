@@ -267,7 +267,7 @@ host logs the turn `lost` on its next start, which the sandbox's next bring-up m
 | working | a turn runs |
 | queued | a shell call of the working turn waits for the sandbox's load admission (`gate.queued` with its `toolId`), until the last such call started (`gate.started`) or ended |
 | approval / question / plan | a permission request (a secret request too) / question / plan waits for the owner |
-| done / failed | the last turn ended completed or interrupted / error or lost, or its last `gate.finished` had a non-zero exit |
+| done / failed | the last turn ended completed or interrupted / error or lost |
 
 Next to the status the host derives `session.background` (`count`) and writes it whenever the number changes; API
 `SessionSummary.backgroundTasks` carries the last one:
@@ -309,7 +309,6 @@ off the `settled` one. A child's `unseen`, `pinned`, `settled`, done and failed 
 | working indicator, "running make check" | status `working` + the open `tool.started` |
 | queued message, Send now, Remove | `message.queued`/`message.dequeued`; commands `message.send_now`, `message.remove`; a queued report (`message.queued` with `report`, origin `child_report`) shows the started session's `title` and no buttons: the host refuses removing or sending it now; one with origin `peer_session` can be removed and sent now like the owner's; one with `steer` is handed to the agent and not read yet, the same id logged again without it is an ordinary queued message |
 | held shell call, "Waiting for free capacity (place 2)" | `gate.queued` (`toolId`, `position`) on the call's row until its `gate.started` (`waitedMs`) or `tool.finished`; status `queued` |
-| turn ended with failing check | `gate.finished` (`exitCode`) + `turn.ended` |
 | repositories card | `worktree.added` + API `Session.worktrees` (per-repo state, +/−) |
 | pull-request set | `pull_requests.updated` + API `listPullRequests` |
 | sessions-started block, "Reported back from loom" | `child.started`, `child.reported` (`title`: the started session's; `peer`: the reply of a session this one messaged, not started), one card each; child side `session.reported` |

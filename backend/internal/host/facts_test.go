@@ -417,7 +417,8 @@ func TestFacts_blocksTheTurnNotTheLock(t *testing.T) {
 	<-entered
 	answered := make(chan error, 1)
 	go func() {
-		_, err := r.h.Command(cmd(t, "g1", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateFinished}))
+		_, err := r.h.Command(cmd(t, "g1", event.CmdGateUpdate,
+			event.GateUpdate{State: event.GateStateStarted, ToolID: "t1"}))
 		answered <- err
 	}()
 	select {

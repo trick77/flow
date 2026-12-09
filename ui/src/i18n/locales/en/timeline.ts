@@ -237,13 +237,6 @@ export const timeline = {
   rawTruncated: "Shortened: the start of the content only.",
   // A shell call the sandbox's load admission holds until there is room.
   toolHeld: "Waiting for free capacity (place {{n}})",
-  gateRunning: "Running the checks",
-  gateRan: "Ran the checks",
-  gateWaiting: "Waiting for the check queue",
-  gatePosition: "position {{n}}",
-  gatePositionAfter: "position {{n}}, after {{repo}}",
-  gatePassed: "passed",
-  gateFailed: "failed",
   // Permission card. The agent's own name comes from the common namespace.
   agentUnknown: "The agent",
   permissionTitle: {

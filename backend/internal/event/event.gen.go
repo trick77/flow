@@ -984,30 +984,18 @@ type PullRequestsUpdated struct {
 	Items []PullRequestItem `json:"items"`
 }
 
-// GateQueued is part of the contract.
+// GateQueued: A shell call flowd's load admission holds before it runs (docs/architecture.md, Load admission).
 type GateQueued struct {
-	// 1 runs next.
+	ToolID string `json:"toolId"`
+	// Its place in the queue; 1 runs next.
 	Position int `json:"position"`
-	// The shell call flowd's load admission holds.
-	ToolID string `json:"toolId,omitempty"`
-	Repo   string `json:"repo,omitempty"`
-	// Repo of the run directly ahead.
-	AheadRepo string `json:"aheadRepo,omitempty"`
 }
 
-// GateStarted is part of the contract.
+// GateStarted: The held call was admitted.
 type GateStarted struct {
-	ToolID string `json:"toolId,omitempty"`
+	ToolID string `json:"toolId"`
 	// How long the call was held.
-	WaitedMs int64  `json:"waitedMs,omitempty"`
-	Repo     string `json:"repo,omitempty"`
-}
-
-// GateFinished is part of the contract.
-type GateFinished struct {
-	Repo       string `json:"repo,omitempty"`
-	ExitCode   int    `json:"exitCode"`
-	DurationMs int64  `json:"durationMs"`
+	WaitedMs int64 `json:"waitedMs"`
 }
 
 // NoticeLevel is part of the contract.
@@ -1167,24 +1155,19 @@ type GateState string
 
 // GateState values.
 const (
-	GateStateQueued   GateState = "queued"
-	GateStateStarted  GateState = "started"
-	GateStateFinished GateState = "finished"
+	GateStateQueued  GateState = "queued"
+	GateStateStarted GateState = "started"
 )
 
 // GateStateValues lists every GateState.
-var GateStateValues = []GateState{GateStateQueued, GateStateStarted, GateStateFinished}
+var GateStateValues = []GateState{GateStateQueued, GateStateStarted}
 
 // GateUpdate is part of the contract.
 type GateUpdate struct {
-	State      GateState `json:"state"`
-	Position   int       `json:"position,omitempty"`
-	ToolID     string    `json:"toolId,omitempty"`
-	WaitedMs   int64     `json:"waitedMs,omitempty"`
-	Repo       string    `json:"repo,omitempty"`
-	AheadRepo  string    `json:"aheadRepo,omitempty"`
-	ExitCode   int       `json:"exitCode,omitempty"`
-	DurationMs int64     `json:"durationMs,omitempty"`
+	State    GateState `json:"state"`
+	ToolID   string    `json:"toolId"`
+	Position int       `json:"position,omitempty"`
+	WaitedMs int64     `json:"waitedMs,omitempty"`
 }
 
 // ChildStart is part of the contract.
@@ -1359,7 +1342,6 @@ const (
 	KindPullRequestsUpdated EventKind = "pull_requests.updated"
 	KindGateQueued          EventKind = "gate.queued"
 	KindGateStarted         EventKind = "gate.started"
-	KindGateFinished        EventKind = "gate.finished"
 	KindNotice              EventKind = "notice"
 	KindLiveSnapshot        EventKind = "live.snapshot"
 	KindStreamCaughtUp      EventKind = "stream.caught_up"
@@ -1416,7 +1398,6 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindPullRequestsUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsUpdated) }},
 	{Kind: KindGateQueued, Ephemeral: false, Sidecar: false, New: func() any { return new(GateQueued) }},
 	{Kind: KindGateStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(GateStarted) }},
-	{Kind: KindGateFinished, Ephemeral: false, Sidecar: false, New: func() any { return new(GateFinished) }},
 	{Kind: KindNotice, Ephemeral: false, Sidecar: false, New: func() any { return new(Notice) }},
 	{Kind: KindLiveSnapshot, Ephemeral: true, Sidecar: false, New: func() any { return new(LiveSnapshot) }},
 	{Kind: KindStreamCaughtUp, Ephemeral: true, Sidecar: false, New: func() any { return new(StreamCaughtUp) }},

@@ -1195,7 +1195,6 @@
           "unseen": { "type": "boolean", "description": "Something happened the owner has not seen; never set on a session another one started." },
           "repos": { "type": "array", "items": { "type": "string" }, "description": "Repository names (no owner)." },
           "branch": { "type": "string", "description": "The session's branch; empty for a session without a repository." },
-          "gatePosition": { "type": "integer", "description": "Position in the check queue while status is queued." },
           "queued": { "type": "integer", "description": "Messages waiting in the session's queue." },
           "backgroundTasks": { "type": "integer", "description": "Background tasks of the session that run now; 0 when none or unknown. Never negative." },
           "turnStartedAt": { "type": "string", "format": "date-time" },
