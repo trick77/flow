@@ -191,11 +191,10 @@ against targeted escapes.
   in the foreground"; not a forked skill's, such as `code-review`: it starts through the Skill tool, which neither the
   hook nor the policy sees, and runs on the session's model); that only the main thread proposes a plan (a subagent's
   `ExitPlanMode` is denied); the plan mode the session is created in (the owner
-  can change the mode before the first message, as on any session); `auto` after a plan approval without a mode, only
-  while the session is still in plan mode, held to the cap, never when the cap is `plan`. The server tells "still in
-  plan mode" from the mirrored mode alone, so a plan the agent enters by itself later (the row says `plan` again) is
-  continued in `auto` too when the approval names no mode, even if the owner had set another mode in between; Flow's
-  own plan card always names a mode, so only an API client reaches this. The card's default for an orchestrator
+  can change the mode before the first message, as on any session); `auto` after a plan approval without a mode, as for
+  any session started in plan: the host names a mode in every approval, the session's mode when no longer plan, else
+  the mode it entered plan from (its log), else `auto`, held to the cap; `plan` under a cap of `plan` keeps the agent
+  planning. Flow's own plan card names a mode except under a cap of `plan`, so mostly an API client reaches this. The card's default for an orchestrator
   session is `auto` within the cap (else as on any session); with two offered modes the card has one continue mode and shows no picker. The new-session form offers
   each composition as a model entry and sends its id with no effort; a session with the role shows its pill in an
   orange frame, `OR` for `orchestrated-opencode`, `CC` for `orchestrated`, and its model and effort are not offered
@@ -351,8 +350,9 @@ against targeted escapes.
   `priorCostUsd`), so `turn.ended.costUsd` is one turn's (`docs/events.md`, "Model per turn"). A Bash tool error carries an exit code only through its first line, `Exit code N`.
 - **Mode mapping.** The catalog offers `plan` and `auto` only; accept_edits and full_access stay in the enum and
   are mapped as below, nothing offers them. plan→`plan`, accept_edits→`acceptEdits`, auto→`auto`,
-  full_access→`bypassPermissions`; the SDK's `default` and `dontAsk` map to no Flow mode, so a report of either
-  changes nothing, and a host replaying a log skips a mode outside the enum ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)); the SDK
+  full_access→`bypassPermissions`; the SDK's `default` and `dontAsk` map to no Flow mode: a report of either
+  (init, status, a `setPermissionMode` answer) puts Flow's mode back once, one still reported after that raises the
+  notice `mode_unmapped`. A host replaying a log takes the session row's mode or cap for one outside the enum ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)); the SDK
   refuses `bypassPermissions`, also as a later `setPermissionMode`, unless the query started with
   `allowDangerouslySkipPermissions`, which the sidecar sets exactly when the session's mode cap allows full access.
   OpenCode:
