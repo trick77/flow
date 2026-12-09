@@ -453,12 +453,21 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 			GitHub: "https://api.github.com", TTL: 6 * time.Hour, ErrorTTL: 15 * time.Minute, Log: areaLog("harnesses")}}
 	areas.Sessions = &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
-	areas.Usage = &usage.API{Sessions: svc, Ledger: usage.SQL{DB: db}}
+	areas.Usage = &usage.API{Sessions: svc, Ledger: usage.SQL{DB: db}, Zone: profileZone{store: profile.SQL{DB: db}}}
 	areas.Review = &review.API{Sessions: svc}
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock,
 		Touch: svc.Touch}
 	areas.Notifications = &notify.API{Service: notes}
 	return svc, manager, notes, nil
+}
+
+// profileZone reads the owner's time zone for the usage report.
+type profileZone struct{ store profile.Store }
+
+// TimeZone implements usage.Zone.
+func (z profileZone) TimeZone(ctx context.Context) (string, error) {
+	p, err := z.store.Get(ctx)
+	return p.TimeZone, err
 }
 
 // notifier takes the notes of the hooks (*notify.Service: Notify never blocks and sends nothing while push is off;

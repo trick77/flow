@@ -1551,6 +1551,18 @@ without per-model rows counts without its subagents, and after a turn that ended
 rows count that turn's main-loop tokens again. The per-turn list comes only on request (`?turns=true`). `tail=N` cuts
 it to the last N turns; the totals stay the session's.
 
+**Usage across sessions.** `GET /api/usage?days=7|30|90` (default 30) reads the same ledger over a window: whole
+local calendar days in the owner profile's time zone, ending today, a turn counted on the day it ended. One row set
+feeds every figure, so totals, models, days, projects, roles and sessions agree: a turn's model rows, or the turn's
+own figures when it has none, and one row per helper call. Helper calls are in the total here, where the session view
+keeps them outside it; a helper row splits its prompt into the uncached remainder and the reported cache lanes, while
+`helpers` carries the prompt total (cache included) and output, as the session view does. Helper calls add tokens and
+cost to `models`, not turns. It counts model rows, so a session can show slightly fewer tokens than the session view's
+larger-of rule. Roles come from the live session row: no row → `deleted`; a Claude composition's subagents count
+under the orchestrator. A turn whose ledger row names a parent stays `started` after the parent's deletion nulled the
+live `parent_id`; without a live `works_in` it is not `implementer`. An absent cost means the provider reported none,
+not zero.
+
 ## Owner operations on projects and the profile
 
 - **Project delete** (`DELETE /api/projects/{id}`). Refused with `project_has_sessions` while a session of the project

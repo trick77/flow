@@ -36,12 +36,26 @@ type Ledger interface {
 	StartedTurns(ctx context.Context, parentID string) ([]metering.Turn, error)
 	// StartedTurnModels are the models of those turns, by session, seq and model.
 	StartedTurnModels(ctx context.Context, parentID string) ([]metering.TurnModel, error)
+	// WindowTurns are the turns that ended in the half-open window, by end.
+	WindowTurns(ctx context.Context, from, to string) ([]WindowTurn, error)
+	// WindowTurnModels are the model rows of those turns, matched by session and seq.
+	WindowTurnModels(ctx context.Context, from, to string) ([]metering.TurnModel, error)
+	// WindowHelpers are the helper calls that started in the half-open window.
+	WindowHelpers(ctx context.Context, from, to string) ([]metering.HelperCall, error)
+	// SessionFacts are the live session rows of the window's turns; a missing one was deleted.
+	SessionFacts(ctx context.Context, from, to string) (map[string]SessionFact, error)
+	// ProjectNames are the names of the window's projects; a missing one was deleted.
+	ProjectNames(ctx context.Context, from, to string) (map[string]string, error)
 }
 
 // API implements httpapi.Usage.
 type API struct {
 	Sessions *sessions.Service
 	Ledger   Ledger
+	// Now is the clock the window ends at; nil is time.Now.
+	Now func() time.Time
+	// Zone reads the owner profile's time zone; nil is Europe/Zurich.
+	Zone Zone
 }
 
 var _ httpapi.Usage = (*API)(nil)

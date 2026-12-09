@@ -1,0 +1,33 @@
+package usage
+
+import "time"
+
+// WindowTurn is one turn's own figures within a usage window.
+//
+// Table: metering_turns
+type WindowTurn struct {
+	SessionID        string
+	ProjectID        string
+	ParentSessionID  *string
+	Seq              int64
+	Provider         string
+	Model            string
+	EndedAt          time.Time
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	CostUSD          *float64
+}
+
+// SessionFact is what a window report needs of a session's live row.
+//
+// Table: sessions
+type SessionFact struct {
+	Title      string
+	Role       string
+	ReviewRole string
+	WorksIn    *string
+	ParentID   *string
+	ArchivedAt *time.Time
+}

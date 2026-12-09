@@ -1190,13 +1190,13 @@ type UsageTurn struct {
 	Subagents []UsageSubagent `json:"subagents"`
 }
 
-// UsageModel: One model's share of a session.
+// UsageModel: One model's share of a session or a window.
 type UsageModel struct {
 	// The provider the model ran on.
 	Provider string `json:"provider"`
 	// The model's id; OpenCode's as <providerID>/<modelID>.
 	Model string `json:"model"`
-	// Turns the model worked in.
+	// Turns the model worked in; helper calls add tokens and cost, not turns.
 	Turns int `json:"turns"`
 	// The model's tokens.
 	Usage TokenUsage `json:"usage"`
@@ -1216,12 +1216,13 @@ type UsageSubagentType struct {
 	DurationMs int64 `json:"durationMs"`
 }
 
-// UsageHelpers: The backend's own model calls for this session (titles, recaps, commit text); charged to the
-// helper model's key; not part of totals.
+// UsageHelpers: The backend's own model calls (titles, recaps, commit text); charged to the helper model's key.
+// A session report keeps them outside its totals; a window report has them in its totals, whose token lanes
+// carry the cache parts, while inputTokens stays the prompt total.
 type UsageHelpers struct {
 	// Calls, failed ones included.
 	Calls int `json:"calls"`
-	// The prompt tokens, cache included.
+	// The prompt tokens, cache included; with outputTokens the token count this summary carries.
 	InputTokens int64 `json:"inputTokens"`
 	// Output tokens.
 	OutputTokens int64 `json:"outputTokens"`
@@ -1301,6 +1302,130 @@ type SessionUsage struct {
 	Started []UsageStarted `json:"started"`
 	// The ended turns, in seq order. Present only when asked for with turns=true.
 	Turns []UsageTurn `json:"turns,omitempty"`
+}
+
+// UsageReport: What all sessions used in a window, from the usage ledger.
+type UsageReport struct {
+	// The window's first instant: local midnight of its first day.
+	From time.Time `json:"from"`
+	// The window's end, exclusive: local midnight after its last day.
+	To time.Time `json:"to"`
+	// The window's calendar days.
+	Days int `json:"days"`
+	// The owner profile's IANA time zone the window follows.
+	TimeZone string `json:"timeZone"`
+	// All rows added up.
+	Totals UsageReportTotals `json:"totals"`
+	// Highest cost first, those without one last. Helper calls add tokens and cost, not turns. An empty model id:
+	// the turn named no model.
+	Models []UsageModel `json:"models"`
+	// The days with rows, ascending.
+	Daily []UsageDay `json:"daily"`
+	// Highest cost first, those without one last. Helper calls bound to no project count as one.
+	Projects []UsageProject `json:"projects"`
+	// The turn's roles, in a fixed order; helper calls are not a role.
+	Roles []UsageRole `json:"roles"`
+	// The backend's own model calls in the window.
+	Helpers UsageHelpers `json:"helpers"`
+	// The eight sessions with the highest cost, those without one last.
+	Sessions []UsageSessionRow `json:"sessions"`
+}
+
+// UsageReportTotals: All turns and helper calls of a window added up.
+type UsageReportTotals struct {
+	// Ended turns; helper calls excluded.
+	Turns int `json:"turns"`
+	// Distinct sessions with an ended turn in the window.
+	Sessions int `json:"sessions"`
+	// All rows' tokens added up: turn model rows and helper calls.
+	Usage TokenUsage `json:"usage"`
+	// The sum of the reported costs. Absent: none reported, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+// UsageDay: One local calendar day with usage.
+type UsageDay struct {
+	// The day, YYYY-MM-DD.
+	Day string `json:"day"`
+	// Highest cost first, those without one last.
+	Models []UsageDayModel `json:"models"`
+}
+
+// UsageDayModel: One model's share of a day.
+type UsageDayModel struct {
+	// The provider the model ran on.
+	Provider string `json:"provider"`
+	// The model's id; OpenCode's as <providerID>/<modelID>.
+	Model string `json:"model"`
+	// The model's tokens that day.
+	Usage TokenUsage `json:"usage"`
+	// The sum of the costs the provider reported for this model that day. Absent: none reported, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+// UsageProject: One project's share of a window; helper calls bound to no project count as one with an empty id.
+type UsageProject struct {
+	// The project's id; empty for helper calls bound to none.
+	ProjectID string `json:"projectId"`
+	// The project's name. Absent: the project is deleted or there is none.
+	Name string `json:"name,omitempty"`
+	// The project's tokens.
+	Usage TokenUsage `json:"usage"`
+	// The sum of the reported costs. Absent: none reported, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+// UsageRoleKind: What the session that ran a turn is.
+type UsageRoleKind string
+
+// UsageRoleKind values.
+const (
+	UsageRoleKindStandard     UsageRoleKind = "standard"
+	UsageRoleKindOrchestrator UsageRoleKind = "orchestrator"
+	UsageRoleKindImplementer  UsageRoleKind = "implementer"
+	UsageRoleKindPlanReviewer UsageRoleKind = "plan-reviewer"
+	UsageRoleKindReviewer     UsageRoleKind = "reviewer"
+	UsageRoleKindStarted      UsageRoleKind = "started"
+	UsageRoleKindDeleted      UsageRoleKind = "deleted"
+)
+
+// UsageRoleKindValues lists every UsageRoleKind.
+var UsageRoleKindValues = []UsageRoleKind{UsageRoleKindStandard, UsageRoleKindOrchestrator, UsageRoleKindImplementer, UsageRoleKindPlanReviewer, UsageRoleKindReviewer, UsageRoleKindStarted, UsageRoleKindDeleted}
+
+// UsageRole: One role's share of the turns; helper calls are not a role.
+type UsageRole struct {
+	// The role.
+	Role UsageRoleKind `json:"role"`
+	// The role's turns' tokens.
+	Usage TokenUsage `json:"usage"`
+	// The sum of the reported costs. Absent: none reported, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+// UsageSessionRow: One session's share of a window.
+type UsageSessionRow struct {
+	// The session's id.
+	SessionID string `json:"sessionId"`
+	// The session's project's id.
+	ProjectID string `json:"projectId"`
+	// The provider of model.
+	Provider string `json:"provider"`
+	// Its title. Absent: none, or the session is deleted.
+	Title string `json:"title,omitempty"`
+	// Its project's name. Absent: the project is deleted or there is none.
+	ProjectName string `json:"projectName,omitempty"`
+	// The model with the highest cost in the window; without any cost, the one with the most tokens.
+	Model string `json:"model"`
+	// Its ended turns in the window.
+	Turns int `json:"turns"`
+	// Its tokens in the window.
+	Usage TokenUsage `json:"usage"`
+	// It is archived; false for a deleted one.
+	Archived bool `json:"archived"`
+	// Its session row is gone; the ledger's rows stay.
+	Deleted bool `json:"deleted"`
+	// The sum of the reported costs. Absent: none reported, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
 }
 
 // WhenBusy: What a message does while a turn runs. queue: it waits until after the turn. interrupt: the turn

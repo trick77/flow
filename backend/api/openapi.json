@@ -351,6 +351,14 @@
         "responses": { "200": { "description": "The page.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EventPage" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/usage": {
+      "get": {
+        "tags": ["usage"], "operationId": "getUsage", "x-flow-area": "usage", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Read usage across sessions", "description": "Read from the usage ledger, not from the sessions' logs, so it answers for stopped sandboxes and archived or deleted sessions. The window is whole local calendar days in the owner profile's time zone, a turn counted on the day it ended. Helper calls are part of the totals here. An absent cost means the provider reported none, never zero.",
+        "parameters": [{ "name": "days", "in": "query", "required": false, "description": "Calendar days ending today: 7, 30 or 90, default 30; anything else is invalid_request.", "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "The usage.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UsageReport" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/sessions/{sessionId}/usage": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "get": {
@@ -1372,11 +1380,11 @@
         }
       },
       "UsageModel": {
-        "type": "object", "description": "One model's share of a session.", "required": ["provider", "model", "turns", "usage"],
+        "type": "object", "description": "One model's share of a session or a window.", "required": ["provider", "model", "turns", "usage"],
         "properties": {
           "provider": { "type": "string", "description": "The provider the model ran on." },
           "model": { "type": "string", "description": "The model's id; OpenCode's as <providerID>/<modelID>." },
-          "turns": { "type": "integer", "description": "Turns the model worked in." },
+          "turns": { "type": "integer", "description": "Turns the model worked in; helper calls add tokens and cost, not turns." },
           "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The model's tokens." },
           "costUsd": { "type": "number", "description": "The sum of the costs the provider reported for this model. Absent: none reported, not zero." }
         }
@@ -1391,10 +1399,10 @@
         }
       },
       "UsageHelpers": {
-        "type": "object", "description": "The backend's own model calls for this session (titles, recaps, commit text); charged to the helper model's key; not part of totals.", "required": ["calls", "inputTokens", "outputTokens"],
+        "type": "object", "description": "The backend's own model calls (titles, recaps, commit text); charged to the helper model's key. A session report keeps them outside its totals; a window report has them in its totals, whose token lanes carry the cache parts, while inputTokens stays the prompt total.", "required": ["calls", "inputTokens", "outputTokens"],
         "properties": {
           "calls": { "type": "integer", "description": "Calls, failed ones included." },
-          "inputTokens": { "type": "integer", "format": "int64", "description": "The prompt tokens, cache included." },
+          "inputTokens": { "type": "integer", "format": "int64", "description": "The prompt tokens, cache included; with outputTokens the token count this summary carries." },
           "outputTokens": { "type": "integer", "format": "int64", "description": "Output tokens." },
           "costUsd": { "type": "number", "description": "The sum of the calls' known costs. Absent: none known, not zero." }
         }
@@ -1443,6 +1451,84 @@
           "helpers": { "$ref": "#/components/schemas/UsageHelpers", "description": "The backend's own model calls for the session." },
           "started": { "type": "array", "items": { "$ref": "#/components/schemas/UsageStarted" }, "description": "The sessions it started, by their first turn's start." },
           "turns": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTurn" }, "description": "The ended turns, in seq order. Present only when asked for with turns=true." }
+        }
+      },
+      "UsageReport": {
+        "type": "object", "description": "What all sessions used in a window, from the usage ledger.", "required": ["from", "to", "days", "timeZone", "totals", "models", "daily", "projects", "roles", "helpers", "sessions"],
+        "properties": {
+          "from": { "type": "string", "format": "date-time", "description": "The window's first instant: local midnight of its first day." },
+          "to": { "type": "string", "format": "date-time", "description": "The window's end, exclusive: local midnight after its last day." },
+          "days": { "type": "integer", "description": "The window's calendar days." },
+          "timeZone": { "type": "string", "description": "The owner profile's IANA time zone the window follows." },
+          "totals": { "$ref": "#/components/schemas/UsageReportTotals", "description": "All rows added up." },
+          "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Highest cost first, those without one last. Helper calls add tokens and cost, not turns. An empty model id: the turn named no model." },
+          "daily": { "type": "array", "items": { "$ref": "#/components/schemas/UsageDay" }, "description": "The days with rows, ascending." },
+          "projects": { "type": "array", "items": { "$ref": "#/components/schemas/UsageProject" }, "description": "Highest cost first, those without one last. Helper calls bound to no project count as one." },
+          "roles": { "type": "array", "items": { "$ref": "#/components/schemas/UsageRole" }, "description": "The turn's roles, in a fixed order; helper calls are not a role." },
+          "helpers": { "$ref": "#/components/schemas/UsageHelpers", "description": "The backend's own model calls in the window." },
+          "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSessionRow" }, "description": "The eight sessions with the highest cost, those without one last." }
+        }
+      },
+      "UsageReportTotals": {
+        "type": "object", "description": "All turns and helper calls of a window added up.", "required": ["turns", "sessions", "usage"],
+        "properties": {
+          "turns": { "type": "integer", "description": "Ended turns; helper calls excluded." },
+          "sessions": { "type": "integer", "description": "Distinct sessions with an ended turn in the window." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "All rows' tokens added up: turn model rows and helper calls." },
+          "costUsd": { "type": "number", "description": "The sum of the reported costs. Absent: none reported, not zero." }
+        }
+      },
+      "UsageDay": {
+        "type": "object", "description": "One local calendar day with usage.", "required": ["day", "models"],
+        "properties": {
+          "day": { "type": "string", "description": "The day, YYYY-MM-DD." },
+          "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageDayModel" }, "description": "Highest cost first, those without one last." }
+        }
+      },
+      "UsageDayModel": {
+        "type": "object", "description": "One model's share of a day.", "required": ["provider", "model", "usage"],
+        "properties": {
+          "provider": { "type": "string", "description": "The provider the model ran on." },
+          "model": { "type": "string", "description": "The model's id; OpenCode's as <providerID>/<modelID>." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The model's tokens that day." },
+          "costUsd": { "type": "number", "description": "The sum of the costs the provider reported for this model that day. Absent: none reported, not zero." }
+        }
+      },
+      "UsageProject": {
+        "type": "object", "description": "One project's share of a window; helper calls bound to no project count as one with an empty id.", "required": ["projectId", "usage"],
+        "properties": {
+          "projectId": { "type": "string", "description": "The project's id; empty for helper calls bound to none." },
+          "name": { "type": "string", "description": "The project's name. Absent: the project is deleted or there is none." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The project's tokens." },
+          "costUsd": { "type": "number", "description": "The sum of the reported costs. Absent: none reported, not zero." }
+        }
+      },
+      "UsageRoleKind": {
+        "type": "string", "description": "What the session that ran a turn is.",
+        "enum": ["standard", "orchestrator", "implementer", "plan-reviewer", "reviewer", "started", "deleted"]
+      },
+      "UsageRole": {
+        "type": "object", "description": "One role's share of the turns; helper calls are not a role.", "required": ["role", "usage"],
+        "properties": {
+          "role": { "$ref": "#/components/schemas/UsageRoleKind", "description": "The role." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The role's turns' tokens." },
+          "costUsd": { "type": "number", "description": "The sum of the reported costs. Absent: none reported, not zero." }
+        }
+      },
+      "UsageSessionRow": {
+        "type": "object", "description": "One session's share of a window.", "required": ["sessionId", "projectId", "provider", "model", "turns", "usage", "archived", "deleted"],
+        "properties": {
+          "sessionId": { "type": "string", "description": "The session's id." },
+          "projectId": { "type": "string", "description": "The session's project's id." },
+          "provider": { "type": "string", "description": "The provider of model." },
+          "title": { "type": "string", "description": "Its title. Absent: none, or the session is deleted." },
+          "projectName": { "type": "string", "description": "Its project's name. Absent: the project is deleted or there is none." },
+          "model": { "type": "string", "description": "The model with the highest cost in the window; without any cost, the one with the most tokens." },
+          "turns": { "type": "integer", "description": "Its ended turns in the window." },
+          "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "Its tokens in the window." },
+          "archived": { "type": "boolean", "description": "It is archived; false for a deleted one." },
+          "deleted": { "type": "boolean", "description": "Its session row is gone; the ledger's rows stay." },
+          "costUsd": { "type": "number", "description": "The sum of the reported costs. Absent: none reported, not zero." }
         }
       },
       "WhenBusy": {

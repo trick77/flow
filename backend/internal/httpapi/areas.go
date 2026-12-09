@@ -91,6 +91,7 @@ type Timeline interface {
 // Usage is the usage area: what a session used, from the usage ledger.
 type Usage interface {
 	GetSessionUsage(w http.ResponseWriter, r *http.Request)
+	GetUsage(w http.ResponseWriter, r *http.Request)
 }
 
 // Review is the review area: diffs and pull requests.
@@ -340,6 +341,9 @@ func (n NotImplemented) ReplyPlan(w http.ResponseWriter, _ *http.Request) { n.an
 
 // GetSessionUsage answers not_implemented.
 func (n NotImplemented) GetSessionUsage(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetUsage answers not_implemented.
+func (n NotImplemented) GetUsage(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // GetSessionDiff answers not_implemented.
 func (n NotImplemented) GetSessionDiff(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
