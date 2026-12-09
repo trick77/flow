@@ -116,6 +116,142 @@ func (s SQL) Helpers(ctx context.Context, sessionID string) (calls int, in, out 
 	return calls, in, out, floatPtr(sum), err
 }
 
+// WindowTurns implements Ledger.
+func (s SQL) WindowTurns(ctx context.Context, from, to string) ([]WindowTurn, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT session_id, project_id, parent_session_id, seq, provider, model,
+		ended_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd
+		FROM metering_turns WHERE ended_at >= ? AND ended_at < ? ORDER BY ended_at, session_id, seq`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []WindowTurn
+	for rows.Next() {
+		var t WindowTurn
+		var parent, ended sql.NullString
+		var cost sql.NullFloat64
+		if err := rows.Scan(&t.SessionID, &t.ProjectID, &parent, &t.Seq, &t.Provider, &t.Model, &ended,
+			&t.InputTokens, &t.OutputTokens, &t.CacheReadTokens, &t.CacheWriteTokens, &cost); err != nil {
+			return nil, err
+		}
+		if parent.Valid {
+			t.ParentSessionID = &parent.String
+		}
+		t.EndedAt, t.CostUSD = store.Parse(ended.String), floatPtr(cost)
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// WindowTurnModels implements Ledger.
+func (s SQL) WindowTurnModels(ctx context.Context, from, to string) ([]metering.TurnModel, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT m.session_id, m.seq, m.turn, m.provider, m.model, m.input_tokens,
+		m.output_tokens, m.cache_read_tokens, m.cache_write_tokens, m.cost_usd
+		FROM metering_turn_models m JOIN metering_turns t ON t.session_id = m.session_id AND t.seq = m.seq
+		WHERE t.ended_at >= ? AND t.ended_at < ? ORDER BY t.ended_at, m.session_id, m.seq, m.model`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []metering.TurnModel
+	for rows.Next() {
+		var m metering.TurnModel
+		var cost sql.NullFloat64
+		if err := rows.Scan(&m.SessionID, &m.Seq, &m.Turn, &m.Provider, &m.Model, &m.InputTokens, &m.OutputTokens,
+			&m.CacheReadTokens, &m.CacheWriteTokens, &cost); err != nil {
+			return nil, err
+		}
+		m.CostUSD = floatPtr(cost)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// WindowHelpers implements Ledger.
+func (s SQL) WindowHelpers(ctx context.Context, from, to string) ([]metering.HelperCall, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT session_id, project_id, provider, model, started_at, prompt_tokens,
+		input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd
+		FROM metering_helper_calls WHERE started_at >= ? AND started_at < ? ORDER BY started_at, id`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []metering.HelperCall
+	for rows.Next() {
+		var c metering.HelperCall
+		var session sql.NullString
+		var started string
+		var prompt, read, write sql.NullInt64
+		var cost sql.NullFloat64
+		if err := rows.Scan(&session, &c.ProjectID, &c.Provider, &c.Model, &started, &prompt, &c.InputTokens,
+			&c.OutputTokens, &read, &write, &cost); err != nil {
+			return nil, err
+		}
+		if session.Valid {
+			c.SessionID = &session.String
+		}
+		c.StartedAt = store.Parse(started)
+		c.PromptTokens, c.CacheReadTokens, c.CacheWriteTokens = intPtr(prompt), intPtr(read), intPtr(write)
+		c.CostUSD = floatPtr(cost)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// sessionFactsQuery reads the live session rows of the window's turns.
+const sessionFactsQuery = `SELECT id, title, role, review_role, works_in, parent_id, archived_at FROM sessions
+	WHERE id IN (SELECT session_id FROM metering_turns WHERE ended_at >= ? AND ended_at < ?)`
+
+// SessionFacts implements Ledger.
+func (s SQL) SessionFacts(ctx context.Context, from, to string) (map[string]SessionFact, error) {
+	rows, err := s.DB.QueryContext(ctx, sessionFactsQuery, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]SessionFact{}
+	for rows.Next() {
+		var id string
+		var f SessionFact
+		var works, parent, archived sql.NullString
+		if err := rows.Scan(&id, &f.Title, &f.Role, &f.ReviewRole, &works, &parent, &archived); err != nil {
+			return nil, err
+		}
+		if works.Valid {
+			f.WorksIn = &works.String
+		}
+		if parent.Valid {
+			f.ParentID = &parent.String
+		}
+		f.ArchivedAt = store.ParseNull(archived)
+		out[id] = f
+	}
+	return out, rows.Err()
+}
+
+// projectNamesQuery reads the names of the window's turn and helper projects.
+const projectNamesQuery = `SELECT id, name FROM projects WHERE id IN (
+	SELECT project_id FROM metering_turns WHERE ended_at >= ? AND ended_at < ?
+	UNION SELECT project_id FROM metering_helper_calls WHERE started_at >= ? AND started_at < ?)`
+
+// ProjectNames implements Ledger.
+func (s SQL) ProjectNames(ctx context.Context, from, to string) (map[string]string, error) {
+	rows, err := s.DB.QueryContext(ctx, projectNamesQuery, from, to, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
+}
+
 func intPtr(n sql.NullInt64) *int64 {
 	if !n.Valid {
 		return nil

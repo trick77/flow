@@ -208,6 +208,7 @@ Go types:
 Indexes:
 
 - `metering_helper_calls_session` (`session_id`)
+- `metering_helper_calls_time` (`started_at`)
 
 Checks:
 
@@ -422,6 +423,7 @@ Indexes:
 Go types:
 
 - `metering.Turn` (internal/metering): Turn is one ended turn of a session: who ran it on what, how long, and what it used.
+- `usage.WindowTurn` (internal/usage): WindowTurn is one turn's own figures within a usage window.
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
@@ -451,6 +453,7 @@ Go types:
 
 Indexes:
 
+- `metering_turns_ended` (`ended_at`)
 - `metering_turns_parent` (`parent_session_id`)
 - `metering_turns_time` (`started_at`)
 - `sqlite_autoindex_metering_turns_2` (`session_id`, `seq`) unique
@@ -760,6 +763,7 @@ Checks:
 Go types:
 
 - `sessions.Session` (internal/sessions): Session is what Flow keeps of a session: the sidebar's fields and how far Flow has followed its log.
+- `usage.SessionFact` (internal/usage): SessionFact is what a window report needs of a session's live row.
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |

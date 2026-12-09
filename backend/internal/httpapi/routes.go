@@ -66,6 +66,7 @@ var Routes = []Route{
 	{"GET", "/api/events", "streamAppEvents", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.StreamAppEvents }},
 	{"GET", "/api/sessions/{sessionId}/events", "streamSessionEvents", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.StreamSessionEvents }},
 	{"GET", "/api/sessions/{sessionId}/log", "readSessionLog", "timeline", false, true, func(a *Areas) http.HandlerFunc { return a.Timeline.ReadSessionLog }},
+	{"GET", "/api/usage", "getUsage", "usage", false, true, func(a *Areas) http.HandlerFunc { return a.Usage.GetUsage }},
 	{"GET", "/api/sessions/{sessionId}/usage", "getSessionUsage", "usage", false, true, func(a *Areas) http.HandlerFunc { return a.Usage.GetSessionUsage }},
 	{"POST", "/api/sessions/{sessionId}/messages", "sendMessage", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.SendMessage }},
 	{"PUT", "/api/sessions/{sessionId}/attachments/{attachmentId}", "uploadAttachment", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.UploadAttachment }},

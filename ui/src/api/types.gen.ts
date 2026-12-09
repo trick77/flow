@@ -980,13 +980,13 @@ export interface UsageTurn {
   subagents: UsageSubagent[];
 }
 
-/** One model's share of a session. */
+/** One model's share of a session or a window. */
 export interface UsageModel {
   /** The provider the model ran on. */
   provider: string;
   /** The model's id; OpenCode's as <providerID>/<modelID>. */
   model: string;
-  /** Turns the model worked in. */
+  /** Turns the model worked in; helper calls add tokens and cost, not turns. */
   turns: number;
   /** The model's tokens. */
   usage: TokenUsage;
@@ -1007,13 +1007,14 @@ export interface UsageSubagentType {
 }
 
 /**
- * The backend's own model calls for this session (titles, recaps, commit text); charged to the helper
- * model's key; not part of totals.
+ * The backend's own model calls (titles, recaps, commit text); charged to the helper model's key. A
+ * session report keeps them outside its totals; a window report has them in its totals, whose token
+ * lanes carry the cache parts, while inputTokens stays the prompt total.
  */
 export interface UsageHelpers {
   /** Calls, failed ones included. */
   calls: number;
-  /** The prompt tokens, cache included. */
+  /** The prompt tokens, cache included; with outputTokens the token count this summary carries. */
   inputTokens: number;
   /** Output tokens. */
   outputTokens: number;
@@ -1101,6 +1102,119 @@ export interface SessionUsage {
   started: UsageStarted[];
   /** The ended turns, in seq order. Present only when asked for with turns=true. */
   turns?: UsageTurn[];
+}
+
+/** What all sessions used in a window, from the usage ledger. */
+export interface UsageReport {
+  /** The window's first instant: local midnight of its first day. */
+  from: string;
+  /** The window's end, exclusive: local midnight after its last day. */
+  to: string;
+  /** The window's calendar days. */
+  days: number;
+  /** The owner profile's IANA time zone the window follows. */
+  timeZone: string;
+  /** All rows added up. */
+  totals: UsageReportTotals;
+  /**
+   * Highest cost first, those without one last. Helper calls add tokens and cost, not turns. An empty
+   * model id: the turn named no model.
+   */
+  models: UsageModel[];
+  /** The days with rows, ascending. */
+  daily: UsageDay[];
+  /** Highest cost first, those without one last. Helper calls bound to no project count as one. */
+  projects: UsageProject[];
+  /** The turn's roles, in a fixed order; helper calls are not a role. */
+  roles: UsageRole[];
+  /** The backend's own model calls in the window. */
+  helpers: UsageHelpers;
+  /** The eight sessions with the highest cost, those without one last. */
+  sessions: UsageSessionRow[];
+}
+
+/** All turns and helper calls of a window added up. */
+export interface UsageReportTotals {
+  /** Ended turns; helper calls excluded. */
+  turns: number;
+  /** Distinct sessions with an ended turn in the window. */
+  sessions: number;
+  /** All rows' tokens added up: turn model rows and helper calls. */
+  usage: TokenUsage;
+  /** The sum of the reported costs. Absent: none reported, not zero. */
+  costUsd?: number;
+}
+
+/** One local calendar day with usage. */
+export interface UsageDay {
+  /** The day, YYYY-MM-DD. */
+  day: string;
+  /** Highest cost first, those without one last. */
+  models: UsageDayModel[];
+}
+
+/** One model's share of a day. */
+export interface UsageDayModel {
+  /** The provider the model ran on. */
+  provider: string;
+  /** The model's id; OpenCode's as <providerID>/<modelID>. */
+  model: string;
+  /** The model's tokens that day. */
+  usage: TokenUsage;
+  /** The sum of the costs the provider reported for this model that day. Absent: none reported, not zero. */
+  costUsd?: number;
+}
+
+/** One project's share of a window; helper calls bound to no project count as one with an empty id. */
+export interface UsageProject {
+  /** The project's id; empty for helper calls bound to none. */
+  projectId: string;
+  /** The project's name. Absent: the project is deleted or there is none. */
+  name?: string;
+  /** The project's tokens. */
+  usage: TokenUsage;
+  /** The sum of the reported costs. Absent: none reported, not zero. */
+  costUsd?: number;
+}
+
+/** What the session that ran a turn is. */
+export type UsageRoleKind = "standard" | "orchestrator" | "implementer" | "plan-reviewer" | "reviewer" | "started" | "deleted";
+export const USAGE_ROLE_KIND_VALUES: readonly UsageRoleKind[] = ["standard", "orchestrator", "implementer", "plan-reviewer", "reviewer", "started", "deleted"];
+
+/** One role's share of the turns; helper calls are not a role. */
+export interface UsageRole {
+  /** The role. */
+  role: UsageRoleKind;
+  /** The role's turns' tokens. */
+  usage: TokenUsage;
+  /** The sum of the reported costs. Absent: none reported, not zero. */
+  costUsd?: number;
+}
+
+/** One session's share of a window. */
+export interface UsageSessionRow {
+  /** The session's id. */
+  sessionId: string;
+  /** The session's project's id. */
+  projectId: string;
+  /** The provider of model. */
+  provider: string;
+  /** Its title. Absent: none, or the session is deleted. */
+  title?: string;
+  /** Its project's name. Absent: the project is deleted or there is none. */
+  projectName?: string;
+  /** The model with the highest cost in the window; without any cost, the one with the most tokens. */
+  model: string;
+  /** Its ended turns in the window. */
+  turns: number;
+  /** Its tokens in the window. */
+  usage: TokenUsage;
+  /** It is archived; false for a deleted one. */
+  archived: boolean;
+  /** Its session row is gone; the ledger's rows stay. */
+  deleted: boolean;
+  /** The sum of the reported costs. Absent: none reported, not zero. */
+  costUsd?: number;
 }
 
 /**
