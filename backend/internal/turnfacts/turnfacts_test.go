@@ -867,8 +867,8 @@ func TestFacts_baseMovedNotTaken(t *testing.T) {
 	}
 }
 
-// A path the work tree had changed at the start and the base changed too keeps the start's content: the turn's
-// rebase changed it, and the comparison shows that whole change rather than hiding it.
+// A file the branch had changed before the turn and the base changed too: a turn that only rebased took in the
+// base's lines, its own were there already, so it changed nothing.
 func TestFacts_rebasedBothChanged(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "a.txt", []byte("one\ntwo\nthree\n"))
@@ -885,9 +885,118 @@ func TestFacts_rebasedBothChanged(t *testing.T) {
 	git(t, dir, "checkout", "-q", "main")
 	git(t, dir, "rebase", "-q", "base")
 
+	if files, _ := facts(t, dir, s, base); files != nil {
+		t.Fatalf("%+v", files)
+	}
+}
+
+// The session that showed 101 files: the base moved, also in the file the turn edits, and the turn committed one
+// line and rebased. Only that line is the turn's.
+func TestFacts_turnAndBaseEditOneFile(t *testing.T) {
+	dir := repo(t)
+	var body []byte
+	for i := range 40 {
+		body = fmt.Appendf(body, "line %d\n", i)
+	}
+	write(t, dir, "a.css", body)
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	s := take(t, dir)
+	write(t, dir, "a.css", bytes.Replace(body, []byte("line 30\n"), []byte("mine\n"), 1))
+	commit(t, dir, "mine")
+
+	git(t, dir, "checkout", "-q", "base")
+	write(t, dir, "a.css", bytes.Replace(body, []byte("line 3\n"), []byte("theirs\nmore\n"), 1))
+	write(t, dir, "c.txt", []byte("c\n"))
+	commit(t, dir, "theirs")
+	git(t, dir, "checkout", "-q", "main")
+	git(t, dir, "rebase", "-q", "base")
+
 	files, _ := facts(t, dir, s, base)
-	if got := paths(files); len(got) != 1 || got[0] != "a.txt" || files.Added != 1 || files.Removed != 0 {
+	if got := paths(files); len(got) != 1 || got[0] != "a.css" || files.Added != 1 || files.Removed != 1 {
 		t.Fatalf("%v %+v", got, files)
+	}
+}
+
+// A conflict the turn resolved is its own change on that path: the path compares against the start. The branch's
+// change is in the start, so the merged start conflicts on it too.
+func TestFacts_mergeConflictResolved(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	write(t, dir, "a.txt", []byte("mine\n"))
+	commit(t, dir, "mine")
+	s := take(t, dir)
+
+	git(t, dir, "checkout", "-q", "base")
+	write(t, dir, "a.txt", []byte("theirs\n"))
+	write(t, dir, "c.txt", []byte("c\n"))
+	commit(t, dir, "theirs")
+	git(t, dir, "checkout", "-q", "main")
+	gitFails(t, dir, "merge", "-q", "base")
+	write(t, dir, "a.txt", []byte("both\n"))
+	commit(t, dir, "resolved")
+
+	files, _ := facts(t, dir, s, base)
+	if got := paths(files); len(got) != 1 || got[0] != "a.txt" || files.Added != 1 || files.Removed != 1 {
+		t.Fatalf("%v %+v", got, files)
+	}
+}
+
+// The base renamed the directory the branch had added a file to, and the turn moved the file along: that reads as a
+// rename with no lines, not as a whole new file.
+func TestFacts_baseRenamedDirectory(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "src/a.txt", []byte("a\n"))
+	write(t, dir, "src/b.txt", []byte("b\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	var body []byte
+	for i := range 50 {
+		body = fmt.Appendf(body, "line %d\n", i)
+	}
+	write(t, dir, "src/new.txt", body)
+	commit(t, dir, "new")
+	s := take(t, dir)
+
+	git(t, dir, "checkout", "-q", "base")
+	git(t, dir, "mv", "src", "lib")
+	commit(t, dir, "rename src")
+	git(t, dir, "checkout", "-q", "main")
+	// git stops on the file's location and puts it under lib/; the turn takes that.
+	gitFails(t, dir, "merge", "-q", "--no-edit", "base")
+	commit(t, dir, "merged")
+
+	files, _ := facts(t, dir, s, base)
+	if files == nil || len(files.Files) != 1 || files.Files[0].Path != "lib/new.txt" ||
+		files.Files[0].Change != event.FileChangeKindRenamed || files.Added != 0 || files.Removed != 0 {
+		t.Fatalf("%+v", files)
+	}
+}
+
+// A merge driver the repository names in .gitattributes is not run for the facts: the merge is the package's own.
+func TestFacts_noMergeDriver(t *testing.T) {
+	dir := repo(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	git(t, dir, "config", "merge.probe.driver", "touch "+marker+"; cp %B %A")
+	write(t, dir, ".gitattributes", []byte("*.txt merge=probe\n"))
+	write(t, dir, "a.txt", []byte("one\ntwo\nthree\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	write(t, dir, "a.txt", []byte("one\ntwo\nthree\nmine\n"))
+	commit(t, dir, "mine")
+	s := take(t, dir)
+
+	git(t, dir, "checkout", "-q", "base")
+	write(t, dir, "a.txt", []byte("theirs\none\ntwo\nthree\n"))
+	commit(t, dir, "theirs")
+	git(t, dir, "checkout", "-q", "main")
+	git(t, dir, "-c", "merge.probe.driver=true", "rebase", "-q", "base")
+
+	facts(t, dir, s, base)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the repository's merge driver ran")
 	}
 }
 
@@ -912,8 +1021,8 @@ func TestFacts_pushedToBase(t *testing.T) {
 	}
 }
 
-// The base renamed a file the branch had changed: after the rebase the turn moved the branch's edit along with the
-// rename, which reads as that rename, not as the whole old file deleted.
+// The base renamed a file the branch had changed: the rebase carried the branch's edit along with the rename, which
+// is the base's doing, so the turn changed nothing (and never reads as the whole old file deleted).
 func TestFacts_baseRenamedChangedFile(t *testing.T) {
 	dir := repo(t)
 	var body []byte
@@ -933,9 +1042,7 @@ func TestFacts_baseRenamedChangedFile(t *testing.T) {
 	git(t, dir, "checkout", "-q", "main")
 	git(t, dir, "rebase", "-q", "base")
 
-	files, _ := facts(t, dir, s, base)
-	if files == nil || len(files.Files) != 1 || files.Files[0].Path != "new.txt" ||
-		files.Files[0].Change != event.FileChangeKindRenamed || files.Removed != 0 {
+	if files, _ := facts(t, dir, s, base); files != nil {
 		t.Fatalf("%+v", files)
 	}
 }

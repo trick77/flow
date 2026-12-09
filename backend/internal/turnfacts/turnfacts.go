@@ -700,15 +700,13 @@ func baseCommit(ctx context.Context, dir string, base Base) (string, error) {
 // moved base brings in the base branch's own changes: compared with the plain start tree they read as the turn's
 // (a one-line session once showed 101 files, all of them master's).
 //
-// The moved start is the base's tree at the end's fork point (to), with the start's content on two kinds of path: the
-// ones the work tree had changed at the start against its fork point (from), and the ones where the end differs from
-// to. Everything else the base changed, the end holds as the base has it, so it is no change; what the turn changed
-// itself, or kept from before the base moved (a merge with -s ours, a conflict resolved to its own side, a file the
-// base renamed), compares against the start. Both lists are the session's and the turn's own changes, not the base's,
-// so a large base move costs nothing extra.
+// The moved start is the start with the base taken in: a three-way merge of the start tree and the end's fork point
+// with the base (to), over the start's fork point (from). A file both the session and the base changed then counts
+// only the turn's own lines, a file the base renamed follows the rename, and the base's own files are no change.
+// A conflicted path, and one the turn ends with as it began, keep the start's content.
 //
 // Whatever stands in the way (no base, no fork point, a list past the read bound, a turn that moved the base itself
-// by a push, an index git refuses) leaves the plain start tree: the comparison is then as it was, never none at all.
+// by a push, a merge git refuses) leaves the plain start tree: the comparison is then as it was, never none at all.
 func rebasedStart(ctx context.Context, dir string, st store, start, end Snapshot, base Base) string {
 	if start.Head == "" || end.Head == "" {
 		return start.Tree
@@ -745,39 +743,119 @@ func rebasedStart(ctx context.Context, dir string, st store, start, end Snapshot
 	if pushedSince(ctx, dir, base.Ref, start.At) {
 		return start.Tree
 	}
-	// Both trees live in the side store, so the comparisons run with its object environment.
-	own, err := runGit(ctx, gitCall{dir: dir, env: st.env, limit: diffLimit,
-		args: []string{"diff-tree", "-r", "-z", "--no-renames", "--name-only", from, start.Tree}})
-	if err != nil || len(own) > diffLimit {
+	// The start with the base taken in: a merge of the start tree and to over their fork point, written to the side
+	// store. merge-tree takes commits, so the start tree gets one there; it names no parent and no ref holds it.
+	ident := []string{"GIT_AUTHOR_NAME=flow", "GIT_AUTHOR_EMAIL=flow@invalid", "GIT_COMMITTER_NAME=flow",
+		"GIT_COMMITTER_EMAIL=flow@invalid"}
+	sc, err := runGit(ctx, gitCall{dir: dir, env: append(append([]string{}, st.env...), ident...), limit: 1 << 10,
+		args: []string{"commit-tree", "-m", "turn start", start.Tree}})
+	if err != nil {
 		return start.Tree
 	}
-	differs, err := runGit(ctx, gitCall{dir: dir, env: st.env, limit: diffLimit,
-		args: []string{"diff-tree", "-r", "-z", "--no-renames", "--name-only", to, end.Tree}})
-	if err != nil || len(differs) > diffLimit {
+	// The empty tree in the repository's own hash: an attribute source that holds no .gitattributes.
+	emptyTree, err := answer(ctx, gitCall{dir: dir, stdin: []byte{}, limit: 1 << 10,
+		args: []string{"hash-object", "-t", "tree", "--stdin"}})
+	if err != nil || emptyTree == "" {
 		return start.Tree
 	}
-	keep := append(own, differs...)
+	// Exit 1 is a merge with conflicts: its tree still comes first, the conflicted paths after it. The merge is the
+	// package's, not the repository's: no attributes from the trees (a merge= driver would run its program at every
+	// turn end), no renormalizing, and no directory renames (a file the branch added under a directory the base
+	// renamed stays where the start had it, so the turn's move of it reads as a rename, not as a new file).
+	merged, err := runGit(ctx, gitCall{dir: dir, env: st.env, limit: diffLimit,
+		args: []string{"--attr-source=" + emptyTree, "-c", "merge.renames=true", "-c", "merge.directoryRenames=false",
+			"-c", "merge.renormalize=false", "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages",
+			"--merge-base=" + from, strings.TrimSpace(string(sc)), to}})
+	var ge *gitError
+	if (err != nil && (!errors.As(err, &ge) || ge.code != 1)) || len(merged) > diffLimit {
+		return start.Tree
+	}
+	parts := splitNUL(merged)
+	if len(parts) == 0 {
+		return start.Tree
+	}
+	tree, conflicted := parts[0], parts[1:]
+	// A conflicted path keeps the start's content: how the turn resolved it is its own change. A path the turn ends
+	// with as it began keeps it too: a merge that took the base but kept the branch's whole file (-s ours, a conflict
+	// resolved to its own side) changed nothing there. A path the turn edited after dropping the base's change in it
+	// compares against the merged start, so the dropped lines count as the turn's: they are what its merge undid.
+	// Only the paths where the merged start and the end differ are looked at, the turn's own: a list of everything
+	// between start and end would grow with the base's move.
+	moved, err := runGit(ctx, gitCall{dir: dir, env: st.env, limit: diffLimit,
+		args: []string{"diff-tree", "-r", "-z", "--no-renames", "--name-only", tree, end.Tree}})
+	if err != nil || len(moved) > diffLimit {
+		return start.Tree
+	}
+	var keep []byte
+	for _, p := range conflicted {
+		keep = append(append(keep, p...), 0)
+	}
+	same, err := sameIn(ctx, dir, st.env, start.Tree, end.Tree, splitNUL(moved))
+	if err != nil {
+		return start.Tree
+	}
+	for _, p := range same {
+		keep = append(append(keep, p...), 0)
+	}
+	if len(keep) == 0 {
+		return tree
+	}
 	tmp := filepath.Join(st.dir, "index-"+gitdiff.RandomHex())
 	defer func() { _ = os.Remove(tmp); _ = os.Remove(tmp + ".lock") }()
 	env := append(append(make([]string, 0, len(st.env)+1), st.env...), "GIT_INDEX_FILE="+tmp)
-	if _, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"read-tree", to}}); err != nil {
+	if _, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"read-tree", tree}}); err != nil {
 		return start.Tree
 	}
 	// A reset over paths moves neither HEAD nor the work tree: the temporary index takes the start's entries. A path
 	// the start does not hold leaves the index; one neither holds is no error (restore has no --ignore-unmatch and
 	// fails on it). Literal: a name from a tree is a name.
-	if len(keep) > 0 {
-		if _, err := runGit(ctx, gitCall{dir: dir, env: env, stdin: keep, limit: 1 << 10,
-			args: []string{"--literal-pathspecs", "reset", "-q", "--no-refresh", start.Tree,
-				"--pathspec-from-file=-", "--pathspec-file-nul"}}); err != nil {
-			return start.Tree
-		}
+	if _, err := runGit(ctx, gitCall{dir: dir, env: env, stdin: keep, limit: 1 << 10,
+		args: []string{"--literal-pathspecs", "reset", "-q", "--no-refresh", start.Tree,
+			"--pathspec-from-file=-", "--pathspec-file-nul"}}); err != nil {
+		return start.Tree
 	}
-	tree, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"write-tree"}})
+	out, err := runGit(ctx, gitCall{dir: dir, env: env, limit: 1 << 10, args: []string{"write-tree"}})
 	if err != nil {
 		return start.Tree
 	}
-	return strings.TrimSpace(string(tree))
+	return strings.TrimSpace(string(out))
+}
+
+// sameIn names the paths that a and b hold alike: the same object, or neither holds one. One cat-file over all of
+// them, NUL on both sides (-z, -Z), so a name with a newline stays one name.
+func sameIn(ctx context.Context, dir string, env []string, a, b string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	in := make([]byte, 0, len(paths)*(2*len(a)+64))
+	for _, p := range paths {
+		in = append(append(append(append(in, a...), ':'), p...), 0)
+		in = append(append(append(append(in, b...), ':'), p...), 0)
+	}
+	out, err := runGit(ctx, gitCall{dir: dir, env: env, stdin: in, limit: 2*len(in) + 1<<10,
+		args: []string{"cat-file", "-z", "-Z", "--batch-check=%(objectname)"}})
+	if err != nil {
+		return nil, err
+	}
+	// Each answer is an object id, or "<input> missing" for a path the tree does not hold.
+	answers := splitNUL(out)
+	if len(answers) != 2*len(paths) {
+		return nil, fmt.Errorf("turnfacts: cat-file gave %d answers for %d objects", len(answers), 2*len(paths))
+	}
+	var same []string
+	for i, p := range paths {
+		x, y := answers[2*i], answers[2*i+1]
+		if strings.HasSuffix(x, " missing") {
+			x = ""
+		}
+		if strings.HasSuffix(y, " missing") {
+			y = ""
+		}
+		if x == y {
+			same = append(same, p)
+		}
+	}
+	return same, nil
 }
 
 // pushedSince reports whether the reflog of ref records a push since t ("update by push"): the base then moved by the

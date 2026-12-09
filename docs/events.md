@@ -324,9 +324,8 @@ is the branch the turn began on (a turn that switched branches gets no `commits.
 are not its; a branch renamed meanwhile, its start name gone, is the same branch), and the turn's changed files with the totals (`totalFiles`, `added`, `removed`) over all of them. Both
 come from a snapshot the host took before the agent got the turn's message; a turn the provider started takes the
 last turn's end snapshot instead, where the host has one ("Envelope, ids, ordering"). A turn that rebased onto, merged
-or pulled a moved base (a merge left uncommitted too) compares against its start moved onto that base: the base
-branch's own changes are not the turn's, only a path the work tree had changed too, or ends unlike the base, shows
-them. A turn that pushed to the base itself compares against its plain start: the base then holds its own commits. The changed-files card and metering take
+or pulled a moved base (a merge left uncommitted too) compares against its start with that base merged in: the base
+branch's changes are not the turn's, also in a file both changed, and a conflict the turn resolved is its own. A turn that pushed to the base itself compares against its plain start: the base then holds its own commits. The changed-files card and metering take
 the totals when the event carries them, the list's sums otherwise.
 
 A turn ends without these facts when the host ended it itself (a lost turn after a crash, an adapter that exited,
