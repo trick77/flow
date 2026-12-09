@@ -3,7 +3,8 @@
 # rule by pressure (cpu.pressure avg10, memory headroom) instead of fixed check slots. Only reads cgroup files,
 # never loads the sandbox. Run by the owner by hand, as root on the host:  bash pressure-sample.sh [days]
 # It starts itself as the unit flow-pressure-sample (default 7 days, then stops) and returns at once.
-# Stop: systemctl stop flow-pressure-sample. Data: /root/flow-pressure.tsv, appended; a restart keeps it.
+# Stop: systemctl stop flow-pressure-sample. Data: /root/flow-pressure.tsv, appended; a restart keeps it. Session
+# logs (tool calls with their times): /root/flow-pressure-logs/<session>/events.jsonl.
 # Start notes (PSI check, host vs sandbox view): journalctl -u flow-pressure-sample. A unit that ends between two
 # samples loses its last <=5 s.
 # Every 5 s one "sandbox" line, plus one line per Flow unit that used CPU since the last sample:
@@ -65,11 +66,23 @@ line() { # line <name> <dir> <cores>
     "$(avg10 "$2/io.pressure" full)" "${4:-}" >>"$OUT"
 }
 
+# Session logs, to tell which tool call a sample belongs to: Flow drops an archived session's log soon after the
+# archive (sessions.logDue), so every 10 min the sandbox's logs are copied out; a dropped one keeps its last copy.
+LOGS=/root/flow-pressure-logs
+copy_logs() {
+  mkdir -p "$LOGS"
+  incus exec "$S" --project "$P" -- sh -c 'cd /srv/flow-work/sessions && tar -cf - */events.jsonl 2>/dev/null' \
+    </dev/null | tar -C "$LOGS" -xf - 2>/dev/null
+}
+copy_logs
+
 declare -A last=()
 T=5
+i=0
 prev=$(date +%s%N)
 while :; do
   sleep "$T"
+  i=$((i + 1)); [ $((i % 120)) = 0 ] && copy_logs
   now=$(date +%s%N); dt=$(( (now - prev) / 1000 )); prev=$now   # microseconds
   NOW=$(date -Is)
   for d in "$CG" "$CG"/system.slice/flow-*.service; do
