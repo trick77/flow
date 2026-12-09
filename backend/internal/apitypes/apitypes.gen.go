@@ -1196,6 +1196,9 @@ type UsageModel struct {
 	Provider string `json:"provider"`
 	// The model's id; OpenCode's as <providerID>/<modelID>.
 	Model string `json:"model"`
+	// The model's human name where the server knows one (a helper model's, from its llmwire profile). Absent: the
+	// client names it from the agent catalog.
+	Label string `json:"label,omitempty"`
 	// Turns the model worked in; helper calls add tokens and cost, not turns.
 	Turns int `json:"turns"`
 	// The model's tokens.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/store"
@@ -207,6 +208,9 @@ type modelSum struct {
 	turns    int
 	usage    apitypes.TokenUsage
 	cost     *float64
+	// helper says some of the rows are helper calls. Without turns, all are: the name comes from llmwire, the
+	// agent catalog lacks the model.
+	helper bool
 }
 
 // modelSums groups rows by provider and model, highest cost first, absent last, then tokens, model, provider.
@@ -222,6 +226,8 @@ func modelSums(rows []usageRow) []modelSum {
 		}
 		if row.turn {
 			out[i].turns++
+		} else {
+			out[i].helper = true
 		}
 		addTokens(&out[i].usage, row.usage)
 		out[i].cost = addCost(out[i].cost, row.cost)
@@ -250,8 +256,13 @@ func modelList(rows []usageRow) []apitypes.UsageModel {
 	sums := modelSums(rows)
 	out := make([]apitypes.UsageModel, 0, len(sums))
 	for _, m := range sums {
-		out = append(out, apitypes.UsageModel{Provider: m.provider, Model: m.model, Turns: m.turns,
-			Usage: m.usage, CostUSD: m.cost})
+		u := apitypes.UsageModel{Provider: m.provider, Model: m.model, Turns: m.turns, Usage: m.usage,
+			CostUSD: m.cost}
+		// Agent models keep the catalog's names: llmwire's ("Claude Opus 5.5") would differ from the composer's.
+		if m.helper && m.turns == 0 {
+			u.Label = helper.Label(m.model)
+		}
+		out = append(out, u)
 	}
 	return out
 }

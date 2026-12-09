@@ -986,6 +986,11 @@ export interface UsageModel {
   provider: string;
   /** The model's id; OpenCode's as <providerID>/<modelID>. */
   model: string;
+  /**
+   * The model's human name where the server knows one (a helper model's, from its llmwire profile).
+   * Absent: the client names it from the agent catalog.
+   */
+  label?: string;
   /** Turns the model worked in; helper calls add tokens and cost, not turns. */
   turns: number;
   /** The model's tokens. */
