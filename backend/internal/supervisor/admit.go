@@ -90,9 +90,12 @@ func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdpro
 		return
 	}
 	gone := make(chan struct{})
+	var finished bool // read only after gone: the caller said its command finished
 	go func() {
-		var b [1]byte
-		_, _ = conn.Read(b[:]) // any return: the caller closed, failed or broke the protocol
+		// Any return: the caller closed, failed or broke the protocol. Only a done line after the answer learns.
+		line, err := bufio.NewReaderSize(conn, 64).ReadSlice('\n')
+		var d flowdproto.AdmitDone
+		finished = err == nil && json.Unmarshal(line, &d) == nil && d.Done
 		close(gone)
 	}()
 	wctx, cancel := context.WithCancel(ctx)
@@ -125,7 +128,11 @@ func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdpro
 		Heavy: t.Heavy()})
 	select {
 	case <-gone:
-		t.Release()
+		if finished {
+			t.Release()
+		} else {
+			t.Drop() // refused, swept or crashed: what ran says nothing of the command's weight
+		}
 	case <-ctx.Done():
 		t.Drop()
 	}

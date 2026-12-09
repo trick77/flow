@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -182,6 +183,62 @@ func TestServeAdmit(t *testing.T) {
 		t.Errorf("second after the first closed: %+v", a)
 	}
 	_ = second.Close()
+}
+
+// Only a run its caller reports done is learnt from; a plain close frees the slot and learns nothing.
+func TestServeAdmitDone(t *testing.T) {
+	cg := &atomic.Value{}
+	cg.Store("0::/system.slice/flow-session-sa.service\n")
+	s, sock, _ := admitSupervisor(t, cg)
+	stat := s.p(filepath.Join(layout.CgroupRoot, "system.slice", "flow-session-sa.service", "cpu.stat"))
+	if err := os.MkdirAll(filepath.Dir(stat), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	used := func(sec int) {
+		t.Helper()
+		if err := os.WriteFile(stat, []byte("usage_usec "+strconv.Itoa(sec*1_000_000)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	learnt := func(want float64) {
+		t.Helper()
+		waittest.For(t, "the table's core seconds", func() bool {
+			var tab struct {
+				Entries map[string]struct{ CoreSeconds float64 } `json:"entries"`
+			}
+			b, err := os.ReadFile(filepath.Join(s.o.Root, "gate.json"))
+			return err == nil && json.Unmarshal(b, &tab) == nil &&
+				tab.Entries[gate.Key("r", "make check")].CoreSeconds == want
+		})
+	}
+	heavy := flowdproto.AdmitRequest{Command: "make check", Repo: "r"}
+	used(0)
+
+	// Done: 1000 s folded into 600.
+	c := askAdmit(t, sock, heavy)
+	admitAnswer(t, c)
+	used(1000)
+	if _, err := c.Write([]byte(`{"done":true}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	learnt(800)
+
+	// A plain close: its 2000 s are not learnt.
+	c = askAdmit(t, sock, heavy)
+	admitAnswer(t, c)
+	used(3000)
+	next := askAdmit(t, sock, heavy)
+	waitingFor(t, s, 1)
+	_ = c.Close()
+	// The next one runs once the dropped one is gone; its 1200 s fold into 800, not into a wrongly learnt 1400.
+	admitAnswer(t, next)
+	used(4200)
+	if _, err := next.Write([]byte(`{"done":true}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = next.Close()
+	learnt(1000)
 }
 
 // admit.cancel ends the session's waiting admits, only when the session's own unit asks; an OpenCode caller names its

@@ -1092,6 +1092,7 @@ describe("stdio loop against a stand-in SDK", () => {
           const lost = await admitted(ctx.options, "toolu_2");
           ctx.emit(result(u));
           await lost.closed;
+          expect(lost.reportedDone()).toBe(false);
           expect(bg.isClosed()).toBe(false);
           ctx.emit({
             ...base,
@@ -1103,8 +1104,12 @@ describe("stdio loop against a stand-in SDK", () => {
             summary: "done",
           });
           await bg.closed;
+          expect(bg.reportedDone()).toBe(true);
           // One still running when the query goes.
-          last = (await admitted(ctx.options, "toolu_3")).closed;
+          const third = await admitted(ctx.options, "toolu_3");
+          last = third.closed.then(() => {
+            expect(third.reportedDone()).toBe(false);
+          });
           await ctx.next();
         },
       ]);
