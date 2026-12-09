@@ -3315,18 +3315,22 @@ describe("stdio loop against a stand-in SDK", () => {
   });
 
   it("an owner's mode change made during a re-assert reaches the SDK after it", async () => {
+    const drift = {
+      ...base,
+      type: "system",
+      subtype: "status",
+      status: null,
+      permissionMode: "default",
+    };
     const sdk = fakeSDK([
       async (ctx) => {
         const u = await ctx.next();
-        ctx.emit({
-          ...base,
-          type: "system",
-          subtype: "status",
-          status: null,
-          permissionMode: "default",
-        });
+        ctx.emit(drift);
         ctx.emit(result(u));
-        ctx.emit(result(await ctx.next()));
+        const v = await ctx.next();
+        // Still drifted while the re-assert waits: its answer decides.
+        ctx.emit(drift);
+        ctx.emit(result(v));
         await ctx.next();
       },
     ]);
@@ -3361,8 +3365,16 @@ describe("stdio loop against a stand-in SDK", () => {
     await waitFor(() => asked.length >= 2, "the owner's change");
     await h.close();
     expect(asked).toEqual(["auto", "acceptEdits"]);
-    // The re-assert's answer does not override the owner's change.
+    // The re-assert's answer does not override the owner's change, and the
+    // drift reported while it waited raised no notice.
     expect(h.drafts.filter((d) => d.kind === "session.settings")).toEqual([]);
+    expect(
+      h.drafts.filter(
+        (d) =>
+          d.kind === "notice" &&
+          (d.data as { code: string }).code === "mode_unmapped",
+      ),
+    ).toEqual([]);
   });
 
   it("tells the owner when the re-assert answers a mode Flow has none for", async () => {

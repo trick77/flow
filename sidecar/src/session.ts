@@ -274,10 +274,12 @@ export class Session {
   private resumeNext: boolean;
   private q: Query | undefined;
   // modeDrift: the query that reported an SDK mode Flow has no mode for
-  // (default, dontAsk), and how far Flow went about it: put Flow's mode back
-  // once (reasserted), then only told the owner (reported). Cleared when the
-  // SDK reports a mode Flow has by itself.
-  private modeDrift: { q: Query; state: "reasserted" | "reported" } | undefined;
+  // (default, dontAsk), and how far Flow went about it: putting Flow's mode
+  // back (reasserting), told the owner after the SDK answered that with such
+  // a mode again (reported). Cleared when the SDK reports or answers a mode
+  // Flow has.
+  private modeDrift:
+    { q: Query; state: "reasserting" | "reported" } | undefined;
   // admission: the query's load admission tickets (admit.ts), with an
   // admitSocket.
   private admission: Admission | undefined;
@@ -1555,10 +1557,11 @@ export class Session {
 
   // sdkModeReported looks at a mode the SDK reports for q (init, status, a
   // setPermissionMode answer). One Flow has no mode for (default, dontAsk)
-  // would run the agent unlike what Flow shows: Flow's mode is put back once,
-  // and when the SDK answers that with such a mode again, the owner is told
-  // once (mode_unmapped) instead. Never a loop of re-asserts. A mode Flow has
-  // ends the drift: a later one is put back once again.
+  // would run the agent unlike what Flow shows: Flow's mode is put back once
+  // (reassertMode), and only when the SDK answers that with such a mode
+  // again is the owner told, once (mode_unmapped). Never a loop of
+  // re-asserts. A mode Flow has ends the drift: a later one is put back once
+  // again.
   private sdkModeReported(q: Query | undefined, sdkMode: unknown): void {
     if (typeof sdkMode !== "string" || q === undefined || this.q !== q) {
       return;
@@ -1567,23 +1570,17 @@ export class Session {
       if (this.modeDrift?.q === q) this.modeDrift = undefined;
       return;
     }
-    const state = this.modeDrift?.q === q ? this.modeDrift.state : undefined;
-    if (state === "reported") return;
-    if (state === "reasserted") {
-      this.modeDrift = { q, state: "reported" };
-      void this.emit(
-        notice("mode_unmapped", "warning", { mode: this.mode, sdkMode }),
-      );
-      return;
-    }
-    this.modeDrift = { q, state: "reasserted" };
+    // A re-assert on its way decides by its answer; a reported drift stays
+    // reported.
+    if (this.modeDrift?.q === q) return;
+    this.modeDrift = { q, state: "reasserting" };
     // On the settings chain: an owner's change made meanwhile reaches the SDK
     // after the re-assert, never before it.
     this.onSettingsChain(q, [() => this.reassertMode(q, sdkMode)]);
   }
 
   // reassertMode puts Flow's mode back on q after the SDK drifted to sdkMode.
-  // An answer Flow has no mode for again is reported (sdkModeReported), a
+  // An answer Flow has no mode for again (or a refusal) is told the owner, a
   // different mode Flow has is taken as the session's, as modeStep does.
   private async reassertMode(q: Query, sdkMode: string): Promise<void> {
     if (this.q !== q) return;
@@ -1597,11 +1594,18 @@ export class Session {
     }
     if (this.q !== q) return;
     const now = fromSDKMode(answer);
-    if (now === undefined) {
-      this.sdkModeReported(q, answer);
+    if (now === undefined && answer !== undefined) {
+      this.modeDrift = { q, state: "reported" };
+      await this.emit(
+        notice("mode_unmapped", "warning", {
+          mode: this.mode,
+          sdkMode: answer,
+        }),
+      );
       return;
     }
     if (this.modeDrift?.q === q) this.modeDrift = undefined;
+    if (now === undefined) return; // no mode in the answer: a later report decides
     // An owner's change since then stands: its own step follows on the chain.
     if (now !== mode && this.mode === mode && this.modeChange === undefined) {
       this.mode = now;
