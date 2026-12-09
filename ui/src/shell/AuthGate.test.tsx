@@ -1,14 +1,39 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  type RenderResult,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import { App } from "../App";
-import { getProfile } from "../api";
+import { getProfile, logout } from "../api";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { installPush } from "../test/fakePush";
 import { AccountContext, AuthGate, SignIn } from "./AuthGate";
 import { UserMenu } from "./UserMenu";
 
+// The real logout, watched: a test can wait for its answer to be handled.
+vi.mock("../api", async (importOriginal) => {
+  const api = await importOriginal<typeof import("../api")>();
+  return { ...api, logout: vi.fn(api.logout) };
+});
+
 const en = resources.en;
+
+// signOutHandled waits until the one sign-out's answer is settled. The
+// gate subscribed to it first, so its handler has run by then.
+async function signOutHandled() {
+  const results = vi.mocked(logout).mock.results;
+  await waitFor(() => expect(results.length).toBeGreaterThanOrEqual(1));
+  expect(results).toHaveLength(1);
+  await act(async () => {
+    await (results[0].value as Promise<void>).catch(() => {});
+  });
+}
 
 type Answer = { status?: number; body?: unknown };
 
@@ -67,6 +92,7 @@ async function expectSignIn() {
 describe("AuthGate", () => {
   beforeEach(() => {
     FakeEventSource.reset();
+    vi.mocked(logout).mockClear();
   });
 
   afterEach(() => {
@@ -238,7 +264,7 @@ describe("AuthGate", () => {
       await screen.findByRole("button", { name: "Account: Owner Name" }),
     );
     fireEvent.click(screen.getByRole("menuitem", { name: en.shell.signOut }));
-    await act(async () => {});
+    await signOutHandled();
     expect(screen.getByText(en.shell.empty)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: en.shell.signIn })).toBeNull();
   });
@@ -280,6 +306,8 @@ describe("AuthGate", () => {
           </AuthGate>,
         );
       });
+      // Signed in once the check's body is read, which act does not wait for.
+      await screen.findByRole("button", { name: "out" });
     }
 
     afterEach(() => {
@@ -313,6 +341,7 @@ describe("AuthGate", () => {
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "out" }));
       });
+      await signOutHandled();
       expect(screen.getByRole("button", { name: "out" })).toBeInTheDocument();
       expect(push.log).toEqual([]);
       expect(push.subscription).not.toBeNull();
@@ -378,14 +407,31 @@ describe("AuthGate", () => {
     const key = "flow.returnTo";
     const signedOut = { body: { signedIn: false, mode: "oidc" } };
 
-    async function renderInside() {
+    async function renderInside(): Promise<RenderResult> {
+      let result!: RenderResult;
       await act(async () => {
-        render(
+        result = render(
           <AuthGate>
             <p>inside</p>
           </AuthGate>,
         );
       });
+      return result;
+    }
+
+    // The check's answer is read from a body stream act does not wait for:
+    // wait for the children. The address is restored before they show.
+    async function renderSignedIn() {
+      await renderInside();
+      expect(await screen.findByText("inside")).toBeInTheDocument();
+    }
+
+    // The address is remembered by an effect after the sign-in screen's
+    // render: the screen can be up before it ran.
+    async function expectRemembered(path: string) {
+      await waitFor(() =>
+        expect(window.sessionStorage.getItem(key)).toBe(path),
+      );
     }
 
     function address() {
@@ -410,14 +456,13 @@ describe("AuthGate", () => {
         </AuthGate>,
       );
       await expectSignIn();
-      expect(window.sessionStorage.getItem(key)).toBe("/session/x");
+      await expectRemembered("/session/x");
       unmount();
 
       // The sign-in round trip ends on "/".
       window.history.replaceState(null, "", "/");
       serve({ "GET /api/auth/session": signedIn });
-      await renderInside();
-      expect(screen.getByText("inside")).toBeInTheDocument();
+      await renderSignedIn();
       expect(address()).toBe("/session/x");
       expect(window.sessionStorage.getItem(key)).toBeNull();
     });
@@ -427,14 +472,14 @@ describe("AuthGate", () => {
       serve({ "GET /api/auth/session": signedOut });
       await renderInside();
       await expectSignIn();
-      expect(window.sessionStorage.getItem(key)).toBe("/session/x");
+      await expectRemembered("/session/x");
     });
 
     it("leaves an address other than / as it is", async () => {
       window.history.pushState(null, "", "/settings");
       window.sessionStorage.setItem(key, "/session/x");
       serve({ "GET /api/auth/session": signedIn });
-      await renderInside();
+      await renderSignedIn();
       expect(address()).toBe("/settings");
       expect(window.sessionStorage.getItem(key)).toBeNull();
     });
@@ -444,8 +489,7 @@ describe("AuthGate", () => {
       async (value) => {
         window.sessionStorage.setItem(key, value);
         serve({ "GET /api/auth/session": signedIn });
-        await renderInside();
-        expect(screen.getByText("inside")).toBeInTheDocument();
+        await renderSignedIn();
         expect(window.location.href).toBe(`${window.location.origin}/`);
         expect(window.sessionStorage.getItem(key)).toBeNull();
       },
@@ -455,8 +499,11 @@ describe("AuthGate", () => {
       window.sessionStorage.setItem(key, "/session/x");
       window.history.pushState(null, "", "/?signin=failed");
       serve({ "GET /api/auth/session": signedOut });
-      await renderInside();
+      const { unmount } = await renderInside();
       await expectSignIn();
+      // React runs a commit's pending effects before the next one: after
+      // the unmount, the sign-in screen's effect has had its say.
+      unmount();
       expect(window.sessionStorage.getItem(key)).toBe("/session/x");
     });
 
@@ -466,14 +513,13 @@ describe("AuthGate", () => {
         "GET /api/auth/session": signedIn,
         "GET /api/profile": { status: 401, body: { code: "unauthenticated" } },
       });
-      await renderInside();
-      expect(screen.getByText("inside")).toBeInTheDocument();
+      await renderSignedIn();
       expect(window.sessionStorage.getItem(key)).toBeNull();
       await act(async () => {
         await getProfile().catch(() => undefined);
       });
       await expectSignIn();
-      expect(window.sessionStorage.getItem(key)).toBe("/session/x");
+      await expectRemembered("/session/x");
     });
   });
 
