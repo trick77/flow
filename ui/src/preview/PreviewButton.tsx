@@ -499,7 +499,7 @@ function PreviewMenuButton({
   };
   const listening = targets?.ports.filter((p) => p.listening) ?? [];
   const count = targets?.count ?? 0;
-  // Nothing to open: a muted button, just its name.
+  // Nothing to open: a faint button, just its name.
   const idle = count === 0;
   const one =
     listening.length === 1 && targets?.files.length === 0
