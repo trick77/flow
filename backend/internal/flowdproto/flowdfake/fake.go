@@ -948,8 +948,7 @@ func (f *Fake) Events(ctx context.Context, sessionID string, after int64) iter.S
 	}
 }
 
-// Request queues a control request as flowd would on an MCP tool call or a gate shim (the real flowd raises the
-// child kinds from MCP tool calls; the gate shim is designed, not built); it returns the reply once Flow sends one,
+// Request queues a control request as flowd would on an MCP tool call; it returns the reply once Flow sends one,
 // flowdproto.ErrNotPending once the request is dropped (Drop), or ctx's error.
 func (f *Fake) Request(ctx context.Context, r flowdproto.ControlRequest) (flowdproto.ControlReply, error) {
 	f.mu.Lock()

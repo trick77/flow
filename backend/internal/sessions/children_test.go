@@ -1424,11 +1424,9 @@ func TestControl_droppedWait(t *testing.T) {
 	}
 }
 
-// The gate kinds and unknown kinds are not decided yet.
+// Unknown kinds are not decided.
 func TestControl_notImplemented(t *testing.T) {
 	r, par := childRig(t, parentAuto)
-	refused(t, ask(t, r, "g1", par, flowdproto.ControlGateAcquire, flowdproto.GateAcquire{Repo: "r1"}),
-		apitypes.ErrorCodeNotImplemented)
 	refused(t, ask(t, r, "g2", par, "child.dance", struct{}{}), apitypes.ErrorCodeNotImplemented)
 }
 

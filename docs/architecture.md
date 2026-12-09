@@ -312,7 +312,7 @@ against targeted escapes.
   hosts to `host.shutdown {whenIdle}` for an upgrade; the host handles `whenIdle`, nothing sends it.
 - **Commands** travel Flow → flowd (`POST /v1/sessions/{id}/commands`) → host socket → (sidecar stdin). Each carries
   an id chosen by the sender (browser `clientId` for messages, deterministic ids for Flow's own: `child-<sid>`,
-  `report-<child>-<statusSeq>`, `sent-<child>-<statusSeq>`; `gate-<req>-q` designed, not built; a `child.send`'s
+  `report-<child>-<statusSeq>`, `sent-<child>-<statusSeq>`; flowd's own `gate-<time>-<n>` for a held call's notes; a `child.send`'s
   message and a `child.create`'s first message take the control request's id). The host records the id in the `cmd`
   field of the events it writes and rebuilds its seen-set from the log on start, so a retry after any reconnect is
   acknowledged as `duplicate`, never applied twice. A `child.report` counts as seen only through its `message.user`

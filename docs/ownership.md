@@ -109,7 +109,7 @@ the code they cover; fakes for other areas' interfaces: `flowdfake`, `sandboxfak
 | flowd runtime (eventlog, units, client, MCP, terminals) | skeleton step 4 |
 | flowd Claude adapter host; sidecar | eventlog |
 | flowd OpenCode adapter | host |
-| sessions (+ child rules; gate: designed, not built) | projects, sandboxes interfaces |
+| sessions (+ child rules) | projects, sandboxes interfaces |
 | timeline API; review; terminal backend; preview | flowdproto (fake until flowd runtime lands) |
 | helper-model tasks | — |
 | UI shell/sidebar, timeline, composer, panel, terminal, pages, API client | API client first (types exist), rest in parallel against `flowdfake` demo |
