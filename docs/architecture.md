@@ -351,8 +351,8 @@ against targeted escapes.
 - **Mode mapping.** The catalog offers `plan` and `auto` only; accept_edits and full_access stay in the enum and
   are mapped as below, nothing offers them. plan→`plan`, accept_edits→`acceptEdits`, auto→`auto`,
   full_access→`bypassPermissions`; the SDK's `default` and `dontAsk` map to no Flow mode: a report of either
-  (init, status, a `setPermissionMode` answer) puts Flow's mode back once, one still reported after that raises the
-  notice `mode_unmapped`. A host replaying a log takes the session row's mode or cap for one outside the enum ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)); the SDK
+  (init, status, a `setPermissionMode` answer) puts Flow's mode back once, a re-assert answered with such a mode
+  again raises the notice `mode_unmapped`; a mode Flow has ends the drift. A host replaying a log takes the session row's mode or cap for one outside the enum ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)); the SDK
   refuses `bypassPermissions`, also as a later `setPermissionMode`, unless the query started with
   `allowDangerouslySkipPermissions`, which the sidecar sets exactly when the session's mode cap allows full access.
   OpenCode:
