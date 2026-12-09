@@ -6,25 +6,26 @@ import {
   within,
 } from "@testing-library/react";
 
-import type { TypedEvent } from "../contract/events.gen";
+import type { ToolFinished, TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { mk } from "../test/flowEvents";
 import { json, routeFetch } from "../test/routeFetch";
-import { foldEvents } from "./fold";
+import { foldEvents, hostGone } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
 
 const en = resources.en.timeline;
 
-function show(events: TypedEvent[], working = false) {
+function show(events: TypedEvent[], working = false, gone = false) {
   const state = events.reduce<StreamState>(
     (acc, event) => reduceStream(acc, { type: "event", event }),
     emptyStream,
   );
+  const folded = foldEvents(state);
   render(
     <Timeline
       sessionId="view-1"
-      folded={foldEvents(state)}
+      folded={gone ? hostGone(folded) : folded}
       working={working}
     />,
   );
@@ -40,7 +41,7 @@ const started = (id: string, seq: number, command: string) =>
 const shellGroups = () => screen.getAllByRole("group", { name: en.shellLabel });
 
 describe("the owner's shell commands", () => {
-  it("shows the command and its short output open, no exit code on 0", () => {
+  it("shows the command and its short output open, exit 0 in the head", () => {
     const out = "a\nb\nc\nd\ne\nf\n";
     show([
       started("shell-1", 1, "ls -la"),
@@ -62,7 +63,8 @@ describe("the owner's shell commands", () => {
     });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(row.querySelector("pre")?.textContent).toBe(out);
-    expect(within(row).queryByText(/^exit /)).toBeNull();
+    const status = within(row).getByText("exit 0");
+    expect(status).not.toHaveClass("bad");
     // Not folded into an activity group.
     expect(screen.queryByRole("button", { name: /^Worked for/ })).toBeNull();
   });
@@ -113,6 +115,153 @@ describe("the owner's shell commands", () => {
     expect(
       within(row).getByRole("img", { name: en.shellRunning }),
     ).toBeInTheDocument();
+    // No outcome yet: no exit code, killed or failed.
+    expect(within(row).queryByText(/exit /)).toBeNull();
+    expect(within(row).queryByText(en.shellKilled)).toBeNull();
+    expect(within(row).queryByText(en.shellFailed)).toBeNull();
+    expect(within(row).queryByText(en.shellNoOutput)).toBeNull();
+  });
+
+  describe("how a command ended, and how long it took", () => {
+    const finished = (data: Omit<ToolFinished, "toolId">) =>
+      show([
+        started("shell-7", 1, "gh pr merge 1"),
+        mk("tool.finished", { toolId: "shell-7", ...data }, { seq: 2 }),
+      ]);
+
+    it("says exit 0 and the duration for a silent command", () => {
+      // A zero exit code is dropped on the wire: the result comes empty.
+      finished({ status: "ok", output: "", result: {}, durationMs: 3900 });
+      const [row] = shellGroups();
+      const status = within(row).getByText("exit 0 · 3s");
+      expect(status).not.toHaveClass("bad");
+      expect(within(row).getByText(en.shellNoOutput)).toBeInTheDocument();
+    });
+
+    it("says exit 0 next to output", () => {
+      // Under a second there is no duration to tell.
+      finished({
+        status: "ok",
+        output: "merged\n",
+        result: {},
+        durationMs: 400,
+      });
+      const [row] = shellGroups();
+      expect(within(row).getByText("exit 0")).toBeInTheDocument();
+      expect(row.querySelector("pre")?.textContent).toBe("merged\n");
+    });
+
+    it("says done and the duration without a result", () => {
+      finished({ status: "ok", output: "", durationMs: 41000 });
+      const [row] = shellGroups();
+      const status = within(row).getByText("done · 41s");
+      expect(status).not.toHaveClass("bad");
+      expect(within(row).queryByText(/exit /)).toBeNull();
+    });
+
+    it("says done without a result under a second", () => {
+      finished({ status: "ok", output: "", durationMs: 300 });
+      const [row] = shellGroups();
+      expect(within(row).getByText(en.shellDone)).not.toHaveClass("bad");
+    });
+
+    it("adds the duration to a failing exit code", () => {
+      finished({
+        status: "error",
+        output: "boom\n",
+        result: { exitCode: 1 },
+        durationMs: 2000,
+      });
+      const [row] = shellGroups();
+      expect(within(row).getByText("exit 1 · 2s")).toHaveClass("bad");
+    });
+
+    it("adds the duration to a killed command", () => {
+      finished({ status: "interrupted", durationMs: 40000 });
+      const [row] = shellGroups();
+      expect(within(row).getByText("killed · 40s")).toHaveClass("bad");
+    });
+
+    it("adds the duration to a failure without a result", () => {
+      finished({ status: "error", output: "", durationMs: 1500 });
+      const [row] = shellGroups();
+      expect(within(row).getByText("failed · 1s")).toHaveClass("bad");
+    });
+
+    it("never claims exit 0 for a denied command", () => {
+      finished({ status: "denied", result: {}, durationMs: 1000 });
+      const [row] = shellGroups();
+      expect(within(row).getByText("denied · 1s")).toHaveClass("bad");
+      expect(within(row).queryByText(/exit /)).toBeNull();
+    });
+
+    describe("a command that left processes running", () => {
+      // Its final end repeats the first one's duration: not how long the
+      // leftovers ran, so none shows.
+      const first = mk(
+        "tool.finished",
+        {
+          toolId: "shell-8",
+          status: "ok",
+          output: "",
+          result: {},
+          durationMs: 40000,
+          detached: true,
+        },
+        { seq: 2 },
+      );
+      const leftovers = (
+        end: TypedEvent | undefined,
+        gone = false,
+      ): HTMLElement => {
+        show(
+          [
+            started("shell-8", 1, "npm run dev &"),
+            first,
+            ...(end ? [end] : []),
+          ],
+          false,
+          gone,
+        );
+        const [row] = shellGroups();
+        expect(within(row).queryByText(en.shellBackground)).toBeNull();
+        return row;
+      };
+      const final = (status: "ok" | "interrupted") =>
+        mk(
+          "tool.finished",
+          {
+            toolId: "shell-8",
+            status,
+            output: "",
+            result: {},
+            durationMs: 40000,
+          },
+          { seq: 3 },
+        );
+
+      it("says killed without duration once they were killed", () => {
+        const row = leftovers(final("interrupted"));
+        expect(within(row).getByText(en.shellKilled)).toHaveClass("bad");
+      });
+
+      it("says exit 0 without duration once they ended", () => {
+        const row = leftovers(final("ok"));
+        expect(within(row).getByText("exit 0")).not.toHaveClass("bad");
+      });
+
+      it("says killed without duration after a host restart", () => {
+        const row = leftovers(
+          mk("session.resumed", { reason: "host_restart" }, { seq: 3 }),
+        );
+        expect(within(row).getByText(en.shellKilled)).toHaveClass("bad");
+      });
+
+      it("says killed without duration when the host is gone", () => {
+        const row = leftovers(undefined, true);
+        expect(within(row).getByText(en.shellKilled)).toHaveClass("bad");
+      });
+    });
   });
 
   describe("stopping one command", () => {

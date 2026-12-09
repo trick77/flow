@@ -759,10 +759,13 @@ svg.i {
   color: var(--color-ink-bright);
   font-size: 0.875rem;
 }
+/* On a narrow card the status wraps below a long command instead of
+   squeezing it into a sliver. */
 .shell-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 2px 10px;
   min-width: 0;
   line-height: 1.4rem;
 }
@@ -773,7 +776,7 @@ svg.i {
   font-weight: 700;
 }
 .shell-cmd {
-  flex: 1 1 auto;
+  flex: 1 1 10rem;
   min-width: 0;
   font-family: var(--font-mono);
   font-size: 0.8125rem;

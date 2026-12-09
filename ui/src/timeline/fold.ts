@@ -73,6 +73,10 @@ export interface ToolRow {
   // A user command exited while processes it started still run; a later
   // tool.finished without detached says they are gone.
   detached?: boolean;
+  // Set once a user command was detached, never cleared: its final end
+  // repeats the first one's duration, which is not how long the leftovers
+  // ran.
+  wasDetached?: boolean;
   finished?: {
     status: ToolStatus;
     result?: ToolResult;
@@ -1744,6 +1748,7 @@ function createFolder(): Folder {
           // too), the composer's stop no longer counts it.
           if (e.data.detached && row.origin === "user") {
             row.detached = true;
+            row.wasDetached = true;
           } else {
             delete row.detached;
             openShells.delete(row);

@@ -219,6 +219,7 @@ export const timeline = {
   shellExit: "exit {{code}}",
   shellKilled: "killed",
   shellFailed: "failed",
+  shellDone: "done",
   shellRunning: "running",
   shellOutput_one: "Output, {{n}} line",
   shellOutput_other: "Output, {{n}} lines",
