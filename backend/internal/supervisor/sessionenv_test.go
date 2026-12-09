@@ -220,7 +220,7 @@ func TestOpenCodeProps_rootlessDocker(t *testing.T) {
 	}
 	writeDockerUserUnit(t, root)
 	props := s.openCodeProps()
-	for _, want := range []string{"Environment=XDG_RUNTIME_DIR=/run/user/65532",
+	for _, want := range []string{"Environment=GOFLAGS=" + layout.GoFlags, "Environment=XDG_RUNTIME_DIR=/run/user/65532",
 		"Environment=DOCKER_HOST=unix:///run/user/65532/docker.sock"} {
 		if !slices.Contains(props, want) {
 			t.Errorf("rootless: no %s in %q", want, props)

@@ -912,7 +912,7 @@ func TestEnvironment_allowList(t *testing.T) {
 		"CLAUDE_CONFIG_DIR=" + layout.ClaudeConfig, "GH_CONFIG_DIR=" + layout.GHConfigDir,
 		"DISABLE_AUTOUPDATER=1", "OPENCODE_DISABLE_AUTOUPDATE=1", "GOMODCACHE=/srv/flow-home/cache/go-mod",
 		"npm_config_cache=/srv/flow-home/cache/npm", "PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright",
-		"GOCACHE=" + layout.GoBuildCache, "GOLANGCI_LINT_CACHE=" + layout.LintCache} {
+		"GOCACHE=" + layout.GoBuildCache, "GOFLAGS=" + layout.GoFlags, "GOLANGCI_LINT_CACHE=" + layout.LintCache} {
 		if !has(kv) {
 			t.Errorf("missing %s in %v", kv, env)
 		}
@@ -976,6 +976,11 @@ func TestEnv_perMode(t *testing.T) {
 		event.ClaudeAuthSubscriptionLogin)
 	if !slices.Contains(env, "GOCACHE=/tmp/go-build") || !slices.Contains(env, "GOLANGCI_LINT_CACHE=/tmp/lint") {
 		t.Errorf("unit caches replaced: %v", env)
+	}
+	// GOFLAGS is Flow's: a unit value would drop the SQLite exception.
+	env, _ = claude.Env([]string{"GOFLAGS=-mod=mod"}, event.ClaudeAuthSubscriptionLogin)
+	if !slices.Contains(env, "GOFLAGS="+layout.GoFlags) {
+		t.Errorf("unit GOFLAGS kept: %v", env)
 	}
 }
 

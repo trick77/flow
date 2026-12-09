@@ -77,6 +77,17 @@ const (
 	ClaudeMemory = ClaudeConfig + "/CLAUDE.md"
 )
 
+// GoFlags is the agents' GOFLAGS in every project of the sandbox: SQLite in go-sqlite3-wasm is Go generated from
+// wasm, and -race instruments each of its memory accesses (flow's internal/sessions under -race, measured 2026-12-09:
+// 450 s on a Mac, 593 s in the sandbox; one of its tests 17 s, 2 s with this). ship.yaml's testflags carry the same
+// exception, but only the gate passes them; agents type bare `go test -race`. ship's `-d=checkptr` stays out: a value
+// with a space would need quoting through systemd, the go env file and a shell; the gate keeps checkptr. A command-line
+// -gcflags whose pattern matches the module (`all=`) replaces this for it. A pattern that matches no package is
+// silent: a go-sqlite3 bump that moves the generated module needs the path here, in deploy/image/provision.sh and
+// check.sh, and in ship.yaml. GOFLAGS is Flow's: an environment value replaces the go env file's whole, so an owner's
+// `go env -w GOFLAGS=…` has no effect in agent processes.
+const GoFlags = "-gcflags=github.com/ncruces/go-sqlite3-wasm/...=-race=false"
+
 // AgentConfigEntry is the file of the config repository (in AgentConfig) Flow imports into ClaudeMemory.
 const AgentConfigEntry = "common.md"
 

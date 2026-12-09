@@ -282,7 +282,8 @@ against targeted escapes.
   locale, TZ, TMPDIR, TERM, and the image's unit defaults GOMODCACHE, GOPATH, GOCACHE,
   GOLANGCI_LINT_CACHE, npm_config_cache, PLAYWRIGHT_BROWSERS_PATH, DISABLE_AUTOUPDATER, OPENCODE_DISABLE_AUTOUPDATE;
   layout values fill in what the unit lacks), Flow's own locations set always (`CLAUDE_CONFIG_DIR`,
-  `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`), `XDG_RUNTIME_DIR` and `DOCKER_HOST` (set by flowd only on a
+  `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`; `GOFLAGS` = `layout.GoFlags`, SQLite's generated Go out of
+  `-race` in every agent run, as ship.yaml does for the gate), `XDG_RUNTIME_DIR` and `DOCKER_HOST` (set by flowd only on a
   rootless image: the agent's Docker socket), and the one credential variable of the session's mode.
   Nothing else passes: no other credential, no cloud-provider switch, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
   `GH_TOKEN` or MCP token. The sidecar spreads this environment into the SDK's `env`, which replaces Claude Code's,
@@ -1674,7 +1675,7 @@ not zero.
   `MemorySwapMax=0`, `OOMPolicy=continue`) and `BACKEND_SETUP_TIMEOUT` (default 20 min; SIGTERM, 10 s, SIGKILL to the
   group; `RuntimeMaxSec` behind it). Environment (the spec says nothing about setup credentials; decided): what a
   `subscription_login` terminal gets (`claude.Env`: PATH, the caches incl. GOCACHE and GOLANGCI_LINT_CACHE,
-  Playwright, `GH_CONFIG_DIR`, on a rootless image `XDG_RUNTIME_DIR` and `DOCKER_HOST`; the git identity comes from `/etc/gitconfig`), so git and gh reach GitHub through the helper and hosts file), never a
+  GOFLAGS, Playwright, `GH_CONFIG_DIR`, on a rootless image `XDG_RUNTIME_DIR` and `DOCKER_HOST`; the git identity comes from `/etc/gitconfig`), so git and gh reach GitHub through the helper and hosts file), never a
   Claude credential or the MCP token. Bash, not the file's own shebang: no executable bit needed. The log keeps
   whole lines only, each cut at 4 KiB, and the first 4 MiB (a closing line counts what was dropped), so line numbers
   never move. At the end the runner writes
