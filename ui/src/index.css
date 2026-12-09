@@ -1794,6 +1794,19 @@ button.files-open:focus-visible .files-ic {
 .resolved .what .mono {
   font-size: 0.75rem;
 }
+/* A notice is read in full: it wraps, its icon stays on the first line. */
+.resolved.notice {
+  align-items: flex-start;
+}
+.resolved.notice svg.i {
+  flex-shrink: 0;
+  margin-top: calc((1.45rem - 14px) / 2);
+}
+.resolved.notice .what {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 /* todo list */
 .todo-h {
