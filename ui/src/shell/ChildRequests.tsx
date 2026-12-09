@@ -38,6 +38,7 @@ function ChildRequest({
       className="child-req"
       role="group"
       aria-label={t("childAsks", { title })}
+      data-waits={child.id}
     >
       <div className="child-req-h">
         <SessionLink id={child.id}>{title}</SessionLink>
