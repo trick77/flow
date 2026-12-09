@@ -25,6 +25,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/gate"
 	"github.com/trick77/flow/internal/harness"
 	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/hostproto"
@@ -114,6 +115,10 @@ type Supervisor struct {
 	logs map[string]*sessionLog
 	// ctl holds the control requests raised on flowd.sock until Flow answers them (control.go).
 	ctl *controlQueue
+	// gate admits the agents' shell commands by the sandbox's load (admit.go); peerCgroup is the /proc/<pid>/cgroup
+	// of an admit's caller. Replaced by tests.
+	gate       *gate.Admitter
+	peerCgroup func(net.Conn) string
 }
 
 // sessionLog is one session's log reader and what Session read from it last (guarded by its own mu).
@@ -187,6 +192,8 @@ func New(o Options) *Supervisor {
 	s.dockerSock = s.p(dockerSocket)
 	s.rootlessSock = s.p(layout.AgentDockerSock)
 	s.killProcs, s.procs = s.killSessionProcs, defaultProcKill()
+	s.gate = gate.New(gate.DefaultConfig(), cgroupPressure{root: s.p(layout.CgroupRoot)}, s.p(layout.GateTable), o.Log)
+	s.peerCgroup = peerCgroupOf
 	if r, ok := s.o.Run.(ExecRunner); ok && r.AgentEnv == nil {
 		r.AgentEnv = s.agentDockerEnv
 		s.o.Run = r

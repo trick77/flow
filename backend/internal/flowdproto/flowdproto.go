@@ -522,6 +522,48 @@ type SocketControl struct {
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
+// flowd.sock requests of the load admission (internal/gate), raised by the agent's hook before a shell command runs.
+// admit: one AdmitRequest line in, one AdmitAnswer line out once the command may run; the caller keeps the
+// connection open while it runs and closes it when the command ends (EOF is the release, a crash included). flowd
+// never refuses: a busy flowd, an unknown caller or a bad request is admitted at once, and flowd stopping admits and
+// closes. admit.cancel: one AdmitCancel line in, one AdmitCanceled line out; only from the session's own unit.
+const (
+	SocketOpAdmit       = "admit"
+	SocketOpAdmitCancel = "admit.cancel"
+)
+
+// CodeCanceled answers a waiting admit whose session was interrupted (admit.cancel): the command is not to run.
+const CodeCanceled = "canceled"
+
+// AdmitRequest asks to run Command. Session is read only from a caller in the shared OpenCode unit (its OpenCode
+// session id, ses_<flow id>); a Claude caller's comes from its cgroup. Repo is the repository of its working directory.
+type AdmitRequest struct {
+	Op      string `json:"op"`
+	Session string `json:"session,omitempty"`
+	ToolID  string `json:"toolId,omitempty"`
+	Command string `json:"command"`
+	Repo    string `json:"repo,omitempty"`
+}
+
+// AdmitAnswer is admit's answer line: Admitted false only with Error CodeCanceled. WaitedMs is how long the command was held.
+type AdmitAnswer struct {
+	Admitted bool   `json:"admitted"`
+	WaitedMs int64  `json:"waitedMs"`
+	Error    string `json:"error,omitempty"`
+}
+
+// AdmitCancel ends the session's waiting admits with CodeCanceled (an OpenCode interrupt: the plugin hears of none).
+type AdmitCancel struct {
+	Op      string `json:"op"`
+	Session string `json:"session"`
+}
+
+// AdmitCanceled answers AdmitCancel: how many admits were waiting, or Error CodeUnauthorized/CodeInvalid.
+type AdmitCanceled struct {
+	Canceled int    `json:"canceled"`
+	Error    string `json:"error,omitempty"`
+}
+
 // ChildCreate is the data of child.create: the create_session tool's input.
 type ChildCreate struct {
 	Title    string               `json:"title"`

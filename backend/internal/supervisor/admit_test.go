@@ -1,0 +1,248 @@
+package supervisor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/trick77/ship/kit/waittest"
+
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/gate"
+	"github.com/trick77/flow/internal/layout"
+)
+
+func TestAdmitCaller(t *testing.T) {
+	for _, c := range []struct {
+		cgroup, asked, session, unit string
+	}{
+		{"0::/system.slice/flow-session-sa.service\n", "", "sa", layout.HostUnit("sa")},
+		{"0::/system.slice/flow-session-sa.service/sub\n", "other", "sa", layout.HostUnit("sa")}, // the cgroup wins
+		{"0::/system.slice/flow-opencode.service\n", "ses_sb", "sb", layout.OpenCodeUnit},
+		{"0::/system.slice/flow-opencode.service/x\n", "sb", "sb", layout.OpenCodeUnit},
+		{"0::/system.slice/flow-opencode.service\n", "ses_", "", ""},
+		{"0::/system.slice/flow-opencode.service\n", "../x", "", ""},
+		{"0::/system.slice/flow-term-t1.service\n", "sa", "", ""},
+		{"0::/user.slice/user-1000.slice/user@1000.service/flow-session-sa.service\n", "sa", "", ""},
+		{"", "sa", "", ""},
+	} {
+		s, u := admitCaller(c.cgroup, c.asked)
+		if s != c.session || u != c.unit {
+			t.Errorf("admitCaller(%q, %q) = %q %q", c.cgroup, c.asked, s, u)
+		}
+	}
+}
+
+func TestCgroupPressure(t *testing.T) {
+	root := t.TempDir()
+	if s, err := (cgroupPressure{root: root}).Pressure(); err != nil || s != (gate.Sample{}) {
+		t.Errorf("no files: %+v %v", s, err)
+	}
+	for name, content := range map[string]string{
+		"cpu.pressure":   "some avg10=22.50 avg60=10.00 avg300=3.00 total=123\nfull avg10=1.25 avg60=0.00 avg300=0.00 total=4\n",
+		"memory.current": "1048576\n",
+		"memory.max":     "max\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := cgroupPressure{root: root}.Pressure()
+	if err != nil || s != (gate.Sample{CPUSomeAvg10: 22.5, CPUFullAvg10: 1.25, MemCurrent: 1 << 20}) {
+		t.Errorf("%+v %v", s, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "memory.max"), []byte("2097152\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := (cgroupPressure{root: root}).Pressure(); s.MemMax != 2<<20 {
+		t.Errorf("memory.max %d", s.MemMax)
+	}
+}
+
+func TestUnitUsage(t *testing.T) {
+	s := New(Options{Root: t.TempDir()})
+	usage := s.unitUsage(layout.HostUnit("sa"))
+	if _, err := usage(); err == nil {
+		t.Error("no cpu.stat read as usage")
+	}
+	p := s.p(filepath.Join(layout.CgroupRoot, "system.slice", layout.HostUnit("sa"), "cpu.stat"))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("usage_usec 2500000\nuser_usec 2000000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := usage(); err != nil || d != 2500*time.Millisecond {
+		t.Errorf("%v %v", d, err)
+	}
+}
+
+// highPressure is a sandbox under load.
+type highPressure struct{}
+
+func (highPressure) Pressure() (gate.Sample, error) { return gate.Sample{CPUSomeAvg10: 100}, nil }
+
+// admitSupervisor serves flowd.sock with "make check" in repo r known heavy, the sandbox under pressure, and every
+// caller in the cgroup cg holds.
+func admitSupervisor(t *testing.T, cg *atomic.Value) (*Supervisor, string, context.CancelFunc) {
+	t.Helper()
+	root, err := os.MkdirTemp("", "adm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	s := New(Options{Root: root, Run: ExecRunner{}, Log: slog.New(slog.DiscardHandler)})
+	table := filepath.Join(root, "gate.json")
+	b, _ := json.Marshal(map[string]any{"entries": map[string]any{
+		gate.Key("r", "make check"): map[string]any{"coreSeconds": 600, "seen": time.Now()}}})
+	if err := os.WriteFile(table, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.gate = gate.New(gate.DefaultConfig(), highPressure{}, table, nil)
+	s.peerCgroup = func(net.Conn) string { return cg.Load().(string) }
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := s.serveCredentials(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return s, s.p(layout.FlowdSocket), cancel
+}
+
+func askAdmit(t *testing.T, sock string, req flowdproto.AdmitRequest) net.Conn {
+	t.Helper()
+	req.Op = flowdproto.SocketOpAdmit
+	b, _ := json.Marshal(req)
+	return askRaw(t, sock, b)
+}
+
+func admitAnswer(t *testing.T, conn net.Conn) flowdproto.AdmitAnswer {
+	t.Helper()
+	var a flowdproto.AdmitAnswer
+	if err := json.Unmarshal([]byte(answerLine(t, conn)), &a); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func waitingFor(t *testing.T, s *Supervisor, n int) {
+	t.Helper()
+	waittest.For(t, "waiting admits", func() bool { return len(s.gate.Waiting()) == n })
+}
+
+// The second heavy command waits while the first runs, and runs once the first one's caller closes; a caller that
+// leaves while waiting is dropped; callers outside a session unit never wait.
+func TestServeAdmit(t *testing.T) {
+	cg := &atomic.Value{}
+	cg.Store("0::/system.slice/flow-session-sa.service\n")
+	s, sock, _ := admitSupervisor(t, cg)
+	heavy := flowdproto.AdmitRequest{Command: "cd x && make check | tail", Repo: "r", ToolID: "t1"}
+
+	first := askAdmit(t, sock, heavy)
+	if a := admitAnswer(t, first); !a.Admitted || a.WaitedMs != 0 || a.Error != "" {
+		t.Fatalf("first: %+v", a)
+	}
+	second := askAdmit(t, sock, heavy)
+	waitingFor(t, s, 1)
+	if w := s.gate.Waiting(); w[0].Session != "sa" || w[0].ToolID != "t1" {
+		t.Errorf("waiting %+v", w)
+	}
+
+	leaving := askAdmit(t, sock, heavy)
+	waitingFor(t, s, 2)
+	_ = leaving.Close()
+	waitingFor(t, s, 1)
+
+	cg.Store("0::/system.slice/flow-term-t1.service\n")
+	if a := admitAnswer(t, askAdmit(t, sock, heavy)); !a.Admitted {
+		t.Errorf("a terminal's command: %+v", a)
+	}
+	if a := admitAnswer(t, askRaw(t, sock, []byte(`{"op":"admit","command":5}`))); !a.Admitted ||
+		a.Error != flowdproto.CodeInvalid {
+		t.Errorf("broken request: %+v", a)
+	}
+	if len(s.gate.Waiting()) != 1 {
+		t.Error("an unknown caller queued")
+	}
+
+	_ = first.Close()
+	if a := admitAnswer(t, second); !a.Admitted {
+		t.Errorf("second after the first closed: %+v", a)
+	}
+	_ = second.Close()
+}
+
+// admit.cancel ends the session's waiting admits, only when the session's own unit asks; an OpenCode caller names its
+// session in the request.
+func TestServeAdmitCancel(t *testing.T) {
+	cg := &atomic.Value{}
+	cg.Store("0::/system.slice/flow-session-sa.service\n")
+	s, sock, _ := admitSupervisor(t, cg)
+	heavy := flowdproto.AdmitRequest{Command: "make check", Repo: "r"}
+	first := askAdmit(t, sock, heavy)
+	admitAnswer(t, first)
+
+	cg.Store("0::/system.slice/flow-opencode.service\n")
+	waiter := askAdmit(t, sock, flowdproto.AdmitRequest{Command: "make check", Repo: "r", Session: "ses_sb"})
+	waitingFor(t, s, 1)
+	if w := s.gate.Waiting(); w[0].Session != "sb" {
+		t.Errorf("waiting %+v", w)
+	}
+
+	cancel := func(session string) flowdproto.AdmitCanceled {
+		b, _ := json.Marshal(flowdproto.AdmitCancel{Op: flowdproto.SocketOpAdmitCancel, Session: session})
+		var a flowdproto.AdmitCanceled
+		if err := json.Unmarshal([]byte(answerLine(t, askRaw(t, sock, b))), &a); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	// opencode serve itself is no session's host.
+	if a := cancel("ses_sb"); a.Error != flowdproto.CodeUnauthorized {
+		t.Errorf("from opencode serve: %+v", a)
+	}
+	cg.Store("0::/system.slice/flow-session-sa.service\n")
+	if a := cancel("sb"); a.Error != flowdproto.CodeUnauthorized {
+		t.Errorf("from another session: %+v", a)
+	}
+	if len(s.gate.Waiting()) != 1 {
+		t.Fatal("canceled without the right")
+	}
+	cg.Store("0::/system.slice/flow-session-sb.service\n")
+	if a := cancel("ses_sb"); a.Error != "" || a.Canceled != 1 {
+		t.Errorf("from its own host: %+v", a)
+	}
+	if a := admitAnswer(t, waiter); a.Admitted || a.Error != flowdproto.CodeCanceled {
+		t.Errorf("canceled waiter: %+v", a)
+	}
+	_ = first.Close()
+}
+
+// flowd stopping admits whoever waits and closes every admit's connection.
+func TestServeAdmitStop(t *testing.T) {
+	cg := &atomic.Value{}
+	cg.Store("0::/system.slice/flow-session-sa.service\n")
+	s, sock, stop := admitSupervisor(t, cg)
+	heavy := flowdproto.AdmitRequest{Command: "make check", Repo: "r"}
+	first := askAdmit(t, sock, heavy)
+	admitAnswer(t, first)
+	second := askAdmit(t, sock, heavy)
+	waitingFor(t, s, 1)
+	stop()
+	if a := admitAnswer(t, second); !a.Admitted {
+		t.Errorf("waiter at stop: %+v", a)
+	}
+	for _, c := range []net.Conn{first, second} {
+		_ = c.SetReadDeadline(time.Now().Add(waittest.HangGuard))
+		if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Errorf("connection after stop: %v", err)
+		}
+	}
+}
