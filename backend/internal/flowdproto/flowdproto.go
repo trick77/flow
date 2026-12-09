@@ -546,9 +546,11 @@ type AdmitRequest struct {
 }
 
 // AdmitAnswer is admit's answer line: Admitted false only with Error CodeCanceled. WaitedMs is how long the command was held.
+// Heavy: the command counts as heavy, so its ticket is worth holding while it runs in the background.
 type AdmitAnswer struct {
 	Admitted bool   `json:"admitted"`
 	WaitedMs int64  `json:"waitedMs"`
+	Heavy    bool   `json:"heavy,omitempty"`
 	Error    string `json:"error,omitempty"`
 }
 
