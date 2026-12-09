@@ -522,7 +522,8 @@ func (s *Supervisor) inspect(ctx context.Context, dir string) (checkoutState, er
 // clone makes a fresh clone in a temporary directory beside dir (a name no repository can have: leading dot) and
 // moves it into place only once complete; replace allows removing what inspect found replaceable, and only then.
 // The project directory is the agent's: flowd (root) removes never through a link (removeTreeNoFollow) and renames
-// in the project directory opened without following a link (renameAnchored).
+// in the project directory opened without following a link (renameAnchored). A remote without a single ref is
+// seeded first (seed), then cloned like any other.
 func (s *Supervisor) clone(ctx context.Context, r flowdproto.RepoSpec, dir string, replace bool) error {
 	if err := s.mkdirAgent(filepath.Dir(dir)); err != nil {
 		return err
@@ -539,13 +540,28 @@ func (s *Supervisor) clone(ctx context.Context, r flowdproto.RepoSpec, dir strin
 	if err := removeTreeNoFollow(s.o.Root, tmpRel); err != nil {
 		return err
 	}
+	url := s.o.CloneBase + r.Repo + ".git"
 	args := []string{"clone", "--quiet"}
 	if r.DefaultBranch != "" {
 		args = append(args, "--branch", r.DefaultBranch)
 	}
-	if _, err := s.git(ctx, "", append(args, s.o.CloneBase+r.Repo+".git", tmp)...); err != nil {
+	args = append(args, url, tmp)
+	if _, err := s.git(ctx, "", args...); err != nil {
 		_ = removeTreeNoFollow(s.o.Root, tmpRel)
-		return err
+		if r.DefaultBranch == "" || ctx.Err() != nil {
+			return err
+		}
+		refs, lsErr := s.remoteRefs(ctx, url)
+		if lsErr != nil || len(refs) > 0 {
+			return err // a remote with refs, only not the default branch: the clone's error says it
+		}
+		if err := s.seed(ctx, r, url, dir); err != nil {
+			return err
+		}
+		if _, err := s.git(ctx, "", args...); err != nil {
+			_ = removeTreeNoFollow(s.o.Root, tmpRel)
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		_ = removeTreeNoFollow(s.o.Root, tmpRel)
@@ -557,6 +573,88 @@ func (s *Supervisor) clone(ctx context.Context, r flowdproto.RepoSpec, dir strin
 		}
 	}
 	return s.renameAnchored(tmp, dir)
+}
+
+// remoteRefsLimit bounds the ls-remote output read: a remote with that much is anything but empty.
+const remoteRefsLimit = 64 << 10
+
+// remoteRefs names the refs the remote at url holds, HEAD left out: none for a repository just created on GitHub.
+// Tags count too, so a repository whose branches were deleted but whose history lives on is never taken for a new
+// one. Stdout only: a warning on stderr (a renamed repository's redirect) is no ref.
+func (s *Supervisor) remoteRefs(ctx context.Context, url string) ([]string, error) {
+	out, err := s.o.Run.Run(ctx, Cmd{Name: "git", Args: []string{"ls-remote", url}, AsAgent: true,
+		Env: []string{"GIT_TERMINAL_PROMPT=0"}, Limit: remoteRefsLimit})
+	if err != nil {
+		return nil, err
+	}
+	var refs []string
+	for line := range strings.Lines(string(out)) {
+		_, ref, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if ok && ref != "HEAD" {
+			refs = append(refs, ref)
+		}
+	}
+	if len(out) > remoteRefsLimit && len(refs) == 0 {
+		refs = append(refs, "(cut)")
+	}
+	return refs, nil
+}
+
+// errNoIdentity: an empty repository needs a first commit, and the profile names no git identity to make it with.
+// Setting one pushes it to flowd, but the failed checkout stays failed until setup runs again.
+var errNoIdentity = errors.New("empty repository: no git identity in the profile to make its first commit; " +
+	"set one in the profile, then retry setup")
+
+// seed gives an empty remote its first commit, an empty one on the default branch, made in a throwaway repository
+// beside dir and pushed; the clone then goes on as for any other repository. Without it nothing could be cut from the
+// default branch, and the first session branch pushed would become the repository's default on GitHub. The author is
+// the profile's identity, never a stand-in: a wrong author in the owner's repository is worse than a retry. Before
+// the first push since flowd started there is no profile to read (errNoEnv: Flow pushes and asks again). The commit
+// and push run without the agent's hooks, templates or signing (its global config may set them; none is made for an
+// empty commit Flow writes), and the identity goes through the environment, which outranks every config. A push that
+// fails because the default branch arrived meanwhile (someone was faster) is no failure.
+func (s *Supervisor) seed(ctx context.Context, r flowdproto.RepoSpec, url, dir string) error {
+	if err := s.envReady(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	name, email := s.envSet.GitName, s.envSet.GitEmail
+	s.mu.Unlock()
+	if name == "" || email == "" {
+		return errNoIdentity
+	}
+	tmp := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+".seed")
+	tmpRel, err := s.rootRel(tmp)
+	if err != nil {
+		return err
+	}
+	if err := removeTreeNoFollow(s.o.Root, tmpRel); err != nil {
+		return err
+	}
+	defer func() { _ = removeTreeNoFollow(s.o.Root, tmpRel) }()
+	bare := []string{"-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"}
+	env := []string{"GIT_TERMINAL_PROMPT=0", "GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email,
+		"GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + email}
+	run := func(dir string, args ...string) error {
+		_, err := s.o.Run.Run(ctx, Cmd{Name: "git", Args: append(slices.Clone(bare), args...), Dir: dir,
+			AsAgent: true, Env: env})
+		return err
+	}
+	if err := run("", "init", "--quiet", "--template=", "--initial-branch="+r.DefaultBranch, tmp); err != nil {
+		return err
+	}
+	if err := run(tmp, "commit", "--quiet", "--allow-empty", "-m", "Initial commit"); err != nil {
+		return err
+	}
+	branch := "refs/heads/" + r.DefaultBranch
+	err = run(tmp, "push", "--quiet", url, "HEAD:"+branch)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	if refs, lsErr := s.remoteRefs(ctx, url); lsErr == nil && slices.Contains(refs, branch) {
+		return nil
+	}
+	return err
 }
 
 // addWorktree creates one worktree of the session, a sibling of the others in the session directory, on a fresh

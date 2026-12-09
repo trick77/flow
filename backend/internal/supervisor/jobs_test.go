@@ -479,3 +479,196 @@ func TestEnsureRepo_prunedDefaultBranch(t *testing.T) {
 		t.Errorf("falling back to origin/HEAD: %+v, %v (before %+v)", got, err, st)
 	}
 }
+
+// emptyRemote makes a bare repository base/owner/name.git without a single commit, as GitHub creates one.
+func emptyRemote(t *testing.T, base, full string) string {
+	t.Helper()
+	bare := filepath.Join(base, full+".git")
+	if err := os.MkdirAll(bare, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, bare, "init", "--quiet", "--bare", "--initial-branch=main")
+	// hooks/ comes from git's template, which a machine may lack: the tests that plant a hook need it.
+	if err := os.MkdirAll(filepath.Join(bare, "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bare
+}
+
+func (r *rig) identity(name, email string) {
+	r.t.Helper()
+	if err := r.api.PutEnv(context.Background(), flowdproto.Env{Revision: 2, GitName: name, GitEmail: email}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// noLeftovers fails when the clone's or the seed's temporary directory of trick77/empty is still there.
+func (r *rig) noLeftovers() {
+	r.t.Helper()
+	dir := filepath.Join(r.root, layout.Checkout(testPD, "empty"))
+	for _, tmp := range []string{".clone", ".seed"} {
+		p := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+tmp)
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			r.t.Errorf("%s left behind: %v", p, err)
+		}
+	}
+}
+
+// A repository just created on GitHub has no branch: its checkout pushes one empty commit on the default branch, by
+// the profile's identity, and is then an ordinary clone; the next checkout only fetches.
+func TestEnsureRepo_emptyRemoteGetsARootCommit(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.identity("Jan", "j@example.com")
+	bare := emptyRemote(t, r.base, "trick77/empty")
+	spec := flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/empty", DefaultBranch: "main"}
+	got, err := r.api.EnsureRepo(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("EnsureRepo of an empty remote: %v", err)
+	}
+	if n := gitOut(t, bare, "rev-list", "--count", "main"); n != "1" {
+		t.Fatalf("main holds %s commits, want 1", n)
+	}
+	root := gitOut(t, bare, "rev-parse", "main")
+	if got.HeadSHA != root {
+		t.Errorf("HEAD %s, the remote's root commit %s", got.HeadSHA, root)
+	}
+	if a := gitOut(t, bare, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%s"); a != "Jan <j@example.com>|Jan <j@example.com>|Initial commit" {
+		t.Errorf("root commit %q", a)
+	}
+	if tree := gitOut(t, bare, "ls-tree", "main"); tree != "" {
+		t.Errorf("root commit holds files: %q", tree)
+	}
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "empty"))
+	if base := gitOut(t, checkout, "rev-parse", "origin/main"); base != root {
+		t.Errorf("origin/main %s, want %s", base, root)
+	}
+	r.noLeftovers()
+	if _, err := r.api.EnsureRepo(context.Background(), spec); err != nil {
+		t.Fatalf("second EnsureRepo: %v", err)
+	}
+	if n := gitOut(t, bare, "rev-list", "--count", "--all"); n != "1" {
+		t.Errorf("after a second checkout the remote holds %s commits, want 1", n)
+	}
+}
+
+// A remote with branches, only not the default one, is never seeded: the clone's own error stands.
+func TestEnsureRepo_missingDefaultBranchIsNoEmptyRemote(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.identity("Jan", "j@example.com")
+	_, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit",
+		DefaultBranch: "main"})
+	if err == nil || !strings.Contains(err.Error(), "main") {
+		t.Fatalf("EnsureRepo of a remote without main: %v", err)
+	}
+	bare := filepath.Join(r.base, "trick77/toolkit.git")
+	if refs := gitOut(t, bare, "for-each-ref", "--format=%(refname)"); refs != "refs/heads/master" {
+		t.Errorf("remote refs %q", refs)
+	}
+}
+
+// A remote whose branches are gone but whose tags remain has history: it is never seeded.
+func TestEnsureRepo_tagsOnlyIsNoEmptyRemote(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.identity("Jan", "j@example.com")
+	remote(t, r.base, "trick77/tagged")
+	bare := filepath.Join(r.base, "trick77/tagged.git")
+	gitRun(t, bare, "tag", "v1", "master")
+	gitRun(t, bare, "update-ref", "-d", "refs/heads/master")
+	_, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/tagged",
+		DefaultBranch: "main"})
+	if err == nil {
+		t.Fatal("EnsureRepo of a remote with only a tag: no error")
+	}
+	if refs := gitOut(t, bare, "for-each-ref", "--format=%(refname)"); refs != "refs/tags/v1" {
+		t.Errorf("remote refs %q", refs)
+	}
+}
+
+// A push refused because the default branch arrived meanwhile (another client was faster) is no failure: the
+// checkout clones what is there now, and no second root lands.
+func TestEnsureRepo_emptyRemoteSomeoneWasFaster(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.identity("Jan", "j@example.com")
+	bare := emptyRemote(t, r.base, "trick77/empty")
+	remote(t, r.base, "trick77/other")
+	other := filepath.Join(r.base, "trick77/other.git")
+	// The hook runs inside the refused push: it fetches the other repository's commit into main (a fetch: a push would
+	// run this hook again), then refuses.
+	hook := "#!/bin/sh\nunset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_DIR\n" +
+		"git --git-dir='" + bare + "' fetch --quiet '" + other + "' master:refs/heads/main >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bare, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil { //nolint:gosec // a hook runs
+		t.Fatal(err)
+	}
+	got, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/empty",
+		DefaultBranch: "main"})
+	if err != nil {
+		t.Fatalf("EnsureRepo after another client was faster: %v", err)
+	}
+	want := gitOut(t, other, "rev-parse", "master")
+	if main := gitOut(t, bare, "rev-parse", "main"); main != want || got.HeadSHA != want {
+		t.Errorf("main %s, HEAD %s, want the other client's %s", main, got.HeadSHA, want)
+	}
+	r.noLeftovers()
+}
+
+// A refused push (no write access) fails the checkout and leaves nothing behind; the remote stays empty.
+func TestEnsureRepo_emptyRemoteRefusedPush(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.identity("Jan", "j@example.com")
+	bare := emptyRemote(t, r.base, "trick77/empty")
+	hook := filepath.Join(bare, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec // a hook runs
+		t.Fatal(err)
+	}
+	_, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/empty",
+		DefaultBranch: "main"})
+	if err == nil {
+		t.Fatal("EnsureRepo with the push refused: no error")
+	}
+	if refs := gitOut(t, bare, "for-each-ref"); refs != "" {
+		t.Errorf("remote refs %q", refs)
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.Checkout(testPD, "empty"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("checkout made: %v", err)
+	}
+	r.noLeftovers()
+}
+
+// A restarted flowd has no set yet, so no profile to read: the checkout is the sandbox's trouble (Flow pushes and asks
+// again), never a failure blamed on the profile.
+func TestEnsureRepo_emptyRemoteBeforeThePush(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.identity("Jan", "j@example.com")
+	bare := emptyRemote(t, r.base, "trick77/empty")
+	r.flowd()
+	_, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/empty",
+		DefaultBranch: "main"})
+	if !errors.Is(err, flowdproto.ErrUnavailable) {
+		t.Fatalf("EnsureRepo before the first push: %v, want ErrUnavailable", err)
+	}
+	if refs := gitOut(t, bare, "for-each-ref"); refs != "" {
+		t.Errorf("remote refs %q", refs)
+	}
+}
+
+// Without an identity in the profile no commit is made under a stand-in name: the checkout fails and says why.
+func TestEnsureRepo_emptyRemoteWithoutIdentity(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	bare := emptyRemote(t, r.base, "trick77/empty")
+	_, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/empty",
+		DefaultBranch: "main"})
+	if err == nil || !strings.Contains(err.Error(), "no git identity") {
+		t.Fatalf("EnsureRepo without an identity: %v", err)
+	}
+	if refs := gitOut(t, bare, "for-each-ref"); refs != "" {
+		t.Errorf("remote refs %q", refs)
+	}
+	r.noLeftovers()
+}
