@@ -752,6 +752,12 @@ function ChildView({
     sessionId: diffSession,
     sessionRepos: session.repos,
     turnOpen: shown.turnOpen,
+    // Its own calls and tasks; working in the lead's worktrees, the lead's
+    // summary changes too (published on a status change, a turn's end).
+    touches: `${shown.fileTouches}|${shown.backgroundTasks.length}|${
+      session.worksIn ? `${main.status}:${main.lastActivityAt}` : ""
+    }`,
+    viewShown: !hidden,
     warm: sandbox?.state === "warm",
     open: panelOpen,
     show: setPanelOpen,
@@ -1019,9 +1025,9 @@ function MainView({
   );
 
   // The right panel's view: the diff, with the session's worktrees it needs
-  // (repoIds), or the latest plan. rev asks for both again: the refresh
-  // button, a turn's end, the sandbox coming up. The diff reads nothing
-  // while not shown; the plan is the stream's.
+  // (repoIds), or the latest plan. When the diff reads again is
+  // useDiffPanel's. The diff reads nothing while not shown; the plan is the
+  // stream's.
   const [view, setView] = useState<"diff" | "plan" | null>(null);
   const plan = useMemo(() => latestPlan(shown.items), [shown.items]);
   const panelView = view === "plan" && !plan ? null : view;
@@ -1036,6 +1042,15 @@ function MainView({
     sessionId: session.id,
     sessionRepos: session.repos,
     turnOpen: folded.turnOpen,
+    // Its own calls and tasks, and the sessions working in its worktrees
+    // (worksIn): their edits come with no event of this log, only their
+    // summary's change (published on a status change, a turn's end).
+    touches: `${folded.fileTouches}|${folded.backgroundTasks.length}|${started
+      .filter((s) => s.worksIn === session.id)
+      .map((s) => `${s.id}:${s.status}:${s.lastActivityAt}`)
+      .join(",")}`,
+    viewShown: !hidden,
+    terminalOpen,
     warm,
     open: panelOpen,
     show: (o) => setView(o ? "diff" : null),

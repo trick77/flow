@@ -54,6 +54,15 @@
 .rp-h svg.i.turning {
   animation: turn 0.9s linear infinite;
 }
+/* A read under way, where the refresh button sat: the icon button's box. */
+.rp-busy {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  color: var(--color-muted);
+}
 @keyframes turn {
   to {
     transform: rotate(360deg);
