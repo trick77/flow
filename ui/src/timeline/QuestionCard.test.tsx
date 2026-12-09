@@ -245,7 +245,7 @@ describe("QuestionCard", () => {
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.answerInComposer }),
     );
-    expect(onAnswerInComposer).toHaveBeenCalled();
+    expect(onAnswerInComposer).toHaveBeenCalledWith("q-1");
   });
 
   it("says why a reply failed and lets it be sent again", async () => {

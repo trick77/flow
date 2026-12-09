@@ -148,7 +148,8 @@ function Choices({
 
 // QuestionCard shows the agent's questions with their options (one or
 // several per question, as asked) and an optional free answer; Send answer
-// replies with them. Answer in the composer hands over to the composer,
+// replies with them. Answer in the composer sends the text already in the
+// composer as the answer, or with an empty box hands over to the composer,
 // whose next message answers the question as text. Once resolved, or once
 // its turn ended unanswered, it shrinks to one line.
 export function QuestionCard({
@@ -160,7 +161,7 @@ export function QuestionCard({
   item: QuestionItem;
   sessionId: string;
   provider?: Provider;
-  onAnswerInComposer?: () => void;
+  onAnswerInComposer?: (requestId: string) => void;
 }) {
   const { t } = useTranslation("timeline");
   const agent = useAgentName(provider);
@@ -292,7 +293,7 @@ export function QuestionCard({
             className="btn ghost"
             type="button"
             disabled={sent}
-            onClick={onAnswerInComposer}
+            onClick={() => onAnswerInComposer(item.request.requestId)}
           >
             {t("answerInComposer")}
           </button>

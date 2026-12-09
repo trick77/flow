@@ -2375,6 +2375,123 @@ describe("App", () => {
     expect(screen.getByLabelText(en.composer.answerPlaceholder)).toHaveFocus();
   });
 
+  it("sends the text typed in the composer as the question's answer", async () => {
+    const replies: unknown[] = [];
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [project],
+      calls: [],
+      extra: (url, init) => {
+        if (!url.endsWith("/questions/q")) return undefined;
+        replies.push(JSON.parse(String(init?.body)));
+        return new Response(null, { status: 204 });
+      },
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    const es = await doneStream();
+    act(() => {
+      es.open();
+      es.emit(
+        "flow",
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+      );
+      es.emit(
+        "flow",
+        mk(
+          "question.asked",
+          {
+            requestId: "q",
+            questions: [
+              {
+                id: "a",
+                text: "Which key?",
+                multiSelect: false,
+                options: [{ id: "o", label: "SHA" }],
+              },
+            ],
+          },
+          { seq: 2, turn: "t" },
+        ),
+      );
+    });
+    await batchWindow();
+    const box = screen.getByLabelText(en.composer.answerPlaceholder);
+    fireEvent.change(box, { target: { value: "MD5" } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: en.timeline.answerInComposer }),
+    );
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect(replies).toEqual([{ text: "MD5" }]);
+    expect(server.calls.join()).not.toContain("/messages");
+  });
+
+  it("only focuses the composer from a question it does not answer", async () => {
+    const replies: unknown[] = [];
+    const server: Server = {
+      sessions: [summary({})],
+      projects: [project],
+      calls: [],
+      extra: (url, init) => {
+        const q = /\/questions\/([^/]+)$/.exec(url);
+        if (!q) return undefined;
+        const body = JSON.parse(String(init?.body)) as { text: string };
+        replies.push({ url: q[1], text: body.text });
+        return new Response(null, { status: 204 });
+      },
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    const es = await doneStream();
+    const asked = (requestId: string, text: string, seq: number) =>
+      mk(
+        "question.asked",
+        {
+          requestId,
+          questions: [
+            {
+              id: "a",
+              text,
+              multiSelect: false,
+              options: [{ id: "o", label: "SHA" }],
+            },
+          ],
+        },
+        { seq, turn: "t" },
+      );
+    act(() => {
+      es.open();
+      es.emit(
+        "flow",
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+      );
+      es.emit("flow", asked("q1", "Older?", 2));
+      es.emit("flow", asked("q2", "Newer?", 3));
+    });
+    await batchWindow();
+    const box = screen.getByLabelText(en.composer.answerPlaceholder);
+    fireEvent.change(box, { target: { value: "MD5" } });
+    const older = screen.getByTestId("question:q1");
+    fireEvent.click(
+      within(older).getByRole("button", {
+        name: en.timeline.answerInComposer,
+      }),
+    );
+    expect(box).toHaveFocus();
+    // The newer card's click sends the text typed since: had the older
+    // card's click sent, "MD5" would have gone first.
+    fireEvent.change(box, { target: { value: "SHA256" } });
+    fireEvent.click(
+      within(screen.getByTestId("question:q2")).getByRole("button", {
+        name: en.timeline.answerInComposer,
+      }),
+    );
+    await waitFor(() => expect(replies.length).toBeGreaterThanOrEqual(1));
+    expect(replies).toEqual([{ url: "q2", text: "SHA256" }]);
+  });
+
   it("marks the open session seen and clears its bold title", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const server: Server = {
