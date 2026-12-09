@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: phases of an orchestrated session</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 300 700; }
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-ink: #faf9f5; --color-muted: #9c9a92; --color-accent: #c6613f; --color-accent-strong: #d97757;
+  --color-success: #5fa97a; --color-danger: #d9534f; --color-card: #242422; --color-raised: #2a2a28;
+  --color-border-strong: #4b4a46; --color-track: #3a3a37; --color-ink-bright: #f3f0e8; --color-ink-dim: #c7c5bd;
+  --color-sun: #e0b46a; --color-rain: #7fb0de; --color-faint: #6f6d66; --color-border-side: #343432; --color-sel: #10100f;
+  --color-popover: #2f2f2c; --color-bubble: #111110; --color-trace: #858178; --color-trace-line: #4a4741;
+  --color-trace-icon: #88857d; --color-trace-title: #d6d3ca; --color-muted-2: #8f8b82;
+  --color-success-tint: rgba(95,169,122,.14); --color-danger-tint: rgba(217,83,79,.12);
+  --color-rain-tint: rgba(127,176,222,.10); --color-rain-line: rgba(127,176,222,.38);
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #383837 transparent; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--color-bg); color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; overflow: hidden; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+button:focus-visible { outline: 2px solid var(--color-accent-strong); outline-offset: 1px; }
+.md { margin: 0 .45em; }
+svg.i { width: 13px; height: 13px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* mock controls: not part of the product */
+.mockbar { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px; background: #141413; border-bottom: 1px dashed var(--color-border-strong); color: var(--color-muted); font-size: .8125rem; }
+.mockbar b { color: var(--color-ink-dim); font-weight: 560; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--color-border-strong); border-radius: 8px; overflow: hidden; }
+.seg button { padding: 3px 9px; color: var(--color-muted); }
+.seg button[aria-pressed="true"] { background: var(--color-active); color: var(--color-ink-bright); }
+.seg button.bad { color: var(--color-sun); }
+.seg.big button { padding: 3px 14px; font-weight: 560; }
+.seg.big button[aria-pressed="true"] { background: var(--color-accent); color: #fff; }
+.legend { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--color-ink-dim); font-size: .75rem; }
+.legend b, body.marks [data-new]::after { display: inline-grid; place-items: center; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--color-accent-strong); color: #1b1b1a; font: 700 .625rem/1 var(--font-sans); }
+.legend b { margin-right: 6px; }
+body.today .legend, body.today #variant, body.today #marks { display: none; }
+body.marks [data-new] { position: relative; outline: 1px dashed var(--color-accent-strong); outline-offset: 2px; border-radius: 4px; }
+body.marks [data-new]::after { content: attr(data-new); position: absolute; z-index: 3; top: -9px; right: -4px; }
+
+.app { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 320px minmax(0, 1fr); }
+.sidebar { border-right: 1px solid var(--color-border-side); background: var(--color-panel); color: var(--color-ink-dim); font-size: .875rem; line-height: 1.25rem; overflow-y: auto; padding: 0 8px 30px; }
+.sb-top { height: 44px; padding: 0 8px; display: flex; align-items: center; }
+.wordmark { font-family: var(--font-serif); font-weight: 500; font-size: 1.3125rem; color: var(--color-ink-bright); }
+.phead { display: flex; align-items: center; gap: 8px; padding: 12px 8px 6px; color: var(--color-muted-2); font-size: .8125rem; }
+.badge { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 4px; background: var(--color-accent-strong); color: var(--color-sel); font: 700 .5625rem/1 var(--font-sans); }
+.phead .n { padding: 0 6px; border-radius: 8px; background: var(--color-track); color: var(--color-muted); font-size: .6875rem; }
+/* a session row as today: title and status, below it the branch and the agent pill */
+.wrap { position: relative; }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; width: 100%; padding: 8px 8px 9px; border-radius: 8px; align-items: center; }
+.srow:hover { background: var(--color-raised); }
+.srow.cur { background: var(--color-sel); }
+.s-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-dim); }
+.cur > .s-title { color: var(--color-ink); }
+.s-right { display: flex; justify-content: flex-end; font-size: .75rem; white-space: nowrap; }
+.s-branch { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--color-muted-2); font: .6875rem/1rem var(--font-mono); white-space: nowrap; }
+.s-branch > span { overflow: hidden; text-overflow: ellipsis; }
+.s-branch.phase { font: .75rem/1rem var(--font-sans); gap: 8px; }
+.haskids > .srow .s-branch { padding-left: 18px; }
+.kids-btn { position: absolute; left: 4px; top: 31px; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; color: var(--color-muted-2); }
+.kids-btn:hover { background: var(--color-track); color: var(--color-ink); }
+.kids-btn svg { transition: transform .15s; } .kids-btn[aria-expanded="true"] svg { transform: rotate(90deg); }
+.stat { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; color: var(--color-ink-dim); }
+.stat::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.stat.q { color: var(--color-rain); } .stat.d { color: var(--color-success); }
+.time { color: var(--color-faint); }
+.pill { flex: 0 0 auto; font: 560 .5625rem/1 var(--font-mono); padding: 3px 4px; border-radius: 4px; background: var(--color-track); color: var(--color-ink-dim); }
+.pill.orch { background: none; box-shadow: inset 0 0 0 1px var(--color-accent); color: var(--color-accent-strong); }
+/* started sessions: one indented line each, as today */
+.kids { position: relative; margin: 2px 0 4px 22px; }
+.kids::before { content: ""; position: absolute; left: -9px; top: 0; bottom: 2px; width: 1px; background: var(--color-border-strong); }
+.kids .srow { padding: 4px 8px; font-size: .8125rem; }
+.kcap { display: flex; padding: 5px 8px 1px; color: var(--color-faint); font-size: .6875rem; letter-spacing: .03em; }
+.kcap span { padding-right: 4px; }
+
+/* the mini bar: one tick per phase */
+.mini { flex: 0 0 auto; display: inline-flex; gap: 2px; }
+.mini i { width: 8px; height: 4px; border-radius: 1px; background: var(--color-track); }
+.mini i.done { background: var(--color-success); opacity: .75; }
+.mini i.now { background: var(--color-rain); }
+.mini i.wait { background: var(--color-sun); }
+.mini i.skipped { background: var(--color-danger); }
+.mini i.noresult { background: none; box-shadow: inset 0 0 0 1px var(--color-sun); }
+.lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted); }
+.c-now { color: var(--color-rain); } .c-wait, .c-noresult { color: var(--color-sun); } .c-skipped { color: var(--color-danger); } .c-done { color: var(--color-success); } .c-pending, .c-na { color: var(--color-faint); }
+
+.main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.top { flex: 0 0 auto; height: 44px; display: flex; align-items: center; gap: 9px; padding: 0 20px; border-bottom: 1px solid var(--color-border); font-size: .9375rem; color: var(--color-muted); min-width: 0; white-space: nowrap; }
+.top .ttl { color: var(--color-ink-bright); overflow: hidden; text-overflow: ellipsis; }
+.top .crumb:hover { color: var(--color-ink); text-decoration: underline; }
+.top .sep { color: var(--color-faint); }
+.chipb { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--color-border); border-radius: 7px; color: var(--color-ink-dim); font: .75rem var(--font-mono); }
+.partof { display: inline-flex; align-items: center; gap: 7px; padding: 2px 9px; border: 1px solid var(--color-border-strong); border-radius: 7px; color: var(--color-ink-dim); font-size: .75rem; }
+.partof:hover, .compact:hover { background: var(--color-raised); }
+.compact { margin-left: auto; flex: 0 1 auto; min-width: 0; display: none; align-items: center; gap: 8px; padding: 4px 9px; border: 1px solid var(--color-border-strong); border-radius: 8px; font-size: .75rem; color: var(--color-ink-dim); }
+
+/* variant A: the strip under the header */
+.strip { position: relative; flex: 0 0 auto; display: flex; align-items: flex-start; padding: 10px 20px 9px; border-bottom: 1px solid var(--color-border); background: var(--color-panel); }
+.cycle { flex: 0 0 auto; margin: -1px 14px 0 0; padding: 1px 7px; border: 1px solid var(--color-border-strong); border-radius: 6px; color: var(--color-muted); font-size: .6875rem; white-space: nowrap; }
+.ph { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: 16px minmax(0, 1fr); grid-template-rows: 16px auto auto; padding: 0 0 2px; border-radius: 6px; }
+.ph.cur { flex: 3.4 1 0; }
+.ph:last-child { flex: 0 1 auto; }
+.ph:hover .lb, .ph[aria-expanded="true"] .lb { text-decoration: underline; text-decoration-color: var(--color-border-strong); text-underline-offset: 3px; }
+.ph .ln { align-self: center; height: 2px; margin: 0 5px; border-radius: 1px; background: var(--color-track); }
+.ph:last-child .ln { visibility: hidden; }
+.ph.done .ln, .ph.noresult .ln { background: rgba(95,169,122,.45); }
+.ph .lb { grid-column: 1 / 3; margin-top: 5px; padding-right: 8px; color: var(--color-muted); font-size: .75rem; line-height: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph .rb { margin-left: 7px; color: var(--color-muted); font-size: .6875rem; }
+.ph .sm { grid-column: 1 / 3; padding-right: 8px; color: var(--color-faint); font-size: .6875rem; line-height: .95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: .95rem; }
+.ph.done .lb, .ph.noresult .lb { color: var(--color-ink-dim); } .ph.done .sm { color: var(--color-muted); }
+.ph.now .lb, .ph.wait .lb, .ph.skipped .lb { color: var(--color-ink-bright); }
+.ph.skipped .sm { color: var(--color-danger); } .ph.noresult .sm { color: var(--color-sun); }
+.chain { grid-column: 1 / 3; display: flex; flex-wrap: wrap; gap: 1px 12px; margin-top: 2px; padding-right: 10px; }
+.chain .c { display: inline-flex; align-items: center; gap: 5px; font-size: .6875rem; line-height: 1rem; color: var(--color-faint); white-space: nowrap; }
+.chain .c i { width: 6px; height: 6px; border-radius: 50%; border: 1px solid currentColor; }
+.chain .c.done { color: var(--color-muted); } .chain .c.done i { background: var(--color-success); border-color: var(--color-success); }
+.chain .c.now { color: var(--color-rain); } .chain .c.now i { background: currentColor; animation: breathe 1.4s ease-in-out infinite; }
+.chain .c.wait { color: var(--color-sun); } .chain .c.wait i { background: currentColor; }
+.chain .c.noresult { color: var(--color-sun); } .chain .c.skipped { color: var(--color-danger); }
+.chain .c.na { text-decoration: line-through; } .chain .c.na i { display: none; }
+
+.dot { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font: 700 .625rem/1 var(--font-sans); border: 1.5px solid var(--color-track); color: transparent; }
+.dot svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.done > .dot { border-color: transparent; background: var(--color-success-tint); color: var(--color-success); }
+.now > .dot { border-color: var(--color-rain); }
+.now > .dot::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--color-rain); animation: breathe 1.4s ease-in-out infinite; }
+.wait > .dot { border-color: var(--color-sun); background: var(--color-sun); color: #1f1f1e; }
+.skipped > .dot { border: 1.5px dashed var(--color-danger); background: var(--color-danger-tint); color: var(--color-danger); }
+.noresult > .dot { border: 1.5px dashed var(--color-sun); color: var(--color-sun); }
+.na > .dot { border-color: transparent; color: var(--color-faint); }
+@keyframes breathe { 50% { opacity: .35; } }
+
+.pop { position: absolute; z-index: 6; top: calc(100% - 4px); width: 420px; max-width: calc(100% - 24px); max-height: 68vh; overflow-y: auto; padding: 12px 14px; border: 1px solid var(--color-border-strong); border-radius: 10px; background: var(--color-popover); box-shadow: 0 14px 34px #0009; }
+
+/* phase detail: shared by the popover and the panel */
+.pd-h { display: flex; align-items: center; gap: 8px; font-size: .875rem; color: var(--color-ink-bright); }
+.pd-h .st { margin-left: auto; font-size: .75rem; }
+.pd-h .ps { display: none; color: var(--color-muted); font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm { color: var(--color-faint); font: .6875rem var(--font-mono); }
+.rd { display: flex; align-items: center; gap: 8px; margin: 9px 0 1px 24px; color: var(--color-muted); font-size: .6875rem; letter-spacing: .03em; }
+.rd::after { content: ""; flex: 1; height: 1px; background: var(--color-border-strong); opacity: .6; }
+.stp { margin-left: 24px; padding-top: 5px; }
+.stp-h { display: flex; align-items: center; gap: 7px; font-size: .8125rem; line-height: 1.25rem; color: var(--color-ink-dim); }
+.stp-h > span:nth-child(2) { flex: 0 0 auto; white-space: nowrap; }
+.stp-h .dot { width: 12px; height: 12px; font-size: .5rem; border-width: 1px; }
+.stp-h .dot svg { width: 7px; height: 7px; } .stp-h .dot::after { width: 4px !important; height: 4px !important; }
+.stp-h .ss { color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stp-h .tm { margin-left: auto; }
+.go { flex: 0 0 auto; margin-left: auto; padding: 0 7px; border: 1px solid var(--color-border-strong); border-radius: 6px; color: var(--color-ink-dim); font-size: .6875rem; line-height: 1.1rem; white-space: nowrap; }
+.go:hover { background: var(--color-track); color: var(--color-ink); }
+.go + .tm { margin-left: 0; }
+.stp.pending .stp-h, .stp.na .stp-h { color: var(--color-faint); } .stp.na .ss { color: var(--color-faint); }
+.stp.now .ss { color: var(--color-rain); } .stp.wait .ss, .stp.noresult .ss { color: var(--color-sun); } .stp.skipped .ss { color: var(--color-danger); }
+.note { margin: 2px 0 0 19px; font-size: .8125rem; line-height: 1.2rem; color: var(--color-ink-dim); }
+.skipped .note { color: #e99591; }
+.evs { margin: 1px 0 0 19px; display: flex; flex-direction: column; }
+.ev { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 2px 6px; margin: 0 -6px; border-radius: 6px; font-size: .75rem; line-height: 1.2rem; color: var(--color-trace-title); }
+.ev:hover { background: var(--color-track); }
+.ev svg { width: 12px; height: 12px; fill: none; stroke: var(--color-trace-icon); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ev .w { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev .w span { color: var(--color-muted); margin-left: 6px; }
+.ev.live .w { color: var(--color-rain); } .ev.bad .w { color: var(--color-sun); }
+.src { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--color-border-strong); color: var(--color-faint); font-size: .6875rem; line-height: 1rem; }
+
+/* variant B: the panel */
+.body { flex: 1 1 auto; min-height: 0; display: flex; }
+.col { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.panel { flex: 0 0 360px; overflow-y: auto; border-left: 1px solid var(--color-border); background: var(--color-panel); padding: 14px 16px 20px; }
+.panel h3 { margin: 0 0 8px; display: flex; align-items: center; font: 560 .8125rem/1.2 var(--font-sans); color: var(--color-ink-dim); }
+.panel h3 .cycle { margin: 0 0 0 auto; }
+.pd { position: relative; padding: 7px 0 9px; }
+.panel .pd:not(:last-of-type)::before { content: ""; position: absolute; left: 7.5px; top: 27px; bottom: -5px; width: 1px; background: var(--color-trace-line); }
+.pd.pending .pd-h { color: var(--color-faint); }
+.panel .pd.pending .stp { display: none; }
+.panel .pd-h { cursor: pointer; }
+.panel .pd.done:not(.x) > :not(.pd-h) { display: none; }
+.panel .pd.done:not(.x) .ps { display: inline; }
+.v-strip .panel, .v-panel .strip, .kid .strip, .kid .panel, .kid .compact { display: none !important; }
+.v-panel .compact { display: inline-flex; }
+body.today .strip, body.today .panel, body.today .compact, body.today .mark, body.today .partof { display: none !important; }
+
+.scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scroll-behavior: smooth; }
+.tl { max-width: 760px; margin: 0 auto; padding: 22px 20px 26px; display: flex; flex-direction: column; gap: 12px; }
+.u-msg { display: flex; justify-content: flex-end; }
+.bubble { max-width: min(85%, 600px); padding: 12px 16px; border-radius: 12px; background: var(--color-bubble); color: var(--color-ink-bright); line-height: 1.4; }
+.mark { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--color-ink-dim); font-size: .75rem; }
+.mark::after { content: ""; flex: 1; height: 1px; background: var(--color-border); }
+.mark .dot { width: 14px; height: 14px; }
+.mark.sub { margin: 0 0 0 24px; color: var(--color-faint); font-size: .6875rem; }
+.fold { color: var(--color-trace); font-size: .8125rem; line-height: 1.45rem; }
+.trow { position: relative; display: flex; align-items: flex-start; gap: 14px; padding: 2px 6px 8px; margin: 0 -6px; border-radius: 6px; min-width: 0; }
+.trow:not(:last-child)::before { content: ""; position: absolute; left: calc(.5rem + 5.5px); top: 1.35rem; bottom: -.15rem; width: 1px; background: var(--color-trace-line); }
+.trow.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { 0%, 35% { background: var(--color-rain-tint); box-shadow: inset 0 0 0 1px var(--color-rain-line); } }
+.ticon { display: grid; place-items: center; width: 1rem; height: 1.45rem; flex: 0 0 auto; color: var(--color-trace-icon); }
+.ticon svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ttext { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-trace-title); }
+.ttext .verb { color: var(--color-trace); margin-right: 6px; }
+.tsrc { flex: 0 0 auto; color: var(--color-faint); font: .6875rem/1.45rem var(--font-mono); }
+.working { display: flex; align-items: center; gap: 12px; color: var(--color-trace-title); font-size: .8125rem; }
+.dots { display: flex; align-items: flex-end; gap: 5px; height: 10px; }
+.dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--color-accent-strong); animation: bounce 1.2s ease-in-out infinite; }
+.dots span:nth-child(2) { animation-delay: .15s; } .dots span:nth-child(3) { animation-delay: .3s; }
+@keyframes bounce { 0%, 80%, 100% { transform: translateY(0); opacity: .3; } 40% { transform: translateY(-4px); opacity: 1; } }
+.idle { display: flex; align-items: center; gap: 10px; color: var(--color-sun); font-size: .8125rem; }
+.idle i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-sun); }
+.quiet { color: var(--color-faint); font-size: .8125rem; }
+.dock { flex: 0 0 auto; padding: 0 16px 16px; }
+.composer { max-width: 760px; margin: 0 auto; border: 1px solid var(--color-border-strong); border-radius: 14px; background: var(--color-card); padding: 12px 14px; color: var(--color-faint); font-size: .9375rem; }
+
+@media (max-width: 900px) {
+  .app { grid-template-columns: minmax(0, 1fr); } .sidebar { display: none; }
+  .strip { display: none !important; } .compact { display: inline-flex; } .top .chipb, .top .proj, .top .proj + .sep { display: none; } .top { padding: 0 12px; }
+  body .panel { display: none; }
+  body .panel.open { display: block; position: absolute; z-index: 6; top: 48px; left: 8px; right: 8px; max-height: 74vh; border: 1px solid var(--color-border-strong); border-radius: 12px; background: var(--color-popover); box-shadow: 0 14px 34px #0009; }
+}
+@media (min-width: 901px) { .v-panel .panel.shut { display: none; } }
+@media (prefers-reduced-motion: reduce) { .dots span, .now > .dot::after, .chain .c.now i, .trow.flash { animation: none; } .scroll { scroll-behavior: auto; } }
+</style>
+</head>
+<body class="v-strip marks">
+<div class="mockbar">
+  <b>Mock</b>
+  <span class="seg big" id="mode"><button data-m="today" aria-pressed="false">Today</button><button data-m="new" aria-pressed="true">New</button></span>
+  <span class="seg" id="variant"><button data-v="strip" aria-pressed="true">A&ensp;Strip</button><button data-v="panel" aria-pressed="false">B&ensp;Panel</button></span>
+  <span class="seg" id="marks"><button aria-pressed="true">Mark what is new</button></span>
+  <span class="seg" id="scen"></span>
+  <div class="legend"><span><b>1</b>Row shows the phase where the branch was</span><span><b>2</b>Started sessions grouped by phase, with their outcome</span><span><b>3</b>Phase strip (B: chip and panel)</span><span><b>4</b>Phase dividers in the timeline</span><span><b>5</b>A step opens its session, the session names its step</span></div>
+</div>
+<div class="app">
+  <aside class="sidebar" id="side"></aside>
+  <main class="main" id="main">
+    <header class="top" id="top"></header>
+    <div class="strip" id="strip" data-new="3"></div>
+    <div class="body">
+      <div class="col">
+        <div class="scroll" id="scroll"><div class="tl" id="tl"></div></div>
+        <div class="dock"><div class="composer" id="composer">Message the orchestrator…</div></div>
+      </div>
+      <aside class="panel" id="panel"></aside>
+    </div>
+  </main>
+</div>
+<script>
+const I = {
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+  shell: '<svg viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M13 17h6"/></svg>',
+  agent: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-4 4-6 7-6s6 2 7 6"/></svg>',
+  session: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 10h8M8 14h5"/></svg>',
+  commit: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/></svg>',
+  pr: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V10a4 4 0 0 0-4-4h-2"/></svg>',
+  user: '<svg viewBox="0 0 24 24"><path d="M4 12l16-7-7 16-2-7z"/></svg>',
+  plan: '<svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>',
+  stop: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16h.01"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+};
+const BR = '<svg class="i" viewBox="0 0 24 24"><circle cx="6.5" cy="5.5" r="2.2"/><circle cx="6.5" cy="18.5" r="2.2"/><circle cx="17.5" cy="7" r="2.2"/><path d="M6.5 7.7v8.6M17.5 9.2c0 4.2-3.6 4.6-9.4 7.6"/></svg>';
+const CHEV = '<svg class="i" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>';
+const TITLE = "Phase display for orchestrated sessions", BRANCH = "phase-display";
+const ORDER = [["plan", "Plan"], ["impl", "Implement"], ["review", "Review"], ["merge", "Merge"], ["release", "Release"], ["open", "Open points"]];
+const STEPS = { plan: ["Draft", "Refine", "Plan check", "Open questions", "Approval"], impl: ["Units"], review: ["Code review", "Fixes"], merge: ["Gate", "Merge"], release: ["Your word", "Release"], open: ["Report", "Next plan"] };
+const WORD = { done: "Done", now: "Running", wait: "Needs you", pending: "Not started", skipped: "Not run", noresult: "No result", na: "Left out" };
+const GLYPH = { done: I.check, wait: "!", skipped: "×", noresult: "?", na: "–" };
+// the sessions this orchestrator starts: today's indented lines in the sidebar
+const KIDS = { check: "Plan review", u1: "Phase events on the stream", u2: "Phases from tool calls", u3: "Phase strip under the header", u4: "Phase label on the sidebar row" };
+// step: label, state, summary, time, evidence lines [icon, what, detail, time, class], note, started session
+const s = (l, state, sum, t, ev, note, kid) => ({ l, state, sum: sum || "", t: t || "", ev: ev || [], note, kid });
+const D = "done", P = "pending";
+const draft = s("Draft", D, "3 units", "13:02", [["agent", "Explore", "14 files read", "12:55"], ["plan", "First draft", "3 units", "13:02"]]);
+const mock = s("Mock", D, "2 feedback rounds", "13:31", [["edit", "Mock written", "flow-phase-mock.html", "13:12"], ["user", "Your feedback", "2 messages", "13:24"], ["user", "Mock accepted", "", "13:31"]]);
+const ready1 = s("Plan ready", D, "v1, 4 units", "13:47", [["plan", "Plan v1 written", "4 units, one commit each", "13:47"]]);
+const check1 = s("Plan check", D, "2 objections", "13:49", [["session", "Started session", "Plan review", "13:48"], ["session", "Report", "OBJECTIONS: 2", "13:49"]], "", "check");
+const quest1 = s("Open questions", D, "1 answered", "13:56", [["user", "Question to you", "phase order fixed or per project?", "13:51"], ["user", "Your answer", "fixed", "13:56"]]);
+const PLAN1 = [draft, mock, ready1, check1, quest1];
+const refine2 = s("Refine", D, "2 objections and 1 answer taken in", "14:01", [["edit", "Plan v2 written", "4 units", "14:01"]]);
+const nocheck2 = s("Plan check", "na", "none for a revised plan");
+const PLAN2 = [refine2, nocheck2, s("Approval", D, "continues in Auto", "14:05", [["user", "Approved by you", "continues in Auto", "14:05"]])];
+const unit = (n, id, sum, t0, t1, sha, extra) => s("Unit " + n, D, sum, t1, [["session", "Started session", KIDS[id], t0], ...(extra || []), ["session", "Report", "CHANGED / CHECK / OPEN", t1], ["commit", "Commit", sha, t1]], "", id);
+const u1 = unit(1, "u1", "server: phase events on the stream", "14:08", "14:19", "a41c9e2");
+const u2 = unit(2, "u2", "2 briefs", "14:20", "14:33", "7be03d5", [["stop", "Sent back", "phase lost on reconnect", "14:26", "bad"], ["session", "Sent message", "brief 2", "14:27"]]);
+const u3 = unit(3, "u3", "ui: phase strip under the header", "14:34", "14:44", "c0f2a18");
+const u4 = unit(4, "u4", "ui: phase label on the sidebar row", "14:45", "14:51", "e93b7d0");
+const rev1 = s("Code review", D, "high, 12 findings", "15:02", [["agent", "code-review high", "12 findings", "15:02"]]);
+const fix1 = s("Fixes", D, "12 of 12", "15:26", [["session", "Sent message", "one brief, 12 findings", "15:04"], ["commit", "Commit", "1d70c55", "15:26"]], "", "u4");
+const rev2 = s("Code review", D, "medium, whole PR, 2 findings", "15:34", [["agent", "code-review medium", "whole PR, 2 findings", "15:34"]]);
+const fix2 = s("Fixes", D, "2 of 2", "15:41", [["commit", "Commit", "f02a9b1", "15:41"]]);
+const FULL = {
+  plan: { sum: "v2 approved", t: "14:05", rounds: [PLAN1, PLAN2] },
+  impl: { sum: "4 of 4 units", t: "14:51", rounds: [[u1, u2, u3, u4]] },
+  review: { sum: "14 findings fixed", t: "15:41", rounds: [[rev1, fix1], [rev2, fix2]] },
+  merge: { sum: "#812 rebased", t: "15:48", rounds: [[s("Gate", D, "passed in 3m53s", "15:45", [["shell", "Gate on push", "passed in 3m53s", "15:45"]]), s("Merge", D, "#812", "15:48", [["pr", "gh pr merge 812 --rebase", "merged", "15:48"]])]] },
+  release: { sum: "0.14.2", t: "16:02", rounds: [[s("Your word", D, "", "15:58", [["user", "Release asked by you", "", "15:58"]]), s("Release", D, "0.14.2", "16:02", [["shell", "gh workflow run Release", "0.14.2", "16:02"]])]] },
+  open: { sum: "3 carried over", t: "16:04", rounds: [[s("Report", D, "3 open points", "16:03", [["plan", "3 open points reported", "", "16:03"]]), s("Next plan", D, "cycle 2", "16:04", [["user", "Carried over by you", "cycle 2", "16:04"]])]] },
+};
+const pend = (id) => [STEPS[id].map((l) => s(l, P))];
+function sc(name, nowId, st, rounds, over, extra) {
+  const ni = ORDER.findIndex((o) => o[0] === nowId);
+  const phases = ORDER.map(([id, label], i) => ({ id, label, sum: "", t: "",
+    ...(i < ni ? { state: D, ...FULL[id] } : i === ni ? { state: st, rounds } : { state: P, rounds: pend(id) }), ...((over || {})[id] || {}) }));
+  return { name, phases, cycle: 1, ...(extra || {}) };
+}
+const live = (icon, what, detail) => [[icon, what, detail, "", "live"]];
+const rest = (...ls) => ls.map((l) => s(l, P));
+const relWait = [[s("Your word", "wait", "private repo: a release waits for you"), s("Release", P)]];
+const S = [
+  sc("Plan: mock", "plan", "wait", [[draft, s("Mock", "wait", "your feedback", "", [mock.ev[0], ["user", "Waiting for your feedback", "", "", "bad"]]), ...rest("Plan ready", "Plan check", "Open questions", "Approval")]]),
+  sc("Plan: check", "plan", "now", [[draft, mock, ready1, s("Plan check", "now", "review session running", "", live("session", "Started session", "Plan review, 0:41 of 2:00"), "", "check"), ...rest("Open questions", "Approval")]]),
+  sc("Plan: questions", "plan", "wait", [[draft, mock, ready1, check1, s("Open questions", "wait", "1 question for you", "", [quest1.ev[0], ["user", "Waiting for your answer", "", "", "bad"]]), s("Approval", P)]]),
+  sc("Plan: round 2", "plan", "wait", [PLAN1, [refine2, nocheck2, s("Approval", "wait", "plan v2 waits for you", "", [["plan", "Plan v2 proposed", "4 units", "14:02"]])]]),
+  sc("Implement", "impl", "now", [[u1, u2, s("Unit 3", "now", "session running", "", live("session", "Started session", KIDS.u3 + ", 6:12"), "", "u3"), s("Unit 4", P, "queued")]]),
+  sc("Review", "review", "now", [[s("Code review", "now", "high, running", "", live("agent", "code-review high", "running, 4:10")), s("Fixes", P)]]),
+  sc("Fixes", "review", "now", [[rev1, s("Fixes", "now", "7 of 12", "", live("session", "Sent message", "one brief, 12 findings"), "", "u4")]]),
+  sc("Review: round 2", "review", "now", [[rev1, fix1], [s("Code review", "now", "medium, whole PR", "", live("agent", "code-review medium", "whole PR, running")), s("Fixes", P)]]),
+  sc("Merged", "release", "wait", relWait),
+  sc("Released", "open", "wait", [[FULL.open.rounds[0][0], s("Next plan", "wait", "say the word and they go into cycle 2")]]),
+  sc("Next cycle", "plan", "now", [[s("Draft", "now", "3 open points of cycle 1 carried in", "", [["plan", "3 open points carried in", "from cycle 1", "16:04"], ...live("agent", "Explore", "running")]), ...rest("Refine", "Plan check", "Open questions", "Approval")]], null, { cycle: 2 }),
+  sc("Review skipped", "release", "wait", relWait, {
+    plan: { sum: "approved unchecked", t: "14:05", rounds: [[draft, ready1,
+      s("Plan check", "noresult", "ended without a result", "13:50", [["session", "Started session", "Plan review", "13:48"], ["stop", "Ended after 120 s", "no report", "13:50", "bad"]], "The plan went to approval unchecked.", "check"), PLAN2[2]]] },
+    review: { state: "skipped", sum: "not run", t: "", rounds: [[s("Code review", "skipped", "not run", "", [], "No code-review call between the last commit (14:51) and the merge (15:48)."), s("Fixes", "na", "nothing to fix")]] },
+  }, { bad: true }),
+];
+// the other rows of the sidebar: today's last line and the new one
+const OTHER = {
+  flow: [
+    { t: "Wait card opens at its start", pill: "CC", orch: 1, st: ["Working", ""], br: "wait-card-start", mini: "dnpppp", ph: ["Implement", "unit 1 of 3", "now"] },
+    { t: "Why is the gate slow on arm64?", pill: "CC", st: ["2h"], br: "gate-arm64" },
+    { t: "Shift+Tab outside the composer", pill: "CC", orch: 1, st: ["Done", "d"], br: "shift-tab-outside", mini: "rdsdwp", ph: ["Release", "your word", "wait"], w: 2 },
+  ],
+  loom: [{ t: "Entry links in the reader", pill: "OR", orch: 1, st: ["Working", ""], br: "entry-links", busy: "Plan review", kids: 1, mini: "nppppp", ph: ["Plan", "plan check", "now"] }],
+};
+
+const $ = (x) => document.querySelector(x);
+const q = new URLSearchParams(location.search);
+let cur = Number(q.get("s") || 4), openId = null, mode = q.get("m") || "new", variant = q.get("v") || "strip", marks = !q.get("nomarks"), sel = q.get("kid"), kidsOpen = true;
+const dot = (st) => `<span class="dot">${GLYPH[st] || ""}</span>`;
+const mini = (states) => `<span class="mini">${states.map((x) => `<i class="${x}"></i>`).join("")}</span>`;
+const last = (p) => p.rounds[p.rounds.length - 1];
+const steps = (p) => p.rounds.flat();
+const shown = (p) => p.state === D && steps(p).some((x) => x.state === "noresult") ? "noresult" : p.state;
+const active = (p) => last(p).find((x) => x.state === "now" || x.state === "wait");
+const current = (sn) => sn.phases.find((p) => p.state === "now" || p.state === "wait");
+const warns = (sn) => sn.phases.reduce((n, p) => n + steps(p).filter((x) => x.state === "skipped" || x.state === "noresult").length, 0);
+const round = (p) => p.rounds.length > 1 ? `round ${p.rounds.length}` : "";
+const phaseLabel = (lbl, sub, st) => `<span class="lbl"><span class="c-${st}">${lbl}</span><span class="md">·</span>${sub}</span>`;
+function short(sn) { const c = current(sn), a = active(c); return phaseLabel(c.label, [round(c), a.l.toLowerCase()].filter(Boolean).join(", "), c.state); }
+// the started sessions of a scenario, in start order, each with the phase and step it last served
+function kidsOf(sn) {
+  const m = new Map();
+  for (const p of sn.phases) for (const x of steps(p)) if (x.kid && x.state !== P) m.set(x.kid, { id: x.kid, title: KIDS[x.kid], phase: m.get(x.kid)?.phase || p, step: x, first: m.get(x.kid)?.first || x });
+  return [...m.values()];
+}
+const stat = (txt, cls) => /^\d|now$/.test(txt) ? `<span class="time">${txt}</span>` : `<span class="stat ${cls || ""}">${txt}</span>`;
+function mainStat(sn) { const c = current(sn), a = active(c); return c.state === "now" ? stat("Working") : a.l === "Approval" ? stat("Plan", "q") : a.l === "Open questions" ? stat("Question", "q") : stat("Done", "d"); }
+function rowHtml(o) {
+  const lineToday = o.busy && !o.open ? `<span>↳ ${o.busy}</span>` : `${BR}<span>${o.br}</span>`;
+  const line = mode === "new" && o.orch ? `<span class="s-branch phase" ${o.mark ? 'data-new="1"' : ""}>${o.phase}</span>` : `<span class="s-branch">${lineToday}</span>`;
+  return `<div class="wrap ${o.kids ? "haskids" : ""}"><button class="srow ${o.cur ? "cur" : ""}" ${o.main ? 'data-main="1"' : ""}><span class="s-title">${o.t}</span><span class="s-right">${o.stat}</span>${line}<span class="s-right"><span class="pill ${o.orch ? "orch" : ""}">${o.pill}</span></span></button>
+    ${o.kids ? `<button class="kids-btn" ${o.main ? 'data-fold="1"' : ""} aria-expanded="${!!o.open}" title="Show started sessions">${CHEV}</button>` : ""}</div>`;
+}
+function sidebar(sn) {
+  const kids = kidsOf(sn), w = warns(sn), busy = kids.find((k) => k.step.state === "now");
+  const open = kidsOpen || !!sel;
+  let h = `<div class="sb-top"><span class="wordmark">Flow</span></div><div class="phead"><span class="badge">FL</span>flow<span class="n">4</span></div>`;
+  h += rowHtml({ t: TITLE, main: 1, cur: !sel, orch: 1, pill: "OR", stat: mainStat(sn), br: BRANCH, busy: busy && busy.title, kids: kids.length, open, mark: 1,
+    phase: mini(sn.phases.map(shown)) + short(sn) + (w ? `<span class="c-skipped">▲${w}</span>` : "") });
+  if (kids.length && open) {
+    const kid = (k) => {
+      const st = k.step.state, right = st === "now" ? stat("Working") : mode === "new" && st === "noresult" ? `<span class="c-noresult">no result</span>` : `<span class="time">${k.step.t}</span>`;
+      return `<div class="wrap"><button class="srow ${sel === k.id ? "cur" : ""}" data-kid="${k.id}"><span class="s-title">${k.title}</span><span class="s-right">${right}</span></button></div>`;
+    };
+    let body = "", lastPhase = null, marked = false;
+    for (const k of kids) {
+      if (mode === "new" && k.phase !== lastPhase) { body += `<div class="kcap"><span ${marked ? "" : 'data-new="2"'}>${k.phase.label}</span></div>`; lastPhase = k.phase; marked = true; }
+      body += kid(k);
+    }
+    h += `<div class="kids">${body}</div>`;
+  }
+  const other = (o) => rowHtml({ ...o, stat: stat(o.st[0], o.st[1]), phase: o.mini ? mini([...o.mini].map((ch) => CH[ch])) + phaseLabel(...o.ph) + (o.w ? `<span class="c-skipped">▲${o.w}</span>` : "") : "" });
+  h += OTHER.flow.map(other).join("") + `<div class="phead"><span class="badge" style="background:#7fb0de">LO</span>loom<span class="n">1</span></div>` + OTHER.loom.map(other).join("");
+  $("#side").innerHTML = h;
+}
+const CH = { d: D, n: "now", w: "wait", p: P, s: "skipped", r: "noresult" };
+function detail(p) {
+  const st = shown(p);
+  const body = p.rounds.map((r, ri) => (p.rounds.length > 1 ? `<div class="rd">Round ${ri + 1}</div>` : "") + r.map((x, si) =>
+    `<div class="stp ${x.state}"><div class="stp-h ${x.state}">${dot(x.state)}<span>${x.l}</span><span class="ss">${x.sum}</span>${x.kid && x.state !== P ? `<button class="go" data-kid="${x.kid}" data-new="5">Open session →</button>` : ""}<span class="tm">${x.t}</span></div>
+      ${x.note ? `<div class="note">${x.note}</div>` : ""}${x.ev.length ? `<div class="evs">${x.ev.map((e, i) => `<button class="ev ${e[4] || ""}" data-j="${p.id}-${ri}-${si}-${i}">${I[e[0]]}<span class="w">${e[1]}${e[2] ? `<span>${e[2]}</span>` : ""}</span><span class="tm">${e[3] || ""}</span></button>`).join("")}</div>` : ""}</div>`).join("")).join("");
+  return `<div class="pd ${st}"><div class="pd-h ${st}">${dot(st)}<span>${p.label}</span><span class="ps">${[round(p) && p.rounds.length + " rounds", p.sum].filter(Boolean).join(", ")}</span><span class="st c-${st}">${st === "noresult" ? "Done, 1 step without a result" : WORD[st]}</span><span class="tm">${p.t}</span></div>${body}</div>`;
+}
+const SRC = '<div class="src">Built from what Flow saw: tool calls, started sessions, commits, your approvals. Never from what the agent says it did.</div>';
+const trow = (e, id) => `<div class="trow" ${id ? `id="${id}"` : ""}><span class="ticon">${I[e[0]]}</span><span class="ttext"><span class="verb">${e[1]}</span>${e[2]}</span><span class="tsrc">${e[3] || ""}</span></div>`;
+
+function render() {
+  const sn = S[cur], c = current(sn), a = active(c), w = warns(sn), kids = kidsOf(sn);
+  if (sel && !kids.some((k) => k.id === sel)) sel = null;
+  document.body.className = `v-${variant} ${mode === "today" ? "today" : marks ? "marks" : ""} ${sel ? "kid" : ""}`;
+  for (const [id, key, val] of [["#mode", "m", mode], ["#variant", "v", variant]]) $(id).querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset[key] === val));
+  $("#marks button").setAttribute("aria-pressed", marks);
+  $("#scen").querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", i === cur));
+  sidebar(sn);
+  const tl = $("#tl");
+  if (sel) {
+    // a started session, opened from its indented line: today's breadcrumb, new the step it serves
+    const k = kids.find((x) => x.id === sel);
+    $("#top").innerHTML = `<span class="proj">flow</span><span class="sep">/</span><button class="crumb" data-main="1">${TITLE}</button><span class="sep">/</span><span class="ttl">${k.title}</span>
+      <button class="partof ${k.step.state}" data-back="${k.phase.id}" data-new="5">${dot(k.step.state)}${k.phase.label}<span class="md">·</span>${k.step.l}</button>`;
+    tl.innerHTML = `<div class="u-msg"><div class="bubble">Brief from the orchestrator: ${k.step.l.toLowerCase()}, ${k.title.toLowerCase()}.</div></div><div class="fold">${k.step.ev.map((e) => trow(e)).join("")}</div><div class="quiet">The started session's own timeline. You can read along and write to it.</div>`;
+    $("#composer").textContent = "Message this session…";
+    closePop(); return;
+  }
+  $("#composer").textContent = "Message the orchestrator…";
+  $("#top").innerHTML = `<span class="proj">flow</span><span class="sep">/</span><span class="ttl">${TITLE}</span><span class="chipb">${BR}${BRANCH}</span><button class="compact" id="compact" data-new="3"></button>`;
+  $("#strip").innerHTML = `<span class="cycle">Cycle ${sn.cycle}</span>` + sn.phases.map((p) => {
+    const st = shown(p), isCur = p === c;
+    const sub = isCur ? `<span class="chain">${last(p).map((x) => `<span class="c ${x.state}"><i></i>${x.l}</span>`).join("")}</span>` : `<span class="sm">${p.sum}</span>`;
+    return `<button class="ph ${st}${isCur ? " cur" : ""}" data-id="${p.id}" aria-expanded="false">${dot(st)}<span class="ln"></span><span class="lb">${p.label}${round(p) ? `<span class="rb">↺ ${round(p)}</span>` : ""}</span>${sub}</button>`;
+  }).join("");
+  $("#compact").innerHTML = mini(sn.phases.map(shown)) + short(sn) + (w ? `<span class="c-skipped">▲${w}</span>` : "") + "<span>▾</span>";
+  $("#panel").innerHTML = `<h3>Phases<span class="cycle">Cycle ${sn.cycle}</span></h3>` + sn.phases.map(detail).join("") + SRC;
+  tl.innerHTML = '<div class="u-msg"><div class="bubble">Show me in the UI which phase an orchestrated session is in, and whether the review really ran.</div></div>';
+  let first = true;
+  for (const p of sn.phases) {
+    if (p.state === P) continue;
+    const st = shown(p);
+    tl.insertAdjacentHTML("beforeend", `<div class="mark ${st}">${dot(st)}<span ${first ? 'data-new="4"' : ""}>${p.label}${p.state === "skipped" ? '<span class="md">·</span><span class="c-skipped">not run</span>' : ""}</span></div>`);
+    first = false;
+    p.rounds.forEach((r, ri) => {
+      if (ri > 0) tl.insertAdjacentHTML("beforeend", `<div class="mark sub"><span>↺ round ${ri + 1}</span></div>`);
+      const rows = r.flatMap((x, si) => x.ev.map((e, i) => trow(e, `ev-${p.id}-${ri}-${si}-${i}`)));
+      if (rows.length) tl.insertAdjacentHTML("beforeend", `<div class="fold">${rows.join("")}</div>`);
+    });
+  }
+  tl.insertAdjacentHTML("beforeend", c.state === "now" ? `<div class="working"><span class="dots"><span></span><span></span><span></span></span><span>${mode === "today" ? "Working" : `${a.l}<span class="md">·</span>${a.sum}`}</span></div>` : `<div class="idle"><i></i><span>${mode === "today" ? "Waiting for you" : `${a.l}<span class="md">·</span>${a.sum}`}</span></div>`);
+  $("#scroll").scrollTop = $("#scroll").scrollHeight;
+  closePop();
+  if (q.get("open") && mode === "new") openPop(q.get("open"));
+}
+function closePop() { const p = $(".pop"); if (p) p.remove(); openId = null; document.querySelectorAll(".ph").forEach((b) => b.setAttribute("aria-expanded", "false")); }
+function openPop(id) {
+  const was = openId; closePop(); if (was === id) return;
+  const btn = $(`.ph[data-id="${id}"]`), strip = $("#strip"); if (!btn || !btn.offsetParent) return;
+  const pop = document.createElement("div"); pop.className = "pop";
+  pop.innerHTML = detail(S[cur].phases.find((p) => p.id === id)) + SRC;
+  strip.appendChild(pop);
+  pop.style.left = Math.max(12, Math.min(btn.offsetLeft - 10, strip.clientWidth - pop.offsetWidth - 12)) + "px";
+  btn.setAttribute("aria-expanded", "true"); openId = id;
+}
+function jump(j) {
+  const el = document.getElementById("ev-" + j); if (!el) return;
+  el.scrollIntoView({ block: "center" }); el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+document.addEventListener("click", (e) => {
+  const hit = (x) => e.target.closest(x);
+  let b;
+  if ((b = hit("#mode button"))) { mode = b.dataset.m; return render(); }
+  if ((b = hit("#variant button"))) { variant = b.dataset.v; return render(); }
+  if (hit("#marks button")) { marks = !marks; return render(); }
+  if ((b = hit("#scen button"))) { cur = Number(b.dataset.i); sel = null; return render(); }
+  if ((b = hit("[data-kid]"))) { sel = b.dataset.kid; return render(); }
+  if ((b = hit("[data-back]"))) { sel = null; render(); return openPop(b.dataset.back); }
+  if (hit("[data-fold]")) { if (sel) sel = null; else kidsOpen = !kidsOpen; if (sel === null && !kidsOpen) kidsOpen = false; return render(); }
+  if (hit("[data-main]")) { sel = null; return render(); }
+  if ((b = hit(".ev"))) { jump(b.dataset.j); if (matchMedia("(max-width: 900px)").matches) $("#panel").classList.remove("open"); return; }
+  if ((b = hit(".ph"))) return openPop(b.dataset.id);
+  if ((b = hit(".panel .pd-h"))) return b.parentNode.classList.toggle("x");
+  if (hit("#compact")) { const p = $("#panel"); p.classList.toggle("open"); p.classList.toggle("shut"); return; }
+  if (!hit(".pop")) closePop();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closePop(); $("#panel").classList.remove("open"); } });
+$("#scen").innerHTML = S.map((x, i) => `<button data-i="${i}" class="${x.bad ? "bad" : ""}">${x.name}</button>`).join("");
+render();
+if (q.get("sheet")) $("#panel").classList.add("open");
+</script>
+</body>
+</html>
