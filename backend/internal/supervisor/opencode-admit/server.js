@@ -1,0 +1,279 @@
+// Flow's load admission for OpenCode (docs/architecture.md, "Load admission"): before a shell call runs, the
+// execute.before hook asks flowd over flowd.sock (op admit, the session named in the request: every OpenCode session
+// runs in the one opencode serve unit) and keeps the connection (the ticket) open while the command runs. A command
+// that finished writes {"done":true} before the close, so flowd learns its weight; any other end just closes.
+//
+// flowd writes this file and the config that loads it (supervisor/prepare.go); OpenCode runs it in its own Bun, so
+// only node: built-ins, no build step. It never stops a call: any error, its own deadline and a refusal let the call
+// go on at once. OpenCode awaits execute.before without a timeout and tells it of no interrupt, so the events below
+// end a waiting admit too (measured on opencode 2.4.5: session.tool.failed and session.execution.interrupted arrive
+// while the hook waits), and the host sends admit.cancel after its interrupt.
+
+import { stat } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { basename, dirname, join, resolve } from "node:path";
+
+// DEADLINE_MS: the hook's own limit. flowd admits at 10 min the latest.
+export const DEADLINE_MS = 11 * 60_000;
+// MAX_COMMAND caps the command sent: flowd keys on its first 200 normalized characters, and a heredoc must not
+// outgrow flowd's line limit. MAX_ANSWER bounds the answer line read.
+const MAX_COMMAND = 4096;
+const MAX_ANSWER = 4096;
+// MAX_EXITED bounds the shell ends remembered for a background launch whose execute.after is still to come.
+const MAX_EXITED = 256;
+const DONE_LINE = '{"done":true}\n';
+
+// ENDS are the events that end tickets or waits.
+export const ENDS = [
+  "session.tool.success",
+  "session.tool.failed",
+  "session.execution.succeeded",
+  "session.execution.interrupted",
+  "session.execution.failed",
+  "shell.exited",
+  "shell.deleted",
+];
+
+// admit asks flowd at socket and resolves with the ticket ({heavy, done(), close()}) once admitted; null at once on
+// any error, a refusal, the deadline or signal, the connection then closed.
+export function admit(socket, req, signal, deadlineMs) {
+  return new Promise((resolveTicket) => {
+    if (signal.aborted) {
+      resolveTicket(null);
+      return;
+    }
+    let settled = false;
+    let buf = "";
+    const conn = createConnection(socket);
+    const finish = (t) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      // Never half-close: flowd reads any end of the stream as the caller gone.
+      if (t === null) conn.destroy();
+      resolveTicket(t);
+    };
+    const onAbort = () => finish(null);
+    const timer = setTimeout(() => finish(null), deadlineMs);
+    signal.addEventListener("abort", onAbort, { once: true });
+    // For the connection's whole life: a ticket held for minutes may fail.
+    conn.on("error", () => finish(null));
+    conn.on("close", () => finish(null));
+    conn.setEncoding("utf8");
+    conn.on("connect", () => {
+      conn.write(
+        JSON.stringify({
+          op: "admit",
+          session: req.session,
+          toolId: req.toolId,
+          command: req.command.slice(0, MAX_COMMAND),
+          repo: req.repo,
+        }) + "\n",
+      );
+    });
+    conn.on("data", (chunk) => {
+      if (settled) return;
+      buf += chunk;
+      const i = buf.indexOf("\n");
+      if (i < 0) {
+        if (buf.length > MAX_ANSWER) finish(null);
+        return;
+      }
+      let a;
+      try {
+        a = JSON.parse(buf.slice(0, i));
+      } catch {
+        a = undefined;
+      }
+      if (a === null || typeof a !== "object" || a.admitted !== true) {
+        finish(null);
+        return;
+      }
+      // A ticket never keeps serve alive.
+      conn.unref();
+      let ended = false;
+      finish({
+        heavy: a.heavy === true,
+        close() {
+          if (ended) return;
+          ended = true;
+          conn.destroy();
+        },
+        done() {
+          if (ended) return;
+          ended = true;
+          // flowd closes on reading it; the stream's end is the fallback.
+          conn.end(DONE_LINE);
+        },
+      });
+    });
+  });
+}
+
+// repoOf is the repository of a working directory: the name of the nearest directory holding .git (a file in a
+// worktree), as flowd keys a command; "" outside any.
+export async function repoOf(cwd) {
+  let dir = cwd;
+  for (;;) {
+    try {
+      await stat(join(dir, ".git"));
+      return basename(dir);
+    } catch {
+      // not here
+    }
+    const up = dirname(dir);
+    if (up === dir) return "";
+    dir = up;
+  }
+}
+
+// Admission holds one plugin instance's waits and tickets. A shell call's ticket lives from execute.before to
+// execute.after (which also comes for a call its interrupt killed, with status error); a call moved to the background
+// keeps a heavy ticket until its shell exits, a light one is released at launch. Only a command that ran to its end
+// reports done. The events end what the hooks miss: a call's failure or its session's end aborts its wait and closes
+// its foreground ticket.
+export class Admission {
+  constructor({ socket, directory = "", deadlineMs = DEADLINE_MS }) {
+    this.socket = socket;
+    this.directory = directory;
+    this.deadlineMs = deadlineMs;
+    // waiting and running by call id, each with its session; background by shell id; exited: shell id to status.
+    this.waiting = new Map();
+    this.running = new Map();
+    this.background = new Map();
+    this.exited = new Map();
+  }
+
+  async before(e) {
+    try {
+      if (e?.tool !== "shell" || typeof this.socket !== "string" || this.socket === "") return;
+      const command = e.input?.command;
+      const id = e.id;
+      const session = e.sessionID;
+      if (typeof command !== "string" || typeof id !== "string" || typeof session !== "string") return;
+      const abort = new AbortController();
+      this.waiting.get(id)?.abort.abort();
+      const wait = { session, abort };
+      this.waiting.set(id, wait);
+      try {
+        const workdir = typeof e.input.workdir === "string" ? e.input.workdir : "";
+        const dir = workdir !== "" ? resolve(this.directory || "/", workdir) : this.directory;
+        const repo = dir ? await repoOf(dir) : "";
+        const t = await admit(this.socket, { session, toolId: id, command, repo }, abort.signal, this.deadlineMs);
+        if (t === null) return;
+        if (abort.signal.aborted) {
+          t.close();
+          return;
+        }
+        this.running.get(id)?.ticket.close();
+        this.running.set(id, { session, ticket: t });
+      } finally {
+        if (this.waiting.get(id) === wait) this.waiting.delete(id);
+      }
+    } catch {
+      // never in the call's way
+    }
+  }
+
+  after(e) {
+    try {
+      if (e?.tool !== "shell") return;
+      const r = this.running.get(e.id);
+      if (r === undefined) return;
+      this.running.delete(e.id);
+      const t = r.ticket;
+      if (e.status !== "completed") {
+        t.close();
+        return;
+      }
+      const md = e.result?.metadata;
+      const shell = md?.status === "running" && typeof md.shellID === "string" ? md.shellID : "";
+      if (shell === "") {
+        t.done();
+      } else if (!t.heavy) {
+        t.close();
+      } else if (this.exited.has(shell)) {
+        this.endShell(t, this.exited.get(shell));
+        this.exited.delete(shell);
+      } else {
+        this.background.get(shell)?.close();
+        this.background.set(shell, t);
+      }
+    } catch {
+      // never in the call's way
+    }
+  }
+
+  event(ev) {
+    const data = ev?.data;
+    if (data === null || typeof data !== "object") return;
+    switch (ev.type) {
+      case "session.tool.success":
+        this.waiting.get(data.id)?.abort.abort();
+        break;
+      case "session.tool.failed":
+        this.waiting.get(data.id)?.abort.abort();
+        this.closeRunning(data.id);
+        break;
+      case "session.execution.succeeded":
+      case "session.execution.interrupted":
+      case "session.execution.failed":
+        // The session's turn is over: nothing of it waits or runs in the foreground any more. Background shells
+        // run on.
+        for (const w of this.waiting.values()) if (w.session === data.sessionID) w.abort.abort();
+        for (const [id, r] of this.running) if (r.session === data.sessionID) this.closeRunning(id);
+        break;
+      case "shell.exited":
+      case "shell.deleted": {
+        const status = ev.type === "shell.exited" ? data.status : "deleted";
+        const t = this.background.get(data.id);
+        if (t !== undefined) {
+          this.background.delete(data.id);
+          this.endShell(t, status);
+          break;
+        }
+        // A command that ends at once may report it before its execute.after.
+        this.exited.set(data.id, status);
+        if (this.exited.size > MAX_EXITED) this.exited.delete(this.exited.keys().next().value);
+        break;
+      }
+    }
+  }
+
+  closeRunning(id) {
+    const r = this.running.get(id);
+    if (r === undefined) return;
+    this.running.delete(id);
+    r.ticket.close();
+  }
+
+  endShell(t, status) {
+    if (status === "exited") t.done();
+    else t.close();
+  }
+
+  // follow feeds the events of an async iterable to event until it ends.
+  async follow(events) {
+    try {
+      for await (const ev of events) this.event(ev);
+    } catch {
+      // the hooks still release; only the backstop is gone
+    }
+  }
+}
+
+export default {
+  id: "flow-admit",
+  setup(ctx) {
+    const a = new Admission({ socket: ctx.options?.socket, directory: ctx.location?.directory });
+    const quiet = (p) => Promise.resolve(p).catch(() => {});
+    quiet(ctx.tool.hook("execute.before", (e) => a.before(e)));
+    quiet(ctx.tool.hook("execute.after", (e) => a.after(e)));
+    try {
+      void a.follow(ctx.event.subscribe({ types: ENDS }));
+    } catch {
+      // no events: the hooks alone
+    }
+  },
+};

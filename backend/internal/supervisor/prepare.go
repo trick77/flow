@@ -3,6 +3,7 @@ package supervisor
 import (
 	"archive/tar"
 	"compress/gzip"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -24,11 +25,22 @@ const SettingsLayer = claude.BaseSettings + "\n"
 
 // OpenCodeConfig is Flow's OpenCode config (openCodeConfigPath), which OpenCode merges over the owner's global config
 // (OPENCODE_CONFIG): no public share links, since those publish a session's code on OpenCode's service, outside the
-// owner's view; no self-update, since the release pins the CLI. docs/architecture.md, "Sandbox layout".
-const OpenCodeConfig = `{"share": "disabled", "autoupdate": false}` + "\n"
+// owner's view; no self-update, since the release pins the CLI; the load admission's plugin (openCodePlugin), with
+// flowd's socket as its option. docs/architecture.md, "Sandbox layout".
+const OpenCodeConfig = `{"share": "disabled", "autoupdate": false, "plugins": [{"package": "` + openCodePluginDir +
+	`", "options": {"socket": "` + layout.FlowdSocket + `"}}]}` + "\n"
 
 // openCodeConfigPath is where flowd writes OpenCodeConfig, next to the Claude settings layer.
 const openCodeConfigPath = "/etc/flow/opencode.json"
+
+// openCodePlugin is OpenCode's side of the load admission: a plugin directory holding server.js, written to
+// openCodePluginDir (OpenCode 2.4.5 refuses a plugin path that is a file). It runs in serve's Bun, as the agent.
+//
+//go:embed opencode-admit/server.js
+var openCodePlugin string
+
+// openCodePluginDir is where flowd writes openCodePlugin, beside openCodeConfigPath.
+const openCodePluginDir = "/etc/flow/opencode-admit"
 
 // Bounds on an unpacked sidecar bundle: the real one is about 66 MB in a few thousand files.
 const (
@@ -46,6 +58,9 @@ func (s *Supervisor) prepare(configPath string) error {
 	}
 	if err := s.writeSettings(); err != nil {
 		s.o.Log.Error("writing the Claude settings layer", "path", layout.Settings, "err", err)
+	}
+	if err := s.writeOpenCodePlugin(); err != nil {
+		s.o.Log.Error("writing the OpenCode admission plugin", "path", openCodePluginDir, "err", err)
 	}
 	if err := writeRootFile(s.p(openCodeConfigPath), OpenCodeConfig, 0o644); err != nil {
 		s.o.Log.Error("writing the OpenCode config", "path", openCodeConfigPath, "err", err)
@@ -80,6 +95,19 @@ func (s *Supervisor) writeSettings() error {
 		return err
 	}
 	return writeRootFile(p, SettingsLayer, 0o644)
+}
+
+// writeOpenCodePlugin writes openCodePlugin root-owned 0644 in a 0755 directory: serve runs as the agent and must
+// read it, and only root may change it, as with the settings layer. Before the config that names it.
+func (s *Supervisor) writeOpenCodePlugin() error {
+	dir := s.p(openCodePluginDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // the agent must read the plugin
+		return err
+	}
+	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // see above
+		return err
+	}
+	return writeRootFile(filepath.Join(dir, "server.js"), openCodePlugin, 0o644)
 }
 
 // homeDirs makes layout.HomeDirs agent-owned, idempotently: a missing one is created, one owned by someone else is
