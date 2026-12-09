@@ -1384,6 +1384,7 @@
         "properties": {
           "provider": { "type": "string", "description": "The provider the model ran on." },
           "model": { "type": "string", "description": "The model's id; OpenCode's as <providerID>/<modelID>." },
+          "label": { "type": "string", "description": "The model's human name where the server knows one (a helper model's, from its llmwire profile). Absent: the client names it from the agent catalog." },
           "turns": { "type": "integer", "description": "Turns the model worked in; helper calls add tokens and cost, not turns." },
           "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "The model's tokens." },
           "costUsd": { "type": "number", "description": "The sum of the costs the provider reported for this model. Absent: none reported, not zero." }

@@ -235,6 +235,28 @@ func TestUsageReport_helpers(t *testing.T) {
 	}
 }
 
+func TestUsageReport_helperLabel(t *testing.T) {
+	r := newRig(t)
+	r.api.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC) }
+	r.session(t, "s1", "claude", "api_key")
+	// An agent model llmwire knows too keeps the catalog's name: no label.
+	r.turnIn(t, metering.Turn{SessionID: "s1", Seq: 1, Turn: "t1", Provider: "claude", Model: "glm-5.3-flash",
+		InputTokens: 5, CostUSD: usd(3)}, "p1", t0)
+	r.helper(t, metering.HelperCall{ID: "h1", Provider: "zai", Model: "glm-5.3-flash", InputTokens: 7,
+		CostUSD: usd(2)})
+	r.helper(t, metering.HelperCall{ID: "h2", InputTokens: 1, CostUSD: usd(1)})
+	// A helper call folded into an agent model's sum leaves it the catalog's name too.
+	r.helper(t, metering.HelperCall{ID: "h3", Provider: "claude", Model: "glm-5.3-flash", InputTokens: 1})
+
+	labels := map[string]string{}
+	for _, m := range r.usageReport(t, "?days=7").Models {
+		labels[m.Provider+"/"+m.Model] = m.Label
+	}
+	same(t, "labels", labels, map[string]string{
+		"claude/glm-5.3-flash": "", "zai/glm-5.3-flash": "GLM 5.3 Flash", "openai/mini": "",
+	})
+}
+
 func TestUsageReport_helperCacheLanes(t *testing.T) {
 	r := newRig(t)
 	r.api.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC) }

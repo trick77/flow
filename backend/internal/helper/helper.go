@@ -104,6 +104,16 @@ func refuse(model string, p *llmwire.Profile) error {
 	return nil
 }
 
+// Label is a helper model's human name from its llmwire profile ("GLM 5.3 Flash"); empty when llmwire knows the
+// model by no other name than its id, or not at all (a model a past configuration ran).
+func Label(model string) string {
+	p, err := llmwire.Default().Lookup(model)
+	if err != nil || p.DisplayName == model {
+		return ""
+	}
+	return p.DisplayName
+}
+
 // Models lists the ids Check takes, sorted.
 func Models() []string {
 	r := llmwire.Default()
