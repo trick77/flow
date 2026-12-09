@@ -501,7 +501,7 @@ against targeted escapes.
   `execute.after` (which also comes for a command its interrupt killed, status `error`) reports done for a completed
   call, closes for any other; a heavy call moved to the background (metadata status `running`) keeps its ticket until
   `shell.exited`. OpenCode 2.4.5 awaits `execute.before` without a timeout and tells it of no interrupt, but its
-  event stream does: `session.tool.failed` and the session's `session.execution.*` end a wait (subagents' too) and
+  event stream does: `session.tool.failed` and the session's `session.execution.*` end a wait and
   close the session's foreground tickets; the host still sends `admit.cancel` after each interrupt of its session.
 - **Authentication.** Flow → flowd: bearer token, random (made on the sandbox's first bring-up, not per start),
   pushed with the Incus file API to `/etc/flow/flowd.json` (root 0600) and kept sealed in `sandboxes.flowd_token`.

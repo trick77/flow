@@ -16,8 +16,9 @@ import (
 )
 
 // pluginHarness runs the embedded OpenCode plugin (argv[2]) under node with a fake plugin context: the socket
-// (argv[3]) as its option, argv[4] as its location. Each stdin line calls a hook (before, after) with its event or
-// feeds an event to the plugin's subscription; a hook's return is reported on stdout by tag.
+// (argv[3]) as its option, argv[4] as its location. Each stdin line calls a hook (before, after) with its event, runs
+// execute.before of an Admission of its own (direct: socket and deadline from the line) or feeds an event to the
+// plugin's subscription; a hook's return is reported on stdout by tag.
 const pluginHarness = `import { createInterface } from "node:readline";
 const mod = await import(process.argv[2]);
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
@@ -47,7 +48,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     wake?.();
     continue;
   }
-  const fn = hooks[c.op === "before" ? "execute.before" : "execute.after"];
+  const fn = c.op === "direct"
+    ? (e) => new mod.Admission({ socket: c.socket || process.argv[3], deadlineMs: c.deadlineMs }).before(e)
+    : hooks[c.op === "before" ? "execute.before" : "execute.after"];
   Promise.resolve(fn(c.event)).then(
     () => out({ tag: c.tag, returned: true }),
     (err) => out({ tag: c.tag, threw: String(err) }),
@@ -181,7 +184,12 @@ func (r *pluginRig) serve(conn net.Conn) {
 
 func (r *pluginRig) send(op, tag string, ev any) {
 	r.t.Helper()
-	b, _ := json.Marshal(map[string]any{"op": op, "tag": tag, "event": ev})
+	r.sendLine(map[string]any{"op": op, "tag": tag, "event": ev})
+}
+
+func (r *pluginRig) sendLine(line map[string]any) {
+	r.t.Helper()
+	b, _ := json.Marshal(line)
 	if _, err := r.in.Write(append(b, '\n')); err != nil {
 		r.t.Fatal(err)
 	}
@@ -380,4 +388,21 @@ func TestOpenCodePlugin_neverBlocks(t *testing.T) {
 		t.Fatalf("a read call asked flowd: %+v", c.req)
 	default:
 	}
+}
+
+// A socket that is not there lets the call go at once; a flowd that never answers, at the hook's own deadline, the
+// connection then closed.
+func TestOpenCodePlugin_noFlowdAndDeadline(t *testing.T) {
+	t.Parallel()
+	r := newPluginRig(t)
+	r.sendLine(map[string]any{"op": "direct", "tag": "missing", "socket": filepath.Join(r.repo, "missing.sock"),
+		"deadlineMs": 60_000, "event": shellCall("call_1", "ses_abc", "go test ./...", nil)})
+	r.returnedWithin("missing")
+	r.sendLine(map[string]any{"op": "direct", "tag": "silent", "deadlineMs": 50,
+		"event": shellCall("call_2", "ses_abc", "go test ./...", nil)})
+	c := waittest.Recv(t, "the admit", r.admits)
+	if end := waittest.Recv(t, "the wait's end at the deadline", c.end); end != "closed" {
+		t.Fatalf("end %s, want closed", end)
+	}
+	r.returnedWithin("silent")
 }
