@@ -12,7 +12,7 @@ browser ──HTTPS──▶ Flow (container: API, UI, SQLite, preview proxy)
                      │  HTTP/1.1 + SSE + WebSocket over Docker's bridge flowbr0, Flow always dials
                      ▼
 sandbox (Incus system container `flow-sandbox`, one for all projects)
-  flowd.service (root) ─── /run/flow/flowd.sock ◀── flowd git-credential, flowd mcp (make shim: designed, not built)
+  flowd.service (root) ─── /run/flow/flowd.sock ◀── flowd git-credential, flowd mcp, the agents' shell hooks (admit)
     │ systemd-run, systemctl, unix sockets
     ├─ flow-session-<id>.service  (user flow)  flowd host ─┬─ stdio ─▶ node sidecar ─▶ claude CLI
     │                                                      └─ HTTP ──▶ flow-opencode.service (opencode serve)
@@ -21,8 +21,8 @@ sandbox (Incus system container `flow-sandbox`, one for all projects)
 
 | Process | Owns | Survives |
 |---|---|---|
-| Flow | DB, credentials (sealed), browser streams; child-session rules and reports; gate queue (designed, not built) | nothing in the sandbox depends on it staying up |
-| flowd | unit management, credential delivery, diffs, repo/worktree git; control requests | restart and update: no unit is its child |
+| Flow | DB, credentials (sealed), browser streams; child-session rules and reports | nothing in the sandbox depends on it staying up |
+| flowd | unit management, credential delivery, diffs, repo/worktree git; control requests; load admission | restart and update: no unit is its child |
 | session host | the session's event log (single writer), command socket, message queue, status | flowd restarts and updates |
 | sidecar | Claude Agent SDK translation, plus what only the SDK's process knows or must happen before the pipe (open point 1) | — it is the host's child |
 | opencode serve | all OpenCode sessions of the sandbox, every project's (one instance, `flow-opencode.service`) | flowd and host restarts |
@@ -475,7 +475,20 @@ against targeted escapes.
   helper's 32, so they never hold up a `get`. A Flow restart loses nothing while the caller still waits: the next
   stream carries the request again, and a `child.create` sent twice answers the session the first made. A flowd
   restart drops the open requests with their callers' connections: the tool call fails and the agent may call
-  again. Gate acquire: designed, not built.
+  again.
+- **Load admission** (`internal/gate`, flowd-local; the hooks are not built yet). Two heavy checks at once in the one
+  sandbox ran 35-40 % slower, close to the agent's 10 min tool limit, and flipped load-sensitive tests. Before a shell
+  command runs, the agent's hook (Claude: the sidecar's PreToolUse; OpenCode: a plugin) asks `flowd.sock` (op
+  `admit`) and keeps the connection open while the command runs; its close is the release. flowd holds the command
+  only while it is heavy, another admitted heavy one still runs and the sandbox is under pressure (`cpu.pressure`
+  some avg10 of its own cgroup root, which equals the host's view of the container; memory is sampled, not judged:
+  `memory.current` counts the page cache), and never within a settle
+  time after the last heavy admission; FIFO, in memory. It never fails a call: at the longest wait (10 min), a busy
+  pool, an unknown caller (terminal, job) or flowd stopping all admit. Heavy is learnt, not listed: the CPU time of
+  the caller's unit from admission to release, per repository and normalized command (EWMA,
+  `/var/lib/flow/gate-heavy.json`). Identity: the caller's cgroup names a Claude session; in the shared opencode
+  unit the request names it. `admit.cancel` from the session's own host ends its waiters (OpenCode interrupts reach
+  no plugin). Thresholds are placeholders until the pressure sampler's data.
 - **Authentication.** Flow → flowd: bearer token, random (made on the sandbox's first bring-up, not per start),
   pushed with the Incus file API to `/etc/flow/flowd.json` (root 0600) and kept sealed in `sandboxes.flowd_token`.
   Fixed rather than per start because the agent user can read it anyway (below) and a per-start token would need a
@@ -623,8 +636,8 @@ against targeted escapes.
     `credential.https://github.com.helper = /opt/flow/bin/flowd git-credential` (an absolute path: git runs it as
     written and appends `get`/`store`/`erase`), `push.default=current`, `push.autoSetupRemote=true`. System-wide,
     so session units, terminals, setup scripts (private submodules, Go modules fetched over git) and flowd's own
-    clones all use it. The helper asks flowd over `flowd.sock` (0666 in root's 0711 `/run/flow`; two request
-    kinds, this one and `flowd mcp`'s control (3); no part of the bearer API) on every `get` and stores nothing;
+    clones all use it. The helper asks flowd over `flowd.sock` (0666 in root's 0711 `/run/flow`; its other
+    requests are `flowd mcp`'s control (3) and the hooks' admits; no part of the bearer API) on every `get` and stores nothing;
     username = the login, password = the token, `password_expiry_utc` set. A token with under a minute left is not handed out: the helper waits up to
     10 s for the push of the renewed one. Without a token it writes the reason to stderr and answers nothing, so
     git fails with its own error; public clones never ask. The URL form `x-access-token:<token>@` is never used (it
@@ -1929,7 +1942,7 @@ nothing (owner decision).
 | Checkouts, worktrees, session specs and claims | work volume |
 | Sidebar fields, worktrees, PR numbers, modes, credentials (sealed), sandbox rows | Flow SQLite (`docs/schema.md`) |
 | Message queue, queued reports of started sessions included | host, logged as `message.queued`/`message.dequeued` (survives reloads and restarts) |
-| Gate queue (designed, not built) | Flow memory; rebuilt from pending control requests after a restart |
+| Load admission queue; heavy-command table | flowd memory (a restart admits the waiting hooks); `/var/lib/flow/gate-heavy.json` |
 | Terminal scrollback | terminal unit memory (256 KiB ring) |
 | Claude login, transcripts, OpenCode data, caches | home volume |
 | Push subscriptions | Flow SQLite, table `push_subscriptions` |

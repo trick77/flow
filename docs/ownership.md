@@ -15,11 +15,11 @@ below. A change to a contract or a shared file goes through the coordinator.
   `ui/src/i18n/locales/en/common.ts`, `ui/src/App.tsx`, `ui/src/main.tsx`, `ui/src/index.css`, `ui/index.html`,
   `ui/vite.config.ts`, `ui/tsconfig*.json`, `ui/src/test/setup.ts`, `ui/.prettierignore`
 - sidecar config: `sidecar/tsconfig*.json`, `sidecar/eslint.config.js`, `sidecar/.prettierignore`
-- `backend/cmd/flowd/main.go` (subcommands `host`, `term`, `job`, `mcp`, `git-credential`; the make shim: designed, not built; each area
+- `backend/cmd/flowd/main.go` (subcommands `host`, `term`, `job`, `mcp`, `git-credential`; each area
   hands the coordinator a `Run(ctx, args)` entry point in its own package)
 - `backend/internal/layout`, `flowdproto`, `hostproto`, `event`, `apitypes`, `sandbox` (interfaces), `contractgen`,
-  `contractfixture` (test support), `config` (new `BACKEND_*` settings: `BACKEND_MAX_CHILD_SESSIONS` and `BACKEND_MAX_PEER_MESSAGES`, read by sessions; `BACKEND_GATE_CONCURRENCY`,
-  read by no code yet; the sealing key, …)
+  `contractfixture` (test support), `config` (new `BACKEND_*` settings: `BACKEND_MAX_CHILD_SESSIONS` and `BACKEND_MAX_PEER_MESSAGES`, read by sessions;
+  the sealing key, …)
 - `docs/architecture.md`, `docs/events.md`, `docs/ownership.md`, `AGENTS.md`; `docs/schema.md` is generated
 
 Dependencies the coordinator adds when an area starts (vetted: stars, last commit 2026-11): `github.com/trick77/ship/kit/auth`
@@ -37,7 +37,7 @@ is added before code imports it.
 | GitHub App and credentials | `internal/github`, `internal/credentials` | `httpapi.Connections`, `credentials.Store`, `Sealer`, `GitHub` (github implements it) | profile |
 | projects | `internal/projects` | `httpapi.Projects`, `projects.Store` | sandboxes |
 | sandboxes and Incus | `internal/sandboxes`, `internal/sandbox/incus`, `deploy/` (host setup and teardown, base image, dev run), the sandbox network (`config/network.go`) | `httpapi.Sandboxes` (global: the one sandbox), `sandboxes.Store`, `sandboxes.Manager.Address` (the sandbox's fixed address), `sandbox.Runtime` | flowdproto, credentials.Sealer |
-| sessions | `internal/sessions`, `internal/gate` | `httpapi.Sessions`, `sessions.Store`, control requests (child tools; gate: designed, not built) | flowdproto, projects, sandboxes, helper |
+| sessions | `internal/sessions` | `httpapi.Sessions`, `sessions.Store`, control requests (child tools) | flowdproto, projects, sandboxes, helper |
 | timeline API | `internal/timeline` | `httpapi.Timeline` (SSE by seq, log pages, commands) | flowdproto, sessions.Store |
 | review | `internal/review` | `httpapi.Review` | flowdproto, github |
 | terminal backend | `internal/terminals` | `httpapi.Terminals` | flowdproto |
@@ -45,7 +45,7 @@ is added before code imports it.
 | helper-model tasks | `internal/helper` | titles, branch names, summaries, PR text | toolkit/llmwire, metering |
 | metering | `internal/metering` | the usage ledger: `sessions.Meter` (fed by the follower), `metering.Store`, the `Record*` API | imports no area (every area may call it); reads `session_worktrees` + `project_repos` for a turn's repos |
 | usage | `internal/usage` | `httpapi.Usage` (one session's usage, usage across sessions) | sessions (the session lookup), metering (row types); reads the metering tables, `sessions`, `projects` and the profile's zone, read-only |
-| flowd runtime | `cmd/flowd`, `internal/supervisor`, `internal/flowdclient`, `internal/eventlog`, `internal/mcp`, `internal/gitdiff` (the parsers of git's diff output, shared by flowd and the session host), `internal/turnfacts` (a turn's changed files and added commits, from two snapshots of a work tree) | flowdproto server and client, units, credentials delivery, MCP, gate shim (designed, not built), terminals (`flowd term`) | layout, hostproto |
+| flowd runtime | `cmd/flowd`, `internal/supervisor`, `internal/flowdclient`, `internal/eventlog`, `internal/mcp`, `internal/gitdiff` (the parsers of git's diff output, shared by flowd and the session host), `internal/turnfacts` (a turn's changed files and added commits, from two snapshots of a work tree), `internal/gate` (load admission) | flowdproto server and client, units, credentials delivery, MCP, load admission (`admit` on flowd.sock), terminals (`flowd term`) | layout, hostproto |
 | flowd Claude adapter host | `internal/host`, `internal/host/claude` (the sidecar child: start line, environment, supervision) | `flowd host`: log writer, queue, status, sidecar child | eventlog, hostproto, event, adapterkit |
 | adapter kit | `internal/adapterkit` | queue, drafts and codes every adapter shares | event |
 | flowd OpenCode adapter | `internal/opencode` | OpenCode bridge inside the host | event, adapterkit |
@@ -71,7 +71,7 @@ the sessions service (one per server):
 
 | Record | Owner | When |
 |---|---|---|
-| `RecordCheckRun`, `RecordWait` reason `check_queue` (position, holder session and repo) | sessions (`internal/gate`; designed, not built: no caller yet) | a gate run ends; a queued run gets its slot |
+| `RecordCheckRun`, `RecordWait` reason `check_queue` (position, holder session and repo) | sessions, from flowd's load admission (`internal/gate`; its report to Flow not built: no caller yet) | a gate run ends; a queued run gets its slot |
 | `RecordWait` `sandbox_start` / `sandbox_resume` | sandboxes and Incus | a session waited for its sandbox to start or resume |
 | `RecordWait` `rate_limit` / `provider_retry` | flowd Claude adapter host, OpenCode adapter (via an event Flow can follow, or `notice` params) | a rate limit or retry ends |
 | `RecordWait` `started_sessions` | sessions (`child.wait`) | a parent's `wait_for_sessions` ends |

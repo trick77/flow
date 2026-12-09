@@ -1,0 +1,225 @@
+package supervisor
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/gate"
+	"github.com/trick77/flow/internal/layout"
+)
+
+// admitSlots bounds the admits held on flowd.sock at once, apart from the accept loop's and the control requests'
+// slots. Parallel Bash calls of every session wait at once; a full pool admits the newcomer at once.
+const admitSlots = 128
+
+// admitCaller is the session and unit an admit counts for. A process in a session host's unit is that session
+// (Claude: the sidecar's hook), whatever it claims; one in the shared opencode serve unit names its session in the
+// request (OpenCode's id, ses_<flow id>), since every OpenCode session runs there. Anyone else (a terminal, a job, a
+// process gone) gets "": it is admitted at once.
+func admitCaller(cgroup, asked string) (session, unit string) {
+	if id := sessionFromCgroup(cgroup); id != "" {
+		return id, layout.HostUnit(id)
+	}
+	for line := range strings.Lines(cgroup) {
+		if cgroupOpenCodeRE.MatchString(strings.TrimSpace(line)) {
+			if id := strings.TrimPrefix(asked, "ses_"); layout.ValidName(id) {
+				return id, layout.OpenCodeUnit
+			}
+			return "", ""
+		}
+	}
+	return "", ""
+}
+
+// peerCgroupOf is the /proc/<pid>/cgroup of the process at the other end of conn ("" off Linux or when it is gone).
+func peerCgroupOf(conn net.Conn) string {
+	pid := peerPID(conn)
+	if pid <= 0 {
+		return ""
+	}
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func writeAdmitAnswer(conn net.Conn, a any) {
+	_ = conn.SetWriteDeadline(time.Now().Add(controlWriteTimeout))
+	_ = json.NewEncoder(conn).Encode(a)
+}
+
+// serveAdmitOp takes an admit off the accept loop (release) into one of admitSlots; a full pool admits at once.
+func (s *Supervisor) serveAdmitOp(ctx context.Context, conn net.Conn, line []byte, release func(),
+	slots chan struct{}) {
+	var req flowdproto.AdmitRequest
+	if json.Unmarshal(line, &req) != nil {
+		writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Admitted: true, Error: flowdproto.CodeInvalid})
+		return
+	}
+	release()
+	select {
+	case slots <- struct{}{}:
+	default:
+		writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Admitted: true})
+		return
+	}
+	defer func() { <-slots }()
+	s.serveAdmit(ctx, conn, req)
+}
+
+// serveAdmit holds the caller until gate admits its command, answers, then holds the ticket until the caller closes
+// the connection (its command ended). A caller that leaves while waiting is dropped without an answer; flowd stopping
+// admits and closes, so no caller ever hangs on a gone flowd.
+func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdproto.AdmitRequest) {
+	_ = conn.SetDeadline(time.Time{})
+	session, unit := admitCaller(s.peerCgroup(conn), req.Session)
+	if session == "" {
+		writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Admitted: true})
+		return
+	}
+	gone := make(chan struct{})
+	go func() {
+		var b [1]byte
+		_, _ = conn.Read(b[:]) // any return: the caller closed, failed or broke the protocol
+		close(gone)
+	}()
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-gone:
+			cancel()
+		case <-wctx.Done():
+		}
+	}()
+	t, err := s.gate.Admit(wctx, gate.Request{Session: session, ToolID: req.ToolID, Command: req.Command,
+		Repo: req.Repo, Unit: unit, Usage: s.unitUsage(unit)})
+	if err != nil {
+		switch {
+		case errors.Is(err, gate.ErrCanceled):
+			writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Error: flowdproto.CodeCanceled})
+		case ctx.Err() != nil:
+			writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Admitted: true})
+		}
+		return
+	}
+	select {
+	case <-gone: // left at the moment it was admitted: its command never ran
+		t.Drop()
+		return
+	default:
+	}
+	writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Admitted: true, WaitedMs: t.Waited.Milliseconds()})
+	select {
+	case <-gone:
+		t.Release()
+	case <-ctx.Done():
+		t.Drop()
+	}
+}
+
+// serveAdmitCancel ends a session's waiting admits; only a process of that session's own host unit may (the host
+// asks on an OpenCode interrupt).
+func (s *Supervisor) serveAdmitCancel(conn net.Conn, line []byte) {
+	var req flowdproto.AdmitCancel
+	id := ""
+	if json.Unmarshal(line, &req) == nil {
+		id = strings.TrimPrefix(req.Session, "ses_")
+	}
+	if !layout.ValidName(id) {
+		writeAdmitAnswer(conn, flowdproto.AdmitCanceled{Error: flowdproto.CodeInvalid})
+		return
+	}
+	if sessionFromCgroup(s.peerCgroup(conn)) != id {
+		writeAdmitAnswer(conn, flowdproto.AdmitCanceled{Error: flowdproto.CodeUnauthorized})
+		return
+	}
+	writeAdmitAnswer(conn, flowdproto.AdmitCanceled{Canceled: s.gate.Cancel(id)})
+}
+
+// unitUsage reads the CPU time a system unit's cgroup has used (cpu.stat usage_usec, its children included).
+func (s *Supervisor) unitUsage(unit string) func() (time.Duration, error) {
+	p := s.p(path.Join(layout.CgroupRoot, "system.slice", unit, "cpu.stat"))
+	return func() (time.Duration, error) {
+		b, err := os.ReadFile(p) //nolint:gosec // a unit name flowd built from a checked id
+		if err != nil {
+			return 0, err
+		}
+		for line := range strings.Lines(string(b)) {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "usage_usec "); ok {
+				n, err := strconv.ParseInt(v, 10, 64)
+				if err != nil {
+					return 0, err
+				}
+				return time.Duration(n) * time.Microsecond, nil
+			}
+		}
+		return 0, errors.New("cpu.stat has no usage_usec")
+	}
+}
+
+// cgroupPressure reads the sandbox's load from its cgroup root (layout.CgroupRoot). A file that is not there reads
+// as no load: a kernel without PSI (OrbStack's VM) or memory.max "max" (no limit).
+type cgroupPressure struct{ root string }
+
+func (c cgroupPressure) Pressure() (gate.Sample, error) {
+	var s gate.Sample
+	b, err := os.ReadFile(path.Join(c.root, "cpu.pressure"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return s, err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 2 {
+			continue
+		}
+		v, ok := strings.CutPrefix(f[1], "avg10=")
+		if !ok {
+			continue
+		}
+		x, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return s, err
+		}
+		switch f[0] {
+		case "some":
+			s.CPUSomeAvg10 = x
+		case "full":
+			s.CPUFullAvg10 = x
+		}
+	}
+	if s.MemCurrent, err = readCgroupInt(path.Join(c.root, "memory.current")); err != nil {
+		return s, err
+	}
+	s.MemMax, err = readCgroupInt(path.Join(c.root, "memory.max"))
+	return s, err
+}
+
+// readCgroupInt reads a cgroup file holding one number; "max" and a missing file are 0.
+func readCgroupInt(p string) (int64, error) {
+	b, err := os.ReadFile(p) //nolint:gosec // a fixed cgroup file
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	v := strings.TrimSpace(string(b))
+	if v == "max" {
+		return 0, nil
+	}
+	return strconv.ParseInt(v, 10, 64)
+}

@@ -435,6 +435,14 @@ const JanitorDir = State + "/janitor"
 // the session directory a referencing container belonged to, per network since when no container is attached.
 const JanitorDocker = JanitorDir + "/docker.json"
 
+// GateTable (root 0600) is the load admission's learning table: per repository and command, the CPU time its runs
+// used (internal/gate).
+const GateTable = State + "/gate-heavy.json"
+
+// CgroupRoot is the sandbox's own cgroup as flowd sees it: its cpu.pressure and memory.* are the container's
+// (measured equal to the host's view), the units' cgroups are below system.slice.
+const CgroupRoot = "/sys/fs/cgroup"
+
 // SetupScript is a repository's setup script, relative to its main checkout.
 const SetupScript = ".flow/setup.sh"
 

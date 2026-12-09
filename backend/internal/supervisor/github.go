@@ -56,7 +56,7 @@ type credRequest struct {
 	Op string `json:"op"`
 }
 
-// opGitCredential is the credential helper's request on FlowdSocket (the other is flowdproto.SocketOpControl).
+// opGitCredential is the credential helper's request on FlowdSocket (the others are flowdproto's SocketOp*).
 const opGitCredential = "git-credential" //nolint:gosec // a request name, not a credential
 
 // socketMaxLine bounds a request line on FlowdSocket (a control request carries its tool's input).
@@ -350,8 +350,8 @@ func (s *Supervisor) gitToken(ctx context.Context) credAnswer {
 
 // serveCredentials answers FlowdSocket until ctx ends: one JSON request line, one answer line per connection. The
 // socket is the agent's to use (0666 in root's 0711 /run/flow): every process in the sandbox may get the token,
-// the accepted risk of the spec. It takes the credential helper's request and the flow tool server's control
-// request (serveControl), nothing else of Flow's API.
+// the accepted risk of the spec. It takes the credential helper's request, the flow tool server's control request
+// (serveControl) and the agent hooks' admits (serveAdmit), nothing else of Flow's API.
 func (s *Supervisor) serveCredentials(ctx context.Context) error {
 	path := s.p(layout.FlowdSocket)
 	if err := os.MkdirAll(filepath.Dir(path), 0o711); err != nil { //nolint:gosec // traverse only
@@ -370,6 +370,7 @@ func (s *Supervisor) serveCredentials(ctx context.Context) error {
 	}
 	slots := make(chan struct{}, 32) // an agent opening connections in a loop cannot pile up goroutines
 	ctlSlots := make(chan struct{}, controlSlots)
+	admSlots := make(chan struct{}, admitSlots)
 	go func() {
 		<-ctx.Done()
 		_ = l.Close()
@@ -390,16 +391,16 @@ func (s *Supervisor) serveCredentials(ctx context.Context) error {
 				var once sync.Once
 				release := func() { once.Do(func() { <-slots }) }
 				defer release()
-				s.serveSocket(ctx, conn, release, ctlSlots)
+				s.serveSocket(ctx, conn, release, ctlSlots, admSlots)
 			}()
 		}
 	}()
 	return nil
 }
 
-// serveSocket reads one request line and dispatches it. A control request gives the accept slot back (release) and
-// waits in one of ctlSlots instead, so waiting requests never hold up the credential helper.
-func (s *Supervisor) serveSocket(ctx context.Context, conn net.Conn, release func(), ctlSlots chan struct{}) {
+// serveSocket reads one request line and dispatches it. A control request or an admit gives the accept slot back
+// (release) and waits in a pool of its own instead, so waiting requests never hold up the credential helper.
+func (s *Supervisor) serveSocket(ctx context.Context, conn net.Conn, release func(), ctlSlots, admSlots chan struct{}) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(s.o.HelperWait + 5*time.Second))
 	line, err := readSocketLine(bufio.NewReader(conn))
@@ -426,6 +427,10 @@ func (s *Supervisor) serveSocket(ctx context.Context, conn net.Conn, release fun
 		}
 		defer func() { <-ctlSlots }()
 		s.serveControl(ctx, conn, cr)
+	case flowdproto.SocketOpAdmit:
+		s.serveAdmitOp(ctx, conn, line, release, admSlots)
+	case flowdproto.SocketOpAdmitCancel:
+		s.serveAdmitCancel(conn, line)
 	default:
 		_ = json.NewEncoder(conn).Encode(credAnswer{Code: "invalid"})
 	}
