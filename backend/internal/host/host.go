@@ -152,6 +152,9 @@ type Host struct {
 	// mode and modeCap are the session's now (spec, then session.settings and approved plans): what a restarted
 	// agent is started with.
 	mode, modeCap event.PermissionMode
+	// beforePlan is the mode the session was in when it last entered plan (none for one started in plan): what a plan
+	// approved without a mode continues in.
+	beforePlan event.PermissionMode
 	// costUSD sums the turns' reported costs, modelTotals is the last usage per model they reported; provider is set
 	// once the log shows the provider ran a turn (see providerKinds). All go into a restarted agent's start: resume,
 	// and the cost and usage its totals continue from.
@@ -545,7 +548,11 @@ func (h *Host) observe(turn string, p any) {
 			h.effort = p.Effort
 		}
 		if p.Mode != "" {
-			h.mode = knownMode(p.Mode, h.cfg.Spec.Session.Mode)
+			mode := knownMode(p.Mode, h.cfg.Spec.Session.Mode)
+			if mode == event.PermissionModePlan && h.mode != event.PermissionModePlan {
+				h.beforePlan = h.mode
+			}
+			h.mode = mode
 		}
 		if p.ModeCap != "" {
 			h.modeCap = knownMode(p.ModeCap, h.cfg.Spec.Session.ModeCap)
@@ -594,6 +601,20 @@ func knownMode(logged, spec event.PermissionMode) event.PermissionMode {
 
 // capped is mode held to cap: an agent never starts or runs above its session's cap (the SDK refuses
 // bypassPermissions without the start flag the cap decides).
+// continueMode is the mode a plan approved without one continues in, before the cap: an approval always names a mode
+// to the agent, since Claude Code left to itself goes from plan to its own default, which Flow has no mode for. The
+// session's mode when it is no longer plan, else the mode it entered plan from, else auto (a session started in
+// plan); a cap of plan then keeps plan, which tells the agent the plan stays.
+func (h *Host) continueMode() event.PermissionMode {
+	switch {
+	case h.mode != event.PermissionModePlan && modeRank(h.mode) >= 0:
+		return h.mode
+	case h.beforePlan != "" && h.beforePlan != event.PermissionModePlan && modeRank(h.beforePlan) >= 0:
+		return h.beforePlan
+	}
+	return event.PermissionModeAuto
+}
+
 func capped(mode, modeCap event.PermissionMode) event.PermissionMode {
 	if modeCap != "" && modeRank(modeCap) >= 0 && modeRank(mode) > modeRank(modeCap) {
 		return modeCap
@@ -900,6 +921,9 @@ func (h *Host) apply(c event.Command, p any) error {
 	case *event.PlanReply:
 		if err := h.resolve(event.KindPlanProposed, p.RequestID); err != nil {
 			return err
+		}
+		if p.Decision == event.PlanReplyDecisionApproved && p.Mode == "" {
+			p.Mode = h.continueMode()
 		}
 		if p.Mode != "" {
 			p.Mode = capped(p.Mode, h.modeCap) // the plan goes on in the mode the cap allows

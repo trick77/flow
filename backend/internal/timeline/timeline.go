@@ -749,7 +749,7 @@ func (a *API) ReplyQuestion(w http.ResponseWriter, r *http.Request) {
 const maxReplyText = 64 << 10
 
 // ReplyPlan implements httpapi.Timeline: approve (optionally with the mode to go on in: the session's mode changes,
-// held to its cap by the host) or reject with feedback, which the agent reads as the reason to keep planning.
+// held to its cap by the host, which names one when the owner did not) or reject with feedback, which the agent reads as the reason to keep planning.
 func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -776,19 +776,8 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeModeAboveCap, ""))
 		return
 	}
-	// Without a mode nothing says what the session continues in. For an orchestrator still in plan mode that is auto,
-	// the owner's decision, held to the session's cap. An owner who set another mode keeps it, as in a standard
-	// session, and a cap of plan leaves nothing above plan to continue in: no mode then either, never plan itself.
-	if mode == "" && in.Decision == apitypes.PlanReplyDecisionApproved &&
-		se.Role == string(apitypes.SessionRoleOrchestrator) && se.Mode == string(event.PermissionModePlan) {
-		next := event.PermissionModeAuto
-		if capped := event.PermissionMode(se.ModeCap); capped != "" && rank(capped) >= 0 && rank(capped) < rank(next) {
-			next = capped
-		}
-		if rank(next) > rank(event.PermissionModePlan) {
-			mode = next
-		}
-	}
+	// An approval without a mode goes on without one: the host names it (host.continueMode), from the mode the session
+	// entered plan from, which only its log knows.
 	if len(in.Feedback) > maxReplyText {
 		httpapi.WriteError(w, apitypes.Invalid("feedback"))
 		return
