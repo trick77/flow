@@ -222,7 +222,7 @@ export function FilesCard({ item }: { item: FilesItem }) {
             className="files-open grow"
             type="button"
             title={t("filesShowDiff")}
-            onClick={() => openDiff(item.repo)}
+            onClick={(e) => openDiff(item.repo, e.currentTarget)}
           >
             {head}
             <Icon name="panelRight" className="files-ic" />

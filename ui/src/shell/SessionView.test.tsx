@@ -37,6 +37,7 @@ import {
 vi.mock("../api", { spy: true });
 
 const shellEn = resources.en.shell;
+const panelEn = resources.en.panel;
 const terminalEn = resources.en.terminal;
 
 function fold(events: TypedEvent[]): Folded {
@@ -517,22 +518,208 @@ describe("SessionView header", () => {
     expect(await screen.findByText("Hi")).toBeInTheDocument();
     expect(screen.queryByText("Which?")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
-    // The main session's title is the header's only button.
+    // The header: the main session's title and the diff panel's toggle.
     expect(container.querySelector(".crumb")).toHaveTextContent(
       "app/Fix flaky test/Kid",
     );
     const buttons = within(
       container.querySelector<HTMLElement>(".hdr")!,
     ).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Fix flaky test"]);
+    expect(
+      buttons.map((b) => b.getAttribute("aria-label") ?? b.textContent),
+    ).toEqual(["Fix flaky test", shellEn.togglePanel]);
     fireEvent.click(buttons[0]);
     expect(open).toHaveBeenCalledWith("s1");
-    expect(fetch).not.toHaveBeenCalled();
+    // Its own worktrees, for the panel; no previews.
+    const reads = () => vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+    expect(reads()).toEqual(["/api/sessions/kid"]);
     expect(api.listPreviews).not.toHaveBeenCalled();
     rerender(view("stopped"));
     expect(container.querySelector(".sandbox-notice")).toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(reads()).toEqual(["/api/sessions/kid"]);
     vi.mocked(document.hasFocus).mockRestore();
+  });
+
+  it("shows the lead's worktrees in a child working in them", async () => {
+    const child = {
+      ...session,
+      id: "kid-works-in",
+      title: "Kid",
+      parentId: "s1",
+      worksIn: "s1",
+      status: "done",
+    } as SessionSummary;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url === "/api/sessions/s1")
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                summary: session,
+                dir: "/w",
+                worktrees: [
+                  {
+                    repoId: "r1",
+                    repo: "dev/scener",
+                    branch: "b",
+                    path: "/w/scener",
+                    baseRef: "origin/master",
+                  },
+                ],
+                lastSeq: 0,
+              }),
+            ),
+          );
+        if (url === "/api/sessions/s1/repos/r1/diff")
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                repo: "dev/scener",
+                baseRef: "origin/master",
+                baseSha: "a",
+                files: [],
+              }),
+            ),
+          );
+        return Promise.resolve(
+          new Response(JSON.stringify({ code: "not_found" }), { status: 404 }),
+        );
+      }),
+    );
+    render(
+      <SessionView
+        session={child}
+        main={session}
+        sandbox={{ state: "warm" }}
+        EventSource={FakeEventSource}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: shellEn.togglePanel }));
+    expect(
+      await screen.findByText("No changes against origin/master yet."),
+    ).toBeInTheDocument();
+    const reads = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+    expect(reads).toContain("/api/sessions/s1/repos/r1/diff");
+    expect(reads.some((u) => u.startsWith("/api/sessions/kid-works-in"))).toBe(
+      false,
+    );
+  });
+
+  it("opens a child's diff panel from its files card, as a main session's", async () => {
+    const child = {
+      ...session,
+      // Its own id: a stream already read under "kid" would skip seq 1-3.
+      id: "kid-diff",
+      title: "Kid",
+      parentId: "s1",
+      status: "done",
+      repos: ["helpers", "scener"],
+    } as SessionSummary;
+    const worktree = (repoId: string, repo: string) => ({
+      repoId,
+      repo,
+      branch: "b",
+      path: `/w/${repo}`,
+      baseRef: "origin/master",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url === "/api/sessions/kid-diff")
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                summary: child,
+                dir: "/w",
+                worktrees: [
+                  worktree("r2", "dev/helpers"),
+                  worktree("r1", "dev/scener"),
+                ],
+                lastSeq: 0,
+              }),
+            ),
+          );
+        const m = /^\/api\/sessions\/kid-diff\/repos\/(r\d)\/diff$/.exec(url);
+        if (m)
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                repo: m[1] === "r1" ? "dev/scener" : "dev/helpers",
+                baseRef: "origin/master",
+                baseSha: "a",
+                files: [],
+              }),
+            ),
+          );
+        return Promise.resolve(
+          new Response(JSON.stringify({ code: "not_found" }), { status: 404 }),
+        );
+      }),
+    );
+    render(
+      <SessionView
+        session={child}
+        main={session}
+        sandbox={{ state: "warm" }}
+        EventSource={FakeEventSource}
+      />,
+    );
+    const es = FakeEventSource.forUrl("/api/sessions/kid-diff/events")[0];
+    act(() => {
+      es.open();
+      es.emit(
+        "flow",
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+      );
+      es.emit(
+        "flow",
+        mk(
+          "files.changed",
+          {
+            repo: "dev/scener",
+            files: [{ path: "a.go", change: "modified", added: 2, removed: 1 }],
+          },
+          { seq: 2, turn: "t" },
+        ),
+      );
+      es.emit(
+        "flow",
+        mk(
+          "turn.ended",
+          { outcome: "completed", durationMs: 5000 },
+          { seq: 3, turn: "t" },
+        ),
+      );
+    });
+    // The worktrees are read: the repos menu's entries turn active.
+    fireEvent.click(
+      screen.getByRole("button", { name: "2 repositories in this session" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("menuitem", { name: /dev\/scener/ }),
+      ).not.toHaveAttribute("aria-disabled"),
+    );
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    const card = await screen.findByRole("button", { name: /1 file changed/ });
+    const toggle = screen.getByRole("button", { name: shellEn.togglePanel });
+    card.focus();
+    fireEvent.click(card);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() =>
+      expect(
+        within(
+          screen.getByRole("radiogroup", { name: panelEn.repository }),
+        ).getByRole("radio", { name: "scener" }),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
+    expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).toContain(
+      "/api/sessions/kid-diff/repos/r1/diff",
+    );
+    fireEvent.click(screen.getByRole("button", { name: panelEn.close }));
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(card).toHaveFocus();
   });
 
   const started = (over: Partial<SessionSummary>) =>

@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -12,7 +11,6 @@ import { useTranslation } from "react-i18next";
 
 import {
   errorCode,
-  getSession,
   sandboxBusy,
   sandboxStale,
   sandboxStartable,
@@ -28,7 +26,6 @@ import type {
   SandboxState,
   SessionStatus,
   SessionSummary,
-  Worktree,
 } from "../api/types.gen";
 import { Composer } from "../composer";
 import type { FailedDraft } from "../composer/attachments";
@@ -76,7 +73,8 @@ import {
 import { OpenDiff } from "../timeline/OpenDiff";
 import { OpenSession } from "../timeline/SessionLink";
 import { ChildRequests } from "./ChildRequests";
-import { Header, type RepoEntry } from "./Header";
+import { useDiffPanel } from "./diffPanel";
+import { Header } from "./Header";
 import { Icon } from "./Icon";
 import { RecapBar } from "./Recap";
 import { useSessionTitle } from "./sessionTitle";
@@ -744,9 +742,28 @@ function ChildView({
     return down ? hostGone(folded) : folded;
   }, [stream, down]);
   const status = down ? session.status : (shown.status ?? session.status);
+  // The same diff panel as a main session's: its toggle, its repos menu, a
+  // files card opening it. No plan panel: the child is only looked at. A
+  // child working in its lead's worktrees (worksIn) has none of its own:
+  // the panel reads the lead's, whose repos and branch it shows already.
+  const [panelOpen, setPanelOpen] = useState(false);
+  const diffSession = session.worksIn || session.id;
+  const diff = useDiffPanel({
+    sessionId: diffSession,
+    sessionRepos: session.repos,
+    turnOpen: shown.turnOpen,
+    warm: sandbox?.state === "warm",
+    open: panelOpen,
+    show: setPanelOpen,
+  });
+  const panelToggle = useRef<HTMLButtonElement>(null);
+  const overlay = useMediaQuery(OVERLAY);
+  const narrow = useMediaQuery(NARROW);
   return (
     <section
-      className="view session-view"
+      className={
+        panelOpen ? "view session-view panel-open" : "view session-view"
+      }
       aria-label={t("session")}
       hidden={hidden}
     >
@@ -757,6 +774,25 @@ function ChildView({
           main={{ title: titleOf(main), onOpen: () => open?.(main.id) }}
           title={session.title}
           titlePending={session.titlePending}
+          branch={session.branch}
+          repos={diff.repos}
+          onOpenRepo={diff.openRepo}
+          actions={
+            <div className="hdr-icons">
+              <button
+                ref={panelToggle}
+                type="button"
+                className="icon-btn"
+                aria-label={t("togglePanel")}
+                title={t("togglePanel")}
+                aria-pressed={panelOpen}
+                aria-controls={panelOpen ? PANEL_ID : undefined}
+                onClick={diff.toggle}
+              >
+                <Icon name="panelRight" />
+              </button>
+            </div>
+          }
         />
         <div className="center-body">
           {downState && (
@@ -767,18 +803,33 @@ function ChildView({
               step={sandbox}
             />
           )}
-          <Timeline
-            sessionId={session.id}
-            folded={shown}
-            working={status === "working"}
-            provider={session.provider}
-            turnOpen={!down && shown.turnOpen}
-            turnOrigin={down ? undefined : shown.turnOrigin}
-            sandboxWarm={sandbox?.state === "warm"}
-            readOnly
-          />
+          <OpenDiff.Provider value={diff.openDiff}>
+            <Timeline
+              sessionId={session.id}
+              folded={shown}
+              working={status === "working"}
+              provider={session.provider}
+              turnOpen={!down && shown.turnOpen}
+              turnOrigin={down ? undefined : shown.turnOrigin}
+              sandboxWarm={sandbox?.state === "warm"}
+              readOnly
+            />
+          </OpenDiff.Provider>
         </div>
       </div>
+      {panelOpen && (
+        <ReviewPanel
+          sessionId={diffSession}
+          branch={session.branch}
+          noRepos={session.repos.length === 0}
+          {...diff.panel}
+          onClose={() => diff.close(() => panelToggle.current?.focus())}
+          sandboxState={sandbox?.state}
+          sandboxBusy={sandboxBusy(sandbox)}
+          overlay={overlay}
+          narrow={narrow}
+        />
+      )}
     </section>
   );
 }
@@ -976,28 +1027,19 @@ function MainView({
   const panelView = view === "plan" && !plan ? null : view;
   const panelOpen = panelView === "diff";
   const planOpen = panelView === "plan";
-  const [diffRepo, setDiffRepo] = useState<string | undefined>();
-  // pendingRepo: a files card's repository the worktrees do not list yet.
-  const [pendingRepo, setPendingRepo] = useState<string | undefined>();
-  const [rev, setRev] = useState(0);
-  const refresh = useCallback(() => setRev((r) => r + 1), []);
-  const turnOpen = folded.turnOpen;
-  const wasOpen = useRef(turnOpen);
-  useEffect(() => {
-    if (wasOpen.current && !turnOpen) refresh();
-    wasOpen.current = turnOpen;
-  }, [turnOpen, refresh]);
   // The turn as the stop controls see it: a sandbox that does not run has
   // no turn open, whatever the log says. Chip and timeline get the same.
   const liveTurnOpen = !down && folded.turnOpen;
   const liveTurnOrigin = down ? undefined : folded.turnOrigin;
   const warm = sandbox?.state === "warm";
-  const wasWarm = useRef(warm);
-  useEffect(() => {
-    if (warm && !wasWarm.current) refresh();
-    wasWarm.current = warm;
-  }, [warm, refresh]);
-  const detail = useSessionDetail(session.id, rev);
+  const diff = useDiffPanel({
+    sessionId: session.id,
+    sessionRepos: session.repos,
+    turnOpen: folded.turnOpen,
+    warm,
+    open: panelOpen,
+    show: (o) => setView(o ? "diff" : null),
+  });
   const overlay = useMediaQuery(OVERLAY);
   const narrow = useMediaQuery(NARROW);
   const compact = useMediaQuery(COMPACT);
@@ -1008,81 +1050,14 @@ function MainView({
   // back to the shown view's toggle when the panel closes.
   const panelToggle = useRef<HTMLButtonElement>(null);
   const planToggle = useRef<HTMLButtonElement>(null);
-  // opener: the files card that opened the panel gets the focus back.
-  const opener = useRef<HTMLElement | null>(null);
-  const togglePanel = () => {
-    opener.current = null;
-    setPendingRepo(undefined);
-    if (!panelOpen) refresh();
-    setView(panelOpen ? null : "diff");
-  };
   const togglePlan = () => {
-    opener.current = null;
+    diff.forget();
     setView(planOpen || !plan ? null : "plan");
   };
-  const pickRepo = (repoId: string) => {
-    setPendingRepo(undefined);
-    setDiffRepo(repoId);
-  };
-  const openRepo = (repoId: string) => {
-    opener.current = null;
-    pickRepo(repoId);
-    if (!panelOpen) refresh();
-    setView("diff");
-  };
-  // A files card names its repository. One the worktrees do not list yet
-  // (added this turn, read before it) waits for the next read, which the
-  // refresh asks for; the panel's own pick never stands in for it. A files
-  // card's repository is always one of the session's worktrees.
-  const openDiff = (repo: string) => {
-    const w = detail.worktrees?.find((w) => w.repo === repo);
-    if (w) {
-      openRepo(w.repoId);
-    } else {
-      setPendingRepo(repo);
-      refresh();
-      setView("diff");
-    }
-    opener.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-  };
-  const openDiffNow = useRef(openDiff);
-  useEffect(() => {
-    openDiffNow.current = openDiff;
-  });
-  // Stable: a new value would re-render every files card on each render.
-  const openDiffStable = useCallback(
-    (repo: string) => openDiffNow.current(repo),
-    [],
-  );
-  const pendingId =
-    pendingRepo === undefined
-      ? undefined
-      : detail.worktrees?.find((w) => w.repo === pendingRepo)?.repoId;
-  // Until the card's repository is read, the panel loads.
-  const waiting = pendingRepo !== undefined && pendingId === undefined;
-  const closePanel = () => {
-    setView(null);
-    setPendingRepo(undefined);
-    const back = opener.current;
-    opener.current = null;
-    if (back?.isConnected) {
-      back.focus();
-      return;
-    }
-    (planOpen && !compact ? planToggle : panelToggle).current?.focus();
-  };
-  const repos: RepoEntry[] = detail.worktrees
-    ? detail.worktrees.map((w) => ({
-        repoId: w.repoId,
-        name: w.repo,
-        added: w.added,
-        removed: w.removed,
-        path: w.path,
-      }))
-    : session.repos.map((name) => ({ name }));
+  const closePanel = () =>
+    diff.close(() =>
+      (planOpen && !compact ? planToggle : panelToggle).current?.focus(),
+    );
 
   return (
     <PreviewProvider
@@ -1106,8 +1081,8 @@ function MainView({
             titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}
             branch={session.branch}
-            repos={repos}
-            onOpenRepo={openRepo}
+            repos={diff.repos}
+            onOpenRepo={diff.openRepo}
             actions={
               <>
                 {!compact && (
@@ -1142,7 +1117,7 @@ function MainView({
                     <MoreMenu
                       buttonRef={panelToggle}
                       panelOpen={panelOpen}
-                      onTogglePanel={togglePanel}
+                      onTogglePanel={diff.toggle}
                       planOpen={planOpen}
                       hasPlan={plan !== undefined}
                       onTogglePlan={togglePlan}
@@ -1160,7 +1135,7 @@ function MainView({
                       title={t("togglePanel")}
                       aria-pressed={panelOpen}
                       aria-controls={panelOpen ? PANEL_ID : undefined}
-                      onClick={togglePanel}
+                      onClick={diff.toggle}
                     >
                       <Icon name="panelRight" />
                     </button>
@@ -1194,7 +1169,7 @@ function MainView({
                 step={sandbox}
               />
             )}
-            <OpenDiff.Provider value={openDiffStable}>
+            <OpenDiff.Provider value={diff.openDiff}>
               <Timeline
                 sessionId={session.id}
                 folded={shown}
@@ -1297,12 +1272,7 @@ function MainView({
             sessionId={session.id}
             branch={session.branch}
             noRepos={session.repos.length === 0}
-            worktrees={waiting ? undefined : detail.worktrees}
-            worktreesError={detail.worktrees ? undefined : detail.error}
-            repoId={pendingId ?? diffRepo}
-            onRepo={pickRepo}
-            rev={rev}
-            onRefresh={refresh}
+            {...diff.panel}
             onClose={closePanel}
             sandboxState={sandbox?.state}
             sandboxBusy={sandboxBusy(sandbox)}
@@ -1340,30 +1310,3 @@ const OVERLAY = "(max-width: 1180px)";
 // COMPACT: phones, where the diff panel and plan toggles share one menu
 // (shell.css hides the sandbox and repos chips at the same width).
 const COMPACT = "(max-width: 420px)";
-
-// useSessionDetail reads the session's worktrees (getSession), again when
-// rev changes; a failure leaves the last ones (or none) and its code.
-function useSessionDetail(
-  sessionId: string,
-  rev: number,
-): { worktrees?: Worktree[]; error?: ErrorCode } {
-  const [state, setState] = useState<{
-    worktrees?: Worktree[];
-    error?: ErrorCode;
-  }>({});
-  useEffect(() => {
-    let live = true;
-    getSession(sessionId).then(
-      (s) => {
-        if (live) setState({ worktrees: s.worktrees ?? [] });
-      },
-      (err: unknown) => {
-        if (live) setState((p) => ({ ...p, error: errorCode(err) }));
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [sessionId, rev]);
-  return state;
-}
