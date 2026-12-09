@@ -43,6 +43,12 @@ import {
   type ScheduleTool,
 } from "./schedule";
 import { useFormatDuration, useNow } from "./time";
+import {
+  type FlowTool,
+  flowToolTarget,
+  mcpName,
+  useToolName,
+} from "./toolName";
 import { WorkingDots } from "./WorkingDots";
 
 const kindIcons: Record<ToolKind, IconName> = {
@@ -187,17 +193,50 @@ function ToolSummary({ row }: { row: ToolRow }) {
   return null;
 }
 
+// flowVerb is the Flow tool whose own verb the row says: while it runs and
+// once it worked. A call that failed, was denied or never returned makes no
+// such claim; it reads as the kind's verb and the tool's name.
+function flowVerb(row: ToolRow, running: boolean): FlowTool | undefined {
+  const flow = mcpName(row.name)?.flow;
+  if (flow === undefined) return undefined;
+  return running || row.finished?.status === "ok" ? flow : undefined;
+}
+
 // toolHasTarget: ToolTarget shows something for the row. The todo list has
-// no target, its verb says it all.
-function toolHasTarget(row: ToolRow): boolean {
+// no target, its verb says it all; so does a Flow tool whose input names
+// nothing the owner would recognise.
+export function toolHasTarget(row: ToolRow, running: boolean): boolean {
+  const flow = flowVerb(row, running);
+  if (flow !== undefined) {
+    return flowToolTarget(flow, row.input) !== undefined;
+  }
   return knownKind(row.kind) !== "todo";
 }
 
 // ToolTarget is what the tool works on: the path, command, pattern, URL, or
-// for agents and tools without one, their name.
-export function ToolTarget({ row }: { row: ToolRow }) {
+// for agents and tools without one, their name. An MCP tool reads as its
+// name, the raw one on hover.
+export function ToolTarget({
+  row,
+  running,
+}: {
+  row: ToolRow;
+  running: boolean;
+}) {
   const { t } = useTranslation("timeline");
-  if (!toolHasTarget(row)) return null;
+  const toolName = useToolName();
+  if (!toolHasTarget(row, running)) return null;
+  const flow = flowVerb(row, running);
+  if (flow !== undefined) {
+    return <span>{flowToolTarget(flow, row.input)}</span>;
+  }
+  if (
+    mcpName(row.name) !== undefined &&
+    row.path === undefined &&
+    row.command === undefined
+  ) {
+    return <span title={row.name}>{toolName(row.name)}</span>;
+  }
   const kind = knownKind(row.kind);
   switch (kind) {
     case "search":
@@ -238,6 +277,10 @@ export function ToolTarget({ row }: { row: ToolRow }) {
 export function useToolVerb(): (row: ToolRow, running: boolean) => string {
   const { t } = useTranslation("timeline");
   return (row, running) => {
+    const flow = flowVerb(row, running);
+    if (flow !== undefined) {
+      return t(`flowTools.${flow}.${running ? "running" : "done"}`);
+    }
     const kind = knownKind(row.kind);
     if (running) return t(`verbsRunning.${kind}`);
     if (kind === "write" && row.finished?.result?.created) return t("created");
@@ -367,8 +410,8 @@ function ToolHead({ row, running }: { row: ToolRow; running: boolean }) {
   }
   return (
     <>
-      <Verb text={verb(row, running)} followed={toolHasTarget(row)} />
-      <ToolTarget row={row} />
+      <Verb text={verb(row, running)} followed={toolHasTarget(row, running)} />
+      <ToolTarget row={row} running={running} />
     </>
   );
 }

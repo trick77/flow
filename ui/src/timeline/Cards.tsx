@@ -5,7 +5,13 @@ import { useTranslation } from "react-i18next";
 import { modeKeys } from "../composer/modes";
 import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
 import { Icon } from "../shell/Icon";
-import { Lines, RunningClock, ToolTarget, useToolVerb } from "./Activity";
+import {
+  Lines,
+  RunningClock,
+  toolHasTarget,
+  ToolTarget,
+  useToolVerb,
+} from "./Activity";
 import { AttachmentThumbs } from "./Attachments";
 import type {
   ChildReportedItem,
@@ -360,7 +366,9 @@ export function WorkingIndicator({
             <span className="what">
               {tool.description ?? (
                 <>
-                  {verb(tool, true)} <ToolTarget row={tool} />
+                  {verb(tool, true)}
+                  {toolHasTarget(tool, true) && " "}
+                  <ToolTarget row={tool} running />
                 </>
               )}
             </span>
