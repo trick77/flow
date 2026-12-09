@@ -1,0 +1,314 @@
+// Load admission (docs/architecture.md, "Load admission"): before a Bash
+// call runs, the PreToolUse hook asks flowd over flowd.sock whether it may
+// start, and keeps the connection (the ticket) open while the command runs;
+// closing it is the release, from which flowd learns the command's weight.
+// flowd identifies the session from this process's cgroup.
+//
+// It never stops a call: any error (no socket, flowd down, a bad answer), the
+// hook's own deadline and an interrupt all let the call run at once. The
+// hook never returns updatedInput: in auto and plan a call whose input a hook
+// changed is refused (see subagentHook).
+
+import { stat } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { basename, dirname, join } from "node:path";
+
+import type {
+  HookCallback,
+  HookCallbackMatcher,
+  HookEvent,
+  HookInput,
+  HookJSONOutput,
+  SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+
+import { obj, str } from "./util.js";
+
+// ADMIT_DEADLINE_MS: the hook's own limit. flowd admits at 10 min the
+// latest; past that the call runs without its answer. Below the matcher's
+// timeout: a hook Claude Code aborts blocks the call (measured on Claude
+// Code 2.1.337: without a matcher timeout it aborts at 600 s, and the call
+// is not executed, onFailure continue or not).
+export const ADMIT_DEADLINE_MS = 11 * 60_000;
+const MATCHER_TIMEOUT_S = 3600;
+
+// MAX_COMMAND caps the command sent: flowd keys on its first 200
+// normalized characters, and a heredoc must not outgrow flowd's line limit.
+const MAX_COMMAND = 4096;
+// MAX_ANSWER bounds the answer line read.
+const MAX_ANSWER = 4096;
+// MAX_ENDED bounds the task ends remembered for a PostToolUse still to come.
+const MAX_ENDED = 256;
+
+// Ticket is one admitted command: heavy as flowd counts it; close releases.
+export interface Ticket {
+  heavy: boolean;
+  close(): void;
+}
+
+export interface AdmitRequest {
+  toolId: string;
+  command: string;
+  repo: string;
+}
+
+export type SetTimer = (fn: () => void, ms: number) => () => void;
+
+function setTimer(fn: () => void, ms: number): () => void {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
+}
+
+// admit asks flowd at socket and resolves with the ticket once admitted;
+// null at once on any error, on a refusal, at the deadline or on signal, the
+// connection then closed.
+export function admit(
+  socket: string,
+  req: AdmitRequest,
+  signal: AbortSignal,
+  deadlineMs: number,
+  timer: SetTimer = setTimer,
+): Promise<Ticket | null> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(null);
+      return;
+    }
+    let done = false;
+    let buf = "";
+    const conn = createConnection(socket);
+    // Never half-close: flowd reads any end of the stream as the caller gone.
+    const close = (): void => {
+      conn.destroy();
+    };
+    const finish = (t: Ticket | null): void => {
+      if (done) return;
+      done = true;
+      cancel();
+      signal.removeEventListener("abort", onAbort);
+      if (t === null) close();
+      resolve(t);
+    };
+    const onAbort = (): void => finish(null);
+    const cancel = timer(() => finish(null), deadlineMs);
+    signal.addEventListener("abort", onAbort, { once: true });
+    // For the connection's whole life: a ticket held for minutes may fail.
+    conn.on("error", () => finish(null));
+    conn.on("close", () => finish(null));
+    conn.setEncoding("utf8");
+    conn.on("connect", () => {
+      conn.write(
+        JSON.stringify({
+          op: "admit",
+          toolId: req.toolId,
+          command: req.command.slice(0, MAX_COMMAND),
+          repo: req.repo,
+        }) + "\n",
+      );
+    });
+    conn.on("data", (chunk: string) => {
+      if (done) return;
+      buf += chunk;
+      const i = buf.indexOf("\n");
+      if (i < 0) {
+        if (buf.length > MAX_ANSWER) finish(null);
+        return;
+      }
+      let a: Record<string, unknown> | undefined;
+      try {
+        a = obj(JSON.parse(buf.slice(0, i)));
+      } catch {
+        a = undefined;
+      }
+      if (a?.admitted !== true) {
+        finish(null);
+        return;
+      }
+      // A ticket never keeps the sidecar alive.
+      conn.unref();
+      finish({ heavy: a.heavy === true, close });
+    });
+  });
+}
+
+// repoOf is the repository of a working directory: the name of the nearest
+// directory holding .git (a file in a worktree), as flowd keys a command;
+// "" outside any.
+export async function repoOf(cwd: string): Promise<string> {
+  let dir = cwd;
+  for (;;) {
+    try {
+      await stat(join(dir, ".git"));
+      return basename(dir);
+    } catch {
+      // not here
+    }
+    const up = dirname(dir);
+    if (up === dir) return "";
+    dir = up;
+  }
+}
+
+export interface AdmissionOptions {
+  deadlineMs?: number;
+  timer?: SetTimer;
+}
+
+// Admission holds one query's tickets. A call's ticket lives from its
+// PreToolUse to its PostToolUse; one that launched a background task moves
+// to the task, if heavy, until the task's end message (no hook fires then);
+// a light one is released at launch. A call that never gets its PostToolUse
+// (refused, failed, interrupted) is released by the refusal, the failure
+// hook, or the end of its turn. close ends them all: the query is gone, and
+// its background tasks with it.
+export class Admission {
+  private readonly socket: string;
+  private readonly deadlineMs: number;
+  private readonly timer: SetTimer | undefined;
+  // running: by tool use id. background: by task id.
+  private readonly running = new Map<string, Ticket>();
+  private readonly background = new Map<string, Ticket>();
+  // ended: tasks whose end came while no ticket waited for it, the latest
+  // MAX_ENDED.
+  private readonly ended = new Set<string>();
+  // closing aborts the admits still waiting when the query goes.
+  private readonly closing = new AbortController();
+
+  constructor(socket: string, o: AdmissionOptions = {}) {
+    this.socket = socket;
+    this.deadlineMs = o.deadlineMs ?? ADMIT_DEADLINE_MS;
+    this.timer = o.timer;
+  }
+
+  // hooks are the matchers this query adds. The callbacks check the tool
+  // name themselves: the matcher is a pattern.
+  hooks(): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+    const released: HookCallback = async (input) => {
+      if (
+        (input.hook_event_name === "PostToolUseFailure" ||
+          input.hook_event_name === "PermissionDenied") &&
+        input.tool_name === "Bash"
+      ) {
+        this.release(input.tool_use_id);
+      }
+      return {};
+    };
+    return {
+      PreToolUse: [
+        {
+          matcher: "Bash",
+          timeout: MATCHER_TIMEOUT_S,
+          hooks: [(input, id, o) => this.pre(input, id, o.signal)],
+        },
+      ],
+      PostToolUse: [
+        { matcher: "Bash", hooks: [async (input) => this.post(input)] },
+      ],
+      PostToolUseFailure: [{ matcher: "Bash", hooks: [released] }],
+      PermissionDenied: [{ matcher: "Bash", hooks: [released] }],
+    };
+  }
+
+  private async pre(
+    input: HookInput,
+    toolUseID: string | undefined,
+    signal: AbortSignal,
+  ): Promise<HookJSONOutput> {
+    try {
+      if (input.hook_event_name !== "PreToolUse") return {};
+      if (input.tool_name !== "Bash") return {};
+      const id = toolUseID ?? input.tool_use_id;
+      const command = str(obj(input.tool_input)?.command);
+      if (command === undefined || this.closing.signal.aborted) return {};
+      const both = AbortSignal.any([signal, this.closing.signal]);
+      const repo = await repoOf(input.cwd);
+      const t = await admit(
+        this.socket,
+        { toolId: id, command, repo },
+        both,
+        this.deadlineMs,
+        this.timer,
+      );
+      if (t === null) return {};
+      if (both.aborted) {
+        t.close();
+        return {};
+      }
+      this.running.get(id)?.close();
+      this.running.set(id, t);
+    } catch {
+      // never in the call's way
+    }
+    return {};
+  }
+
+  private post(input: HookInput): HookJSONOutput {
+    if (input.hook_event_name !== "PostToolUse") return {};
+    if (input.tool_name !== "Bash") return {};
+    const t = this.running.get(input.tool_use_id);
+    if (t === undefined) return {};
+    this.running.delete(input.tool_use_id);
+    const task = str(obj(input.tool_response)?.backgroundTaskId);
+    if (
+      task !== undefined &&
+      t.heavy &&
+      !this.ended.delete(task) &&
+      !this.closing.signal.aborted
+    ) {
+      this.background.get(task)?.close();
+      this.background.set(task, t);
+    } else {
+      t.close();
+    }
+    return {};
+  }
+
+  // release ends a call's ticket that gets no PostToolUse (refused).
+  release(toolUseId: string): void {
+    this.running.get(toolUseId)?.close();
+    this.running.delete(toolUseId);
+  }
+
+  // taskMessage ends a background task's ticket on its end: its
+  // task_notification, or a task_updated to an end state.
+  taskMessage(m: SDKMessage): void {
+    if (m.type !== "system") return;
+    const raw = m as Record<string, unknown>;
+    const id = str(raw.task_id);
+    if (id === undefined) return;
+    const ended =
+      raw.subtype === "task_notification" ||
+      (raw.subtype === "task_updated" &&
+        ["completed", "failed", "killed"].includes(
+          String(obj(raw.patch)?.status),
+        ));
+    if (!ended) return;
+    const t = this.background.get(id);
+    if (t !== undefined) {
+      t.close();
+      this.background.delete(id);
+      return;
+    }
+    // A command that ends at once may report it before its PostToolUse.
+    this.ended.add(id);
+    if (this.ended.size > MAX_ENDED) {
+      this.ended.delete(this.ended.values().next().value as string);
+    }
+  }
+
+  // turnEnded releases the calls still counted as running: the turn's own
+  // are done; background tasks keep theirs (a turn's interrupt spares them).
+  turnEnded(): void {
+    for (const t of this.running.values()) t.close();
+    this.running.clear();
+  }
+
+  // close releases everything and lets no admit through any more.
+  close(): void {
+    this.closing.abort();
+    this.turnEnded();
+    for (const t of this.background.values()) t.close();
+    this.background.clear();
+    this.ended.clear();
+  }
+}

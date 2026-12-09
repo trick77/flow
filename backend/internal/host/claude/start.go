@@ -64,6 +64,8 @@ type StartSpec struct {
 	PriorModelUsage []event.ModelUsage `json:"priorModelUsage,omitempty"`
 	// AttachmentsDir is where a message's attachments are, one file per attachment id (Session.AttachmentsDir).
 	AttachmentsDir string `json:"attachmentsDir,omitempty"`
+	// AdmitSocket is flowd's socket the Bash hook asks before a shell command runs (op admit); absent: no hook.
+	AdmitSocket string `json:"admitSocket,omitempty"`
 }
 
 // MCPServer is one stdio MCP server (the SDK's McpStdioServerConfig).
@@ -101,6 +103,8 @@ type Session struct {
 	// AttachmentsDir holds the session's image attachments by id (layout.AttachmentsDir); the sidecar reads a
 	// message's attachments from there.
 	AttachmentsDir string
+	// AdmitSocket is layout.FlowdSocket, where the sidecar's Bash hook asks for the sandbox's load admission.
+	AdmitSocket string
 }
 
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
@@ -170,7 +174,8 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	}
 	spec := StartSpec{SessionID: s.ID, Resume: st.Resume, Cwd: s.Cwd, Mode: mode, ModeCap: st.ModeCap, Model: st.Model,
 		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,
-		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version, AttachmentsDir: s.AttachmentsDir}
+		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version, AttachmentsDir: s.AttachmentsDir,
+		AdmitSocket: s.AdmitSocket}
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
 	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Composition, s.Agents)
 	if s.MCPCommand != "" {
