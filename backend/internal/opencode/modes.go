@@ -49,8 +49,6 @@ func modeRules(mode event.PermissionMode) []Rule {
 		// The plan agent decides what it may touch; the edit deny is for its children, which run another agent, and ask
 		// rules on top of it would only narrow its plan.
 		rules = append(rules, planRules()...)
-	case event.PermissionModeAsk:
-		rules = append(rules, ask("shell"), ask("edit"))
 	case event.PermissionModeAcceptEdits:
 		rules = append(rules, ask("shell"))
 	case event.PermissionModeAuto, event.PermissionModeFullAccess:

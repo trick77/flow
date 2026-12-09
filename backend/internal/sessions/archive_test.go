@@ -51,7 +51,7 @@ func TestArchive_closesTheTerminal(t *testing.T) {
 		closed = append(closed, id)
 		return api.CloseTerminal(ctx, "s-"+id+"-1")
 	}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
@@ -88,7 +88,7 @@ func TestArchive_closesTheTerminal(t *testing.T) {
 		t.Errorf("unknown session: %d", c)
 	}
 	// A sandbox that cannot be reached leaves the session as it is.
-	w = create(t, r, `{"projectId":"p1","repoIds":["r2"],"provider":"claude","model":"m","mode":"ask"}`)
+	w = create(t, r, `{"projectId":"p1","repoIds":["r2"],"provider":"claude","model":"m","mode":"auto"}`)
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	r.svc.CloseTerminals = func(context.Context, flowdproto.API, string) error { return errors.New("flowd gone") }
 	if c := archive(s.Summary.ID); c != http.StatusServiceUnavailable && c/100 != 5 {
@@ -109,7 +109,7 @@ func TestCreate_failedTellsArchived(t *testing.T) {
 	r := newRig(t)
 	var told []string
 	r.svc.Archived = func(id string) { told = append(told, id) }
-	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`); w.Code != 201 {
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`); w.Code != 201 {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	if len(told) != 0 {
@@ -117,7 +117,7 @@ func TestCreate_failedTellsArchived(t *testing.T) {
 	}
 	f := &failingEnsure{failingCommand: failingCommand{Fake: r.sb.api}}
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: f}
-	if w := create(t, r, `{"projectId":"p1","repoIds":["r2"],"provider":"claude","model":"m","mode":"ask"}`); w.Code != 503 {
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r2"],"provider":"claude","model":"m","mode":"auto"}`); w.Code != 503 {
 		t.Fatalf("failing host: %d %s", w.Code, w.Body)
 	}
 	if len(told) != 1 || told[0] == "" {
@@ -144,7 +144,7 @@ func TestArchive_removesAndUnfollows(t *testing.T) {
 	if err := r.svc.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
@@ -203,7 +203,7 @@ func TestArchive_removesAndUnfollows(t *testing.T) {
 // (not "not warm") still fails the archive: a host with the session's credential may be running.
 func TestArchive_stoppedSandbox(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
@@ -266,7 +266,7 @@ func TestLock_entriesDoNotPileUp(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if err := r.svc.Archive(t.Context(), s.Summary.ID); err != nil {
@@ -284,7 +284,7 @@ func TestLock_entriesDoNotPileUp(t *testing.T) {
 // stops what it started, instead of marking the session archived while the start recreates host and worktrees.
 func TestArchive_waitsForAHostStart(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
@@ -344,7 +344,7 @@ func archiveHTTP(t *testing.T, r *rig, id string, drop bool) (int, apitypes.Erro
 func TestArchive_refusedWhenWorkWouldBeLost(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
@@ -387,7 +387,7 @@ func TestArchive_refusedWhenWorkWouldBeLost(t *testing.T) {
 		t.Errorf("check of an archived session: %d", rec.Code)
 	}
 	// A clean session is archived without drop.
-	w = create(t, r, `{"projectId":"p1","repoIds":["r2"],"provider":"claude","model":"m","mode":"ask"}`)
+	w = create(t, r, `{"projectId":"p1","repoIds":["r2"],"provider":"claude","model":"m","mode":"auto"}`)
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if code, e := archiveHTTP(t, r, s.Summary.ID, false); code != http.StatusNoContent {
 		t.Fatalf("clean archive: %d %+v", code, e)
@@ -675,7 +675,7 @@ func TestArchive_refusedKeepsStandingReports(t *testing.T) {
 func TestArchive_stoppedSandboxNeedsDrop(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
@@ -713,7 +713,7 @@ func (checkFails) ArchiveCheck(context.Context, string) (flowdproto.ArchiveLoss,
 func TestArchive_checkFailsWhileWarm(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
@@ -756,7 +756,7 @@ func (f removeFails) StopSession(ctx context.Context, id string, remove bool) er
 func TestArchive_cleanupIncomplete(t *testing.T) {
 	newSession := func(t *testing.T, r *rig, repo string) string {
 		t.Helper()
-		w := create(t, r, `{"projectId":"p1","repoIds":["`+repo+`"],"provider":"claude","model":"m","mode":"ask"}`)
+		w := create(t, r, `{"projectId":"p1","repoIds":["`+repo+`"],"provider":"claude","model":"m","mode":"auto"}`)
 		var s apitypes.Session
 		_ = json.Unmarshal(w.Body.Bytes(), &s)
 		return s.Summary.ID
@@ -830,7 +830,7 @@ func TestSweepPending_whileWarm(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now()
 	r.svc.Now = func() time.Time { return now }
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID

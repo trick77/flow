@@ -73,7 +73,7 @@ func noteRig(t *testing.T) (*rig, Session, *noted) {
 	r := newRig(t)
 	r.svc.Now = func() time.Time { return noteNow }
 	if err := r.svc.Store.Create(t.Context(), Session{ID: "s1", ProjectID: "p1", Name: "s1", Title: "Fix it",
-		Provider: "claude", Model: "m", Mode: "ask", Branch: "b", Status: "idle"}, nil); err != nil {
+		Provider: "claude", Model: "m", Mode: "auto", Branch: "b", Status: "idle"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	se, err := r.svc.Store.Get(t.Context(), "s1")
@@ -124,7 +124,7 @@ func oldStatus(t *testing.T, seq int64, s event.SessionStatus) event.Event {
 func permission(t *testing.T, seq int64, k event.PermissionKind) event.Event {
 	t.Helper()
 	return ev(t, seq, 0, event.KindPermissionRequested, event.PermissionRequested{RequestID: "q", Tool: "x", Kind: k,
-		Mode: event.PermissionModeAsk})
+		Mode: event.PermissionModeAuto})
 }
 
 func turnStarted(t *testing.T, seq int64) event.Event {
@@ -264,18 +264,18 @@ func TestMirror_noteDetail(t *testing.T) {
 		{"approval", func(t *testing.T) []event.Event {
 			return []event.Event{text(t, 1, "let me build"), ev(t, 2, 0, event.KindPermissionRequested,
 				event.PermissionRequested{RequestID: "q", Tool: "Bash", Kind: event.PermissionKindCommand,
-					Command: "npm run build", Path: "/w", Mode: event.PermissionModeAsk}),
+					Command: "npm run build", Path: "/w", Mode: event.PermissionModeAuto}),
 				status(t, 3, event.SessionStatusApproval)}
 		}, NoteApproval, NoteDetail{Excerpt: "Bash: npm run build"}},
 		{"approval of a path", func(t *testing.T) []event.Event {
 			return []event.Event{ev(t, 1, 0, event.KindPermissionRequested, event.PermissionRequested{RequestID: "q",
-				Tool: "Edit", Kind: event.PermissionKindEdit, Path: "src/a.go", Mode: event.PermissionModeAsk}),
+				Tool: "Edit", Kind: event.PermissionKindEdit, Path: "src/a.go", Mode: event.PermissionModeAuto}),
 				status(t, 2, event.SessionStatusApproval)}
 		}, NoteApproval, NoteDetail{Excerpt: "Edit: src/a.go"}},
 		{"secret", func(t *testing.T) []event.Event {
 			return []event.Event{ev(t, 1, 0, event.KindPermissionRequested, event.PermissionRequested{RequestID: "q",
 				Tool: "secret", Kind: event.PermissionKindSecret, Command: "never this",
-				Input: []byte(`{"name":"NPM_TOKEN","purpose":"never this either"}`), Mode: event.PermissionModeAsk}),
+				Input: []byte(`{"name":"NPM_TOKEN","purpose":"never this either"}`), Mode: event.PermissionModeAuto}),
 				status(t, 2, event.SessionStatusApproval)}
 		}, NoteSecret, NoteDetail{Excerpt: "NPM_TOKEN"}},
 		{"question", func(t *testing.T) []event.Event {

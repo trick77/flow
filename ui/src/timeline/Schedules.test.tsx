@@ -389,7 +389,7 @@ async function seedCatalog(taskStop = true) {
         models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
       },
     ],
-    modes: ["plan", "ask", "accept_edits", "auto", "full_access"],
+    modes: ["plan", "accept_edits", "auto", "full_access"],
   };
   vi.stubGlobal(
     "fetch",

@@ -9,7 +9,7 @@ const en = resources.en.settings;
 const common = resources.en.common;
 
 const catalog: AgentCatalog = {
-  modes: ["plan", "ask"],
+  modes: ["plan", "auto"],
   providers: [
     {
       provider: "claude",

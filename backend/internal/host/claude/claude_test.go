@@ -123,7 +123,7 @@ func newRig(t *testing.T, o opts) *rig {
 		StderrCap: o.stderrCap,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "demo", Provider: event.ProviderClaude,
-		ClaudeAuth: o.auth, Model: "claude-opus-5-5", Mode: event.PermissionModeAsk, ModeCap: event.PermissionModeAuto},
+		ClaudeAuth: o.auth, Model: "claude-opus-5-5", Mode: event.PermissionModeAuto, ModeCap: event.PermissionModeAuto},
 		Dir: dir}
 	var err error
 	h, err = openHost(t, host.Config{Spec: spec, LogPath: o.logPath, Adapter: a, Version: "1.2.3", Log: log})
@@ -365,7 +365,7 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 		t.Fatalf("%d starts", len(starts))
 	}
 	dir := filepath.Dir(r.logPath)
-	want := claude.StartSpec{SessionID: sid, Resume: false, Cwd: dir, Mode: event.PermissionModeAsk,
+	want := claude.StartSpec{SessionID: sid, Resume: false, Cwd: dir, Mode: event.PermissionModeAuto,
 		ModeCap: event.PermissionModeAuto, Model: "claude-opus-5-5", Effort: event.EffortDefault,
 		ClaudeExecutable: layout.ClaudeCLI, SettingsPath: layout.Settings, Version: "1.2.3",
 		Settings: json.RawMessage(`{"attribution":{"commit":"","pr":"","sessionUrl":false},"crossSessionInbound":"refuse","remoteControlAtStartup":false,"sandbox":{"enabled":false}}`),
@@ -1329,7 +1329,7 @@ func TestRealSidecar_acceptsTheStartLine(t *testing.T) {
 	spec := claude.NewStartSpec(claude.Session{ID: sid, Cwd: t.TempDir(), ClaudeExecutable: "/nonexistent/claude",
 		SettingsPath: layout.Settings, Version: "test", MCPCommand: "/nonexistent/flowd", MCPToken: "x"},
 		adapterkit.AgentState{Resume: true, PriorCostUSD: 1.25,
-			PriorModelUsage: []event.ModelUsage{{Model: "m", InputTokens: 1}}, Model: "m", Mode: event.PermissionModeAsk,
+			PriorModelUsage: []event.ModelUsage{{Model: "m", InputTokens: 1}}, Model: "m", Mode: event.PermissionModeAuto,
 			Worktrees: []event.WorktreeAdded{{Repo: "a/api", Branch: "flow/x", Path: "/nonexistent/x/api",
 				BaseRef: "origin/main"}}})
 	if !strings.HasPrefix(spec.AppendSystemPrompt, "The session's repositories") ||

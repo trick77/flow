@@ -260,7 +260,7 @@ func TestLogDrop_batch(t *testing.T) {
 	for i := range n {
 		id := fmt.Sprintf("s%03d", i)
 		if err := r.svc.Store.Create(ctx, Session{ID: id, ProjectID: "p1", Name: id, Provider: "claude", Model: "m",
-			Mode: "ask", Branch: "b-" + id}, nil); err != nil {
+			Mode: "auto", Branch: "b-" + id}, nil); err != nil {
 			t.Fatal(err)
 		}
 		// The newest first: the order is archived_at's, not the id's.
@@ -383,7 +383,7 @@ func TestMigration0033_archivedRowsDue(t *testing.T) {
 	}
 	for _, id := range []string{"live", "closed", "open"} {
 		if _, err := db.ExecContext(ctx, `INSERT INTO sessions (id, project_id, name, title, provider, model, mode,
-			branch) VALUES (?, 'p1', ?, ?, 'claude', 'm', 'ask', 'b')`, id, id, id); err != nil {
+			branch) VALUES (?, 'p1', ?, ?, 'claude', 'm', 'auto', 'b')`, id, id, id); err != nil {
 			t.Fatal(err)
 		}
 	}

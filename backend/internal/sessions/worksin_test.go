@@ -431,11 +431,11 @@ func TestComposition_createAndSpec(t *testing.T) {
 			{Name: "plan-reviewer", Model: "claude-opus-5-5", Effort: event.EffortMedium}}},
 		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "claude-fable-5-2", "plan",
 			[]flowdproto.AgentSpec{explore}},
-		{"m", "", "standard", "m", "ask", nil},
+		{"m", "", "standard", "m", "auto", nil},
 	} {
 		r := newRig(t)
 		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"`+tc.model+
-			`","mode":"ask","title":"t"}`)
+			`","mode":"auto","title":"t"}`)
 		var s apitypes.Session
 		_ = json.Unmarshal(w.Body.Bytes(), &s)
 		if w.Code != http.StatusCreated || s.Composition != tc.composition || s.Summary.Composition != tc.composition ||

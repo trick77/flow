@@ -209,7 +209,7 @@ func newRig(t *testing.T) *rig {
 	svc := &sessions.Service{Store: sessions.SQL{DB: db}, Projects: ps, Sandboxes: sb, Hub: hub,
 		Log: slog.New(slog.DiscardHandler)}
 	s, err := svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"}, Provider: "claude",
-		Model: "m", Mode: "ask", Title: "t"})
+		Model: "m", Mode: "auto", Title: "t"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -789,7 +789,7 @@ func TestSendMessage_shell(t *testing.T) {
 func (r *rig) worker(t *testing.T, id, reviewRole string) string {
 	t.Helper()
 	if err := r.api.Sessions.Store.Create(t.Context(), sessions.Session{ID: id, ProjectID: "p1", ParentID: &r.id,
-		WorksIn: &r.id, ReviewRole: reviewRole, Name: id, Provider: "claude", Model: "m", Mode: "ask"}, nil); err != nil {
+		WorksIn: &r.id, ReviewRole: reviewRole, Name: id, Provider: "claude", Model: "m", Mode: "auto"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -799,7 +799,7 @@ func (r *rig) worker(t *testing.T, id, reviewRole string) string {
 func (r *rig) child(t *testing.T, id string) string {
 	t.Helper()
 	if err := r.api.Sessions.Store.Create(t.Context(), sessions.Session{ID: id, ProjectID: "p1", ParentID: &r.id,
-		Name: id, Provider: "claude", Model: "m", Mode: "ask"}, nil); err != nil {
+		Name: id, Provider: "claude", Model: "m", Mode: "auto"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return id

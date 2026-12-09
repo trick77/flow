@@ -48,7 +48,7 @@ func shellRigWith(t *testing.T, timeout time.Duration, exe string) *rig {
 		ShellTimeout: timeout,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "demo", Provider: event.ProviderClaude,
-		Model: "claude-opus-5-5", Mode: event.PermissionModeAsk, ModeCap: event.PermissionModeAuto}, Dir: dir}
+		Model: "claude-opus-5-5", Mode: event.PermissionModeAuto, ModeCap: event.PermissionModeAuto}, Dir: dir}
 	var err error
 	h, err = openHost(t, host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "1.2.3", Log: log})
 	if err != nil {

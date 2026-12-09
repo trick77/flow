@@ -99,7 +99,7 @@ func TestRequestDrafts_onlyWhenLoggedInATurn(t *testing.T) {
 	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
 	// Outside a turn.
 	r.h.Draft(draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "p0", Tool: "Bash",
-		Kind: "command", Mode: "ask"}))
+		Kind: "command", Mode: "auto"}))
 	if h := r.h.Hello(0); h.Status == event.SessionStatusApproval {
 		t.Error("a request outside a turn set the status to approval")
 	}
@@ -114,7 +114,7 @@ func TestRequestDrafts_onlyWhenLoggedInATurn(t *testing.T) {
 		huge[i] = 'a'
 	}
 	r.h.Draft(draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "p1", Tool: "Bash",
-		Kind: "command", Command: string(huge), Mode: "ask"}))
+		Kind: "command", Command: string(huge), Mode: "auto"}))
 	if h := r.h.Hello(0); h.Status == event.SessionStatusApproval {
 		t.Error("an unwritten request set the status to approval")
 	}
@@ -123,7 +123,7 @@ func TestRequestDrafts_onlyWhenLoggedInATurn(t *testing.T) {
 	}
 	// A request that is logged in a turn still waits for the owner.
 	r.h.Draft(draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "p2", Tool: "Bash",
-		Kind: "command", Mode: "ask"}))
+		Kind: "command", Mode: "auto"}))
 	if h := r.h.Hello(0); h.Status != event.SessionStatusApproval {
 		t.Errorf("a logged request: status %s", h.Status)
 	}

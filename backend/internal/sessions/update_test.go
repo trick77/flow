@@ -31,7 +31,7 @@ func patch(t *testing.T, r *rig, id, body string) *httptest.ResponseRecorder {
 
 func newSession(t *testing.T, r *rig) string {
 	t.Helper()
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -120,6 +120,7 @@ func TestUpdateSession(t *testing.T) {
 	for body, code := range map[string]string{
 		`{"effort":"huge"}`: "invalid_request", `{"effort":"Max"}`: "invalid_request",
 		`{"mode":"full_access"}`: "mode_above_cap", `{"mode":"root"}`: "invalid_request",
+		`{"mode":"ask"}`:  "invalid_request",
 		`{"model":"a b"}`: "invalid_request", `{"title":"   "}`: "invalid_request", `{"title":"a\u0007b"}`: "invalid_request",
 	} {
 		if w := patch(t, r, id, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), code) {
@@ -269,19 +270,19 @@ func TestUpdate_renameKeepsAConcurrentMirror(t *testing.T) {
 func TestCreate_sharesUpdatesValidation(t *testing.T) {
 	r := newRig(t)
 	for _, body := range []string{
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"x\ny","mode":"ask"}`,
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"a b","mode":"ask"}`,
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"` + strings.Repeat("m", 201) + `","mode":"ask"}`,
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"a\u0007b"}`,
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"   "}`,
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","effort":"huge"}`,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"x\ny","mode":"auto"}`,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"a b","mode":"auto"}`,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"` + strings.Repeat("m", 201) + `","mode":"auto"}`,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"a\u0007b"}`,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"   "}`,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","effort":"huge"}`,
 	} {
 		if w := create(t, r, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_request") {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)
 		}
 	}
 	// A title derived from the first message may hold a tab or a CR: never refused for it.
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask",`+
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",`+
 		`"message":{"clientId":"c1","text":"fix\tit\r\nmore"}}`)
 	if w.Code != http.StatusCreated {
 		t.Errorf("derived title: %d %s", w.Code, w.Body)
@@ -291,7 +292,7 @@ func TestCreate_sharesUpdatesValidation(t *testing.T) {
 // An effort given at create is the row's, the summary's and the host spec's (the host's session.started carries it).
 func TestCreate_effort(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","effort":"high"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","effort":"high"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -317,7 +318,7 @@ func TestCreate_effort(t *testing.T) {
 // never reaches the agent; the same model is no change, and title and mode still change.
 func TestUpdate_orchestratorKeepsItsModel(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask","title":"o"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -335,12 +336,12 @@ func TestUpdate_orchestratorKeepsItsModel(t *testing.T) {
 		t.Errorf("session.settings %+v, want none for a refused change", got)
 	}
 	for _, body := range []string{`{"model":"claude-fable-5-2"}`, `{"model":"orchestrated"}`, `{"effort":"medium"}`,
-		`{"title":"Renamed"}`, `{"mode":"ask"}`} {
+		`{"title":"Renamed"}`, `{"mode":"accept_edits"}`} {
 		if w := patch(t, r, id, body); w.Code != http.StatusOK {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)
 		}
 	}
-	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Mode != "ask" || got[0].Model != "" || got[0].Effort != "" {
+	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Mode != "accept_edits" || got[0].Model != "" || got[0].Effort != "" {
 		t.Errorf("session.settings %+v, want the mode change only", got)
 	}
 }
@@ -367,7 +368,7 @@ func TestUpdate_orchestratedOnAStandardSession(t *testing.T) {
 func createAt(t *testing.T, r *rig, model, effort, want string) string {
 	t.Helper()
 	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"`+model+
-		`","mode":"ask","effort":"`+effort+`"}`)
+		`","mode":"auto","effort":"`+effort+`"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create %s at %s: %d %s", model, effort, w.Code, w.Body)
 	}
@@ -546,7 +547,7 @@ func TestFollow_skipsValuesNotInTheContract(t *testing.T) {
 	r.sb.api.Script = func(string) []event.EventDraft {
 		return []event.EventDraft{
 			{Kind: event.KindSessionStatus, Data: json.RawMessage(`{"status":"paused"}`)},
-			{Kind: event.KindSessionSettings, Data: json.RawMessage(`{"model":"x-model","mode":"root","modeCap":"sudo",` +
+			{Kind: event.KindSessionSettings, Data: json.RawMessage(`{"model":"x-model","mode":"ask","modeCap":"sudo",` +
 				`"effort":"huge"}`)},
 		}
 	}
@@ -561,7 +562,7 @@ func TestFollow_skipsValuesNotInTheContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRow(t, r, id, func(se Session) bool { return se.Status == "done" })
-	if se, _ := r.svc.Store.Get(t.Context(), id); se.Model != "x-model" || se.Mode != "ask" || se.ModeCap != "" ||
+	if se, _ := r.svc.Store.Get(t.Context(), id); se.Model != "x-model" || se.Mode != "auto" || se.ModeCap != "" ||
 		se.Effort != "default" {
 		t.Errorf("row %+v", se)
 	}
@@ -601,7 +602,7 @@ func TestSQL_clientIDUnique(t *testing.T) {
 	st := r.svc.Store
 	mk := func(id, name, client string) error {
 		return st.Create(t.Context(), Session{ID: id, ProjectID: "p1", Name: name, Provider: "claude", Model: "m",
-			Mode: "ask", Branch: "flow/" + name, ClientID: client}, nil)
+			Mode: "auto", Branch: "flow/" + name, ClientID: client}, nil)
 	}
 	if err := mk("a", "a", "c-1"); err != nil {
 		t.Fatal(err)
@@ -667,7 +668,7 @@ func TestMarkSessionSeen(t *testing.T) {
 // both; a create with another clientId makes another.
 func TestCreate_idempotentByClientID(t *testing.T) {
 	r := newRig(t)
-	body := `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask",
+	body := `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
 		"message":{"clientId":"c-1","text":"Fix the flaky test"}}`
 	ids := make([]string, 4)
 	var wg sync.WaitGroup

@@ -213,7 +213,7 @@ function serve(server: Server) {
                 defaultModel: "claude-opus-5-5",
               },
             ],
-            modes: ["plan", "ask"],
+            modes: ["plan", "auto"],
           }),
         );
       }

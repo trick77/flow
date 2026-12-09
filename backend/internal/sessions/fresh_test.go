@@ -51,7 +51,7 @@ func TestBeforeHost_panicIsContained(t *testing.T) {
 	buf := &lockedBuffer{}
 	r.svc.Log = slog.New(slog.NewTextHandler(buf, nil))
 	r.svc.BeforeHost = func(context.Context, flowdproto.API, string) { panic("config sync exploded") }
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -77,7 +77,7 @@ func TestCreateUndo_noResumeWhenTheRowStays(t *testing.T) {
 	resumes := recordResumes(r.svc)
 	ctx := t.Context()
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: &failingCommand{Fake: r.sb.api}}
-	body := `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","message":{"clientId":"c%s","text":"hi"}}`
+	body := `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","message":{"clientId":"c%s","text":"hi"}}`
 	if w := create(t, r, strings.Replace(body, "%s", "1", 1)); w.Code == http.StatusCreated {
 		t.Fatalf("create with a failing message: %d %s", w.Code, w.Body)
 	}
@@ -116,7 +116,7 @@ func TestCreateUndo_noResumeWhenTheRowStays(t *testing.T) {
 func TestCloseLostTurns_clearsWorktreesUnsure(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"cut"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"cut"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
@@ -143,7 +143,7 @@ func TestProjectReady_notWithoutWorktrees(t *testing.T) {
 		return apitypes.Fail(apitypes.ErrorCodeProjectSetupFailed, "setup.sh exited 1")
 	}
 	ctx := t.Context()
-	w := create(t, r, `{"projectId":"p1","repoIds":[],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":[],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -160,7 +160,7 @@ func TestProjectReady_notWithoutWorktrees(t *testing.T) {
 		t.Errorf("ProjectReady called %d times", n)
 	}
 	// The project does refuse a session with one of its repositories.
-	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code == http.StatusCreated || !strings.Contains(w.Body.String(), string(apitypes.ErrorCodeProjectSetupFailed)) {
 		t.Fatalf("create with a repository: %d %s", w.Code, w.Body)
 	}
@@ -193,7 +193,7 @@ func (worktreesFail) Worktrees(context.Context, string) ([]Worktree, error) {
 func TestResumes_worktrees(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1","r2"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1","r2"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -235,7 +235,7 @@ func TestResumes_worktrees(t *testing.T) {
 // sessions keeps one.
 func TestArchive_freesWorktreesUnsure(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	r.svc.setWorktreesUnsure(s.Summary.ID, true)

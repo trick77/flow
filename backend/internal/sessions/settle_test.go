@@ -222,7 +222,7 @@ func TestSettleIdle_liveChildKeepsTheParent(t *testing.T) {
 	mk := func(id string, parent *string) {
 		t.Helper()
 		if err := s.Create(t.Context(), Session{ID: id, ProjectID: "p1", ParentID: parent, Name: id, Provider: "claude",
-			Model: "m", Mode: "ask", Branch: "b-" + id}, nil); err != nil {
+			Model: "m", Mode: "auto", Branch: "b-" + id}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

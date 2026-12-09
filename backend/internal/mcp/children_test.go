@@ -213,13 +213,13 @@ func TestListSessions_args(t *testing.T) {
 func TestListSessions_all(t *testing.T) {
 	res, _ := relayed(t, `{"id":"r","data":[`+
 		`{"session":"c1","title":"A","repos":["o/a"],"mode":"plan","status":"working","project":"my \"p\"","task":"Fix it","recap":"Old."},`+
-		`{"session":"c2","title":"B","mode":"ask","status":"done","project":"p2","task":"Fix it","recap":"Done\nand merged."},`+
-		`{"session":"c3","title":"C","mode":"ask","status":"done","project":"p2","task":"Look"},`+
-		`{"session":"c4","title":"D","mode":"ask","status":"idle","project":"p2"}]}`, "list_sessions", `{"scope":"all"}`)
+		`{"session":"c2","title":"B","mode":"auto","status":"done","project":"p2","task":"Fix it","recap":"Done\nand merged."},`+
+		`{"session":"c3","title":"C","mode":"auto","status":"done","project":"p2","task":"Look"},`+
+		`{"session":"c4","title":"D","mode":"auto","status":"idle","project":"p2"}]}`, "list_sessions", `{"scope":"all"}`)
 	wantText(t, "list all", res, false, `c1 "A" status=working mode=plan repos=o/a project="my \"p\""`+"\n  Fix it\n"+
-		`c2 "B" status=done mode=ask project="p2"`+"\n  Done and merged.\n"+
-		`c3 "C" status=done mode=ask project="p2"`+"\n  Look\n"+
-		`c4 "D" status=idle mode=ask project="p2"`)
+		`c2 "B" status=done mode=auto project="p2"`+"\n  Done and merged.\n"+
+		`c3 "C" status=done mode=auto project="p2"`+"\n  Look\n"+
+		`c4 "D" status=idle mode=auto project="p2"`)
 }
 
 func TestOneLine(t *testing.T) {
@@ -241,30 +241,30 @@ func TestListSessions_about(t *testing.T) {
 		{event.SessionStatusDone, "Recap"}, {event.SessionStatusFailed, "Recap"},
 	} {
 		// The default scope: no project.
-		res, _ := relayed(t, `{"id":"r","data":[{"session":"c1","title":"A","mode":"ask","status":"`+string(c.status)+
+		res, _ := relayed(t, `{"id":"r","data":[{"session":"c1","title":"A","mode":"auto","status":"`+string(c.status)+
 			`","task":"Task","recap":"Recap","lastText":"not shown"}]}`, "list_sessions", `{}`)
-		wantText(t, string(c.status), res, false, `c1 "A" status=`+string(c.status)+" mode=ask\n  "+c.want)
+		wantText(t, string(c.status), res, false, `c1 "A" status=`+string(c.status)+" mode=auto\n  "+c.want)
 	}
 }
 
 // A list of scope all as long as Flow answers at most says that there may be more.
 func TestListSessions_cut(t *testing.T) {
-	const line = `c "A" status=idle mode=ask`
+	const line = `c "A" status=idle mode=auto`
 	const hint = "\n30 shown, the most recently active; more may exist: narrow with `query`."
 	for _, c := range []struct {
 		n          int
 		args, hint string
 	}{{30, `{"scope":"all"}`, hint}, {29, `{"scope":"all"}`, ""}, {30, `{}`, ""}} {
-		infos := strings.TrimSuffix(strings.Repeat(`{"session":"c","title":"A","mode":"ask","status":"idle"},`, c.n), ",")
+		infos := strings.TrimSuffix(strings.Repeat(`{"session":"c","title":"A","mode":"auto","status":"idle"},`, c.n), ",")
 		res, _ := relayed(t, `{"id":"r","data":[`+infos+`]}`, "list_sessions", c.args)
 		wantText(t, c.args, res, false, strings.TrimSuffix(strings.Repeat(line+"\n", c.n), "\n")+c.hint)
 	}
 }
 
 func TestGetStatus_peer(t *testing.T) {
-	res, _ := relayed(t, `{"id":"r","data":{"session":"c1","title":"T","mode":"ask","status":"done","project":"p2",`+
+	res, _ := relayed(t, `{"id":"r","data":{"session":"c1","title":"T","mode":"auto","status":"done","project":"p2",`+
 		`"task":"Fix it","recap":"Fixed\nit.","lastText":"Done.\nAll green."}}`, "get_status", `{"session":"c1"}`)
-	wantText(t, "status", res, false, `c1 "T" status=done mode=ask project="p2"`+
+	wantText(t, "status", res, false, `c1 "T" status=done mode=auto project="p2"`+
 		"\n  task: Fix it\n  recap: Fixed it.\n  Done.\n  All green.")
 }
 

@@ -72,7 +72,7 @@ describe("API client", () => {
   });
 
   it("reads the agent catalog and creates a session", async () => {
-    const catalog = { providers: [], modes: ["plan", "ask"] };
+    const catalog = { providers: [], modes: ["plan", "auto"] };
     fetchMock.mockResolvedValueOnce(respond(200, catalog));
     fetchMock.mockResolvedValueOnce(
       respond(201, { summary: { id: "s1" }, worktrees: [] }),
@@ -83,7 +83,7 @@ describe("API client", () => {
       repoIds: ["r1"],
       provider: "claude" as const,
       model: "m",
-      mode: "ask" as const,
+      mode: "auto" as const,
     };
     await expect(createSession(body)).resolves.toMatchObject({
       summary: { id: "s1" },

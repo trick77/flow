@@ -132,9 +132,9 @@ func startChild(t *testing.T, r *rig, reqID, parent string, in flowdproto.ChildC
 // message names the parent; the parent's log tells of it under child-<id>; the same request again starts none.
 func TestChildCreate(t *testing.T) {
 	r, par := childRig(t, strings.Replace(parentAuto, `"mode":"auto"`, `"mode":"accept_edits"`, 1))
-	in := flowdproto.ChildCreate{Title: "Fix the tests", Prompt: "Make the tests green", Mode: event.PermissionModeAsk}
+	in := flowdproto.ChildCreate{Title: "Fix the tests", Prompt: "Make the tests green", Mode: event.PermissionModePlan}
 	got := info(t, ask(t, r, "req-1", par, flowdproto.ControlChildCreate, in))
-	if got.Title != "Fix the tests" || got.Mode != event.PermissionModeAsk ||
+	if got.Title != "Fix the tests" || got.Mode != event.PermissionModePlan ||
 		!slices.Equal(got.Repos, []string{"trick77/toolkit"}) {
 		t.Errorf("info %+v", got)
 	}
@@ -142,7 +142,7 @@ func TestChildCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if child.ParentID == nil || *child.ParentID != par || child.ProjectID != "p1" || child.Mode != "ask" ||
+	if child.ParentID == nil || *child.ParentID != par || child.ProjectID != "p1" || child.Mode != "plan" ||
 		child.ModeCap != "accept_edits" || child.Role != "standard" || child.TitleSource != "parent" ||
 		child.ClientID != "req-1" {
 		t.Errorf("child row %+v", child)
@@ -164,7 +164,7 @@ func TestChildCreate(t *testing.T) {
 			var cs event.ChildStarted
 			_ = json.Unmarshal(e.Data, &cs)
 			if e.Cmd != "child-"+child.ID || cs.Session != child.ID || cs.Title != "Fix the tests" ||
-				cs.Mode != event.PermissionModeAsk || !slices.Equal(cs.Repos, []string{"trick77/toolkit"}) {
+				cs.Mode != event.PermissionModePlan || !slices.Equal(cs.Repos, []string{"trick77/toolkit"}) {
 				t.Errorf("child.started %+v cmd %s", cs, e.Cmd)
 			}
 			started++
@@ -554,16 +554,18 @@ func TestChild_targetNotFound(t *testing.T) {
 	}
 }
 
-// A requested mode above the caller's is lowered to it; an unknown one is refused.
+// A requested mode above the caller's is lowered to it; an unknown one (the removed ask included) is refused.
 func TestChildCreate_mode(t *testing.T) {
-	r, par := childRig(t, strings.Replace(parentAuto, `"mode":"auto"`, `"mode":"ask"`, 1))
+	r, par := childRig(t, strings.Replace(parentAuto, `"mode":"auto"`, `"mode":"accept_edits"`, 1))
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p",
 		Mode: event.PermissionModeFullAccess})
-	if child.Mode != "ask" || child.ModeCap != "ask" {
+	if child.Mode != "accept_edits" || child.ModeCap != "accept_edits" {
 		t.Errorf("mode %s cap %s", child.Mode, child.ModeCap)
 	}
-	refused(t, ask(t, r, "c2", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Mode: "yolo"}), apitypes.ErrorCodeInvalidRequest)
+	for _, mode := range []event.PermissionMode{"yolo", "ask"} {
+		refused(t, ask(t, r, "c-"+string(mode), par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t",
+			Prompt: "p", Mode: mode}), apitypes.ErrorCodeInvalidRequest)
+	}
 }
 
 // An orchestrator's started session is a standard one on the implementer's model; it may not pick provider or model.

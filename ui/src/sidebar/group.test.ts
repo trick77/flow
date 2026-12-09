@@ -44,7 +44,7 @@ function s(
     titlePending: false,
     provider: "claude",
     model: "m",
-    mode: "ask",
+    mode: "auto",
     status,
     unseen: false,
     repos: [],

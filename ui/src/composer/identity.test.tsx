@@ -36,7 +36,7 @@ const catalog: AgentCatalog = {
       defaultModel: "claude-opus-5-5",
     },
   ],
-  modes: ["plan", "ask"],
+  modes: ["plan", "auto"],
 };
 
 const profile: Profile = {

@@ -55,7 +55,7 @@ describe("Timeline of a session only looked at", () => {
         kind,
         ...(kind === "command" && { command: `run ${requestId}` }),
         ...(kind === "secret" && { input: { name: "TOKEN" } }),
-        mode: "ask",
+        mode: "auto",
         canAlwaysAllow: false,
       },
       { seq, turn: "t" },
@@ -65,7 +65,7 @@ describe("Timeline of a session only looked at", () => {
       mk("session.started", {
         provider: "claude",
         model: "m",
-        mode: "ask",
+        mode: "auto",
       } as never),
       mk("turn.started", { messageId: "m" }, { seq: 2, turn: "t" }),
       mk(
@@ -238,8 +238,8 @@ describe("Timeline", () => {
         sessionId="s1"
         folded={folded}
         working={false}
-        modes={["plan", "ask", "auto"]}
-        modeCap="ask"
+        modes={["plan", "accept_edits", "auto"]}
+        modeCap="accept_edits"
         mode="plan"
         onAnswerInComposer={onAnswerInComposer}
       />,
@@ -249,7 +249,7 @@ describe("Timeline", () => {
       screen.getByRole("button", { name: en.timeline.answerInComposer }),
     );
     expect(onAnswerInComposer).toHaveBeenCalledWith("q");
-    // Capped at ask: the only mode to continue in, no picker.
+    // Capped at accept_edits: the only mode to continue in, no picker.
     expect(row("plan:p")).toHaveTextContent("Go");
     expect(screen.queryByRole("button", { name: /^Continue in/ })).toBeNull();
   });
@@ -1285,7 +1285,7 @@ describe("Timeline while a turn runs", () => {
       tool: "mcp__flow__request_secret",
       kind: "secret" as const,
       input: { name: "NPM_TOKEN", purpose: "Publish the package" },
-      mode: "ask" as const,
+      mode: "auto" as const,
       canAlwaysAllow: false,
     };
     show(running(1, [mk("permission.requested", req, { seq: 90, turn: "t" })]));
@@ -1303,7 +1303,7 @@ describe("Timeline while a turn runs", () => {
       tool: "Bash",
       kind: "command" as const,
       command: "rm -rf build",
-      mode: "ask" as const,
+      mode: "auto" as const,
       canAlwaysAllow: true,
     };
     show(
@@ -1844,7 +1844,7 @@ describe("Timeline scroll", () => {
           tool: "Bash",
           kind: "command",
           command: "run",
-          mode: "ask",
+          mode: "auto",
           canAlwaysAllow: false,
         },
         { seq, turn: "t" },
@@ -1857,7 +1857,7 @@ describe("Timeline scroll", () => {
           tool: "mcp__flow__request_secret",
           kind: "secret",
           input: { name: "TOKEN" },
-          mode: "ask",
+          mode: "auto",
           canAlwaysAllow: false,
         },
         { seq, turn: "t" },

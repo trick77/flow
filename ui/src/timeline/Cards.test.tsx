@@ -297,7 +297,7 @@ describe("a child no longer listed", () => {
             session: "c1",
             title: "Started one",
             repos: [],
-            mode: "ask",
+            mode: "auto",
           }}
         />
         <ChildReportedCard

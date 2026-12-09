@@ -93,7 +93,7 @@ type Config struct {
 	Model string
 	// Agent is the OpenCode agent the session runs; "" means "build".
 	Agent string
-	// Mode is the permission mode in force when the host starts; "" counts as ask.
+	// Mode is the permission mode in force when the host starts; "" counts as plan (Run).
 	Mode event.PermissionMode
 	// ModeCap is the most permissive mode the session may take.
 	ModeCap event.PermissionMode

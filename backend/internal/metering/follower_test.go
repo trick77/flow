@@ -60,7 +60,7 @@ func (w *world) start(ctx context.Context, t *testing.T, meter sessions.Meter, l
 		t.Fatal(err)
 	}
 	created, err := svc.Create(ctx, apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
-		Provider: apitypes.ProviderClaude, Model: "claude-opus-5-5", Mode: apitypes.PermissionModeAsk,
+		Provider: apitypes.ProviderClaude, Model: "claude-opus-5-5", Mode: apitypes.PermissionModeAuto,
 		Message: &apitypes.MessageCreate{ClientID: "m1", Text: "Fix the flaky test"}})
 	if err != nil {
 		t.Fatal(err)

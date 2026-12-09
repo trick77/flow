@@ -350,7 +350,7 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatalf("fetch of an existing checkout: %v", err)
 	}
 	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo", Provider: event.ProviderClaude, Model: "m",
-		Mode: event.PermissionModeAsk, Limits: flowdproto.Limits{MemoryMaxBytes: 1 << 30, CPUQuotaPercent: 200}, Replay: true,
+		Mode: event.PermissionModeAuto, Limits: flowdproto.Limits{MemoryMaxBytes: 1 << 30, CPUQuotaPercent: 200}, Replay: true,
 		Worktrees: []flowdproto.WorktreeSpec{
 			{Repo: "trick77/toolkit", Branch: "flow/demo", BaseRef: "origin/master"},
 			{Repo: "trick77/ship", Branch: "flow/demo", BaseRef: "origin/master"}}}
@@ -702,7 +702,7 @@ func TestEnsureSession_adoptsOnlyItsOwnWorktrees(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	spec := func(id string) flowdproto.SessionSpec {
-		return flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: "same", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+		return flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: "same", Provider: event.ProviderClaude, Model: "m", Mode: "auto",
 			Replay: true, Worktrees: []flowdproto.WorktreeSpec{{Repo: "trick77/toolkit", Branch: "flow/same", BaseRef: "origin/master"}}}
 	}
 	if _, err := r.api.EnsureSession(ctx, spec("s1")); err != nil {
@@ -734,7 +734,7 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	spec := func(id, name string, repos ...string) flowdproto.SessionSpec {
-		sp := flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+		sp := flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "auto",
 			Replay: true}
 		for _, repo := range repos {
 			sp.Worktrees = append(sp.Worktrees, flowdproto.WorktreeSpec{Repo: repo, Branch: "flow/" + name,
@@ -825,7 +825,7 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, _ := event.New("s3", event.KindSessionStarted, time.Now(), event.SessionStarted{Provider: event.ProviderClaude,
-		Model: "m", Mode: "ask", Cwd: layout.SessionDir(testPD, "old")})
+		Model: "m", Mode: "auto", Cwd: layout.SessionDir(testPD, "old")})
 	if _, err := w.Append(e); err != nil {
 		t.Fatal(err)
 	}
@@ -848,7 +848,7 @@ func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
 	ctx := context.Background()
 	sv := New(Options{Root: r.root})
 	spec := func(id, name string, p flowdproto.Preferences) flowdproto.SessionSpec {
-		return flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+		return flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "auto",
 			Replay: true, Preferences: p}
 	}
 	kept := func(id string) *flowdproto.Preferences {
@@ -906,7 +906,7 @@ func TestEnsureSession_storesTheSentRoleAndAgents(t *testing.T) {
 	ctx := context.Background()
 	sv := New(Options{Root: r.root})
 	spec := func(agents []flowdproto.AgentSpec) flowdproto.SessionSpec {
-		return flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+		return flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "auto",
 			Replay: true, Role: "orchestrator", Agents: agents}
 	}
 	if _, err := r.api.EnsureSession(ctx, spec([]flowdproto.AgentSpec{{Name: "Explore", Model: "a"}})); err != nil {
@@ -944,7 +944,7 @@ func TestEnsureSession_unreadableSpec(t *testing.T) {
 	ctx := context.Background()
 	sv := New(Options{Root: r.root})
 	first := flowdproto.Preferences{Attribution: true, Instructions: "Commit in small steps."}
-	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "auto",
 		Replay: true, Preferences: first}
 	const warning = "session spec unreadable"
 	asides := func() []string {
@@ -1142,7 +1142,7 @@ func TestEnsureSession_clearsADeactivatingUnit(t *testing.T) {
 	if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
-	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo", Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo", Provider: event.ProviderClaude, Model: "m", Mode: "auto",
 		Replay: true, Worktrees: []flowdproto.WorktreeSpec{}}
 	unit := layout.HostUnit("s1")
 	if _, err := r.api.EnsureSession(ctx, spec); err != nil {

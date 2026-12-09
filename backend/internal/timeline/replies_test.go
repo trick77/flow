@@ -251,7 +251,7 @@ func TestReadSessionLog(t *testing.T) {
 func TestReplies_planOrchestratorDefaultsToAuto(t *testing.T) {
 	r := newRig(t)
 	s, err := r.api.Sessions.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
-		Provider: "claude", Model: apitypes.Orchestrated, Mode: "ask", Title: "o"})
+		Provider: "claude", Model: apitypes.Orchestrated, Mode: "auto", Title: "o"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,8 +272,12 @@ func TestReplies_planOrchestratorDefaultsToAuto(t *testing.T) {
 	if pr := reply(orch, "o1", `{"decision":"approved"}`); pr.Mode != event.PermissionModeAuto {
 		t.Errorf("orchestrator approval without a mode: %q", pr.Mode)
 	}
-	if pr := reply(orch, "o2", `{"decision":"approved","mode":"ask"}`); pr.Mode != event.PermissionModeAsk {
+	if pr := reply(orch, "o2", `{"decision":"approved","mode":"accept_edits"}`); pr.Mode != event.PermissionModeAcceptEdits {
 		t.Errorf("orchestrator approval with a mode: %q", pr.Mode)
+	}
+	if code, b := r.do(t, "POST", "/s/"+orch+"/plans/o2b", `{"decision":"approved","mode":"ask"}`); code !=
+		http.StatusBadRequest || !strings.Contains(string(b), "invalid_request") {
+		t.Errorf("approval with the removed mode ask: %d %s", code, b)
 	}
 	if pr := reply(orch, "o3", `{"decision":"rejected","feedback":"no"}`); pr.Mode != "" {
 		t.Errorf("orchestrator rejection: %q", pr.Mode)
@@ -297,8 +301,8 @@ func TestReplies_planOrchestratorDefaultsToAuto(t *testing.T) {
 		t.Errorf("orchestrator approval under the cap plan: %q", pr.Mode)
 	}
 	// An owner who set a more careful mode keeps it, as in a standard session.
-	mirror(sessions.Mirror{ModeCap: "full_access", Mode: "ask"})
+	mirror(sessions.Mirror{ModeCap: "full_access", Mode: "accept_edits"})
 	if pr := reply(orch, "o6", `{"decision":"approved"}`); pr.Mode != "" {
-		t.Errorf("orchestrator in ask approving without a mode: %q", pr.Mode)
+		t.Errorf("orchestrator in accept_edits approving without a mode: %q", pr.Mode)
 	}
 }

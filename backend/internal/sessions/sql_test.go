@@ -10,7 +10,7 @@ func TestSQL_GetByShortID(t *testing.T) {
 	mk := func(id, name string) {
 		t.Helper()
 		if err := st.Create(t.Context(), Session{ID: id, ProjectID: "p1", Name: name, Provider: "claude", Model: "m",
-			Mode: "ask", Branch: "flow/" + name}, nil); err != nil {
+			Mode: "auto", Branch: "flow/" + name}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

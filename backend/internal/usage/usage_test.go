@@ -50,7 +50,7 @@ func (r *rig) exec(t *testing.T, q string, args ...any) {
 func (r *rig) session(t *testing.T, id, provider, auth string) {
 	t.Helper()
 	r.exec(t, `INSERT INTO sessions (id, project_id, name, title, provider, claude_auth, model, mode, branch)
-		VALUES (?, 'p1', ?, ?, ?, ?, 'session-model', 'ask', ?)`, id, id, "Title "+id, provider, auth, "flow/"+id)
+		VALUES (?, 'p1', ?, ?, ?, ?, 'session-model', 'auto', ?)`, id, id, "Title "+id, provider, auth, "flow/"+id)
 }
 
 func (r *rig) turn(t *testing.T, x metering.Turn) {

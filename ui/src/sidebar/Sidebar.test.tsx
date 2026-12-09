@@ -38,7 +38,7 @@ const s = (over: Partial<SessionSummary>): SessionSummary => ({
   titlePending: false,
   provider: "claude",
   model: "m",
-  mode: "ask",
+  mode: "auto",
   status: "idle",
   unseen: false,
   repos: ["a"],

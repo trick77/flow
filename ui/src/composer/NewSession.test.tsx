@@ -95,7 +95,7 @@ const catalog: AgentCatalog = {
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
   ],
-  modes: ["plan", "ask", "accept_edits", "auto", "full_access"],
+  modes: ["plan", "accept_edits", "auto", "full_access"],
 };
 
 const profile: Profile = {
@@ -235,7 +235,7 @@ describe("NewSession", () => {
     return call ? JSON.parse(String(call[1]?.body)) : undefined;
   };
 
-  it("starts a session with every repository, the default model and Ask", async () => {
+  it("starts a session with every repository, the default model and Plan", async () => {
     serve();
     const props = view();
     fireEvent.change(await box(), { target: { value: "  Fix the test  " } });
@@ -620,7 +620,7 @@ describe("NewSession", () => {
 
   it("sends plan for a composition when the catalog offers no plan", async () => {
     ownerDefault = "";
-    serve({ ...composed(), modes: ["ask", "auto"] });
+    serve({ ...composed(), modes: ["accept_edits", "auto"] });
     const props = view();
     await modelButton("Opus 5.5");
     pickModel("Opus 5.5", new RegExp(claudeOnly));

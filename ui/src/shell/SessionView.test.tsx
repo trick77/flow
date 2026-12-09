@@ -412,7 +412,7 @@ describe("SessionView header", () => {
     title: "Fix flaky test",
     provider: "claude",
     model: "claude-opus",
-    mode: "ask",
+    mode: "auto",
     status: "idle",
     unseen: false,
     repos: ["loom"],

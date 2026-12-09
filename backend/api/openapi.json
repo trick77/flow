@@ -1093,7 +1093,7 @@
         "description": "The Claude credential a session uses, chosen per session (default subscription_token): the stored setup-token as CLAUDE_CODE_OAUTH_TOKEN, the CLI login in the home volume, or the stored key as ANTHROPIC_API_KEY. flowd sets only the chosen one.",
         "enum": ["subscription_token", "subscription_login", "api_key"]
       },
-      "PermissionMode": { "type": "string", "enum": ["plan", "ask", "accept_edits", "auto", "full_access"] },
+      "PermissionMode": { "type": "string", "enum": ["plan", "accept_edits", "auto", "full_access"] },
       "Effort": {
         "type": "string",
         "description": "The agent's reasoning effort, least to most: low, medium, high, xhigh, max. default: Flow passes none and the agent uses its own (per model). An absent effort reads as default.",

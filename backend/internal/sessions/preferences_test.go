@@ -62,7 +62,7 @@ func TestCommandIfRunning_stoppedSandboxBeforeSpec(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	if err := r.svc.Store.Create(ctx, Session{ID: "s1", ProjectID: "p1", Name: "one", Provider: "claude", Model: "m",
-		Mode: "ask", Status: "idle", Branch: "flow/one"}, []Worktree{{ID: "w1", SessionID: "s1", RepoID: "r1",
+		Mode: "auto", Status: "idle", Branch: "flow/one"}, []Worktree{{ID: "w1", SessionID: "s1", RepoID: "r1",
 		Branch: "flow/one", Path: "/home/flow/work/demo-p1/.sessions/one/toolkit", BaseRef: "origin/master"}}); err != nil {
 		t.Fatal(err)
 	}

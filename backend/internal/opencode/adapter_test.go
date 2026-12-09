@@ -1521,7 +1521,7 @@ func (f *fakeServe) postedBeforeConnected() bool {
 type opts struct {
 	serve     *fakeServe
 	reconnect time.Duration
-	// mode and effort are the settings the host starts with; an empty mode is ask.
+	// mode and effort are the settings the host starts with; an empty mode is auto.
 	mode   event.PermissionMode
 	effort event.Effort
 	// defaultModel leaves the model out of the create: the session runs on the server's own.
@@ -1600,7 +1600,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 	log := slog.New(slog.NewTextHandler(journal, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	mode := o.mode
 	if mode == "" {
-		mode = event.PermissionModeAsk
+		mode = event.PermissionModeAuto
 	}
 	m := model
 	if o.defaultModel {
@@ -1789,16 +1789,12 @@ var (
 	childPlanRules = []opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretRule, planDeny}
 )
 
-// askRules is what the ask mode asks for: shell and edit, the whole resource, then the flow tools' rules.
-var askRules = []opencode.Rule{
-	{Action: "shell", Resource: "*", Effect: "ask"},
-	{Action: "edit", Resource: "*", Effect: "ask"},
-	secretRule,
-	planDeny,
-}
-
-// acceptEditsRules is what accept_edits asks for: shell only, then the flow tools' rules.
-var acceptEditsRules = []opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretRule, planDeny}
+// acceptEditsRules is what accept_edits asks for: shell only, then the flow tools' rules. autoRules is auto's: the flow
+// tools' rules alone.
+var (
+	acceptEditsRules = []opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretRule, planDeny}
+	autoRules        = []opencode.Rule{secretRule, planDeny}
+)
 
 // findNotice is the first notice with the code, nil without one.
 func findNotice(t *testing.T, evs []event.Event, code string) *event.Notice {
@@ -2457,10 +2453,12 @@ func TestCreateCarriesSettings(t *testing.T) {
 	}{
 		{"plan runs the plan agent with edits denied", event.PermissionModePlan, event.EffortDefault, "plan", planRules,
 			"high"},
-		{"ask runs build and asks for shell and edit", event.PermissionModeAsk, event.EffortDefault, "build",
-			askRules, "high"},
-		{"low effort runs at low", event.PermissionModeAsk, event.EffortLow, "build", askRules, "low"},
-		{"max effort runs at max", event.PermissionModeAsk, event.EffortMax, "build", askRules, "max"},
+		{"accept_edits runs build and asks for shell", event.PermissionModeAcceptEdits, event.EffortDefault, "build",
+			acceptEditsRules, "high"},
+		{"auto runs build with the flow tools' rules alone", event.PermissionModeAuto, event.EffortDefault, "build",
+			autoRules, "high"},
+		{"low effort runs at low", event.PermissionModeAuto, event.EffortLow, "build", autoRules, "low"},
+		{"max effort runs at max", event.PermissionModeAuto, event.EffortMax, "build", autoRules, "max"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, opts{mode: tc.mode, effort: tc.effort})
@@ -2583,8 +2581,8 @@ func TestFirstEnsureAppliesSettingsOnce(t *testing.T) {
 	if got := f.agentCalls(); !slices.Equal(got, []string{"build"}) {
 		t.Errorf("agent calls %v, want one build", got)
 	}
-	if got := f.ruleLists(); len(got) != 1 || !slices.Equal(got[0], askRules) {
-		t.Errorf("rule sets %+v, want the ask rules once", got)
+	if got := f.ruleLists(); len(got) != 1 || !slices.Equal(got[0], autoRules) {
+		t.Errorf("rule sets %+v, want the auto rules once", got)
 	}
 	if got := f.modelCalls(); len(got) != 1 || got[0].ID != "deepseek-flash" {
 		t.Errorf("model calls %+v, want the session's model once", got)
@@ -3553,7 +3551,7 @@ func TestImplementer(t *testing.T) {
 	}
 	o := opts{serve: f, ownerPrompt: ownerPromptText, implementer: true, mcpCommand: flowdMCP,
 		mcpEnv: map[string]string{"BACKEND_SESSION_ID": sid}}
-	want := implementerRules(askRules[:len(askRules)-2]...)
+	want := implementerRules()
 	check := func(lives int) {
 		t.Helper()
 		var keys []string
@@ -3795,8 +3793,8 @@ func TestSettingsSetModeRefused(t *testing.T) {
 		t.Errorf("notice %+v, want accept_edits refused", n)
 	}
 	evs = r.waitSettings("s1", 2)
-	if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Mode != event.PermissionModeAsk {
-		t.Errorf("session.settings %+v, want the ask mode still in force", got)
+	if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Mode != event.PermissionModeAuto {
+		t.Errorf("session.settings %+v, want the auto mode still in force", got)
 	}
 	r.settings("s2", event.SettingsSet{Mode: event.PermissionModeAcceptEdits})
 	waitFor(t, "the second rules patch", func() bool { return len(f.ruleLists()) == 2 })
@@ -3815,9 +3813,9 @@ func TestSettingsModeCallOrder(t *testing.T) {
 		from, to event.PermissionMode
 		want     []string
 	}{
-		{"entering plan", event.PermissionModeAsk, event.PermissionModePlan, []string{"agent", "permissions"}},
-		{"leaving plan", event.PermissionModePlan, event.PermissionModeAsk, []string{"permissions", "agent"}},
-		{"outside plan", event.PermissionModeAsk, event.PermissionModeAcceptEdits, []string{"permissions"}},
+		{"entering plan", event.PermissionModeAuto, event.PermissionModePlan, []string{"agent", "permissions"}},
+		{"leaving plan", event.PermissionModePlan, event.PermissionModeAuto, []string{"permissions", "agent"}},
+		{"outside plan", event.PermissionModeAuto, event.PermissionModeAcceptEdits, []string{"permissions"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake(t)
@@ -3849,14 +3847,14 @@ func TestSettingsModeUndone(t *testing.T) {
 	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
-	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAsk})
+	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAuto})
 	evs := r.waitNotice("mode_change_failed")
-	if n := findNotice(t, evs, "mode_change_failed"); n == nil || n.Params["mode"] != "ask" {
-		t.Errorf("notice %+v, want the ask mode refused", n)
+	if n := findNotice(t, evs, "mode_change_failed"); n == nil || n.Params["mode"] != "auto" {
+		t.Errorf("notice %+v, want the auto mode refused", n)
 	}
 	// The create's rules, then the refused change's, then plan's again.
 	got := f.ruleLists()
-	if len(got) != 3 || !slices.Equal(got[0], planRules) || !slices.Equal(got[1], askRules) ||
+	if len(got) != 3 || !slices.Equal(got[0], planRules) || !slices.Equal(got[1], autoRules) ||
 		!slices.Equal(got[2], planRules) {
 		t.Errorf("rule sets %+v, want plan's, the change's and plan's again", got)
 	}
@@ -3881,7 +3879,7 @@ func TestSettingsCapRefused(t *testing.T) {
 	r := newRig(t, opts{serve: f, mode: event.PermissionModeAuto})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
-	r.settings("s1", event.SettingsSet{ModeCap: event.PermissionModeAsk})
+	r.settings("s1", event.SettingsSet{ModeCap: event.PermissionModeAcceptEdits})
 	r.waitNotice("mode_change_failed")
 	evs := r.waitSettings("s1", 2)
 	got := settingsBy(t, evs, "s1")
@@ -4330,8 +4328,8 @@ func TestPromptNotFoundThenFailedRecreate(t *testing.T) {
 	if got := f.agentCalls(); !slices.Equal(got, []string{"build", "build"}) {
 		t.Errorf("agent calls %v, want one per create", got)
 	}
-	if got := f.ruleLists(); len(got) != 2 || !slices.Equal(got[0], askRules) || !slices.Equal(got[1], askRules) {
-		t.Errorf("rule sets %+v, want the ask rules once per create", got)
+	if got := f.ruleLists(); len(got) != 2 || !slices.Equal(got[0], autoRules) || !slices.Equal(got[1], autoRules) {
+		t.Errorf("rule sets %+v, want the auto rules once per create", got)
 	}
 	if got := f.modelCalls(); len(got) != 2 || got[1].ID != "deepseek-flash" {
 		t.Errorf("model calls %+v, want the session's model once per create", got)
@@ -10267,10 +10265,9 @@ func TestSubagentModeChangeReachesIdleChild(t *testing.T) {
 	}{
 		{event.PermissionModeAcceptEdits, acceptEditsRules, nil},
 		{event.PermissionModePlan, childPlanRules, planRules},
-		{event.PermissionModeAsk, askRules, nil},
 		// A mode without rules of its own still sends the flow tools' rules, to the session and to the child (the rig's
 		// cap is auto, so full access, which sends the same list, cannot be set here).
-		{event.PermissionModeAuto, []opencode.Rule{secretRule, planDeny}, nil},
+		{event.PermissionModeAuto, autoRules, nil},
 	} {
 		session := step.session
 		if session == nil {

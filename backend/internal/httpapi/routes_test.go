@@ -210,7 +210,7 @@ func TestDecode(t *testing.T) {
 
 func TestWriteError(t *testing.T) {
 	rec := httptest.NewRecorder()
-	WriteError(rec, fmt.Errorf("wrapped: %w", apitypes.Fail(apitypes.ErrorCodeModeAboveCap, "ask > plan")))
+	WriteError(rec, fmt.Errorf("wrapped: %w", apitypes.Fail(apitypes.ErrorCodeModeAboveCap, "auto > plan")))
 	if rec.Code != http.StatusBadRequest || errorCode(t, rec) != apitypes.ErrorCodeModeAboveCap {
 		t.Errorf("wrapped API error = %d %s", rec.Code, rec.Body)
 	}

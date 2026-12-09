@@ -105,7 +105,7 @@ func TestProviderTurn_commandsInside(t *testing.T) {
 	}
 
 	f.out <- draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "perm-p1", Tool: "Bash",
-		Kind: event.PermissionKindCommand, Command: "ls", Mode: event.PermissionModeAsk})
+		Kind: event.PermissionKindCommand, Command: "ls", Mode: event.PermissionModeAuto})
 	r.waitKind(event.KindPermissionRequested, 1)
 	if s := r.h.Hello(0).Status; s != event.SessionStatusApproval {
 		t.Errorf("status %s with the request open, want approval", s)

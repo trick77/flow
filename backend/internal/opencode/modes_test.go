@@ -17,7 +17,7 @@ func TestAgentFor(t *testing.T) {
 	}{
 		{"plan runs the plan agent", event.PermissionModePlan, "", "plan"},
 		{"plan ignores the session's agent", event.PermissionModePlan, "build", "plan"},
-		{"ask runs the session's agent", event.PermissionModeAsk, "build", "build"},
+		{"auto runs the session's agent", event.PermissionModeAuto, "build", "build"},
 		{"no agent falls back to build", event.PermissionModeAcceptEdits, "", "build"},
 		{"a session agent is kept", event.PermissionModeFullAccess, "oracle", "oracle"},
 	} {
@@ -37,8 +37,7 @@ var (
 )
 
 // allModes is every mode, the empty one included.
-var allModes = []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAsk,
-	event.PermissionModeAcceptEdits, event.PermissionModeAuto, event.PermissionModeFullAccess, ""}
+var allModes = []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAcceptEdits, event.PermissionModeAuto, event.PermissionModeFullAccess, ""}
 
 func TestRulesFor(t *testing.T) {
 	t.Parallel()
@@ -48,12 +47,6 @@ func TestRulesFor(t *testing.T) {
 		want []Rule
 	}{
 		{event.PermissionModePlan, []Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretAsk, planAsk}},
-		{event.PermissionModeAsk, []Rule{
-			{Action: "shell", Resource: "*", Effect: "ask"},
-			{Action: "edit", Resource: "*", Effect: "ask"},
-			secretAsk,
-			planDeny,
-		}},
 		{event.PermissionModeAcceptEdits, slices.Clone(askRules)},
 		{event.PermissionModeAuto, []Rule{secretAsk, planDeny}},
 		{event.PermissionModeFullAccess, []Rule{secretAsk, planDeny}},

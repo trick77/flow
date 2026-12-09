@@ -126,8 +126,8 @@
     },
     "PermissionMode": {
       "type": "string",
-      "description": "Flow's modes, ordered from least to most permissive: plan, ask, accept_edits, auto, full_access.",
-      "enum": ["plan", "ask", "accept_edits", "auto", "full_access"]
+      "description": "Flow's modes, ordered from least to most permissive: plan, accept_edits, auto, full_access.",
+      "enum": ["plan", "accept_edits", "auto", "full_access"]
     },
     "Effort": {
       "type": "string",

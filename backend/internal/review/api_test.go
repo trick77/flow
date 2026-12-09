@@ -52,7 +52,7 @@ func TestGetSessionDiff(t *testing.T) {
 	sb := &sbs{api: fake}
 	svc := &sessions.Service{Store: sessions.SQL{DB: db}, Projects: ps, Sandboxes: sb, Log: slog.New(slog.DiscardHandler)}
 	s, err := svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"}, Provider: "claude",
-		Model: "m", Mode: "ask", Title: "t"})
+		Model: "m", Mode: "auto", Title: "t"})
 	if err != nil {
 		t.Fatal(err)
 	}

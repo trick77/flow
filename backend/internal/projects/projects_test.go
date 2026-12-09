@@ -195,7 +195,7 @@ func addSession(t *testing.T, s SQL, id, projectID, repoID string, archived bool
 		at = "2026-11-27T10:00:00.000Z"
 	}
 	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, name, provider, model, mode, branch,
-		archived_at) VALUES (?, ?, ?, 'claude', 'm', 'ask', 'b', ?)`, id, projectID, id, at); err != nil {
+		archived_at) VALUES (?, ?, ?, 'claude', 'm', 'auto', 'b', ?)`, id, projectID, id, at); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO session_worktrees (id, session_id, repo_id, branch, path,
@@ -1449,7 +1449,7 @@ func TestSQL_RemoveRepo_sessionMadeMeanwhile(t *testing.T) {
 	addSession(t, s, "s1", "p1", "r2", true)
 	// The trigger stands in for a session made between the count and the repository's delete.
 	if _, err := s.DB.ExecContext(t.Context(), `CREATE TRIGGER late BEFORE DELETE ON project_repos BEGIN
-		INSERT INTO sessions (id, project_id, name, provider, model, mode, branch) VALUES ('s9', 'p1', 's9', 'claude', 'm', 'ask', 'b');
+		INSERT INTO sessions (id, project_id, name, provider, model, mode, branch) VALUES ('s9', 'p1', 's9', 'claude', 'm', 'auto', 'b');
 		INSERT INTO session_worktrees (id, session_id, repo_id, branch, path, base_ref) VALUES ('s9-wt', 's9', OLD.id, 'b', '/w', 'origin/main');
 		END`); err != nil {
 		t.Fatal(err)

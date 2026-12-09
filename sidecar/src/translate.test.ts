@@ -67,7 +67,7 @@ function translator(
   return new Translator({
     cwd: CWD,
     claudeAuth: "subscription_token",
-    mode: () => opts.mode ?? "ask",
+    mode: () => opts.mode ?? "auto",
     priorCostUsd: opts.prior ?? 0,
     resumed: opts.resumed,
     priorModelUsage: opts.priorModels,
@@ -186,7 +186,7 @@ describe("contract/fixtures/mapping/claude.jsonl", () => {
             suggestions: o.suggestions as never,
           }),
         };
-        drafts = [requestDraft(req, { cwd: CWD, mode: "ask" })];
+        drafts = [requestDraft(req, { cwd: CWD, mode: "auto" })];
       } else {
         const tr = translator();
         // The fixtures are single messages: the state a stream would have
@@ -1453,7 +1453,7 @@ describe("turn results", () => {
   it("[docs only] a resume without the earlier cost reports none for its first turn", () => {
     const tr = new Translator({
       cwd: CWD,
-      mode: () => "ask",
+      mode: () => "auto",
       resumed: true,
       now: () => 0,
     });
@@ -2494,6 +2494,21 @@ describe("system messages and signals", () => {
       }).drafts,
     ).toEqual([]);
   });
+
+  it("an SDK mode Flow has no mode for (default, dontAsk) changes nothing", () => {
+    for (const permissionMode of ["default", "dontAsk"] as const) {
+      const tr = translator({ mode: "plan" });
+      expect(
+        tr.translate({
+          ...base,
+          type: "system",
+          subtype: "status",
+          status: null,
+          permissionMode,
+        }).drafts,
+      ).toEqual([]);
+    }
+  });
 });
 
 describe("permission callback", () => {
@@ -2594,7 +2609,7 @@ describe("permission callback", () => {
       },
     );
     expect(
-      valid([requestDraft(other, { cwd: CWD, mode: "ask" })])[0].data,
+      valid([requestDraft(other, { cwd: CWD, mode: "auto" })])[0].data,
     ).toMatchObject({ kind: "mcp", canAlwaysAllow: true });
   });
 
@@ -2610,7 +2625,7 @@ describe("permission callback", () => {
           suppressAlwaysAllowRule: true,
         },
       ),
-      { cwd: CWD, mode: "ask", modeCap: "accept_edits" },
+      { cwd: CWD, mode: "accept_edits", modeCap: "accept_edits" },
     );
     expect(valid([d])[0].data).toMatchObject({
       kind: "edit",
@@ -2877,7 +2892,7 @@ describe("size limits", () => {
           requestId: "r",
           tool: "X",
           kind: "other",
-          mode: "ask",
+          mode: "auto",
           canAlwaysAllow: false,
           input: many,
         },
@@ -2994,7 +3009,7 @@ describe("review findings in the translator", () => {
   it("review 9: after a resume, Task changes are not emitted until a whole list arrives", () => {
     const tr = new Translator({
       cwd: CWD,
-      mode: () => "ask",
+      mode: () => "auto",
       resumed: true,
       now: () => 0,
     });

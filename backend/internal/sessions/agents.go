@@ -77,7 +77,7 @@ func (t providerTable) implementsInSessions(se Session) bool {
 }
 
 // catalogModes are the permission modes Flow offers, least to most permissive. The contract's enum and the API keep
-// accepting ask, accept_edits and full_access; nothing offers them.
+// accepting accept_edits and full_access; nothing offers them.
 var catalogModes = []apitypes.PermissionMode{apitypes.PermissionModePlan, apitypes.PermissionModeAuto}
 
 // Keys lists the stored credentials without their values (credentials.Service).
