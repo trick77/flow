@@ -208,7 +208,7 @@ describe("UsageButton", () => {
   it("lists the sessions", async () => {
     show(json(200, mixed));
     const dialog = open();
-    expect(await screen.findByText("≥ $13.25")).toBeInTheDocument();
+    expect(await screen.findByText("$13.25")).toBeInTheDocument();
     expect(dialog.querySelector(".usage-split")).toBeNull();
     const row = (text: string) =>
       screen.getByText(text).closest<HTMLElement>(".usage-xrow")!;
@@ -259,11 +259,10 @@ describe("UsageButton", () => {
     expect(label("Check it")).toBe(en.usageRoleReviewer);
   });
 
-  it("marks a total with an unreported turn as a lower bound", async () => {
+  it("shows the total plainly with an unreported turn", async () => {
     show(json(200, { ...standard, totals: { ...totals, unreportedTurns: 1 } }));
     open();
-    const figure = await screen.findByText("≥ $12.50");
-    expect(figure).toHaveAccessibleName("at least $12.50");
+    await screen.findByText("$12.50");
     expect(
       screen.getByText(en.usageUnreported_one.replace("{{n}}", "1")),
     ).toBeInTheDocument();
@@ -272,7 +271,7 @@ describe("UsageButton", () => {
   it("takes the started sessions into the head's hint and tokens", async () => {
     show(json(200, mixed));
     open();
-    expect(await screen.findByText("≥ $13.25")).toBeInTheDocument();
+    expect(await screen.findByText("$13.25")).toBeInTheDocument();
     expect(
       screen.getByText(en.usageUnreported_one.replace("{{n}}", "1")),
     ).toBeInTheDocument();

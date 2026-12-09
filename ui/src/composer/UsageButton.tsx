@@ -296,7 +296,7 @@ function Head({
 }) {
   const { t } = useTranslation("composer");
   const duration = useFormatDuration();
-  const { total, lowerBound } = money(usage);
+  const { total } = money(usage);
   const { turns, durationMs } = usage.totals;
   const unreported = unreportedTurns(usage);
   const tokens = formatCompact(tokenTotal(allTokens(usage)));
@@ -307,14 +307,6 @@ function Head({
       <div className="usage-hero-l">{t("usageApiCost")}</div>
       {total === undefined ? (
         <div className="usage-hero-n none">{t("usageNotReported")}</div>
-      ) : lowerBound ? (
-        <div
-          className="usage-hero-n"
-          role="img"
-          aria-label={t("usageAtLeast", { amount: formatUsd(total) })}
-        >
-          {t("usageAtLeastFigure", { amount: formatUsd(total) })}
-        </div>
       ) : (
         <div className="usage-hero-n">{formatUsd(total)}</div>
       )}

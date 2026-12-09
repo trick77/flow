@@ -237,8 +237,7 @@ export const composer = {
   usageLoading: "Loading the cost…",
   usageEmpty: "No turn has ended yet.",
   usageApiCost: "API cost",
-  // A lower bound: read out, and as shown.
-  usageAtLeast: "at least {{amount}}",
+  // A lower bound, as shown in a row.
   usageAtLeastFigure: "≥ {{amount}}",
   // An amount no provider reported.
   usageNone: "–",
