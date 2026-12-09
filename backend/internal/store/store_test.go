@@ -58,7 +58,7 @@ func TestOpen_migratesOnceAndSeedsTheProfile(t *testing.T) {
 		t.Error("a second profile row was accepted")
 	}
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, name, provider, model, mode, branch)
-		VALUES ('s', 'missing', 'n', 'claude', 'm', 'ask', 'b')`); err == nil {
+		VALUES ('s', 'missing', 'n', 'claude', 'm', 'auto', 'b')`); err == nil {
 		t.Error("a session of a missing project was accepted: foreign keys are off")
 	}
 	_ = db.Close()
@@ -241,6 +241,39 @@ func TestOpen_refusesLegacySandboxRows(t *testing.T) {
 	}
 }
 
+// 0048 moves a mode and a cap of ask, written after 0018, to auto and leaves every other value alone.
+func TestMigration0048_movesAskToAuto(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0048")
+	for _, q := range []string{
+		`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`,
+		`INSERT INTO sessions (id, project_id, name, provider, model, mode, mode_cap, branch) VALUES
+			('a', 'p1', 'a', 'claude', 'm', 'ask', 'ask', 'b'),
+			('b', 'p1', 'b', 'claude', 'm', 'plan', 'ask', 'b'),
+			('c', 'p1', 'c', 'claude', 'm', 'ask', '', 'b'),
+			('d', 'p1', 'd', 'claude', 'm', 'plan', 'accept_edits', 'b')`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for id, want := range map[string][2]string{
+		"a": {"auto", "auto"}, "b": {"plan", "auto"}, "c": {"auto", ""}, "d": {"plan", "accept_edits"},
+	} {
+		var mode, modeCap string
+		if err := db.QueryRowContext(t.Context(), `SELECT mode, mode_cap FROM sessions WHERE id = ?`, id).
+			Scan(&mode, &modeCap); err != nil || mode != want[0] || modeCap != want[1] {
+			t.Errorf("session %s: mode %q, cap %q, %v; want %v", id, mode, modeCap, err, want)
+		}
+	}
+}
+
 // 0038 gives every orchestrator the one composition there was; a standard session has none, and nobody works in
 // another session's worktrees.
 func TestMigration0038_backfillsComposition(t *testing.T) {
@@ -353,7 +386,7 @@ func TestMigration0044_dropsPayerColumns(t *testing.T) {
 	for _, q := range []string{
 		`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`,
 		`INSERT INTO sessions (id, project_id, name, provider, model, mode, branch)
-			VALUES ('s1', 'p1', 'demo', 'claude', 'm', 'ask', 'b')`,
+			VALUES ('s1', 'p1', 'demo', 'claude', 'm', 'auto', 'b')`,
 		`INSERT INTO metering_turns (id, session_id, project_id, seq, provider, credential_mode, started_at, ended_at,
 			duration_ms, outcome, input_tokens, cost_usd, api_equivalent_usd) VALUES
 			('t1', 's1', 'p1', 1, 'claude', 'subscription_token', '2026-12-01T10:00:00Z', '2026-12-01T10:01:00Z',
