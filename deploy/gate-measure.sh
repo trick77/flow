@@ -91,6 +91,7 @@ clone() { # clone <src> <dst>: shared clone at the source's origin/master, fetch
 }
 
 start_run() { # start_run <unit> <dir> <res>: make check as a unit; its exit status and seconds land in <res>
+  # shellcheck disable=SC2016 # the unit's sh expands these, not this shell
   sx systemd-run --unit="$1" --uid=65532 --gid=65532 --collect --service-type=exec --quiet \
     -p Restart=no -p MemorySwapMax=0 -p OOMPolicy=continue -p WorkingDirectory="$2" "${LIM[@]}" "${ENV[@]}" \
     -- sh -c 'a=$(date +%s); make check >"$1.log" 2>&1; rc=$?; echo "$rc $(( $(date +%s) - a ))" >"$1.tmp" && mv "$1.tmp" "$1"; exit $rc' sh "$3"
