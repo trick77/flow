@@ -79,12 +79,14 @@ func Env(base []string, auth event.ClaudeAuth) (env []string, ok bool) {
 			set[k] = v
 		}
 	}
-	// Flow's own locations: the agents' home-volume state and gh's token file, whatever the unit says.
+	// Flow's own locations: the agents' home-volume state and gh's token file, whatever the unit says; GOFLAGS too, so
+	// no unit value drops the SQLite exception (layout.GoFlags).
 	for k, v := range map[string]string{
 		"CLAUDE_CONFIG_DIR": layout.ClaudeConfig,
 		"XDG_CONFIG_HOME":   layout.XDGConfig,
 		"XDG_DATA_HOME":     layout.XDGData,
 		"GH_CONFIG_DIR":     layout.GHConfigDir,
+		"GOFLAGS":           layout.GoFlags,
 	} {
 		set[k] = v
 	}

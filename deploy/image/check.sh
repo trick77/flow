@@ -119,6 +119,8 @@ have="$(go env GOMODCACHE)"
 is go-modcache "$have" "$have" [ "$have" = /srv/flow-home/cache/go-mod ]
 have="$(go env GOCACHE)"
 is go-cache "$have" "$have" [ "$have" = /srv/flow-home/cache/go-build ]
+have="$(go env GOFLAGS)"
+is go-flags "$have" "$have" [ "$have" = -gcflags=github.com/ncruces/go-sqlite3-wasm/...=-race=false ]
 have="$(npm config get cache)"
 is npm-cache "$have" "$have" [ "$have" = /srv/flow-home/cache/npm ]
 # Every home-volume directory layout names (CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME, XDG_DATA_HOME, the config

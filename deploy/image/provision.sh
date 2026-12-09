@@ -22,6 +22,8 @@ GO_MOD_CACHE=$HOME_VOLUME/cache/go-mod
 NPM_CACHE=$HOME_VOLUME/cache/npm
 GO_BUILD_CACHE=$HOME_VOLUME/cache/go-build
 LINT_CACHE=$HOME_VOLUME/cache/golangci-lint
+# layout.GoFlags: SQLite's generated Go out of -race (why: there).
+GO_FLAGS=-gcflags=github.com/ncruces/go-sqlite3-wasm/...=-race=false
 # layout.PlaywrightDir: browsers live in the image, the home volume is not there at build time.
 BROWSERS=/opt/ms-playwright
 
@@ -286,7 +288,7 @@ install -d -m 0755 /etc/systemd/system.conf.d
 # and npm read in any process of that user (units without these variables included), and for its shells;
 # golangci-lint has no such file, its cache comes from the shells and claude.Env.
 install -d -o "$AGENT" -g "$AGENT" -m 0755 "$HOME_DIR/.config" "$HOME_DIR/.config/go"
-printf 'GOMODCACHE=%s\nGOCACHE=%s\n' "$GO_MOD_CACHE" "$GO_BUILD_CACHE" >"$HOME_DIR/.config/go/env"
+printf 'GOMODCACHE=%s\nGOCACHE=%s\nGOFLAGS=%s\n' "$GO_MOD_CACHE" "$GO_BUILD_CACHE" "$GO_FLAGS" >"$HOME_DIR/.config/go/env"
 printf 'cache=%s\n' "$NPM_CACHE" >"$HOME_DIR/.npmrc"
 chown "$AGENT:$AGENT" "$HOME_DIR/.config/go/env" "$HOME_DIR/.npmrc"
 # The agent's Docker daemon (XDG_RUNTIME_DIR, DOCKER_HOST) likewise only for the agent's shells: not in
@@ -299,7 +301,7 @@ set -a
 . /etc/environment
 set +a
 if [ "\$(id -u)" = $AGENT_UID ]; then
-	export GOMODCACHE=$GO_MOD_CACHE GOCACHE=$GO_BUILD_CACHE GOLANGCI_LINT_CACHE=$LINT_CACHE npm_config_cache=$NPM_CACHE
+	export GOMODCACHE=$GO_MOD_CACHE GOCACHE=$GO_BUILD_CACHE GOFLAGS=$GO_FLAGS GOLANGCI_LINT_CACHE=$LINT_CACHE npm_config_cache=$NPM_CACHE
 	export XDG_RUNTIME_DIR=/run/user/$AGENT_UID DOCKER_HOST=unix:///run/user/$AGENT_UID/docker.sock
 fi
 EOF

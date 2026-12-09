@@ -478,7 +478,8 @@ func openCodeArgv() []string {
 
 // openCodeProps are the systemd properties of that unit: the key files, Flow's OpenCode config (OpenCodeConfig), the
 // home volume's config and data directories (the owner's OpenCode config, logins and caches), the locations of gh, go
-// and npm a Claude session's environment names (claude.Env), so those tools behave alike under both agents, the home
+// and npm a Claude session's environment names (claude.Env) and its GOFLAGS, so those tools behave alike under both
+// agents, the home
 // directory to run in, and the agent's rootless Docker daemon when the image runs one (agentDockerEnv).
 // The key file is optional (a leading -): systemd reads the EnvironmentFiles again on every automatic restart, and
 // flowd removes the key file as soon as the last key is gone, while a stop can still be held back for a running turn:
@@ -498,6 +499,7 @@ func (s *Supervisor) openCodeProps() []string {
 		"Environment=GH_CONFIG_DIR=" + layout.GHConfigDir,
 		"Environment=GOMODCACHE=" + layout.GoModCache,
 		"Environment=GOCACHE=" + layout.GoBuildCache,
+		"Environment=GOFLAGS=" + layout.GoFlags,
 		"Environment=GOLANGCI_LINT_CACHE=" + layout.LintCache,
 		"Environment=npm_config_cache=" + layout.NPMCache,
 		"WorkingDirectory=" + layout.Home,
