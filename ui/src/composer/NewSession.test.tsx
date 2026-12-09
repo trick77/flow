@@ -1028,13 +1028,17 @@ describe("NewSession", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       en.errors.internal,
     );
-    expect(screen.getByText(en.composer.startLostChecking)).toHaveAttribute(
-      "role",
-      "status",
+    // The notice can render before the form takes the failure in.
+    await waitFor(() =>
+      expect(screen.getByText(en.composer.startLostChecking)).toHaveAttribute(
+        "role",
+        "status",
+      ),
     );
     expect(onAnswerLost).toHaveBeenCalledTimes(1);
     // The text is back in the field for the retry.
-    expect(await box()).toHaveValue("Go");
+    const input = await box();
+    await waitFor(() => expect(input).toHaveValue("Go"));
     // No retry while the list is being reloaded.
     expect(startButton()).toBeDisabled();
     act(() => settle());
@@ -1156,9 +1160,13 @@ describe("NewSession", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       en.errors.too_many_sessions,
     );
-    expect(await box()).toHaveValue("Go");
+    // The notice can render before the form takes the refusal in.
+    const input = await box();
+    await waitFor(() => {
+      expect(input).toHaveValue("Go");
+      expect(startButton()).toBeEnabled();
+    });
     expect(props.onCreated).not.toHaveBeenCalled();
-    expect(startButton()).toBeEnabled();
   });
 
   // holdCreate holds the start's answer until answer() is called with it.
@@ -1245,12 +1253,15 @@ describe("NewSession", () => {
 
     await answer(json(429, { code: "too_many_sessions" }));
     await screen.findByRole("alert");
-    expect(document.querySelector(".new-start")).not.toBeNull();
-    expect(document.querySelector(".dock")).toBeNull();
-    const back = document.querySelector(".new-start__comp textarea");
-    expect(back).toBe(input);
-    expect(back).toHaveValue("Go on");
-    expect(back).not.toHaveAttribute("readonly");
+    // The notice can render before the form takes the refusal in.
+    await waitFor(() => {
+      expect(document.querySelector(".new-start")).not.toBeNull();
+      expect(document.querySelector(".dock")).toBeNull();
+      const back = document.querySelector(".new-start__comp textarea");
+      expect(back).toBe(input);
+      expect(back).toHaveValue("Go on");
+      expect(back).not.toHaveAttribute("readonly");
+    });
   });
 
   it("drops the first message on a refusal and keeps the text", async () => {
@@ -1267,11 +1278,15 @@ describe("NewSession", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       en.errors.too_many_sessions,
     );
-    expect(screen.queryByText("Go on", { selector: ".bubble" })).toBeNull();
-    expect(screen.queryByText(en.composer.startingSession)).toBeNull();
-    expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
-    expect(await box()).toHaveValue("Go on");
-    expect(await box()).not.toHaveAttribute("readonly");
+    // The notice can render before the form takes the refusal in.
+    const input = await box();
+    await waitFor(() => {
+      expect(screen.queryByText("Go on", { selector: ".bubble" })).toBeNull();
+      expect(screen.queryByText(en.composer.startingSession)).toBeNull();
+      expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
+      expect(input).toHaveValue("Go on");
+      expect(input).not.toHaveAttribute("readonly");
+    });
     expect(props.onCreated).not.toHaveBeenCalled();
   });
 
@@ -2061,7 +2076,10 @@ describe("NewSession", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       en.errors.conflict,
     );
-    expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
+    // The notice can render before the form takes the refusal in.
+    await waitFor(() =>
+      expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument(),
+    );
     // The refusal was told in a notice; the form keeps no line for it.
     expect(screen.getByRole("alert").closest(".notify-stack")).not.toBeNull();
     // A later "+" applies, and another project's draft leaves the refusal
@@ -2341,11 +2359,14 @@ describe("NewSession", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(
         en.errors.too_many_sessions,
       );
-      expect(input).toHaveValue("Look");
-      expect(thumbs()).toEqual(["a.png", "b.png"]);
+      // The notice can render before the form takes the refusal in.
+      await waitFor(() => {
+        expect(input).toHaveValue("Look");
+        expect(thumbs()).toEqual(["a.png", "b.png"]);
+        expect(screen.getByRole("button", { name: c.actions })).toBeEnabled();
+      });
       expect(revoke).not.toHaveBeenCalled();
       expect(props.onCreated).not.toHaveBeenCalled();
-      expect(screen.getByRole("button", { name: c.actions })).toBeEnabled();
     });
   });
 });

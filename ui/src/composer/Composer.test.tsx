@@ -172,6 +172,8 @@ describe("Composer", () => {
     fireEvent.change(box, { target: { value: "Fix it" } });
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    // The box unlocks after the notice is up; an Enter before is dropped.
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(box).toHaveValue(""));
     expect(ids()).toEqual([ids()[0], ids()[0]]);
@@ -200,7 +202,8 @@ describe("Composer", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       en.errors.session_archived,
     );
-    expect(box).toHaveValue(" hello ");
+    // The notice renders in its own pass, possibly before the text is back.
+    await waitFor(() => expect(box).toHaveValue(" hello "));
     // Back in its own box: the parent keeps nothing for it.
     await expect(
       (onSend.mock.calls[0] as unknown[])[1] as Promise<unknown>,
@@ -210,6 +213,8 @@ describe("Composer", () => {
       returned: true,
     });
 
+    // The send button is enabled again only once the box unlocks.
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
     fireEvent.click(screen.getByRole("button", { name: en.composer.send }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     const ids = fetchMock.mock.calls.map(
@@ -745,6 +750,9 @@ describe("Composer", () => {
       en.errors.request_not_pending,
     );
     expect(box).toHaveValue(" Key on the tree ");
+    // The notice goes up a step before the box unlocks: an Enter into the
+    // locked box is dropped.
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(box).toHaveValue(""));
     expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
@@ -924,6 +932,7 @@ describe("Composer bash mode", () => {
       en.errors.session_archived,
     );
     expect(bashBox()).toHaveValue("ls -la");
+    await waitFor(() => expect(bashBox()).not.toHaveAttribute("readonly"));
     fireEvent.keyDown(bashBox(), { key: "Enter" });
     expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
       clientId: "0193a8f2-0000-7000-8000-000000000009",
@@ -1088,6 +1097,7 @@ describe("Composer bash mode", () => {
     });
     fireEvent.keyDown(bashBox(), { key: "Enter" });
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    await waitFor(() => expect(bashBox()).not.toHaveAttribute("readonly"));
     // The same text, now as a message.
     fireEvent.keyDown(bashBox(), { key: "Escape" });
     const box = screen.getByLabelText(c.placeholder);
@@ -1449,6 +1459,7 @@ describe("Composer attachments", () => {
     expect(box).toHaveValue("Look");
     expect(thumbs()).toEqual(["a.png"]);
 
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(box).toHaveValue(""));
     const calls = fetchMock.mock.calls;
@@ -1625,6 +1636,7 @@ describe("Composer attachments", () => {
     fireEvent.change(box, { target: { value: "Look" } });
     fireEvent.keyDown(box, { key: "Enter" });
     await screen.findByRole("alert");
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
 
     // Edited: another message, with ids of its own.
     fireEvent.change(box, { target: { value: "Look here" } });
