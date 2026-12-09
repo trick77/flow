@@ -371,6 +371,11 @@ func TestPlanReply_namesAMode(t *testing.T) {
 		"a cap of plan":           {event.PermissionModePlan, event.PermissionModePlan, nil, event.PermissionModePlan},
 		"entered plan from accept_edits": {event.PermissionModeAuto, "", []event.Event{
 			settings(event.PermissionModeAcceptEdits), settings(event.PermissionModePlan)}, event.PermissionModeAcceptEdits},
+		// The restarted host's spec is the row, by then plan: the mode before plan comes from the log alone.
+		"restarted in plan": {event.PermissionModePlan, "", []event.Event{
+			ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m",
+				Mode: event.PermissionModeFullAccess, Cwd: "/"}),
+			settings(event.PermissionModePlan)}, event.PermissionModeFullAccess},
 		"no longer in plan": {event.PermissionModeFullAccess, "", []event.Event{settings(event.PermissionModePlan),
 			settings(event.PermissionModeAcceptEdits)}, event.PermissionModeAcceptEdits},
 	} {
