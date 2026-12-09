@@ -163,6 +163,10 @@ export const Item = memo(function Item({
 // At the bottom, give or take rounding (fractional pixels, zoom).
 const BOTTOM_PX = 4;
 
+// The .tl top padding (index.css): the first row stays clear of the timeline's
+// 32px top fade; a waiting card starts below it, not under it.
+const CARD_TOP_PX = 40;
+
 const OPENS =
   '.fold-btn[aria-expanded="false"], .files-toggle[aria-expanded="false"]';
 
@@ -170,23 +174,54 @@ function atBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX;
 }
 
+// quoted: a value as a quoted CSS attribute selector string.
+function quoted(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+// cardAt: the card of the item with this key inside the timeline content.
+function cardAt(
+  content: HTMLElement | null,
+  key: string,
+): HTMLElement | undefined {
+  return (
+    content?.querySelector<HTMLElement>(`[data-testid=${quoted(key)}]`) ??
+    undefined
+  );
+}
+
+// A waiting card the follow logic targets: the session's own item (id is its
+// key) or an after-slot group (id is after:<data-waits>).
+interface WaitingEntry {
+  id: string;
+  el?: HTMLElement;
+}
+
 // Keys that scroll the view up.
 const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
+// Keys that scroll the view at all.
+const SCROLL_KEYS = new Set([...UP_KEYS, "ArrowDown", "PageDown", "End", " "]);
 
-// nestedScrollsUp: an element between target and the scroller can still
-// scroll up itself, so the input moves it and not the timeline.
-function nestedScrollsUp(
+// nestedScrolls: an element between target and the scroller can still scroll
+// in this direction itself, so the input moves it and not the timeline.
+function nestedScrolls(
   target: EventTarget | null,
   scroller: HTMLElement,
+  up: boolean,
 ): boolean {
   for (
     let el = target instanceof Element ? target : null;
     el && el !== scroller;
     el = el.parentElement
   ) {
-    if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight) {
+    if (el.scrollHeight > el.clientHeight) {
       const y = getComputedStyle(el).overflowY;
-      if (y === "auto" || y === "scroll" || y === "overlay") return true;
+      if (y !== "auto" && y !== "scroll" && y !== "overlay") continue;
+      if (
+        up ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight
+      ) {
+        return true;
+      }
     }
   }
   return false;
@@ -262,11 +297,27 @@ function useReveal(folded: Folded): boolean {
 // clicked. The composer lives inside the scroller: a click in it opens
 // nothing in the flow, its growth (more lines, a queue) keeps a following
 // view at the bottom. A wheel or drag over it still scrolls the timeline.
-function useFollow(hasDock: boolean) {
+// A waiting card puts its own start at the view's top instead (rest): taller
+// than the view, it would show only its end. That hold lasts until the card
+// is answered (then the next waiting card's start) or the owner scrolls; until
+// then size changes keep the start on top.
+function useFollow(
+  hasDock: boolean,
+  waiting: { current: WaitingEntry | undefined },
+  evaluate: { current: (reveal: boolean) => void },
+) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const dock = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  // The view rests at a card's start: a following view would pull it down.
+  const held = useRef(false);
+  // Which card holds the view.
+  const heldCardRef = useRef<WaitingEntry | undefined>(undefined);
+  // The owner has not scrolled since that rest: sizes may re-align the card.
+  const untouched = useRef(false);
+  // A rest asked for while the view had no layout (hidden under a page).
+  const pending = useRef(false);
   const lastTop = useRef(0);
 
   const follow = useCallback(() => {
@@ -278,8 +329,56 @@ function useFollow(hasDock: boolean) {
   // pin follows again from the bottom, whatever input came before.
   const pin = useCallback(() => {
     stick.current = true;
+    held.current = false;
+    heldCardRef.current = undefined;
+    pending.current = false;
     follow();
   }, [follow]);
+  // rest puts a card's start at the view's top, but never below the end: a
+  // card that fits leaves the view at the bottom and keeps following.
+  const rest = useCallback((el: HTMLElement, entry: WaitingEntry) => {
+    const sc = scroller.current;
+    if (!sc) return;
+    // No layout (hidden under a page): rest once the view shows again.
+    if (sc.clientHeight === 0) {
+      pending.current = true;
+      return;
+    }
+    const top =
+      el.getBoundingClientRect().top -
+      sc.getBoundingClientRect().top +
+      sc.scrollTop;
+    const end = sc.scrollHeight - sc.clientHeight;
+    const target = Math.min(Math.max(0, top - CARD_TOP_PX), end);
+    sc.scrollTop = target;
+    lastTop.current = sc.scrollTop;
+    pending.current = false;
+    untouched.current = true;
+    if (end - target > BOTTOM_PX) {
+      stick.current = false;
+      held.current = true;
+      heldCardRef.current = entry;
+    } else {
+      stick.current = true;
+      held.current = false;
+      heldCardRef.current = undefined;
+    }
+  }, []);
+  // restore applies a rest asked for without layout once there is one: the
+  // first waiting card's start (or the end when no card waits).
+  const restore = useCallback(() => {
+    if (!pending.current) return;
+    pending.current = false;
+    const entry = waiting.current;
+    if (entry?.el !== undefined) {
+      rest(entry.el, entry);
+      return;
+    }
+    pin();
+  }, [pin, rest, waiting]);
+  const following = useCallback(() => stick.current, []);
+  const heldCard = useCallback(() => heldCardRef.current, []);
+  const untouchedSinceRest = useCallback(() => untouched.current, []);
 
   // Every render: new events, live text.
   useLayoutEffect(follow);
@@ -294,18 +393,34 @@ function useFollow(hasDock: boolean) {
       el.querySelector('[data-rolling="down"]') !== null;
     const ro = new ResizeObserver(() => {
       const sc = scroller.current;
-      if (sc && atBottom(sc) && !rollingDown()) stick.current = true;
+      if (!sc) return;
+      // Hidden under a page: no sizes to measure. The show sees them again.
+      if (sc.clientHeight === 0) return;
+      if (pending.current) restore();
+      // Waiting groups in the after slot change without a render; a held,
+      // untouched card re-aligns here too.
+      evaluate.current(false);
+      if (atBottom(sc) && !rollingDown()) {
+        stick.current = true;
+        held.current = false;
+        heldCardRef.current = undefined;
+      }
       follow();
     });
     ro.observe(el);
     if (hasDock && dock.current) ro.observe(dock.current);
     return () => ro.disconnect();
-  }, [follow, hasDock]);
+  }, [follow, hasDock, restore, evaluate]);
 
   const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    if (atBottom(el)) stick.current = true;
-    else if (el.scrollTop < lastTop.current) stick.current = false;
+    if (atBottom(el)) {
+      stick.current = true;
+      held.current = false;
+      heldCardRef.current = undefined;
+    } else if (el.scrollTop < lastTop.current) {
+      stick.current = false;
+    }
     lastTop.current = el.scrollTop;
   }, []);
 
@@ -313,7 +428,12 @@ function useFollow(hasDock: boolean) {
     const target = e.target as Element;
     if (dock.current?.contains(target)) return;
     // Toggles that open content in the flow; a picker's popover does not.
-    if (target.closest(OPENS)) stick.current = false;
+    if (target.closest(OPENS)) {
+      stick.current = false;
+      held.current = false;
+      heldCardRef.current = undefined;
+      untouched.current = false;
+    }
   }, []);
 
   // leave stops following for input that scrolls up, when there is room up
@@ -321,15 +441,26 @@ function useFollow(hasDock: boolean) {
   const leave = useCallback((target?: EventTarget | null) => {
     const el = scroller.current;
     if (!el || el.scrollTop <= 0) return;
-    if (target !== undefined && nestedScrollsUp(target, el)) return;
+    if (target !== undefined && nestedScrolls(target, el, true)) return;
     stick.current = false;
+    held.current = false;
+    heldCardRef.current = undefined;
+  }, []);
+  // touch: the owner's own scroll input, either way; a rest no longer realigns.
+  const touch = useCallback(() => {
+    untouched.current = false;
   }, []);
   const touchY = useRef<number | undefined>(undefined);
   const onWheel = useCallback(
     (e: WheelEvent<HTMLDivElement>) => {
-      if (e.deltaY < 0) leave(e.target);
+      const el = scroller.current;
+      if (!el) return;
+      const up = e.deltaY < 0;
+      if (nestedScrolls(e.target, el, up)) return;
+      touch();
+      if (up) leave();
     },
-    [leave],
+    [leave, touch],
   );
   const onTouchStart = useCallback((e: TouchEvent<HTMLDivElement>) => {
     touchY.current = e.touches[0]?.clientY;
@@ -337,43 +468,65 @@ function useFollow(hasDock: boolean) {
   const onTouchMove = useCallback(
     (e: TouchEvent<HTMLDivElement>) => {
       const y = e.touches[0]?.clientY;
-      // A finger moving down drags the content down: the view goes up.
-      if (
-        y !== undefined &&
-        touchY.current !== undefined &&
-        y > touchY.current
-      ) {
-        leave(e.target);
+      if (y !== undefined && touchY.current !== undefined) {
+        // A finger moving down drags the content down: the view goes up.
+        const up = y > touchY.current;
+        const el = scroller.current;
+        if (el && !nestedScrolls(e.target, el, up)) {
+          touch();
+          if (up) leave();
+        }
       }
       touchY.current = y;
     },
-    [leave],
+    [leave, touch],
   );
   const onKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
       if (editable(e.target)) return;
+      if (!SCROLL_KEYS.has(e.key)) return;
+      touch();
       if (UP_KEYS.has(e.key) || (e.key === " " && e.shiftKey)) leave();
     },
-    [leave],
+    [leave, touch],
   );
   // A press on the scroller itself, not its content or the composer: its
   // scrollbar. A release at the bottom (a drag back down, a click that moved nothing)
-  // follows again; it can come anywhere, so the window hears it. A cancelled
-  // press ends the same way.
+  // follows again; it can come anywhere, so the window hears it. A press that
+  // moved nothing puts the hold back as it was. A cancelled press ends the same.
   const onPointerDown = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
       if (e.target !== e.currentTarget) return;
+      const el = scroller.current;
+      const top = el?.scrollTop ?? 0;
+      const wasStick = stick.current;
+      const wasHeld = held.current;
+      const wasHeldCard = heldCardRef.current;
+      const wasUntouched = untouched.current;
+      touch();
       leave();
       const up = () => {
         window.removeEventListener("pointerup", up);
         window.removeEventListener("pointercancel", up);
-        const el = scroller.current;
-        if (el && atBottom(el)) stick.current = true;
+        const sc = scroller.current;
+        if (!sc) return;
+        if (sc.scrollTop === top) {
+          stick.current = wasStick;
+          held.current = wasHeld;
+          heldCardRef.current = wasHeldCard;
+          untouched.current = wasUntouched;
+          return;
+        }
+        if (atBottom(sc)) {
+          stick.current = true;
+          held.current = false;
+          heldCardRef.current = undefined;
+        }
       };
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", up);
     },
-    [leave],
+    [leave, touch],
   );
 
   return {
@@ -381,6 +534,10 @@ function useFollow(hasDock: boolean) {
     content,
     dock,
     pin,
+    rest,
+    following,
+    heldCard,
+    untouchedSinceRest,
     handlers: {
       onScroll,
       onClickCapture,
@@ -443,26 +600,142 @@ export function Timeline({
   sandboxWarm?: boolean;
   // Only looked at: no request that waits, no stop of a task or command.
   readOnly?: boolean;
-  // Shown after the last item, followed like one.
+  // Shown after the last item, followed like one. An element in it marked
+  // data-waits is a waiting card (the value identifies it): the view rests at
+  // its start by the same rules as the session's own waiting cards.
   after?: ReactNode;
   // The composer, pinned to the scroller's bottom: the scrollbar runs the
   // full height behind it.
   dock?: ReactNode;
 } & CardContext) {
   const { t } = useTranslation("timeline");
+  const waitingRef = useRef<WaitingEntry | undefined>(undefined);
+  const evaluateRef = useRef<(reveal: boolean) => void>(() => {});
   const {
     scroller,
     content,
     dock: dockRef,
     pin,
+    rest,
+    following,
+    heldCard,
+    untouchedSinceRest,
     handlers,
-  } = useFollow(dock != null);
+  } = useFollow(dock != null, waitingRef, evaluateRef);
   const shown = useReveal(folded);
-  // Input on the blank pane while hidden (a wheel, a key) must not leave the
-  // view mid-log: it appears at the bottom.
+  const items = readOnly
+    ? folded.items.filter((item) => !waits(item))
+    : folded.items;
+  // The first request of the turn that waits now: its card opens at the view's
+  // top; a second card arriving moves nothing while the first holds. A request
+  // from a turn that went on (an undecided permission) is no wait of ours.
+  const ownerWaits =
+    folded.status === "approval" ||
+    folded.status === "question" ||
+    folded.status === "plan";
+  const waitingKeys: string[] = [];
+  if (ownerWaits) {
+    // A user message or a turn the agent began opens the current turn; only
+    // the requests after it wait now.
+    let from = 0;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type === "user" || (item.type === "fold" && item.selfStarted)) {
+        from = i + 1;
+      }
+    }
+    for (let i = from; i < items.length; i++) {
+      if (waits(items[i])) waitingKeys.push(items[i].key);
+    }
+  }
+  const waitingSig = waitingKeys.join("\n");
+  const waitingSigBefore = useRef("");
+  const waitingFirstBefore = useRef<string | undefined>(undefined);
+  // evaluateWaiting applies the waiting-card rules to the session's own items
+  // and the after-slot groups, which change without a render of this
+  // component. Both the layout effect below and the ResizeObserver call it.
+  const evaluateWaiting = useCallback(
+    (reveal: boolean) => {
+      if (!shown) return;
+      const box = content.current;
+      const own = waitingSig === "" ? [] : waitingSig.split("\n");
+      const groups = box
+        ? [...box.querySelectorAll<HTMLElement>("[data-waits]")]
+        : [];
+      const entries: WaitingEntry[] = [
+        ...own.map((key) => ({ id: key, el: cardAt(box, key) })),
+        ...groups.map((el) => ({
+          id: `after:${el.dataset.waits ?? ""}`,
+          el,
+        })),
+      ];
+      const first = entries[0];
+      waitingRef.current = first;
+      const sig = entries.map((entry) => entry.id).join("\n");
+      const before = waitingSigBefore.current;
+      const firstBefore = waitingFirstBefore.current;
+      waitingSigBefore.current = sig;
+      waitingFirstBefore.current = first?.id;
+      if (reveal) {
+        if (first?.el !== undefined) rest(first.el, first);
+        else pin();
+        return;
+      }
+      // The held card still waits: keep the view, re-align an untouched one.
+      const held = heldCard();
+      if (held !== undefined) {
+        const current = entries.find((entry) => entry.id === held.id);
+        if (current !== undefined) {
+          if (
+            untouchedSinceRest() &&
+            scroller.current?.clientHeight !== 0 &&
+            current.el !== undefined
+          ) {
+            rest(current.el, current);
+          }
+          return;
+        }
+        // The held card was answered: the next card, or the end.
+        if (first?.el !== undefined) rest(first.el, first);
+        else if (first === undefined) pin();
+        return;
+      }
+      // Following: a new first card rests; a later one only for an untouched
+      // view (a second may now not fit), never after the owner touched it.
+      if (following() && first?.el !== undefined && sig !== before) {
+        const beforeIds = before === "" ? [] : before.split("\n");
+        const isNew = first.id !== firstBefore;
+        const added = entries.some((entry) => !beforeIds.includes(entry.id));
+        if (isNew || (added && untouchedSinceRest())) rest(first.el, first);
+      }
+    },
+    [
+      shown,
+      waitingSig,
+      content,
+      scroller,
+      waitingRef,
+      rest,
+      pin,
+      following,
+      heldCard,
+      untouchedSinceRest,
+    ],
+  );
+  const shownBefore = useRef(false);
   useLayoutEffect(() => {
-    if (shown) pin();
-  }, [shown, pin]);
+    evaluateRef.current = evaluateWaiting;
+  }, [evaluateWaiting]);
+  // A waiting card opens at the top, so a card taller than the view shows its
+  // start; without one the view appears at the bottom, whatever input came
+  // while hidden. A card that arrives while the view follows rests the first
+  // card again; a card that holds keeps the view where it is until it is
+  // answered. An owner who scrolled up stays.
+  useLayoutEffect(() => {
+    const reveal = !shownBefore.current;
+    shownBefore.current = shown;
+    evaluateWaiting(reveal);
+  }, [shown, evaluateWaiting]);
   // The running turn's latest group, when it is the last item: its line is
   // the working indicator, with the clock and the step or "Thinking…".
   // Anything below it (the agent's text, a card) hands that to the
@@ -518,10 +791,6 @@ export function Timeline({
       turnOpen ?? folded.turnOpen,
       turnOpen === undefined ? folded.turnOrigin : turnOrigin,
     );
-  const items = readOnly
-    ? folded.items.filter((item) => !waits(item))
-    : folded.items;
-
   return (
     <div
       className={shown ? "timeline" : "timeline timeline-pending"}

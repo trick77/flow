@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { useState, type ReactNode } from "react";
+
 import {
   act,
   cleanup,
@@ -1544,6 +1546,26 @@ describe("Timeline scroll", () => {
     expect(el.scrollTop).toBe(2100);
   });
 
+  it("follows again when the content shrinks the view onto the end", () => {
+    const { container, rerender } = show(running(2), true);
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2000 };
+    layout(el, height);
+    rerender(<Timeline sessionId="s1" folded={running(3)} working />);
+    expect(el.scrollTop).toBe(1500);
+    fireEvent.wheel(el, { deltaY: -120 });
+    scrollTo(el, 1200);
+    // The content shrinks; the browser clamps to the new end and fires a
+    // scroll, which counts as reaching the bottom.
+    height.scroll = 1500;
+    el.scrollTop = 1200;
+    fireEvent.scroll(el);
+    expect(el.scrollTop).toBe(1000);
+    height.scroll = 2400;
+    rerender(<Timeline sessionId="s1" folded={running(4)} working />);
+    expect(el.scrollTop).toBe(1900);
+  });
+
   it("pins the composer inside the scroller, a wheel up over it reads up", () => {
     const composer = <textarea aria-label="Message" />;
     const { container, rerender } = render(
@@ -1638,6 +1660,707 @@ describe("Timeline scroll", () => {
         height.scroll = 900;
         resize();
         expect(el.scrollTop).toBe(top);
+      },
+    );
+  });
+
+  describe("at a waiting card", () => {
+    afterEach(() => vi.restoreAllMocks());
+    // jsdom has no layout: a card's place in the scroll content, in px. Its
+    // screen top follows the scroller's scroll, as a rendered card's would.
+    // groups: after-slot waiting groups by their data-waits value.
+    function place(
+      tops: Record<string, number>,
+      groups: Record<string, number> = {},
+    ) {
+      const original = HTMLElement.prototype.getBoundingClientRect;
+      vi.spyOn(
+        HTMLElement.prototype,
+        "getBoundingClientRect",
+      ).mockImplementation(function (this: HTMLElement) {
+        const rect = original.call(this);
+        const top =
+          this.dataset.testid !== undefined
+            ? tops[this.dataset.testid]
+            : groups[this.dataset.waits ?? ""];
+        if (top === undefined) return rect;
+        const sc = this.closest<HTMLElement>(".timeline");
+        return { ...rect, top: top - (sc?.scrollTop ?? 0) } as DOMRect;
+      });
+    }
+    // A group that appears and disappears inside the after slot, on its own
+    // state: the Timeline itself does not render.
+    function AfterWait({ waits = "kid" }: { waits?: string }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            ask child
+          </button>
+          {open && (
+            <div data-waits={waits} className="child-req">
+              <div className="child-req-h">Update loom</div>
+            </div>
+          )}
+          <button type="button" onClick={() => setOpen(false)}>
+            answer child
+          </button>
+        </>
+      );
+    }
+    const question = (requestId: string, seq = 20, turn = "t") =>
+      mk(
+        "question.asked",
+        {
+          requestId,
+          questions: [
+            { id: "a", text: "Which?", multiSelect: false, options: [] },
+          ],
+        },
+        { seq, turn },
+      );
+    const plan = (seq = 20) =>
+      mk(
+        "plan.proposed",
+        { requestId: "p", plan: "The plan" },
+        { seq, turn: "t" },
+      );
+    const permission = (seq = 20) =>
+      mk(
+        "permission.requested",
+        {
+          requestId: "r",
+          tool: "Bash",
+          kind: "command",
+          command: "run",
+          mode: "ask",
+          canAlwaysAllow: false,
+        },
+        { seq, turn: "t" },
+      );
+    const secret = (seq = 20) =>
+      mk(
+        "permission.requested",
+        {
+          requestId: "sec",
+          tool: "mcp__flow__request_secret",
+          kind: "secret",
+          input: { name: "TOKEN" },
+          mode: "ask",
+          canAlwaysAllow: false,
+        },
+        { seq, turn: "t" },
+      );
+    // Content tall enough to scroll, then the requests after it; the session
+    // waits on the owner unless a test says otherwise.
+    const events = (
+      cards: TypedEvent[],
+      status: "question" | "plan" | "approval" | "done" = "question",
+    ) => [
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+      ...Array.from({ length: 12 }, (_, i) =>
+        mk(
+          "assistant.text",
+          { blockId: `x${i}`, text: `Text ${i}` },
+          { seq: 2 + i, turn: "t" },
+        ),
+      ),
+      ...cards,
+      mk("session.status", { status }, { seq: 30, turn: "t" }),
+    ];
+    const hidden = (
+      cards: TypedEvent[] = [],
+      status?: "question" | "plan" | "approval" | "done",
+    ) => foldEvents({ ...stateOf(events(cards, status)), replayTo: 999 });
+    const revealed = (
+      cards: TypedEvent[] = [],
+      status?: "question" | "plan" | "approval" | "done",
+    ) => {
+      const s = stateOf(events(cards, status));
+      return foldEvents(
+        reduceStream(
+          { ...s, replayTo: 999 },
+          { type: "event", event: mk("stream.caught_up", { seq: s.lastSeq }) },
+        ),
+      );
+    };
+    const view = (folded: Folded, readOnly = false, after?: ReactNode) => (
+      <Timeline
+        sessionId="s1"
+        folded={folded}
+        working={false}
+        readOnly={readOnly}
+        after={after}
+      />
+    );
+
+    it("opens at a tall waiting question's start, not its end", () => {
+      const q = question("q");
+      place({ "question:q": 600 });
+      const { container, rerender } = render(view(hidden([q])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(560);
+      // A following view would have gone to the end: this one stays.
+      height.scroll = 2600;
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(560);
+    });
+
+    it("opens at the end when a waiting card fits, and follows its growth", () => {
+      const q = question("q");
+      place({ "question:q": 1600 });
+      const { container, rerender } = render(view(hidden([q])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(1500);
+      height.scroll = 2400;
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(1900);
+    });
+
+    it("moves to a waiting card that arrives while following", () => {
+      const q = question("q");
+      place({ "question:q": 700 });
+      const { container, rerender } = render(view(revealed([])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(660);
+    });
+
+    it("leaves the view where the owner reads when a card arrives", () => {
+      const q = question("q");
+      place({ "question:q": 700 });
+      const { container, rerender } = render(view(revealed([])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([])));
+      expect(el.scrollTop).toBe(1500);
+      fireEvent.wheel(el, { deltaY: -120 });
+      scrollTo(el, 1200);
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(1200);
+    });
+
+    it("follows at the end again once a held card is answered", () => {
+      const q = question("q");
+      place({ "question:q": 600 });
+      const { container, rerender } = render(view(hidden([q])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(560);
+      rerender(view(revealed([])));
+      expect(el.scrollTop).toBe(1500);
+    });
+
+    it("stays where the owner scrolled once a held card is answered", () => {
+      const q = question("q");
+      place({ "question:q": 600 });
+      const { container, rerender } = render(view(hidden([q])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(560);
+      fireEvent.wheel(el, { deltaY: -120 });
+      scrollTo(el, 400);
+      rerender(view(revealed([])));
+      expect(el.scrollTop).toBe(400);
+    });
+
+    it("follows at the end again after scrolling down from a held card", () => {
+      const q = question("q");
+      place({ "question:q": 600 });
+      const { container, rerender } = render(view(hidden([q])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(560);
+      scrollTo(el, 800);
+      rerender(view(revealed([])));
+      expect(el.scrollTop).toBe(1500);
+    });
+
+    it("keeps the hold on an upward scroll it did not cause", () => {
+      const q = question("q");
+      place({ "question:q": 600 });
+      const { container, rerender } = render(view(hidden([q])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(560);
+      // The owner wheeled down a little; the browser then moved the view up.
+      fireEvent.wheel(el, { deltaY: 120 });
+      el.scrollTop = 400;
+      fireEvent.scroll(el);
+      rerender(view(revealed([])));
+      expect(el.scrollTop).toBe(1500);
+    });
+
+    it("opens at the first of two waiting cards", () => {
+      const q1 = question("q1", 20);
+      const q2 = question("q2", 21);
+      place({ "question:q1": 400, "question:q2": 900 });
+      const { container, rerender } = render(view(hidden([q1, q2])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q1, q2])));
+      expect(el.scrollTop).toBe(360);
+    });
+
+    it("holds the first card when a second arrives, then moves on when it is answered", () => {
+      const q1 = question("q1", 20);
+      const q2 = question("q2", 21);
+      place({ "question:q1": 400, "question:q2": 900 });
+      const { container, rerender } = render(view(hidden([q1])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q1])));
+      expect(el.scrollTop).toBe(360);
+      // The second arrives while the first holds: nothing moves.
+      rerender(view(revealed([q1, q2])));
+      expect(el.scrollTop).toBe(360);
+      // The first answered: the second's start.
+      rerender(view(revealed([q2])));
+      expect(el.scrollTop).toBe(860);
+      // The second answered: the end, following.
+      rerender(view(revealed([])));
+      expect(el.scrollTop).toBe(1500);
+    });
+
+    it("rests on the first when a second card arrives and no longer fits", () => {
+      const q1 = question("q1", 20);
+      const q2 = question("q2", 21);
+      place({ "question:q1": 1600, "question:q2": 1900 });
+      const { container, rerender } = render(view(revealed([])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([])));
+      expect(el.scrollTop).toBe(1500);
+      // The first fits at the end: following stays there.
+      rerender(view(revealed([q1])));
+      expect(el.scrollTop).toBe(1500);
+      // The second arrives; the two no longer fit: the first's start.
+      height.scroll = 2400;
+      rerender(view(revealed([q1, q2])));
+      expect(el.scrollTop).toBe(1560);
+    });
+
+    it("stays at the end when a card arrives after the owner scrolled there", () => {
+      const q1 = question("q1", 20);
+      const q2 = question("q2", 21);
+      place({ "question:q1": 400, "question:q2": 900 });
+      const { container, rerender } = render(view(hidden([q1])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q1])));
+      expect(el.scrollTop).toBe(360);
+      fireEvent.wheel(el, { deltaY: 120 });
+      scrollTo(el, 1500);
+      expect(el.scrollTop).toBe(1500);
+      // The second arrives; the owner is at the end and stays there.
+      height.scroll = 2400;
+      rerender(view(revealed([q1, q2])));
+      expect(el.scrollTop).toBe(1900);
+    });
+
+    it("stays at the end when a later waiting card is answered", () => {
+      const q1 = question("q1", 20);
+      const q2 = question("q2", 21);
+      place({ "question:q1": 1600, "question:q2": 1900 });
+      const { container, rerender } = render(view(revealed([])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q1, q2])));
+      expect(el.scrollTop).toBe(1500);
+      rerender(view(revealed([q1])));
+      expect(el.scrollTop).toBe(1500);
+    });
+
+    it("shows a timeline only looked at at the end, as before", () => {
+      const q = question("q");
+      place({ "question:q": 600 });
+      const { container, rerender } = render(view(hidden([q]), true));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q]), true));
+      expect(el.scrollTop).toBe(1500);
+    });
+
+    it("does not hold on an undecided permission whose turn went on", () => {
+      const cards = [
+        permission(20),
+        mk(
+          "turn.ended",
+          { outcome: "completed", durationMs: 1000 },
+          { seq: 21, turn: "t" },
+        ),
+        mk("turn.started", { messageId: "m2" }, { seq: 22, turn: "t2" }),
+        mk(
+          "assistant.text",
+          { blockId: "later", text: "Later output" },
+          { seq: 23, turn: "t2" },
+        ),
+        mk(
+          "turn.ended",
+          { outcome: "completed", durationMs: 1000 },
+          { seq: 24, turn: "t2" },
+        ),
+      ];
+      const { container, rerender } = render(view(hidden(cards, "done")));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed(cards, "done")));
+      expect(el.scrollTop).toBe(1500);
+      // Still following after the reveal.
+      height.scroll = 2400;
+      rerender(view(revealed(cards, "done")));
+      expect(el.scrollTop).toBe(1900);
+    });
+
+    it("waits on a later turn's question, not a permission from an ended turn", () => {
+      const cards = [
+        permission(20),
+        mk(
+          "turn.ended",
+          { outcome: "completed", durationMs: 1000 },
+          { seq: 21, turn: "t" },
+        ),
+        mk(
+          "message.user",
+          { messageId: "m2", text: "Next", origin: "user" },
+          { seq: 22, turn: "t2" },
+        ),
+        mk("turn.started", { messageId: "m2" }, { seq: 23, turn: "t2" }),
+      ];
+      const q = question("q", 24, "t2");
+      place({ "question:q": 600 });
+      const { container, rerender } = render(
+        view(hidden([...cards, q], "question")),
+      );
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([...cards, q], "question")));
+      expect(el.scrollTop).toBe(560);
+      // Answered: the old permission still waits undecided, but not for us.
+      rerender(view(revealed(cards, "question")));
+      expect(el.scrollTop).toBe(1500);
+    });
+
+    describe("with a ResizeObserver", () => {
+      let resized: (() => void)[] = [];
+      beforeEach(() => {
+        resized = [];
+        vi.stubGlobal(
+          "ResizeObserver",
+          class {
+            constructor(cb: () => void) {
+              resized.push(cb);
+            }
+            observe() {}
+            disconnect() {}
+          },
+        );
+      });
+      afterEach(() => vi.unstubAllGlobals());
+      const resize = () => act(() => resized.forEach((cb) => cb()));
+      const size = (el: HTMLElement, client: number) =>
+        Object.defineProperty(el, "clientHeight", {
+          value: client,
+          configurable: true,
+        });
+
+      it("keeps a held card's start when the view hides and shows", () => {
+        const q = question("q");
+        place({ "question:q": 600 });
+        const { container, rerender } = render(view(hidden([q])));
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([q])));
+        expect(el.scrollTop).toBe(560);
+        // Hidden under a page: no layout to measure.
+        size(el, 0);
+        height.scroll = 0;
+        resize();
+        // Shown again: the card's start returns.
+        size(el, 500);
+        height.scroll = 2000;
+        resize();
+        expect(el.scrollTop).toBe(560);
+      });
+
+      it("rests a card that arrives with no layout once the view shows", () => {
+        const q = question("q");
+        place({ "question:q": 600 });
+        const { container, rerender } = render(view(revealed([])));
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([])));
+        expect(el.scrollTop).toBe(1500);
+        // Hidden under a page; the card arrives meanwhile.
+        size(el, 0);
+        height.scroll = 0;
+        resize();
+        rerender(view(revealed([q])));
+        // Shown again: the new card's start.
+        size(el, 500);
+        height.scroll = 2000;
+        resize();
+        expect(el.scrollTop).toBe(560);
+      });
+
+      it("re-aligns a held card's start when content above it grows", () => {
+        const q = question("q");
+        const tops = { "question:q": 600 };
+        place(tops);
+        const { container, rerender } = render(view(hidden([q])));
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([q])));
+        expect(el.scrollTop).toBe(560);
+        // Content above the card grew; nothing scrolled.
+        tops["question:q"] = 1000;
+        height.scroll = 2400;
+        resize();
+        expect(el.scrollTop).toBe(960);
+      });
+
+      it("does not re-align a held card after the owner scrolled down", () => {
+        const q = question("q");
+        const tops = { "question:q": 600 };
+        place(tops);
+        const { container, rerender } = render(view(hidden([q])));
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([q])));
+        expect(el.scrollTop).toBe(560);
+        fireEvent.wheel(el, { deltaY: 120 });
+        scrollTo(el, 800);
+        // Content above grew; the owner has since scrolled down to the card.
+        tops["question:q"] = 1000;
+        height.scroll = 2400;
+        resize();
+        expect(el.scrollTop).toBe(800);
+      });
+
+      it("does not re-align after the owner scrolled up, and an answer leaves it", () => {
+        const q = question("q");
+        const tops = { "question:q": 600 };
+        place(tops);
+        const { container, rerender } = render(view(hidden([q])));
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([q])));
+        expect(el.scrollTop).toBe(560);
+        fireEvent.wheel(el, { deltaY: -120 });
+        scrollTo(el, 400);
+        tops["question:q"] = 1000;
+        height.scroll = 2400;
+        resize();
+        expect(el.scrollTop).toBe(400);
+        rerender(view(revealed([])));
+        expect(el.scrollTop).toBe(400);
+      });
+
+      it("keeps a touched held card's place when the view hides and shows", () => {
+        const q = question("q");
+        place({ "question:q": 600 });
+        const { container, rerender } = render(view(hidden([q])));
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([q])));
+        expect(el.scrollTop).toBe(560);
+        fireEvent.wheel(el, { deltaY: 120 });
+        height.scroll = 4000;
+        scrollTo(el, 1760);
+        expect(el.scrollTop).toBe(1760);
+        // Hidden under a page, then shown: the owner's place stays.
+        size(el, 0);
+        height.scroll = 0;
+        resize();
+        size(el, 500);
+        height.scroll = 4000;
+        resize();
+        expect(el.scrollTop).toBe(1760);
+      });
+
+      it("keeps an after-slot hold when an own card arrives while hidden", () => {
+        const q = question("q");
+        place({ "question:q": 400 }, { kid: 600 });
+        const { container, rerender } = render(
+          view(revealed([]), false, <AfterWait />),
+        );
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        fireEvent.click(screen.getByRole("button", { name: "ask child" }));
+        height.scroll = 2400;
+        resize();
+        expect(el.scrollTop).toBe(560);
+        // Hidden; an own card arrives meanwhile.
+        size(el, 0);
+        height.scroll = 0;
+        resize();
+        rerender(view(revealed([q]), false, <AfterWait />));
+        // Shown again: still the held group's start, not the own card's.
+        size(el, 500);
+        height.scroll = 3000;
+        resize();
+        expect(el.scrollTop).toBe(560);
+      });
+
+      it("keeps the hold when a scrollbar press moves nothing", () => {
+        const q = question("q");
+        const tops = { "question:q": 600 };
+        place(tops);
+        const { container, rerender } = render(view(hidden([q])));
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([q])));
+        expect(el.scrollTop).toBe(560);
+        fireEvent.pointerDown(el);
+        fireEvent.pointerUp(window);
+        tops["question:q"] = 1000;
+        height.scroll = 2400;
+        resize();
+        expect(el.scrollTop).toBe(960);
+      });
+
+      it("rests on an after-slot group that appears while following", () => {
+        place({}, { kid: 600 });
+        const { container, rerender } = render(
+          view(revealed([]), false, <AfterWait />),
+        );
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([]), false, <AfterWait />));
+        expect(el.scrollTop).toBe(1500);
+        // The group appears in the after slot: no render of the timeline.
+        fireEvent.click(screen.getByRole("button", { name: "ask child" }));
+        height.scroll = 2400;
+        resize();
+        expect(el.scrollTop).toBe(560);
+      });
+
+      it("keeps a held card when a group appears, and moves to it when the card is answered", () => {
+        const q = question("q");
+        place({ "question:q": 400 }, { kid: 900 });
+        const { container, rerender } = render(
+          view(hidden([q]), false, <AfterWait />),
+        );
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([q]), false, <AfterWait />));
+        expect(el.scrollTop).toBe(360);
+        fireEvent.click(screen.getByRole("button", { name: "ask child" }));
+        height.scroll = 2400;
+        resize();
+        expect(el.scrollTop).toBe(360);
+        // The own card answered: the group's start.
+        rerender(view(revealed([]), false, <AfterWait />));
+        expect(el.scrollTop).toBe(860);
+      });
+
+      it("follows at the end once a held after-slot group disappears", () => {
+        place({}, { kid: 600 });
+        const { container } = render(view(revealed([]), false, <AfterWait />));
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        fireEvent.click(screen.getByRole("button", { name: "ask child" }));
+        height.scroll = 2400;
+        resize();
+        expect(el.scrollTop).toBe(560);
+        fireEvent.click(screen.getByRole("button", { name: "answer child" }));
+        resize();
+        expect(el.scrollTop).toBe(1900);
+        // Following again.
+        height.scroll = 2800;
+        resize();
+        expect(el.scrollTop).toBe(2300);
+      });
+
+      it("leaves the view where the owner reads when a group appears", () => {
+        place({}, { kid: 600 });
+        const { container, rerender } = render(
+          view(revealed([]), false, <AfterWait />),
+        );
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([]), false, <AfterWait />));
+        expect(el.scrollTop).toBe(1500);
+        fireEvent.wheel(el, { deltaY: -120 });
+        scrollTo(el, 1200);
+        fireEvent.click(screen.getByRole("button", { name: "ask child" }));
+        height.scroll = 2400;
+        resize();
+        expect(el.scrollTop).toBe(1200);
+      });
+
+      it("tells an after-slot group from an own card with the same key text", () => {
+        const q = question("q");
+        place({ "question:q": 400 }, { "question:q": 900 });
+        const { container, rerender } = render(
+          view(hidden([q]), false, <AfterWait waits="question:q" />),
+        );
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([q]), false, <AfterWait waits="question:q" />));
+        expect(el.scrollTop).toBe(360);
+        fireEvent.click(screen.getByRole("button", { name: "ask child" }));
+        height.scroll = 2400;
+        resize();
+        expect(el.scrollTop).toBe(360);
+        // The own card answered: the group, not the same key text, remains.
+        rerender(view(revealed([]), false, <AfterWait waits="question:q" />));
+        expect(el.scrollTop).toBe(860);
+      });
+    });
+
+    it.each([
+      ["a plan", plan(), "plan:p", "plan"],
+      ["a permission", permission(), "perm:r", "approval"],
+      ["a secret request", secret(), "perm:sec", "approval"],
+    ] as const)(
+      "opens at the start of %s on reveal",
+      (_, card, key, status) => {
+        place({ [key]: 600 });
+        const { container, rerender } = render(view(hidden([card], status)));
+        const el = container.querySelector(".timeline") as HTMLElement;
+        const height = { scroll: 2000 };
+        layout(el, height);
+        rerender(view(revealed([card], status)));
+        expect(el.scrollTop).toBe(560);
       },
     );
   });

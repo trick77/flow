@@ -96,6 +96,7 @@ describe("ChildRequests", () => {
     const group = await screen.findByRole("group", {
       name: "Update loom waits for you",
     });
+    expect(group).toHaveAttribute("data-waits", "kid");
     expect(within(group).getByText("make check")).toBeInTheDocument();
     // Only what waits: the rest is the child's own view's.
     expect(screen.queryByText("Some log")).toBeNull();
