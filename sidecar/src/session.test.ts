@@ -30,6 +30,7 @@ import { parseStartSpec, systemAppend, type StartSpec } from "./options.js";
 import type { QueryFn } from "./session.js";
 import { messageUUID, Session } from "./session.js";
 import { DraftWriter, parseLine, runSidecar } from "./stdio.js";
+import { FakeFlowd } from "./testing/flowd.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
 
 // attachmentReads.gate, when set, holds every attachment read open until it
@@ -1048,6 +1049,77 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(ob.mcpServersDelivery).toBeUndefined();
   });
 
+  it("asks flowd before a shell command and releases it with the turn, the task or the query", async () => {
+    const f = await FakeFlowd.start();
+    try {
+      const signal = new AbortController().signal;
+      const hookOf = (o: Options, event: "PreToolUse" | "PostToolUse") => {
+        const m = o.hooks?.[event]?.find((x) => x.matcher === "Bash");
+        if (m === undefined) throw new Error(`no Bash ${event} hook`);
+        return m.hooks[0];
+      };
+      const call = (event: "PreToolUse" | "PostToolUse", id: string) =>
+        ({
+          session_id: SID,
+          transcript_path: "/t",
+          cwd: CWD,
+          hook_event_name: event,
+          tool_name: "Bash",
+          tool_input: { command: "make check", run_in_background: true },
+          tool_use_id: id,
+          tool_response: { backgroundTaskId: "bash_1" },
+        }) as unknown as HookInput;
+      const admitted = async (o: Options, id: string) => {
+        const p = hookOf(o, "PreToolUse")(call("PreToolUse", id), id, {
+          signal,
+        });
+        const c = await f.next();
+        c.answer({ admitted: true, waitedMs: 0, heavy: true });
+        expect(await p).toEqual({});
+        return c;
+      };
+      let last: Promise<void> | undefined;
+      const sdk = fakeSDK([
+        async (ctx) => {
+          const u = await ctx.next();
+          // A heavy background command, and a call that gets no PostToolUse.
+          const bg = await admitted(ctx.options, "toolu_1");
+          await hookOf(ctx.options, "PostToolUse")(
+            call("PostToolUse", "toolu_1"),
+            "toolu_1",
+            { signal },
+          );
+          const lost = await admitted(ctx.options, "toolu_2");
+          ctx.emit(result(u));
+          await lost.closed;
+          expect(bg.isClosed()).toBe(false);
+          ctx.emit({
+            ...base,
+            type: "system",
+            subtype: "task_notification",
+            task_id: "bash_1",
+            tool_use_id: "toolu_1",
+            status: "completed",
+            summary: "done",
+          });
+          await bg.closed;
+          // One still running when the query goes.
+          last = (await admitted(ctx.options, "toolu_3")).closed;
+          await ctx.next();
+        },
+      ]);
+      const h = harness(sdk.query);
+      h.start({ admitSocket: f.path });
+      h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+      await h.kind("turn.ended");
+      await waitFor(() => last !== undefined, "the third call");
+      await h.close();
+      await last;
+    } finally {
+      await f.stop();
+    }
+  });
+
   it("[docs only] runs every subagent call in the foreground and leaves other tools alone", async () => {
     const sdk = fakeSDK([
       async (ctx) => {
@@ -1709,6 +1781,7 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(typeof parseStartSpec({ ...data, ...ROLE })).toBe("object");
     expect(typeof parseStartSpec({ ...data, ...REVIEWING })).toBe("object");
     expect(parseStartSpec({ ...data, rolePrompt: 1 })).toBe("rolePrompt");
+    expect(parseStartSpec({ ...data, admitSocket: 1 })).toBe("admitSocket");
     const agent = { description: "d", prompt: "p", model: "m" };
     for (const bad of [
       null,

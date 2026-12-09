@@ -476,7 +476,7 @@ against targeted escapes.
   stream carries the request again, and a `child.create` sent twice answers the session the first made. A flowd
   restart drops the open requests with their callers' connections: the tool call fails and the agent may call
   again.
-- **Load admission** (`internal/gate`, flowd-local; the hooks are not built yet). Two heavy checks at once in the one
+- **Load admission** (`internal/gate`, flowd-local; OpenCode's plugin is not built yet). Two heavy checks at once in the one
   sandbox ran 35-40 % slower, close to the agent's 10 min tool limit, and flipped load-sensitive tests. Before a shell
   command runs, the agent's hook (Claude: the sidecar's PreToolUse; OpenCode: a plugin) asks `flowd.sock` (op
   `admit`) and keeps the connection open while the command runs; its close is the release. flowd holds the command
@@ -488,7 +488,13 @@ against targeted escapes.
   the caller's unit from admission to release, per repository and normalized command (EWMA,
   `/var/lib/flow/gate-heavy.json`). Identity: the caller's cgroup names a Claude session; in the shared opencode
   unit the request names it. `admit.cancel` from the session's own host ends its waiters (OpenCode interrupts reach
-  no plugin). Thresholds are placeholders until the pressure sampler's data.
+  no plugin). Thresholds are placeholders until the pressure sampler's data. Claude (`sidecar/src/admit.ts`, socket
+  from the start spec's `admitSocket`): the Bash matcher has `timeout: 3600` and the hook gives up itself at 11 min,
+  since Claude Code 2.1.337 aborts a hook without a matcher timeout at 600 s and then blocks the call; an interrupt,
+  any error or a bad answer lets the call run at once, and it never changes the input. The answer says whether the
+  command counts as heavy: a heavy `run_in_background` keeps its connection until the task's end message (no hook
+  fires then), a light one releases at launch. A refused or failed call, the turn's end and the query's end release
+  what is left.
 - **Authentication.** Flow → flowd: bearer token, random (made on the sandbox's first bring-up, not per start),
   pushed with the Incus file API to `/etc/flow/flowd.json` (root 0600) and kept sealed in `sandboxes.flowd_token`.
   Fixed rather than per start because the agent user can read it anyway (below) and a per-start token would need a

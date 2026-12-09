@@ -1142,6 +1142,26 @@ func TestStartLine_attachmentsDir(t *testing.T) {
 	}
 }
 
+// The start line names flowd's socket for the Bash hook's admission; none, no key (and no hook).
+func TestStartLine_admitSocket(t *testing.T) {
+	t.Parallel()
+	line, err := claude.StartLine("s1", claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w",
+		AdmitSocket: "/run/flow/flowd.sock"}, adapterkit.AgentState{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(line, []byte(`"admitSocket":"/run/flow/flowd.sock"`)) {
+		t.Errorf("start line %s", line)
+	}
+	line, err = claude.StartLine("s1", claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w"}, adapterkit.AgentState{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(line, []byte("admitSocket")) {
+		t.Errorf("start line without a socket %s", line)
+	}
+}
+
 // The earlier usage per model goes out on a resume only; unknown, it is left out.
 func TestStartLine_priorModelUsage(t *testing.T) {
 	t.Parallel()

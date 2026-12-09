@@ -6,6 +6,7 @@ import type {
   CanUseTool,
   HookCallback,
   HookCallbackMatcher,
+  HookEvent,
   McpStdioServerConfig,
   Options,
   PreToolUseHookInput,
@@ -22,6 +23,7 @@ import {
   type ModelUsage,
   type PermissionMode,
 } from "./contract/events.gen.js";
+import type { Admission } from "./admit.js";
 import { allowsFullAccess, toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
 
@@ -87,6 +89,9 @@ export interface StartSpec {
   // attachmentsDir: absolute directory of the session's attachment files,
   // one per attachment, named by its id, no extension.
   attachmentsDir?: string;
+  // admitSocket: flowd's socket the Bash hook asks before a shell command
+  // runs (admit.ts). Absent: no hook.
+  admitSocket?: string;
 }
 
 // StartAgent is one subagent definition; effort is never default (the SDK
@@ -272,6 +277,8 @@ export function parseStartSpec(v: unknown): StartSpec | string {
   ) {
     return "priorModelUsage";
   }
+  if (s.admitSocket !== undefined && typeof s.admitSocket !== "string")
+    return "admitSocket";
   return s as unknown as StartSpec;
 }
 
@@ -293,6 +300,8 @@ export interface QueryState {
   // exactly one); it is passed on and never logged.
   env: Record<string, string | undefined>;
   stderr: (data: string) => void;
+  // admission: the query's load admission hooks (Bash), with an admitSocket.
+  admission?: Admission;
 }
 
 // systemAppend is what goes after Claude Code's own system prompt: Flow's
@@ -450,6 +459,22 @@ export function stopHook(
   };
 }
 
+// admitHooks adds the load admission's matchers after the others.
+function admitHooks(
+  hooks: Partial<Record<HookEvent, HookCallbackMatcher[]>>,
+  admission: Admission | undefined,
+): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+  if (admission === undefined) return hooks;
+  const out = { ...hooks };
+  for (const [event, matchers] of Object.entries(admission.hooks()) as [
+    HookEvent,
+    HookCallbackMatcher[],
+  ][]) {
+    out[event] = [...(out[event] ?? []), ...matchers];
+  }
+  return out;
+}
+
 export function buildOptions(spec: StartSpec, st: QueryState): Options {
   const o: Options = {
     cwd: spec.cwd,
@@ -470,10 +495,13 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     canUseTool: st.canUseTool,
     // Both names of the subagent tool: Agent, and Task from older Claude
     // Code versions (subagentHook above says why).
-    hooks: {
-      PreToolUse: [subagentMatcher(spec, st.lostAgents)],
-      Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
-    },
+    hooks: admitHooks(
+      {
+        PreToolUse: [subagentMatcher(spec, st.lostAgents)],
+        Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
+      },
+      st.admission,
+    ),
     // A turn's interrupt spares the background tasks (workflows, background
     // agents, shells), as Flow's stop rule says: without it Claude Code kills
     // them with the turn. Each one is stopped on its own (stopTask).

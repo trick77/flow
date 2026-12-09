@@ -14,6 +14,7 @@ import type {
   Options,
 } from "@anthropic-ai/claude-agent-sdk";
 
+import { Admission } from "./admit.js";
 import { loadImages, type ImageBlock } from "./attachments.js";
 import type {
   Attachment,
@@ -272,6 +273,9 @@ export class Session {
   private effort: Effort;
   private resumeNext: boolean;
   private q: Query | undefined;
+  // admission: the query's load admission tickets (admit.ts), with an
+  // admitSocket.
+  private admission: Admission | undefined;
   // contextLimit: where the conversation compacts (or the model's window),
   // as Claude Code last answered; a new query keeps it until its own answer.
   private contextLimit: number | undefined;
@@ -894,9 +898,19 @@ export class Session {
     if (this.q !== undefined) return;
     this.startedTools.clear();
     const input = new Channel<SDKUserMessage>();
-    const canUseTool: CanUseTool = (toolName, toolInput, opts) =>
-      this.canUseTool(toolName, toolInput, opts);
+    const admission =
+      this.spec.admitSocket !== undefined
+        ? new Admission(this.spec.admitSocket)
+        : undefined;
+    this.admission = admission;
+    // A refused call never runs: its admission ticket goes at once.
+    const canUseTool: CanUseTool = async (toolName, toolInput, opts) => {
+      const r = await this.canUseTool(toolName, toolInput, opts);
+      if (r.behavior === "deny") admission?.release(opts.toolUseID);
+      return r;
+    };
     const options = buildOptions(this.spec, {
+      ...(admission !== undefined && { admission }),
       resume: this.resumeNext,
       mode: this.mode,
       ...(this.modeCap !== undefined && { modeCap: this.modeCap }),
@@ -915,16 +929,19 @@ export class Session {
       this.deps.log(`query failed to start: ${errorText(err)}`);
       this.input = undefined;
       input.close();
+      admission?.close();
+      this.admission = undefined;
       void this.lost();
       return;
     }
     const q = this.q;
-    this.pump = this.consume(q, input);
+    this.pump = this.consume(q, input, admission);
   }
 
   private async consume(
     q: Query,
     input: Channel<SDKUserMessage>,
+    admission: Admission | undefined,
   ): Promise<void> {
     try {
       for await (const m of q) {
@@ -934,6 +951,9 @@ export class Session {
       this.deps.log(`query ended with an error: ${errorText(err)}`);
     }
     input.close();
+    // The process is gone, its commands and background tasks with it.
+    admission?.close();
+    if (this.admission === admission) this.admission = undefined;
     const ended: { task: BackgroundTask; toolUseId?: string }[] = [];
     if (this.q === q) {
       this.q = undefined;
@@ -1098,7 +1118,10 @@ export class Session {
       // The session exists now: a restarted query resumes it.
       this.resumeNext = true;
     }
-    if (m.type === "system") this.trackTask(m);
+    if (m.type === "system") {
+      this.trackTask(m);
+      this.admission?.taskMessage(m);
+    }
     this.lifecycle(m);
     await this.steered(m);
     if (
@@ -1378,6 +1401,8 @@ export class Session {
     // Requests still open belong to the ended turn.
     this.cancelRequests(CANCELLED);
     this.startedTools.clear();
+    // So do the shell commands still counted as running.
+    this.admission?.turnEnded();
     this.watchHeld();
     for (const w of this.idleWaiters.splice(0)) w();
   }
