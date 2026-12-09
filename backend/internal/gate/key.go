@@ -52,7 +52,8 @@ func Normalize(command string) string {
 			break
 		}
 		f := strings.Fields(s[next:])
-		if len(f) == 0 || !viewers[f[0]] {
+		// Only a viewer that ends the command: one with `&& make lint` after it pipes just a part.
+		if len(f) == 0 || !viewers[f[0]] || chained(s[next:]) {
 			break
 		}
 		s = strings.TrimSpace(s[:i])
@@ -65,6 +66,33 @@ func Normalize(command string) string {
 		}
 	}
 	return s
+}
+
+// chained reports whether s holds another command after its first: a `;`, `&&`, `||`, `&` or newline outside quotes
+// (a redirect's `>&`/`&>` is none).
+func chained(s string) bool {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '\\':
+			i++
+		case c == ';' || c == '\n' || c == '|':
+			return true
+		case c == '&':
+			redirect := (i > 0 && (s[i-1] == '>' || s[i-1] == '<')) || (i+1 < len(s) && s[i+1] == '>')
+			if !redirect {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // lastPipe is the index of the last pipe outside quotes (never `||`) and where the command after it starts; -1 when

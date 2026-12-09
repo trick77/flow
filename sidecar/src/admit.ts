@@ -19,6 +19,7 @@ import type {
   HookEvent,
   HookInput,
   HookJSONOutput,
+  PermissionResult,
   SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
@@ -43,6 +44,8 @@ const MAX_ENDED = 256;
 // DONE_LINE tells flowd the command really finished, so it learns from the
 // run; a plain close (refused, swept, gone) releases without learning.
 const DONE_LINE = '{"done":true}\n';
+// END_STATES: the task_updated states that end a background task.
+const END_STATES = ["completed", "failed", "killed"];
 
 // Ticket is one admitted command: heavy as flowd counts it. done releases a
 // command that finished, close any other; the first of them counts.
@@ -126,6 +129,8 @@ export function admit(
       } catch {
         a = undefined;
       }
+      // Canceled (an interrupt, admit.cancel): the interrupt stops the command,
+      // there is nothing to hold. A bad answer: the call runs.
       if (a?.admitted !== true) {
         finish(null);
         return;
@@ -169,6 +174,15 @@ export async function repoOf(cwd: string): Promise<string> {
   }
 }
 
+// Running is a call's ticket until its PostToolUse, with the request that
+// got it. subagent: the call is a subagent's (its hook input carried an
+// agent_id).
+interface Running {
+  t: Ticket;
+  req: AdmitRequest;
+  subagent: boolean;
+}
+
 export interface AdmissionOptions {
   deadlineMs?: number;
   timer?: SetTimer;
@@ -178,21 +192,21 @@ export interface AdmissionOptions {
 // PreToolUse to its PostToolUse; one that launched a background task moves
 // to the task, if heavy, until the task's end message (no hook fires then);
 // a light one is released at launch. Only a finished command (PostToolUse
-// of a call run in the foreground, a task's end) reports done; every other
-// release just closes. A call that never gets its PostToolUse (refused,
-// failed, interrupted) is released by the refusal, the failure hook, or the
-// end of its turn. close ends them all: the query is gone, and its
-// background tasks with it.
+// of a call run in the foreground, a task that completed) reports done;
+// every other release just closes. A call that never gets its PostToolUse
+// (refused, failed, interrupted) is released by the refusal, the failure
+// hook, or the end of its turn. close ends them all: the query is gone, and
+// its background tasks with it.
 export class Admission {
   private readonly socket: string;
   private readonly deadlineMs: number;
   private readonly timer: SetTimer | undefined;
   // running: by tool use id. background: by task id.
-  private readonly running = new Map<string, Ticket>();
+  private readonly running = new Map<string, Running>();
   private readonly background = new Map<string, Ticket>();
   // ended: tasks whose end came while no ticket waited for it, the latest
-  // MAX_ENDED.
-  private readonly ended = new Set<string>();
+  // MAX_ENDED, each with whether it completed.
+  private readonly ended = new Map<string, boolean>();
   // closing aborts the admits still waiting when the query goes.
   private readonly closing = new AbortController();
 
@@ -242,32 +256,64 @@ export class Admission {
       const id = toolUseID ?? input.tool_use_id;
       const command = str(obj(input.tool_input)?.command);
       if (command === undefined || this.closing.signal.aborted) return {};
-      const both = AbortSignal.any([signal, this.closing.signal]);
       const repo = await repoOf(input.cwd);
-      const t = await admit(
-        this.socket,
+      await this.hold(
         { toolId: id, command, repo },
-        both,
-        this.deadlineMs,
-        this.timer,
+        input.agent_id !== undefined,
+        signal,
       );
-      if (t === null) return {};
-      if (both.aborted) {
-        t.close();
-        return {};
-      }
-      this.running.get(id)?.close();
-      this.running.set(id, t);
     } catch {
       // never in the call's way
     }
     return {};
   }
 
+  // hold admits a call and keeps its ticket as running; it never fails.
+  private async hold(
+    req: AdmitRequest,
+    subagent: boolean,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (this.closing.signal.aborted) return;
+    const both = AbortSignal.any([signal, this.closing.signal]);
+    const t = await admit(this.socket, req, both, this.deadlineMs, this.timer);
+    if (t === null) return;
+    if (both.aborted) {
+      t.close();
+      return;
+    }
+    this.running.get(req.toolId)?.t.close();
+    this.running.set(req.toolId, { t, req, subagent });
+  }
+
+  // prompted wraps the permission prompt of a call (canUseTool, after its
+  // PreToolUse): a call holding a ticket gives it up while the owner decides,
+  // for it does not run yet, and is admitted again once allowed, before the
+  // allow goes back. That admit never stops the call either: an error or its
+  // deadline lets it run. A denied call never runs and holds nothing.
+  async prompted(
+    toolUseId: string,
+    signal: AbortSignal,
+    ask: () => Promise<PermissionResult>,
+  ): Promise<PermissionResult> {
+    const held = this.running.get(toolUseId);
+    if (held === undefined) return ask();
+    this.running.delete(toolUseId);
+    held.t.close();
+    const answer = await ask();
+    if (answer.behavior !== "allow") return answer;
+    try {
+      await this.hold(held.req, held.subagent, signal);
+    } catch {
+      // never in the call's way
+    }
+    return answer;
+  }
+
   private post(input: HookInput): HookJSONOutput {
     if (input.hook_event_name !== "PostToolUse") return {};
     if (input.tool_name !== "Bash") return {};
-    const t = this.running.get(input.tool_use_id);
+    const t = this.running.get(input.tool_use_id)?.t;
     if (t === undefined) return {};
     this.running.delete(input.tool_use_id);
     const response = obj(input.tool_response);
@@ -278,8 +324,10 @@ export class Admission {
       else t.done();
     } else if (!t.heavy || this.closing.signal.aborted) {
       t.close();
-    } else if (this.ended.delete(task)) {
-      t.done();
+    } else if (this.ended.has(task)) {
+      if (this.ended.get(task) === true) t.done();
+      else t.close();
+      this.ended.delete(task);
     } else {
       this.background.get(task)?.close();
       this.background.set(task, t);
@@ -289,48 +337,57 @@ export class Admission {
 
   // release ends a call's ticket that gets no PostToolUse (refused).
   release(toolUseId: string): void {
-    this.running.get(toolUseId)?.close();
+    this.running.get(toolUseId)?.t.close();
     this.running.delete(toolUseId);
   }
 
   // taskMessage ends a background task's ticket on its end: its
-  // task_notification, or a task_updated to an end state.
+  // task_notification, or a task_updated to an end state. Only a task that
+  // completed reports done: a stopped, killed or failed one was cut short.
   taskMessage(m: SDKMessage): void {
     if (m.type !== "system") return;
     const raw = m as Record<string, unknown>;
     const id = str(raw.task_id);
     if (id === undefined) return;
-    const ended =
-      raw.subtype === "task_notification" ||
-      (raw.subtype === "task_updated" &&
-        ["completed", "failed", "killed"].includes(
-          String(obj(raw.patch)?.status),
-        ));
-    if (!ended) return;
+    let status: string;
+    if (raw.subtype === "task_notification") status = String(raw.status);
+    else if (raw.subtype === "task_updated")
+      status = String(obj(raw.patch)?.status);
+    else return;
+    if (raw.subtype === "task_updated" && !END_STATES.includes(status)) return;
+    const completed = status === "completed";
     const t = this.background.get(id);
     if (t !== undefined) {
-      t.done();
+      if (completed) t.done();
+      else t.close();
       this.background.delete(id);
       return;
     }
     // A command that ends at once may report it before its PostToolUse.
-    this.ended.add(id);
+    this.ended.delete(id);
+    this.ended.set(id, completed);
     if (this.ended.size > MAX_ENDED) {
-      this.ended.delete(this.ended.values().next().value as string);
+      this.ended.delete(this.ended.keys().next().value as string);
     }
   }
 
   // turnEnded releases the calls still counted as running: the turn's own
-  // are done; background tasks keep theirs (a turn's interrupt spares them).
+  // are done. A subagent's call keeps its ticket until its PostToolUse or
+  // failure (a background subagent outlives the turn), background tasks
+  // theirs (a turn's interrupt spares them).
   turnEnded(): void {
-    for (const t of this.running.values()) t.close();
-    this.running.clear();
+    for (const [id, r] of this.running) {
+      if (r.subagent) continue;
+      r.t.close();
+      this.running.delete(id);
+    }
   }
 
   // close releases everything and lets no admit through any more.
   close(): void {
     this.closing.abort();
-    this.turnEnded();
+    for (const r of this.running.values()) r.t.close();
+    this.running.clear();
     for (const t of this.background.values()) t.close();
     this.background.clear();
     this.ended.clear();

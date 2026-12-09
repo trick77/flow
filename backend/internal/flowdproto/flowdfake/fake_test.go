@@ -406,6 +406,20 @@ func TestReplayDemo(t *testing.T) {
 		"assistant.text files.changed turn.ended status:done") {
 		t.Errorf("demo log: %s", got)
 	}
+
+	// As the host: a call held while the request is open puts the turn back to queued once it is answered, and to
+	// working once that call finished.
+	f = newSession(t)
+	f.Script = Replay(rec)
+	send(t, f, cmd(t, "m", event.CmdMessageSend, event.MessageSend{MessageID: "m", Text: "go", Origin: event.MessageOriginUser}))
+	send(t, f, cmd(t, "g", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateQueued, ToolID: "toolu_d6",
+		Position: 1}))
+	send(t, f, cmd(t, "p", event.CmdPermissionReply, event.PermissionReply{RequestID: "perm-d1", Decision: event.ReplyDecisionAllowOnce}))
+	got = strings.Join(kinds(t, f), " ")
+	if !strings.HasSuffix(got, "status:approval gate.queued permission.resolved status:queued tool.started gate.queued "+
+		"gate.started tool.finished status:working assistant.text files.changed turn.ended status:done") {
+		t.Errorf("demo log with a call held: %s", got)
+	}
 }
 
 func TestReplayAndEcho(t *testing.T) {

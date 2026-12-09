@@ -487,10 +487,13 @@ against targeted escapes.
   time after the last heavy admission; FIFO, in memory. It never fails a call: at the longest wait (10 min), a busy
   pool, an unknown caller (terminal, job) or flowd stopping all admit. Heavy is learnt, not listed: the CPU time of
   the caller's unit from admission to release, per repository and normalized command (EWMA,
-  `/var/lib/flow/gate-heavy.json`). A ticket held an hour is dropped unlearnt: a release that never comes (a
+  `/var/lib/flow/gate-heavy.json`); only a Claude session's own unit is measured, the shared opencode unit's CPU time
+  is every OpenCode session's, so OpenCode's runs teach nothing. A ticket held an hour is dropped unlearnt: a release that never comes (a
   stuck hook, a lost task end) must not count as a running heavy command for good. Identity: the caller's cgroup names a Claude session; in the shared opencode
-  unit the request names it. `admit.cancel` from the session's own host ends its waiters (an OpenCode interrupt
-  does not reach the waiting hook). A held call shows: flowd sends the session's host `gate.update` (docs/events.md)
+  unit the request names it. `admit.cancel` from the session's own host ends the waits of the calls it made itself
+  (an OpenCode interrupt does not reach the waiting hook), answered `canceled`: interrupted, the command does not
+  run, the hook holds nothing. A subagent's call, counted as its root session's, names its own session as `origin`,
+  so the root's interrupt leaves its wait alone. A held call shows: flowd sends the session's host `gate.update` (docs/events.md)
   with the call's tool id and place when it holds it and when the place changes (seen on the waiter's poll), and
   `started` with the wait once it is admitted, on a goroutine per call, best effort, the answer never waiting on
   it; the host logs `gate.queued`/`gate.started`, the row reads "Waiting for free capacity (place n)", metering
@@ -501,8 +504,9 @@ against targeted escapes.
   since Claude Code 2.1.337 aborts a hook without a matcher timeout at 600 s and then blocks the call; an interrupt,
   any error or a bad answer lets the call run at once, and it never changes the input. The answer says whether the
   command counts as heavy: a heavy `run_in_background` keeps its connection until the task's end message (no hook
-  fires then), a light one releases at launch. A refused or failed call, the turn's end and the query's end release
-  what is left. OpenCode (`supervisor/opencode-admit/server.js`, embedded in flowd, written to
+  fires then; done only when it completed), a light one releases at launch. A call waiting on a permission prompt
+  holds no ticket: released before the prompt, admitted again once allowed. A refused or failed call, the turn's end
+  (a subagent's calls excepted: a background subagent outlives the turn) and the query's end release what is left. OpenCode (`supervisor/opencode-admit/server.js`, embedded in flowd, written to
   `/etc/flow/opencode-admit/` and loaded by `opencode.json`'s `plugins` with the socket as its option; serve runs it
   in its Bun): `execute.before` of the `shell` tool admits under the call's `sessionID` and gives up at 11 min; a
   subagent's session (OpenCode's own id, no Flow session) is mapped to the root of its parents from `session.created`

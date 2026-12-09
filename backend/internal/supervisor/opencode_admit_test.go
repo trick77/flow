@@ -260,8 +260,8 @@ func TestOpenCodePlugin_admitsAndReportsDone(t *testing.T) {
 	r := newPluginRig(t)
 	r.send("before", "b1", shellCall("call_1", "ses_abc", "go test ./...", map[string]any{"workdir": "sub"}))
 	c := waittest.Recv(t, "the admit", r.admits)
-	want := flowdproto.AdmitRequest{Op: flowdproto.SocketOpAdmit, Session: "ses_abc", ToolID: "call_1",
-		Command: "go test ./...", Repo: "myrepo"}
+	want := flowdproto.AdmitRequest{Op: flowdproto.SocketOpAdmit, Session: "ses_abc", Origin: "ses_abc",
+		ToolID: "call_1", Command: "go test ./...", Repo: "myrepo"}
 	if c.req != want {
 		t.Fatalf("request %+v, want %+v", c.req, want)
 	}
@@ -365,7 +365,8 @@ func TestOpenCodePlugin_executionEndClosesForeground(t *testing.T) {
 	}
 }
 
-// A canceled answer and a bad answer let the call go at once; a call of another tool asks nothing.
+// A canceled answer (its interrupt stops the call) and a bad answer (the call goes on) end the hook at once with no
+// ticket held; a call of another tool asks nothing.
 func TestOpenCodePlugin_neverBlocks(t *testing.T) {
 	t.Parallel()
 	r := newPluginRig(t)
@@ -423,8 +424,9 @@ func TestOpenCodePlugin_subagentAsksAsRoot(t *testing.T) {
 	r.returnedWithin("probe")
 	r.send("before", "b1", shellCall("call_1", "ses_Grand2", "go test ./...", nil))
 	c := waittest.Recv(t, "the subagent's admit", r.admits)
-	if c.req.Session != "ses_abc" || c.req.ToolID != "call_1" {
-		t.Fatalf("request %+v, want session ses_abc", c.req)
+	// Counted as the root's, canceled with its own session (origin).
+	if c.req.Session != "ses_abc" || c.req.Origin != "ses_Grand2" || c.req.ToolID != "call_1" {
+		t.Fatalf("request %+v, want session ses_abc, origin ses_Grand2", c.req)
 	}
 	r.send("event", "", map[string]any{"type": "session.execution.interrupted",
 		"data": map[string]any{"sessionID": "ses_Grand2", "reason": "user"}})
@@ -438,7 +440,7 @@ func TestOpenCodePlugin_subagentAsksAsRoot(t *testing.T) {
 	for _, s := range []string{"ses_Child1", "ses_Unseen3"} {
 		r.send("before", "b-"+s, shellCall("call-"+s, s, "go test ./...", nil))
 		c := waittest.Recv(t, "the admit of "+s, r.admits)
-		if c.req.Session != s {
+		if c.req.Session != s || c.req.Origin != s {
 			t.Errorf("request %+v, want its own session %s", c.req, s)
 		}
 		c.answer(t, flowdproto.AdmitAnswer{Admitted: true})

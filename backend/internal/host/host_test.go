@@ -522,6 +522,118 @@ func TestGate_heldCalls(t *testing.T) {
 	status(event.SessionStatusDone, "with a call outside any turn held")
 }
 
+// A gate.queued flowd relays as its call ends is dropped: for a call whose tool.finished is logged, or one still open
+// when its turn ended. A note for a call not seen yet is taken: it may come before its tool.started.
+func TestGate_lateNotesDropped(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	openTurn(t, r, f)
+	gate := func(id string, u event.GateUpdate) {
+		t.Helper()
+		if _, err := r.h.Command(cmd(t, id, event.CmdGateUpdate, u)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queued := func(tool string) event.GateUpdate {
+		return event.GateUpdate{State: event.GateStateQueued, Position: 1, ToolID: tool}
+	}
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "t1", Name: "Bash", Kind: event.ToolKindBash})
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "t2", Name: "Bash", Kind: event.ToolKindBash})
+	r.waitKind(event.KindToolStarted, 2)
+	gate("g1", queued("t1"))
+	f.out <- event.EventDraft{Kind: event.KindToolFinished, Data: []byte(`{"toolId":"t1","status":"interrupted"}`)}
+	r.waitKind(event.KindToolFinished, 1)
+	gate("g2", queued("t1"))
+	if st := r.h.Hello(0).Status; st != event.SessionStatusWorking {
+		t.Errorf("status after a late note %s, want working", st)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeInterrupted})
+	r.waitKind(event.KindTurnEnded, 1)
+	if _, err := r.h.Command(send(t, "m2", "again")); err != nil {
+		t.Fatal(err)
+	}
+	nextSend(t, f)
+	gate("g3", queued("t2"))
+	if st := r.h.Hello(0).Status; st != event.SessionStatusWorking {
+		t.Errorf("status after a note of the last turn's call %s, want working", st)
+	}
+	gate("g4", queued("t3"))
+	var tools []string
+	for _, e := range r.waitKind(event.KindGateQueued, 2) {
+		if e.Kind == event.KindGateQueued {
+			var q event.GateQueued
+			_ = json.Unmarshal(e.Data, &q)
+			tools = append(tools, q.ToolID)
+		}
+	}
+	if !slices.Equal(tools, []string{"t1", "t3"}) {
+		t.Errorf("gate.queued logged for %v, want t1 t3", tools)
+	}
+	if st := r.h.Hello(0).Status; st != event.SessionStatusQueued {
+		t.Errorf("status with t3 held %s, want queued", st)
+	}
+}
+
+// A request resolved while flowd holds one of the turn's shell calls, one held before or while the request was open,
+// puts the turn back to queued, not working: answered by the owner or withdrawn by the provider.
+func TestGate_heldAcrossARequest(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	openTurn(t, r, f)
+	status := func(want event.SessionStatus, when string) {
+		t.Helper()
+		if st := r.h.Hello(0).Status; st != want {
+			t.Errorf("status %s %s, want %s", when, st, want)
+		}
+	}
+	gate := func(id string, u event.GateUpdate) {
+		t.Helper()
+		if _, err := r.h.Command(cmd(t, id, event.CmdGateUpdate, u)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply := func(c event.Command) {
+		t.Helper()
+		if _, err := r.h.Command(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func(n int, d event.EventDraft) {
+		t.Helper()
+		f.out <- d
+		r.waitStatusAfter(d.Kind, n)
+	}
+
+	// Held while the request is open: the owner's answer comes first, the hold shows once it is resolved.
+	ask(1, bash("p1", "ls", nil))
+	gate("g1", event.GateUpdate{State: event.GateStateQueued, Position: 1, ToolID: "t1"})
+	status(event.SessionStatusApproval, "with a request open")
+	reply(cmd(t, "a1", event.CmdPermissionReply, event.PermissionReply{RequestID: "p1",
+		Decision: event.ReplyDecisionAllowOnce}))
+	status(event.SessionStatusQueued, "after the permission reply")
+
+	// Held before the request: each kind of answer, and a withdrawal, goes back to queued.
+	ask(1, draft(event.KindQuestionAsked, event.QuestionAsked{RequestID: "q1", Questions: []event.Question{}}))
+	reply(cmd(t, "a2", event.CmdQuestionReply, event.QuestionReply{RequestID: "q1", Declined: true}))
+	status(event.SessionStatusQueued, "after the question reply")
+	ask(1, draft(event.KindPlanProposed, event.PlanProposed{RequestID: "pl1", Plan: "do it"}))
+	reply(cmd(t, "a3", event.CmdPlanReply, event.PlanReply{RequestID: "pl1",
+		Decision: event.PlanReplyDecisionApproved}))
+	status(event.SessionStatusQueued, "after the plan reply")
+	ask(2, bash("p2", "ls", nil))
+	f.out <- draft(event.KindPermissionResolved, event.PermissionResolved{RequestID: "p2",
+		Decision: event.PermissionDecisionExpired})
+	r.waitStatusAfter(event.KindPermissionResolved, 2)
+	status(event.SessionStatusQueued, "after the withdrawal")
+
+	gate("g2", event.GateUpdate{State: event.GateStateStarted, ToolID: "t1"})
+	status(event.SessionStatusWorking, "once the call started")
+	ask(3, bash("p3", "ls", nil))
+	reply(cmd(t, "a4", event.CmdPermissionReply, event.PermissionReply{RequestID: "p3",
+		Decision: event.ReplyDecisionAllowOnce}))
+	status(event.SessionStatusWorking, "after a reply with nothing held")
+}
+
 // Request ids never repeat in a log, also across host restarts: Flow's reply command id is "reply-<requestId>", so a
 // repeated request id would make the new request's reply a duplicate of the old one, never answered.
 func TestReplay_idsStayUniqueAcrossRestarts(t *testing.T) {

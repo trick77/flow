@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-// ErrCanceled means the waiting call's session was interrupted (Cancel); the call is not to run.
+// ErrCanceled means the session that made the waiting call was interrupted (Cancel): the interrupt stops the call, it
+// does not run.
 var ErrCanceled = errors.New("gate: canceled")
 
 // Sample is the sandbox's load as its cgroup shows it: PSI avg10 in percent, memory in bytes (MemMax 0: no limit).
@@ -36,7 +37,10 @@ type Config struct {
 	MaxWait time.Duration
 	// Poll is how often a waiting call reads the pressure again: a drop has no event.
 	Poll time.Duration
-	// HeavyCoreSeconds: a command whose runs use this much CPU time counts as heavy. A sleep never does.
+	// HeavyCoreSeconds: a command whose runs use this much CPU time counts as heavy. A run is the CPU time of its
+	// Request.Unit meanwhile, so a sleep stays light only where nothing else of note runs in that unit: a session's own
+	// unit, where an overlapping admitted run voids the measurement. In a unit others share it would take on their
+	// work, so such a request carries no Usage and teaches nothing.
 	HeavyCoreSeconds float64
 	// MaxEntries caps the learning table; the entries seen longest ago go first.
 	MaxEntries int
@@ -67,6 +71,9 @@ func (c Config) Pressured(s Sample) bool { return s.CPUSomeAvg10 > c.CPUSomeAvg1
 // Request is one call asking to run. Repo is the repository of its working directory ("" when none).
 type Request struct {
 	Session string
+	// Origin is the session that made the call when it is not Session: an OpenCode subagent's own session, whose
+	// calls count as its root's. Cancel matches it; "" is Session.
+	Origin  string
 	ToolID  string
 	Command string
 	Repo    string
@@ -78,6 +85,13 @@ type Request struct {
 	// changes, as far as the waiting call sees it (on each Poll). Called on Admit's goroutine without the lock: it must
 	// not block. A call admitted at once is never told.
 	Waiting func(position int)
+}
+
+func (r Request) origin() string {
+	if r.Origin != "" {
+		return r.Origin
+	}
+	return r.Session
 }
 
 // Waiter is a call held now, for display. Position counts from 1.
@@ -227,14 +241,15 @@ func (a *Admitter) removeLocked(w *waiter) {
 	}
 }
 
-// Cancel ends every call of the session still waiting with ErrCanceled and returns how many there were.
+// Cancel ends every call the session made itself (Origin, else Session) still waiting with ErrCanceled and returns
+// how many there were. Its subagents' calls, counted as its own, wait on: their sessions were not interrupted.
 func (a *Admitter) Cancel(session string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	n := 0
 	kept := a.queue[:0]
 	for _, w := range a.queue {
-		if w.req.Session != session {
+		if w.req.origin() != session {
 			kept = append(kept, w)
 			continue
 		}

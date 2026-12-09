@@ -903,11 +903,11 @@ export class Session {
         ? new Admission(this.spec.admitSocket)
         : undefined;
     this.admission = admission;
-    // A refused call never runs: its admission ticket goes at once.
-    const canUseTool: CanUseTool = async (toolName, toolInput, opts) => {
-      const r = await this.canUseTool(toolName, toolInput, opts);
-      if (r.behavior === "deny") admission?.release(opts.toolUseID);
-      return r;
+    // A call waiting for the owner holds no admission ticket (admit.ts).
+    const canUseTool: CanUseTool = (toolName, toolInput, opts) => {
+      const ask = () => this.canUseTool(toolName, toolInput, opts);
+      if (admission === undefined) return ask();
+      return admission.prompted(opts.toolUseID, opts.signal, ask);
     };
     const options = buildOptions(this.spec, {
       ...(admission !== undefined && { admission }),

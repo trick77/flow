@@ -26,7 +26,10 @@ const SettingsLayer = claude.BaseSettings + "\n"
 // OpenCodeConfig is Flow's OpenCode config (openCodeConfigPath), which OpenCode merges over the owner's global config
 // (OPENCODE_CONFIG): no public share links, since those publish a session's code on OpenCode's service, outside the
 // owner's view; no self-update, since the release pins the CLI; the load admission's plugin (openCodePlugin), with
-// flowd's socket as its option. docs/architecture.md, "Sandbox layout".
+// flowd's socket as its option. OpenCode 2.4.5 collects `plugins` from every config document rather than letting the
+// later layer replace the list (ConfigPluginSource.scan flatMaps each document's plugins; measured on flow-dev: a
+// plugin in the global config and one in OPENCODE_CONFIG both load, each with its own options), so the owner's
+// plugins stay. docs/architecture.md, "Sandbox layout".
 const OpenCodeConfig = `{"share": "disabled", "autoupdate": false, "plugins": [{"package": "` + openCodePluginDir +
 	`", "options": {"socket": "` + layout.FlowdSocket + `"}}]}` + "\n"
 

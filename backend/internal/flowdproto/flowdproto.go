@@ -522,20 +522,25 @@ type SocketControl struct {
 // connection open while it runs and closes it when the command ends (EOF is the release, a crash included); a command
 // that really finished first writes one AdmitDone line, so only its run is learnt from. flowd
 // never refuses: a busy flowd, an unknown caller or a bad request is admitted at once, and flowd stopping admits and
-// closes. admit.cancel: one AdmitCancel line in, one AdmitCanceled line out; only from the session's own unit.
+// closes; the one answer without admission is CodeCanceled, for a command its interrupt stops. admit.cancel: one
+// AdmitCancel line in, one AdmitCanceled line out; only from the session's own unit.
 const (
 	SocketOpAdmit       = "admit"
 	SocketOpAdmitCancel = "admit.cancel"
 )
 
-// CodeCanceled answers a waiting admit whose session was interrupted (admit.cancel): the command is not to run.
+// CodeCanceled answers a waiting admit whose calling session was interrupted (admit.cancel): interrupted, the command
+// does not run. Its caller holds no ticket and stops nothing itself: the interrupt stops the command anyway.
 const CodeCanceled = "canceled"
 
-// AdmitRequest asks to run Command. Session is read only from a caller in the shared OpenCode unit (its OpenCode
-// session id, ses_<flow id>); a Claude caller's comes from its cgroup. Repo is the repository of its working directory.
+// AdmitRequest asks to run Command. Session and Origin are read only from a caller in the shared OpenCode unit:
+// Session is the Flow session the call counts for (its OpenCode session id, ses_<flow id>, a subagent's root's),
+// Origin the OpenCode session that made the call when that is another (a subagent's), which admit.cancel matches. A
+// Claude caller's session comes from its cgroup. Repo is the repository of its working directory.
 type AdmitRequest struct {
 	Op      string `json:"op"`
 	Session string `json:"session,omitempty"`
+	Origin  string `json:"origin,omitempty"`
 	ToolID  string `json:"toolId,omitempty"`
 	Command string `json:"command"`
 	Repo    string `json:"repo,omitempty"`
@@ -556,7 +561,8 @@ type AdmitDone struct {
 	Done bool `json:"done"`
 }
 
-// AdmitCancel ends the session's waiting admits with CodeCanceled (an OpenCode interrupt: the plugin hears of none).
+// AdmitCancel ends the waiting admits of the calls the session made itself with CodeCanceled (an OpenCode interrupt:
+// the plugin hears of none). Its subagents' calls (another Origin) wait on: the interrupt does not stop them.
 type AdmitCancel struct {
 	Op      string `json:"op"`
 	Session string `json:"session"`

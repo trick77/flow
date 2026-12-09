@@ -44,6 +44,16 @@ func admitCaller(cgroup, asked string) (session, unit string) {
 	return "", ""
 }
 
+// admitOrigin is the gate.Request Origin of an admit: the OpenCode session that made the call when the request names
+// one (a subagent's own, ses_ trimmed as admit.cancel's session is); "" (the session itself) otherwise and for any
+// caller outside the OpenCode unit.
+func admitOrigin(unit, asked string) string {
+	if unit != layout.OpenCodeUnit {
+		return ""
+	}
+	return strings.TrimPrefix(asked, "ses_")
+}
+
 // peerCgroupOf is the /proc/<pid>/cgroup of the process at the other end of conn ("" off Linux or when it is gone).
 func peerCgroupOf(conn net.Conn) string {
 	pid := peerPID(conn)
@@ -112,7 +122,8 @@ func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdpro
 	notes := s.newGateNotes(ctx, session, req.ToolID)
 	defer notes.close()
 	t, err := s.gate.Admit(wctx, gate.Request{Session: session, ToolID: req.ToolID, Command: req.Command,
-		Repo: req.Repo, Unit: unit, Usage: s.unitUsage(unit), Waiting: notes.queued})
+		Repo: req.Repo, Unit: unit, Usage: s.unitUsage(unit), Waiting: notes.queued,
+		Origin: admitOrigin(unit, req.Origin)})
 	if err != nil {
 		switch {
 		case errors.Is(err, gate.ErrCanceled):
@@ -160,11 +171,14 @@ type gateNotes struct {
 	toolID string
 	since  time.Time // the first place told; zero: never held
 	closed bool
+	// relayed is closed once the relay has sent its last note.
+	relayed chan struct{}
 }
 
 func (s *Supervisor) newGateNotes(ctx context.Context, session, toolID string) *gateNotes {
-	n := &gateNotes{c: make(chan event.GateUpdate, 1), toolID: toolID}
+	n := &gateNotes{c: make(chan event.GateUpdate, 1), toolID: toolID, relayed: make(chan struct{})}
 	go func() {
+		defer close(n.relayed)
 		for u := range n.c {
 			id := "gate-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" +
 				strconv.FormatUint(gateNoteSeq.Add(1), 36)
@@ -204,10 +218,24 @@ func (n *gateNotes) started(waited time.Duration) {
 		}
 		n.put(event.GateUpdate{State: event.GateStateStarted, ToolID: n.toolID, WaitedMs: waited.Milliseconds()})
 	}
-	n.close()
+	n.end()
 }
 
+// close ends the notes of a call that did not start (it left, was canceled, flowd stops): a place the relay has not
+// taken yet is dropped, so no queued note reaches the host after the call ended. One the relay already took may
+// still arrive; the host drops a queued note for a call it saw end.
 func (n *gateNotes) close() {
+	if n.closed {
+		return
+	}
+	select {
+	case <-n.c:
+	default:
+	}
+	n.end()
+}
+
+func (n *gateNotes) end() {
 	if !n.closed {
 		n.closed = true
 		close(n.c)
@@ -242,8 +270,13 @@ func (s *Supervisor) serveAdmitCancel(conn net.Conn, line []byte) {
 	writeAdmitAnswer(conn, flowdproto.AdmitCanceled{Canceled: s.gate.Cancel(id)})
 }
 
-// unitUsage reads the CPU time a system unit's cgroup has used (cpu.stat usage_usec, its children included).
+// unitUsage reads the CPU time a system unit's cgroup has used (cpu.stat usage_usec, its children included). nil for
+// the shared OpenCode unit: its CPU time is every OpenCode session's and opencode serve's own, not one command's, so
+// its runs are not measured and teach the table (keyed by repo and command, Claude's runs too) nothing.
 func (s *Supervisor) unitUsage(unit string) func() (time.Duration, error) {
+	if unit == layout.OpenCodeUnit {
+		return nil
+	}
 	p := s.p(path.Join(layout.CgroupRoot, "system.slice", unit, "cpu.stat"))
 	return func() (time.Duration, error) {
 		b, err := os.ReadFile(p) //nolint:gosec // a unit name flowd built from a checked id
