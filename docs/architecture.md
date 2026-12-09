@@ -633,7 +633,10 @@ against targeted escapes.
     `.flow/setup.sh` or the repository's own config; Flow sets none).
   - push: session branches are made with `--no-track` (no upstream), so a bare `git push` publishes the branch
     under its own name and sets the upstream (`push.default=current` also keeps a branch that tracks the default
-    branch from pushing to it).
+    branch from pushing to it). flowd's one push of its own: a repository without a single ref (just created on
+    GitHub) gets an empty `Initial commit` on its default branch before the clone, authored with the profile's
+    identity (none → the checkout fails, no stand-in author); otherwise nothing could be cut from the default branch,
+    and the first session branch pushed would become the repository's default on GitHub.
   - gh: `GH_CONFIG_DIR=/run/flow/credentials/gh` (root 0755); flowd rewrites `hosts.yml` (root 0644; temp file +
     rename) on every newer push: `github.com: {users: {<login>: {oauth_token}}, oauth_token, user, git_protocol:
     https}`, the layout gh itself writes since multiple accounts, plus `config.yml` `version: "1"`. Removed when
