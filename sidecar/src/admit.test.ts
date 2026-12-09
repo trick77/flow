@@ -13,7 +13,13 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { admit, Admission, repoOf, type SetTimer } from "./admit.js";
+import {
+  admit,
+  Admission,
+  commandDir,
+  repoOf,
+  type SetTimer,
+} from "./admit.js";
 import { FakeFlowd } from "./testing/flowd.js";
 
 // manualTimer is a deadline that runs out only when the test says.
@@ -150,9 +156,36 @@ describe("repoOf", () => {
       expect(await repoOf(join(root, "flow", "sidecar", "src"))).toBe("flow");
       mkdirSync(join(root, "ship", ".git"), { recursive: true });
       expect(await repoOf(join(root, "ship"))).toBe("ship");
+      // A linked worktree counts as its main repository: relative or absolute
+      // gitdir.
+      const wt = join(root, "ship", ".claude", "worktrees", "agent-1");
+      mkdirSync(wt, { recursive: true });
+      writeFileSync(
+        join(wt, ".git"),
+        `gitdir: ${join(root, "ship", ".git", "worktrees", "agent-1")}\n`,
+      );
+      expect(await repoOf(wt)).toBe("ship");
+      const wt2 = join(root, "loom-wt");
+      mkdirSync(wt2);
+      writeFileSync(join(wt2, ".git"), "gitdir: ../loom/.git/worktrees/x\n");
+      expect(await repoOf(wt2)).toBe("loom");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("commandDir", () => {
+  it.each([
+    ["make check", "/s"],
+    ["cd riptide && make check", "/s/riptide"],
+    ["cd /a/b; cd c && make", "/a/b/c"],
+    ['cd "x y" && make', "/s/x y"],
+    ["cd $HOME/x && make", "/s"],
+    ["cd ~/x && make", "/s"],
+    ["cd x", "/s"],
+  ])("%s runs in %s", (command, dir) => {
+    expect(commandDir("/s", command)).toBe(dir);
   });
 });
 
@@ -330,12 +363,43 @@ describe("Admission", () => {
     },
   );
 
-  it("releases a light background command at launch", async () => {
+  it("holds a light background command until its task ends too", async () => {
+    // Still running in the unit: it overlaps others, and once it completes
+    // flowd learns its weight (a check run only in the background).
     const c = await admitted("tu1", false);
     await run("PostToolUse", post("tu1", { backgroundTaskId: "b1" }));
+    const c2 = await admitted("tu2", false);
+    await run("PostToolUse", post("tu2"));
+    await c2.closed;
+    expect(c.isClosed()).toBe(false);
+    a.taskMessage(
+      taskMessage("task_notification", "b1", { status: "completed" }),
+    );
     await c.closed;
-    // Only its launch ran so far.
-    expect(c.reportedDone()).toBe(false);
+    expect(c.reportedDone()).toBe(true);
+  });
+
+  it("closes a call's ticket once its result came without a PostToolUse", async () => {
+    // Denied by another PreToolUse hook: none of the release hooks fire.
+    const c1 = await admitted("tu1", true);
+    const c2 = await admitted("tu2", true);
+    const result = (id: string) =>
+      ({
+        type: "user",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: id, content: "x" }],
+        },
+      }) as unknown as SDKMessage;
+    a.toolResults(result("tu1"));
+    a.toolResults(result("tu2"));
+    // tu2's PostToolUse comes within the grace: a finished run.
+    await run("PostToolUse", post("tu2"));
+    await c2.closed;
+    expect(c1.isClosed()).toBe(false);
+    tm.fire();
+    await c1.closed;
+    expect([c1.reportedDone(), c2.reportedDone()]).toEqual([false, true]);
   });
 
   it("closes every ticket when the query goes", async () => {

@@ -1122,6 +1122,7 @@ export class Session {
       this.trackTask(m);
       this.admission?.taskMessage(m);
     }
+    this.admission?.toolResults(m);
     this.lifecycle(m);
     await this.steered(m);
     if (

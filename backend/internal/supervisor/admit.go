@@ -327,11 +327,14 @@ func (c cgroupPressure) Pressure() (gate.Sample, error) {
 			s.CPUFullAvg10 = x
 		}
 	}
-	if s.MemCurrent, err = readCgroupInt(path.Join(c.root, "memory.current")); err != nil {
-		return s, err
+	// Memory only informs: a file that cannot be read leaves it 0 and keeps the CPU reading the decision rests on.
+	if v, err := readCgroupInt(path.Join(c.root, "memory.current")); err == nil {
+		s.MemCurrent = v
 	}
-	s.MemMax, err = readCgroupInt(path.Join(c.root, "memory.max"))
-	return s, err
+	if v, err := readCgroupInt(path.Join(c.root, "memory.max")); err == nil {
+		s.MemMax = v
+	}
+	return s, nil
 }
 
 // readCgroupInt reads a cgroup file holding one number; "max" and a missing file are 0.

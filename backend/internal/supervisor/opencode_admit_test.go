@@ -284,8 +284,8 @@ func TestOpenCodePlugin_errorCloses(t *testing.T) {
 	}
 }
 
-// A heavy call moved to the background keeps its ticket until its shell exits, then reports done; a light one is
-// released at launch; a killed shell releases without done.
+// A call moved to the background, heavy or light, keeps its ticket until its shell exits, then reports done (a light
+// one released at launch would end "closed"); a killed shell releases without done.
 func TestOpenCodePlugin_background(t *testing.T) {
 	t.Parallel()
 	r := newPluginRig(t)
@@ -298,10 +298,8 @@ func TestOpenCodePlugin_background(t *testing.T) {
 	r.send("after", "a1", finished("call_1", "ses_abc", "completed", bg("sh_1")))
 	r.send("after", "a2", finished("call_2", "ses_abc", "completed", bg("sh_2")))
 	r.send("after", "a3", finished("call_3", "ses_abc", "completed", bg("sh_3")))
-	if end := waittest.Recv(t, "the light ticket's end", light.end); end != "closed" {
-		t.Fatalf("light end %s, want closed", end)
-	}
 	r.returnedWithin("a1")
+	r.returnedWithin("a2")
 	r.returnedWithin("a3")
 	// The session's turn ends; background shells run on.
 	r.send("event", "", map[string]any{"type": "session.execution.succeeded", "data": map[string]any{"sessionID": "ses_abc"}})
@@ -312,6 +310,10 @@ func TestOpenCodePlugin_background(t *testing.T) {
 	}
 	if end := waittest.Recv(t, "the killed ticket's end", killed.end); end != "closed" {
 		t.Fatalf("killed end %s, want closed", end)
+	}
+	r.send("event", "", map[string]any{"type": "shell.exited", "data": map[string]any{"id": "sh_2", "exit": 0, "status": "exited"}})
+	if end := waittest.Recv(t, "the light ticket's end", light.end); end != "done" {
+		t.Fatalf("light end %s, want done", end)
 	}
 }
 

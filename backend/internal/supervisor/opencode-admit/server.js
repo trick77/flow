@@ -9,9 +9,9 @@
 // end a waiting admit too (measured on opencode 2.4.5: session.tool.failed and session.execution.interrupted arrive
 // while the hook waits), and the host sends admit.cancel after its interrupt.
 
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 // DEADLINE_MS: the hook's own limit. flowd admits at 10 min the latest.
 export const DEADLINE_MS = 11 * 60_000;
@@ -118,16 +118,50 @@ export function admit(socket, req, signal, deadlineMs) {
   });
 }
 
-// repoOf is the repository of a working directory: the name of the nearest directory holding .git (a file in a
-// worktree), as flowd keys a command; "" outside any.
+// LEAD_CD is a command's leading `cd <dir> &&`/`;`, the directory unquoted in group 1, 2 or 3. WORKTREE_GITDIR: a
+// linked worktree's .git file points into its main repository's .git/worktrees.
+const LEAD_CD = /^\s*cd\s+(?:"([^"]*)"|'([^']*)'|([^\s;&|]+))\s*(?:&&|;)/;
+const WORKTREE_GITDIR = `${sep}.git${sep}worktrees${sep}`;
+
+// commandDir is where a command runs its check: cwd, or the directory of its leading cd chain (flowd strips that from
+// the key, so the repo must come from it). A target with an expansion stays unresolved: cwd.
+export function commandDir(cwd, command) {
+  let dir = cwd;
+  let rest = command;
+  for (let m = LEAD_CD.exec(rest); m !== null; m = LEAD_CD.exec(rest)) {
+    const target = m[1] ?? m[2] ?? m[3] ?? "";
+    if (target === "" || /[$`~*?]/.test(target)) return cwd;
+    dir = resolve(dir, target);
+    rest = rest.slice(m[0].length);
+  }
+  return dir;
+}
+
+// repoOf is the repository of a working directory, as flowd keys a command: the name of the nearest directory holding
+// .git, or for a linked worktree (.git a file pointing into another repository's .git/worktrees) that main repository's
+// name, so every worktree shares one table entry; "" outside any.
 export async function repoOf(cwd) {
   let dir = cwd;
   for (;;) {
+    const git = join(dir, ".git");
+    let isFile;
     try {
-      await stat(join(dir, ".git"));
-      return basename(dir);
+      isFile = (await stat(git)).isFile();
     } catch {
       // not here
+    }
+    if (isFile !== undefined) {
+      if (isFile) {
+        try {
+          const m = /^gitdir:\s*(.+)$/m.exec(await readFile(git, "utf8"));
+          const gd = m ? resolve(dir, m[1].trim()) : "";
+          const i = gd.indexOf(WORKTREE_GITDIR);
+          if (i > 0) return basename(gd.slice(0, i));
+        } catch {
+          // unreadable: the directory's own name
+        }
+      }
+      return basename(dir);
     }
     const up = dirname(dir);
     if (up === dir) return "";
@@ -137,7 +171,7 @@ export async function repoOf(cwd) {
 
 // Admission holds one plugin instance's waits and tickets. A shell call's ticket lives from execute.before to
 // execute.after (which also comes for a call its interrupt killed, with status error); a call moved to the background
-// keeps a heavy ticket until its shell exits, a light one is released at launch. Only a command that ran to its end
+// keeps its ticket, light or heavy, until its shell exits: it still runs, overlaps others and is learnt from. Only a command that ran to its end
 // reports done. The events end what the hooks miss: a call's failure or its session's end aborts its wait and closes
 // its foreground ticket.
 //
@@ -180,7 +214,7 @@ export class Admission {
       try {
         const workdir = typeof e.input.workdir === "string" ? e.input.workdir : "";
         const dir = workdir !== "" ? resolve(this.directory || "/", workdir) : this.directory;
-        const repo = dir ? await repoOf(dir) : "";
+        const repo = dir ? await repoOf(commandDir(dir, command)) : "";
         // Counted as the root's, canceled with its own session's interrupt (origin).
         const t = await admit(
           this.socket,
@@ -218,8 +252,6 @@ export class Admission {
       const shell = md?.status === "running" && typeof md.shellID === "string" ? md.shellID : "";
       if (shell === "") {
         t.done();
-      } else if (!t.heavy) {
-        t.close();
       } else if (this.exited.has(shell)) {
         this.endShell(t, this.exited.get(shell));
         this.exited.delete(shell);
