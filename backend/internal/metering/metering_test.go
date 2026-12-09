@@ -762,6 +762,28 @@ func TestObserve_commitsAdded(t *testing.T) {
 	}
 }
 
+// A shell call the load admission held records its wait as check_queue when it starts, once; one that started
+// without a wait records none.
+func TestObserve_gateWait(t *testing.T) {
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	held := mustTurnEvent(t, 12, event.KindGateStarted, event.GateStarted{ToolID: "t1", WaitedMs: 90_000})
+	r.feed(t, r.rec(), []event.Event{held, mustTurnEvent(t, 13, event.KindGateStarted, event.GateStarted{ToolID: "t2"})})
+	r.feed(t, r.rec(), []event.Event{held})
+	if n := r.count(t, "metering_waits"); n != 1 {
+		t.Fatalf("%d wait rows, want 1", n)
+	}
+	var reason, started, ended string
+	var dur int64
+	if err := r.db.QueryRowContext(t.Context(), `SELECT reason, started_at, ended_at, duration_ms FROM metering_waits`).
+		Scan(&reason, &started, &ended, &dur); err != nil {
+		t.Fatal(err)
+	}
+	if reason != WaitCheckQueue || dur != 90_000 || !store.Parse(ended).Equal(held.TS) ||
+		!store.Parse(started).Equal(held.TS.Add(-90*time.Second)) {
+		t.Errorf("wait %s %d from %s to %s", reason, dur, started, ended)
+	}
+}
+
 // A tool result that names a pull request records it as opened, once; one without a number records none.
 func TestObserve_pullRequestFromAToolResult(t *testing.T) {
 	r := newRig(t, demoSession, "claude", "subscription_token")

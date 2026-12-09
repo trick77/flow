@@ -509,6 +509,53 @@ func TestGate_statusFollowsTheDocs(t *testing.T) {
 	}
 }
 
+// A turn is queued while one of its shell calls is held by flowd's load admission and back to working once the last
+// held call started or finished without starting; outside a turn a held call leaves the status alone.
+func TestGate_heldCalls(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	_, _ = r.h.Command(send(t, "m1", "hi"))
+	<-f.got
+	status := func(want event.SessionStatus, when string) {
+		t.Helper()
+		if st := r.h.Hello(0).Status; st != want {
+			t.Errorf("status %s %s, want %s", when, st, want)
+		}
+	}
+	gate := func(id string, u event.GateUpdate) {
+		t.Helper()
+		if _, err := r.h.Command(cmd(t, id, event.CmdGateUpdate, u)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gate("g1", event.GateUpdate{State: event.GateStateQueued, Position: 1, ToolID: "t1"})
+	status(event.SessionStatusQueued, "with t1 held")
+	gate("g2", event.GateUpdate{State: event.GateStateQueued, Position: 2, ToolID: "t2"})
+	gate("g3", event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", WaitedMs: 1500})
+	status(event.SessionStatusQueued, "with t2 still held")
+	f.out <- event.EventDraft{Kind: event.KindToolFinished, Data: []byte(`{"toolId":"t2","status":"interrupted"}`)}
+	r.waitKind(event.KindToolFinished, 1)
+	status(event.SessionStatusWorking, "once no call is held")
+	var started event.GateStarted
+	for _, e := range r.events() {
+		if e.Kind == event.KindGateStarted {
+			_ = json.Unmarshal(e.Data, &started)
+		}
+	}
+	if started != (event.GateStarted{ToolID: "t1", WaitedMs: 1500}) {
+		t.Errorf("gate.started %+v", started)
+	}
+
+	gate("g4", event.GateUpdate{State: event.GateStateQueued, Position: 1, ToolID: "t3"})
+	status(event.SessionStatusQueued, "with t3 held")
+	f.out <- event.EventDraft{Kind: event.KindTurnEnded, Data: []byte(`{"outcome":"completed","durationMs":1}`)}
+	r.waitKind(event.KindTurnEnded, 1)
+	status(event.SessionStatusDone, "after the turn")
+	gate("g5", event.GateUpdate{State: event.GateStateQueued, Position: 1, ToolID: "t4"})
+	r.waitKind(event.KindGateQueued, 3)
+	status(event.SessionStatusDone, "with a call outside any turn held")
+}
+
 // Request ids never repeat in a log, also across host restarts: Flow's reply command id is "reply-<requestId>", so a
 // repeated request id would make the new request's reply a duplicate of the old one, never answered.
 func TestReplay_idsStayUniqueAcrossRestarts(t *testing.T) {

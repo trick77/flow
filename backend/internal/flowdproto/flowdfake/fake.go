@@ -727,11 +727,12 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 	case *event.GateUpdate:
 		switch p.State {
 		case event.GateStateQueued:
-			f.append(h, event.KindGateQueued, cmd, event.GateQueued{Position: p.Position, Repo: p.Repo,
-				AheadRepo: p.AheadRepo})
+			f.append(h, event.KindGateQueued, cmd, event.GateQueued{Position: p.Position, ToolID: p.ToolID,
+				Repo: p.Repo, AheadRepo: p.AheadRepo})
 			f.setStatus(h, event.SessionStatusQueued)
 		case event.GateStateStarted:
-			f.append(h, event.KindGateStarted, cmd, event.GateStarted{Repo: p.Repo})
+			f.append(h, event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs,
+				Repo: p.Repo})
 			f.setStatus(h, event.SessionStatusWorking)
 		default:
 			f.append(h, event.KindGateFinished, cmd, event.GateFinished{Repo: p.Repo, ExitCode: p.ExitCode,

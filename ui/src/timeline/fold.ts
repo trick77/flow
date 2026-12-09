@@ -77,6 +77,10 @@ export interface ToolRow {
   // repeats the first one's duration, which is not how long the leftovers
   // ran.
   wasDetached?: boolean;
+  // The sandbox's load admission holds the call before it runs: its place
+  // in the queue, 1 runs next (gate.queued with its toolId, until its
+  // gate.started or its end).
+  held?: number;
   finished?: {
     status: ToolStatus;
     result?: ToolResult;
@@ -1017,6 +1021,9 @@ function createFolder(): Folder {
   // or a resolved question of their turn followed: closed, the turn's next row opens a new group below it.
   const closed = new Set<FoldItem>();
   const tools = new Map<string, ToolRow>();
+  // Places of held calls whose tool.started is not logged yet: flowd and the
+  // adapter write to the log apart, so a hold may come first.
+  const heldEarly = new Map<string, number>();
   // Subagents' texts on their subagent's row, by block id.
   const notes = new Map<string, NoteRow>();
   // Thinking rows by block id.
@@ -1567,6 +1574,7 @@ function createFolder(): Folder {
         break;
       }
       case "turn.ended": {
+        heldEarly.clear();
         // A turn without a row still shows how long it took: its group,
         // empty, opens here. So does one with no row since a message read
         // inside it: the turn's end stands below that bubble.
@@ -1695,6 +1703,11 @@ function createFolder(): Folder {
           background: d.background || undefined,
           origin: d.origin,
         };
+        const early = heldEarly.get(d.toolId);
+        if (early !== undefined) {
+          row.held = early;
+          heldEarly.delete(d.toolId);
+        }
         // The owner's command: a group of its own where it arrives, never
         // inside a turn's, whatever runs meanwhile (the host writes it
         // turnless).
@@ -1751,6 +1764,7 @@ function createFolder(): Folder {
             rawResult: e.data.rawResult,
             rawResultTruncated: e.data.rawResultTruncated,
           };
+          delete row.held;
           touchRow(row);
           openTools.delete(row);
           // Leftover processes of the owner's command still run: its row
@@ -2010,6 +2024,18 @@ function createFolder(): Folder {
         });
         break;
       case "gate.queued": {
+        // A shell call the load admission holds: its own row says so, once
+        // it is there.
+        if (e.data.toolId !== undefined) {
+          const row = tools.get(e.data.toolId);
+          if (!row) {
+            heldEarly.set(e.data.toolId, e.data.position);
+          } else if (!row.finished) {
+            row.held = e.data.position;
+            touchRow(row);
+          }
+          break;
+        }
         const g = openGate(e.data.repo) ?? addGate(e, e.data.repo);
         g.state = "queued";
         g.position = e.data.position;
@@ -2018,6 +2044,15 @@ function createFolder(): Folder {
         break;
       }
       case "gate.started": {
+        if (e.data.toolId !== undefined) {
+          heldEarly.delete(e.data.toolId);
+          const row = tools.get(e.data.toolId);
+          if (row?.held !== undefined) {
+            delete row.held;
+            touchRow(row);
+          }
+          break;
+        }
         const g = openGate(e.data.repo) ?? addGate(e, e.data.repo);
         g.state = "started";
         touchRow(g);

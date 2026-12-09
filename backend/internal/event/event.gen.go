@@ -987,15 +987,20 @@ type PullRequestsUpdated struct {
 // GateQueued is part of the contract.
 type GateQueued struct {
 	// 1 runs next.
-	Position int    `json:"position"`
-	Repo     string `json:"repo,omitempty"`
+	Position int `json:"position"`
+	// The shell call flowd's load admission holds.
+	ToolID string `json:"toolId,omitempty"`
+	Repo   string `json:"repo,omitempty"`
 	// Repo of the run directly ahead.
 	AheadRepo string `json:"aheadRepo,omitempty"`
 }
 
 // GateStarted is part of the contract.
 type GateStarted struct {
-	Repo string `json:"repo,omitempty"`
+	ToolID string `json:"toolId,omitempty"`
+	// How long the call was held.
+	WaitedMs int64  `json:"waitedMs,omitempty"`
+	Repo     string `json:"repo,omitempty"`
 }
 
 // GateFinished is part of the contract.
@@ -1174,6 +1179,8 @@ var GateStateValues = []GateState{GateStateQueued, GateStateStarted, GateStateFi
 type GateUpdate struct {
 	State      GateState `json:"state"`
 	Position   int       `json:"position,omitempty"`
+	ToolID     string    `json:"toolId,omitempty"`
+	WaitedMs   int64     `json:"waitedMs,omitempty"`
 	Repo       string    `json:"repo,omitempty"`
 	AheadRepo  string    `json:"aheadRepo,omitempty"`
 	ExitCode   int       `json:"exitCode,omitempty"`

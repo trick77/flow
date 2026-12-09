@@ -219,8 +219,11 @@ type Host struct {
 	shutdownIdle bool
 	// gateFailed: the open turn's last check run (gate.finished) had a non-zero exit, so the turn ends failed.
 	gateFailed bool
-	stop       chan struct{}
-	stopped    bool
+	// gateWaits are the open turn's shell calls flowd's load admission holds now (gate.queued, not yet gate.started
+	// nor finished), by tool id: the status is queued while one waits and nothing else asks the owner.
+	gateWaits map[string]bool
+	stop      chan struct{}
+	stopped   bool
 	// replying counts command replies not yet written: a stop waits for them, so a host.shutdown's own reply is
 	// not cut off by the connection closing.
 	replying atomic.Int64
@@ -983,11 +986,22 @@ func (h *Host) apply(c event.Command, p any) error {
 func (h *Host) gate(cmd string, p *event.GateUpdate) {
 	switch p.State {
 	case event.GateStateQueued:
-		h.append(event.KindGateQueued, cmd, event.GateQueued{Position: p.Position, Repo: p.Repo, AheadRepo: p.AheadRepo})
-		h.setStatus(event.SessionStatusQueued)
+		h.append(event.KindGateQueued, cmd, event.GateQueued{Position: p.Position, ToolID: p.ToolID, Repo: p.Repo,
+			AheadRepo: p.AheadRepo})
+		// Only a working turn waits for the queue: a pending request stays the owner's to answer, and a call outside
+		// any turn (a background agent's) leaves the status alone.
+		if h.turn != "" {
+			if h.gateWaits == nil {
+				h.gateWaits = map[string]bool{}
+			}
+			h.gateWaits[p.ToolID] = true
+			if h.status == event.SessionStatusWorking {
+				h.setStatus(event.SessionStatusQueued)
+			}
+		}
 	case event.GateStateStarted:
-		h.append(event.KindGateStarted, cmd, event.GateStarted{Repo: p.Repo})
-		h.setStatus(event.SessionStatusWorking)
+		h.append(event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs, Repo: p.Repo})
+		h.gateLeft(p.ToolID)
 	default:
 		h.append(event.KindGateFinished, cmd, event.GateFinished{Repo: p.Repo, ExitCode: p.ExitCode,
 			DurationMs: p.DurationMs})
@@ -1002,6 +1016,18 @@ func (h *Host) gate(cmd string, p *event.GateUpdate) {
 		case h.turn == "" && (h.status == event.SessionStatusQueued || h.status == event.SessionStatusWorking):
 			h.setStatus(event.SessionStatusDone) // a run outside a turn (a terminal's make) leaves nothing working
 		}
+	}
+}
+
+// gateLeft takes a call off the held ones (it started, or finished without starting: interrupted, refused); the last
+// one gone puts a queued turn back to working. Callers hold mu.
+func (h *Host) gateLeft(toolID string) {
+	if !h.gateWaits[toolID] {
+		return
+	}
+	delete(h.gateWaits, toolID)
+	if len(h.gateWaits) == 0 && h.turn != "" && h.status == event.SessionStatusQueued {
+		h.setStatus(event.SessionStatusWorking)
 	}
 }
 
@@ -1700,7 +1726,7 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	if t.Outcome == event.TurnOutcomeError || t.Outcome == event.TurnOutcomeLost || h.gateFailed {
 		status = event.SessionStatusFailed
 	}
-	h.gateFailed = false
+	h.gateFailed, h.gateWaits = false, nil
 	h.setStatus(status)
 	if t.Outcome == event.TurnOutcomeLost {
 		h.setBackground(0) // the process that ran the tasks died with the host before
@@ -1852,6 +1878,13 @@ func (h *Host) draft(d event.EventDraft) {
 		Turn: turn, ParentTool: d.ParentTool, Cmd: d.Cmd, Data: d.Data})
 	if user && d.Kind == event.KindToolFinished && h.shutdownIdle {
 		h.stopWhenIdle() // a shutdown when idle waited for this command too
+	}
+	if d.Kind == event.KindToolFinished && len(h.gateWaits) > 0 {
+		// A held call that ended without starting (interrupted, its hook gone) gets no gate.started.
+		var f event.ToolFinished
+		if json.Unmarshal(d.Data, &f) == nil {
+			h.gateLeft(f.ToolID)
+		}
 	}
 	if _, ok := resolvedOf[d.Kind]; ok && h.turn != "" {
 		h.setStatus(event.SessionStatusWorking) // a withdrawn request: the turn goes on

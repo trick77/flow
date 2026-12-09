@@ -116,9 +116,10 @@ type Supervisor struct {
 	// ctl holds the control requests raised on flowd.sock until Flow answers them (control.go).
 	ctl *controlQueue
 	// gate admits the agents' shell commands by the sandbox's load (admit.go); peerCgroup is the /proc/<pid>/cgroup
-	// of an admit's caller. Replaced by tests.
+	// of an admit's caller; gateNote hands a held call's gate.update to its session's host (Command). Replaced by tests.
 	gate       *gate.Admitter
 	peerCgroup func(net.Conn) string
+	gateNote   func(ctx context.Context, c event.Command)
 }
 
 // sessionLog is one session's log reader and what Session read from it last (guarded by its own mu).
@@ -194,6 +195,7 @@ func New(o Options) *Supervisor {
 	s.killProcs, s.procs = s.killSessionProcs, defaultProcKill()
 	s.gate = gate.New(gate.DefaultConfig(), cgroupPressure{root: s.p(layout.CgroupRoot)}, s.p(layout.GateTable), o.Log)
 	s.peerCgroup = peerCgroupOf
+	s.gateNote = s.relayGateNote
 	if r, ok := s.o.Run.(ExecRunner); ok && r.AgentEnv == nil {
 		r.AgentEnv = s.agentDockerEnv
 		s.o.Run = r

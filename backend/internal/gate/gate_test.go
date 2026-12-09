@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -321,6 +322,54 @@ func TestContextEndRemovesWaiter(t *testing.T) {
 		first.Release()
 		synctest.Wait()
 		recv(t, chC).t.Release()
+	})
+}
+
+// A held call hears its place when it is held and when it changes (on its next poll); one admitted at once hears
+// nothing.
+func TestWaitingHearsPosition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		var mu sync.Mutex
+		heard := map[string][]int{}
+		req := func(session string) Request {
+			q := r.req(session, heavyCmd)
+			q.Waiting = func(p int) {
+				mu.Lock()
+				defer mu.Unlock()
+				heard[session] = append(heard[session], p)
+			}
+			return q
+		}
+		got := func(session string) []int {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]int(nil), heard[session]...)
+		}
+		first := mustAdmit(t, r, req("a"))
+		chB := r.admitAsync(t.Context(), req("b"))
+		synctest.Wait()
+		chC := r.admitAsync(t.Context(), req("c"))
+		synctest.Wait()
+		if a, b, c := got("a"), got("b"), got("c"); len(a) != 0 || !slices.Equal(b, []int{1}) || !slices.Equal(c, []int{2}) {
+			t.Fatalf("heard a %v b %v c %v", a, b, c)
+		}
+		r.a.Cancel("b")
+		synctest.Wait()
+		if res := recv(t, chB); !errors.Is(res.err, ErrCanceled) {
+			t.Fatal(res.err)
+		}
+		time.Sleep(r.cfg.Poll)
+		synctest.Wait()
+		if c := got("c"); !slices.Equal(c, []int{2, 1}) {
+			t.Fatalf("c heard %v after b left", c)
+		}
+		first.Release()
+		synctest.Wait()
+		recv(t, chC).t.Release()
+		if c := got("c"); !slices.Equal(c, []int{2, 1}) {
+			t.Errorf("c heard %v after its admission", c)
+		}
 	})
 }
 

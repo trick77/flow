@@ -71,7 +71,8 @@ the sessions service (one per server):
 
 | Record | Owner | When |
 |---|---|---|
-| `RecordCheckRun`, `RecordWait` reason `check_queue` (position, holder session and repo) | sessions, from flowd's load admission (`internal/gate`; its report to Flow not built: no caller yet) | a gate run ends; a queued run gets its slot |
+| `RecordWait` reason `check_queue` | metering follower, from `gate.started` `waitedMs` (flowd's load admission, `internal/gate`, via the host) | a held shell call leaves the queue |
+| `RecordCheckRun` | no caller yet | a gate run ends |
 | `RecordWait` `sandbox_start` / `sandbox_resume` | sandboxes and Incus | a session waited for its sandbox to start or resume |
 | `RecordWait` `rate_limit` / `provider_retry` | flowd Claude adapter host, OpenCode adapter (via an event Flow can follow, or `notice` params) | a rate limit or retry ends |
 | `RecordWait` `started_sessions` | sessions (`child.wait`) | a parent's `wait_for_sessions` ends |
