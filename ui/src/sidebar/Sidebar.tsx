@@ -1068,8 +1068,10 @@ export function Sidebar({
   onOpenProjects,
   onOpenArchived,
   onOpenLogs,
+  onOpenUsage,
   projectsOpen = false,
   settingsOpen = false,
+  usageOpen = false,
   logsOpen = false,
   logUnseen = false,
   projectsError = null,
@@ -1098,6 +1100,10 @@ export function Sidebar({
   // The archived sessions' page: the list's last entry (not in the rail).
   // From the search: the query as the page's filter, at the chosen session.
   onOpenArchived?: (target?: { query: string; id?: string }) => void;
+  // The usage page: an item in the account menu (an icon in the rail);
+  // usageOpen marks it as the view shown.
+  onOpenUsage?: () => void;
+  usageOpen?: boolean;
   // The server's log page: an item in the account menu (an icon in the
   // rail); logsOpen marks it as the view shown, logUnseen puts the dot on
   // it (and on the avatar).
@@ -1278,6 +1284,12 @@ export function Sidebar({
   const openLogs = onOpenLogs
     ? () => {
         onOpenLogs();
+        if (narrow) onCloseDrawer?.();
+      }
+    : undefined;
+  const openUsage = onOpenUsage
+    ? () => {
+        onOpenUsage();
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
@@ -1743,7 +1755,7 @@ export function Sidebar({
             />
           )}
           <span className="rail-grow" />
-          {(openProjects || openLogs) && (
+          {(openProjects || openUsage || openLogs) && (
             <div className="rail-col rail-pages">
               {openProjects && (
                 <button
@@ -1755,6 +1767,18 @@ export function Sidebar({
                   onClick={openProjects}
                 >
                   <Icon name="folder" />
+                </button>
+              )}
+              {openUsage && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t("usage")}
+                  aria-current={usageOpen ? "page" : undefined}
+                  title={t("usage")}
+                  onClick={openUsage}
+                >
+                  <Icon name="usage" />
                 </button>
               )}
               {openLogs && (
@@ -1822,9 +1846,11 @@ export function Sidebar({
           <UserMenu
             onOpenProjects={openProjects}
             onOpenSettings={settings}
+            onOpenUsage={openUsage}
             onOpenLogs={openLogs}
             projectsOpen={projectsOpen}
             settingsOpen={settingsOpen}
+            usageOpen={usageOpen}
             logsOpen={logsOpen}
             logUnseen={logUnseen}
           />

@@ -83,6 +83,16 @@
   --color-tk-out: #d97757;
   --color-tk-read: #2fae9c;
   --color-tk-write: #b56fd0;
+  /* Model series on the page surface, validated for colour-blind separation
+     as a set in this order, do not reorder or reuse for status. */
+  --color-series-1: #bb9046;
+  --color-series-2: #609ed6;
+  --color-series-3: #5fab7b;
+  --color-series-4: #b182cd;
+  --color-series-5: #d07b8d;
+  --color-series-6: #39aec6;
+  --color-series-7: #99a659;
+  --color-series-other: var(--color-ink-icon);
   /* Quieter than muted: frames and card buttons. The border token reads 1.3:1
      on a card fill, invisible; faint reads 4:1. */
   --color-faint: #6f6d66;

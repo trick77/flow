@@ -16,6 +16,16 @@ const timeFields: Intl.DateTimeFormatOptions = {
 };
 
 const dateFormat = new Intl.DateTimeFormat(LOCALE, dateFields);
+// Calendar-day strings carry no zone: format them as written, never shifted by the browser's.
+const dayFormat = new Intl.DateTimeFormat(LOCALE, {
+  ...dateFields,
+  timeZone: "UTC",
+});
+const shortDayFormat = new Intl.DateTimeFormat(LOCALE, {
+  day: "2-digit",
+  month: "2-digit",
+  timeZone: "UTC",
+});
 const timeFormat = new Intl.DateTimeFormat(LOCALE, timeFields);
 const timeSecondsFormat = new Intl.DateTimeFormat(LOCALE, {
   ...timeFields,
@@ -70,6 +80,22 @@ export function formatShare(ratio: number): string {
 // formatDate is the day as dd.mm.yyyy, in the browser's time zone.
 export function formatDate(date: Date): string {
   return dateFormat.format(date);
+}
+
+// dayDate reads a YYYY-MM-DD calendar day as UTC noon, so no zone moves it.
+function dayDate(day: string): Date {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12));
+}
+
+// formatDay is a YYYY-MM-DD calendar day as dd.mm.yyyy, whatever the browser's zone.
+export function formatDay(day: string): string {
+  return dayFormat.format(dayDate(day));
+}
+
+// formatDayShort is a YYYY-MM-DD calendar day as dd.mm, whatever the browser's zone.
+export function formatDayShort(day: string): string {
+  return shortDayFormat.format(dayDate(day));
 }
 
 // formatTime is hh:mm on a 24-hour clock.

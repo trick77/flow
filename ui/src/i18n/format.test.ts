@@ -4,6 +4,8 @@ import {
   formatCompact,
   formatDate,
   formatDateTime,
+  formatDay,
+  formatDayShort,
   formatNumber,
   formatShare,
   formatTime,
@@ -78,6 +80,14 @@ describe("format", () => {
   it("writes dates as dd.mm.yyyy", () => {
     expect(formatDate(afternoon)).toBe("26.11.2026");
     expect(formatDate(morning)).toBe("03.01.2026");
+  });
+
+  it("writes a calendar-day string in UTC, whatever the browser's zone", () => {
+    // Built from the parts at UTC, so a date near midnight cannot move.
+    expect(formatDay("2026-03-29")).toBe("29.03.2026");
+    expect(formatDayShort("2026-03-29")).toBe("29.03");
+    expect(formatDay("2026-10-25")).toBe("25.10.2026");
+    expect(formatDayShort("2026-12-09")).toBe("09.12");
   });
 
   it("writes times on a 24-hour clock", () => {

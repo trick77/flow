@@ -20,28 +20,33 @@ function initials(name: string): string {
 }
 
 // UserMenu is the sidebar's foot: the owner's avatar, name and plan, and a
-// menu with Projects, Settings, the server's log page and sign-out.
-// projectsOpen, settingsOpen and logsOpen mark the item of the page shown.
-// logUnseen puts the dot for unseen warnings on the Log item and, so it
-// shows with the menu closed, on the avatar; the account button keeps its
-// name and gets the unseen state as its description. In the rail (compact)
-// only the avatar shows; it opens Settings, settingsOpen marks it (the rail
-// has its own Projects and Log icons). Renders nothing outside AuthGate.
+// menu with Projects, Settings, Usage, the server's log page and sign-out.
+// projectsOpen, settingsOpen, usageOpen and logsOpen mark the item of the
+// page shown. logUnseen puts the dot for unseen warnings on the Log item and,
+// so it shows with the menu closed, on the avatar; the account button keeps
+// its name and gets the unseen state as its description. In the rail
+// (compact) only the avatar shows; it opens Settings, settingsOpen marks it
+// (the rail has its own Projects, Usage and Log icons). Renders nothing
+// outside AuthGate.
 export function UserMenu({
   onOpenProjects,
   onOpenSettings,
+  onOpenUsage,
   onOpenLogs,
   projectsOpen = false,
   settingsOpen = false,
+  usageOpen = false,
   logsOpen = false,
   logUnseen = false,
   compact = false,
 }: {
   onOpenProjects?: () => void;
   onOpenSettings?: () => void;
+  onOpenUsage?: () => void;
   onOpenLogs?: () => void;
   projectsOpen?: boolean;
   settingsOpen?: boolean;
+  usageOpen?: boolean;
   logsOpen?: boolean;
   logUnseen?: boolean;
   compact?: boolean;
@@ -131,6 +136,21 @@ export function UserMenu({
               <span className="grow">{t("settings")}</span>
             </button>
           )}
+          {onOpenUsage && (
+            <button
+              className="opt"
+              type="button"
+              role="menuitem"
+              aria-current={usageOpen ? "page" : undefined}
+              onClick={() => {
+                setOpen(false);
+                onOpenUsage();
+              }}
+            >
+              <Icon name="usage" />
+              <span className="grow">{t("usage")}</span>
+            </button>
+          )}
           {onOpenLogs && (
             <button
               className="opt"
@@ -153,7 +173,7 @@ export function UserMenu({
               )}
             </button>
           )}
-          {(onOpenProjects || onOpenSettings || onOpenLogs) && (
+          {(onOpenProjects || onOpenSettings || onOpenUsage || onOpenLogs) && (
             <div className="pop-sep" role="separator" />
           )}
           <button

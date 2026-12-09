@@ -1,7 +1,7 @@
 // View is what the centre column shows: a session, the start of a new one,
 // or one of the pages.
 export type View =
-  "session" | "new" | "projects" | "settings" | "archived" | "logs";
+  "session" | "new" | "projects" | "settings" | "archived" | "logs" | "usage";
 
 // Route is what the address names: a session, or a page.
 export type Route =
@@ -13,10 +13,11 @@ const pages: readonly Exclude<View, "session">[] = [
   "settings",
   "archived",
   "logs",
+  "usage",
 ];
 
 // routeFromPath reads a canonical path ("/session/<id>", "/new",
-// "/projects", "/settings", "/archived", "/logs"), one trailing slash
+// "/projects", "/settings", "/archived", "/logs", "/usage"), one trailing slash
 // tolerated; anything else is null.
 export function routeFromPath(pathname: string): Route | null {
   const path =

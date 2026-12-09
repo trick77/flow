@@ -21,8 +21,9 @@ export const shell = {
   signOut: "Log out",
   account: "Account: {{name}}",
   plan: "Unlimited Plan",
-  // The account menu's item for the server's log page; the dot (on it and on
-  // the avatar) marks warnings and errors the owner has not seen yet.
+  // The account menu's items for usage and the server's log page; the dot (on
+  // it and on the avatar) marks warnings and errors the owner has not seen yet.
+  usage: "Usage",
   log: "Log",
   logUnseen: "Unseen warnings",
   // The header's menu button on narrow screens.
