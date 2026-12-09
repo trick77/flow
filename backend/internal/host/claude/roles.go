@@ -96,7 +96,7 @@ const (
 		"owner can decide, ask before you write it. Open decisions are the owner's: never resolve one silently.\n"
 	planCheckRules = "Its brief, all it knows since it has no tools: the owner's request and answers word for word, " +
 		"the whole plan, what `Explore` reported. Judge each objection yourself and work in what holds: no new search " +
-		"for it, no second check, none for a revised plan.\n"
+		"for it, no second check, none for a plan revised within the same request.\n"
 	briefRules = "One brief per unit of work, " +
 		"one unit is one commit. A brief has: Goal (one sentence, the behaviour after the change), " +
 		"Files (exact paths; nothing else may be touched), Change (per file: functions, signatures, what changes), " +
@@ -113,7 +113,7 @@ const (
 // orchestratorSessionsPrompt is the text of an orchestrator whose implementers and plan reviewer are sessions it
 // starts, the implementers working in its own worktree.
 const orchestratorSessionsPrompt = orchestratorIntro +
-	"- Plan check: before the first `ExitPlanMode` of a request, in a message of its own, `create_session` with " +
+	"- Plan check: before a request's `ExitPlanMode`, in a message of its own, `create_session` with " +
 	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` with `timeout_seconds: 120` in the same " +
 	"turn, then `end_session`. Refused, failed or not done by then: `end_session` and go on without it. " +
 	planCheckRules +
@@ -142,7 +142,7 @@ const orchestratorSessionsPrompt = orchestratorIntro +
 
 // orchestratorPrompt is the text of an orchestrator whose implementer and plan reviewer are subagents.
 const orchestratorPrompt = orchestratorIntro +
-	"- Plan check: before the first `ExitPlanMode` of a request the `plan-reviewer` subagent gets the plan. " +
+	"- Plan check: before a request's `ExitPlanMode` the `plan-reviewer` subagent gets the plan. " +
 	planCheckRules +
 	"- Implementation: the `implementer` subagent writes code. " + briefRules +
 	"- Several implementer calls at once only on disjoint files, all in one message.\n" +

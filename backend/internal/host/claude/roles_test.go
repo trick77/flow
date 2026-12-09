@@ -120,7 +120,7 @@ func TestRole_composition(t *testing.T) {
 		prompt, defs, policy := Role(RoleOrchestrator, comp, agents)
 		// The digest pins the text byte for byte: it is assembled from parts the other text shares.
 		sum := sha256.Sum256([]byte(prompt))
-		if got := hex.EncodeToString(sum[:]); got != "746992a10c039584017e95aca2ac2849ebba2e948ddd3d4654e192459b9ae18e" {
+		if got := hex.EncodeToString(sum[:]); got != "57f3aeda16ca29b8f6f2f766f56c83f26217b28ecbbe41555917ed07390a6a63" {
 			t.Errorf("composition %q: prompt changed (%s): %q", comp, got, prompt)
 		}
 		if len(defs) != 3 || !reflect.DeepEqual(defs, wantDefs) || !reflect.DeepEqual(policy, wantPolicy) {
