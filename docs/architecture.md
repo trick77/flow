@@ -100,7 +100,7 @@ against targeted escapes.
   (`internal/host/claude`) and `opencode` the OpenCode adapter (`internal/opencode`), which drives the sandbox's
   `opencode serve` at `127.0.0.1:4096` with the password flowd puts into the host unit's EnvironmentFile
   (`OPENCODE_PASSWORD`); the unit's `OPENCODE_CONFIG=/etc/flow/opencode.json` merges Flow's config over the owner's
-  (no public share links, no self-update). Before flowd starts such a host it makes sure the unit is up, waiting up to 15 s for a
+  (no public share links, no self-update, the admission plugin). Before flowd starts such a host it makes sure the unit is up, waiting up to 15 s for a
   start under way, and answers `provider_unavailable` when no provider key is stored, the code Flow passes to the
   browser as it is. One start is the exception: resume reason `sandbox_start` only closes a turn a sandbox stop cut
   off, so it waits for `opencode serve` not at all, since no agent runs in it. The host forwards `host.shutdown` to
@@ -476,7 +476,7 @@ against targeted escapes.
   stream carries the request again, and a `child.create` sent twice answers the session the first made. A flowd
   restart drops the open requests with their callers' connections: the tool call fails and the agent may call
   again.
-- **Load admission** (`internal/gate`, flowd-local; OpenCode's plugin is not built yet). Two heavy checks at once in the one
+- **Load admission** (`internal/gate`, flowd-local). Two heavy checks at once in the one
   sandbox ran 35-40 % slower, close to the agent's 10 min tool limit, and flipped load-sensitive tests. Before a shell
   command runs, the agent's hook (Claude: the sidecar's PreToolUse; OpenCode: a plugin) asks `flowd.sock` (op
   `admit`) and keeps the connection open while the command runs; its close is the release, learnt from only after a
@@ -488,14 +488,21 @@ against targeted escapes.
   pool, an unknown caller (terminal, job) or flowd stopping all admit. Heavy is learnt, not listed: the CPU time of
   the caller's unit from admission to release, per repository and normalized command (EWMA,
   `/var/lib/flow/gate-heavy.json`). Identity: the caller's cgroup names a Claude session; in the shared opencode
-  unit the request names it. `admit.cancel` from the session's own host ends its waiters (OpenCode interrupts reach
-  no plugin). Thresholds are placeholders until the pressure sampler's data. Claude (`sidecar/src/admit.ts`, socket
+  unit the request names it. `admit.cancel` from the session's own host ends its waiters (an OpenCode interrupt
+  does not reach the waiting hook). Thresholds are placeholders until the pressure sampler's data. Claude (`sidecar/src/admit.ts`, socket
   from the start spec's `admitSocket`): the Bash matcher has `timeout: 3600` and the hook gives up itself at 11 min,
   since Claude Code 2.1.337 aborts a hook without a matcher timeout at 600 s and then blocks the call; an interrupt,
   any error or a bad answer lets the call run at once, and it never changes the input. The answer says whether the
   command counts as heavy: a heavy `run_in_background` keeps its connection until the task's end message (no hook
   fires then), a light one releases at launch. A refused or failed call, the turn's end and the query's end release
-  what is left.
+  what is left. OpenCode (`supervisor/opencode-admit/server.js`, embedded in flowd, written to
+  `/etc/flow/opencode-admit/` and loaded by `opencode.json`'s `plugins` with the socket as its option; serve runs it
+  in its Bun): `execute.before` of the `shell` tool admits under the call's `sessionID` and gives up at 11 min;
+  `execute.after` (which also comes for a command its interrupt killed, status `error`) reports done for a completed
+  call, closes for any other; a heavy call moved to the background (metadata status `running`) keeps its ticket until
+  `shell.exited`. OpenCode 2.4.5 awaits `execute.before` without a timeout and tells it of no interrupt, but its
+  event stream does: `session.tool.failed` and the session's `session.execution.*` end a wait (subagents' too) and
+  close the session's foreground tickets; the host still sends `admit.cancel` after each interrupt of its session.
 - **Authentication.** Flow → flowd: bearer token, random (made on the sandbox's first bring-up, not per start),
   pushed with the Incus file API to `/etc/flow/flowd.json` (root 0600) and kept sealed in `sandboxes.flowd_token`.
   Fixed rather than per start because the agent user can read it anyway (below) and a per-start token would need a
@@ -707,7 +714,8 @@ against targeted escapes.
   or a stop waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the
   two, so a restarted flowd carries it out instead of losing it. The unit runs with
   `OPENCODE_CONFIG=/etc/flow/opencode.json`, which flowd writes at its start (root 0644): `{"share": "disabled",
-  "autoupdate": false}`, merged over the owner's global config. A public share link would publish the session's code
+  "autoupdate": false}` plus the load admission's plugin (`/etc/flow/opencode-admit`, written beside it), merged over
+  the owner's global config. A public share link would publish the session's code
   on OpenCode's service, outside Flow and the owner's view; the CLI is the image's, never updated in place.
 - **Session secrets**: a value the owner typed for one secret request of one session. The server trims white space
   (Unicode White_Space and U+FEFF) off both ends and keeps the rest as typed; a value still holding a line break then

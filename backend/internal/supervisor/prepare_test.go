@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/flowdproto"
@@ -17,8 +19,8 @@ import (
 )
 
 // The token file ends root-only whatever mode it arrived with; the settings layer is exactly the documented one and
-// readable by the agent, also inside a directory a minimal image ships 0700, and so is the OpenCode config; the home
-// volume's directories exist.
+// readable by the agent, also inside a directory a minimal image ships 0700, and so are the OpenCode config and the
+// admission plugin it names; the home volume's directories exist.
 func TestPrepare_settingsAndToken(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -62,8 +64,29 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 	if m := mode(oc); m != 0o644 {
 		t.Errorf("opencode config %v, want 0644", m)
 	}
-	if b, _ := os.ReadFile(oc); string(b) != `{"share": "disabled", "autoupdate": false}`+"\n" { //nolint:gosec // test path
+	if b, _ := os.ReadFile(oc); string(b) != `{"share": "disabled", "autoupdate": false, "plugins": [{"package": `+ //nolint:gosec // test path
+		`"/etc/flow/opencode-admit", "options": {"socket": "/run/flow/flowd.sock"}}]}`+"\n" {
 		t.Errorf("opencode config %q", b)
+	}
+	var parsed struct {
+		Plugins []struct {
+			Package string            `json:"package"`
+			Options map[string]string `json:"options"`
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal([]byte(OpenCodeConfig), &parsed); err != nil || len(parsed.Plugins) != 1 {
+		t.Fatalf("opencode config does not parse: %v %+v", err, parsed)
+	}
+	pluginDir := root + parsed.Plugins[0].Package
+	if m := mode(pluginDir); m != 0o755 {
+		t.Errorf("opencode plugin directory %v, want 0755", m)
+	}
+	plugin := filepath.Join(pluginDir, "server.js")
+	if m := mode(plugin); m != 0o644 {
+		t.Errorf("opencode plugin %v, want 0644", m)
+	}
+	if b, _ := os.ReadFile(plugin); string(b) != openCodePlugin || !strings.Contains(string(b), `"execute.before"`) { //nolint:gosec // test path
+		t.Errorf("opencode plugin not the embedded one (%d bytes)", len(b))
 	}
 	for _, d := range layout.HomeDirs {
 		if m := mode(root + d.Path); m != os.FileMode(d.Mode) {
