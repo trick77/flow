@@ -1547,6 +1547,8 @@ type opts struct {
 	attachmentsDir string
 	// callTimeout bounds each of the client's calls; zero is opencode.CallTimeout.
 	callTimeout time.Duration
+	// admitSocket is flowd's socket the adapter sends admit.cancel to; "" for none.
+	admitSocket string
 	// The adapter's bounds (the opencode.Config fields of the same name); zero is the package's default.
 	deliverTimeout  time.Duration
 	interruptGrace  time.Duration
@@ -1620,7 +1622,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		DeliverTimeout: o.deliverTimeout, InterruptGrace: o.interruptGrace, ResyncTimeout: o.resyncTimeout,
 		JobListTimeout: o.jobListTimeout, ReportStopBound: o.reportStopBound, ShellStopWait: o.shellStopWait,
 		ShellKillGrace: o.shellKillGrace, ShellProbe: o.shellProbe, OrphanPoll: o.orphanPoll,
-		ShellTimeout: o.shellTimeout,
+		ShellTimeout: o.shellTimeout, AdmitSocket: o.admitSocket,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}

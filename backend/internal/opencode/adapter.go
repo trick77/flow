@@ -123,6 +123,9 @@ type Config struct {
 	// shares; a message's attachments go with its prompt as file: URLs into it. Empty: a message with attachments
 	// fails its turn.
 	AttachmentsDir string
+	// AdmitSocket is flowd's socket (layout.FlowdSocket): after each interrupt of the session the adapter sends it
+	// admit.cancel for the session (interruptSession). Empty: none.
+	AdmitSocket string
 	// State, when set, is the session's settings in force: Run calls it once, at its start, and takes model, effort,
 	// mode and cap from it, with Model, Effort, Mode and ModeCap above as the fallback without it. The host has
 	// replayed its log by the time Run starts, so a restarted host continues with the settings the session had, not
@@ -2916,7 +2919,7 @@ func (r *run) oddItem(id string, md ItemMetadata) {
 func (r *run) muteRun() {
 	r.muted = nil
 	r.muting = true
-	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
+	ok, err := r.interruptSession(r.ctx)
 	switch {
 	case err != nil && !IsNotFound(err):
 		r.a.cfg.Log.Warn("opencode run of a cancelled job not stopped", "err", err)
@@ -3938,7 +3941,7 @@ func (r *run) send(c event.Command) {
 	// earlier execution may still run, so this message is not posted at all. A message that crosses a run of the
 	// server's own stops nothing: that run is the one it goes into, and the flags stay for the post after it.
 	if !cross && (fresh || r.dirty || r.unchecked) {
-		if _, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid); err != nil && !IsNotFound(err) {
+		if _, err := r.interruptSession(r.ctx); err != nil && !IsNotFound(err) {
 			r.a.cfg.Log.Error("opencode interrupt before the post failed", "err", err)
 			r.sendFailed()
 			return
@@ -4896,7 +4899,7 @@ func (r *run) stopOpenTurn() bool {
 	r.turn.interrupted = true
 	// The grace of an earlier stop stays armed until this call succeeds: a call that fails must not take away the
 	// bound of a stop the server already took, or a lost end frame leaves the turn open for good.
-	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
+	ok, err := r.interruptSession(r.ctx)
 	if err != nil {
 		if IsNotFound(err) {
 			r.a.cfg.Log.Warn("opencode interrupt: the session is gone", "err", err)
@@ -4926,7 +4929,7 @@ func (r *run) stopOpenTurn() bool {
 // goes on as the provider turn it is, and the next post stops the session first.
 func (r *run) selfStop() {
 	t := r.turn
-	ok, err := r.a.cfg.Client.Interrupt(r.ctx, r.sid)
+	ok, err := r.interruptSession(r.ctx)
 	if err != nil && !IsNotFound(err) {
 		r.a.cfg.Log.Warn("opencode run of a message reported not started not stopped", "err", err)
 		r.dirty = true
@@ -4978,7 +4981,7 @@ func (r *run) stopTurn() {
 	}
 	r.turn = nil
 	if len(children) == 0 {
-		if _, err := r.a.cfg.Client.Interrupt(ctx, r.sid); err != nil {
+		if _, err := r.interruptSession(ctx); err != nil {
 			r.a.cfg.Log.Error("opencode interrupt while stopping", "err", err)
 		}
 		return
@@ -4997,7 +5000,7 @@ func (r *run) stopReportRuns(ctx context.Context, children []string) {
 		if !gone {
 			gone = r.childJobsGone(ctx, children)
 		}
-		ok, err := r.a.cfg.Client.Interrupt(ctx, r.sid)
+		ok, err := r.interruptSession(ctx)
 		if IsNotFound(err) || (gone && err == nil && !ok) {
 			return
 		}

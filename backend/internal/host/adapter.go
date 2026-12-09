@@ -103,6 +103,7 @@ func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func(
 		MCPEnv:     mcpEnv(s.ID, s.ProjectID, lookup(environ, claude.MCPTokenVar)),
 		// The host runs inside the sandbox beside opencode serve: both see the same files.
 		AttachmentsDir: attachmentsDir(logPath),
+		AdmitSocket:    layout.FlowdSocket,
 		State: func() opencode.State {
 			a := state()
 			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap}
