@@ -285,7 +285,7 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
   const labels = useMemo(() => {
     const map = new Map<string, string>();
     for (const m of report?.models ?? [])
-      map.set(modelKey(m), labelOf(m.model));
+      map.set(modelKey(m), m.label ?? labelOf(m.model));
     return map;
   }, [report, labelOf]);
 
@@ -657,7 +657,9 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
                         className="up-dot"
                         style={{ "--dot": color } as CSSProperties}
                       />
-                      <span className="nm">{labelOf(s.model)}</span>
+                      <span className="nm">
+                        {labels.get(modelKey(s)) ?? labelOf(s.model)}
+                      </span>
                     </div>
                     <div className="up-sess-num mut">
                       {t("sessionTurns", {
