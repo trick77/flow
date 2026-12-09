@@ -545,14 +545,14 @@ func (h *Host) observe(turn string, p any) {
 			h.effort = p.Effort
 		}
 		if p.Mode != "" {
-			h.mode = p.Mode
+			h.mode = knownMode(p.Mode, h.cfg.Spec.Session.Mode)
 		}
 		if p.ModeCap != "" {
-			h.modeCap = p.ModeCap
+			h.modeCap = knownMode(p.ModeCap, h.cfg.Spec.Session.ModeCap)
 		}
 	case *event.PlanResolved:
 		if p.Decision == event.PlanDecisionApproved && p.Mode != "" {
-			h.mode = p.Mode
+			h.mode = knownMode(p.Mode, h.cfg.Spec.Session.Mode)
 		}
 	case *event.SessionBackground:
 		h.background = p.Count
@@ -581,6 +581,16 @@ func (h *Host) observe(turn string, p any) {
 
 // modeRank orders the modes from least to most permissive (the contract's order).
 func modeRank(m event.PermissionMode) int { return slices.Index(event.PermissionModeValues, m) }
+
+// knownMode is a logged mode or cap, or spec, the session row's value, for one the contract no longer has (a log
+// written before it was removed): the row is what the migration moved, and the mode in force before the logged one is
+// stale by then. An agent is never started in a mode it does not know.
+func knownMode(logged, spec event.PermissionMode) event.PermissionMode {
+	if modeRank(logged) >= 0 {
+		return logged
+	}
+	return spec
+}
 
 // capped is mode held to cap: an agent never starts or runs above its session's cap (the SDK refuses
 // bypassPermissions without the start flag the cap decides).
