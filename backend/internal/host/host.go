@@ -153,8 +153,10 @@ type Host struct {
 	// agent is started with.
 	mode, modeCap event.PermissionMode
 	// beforePlan is the mode the session was in when it last entered plan (none for one started in plan): what a plan
-	// approved without a mode continues in.
-	beforePlan event.PermissionMode
+	// approved without a mode continues in. loggedMode is the mode the log last put in force (session.started,
+	// session.settings, approved plans), none before any: beforePlan is read from it, not from mode, which a restart
+	// seeds from the row, by then already plan.
+	beforePlan, loggedMode event.PermissionMode
 	// costUSD sums the turns' reported costs, modelTotals is the last usage per model they reported; provider is set
 	// once the log shows the provider ran a turn (see providerKinds). All go into a restarted agent's start: resume,
 	// and the cost and usage its totals continue from.
@@ -540,6 +542,10 @@ func (h *Host) observe(turn string, p any) {
 		if p.Code == NoticeProviderSession && turn != "" {
 			h.provider = true
 		}
+	case *event.SessionStarted:
+		if p.Mode != "" {
+			h.loggedMode = knownMode(p.Mode, h.cfg.Spec.Session.Mode)
+		}
 	case *event.SessionSettings:
 		if p.Model != "" {
 			h.model = p.Model
@@ -549,10 +555,14 @@ func (h *Host) observe(turn string, p any) {
 		}
 		if p.Mode != "" {
 			mode := knownMode(p.Mode, h.cfg.Spec.Session.Mode)
-			if mode == event.PermissionModePlan && h.mode != event.PermissionModePlan {
-				h.beforePlan = h.mode
+			prev := h.loggedMode
+			if prev == "" {
+				prev = h.mode // no mode logged yet
 			}
-			h.mode = mode
+			if mode == event.PermissionModePlan && prev != event.PermissionModePlan {
+				h.beforePlan = prev
+			}
+			h.mode, h.loggedMode = mode, mode
 		}
 		if p.ModeCap != "" {
 			h.modeCap = knownMode(p.ModeCap, h.cfg.Spec.Session.ModeCap)
@@ -560,6 +570,7 @@ func (h *Host) observe(turn string, p any) {
 	case *event.PlanResolved:
 		if p.Decision == event.PlanDecisionApproved && p.Mode != "" {
 			h.mode = knownMode(p.Mode, h.cfg.Spec.Session.Mode)
+			h.loggedMode = h.mode
 		}
 	case *event.SessionBackground:
 		h.background = p.Count
@@ -599,8 +610,6 @@ func knownMode(logged, spec event.PermissionMode) event.PermissionMode {
 	return spec
 }
 
-// capped is mode held to cap: an agent never starts or runs above its session's cap (the SDK refuses
-// bypassPermissions without the start flag the cap decides).
 // continueMode is the mode a plan approved without one continues in, before the cap: an approval always names a mode
 // to the agent, since Claude Code left to itself goes from plan to its own default, which Flow has no mode for. The
 // session's mode when it is no longer plan, else the mode it entered plan from, else auto (a session started in
@@ -615,6 +624,8 @@ func (h *Host) continueMode() event.PermissionMode {
 	return event.PermissionModeAuto
 }
 
+// capped is mode held to cap: an agent never starts or runs above its session's cap (the SDK refuses
+// bypassPermissions without the start flag the cap decides).
 func capped(mode, modeCap event.PermissionMode) event.PermissionMode {
 	if modeCap != "" && modeRank(modeCap) >= 0 && modeRank(mode) > modeRank(modeCap) {
 		return modeCap
