@@ -479,7 +479,8 @@ against targeted escapes.
 - **Load admission** (`internal/gate`, flowd-local; OpenCode's plugin is not built yet). Two heavy checks at once in the one
   sandbox ran 35-40 % slower, close to the agent's 10 min tool limit, and flipped load-sensitive tests. Before a shell
   command runs, the agent's hook (Claude: the sidecar's PreToolUse; OpenCode: a plugin) asks `flowd.sock` (op
-  `admit`) and keeps the connection open while the command runs; its close is the release. flowd holds the command
+  `admit`) and keeps the connection open while the command runs; its close is the release, learnt from only after a
+  `{"done":true}` line (a refused, swept, cut-short or crashed run says nothing of the command). flowd holds the command
   only while it is heavy, another admitted heavy one still runs and the sandbox is under pressure (`cpu.pressure`
   some avg10 of its own cgroup root, which equals the host's view of the container; memory is sampled, not judged:
   `memory.current` counts the page cache), and never within a settle

@@ -40,9 +40,15 @@ const MAX_ANSWER = 4096;
 // MAX_ENDED bounds the task ends remembered for a PostToolUse still to come.
 const MAX_ENDED = 256;
 
-// Ticket is one admitted command: heavy as flowd counts it; close releases.
+// DONE_LINE tells flowd the command really finished, so it learns from the
+// run; a plain close (refused, swept, gone) releases without learning.
+const DONE_LINE = '{"done":true}\n';
+
+// Ticket is one admitted command: heavy as flowd counts it. done releases a
+// command that finished, close any other; the first of them counts.
 export interface Ticket {
   heavy: boolean;
+  done(): void;
   close(): void;
 }
 
@@ -126,7 +132,21 @@ export function admit(
       }
       // A ticket never keeps the sidecar alive.
       conn.unref();
-      finish({ heavy: a.heavy === true, close });
+      let ended = false;
+      finish({
+        heavy: a.heavy === true,
+        close: () => {
+          if (ended) return;
+          ended = true;
+          close();
+        },
+        done: () => {
+          if (ended) return;
+          ended = true;
+          // flowd closes on reading it; the stream's end is the fallback.
+          conn.end(DONE_LINE);
+        },
+      });
     });
   });
 }
@@ -157,10 +177,12 @@ export interface AdmissionOptions {
 // Admission holds one query's tickets. A call's ticket lives from its
 // PreToolUse to its PostToolUse; one that launched a background task moves
 // to the task, if heavy, until the task's end message (no hook fires then);
-// a light one is released at launch. A call that never gets its PostToolUse
-// (refused, failed, interrupted) is released by the refusal, the failure
-// hook, or the end of its turn. close ends them all: the query is gone, and
-// its background tasks with it.
+// a light one is released at launch. Only a finished command (PostToolUse
+// of a call run in the foreground, a task's end) reports done; every other
+// release just closes. A call that never gets its PostToolUse (refused,
+// failed, interrupted) is released by the refusal, the failure hook, or the
+// end of its turn. close ends them all: the query is gone, and its
+// background tasks with it.
 export class Admission {
   private readonly socket: string;
   private readonly deadlineMs: number;
@@ -248,17 +270,19 @@ export class Admission {
     const t = this.running.get(input.tool_use_id);
     if (t === undefined) return {};
     this.running.delete(input.tool_use_id);
-    const task = str(obj(input.tool_response)?.backgroundTaskId);
-    if (
-      task !== undefined &&
-      t.heavy &&
-      !this.ended.delete(task) &&
-      !this.closing.signal.aborted
-    ) {
+    const response = obj(input.tool_response);
+    const task = str(response?.backgroundTaskId);
+    if (task === undefined) {
+      // Run to its end, unless cut short.
+      if (response?.interrupted === true) t.close();
+      else t.done();
+    } else if (!t.heavy || this.closing.signal.aborted) {
+      t.close();
+    } else if (this.ended.delete(task)) {
+      t.done();
+    } else {
       this.background.get(task)?.close();
       this.background.set(task, t);
-    } else {
-      t.close();
     }
     return {};
   }
@@ -285,7 +309,7 @@ export class Admission {
     if (!ended) return;
     const t = this.background.get(id);
     if (t !== undefined) {
-      t.close();
+      t.done();
       this.background.delete(id);
       return;
     }

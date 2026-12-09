@@ -13,6 +13,8 @@ export interface AdmitCall {
   // closed resolves once the caller closed the connection.
   closed: Promise<void>;
   isClosed(): boolean;
+  // reportedDone: the caller wrote exactly the done line after the answer.
+  reportedDone(): boolean;
 }
 
 export class FakeFlowd {
@@ -53,15 +55,22 @@ export class FakeFlowd {
       }),
     );
     s.on("error", () => {});
+    // As flowd: the caller's end of the stream ends the admit.
+    s.on("end", () => s.destroy());
     s.setEncoding("utf8");
     let buf = "";
     let read = false;
+    let rest = "";
     s.on("data", (chunk: string) => {
-      if (read) return;
+      if (read) {
+        rest += chunk;
+        return;
+      }
       buf += chunk;
       const i = buf.indexOf("\n");
       if (i < 0) return;
       read = true;
+      rest = buf.slice(i + 1);
       const call: AdmitCall = {
         req: JSON.parse(buf.slice(0, i)) as Record<string, unknown>,
         answer: (line) => {
@@ -71,6 +80,7 @@ export class FakeFlowd {
         },
         closed: done,
         isClosed: () => closed,
+        reportedDone: () => rest === '{"done":true}\n',
       };
       const w = this.waiters.shift();
       if (w !== undefined) w(call);

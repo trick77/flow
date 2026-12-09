@@ -55,7 +55,21 @@ describe("admit", () => {
     expect(t?.heavy).toBe(true);
     expect(c.isClosed()).toBe(false);
     t?.close();
+    // A later done changes nothing: the first release counts.
+    t?.done();
     await c.closed;
+    expect(c.reportedDone()).toBe(false);
+  });
+
+  it("reports a finished command done, then closes", async () => {
+    const p = admit(f.path, REQ, new AbortController().signal, 1, tm.set);
+    const c = await f.next();
+    c.answer({ admitted: true, waitedMs: 0, heavy: true });
+    const t = await p;
+    t?.done();
+    t?.close();
+    await c.closed;
+    expect(c.reportedDone()).toBe(true);
   });
 
   it("waits while flowd holds the command", async () => {
@@ -247,6 +261,12 @@ describe("Admission", () => {
     expect(c.isClosed()).toBe(false);
     await run("PostToolUse", post("tu1"));
     await c.closed;
+    expect(c.reportedDone()).toBe(true);
+    // Cut short: not a run to learn from.
+    const c2 = await admitted("tu2", true);
+    await run("PostToolUse", post("tu2", { interrupted: true }));
+    await c2.closed;
+    expect(c2.reportedDone()).toBe(false);
   });
 
   it("holds a heavy background command until its task ends", async () => {
@@ -265,11 +285,13 @@ describe("Admission", () => {
       taskMessage("task_updated", "b2", { patch: { status: "completed" } }),
     );
     await c2.closed;
+    expect(c2.reportedDone()).toBe(true);
     expect(c1.isClosed()).toBe(false);
     a.taskMessage(
       taskMessage("task_notification", "b1", { status: "stopped" }),
     );
     await c1.closed;
+    expect(c1.reportedDone()).toBe(true);
   });
 
   it("releases a heavy background command whose end came before its launch's PostToolUse", async () => {
@@ -277,12 +299,15 @@ describe("Admission", () => {
     a.taskMessage(taskMessage("task_notification", "b1", { status: "failed" }));
     await run("PostToolUse", post("tu1", { backgroundTaskId: "b1" }));
     await c.closed;
+    expect(c.reportedDone()).toBe(true);
   });
 
   it("releases a light background command at launch", async () => {
     const c = await admitted("tu1", false);
     await run("PostToolUse", post("tu1", { backgroundTaskId: "b1" }));
     await c.closed;
+    // Only its launch ran so far.
+    expect(c.reportedDone()).toBe(false);
   });
 
   it("closes every ticket when the query goes", async () => {
@@ -292,6 +317,7 @@ describe("Admission", () => {
     a.close();
     await c1.closed;
     await c2.closed;
+    expect([c1.reportedDone(), c2.reportedDone()]).toEqual([false, false]);
     // No admit after that.
     await run("PreToolUse", pre("Bash", "tu3"), "tu3");
   });
@@ -309,6 +335,8 @@ describe("Admission", () => {
     const c4 = await admitted("tu4", true);
     a.turnEnded();
     await c4.closed;
+    // None of them finished: flowd learns nothing from them.
+    for (const c of [c1, c2, c3, c4]) expect(c.reportedDone()).toBe(false);
   });
 
   it("leaves other tools alone", async () => {

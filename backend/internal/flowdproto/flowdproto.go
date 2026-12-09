@@ -524,7 +524,8 @@ type SocketControl struct {
 
 // flowd.sock requests of the load admission (internal/gate), raised by the agent's hook before a shell command runs.
 // admit: one AdmitRequest line in, one AdmitAnswer line out once the command may run; the caller keeps the
-// connection open while it runs and closes it when the command ends (EOF is the release, a crash included). flowd
+// connection open while it runs and closes it when the command ends (EOF is the release, a crash included); a command
+// that really finished first writes one AdmitDone line, so only its run is learnt from. flowd
 // never refuses: a busy flowd, an unknown caller or a bad request is admitted at once, and flowd stopping admits and
 // closes. admit.cancel: one AdmitCancel line in, one AdmitCanceled line out; only from the session's own unit.
 const (
@@ -552,6 +553,12 @@ type AdmitAnswer struct {
 	WaitedMs int64  `json:"waitedMs"`
 	Heavy    bool   `json:"heavy,omitempty"`
 	Error    string `json:"error,omitempty"`
+}
+
+// AdmitDone is the line an admitted caller writes before it closes when its command really finished: only such a run
+// is learnt from. A plain close (refused, swept, crashed) releases without learning.
+type AdmitDone struct {
+	Done bool `json:"done"`
 }
 
 // AdmitCancel ends the session's waiting admits with CodeCanceled (an OpenCode interrupt: the plugin hears of none).
