@@ -137,9 +137,15 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-/* Nothing to open yet: the button is muted, without its dot and count. */
+/* Nothing to open yet: the button is muted, without its dot and count.
+   Faint, not muted: muted is every chip's ink, the idle button would read
+   like its neighbours. Hovered or open it lights up like any chip button. */
 .pv-btn.pv-btn-idle {
-  color: var(--color-muted);
+  color: var(--color-faint);
+}
+.pv-btn.pv-btn-idle:hover,
+.pv-btn.pv-btn-idle[aria-expanded="true"] {
+  color: var(--color-ink-bright);
 }
 .pv-idle {
   flex: 0 0 auto;
