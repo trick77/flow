@@ -9,9 +9,9 @@
 // hook never returns updatedInput: in auto and plan a call whose input a hook
 // changed is refused (see subagentHook).
 
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 import type {
   HookCallback,
@@ -41,6 +41,10 @@ const MAX_ANSWER = 4096;
 // MAX_ENDED bounds the task ends remembered for a PostToolUse still to come.
 const MAX_ENDED = 256;
 
+// RESULT_GRACE_MS: how long a call's result waits for its PostToolUse before
+// its ticket is just closed.
+const RESULT_GRACE_MS = 10_000;
+
 // DONE_LINE tells flowd the command really finished, so it learns from the
 // run; a plain close (refused, swept, gone) releases without learning.
 const DONE_LINE = '{"done":true}\n';
@@ -65,6 +69,8 @@ export type SetTimer = (fn: () => void, ms: number) => () => void;
 
 function setTimer(fn: () => void, ms: number): () => void {
   const t = setTimeout(fn, ms);
+  // A deadline or grace never keeps the sidecar alive.
+  t.unref();
   return () => clearTimeout(t);
 }
 
@@ -156,17 +162,56 @@ export function admit(
   });
 }
 
-// repoOf is the repository of a working directory: the name of the nearest
-// directory holding .git (a file in a worktree), as flowd keys a command;
-// "" outside any.
+// LEAD_CD is a command's leading `cd <dir> &&`/`;`, the directory unquoted in
+// group 1, 2 or 3.
+const LEAD_CD = /^\s*cd\s+(?:"([^"]*)"|'([^']*)'|([^\s;&|]+))\s*(?:&&|;)/;
+// WORKTREE_GITDIR: a linked worktree's .git file points into its main
+// repository's .git/worktrees.
+const WORKTREE_GITDIR = `${sep}.git${sep}worktrees${sep}`;
+
+// commandDir is where a command runs its check: cwd, or the directory of its
+// leading cd chain (flowd strips that from the key, so the repo must come
+// from it; a multi-repo session's cwd is in no repository). A target with an
+// expansion stays unresolved: cwd.
+export function commandDir(cwd: string, command: string): string {
+  let dir = cwd;
+  let rest = command;
+  for (let m = LEAD_CD.exec(rest); m !== null; m = LEAD_CD.exec(rest)) {
+    const target = m[1] ?? m[2] ?? m[3] ?? "";
+    if (target === "" || /[$`~*?]/.test(target)) return cwd;
+    dir = resolve(dir, target);
+    rest = rest.slice(m[0].length);
+  }
+  return dir;
+}
+
+// repoOf is the repository of a working directory, as flowd keys a command:
+// the name of the nearest directory holding .git, or for a linked worktree
+// (.git a file pointing into another repository's .git/worktrees) that main
+// repository's name, so every worktree shares one table entry; "" outside
+// any.
 export async function repoOf(cwd: string): Promise<string> {
   let dir = cwd;
   for (;;) {
+    const git = join(dir, ".git");
+    let isFile: boolean | undefined;
     try {
-      await stat(join(dir, ".git"));
-      return basename(dir);
+      isFile = (await stat(git)).isFile();
     } catch {
       // not here
+    }
+    if (isFile !== undefined) {
+      if (isFile) {
+        try {
+          const m = /^gitdir:\s*(.+)$/m.exec(await readFile(git, "utf8"));
+          const gd = m?.[1] === undefined ? "" : resolve(dir, m[1].trim());
+          const i = gd.indexOf(WORKTREE_GITDIR);
+          if (i > 0) return basename(gd.slice(0, i));
+        } catch {
+          // unreadable: the directory's own name
+        }
+      }
+      return basename(dir);
     }
     const up = dirname(dir);
     if (up === dir) return "";
@@ -190,12 +235,13 @@ export interface AdmissionOptions {
 
 // Admission holds one query's tickets. A call's ticket lives from its
 // PreToolUse to its PostToolUse; one that launched a background task moves
-// to the task, if heavy, until the task's end message (no hook fires then);
-// a light one is released at launch. Only a finished command (PostToolUse
+// to the task until the task's end message (no hook fires then), light or
+// heavy: the command still runs in the session's unit, so flowd must count
+// it as overlapping others, and learns from it once it completes. Only a finished command (PostToolUse
 // of a call run in the foreground, a task that completed) reports done;
 // every other release just closes. A call that never gets its PostToolUse
-// (refused, failed, interrupted) is released by the refusal, the failure
-// hook, or the end of its turn. close ends them all: the query is gone, and
+// (refused, failed, interrupted, denied by another hook) is released by the
+// refusal, the failure hook, its result (toolResults) or the end of its turn. close ends them all: the query is gone, and
 // its background tasks with it.
 export class Admission {
   private readonly socket: string;
@@ -256,7 +302,7 @@ export class Admission {
       const id = toolUseID ?? input.tool_use_id;
       const command = str(obj(input.tool_input)?.command);
       if (command === undefined || this.closing.signal.aborted) return {};
-      const repo = await repoOf(input.cwd);
+      const repo = await repoOf(commandDir(input.cwd, command));
       await this.hold(
         { toolId: id, command, repo },
         input.agent_id !== undefined,
@@ -322,7 +368,7 @@ export class Admission {
       // Run to its end, unless cut short.
       if (response?.interrupted === true) t.close();
       else t.done();
-    } else if (!t.heavy || this.closing.signal.aborted) {
+    } else if (this.closing.signal.aborted) {
       t.close();
     } else if (this.ended.has(task)) {
       if (this.ended.get(task) === true) t.done();
@@ -339,6 +385,26 @@ export class Admission {
   release(toolUseId: string): void {
     this.running.get(toolUseId)?.t.close();
     this.running.delete(toolUseId);
+  }
+
+  // toolResults ends the tickets of calls whose result came back without a
+  // PostToolUse, after RESULT_GRACE_MS (the hook may still be on its way): a
+  // call another PreToolUse hook denied gets none of the release hooks, and
+  // a subagent's call would otherwise outlive its turn.
+  toolResults(m: SDKMessage): void {
+    if (m.type !== "user") return;
+    const content = obj((m as Record<string, unknown>).message)?.content;
+    if (!Array.isArray(content)) return;
+    for (const c of content) {
+      const b = obj(c);
+      const id = str(b?.tool_use_id);
+      if (b?.type !== "tool_result" || id === undefined) continue;
+      const r = this.running.get(id);
+      if (r === undefined) continue;
+      (this.timer ?? setTimer)(() => {
+        if (this.running.get(id) === r) this.release(id);
+      }, RESULT_GRACE_MS);
+    }
   }
 
   // taskMessage ends a background task's ticket on its end: its

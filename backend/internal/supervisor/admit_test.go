@@ -67,6 +67,13 @@ func TestCgroupPressure(t *testing.T) {
 	if s, _ := (cgroupPressure{root: root}).Pressure(); s.MemMax != 2<<20 {
 		t.Errorf("memory.max %d", s.MemMax)
 	}
+	// A memory file that cannot be parsed keeps the CPU reading.
+	if err := os.WriteFile(filepath.Join(root, "memory.max"), []byte("bogus\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := (cgroupPressure{root: root}).Pressure(); err != nil || s.CPUSomeAvg10 != 22.5 || s.MemMax != 0 {
+		t.Errorf("bad memory.max: %+v %v", s, err)
+	}
 }
 
 func TestUnitUsage(t *testing.T) {

@@ -11,8 +11,9 @@ const maxKeyCommand = 200
 
 var (
 	// A leading cd into a directory and environment assignments vary per worktree and run, not per check.
-	leadCD     = regexp.MustCompile(`^cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*(&&|;)\s*`)
-	leadAssign = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|'[^']*'|[^\s;&|]*)\s+`)
+	leadCD = regexp.MustCompile(`^cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*(&&|;)\s*`)
+	// A value with an expansion ($(…), backticks) is left alone: it may hold spaces the pattern cannot see.
+	leadAssign = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=("[^"$` + "`" + `]*"|'[^']*'|[^\s;&|$` + "`" + `'"]*)\s+`)
 	trailErr   = regexp.MustCompile(`\s*2>&1$`)
 )
 
@@ -38,7 +39,8 @@ func Normalize(command string) string {
 		if m := leadCD.FindStringIndex(s); m != nil {
 			s = strings.TrimSpace(s[m[1]:])
 		}
-		if m := leadAssign.FindStringIndex(s); m != nil {
+		// Only an assignment a command follows: `FOO=1 && make` sets a shell variable, its head is not a prefix.
+		if m := leadAssign.FindStringIndex(s); m != nil && startsCommand(s[m[1]:]) {
 			s = strings.TrimSpace(s[m[1]:])
 		}
 		if s == prev {
@@ -66,6 +68,12 @@ func Normalize(command string) string {
 		}
 	}
 	return s
+}
+
+// startsCommand reports whether s begins with a word, not an operator or the end.
+func startsCommand(s string) bool {
+	s = strings.TrimSpace(s)
+	return s != "" && !strings.ContainsRune(";&|<>()\n", rune(s[0]))
 }
 
 // chained reports whether s holds another command after its first: a `;`, `&&`, `||`, `&` or newline outside quotes

@@ -36,6 +36,10 @@ func TestNormalize(t *testing.T) {
 		{"cd x", "cd x"},
 		{"", ""},
 		{"FOO=1", "FOO=1"},
+		{"FOO=1 && make check", "FOO=1 && make check"},
+		{"FOO=1 ; make check", "FOO=1 ; make check"},
+		{"X=$(go env GOPATH) make build", "X=$(go env GOPATH) make build"},
+		{"X=\"$HOME/a b\" make build", "X=\"$HOME/a b\" make build"},
 	} {
 		if got := Normalize(c.in); got != c.want {
 			t.Errorf("Normalize(%q) = %q, want %q", c.in, got, c.want)

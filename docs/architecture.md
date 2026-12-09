@@ -503,8 +503,11 @@ against targeted escapes.
   from the start spec's `admitSocket`): the Bash matcher has `timeout: 3600` and the hook gives up itself at 11 min,
   since Claude Code 2.1.337 aborts a hook without a matcher timeout at 600 s and then blocks the call; an interrupt,
   any error or a bad answer lets the call run at once, and it never changes the input. The answer says whether the
-  command counts as heavy: a heavy `run_in_background` keeps its connection until the task's end message (no hook
-  fires then; done only when it completed), a light one releases at launch. A call waiting on a permission prompt
+  command counts as heavy. A `run_in_background`, heavy or light, keeps its connection until the task's end message
+  (no hook fires then; done only when it completed): released at launch, a light background build would void no
+  overlap, and a foreground call meanwhile would be learnt heavy from its CPU; a long light one (a dev server) voids
+  the unit's learning instead, up to MaxHeld. A call's result without a PostToolUse (another hook denied it) releases
+  after 10 s. The key's repository is the main repository of a worktree, taken after a leading `cd`. A call waiting on a permission prompt
   holds no ticket: released before the prompt, admitted again once allowed. A refused or failed call, the turn's end
   (a subagent's calls excepted: a background subagent outlives the turn) and the query's end release what is left. OpenCode (`supervisor/opencode-admit/server.js`, embedded in flowd, written to
   `/etc/flow/opencode-admit/` and loaded by `opencode.json`'s `plugins` with the socket as its option; serve runs it
@@ -513,7 +516,7 @@ against targeted escapes.
   `parentID`, so its calls are held and counted as the Flow session's (one created before the plugin loaded: its own
   id, admitted at once);
   `execute.after` (which also comes for a command its interrupt killed, status `error`) reports done for a completed
-  call, closes for any other; a heavy call moved to the background (metadata status `running`) keeps its ticket until
+  call, closes for any other; a call moved to the background (metadata status `running`), heavy or light, keeps its ticket until
   `shell.exited`. OpenCode 2.4.5 awaits `execute.before` without a timeout and tells it of no interrupt, but its
   event stream does: `session.tool.failed` and the session's `session.execution.*` end a wait and
   close the session's foreground tickets; the host still sends `admit.cancel` after each interrupt of its session.
