@@ -246,6 +246,54 @@ func TestServeAdmitNotes(t *testing.T) {
 	}
 }
 
+// A call that ends without starting relays no place it had not handed over yet: the relay, busy with the first note,
+// sends nothing after it.
+func TestGateNotesDropOnClose(t *testing.T) {
+	s := New(Options{Root: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
+	entered, release := make(chan event.Command, 4), make(chan struct{})
+	s.gateNote = func(_ context.Context, c event.Command) {
+		entered <- c
+		<-release
+	}
+	place := func(c event.Command) int {
+		var u event.GateUpdate
+		if json.Unmarshal(c.Data, &u) != nil || u.State != event.GateStateQueued {
+			t.Fatalf("note %+v", c)
+		}
+		return u.Position
+	}
+	n := s.newGateNotes(waittest.Context(t), "sa", "t1")
+	n.queued(2)
+	if p := place(waittest.Recv(t, "the first note", entered)); p != 2 {
+		t.Errorf("first place %d", p)
+	}
+	n.queued(1) // waits behind the first one
+	n.close()
+	close(release)
+	waittest.Done(t, "the relay's end", n.relayed)
+	if len(entered) != 0 {
+		t.Errorf("relayed after the call ended: %+v", <-entered)
+	}
+
+	// Started: its note goes out, also after the deferred close.
+	entered, release = make(chan event.Command, 4), make(chan struct{})
+	close(release)
+	n = s.newGateNotes(waittest.Context(t), "sa", "t2")
+	n.queued(1)
+	n.started(time.Second)
+	n.close()
+	waittest.Done(t, "the relay's end", n.relayed)
+	var states []event.GateState
+	for len(entered) > 0 {
+		var u event.GateUpdate
+		_ = json.Unmarshal((<-entered).Data, &u)
+		states = append(states, u.State)
+	}
+	if len(states) == 0 || states[len(states)-1] != event.GateStateStarted {
+		t.Errorf("notes of a started call: %v", states)
+	}
+}
+
 // Only a run its caller reports done is learnt from; a plain close frees the slot and learns nothing.
 func TestServeAdmitDone(t *testing.T) {
 	cg := &atomic.Value{}
@@ -300,6 +348,36 @@ func TestServeAdmitDone(t *testing.T) {
 	}
 	_ = next.Close()
 	learnt(1000)
+
+	// A run in the shared OpenCode unit teaches nothing, done or not: that unit's CPU time is every session's.
+	ocStat := s.p(filepath.Join(layout.CgroupRoot, "system.slice", layout.OpenCodeUnit, "cpu.stat"))
+	if err := os.MkdirAll(filepath.Dir(ocStat), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ocStat, []byte("usage_usec 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cg.Store("0::/system.slice/" + layout.OpenCodeUnit + "\n")
+	oc := askAdmit(t, sock, flowdproto.AdmitRequest{Command: "make check", Repo: "r", Session: "ses_sa"})
+	admitAnswer(t, oc)
+	cg.Store("0::/system.slice/flow-session-sa.service\n")
+	next = askAdmit(t, sock, heavy)
+	waitingFor(t, s, 1)
+	if err := os.WriteFile(ocStat, []byte("usage_usec 5000000000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oc.Write([]byte(`{"done":true}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = oc.Close()
+	// Admitted once the OpenCode run ended (and learnt what it would): its 1400 s fold into 1000, not into 3000.
+	admitAnswer(t, next)
+	used(5600)
+	if _, err := next.Write([]byte(`{"done":true}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = next.Close()
+	learnt(1200)
 }
 
 // admit.cancel ends the session's waiting admits, only when the session's own unit asks; an OpenCode caller names its
@@ -313,9 +391,14 @@ func TestServeAdmitCancel(t *testing.T) {
 	admitAnswer(t, first)
 
 	cg.Store("0::/system.slice/flow-opencode.service\n")
-	waiter := askAdmit(t, sock, flowdproto.AdmitRequest{Command: "make check", Repo: "r", Session: "ses_sb"})
+	waiter := askAdmit(t, sock, flowdproto.AdmitRequest{Command: "make check", Repo: "r", Session: "ses_sb",
+		Origin: "ses_sb"})
 	waitingFor(t, s, 1)
-	if w := s.gate.Waiting(); w[0].Session != "sb" {
+	// A subagent's call counts as sb's; sb's interrupt does not end it.
+	sub := askAdmit(t, sock, flowdproto.AdmitRequest{Command: "make check", Repo: "r", Session: "ses_sb",
+		Origin: "ses_Child1"})
+	waitingFor(t, s, 2)
+	if w := s.gate.Waiting(); w[0].Session != "sb" || w[1].Session != "sb" {
 		t.Errorf("waiting %+v", w)
 	}
 
@@ -335,7 +418,7 @@ func TestServeAdmitCancel(t *testing.T) {
 	if a := cancel("sb"); a.Error != flowdproto.CodeUnauthorized {
 		t.Errorf("from another session: %+v", a)
 	}
-	if len(s.gate.Waiting()) != 1 {
+	if len(s.gate.Waiting()) != 2 {
 		t.Fatal("canceled without the right")
 	}
 	cg.Store("0::/system.slice/flow-session-sb.service\n")
@@ -345,7 +428,14 @@ func TestServeAdmitCancel(t *testing.T) {
 	if a := admitAnswer(t, waiter); a.Admitted || a.Error != flowdproto.CodeCanceled {
 		t.Errorf("canceled waiter: %+v", a)
 	}
+	if w := s.gate.Waiting(); len(w) != 1 {
+		t.Errorf("waiting after sb's cancel %+v, want the subagent's", w)
+	}
 	_ = first.Close()
+	if a := admitAnswer(t, sub); !a.Admitted {
+		t.Errorf("the subagent's call: %+v", a)
+	}
+	_ = sub.Close()
 }
 
 // flowd stopping admits whoever waits and closes every admit's connection.

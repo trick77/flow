@@ -14,10 +14,10 @@ import (
 // a flowd that does not.
 const admitCancelTimeout = time.Second
 
-// interruptSession stops the session's execution (Client.Interrupt) and then ends its shell calls still held by
-// flowd's load admission (admit.cancel): OpenCode tells the plugin's waiting hook of no interrupt, so without it the
-// call would wait out the admission for nothing. Only the session's own id: flowd takes admit.cancel only for the
-// session whose host unit asks.
+// interruptSession stops the session's execution (Client.Interrupt) and then ends the shell calls it made itself still
+// held by flowd's load admission (admit.cancel; its subagents' sessions run on, their calls wait on): OpenCode tells
+// the plugin's waiting hook of no interrupt, so without it the call would wait out the admission for nothing. Only the
+// session's own id: flowd takes admit.cancel only for the session whose host unit asks.
 func (r *run) interruptSession(ctx context.Context) (bool, error) {
 	ok, err := r.a.cfg.Client.Interrupt(ctx, r.sid)
 	cancelAdmits(ctx, r.a.cfg.AdmitSocket, r.sid)

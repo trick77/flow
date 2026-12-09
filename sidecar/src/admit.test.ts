@@ -8,6 +8,7 @@ import type {
   HookEvent,
   HookInput,
   HookJSONOutput,
+  PermissionResult,
   SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -117,11 +118,13 @@ describe("admit", () => {
   });
 
   it.each([
+    // Its interrupt stops the call: nothing to hold.
+    ["canceled", JSON.stringify({ error: "canceled" })],
+    // A bad answer: the call runs.
     ["garbage", "not json"],
     ["no object", "[true]"],
-    ["canceled", JSON.stringify({ error: "canceled" })],
     ["admitted not true", JSON.stringify({ admitted: "yes" })],
-  ])("lets the call run on a bad answer: %s", async (_, line) => {
+  ])("returns at once with no ticket on: %s", async (_, line) => {
     const p = admit(f.path, REQ, new AbortController().signal, 1, tm.set);
     const c = await f.next();
     c.answer(line);
@@ -287,20 +290,45 @@ describe("Admission", () => {
     await c2.closed;
     expect(c2.reportedDone()).toBe(true);
     expect(c1.isClosed()).toBe(false);
+    // Stopped: cut short, not a run to learn from.
     a.taskMessage(
       taskMessage("task_notification", "b1", { status: "stopped" }),
     );
     await c1.closed;
-    expect(c1.reportedDone()).toBe(true);
+    expect(c1.reportedDone()).toBe(false);
   });
 
-  it("releases a heavy background command whose end came before its launch's PostToolUse", async () => {
-    const c = await admitted("tu1", true);
-    a.taskMessage(taskMessage("task_notification", "b1", { status: "failed" }));
-    await run("PostToolUse", post("tu1", { backgroundTaskId: "b1" }));
-    await c.closed;
-    expect(c.reportedDone()).toBe(true);
-  });
+  it.each([
+    ["task_notification", { status: "completed" }, true],
+    ["task_notification", { status: "failed" }, false],
+    ["task_notification", { status: "stopped" }, false],
+    ["task_updated", { patch: { status: "completed" } }, true],
+    ["task_updated", { patch: { status: "failed" } }, false],
+    ["task_updated", { patch: { status: "killed" } }, false],
+  ])(
+    "reports a background task done only when it completed: %s %o",
+    async (subtype, over, done) => {
+      const c = await admitted("tu1", true);
+      await run("PostToolUse", post("tu1", { backgroundTaskId: "b1" }));
+      a.taskMessage(taskMessage(subtype, "b1", over));
+      await c.closed;
+      expect(c.reportedDone()).toBe(done);
+    },
+  );
+
+  it.each([
+    [{ status: "completed" }, true],
+    [{ status: "failed" }, false],
+  ])(
+    "releases a heavy background command whose end came before its launch's PostToolUse: %o",
+    async (over, done) => {
+      const c = await admitted("tu1", true);
+      a.taskMessage(taskMessage("task_notification", "b1", over));
+      await run("PostToolUse", post("tu1", { backgroundTaskId: "b1" }));
+      await c.closed;
+      expect(c.reportedDone()).toBe(done);
+    },
+  );
 
   it("releases a light background command at launch", async () => {
     const c = await admitted("tu1", false);
@@ -337,6 +365,99 @@ describe("Admission", () => {
     await c4.closed;
     // None of them finished: flowd learns nothing from them.
     for (const c of [c1, c2, c3, c4]) expect(c.reportedDone()).toBe(false);
+  });
+
+  it("keeps a subagent's call past the turn's end until its own release", async () => {
+    const sub = async (id: string) => {
+      const p = run("PreToolUse", { ...pre("Bash", id), agent_id: "ag1" }, id);
+      const c = await f.next();
+      c.answer({ admitted: true, waitedMs: 0, heavy: true });
+      await p;
+      return c;
+    };
+    const s1 = await sub("tu1");
+    const s2 = await sub("tu2");
+    const own = await admitted("tu3", true);
+    a.turnEnded();
+    await own.closed;
+    expect([s1.isClosed(), s2.isClosed()]).toEqual([false, false]);
+    await run("PostToolUse", post("tu1"));
+    await s1.closed;
+    expect(s1.reportedDone()).toBe(true);
+    await run("PostToolUseFailure", event("PostToolUseFailure", "tu2"));
+    await s2.closed;
+    expect(s2.reportedDone()).toBe(false);
+    // One still running when the query goes.
+    const s3 = await sub("tu4");
+    a.turnEnded();
+    a.close();
+    await s3.closed;
+    expect(s3.reportedDone()).toBe(false);
+  });
+
+  describe("a permission prompt", () => {
+    const ALLOW: PermissionResult = { behavior: "allow", updatedInput: {} };
+    const DENY: PermissionResult = { behavior: "deny", message: "no" };
+    const asked = () => {
+      let answer!: (r: PermissionResult) => void;
+      const p = new Promise<PermissionResult>((r) => (answer = r));
+      return { ask: () => p, answer };
+    };
+
+    it("releases the ticket while the owner decides and admits again on allow", async () => {
+      const c1 = await admitted("tu1", true);
+      const q = asked();
+      let back = false;
+      const p = a.prompted("tu1", signal, q.ask).then((r) => {
+        back = true;
+        return r;
+      });
+      await c1.closed;
+      expect(c1.reportedDone()).toBe(false);
+      q.answer(ALLOW);
+      const c2 = await f.next();
+      expect(c2.req).toEqual(c1.req);
+      // The allow waits for the admission.
+      expect(back).toBe(false);
+      c2.answer({ admitted: true, waitedMs: 0, heavy: true });
+      expect(await p).toEqual(ALLOW);
+      await run("PostToolUse", post("tu1"));
+      await c2.closed;
+      expect(c2.reportedDone()).toBe(true);
+    });
+
+    it("leaves a denied call without a ticket", async () => {
+      const c1 = await admitted("tu1", true);
+      const q = asked();
+      const p = a.prompted("tu1", signal, q.ask);
+      await c1.closed;
+      q.answer(DENY);
+      expect(await p).toEqual(DENY);
+      // No second admit: the next request flowd sees is the next call's.
+      const c2 = await admitted("tu2", false);
+      expect(c2.req.toolId).toBe("tu2");
+    });
+
+    it("allows at the second admit's deadline or on a bad answer", async () => {
+      await admitted("tu1", true);
+      const p1 = a.prompted("tu1", signal, async () => ALLOW);
+      const c1 = await f.next();
+      tm.fire();
+      expect(await p1).toEqual(ALLOW);
+      await c1.closed;
+      await admitted("tu2", true);
+      const p2 = a.prompted("tu2", signal, async () => ALLOW);
+      const c2 = await f.next();
+      c2.answer({ error: "canceled" });
+      expect(await p2).toEqual(ALLOW);
+      await c2.closed;
+    });
+
+    it("only asks for a call without a ticket", async () => {
+      expect(await a.prompted("tu9", signal, async () => ALLOW)).toEqual(ALLOW);
+      const c = await admitted("tu1", false);
+      expect(c.req.toolId).toBe("tu1");
+    });
   });
 
   it("leaves other tools alone", async () => {

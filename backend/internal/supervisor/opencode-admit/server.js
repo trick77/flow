@@ -71,6 +71,7 @@ export function admit(socket, req, signal, deadlineMs) {
         JSON.stringify({
           op: "admit",
           session: req.session,
+          origin: req.origin,
           toolId: req.toolId,
           command: req.command.slice(0, MAX_COMMAND),
           repo: req.repo,
@@ -91,6 +92,7 @@ export function admit(socket, req, signal, deadlineMs) {
       } catch {
         a = undefined;
       }
+      // Canceled: the session's interrupt stops the command, there is nothing to hold. A bad answer: the call goes on.
       if (a === null || typeof a !== "object" || a.admitted !== true) {
         finish(null);
         return;
@@ -141,8 +143,8 @@ export async function repoOf(cwd) {
 //
 // A subagent's call runs in a session OpenCode created under the Flow session's (session.created with parentID), whose
 // id is OpenCode's own and names no Flow session: flowd is asked under the root of its parents, so the call is held
-// and shown as the Flow session's. A child created before this plugin loaded is asked under its own id: flowd admits
-// that at once.
+// and shown as the Flow session's; its own id goes along as origin, so the root's interrupt (admit.cancel) does not end
+// its waits. A child created before this plugin loaded is asked under its own id: flowd admits that at once.
 export class Admission {
   constructor({ socket, directory = "", deadlineMs = DEADLINE_MS }) {
     this.socket = socket;
@@ -179,8 +181,13 @@ export class Admission {
         const workdir = typeof e.input.workdir === "string" ? e.input.workdir : "";
         const dir = workdir !== "" ? resolve(this.directory || "/", workdir) : this.directory;
         const repo = dir ? await repoOf(dir) : "";
-        const t = await admit(this.socket, { session: this.root(session), toolId: id, command, repo }, abort.signal,
-          this.deadlineMs);
+        // Counted as the root's, canceled with its own session's interrupt (origin).
+        const t = await admit(
+          this.socket,
+          { session: this.root(session), origin: session, toolId: id, command, repo },
+          abort.signal,
+          this.deadlineMs,
+        );
         if (t === null) return;
         if (abort.signal.aborted) {
           t.close();

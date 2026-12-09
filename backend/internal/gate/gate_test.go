@@ -302,6 +302,41 @@ func TestCancel(t *testing.T) {
 	})
 }
 
+// A subagent's call counts as its root session's but is canceled only with its own session: the root's interrupt
+// ends the root's own waits.
+func TestCancelByOrigin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		first := mustAdmit(t, r, r.req("a", heavyCmd))
+		own := r.admitAsync(t.Context(), r.req("b", heavyCmd))
+		sub := r.req("b", heavyCmd)
+		sub.Origin = "sub1"
+		chSub := r.admitAsync(t.Context(), sub)
+		synctest.Wait()
+		if n := r.a.Cancel("b"); n != 1 {
+			t.Errorf("canceled %d for b", n)
+		}
+		synctest.Wait()
+		if res := recv(t, own); !errors.Is(res.err, ErrCanceled) {
+			t.Errorf("b's own: %v", res.err)
+		}
+		if !pending(chSub) {
+			t.Fatal("the subagent's call ended with its root's interrupt")
+		}
+		if w := r.a.Waiting(); len(w) != 1 || w[0].Session != "b" {
+			t.Errorf("waiting %+v", w)
+		}
+		if n := r.a.Cancel("sub1"); n != 1 {
+			t.Errorf("canceled %d for sub1", n)
+		}
+		synctest.Wait()
+		if res := recv(t, chSub); !errors.Is(res.err, ErrCanceled) {
+			t.Errorf("subagent's: %v", res.err)
+		}
+		first.Release()
+	})
+}
+
 // A waiter whose context ends leaves the queue and holds nothing up.
 func TestContextEndRemovesWaiter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

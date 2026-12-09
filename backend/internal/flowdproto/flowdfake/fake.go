@@ -845,11 +845,16 @@ func (f *Fake) gateLeft(h *host, toolID string) {
 	}
 }
 
-// resume plays the turn's drafts until one waits for the owner or the script ends.
+// resume plays the turn's drafts until one waits for the owner or the script ends. As the host, the turn goes on
+// queued while one of its calls is held (one held while the request was open included).
 func (f *Fake) resume(h *host) {
 	h.waitFor, h.waitKind, h.waitSecret, h.waitName = "", "", false, ""
-	if h.state.Status != event.SessionStatusWorking {
-		f.setStatus(h, event.SessionStatusWorking)
+	status := event.SessionStatusWorking
+	if len(h.gateWaits) > 0 {
+		status = event.SessionStatusQueued
+	}
+	if h.state.Status != status {
+		f.setStatus(h, status)
 	}
 	for len(h.pending) > 0 {
 		d := h.pending[0]

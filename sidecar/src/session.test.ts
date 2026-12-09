@@ -30,7 +30,7 @@ import { parseStartSpec, systemAppend, type StartSpec } from "./options.js";
 import type { QueryFn } from "./session.js";
 import { messageUUID, Session } from "./session.js";
 import { DraftWriter, parseLine, runSidecar } from "./stdio.js";
-import { FakeFlowd } from "./testing/flowd.js";
+import { type AdmitCall, FakeFlowd } from "./testing/flowd.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
 
 // attachmentReads.gate, when set, holds every attachment read open until it
@@ -1120,6 +1120,80 @@ describe("stdio loop against a stand-in SDK", () => {
       await waitFor(() => last !== undefined, "the third call");
       await h.close();
       await last;
+    } finally {
+      await f.stop();
+    }
+  });
+
+  it("holds no admission ticket while the owner decides on a shell command", async () => {
+    const f = await FakeFlowd.start();
+    try {
+      const signal = new AbortController().signal;
+      let first: AdmitCall | undefined;
+      let again: AdmitCall | undefined;
+      let answer: unknown;
+      const sdk = fakeSDK([
+        async (ctx) => {
+          const u = await ctx.next();
+          ctx.emit(
+            assistant("msg_a", [
+              {
+                type: "tool_use",
+                id: "toolu_1",
+                name: "Bash",
+                input: { command: "make check" },
+              },
+            ]),
+          );
+          const m = ctx.options.hooks?.PreToolUse?.find(
+            (x) => x.matcher === "Bash",
+          );
+          if (m === undefined) throw new Error("no Bash PreToolUse hook");
+          const p = m.hooks[0](
+            {
+              session_id: SID,
+              transcript_path: "/t",
+              cwd: CWD,
+              hook_event_name: "PreToolUse",
+              tool_name: "Bash",
+              tool_input: { command: "make check" },
+              tool_use_id: "toolu_1",
+            } as HookInput,
+            "toolu_1",
+            { signal },
+          );
+          first = await f.next();
+          first.answer({ admitted: true, waitedMs: 0, heavy: true });
+          await p;
+          const asked = ctx.ask(
+            "Bash",
+            { command: "make check" },
+            { toolUseID: "toolu_1", requestId: "req_1" },
+          );
+          again = await f.next();
+          again.answer({ admitted: true, waitedMs: 0, heavy: true });
+          answer = await asked;
+          ctx.emit(result(u));
+          await ctx.next();
+        },
+      ]);
+      const h = harness(sdk.query);
+      h.start({ admitSocket: f.path });
+      h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+      await h.kind("permission.requested");
+      // Released while the prompt is open: the command is not running.
+      await first?.closed;
+      expect(first?.reportedDone()).toBe(false);
+      h.send("permission.reply", {
+        requestId: "req_1",
+        decision: "allow_once",
+      });
+      await h.kind("turn.ended");
+      expect(answer).toMatchObject({ behavior: "allow" });
+      expect(again?.req).toEqual(first?.req);
+      // The turn's end releases the second ticket.
+      await again?.closed;
+      await h.close();
     } finally {
       await f.stop();
     }

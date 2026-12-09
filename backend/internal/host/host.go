@@ -220,8 +220,15 @@ type Host struct {
 	// gateWaits are the open turn's shell calls flowd's load admission holds now (gate.queued, not yet gate.started
 	// nor finished), by tool id: the status is queued while one waits and nothing else asks the owner.
 	gateWaits map[string]bool
-	stop      chan struct{}
-	stopped   bool
+	// turnTools are the open turn's agent tool calls started and not finished, by tool id; ended the calls seen to
+	// end (finished, or still open when their turn ended), the latest maxEndedTools, oldest first in endedOrder. A
+	// gate.queued for an ended call is a late note of a call that no longer waits: dropped. One for a call not seen yet
+	// is taken, its note may come before its tool.started.
+	turnTools  map[string]bool
+	ended      map[string]bool
+	endedOrder []string
+	stop       chan struct{}
+	stopped    bool
 	// replying counts command replies not yet written: a stop waits for them, so a host.shutdown's own reply is
 	// not cut off by the connection closing.
 	replying atomic.Int64
@@ -859,7 +866,7 @@ func (h *Host) apply(c event.Command, p any) error {
 		}
 		h.append(event.KindPermissionResolved, cmd, event.PermissionResolved{RequestID: p.RequestID,
 			Decision: decision, Message: p.Message})
-		h.setStatus(event.SessionStatusWorking)
+		h.setStatus(h.goingOn())
 		h.send(c)
 	case *event.QuestionReply:
 		if h.pendingKind == event.KindQuestionAsked && h.pendingID == p.RequestID {
@@ -878,7 +885,7 @@ func (h *Host) apply(c event.Command, p any) error {
 			resolved = event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeDeclined}
 		}
 		h.append(event.KindQuestionResolved, cmd, resolved)
-		h.setStatus(event.SessionStatusWorking)
+		h.setStatus(h.goingOn())
 		h.send(c)
 	case *event.PlanReply:
 		if err := h.resolve(event.KindPlanProposed, p.RequestID); err != nil {
@@ -892,7 +899,7 @@ func (h *Host) apply(c event.Command, p any) error {
 		}
 		h.append(event.KindPlanResolved, cmd, event.PlanResolved{RequestID: p.RequestID,
 			Decision: event.PlanDecision(p.Decision), Feedback: p.Feedback, Mode: p.Mode})
-		h.setStatus(event.SessionStatusWorking)
+		h.setStatus(h.goingOn())
 		h.send(c)
 	case *event.SettingsSet:
 		// A cap below the mode in force pulls the mode down with it; the log and the agent get the mode in force.
@@ -980,14 +987,18 @@ func (h *Host) apply(c event.Command, p any) error {
 }
 
 func (h *Host) gate(cmd string, p *event.GateUpdate) {
+	if p.State == event.GateStateQueued && h.ended[p.ToolID] {
+		return // flowd relayed it as the call ended: it waits no more
+	}
 	if p.State != event.GateStateQueued {
 		h.append(event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs})
 		h.gateLeft(p.ToolID)
 		return
 	}
 	h.append(event.KindGateQueued, cmd, event.GateQueued{ToolID: p.ToolID, Position: p.Position})
-	// Only a working turn waits for the queue: a pending request stays the owner's to answer, and a call outside any
-	// turn (a background agent's) leaves the status alone.
+	// Only a working turn waits for the queue: a pending request stays the owner's to answer (the hold is remembered,
+	// the turn goes on queued once it is resolved: goingOn), and a call outside any turn (a background agent's) leaves
+	// the status alone.
 	if h.turn == "" {
 		return
 	}
@@ -998,6 +1009,56 @@ func (h *Host) gate(cmd string, p *event.GateUpdate) {
 	if h.status == event.SessionStatusWorking {
 		h.setStatus(event.SessionStatusQueued)
 	}
+}
+
+// maxEndedTools bounds the ended calls remembered: a late gate.queued comes within seconds of its call's end.
+const maxEndedTools = 256
+
+// toolTracked keeps turnTools and ended for an agent tool call's row just written; callers hold mu.
+func (h *Host) toolTracked(d event.EventDraft) {
+	var t struct {
+		ToolID string `json:"toolId"`
+	}
+	if json.Unmarshal(d.Data, &t) != nil || t.ToolID == "" {
+		return
+	}
+	switch d.Kind {
+	case event.KindToolStarted:
+		if h.turn != "" {
+			if h.turnTools == nil {
+				h.turnTools = map[string]bool{}
+			}
+			h.turnTools[t.ToolID] = true
+		}
+	case event.KindToolFinished:
+		delete(h.turnTools, t.ToolID)
+		h.toolEnded(t.ToolID)
+	}
+}
+
+// toolEnded remembers a call that ended; callers hold mu.
+func (h *Host) toolEnded(id string) {
+	if h.ended[id] {
+		return
+	}
+	if h.ended == nil {
+		h.ended = map[string]bool{}
+	}
+	h.ended[id] = true
+	h.endedOrder = append(h.endedOrder, id)
+	if len(h.endedOrder) > maxEndedTools {
+		delete(h.ended, h.endedOrder[0])
+		h.endedOrder = h.endedOrder[1:]
+	}
+}
+
+// goingOn is the status of a turn that goes on after its request was resolved: queued while flowd holds one of its
+// shell calls (one held while the request was open included), else working. Callers hold mu.
+func (h *Host) goingOn() event.SessionStatus {
+	if len(h.gateWaits) > 0 {
+		return event.SessionStatusQueued
+	}
+	return event.SessionStatusWorking
 }
 
 // gateLeft takes a call off the held ones (it started, or finished without starting: interrupted, refused); the last
@@ -1708,6 +1769,10 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 		status = event.SessionStatusFailed
 	}
 	h.gateWaits = nil
+	for id := range h.turnTools {
+		h.toolEnded(id)
+	}
+	h.turnTools = nil
 	h.setStatus(status)
 	if t.Outcome == event.TurnOutcomeLost {
 		h.setBackground(0) // the process that ran the tasks died with the host before
@@ -1860,6 +1925,9 @@ func (h *Host) draft(d event.EventDraft) {
 	if user && d.Kind == event.KindToolFinished && h.shutdownIdle {
 		h.stopWhenIdle() // a shutdown when idle waited for this command too
 	}
+	if !user && (d.Kind == event.KindToolStarted || d.Kind == event.KindToolFinished) {
+		h.toolTracked(d)
+	}
 	if d.Kind == event.KindToolFinished && len(h.gateWaits) > 0 {
 		// A held call that ended without starting (interrupted, its hook gone) gets no gate.started.
 		var f event.ToolFinished
@@ -1868,7 +1936,7 @@ func (h *Host) draft(d event.EventDraft) {
 		}
 	}
 	if _, ok := resolvedOf[d.Kind]; ok && h.turn != "" {
-		h.setStatus(event.SessionStatusWorking) // a withdrawn request: the turn goes on
+		h.setStatus(h.goingOn()) // a withdrawn request: the turn goes on
 	}
 }
 
