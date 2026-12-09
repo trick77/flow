@@ -273,6 +273,11 @@ export class Session {
   private effort: Effort;
   private resumeNext: boolean;
   private q: Query | undefined;
+  // modeDrift: the query that reported an SDK mode Flow has no mode for
+  // (default, dontAsk), and how far Flow went about it: put Flow's mode back
+  // once (reasserted), then only told the owner (reported). Cleared when the
+  // SDK reports a mode Flow has by itself.
+  private modeDrift: { q: Query; state: "reasserted" | "reported" } | undefined;
   // admission: the query's load admission tickets (admit.ts), with an
   // admitSocket.
   private admission: Admission | undefined;
@@ -1121,6 +1126,9 @@ export class Session {
     if (m.type === "system") {
       this.trackTask(m);
       this.admission?.taskMessage(m);
+      if (m.subtype === "init" || m.subtype === "status") {
+        this.sdkModeReported(this.q, m.permissionMode);
+      }
     }
     this.admission?.toolResults(m);
     this.lifecycle(m);
@@ -1533,6 +1541,48 @@ export class Session {
     });
   }
 
+  // sdkModeReported looks at a mode the SDK reports for q (init, status, a
+  // setPermissionMode answer). One Flow has no mode for (default, dontAsk)
+  // would run the agent unlike what Flow shows: Flow's mode is put back once,
+  // and when the SDK still reports such a mode after that (before reporting
+  // a mode Flow has by itself), the owner is told once (mode_unmapped)
+  // instead. Never a loop of re-asserts.
+  private sdkModeReported(
+    q: Query | undefined,
+    sdkMode: unknown,
+    reassert = false,
+  ): void {
+    if (typeof sdkMode !== "string" || q === undefined || this.q !== q) {
+      return;
+    }
+    if (fromSDKMode(sdkMode) !== undefined) {
+      // A mode Flow has, reported by the SDK on its own: a later drift is a
+      // new one, put back once again. The re-assert's own answer does not
+      // count, else an SDK that drifts right after it would be re-asserted
+      // without end.
+      if (!reassert && this.modeDrift?.q === q) this.modeDrift = undefined;
+      return;
+    }
+    const state = this.modeDrift?.q === q ? this.modeDrift.state : undefined;
+    if (state === "reported") return;
+    if (state === "reasserted") {
+      this.modeDrift = { q, state: "reported" };
+      void this.emit(
+        notice("mode_unmapped", "warning", { mode: this.mode, sdkMode }),
+      );
+      return;
+    }
+    this.modeDrift = { q, state: "reasserted" };
+    const mode = this.mode;
+    void q.setPermissionMode(toSDKMode(mode)).then(
+      (r) => this.sdkModeReported(q, r?.mode, true),
+      (err: unknown) => {
+        this.deps.log(`setPermissionMode failed: ${errorText(err)}`);
+        this.sdkModeReported(q, sdkMode, true);
+      },
+    );
+  }
+
   // running is the query a change was made for while it still runs.
   private running(q: Query | undefined): Query | undefined {
     return q !== undefined && this.q === q ? q : undefined;
@@ -1560,6 +1610,7 @@ export class Session {
       if (live === undefined) return; // the next query starts with this.mode
       try {
         const r = await live.setPermissionMode(toSDKMode(mode));
+        this.sdkModeReported(q, r?.mode);
         const now = fromSDKMode(r?.mode);
         if (now !== undefined && now !== mode && this.q === q) {
           if (c.next !== undefined) {
