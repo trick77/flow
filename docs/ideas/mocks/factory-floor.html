@@ -51,7 +51,7 @@ button:focus-visible { outline: 2px solid var(--clay); outline-offset: 1px; }
 .body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; }
 .left { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .floorwrap { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; padding: 14px 12px; }
-/* the boss speaks here: to Maestro, or to the figure picked on the floor */
+/* the boss speaks here: to the orchestrator, or to the figure picked on the floor */
 .dock { flex: 0 0 auto; padding: 0 16px 14px; }
 .composer { max-width: 860px; margin: 0 auto; display: flex; align-items: center; gap: 10px; border: 1px solid var(--strong); border-radius: 14px; background: var(--card); padding: 10px 12px; font-size: 14px; color: var(--faint); }
 .composer .to { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 8px; background: var(--track); color: var(--bright); font-size: 12px; white-space: nowrap; }
@@ -260,13 +260,12 @@ const THEME = {
     ROOM: { you: "Boss's office", ctl: "Control room", ord: "Work order", plan: "Planning", impl: "Workshop", review: "Inspection", ship: "Shipping" },
   },
 };
-let theme = new URLSearchParams(location.search).get("t") || "factory", { NAME, JOB, ROOM, NICK = {} } = THEME[theme];
-const nick = (id) => NICK[id] ? `<em>“${NICK[id]}”</em>` : "";
+const { NAME, JOB, ROOM } = THEME.factory;
 const KIND = { owner: "", orch: "Fable", scout: "Explore, Sonnet", checker: "session", w1: "session", w2: "session", w3: "session", w4: "session", insp: "code-review skill" };
 const ROLE = { owner: "owner", orch: "orch", scout: "scout", checker: "check", w1: "build", w2: "build", w3: "build", w4: "build", insp: "insp" };
 // centre x, top y of each figure on the 1120 x 650 floor
 const POS = { owner: [520, 46], orch: [560, 256], scout: [128, 62], checker: [272, 62], w1: [832, 49], w2: [996, 49], w3: [832, 175], w4: [996, 175], insp: [920, 384] };
-// a talk's way from Maestro to each figure: out of the control room, along the aisle (x 385 or 735), in between the benches
+// a talk's way from the orchestrator to each figure: out of the control room, along the aisle (x 385 or 735), in between the benches
 const ROUTE = {
   owner: [[560, 252], [560, 216], [520, 216], [520, 172]],
   scout: [[520, 290], [385, 290], [385, 200], [128, 200], [128, 184]], checker: [[520, 290], [385, 290], [385, 92], [316, 92]],
@@ -275,7 +274,7 @@ const ROUTE = {
   insp: [[600, 290], [735, 290], [735, 414], [878, 414]],
 };
 // the arrow that leads into each station of the loop
-const INTO = { impl: "a1", review: "a2", ship: "a3", plan: "a4" };
+const INTO = { impl: "a1", review: "a2", ship: "a3" };
 const STAMPS = [["plan", "Plan"], ["check", "Plan check"], ["approved", "Approved"], ["built", "Built"], ["inspected", "Inspected"], ["fixed", "Fixed"], ["gate", "Gate"], ["merged", "Merged"], ["released", "Released"]];
 const L = { plan: ["Draft", "Mock", "Plan ready", "Plan check", "Questions", "Approval"], review: ["Code review", "Fixes"], ship: ["Gate", "Merge", "Your word", "Release"] };
 const ok = (t) => ["ok", t], live = (t) => ["live", t];
@@ -292,19 +291,19 @@ const S = [
     talk: [["orch", "checker", "Plan v1. Any objections?", "brief", 41]], lamps: { plan: "dddnpp" }, st: { plan: ok("v1"), check: live("running") },
     log: [["13:31", "owner", "orch", "Mock accepted"], ["13:47", "orch", "orch", "Plan v1 written, 4 units"], ["13:48", "orch", "checker", "Plan v1. Any objections?"]] },
   { name: "Building", at: "impl", loops: { plan: 2 }, a: { orch: ["work", "waits for 2 reports", 372], scout: DONE.scout, checker: DONE.checker, w1: DONE.w1, w2: ["work", "unit 2, second brief", 380], w3: ["work", "unit 3, phase strip", 372], w4: ["idle", "unit 4, queued"] },
-    talk: [["orch", "w2", "Sent back: phase lost on reconnect", "brief", 380]], lamps: { plan: "ddddda" }, st: { ...PLANNED, built: live("1 of 4") }, w2loop: 1,
+    talk: [["orch", "w2", "Sent back: phase lost on reconnect", "brief", 380]], lamps: { plan: "dddddd" }, st: { ...PLANNED, built: live("1 of 4") }, w2loop: 1,
     log: [["14:19", "w1", "orch", "Report: unit 1 done, check passed"], ["14:19", "orch", "orch", "Commit a41c9e2"], ["14:20", "orch", "w2", "Brief: unit 2"], ["14:26", "w2", "orch", "Report: unit 2 done"], ["14:27", "orch", "w2", "Sent back: phase lost on reconnect"], ["14:27", "orch", "w3", "Brief: unit 3"]] },
   { name: "Inspection", at: "review", loops: { plan: 2 }, a: { orch: ["work", "runs the code review", 250], scout: DONE.scout, checker: DONE.checker, w1: DONE.w1, w2: DONE.w2, w3: DONE.w3, w4: ["idle", "kept for the fixes"], insp: ["work", "code-review, level high", 250] },
-    talk: [["orch", "insp", "Whole diff, level high", "brief", 250]], lamps: { plan: "ddddda", review: "np" }, st: { ...BUILT, inspected: live("high") },
+    talk: [["orch", "insp", "Whole diff, level high", "brief", 250]], lamps: { plan: "dddddd", review: "np" }, st: { ...BUILT, inspected: live("high") },
     log: [["14:51", "w4", "orch", "Report: unit 4 done, check passed"], ["14:51", "orch", "orch", "Commit e93b7d0, 4 of 4 units"], ["14:52", "orch", "insp", "Whole diff, level high"]] },
   { name: "Rework", at: "impl", chute: 1, loops: { plan: 2 }, a: { orch: ["work", "waits for the fix report", 1320], scout: DONE.scout, checker: DONE.checker, w1: DONE.w1, w2: DONE.w2, w3: DONE.w3, w4: ["work", "fixes 12 findings, 7 done", 1320], insp: ["done", "found 12"] },
-    talk: [["orch", "w4", "One brief: 12 findings", "brief", 1320]], lamps: { plan: "ddddda", review: "dn" }, st: { ...BUILT, inspected: ok("12 findings"), fixed: live("7 of 12") },
+    talk: [["orch", "w4", "One brief: 12 findings", "brief", 1320]], lamps: { plan: "dddddd", review: "dn" }, st: { ...BUILT, inspected: ok("12 findings"), fixed: live("7 of 12") },
     log: [["15:02", "insp", "orch", "12 findings"], ["15:04", "orch", "w4", "One brief: 12 findings"]] },
   { name: "Inspection, round 2", at: "review", chute: 1, loops: { plan: 2, review: 2 }, a: { orch: ["work", "runs the second review", 130], scout: DONE.scout, checker: DONE.checker, w1: DONE.w1, w2: DONE.w2, w3: DONE.w3, w4: ["idle", "fixed 12 of 12"], insp: ["work", "code-review medium, whole PR", 130] },
-    talk: [["orch", "insp", "Whole PR again, level medium", "brief", 130]], lamps: { plan: "ddddda", review: "np" }, st: { ...BUILT, inspected: live("round 2"), fixed: ok("12 of 12") },
+    talk: [["orch", "insp", "Whole PR again, level medium", "brief", 130]], lamps: { plan: "dddddd", review: "np" }, st: { ...BUILT, inspected: live("round 2"), fixed: ok("12 of 12") },
     log: [["15:26", "w4", "orch", "Report: 12 of 12 fixed"], ["15:26", "orch", "orch", "Commit 1d70c55"], ["15:28", "orch", "insp", "Whole PR again, level medium"]] },
   { name: "At the dock: your word", at: "ship", bell: 1, gate: 1, loops: { plan: 2, review: 2 }, a: { owner: ["wait", "release or not", 610], orch: ["wait", "waits for your word", 610], ...DONE, insp: ["done", "12 + 2 findings"] },
-    talk: [["orch", "owner", "Merged as #812. Release?", "ask", 610]], lamps: { plan: "ddddda", review: "dd", ship: "ddwp" }, st: { ...SHIPPED, released: ["wait", "your word"] },
+    talk: [["orch", "owner", "Merged as #812. Release?", "ask", 610]], lamps: { plan: "dddddd", review: "dd", ship: "ddwp" }, st: { ...SHIPPED, released: ["wait", "your word"] },
     log: [["15:41", "orch", "orch", "Commit f02a9b1, 2 of 2 fixed"], ["15:45", "orch", "orch", "Gate passed in 3m53s"], ["15:48", "orch", "orch", "Merged #812"], ["15:48", "orch", "owner", "Merged as #812. Release?"]] },
   { name: "Inspection skipped", bad: 1, at: "ship", bell: 1, gate: 1, alarm: 1, a: { owner: ["wait", "release or not", 610], orch: ["wait", "waits for your word", 610], ...DONE, checker: ["nores", "ended after 120 s, no report"] },
     talk: [["orch", "owner", "Merged as #812. Release?", "ask", 610]], lamps: { plan: "dadrad", review: "sa", ship: "ddwp" },
@@ -314,7 +313,7 @@ const S = [
 const CH = { d: "done", n: "now", w: "wait", p: "pend", a: "na", r: "nores", s: "skip" };
 const $ = (x) => document.querySelector(x);
 const q = new URLSearchParams(location.search);
-let cur = Number(q.get("s") || 2), sel = null, t0 = Date.now();
+let cur = S[Number(q.get("s"))] && q.get("s") ? Number(q.get("s")) : 2, sel = null, t0 = Date.now();
 const clock = (sec) => { sec = Math.floor(sec); return sec >= 3600 ? `${Math.floor(sec / 3600)}h ${String(Math.floor(sec % 3600 / 60)).padStart(2, "0")}m` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; };
 const ck = (sec) => `<span class="ck" data-since="${sec}">${clock(sec)}</span>`;
 const lamps = (key, sn) => `<div class="lamps">${L[key].map((l, i) => `<span class="lamp ${CH[(sn.lamps[key] || "pppppp")[i]]}"><i></i>${l}</span>`).join("")}</div>`;
@@ -323,7 +322,7 @@ function bot(id, sn) {
   const a = sn.a[id] || (id === "owner" ? ["idle", "nothing waits for you"] : ["gone", ""]), [x, y] = POS[id];
   return `<button class="bot r-${ROLE[id]} s-${a[0]} ${sel === id ? "sel" : ""}" data-id="${id}" style="left:${x - 66}px;top:${y}px">
     <div class="fig"><i class="ant"></i><div class="head"><b></b><b></b></div><div class="torso"></div>${MK[a[0]] ? `<span class="mk">${MK[a[0]]}</span>` : ""}</div>
-    <div class="tag"><span class="nm">${NAME[id]}${nick(id)}</span><span class="rl">${JOB[id]}</span><span class="tk">${a[1] || (a[0] === "gone" ? "not here" : "")}</span>${a[2] != null ? ck(a[2]) : ""}</div></button>`;
+    <div class="tag"><span class="nm">${NAME[id]}</span><span class="rl">${JOB[id]}</span><span class="tk">${a[1] || (a[0] === "gone" ? "not here" : "")}</span>${a[2] != null ? ck(a[2]) : ""}</div></button>`;
 }
 const child = (id) => /^w|checker/.test(id);
 // a gear wheel with n teeth
@@ -338,7 +337,7 @@ function render() {
   const here = (key) => sn.at === key ? `<span class="here ${sn.alarm ? "bad" : ""}">PR #812${sn.alarm ? " · no inspection stamp" : ""}</span>` : "";
   const room = (key, x, y, w, h, title, inner, extra) => `<div class="room ${sn.at === key ? "cur" : ""} ${extra || ""}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><h4>${title}${loops[key] ? `<span class="loop">↺ round ${loops[key]}</span>` : ""}${here(key)}</h4>${inner || ""}</div>`;
   // a talk is a line from one figure to the other, the words on its middle
-  // it runs from Maestro through the aisles between the rooms and benches, corners rounded, never across a figure
+  // it runs from the orchestrator through the aisles between the rooms and benches, corners rounded, never across a figure
   const way = (f, t) => { const id = f === "orch" ? t : f, pts = ROUTE[id]; return f === "orch" ? pts : [...pts].reverse(); };
   const bend = (pts) => pts.map(([x, y], i) => { if (i === 0) return `M${x} ${y}`; if (i === pts.length - 1) return `L${x} ${y}`;
     const [px, py] = pts[i - 1], [nx, ny] = pts[i + 1], r = 12, a = Math.hypot(x - px, y - py), b = Math.hypot(nx - x, ny - y), ra = Math.min(r, a / 2), rb = Math.min(r, b / 2);
@@ -349,7 +348,8 @@ function render() {
   // the loop runs around the outside of the four stations, one long arrow per side
   const RING = { a1: [[200, 42], [200, 14], [920, 14], [920, 39]], a2: [[1090, 187], [1112, 187], [1112, 501], [1093, 501]], a3: [[920, 646], [920, 676], [200, 676], [200, 649]], a4: [[30, 501], [8, 501], [8, 187], [27, 187]],
     rw: [[1090, 470], [1101, 470], [1101, 218], [1093, 218]] };
-  const ring = (id) => { const k = (sn.chute && id === "rw" ? "on" : !sn.chute && INTO[sn.at] === id ? "in" : id === "rw" ? "rw" : "") + (id === "a4" ? " open" : "");
+  const rework = sn.chute && sn.at === "impl";
+  const ring = (id) => { const k = (rework && id === "rw" ? "on" : !rework && INTO[sn.at] === id ? "in" : id === "rw" ? "rw" : "") + (id === "a4" ? " open" : "");
     return `<path class="ring ${k}" d="${bend(RING[id])}" marker-end="url(#ah${k.startsWith("on") ? "-on" : k.startsWith("in") ? "-in" : ""})"/>`; };
   const mk = [["ah", "#45443f"], ["ah-in", "#7fb0de"], ["ah-on", "#e0b46a"]].map(([id, c]) => `<marker id="${id}" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto"><path d="M2 1.5L10 6L2 10.5" fill="none" stroke="${c}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></marker>`).join("");
   $("#scene").innerHTML = `<svg class="wires"><defs>${mk}</defs>${Object.keys(RING).map(ring).join("")}</svg><div class="stage">` +
@@ -363,7 +363,7 @@ function render() {
     room("ship", 30, 330, 340, 290, ROOM.ship, `<div class="ramp">${L.ship.map((l, i) => { const st = CH[(sn.lamps.ship || "pppp")[i]], v = [(sn.st.gate || [])[1], (sn.st.merged || [])[1], st === "wait" ? "waits for you" : st === "done" ? "given" : "", (sn.st.released || [])[0] === "ok" ? sn.st.released[1] : ""][i];
       return `<div class="bay ${st}"><i>${st === "done" ? "✓" : i + 1}</i><span>${l}</span><em>${st === "pend" ? "" : v || ""}</em></div>`; }).join("")}</div>`) +
     `<svg class="wires">${wires}</svg>` +
-    `<div class="lbl" style="right:36px;top:310px;${sn.chute ? "color:var(--sun)" : ""}">↺ rework${loops.review ? ", round " + loops.review : ""}</div><div class="lbl" style="left:40px;top:310px">open points become the next order</div>` +
+    `<div class="lbl" style="right:36px;top:310px;${rework ? "color:var(--sun)" : ""}">↺ rework${loops.review ? ", round " + loops.review : ""}</div><div class="lbl" style="left:40px;top:310px">open points become the next order</div>` +
     Object.keys(POS).filter((id) => !(sn.alarm && id === "insp")).map((id) => bot(id, sn)).join("") + says + "</div>";
   // the side: who holds what, for how long; then the last exchanges
   const busy = Object.keys(POS).filter((id) => sn.a[id] && (sn.a[id][0] === "work" || sn.a[id][0] === "wait"));
@@ -375,21 +375,19 @@ function render() {
   $("#dock").innerHTML = `<div class="composer"><span class="to r-${ROLE[to]}"><i></i>To ${NAME[to]}</span><span class="grow">${to === "orch" ? `Tell ${NAME.orch} what to do, or answer…` : `Write to ${NAME[to]} directly…`}</span>${(sn.a[to] || [])[0] === "work" ? `<button class="stop">■ Stop ${NAME[to]}</button>` : ""}<button class="send">↑</button></div>`;
   $("#side").innerHTML = (ASK ? `<h3>Waits for you</h3><div class="ask"><div class="from">${NAME.orch} asks</div><div class="q">${ASK[0]}</div>${ASK[2] ? `<div class="warn">${ASK[2]}</div>` : ""}<div class="btns">${ASK[1].map((b) => `<button>${b}</button>`).join("")}</div><div class="hint">Or answer in your own words below.</div></div>` : "") +
     `<h3>At work now</h3>` + busy.map((id) => { const a = sn.a[id];
-    return `<button class="who r-${ROLE[id]} s-${a[0]} ${sel === id ? "sel" : ""}" data-id="${id}"><span class="d"></span><span class="n">${NAME[id]}${nick(id)}<small>${[JOB[id], KIND[id]].filter(Boolean).join(" · ")}</small></span>${ck(a[2])}<span class="tk">${a[1]}</span>${child(id) ? '<span class="go">Open session →</span>' : id === "orch" ? '<span class="go">Open chat →</span>' : ""}</button>`; }).join("") +
+    return `<button class="who r-${ROLE[id]} s-${a[0]} ${sel === id ? "sel" : ""}" data-id="${id}"><span class="d"></span><span class="n">${NAME[id]}<small>${[JOB[id], KIND[id]].filter(Boolean).join(" · ")}</small></span>${ck(a[2])}<span class="tk">${a[1]}</span>${child(id) ? '<span class="go">Open session →</span>' : id === "orch" ? '<span class="go">Open chat →</span>' : ""}</button>`; }).join("") +
     `<div class="rest">${idle} more on the floor, idle or finished</div><h3>Who said what to whom</h3>` +
     [...sn.log].reverse().map(([t, f, to, x]) => `<div class="msg ${sel && sel !== f && sel !== to ? "dim" : ""}"><span class="t">${t}</span><span class="p">${NAME[f]}${f === to ? "" : `<i>→</i>${NAME[to]}`}</span><span class="x">${x}</span></div>`).join("") +
     `<div class="foot">Everything here is what Flow saw: started sessions, messages between them, tool calls, commits, your approvals. A stamp is never the agent's own word.</div>`;
   const o = sn.a.orch;
   $("#sb-st").textContent = o[0] === "wait" ? "● Needs you" : "● Working"; $("#sb-st").style.color = o[0] === "wait" ? "var(--sun)" : "";
   $("#sb-b").textContent = busy.filter((id) => id !== "orch" && id !== "owner").map((id) => "↳ " + NAME[id]).join("  ") || "phase-display";
-  t0 = Date.now();
 }
 function fit() { const w = $("#wrap").clientWidth - 24, k = Math.min(1.15, w / 1120); $("#scene").style.transform = `scale(${k})`; $("#fit").style.height = 690 * k + "px"; $("#fit").style.width = 1120 * k + "px"; }
 setInterval(() => { const d = (Date.now() - t0) / 1000; document.querySelectorAll("[data-since]").forEach((el) => { el.textContent = clock(Number(el.dataset.since) + d); }); }, 1000);
 document.addEventListener("click", (e) => {
   let b;
-  if ((b = e.target.closest("#theme button"))) { theme = b.dataset.t; ({ NAME, JOB, ROOM, NICK = {} } = THEME[theme]); return render(); }
-  if ((b = e.target.closest("#scen button"))) { cur = Number(b.dataset.i); sel = null; return render(); }
+  if ((b = e.target.closest("#scen button"))) { cur = Number(b.dataset.i); sel = null; t0 = Date.now(); return render(); }
   if ((b = e.target.closest("#view button"))) { document.body.className = "v-" + b.dataset.v; $("#view").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b)); return fit(); }
   if ((b = e.target.closest("[data-id]"))) { sel = sel === b.dataset.id ? null : b.dataset.id; return render(); }
 });
