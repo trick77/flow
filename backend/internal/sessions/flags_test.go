@@ -273,7 +273,7 @@ func TestFollow_bringsBackASettledSession(t *testing.T) {
 	r := newRig(t)
 	r.sb.api.Script = func(string) []event.EventDraft {
 		d, _ := json.Marshal(event.PermissionRequested{RequestID: "p1", Tool: "Bash", Kind: event.PermissionKindCommand,
-			Mode: event.PermissionModeAsk})
+			Mode: event.PermissionModeAuto})
 		return []event.EventDraft{{Kind: event.KindPermissionRequested, Data: d}}
 	}
 	ctx, cancel := context.WithCancel(t.Context())

@@ -372,7 +372,7 @@ func TestOtherCommandsAndDrafts(t *testing.T) {
 		cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: "m"}),
 		cmd(t, "w1", event.CmdWorktreeAdd, event.WorktreeAdd{Repo: "a/b", Branch: "x", Path: "/p", BaseRef: "origin/main"}),
 		cmd(t, "p1", event.CmdPullRequestsSet, event.PullRequestsSet{Items: []event.PullRequestItem{}}),
-		cmd(t, "c1", event.CmdChildStart, event.ChildStart{Session: "c", Title: "t", Repos: []string{}, Mode: "ask"}),
+		cmd(t, "c1", event.CmdChildStart, event.ChildStart{Session: "c", Title: "t", Repos: []string{}, Mode: "auto"}),
 		cmd(t, "c2", event.CmdChildReport, event.ChildReport{Session: "c", Outcome: "done"}),
 		cmd(t, "c3", event.CmdReportSent, event.ReportSent{ParentSession: "p", Outcome: "done"}),
 	} {
@@ -404,7 +404,7 @@ func TestOtherCommandsAndDrafts(t *testing.T) {
 	}
 	f.out <- draft(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "b", Text: "Hel"})
 	f.out <- draft(event.KindToolProgress, event.ToolProgress{ToolID: "t", ElapsedMs: 5})
-	f.out <- draft(event.KindSessionStarted, event.SessionStarted{Provider: "claude", Model: "m", Mode: "ask", Cwd: "/"})
+	f.out <- draft(event.KindSessionStarted, event.SessionStarted{Provider: "claude", Model: "m", Mode: "auto", Cwd: "/"})
 	f.out <- draft(event.KindQuestionAsked, event.QuestionAsked{RequestID: "q1", Questions: []event.Question{}})
 	for f := range frames {
 		if f.Live != nil && f.Live.Kind == event.KindToolProgress {
@@ -1464,7 +1464,7 @@ func TestMask_freeTextInStateKinds(t *testing.T) {
 	r.waitKind(event.KindPlanProposed, 1)
 	if _, err := r.h.Command(cmd(t, "pl", event.CmdPlanReply, event.PlanReply{RequestID: "pl",
 		Decision: event.PlanReplyDecisionApproved, Feedback: "with " + secretValue,
-		Mode: event.PermissionModeAsk})); err != nil {
+		Mode: event.PermissionModeAuto})); err != nil {
 		t.Fatal(err)
 	}
 	<-f.got
@@ -1480,7 +1480,7 @@ func TestMask_freeTextInStateKinds(t *testing.T) {
 	isMasked(t, last(t, r.waitKind(event.KindPermissionResolved, 1), event.KindPermissionResolved), secretValue)
 
 	if _, err := r.h.Command(cmd(t, "c1", event.CmdChildStart, event.ChildStart{Session: "c",
-		Title: "fix " + secretValue, Repos: []string{}, Mode: event.PermissionModeAsk})); err != nil {
+		Title: "fix " + secretValue, Repos: []string{}, Mode: event.PermissionModeAuto})); err != nil {
 		t.Fatal(err)
 	}
 	isMasked(t, last(t, r.waitKind(event.KindChildStarted, 1), event.KindChildStarted), secretValue)
@@ -1490,7 +1490,7 @@ func TestMask_freeTextInStateKinds(t *testing.T) {
 	}
 	check := func(when string, a AgentState) {
 		t.Helper()
-		if !a.Resume || a.Mode != event.PermissionModeAsk {
+		if !a.Resume || a.Mode != event.PermissionModeAuto {
 			t.Errorf("%s: resume %v, mode %s", when, a.Resume, a.Mode)
 		}
 	}

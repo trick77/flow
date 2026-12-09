@@ -22,7 +22,7 @@ import (
 const testPD = "proj-abc123"
 
 func sessionSpec(id, name string, repos ...string) flowdproto.SessionSpec {
-	sp := flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "ask",
+	sp := flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "auto",
 		Replay: true}
 	for _, r := range repos {
 		sp.Worktrees = append(sp.Worktrees, flowdproto.WorktreeSpec{Repo: r, Branch: "flow/" + name, BaseRef: "origin/master"})

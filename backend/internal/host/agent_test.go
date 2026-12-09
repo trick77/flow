@@ -59,7 +59,7 @@ func TestAgentState_fromTheLog(t *testing.T) {
 		return append(out, ev(t, event.KindTurnEnded, n, ended))
 	}
 	evs := []event.Event{ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m0",
-		Mode: event.PermissionModeAsk, Cwd: "/"})}
+		Mode: event.PermissionModeAuto, Cwd: "/"})}
 	evs = append(evs, turn("t-0", event.TurnEnded{Outcome: "completed", CostUSD: cost(0.7), Model: "m"}, false)...)
 	writeLog(t, path, evs...)
 	r := start(t, path, newFake())
@@ -144,7 +144,7 @@ func TestAgentState_priorModelUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "events.jsonl")
 			evs := []event.Event{ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m0",
-				Mode: event.PermissionModeAsk, Cwd: "/"})}
+				Mode: event.PermissionModeAuto, Cwd: "/"})}
 			for i, ended := range slices.Concat(tc.before, tc.after) {
 				turn := fmt.Sprintf("t-%d", i)
 				evs = append(evs, ev(t, event.KindTurnStarted, turn, event.TurnStarted{MessageID: turn, Provider: "claude"}))
@@ -276,7 +276,7 @@ func TestAgentState_noProviderSessionYet(t *testing.T) {
 	if r.h.AgentState().Resume {
 		t.Error("a turn without provider output counted as a provider session")
 	}
-	f.out <- draft(event.KindSessionStarted, event.SessionStarted{Provider: "claude", Model: "m", Mode: "ask", Cwd: "/",
+	f.out <- draft(event.KindSessionStarted, event.SessionStarted{Provider: "claude", Model: "m", Mode: "auto", Cwd: "/",
 		ProviderSessionID: sid})
 	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "late", Kind: "bash", Name: "Bash"})
 	r.waitKind(event.KindToolStarted, 1)
@@ -293,7 +293,7 @@ func TestAgentState_initMarksTheProviderSession(t *testing.T) {
 	r := start(t, path, f)
 	_, _ = r.h.Command(send(t, "m1", "go"))
 	<-f.got
-	init := draft(event.KindSessionStarted, event.SessionStarted{Provider: "claude", Model: "m", Mode: "ask", Cwd: "/",
+	init := draft(event.KindSessionStarted, event.SessionStarted{Provider: "claude", Model: "m", Mode: "auto", Cwd: "/",
 		ProviderSessionID: sid})
 	f.out <- init
 	f.out <- init // every query start reports one
@@ -318,25 +318,25 @@ func TestAgentState_initMarksTheProviderSession(t *testing.T) {
 func TestSettings_modeHeldToTheCap(t *testing.T) {
 	f := newFake()
 	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f) // spec mode accept_edits
-	if _, err := r.h.Command(cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{ModeCap: event.PermissionModeAsk})); err != nil {
+	if _, err := r.h.Command(cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{ModeCap: event.PermissionModePlan})); err != nil {
 		t.Fatal(err)
 	}
 	c := <-f.got
 	var sent event.SettingsSet
 	_ = json.Unmarshal(c.Data, &sent)
-	if sent.Mode != event.PermissionModeAsk || sent.ModeCap != event.PermissionModeAsk {
+	if sent.Mode != event.PermissionModePlan || sent.ModeCap != event.PermissionModePlan {
 		t.Errorf("agent got %+v", sent)
 	}
 	evs := r.waitKind(event.KindSessionSettings, 1)
 	var logged event.SessionSettings
 	_ = json.Unmarshal(evs[len(evs)-1].Data, &logged)
-	if logged.Mode != event.PermissionModeAsk {
+	if logged.Mode != event.PermissionModePlan {
 		t.Errorf("logged %+v", logged)
 	}
 	// A mode asked above the cap is held to it as well.
 	_, _ = r.h.Command(cmd(t, "s2", event.CmdSettingsSet, event.SettingsSet{Mode: event.PermissionModeFullAccess}))
 	<-f.got
-	if st := r.h.AgentState(); st.Mode != event.PermissionModeAsk {
+	if st := r.h.AgentState(); st.Mode != event.PermissionModePlan {
 		t.Errorf("agent state %+v", st)
 	}
 }
@@ -351,6 +351,45 @@ func TestAgentState_clampsAnOldLog(t *testing.T) {
 	r := start(t, path, newFake())
 	if st := r.h.AgentState(); st.Mode != event.PermissionModeAcceptEdits {
 		t.Errorf("mode %s above the cap %s", st.Mode, st.ModeCap)
+	}
+}
+
+// A log written while Flow still had the mode ask restarts the agent in the spec's mode and cap (the migrated row),
+// never in ask and never in a valid mode logged before the ask: that one was stale once the ask was logged.
+func TestAgentState_skipsARemovedMode(t *testing.T) {
+	started := ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m", Mode: "ask",
+		Cwd: "/"})
+	for name, tc := range map[string]struct {
+		log     []event.Event
+		mode    event.PermissionMode
+		modeCap event.PermissionMode
+	}{
+		"settings": {[]event.Event{started,
+			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModePlan,
+				ModeCap: event.PermissionModePlan}),
+			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: "ask", ModeCap: "ask"}),
+		}, event.PermissionModeAuto, event.PermissionModeFullAccess},
+		"approved plan": {[]event.Event{started,
+			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModePlan}),
+			ev(t, event.KindPlanResolved, "", event.PlanResolved{RequestID: "p", Decision: event.PlanDecisionApproved,
+				Mode: "ask"}),
+		}, event.PermissionModeAuto, event.PermissionModeFullAccess},
+		"a valid change after the ask": {[]event.Event{started,
+			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: "ask", ModeCap: "ask"}),
+			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModePlan,
+				ModeCap: event.PermissionModeAcceptEdits}),
+		}, event.PermissionModePlan, event.PermissionModeAcceptEdits},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.jsonl")
+			writeLog(t, path, tc.log...)
+			sp := spec()
+			sp.Session.Mode, sp.Session.ModeCap = event.PermissionModeAuto, event.PermissionModeFullAccess
+			r := startCfg(t, Config{LogPath: path, Adapter: newFake(), Spec: sp})
+			if st := r.h.AgentState(); st.Mode != tc.mode || st.ModeCap != tc.modeCap {
+				t.Errorf("agent state mode %q cap %q, want %q and %q", st.Mode, st.ModeCap, tc.mode, tc.modeCap)
+			}
+		})
 	}
 }
 

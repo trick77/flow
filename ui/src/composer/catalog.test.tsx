@@ -142,10 +142,12 @@ describe("agent catalog", () => {
 
     // Plan, whatever was used before; without plan the most careful offered.
     expect(defaultMode(catalog)).toBe("plan");
-    expect(defaultMode({ ...catalog, modes: ["ask", "plan", "auto"] })).toBe(
-      "plan",
+    expect(
+      defaultMode({ ...catalog, modes: ["accept_edits", "plan", "auto"] }),
+    ).toBe("plan");
+    expect(defaultMode({ ...catalog, modes: ["accept_edits", "auto"] })).toBe(
+      "accept_edits",
     );
-    expect(defaultMode({ ...catalog, modes: ["ask", "auto"] })).toBe("ask");
     expect(defaultMode({ ...catalog, modes: [] })).toBeUndefined();
 
     expect(defaultAuth(claude)).toBe("api_key");
@@ -511,11 +513,9 @@ describe("agent catalog", () => {
   });
 
   it("compares modes with the cap in the contract's order", () => {
-    expect(aboveCap("auto", "ask")).toBe(true);
-    expect(aboveCap("ask", "ask")).toBe(false);
-    expect(aboveCap("plan", "ask")).toBe(false);
+    expect(aboveCap("full_access", "auto")).toBe(true);
+    expect(aboveCap("accept_edits", "accept_edits")).toBe(false);
     expect(aboveCap("auto", undefined)).toBe(false);
-    expect(aboveCap("full_access", "ask")).toBe(true);
     expect(aboveCap("auto", "bogus" as PermissionMode)).toBe(false);
     // A catalog of plan and auto under a cap it does not list.
     expect(aboveCap("auto", "accept_edits")).toBe(true);
@@ -524,13 +524,15 @@ describe("agent catalog", () => {
   });
 
   it("toggles plan and auto, any other mode to plan", () => {
-    const all: PermissionMode[] = ["plan", "ask", "accept_edits", "auto"];
+    const all: PermissionMode[] = ["plan", "accept_edits", "auto"];
     expect(toggledMode("plan", all)).toBe("auto");
     expect(toggledMode("auto", all)).toBe("plan");
     expect(toggledMode("accept_edits", all)).toBe("plan");
     // Not offered, or above the cap: no switch.
-    expect(toggledMode("plan", ["plan", "ask"])).toBeUndefined();
-    expect(toggledMode("ask", ["ask", "auto"])).toBeUndefined();
+    expect(toggledMode("plan", ["plan", "accept_edits"])).toBeUndefined();
+    expect(
+      toggledMode("accept_edits", ["accept_edits", "auto"]),
+    ).toBeUndefined();
     expect(toggledMode("plan", all, "accept_edits")).toBeUndefined();
     expect(toggledMode("auto", all, "accept_edits")).toBe("plan");
   });

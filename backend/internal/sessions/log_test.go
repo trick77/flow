@@ -178,7 +178,7 @@ func TestLogEvent_toolsAndCacheTokens(t *testing.T) {
 	}
 	started := func(tools ...string) event.Event {
 		return ev(event.KindSessionStarted, event.SessionStarted{Provider: event.ProviderClaude, Model: "m",
-			Mode: event.PermissionModeAsk, Cwd: "/w", Tools: tools, MCPServers: []string{"flow", "b"}})
+			Mode: event.PermissionModeAuto, Cwd: "/w", Tools: tools, MCPServers: []string{"flow", "b"}})
 	}
 	tools := map[string]toolInfo{}
 	s.logEvent(se, started("Read", "Bash"), tools)

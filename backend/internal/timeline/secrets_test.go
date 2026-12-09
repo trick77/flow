@@ -27,7 +27,7 @@ func secretRig(t *testing.T, req string, kind event.PermissionKind) *rig {
 	r.fake.Script = func(string) []event.EventDraft {
 		return []event.EventDraft{
 			draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: req,
-				Tool: "mcp__flow__request_secret", Kind: kind, Mode: event.PermissionModeAsk,
+				Tool: "mcp__flow__request_secret", Kind: kind, Mode: event.PermissionModeAuto,
 				Input: json.RawMessage(`{"name":"db-password","purpose":"migrations"}`)}),
 			draft(event.KindAssistantText, event.AssistantText{BlockID: "b1", Text: "done"}),
 		}

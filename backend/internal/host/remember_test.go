@@ -20,7 +20,7 @@ func bash(id, command string, extra map[string]any) event.EventDraft {
 	}
 	b, _ := json.Marshal(in)
 	return draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: id, Tool: "Bash",
-		Kind: event.PermissionKindCommand, Command: command, Input: b, Mode: event.PermissionModeAsk})
+		Kind: event.PermissionKindCommand, Command: command, Input: b, Mode: event.PermissionModeAuto})
 }
 
 // nextReply waits for the adapter's next command, which must be a permission reply: its id and payload.

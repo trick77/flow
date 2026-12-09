@@ -49,7 +49,7 @@ func (f *fakeTitler) count() int {
 func createWithMessage(t *testing.T, r *rig, text string) apitypes.Session {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{"projectId": "p1", "repoIds": []string{"r1"}, "provider": "claude",
-		"model": "m", "mode": "ask", "message": map[string]string{"clientId": "c-" + text, "text": text}})
+		"model": "m", "mode": "auto", "message": map[string]string{"clientId": "c-" + text, "text": text}})
 	w := create(t, r, string(body))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
@@ -116,7 +116,7 @@ func TestHelperTitle_replacesTheDerivedTitle(t *testing.T) {
 func TestHelperTitle_noRepos(t *testing.T) {
 	r := newRig(t)
 	r.svc.Titles = &fakeTitler{title: "Fix login", ok: true}
-	s, err := r.svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude", Model: "m", Mode: "ask",
+	s, err := r.svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude", Model: "m", Mode: "auto",
 		Message: &apitypes.MessageCreate{ClientID: "c1", Text: "the login is broken"}})
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestHelperTitle_branchKeptWhenNotRenamed(t *testing.T) {
 			titles := &fakeTitler{title: "Helper title", ok: true, gate: make(chan struct{})}
 			r.svc.Titles = titles
 			body, _ := json.Marshal(map[string]any{"projectId": "p1", "repoIds": tc.repos, "provider": "claude",
-				"model": "m", "mode": "ask", "message": map[string]string{"clientId": "c1", "text": "rename the project"}})
+				"model": "m", "mode": "auto", "message": map[string]string{"clientId": "c1", "text": "rename the project"}})
 			w := create(t, r, string(body))
 			if w.Code != http.StatusCreated {
 				t.Fatalf("create: %d %s", w.Code, w.Body)
@@ -284,7 +284,7 @@ func TestHelperTitle_branchRenamedAtTurnEnd(t *testing.T) {
 	r := newRig(t)
 	r.sb.api.Script = func(string) []event.EventDraft {
 		d, _ := json.Marshal(event.PermissionRequested{RequestID: "p1", Tool: "Bash", Kind: event.PermissionKindCommand,
-			Mode: event.PermissionModeAsk})
+			Mode: event.PermissionModeAuto})
 		return []event.EventDraft{{Kind: event.KindPermissionRequested, Data: d}}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -322,7 +322,7 @@ func TestHelperTitle_branchRenameWaitsForAQueuedTurn(t *testing.T) {
 	r.sb.api.Script = func(string) []event.EventDraft {
 		n++
 		d, _ := json.Marshal(event.PermissionRequested{RequestID: fmt.Sprintf("p%d", n), Tool: "Bash",
-			Kind: event.PermissionKindCommand, Mode: event.PermissionModeAsk})
+			Kind: event.PermissionKindCommand, Mode: event.PermissionModeAuto})
 		return []event.EventDraft{{Kind: event.KindPermissionRequested, Data: d}}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -453,7 +453,7 @@ func TestHelperTitle_keepsTheTitle(t *testing.T) {
 		r := newRig(t)
 		titles := &fakeTitler{title: "Helper title", ok: true}
 		r.svc.Titles = titles
-		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask",
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
 			"title":"Mine","message":{"clientId":"c1","text":"rename the project"}}`)
 		var s apitypes.Session
 		_ = json.Unmarshal(w.Body.Bytes(), &s)

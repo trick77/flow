@@ -78,7 +78,7 @@ func newSession(t *testing.T) *Fake {
 	f := New()
 	f.Now = func() time.Time { return time.Date(2026, 11, 26, 14, 0, 0, 0, time.UTC) }
 	st, err := f.EnsureSession(context.Background(), flowdproto.SessionSpec{ID: sid, Name: "flaky", Provider: event.ProviderClaude,
-		Model: "m", Mode: event.PermissionModeAsk, Worktrees: []flowdproto.WorktreeSpec{{Repo: "dev/riptide",
+		Model: "m", Mode: event.PermissionModeAuto, Worktrees: []flowdproto.WorktreeSpec{{Repo: "dev/riptide",
 			Branch: "fix/x", BaseRef: "origin/master"}}})
 	if err != nil || st.Unit != flowdproto.UnitActive || len(st.Worktrees) != 1 {
 		t.Fatalf("EnsureSession = %+v, %v", st, err)
@@ -91,7 +91,7 @@ func TestTurnWithPermissionAndQueue(t *testing.T) {
 	f.Script = func(string) []event.EventDraft {
 		return []event.EventDraft{
 			draft(t, event.KindPermissionRequested, event.PermissionRequested{RequestID: "p1", Tool: "Bash",
-				Kind: event.PermissionKindCommand, Mode: event.PermissionModeAsk}),
+				Kind: event.PermissionKindCommand, Mode: event.PermissionModeAuto}),
 			draft(t, event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: "b", Text: "x"}),
 			draft(t, event.KindAssistantText, event.AssistantText{BlockID: "b", Text: "done"}),
 		}
@@ -295,7 +295,7 @@ func TestInjectedCommands(t *testing.T) {
 		cmd(t, "2", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateQueued, ToolID: "t1", Position: 2}),
 		cmd(t, "3", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", WaitedMs: 5}),
 		cmd(t, "4", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateQueued, ToolID: "t2", Position: 1}),
-		cmd(t, "5", event.CmdChildStart, event.ChildStart{Session: "c1", Title: "t", Mode: event.PermissionModeAsk}),
+		cmd(t, "5", event.CmdChildStart, event.ChildStart{Session: "c1", Title: "t", Mode: event.PermissionModeAuto}),
 		cmd(t, "6", event.CmdChildReport, event.ChildReport{Session: "c1", Outcome: event.ReportOutcomeDone}),
 		cmd(t, "7", event.CmdReportSent, event.ReportSent{ParentSession: "p", Outcome: event.ReportOutcomeDone}),
 		cmd(t, "8", event.CmdWorktreeAdd, event.WorktreeAdd{Repo: "dev/loom", Branch: "b", Path: "/p", BaseRef: "origin/master"}),

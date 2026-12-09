@@ -142,7 +142,7 @@ done:
 		t.Errorf("row %+v", se)
 	}
 	// A second session with the same title gets its own directory.
-	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"m","mode":"ask","title":"Persist the sidebar width"}`)
+	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"m","mode":"auto","title":"Persist the sidebar width"}`)
 	s = apitypes.Session{}
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if s.Summary.Branch != "flow/persist-the-sidebar-width-2" || s.Summary.ClaudeAuth != "" {
@@ -192,7 +192,7 @@ func (f *flakyGet) Get(ctx context.Context, id string) (Session, error) {
 // that ends frees its place, so Follow can start one again.
 func TestFollow_survivesTransientStoreErrors(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	flaky := &flakyGet{SQL: r.svc.Store.(SQL), fails: 2}
@@ -226,7 +226,7 @@ func TestFollow_backsOffWhileTheSandboxIsDown(t *testing.T) {
 	r.svc.Retry = 40 * time.Millisecond
 	r.svc.MaxRetry = time.Hour
 	if err := r.svc.Store.Create(t.Context(), Session{ID: "s1", ProjectID: "p1", Name: "s1", Provider: "claude",
-		Model: "m", Mode: "ask", Branch: "b"}, nil); err != nil {
+		Model: "m", Mode: "auto", Branch: "b"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	r.sb.warmErr = sandboxes.ErrNotWarm
@@ -267,7 +267,7 @@ func TestFollow_stoppedSandboxEndsTheTurn(t *testing.T) {
 		want    string
 	}{{sandboxes.ErrNotWarm, "failed"}, {fmt.Errorf("%w (recorded failed)", sandboxes.ErrMayRun), "working"}} {
 		r := newRig(t)
-		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 		var s apitypes.Session
 		_ = json.Unmarshal(w.Body.Bytes(), &s)
 		id := s.Summary.ID
@@ -342,7 +342,7 @@ func TestCloseLostTurns(t *testing.T) {
 	ctx := t.Context()
 	ids := map[string]string{}
 	for _, name := range []string{"cut", "idle", "failed", "archived"} {
-		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"`+name+`"}`)
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"`+name+`"}`)
 		var s apitypes.Session
 		_ = json.Unmarshal(w.Body.Bytes(), &s)
 		ids[name] = s.Summary.ID
@@ -407,11 +407,11 @@ func TestCreate_concurrentSameTitle(t *testing.T) {
 	r := newRig(t)
 	sq := r.svc.Store.(SQL)
 	if err := sq.Create(t.Context(), Session{ID: "other", ProjectID: "p1", Name: "same-title", Provider: "claude",
-		Model: "m", Mode: "ask", Branch: "flow/same-title"}, nil); err != nil {
+		Model: "m", Mode: "auto", Branch: "flow/same-title"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	r.svc.Store = blindList{sq}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"Same title"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"Same title"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if w.Code != 201 || s.Summary.Branch != "flow/same-title-2" {
@@ -440,12 +440,12 @@ func TestCreate_raceRetryContinuesAfterTheChosenName(t *testing.T) {
 			name = fmt.Sprintf("fix-%d", i)
 		}
 		if err := sq.Create(t.Context(), Session{ID: "s" + strconv.Itoa(i), ProjectID: "p1", Name: name,
-			Provider: "claude", Model: "m", Mode: "ask", Branch: "flow/" + name}, nil); err != nil {
+			Provider: "claude", Model: "m", Mode: "auto", Branch: "flow/" + name}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	r.svc.Store = hiding{SQL: sq, name: "fix-13"}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"fix"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"fix"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if w.Code != 201 || s.Summary.Branch != "flow/fix-14" {
@@ -472,7 +472,7 @@ func TestCreate_noRepos(t *testing.T) {
 			}
 			for _, want := range []string{"same-title", "same-title-2"} {
 				s, err := r.svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: tc.project, RepoIds: tc.repoIDs,
-					Provider: "claude", Model: "m", Mode: "ask", Title: "Same title"})
+					Provider: "claude", Model: "m", Mode: "auto", Title: "Same title"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -503,7 +503,7 @@ func TestCreate_noRepos(t *testing.T) {
 func TestCreate_invalidRepos(t *testing.T) {
 	r := newRig(t)
 	for _, ids := range []string{`["rx"]`, `["r1","rx"]`, `["r1","r1"]`} {
-		w := create(t, r, `{"projectId":"p1","repoIds":`+ids+`,"provider":"claude","model":"m","mode":"ask"}`)
+		w := create(t, r, `{"projectId":"p1","repoIds":`+ids+`,"provider":"claude","model":"m","mode":"auto"}`)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"field":"repoIds"`) {
 			t.Errorf("%s: %d %s", ids, w.Code, w.Body)
 		}
@@ -513,14 +513,15 @@ func TestCreate_invalidRepos(t *testing.T) {
 func TestCreate_refusals(t *testing.T) {
 	r := newRig(t)
 	for body, code := range map[string]int{
-		`{"projectId":"p1","repoIds":["r1"],"provider":"x","model":"m","mode":"ask"}`:                                400,
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"x"}`:                             400,
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","claudeAuth":"apikey"}`:     400,
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":" ","mode":"ask"}`:                           400,
-		`{"projectId":"px","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`:                           400,
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","message":{"clientId":""}}`: 400,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"x","model":"m","mode":"auto"}`:                                400,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"x"}`:                              400,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`:                            400,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","claudeAuth":"apikey"}`:     400,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":" ","mode":"auto"}`:                           400,
+		`{"projectId":"px","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`:                           400,
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","message":{"clientId":""}}`: 400,
 		// Images go with a later message, after their upload.
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","message":{"clientId":"a","text":"x",
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","message":{"clientId":"a","text":"x",
 			"attachments":[{"id":"a1","name":"x.png","mediaType":"image/png","size":10}]}}`: 400,
 		`nope`: 400,
 	} {
@@ -529,12 +530,12 @@ func TestCreate_refusals(t *testing.T) {
 		}
 	}
 	big, _ := json.Marshal(strings.Repeat(">", 60_000))
-	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask",
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
 		"message":{"clientId":"c","text":`+string(big)+`}}`); w.Code != 400 {
 		t.Errorf("first message over the encoded limit: %d", w.Code)
 	}
 	r.sb.err = apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "down")
-	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`); w.Code != 503 {
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`); w.Code != 503 {
 		t.Errorf("sandbox down: %d", w.Code)
 	}
 	// A failed creation leaves nothing behind: a retry must not find a half-made session.
@@ -542,7 +543,7 @@ func TestCreate_refusals(t *testing.T) {
 		t.Errorf("failed creation left %d sessions", len(list))
 	}
 	r.sb.err = nil
-	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t",
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t",
 		"message":{"clientId":"c","text":"x"}}`); w.Code != 201 {
 		t.Errorf("after recovery: %d", w.Code)
 	}
@@ -552,7 +553,7 @@ func TestCreate_failedFirstMessageRemovesTheSession(t *testing.T) {
 	r := newRig(t)
 	f := &failingCommand{Fake: r.sb.api}
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: f}
-	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask",
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
 		"message":{"clientId":"c","text":"x"}}`); w.Code != 503 {
 		t.Errorf("failing first message: %d %s", w.Code, w.Body)
 	}
@@ -570,7 +571,7 @@ func TestCreate_failedHostRemovesTheSessionInTheSandbox(t *testing.T) {
 	r := newRig(t)
 	f := &failingEnsure{failingCommand: failingCommand{Fake: r.sb.api}}
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: f}
-	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask"}`); w.Code != 503 {
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`); w.Code != 503 {
 		t.Errorf("failing host: %d %s", w.Code, w.Body)
 	}
 	if list, _ := r.svc.Store.List(t.Context(), ListFilter{}); len(list) != 0 {
@@ -587,7 +588,7 @@ func TestCreate_providerUnavailableIsNotASandboxFailure(t *testing.T) {
 	r := newRig(t)
 	f := &unavailableEnsure{failingCommand: failingCommand{Fake: r.sb.api}}
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: f}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"m","mode":"ask"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"m","mode":"auto"}`)
 	var e apitypes.Error
 	_ = json.Unmarshal(w.Body.Bytes(), &e)
 	if e.Code != apitypes.ErrorCodeProviderUnavailable || w.Code != e.Code.Status() {
@@ -605,7 +606,7 @@ func TestCreate_providerUnavailableIsNotASandboxFailure(t *testing.T) {
 // unavailable sandbox.
 func TestCommand_hostRefusalIsInvalid(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: refusing{r.sb.api}}
@@ -673,7 +674,7 @@ func TestValidAttachments(t *testing.T) {
 // invalid_request.
 func TestPutAttachment(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 24)...)
@@ -769,7 +770,7 @@ func TestCreate_holdMessage(t *testing.T) {
 	r := newRig(t)
 	f := &countingCommand{Fake: r.sb.api}
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: f}
-	held := `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","holdMessage":true,
+	held := `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","holdMessage":true,
 		"message":{"clientId":"h1","text":"Look at this screenshot\nplease"}}`
 	w := create(t, r, held)
 	if w.Code != http.StatusCreated {
@@ -794,12 +795,12 @@ func TestCreate_holdMessage(t *testing.T) {
 		t.Errorf("repeated held create sent %d messages", n)
 	}
 	// holdMessage names a message to hold: without one it is refused.
-	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t",
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t",
 		"holdMessage":true}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "holdMessage") {
 		t.Errorf("holdMessage without message: %d %s", w.Code, w.Body)
 	}
 	// Without the flag the first message is sent as before.
-	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask",
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
 		"message":{"clientId":"s1","text":"Send this"}}`); w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -834,7 +835,7 @@ func (f *fakeSandboxesAPI) Forget()                                        {}
 func TestCreate_titleCutOnARune(t *testing.T) {
 	r := newRig(t)
 	title := strings.Repeat("a", 79) + "äöü and more"
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"`+title+`"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"`+title+`"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if !utf8.ValidString(s.Summary.Title) || len(s.Summary.Title) > 80 || !strings.HasPrefix(title, s.Summary.Title) {
@@ -847,7 +848,7 @@ func TestCreate_titleCutOnARune(t *testing.T) {
 // is standard; an effort with the composition, or the composition on OpenCode, is refused.
 func TestCreate_orchestrated(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask","title":"o"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -866,7 +867,7 @@ func TestCreate_orchestrated(t *testing.T) {
 		t.Errorf("spec %+v (found %v)", spec, ok)
 	}
 
-	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"plain"}`)
+	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"plain"}`)
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if w.Code != http.StatusCreated || s.Summary.Role != apitypes.SessionRoleStandard {
 		t.Errorf("plain session: %d %+v", w.Code, s.Summary)
@@ -894,7 +895,7 @@ func TestCreate_orchestrated(t *testing.T) {
 
 	// An effort that asks for no other one: default (a picker's "nothing chosen") or the composition's own.
 	for _, effort := range []string{"default", "medium"} {
-		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask",
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto",
 			"title":"o-`+effort+`","effort":"`+effort+`"}`)
 		_ = json.Unmarshal(w.Body.Bytes(), &s)
 		if w.Code != http.StatusCreated || s.Summary.Effort != apitypes.EffortMedium ||
@@ -904,8 +905,8 @@ func TestCreate_orchestrated(t *testing.T) {
 	}
 
 	for body, field := range map[string]string{
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask","effort":"high"}`: "effort",
-		`{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"orchestrated","mode":"ask"}`:               "model",
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","effort":"high"}`: "effort",
+		`{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"orchestrated","mode":"auto"}`:               "model",
 	} {
 		if w := create(t, r, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"field":"`+field+`"`) {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)
@@ -915,7 +916,7 @@ func TestCreate_orchestrated(t *testing.T) {
 
 func TestCommandAndHost(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	ctx := t.Context()
@@ -946,7 +947,7 @@ func TestBeforeHost_onlyForAHostNotRunning(t *testing.T) {
 		}
 		calls = append(calls, provider)
 	}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -1024,7 +1025,7 @@ func TestBeforeHost_besideProjectReady(t *testing.T) {
 			early.Add(1)
 		}
 	}}}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -1051,7 +1052,7 @@ func TestEnsureHost_logsAStartsSteps(t *testing.T) {
 	buf := &lockedBuffer{}
 	r.svc.Log = slog.New(slog.NewTextHandler(buf, nil))
 	overlapHooks(t, r.svc, nil)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -1103,7 +1104,7 @@ func TestProjectReady_failureWaitsForBeforeHost(t *testing.T) {
 	var ensures atomic.Int32
 	_, done := overlapHooks(t, r.svc, apitypes.Fail(apitypes.ErrorCodeProjectSetupFailed, "setup.sh exited 1"))
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: ensureWatch{Fake: r.sb.api, ensured: func() { ensures.Add(1) }}}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code == http.StatusCreated || !strings.Contains(w.Body.String(), string(apitypes.ErrorCodeProjectSetupFailed)) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -1135,7 +1136,7 @@ func TestProjectReady_failureCancelsBeforeHost(t *testing.T) {
 		return apitypes.Fail(apitypes.ErrorCodeProjectSetupFailed, "setup.sh exited 1")
 	}
 	t0 := time.Now()
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code == http.StatusCreated || !strings.Contains(w.Body.String(), string(apitypes.ErrorCodeProjectSetupFailed)) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -1159,7 +1160,7 @@ func TestProjectReady_resume(t *testing.T) {
 		resumes = append(resumes, resume)
 		return nil
 	}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -1216,7 +1217,7 @@ func TestBeforeHost_skipsAnUnreachableFlowd(t *testing.T) {
 	var got []flowdproto.API
 	r.svc.BeforeHost = func(_ context.Context, api flowdproto.API, _ string) { got = append(got, api) }
 	t0 := time.Now()
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -1251,7 +1252,7 @@ func TestSQL_statusAtIsTheEventsTime(t *testing.T) {
 	r := newRig(t)
 	s := r.svc.Store.(SQL)
 	ctx := t.Context()
-	if err := s.Create(ctx, Session{ID: "s", ProjectID: "p1", Name: "s", Provider: "claude", Model: "m", Mode: "ask",
+	if err := s.Create(ctx, Session{ID: "s", ProjectID: "p1", Name: "s", Provider: "claude", Model: "m", Mode: "auto",
 		Branch: "b"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1273,11 +1274,11 @@ func TestSQL(t *testing.T) {
 	s := r.svc.Store.(SQL)
 	ctx := t.Context()
 	parent := "p"
-	if err := s.Create(ctx, Session{ID: "p", ProjectID: "p1", Name: "p", Provider: "claude", Model: "m", Mode: "ask", Branch: "b"}, nil); err != nil {
+	if err := s.Create(ctx, Session{ID: "p", ProjectID: "p1", Name: "p", Provider: "claude", Model: "m", Mode: "auto", Branch: "b"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Create(ctx, Session{ID: "c", ProjectID: "p1", ParentID: &parent, Name: "c", Provider: "claude", Model: "m",
-		Mode: "ask", Branch: "b"}, nil); err != nil {
+		Mode: "auto", Branch: "b"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if se, _ := s.Get(ctx, "c"); se.ParentID == nil || *se.ParentID != "p" {
@@ -1361,7 +1362,7 @@ func TestProjectReady_noResumeAfterAFailedArchive(t *testing.T) {
 		resumes = append(resumes, resume)
 		return nil
 	}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"t"}`)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -1400,7 +1401,7 @@ func TestSQL_turnEndSeq(t *testing.T) {
 	r := newRig(t)
 	s := r.svc.Store.(SQL)
 	ctx := t.Context()
-	if err := s.Create(ctx, Session{ID: "s", ProjectID: "p1", Name: "s", Provider: "claude", Model: "m", Mode: "ask",
+	if err := s.Create(ctx, Session{ID: "s", ProjectID: "p1", Name: "s", Provider: "claude", Model: "m", Mode: "auto",
 		Branch: "b"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1431,7 +1432,7 @@ func TestSQL_archiveRecap(t *testing.T) {
 	ctx := t.Context()
 	for _, id := range []string{"recapped", "short"} {
 		if err := s.Create(ctx, Session{ID: id, ProjectID: "p1", Name: id, Provider: "claude", Model: "m",
-			Mode: "ask", Branch: "b"}, nil); err != nil {
+			Mode: "auto", Branch: "b"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.ApplyMirror(ctx, id, Mirror{LastSeq: 5, Status: "idle", TurnEnded: true}); err != nil {
@@ -1539,7 +1540,7 @@ func TestMigration0031_closesArchivedRows(t *testing.T) {
 	// Rows as the schema before 0031 takes them: Create writes columns of later migrations.
 	for _, id := range []string{"live", "archived", "pending"} {
 		if _, err := db.ExecContext(ctx, `INSERT INTO sessions (id, project_id, name, provider, model, mode, branch)
-			VALUES (?, 'p1', ?, 'claude', 'm', 'ask', 'b')`, id, id); err != nil {
+			VALUES (?, 'p1', ?, 'claude', 'm', 'auto', 'b')`, id, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1595,7 +1596,7 @@ func TestSQL_recapDue(t *testing.T) {
 		{id: "closed", at: 5 * time.Hour, end: 5, archive: true, close: true},
 	} {
 		if err := s.Create(ctx, Session{ID: c.id, ProjectID: "p1", Name: c.id, Provider: "claude", Model: "m",
-			Mode: "ask", Branch: "b"}, nil); err != nil {
+			Mode: "auto", Branch: "b"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		m := Mirror{LastSeq: c.end, At: quiet.Add(c.at), Status: "working"}
@@ -1653,7 +1654,7 @@ func TestSQL_recapPending(t *testing.T) {
 	mk := func(id string) {
 		t.Helper()
 		if err := s.Create(ctx, Session{ID: id, ProjectID: "p1", Name: id, Provider: "claude", Model: "m",
-			Mode: "ask", Branch: "b"}, nil); err != nil {
+			Mode: "auto", Branch: "b"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1754,7 +1755,7 @@ func TestSQL_addRecap(t *testing.T) {
 	r := newRig(t)
 	s := r.svc.Store.(SQL)
 	ctx := t.Context()
-	if err := s.Create(ctx, Session{ID: "s", ProjectID: "p1", Name: "s", Provider: "claude", Model: "m", Mode: "ask",
+	if err := s.Create(ctx, Session{ID: "s", ProjectID: "p1", Name: "s", Provider: "claude", Model: "m", Mode: "auto",
 		Branch: "b"}, nil); err != nil {
 		t.Fatal(err)
 	}

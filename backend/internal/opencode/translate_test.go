@@ -442,7 +442,7 @@ func TestTurn_mappingFixture(t *testing.T) {
 	// each case gets its own.
 	requestDrafts := func(env Envelope) []event.EventDraft {
 		q := &requests{r: &fakeReplier{}, sid: "ses_1", cwd: tr.cwd,
-			modes: func() (event.PermissionMode, event.PermissionMode) { return event.PermissionModeAsk, "" },
+			modes: func() (event.PermissionMode, event.PermissionMode) { return event.PermissionModeAuto, "" },
 			tool:  tr.lookup, log: slog.New(slog.DiscardHandler)}
 		return q.frame(t.Context(), env, true)
 	}

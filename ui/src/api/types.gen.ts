@@ -552,8 +552,8 @@ export const PROVIDER_VALUES: readonly Provider[] = ["claude", "opencode"];
 export type ClaudeAuth = "subscription_token" | "subscription_login" | "api_key";
 export const CLAUDE_AUTH_VALUES: readonly ClaudeAuth[] = ["subscription_token", "subscription_login", "api_key"];
 
-export type PermissionMode = "plan" | "ask" | "accept_edits" | "auto" | "full_access";
-export const PERMISSION_MODE_VALUES: readonly PermissionMode[] = ["plan", "ask", "accept_edits", "auto", "full_access"];
+export type PermissionMode = "plan" | "accept_edits" | "auto" | "full_access";
+export const PERMISSION_MODE_VALUES: readonly PermissionMode[] = ["plan", "accept_edits", "auto", "full_access"];
 
 /**
  * The agent's reasoning effort, least to most: low, medium, high, xhigh, max. default: Flow passes

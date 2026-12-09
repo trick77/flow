@@ -8,7 +8,6 @@ import type {
 // The composer namespace's name and one-line hint of each permission mode.
 export const modeKeys = {
   plan: { label: "modePlan", hint: "modePlanHint" },
-  ask: { label: "modeAsk", hint: "modeAskHint" },
   accept_edits: { label: "modeAcceptEdits", hint: "modeAcceptEditsHint" },
   auto: { label: "modeAuto", hint: "modeAutoHint" },
   full_access: { label: "modeFullAccess", hint: "modeFullAccessHint" },

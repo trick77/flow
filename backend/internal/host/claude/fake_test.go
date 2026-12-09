@@ -126,7 +126,7 @@ func fakeMain(args []string) int {
 			if !f.inited && !f.has("no-init") { // the SDK's system/init, once per query
 				f.inited = true
 				f.emit(event.KindSessionStarted, event.SessionStarted{Provider: event.ProviderClaude,
-					Model: "claude-opus-5-5", Mode: event.PermissionModeAsk, ProviderSessionID: "sid", Cwd: "/"})
+					Model: "claude-opus-5-5", Mode: event.PermissionModeAuto, ProviderSessionID: "sid", Cwd: "/"})
 			}
 			if code, stop := f.turn(str(m, "id"), p.Text); stop {
 				return code
@@ -279,7 +279,7 @@ func (f *fake) turn(id, text string) (code int, stop bool) {
 		f.emit(event.KindToolStarted, event.ToolStarted{ToolID: "tool-" + id, Name: "Bash", Kind: event.ToolKindBash,
 			Command: "make check"})
 		f.emit(event.KindPermissionRequested, event.PermissionRequested{RequestID: "req-" + id, ToolID: "tool-" + id,
-			Tool: "Bash", Kind: event.PermissionKindCommand, Command: "make check", Mode: event.PermissionModeAsk})
+			Tool: "Bash", Kind: event.PermissionKindCommand, Command: "make check", Mode: event.PermissionModeAuto})
 		if text == "crash" {
 			return 3, true
 		}

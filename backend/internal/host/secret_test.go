@@ -33,7 +33,7 @@ func secretHost(t *testing.T, id, stage, earlier string) (*rig, *fakeAdapter) {
 	}
 	<-f.got
 	f.out <- draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: id,
-		Tool: "mcp__flow__request_secret", Kind: event.PermissionKindSecret, Mode: event.PermissionModeAsk,
+		Tool: "mcp__flow__request_secret", Kind: event.PermissionKindSecret, Mode: event.PermissionModeAuto,
 		Input: json.RawMessage(`{"name":"db-password","purpose":"migrations"}`)})
 	r.waitKind(event.KindPermissionRequested, 1)
 	return r, f
@@ -237,7 +237,7 @@ func TestSecret_replacedValueStaysMasked(t *testing.T) {
 	r, f := secretHost(t, "per_G1", secretValue, "")
 	provide(t, r, f, "per_G1")
 	f.out <- draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "per_G2",
-		Tool: "mcp__flow__request_secret", Kind: event.PermissionKindSecret, Mode: event.PermissionModeAsk,
+		Tool: "mcp__flow__request_secret", Kind: event.PermissionKindSecret, Mode: event.PermissionModeAuto,
 		Input: json.RawMessage(`{"name":"db-password","purpose":"migrations"}`)})
 	r.waitKind(event.KindPermissionRequested, 2)
 	writeSecret(t, r.staged("per_G2"), newer)

@@ -47,7 +47,7 @@ func TestReview_turnRetryKeepsTheTurnsModel(t *testing.T) {
 	rec := r.rec()
 	rec.Store = &failTurnOnce{SQL: SQL{DB: r.db}}
 	r.feed(t, rec, []event.Event{
-		ev(t, 1, "", event.KindSessionStarted, `{"provider":"claude","model":"model-a","mode":"ask","cwd":"/w"}`),
+		ev(t, 1, "", event.KindSessionStarted, `{"provider":"claude","model":"model-a","mode":"auto","cwd":"/w"}`),
 		ev(t, 2, "t-1", event.KindTurnStarted, `{"messageId":"m","provider":"claude","model":"model-b"}`),
 	})
 	end := ev(t, 3, "t-1", event.KindTurnEnded, `{"outcome":"completed","durationMs":1000}`)
@@ -82,7 +82,7 @@ func TestReview_absentCostIsNull(t *testing.T) {
 func TestReview_modelIsFixedAtTurnStart(t *testing.T) {
 	r := newRig(t, demoSession, "claude", "subscription_token")
 	r.feed(t, r.rec(), []event.Event{
-		ev(t, 1, "", event.KindSessionStarted, `{"provider":"claude","model":"model-a","mode":"ask","cwd":"/w"}`),
+		ev(t, 1, "", event.KindSessionStarted, `{"provider":"claude","model":"model-a","mode":"auto","cwd":"/w"}`),
 		ev(t, 2, "t-1", event.KindTurnStarted, `{"messageId":"m"}`),
 		ev(t, 3, "t-1", event.KindSessionSettings, `{"model":"model-x"}`),
 		ev(t, 4, "t-1", event.KindTurnEnded, `{"outcome":"completed","durationMs":1000}`),
@@ -203,7 +203,7 @@ func TestReview_memoryIsBounded(t *testing.T) {
 // A request id the provider reused is paired with the request asked before the decision, not a later one.
 func TestReview_decisionPairsWithTheEarlierRequest(t *testing.T) {
 	r := newRig(t, demoSession, "claude", "subscription_token")
-	req := `{"requestId":"req_1","tool":"Bash","kind":"command","mode":"ask","canAlwaysAllow":false}`
+	req := `{"requestId":"req_1","tool":"Bash","kind":"command","mode":"auto","canAlwaysAllow":false}`
 	r.feed(t, r.rec(), []event.Event{
 		ev(t, 5, "t-1", event.KindPermissionRequested, req),
 		ev(t, 10, "t-1", event.KindPermissionResolved, `{"requestId":"req_1","decision":"deny"}`),

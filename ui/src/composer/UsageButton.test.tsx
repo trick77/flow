@@ -39,7 +39,7 @@ const catalog: AgentCatalog = {
       ],
     },
   ],
-  modes: ["ask"],
+  modes: ["auto"],
 };
 
 const totals: UsageTotals = {

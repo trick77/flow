@@ -59,7 +59,7 @@ interface Call {
 
 // The agent catalog the default model is picked from.
 const catalog: AgentCatalog = {
-  modes: ["plan", "ask"],
+  modes: ["plan", "auto"],
   providers: [
     {
       provider: "claude",

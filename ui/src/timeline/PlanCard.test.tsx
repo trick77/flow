@@ -23,7 +23,7 @@ const posted = (fetchMock: ReturnType<typeof vi.fn>) =>
   JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
 
 // A wider catalog than the default, for the picker and the cap.
-const ALL = ["plan", "ask", "accept_edits", "auto", "full_access"] as const;
+const ALL = ["plan", "accept_edits", "auto", "full_access"] as const;
 
 describe("PlanCard", () => {
   const fetchMock = vi.fn<typeof fetch>();
@@ -45,14 +45,17 @@ describe("PlanCard", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByText("0044_pg_jobs.sql").tagName).toBe("CODE");
     expect(
-      screen.getByRole("button", { name: "Continue in: Ask" }),
+      screen.getByRole("button", { name: "Continue in: Accept edits" }),
     ).toBeInTheDocument();
     const approve = screen.getByRole("button", {
       name: en.timeline.approvePlan,
     });
     fireEvent.click(approve);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/plans/p-1");
-    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "ask" });
+    expect(posted(fetchMock)).toEqual({
+      decision: "approved",
+      mode: "accept_edits",
+    });
     await waitFor(() => expect(approve).toBeDisabled());
   });
 
@@ -79,7 +82,7 @@ describe("PlanCard", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^Continue in/ }));
     const opts = screen.getAllByRole("menuitemradio").map((o) => o.textContent);
-    expect(opts).toEqual(["Ask", "Accept edits", "Auto"]);
+    expect(opts).toEqual(["Accept edits", "Auto"]);
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Auto" }));
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
@@ -122,7 +125,10 @@ describe("PlanCard", () => {
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
     );
-    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "ask" });
+    expect(posted(fetchMock)).toEqual({
+      decision: "approved",
+      mode: "accept_edits",
+    });
   });
 
   it("lets an orchestrator session pick another mode", () => {
@@ -138,11 +144,16 @@ describe("PlanCard", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^Continue in/ }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Ask" }));
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: "Accept edits" }),
+    );
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
     );
-    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "ask" });
+    expect(posted(fetchMock)).toEqual({
+      decision: "approved",
+      mode: "accept_edits",
+    });
   });
 
   it("keeps planning with feedback", () => {
@@ -322,29 +333,36 @@ describe("PlanCard", () => {
   });
 
   it("offers the modes after plan, within the cap", () => {
-    expect(continueModes(ALL)).toEqual([
-      "ask",
-      "accept_edits",
-      "auto",
-      "full_access",
-    ]);
-    expect(continueModes(ALL, "ask")).toEqual(["ask"]);
+    expect(continueModes(ALL)).toEqual(["accept_edits", "auto", "full_access"]);
+    expect(continueModes(ALL, "accept_edits")).toEqual(["accept_edits"]);
     // A cap the catalog does not list still holds.
     expect(continueModes(["plan", "auto"], "accept_edits")).toEqual([]);
     expect(continueModes(["plan", "auto"], "auto")).toEqual(["auto"]);
     expect(continueModes(["plan", "auto"])).toEqual(["auto"]);
-    expect(defaultContinueMode(["ask", "auto"], "auto")).toBe("auto");
-    expect(defaultContinueMode(["ask", "auto"], "plan")).toBe("ask");
+    expect(defaultContinueMode(["accept_edits", "auto"], "auto")).toBe("auto");
+    expect(defaultContinueMode(["accept_edits", "auto"], "plan")).toBe(
+      "accept_edits",
+    );
     expect(defaultContinueMode([])).toBeUndefined();
-    const offered = ["ask", "accept_edits", "auto"] as const;
-    expect(defaultContinueMode(offered, "plan")).toBe("ask");
-    expect(defaultContinueMode(offered, "plan", "standard")).toBe("ask");
+    const offered = ["accept_edits", "auto", "full_access"] as const;
+    expect(defaultContinueMode(offered, "plan")).toBe("accept_edits");
+    expect(defaultContinueMode(offered, "plan", "standard")).toBe(
+      "accept_edits",
+    );
     expect(defaultContinueMode(offered, "plan", "orchestrator")).toBe("auto");
-    expect(defaultContinueMode(offered, "ask", "orchestrator")).toBe("ask");
+    expect(defaultContinueMode(offered, "accept_edits", "orchestrator")).toBe(
+      "accept_edits",
+    );
     expect(
-      defaultContinueMode(["ask", "accept_edits"], "plan", "orchestrator"),
-    ).toBe("ask");
-    expect(defaultContinueMode(["ask"], "plan", "orchestrator")).toBe("ask");
+      defaultContinueMode(
+        ["accept_edits", "full_access"],
+        "plan",
+        "orchestrator",
+      ),
+    ).toBe("accept_edits");
+    expect(defaultContinueMode(["accept_edits"], "plan", "orchestrator")).toBe(
+      "accept_edits",
+    );
     expect(defaultContinueMode(["auto"], "plan", "standard")).toBe("auto");
   });
 });

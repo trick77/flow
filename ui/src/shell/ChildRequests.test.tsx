@@ -20,7 +20,7 @@ const child = (over: Partial<SessionSummary> = {}): SessionSummary => ({
   titlePending: false,
   provider: "opencode",
   model: "m",
-  mode: "ask",
+  mode: "auto",
   status: "approval",
   unseen: false,
   repos: [],
@@ -40,7 +40,7 @@ const approval = mk(
     tool: "Bash",
     kind: "command",
     command: "make check",
-    mode: "ask",
+    mode: "auto",
     canAlwaysAllow: true,
   },
   { seq: 2, turn: "t" },
@@ -51,7 +51,10 @@ const plan = mk(
   { seq: 2, turn: "t" },
 );
 
-const catalog: AgentCatalog = { providers: [], modes: ["plan", "ask", "auto"] };
+const catalog: AgentCatalog = {
+  providers: [],
+  modes: ["plan", "accept_edits", "auto"],
+};
 
 const view = (...sessions: SessionSummary[]) => (
   <ChildRequests
@@ -146,13 +149,18 @@ describe("ChildRequests", () => {
     const calls = routeFetch({
       "POST /api/sessions/kid/plans/plan": json(204),
     });
-    render(view(child({ status: "plan", mode: "plan", modeCap: "ask" })));
+    render(
+      view(child({ status: "plan", mode: "plan", modeCap: "accept_edits" })),
+    );
     feed(streams()[0], turn, plan);
     const approve = await screen.findByRole("button", {
       name: en.timeline.approvePlan,
     });
     await act(async () => fireEvent.click(approve));
-    expect(calls[0].body).toEqual({ decision: "approved", mode: "ask" });
+    expect(calls[0].body).toEqual({
+      decision: "approved",
+      mode: "accept_edits",
+    });
   });
 
   it("streams a child only while it waits", async () => {

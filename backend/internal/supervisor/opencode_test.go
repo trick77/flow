@@ -622,9 +622,9 @@ func TestOpenCodeBusy(t *testing.T) {
 
 	for _, spec := range []flowdproto.SessionSpec{
 		{ProjectDir: testPD, ID: "s-cl", Name: "s-cl", Provider: event.ProviderClaude, Model: "m",
-			Mode: event.PermissionModeAsk, Replay: true},
+			Mode: event.PermissionModeAuto, Replay: true},
 		{ProjectDir: testPD, ID: "s-oc", Name: "s-oc", Provider: event.ProviderOpencode, Model: "m",
-			Mode: event.PermissionModeAsk, Replay: true},
+			Mode: event.PermissionModeAuto, Replay: true},
 	} {
 		if _, err := r.api.EnsureSession(ctx, spec); err != nil {
 			t.Fatal(err)
@@ -663,7 +663,7 @@ func TestOpenCodeBusy(t *testing.T) {
 	// A host that no longer runs and so does not answer says nothing about the others: listed first, it must not end
 	// the search before the busy one.
 	gone := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s-gone", Name: "s-gone",
-		Provider: event.ProviderOpencode, Model: "m", Mode: event.PermissionModeAsk, Replay: true}
+		Provider: event.ProviderOpencode, Model: "m", Mode: event.PermissionModeAuto, Replay: true}
 	if _, err := r.api.EnsureSession(ctx, gone); err != nil {
 		t.Fatal(err)
 	}
@@ -947,7 +947,7 @@ func TestEnsureSessionOpenCode(t *testing.T) {
 	ctx := context.Background()
 	spec := func(id string) flowdproto.SessionSpec {
 		return flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: id, Provider: event.ProviderOpencode, Model: "m",
-			Mode: event.PermissionModeAsk}
+			Mode: event.PermissionModeAuto}
 	}
 	var fe *flowdclient.Error
 
@@ -1033,7 +1033,7 @@ func TestEnsureSessionSandboxStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = api.EnsureSession(ctx, flowdproto.SessionSpec{ProjectDir: testPD, ID: "s-lost", Name: "s-lost",
-		Provider: event.ProviderOpencode, Model: "m", Mode: event.PermissionModeAsk,
+		Provider: event.ProviderOpencode, Model: "m", Mode: event.PermissionModeAuto,
 		ResumeReason: event.ResumeReasonSandboxStart})
 	var fe *flowdclient.Error
 	if errors.As(err, &fe) && fe.Body.Code == flowdproto.CodeProviderUnavailable {

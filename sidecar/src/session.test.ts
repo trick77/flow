@@ -377,7 +377,7 @@ function harness(
             sessionId: SID,
             resume: false,
             cwd: CWD,
-            mode: "ask",
+            mode: "auto",
             claudeAuth: "subscription_token",
             claudeExecutable: "/usr/local/bin/claude",
             settingsPath: "/etc/flow/claude-settings.json",
@@ -768,7 +768,7 @@ describe("stdio loop against a stand-in SDK", () => {
       provider: "claude",
       claudeAuth: "subscription_token",
       model: "claude-opus-5-5",
-      mode: "ask",
+      mode: "auto",
       providerSessionId: SID,
       cwd: CWD,
     });
@@ -794,7 +794,7 @@ describe("stdio loop against a stand-in SDK", () => {
       requestId: "req_1",
       toolId: "toolu_1",
       kind: "command",
-      mode: "ask",
+      mode: "auto",
       canAlwaysAllow: true,
       cwd: CWD,
     });
@@ -990,7 +990,7 @@ describe("stdio loop against a stand-in SDK", () => {
       settingSources: ["user", "project", "local"],
       settings: "/etc/flow/claude-settings.json",
       systemPrompt: { type: "preset", preset: "claude_code" },
-      permissionMode: "default",
+      permissionMode: "auto",
       allowDangerouslySkipPermissions: false,
       additionalDirectories: ["/srv/flow-home/cache"],
       mcpServers: {
@@ -1853,7 +1853,7 @@ describe("stdio loop against a stand-in SDK", () => {
       sessionId: SID,
       resume: false,
       cwd: CWD,
-      mode: "ask",
+      mode: "auto",
       claudeExecutable: "/usr/local/bin/claude",
       settingsPath: "/etc/flow/claude-settings.json",
     };
@@ -2159,7 +2159,7 @@ describe("stdio loop against a stand-in SDK", () => {
         sessionId: SID,
         resume: false,
         cwd: CWD,
-        mode: "ask",
+        mode: "auto",
         claudeExecutable: "/usr/local/bin/claude",
         settingsPath: "/etc/flow/claude-settings.json",
       },
@@ -2568,7 +2568,7 @@ describe("stdio loop against a stand-in SDK", () => {
       sessionId: SID,
       resume: false,
       cwd: CWD,
-      mode: "ask",
+      mode: "auto",
       claudeExecutable: "/usr/local/bin/claude",
       settingsPath: "/etc/flow/claude-settings.json",
     };
@@ -2658,7 +2658,7 @@ describe("stdio loop against a stand-in SDK", () => {
       sessionId: SID,
       resume: false,
       cwd: CWD,
-      mode: "ask",
+      mode: "auto",
       claudeExecutable: "/usr/local/bin/claude",
       settingsPath: "/etc/flow/claude-settings.json",
     };
@@ -2688,7 +2688,7 @@ describe("stdio loop against a stand-in SDK", () => {
       sessionId: SID,
       resume: false,
       cwd: CWD,
-      mode: "ask",
+      mode: "auto",
       claudeExecutable: "/usr/local/bin/claude",
       settingsPath: "/etc/flow/claude-settings.json",
     };
@@ -3102,7 +3102,7 @@ describe("stdio loop against a stand-in SDK", () => {
       },
     ]);
     const h = harness(sdk.query);
-    h.start({ mode: "ask", modeCap: "accept_edits" });
+    h.start({ mode: "accept_edits", modeCap: "accept_edits" });
     h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
     await h.kind("turn.ended");
     // The first query was started with the cap accept_edits: bypass is refused.
@@ -3116,11 +3116,11 @@ describe("stdio loop against a stand-in SDK", () => {
     });
     expect(await h.kind("session.settings")).toMatchObject({
       cmd,
-      data: { mode: "ask" },
+      data: { mode: "accept_edits" },
     });
     h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
     expect((await h.kind("permission.requested")).data).toMatchObject({
-      mode: "ask",
+      mode: "accept_edits",
       modeCap: "full_access",
     });
     h.send("permission.reply", { requestId: "req_k", decision: "allow_once" });
@@ -3131,7 +3131,7 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(sdk.calls[0].options.allowDangerouslySkipPermissions).toBe(false);
     expect(sdk.calls[1].options).toMatchObject({
       allowDangerouslySkipPermissions: true,
-      permissionMode: "default",
+      permissionMode: "acceptEdits",
     });
   });
 
@@ -3163,7 +3163,7 @@ describe("stdio loop against a stand-in SDK", () => {
       });
     };
     const h = harness(query);
-    h.start({ mode: "ask", modeCap: "accept_edits" });
+    h.start({ mode: "accept_edits", modeCap: "accept_edits" });
     h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
     await h.kind("turn.ended");
     const a = h.send("settings.set", { mode: "full_access" });
@@ -3213,7 +3213,7 @@ describe("stdio loop against a stand-in SDK", () => {
       });
     };
     const h = harness(query);
-    h.start({ mode: "ask" });
+    h.start({ mode: "auto" });
     h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
     await h.kind("turn.ended");
     h.send("settings.set", { mode: "plan" });
@@ -3262,7 +3262,7 @@ describe("stdio loop against a stand-in SDK", () => {
       });
     };
     const h = harness(query);
-    h.start({ mode: "ask" });
+    h.start({ mode: "auto" });
     h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
     await h.kind("turn.ended");
     const a = h.send("settings.set", { mode: "plan" });
@@ -3306,7 +3306,7 @@ describe("stdio loop against a stand-in SDK", () => {
         sessionId: SID,
         resume: false,
         cwd: CWD,
-        mode: "ask",
+        mode: "auto",
         claudeExecutable: "/usr/local/bin/claude",
         settingsPath: "/etc/flow/claude-settings.json",
       },
@@ -4792,7 +4792,7 @@ describe("steered messages", () => {
           sessionId: SID,
           resume: false,
           cwd: CWD,
-          mode: "ask",
+          mode: "auto",
           claudeExecutable: "/usr/local/bin/claude",
           settingsPath: "/etc/flow/claude-settings.json",
         },
@@ -5199,7 +5199,7 @@ describe("schedule triggers and held progress", () => {
         sessionId: SID,
         resume: false,
         cwd: CWD,
-        mode: "ask",
+        mode: "auto",
         claudeExecutable: "/usr/local/bin/claude",
         settingsPath: "/etc/flow/claude-settings.json",
       },
@@ -5747,7 +5747,7 @@ describe("lead calls", () => {
     [END, { session: "s1" }],
   ];
 
-  for (const mode of ["plan", "ask"]) {
+  for (const mode of ["plan", "auto"]) {
     it.each(allowed)(
       `are allowed unasked with a role in ${mode} mode: %s %j`,
       async (name, input) => {
@@ -5801,7 +5801,7 @@ describe("lead calls", () => {
     ["with a role", ROLE],
     ["without one", {}],
   ] as const) {
-    it.each(["plan", "ask", "auto"])(
+    it.each(["plan", "accept_edits", "auto"])(
       `a subagent ends no session, ${what}, in %s mode`,
       async (mode) => {
         const c = await call(

@@ -10,7 +10,7 @@ const session = (over: Partial<SessionSummary> = {}): SessionSummary => ({
   titlePending: false,
   provider: "claude",
   model: "m",
-  mode: "ask",
+  mode: "auto",
   status: "done",
   unseen: false,
   repos: [],

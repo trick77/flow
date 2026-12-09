@@ -33,14 +33,14 @@ func TestSpec_role(t *testing.T) {
 		}
 		return sp
 	}
-	sp := spec(`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"ask","title":"o"}`)
+	sp := spec(`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`)
 	want := []flowdproto.AgentSpec{{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium},
 		{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortMedium},
 		{Name: "plan-reviewer", Model: "claude-opus-5-5", Effort: event.EffortMedium}}
 	if sp.Role != "orchestrator" || !slices.Equal(sp.Agents, want) {
 		t.Errorf("orchestrator: role %q, agents %+v; want %+v", sp.Role, sp.Agents, want)
 	}
-	sp = spec(`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"ask","title":"plain"}`)
+	sp = spec(`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"plain"}`)
 	if sp.Role != "" || sp.Agents != nil {
 		t.Errorf("standard: role %q, agents %+v", sp.Role, sp.Agents)
 	}

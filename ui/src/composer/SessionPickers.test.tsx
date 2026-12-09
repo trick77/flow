@@ -47,7 +47,7 @@ const catalog: AgentCatalog = {
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
   ],
-  modes: ["plan", "ask", "accept_edits", "auto", "full_access"],
+  modes: ["plan", "accept_edits", "auto", "full_access"],
 };
 
 function json(status: number, body: unknown): Response {
@@ -80,7 +80,7 @@ describe("SessionPickers", () => {
       <Pickers
         provider="claude"
         model="claude-opus-5-5"
-        mode="ask"
+        mode="accept_edits"
         catalog={catalog}
         turnRunning={false}
         {...props}
@@ -111,7 +111,7 @@ describe("SessionPickers", () => {
     });
     answer(
       json(200, {
-        summary: { model: "claude-haiku-5-5", mode: "ask" },
+        summary: { model: "claude-haiku-5-5", mode: "accept_edits" },
       }),
     );
     await waitFor(() =>
@@ -126,7 +126,7 @@ describe("SessionPickers", () => {
     fetchMock.mockResolvedValueOnce(json(501, { code: "not_implemented" }));
     const props = view();
     fireEvent.click(
-      screen.getByRole("button", { name: "Permission mode: Ask" }),
+      screen.getByRole("button", { name: "Permission mode: Accept edits" }),
     );
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^Auto/ }));
     expect(
@@ -136,7 +136,7 @@ describe("SessionPickers", () => {
       expect(props.onError).toHaveBeenLastCalledWith("not_implemented"),
     );
     expect(
-      screen.getByRole("button", { name: "Permission mode: Ask" }),
+      screen.getByRole("button", { name: "Permission mode: Accept edits" }),
     ).toBeEnabled();
     expect(props.onUpdated).not.toHaveBeenCalled();
   });
@@ -185,8 +185,8 @@ describe("SessionPickers", () => {
       expect(item).not.toHaveTextContent(en.composer.modePlanHintNoApproval);
     }
     expect(
-      screen.getByRole("menuitemradio", { name: /^Ask/ }),
-    ).toHaveTextContent(en.composer.modeAskHint);
+      screen.getByRole("menuitemradio", { name: /^Accept edits/ }),
+    ).toHaveTextContent(en.composer.modeAcceptEditsHint);
   });
 
   it("keeps the default hints when the agent declares the steps", () => {
@@ -231,7 +231,7 @@ describe("SessionPickers", () => {
   it("disables the modes above the cap and says why", () => {
     view({ modeCap: "accept_edits" });
     fireEvent.click(
-      screen.getByRole("button", { name: "Permission mode: Ask" }),
+      screen.getByRole("button", { name: "Permission mode: Accept edits" }),
     );
     expect(screen.getByText(en.composer.modeCapped)).toBeInTheDocument();
     expect(
@@ -275,7 +275,9 @@ describe("SessionPickers", () => {
   it("sends nothing for the value already set", () => {
     view();
     fireEvent.click(screen.getByRole("button", { name: /^Permission mode/ }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Ask/ }));
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: /^Accept edits/ }),
+    );
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -378,7 +380,7 @@ describe("SessionPickers", () => {
           provider="claude"
           model={fields.model ?? ""}
           effort={fields.effort}
-          mode="ask"
+          mode="accept_edits"
           catalog={withEfforts}
           turnRunning={false}
           onUpdated={(f) => setFields((old) => ({ ...old, ...f }))}
@@ -526,7 +528,7 @@ describe("SessionPickers", () => {
     expect(model).toHaveTextContent("OR");
     expect(model.textContent).toContain(en.common.agentOrchestrated);
     fireEvent.click(
-      screen.getByRole("button", { name: "Permission mode: Ask" }),
+      screen.getByRole("button", { name: "Permission mode: Accept edits" }),
     );
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^Auto/ }));
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({

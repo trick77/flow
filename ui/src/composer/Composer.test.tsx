@@ -49,7 +49,7 @@ const steerCatalog = (steer: boolean): AgentCatalog => ({
       models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
     },
   ],
-  modes: ["ask"],
+  modes: ["auto"],
 });
 
 // Failures show in the app's notices: the stack is on the page in every
@@ -549,7 +549,7 @@ describe("Composer", () => {
         composition="orchestrated-opencode"
         model="claude-opus-5-5"
         effort="xhigh"
-        mode="ask"
+        mode="auto"
         catalog={{
           providers: [
             {
@@ -566,7 +566,7 @@ describe("Composer", () => {
               efforts: ["low", "high", "xhigh"],
             },
           ],
-          modes: ["ask"],
+          modes: ["auto"],
         }}
       />,
     );
@@ -587,7 +587,7 @@ describe("Composer", () => {
         provider="claude"
         model="claude-opus-5-5"
         effort="xhigh"
-        mode="ask"
+        mode="auto"
         catalog={{
           providers: [
             {
@@ -604,7 +604,7 @@ describe("Composer", () => {
               efforts: ["low", "high", "xhigh"],
             },
           ],
-          modes: ["ask"],
+          modes: ["auto"],
         }}
       />,
     );
@@ -622,7 +622,7 @@ describe("Composer", () => {
         running={false}
         provider="claude"
         model="claude-opus-5-5"
-        mode="ask"
+        mode="auto"
         catalog={{
           providers: [
             {
@@ -639,7 +639,7 @@ describe("Composer", () => {
               efforts: ["high"],
             },
           ],
-          modes: ["ask", "plan"],
+          modes: ["auto", "plan"],
         }}
       />,
     );
@@ -677,7 +677,7 @@ describe("Composer", () => {
           models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
         },
       ],
-      modes: ["plan" as const, "ask" as const, "auto" as const],
+      modes: ["plan" as const, "accept_edits" as const, "auto" as const],
     };
     const { rerender } = render(
       <Composer
@@ -717,7 +717,7 @@ describe("Composer", () => {
         provider="claude"
         model="claude-opus-5-5"
         mode="plan"
-        modeCap="ask"
+        modeCap="accept_edits"
         catalog={catalog}
         onUpdated={onUpdated}
       />,
@@ -1225,7 +1225,7 @@ describe("Composer attachments", () => {
         running={false}
         provider="claude"
         model="claude-opus-5-5"
-        mode="ask"
+        mode="auto"
       />,
     );
     const row = container.querySelector(".comp-under")!;

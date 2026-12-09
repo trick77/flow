@@ -72,7 +72,7 @@ func newRig(t *testing.T, sessionID, provider, claudeAuth string) *rig {
 		`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`,
 		`INSERT INTO project_repos (id, project_id, full_name, default_branch) VALUES ('r1', 'p1', 'dev/scener', 'master')`,
 		`INSERT INTO sessions (id, project_id, name, provider, claude_auth, model, mode, branch)
-			VALUES ('` + sessionID + `', 'p1', 'demo', '` + provider + `', '` + claudeAuth + `', 'session-row-model', 'ask', 'flow/demo')`,
+			VALUES ('` + sessionID + `', 'p1', 'demo', '` + provider + `', '` + claudeAuth + `', 'session-row-model', 'auto', 'flow/demo')`,
 		`INSERT INTO session_worktrees (id, session_id, repo_id, branch, path, base_ref)
 			VALUES ('w1', '` + sessionID + `', 'r1', 'flow/demo', '/w/scener', 'origin/master')`,
 	} {
@@ -336,7 +336,7 @@ func TestObserve_effortPerTurn(t *testing.T) {
 	}
 	ended := event.TurnEnded{Outcome: event.TurnOutcomeCompleted, DurationMs: 500}
 	r.feed(t, r.rec(), []event.Event{
-		ev(event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m", Mode: "ask", Cwd: "/"}),
+		ev(event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m", Mode: "auto", Cwd: "/"}),
 		ev(event.KindSessionSettings, "", event.SessionSettings{Effort: event.EffortHigh}),
 		ev(event.KindTurnStarted, "t-1", event.TurnStarted{MessageID: "a", Model: "m", Effort: event.EffortHigh}),
 		ev(event.KindTurnEnded, "t-1", ended),
@@ -395,7 +395,7 @@ func TestObserve_contextPerTurn(t *testing.T) {
 		return event.TurnEnded{Outcome: event.TurnOutcomeCompleted, DurationMs: 500, Context: c}
 	}
 	r.feed(t, r.rec(), []event.Event{
-		ev(event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m", Mode: "ask", Cwd: "/"}),
+		ev(event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m", Mode: "auto", Cwd: "/"}),
 		ev(event.KindTurnStarted, "t-1", event.TurnStarted{MessageID: "a", Model: "m"}),
 		ev(event.KindTurnEnded, "t-1", ended(&event.ContextUsage{Tokens: 41000, Limit: 200000})),
 		ev(event.KindTurnStarted, "t-2", event.TurnStarted{MessageID: "b", Model: "m"}),
@@ -1126,7 +1126,7 @@ func TestMigrationAppliesOnTopOf0001(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, name, provider, model, mode, branch)
-		VALUES ('s1', 'p1', 'n', 'claude', 'm', 'ask', 'b')`); err != nil {
+		VALUES ('s1', 'p1', 'n', 'claude', 'm', 'auto', 'b')`); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()

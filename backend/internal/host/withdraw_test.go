@@ -20,7 +20,7 @@ func TestDraft_withdrawnRequestFreesTheSlot(t *testing.T) {
 	}
 	<-f.got
 	f.out <- draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "p1", Tool: "Bash",
-		Kind: event.PermissionKindCommand, Mode: event.PermissionModeAsk})
+		Kind: event.PermissionKindCommand, Mode: event.PermissionModeAuto})
 	r.waitKind(event.KindPermissionRequested, 1)
 	if s := r.h.Hello(0).Status; s != event.SessionStatusApproval {
 		t.Fatalf("status %s", s)

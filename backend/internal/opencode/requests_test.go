@@ -164,10 +164,10 @@ func fixtureTools(t *testing.T) func(string) (string, json.RawMessage, bool) {
 	}
 }
 
-// newRequests is the request code over r, in the ask mode without a cap.
+// newRequests is the request code over r, in the auto mode without a cap.
 func newRequests(r replier, tool func(string) (string, json.RawMessage, bool)) *requests {
 	return &requests{r: r, sid: requestSID, cwd: "/home/flow/work/.sessions/wal",
-		modes: func() (event.PermissionMode, event.PermissionMode) { return event.PermissionModeAsk, "" },
+		modes: func() (event.PermissionMode, event.PermissionMode) { return event.PermissionModeAuto, "" },
 		tool:  tool, leavePlan: func() error { return nil }, log: slog.New(slog.DiscardHandler)}
 }
 
@@ -332,7 +332,7 @@ func TestRequestsRecordedTurn(t *testing.T) {
 	want := event.PermissionRequested{
 		RequestID: first.RequestID, ToolID: "call_00_xdkvEW0c3vMtEaEuqaY32971", Tool: "write",
 		Kind: event.PermissionKindWrite, Path: "todo.md", Cwd: "/home/flow/work/.sessions/wal",
-		Mode: event.PermissionModeAsk, CanAlwaysAllow: true,
+		Mode: event.PermissionModeAuto, CanAlwaysAllow: true,
 	}
 	if !reflect.DeepEqual(first, want) {
 		t.Errorf("first request = %+v, want %+v", first, want)
@@ -670,7 +670,7 @@ func TestRequests_unknownToolCall(t *testing.T) {
 	got := permissionRequested(t, drafts[0])
 	want := event.PermissionRequested{RequestID: "per_1", ToolID: "call_unknown", Tool: "shell",
 		Kind: event.PermissionKindCommand, Command: "ls -la", Cwd: "/home/flow/work/.sessions/wal",
-		Mode: event.PermissionModeAsk, CanAlwaysAllow: true}
+		Mode: event.PermissionModeAuto, CanAlwaysAllow: true}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("request = %+v, want %+v", got, want)
 	}
@@ -690,7 +690,7 @@ func TestRequests_childPromptToolUnknown(t *testing.T) {
 	got := permissionRequested(t, drafts[0])
 	want := event.PermissionRequested{RequestID: "per_1", ToolID: "call_00_xdkvEW0c3vMtEaEuqaY32971",
 		Tool: "edit", Kind: event.PermissionKindEdit, Path: "todo.md", Cwd: "/home/flow/work/.sessions/wal",
-		Mode: event.PermissionModeAsk, CanAlwaysAllow: true}
+		Mode: event.PermissionModeAuto, CanAlwaysAllow: true}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("request = %+v, want %+v", got, want)
 	}
@@ -1080,7 +1080,7 @@ func TestRequests_secret(t *testing.T) {
 			got := permissionRequested(t, drafts[0])
 			want := event.PermissionRequested{RequestID: "per_secret", ToolID: "call_secret",
 				Tool: "flow_request_secret", Kind: event.PermissionKindSecret, Cwd: "/home/flow/work/.sessions/wal",
-				Mode:  event.PermissionModeAsk,
+				Mode:  event.PermissionModeAuto,
 				Input: json.RawMessage(`{"name":"github-token","purpose":"push the release branch"}`)}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("request = %+v, want %+v", got, want)

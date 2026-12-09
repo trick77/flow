@@ -706,14 +706,13 @@ type PermissionMode string
 // PermissionMode values.
 const (
 	PermissionModePlan        PermissionMode = "plan"
-	PermissionModeAsk         PermissionMode = "ask"
 	PermissionModeAcceptEdits PermissionMode = "accept_edits"
 	PermissionModeAuto        PermissionMode = "auto"
 	PermissionModeFullAccess  PermissionMode = "full_access"
 )
 
 // PermissionModeValues lists every PermissionMode.
-var PermissionModeValues = []PermissionMode{PermissionModePlan, PermissionModeAsk, PermissionModeAcceptEdits, PermissionModeAuto, PermissionModeFullAccess}
+var PermissionModeValues = []PermissionMode{PermissionModePlan, PermissionModeAcceptEdits, PermissionModeAuto, PermissionModeFullAccess}
 
 // Effort: The agent's reasoning effort, least to most: low, medium, high, xhigh, max. default: Flow passes none
 // and the agent uses its own (per model). An absent effort reads as default.

@@ -16,7 +16,7 @@ const en = resources.en.projects;
 
 // The agent catalog a project card's default model is picked from.
 const catalog: AgentCatalog = {
-  modes: ["plan", "ask"],
+  modes: ["plan", "auto"],
   providers: [
     {
       provider: "claude",
