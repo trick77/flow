@@ -2404,10 +2404,17 @@ const logDropBatch = 50
 
 // logDue: the archived session's log directory may go. Its cleanup is done (flowd refuses before) and its final
 // recap pass is closed: nothing reads the log any more. A pass left open keeps its log until a recap pass closes it,
-// also while recaps are off (an archive made then closes its pass itself). A child has no recap: its pass counts as
-// closed. LogsDue is the same rule.
-func logDue(se Session) bool {
-	return se.ArchivedAt != nil && !se.CleanupPending && !se.LogDropped && (se.RecapClosed || se.ParentID != nil)
+// also while recaps are off (an archive made then closes its pass itself). A child has no recap, but the owner reads
+// it from its parent (a plan check, an implementer's turn) long after it ended: its log goes only once the parent's
+// went (parentDropped). LogsDue is the same rule.
+func logDue(se Session, parentDropped bool) bool {
+	if se.ArchivedAt == nil || se.CleanupPending || se.LogDropped {
+		return false
+	}
+	if se.ParentID != nil {
+		return parentDropped
+	}
+	return se.RecapClosed
 }
 
 // dropLogs drops the log directory of up to logDropBatch archived sessions that are due (logDue), longest archived
@@ -2449,7 +2456,13 @@ func (s *Service) dropLogOf(ctx context.Context, api flowdproto.API, id string) 
 		}
 		return
 	}
-	if !logDue(se) {
+	parentDropped := false
+	if se.ParentID != nil {
+		// A parent that cannot be read keeps the log: the sweep decides again later.
+		p, err := s.Store.Get(ctx, *se.ParentID)
+		parentDropped = err == nil && p.LogDropped
+	}
+	if !logDue(se, parentDropped) {
 		return
 	}
 	switch err := s.dropLog(ctx, api, id); {

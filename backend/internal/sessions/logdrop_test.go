@@ -95,32 +95,37 @@ func TestLogDrop_afterTheFinalRecap(t *testing.T) {
 	}
 }
 
-// A child has no final recap pass: with recaps on its archive closes it and drops the log at once, and a sweep drops the
-// log of one archived with its pass left open.
+// A child ended by its parent keeps its log while the parent keeps its own: neither its archive nor a sweep drops it,
+// whatever its recap columns say. The parent's archive (recaps off: its log goes at once) takes it along, and the next
+// sweep drops the child's log.
 func TestLogDrop_child(t *testing.T) {
 	r := newRig(t)
-	r.svc.Recaps = &fakeRecapper{}
 	ctx := t.Context()
-	par, now, before := newSession(t, r), newSession(t, r), newSession(t, r)
-	childOf(t, r, par, now)
-	childOf(t, r, par, before)
-	archiveStarted(t, r, now)
-	if se := row(t, r, now); !se.LogDropped || !se.RecapClosed || !slices.Equal(r.sb.api.SessionLogDrops(), []string{now}) {
-		t.Errorf("archive: dropped %v, closed %v, drops %v", se.LogDropped, se.RecapClosed, r.sb.api.SessionLogDrops())
-	}
-	if err := r.sb.api.StopSession(ctx, before, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.svc.Store.Archive(ctx, before, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE sessions SET recap_closed = 0 WHERE id = ?`,
-		before); err != nil {
-		t.Fatal(err)
+	par, ended, open := newSession(t, r), newSession(t, r), newSession(t, r)
+	childOf(t, r, par, ended)
+	childOf(t, r, par, open)
+	archiveStarted(t, r, ended)
+	if se := row(t, r, ended); se.LogDropped || len(r.sb.api.SessionLogDrops()) != 0 {
+		t.Fatalf("child's archive: dropped %v, drops %v", se.LogDropped, r.sb.api.SessionLogDrops())
 	}
 	r.svc.Sweep(ctx, r.sb.api)
-	if !row(t, r, before).LogDropped || !slices.Equal(r.sb.api.SessionLogDrops(), []string{now, before}) {
-		t.Errorf("sweep: drops %v", r.sb.api.SessionLogDrops())
+	if due, err := r.svc.Store.LogsDue(ctx, 10); err != nil || len(due) != 0 {
+		t.Fatalf("due before the parent's archive: %v, %v", due, err)
+	}
+	if row(t, r, ended).LogDropped || len(r.sb.api.SessionLogDrops()) != 0 {
+		t.Fatalf("sweep before the parent's archive: drops %v", r.sb.api.SessionLogDrops())
+	}
+	if err := r.svc.Archive(ctx, par); err != nil {
+		t.Fatal(err)
+	}
+	if !row(t, r, par).LogDropped || row(t, r, open).ArchivedAt == nil {
+		t.Fatalf("parent's archive: parent dropped %v, drops %v", row(t, r, par).LogDropped,
+			r.sb.api.SessionLogDrops())
+	}
+	r.svc.Sweep(ctx, r.sb.api)
+	drops := r.sb.api.SessionLogDrops()
+	if !row(t, r, ended).LogDropped || !row(t, r, open).LogDropped || len(drops) != 3 || drops[0] != par {
+		t.Errorf("sweep after the parent's archive: drops %v", drops)
 	}
 }
 
