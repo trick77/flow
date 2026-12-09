@@ -16,6 +16,7 @@ import (
 
 	"github.com/trick77/ship/kit/waittest"
 
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/gate"
 	"github.com/trick77/flow/internal/layout"
@@ -95,6 +96,13 @@ func (highPressure) Pressure() (gate.Sample, error) { return gate.Sample{CPUSome
 // caller in the cgroup cg holds.
 func admitSupervisor(t *testing.T, cg *atomic.Value) (*Supervisor, string, context.CancelFunc) {
 	t.Helper()
+	return admitSupervisorNotes(t, cg, nil)
+}
+
+// admitSupervisorNotes is admitSupervisor whose gate.update notes go to notes (nil: dropped).
+func admitSupervisorNotes(t *testing.T, cg *atomic.Value, notes chan<- event.Command) (*Supervisor, string,
+	context.CancelFunc) {
+	t.Helper()
 	root, err := os.MkdirTemp("", "adm")
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +117,11 @@ func admitSupervisor(t *testing.T, cg *atomic.Value) (*Supervisor, string, conte
 	}
 	s.gate = gate.New(gate.DefaultConfig(), highPressure{}, table, nil)
 	s.peerCgroup = func(net.Conn) string { return cg.Load().(string) }
+	s.gateNote = func(_ context.Context, c event.Command) {
+		if notes != nil {
+			notes <- c
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	if err := s.serveCredentials(ctx); err != nil {
@@ -183,6 +196,54 @@ func TestServeAdmit(t *testing.T) {
 		t.Errorf("second after the first closed: %+v", a)
 	}
 	_ = second.Close()
+}
+
+// A held call's session host hears its place and, once it leaves the queue to run, that it started and how long it
+// waited; one whose caller left while held, and one admitted at once, tell nothing more.
+func TestServeAdmitNotes(t *testing.T) {
+	cg := &atomic.Value{}
+	cg.Store("0::/system.slice/flow-session-sa.service\n")
+	notes := make(chan event.Command, 16)
+	s, sock, _ := admitSupervisorNotes(t, cg, notes)
+	heavy := func(tool string) flowdproto.AdmitRequest {
+		return flowdproto.AdmitRequest{Command: "make check", Repo: "r", ToolID: tool}
+	}
+	note := func(want event.GateUpdate) {
+		t.Helper()
+		c := waittest.Recv(t, "the note of "+want.ToolID, notes)
+		var u event.GateUpdate
+		if c.Kind != event.CmdGateUpdate || c.Session != "sa" || json.Unmarshal(c.Data, &u) != nil {
+			t.Fatalf("note %+v", c)
+		}
+		if want.State == event.GateStateStarted && u.WaitedMs < 0 {
+			t.Errorf("waited %d", u.WaitedMs)
+		}
+		u.WaitedMs = 0
+		if u != want {
+			t.Fatalf("note %+v, want %+v", u, want)
+		}
+	}
+	first := askAdmit(t, sock, heavy("t1"))
+	admitAnswer(t, first)
+
+	leaving := askAdmit(t, sock, heavy("t2"))
+	note(event.GateUpdate{State: event.GateStateQueued, Position: 1, ToolID: "t2"})
+	_ = leaving.Close()
+	waitingFor(t, s, 0)
+
+	// The next note is t3's: t2, gone while held, never started.
+	second := askAdmit(t, sock, heavy("t3"))
+	note(event.GateUpdate{State: event.GateStateQueued, Position: 1, ToolID: "t3"})
+	_ = first.Close()
+	if a := admitAnswer(t, second); !a.Admitted {
+		t.Fatalf("second: %+v", a)
+	}
+	note(event.GateUpdate{State: event.GateStateStarted, ToolID: "t3"})
+	_ = second.Close()
+	// Every note so far was the held calls': t1, admitted at once, told nothing.
+	if len(notes) != 0 {
+		t.Errorf("more notes: %+v", <-notes)
+	}
 }
 
 // Only a run its caller reports done is learnt from; a plain close frees the slot and learns nothing.

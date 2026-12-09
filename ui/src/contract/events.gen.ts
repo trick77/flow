@@ -757,12 +757,17 @@ export interface PullRequestsUpdated {
 export interface GateQueued {
   /** 1 runs next. */
   position: number;
+  /** The shell call flowd's load admission holds. */
+  toolId?: string;
   repo?: string;
   /** Repo of the run directly ahead. */
   aheadRepo?: string;
 }
 
 export interface GateStarted {
+  toolId?: string;
+  /** How long the call was held. */
+  waitedMs?: number;
   repo?: string;
 }
 
@@ -903,6 +908,8 @@ export const GATE_STATE_VALUES: readonly GateState[] = ["queued", "started", "fi
 export interface GateUpdate {
   state: GateState;
   position?: number;
+  toolId?: string;
+  waitedMs?: number;
   repo?: string;
   aheadRepo?: string;
   exitCode?: number;

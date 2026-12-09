@@ -364,12 +364,19 @@ export function WorkingIndicator({
           <>
             {t("separator")}
             <span className="what">
-              {tool.description ?? (
+              {tool.held !== undefined ? (
                 <>
-                  {verb(tool, true)}
-                  {toolHasTarget(tool, true) && " "}
-                  <ToolTarget row={tool} running />
+                  {t("toolHeld", { n: formatNumber(tool.held) })}{" "}
+                  {tool.description ?? <ToolTarget row={tool} running />}
                 </>
+              ) : (
+                (tool.description ?? (
+                  <>
+                    {verb(tool, true)}
+                    {toolHasTarget(tool, true) && " "}
+                    <ToolTarget row={tool} running />
+                  </>
+                ))
               )}
             </span>
           </>

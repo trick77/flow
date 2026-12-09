@@ -209,6 +209,15 @@ func (r *Recorder) Observe(ctx context.Context, se Session, e event.Event) error
 		return r.Store.RecordFileChange(ctx, c)
 	case *event.ProviderPassthrough:
 		return r.counter(ctx, se, e, CounterPassthrough, p.Name)
+	case *event.GateStarted:
+		// A shell call flowd's load admission held: the wait ends with its start.
+		if p.WaitedMs <= 0 {
+			return nil
+		}
+		seq := e.Seq
+		return r.Store.RecordWait(ctx, Wait{ID: store.NewID(), SessionID: &se.ID, ProjectID: se.ProjectID,
+			Reason: WaitCheckQueue, StartedAt: e.TS.Add(-time.Duration(p.WaitedMs) * time.Millisecond), EndedAt: e.TS,
+			DurationMs: p.WaitedMs, Seq: &seq})
 	}
 	return nil
 }

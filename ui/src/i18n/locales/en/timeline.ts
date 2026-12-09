@@ -235,6 +235,8 @@ export const timeline = {
   rawInput: "Input",
   rawResult: "Result",
   rawTruncated: "Shortened: the start of the content only.",
+  // A shell call the sandbox's load admission holds until there is room.
+  toolHeld: "Waiting for free capacity (place {{n}})",
   gateRunning: "Running the checks",
   gateRan: "Ran the checks",
   gateWaiting: "Waiting for the check queue",

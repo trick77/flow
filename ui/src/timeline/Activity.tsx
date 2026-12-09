@@ -400,7 +400,19 @@ function Verb({ text, followed }: { text: string; followed: boolean }) {
 // ToolHead is a call's verb, running or done, and its target. A workflow
 // and the schedule tools say what they are in their own words.
 function ToolHead({ row, running }: { row: ToolRow; running: boolean }) {
+  const { t } = useTranslation("timeline");
   const verb = useToolVerb();
+  if (running && row.held !== undefined) {
+    return (
+      <>
+        <Verb
+          text={t("toolHeld", { n: formatNumber(row.held) })}
+          followed={toolHasTarget(row, running)}
+        />
+        <ToolTarget row={row} running={running} />
+      </>
+    );
+  }
   if (isWorkflow(row.task)) {
     return <WorkflowHead task={row.task!} />;
   }
@@ -866,7 +878,9 @@ function CallRowView({
   // The verb says whether the call returned; the spinner whether its work,
   // a background task's included, goes on.
   const running = live && !row.finished;
-  const spin = live && rowRunning(row);
+  // Held by the load admission: it waits, nothing runs yet.
+  const held = running && row.held !== undefined;
+  const spin = live && rowRunning(row) && !held;
   const kind = knownKind(row.kind);
   const fin = row.finished;
   const { stop, error } = useTaskStop(
@@ -894,7 +908,7 @@ function CallRowView({
       data-testid={row.key}
       title={row.task?.summary}
     >
-      <TraceIcon spin={spin} name={kindIcons[kind]} />
+      <TraceIcon spin={spin} name={held ? "clock" : kindIcons[kind]} />
       {generic || command || exited ? (
         <div className="ttext">
           <Toggle open={open} onToggle={() => setOpen(!open)}>
@@ -919,7 +933,7 @@ function CallRowView({
       ) : (
         <span className="ttext">{head}</span>
       )}
-      {running && row.startedAt !== undefined ? (
+      {held ? null : running && row.startedAt !== undefined ? (
         <ToolElapsed startedAt={row.startedAt} />
       ) : (
         <ToolSummary row={row} />

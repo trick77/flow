@@ -74,6 +74,10 @@ type Request struct {
 	Unit string
 	// Usage reads the CPU time the unit has used so far; nil: the run is not measured.
 	Usage func() (time.Duration, error)
+	// Waiting, when set, hears the call's place in the queue (1 runs next) when it is held and whenever its place
+	// changes, as far as the waiting call sees it (on each Poll). Called on Admit's goroutine without the lock: it must
+	// not block. A call admitted at once is never told.
+	Waiting func(position int)
 }
 
 // Waiter is a call held now, for display. Position counts from 1.
@@ -136,7 +140,16 @@ func (a *Admitter) Admit(ctx context.Context, req Request) (*Ticket, error) {
 	w := &waiter{req: req, key: key, since: time.Now(), done: make(chan struct{})}
 	a.queue = append(a.queue, w)
 	a.dispatchLocked()
+	pos := a.positionLocked(w)
 	a.mu.Unlock()
+	shown := 0
+	show := func(p int) {
+		if p > 0 && p != shown && req.Waiting != nil {
+			shown = p
+			req.Waiting(p)
+		}
+	}
+	show(pos)
 
 	tick := time.NewTicker(a.cfg.Poll)
 	defer tick.Stop()
@@ -146,7 +159,9 @@ func (a *Admitter) Admit(ctx context.Context, req Request) (*Ticket, error) {
 		case <-tick.C:
 			a.mu.Lock()
 			a.dispatchLocked()
+			pos := a.positionLocked(w)
 			a.mu.Unlock()
+			show(pos)
 			continue
 		case <-ctx.Done():
 			a.mu.Lock()
@@ -191,6 +206,16 @@ func (a *Admitter) dispatchLocked() {
 		a.lastHeavy = now
 		close(w.done)
 	}
+}
+
+// positionLocked is w's place in the queue counted from 1; 0 once it left.
+func (a *Admitter) positionLocked(w *waiter) int {
+	for i, q := range a.queue {
+		if q == w {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 func (a *Admitter) removeLocked(w *waiter) {

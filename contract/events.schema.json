@@ -732,13 +732,18 @@
       "required": ["position"],
       "properties": {
         "position": { "type": "integer", "description": "1 runs next." },
+        "toolId": { "type": "string", "description": "The shell call flowd's load admission holds." },
         "repo": { "type": "string" },
         "aheadRepo": { "type": "string", "description": "Repo of the run directly ahead." }
       }
     },
     "GateStarted": {
       "type": "object",
-      "properties": { "repo": { "type": "string" } }
+      "properties": {
+        "toolId": { "type": "string" },
+        "waitedMs": { "type": "integer", "format": "int64", "description": "How long the call was held." },
+        "repo": { "type": "string" }
+      }
     },
     "GateFinished": {
       "type": "object",
@@ -866,6 +871,8 @@
       "properties": {
         "state": { "$ref": "#/$defs/GateState" },
         "position": { "type": "integer" },
+        "toolId": { "type": "string" },
+        "waitedMs": { "type": "integer", "format": "int64" },
         "repo": { "type": "string" },
         "aheadRepo": { "type": "string" },
         "exitCode": { "type": "integer" },

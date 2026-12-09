@@ -12,8 +12,10 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/gate"
 	"github.com/trick77/flow/internal/layout"
@@ -107,8 +109,10 @@ func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdpro
 		case <-wctx.Done():
 		}
 	}()
+	notes := s.newGateNotes(ctx, session, req.ToolID)
+	defer notes.close()
 	t, err := s.gate.Admit(wctx, gate.Request{Session: session, ToolID: req.ToolID, Command: req.Command,
-		Repo: req.Repo, Unit: unit, Usage: s.unitUsage(unit)})
+		Repo: req.Repo, Unit: unit, Usage: s.unitUsage(unit), Waiting: notes.queued})
 	if err != nil {
 		switch {
 		case errors.Is(err, gate.ErrCanceled):
@@ -116,6 +120,8 @@ func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdpro
 		case ctx.Err() != nil:
 			writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Admitted: true})
 		}
+		// A caller that left while held (an interrupt, its abort) did not start: the host drops the call from its
+		// held ones on its tool.finished or the turn's end.
 		return
 	}
 	select {
@@ -126,6 +132,7 @@ func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdpro
 	}
 	writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Admitted: true, WaitedMs: t.Waited.Milliseconds(),
 		Heavy: t.Heavy()})
+	notes.started(t.Waited)
 	select {
 	case <-gone:
 		if finished {
@@ -135,6 +142,84 @@ func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdpro
 		}
 	case <-ctx.Done():
 		t.Drop()
+	}
+}
+
+// gateNoteTimeout bounds one gate.update to a host: one that does not answer must not hold a call's later notes.
+const gateNoteTimeout = 5 * time.Second
+
+// gateNoteSeq makes the notes' command ids unique: the host takes a command id once.
+var gateNoteSeq atomic.Uint64
+
+// gateNotes tells a held call's session host where the call stands (gate.update, docs/events.md): its place in the
+// queue while held, started once it leaves the queue to run. A goroutine of its own relays them in order, so the
+// gate's loop never waits on a host; a place not sent yet is replaced by a newer one. Used from serveAdmit's goroutine
+// only (Admit calls Waiting there). A call admitted without being held tells nothing.
+type gateNotes struct {
+	c      chan event.GateUpdate
+	toolID string
+	since  time.Time // the first place told; zero: never held
+	closed bool
+}
+
+func (s *Supervisor) newGateNotes(ctx context.Context, session, toolID string) *gateNotes {
+	n := &gateNotes{c: make(chan event.GateUpdate, 1), toolID: toolID}
+	go func() {
+		for u := range n.c {
+			id := "gate-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" +
+				strconv.FormatUint(gateNoteSeq.Add(1), 36)
+			if c, err := event.NewCommand(id, session, event.CmdGateUpdate, u); err == nil {
+				s.gateNote(ctx, c)
+			}
+		}
+	}()
+	return n
+}
+
+// put hands u to the relay, replacing one it has not taken yet; one producer, so it never blocks.
+func (n *gateNotes) put(u event.GateUpdate) {
+	select {
+	case <-n.c:
+	default:
+	}
+	n.c <- u
+}
+
+// queued is gate.Request.Waiting.
+func (n *gateNotes) queued(position int) {
+	if n.closed {
+		return
+	}
+	if n.since.IsZero() {
+		n.since = time.Now()
+	}
+	n.put(event.GateUpdate{State: event.GateStateQueued, Position: position, ToolID: n.toolID})
+}
+
+// started tells the end of a wait (waited, else the time since the call was first held) and ends the notes.
+func (n *gateNotes) started(waited time.Duration) {
+	if !n.closed && !n.since.IsZero() {
+		if waited <= 0 {
+			waited = time.Since(n.since)
+		}
+		n.put(event.GateUpdate{State: event.GateStateStarted, ToolID: n.toolID, WaitedMs: waited.Milliseconds()})
+	}
+	n.close()
+}
+
+func (n *gateNotes) close() {
+	if !n.closed {
+		n.closed = true
+		close(n.c)
+	}
+}
+
+// relayGateNote is gateNote: the command to the session's host, best effort (a host not running misses the note).
+func (s *Supervisor) relayGateNote(ctx context.Context, c event.Command) {
+	ctx, cancel := context.WithTimeout(ctx, gateNoteTimeout)
+	defer cancel()
+	if _, err := s.Command(ctx, c); err != nil {
+		s.o.Log.Debug("gate.update not delivered", "session", c.Session, "err", err)
 	}
 }
 

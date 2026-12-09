@@ -420,4 +420,26 @@ describe("WorkingIndicator", () => {
     rerender(<WorkingIndicator lateCount={2} />);
     expect(screen.getByText(en.timeline.workingNow)).toBeVisible();
   });
+
+  it("says a held call waits for free capacity instead of running", () => {
+    const tool = {
+      type: "tool" as const,
+      key: "tool:b",
+      toolId: "b",
+      name: "Bash",
+      kind: "bash" as const,
+      command: "make check",
+      nested: false,
+    };
+    const { container, rerender } = render(
+      <WorkingIndicator tool={{ ...tool, held: 3 }} />,
+    );
+    expect(container.querySelector(".what")).toHaveTextContent(
+      /^Waiting for free capacity \(place 3\) make check$/,
+    );
+    rerender(<WorkingIndicator tool={tool} />);
+    expect(container.querySelector(".what")).toHaveTextContent(
+      /^Running make check$/,
+    );
+  });
 });

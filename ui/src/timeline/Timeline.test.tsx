@@ -1168,6 +1168,89 @@ describe("Timeline while a turn runs", () => {
     expect(document.querySelectorAll(".spin")).toHaveLength(0);
   });
 
+  it("says a held shell call waits for free capacity, until it starts or ends", () => {
+    const held = (extra: TypedEvent[]) =>
+      running(3, [
+        mk(
+          "gate.queued",
+          { position: 2, toolId: "s3" },
+          { seq: 20, turn: "t" },
+        ),
+        ...extra,
+      ]);
+    const { rerender } = show(held([]), true);
+    expect(head()).toHaveTextContent(
+      / · Waiting for free capacity \(place 2\) step 3$/,
+    );
+    fireEvent.click(head());
+    expect(row("tool:s3")).toHaveTextContent(
+      /^Waiting for free capacity \(place 2\) step 3$/,
+    );
+    // It waits: no spinner, the clock icon.
+    expect(row("tool:s3").querySelector(".spin")).toBeNull();
+    // A later place replaces the first; a hold logged before its call's
+    // row shows once the row comes.
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={held([
+          mk(
+            "gate.queued",
+            { position: 1, toolId: "s3" },
+            { seq: 21, turn: "t" },
+          ),
+          mk(
+            "gate.queued",
+            { position: 2, toolId: "s9" },
+            { seq: 22, turn: "t" },
+          ),
+          mk(
+            "tool.started",
+            { toolId: "s9", name: "Bash", kind: "bash", command: "step 9" },
+            { seq: 23, turn: "t" },
+          ),
+        ])}
+        working
+      />,
+    );
+    expect(row("tool:s3")).toHaveTextContent(
+      /^Waiting for free capacity \(place 1\) step 3$/,
+    );
+    expect(row("tool:s9")).toHaveTextContent(
+      /^Waiting for free capacity \(place 2\) step 9$/,
+    );
+    expect(screen.queryByTestId("gate:22")).toBeNull();
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={held([
+          mk(
+            "gate.started",
+            { toolId: "s3", waitedMs: 5000 },
+            { seq: 21, turn: "t" },
+          ),
+        ])}
+        working
+      />,
+    );
+    expect(row("tool:s3")).toHaveTextContent(/^Running step 3/);
+    expect(row("tool:s3").querySelector(".spin")).not.toBeNull();
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={held([
+          mk(
+            "tool.finished",
+            { toolId: "s3", status: "interrupted" },
+            { seq: 21, turn: "t" },
+          ),
+        ])}
+        working
+      />,
+    );
+    expect(row("tool:s3")).not.toHaveTextContent(/Waiting/);
+  });
+
   it("splits at the agent's text: the text stays above new steps", () => {
     const { container } = show(running(7), true);
     const order = [...container.querySelectorAll(".tl > *")].map((el) =>
