@@ -313,7 +313,7 @@ export function NoticeRow({ item }: { item: NoticeItem }) {
       ? lookup(key, item.params)
       : t("noticeUnknown", { code: item.code }));
   return (
-    <div className={`resolved note notice-${item.level}`}>
+    <div className={`resolved note notice notice-${item.level}`}>
       <Icon name="info" />
       <span className="what">{text}</span>
     </div>
