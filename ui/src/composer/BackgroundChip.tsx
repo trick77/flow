@@ -18,6 +18,7 @@ import { usePopup } from "../shell/useMenu";
 import type { BackgroundKind, BackgroundTask } from "../timeline/fold";
 import { OpenSession } from "../timeline/SessionLink";
 import { useFormatDuration, useNow } from "../timeline/time";
+import { useToolName } from "../timeline/toolName";
 import { capabilitiesOf, STOP_PENDING_MS, taskStoppable } from "./catalog";
 import { TaskOutputView } from "./TaskOutput";
 
@@ -399,6 +400,7 @@ function TaskList({
   onOpenSession?: (id: string) => void;
 }) {
   const { t } = useTranslation("composer");
+  const toolName = useToolName();
   const now = useNow();
   const duration = useFormatDuration();
   return (
@@ -442,7 +444,9 @@ function TaskList({
                 task.activity?.text !== undefined) && (
                 <span className="bg-act">
                   {task.activity.tool !== undefined && (
-                    <span className="bg-tool">{task.activity.tool}</span>
+                    <span className="bg-tool">
+                      {toolName(task.activity.tool)}
+                    </span>
                   )}
                   {task.activity.text !== undefined && (
                     <span className="bg-txt" title={task.activity.text}>

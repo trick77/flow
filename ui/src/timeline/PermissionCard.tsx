@@ -15,10 +15,12 @@ import { Icon } from "../shell/Icon";
 import { modeKeys } from "../composer/modes";
 import { useAgentName } from "./agentName";
 import type { PermissionItem } from "./fold";
+import { useToolName } from "./toolName";
 
 // Resolved is the compact row a request leaves once decided.
 function Resolved({ item }: { item: PermissionItem }) {
   const { t } = useTranslation("timeline");
+  const toolName = useToolName();
   const d = item.decision as PermissionDecision;
   const known = PERMISSION_DECISION_VALUES.includes(d) ? d : "expired";
   const allowed = known === "allow_once" || known === "allow_always";
@@ -30,7 +32,7 @@ function Resolved({ item }: { item: PermissionItem }) {
         {allowed && item.remembered === true
           ? t("resolvedRemembered")
           : t(`resolved.${known}`)}{" "}
-        <span className="mono">{r.command ?? r.path ?? r.tool}</span>
+        <span className="mono">{r.command ?? r.path ?? toolName(r.tool)}</span>
       </span>
     </div>
   );
@@ -49,6 +51,7 @@ export function PermissionCard({
 }) {
   const { t } = useTranslation("timeline");
   const agent = useAgentName(provider);
+  const toolName = useToolName();
   const [sent, setSent] = useState<ReplyDecision | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
   if (item.decision !== undefined) return <Resolved item={item} />;
@@ -85,7 +88,7 @@ export function PermissionCard({
         <Icon name="shield" className="file-ic" />
         <div className="grow">
           <div className="card-title">
-            {t(`permissionTitle.${kind}`, { agent, tool: r.tool })}
+            {t(`permissionTitle.${kind}`, { agent, tool: toolName(r.tool) })}
           </div>
         </div>
         <span className="label-pill pill-sun">{t("approvalNeeded")}</span>

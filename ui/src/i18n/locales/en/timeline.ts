@@ -144,6 +144,63 @@ export const timeline = {
     plan: "Proposing a plan",
     other: "Using",
   },
+  // Flow's own MCP tools say what they do instead of "Calling <name>"; a
+  // call that did not work, a permission request, a task's step name the
+  // tool.
+  flowTools: {
+    create_session: {
+      running: "Starting a session",
+      done: "Started a session",
+      name: "Start session",
+    },
+    send_message: {
+      running: "Messaging a session",
+      done: "Messaged a session",
+      name: "Message session",
+    },
+    get_status: {
+      running: "Checking a session",
+      done: "Checked a session",
+      name: "Session status",
+    },
+    list_sessions: {
+      running: "Listing sessions",
+      done: "Listed sessions",
+      name: "List sessions",
+    },
+    wait_for_sessions: {
+      running: "Waiting for sessions",
+      done: "Waited for sessions",
+      name: "Wait for sessions",
+    },
+    end_session: {
+      running: "Ending a session",
+      done: "Ended a session",
+      name: "End session",
+    },
+    list_projects: {
+      running: "Listing projects",
+      done: "Listed projects",
+      name: "List projects",
+    },
+    preview: {
+      running: "Opening a preview",
+      done: "Opened a preview",
+      name: "Preview",
+    },
+    request_secret: {
+      running: "Asking for a secret",
+      done: "Asked for a secret",
+      name: "Request secret",
+    },
+    propose_plan: {
+      running: "Proposing a plan",
+      done: "Proposed a plan",
+      name: "Propose plan",
+    },
+  },
+  // Any other MCP tool: its words and the server it comes from.
+  mcpTool: "{{tool}} ({{server}})",
   created: "Created",
   searchIn: "in",
   results_one: "{{n}} result",

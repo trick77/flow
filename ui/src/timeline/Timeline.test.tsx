@@ -757,6 +757,81 @@ describe("Timeline", () => {
     expect(row("tool:b").querySelector(".tsrc")).toBeNull();
   });
 
+  it("names Flow's own tools by what they do, in either provider's form", () => {
+    const t = "x";
+    const { container } = show(
+      foldEvents(
+        stateOf([
+          mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
+          mk(
+            "tool.started",
+            {
+              toolId: "a",
+              name: "mcp__flow__create_session",
+              kind: "mcp",
+              input: { title: "Fix login", prompt: "..." },
+            },
+            { seq: 2, turn: t },
+          ),
+          mk(
+            "tool.finished",
+            { toolId: "a", status: "ok" },
+            { seq: 3, turn: t },
+          ),
+          mk(
+            "tool.started",
+            { toolId: "b", name: "flow_list_sessions", kind: "other" },
+            { seq: 4, turn: t },
+          ),
+          mk(
+            "tool.finished",
+            { toolId: "b", status: "ok" },
+            { seq: 5, turn: t },
+          ),
+          mk(
+            "tool.started",
+            {
+              toolId: "d",
+              name: "mcp__flow__create_session",
+              kind: "mcp",
+              input: { title: "Never made" },
+            },
+            { seq: 6, turn: t },
+          ),
+          mk(
+            "tool.finished",
+            { toolId: "d", status: "denied" },
+            { seq: 7, turn: t },
+          ),
+          mk(
+            "tool.started",
+            {
+              toolId: "c",
+              name: "mcp__flow__wait_for_sessions",
+              kind: "mcp",
+              input: { sessions: ["s1"] },
+            },
+            { seq: 8, turn: t },
+          ),
+        ]),
+      ),
+      true,
+    );
+    const fold = screen.getByRole("button", { name: /^Working for / });
+    expect(fold).toHaveTextContent(
+      /^Working for [^·]+ · Waiting for sessions$/,
+    );
+    fireEvent.click(fold);
+    expect(row("tool:a")).toHaveTextContent(/^Started a session Fix login$/);
+    expect(row("tool:b").querySelector(".ttext")?.textContent).toBe(
+      "Listed sessions",
+    );
+    expect(row("tool:c")).toHaveTextContent(/^Waiting for sessions/);
+    // A denied call claims nothing: the kind's verb and the tool's name.
+    expect(row("tool:d")).toHaveTextContent(/^Called Start sessiondenied$/);
+    expect(container.textContent).not.toContain("mcp__flow__");
+  });
+
   it("summarizes tool results and outcomes", () => {
     const t = "x";
     const events = [
@@ -889,9 +964,7 @@ describe("Timeline", () => {
     expect(row("tool:d")).toHaveTextContent(
       "Fetched https://x.testinterrupted",
     );
-    expect(row("tool:e")).toHaveTextContent(
-      "Called mcp__gh__prpull request #212",
-    );
+    expect(row("tool:e")).toHaveTextContent("Called pr (gh)pull request #212");
     expect(row("tool:f")).toHaveTextContent("Used Teleportfailed");
     expect(row("tool:g")).toHaveTextContent(/^Updated the todo list$/);
     // No target: no space after the verb, and the verb keeps its margin.
