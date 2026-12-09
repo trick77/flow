@@ -305,6 +305,129 @@ func TestRecap_quietAndArchived(t *testing.T) {
 	}
 }
 
+// A finished turn is recapped while the next turn still runs, once its pending time is fifteen minutes old; the
+// running turn is never part of the entry.
+func TestRecap_busySession(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	evs := []event.Event{owner(t, 1, long(300)), agentText(t, 2, "ok"), turnEnd(t, 3),
+		owner(t, 4, "the next turn"), agentText(t, 5, "working on it")}
+	id := dueSession(t, r, lg, evs, 3, now.Add(-20*time.Minute))
+	if err := r.svc.Store.ApplyMirror(t.Context(), id,
+		Mirror{LastSeq: 5, At: *now, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("stored %d", n)
+	}
+	if in := rc.inputs(); len(in) != 1 || len(in[0].Delta) != 2 || in[0].Delta[0].Text != long(300) {
+		t.Errorf("input %+v", in)
+	}
+	if se := row(t, r, id); se.RecapSeq != 3 || se.RecapPendingAt != nil {
+		t.Errorf("cursor %d, pending %v", se.RecapSeq, se.RecapPendingAt)
+	}
+}
+
+// A finished turn that ended less than fifteen minutes ago waits while the next turn runs.
+func TestRecap_busyNotYet(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	evs := []event.Event{owner(t, 1, long(300)), agentText(t, 2, "ok"), turnEnd(t, 3), owner(t, 4, "next")}
+	id := dueSession(t, r, lg, evs, 3, now.Add(-5*time.Minute))
+	if err := r.svc.Store.ApplyMirror(t.Context(), id,
+		Mirror{LastSeq: 4, At: *now, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := recapPass(t, r); n != 0 || len(rc.inputs()) != 0 {
+		t.Fatalf("stored %d, calls %d", n, len(rc.inputs()))
+	}
+	*now = now.Add(15 * time.Minute)
+	if n := recapPass(t, r); n != 1 || row(t, r, id).RecapSeq != 3 {
+		t.Errorf("after the interval stored %d", n)
+	}
+}
+
+// A turn ending after a recap stamps the pending time afresh: the next pass does not take it before its interval.
+func TestRecap_busyClockRestarts(t *testing.T) {
+	r, now, _, lg := recapRig(t)
+	evs, ends := turns(t, 3, long(300))
+	id := dueSession(t, r, lg, evs, ends[0], now.Add(-20*time.Minute))
+	if err := r.svc.Store.ApplyMirror(t.Context(), id,
+		Mirror{LastSeq: ends[0] + 1, At: *now, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := recapPass(t, r); n != 1 || row(t, r, id).RecapSeq != ends[0] {
+		t.Fatalf("first pass stored %d", n)
+	}
+	ctx := t.Context()
+	if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: ends[1], At: *now, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.ApplyMirror(ctx, id,
+		Mirror{LastSeq: ends[1] + 1, At: *now, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := recapPass(t, r); n != 0 {
+		t.Fatalf("stored %d right after the turn end", n)
+	}
+	*now = now.Add(15 * time.Minute)
+	if n := recapPass(t, r); n != 1 || row(t, r, id).RecapSeq != ends[1] {
+		t.Errorf("after the interval stored %d", n)
+	}
+}
+
+// More finished turns than one run's chunks wait mid-turn: the next pass takes the rest at once.
+func TestRecap_busyLeftover(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	text := long(helper.RecapItemRunes)
+	evs, ends := turns(t, recapMaxChunks+2, text, text, text, text, text)
+	id := dueSession(t, r, lg, evs, ends[len(ends)-1], now.Add(-20*time.Minute))
+	if err := r.svc.Store.ApplyMirror(t.Context(), id,
+		Mirror{LastSeq: ends[len(ends)-1] + 1, At: *now, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := recapPass(t, r); n != recapMaxChunks || row(t, r, id).RecapSeq != ends[recapMaxChunks-1] {
+		t.Fatalf("first pass stored %d", n)
+	}
+	if n := recapPass(t, r); n != 2 || row(t, r, id).RecapSeq != ends[len(ends)-1] {
+		t.Fatalf("next pass stored %d", n)
+	}
+	if n := recapPass(t, r); n != 0 || len(rc.inputs()) != recapMaxChunks+2 {
+		t.Errorf("third pass stored %d, calls %d", n, len(rc.inputs()))
+	}
+}
+
+// A small finished turn waits mid-work instead of moving the cursor alone, so a later turn packs it into an entry.
+func TestRecap_busySmallWaits(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	evs := []event.Event{owner(t, 1, "Add a retry to the uploader"), agentText(t, 2, "Which backoff?"),
+		turnEnd(t, 3), owner(t, 4, long(300)), agentText(t, 5, "done"), turnEnd(t, 6)}
+	id := dueSession(t, r, lg, evs, 3, now.Add(-20*time.Minute))
+	if err := r.svc.Store.ApplyMirror(t.Context(), id,
+		Mirror{LastSeq: 4, At: *now, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := recapPass(t, r); n != 0 || len(rc.inputs()) != 0 || row(t, r, id).RecapSeq != 0 {
+		t.Fatalf("single small turn: stored %d, calls %d, cursor %d", n, len(rc.inputs()), row(t, r, id).RecapSeq)
+	}
+	ctx := t.Context()
+	if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: 6, At: *now, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.ApplyMirror(ctx, id,
+		Mirror{LastSeq: 7, At: *now, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(15 * time.Minute)
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("after the interval stored %d", n)
+	}
+	in := rc.inputs()
+	if len(in) != 1 || !slices.ContainsFunc(in[0].Delta, func(it helper.RecapItem) bool {
+		return it.Text == "Add a retry to the uploader"
+	}) {
+		t.Errorf("input %+v", in)
+	}
+}
+
 // A sandbox that does not run is never started for a recap.
 func TestRecap_sandboxNotWarm(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
@@ -411,7 +534,7 @@ func TestRecap_noRecapInAnswer(t *testing.T) {
 	evs := []event.Event{owner(t, 2, long(300)), turnEnd(t, 3)}
 	fresh := dueSession(t, r, lg, evs, 3, now.Add(-time.Hour))
 	old := dueSession(t, r, lg, evs, 3, now.Add(-time.Hour))
-	if ok, err := r.svc.Store.AddRecap(t.Context(), old, false, 0, 1, "old entry", "old recap."); err != nil || !ok {
+	if ok, err := r.svc.Store.AddRecap(t.Context(), old, false, 0, 1, 1, "old entry", "old recap.", *now); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	recapPass(t, r)
@@ -561,8 +684,12 @@ func TestRecap_failuresSurviveActivity(t *testing.T) {
 	id := dueSession(t, r, lg, evs, 2, now.Add(-time.Hour))
 	recapPass(t, r)
 	recapPass(t, r)
-	// The owner works on: a new turn runs, the session is not due.
+	// The owner works on: a new turn runs, the session is not due (nothing pending: only the quiet trigger takes it).
 	ctx := t.Context()
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE sessions SET recap_pending_at = NULL WHERE id = ?`,
+		id); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: 3, At: *now, TurnStarted: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +760,7 @@ func TestRecap_failuresPerCursor(t *testing.T) {
 	if f := r.svc.recapFailures(id, 0); f.input != 2 {
 		t.Fatalf("failures %+v", f)
 	}
-	if ok, err := r.svc.Store.AddRecap(t.Context(), id, false, 0, ends[0], "", ""); err != nil || !ok {
+	if ok, err := r.svc.Store.AddRecap(t.Context(), id, false, 0, ends[0], ends[0], "", "", *now); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	recapPass(t, r)
@@ -659,7 +786,12 @@ func TestRecap_prune(t *testing.T) {
 		t.Fatalf("failures %+v", r.svc.recapFails)
 	}
 	ctx := t.Context()
-	if ok, err := r.svc.Store.AddRecap(ctx, moved, false, 0, ends[0], "", ""); err != nil || !ok {
+	// idle has nothing pending: only the quiet trigger takes it, so its running turn keeps it out.
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE sessions SET recap_pending_at = NULL WHERE id = ?`,
+		idle); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := r.svc.Store.AddRecap(ctx, moved, false, 0, ends[0], ends[0], "", "", *now); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	if err := r.svc.Store.ApplyMirror(ctx, idle, Mirror{LastSeq: ends[1] + 1, At: *now, TurnStarted: true}); err != nil {
@@ -686,8 +818,8 @@ func TestRecap_raced(t *testing.T) {
 	evs := []event.Event{owner(t, 1, long(300)), turnEnd(t, 2)}
 	id := dueSession(t, r, lg, evs, 2, now.Add(-time.Hour))
 	rc.before = func() {
-		if ok, err := r.svc.Store.AddRecap(context.Background(), id, false, 0, 2, "theirs",
-			"their recap"); err != nil || !ok {
+		if ok, err := r.svc.Store.AddRecap(context.Background(), id, false, 0, 2, 2, "theirs",
+			"their recap", *now); err != nil || !ok {
 			t.Error(ok, err)
 		}
 	}
@@ -850,7 +982,7 @@ func TestRecap_entryPublished(t *testing.T) {
 	full := long(helper.RecapBytes - 3) // no room to append the entry: the recap stays
 	evs := []event.Event{owner(t, 2, long(300)), turnEnd(t, 3)}
 	id := dueSession(t, r, lg, evs, 3, now.Add(-time.Hour))
-	if ok, err := r.svc.Store.AddRecap(t.Context(), id, false, 0, 1, "old entry", full); err != nil || !ok {
+	if ok, err := r.svc.Store.AddRecap(t.Context(), id, false, 0, 1, 1, "old entry", full, *now); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	// An old recap_at: stored times have millisecond precision, the pass may land in the same one.
@@ -980,7 +1112,7 @@ func TestRecap_archivedShort(t *testing.T) {
 	live := dueSession(t, r, lg, evs, 4, now.Add(-time.Hour))
 	archived := dueSession(t, r, lg, evs, 4, now.Add(-time.Hour))
 	recapped := dueSession(t, r, lg, evs, 4, now.Add(-time.Hour))
-	if ok, err := r.svc.Store.AddRecap(ctx, recapped, false, 0, 1, "old entry", "old recap"); err != nil || !ok {
+	if ok, err := r.svc.Store.AddRecap(ctx, recapped, false, 0, 1, 1, "old entry", "old recap", *now); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	if n := recapPass(t, r); n != 0 || len(rc.inputs()) != 0 {
@@ -1039,7 +1171,7 @@ func TestRecap_archivedNoText(t *testing.T) {
 	if warns.count() != 0 || len(r.svc.recapFails) != 0 {
 		t.Errorf("warnings %v, failures %v", warns.msgs, r.svc.recapFails)
 	}
-	if due, err := r.svc.Store.RecapDue(t.Context(), *now); err != nil || len(due) != 0 {
+	if due, err := r.svc.Store.RecapDue(t.Context(), *now, now.Add(-DefaultRecapEvery)); err != nil || len(due) != 0 {
 		t.Errorf("due %v %v", due, err)
 	}
 }
@@ -1071,13 +1203,13 @@ func TestRecapDue_noChild(t *testing.T) {
 	if err := r.svc.Store.ApplyMirror(ctx, par, Mirror{LastSeq: 1000, TurnEnded: true, At: *now}); err != nil {
 		t.Fatal(err)
 	}
-	if due, err := r.svc.Store.RecapDue(ctx, *now); err != nil || len(due) != 1 || due[0].ID != par {
+	if due, err := r.svc.Store.RecapDue(ctx, *now, now.Add(-DefaultRecapEvery)); err != nil || len(due) != 1 || due[0].ID != par {
 		t.Errorf("due live %v %v", due, err)
 	}
 	if err := r.svc.Store.Archive(ctx, par, false); err != nil {
 		t.Fatal(err)
 	}
-	if due, err := r.svc.Store.RecapDue(ctx, *now); err != nil || len(due) != 1 || due[0].ID != par {
+	if due, err := r.svc.Store.RecapDue(ctx, *now, now.Add(-DefaultRecapEvery)); err != nil || len(due) != 1 || due[0].ID != par {
 		t.Errorf("due archived %v %v", due, err)
 	}
 }

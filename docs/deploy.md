@@ -246,8 +246,9 @@ What leaves the server, always with Flow's fixed instruction, to that provider (
   material is packed to about 12'000 (a single longer turn goes whole), the earlier entries to 16'000, and the current
   recap is added when older entries no longer fit. Never tool output, file contents, thinking, subagent text or attachments. Secrets entered through a
   secret request never reach an event, and the host masks known secrets in content events (docs/architecture.md,
-  "Session secrets"). A recap call runs once a session with a finished turn has been quiet for 15 minutes (an
-  archived one at once), checked every minute while the sandbox is warm.
+  "Session secrets"). A recap call runs once a session with a finished turn has been quiet for 15 minutes, or once its
+  finished turns have waited 15 minutes in a session that stays busy (an archived one at once), checked every minute
+  while the sandbox is warm.
 
 No repository content, no credential, nothing else of the session. One attempt per call, 20 s. Every call is a row in
 `metering_helper_calls` with its task (`title`, `recap`; tokens; cost at llmwire's list rate where it has one),

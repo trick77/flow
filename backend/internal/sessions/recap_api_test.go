@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 )
@@ -45,10 +46,10 @@ func TestRecapEntries(t *testing.T) {
 	r := newRig(t)
 	id := newSession(t, r)
 	ctx := t.Context()
-	if ok, err := r.svc.Store.AddRecap(ctx, id, false, 0, 4, "first stage", "recap one"); err != nil || !ok {
+	if ok, err := r.svc.Store.AddRecap(ctx, id, false, 0, 4, 4, "first stage", "recap one", time.Now()); err != nil || !ok {
 		t.Fatalf("add 1: %v %v", ok, err)
 	}
-	if ok, err := r.svc.Store.AddRecap(ctx, id, false, 4, 9, "second stage", "recap two"); err != nil || !ok {
+	if ok, err := r.svc.Store.AddRecap(ctx, id, false, 4, 9, 9, "second stage", "recap two", time.Now()); err != nil || !ok {
 		t.Fatalf("add 2: %v %v", ok, err)
 	}
 	w := getRecap(t, r, id)
@@ -74,7 +75,7 @@ func TestRecapArchived(t *testing.T) {
 	r := newRig(t)
 	id := newSession(t, r)
 	ctx := t.Context()
-	if _, err := r.svc.Store.AddRecap(ctx, id, false, 0, 3, "stage", "recap"); err != nil {
+	if _, err := r.svc.Store.AddRecap(ctx, id, false, 0, 3, 3, "stage", "recap", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.svc.Store.Archive(ctx, id, false); err != nil {
@@ -123,7 +124,7 @@ func TestSummaryRecap(t *testing.T) {
 	if _, ok := raw["recapAt"]; ok {
 		t.Errorf("recapAt without a recap: %s", raw["recapAt"])
 	}
-	if _, err := r.svc.Store.AddRecap(ctx, id, false, 0, 2, "stage", "the recap"); err != nil {
+	if _, err := r.svc.Store.AddRecap(ctx, id, false, 0, 2, 2, "stage", "the recap", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	raw = keys()
