@@ -205,9 +205,9 @@ against targeted escapes.
   `notice {agents_missing}`, once. What is only the role's text, kept by the model or not: who searches and who
   writes, one brief one commit, that the orchestrator commits, planning again for new work, that only the briefed
   files change, that `Explore` is read-only (its tools include Bash, and subagents run in the session's permission mode),
-  the plan check (once, before a request's first `ExitPlanMode`; a review session is waited for 120 s in the same turn,
-  then ended, with or without a result), that the orchestrator ends the sessions it started with `end_session` (an
-  implementer session once no further unit needs the code it has read, or when it hangs, undoing what that one left; one
+  the plan check (once per request, before its `ExitPlanMode`, none for a plan revised within it; a review session
+  is waited for 120 s in the same turn, then ended, with or without a result), that the orchestrator ends the sessions
+  it started with `end_session` (an implementer session once no further unit needs the code it has read, or when it hangs, undoing what that one left; one
   with its own branch after its work is merged or pushed; none left open when it calls the work done), that a fix or the
   next unit on the same code goes to the same session before another one starts (that create puts a finished session
   away), and the code review: when the last unit is committed and the check is green, before a push or "done", once per
