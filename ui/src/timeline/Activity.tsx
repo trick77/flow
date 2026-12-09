@@ -939,27 +939,36 @@ function outputLines(s: string): number {
   return body === "" ? 0 : body.split("\n").length;
 }
 
-// ShellStatus is how the owner's command ended, when it did not end well: the
-// exit code, killed, failed.
+// ShellStatus is how the owner's command ended, and how long it took, so a
+// command that printed nothing does not read as hung: killed, a non-zero exit
+// code, failed, denied; on ok, exit 0 when there is a result (a zero exit code
+// is dropped on the wire, the result comes empty), else done. The duration
+// follows from a second on; a command that left processes running shows
+// none, its final end repeats the first one's.
 function ShellStatus({ row }: { row: ToolRow }) {
   const { t } = useTranslation("timeline");
+  const duration = useFormatDuration();
   const fin = row.finished;
   if (!fin) return null;
   const code = fin.result?.exitCode;
-  if (fin.status === "interrupted") {
-    return <Summary tone="bad">{t("shellKilled")}</Summary>;
-  }
+  const show = (outcome: string, tone?: Tone) => {
+    // Durations read in whole seconds: under one there is none to tell.
+    const took =
+      !row.wasDetached && fin.durationMs !== undefined && fin.durationMs >= 1000
+        ? t("separator") + duration(fin.durationMs)
+        : "";
+    return <Summary tone={tone}>{outcome + took}</Summary>;
+  };
+  if (fin.status === "interrupted") return show(t("shellKilled"), "bad");
   if (code !== undefined && code !== 0) {
-    return (
-      <Summary tone="bad">
-        {t("shellExit", { code: formatNumber(code) })}
-      </Summary>
-    );
+    return show(t("shellExit", { code: formatNumber(code) }), "bad");
   }
-  if (fin.status === "error") {
-    return <Summary tone="bad">{t("shellFailed")}</Summary>;
-  }
-  return null;
+  if (fin.status === "error") return show(t("shellFailed"), "bad");
+  if (fin.status === "denied") return show(t("toolDenied"), "bad");
+  if (fin.status !== "ok") return null;
+  return show(
+    fin.result ? t("shellExit", { code: formatNumber(0) }) : t("shellDone"),
+  );
 }
 
 // ShellStop stops just this command's run: the command while it runs, the
