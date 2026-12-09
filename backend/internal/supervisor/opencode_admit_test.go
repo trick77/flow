@@ -406,3 +406,42 @@ func TestOpenCodePlugin_noFlowdAndDeadline(t *testing.T) {
 	}
 	r.returnedWithin("silent")
 }
+
+// A subagent's call is asked under the root of its sessions' parents (nested subagents too), its wait still ends with
+// its own session's execution; a child whose creation the plugin did not see, or one deleted, asks under its own id.
+func TestOpenCodePlugin_subagentAsksAsRoot(t *testing.T) {
+	t.Parallel()
+	r := newPluginRig(t)
+	created := func(id, parent string) {
+		r.send("event", "", map[string]any{"type": "session.created",
+			"data": map[string]any{"sessionID": id, "parentID": parent}})
+	}
+	created("ses_Child1", "ses_abc")
+	created("ses_Grand2", "ses_Child1")
+	// The events are taken before the hook: the iterator is fed first, the hook only after the next line.
+	r.send("before", "probe", map[string]any{"tool": "read"})
+	r.returnedWithin("probe")
+	r.send("before", "b1", shellCall("call_1", "ses_Grand2", "go test ./...", nil))
+	c := waittest.Recv(t, "the subagent's admit", r.admits)
+	if c.req.Session != "ses_abc" || c.req.ToolID != "call_1" {
+		t.Fatalf("request %+v, want session ses_abc", c.req)
+	}
+	r.send("event", "", map[string]any{"type": "session.execution.interrupted",
+		"data": map[string]any{"sessionID": "ses_Grand2", "reason": "user"}})
+	if end := waittest.Recv(t, "the subagent's wait ending", c.end); end != "closed" {
+		t.Fatalf("end %s, want closed", end)
+	}
+	r.returnedWithin("b1")
+	r.send("event", "", map[string]any{"type": "session.deleted", "data": map[string]any{"sessionID": "ses_Child1"}})
+	r.send("before", "probe2", map[string]any{"tool": "read"})
+	r.returnedWithin("probe2")
+	for _, s := range []string{"ses_Child1", "ses_Unseen3"} {
+		r.send("before", "b-"+s, shellCall("call-"+s, s, "go test ./...", nil))
+		c := waittest.Recv(t, "the admit of "+s, r.admits)
+		if c.req.Session != s {
+			t.Errorf("request %+v, want its own session %s", c.req, s)
+		}
+		c.answer(t, flowdproto.AdmitAnswer{Admitted: true})
+		r.returnedWithin("b-" + s)
+	}
+}
