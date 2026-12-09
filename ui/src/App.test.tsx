@@ -2546,6 +2546,166 @@ describe("App", () => {
     expect(toggle).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("opens the review panel on a files card's repository", async () => {
+    // dev/helpers first: the panel's own pick would be it.
+    const worktrees = [
+      {
+        repoId: "r2",
+        repo: "dev/helpers",
+        branch: "b",
+        path: "/w/helpers",
+        baseRef: "origin/master",
+      },
+      {
+        repoId: "r1",
+        repo: "dev/scener",
+        branch: "b",
+        path: "/w/scener",
+        baseRef: "origin/master",
+      },
+    ];
+    const server: Server = {
+      sessions: [summary({ status: "idle", repos: ["helpers", "scener"] })],
+      projects: [project],
+      calls: [],
+      extra: (url) => {
+        if (url === "/api/sessions/s-done") {
+          return new Response(
+            JSON.stringify({
+              summary: summary({}),
+              dir: "/w",
+              worktrees,
+              lastSeq: 0,
+            }),
+          );
+        }
+        const m = url.match(/^\/api\/sessions\/s-done\/repos\/(r\d)\/diff$/);
+        if (m)
+          return new Response(
+            JSON.stringify({
+              repo: m[1] === "r1" ? "dev/scener" : "dev/helpers",
+              baseRef: "origin/master",
+              baseSha: "a",
+              files: [],
+            }),
+          );
+        return undefined;
+      },
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    await emitDemo(await doneStream());
+    // The worktrees are read (the repos menu's entries turn active): the
+    // card's repository maps to one.
+    const repos = screen.getByRole("button", {
+      name: "2 repositories in this session",
+    });
+    fireEvent.click(repos);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("menuitem", { name: /dev\/scener/ }),
+      ).not.toHaveAttribute("aria-disabled"),
+    );
+    fireEvent.click(repos);
+    const card = await screen.findByRole("button", {
+      name: /3 files changed/,
+    });
+    const toggle = screen.getByRole("button", { name: en.shell.togglePanel });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(card);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(
+      await screen.findByText("No changes against origin/master yet."),
+    ).toBeInTheDocument();
+    expect(
+      within(
+        screen.getByRole("radiogroup", { name: en.panel.repository }),
+      ).getByRole("radio", { name: "scener" }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(server.calls).toContain("/api/sessions/s-done/repos/r1/diff");
+    // Open, a click keeps the panel open.
+    fireEvent.click(card);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    // Closed, the focus goes back to the card that opened it.
+    card.focus();
+    fireEvent.click(card);
+    fireEvent.click(screen.getByRole("button", { name: en.panel.close }));
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(card).toHaveFocus();
+  });
+
+  it("waits for a files card's repository the worktrees do not list yet", async () => {
+    const helpers = {
+      repoId: "r2",
+      repo: "dev/helpers",
+      branch: "b",
+      path: "/w/helpers",
+      baseRef: "origin/master",
+    };
+    const scener = { ...helpers, repoId: "r1", repo: "dev/scener" };
+    const docs = { ...helpers, repoId: "r3", repo: "dev/docs" };
+    // The first read predates dev/scener's worktree.
+    let worktrees = [helpers, docs];
+    const server: Server = {
+      sessions: [summary({ status: "idle", repos: ["helpers", "scener"] })],
+      projects: [project],
+      calls: [],
+      extra: (url) => {
+        if (url === "/api/sessions/s-done") {
+          return new Response(
+            JSON.stringify({
+              summary: summary({}),
+              dir: "/w",
+              worktrees,
+              lastSeq: 0,
+            }),
+          );
+        }
+        const m = url.match(/^\/api\/sessions\/s-done\/repos\/(r\d)\/diff$/);
+        if (m)
+          return new Response(
+            JSON.stringify({
+              repo: m[1] === "r1" ? "dev/scener" : "dev/helpers",
+              baseRef: "origin/master",
+              baseSha: "a",
+              files: [],
+            }),
+          );
+        return undefined;
+      },
+    };
+    serve(server);
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    await emitDemo(await doneStream());
+    const repos = screen.getByRole("button", {
+      name: "2 repositories in this session",
+    });
+    fireEvent.click(repos);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("menuitem", { name: /dev\/helpers/ }),
+      ).not.toHaveAttribute("aria-disabled"),
+    );
+    expect(screen.queryByRole("menuitem", { name: /dev\/scener/ })).toBeNull();
+    fireEvent.click(repos);
+    worktrees = [helpers, docs, scener];
+    fireEvent.click(
+      await screen.findByRole("button", { name: /3 files changed/ }),
+    );
+    await waitFor(() =>
+      expect(
+        within(
+          screen.getByRole("radiogroup", { name: en.panel.repository }),
+        ).getByRole("radio", { name: "scener" }),
+      ).toHaveAttribute("aria-checked", "true"),
+    );
+    // dev/helpers' diff, the panel's own pick, is never read for it.
+    expect(server.calls).toContain("/api/sessions/s-done/repos/r1/diff");
+    expect(server.calls).not.toContain("/api/sessions/s-done/repos/r2/diff");
+  });
+
   it("shows the session's latest plan from the header, enabled once there is one", async () => {
     const server: Server = {
       sessions: [summary({ status: "idle" })],

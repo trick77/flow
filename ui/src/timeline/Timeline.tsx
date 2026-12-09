@@ -167,8 +167,7 @@ const BOTTOM_PX = 4;
 // 32px top fade; a waiting card starts below it, not under it.
 const CARD_TOP_PX = 40;
 
-const OPENS =
-  '.fold-btn[aria-expanded="false"], .files-toggle[aria-expanded="false"]';
+const OPENS = '.fold-btn[aria-expanded="false"]';
 
 function atBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX;
