@@ -50,6 +50,7 @@ import {
   type SessionUsage,
   type SetupLog,
   type TaskOutput,
+  type UsageReport,
 } from "./types.gen";
 
 // ApiError is a non-2xx answer (or no answer at all). code is one of the API's
@@ -513,6 +514,12 @@ export function getSessionUsage(
     if (opts.tail !== undefined) path += `&tail=${opts.tail}`;
   }
   return request<SessionUsage>("GET", path);
+}
+
+// getUsage reads tokens and API cost across all sessions for the last days
+// calendar days, from the server's ledger.
+export function getUsage(days: 7 | 30 | 90): Promise<UsageReport> {
+  return request<UsageReport>("GET", `/api/usage?days=${days}`);
 }
 
 // readTaskOutput reads what a background task wrote, at most 64 KiB from

@@ -12,6 +12,7 @@ import { shell } from "./locales/en/shell";
 import { sidebar } from "./locales/en/sidebar";
 import { terminal } from "./locales/en/terminal";
 import { timeline } from "./locales/en/timeline";
+import { usage } from "./locales/en/usage";
 
 // One namespace per UI area (docs/ownership.md): an area edits only its own
 // file under locales/en. This index is the coordinator's: a new area gets its
@@ -32,6 +33,7 @@ export const resources = {
     sidebar,
     terminal,
     timeline,
+    usage,
   },
 } as const;
 
@@ -50,6 +52,7 @@ export const namespaces = [
   "sidebar",
   "terminal",
   "timeline",
+  "usage",
 ] as const;
 
 export const defaultNS = "common";

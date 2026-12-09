@@ -144,6 +144,7 @@ export const sidebar = {
   // log's dot marks warnings and errors the owner has not seen yet.
   projects: "Projects",
   log: "Log",
+  usage: "Usage",
   logUnseen: "Unseen warnings",
   // The sandbox notice's actions (its state: shell namespace). Details and
   // Settings open the Settings page.

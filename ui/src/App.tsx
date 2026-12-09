@@ -11,6 +11,7 @@ import {
 } from "./composer/attachments";
 import { LogPage } from "./logs/LogPage";
 import { useLogDot } from "./logs/useLogDot";
+import { UsagePage } from "./usage/UsagePage";
 import {
   useAttentionBadge,
   useNavigateTarget,
@@ -730,8 +731,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onOpenProjects={() => navigate("projects")}
             onOpenArchived={openArchived}
             onOpenLogs={() => navigate("logs")}
+            onOpenUsage={() => navigate("usage")}
             projectsOpen={view === "projects"}
             settingsOpen={view === "settings"}
+            usageOpen={view === "usage"}
             logsOpen={view === "logs"}
             logUnseen={logDot.unseen}
             projectsError={projectsError ?? error}
@@ -820,6 +823,11 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 markSeen={logDot.markSeen}
                 onBack={back}
               />
+            </ViewBoundary>
+          )}
+          {view === "usage" && (
+            <ViewBoundary>
+              <UsagePage onBack={back} />
             </ViewBoundary>
           )}
           {/* The session stays mounted under a page: its draft, terminal and

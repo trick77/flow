@@ -27,6 +27,7 @@ export {
   getSession,
   getSessionDiff,
   getSessionUsage,
+  getUsage,
   getSetupLog,
   interruptTurn,
   listAgents,
