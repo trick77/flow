@@ -1,0 +1,75 @@
+# Idea: show an orchestrated session as a factory floor
+
+Status: idea with two mocks. Nothing is built, no plan exists.
+
+## Problem
+
+An orchestrated task always runs the same course: plan, plan check, build, code review, fixes, gate, merge,
+release, open points into the next plan. Today the owner reads the whole chat to learn which phase a session is
+in, and cannot tell whether a step such as the code review really ran. Most of the orchestrator's text is not
+what the owner needs in this mode. The owner needs: where is the order, who talks to whom, who holds which task
+and for how long, what waits for me.
+
+Every coarse phase can loop in itself. Planning is draft, refine (with or without a mock), plan ready, plan
+check, clear open questions. The mock is its own step: plan mode cannot write files. Review loops through
+fixes and a second review.
+
+## Two proposals
+
+### A. Phase strip on today's UI
+
+`mocks/phase-strip.html`. Keeps the chat as the main view and adds:
+
+1. the sidebar row shows the phase where the branch stands today
+2. started sessions under the row are grouped by phase, each with its outcome
+3. a phase strip above the timeline (variant B: a chip that opens a panel)
+4. phase dividers in the timeline
+5. a step opens its session, the session names its step
+
+The mock bar switches between today and new, the two variants and twelve scenarios.
+
+### B. Factory floor
+
+`mocks/factory-floor.html`. A second view beside the chat (`Floor | Chat`):
+
+- Four stations in a loop: Planning, Workshop, Inspection, Shipping. The station that holds the order is
+  marked. Arrows run around the outside; the step from Shipping back to Planning is dotted, it is only taken
+  when open points remain. A rework path leads from Inspection back to the Workshop.
+- In the middle: the owner's office, the control room with the orchestrator, and the work order with one stamp
+  per step.
+- Every agent is a figure with name, role, current task and a clock. A line with a speech bubble shows who
+  talks to whom right now.
+- Side panel: what waits for the owner (with answer buttons), who works now, who said what to whom.
+- The composer stays: it addresses the orchestrator, or the selected figure when that figure is a session.
+- Scenario "Inspection skipped": the order reached Shipping without a code review. The stamp is missing and
+  the owner is offered "Run the code review first".
+
+Both mocks load the fonts from `ui/src/fonts` by relative path: open them from the checkout.
+
+## Principle
+
+A stamp is what Flow saw (started sessions, messages between them, tool calls, commits, approvals), never the
+agent's own word. A step the agent only claims gets no stamp.
+
+## Open before a plan
+
+- **Where stamps come from.** The code review runs through a skill call that neither hook nor policy sees
+  today. Counts such as "7 of 12 fixed" or "mock accepted" need a declaration by the agent, which costs MCP
+  budget.
+- **Composition without sessions.** Where the orchestrator works with subagents, the figures have no session
+  to open.
+- **Floor as start view or second view** of an orchestrated session.
+- **Plan approval and question cards** need more room than the side card; an overlay over the floor is not
+  mocked.
+- **Unit count during planning** is not observable. Units only show once their sessions start, as benches in
+  the Workshop.
+- **Proposal A** drops the branch from the orchestrated sidebar row.
+- **Names.** The figures carry tool names (Crane, Torch, Gauge, …). A crime-family theme and film characters
+  were tried and dropped: a hierarchy does not map onto a loop, and neither fits the product name.
+
+## Known flaws in the floor mock
+
+- Checked at 1440 px only; narrow widths are not handled.
+- The order chip reads "PR #812" in Planning, before a pull request exists.
+- The label "open points become the next order" sits in the gap between the rooms, not at its arrow.
+- Unused CSS from earlier rounds (belt, crate, gate, truck) is still in the file.
