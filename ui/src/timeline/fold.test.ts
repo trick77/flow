@@ -245,6 +245,47 @@ describe("foldEvents on the kind fixtures", () => {
   });
 });
 
+describe("foldEvents fileTouches", () => {
+  it("counts the finished calls that may change files", () => {
+    const call = (seq: number, id: string, kind: string) => [
+      mk(
+        "tool.started",
+        { toolId: id, name: kind, kind: kind as "edit" },
+        { seq, turn: "t" },
+      ),
+      mk(
+        "tool.finished",
+        { toolId: id, status: "ok" },
+        { seq: seq + 1, turn: "t" },
+      ),
+    ];
+    const f = foldEvents(
+      stateOf([
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+        ...call(2, "e", "edit"),
+        ...call(4, "w", "write"),
+        ...call(6, "b", "bash"),
+        ...call(8, "r", "read"),
+        ...call(10, "s", "search"),
+        // Started, not finished: nothing changed yet.
+        mk(
+          "tool.started",
+          { toolId: "open", name: "Edit", kind: "edit" },
+          { seq: 12, turn: "t" },
+        ),
+        // A detached command finishes twice: one call.
+        mk(
+          "tool.finished",
+          { toolId: "b", status: "ok", detached: true },
+          { seq: 13, turn: "t" },
+        ),
+      ]),
+    );
+    expect(f.fileTouches).toBe(3);
+    expect(foldEvents(emptyStream).fileTouches).toBe(0);
+  });
+});
+
 describe("foldEvents compactions", () => {
   const compacted = (
     seq: number,

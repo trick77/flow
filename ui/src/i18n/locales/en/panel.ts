@@ -6,7 +6,6 @@ export const panel = {
   repository: "Repository",
   noChanges: "No changes yet.",
   close: "Close panel",
-  refresh: "Refresh diff",
   resize: "Resize panel",
   loading: "Loading the diff…",
   // The meta line: the worktree's branch against the commit it was cut from.

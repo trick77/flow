@@ -440,6 +440,9 @@ export type Thinking = Record<string, never>;
 // memoized items it reaches re-render only when it comes or goes.
 const THINKING: Thinking = {};
 
+// The tool kinds that may change a worktree (Folded.fileTouches).
+const FILE_TOUCHES: ReadonlySet<ToolKind> = new Set(["edit", "write", "bash"]);
+
 // One compaction of the main conversation, from its context_compacted notice.
 export interface Compaction {
   // The notice's seq.
@@ -513,6 +516,10 @@ export interface Folded {
   compactions: Compaction[];
   // The compaction the context as last reported still comes from.
   compactedNow?: Compaction;
+  // How many edit, write and bash calls (the agent's or the owner's) have
+  // finished: each may have changed the worktree, so an open diff panel
+  // reads again when it grows. No file event exists before turn end.
+  fileTouches: number;
 }
 
 // open: a request of this turn that has no resolution yet. A request whose
@@ -1057,6 +1064,7 @@ function createFolder(): Folder {
   // Replaced, never changed: snapshots hold it.
   let compactions: Compaction[] = [];
   let compactedNow: Compaction | undefined;
+  let fileTouches = 0;
   // The adapter reports a compaction's own figure after its notice, rounded.
   const reportContext = (c: ContextUsage) => {
     context = c;
@@ -1732,6 +1740,8 @@ function createFolder(): Folder {
       case "tool.finished": {
         const row = tools.get(e.data.toolId);
         if (row) {
+          // A detached command finishes twice: counted once.
+          if (!row.finished && FILE_TOUCHES.has(row.kind)) fileTouches++;
           row.finished = {
             status: e.data.status,
             result: e.data.result,
@@ -2087,6 +2097,7 @@ function createFolder(): Folder {
       turnOpen,
       queue,
       compactions,
+      fileTouches,
       status,
       provider,
       lateWork: false,

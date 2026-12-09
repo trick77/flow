@@ -314,7 +314,7 @@ function PanelError({
 
 // ReviewPanel is the session's diff beside the timeline: a switch per
 // repository, the changed files with their counts, the unified hunks; rev
-// changes ask for the diff again (the refresh button, a turn's end). Previews
+// changes ask for the diff again (useDiffPanel says when). Previews
 // are no part of it: they open in a new tab (preview area). The frame
 // (width, overlay, close) is PanelFrame's.
 export function ReviewPanel({
@@ -406,16 +406,20 @@ export function ReviewPanel({
       overlay={overlay}
       narrow={narrow}
       actions={
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label={t("refresh")}
-          title={t("refresh")}
-          aria-busy={loading}
-          onClick={onRefresh}
-        >
-          <Icon name="reload" className={loading ? "turning" : undefined} />
-        </button>
+        // No refresh button: the panel reads again by itself (useDiffPanel);
+        // a read under way only shows.
+        loading &&
+        (state.diff ? (
+          // Over a diff shown: the body's own loading line does not show.
+          <span className="rp-busy" title={t("loading")} role="status">
+            <Icon name="reload" className="turning" />
+            <span className="sr-only">{t("loading")}</span>
+          </span>
+        ) : (
+          <span className="rp-busy" aria-hidden="true">
+            <Icon name="reload" className="turning" />
+          </span>
+        ))
       }
     >
       {worktrees && worktrees.length > 1 && (

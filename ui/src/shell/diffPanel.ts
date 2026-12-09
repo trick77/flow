@@ -4,16 +4,24 @@ import { errorCode, getSession } from "../api";
 import type { ErrorCode, Worktree } from "../api/types.gen";
 import type { RepoEntry } from "./Header";
 
+// TOUCH_MS: an open panel reads again at most this often while calls change
+// files, at the window's end so the last change shows.
+export const TOUCH_MS = 2000;
+
 // useDiffPanel is a session view's review panel state: the worktrees it
-// lists, the repository shown and when both are read again (the refresh
-// button, a turn's end, the sandbox coming up). The view owns whether the
-// panel shows (open, show); the main session's view and a child's get the
-// same panel this way.
+// lists, the repository shown and when both are read again (a turn's end,
+// the sandbox coming up; while shown also a call that may have changed
+// files, the terminal closing, the tab shown again: there is no refresh
+// button). The view owns whether the panel shows (open, show); the main
+// session's view and a child's get the same panel this way.
 export function useDiffPanel({
   sessionId,
   sessionRepos,
   turnOpen,
   warm,
+  touches,
+  terminalOpen = false,
+  viewShown = true,
   open,
   show,
 }: {
@@ -22,6 +30,14 @@ export function useDiffPanel({
   sessionRepos: string[];
   turnOpen: boolean;
   warm: boolean;
+  // Changes with each thing that may have changed files (Folded.fileTouches,
+  // a background task ending, a session working in these worktrees).
+  touches: string;
+  // The view's terminal drawer: what is done there has no event.
+  terminalOpen?: boolean;
+  // viewShown: the view is on screen (a page over it hides it). Hidden, an
+  // open panel reads nothing by itself; shown again, it reads once.
+  viewShown?: boolean;
   open: boolean;
   show: (open: boolean) => void;
 }) {
@@ -32,7 +48,14 @@ export function useDiffPanel({
     { repo: string; from: SessionDetail } | undefined
   >();
   const [rev, setRev] = useState(0);
-  const refresh = useCallback(() => setRev((r) => r + 1), []);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Any read covers a window under way: it is dropped.
+  const refresh = useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    setRev((r) => r + 1);
+  }, []);
+  const live = open && viewShown;
   const wasOpen = useRef(turnOpen);
   useEffect(() => {
     if (wasOpen.current && !turnOpen) refresh();
@@ -43,6 +66,44 @@ export function useDiffPanel({
     if (warm && !wasWarm.current) refresh();
     wasWarm.current = warm;
   }, [warm, refresh]);
+  // Things that may have changed files: one read per window while shown.
+  const lastTouches = useRef(touches);
+  useEffect(() => {
+    if (touches === lastTouches.current) return;
+    lastTouches.current = touches;
+    if (!live || timer.current !== undefined) return;
+    timer.current = setTimeout(() => {
+      timer.current = undefined;
+      setRev((r) => r + 1);
+    }, TOUCH_MS);
+  }, [touches, live]);
+  // Closed or hidden (or gone), a pending read is dropped: opening reads
+  // anyway, showing the view again too.
+  useEffect(() => {
+    if (live) return;
+    clearTimeout(timer.current);
+    timer.current = undefined;
+  }, [live]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const wasShown = useRef(viewShown);
+  useEffect(() => {
+    if (viewShown && !wasShown.current && open) refresh();
+    wasShown.current = viewShown;
+  }, [viewShown, open, refresh]);
+  const wasTerminal = useRef(terminalOpen);
+  useEffect(() => {
+    if (wasTerminal.current && !terminalOpen && live) refresh();
+    wasTerminal.current = terminalOpen;
+  }, [terminalOpen, live, refresh]);
+  // Back to the tab: changes made meanwhile (another session, elsewhere).
+  useEffect(() => {
+    if (!live) return;
+    const onShow = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, [live, refresh]);
   const detail = useSessionDetail(sessionId, rev);
   // opener: the files card that opened the panel gets the focus back.
   const opener = useRef<HTMLElement | null>(null);

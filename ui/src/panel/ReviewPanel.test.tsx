@@ -282,6 +282,53 @@ describe("ReviewPanel", () => {
     expect(screen.queryByText(shell.panelBroken)).toBeNull();
   });
 
+  it("shows an older rev's answer while the newer read runs", async () => {
+    type A = { status: number; body: unknown };
+    let answer1: (a: A) => void = () => {};
+    let release: (a: A) => void = () => {};
+    serve({
+      [URL1]: [
+        { status: 200, body: diff },
+        new Promise<A>((r) => (answer1 = r)) as unknown as Answer,
+        new Promise<A>((r) => (release = r)) as unknown as Answer,
+      ],
+    });
+    const { props, rerender } = renderPanel();
+    await screen.findByRole("list", { name: en.filesLabel });
+    // Two reads asked before either answers: rev 2 still runs when rev 1's
+    // answer lands, which shows (a read per edit would else show none).
+    rerender(<ReviewPanel {...props} rev={1} />);
+    rerender(<ReviewPanel {...props} rev={2} />);
+    await act(async () =>
+      answer1({ status: 200, body: { ...diff, files: [], truncated: false } }),
+    );
+    expect(
+      await screen.findByText("No changes against origin/main yet."),
+    ).toBeInTheDocument();
+    // Still loading: rev 2's answer is not in.
+    expect(document.querySelector(".rp-busy")).not.toBeNull();
+    await act(async () => release({ status: 200, body: diff }));
+    expect(
+      await screen.findByRole("list", { name: en.filesLabel }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector(".rp-busy")).toBeNull());
+  });
+
+  it("keeps the diff shown when a read again fails", async () => {
+    serve({
+      [URL1]: [
+        { status: 200, body: diff },
+        { status: 503, body: { code: "sandbox_unavailable" } },
+      ],
+    });
+    const { props, rerender } = renderPanel();
+    await screen.findByRole("list", { name: en.filesLabel });
+    rerender(<ReviewPanel {...props} rev={1} />);
+    await waitFor(() => expect(document.querySelector(".rp-busy")).toBeNull());
+    expect(screen.getByRole("list", { name: en.filesLabel })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("reads again on a new rev and drops an older answer", async () => {
     let release: (a: { status: number; body: unknown }) => void = () => {};
     const slow = new Promise<{ status: number; body: unknown }>((r) => {
@@ -294,8 +341,6 @@ describe("ReviewPanel", () => {
       ],
     });
     const { props, rerender } = renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: en.refresh }));
-    expect(props.onRefresh).toHaveBeenCalled();
     rerender(<ReviewPanel {...props} rev={1} />);
     expect(
       await screen.findByText("No changes against origin/main yet."),
@@ -434,7 +479,14 @@ describe("ReviewPanel", () => {
     expect(screen.getByRole("heading", { name: en.diff })).toBeVisible();
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.queryByRole("tab")).toBeNull();
-    expect(screen.getByRole("button", { name: en.refresh })).toBeVisible();
+    // No refresh button: the panel reads again by itself; a read shows as
+    // a turning icon only while it runs.
+    expect(
+      within(document.querySelector<HTMLElement>(".rp-h")!).getAllByRole(
+        "button",
+      ),
+    ).toEqual([screen.getByRole("button", { name: en.close })]);
+    expect(document.querySelector(".rp-busy")).toBeNull();
     expect(calls).toEqual([`GET ${URL1}`]);
   });
 
