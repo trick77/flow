@@ -354,6 +354,64 @@ func TestAgentState_clampsAnOldLog(t *testing.T) {
 	}
 }
 
+// A plan approved without a mode reaches the agent with one, held to the cap: the session's mode when no longer plan,
+// else the mode it entered plan from (read back from the log after a restart), else auto. Never none: Claude Code
+// would leave plan for its own default, which Flow has no mode for.
+func TestPlanReply_namesAMode(t *testing.T) {
+	settings := func(m event.PermissionMode) event.Event {
+		return ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: m})
+	}
+	for name, tc := range map[string]struct {
+		mode, modeCap event.PermissionMode
+		log           []event.Event
+		want          event.PermissionMode
+	}{
+		"started in plan":         {event.PermissionModePlan, "", nil, event.PermissionModeAuto},
+		"started in plan, capped": {event.PermissionModePlan, event.PermissionModeAcceptEdits, nil, event.PermissionModeAcceptEdits},
+		"a cap of plan":           {event.PermissionModePlan, event.PermissionModePlan, nil, event.PermissionModePlan},
+		"entered plan from accept_edits": {event.PermissionModeAuto, "", []event.Event{
+			settings(event.PermissionModeAcceptEdits), settings(event.PermissionModePlan)}, event.PermissionModeAcceptEdits},
+		"no longer in plan": {event.PermissionModeFullAccess, "", []event.Event{settings(event.PermissionModePlan),
+			settings(event.PermissionModeAcceptEdits)}, event.PermissionModeAcceptEdits},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.jsonl")
+			if tc.log != nil {
+				writeLog(t, path, tc.log...)
+			}
+			sp := spec()
+			sp.Session.Mode, sp.Session.ModeCap = tc.mode, tc.modeCap
+			f := newFake()
+			r := startCfg(t, Config{LogPath: path, Adapter: f, Spec: sp})
+			if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+				t.Fatal(err)
+			}
+			<-f.got
+			f.out <- draft(event.KindPlanProposed, event.PlanProposed{RequestID: "pl", Plan: "x"})
+			r.waitKind(event.KindPlanProposed, 1)
+			if _, err := r.h.Command(cmd(t, "pl", event.CmdPlanReply, event.PlanReply{RequestID: "pl",
+				Decision: event.PlanReplyDecisionApproved})); err != nil {
+				t.Fatal(err)
+			}
+			var got event.PlanReply
+			select {
+			case c := <-f.got:
+				if c.Kind != event.CmdPlanReply || json.Unmarshal(c.Data, &got) != nil {
+					t.Fatalf("adapter got %s %s", c.Kind, c.Data)
+				}
+			case <-time.After(waittest.HangGuard):
+				t.Fatal("no plan reply reached the adapter")
+			}
+			resolved := last(t, r.waitKind(event.KindPlanResolved, 1), event.KindPlanResolved)
+			var logged event.PlanResolved
+			_ = json.Unmarshal(resolved.Data, &logged)
+			if got.Mode != tc.want || logged.Mode != tc.want {
+				t.Errorf("adapter got mode %q, log %q, want %q", got.Mode, logged.Mode, tc.want)
+			}
+		})
+	}
+}
+
 // A log written while Flow still had the mode ask restarts the agent in the spec's mode and cap (the migrated row),
 // never in ask and never in a valid mode logged before the ask: that one was stale once the ask was logged.
 func TestAgentState_skipsARemovedMode(t *testing.T) {

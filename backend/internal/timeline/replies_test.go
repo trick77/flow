@@ -246,9 +246,9 @@ func TestReadSessionLog(t *testing.T) {
 	}
 }
 
-// An orchestrator's plan approved without a mode continues in auto, held to the session's cap; a mode named is taken,
-// a rejection carries none, and a standard session's approval without a mode stays without one.
-func TestReplies_planOrchestratorDefaultsToAuto(t *testing.T) {
+// A mode named in a plan approval is taken; an approval without one goes on without one, orchestrator or not (the host
+// names it: host.continueMode), and a rejection carries none.
+func TestReplies_planMode(t *testing.T) {
 	r := newRig(t)
 	s, err := r.api.Sessions.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
 		Provider: "claude", Model: apitypes.Orchestrated, Mode: "auto", Title: "o"})
@@ -269,7 +269,7 @@ func TestReplies_planOrchestratorDefaultsToAuto(t *testing.T) {
 		}
 		return pr
 	}
-	if pr := reply(orch, "o1", `{"decision":"approved"}`); pr.Mode != event.PermissionModeAuto {
+	if pr := reply(orch, "o1", `{"decision":"approved"}`); pr.Mode != "" {
 		t.Errorf("orchestrator approval without a mode: %q", pr.Mode)
 	}
 	if pr := reply(orch, "o2", `{"decision":"approved","mode":"accept_edits"}`); pr.Mode != event.PermissionModeAcceptEdits {
@@ -284,25 +284,5 @@ func TestReplies_planOrchestratorDefaultsToAuto(t *testing.T) {
 	}
 	if pr := reply(r.id, "s1", `{"decision":"approved"}`); pr.Mode != "" {
 		t.Errorf("standard approval without a mode: %q", pr.Mode)
-	}
-	mirror := func(m sessions.Mirror) {
-		t.Helper()
-		if err := r.api.Sessions.Store.ApplyMirror(t.Context(), orch, m); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mirror(sessions.Mirror{ModeCap: "accept_edits"})
-	if pr := reply(orch, "o4", `{"decision":"approved"}`); pr.Mode != event.PermissionModeAcceptEdits {
-		t.Errorf("orchestrator approval under the cap accept_edits: %q", pr.Mode)
-	}
-	// A cap of plan leaves nothing above plan: no mode, never plan itself.
-	mirror(sessions.Mirror{ModeCap: "plan"})
-	if pr := reply(orch, "o5", `{"decision":"approved"}`); pr.Mode != "" {
-		t.Errorf("orchestrator approval under the cap plan: %q", pr.Mode)
-	}
-	// An owner who set a more careful mode keeps it, as in a standard session.
-	mirror(sessions.Mirror{ModeCap: "full_access", Mode: "accept_edits"})
-	if pr := reply(orch, "o6", `{"decision":"approved"}`); pr.Mode != "" {
-		t.Errorf("orchestrator in accept_edits approving without a mode: %q", pr.Mode)
 	}
 }

@@ -3121,8 +3121,9 @@ func (r *rig) planReply(p event.PlanReply) {
 	}
 }
 
-// An approved plan changes the mode before the call is allowed, and the same turn goes on; an approval that leaves plan
-// in force, by naming no mode or plan itself, changes nothing and rejects the call: its result says to implement.
+// An approved plan changes the mode before the call is allowed, and the same turn goes on (one naming no mode gets one
+// from the host); an approval that leaves plan in force, naming plan itself, changes nothing and rejects the call: its
+// result says to implement.
 func TestPlanApproved(t *testing.T) {
 	t.Parallel()
 	const stays = "The owner approved the plan. This session stays in plan mode: do not implement it, end your turn."
@@ -3132,7 +3133,8 @@ func TestPlanApproved(t *testing.T) {
 		decision, message string
 	}{
 		{event.PermissionModeAuto, []string{"permissions", "agent", "instruction delete", "permission reply"}, "once", ""},
-		{"", []string{"permission reply"}, "reject", stays},
+		// Without a mode the host names one: auto, for a session started in plan.
+		{"", []string{"permissions", "agent", "instruction delete", "permission reply"}, "once", ""},
 		{event.PermissionModePlan, []string{"permission reply"}, "reject", stays},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
@@ -3147,7 +3149,7 @@ func TestPlanApproved(t *testing.T) {
 			if d, m := f.permissionReplies(); !slices.Equal(d, []string{tc.decision}) || m[0] != tc.message {
 				t.Errorf("reply %v %q, want %s %q", d, m, tc.decision, tc.message)
 			}
-			if tc.mode == event.PermissionModeAuto {
+			if tc.decision == "once" {
 				lists, agents := f.ruleLists(), f.agentCalls()
 				if !slices.Equal(lists[len(lists)-1], []opencode.Rule{secretRule, planDeny}) ||
 					agents[len(agents)-1] != "build" {
