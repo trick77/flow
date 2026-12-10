@@ -135,10 +135,16 @@ const T1 = "2026-12-01T10:00:00Z";
 const T2 = "2026-12-01T10:05:00Z";
 
 // An orchestrator whose composition saved against one model.
+const fable = {
+  model: "claude-fable-5-2",
+  costUsd: 44,
+  comparedCostUsd: 26.4,
+  skippedTurns: 0,
+};
 const savedUsage: SessionUsage = {
   ...standard,
   composition: "orchestrated-claude",
-  baseline: { model: "claude-fable-5-2", costUsd: 44 },
+  baseline: fable,
   totals: { ...totals, costUsd: 26.4 },
 };
 
@@ -292,6 +298,27 @@ describe("UsageButton", () => {
     expect(line).toHaveTextContent(
       en.usageSavedShare.replace("{{share}}", "40%"),
     );
+    expect(line.querySelector(".skipped")).toBeNull();
+  });
+
+  it("names the turns the saving leaves out", async () => {
+    show(
+      json(200, {
+        ...savedUsage,
+        baseline: { ...fable, skippedTurns: 2 },
+        totals: { ...savedUsage.totals, costUsd: 30, unreportedTurns: 2 },
+      }),
+    );
+    open();
+    const line = await screen.findByTitle(
+      en.usageSavedHint.replace("{{model}}", "Fable 5.2"),
+    );
+    expect(line).toHaveTextContent(
+      en.usageSavedAmount.replace("{{amount}}", "$18"),
+    );
+    expect(line).toHaveTextContent(
+      en.usageSavedSkipped_other.replace("{{n}}", "2"),
+    );
   });
 
   it("names the baseline model by its id without a catalog", async () => {
@@ -310,15 +337,11 @@ describe("UsageButton", () => {
     ["without a baseline", { ...savedUsage, baseline: undefined }],
     [
       "with a saving below one percent",
-      { ...savedUsage, baseline: { model: "claude-fable-5-2", costUsd: 26.5 } },
+      { ...savedUsage, baseline: { ...fable, costUsd: 26.5 } },
     ],
     [
-      "with a baseline below the total",
-      { ...savedUsage, baseline: { model: "claude-fable-5-2", costUsd: 20 } },
-    ],
-    [
-      "with an unreported turn",
-      { ...savedUsage, totals: { ...savedUsage.totals, unreportedTurns: 1 } },
+      "with a baseline below the compared cost",
+      { ...savedUsage, baseline: { ...fable, costUsd: 20 } },
     ],
   ])("shows no saved line %s", async (_, usage) => {
     show(json(200, usage));

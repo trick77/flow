@@ -52,22 +52,28 @@ export function money(u: SessionUsage): Money {
   return { total, lowerBound: unreportedTurns(u) > 0 };
 }
 
-export type Saved = { model: string; amount: number; share: number };
+// skipped: the turns the comparison left out.
+export type Saved = {
+  model: string;
+  amount: number;
+  share: number;
+  skipped: number;
+};
 
 // Below this share a saving is inside the estimate's error.
 const MIN_SAVED_SHARE = 0.01;
 
-// saved is what the composition cost less than its baseline, one model for all
-// the tokens; undefined without a baseline, while the total is unknown or a
-// lower bound, or when less than a hundredth was saved.
+// saved is what the compared turns cost less than their baseline, one model
+// for all their tokens; undefined without a baseline or when less than a
+// hundredth was saved.
 export function saved(u: SessionUsage): Saved | undefined {
-  const { total, lowerBound } = money(u);
-  if (!u.baseline || total === undefined || lowerBound) return undefined;
-  const amount = u.baseline.costUsd - total;
-  const share = amount / u.baseline.costUsd;
+  const b = u.baseline;
+  if (!b) return undefined;
+  const amount = b.costUsd - b.comparedCostUsd;
+  const share = amount / b.costUsd;
   // The share comes from floats: one at the limit may fall just under it.
   if (!noticeable(amount) || share < MIN_SAVED_SHARE - 1e-9) return undefined;
-  return { model: u.baseline.model, amount, share };
+  return { model: b.model, amount, share, skipped: b.skippedTurns };
 }
 
 export type ModelRow = {

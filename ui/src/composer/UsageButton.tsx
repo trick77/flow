@@ -330,6 +330,14 @@ function Head({
           <span className="pct">
             {t("usageSavedShare", { share: formatShare(saving.share) })}
           </span>
+          {saving.skipped > 0 && (
+            <span className="skipped">
+              {t("usageSavedSkipped", {
+                count: saving.skipped,
+                n: formatNumber(saving.skipped),
+              })}
+            </span>
+          )}
         </div>
       )}
       {unreported > 0 && (
