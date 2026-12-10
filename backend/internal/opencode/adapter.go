@@ -137,9 +137,10 @@ type Config struct {
 	// ReportTimeout is how long a turn opened for a subagent's work (coverChild) waits, once the last running child
 	// ended, for the run the server starts to report the result; when none starts, the turn ends there. 5 s when zero.
 	ReportTimeout time.Duration
-	// DeliverTimeout, InterruptGrace, ResyncTimeout, JobListTimeout, OrphanPoll, ReportStopBound, ShellTimeout
-	// and ShellStopWait bound what the package constant of the same name says, ShellKillGrace and ShellProbe what
-	// adapterkit's ShellGrace and ShellProbe say; zero is that constant.
+	// DeliverTimeout, InterruptGrace, ResyncTimeout, JobListTimeout, OrphanPoll, ReportStopBound, ShellTimeout,
+	// ShellStopWait and SteerWait bound what the package constant of the same name says, ShellKillGrace and ShellProbe
+	// what adapterkit's ShellGrace and ShellProbe say; zero is that constant.
+	SteerWait       time.Duration
 	DeliverTimeout  time.Duration
 	InterruptGrace  time.Duration
 	ResyncTimeout   time.Duration
@@ -191,7 +192,7 @@ func New(cfg Config) *Adapter {
 		{&cfg.OrphanPoll, OrphanPoll},
 		{&cfg.ReportStopBound, ReportStopBound}, {&cfg.ShellTimeout, ShellTimeout},
 		{&cfg.ShellStopWait, ShellStopWait}, {&cfg.ShellKillGrace, adapterkit.ShellGrace},
-		{&cfg.ShellProbe, adapterkit.ShellProbe},
+		{&cfg.ShellProbe, adapterkit.ShellProbe}, {&cfg.SteerWait, SteerWait},
 	} {
 		if *d.v <= 0 {
 			*d.v = d.def
@@ -462,6 +463,11 @@ type run struct {
 	// changed it.
 	window                  *event.ContextUsage
 	windowModel, windowStep string
+	// steers are the owner's messages posted into the running execution whose fate the server has not told yet, in the
+	// order they were posted (steer.go). steerC fires when held ones waited SteerWait with no turn open (steerWaited).
+	steers     []*heldSteer
+	steerC     <-chan time.Time
+	steerTimer *time.Timer
 }
 
 // limitsAnswer is how a ModelLimits call returned; model is the model the call was asked for, "" for the run's first.
@@ -634,6 +640,9 @@ func (r *run) loop() {
 		case <-r.orphanC:
 			r.orphanC, r.orphanTimer = nil, nil
 			r.endOrphans()
+		case <-r.steerC:
+			r.steerC, r.steerTimer = nil, nil
+			r.steerWaited()
 		}
 	}
 }
@@ -871,6 +880,13 @@ func (r *run) broke(err error) {
 	// started: the catch-up decides instead (coverCatchUp). The child it waits for stays known, for a stop meanwhile
 	// (muteReport).
 	r.stopReportTimer()
+	if t := r.turn; t != nil && t.unannounced {
+		// A run started for held steers whose first delivery the break took: nothing was announced, so nothing ends.
+		// It is what an execution started in a break is, which the reconnect asks after (checkIdle).
+		r.parentRuns = false
+		r.endTurnNow()
+		r.armSteerWait()
+	}
 	if t := r.turn; t != nil && r.coverOpen() && t.anchor == "" && !t.hasCrossed() {
 		// A cover turn carries a subagent's work, and its report run was not seen delivered: no prompt of Flow's ran in
 		// it, so the break says nothing about how it went. The reconnect asks what runs now and reads the record of a
@@ -1182,6 +1198,10 @@ func (r *run) applyRecord(msgs []Message) bool {
 	}
 	if t.hasCrossed() && deliveredIn(msgs, t.crossed.prompt) {
 		t.adopt()
+	}
+	// A held steer the execution took in while the stream was down: read in this turn, said before its end.
+	if !r.emitAll(r.readInRecord(msgs)) {
+		return true
 	}
 	calls := r.recordSubagentCalls(msgs)
 	jobs := r.recordJobs(msgs)
@@ -1795,6 +1815,9 @@ func (r *run) frame(env Envelope) {
 		r.coverRunning()
 		return
 	}
+	if t := r.turn; t != nil && t.unannounced && r.steerRun(env) {
+		return
+	}
 	if env.Type == "session.inbox.delivered" && r.child(env.SessionID) {
 		// A child's round starts with its delivery: the record of the round is found by it.
 		if r.childAnchors == nil {
@@ -1868,6 +1891,7 @@ func (r *run) frame(env Envelope) {
 		// With a turn open or not: a message.send can race a background stop, and then the muted item is delivered into
 		// that turn and forgotten.
 		r.inboxFrame(env)
+		r.steerWords(env)
 	}
 	if r.turn == nil {
 		// The server can run the session by itself: a background result of a shell command that outlived its timeout
@@ -1880,6 +1904,11 @@ func (r *run) frame(env Envelope) {
 		if env.Type == "session.execution.started" && env.SessionID == r.sid {
 			if len(r.muted) > 0 {
 				r.muteRun()
+				return
+			}
+			if len(r.steers) > 0 {
+				// A held steer may be what the server runs: its delivery, next, says whose run it is.
+				r.steerRunStarted()
 				return
 			}
 			r.startProviderTurn()
@@ -3593,6 +3622,10 @@ func (r *run) endOpen(outcome event.TurnOutcome, code string, jobs bool) {
 // emit passes a draft to the host, giving up when the host stops. A task report behind which the number of running
 // background tasks differs from the one last sent is followed by that number (session.background).
 func (r *run) emit(d event.EventDraft) bool {
+	if d.Kind == event.KindTurnEnded && len(r.steers) > 0 {
+		// Every turn's end passes here, whichever path built it: the held steers are settled first.
+		r.steersAtEnd(d)
+	}
 	select {
 	case r.out <- d:
 	case <-r.ctx.Done():
@@ -3644,6 +3677,8 @@ func (r *run) command(c event.Command) {
 	switch c.Kind {
 	case event.CmdMessageSend:
 		r.send(c)
+	case event.CmdMessageRemove:
+		r.removeSteer(c)
 	case event.CmdShellRun:
 		r.shell(c)
 	case event.CmdTurnInterrupt:
@@ -3901,6 +3936,11 @@ func (r *run) send(c event.Command) {
 	if err := json.Unmarshal(c.Data, &m); err != nil {
 		r.a.cfg.Log.Error("opencode message.send unreadable", "err", err)
 		r.sendFailed()
+		return
+	}
+	if m.WhenBusy == event.WhenBusySteer {
+		// The host handed it into the open turn: it waits for the adapter's word about it, not for a turn.
+		r.steer(m)
 		return
 	}
 	if r.turn != nil && !r.crossable() {
@@ -4868,6 +4908,11 @@ func modelValue(model string, effort event.Effort) (Model, bool) {
 // A child whose interrupt fails goes on working: the owner hears the stop did not take for it (stopFailed), and a turn
 // opened for the children's work does not end interrupted by the grace while that child runs (grace).
 func (r *run) interrupt(p event.TurnInterrupt) {
+	if !p.Background {
+		// Before the stop: an interrupt leaves a pending steer in the inbox, for the next post to deliver. Each one's
+		// frame says what became of it, a cancelled one handing it back; a take-back that fails leaves it held.
+		r.cancelSteers()
+	}
 	if r.turn != nil && !r.stopChildren() {
 		r.stopFailed()
 	}
