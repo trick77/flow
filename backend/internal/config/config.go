@@ -84,6 +84,8 @@ type Config struct {
 	// JanitorCacheGB is the size in GB above which the janitor empties one of the sandbox's build caches while
 	// nothing runs in the sandbox; 0 turns that off.
 	JanitorCacheGB int
+	// BackupHours is the interval of the database copy for the host's backup (dbbackup.Run); 0 turns it off.
+	BackupHours int
 	// HomeVolume is the custom volume mounted into the sandbox (layout.HomeVolume); IncusPool holds it.
 	HomeVolume, IncusPool string
 	// WorkVolume is the custom volume mounted at layout.WorkVolume (checkouts, worktrees, session logs): a rebuild
@@ -194,6 +196,13 @@ const DefaultJanitorCacheGB = 10
 // maxJanitorCacheGB bounds BACKEND_JANITOR_CACHE_GB: a TB.
 const maxJanitorCacheGB = 1024
 
+// DefaultBackupHours is the database copy's interval when BACKEND_BACKUP_HOURS is unset: hourly, so the copy a
+// nightly backup takes is at most an hour old.
+const DefaultBackupHours = 1
+
+// maxBackupHours bounds BACKEND_BACKUP_HOURS: a year.
+const maxBackupHours = 8760
+
 // Addr is BACKEND_ADDR as Load reads it (trimmed, empty is unset). The healthcheck subcommand probes it before
 // anything else is set up, so a broken rest of the environment cannot fail the probe.
 func Addr(getenv func(string) string) string {
@@ -224,6 +233,7 @@ func Load(getenv func(string) string) (Config, error) {
 		SessionIdleStop:     r.Duration("BACKEND_SESSION_IDLE_STOP", DefaultSessionIdleStop),
 		JanitorHours:        r.Int("BACKEND_JANITOR_HOURS", DefaultJanitorHours),
 		JanitorCacheGB:      r.Int("BACKEND_JANITOR_CACHE_GB", DefaultJanitorCacheGB),
+		BackupHours:         r.Int("BACKEND_BACKUP_HOURS", DefaultBackupHours),
 		GitHubClientID:      r.String("BACKEND_GITHUB_CLIENT_ID", ""),
 		SetupTimeout:        r.Duration("BACKEND_SETUP_TIMEOUT", DefaultSetupTimeout),
 		HomeVolume:          r.String("BACKEND_HOME_VOLUME", "flow-home"),
@@ -264,6 +274,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.JanitorCacheGB < 0 || cfg.JanitorCacheGB > maxJanitorCacheGB {
 		r.Fail("BACKEND_JANITOR_CACHE_GB: want 0 (off) to %d", maxJanitorCacheGB)
+	}
+	if cfg.BackupHours < 0 || cfg.BackupHours > maxBackupHours {
+		r.Fail("BACKEND_BACKUP_HOURS: want 0 (off) to %d", maxBackupHours)
 	}
 	checkAddrOffSandboxNetwork(r, cfg.Addr, cfg.SandboxNetwork)
 	// net.Listen would refuse it too, but only after the rest of startup ran.

@@ -217,6 +217,22 @@ func TestLoad_janitorHours(t *testing.T) {
 	}
 }
 
+// The database copy's interval: hourly by default, 0 turns it off.
+func TestLoad_backupHours(t *testing.T) {
+	for value, want := range map[string]int{"": 1, "0": 0, "6": 6, "8760": 8760} {
+		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_BACKUP_HOURS": value})))
+		if err != nil || cfg.BackupHours != want {
+			t.Errorf("%q: %d, %v, want %d", value, cfg.BackupHours, err, want)
+		}
+	}
+	for _, value := range []string{"-1", "hourly", "1.5", "1h", "8761"} {
+		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_BACKUP_HOURS": value}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_BACKUP_HOURS") {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+}
+
 func TestLoad_janitorCacheGB(t *testing.T) {
 	for value, want := range map[string]int{"": 10, "0": 0, "25": 25, "1024": 1024} {
 		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_JANITOR_CACHE_GB": value})))
