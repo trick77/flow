@@ -934,5 +934,5 @@ frame of a shell job itself (`experimental.job.updated` was not seen for one), s
 The other direction, flowd → Flow, is no command and writes no event: control requests (architecture.md, 3: the
 child-session tools' `child.*`, and `run.report`). `run.report {outcome: changed | nothing, summary}` is the
 `report_run` tool of a session a schedule started; Flow keeps it on that session's schedule run target while the
-target runs, the last of several, and answers no data. In the log the report shows only as the tool call it is
+target is open, the last of several, and answers no data. In the log the report shows only as the tool call it is
 (`tool.started` / `tool.finished`).

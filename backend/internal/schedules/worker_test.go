@@ -881,6 +881,54 @@ func TestSessionEnded_beforeTheTargetIsStarted(t *testing.T) {
 	}
 }
 
+// An agent that reports before the create has answered finds its target still pending, naming no session: the
+// report is taken all the same, survives the start, and is what the run ends as. So is one whose whole first turn
+// ends before that: the done note ends the pending target as reported.
+func TestReport_beforeTheTargetIsStarted(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	var reportErr error
+	r.fs.created = func(id string) {
+		reportErr = r.svc.Report(t.Context(), id, OutcomeChanged, "Opened a PR.")
+	}
+	r.pass()
+	if reportErr != nil {
+		t.Fatalf("a report before the target was started: %v", reportErr)
+	}
+	p1 := r.of(r.runs("sc1")[0], "p1")
+	if p1.Status != StatusRunning || p1.ReportedOutcome != OutcomeChanged || p1.Summary != "Opened a PR." {
+		t.Fatalf("started target %+v", p1)
+	}
+	r.endQuiet(p1, "done")
+	r.pass()
+	if got := r.of(r.runs("sc1")[0], "p1"); got.Status != StatusChanged {
+		t.Errorf("ended as %+v", got)
+	}
+	if n := r.sent(); len(n) != 1 || n[0].Body != "Opened a PR." {
+		t.Errorf("notes %+v", n)
+	}
+
+	// The whole turn, report and end, before the create answers.
+	r.fs.created = func(id string) {
+		reportErr = r.svc.Report(t.Context(), id, OutcomeNothing, "All current.")
+		at := r.clock()
+		r.fs.set(id, func(st *sessions.RunState) { st.Status, st.StatusAt, st.TurnOpen = "done", at, false })
+		r.svc.SessionEnded(t.Context(), id, false, "")
+	}
+	r.setNow(t0.Add(24 * time.Hour))
+	r.pass()
+	if reportErr != nil {
+		t.Fatalf("a report before the target was started: %v", reportErr)
+	}
+	runs := r.runs("sc1")
+	if got := r.of(runs[len(runs)-1], "p1"); got.Status != StatusNothing || got.Summary != "All current." {
+		t.Errorf("a turn over before the start ended as %+v", got)
+	}
+	if n := r.sent(); len(n) != 0 {
+		t.Errorf("nothing was told: %+v", n)
+	}
+}
+
 // Many fast paths and passes at the same moment: still one end, one note.
 func TestSessionEnded_concurrent(t *testing.T) {
 	r := newWorkerRig(t)

@@ -287,7 +287,7 @@ func scheduleService(cfg config.Config, db *sql.DB, svc *sessions.Service, ps pr
 	return sched, api
 }
 
-// reportRun is the sessions' ReportRun on sched: a run.report stored on the session's running target.
+// reportRun is the sessions' ReportRun on sched: a run.report stored on the session's open target.
 func reportRun(sched *schedules.Service) func(ctx context.Context, sessionID, outcome, summary string) error {
 	return func(ctx context.Context, sessionID, outcome, summary string) error {
 		err := sched.Report(ctx, sessionID, outcome, summary)
