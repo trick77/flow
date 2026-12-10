@@ -2,6 +2,7 @@ package usage
 
 import (
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/toolkit/llmwire"
 )
@@ -9,28 +10,39 @@ import (
 // baselineModel is the model an orchestrator session's tokens are priced at for comparison.
 const baselineModel = apitypes.ModelFable
 
-// baseline is what the session's tokens and its started sessions' would have cost on baselineModel; nil for a
-// standard session, while a cost is unreported, without a token, or without a list rate. The per-model rows price the
-// figure: they count each token once, while a turn without rows adds nothing, so it errs low, never high.
-func baseline(se sessions.Session, own apitypes.UsageTotals, models []apitypes.UsageModel,
-	started []apitypes.UsageStarted) *apitypes.UsageBaseline {
-	if se.Role != string(apitypes.SessionRoleOrchestrator) || own.UnreportedTurns > 0 {
+// baseline compares, for the session and the ones it started, the model rows of every turn whose rows all carry a
+// cost: their tokens at baselineModel's list rate against what those rows cost. Both sides come from the same rows,
+// which count each token once: when a row-less turn's tokens show up in the next turn's rows, so does their cost.
+// nil for a standard session, without a comparable turn, or without a list rate.
+func baseline(se sessions.Session, turns []metering.Turn, rows []metering.TurnModel) *apitypes.UsageBaseline {
+	if se.Role != string(apitypes.SessionRoleOrchestrator) {
 		return nil
 	}
+	priced := map[turnKey]bool{}
+	for _, m := range rows {
+		k := turnKey{m.SessionID, m.Seq}
+		ok, seen := priced[k]
+		priced[k] = (ok || !seen) && m.CostUSD != nil
+	}
 	var tokens apitypes.TokenUsage
-	for _, m := range models {
-		addTokens(&tokens, m.Usage)
-	}
-	for _, s := range started {
-		if s.Totals.UnreportedTurns > 0 {
-			return nil
-		}
-		for _, m := range s.Models {
-			addTokens(&tokens, m.Usage)
+	var compared float64
+	for _, m := range rows {
+		if priced[turnKey{m.SessionID, m.Seq}] {
+			addTokens(&tokens, modelTokens(m))
+			compared += *m.CostUSD
 		}
 	}
-	if tokens.InputTokens == 0 && tokens.OutputTokens == 0 && tokens.CacheReadTokens == 0 &&
-		tokens.CacheWriteTokens == 0 {
+	// Left out: a turn with a row without a cost, or one that reported a cost but no rows (the first after a resume
+	// with no earlier usage known). A turn with neither cost nor rows (cut short, ended by the host) is not: its
+	// tokens, if any, come with the next turn's rows, and an OpenCode turn that named no model did no work.
+	skipped := 0
+	for _, t := range turns {
+		ok, hasRows := priced[turnKey{t.SessionID, t.Seq}]
+		if (hasRows && !ok) || (!hasRows && t.CostUSD != nil && *t.CostUSD > 0) {
+			skipped++
+		}
+	}
+	if tokens == (apitypes.TokenUsage{}) {
 		return nil
 	}
 	p, err := llmwire.Default().Lookup(baselineModel)
@@ -46,5 +58,6 @@ func baseline(se sessions.Session, own apitypes.UsageTotals, models []apitypes.U
 		float64(tokens.CacheReadTokens)*float64(*c.CacheRead)/1e15 +
 		float64(tokens.CacheWriteTokens)*float64(*c.CacheWrite)/1e15 +
 		float64(tokens.OutputTokens)*float64(*c.Output)/1e15
-	return &apitypes.UsageBaseline{Model: baselineModel, CostUSD: cost}
+	return &apitypes.UsageBaseline{Model: baselineModel, CostUSD: cost, ComparedCostUSD: compared,
+		SkippedTurns: skipped}
 }

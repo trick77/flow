@@ -1432,10 +1432,12 @@
         }
       },
       "UsageBaseline": {
-        "type": "object", "description": "What the session's tokens would have cost on one model: an estimate, the same tokens at that model's list rate.", "required": ["model", "costUsd"],
+        "type": "object", "description": "What the compared turns' tokens would have cost on one model, beside what they cost: an estimate, the same tokens at that model's list rate. A turn is compared when every per-model row it reported carries a cost.", "required": ["model", "costUsd", "comparedCostUsd", "skippedTurns"],
         "properties": {
           "model": { "type": "string", "description": "The id of the model the tokens are priced at." },
-          "costUsd": { "type": "number", "description": "The per-model tokens of the session and of the sessions it started at that model's list rate; every cache write at the 5-minute rate. A turn without per-model rows adds nothing." }
+          "costUsd": { "type": "number", "description": "The compared turns' per-model tokens, of the session and of the sessions it started, at that model's list rate; every cache write at the 5-minute rate." },
+          "comparedCostUsd": { "type": "number", "description": "What the compared turns' per-model rows cost." },
+          "skippedTurns": { "type": "integer", "description": "Turns left out, of the session and of the sessions it started: a cost but no per-model rows, or a row without a cost. A turn with neither cost nor rows is not counted: its tokens, if any, come with the next turn's rows." }
         }
       },
       "SessionUsage": {
@@ -1444,7 +1446,7 @@
           "sessionId": { "type": "string", "description": "The session's id." },
           "provider": { "type": "string", "description": "The session's provider." },
           "composition": { "type": "string", "description": "The id of the composition the session was created with. Absent: a standard session." },
-          "baseline": { "$ref": "#/components/schemas/UsageBaseline", "description": "Present only for an orchestrator session with no unreported turn, its own or a started session's." },
+          "baseline": { "$ref": "#/components/schemas/UsageBaseline", "description": "Present only for an orchestrator session with at least one compared turn." },
           "totals": { "$ref": "#/components/schemas/UsageTotals", "description": "The session's own turns; neither helpers nor started sessions." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Highest cost first, those without one last. Need not add up to totals." },
           "subagents": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSubagentType" }, "description": "The subagent calls by type." },

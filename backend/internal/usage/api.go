@@ -121,7 +121,15 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 	if err != nil {
 		return none, err
 	}
-	started, err := a.started(ctx, se.ID)
+	startedTurns, err := a.Ledger.StartedTurns(ctx, se.ID)
+	if err != nil {
+		return none, err
+	}
+	startedModels, err := a.Ledger.StartedTurnModels(ctx, se.ID)
+	if err != nil {
+		return none, err
+	}
+	started, err := a.started(ctx, startedTurns, startedModels)
 	if err != nil {
 		return none, err
 	}
@@ -134,7 +142,7 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		Helpers:     apitypes.UsageHelpers{Calls: calls, InputTokens: in, OutputTokens: out, CostUSD: cost},
 		Started:     started,
 	}}
-	ans.Baseline = baseline(se, ans.Totals, ans.Models, ans.Started)
+	ans.Baseline = baseline(se, slices.Concat(turns, startedTurns), slices.Concat(models, startedModels))
 	if withTurns {
 		listed := turns
 		if tail > 0 {
@@ -180,16 +188,10 @@ func dropUnpriced(turns []metering.Turn, models []metering.TurnModel) (partial m
 	return partial
 }
 
-// started lists the sessions parentID started as the ledger knows them: one whose row is gone still counts.
-func (a *API) started(ctx context.Context, parentID string) ([]apitypes.UsageStarted, error) {
-	turns, err := a.Ledger.StartedTurns(ctx, parentID)
-	if err != nil {
-		return nil, err
-	}
-	models, err := a.Ledger.StartedTurnModels(ctx, parentID)
-	if err != nil {
-		return nil, err
-	}
+// started lists the sessions a session started as the ledger knows them (StartedTurns, StartedTurnModels): one whose
+// row is gone still counts.
+func (a *API) started(ctx context.Context, turns []metering.Turn, models []metering.TurnModel) (
+	[]apitypes.UsageStarted, error) {
 	partial := dropUnpriced(turns, models)
 	tokens := tokensByTurn(models)
 	turnsOf, modelsOf := map[string][]metering.Turn{}, map[string][]metering.TurnModel{}

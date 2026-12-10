@@ -1270,14 +1270,20 @@ type UsageStarted struct {
 	Models []UsageModel `json:"models"`
 }
 
-// UsageBaseline: What the session's tokens would have cost on one model: an estimate, the same tokens at that
-// model's list rate.
+// UsageBaseline: What the compared turns' tokens would have cost on one model, beside what they cost: an
+// estimate, the same tokens at that model's list rate. A turn is compared when every per-model row it reported
+// carries a cost.
 type UsageBaseline struct {
 	// The id of the model the tokens are priced at.
 	Model string `json:"model"`
-	// The per-model tokens of the session and of the sessions it started at that model's list rate; every cache
-	// write at the 5-minute rate. A turn without per-model rows adds nothing.
+	// The compared turns' per-model tokens, of the session and of the sessions it started, at that model's list
+	// rate; every cache write at the 5-minute rate.
 	CostUSD float64 `json:"costUsd"`
+	// What the compared turns' per-model rows cost.
+	ComparedCostUSD float64 `json:"comparedCostUsd"`
+	// Turns left out, of the session and of the sessions it started: a cost but no per-model rows, or a row without
+	// a cost. A turn with neither cost nor rows is not counted: its tokens, if any, come with the next turn's rows.
+	SkippedTurns int `json:"skippedTurns"`
 }
 
 // SessionUsage: What a session used, from the usage ledger.
@@ -1288,7 +1294,7 @@ type SessionUsage struct {
 	Provider string `json:"provider"`
 	// The id of the composition the session was created with. Absent: a standard session.
 	Composition string `json:"composition,omitempty"`
-	// Present only for an orchestrator session with no unreported turn, its own or a started session's.
+	// Present only for an orchestrator session with at least one compared turn.
 	Baseline *UsageBaseline `json:"baseline,omitempty"`
 	// The session's own turns; neither helpers nor started sessions.
 	Totals UsageTotals `json:"totals"`

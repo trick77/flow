@@ -3,6 +3,7 @@ package usage
 import (
 	"database/sql"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -322,12 +323,12 @@ func TestUsage_baseline(t *testing.T) {
 		CostUSD: usd(3)})
 	r.model(t, metering.TurnModel{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude",
 		Model: "claude-opus-5-5", InputTokens: 1000, OutputTokens: 200, CacheReadTokens: 3000,
-		CacheWriteTokens: 400})
+		CacheWriteTokens: 400, CostUSD: usd(3)})
 	r.turn(t, metering.Turn{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "claude",
 		Model: "claude-opus-5-5", CostUSD: usd(1)})
 	r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
 		Provider: "claude", Model: "claude-opus-5-5", InputTokens: 10, OutputTokens: 5, CacheReadTokens: 20,
-		CacheWriteTokens: 7})
+		CacheWriteTokens: 7, CostUSD: usd(1)})
 
 	u, _ := r.get(t, parent)
 	if u.Baseline == nil {
@@ -347,10 +348,54 @@ func TestUsage_baseline(t *testing.T) {
 	if !(want > own && want > started) {
 		t.Fatalf("%v is not above %v and %v", want, own, started)
 	}
+	if u.Baseline.ComparedCostUSD != 4 || u.Baseline.SkippedTurns != 0 {
+		t.Errorf("compared %v, skipped %d; want 4, 0", u.Baseline.ComparedCostUSD, u.Baseline.SkippedTurns)
+	}
+}
+
+// TestUsage_baselineSkipsTurns pins that a turn with a cost but no per-model rows and one with a row without a cost
+// are left out of both sides, of the session and of a started one, and counted; a turn with neither cost nor rows,
+// or a cost of 0, is not counted: its tokens, if any, come with the next turn's rows.
+func TestUsage_baselineSkipsTurns(t *testing.T) {
+	r := newRig(t)
+	parent := "s1"
+	r.session(t, parent, "claude", "api_key")
+	r.exec(t, `UPDATE sessions SET role = 'orchestrator' WHERE id = 's1'`)
+	r.session(t, "s2", "claude", "api_key")
+	// Compared: priced rows.
+	r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude", CostUSD: usd(0.5)})
+	r.model(t, metering.TurnModel{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude",
+		Model: "claude-opus-5-5", InputTokens: 1_000_000, CostUSD: usd(0.5)})
+	// Cut short by a stop: no cost, no rows. Not counted.
+	r.turn(t, metering.Turn{SessionID: parent, Seq: 2, Turn: "t2", Provider: "claude", InputTokens: 50})
+	// No work: a cost of 0, no rows. Not counted.
+	r.turn(t, metering.Turn{SessionID: parent, Seq: 4, Turn: "t4", Provider: "claude", CostUSD: usd(0)})
+	// The first after a resume: a cost, no rows.
+	r.turn(t, metering.Turn{SessionID: parent, Seq: 3, Turn: "t3", Provider: "claude", CostUSD: usd(2),
+		InputTokens: 1_000_000})
+	// A started session's turn with one row without a cost: its priced row is left out too.
+	r.turn(t, metering.Turn{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "claude",
+		CostUSD: usd(1)})
+	r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
+		Provider: "claude", Model: "claude-opus-5-5", InputTokens: 1_000_000, CostUSD: usd(1)})
+	r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
+		Provider: "claude", Model: "claude-haiku-5-5", InputTokens: 1_000_000})
+
+	u, _ := r.get(t, parent)
+	if u.Baseline == nil {
+		t.Fatalf("no baseline: %+v", u.Totals)
+	}
+	in, _, _, _ := fableRates(t)
+	if want := 1_000_000 * in / 1e15; math.Abs(u.Baseline.CostUSD-want) > 1e-9 {
+		t.Errorf("cost %v, want %v", u.Baseline.CostUSD, want)
+	}
+	if u.Baseline.ComparedCostUSD != 0.5 || u.Baseline.SkippedTurns != 2 {
+		t.Errorf("compared %v, skipped %d; want 0.5, 2", u.Baseline.ComparedCostUSD, u.Baseline.SkippedTurns)
+	}
 }
 
 // TestUsage_baselineCountsRowsOnce pins that the figure prices the per-model rows, not the turn totals that count a
-// turn's main-loop tokens again in the next turn's rows.
+// turn's main-loop tokens again in the next turn's rows; the turn without rows is skipped, its cost not compared.
 func TestUsage_baselineCountsRowsOnce(t *testing.T) {
 	r := newRig(t)
 	parent := "s1"
@@ -364,11 +409,14 @@ func TestUsage_baselineCountsRowsOnce(t *testing.T) {
 		CostUSD: usd(1), InputTokens: 10, OutputTokens: 5, CacheReadTokens: 20, CacheWriteTokens: 7})
 	r.model(t, metering.TurnModel{SessionID: parent, Seq: 2, Turn: "t2", Provider: "claude",
 		Model: "claude-opus-5-5", InputTokens: 1000, OutputTokens: 200, CacheReadTokens: 3000,
-		CacheWriteTokens: 400})
+		CacheWriteTokens: 400, CostUSD: usd(4)})
 
 	u, _ := r.get(t, parent)
 	if u.Baseline == nil {
 		t.Fatalf("no baseline: %+v", u.Totals)
+	}
+	if u.Baseline.ComparedCostUSD != 4 || u.Baseline.SkippedTurns != 1 {
+		t.Errorf("compared %v, skipped %d; want 4, 1", u.Baseline.ComparedCostUSD, u.Baseline.SkippedTurns)
 	}
 	in, read, write, out := fableRates(t)
 	rows := (float64(1000)*in + float64(3000)*read + float64(400)*write + float64(200)*out) / 1e15
@@ -395,11 +443,10 @@ func TestUsage_baselineAbsent(t *testing.T) {
 		started, startedPriced bool
 		rows                   bool
 	}{
-		"standard session":      {"standard", true, true, true, true, true},
-		"own turn unpriced":     {"orchestrator", true, false, true, true, true},
-		"started turn unpriced": {"orchestrator", true, true, true, false, true},
-		"no turns":              {"orchestrator", false, false, false, false, false},
-		"no model rows":         {"orchestrator", true, true, false, false, false},
+		"standard session":   {"standard", true, true, true, true, true},
+		"no row with a cost": {"orchestrator", true, false, true, false, true},
+		"no turns":           {"orchestrator", false, false, false, false, false},
+		"no model rows":      {"orchestrator", true, true, true, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -447,7 +494,7 @@ func TestUsage_baselineScale(t *testing.T) {
 	r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude", Model: "claude-opus-5-5",
 		CostUSD: usd(1)})
 	r.model(t, metering.TurnModel{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude",
-		Model: "claude-opus-5-5", InputTokens: 1_000_000})
+		Model: "claude-opus-5-5", InputTokens: 1_000_000, CostUSD: usd(1)})
 
 	u, _ := r.get(t, parent)
 	if u.Baseline == nil {
