@@ -335,6 +335,46 @@ func TestPass_parallelCap(t *testing.T) {
 	}
 }
 
+// A session waiting for the owner holds no slot: the targets behind it start. Answered, it counts again; the
+// targets then working beyond Parallel go on, and nothing new starts until fewer than Parallel work.
+func TestPass_waitingHoldsNoSlot(t *testing.T) {
+	r := newWorkerRig(t)
+	r.svc.Parallel = 2
+	addSchedule(t, r.st, "sc1", "p1", "p2", "p3", "p4", "p5")
+	r.pass()
+	run := func() Run { return r.runs("sc1")[0] }
+	wait := func(project string, waiting bool) {
+		status := "working"
+		if waiting {
+			status = "question"
+		}
+		r.fs.set(*r.of(run(), project).SessionID, func(st *sessions.RunState) { st.Status, st.Waiting = status, waiting })
+	}
+	wait("p1", true)
+	wait("p2", true)
+	r.pass()
+	if got := r.statuses(run()); got != "p1:running p2:running p3:running p4:running p5:pending" {
+		t.Fatalf("two waiting: %s", got)
+	}
+	// Both are answered: four work, with two slots. Nothing is stopped and nothing starts.
+	wait("p1", false)
+	wait("p2", false)
+	r.pass()
+	if got := r.statuses(run()); got != "p1:running p2:running p3:running p4:running p5:pending" {
+		t.Fatalf("both answered: %s", got)
+	}
+	for i, p := range []string{"p1", "p2", "p3"} {
+		r.endQuiet(r.of(run(), p), "done")
+		r.pass()
+		if got := r.of(run(), "p5").Status; (got == StatusRunning) != (i == 2) {
+			t.Fatalf("after %d of four ended, p5 is %s", i+1, got)
+		}
+	}
+	if n := len(r.fs.starts); n != 5 {
+		t.Errorf("%d sessions started, want 5", n)
+	}
+}
+
 // What a target ends as: failed for a failed session, else what the agent reported, unreported for nothing said.
 // Changed, unreported and failed tell the owner; nothing does not, and its session is archived and marked seen.
 func TestPass_outcomes(t *testing.T) {
@@ -917,8 +957,8 @@ func TestRunNow_wakesTheLoop(t *testing.T) {
 	r.svc.GoSchedules(ctx)
 	// The loop's first pass is over once the due schedule's session runs: from here only a wake brings a pass.
 	waittest.For(t, "the first pass", func() bool {
-		n, err := r.st.CountRunning(t.Context())
-		return err == nil && n >= 1
+		list, err := r.st.RunningTargets(t.Context())
+		return err == nil && len(list) >= 1
 	})
 	run, err := r.svc.RunNow(t.Context(), "sc1")
 	if err != nil || !run.Run.Manual || len(run.Targets) != 1 {

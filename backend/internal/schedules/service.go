@@ -93,11 +93,11 @@ type Service struct {
 	Log  *slog.Logger
 	// Tick is how often RunSchedules looks (0: DefaultTick).
 	Tick time.Duration
-	// Parallel is how many targets may run at once, across all schedules (BACKEND_SCHEDULE_PARALLEL; 0:
-	// DefaultParallel).
+	// Parallel is how many targets may run at once, across all schedules, those whose session waits for the owner
+	// not counted (BACKEND_SCHEDULE_PARALLEL; 0: DefaultParallel).
 	Parallel int
-	// RunMax is how long a target may run, not waiting for the owner, before it counts as failed
-	// (BACKEND_SCHEDULE_RUN_MAX; 0: DefaultRunMax).
+	// RunMax is how long a target may run, counted from when its session last waited for the owner, before it
+	// counts as failed (BACKEND_SCHEDULE_RUN_MAX; 0: DefaultRunMax).
 	RunMax time.Duration
 
 	// working holds RunSchedules started by GoSchedules (WaitSchedules waits for it).

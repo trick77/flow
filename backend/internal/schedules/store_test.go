@@ -416,8 +416,8 @@ func TestTargetLifecycle(t *testing.T) {
 	if ok, err := s.FailTarget(t.Context(), run.Targets[0].ID, "x", t0); err != nil || ok {
 		t.Errorf("FailTarget of a running target = %v, %v", ok, err)
 	}
-	if n, err := s.CountRunning(t.Context()); err != nil || n != 1 {
-		t.Errorf("CountRunning = %d, %v", n, err)
+	if list, err := s.RunningTargets(t.Context()); err != nil || len(list) != 1 {
+		t.Errorf("RunningTargets = %+v, %v", list, err)
 	}
 	running, err := s.RunningTargets(t.Context())
 	if err != nil || len(running) != 1 || running[0].SessionID == nil || *running[0].SessionID != sid ||
@@ -468,8 +468,8 @@ func TestTargetLifecycle(t *testing.T) {
 	if err := s.Report(t.Context(), sid, OutcomeChanged, "late"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Report after the end: %v", err)
 	}
-	if n, _ := s.CountRunning(t.Context()); n != 0 {
-		t.Errorf("CountRunning after the end = %d", n)
+	if list, _ := s.RunningTargets(t.Context()); len(list) != 0 {
+		t.Errorf("RunningTargets after the end = %+v", list)
 	}
 }
 
