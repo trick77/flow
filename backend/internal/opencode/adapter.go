@@ -888,7 +888,7 @@ func (r *run) broke(err error) {
 	// (muteReport).
 	r.stopReportTimer()
 	if t := r.turn; t != nil && t.unannounced {
-		// A run started for held steers whose first delivery the break took: nothing was announced, so nothing ends.
+		// A run started for held steers whose telling frame (steerRun) the break took: nothing was announced, so nothing ends.
 		// It is what an execution started in a break is, which the reconnect asks after (checkIdle).
 		r.parentRuns = false
 		r.endTurnNow()
