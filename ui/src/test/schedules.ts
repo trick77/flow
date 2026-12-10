@@ -21,19 +21,30 @@ export const project = (id: string, name: string, repo?: string): Project => ({
   mergeGuard: true,
 });
 
+// target is a target with its times as the server sets them: started unless
+// it is pending, ended unless it is open. A test of one that failed before it
+// had a session takes startedAt off.
 export const target = (
   over: Partial<ScheduleRunTarget> = {},
-): ScheduleRunTarget => ({
-  id: "t1",
-  projectId: "pa",
-  projectName: "alpha",
-  sessionArchived: false,
-  status: "changed",
-  waiting: false,
-  summary: "",
-  error: "",
-  ...over,
-});
+): ScheduleRunTarget => {
+  const status = over.status ?? "changed";
+  return {
+    id: "t1",
+    projectId: "pa",
+    projectName: "alpha",
+    sessionArchived: false,
+    status,
+    waiting: false,
+    summary: "",
+    error: "",
+    startedAt: status === "pending" ? undefined : "2026-11-25T05:12:05Z",
+    finishedAt:
+      status === "pending" || status === "running"
+        ? undefined
+        : "2026-11-25T05:13:00Z",
+    ...over,
+  };
+};
 
 export const run = (
   id: string,

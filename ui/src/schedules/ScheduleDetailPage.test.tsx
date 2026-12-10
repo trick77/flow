@@ -148,7 +148,13 @@ describe("ScheduleDetailPage", () => {
         ),
         run(
           "r0",
-          [target({ status: "failed", error: "sandbox_unavailable" })],
+          [
+            target({
+              status: "failed",
+              error: "sandbox_unavailable",
+              startedAt: undefined,
+            }),
+          ],
           {
             slotAt: "2026-11-23T05:12:00Z",
           },
@@ -323,6 +329,43 @@ describe("ScheduleDetailPage", () => {
     expect(omega.querySelector(".nm")).toHaveTextContent(/^omega \(deleted\)$/);
     // A project that is still there keeps its plain name.
     expect(fold).toHaveTextContent("alpha, zeta (deleted)");
+  });
+
+  it("tells an ended target from a running one by its end, not its duration", async () => {
+    routeFetch({
+      [RUNS]: runsOf([
+        run(
+          "r1",
+          [
+            // Ended before its target was started: the API leaves a
+            // duration of 0 out.
+            target({ id: "ta", summary: "Opened a PR.", sessionId: "sa" }),
+            target({
+              id: "tb",
+              projectId: "pb",
+              projectName: "beta",
+              status: "running",
+              sessionId: "sb",
+            }),
+            target({
+              id: "tc",
+              projectId: "pc",
+              projectName: "gamma",
+              status: "pending",
+            }),
+          ],
+          { finishedAt: undefined },
+        ),
+      ]),
+    });
+    renderPage([schedule()]);
+    const g = await group("2026-11-25T05:12:00Z");
+    const [, ended, running, pending] = [
+      ...g.querySelectorAll<HTMLElement>(".sch-run"),
+    ];
+    expect(ended.querySelector(".num")).toHaveTextContent(/^0s$/);
+    expect(running.querySelector(".num")).toHaveTextContent(en.stillRunning);
+    expect(pending.querySelector(".num")).toHaveTextContent(en.stillRunning);
   });
 
   it("follows the live session of a running target", async () => {
