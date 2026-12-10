@@ -486,10 +486,21 @@ against targeted escapes.
   some avg10 of its own cgroup root, which equals the host's view of the container; memory is sampled, not judged:
   `memory.current` counts the page cache), and never within a settle
   time after the last heavy admission; FIFO, in memory. It never fails a call: at the longest wait (10 min), a busy
-  pool, an unknown caller (terminal, job) or flowd stopping all admit. Heavy is learnt, not listed: the CPU time of
-  the caller's unit from admission to release, per repository and normalized command (EWMA,
-  `/var/lib/flow/gate-heavy.json`); only a Claude session's own unit is measured, the shared opencode unit's CPU time
-  is every OpenCode session's, so OpenCode's runs teach nothing. A ticket held an hour is dropped unlearnt: a release that never comes (a
+  pool, an unknown caller (terminal, job) or flowd stopping all admit. A call is cut into its commands (`;`, `&&`,
+  `||`, `&`, newlines outside quotes and `$(…)`; a subshell's inside cut too, heredoc bodies dropped): agents append
+  their own steps to a check (`… && git add … && git commit -m "$(cat <<'EOF' …)" && git push`), so a whole line
+  repeats almost never (10.12.: none of the three overlapping checks was learnt, none held). It is heavy when one of
+  its commands is: learnt from the CPU time of the caller's unit from admission to release, per repository and
+  normalized command (EWMA, `/var/lib/flow/gate-heavy.json`), or, never measured, a whole-suite check on the list
+  (`make check`, `git push` with its hook, `go test …/...`, vitest and `npm test` without a path). A measurement
+  overrides the list from a heavy prior, so it takes two light runs (all cached, nothing to push) to turn a listed
+  check light. A chain teaches its one heavy command, or as a whole when it has none, nothing when several; a cheap
+  chain lowers at a quarter of the weight: the hook does not hear the exit status, a step failing before the check
+  ends the chain cheap. Comments and wrappers (`time`, `timeout`, `nice`, `env`) are ignored; a push that deletes or
+  dry-runs is no check. Pressure: one check alone reads 20-30 % some avg10, two at once 33-40 %; at 35 a
+  second check still runs beside the first, a third waits. Holds, admissions after a wait and learnt runs go to the
+  journal by program name, never the arguments. Only a Claude session's own unit is measured, the shared opencode
+  unit's CPU time is every OpenCode session's, so OpenCode's runs teach nothing (the list still holds them). A ticket held an hour is dropped unlearnt: a release that never comes (a
   stuck hook, a lost task end) must not count as a running heavy command for good. Identity: the caller's cgroup names a Claude session; in the shared opencode
   unit the request names it. `admit.cancel` from the session's own host ends the waits of the calls it made itself
   (an OpenCode interrupt does not reach the waiting hook), answered `canceled`: interrupted, the command does not
@@ -500,7 +511,7 @@ against targeted escapes.
   it; the host logs `gate.queued`/`gate.started`, the row reads "Waiting for free capacity (place n)", metering
   records the wait (`check_queue`). One path for both providers and subagents, nothing in the hooks: interim lines on
   the admit connection were rejected, they would need a second path for OpenCode, whose plugin can write no Flow
-  event. Thresholds are placeholders until the pressure sampler's data. Claude (`sidecar/src/admit.ts`, socket
+  event. Claude (`sidecar/src/admit.ts`, socket
   from the start spec's `admitSocket`): the Bash matcher has `timeout: 3600` and the hook gives up itself at 11 min,
   since Claude Code 2.1.337 aborts a hook without a matcher timeout at 600 s and then blocks the call; an interrupt,
   any error or a bad answer lets the call run at once, and it never changes the input. The answer says whether the
