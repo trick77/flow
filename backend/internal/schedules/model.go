@@ -68,8 +68,11 @@ type Target struct {
 	ReportedOutcome string
 	Summary         string
 	// Error is an error code, of a failed target.
-	Error      string
-	StartedAt  *time.Time
+	Error     string
+	StartedAt *time.Time
+	// WaitedAt is when the worker last saw the session wait for the owner, nil for one never seen waiting: how long
+	// the target may run counts from there.
+	WaitedAt   *time.Time
 	FinishedAt *time.Time
 	DurationMs *int64
 	CostUSD    *float64

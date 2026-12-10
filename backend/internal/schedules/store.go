@@ -109,16 +109,17 @@ func scanSchedule(sc interface{ Scan(...any) error }) (Schedule, error) {
 }
 
 const targetCols = `t.id, t.run_id, t.schedule_id, t.project_id, t.project_name, t.session_id, t.status,
-	t.reported_outcome, t.summary, t.error, t.started_at, t.finished_at, t.duration_ms, t.cost_usd, t.archive_pending,
-	t.archive_tries, t.acknowledged_at`
+	t.reported_outcome, t.summary, t.error, t.started_at, t.waited_at, t.finished_at, t.duration_ms, t.cost_usd,
+	t.archive_pending, t.archive_tries, t.acknowledged_at`
 
 func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 	var t Target
-	var project, session, started, finished, acked sql.NullString
+	var project, session, started, waited, finished, acked sql.NullString
 	var duration sql.NullInt64
 	var cost sql.NullFloat64
 	err := sc.Scan(&t.ID, &t.RunID, &t.ScheduleID, &project, &t.ProjectName, &session, &t.Status, &t.ReportedOutcome,
-		&t.Summary, &t.Error, &started, &finished, &duration, &cost, &t.ArchivePending, &t.ArchiveTries, &acked)
+		&t.Summary, &t.Error, &started, &waited, &finished, &duration, &cost, &t.ArchivePending, &t.ArchiveTries, &acked)
+	t.WaitedAt = store.ParseNull(waited)
 	if project.Valid {
 		t.ProjectID = &project.String
 	}
@@ -477,6 +478,13 @@ func (s SQL) TargetBySession(ctx context.Context, sessionID string) (Target, err
 func (s SQL) StartTarget(ctx context.Context, id, sessionID string, at time.Time) (bool, error) {
 	return changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'running', session_id = ?,
 		started_at = ? WHERE id = ? AND status = 'pending'`, sessionID, store.Format(at), id))
+}
+
+// TargetWaited records that a running target's session was seen waiting for the owner at at (waited_at).
+func (s SQL) TargetWaited(ctx context.Context, id string, at time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET waited_at = ? WHERE id = ? AND status = 'running'`,
+		store.Format(at), id)
+	return err
 }
 
 // FailTarget fails a pending target that got no session, with an error code; it reports whether it did.
