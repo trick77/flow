@@ -1742,6 +1742,33 @@ describe("Timeline scroll", () => {
     expect(el.scrollTop).toBe(1900);
   });
 
+  it("goes to the end on the owner's own send, wherever they read", () => {
+    const { container, rerender } = show(running(2), true);
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2000 };
+    layout(el, height);
+    const at = (n: number, pinAt: number) =>
+      rerender(
+        <Timeline sessionId="s1" folded={running(n)} working pinAt={pinAt} />,
+      );
+    at(3, 0);
+    expect(el.scrollTop).toBe(1500);
+    fireEvent.wheel(el, { deltaY: -120 });
+    scrollTo(el, 600);
+    height.scroll = 2400;
+    at(4, 0);
+    expect(el.scrollTop).toBe(600);
+    // The same count again is no send: the view stays.
+    at(4, 0);
+    expect(el.scrollTop).toBe(600);
+    // A send: to the end, and following from there.
+    at(4, 1);
+    expect(el.scrollTop).toBe(1900);
+    height.scroll = 2800;
+    at(5, 1);
+    expect(el.scrollTop).toBe(2300);
+  });
+
   it("pins the composer inside the scroller, a wheel up over it reads up", () => {
     const composer = <textarea aria-label="Message" />;
     const { container, rerender } = render(
@@ -1960,13 +1987,19 @@ describe("Timeline scroll", () => {
         ),
       );
     };
-    const view = (folded: Folded, readOnly = false, after?: ReactNode) => (
+    const view = (
+      folded: Folded,
+      readOnly = false,
+      after?: ReactNode,
+      pinAt?: number,
+    ) => (
       <Timeline
         sessionId="s1"
         folded={folded}
         working={false}
         readOnly={readOnly}
         after={after}
+        pinAt={pinAt}
       />
     );
 
@@ -2035,6 +2068,22 @@ describe("Timeline scroll", () => {
       rerender(view(revealed([q])));
       expect(el.scrollTop).toBe(560);
       rerender(view(revealed([])));
+      expect(el.scrollTop).toBe(1500);
+    });
+
+    it("keeps a held card on a send, follows at the end once it is answered", () => {
+      const q = question("q");
+      place({ "question:q": 600 });
+      const { container, rerender } = render(view(hidden([q])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q]), false, undefined, 0));
+      expect(el.scrollTop).toBe(560);
+      // A message sent while the card waits: the card keeps the view.
+      rerender(view(revealed([q]), false, undefined, 1));
+      expect(el.scrollTop).toBe(560);
+      rerender(view(revealed([]), false, undefined, 1));
       expect(el.scrollTop).toBe(1500);
     });
 

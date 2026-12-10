@@ -771,6 +771,31 @@ describe("Composer", () => {
     expect(container.querySelector(".comp-under")).toBeNull();
   });
 
+  it.each([
+    ["a message", undefined, en.composer.placeholder],
+    ["an answer", "q1", en.composer.answerPlaceholder],
+  ])("tells the parent of %s that leaves the box", async (_, q, label) => {
+    fetchMock.mockResolvedValue(reply(202, { messageId: "m", queued: false }));
+    const onSending = vi.fn();
+    render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        questionId={q}
+        onSending={onSending}
+      />,
+    );
+    const box = screen.getByLabelText(label);
+    // An empty box sends nothing.
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSending).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: "Go on" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSending).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+  });
+
   it("answers the waiting question instead of sending a message", async () => {
     fetchMock.mockResolvedValueOnce(
       reply(409, { code: "request_not_pending" }),

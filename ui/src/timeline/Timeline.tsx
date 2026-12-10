@@ -587,6 +587,7 @@ export function Timeline({
   readOnly = false,
   after,
   dock,
+  pinAt,
   ...ctx
 }: {
   sessionId: string;
@@ -609,6 +610,9 @@ export function Timeline({
   // The composer, pinned to the scroller's bottom: the scrollbar runs the
   // full height behind it.
   dock?: ReactNode;
+  // A change is the owner's own send: the view goes to the end and follows
+  // again, wherever they read, unless a waiting card holds it.
+  pinAt?: number;
 } & CardContext) {
   const { t } = useTranslation("timeline");
   const waitingRef = useRef<WaitingEntry | undefined>(undefined);
@@ -738,6 +742,15 @@ export function Timeline({
     shownBefore.current = shown;
     evaluateWaiting(reveal);
   }, [shown, evaluateWaiting]);
+  const pinBefore = useRef(pinAt);
+  useLayoutEffect(() => {
+    if (pinAt === pinBefore.current) return;
+    pinBefore.current = pinAt;
+    // A waiting card holding the view keeps it: the send may not answer it,
+    // and an answered card hands the view to the end by itself.
+    if (heldCard() !== undefined) return;
+    pin();
+  }, [pinAt, pin, heldCard]);
   // The running turn's latest group, when it is the last item: its line is
   // the working indicator, with the clock and the step or "Thinking…".
   // Anything below it (the agent's text, a card) hands that to the
