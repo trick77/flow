@@ -897,8 +897,8 @@ func (h *Host) apply(c event.Command, p any) error {
 			}
 		case p.Background && !h.stopped:
 			// The provider may run background work only it can stop: the adapter decides (Claude stops its
-			// background tasks, OpenCode ignores it). Nothing is logged and no status changes: what the provider
-			// stops reports itself.
+			// background tasks, OpenCode cancels the session's own jobs). Nothing is logged and no status changes:
+			// what the provider stops reports itself.
 			if c, err := event.NewCommand(cmd, h.cfg.Spec.Session.ID, event.CmdTurnInterrupt,
 				event.TurnInterrupt{Background: true}); err == nil {
 				h.send(c)

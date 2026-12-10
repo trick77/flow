@@ -739,9 +739,11 @@ ended; stopped while it waits for a report, it ends at once and that report is m
 stop cut off (`aborted`, or a shell call's `tool.execution` with the interrupt's message) ends `interrupted`, like the calls of a stopped turn; one that failed otherwise is an
 `error`. The background stop with no turn open stops the running
 children the same way before it cancels the jobs; it cancels this session's own jobs only, not a child's (its
-background shell), whose result would wake the stopped child and through it the parent's model. While a turn opened
-for a child is open, the host drops a background stop: a session's background shell cannot be stopped until that
-turn ended, and a plain stop ends the child and the turn, after which the background stop works (known, not fixed).
+background shell), whose result would wake the stopped child and through it the parent's model. The host drops the
+background stop while any turn is open, a turn opened for a child included, but the composer sends it only with no
+turn running: there the stop button sends a plain stop, which stops the children and ends the turn; the session's own
+background shell survives it, and a second press, with no turn open, stops it. A task's own stop (`taskId`) works in
+a turn opened for a child while the parent does not run.
 When the host goes away, the running children are interrupted on their own sessions, turn or not, and then the
 parent, again every 400 ms over a bound of 2 s: the run the server starts for a stopped child's result does not exist
 yet when the first interrupt arrives, and an `interrupted: true` may be the answer for the parent's own run. Only an
