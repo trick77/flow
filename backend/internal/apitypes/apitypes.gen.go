@@ -341,6 +341,30 @@ type ApiTokenCreated struct {
 	Secret string `json:"secret"`
 }
 
+// Idea is part of the contract.
+type Idea struct {
+	ID        string    `json:"id"`
+	ProjectID string    `json:"projectId"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"createdAt"`
+	// When it was marked done; absent: open.
+	DoneAt *time.Time `json:"doneAt,omitempty"`
+}
+
+// IdeaCreate is part of the contract.
+type IdeaCreate struct {
+	// 1 to 2000 characters after trimming.
+	Text string `json:"text"`
+}
+
+// IdeaUpdate is part of the contract.
+type IdeaUpdate struct {
+	// 1 to 2000 characters after trimming.
+	Text string `json:"text,omitempty"`
+	// true marks it done, false opens it again.
+	Done bool `json:"done,omitempty"`
+}
+
 // PushConfig is part of the contract.
 type PushConfig struct {
 	// The server sends push notifications; false without a configured seal key.

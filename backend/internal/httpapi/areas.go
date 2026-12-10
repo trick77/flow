@@ -134,6 +134,14 @@ type Tokens interface {
 	DeleteAPIToken(w http.ResponseWriter, r *http.Request)
 }
 
+// Ideas is the ideas area: the thoughts the owner keeps for a project.
+type Ideas interface {
+	ListProjectIdeas(w http.ResponseWriter, r *http.Request)
+	CreateProjectIdea(w http.ResponseWriter, r *http.Request)
+	UpdateIdea(w http.ResponseWriter, r *http.Request)
+	DeleteIdea(w http.ResponseWriter, r *http.Request)
+}
+
 // Notifications is the notifications area: push subscriptions of the owner's browsers and the tabs in front.
 type Notifications interface {
 	GetPush(w http.ResponseWriter, r *http.Request)
@@ -159,6 +167,7 @@ type Areas struct {
 	Harnesses     Harnesses
 	Logs          Logs
 	Tokens        Tokens
+	Ideas         Ideas
 	Notifications Notifications
 }
 
@@ -392,6 +401,18 @@ func (n NotImplemented) CreateAPIToken(w http.ResponseWriter, _ *http.Request) {
 
 // DeleteAPIToken answers not_implemented.
 func (n NotImplemented) DeleteAPIToken(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListProjectIdeas answers not_implemented.
+func (n NotImplemented) ListProjectIdeas(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// CreateProjectIdea answers not_implemented.
+func (n NotImplemented) CreateProjectIdea(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// UpdateIdea answers not_implemented.
+func (n NotImplemented) UpdateIdea(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// DeleteIdea answers not_implemented.
+func (n NotImplemented) DeleteIdea(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // GetPush answers not_implemented.
 func (n NotImplemented) GetPush(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

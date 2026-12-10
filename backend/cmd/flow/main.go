@@ -38,6 +38,7 @@ import (
 	"github.com/trick77/flow/internal/harnesses"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/ideas"
 	"github.com/trick77/flow/internal/logstore"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/notify"
@@ -155,6 +156,7 @@ func serve(logs *logstore.Store) (err error) {
 		tokenSvc := &apitokens.Service{Store: apitokens.SQL{DB: db}, Log: areaLog("auth")}
 		tokens = tokenSvc
 		opts.Areas.Tokens = &apitokens.API{Service: tokenSvc}
+		opts.Areas.Ideas = &ideas.API{Service: &ideas.Service{Store: ideas.SQL{DB: db}}}
 		// Before db.Close (defers run last first): the final flush still has the database.
 		logs.Attach(base, db)
 		defer logs.Close()

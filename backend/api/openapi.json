@@ -22,6 +22,7 @@
     { "name": "harnesses", "description": "The agent CLIs the sandbox image carries: pinned and upstream versions." },
     { "name": "logs", "description": "The server's own log: stored records and the raw stderr lines." },
     { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
+    { "name": "ideas", "description": "Thoughts the owner keeps for a project, never sent to an agent." },
     { "name": "notifications", "description": "Push notifications to the owner's browsers." },
     { "name": "meta", "description": "The running build." }
   ],
@@ -605,6 +606,34 @@
         "responses": { "204": { "description": "Deleted." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/projects/{projectId}/ideas": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
+      "get": {
+        "tags": ["ideas"], "operationId": "listProjectIdeas", "x-flow-area": "ideas",
+        "summary": "A project's ideas", "description": "Every idea kept for the project, open and done, newest first.",
+        "responses": { "200": { "description": "The ideas.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Idea" } } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "post": {
+        "tags": ["ideas"], "operationId": "createProjectIdea", "x-flow-area": "ideas",
+        "summary": "Keep an idea", "description": "Stores a thought for the project; no agent sees it. invalid_request (field text) for a text empty after trimming or over 2000 characters.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IdeaCreate" } } } },
+        "responses": { "201": { "description": "Kept.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Idea" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/ideas/{ideaId}": {
+      "parameters": [{ "$ref": "#/components/parameters/IdeaID" }],
+      "patch": {
+        "tags": ["ideas"], "operationId": "updateIdea", "x-flow-area": "ideas",
+        "summary": "Change an idea", "description": "Sets the fields sent; an absent one stays. done true marks it done now (one already done keeps its time), false opens it again. invalid_request (field text) as for createProjectIdea.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IdeaUpdate" } } } },
+        "responses": { "200": { "description": "The idea.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Idea" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "delete": {
+        "tags": ["ideas"], "operationId": "deleteIdea", "x-flow-area": "ideas",
+        "summary": "Delete an idea", "description": "Deletes it, open or done.",
+        "responses": { "204": { "description": "Deleted." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/push": {
       "get": {
         "tags": ["notifications"], "operationId": "getPush", "x-flow-area": "notifications",
@@ -659,6 +688,7 @@
       "TerminalID": { "name": "terminalId", "in": "path", "required": true, "description": "Terminal id.", "schema": { "type": "string" } },
       "KeyID": { "name": "keyId", "in": "path", "required": true, "description": "API key id.", "schema": { "type": "string" } },
       "TokenID": { "name": "tokenId", "in": "path", "required": true, "description": "API token id.", "schema": { "type": "string" } },
+      "IdeaID": { "name": "ideaId", "in": "path", "required": true, "description": "Idea id.", "schema": { "type": "string" } },
       "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox; 0 is the files of the session's directory.", "schema": { "type": "integer" } }
     },
     "responses": {
@@ -869,6 +899,29 @@
         "properties": {
           "token": { "$ref": "#/components/schemas/ApiToken" },
           "secret": { "type": "string", "description": "The token itself, flow_ and 52 characters; shown in this answer only." }
+        }
+      },
+      "Idea": {
+        "type": "object", "required": ["id", "projectId", "text", "createdAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "projectId": { "type": "string" },
+          "text": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "doneAt": { "type": "string", "format": "date-time", "description": "When it was marked done; absent: open." }
+        }
+      },
+      "IdeaCreate": {
+        "type": "object", "required": ["text"],
+        "properties": {
+          "text": { "type": "string", "description": "1 to 2000 characters after trimming." }
+        }
+      },
+      "IdeaUpdate": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string", "description": "1 to 2000 characters after trimming." },
+          "done": { "type": "boolean", "description": "true marks it done, false opens it again." }
         }
       },
       "PushConfig": {

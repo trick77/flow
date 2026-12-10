@@ -2,7 +2,7 @@
 
 # Database schema
 
-29 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+30 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -522,6 +522,28 @@ Go types:
 | `session_ids` | TEXT | no | `'[]'` |  |
 | `attempt` | INTEGER | no | `0` |  |
 | `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+## project_ideas
+
+Go types:
+
+- `ideas.Idea` (internal/ideas): Idea is a thought the owner kept for a project instead of sending it to an agent.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | yes |  | 1 |
+| `project_id` | TEXT | no |  |  |
+| `text` | TEXT | no |  |  |
+| `created_at` | TEXT | no |  |  |
+| `done_at` | TEXT | yes |  |  |
+
+Foreign keys:
+
+- `project_id` → `projects` (`id`), on delete CASCADE
+
+Indexes:
+
+- `project_ideas_project` (`project_id`, `created_at`)
 
 ## project_repos
 
@@ -1113,6 +1135,13 @@ erDiagram
         INTEGER attempt
         TEXT created_at
     }
+    project_ideas {
+        TEXT id PK
+        TEXT project_id FK
+        TEXT text
+        TEXT created_at
+        TEXT done_at
+    }
     project_repos {
         TEXT id PK
         TEXT project_id FK
@@ -1258,6 +1287,7 @@ erDiagram
         TEXT review_role
         TEXT recap_pending_at
     }
+    project_ideas }o--|| projects : "project_id"
     project_repos }o--|| projects : "project_id"
     session_pending_settings }o--|| sessions : "session_id"
     session_recap_entries }o--|| sessions : "session_id"
