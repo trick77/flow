@@ -295,6 +295,7 @@ export function Picker<T extends string>({
   placement = "up",
   note,
   disabled = false,
+  waiting = false,
   title,
   search,
   sections,
@@ -307,6 +308,9 @@ export function Picker<T extends string>({
   note?: string;
   // The button cannot open the menu; title says why.
   disabled?: boolean;
+  // A change is under way: the menu does not open, but the button looks as
+  // always and keeps the focus (a quick change would flash a dimmed one).
+  waiting?: boolean;
   title?: string;
   value: T | undefined;
   options: readonly PickerOption<T>[];
@@ -429,12 +433,13 @@ export function Picker<T extends string>({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         disabled={disabled}
+        aria-disabled={waiting || undefined}
         title={title}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => !waiting && setOpen((o) => !o)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
-            setOpen(true);
+            if (!waiting) setOpen(true);
           }
         }}
       >

@@ -282,6 +282,27 @@ describe("Picker", () => {
     expect(screen.getByText("Capped")).toBeInTheDocument();
   });
 
+  it("does not open while waiting, but keeps the focus", () => {
+    render(
+      <Picker
+        label="Mode"
+        value="a"
+        options={[{ value: "a", label: "A" }]}
+        onChange={vi.fn()}
+        waiting
+      >
+        A
+      </Picker>,
+    );
+    const b = screen.getByRole("button", { name: "Mode" });
+    b.focus();
+    expect(b).toHaveAttribute("aria-disabled", "true");
+    expect(b).toHaveFocus();
+    fireEvent.click(b);
+    fireEvent.keyDown(b, { key: "ArrowDown" });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   function sectioned(onChange = vi.fn(), onSize = vi.fn()) {
     render(
       <Picker
