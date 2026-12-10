@@ -497,7 +497,7 @@ func (s SQL) Report(ctx context.Context, sessionID, outcome, summary string) err
 	return err
 }
 
-// Final is how a running target ended.
+// Final is how an open target ended.
 type Final struct {
 	// Status is StatusChanged, StatusNothing, StatusUnreported or StatusFailed.
 	Status string
@@ -507,10 +507,15 @@ type Final struct {
 	DurationMs int64
 	// CostUSD is nil when no cost is known.
 	CostUSD *float64
+	// SessionID is the session of a target that ends while still pending: its session ended before StartTarget wrote
+	// it. "" for a running one, which has its own.
+	SessionID string
 }
 
-// Finalize ends a running target, once: it reports whether it did, false for a target that already ended. A nothing
-// target's session is then to be archived (NothingToArchive).
+// Finalize ends an open target, once: it reports whether it did, false for a target that already ended. A nothing
+// target's session is then to be archived (NothingToArchive). A pending target is one whose session (SessionID)
+// ended before StartTarget made it running: it gets that session, and At as its start, so it reads as a target that
+// had a session.
 func (s SQL) Finalize(ctx context.Context, id string, f Final) (bool, error) {
 	switch f.Status {
 	case StatusChanged, StatusNothing, StatusUnreported, StatusFailed:
@@ -521,9 +526,16 @@ func (s SQL) Finalize(ctx context.Context, id string, f Final) (bool, error) {
 	if f.CostUSD != nil {
 		cost = sql.NullFloat64{Float64: *f.CostUSD, Valid: true}
 	}
+	if f.SessionID == "" {
+		return changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
+			duration_ms = ?, cost_usd = ?, archive_pending = ? WHERE id = ? AND status = 'running'`,
+			f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, id))
+	}
 	return changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
-		duration_ms = ?, cost_usd = ?, archive_pending = ? WHERE id = ? AND status = 'running'`,
-		f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, id))
+		duration_ms = ?, cost_usd = ?, archive_pending = ?, session_id = coalesce(session_id, ?),
+		started_at = coalesce(started_at, ?) WHERE id = ? AND status IN ('pending', 'running')`,
+		f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, f.SessionID,
+		store.Format(f.At), id))
 }
 
 // NothingToArchive lists the nothing targets whose session is still to be archived. One leaves the list by

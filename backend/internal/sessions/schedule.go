@@ -78,6 +78,9 @@ type RunState struct {
 	Children, Reports int
 	Archived          bool
 	LastActivityAt    time.Time
+	// ScheduleTargetID is the run target the session was started for, on its row from its creation; nil for a
+	// session no schedule started.
+	ScheduleTargetID *string
 }
 
 // RunState reads a session for a schedule's worker; ErrNotFound for none.
@@ -89,7 +92,7 @@ func (s *Service) RunState(ctx context.Context, id string) (RunState, error) {
 	st := RunState{Status: se.Status, StatusAt: se.StatusAt, Waiting: waitsForOwner(se.Status),
 		TurnOpen: se.TurnStartedAt != nil, BackgroundTasks: se.BackgroundTasks,
 		Scheduled: se.ArchivedAt == nil && s.isScheduled(id), Archived: se.ArchivedAt != nil,
-		LastActivityAt: se.LastActivityAt}
+		LastActivityAt: se.LastActivityAt, ScheduleTargetID: se.ScheduleTargetID}
 	if st.Archived {
 		return st, nil // its run is over whatever it started
 	}

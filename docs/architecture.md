@@ -1696,7 +1696,11 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
   finds in no session, so the schedule counts them (`unacknowledged`) until its page was opened.
 - *End.* One `UPDATE … WHERE status = 'running'` ends a target, so its two triggers together end it once and only
   the one that wrote tells the owner. The fast one is the session's own done or failed note (`attachNotes` asks
-  `SessionEnded` first), which also carries the turn's error code. The other is the reconcile of every pass, from the
+  `SessionEnded` first), which also carries the turn's error code. It finds the target by the session's row
+  (`schedule_target_id`, there from the creation), not by the target's `session_id`, which is written only once the
+  create has answered: a first turn that fails before that finds its target still `pending`, and ends it there with
+  the session and the turn's code (the start then finds it ended), so that end too is told once, by the schedule.
+  The other is the reconcile of every pass, from the
   session's row as mirrored: it covers what the note never tells (a turn cut off by a sandbox stop, a `done` older
   than 2 minutes, everything that ended while Flow was down). Both use one rule for "over": `failed` at once; `done`
   only with no turn open, no background task, no timer of the agent's own pending, no unfinished session of those it
