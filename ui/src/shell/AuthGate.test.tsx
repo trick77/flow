@@ -9,17 +9,22 @@ import {
 } from "@testing-library/react";
 
 import { App } from "../App";
-import { getProfile, logout } from "../api";
+import { getAuthSession, getProfile, logout } from "../api";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { installPush } from "../test/fakePush";
 import { AccountContext, AuthGate, SignIn } from "./AuthGate";
 import { UserMenu } from "./UserMenu";
 
-// The real logout, watched: a test can wait for its answer to be handled.
+// The real logout and session check, watched: a test can wait for their
+// answers to be handled.
 vi.mock("../api", async (importOriginal) => {
   const api = await importOriginal<typeof import("../api")>();
-  return { ...api, logout: vi.fn(api.logout) };
+  return {
+    ...api,
+    getAuthSession: vi.fn(api.getAuthSession),
+    logout: vi.fn(api.logout),
+  };
 });
 
 const en = resources.en;
@@ -32,6 +37,27 @@ async function signOutHandled() {
   expect(results).toHaveLength(1);
   await act(async () => {
     await (results[0].value as Promise<void>).catch(() => {});
+  });
+}
+
+// giveUp has the browser give up on the live events stream and waits until
+// the gate handled the session check that follows (the gate subscribed to it
+// first, so its handler has run). A stream given up on is closed and
+// recreated after a second's backoff: wait for that one, so a browser could
+// send the failure, never fail the closed one.
+async function giveUp() {
+  let live!: FakeEventSource;
+  await waitFor(() => {
+    const streams = FakeEventSource.forUrl("/api/events");
+    live = streams[streams.length - 1];
+    expect(live.closed).toBe(false);
+  });
+  const checks = vi.mocked(getAuthSession).mock.results;
+  const before = checks.length;
+  act(() => live.fail(true));
+  expect(checks).toHaveLength(before + 1);
+  await act(async () => {
+    await (checks[before].value as Promise<unknown>).catch(() => {});
   });
 }
 
@@ -92,6 +118,7 @@ async function expectSignIn() {
 describe("AuthGate", () => {
   beforeEach(() => {
     FakeEventSource.reset();
+    vi.mocked(getAuthSession).mockClear();
     vi.mocked(logout).mockClear();
   });
 
@@ -149,17 +176,17 @@ describe("AuthGate", () => {
     serve({ "GET /api/auth/session": () => session, ...lists });
     renderApp();
     expect(await screen.findByText(en.shell.empty)).toBeInTheDocument();
-    const events = FakeEventSource.forUrl("/api/events")[0];
 
     // Gave up while the session still holds, or the check failing: stays.
-    await act(async () => events.fail(true));
+    await giveUp();
+    expect(screen.getByText(en.shell.empty)).toBeInTheDocument();
     session = { status: 500, body: { code: "internal" } };
-    await act(async () => events.fail(true));
+    await giveUp();
     expect(screen.getByText(en.shell.empty)).toBeInTheDocument();
 
     // The session expired: the stream's 401 is only "closed", the check says.
     session = { body: { signedIn: false, mode: "oidc" } };
-    await act(async () => events.fail(true));
+    await giveUp();
     await expectSignIn();
   });
 
@@ -383,9 +410,7 @@ describe("AuthGate", () => {
       renderApp();
       expect(await screen.findByText(en.shell.empty)).toBeInTheDocument();
       session = { body: { signedIn: false, mode: "oidc" } };
-      await act(async () =>
-        FakeEventSource.forUrl("/api/events")[0].fail(true),
-      );
+      await giveUp();
       await expectSignIn();
       expect(push.log).toEqual([]);
     });
