@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/trick77/flow/internal/adapterkit"
@@ -148,7 +149,7 @@ func (r *run) ownSteerTurn(h *heldSteer) {
 
 // steerRunStarted opens the turn of a run the server started while steers are held and no turn is open, without
 // announcing it: whose it is shows at its first delivery (steerRun). The subagents' sums carried while no turn was
-// open go in only then: a run that turns out empty is dropped with whatever it holds.
+// open, and those counted meanwhile (countChild), go in only then: a run that turns out empty leaves them carried.
 func (r *run) steerRunStarted() {
 	r.turn = r.newTurn(&turn{provider: true, live: true, unannounced: true})
 	r.cover = nil
@@ -157,29 +158,53 @@ func (r *run) steerRunStarted() {
 	r.stopDelivery()
 }
 
-// steerRun settles an unannounced run at its first frame (steerRunStarted). The delivery of a held steer makes it that
-// message's turn; an end before any delivery is the empty execution a prompt of an id the server knew already
-// resumes (measured, 2.5.1), which is nobody's turn and is dropped; anything else makes it a run of the server's own,
-// announced as always, in which a held steer delivered later is read. True when the frame was consumed.
+// steerRun settles an unannounced run at the first frame that tells whose it is (steerRunStarted). The delivery of a
+// held steer makes it that message's turn; an end before any delivery is the empty execution a prompt of an id the
+// server knew already resumes (measured, 2.5.1), which is nobody's turn and is dropped; the delivery of any other item
+// or the model's output makes it a run of the server's own, announced as always, in which a held steer delivered later
+// is read. A request of the session's or a subagent's announces it too: the host denies one outside a turn. Every other
+// frame passes with the run left unannounced: other sessions' (the stream is the server's), a subagent's, the owner's
+// commands and their result items (never a run's trigger), and the inbox's enqueued and cancelled frames, none of which
+// says whose the run is. True when the frame was consumed.
 func (r *run) steerRun(env Envelope) bool {
-	if env.SessionID == r.sid {
-		if env.Type == "session.inbox.delivered" {
-			if h := r.heldBy(inboxID(env.Data)); h != nil {
-				r.ownSteerTurn(h)
-				return true
-			}
-		}
-		if endsTurn(env.Type) {
-			r.parentRuns = false
-			r.endTurnNow()
-			r.armSteerWait()
-			r.coverRunning()
+	switch {
+	case env.Type == "permission.asked" && r.own(env.SessionID),
+		env.Type == "form.created" && r.own(formSession(env)):
+	case env.SessionID != r.sid:
+		return false
+	case env.Type == "session.inbox.delivered":
+		id := inboxID(env.Data)
+		if h := r.heldBy(id); h != nil {
+			r.ownSteerTurn(h)
 			return true
 		}
+		if r.shellItems[id] || r.muted[id] {
+			// A muted item went in with the steers the run may carry (frame): a steer's delivery that follows still
+			// makes the run that message's turn.
+			return false
+		}
+	case endsTurn(env.Type):
+		r.parentRuns = false
+		r.endTurnNow()
+		r.armSteerWait()
+		r.coverRunning()
+		return true
+	case !modelFrame(env.Type):
+		return false
 	}
 	r.turn.unannounced = false
 	r.takeCarry()
 	r.announce()
+	return false
+}
+
+// modelFrame reports whether a frame is the model's output: a step, its text, reasoning or a tool call.
+func modelFrame(typ string) bool {
+	for _, p := range []string{"session.step.", "session.text.", "session.reasoning.", "session.tool."} {
+		if strings.HasPrefix(typ, p) {
+			return true
+		}
+	}
 	return false
 }
 
