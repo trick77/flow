@@ -340,17 +340,20 @@ npm_config_cache="$DL/npm" npm install -g --no-fund --no-audit --loglevel=error 
 install -d -m 0755 "$BROWSERS"
 # Cached browsers carry Playwright's INSTALLATION_COMPLETE markers: install then skips their download and only adds
 # the system dependencies. A set enters the cache under a temporary name and is renamed when whole, so a build that
-# dies mid-copy never leaves a marked, broken set behind.
-PW_CACHE="$CACHE/playwright/$PLAYWRIGHT_VERSION-$ARCH"
+# dies mid-copy never leaves a marked, broken set behind. Keyed by the browser list too: a set is written once.
+PW_BROWSERS="chromium webkit"
+PW_SET="$PLAYWRIGHT_VERSION-$ARCH-$(printf '%s' "$PW_BROWSERS" | tr ' ' '-')"
+PW_CACHE="$CACHE/playwright/$PW_SET"
 if [ "$CACHED" = 1 ] && [ -d "$PW_CACHE" ]; then
 	cp -a "$PW_CACHE/." "$BROWSERS/"
 fi
-PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" playwright install --with-deps chromium webkit >"$DL/playwright.log" 2>&1 || {
+# shellcheck disable=SC2086 # the browser list is meant to split
+PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" playwright install --with-deps $PW_BROWSERS >"$DL/playwright.log" 2>&1 || {
 	tail -n 40 "$DL/playwright.log" >&2
 	exit 1
 }
 if [ "$CACHED" = 1 ] && [ ! -d "$PW_CACHE" ]; then
-	tmp="$CACHE/playwright/.tmp-$PLAYWRIGHT_VERSION-$ARCH"
+	tmp="$CACHE/playwright/.tmp-$PW_SET"
 	cp -a "$BROWSERS/." "$tmp/"
 	# Playwright's per-install bookkeeping, not part of a browser set.
 	rm -rf "$tmp/.links"
@@ -452,9 +455,13 @@ HOME=/tmp sh "$SHARE/check.sh" --versions || {
 # this point keeps its extras until the next one that passes.
 if [ "$CACHED" = 1 ]; then
 	step "download cache: keep only this build's files"
-	# .debs no index offers any more (superseded by a point release or a Docker update); needs the lists.
-	apt-get autoclean -qq >/dev/null
 	rm -f /etc/apt/apt.conf.d/02-flow-cache
+	# Only the .debs of the installed versions: autoclean keeps whatever an index still offers, and Docker's lists
+	# every old release. apt names them <package>_<version>_<arch>.deb, an epoch's colon as %3a (measured).
+	dpkg-query -W -f='${Package}_${Version}_${Architecture}.deb\n' | sed 's/:/%3a/g' >"$DL/debs"
+	find "$CACHE/apt" -maxdepth 1 -type f -name '*.deb' | while IFS= read -r f; do
+		grep -qxF "${f##*/}" "$DL/debs" || rm -f "$f"
+	done
 	find "$CACHE/dl" -type f | while IFS= read -r f; do
 		grep -qxF "${f##*/}" "$CACHE/.used" || rm -f "$f"
 	done

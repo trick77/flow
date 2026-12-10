@@ -55,7 +55,7 @@ versions() {
 	want claude "$CLAUDE_VERSION" /usr/local/bin/claude --version
 	want opencode "$OPENCODE_VERSION" opencode --version
 	# The unpinned ones (versions.sh): they start; shellcheck at least its minimum.
-	runs gh sh -c 'gh --version | head -n 1'
+	runs gh first gh --version
 	runs uv uv --version
 	runs uvx uvx --version
 	runs yq yq --version
@@ -79,6 +79,15 @@ is() {
 	if "$@"; then ok "$name" "$good"; else bad "$name" "$fail"; fi
 }
 writable_dir() { [ -d "$1" ] && [ -w "$1" ]; }
+# first COMMAND...: the command's first output line (stderr too), and its exit status: a pipe into head would
+# report head's, and a missing tool would pass.
+first() {
+	out="$("$@" 2>&1)" || {
+		printf '%s\n' "$out"
+		return 1
+	}
+	printf '%s\n' "$out" | head -n 1
+}
 # at_least HAVE MIN: version HAVE sorts at or above MIN.
 at_least() { [ -n "$1" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$2" ]; }
 # runs NAME COMMAND...: the command must exit 0; its last line is shown.
@@ -172,7 +181,7 @@ runs curl curl --version
 runs jq jq --version
 runs python3 python3 --version
 runs ripgrep rg --version
-runs unzip sh -c 'unzip -v | head -n 1'
+runs unzip first unzip -v
 runs ssh ssh -V
 runs psql psql --version
 runs sqlite3 sqlite3 --version
@@ -181,23 +190,23 @@ runs ffmpeg ffmpeg -version
 runs imagemagick magick -version
 runs rsvg-convert rsvg-convert --version
 # poppler prints its version on stderr, three lines; the first holds it.
-runs pdftoppm sh -c 'pdftoppm -v 2>&1 | head -n 1'
-runs pdftotext sh -c 'pdftotext -v 2>&1 | head -n 1'
-runs pandoc sh -c 'pandoc --version | head -n 1'
+runs pdftoppm first pdftoppm -v
+runs pdftotext first pdftotext -v
+runs pandoc first pandoc --version
 runs python-venv sh -c "python3 -m venv '$WORK/venv' && '$WORK/venv/bin/pip' --version"
-runs g++ sh -c 'g++ --version | head -n 1'
+runs g++ first g++ --version
 runs pkgconf pkgconf --version
 runs git-lfs git lfs version
 runs git-lfs-filters git config --system --get filter.lfs.process
-runs wget sh -c 'wget --version | head -n 1'
-runs rsync sh -c 'rsync --version | head -n 1'
-runs patch sh -c 'patch --version | head -n 1'
+runs wget first wget --version
+runs rsync first rsync --version
+runs patch first patch --version
 runs tree tree --version
 runs dig dig -v
-runs nc sh -c 'nc -h 2>&1 | head -n 1'
+runs nc first nc -h
 runs lsof lsof -v
-runs strace sh -c 'strace -V | head -n 1'
-runs gpg sh -c 'gpg --version | head -n 1'
+runs strace first strace -V
+runs gpg first gpg --version
 
 # Docker (the agent's rootless daemon): pull, run, and the container reaches the internet (DNS and HTTPS) through
 # the sandbox's NAT.

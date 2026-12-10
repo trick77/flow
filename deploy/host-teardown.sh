@@ -163,6 +163,13 @@ if recorded "dropin $DROPIN"; then
 fi
 
 if [ "$has_incus" = 1 ]; then
+	# sandbox-image.sh's download cache (default project), on whichever pool it was built: Flow's alone, also on a
+	# pool the setup did not make, and Incus refuses to delete a pool that holds it.
+	for pl in $pools; do
+		if incus storage volume show "$pl" flow-image-cache </dev/null >/dev/null 2>&1; then
+			run incus storage volume delete "$pl" flow-image-cache </dev/null
+		fi
+	done
 	if recorded "trust flow-backend"; then
 		fp="$(trusted_fp)"
 		if [ -n "$fp" ]; then
@@ -203,10 +210,6 @@ if [ "$has_incus" = 1 ]; then
 	# Every pool a setup made (BACKEND_INCUS_POOL may have changed between runs).
 	sed -n 's/^pool //p' "$MANIFEST" | while IFS= read -r pool; do
 		if incus storage show "$pool" </dev/null >/dev/null 2>&1; then
-			# sandbox-image.sh's download cache (default project): Incus refuses to delete a pool that holds it.
-			if incus storage volume show "$pool" flow-image-cache </dev/null >/dev/null 2>&1; then
-				run incus storage volume delete "$pool" flow-image-cache </dev/null
-			fi
 			run incus storage delete "$pool" </dev/null
 		fi
 	done

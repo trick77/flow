@@ -112,8 +112,9 @@ done
 incus exec "$BUILDER" -- sh "$SHARE/provision.sh" </dev/null
 incus exec "$BUILDER" -- rm -f "$SHARE/provision.sh" </dev/null
 # The unpinned tools' versions this build resolved (the inventory's second column), for the image's description.
-unpinned="$(incus file pull "$BUILDER$SHARE/inventory" - </dev/null |
-	awk -F '\t' '$1 == "gh" || $1 == "shellcheck" || $1 == "uv" || $1 == "yq" { printf "%s%s %s", sep, $1, $2; sep = ", " }')"
+inventory="$(incus file pull "$BUILDER$SHARE/inventory" - </dev/null)"
+unpinned="$(printf '%s\n' "$inventory" |
+	awk -F '\t' '$1 == "gh" || $1 == "shellcheck" || $1 == "uv" || $1 == "yq" { printf ", %s %s", $1, $2 }')"
 
 log "publishing as $ALIAS"
 incus stop "$BUILDER" </dev/null
@@ -143,7 +144,7 @@ done
 image_fp() { incus image info "$1" </dev/null 2>/dev/null | awk '/^Fingerprint:/ { print $2 }'; }
 old_fp="$(image_fp "$ALIAS")"
 incus publish -q "$BUILDER" --alias "$ALIAS" --reuse \
-	description="Flow sandbox base ($(date -u +%Y-%m-%d), Go $GO_VERSION, Node $NODE_VERSION, Claude Code $CLAUDE_VERSION, OpenCode $OPENCODE_VERSION, $unpinned)" \
+	description="Flow sandbox base ($(date -u +%Y-%m-%d), Go $GO_VERSION, Node $NODE_VERSION, Claude Code $CLAUDE_VERSION, OpenCode $OPENCODE_VERSION$unpinned)" \
 	</dev/null
 new_fp="$(image_fp "$ALIAS")"
 if [ -n "$old_fp" ] && [ "$old_fp" != "$new_fp" ] && [ -n "$(image_fp "$old_fp")" ]; then
