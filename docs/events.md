@@ -485,9 +485,11 @@ ordinary ones too: a `queue` prompt is not promoted together with the steer item
 results), so the model would answer those in a step of its own first. The same three drafts:
 `session.inbox.delivered` of a held id in a turn → `message.user`; with none open, the run the server starts for it
 (`execution.started`, then its delivery) → `turn.started {messageId}`, its end unmarked; `session.inbox.cancelled` →
-`message.queued`. A run that starts while steers are held is announced only at its first delivery: another item
-makes it the server's (a held steer delivered later is read in it), an end before any delivery is the empty execution
-a re-post of a delivered id resumes (no model call) and is dropped. A take-back is `DELETE
+`message.queued`. A run that starts while steers are held is announced only once a frame of the session says whose
+it is: the delivery of another item or the model's output makes it the server's (a held steer delivered later is read
+in it), a request announces it too, an end before any delivery is the empty execution a re-post of a delivered id
+resumes (no model call) and is dropped. Other sessions' and subagents' frames, the owner's commands and their result
+items, a muted result's delivery and the inbox's enqueued and cancelled frames leave it unannounced. A take-back is `DELETE
 /api/session/{id}/inbox/{inboxID}`: 204 for a pending item (with `cancelled`) and a delivered one (no frame), so only
 the frame decides; never `message.queued` without it. A stop takes each held message back before its interrupt (an
 interrupt leaves a pending steer in the inbox, for the next post to deliver); `message.remove` (also what send now
@@ -873,7 +875,9 @@ cancelled. The server answers each cancel with a synthetic item (`state: cancell
 would call the model: the adapter interrupts that run at once and announces nothing, also when it finds it only
 after a stream break; an interrupt that fails or answers `interrupted: false` leaves the next post to stop the
 session first. A run the server starts for another reason while such an item is outstanding is stopped with
-it. The result stays in the agent's history and goes in with the next run.
+it. The result stays in the agent's history and goes in with the next run. Not stopped: a run that starts while a
+steered message is held, or whose record holds one: the server delivers every pending item into it, a delivered item
+can neither be taken back nor re-posted to run again, and a stop would leave the message unanswered.
 
 Measured against opencode serve 2.4.2 on Linux: a background result that arrives while a run is going is taken into
 that run; an interrupt leaves an undelivered inbox item queued, delivered with the next run; the stream carries no

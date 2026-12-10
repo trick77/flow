@@ -1020,7 +1020,7 @@ func (r *run) coverCatchUp() {
 			msgs = nil
 		}
 		take := found && len(msgs) > 0 && msgs[0].Type == "synthetic" && msgs[0].ID != r.stale
-		if take && r.mutedTrigger(msgs[0]) {
+		if take && r.mutedTrigger(msgs[0]) && !r.steerIn(msgs) {
 			r.muteRun()
 			return
 		}
@@ -1383,7 +1383,8 @@ func (r *run) jobEndsSinceLastTurn() {
 // cannot tell the trigger of, or a prompt of Flow's), or that item is the anchor of a turn that already ended while its
 // execution ran on (stale): the caller then stops the session before the next post. A run
 // whose trigger is the result of a job a background stop cancelled, or of a subagent a stop interrupted, is not
-// announced: it is stopped at once (mutedTrigger, muteRun), and true says it was settled.
+// announced: it is stopped at once (mutedTrigger, muteRun), and true says it was settled; unless it took in a held
+// steer, which a stop would leave unanswered (frame): it is announced, and the steer is read in it.
 func (r *run) resumeProviderRun() bool {
 	msgs, found, err := r.a.cfg.Client.MessagesSinceIdle(r.ctx, r.sid)
 	if err != nil {
@@ -1405,7 +1406,7 @@ func (r *run) resumeProviderRun() bool {
 		// twice. The caller stops it before the next post instead.
 		return false
 	}
-	if r.mutedTrigger(msgs[0]) {
+	if r.mutedTrigger(msgs[0]) && !r.steerIn(msgs) {
 		r.muteRun()
 		return true
 	}
@@ -1912,13 +1913,16 @@ func (r *run) frame(env Envelope) {
 		// earlier execution has no start frame, so it is dropped. While the result of a job a background stop cancelled
 		// is outstanding, the start is that result's wake-up: it is stopped instead (muteRun).
 		if env.Type == "session.execution.started" && env.SessionID == r.sid {
-			if len(r.muted) > 0 {
-				r.muteRun()
+			if len(r.steers) > 0 {
+				// A held steer may be what the server runs: its delivery, next, says whose run it is. Not muted, also
+				// with a muted result outstanding: the server delivers every pending item into the run it starts, a
+				// delivered item can neither be taken back nor posted to run again (measured, 2.5.1), and a stop would
+				// leave the steer unanswered. The muted result goes into the steer's turn and is forgotten (inboxFrame).
+				r.steerRunStarted()
 				return
 			}
-			if len(r.steers) > 0 {
-				// A held steer may be what the server runs: its delivery, next, says whose run it is.
-				r.steerRunStarted()
+			if len(r.muted) > 0 {
+				r.muteRun()
 				return
 			}
 			r.startProviderTurn()
@@ -1955,9 +1959,10 @@ func (r *run) frame(env Envelope) {
 		r.endCover(env.Created)
 		return
 	}
-	if r.coverOpen() && env.Type == "session.execution.started" && len(r.muted) > 0 {
+	if r.coverOpen() && env.Type == "session.execution.started" && len(r.muted) > 0 && len(r.steers) == 0 {
 		// A run woken for a cancelled job's result while a cover turn is open: stopped as with no turn open, but the
-		// turn stays, since the subagent's work it carries is not what was muted.
+		// turn stays, since the subagent's work it carries is not what was muted. Not while a steer is held: the run
+		// takes it in as well, and it is read in the turn (as with no turn open).
 		r.muteRun()
 	}
 	if r.turn.hasCrossed() && env.Type == "session.inbox.delivered" && inboxID(env.Data) == r.turn.crossed.prompt {
@@ -2951,7 +2956,8 @@ func (r *run) oddItem(id string, md ItemMetadata) {
 // interrupted at once; its frames find no turn open and are dropped. The result stays in the agent's history, and
 // every muted item is forgotten: what the interrupt left undelivered goes into the next run by itself. A run the
 // server starts for another reason while a muted item is outstanding cannot be told apart and is stopped with it; its
-// result stays in the agent's history too. An interrupt that fails, or that the server answers with nothing stopped,
+// result stays in the agent's history too. A run that starts while a steer is held is never muted: it takes the steer
+// in with the result, and the steer would go unanswered (frame). An interrupt that fails, or that the server answers with nothing stopped,
 // may leave the run going, so the next post stops it first.
 //
 // A stop that found nothing running (interrupted: false, or the session gone) gets no end frame, which is what clears

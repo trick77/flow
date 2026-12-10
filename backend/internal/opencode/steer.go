@@ -231,6 +231,12 @@ func (r *run) steersAtEnd(d event.EventDraft) {
 	r.armSteerWait()
 }
 
+// steerIn reports whether a held steer is among the record's entries: the run they belong to took it in, and is not
+// muted, which would leave it unanswered (frame).
+func (r *run) steerIn(msgs []Message) bool {
+	return slices.ContainsFunc(msgs, func(m Message) bool { return r.heldBy(m.ID) != nil })
+}
+
 // readInRecord is the message.user of each held steer the record shows taken into the execution it starts with
 // (deliveredIn): a stream break took its delivered frame. Released here, so the end built from the same record comes
 // after their words.
