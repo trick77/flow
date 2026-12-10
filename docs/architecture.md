@@ -1730,7 +1730,9 @@ An edit never writes `enabled`, its reason or the failure count: the copy an edi
 disable by the worker, and writing it back would switch the schedule on again. `PATCH` writes the switch only when
 the request carries it and it differs, as its own statement; switching on clears the reason and the count and takes
 the next slot. An edit keeps a standing `next_run_at` (counted from now, an edit just after a slot came due would
-skip that run) and takes a new one only with a new interval, and only while the row itself is enabled. "Run now"
+skip that run) by not writing the column at all: written back from the edit's copy, a slot the worker claimed since
+the read would come due again. It takes a new one only with a new interval, and only while the row itself is
+enabled. "Run now"
 claims every free project as a manual run, also of a disabled schedule, leaves `next_run_at` alone and answers
 `schedule_busy` when no project is free. Every change the page shows is published as `schedule.updated` with the
 schedule as the API answers it (`schedule.removed` for a delete); read and publish are one step under a lock, so a

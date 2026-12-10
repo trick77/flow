@@ -316,7 +316,7 @@ func TestDisable_survivesAStaleEdit(t *testing.T) {
 	// The edit read the schedule while it was enabled and brings a next slot along.
 	stale.Name, stale.Cron, stale.ProjectIDs = "Renamed", "30 10 * * *", []string{"p2", "p3"}
 	stale.NextRunAt, stale.UpdatedAt = ptr(t0.Add(26*time.Hour)), at.Add(time.Hour)
-	if err := s.SaveEdit(t.Context(), stale); err != nil {
+	if err := s.SaveEdit(t.Context(), stale, true); err != nil {
 		t.Fatal(err)
 	}
 	got := get(t, s, "a")
@@ -330,7 +330,7 @@ func TestDisable_survivesAStaleEdit(t *testing.T) {
 	}
 	// Projects left alone by an edit that names none.
 	got.Name, got.ProjectIDs = "Again", nil
-	if err := s.SaveEdit(t.Context(), got); err != nil {
+	if err := s.SaveEdit(t.Context(), got, false); err != nil {
 		t.Fatal(err)
 	}
 	if got = get(t, s, "a"); got.Name != "Again" || len(got.ProjectIDs) != 2 {
@@ -346,19 +346,40 @@ func TestDisable_survivesAStaleEdit(t *testing.T) {
 		got.NextRunAt == nil || !got.NextRunAt.Equal(next) {
 		t.Errorf("after enabling: %+v", got)
 	}
-	// An edit of an enabled schedule moves the slot to its cron's.
+	// A new interval of an enabled schedule moves the slot to its cron's.
 	got.NextRunAt = ptr(t0.Add(72 * time.Hour))
-	if err := s.SaveEdit(t.Context(), got); err != nil {
+	if err := s.SaveEdit(t.Context(), got, true); err != nil {
 		t.Fatal(err)
 	}
 	if got = get(t, s, "a"); got.NextRunAt == nil || !got.NextRunAt.Equal(t0.Add(72*time.Hour)) {
 		t.Errorf("next_run_at after an edit while enabled = %v", got.NextRunAt)
 	}
-	if err := s.SaveEdit(t.Context(), Schedule{ID: "nope"}); !errors.Is(err, ErrNotFound) {
+	if err := s.SaveEdit(t.Context(), Schedule{ID: "nope"}, false); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SaveEdit of a missing schedule: %v", err)
 	}
 	if err := s.SetEnabled(t.Context(), "nope", true, nil, t0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetEnabled of a missing schedule: %v", err)
+	}
+}
+
+// An edit that read the schedule before the worker claimed its slot writes the edit and not the slot it read: the
+// claimed slot would come due again.
+func TestSaveEdit_keepsAClaimedSlot(t *testing.T) {
+	s := newStore(t)
+	addSchedule(t, s, "a", "p1")
+	read := get(t, s, "a")
+	claim(t, s, "a", t0)
+	claimed := t0.Add(24 * time.Hour)
+	read.Name, read.UpdatedAt = "Renamed", t0.Add(time.Minute)
+	if err := s.SaveEdit(t.Context(), read, false); err != nil {
+		t.Fatal(err)
+	}
+	got := get(t, s, "a")
+	if got.Name != "Renamed" || got.NextRunAt == nil || !got.NextRunAt.Equal(claimed) {
+		t.Errorf("after the edit: name %q, next_run_at %v, want the claimed %v", got.Name, got.NextRunAt, claimed)
+	}
+	if due, err := s.Due(t.Context(), t0.Add(time.Minute), 10); err != nil || len(due) != 0 {
+		t.Errorf("due after the edit: %+v, %v", due, err)
 	}
 }
 

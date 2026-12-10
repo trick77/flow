@@ -253,19 +253,25 @@ func (s SQL) Count(ctx context.Context) (int, error) {
 
 // SaveEdit writes what the owner edits: name, prompt, the session settings, the interval with its template, cron and
 // time zone, and, when ProjectIDs is not nil, the projects. UpdatedAt (zero: now) is the edit's time. Never enabled,
-// its reason or failures: the copy the edit started from may be older than a disable by the worker. NextRunAt is the
-// next slot of the cron being saved, taken only while the row is enabled, as the row says and not the copy.
-func (s SQL) SaveEdit(ctx context.Context, sch Schedule) error {
+// its reason or failures: the copy the edit started from may be older than a disable by the worker. The slot is
+// written only with a new interval (newSlot): NextRunAt is then the next slot of the cron being saved, taken only
+// while the row is enabled, as the row says and not the copy. Any other edit leaves next_run_at to the row: the
+// copy's may be the slot the worker claimed meanwhile, and written back that slot would run twice.
+func (s SQL) SaveEdit(ctx context.Context, sch Schedule, newSlot bool) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	ok, err := changed(tx.ExecContext(ctx, `UPDATE schedules SET name = ?, prompt = ?, provider = ?, model = ?,
-		effort = ?, claude_auth = ?, mode = ?, interval_text = ?, cron_template = ?, cron = ?, time_zone = ?,
-		next_run_at = CASE WHEN enabled = 1 THEN ? ELSE NULL END, updated_at = ? WHERE id = ?`,
-		sch.Name, sch.Prompt, sch.Provider, sch.Model, sch.Effort, sch.ClaudeAuth, sch.Mode, sch.IntervalText,
-		sch.CronTemplate, sch.Cron, sch.TimeZone, store.Null(sch.NextRunAt), store.Format(orNow(sch.UpdatedAt)), sch.ID))
+	q := `UPDATE schedules SET name = ?, prompt = ?, provider = ?, model = ?, effort = ?, claude_auth = ?, mode = ?,
+		interval_text = ?, cron_template = ?, cron = ?, time_zone = ?, updated_at = ?`
+	args := []any{sch.Name, sch.Prompt, sch.Provider, sch.Model, sch.Effort, sch.ClaudeAuth, sch.Mode, sch.IntervalText,
+		sch.CronTemplate, sch.Cron, sch.TimeZone, store.Format(orNow(sch.UpdatedAt))}
+	if newSlot {
+		q, args = q+`, next_run_at = CASE WHEN enabled = 1 THEN ? ELSE NULL END`, append(args, store.Null(sch.NextRunAt))
+	}
+	// Only constant fragments are joined; every value is a parameter.
+	ok, err := changed(tx.ExecContext(ctx, q+` WHERE id = ?`, append(args, sch.ID)...)) //nolint:gosec // see above
 	if err != nil {
 		return err
 	}
