@@ -322,6 +322,36 @@ func TestSteerRunNotMuted(t *testing.T) {
 	}
 }
 
+// The same when a stream break hid the run's start: the record shows the steer taken in after the muted result, so the
+// run is taken up, not stopped, and the steer is read in it.
+func TestSteerRunNotMutedAfterBreak(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.jobs = []map[string]any{runningJob(f, "sh_1")}
+	h := newSteerHarness(t, f, 0)
+	h.live()
+	h.steered("m2")
+	h.end("session.execution.succeeded")
+	h.command("i1", event.CmdTurnInterrupt, event.TurnInterrupt{Background: true})
+	waitFor(t, "the job's cancel", func() bool { return slices.Equal(f.jobCancelIDs(), []string{"sh_1"}) })
+	f.mu.Lock()
+	f.messageList = []map[string]any{{"id": "msg_m2", "type": "user"},
+		{"id": "msg_wake", "type": "synthetic",
+			"metadata": map[string]any{"source": "shell", "shellID": "sh_1", "jobID": "sh_1", "state": "cancelled"}},
+		{"id": "msg_i1", "type": "idle", "outcome": "succeeded"}, {"id": "msg_m1", "type": "user"}}
+	f.active = true
+	interrupts := f.interruptCalls
+	f.mu.Unlock()
+	f.closeStreams()
+	h.waitKind(event.KindMessageUser, 1)
+	h.end("session.execution.succeeded")
+	wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "provider"}, readM2,
+		word{event.KindTurnEnded, "completed/provider"})
+	if n := f.interruptCount(); n != interrupts {
+		t.Errorf("%d stops of the steer's run", n-interrupts)
+	}
+}
+
 // A run started while a steer is held and not announced yet is no turn to the host, which sends the owner's
 // background stop and the stop of one task then: both are taken, not dropped as stops while a turn runs.
 func TestSteerRunTakesBackgroundStops(t *testing.T) {

@@ -148,7 +148,7 @@ func (r *run) ownSteerTurn(h *heldSteer) {
 }
 
 // steerRunStarted opens the turn of a run the server started while steers are held and no turn is open, without
-// announcing it: whose it is shows at its first delivery (steerRun). The subagents' sums carried while no turn was
+// announcing it: whose it is shows at the first frame that tells (steerRun). The subagents' sums carried while no turn was
 // open, and those counted meanwhile (countChild), go in only then: a run that turns out empty leaves them carried.
 func (r *run) steerRunStarted() {
 	r.turn = r.newTurn(&turn{provider: true, live: true, unannounced: true})
