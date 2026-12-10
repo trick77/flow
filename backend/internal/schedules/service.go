@@ -118,7 +118,8 @@ type Service struct {
 // TargetView is a target as the page shows it, with what its session says now.
 type TargetView struct {
 	Target
-	// SessionArchived: its session is archived. Waiting: the session of a running target waits for the owner.
+	// SessionArchived: its session is archived. Waiting: the session of a running target waits for the owner, or for
+	// a session it started that does.
 	SessionArchived bool
 	Waiting         bool
 }
@@ -491,7 +492,7 @@ func (s *Service) runView(ctx context.Context, run Run) RunView {
 			st, err := s.Sessions.RunState(ctx, *t.SessionID)
 			switch {
 			case err == nil:
-				tv.SessionArchived, tv.Waiting = st.Archived, t.Status == StatusRunning && st.Waiting && !st.Archived
+				tv.SessionArchived, tv.Waiting = st.Archived, t.Status == StatusRunning && waits(st)
 			case !errors.Is(err, sessions.ErrNotFound) && ctx.Err() == nil:
 				s.log().Warn("schedules: reading a target's session", "session", *t.SessionID, "err", err)
 			}

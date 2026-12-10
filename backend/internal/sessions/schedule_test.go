@@ -210,6 +210,22 @@ func TestRunState_startedSessions(t *testing.T) {
 	// The parent messages c1 again: it works, and will report.
 	mirror("c1", Mirror{LastSeq: 12, At: at.Add(4 * time.Minute), Status: "working"})
 	want("c1 works again", 1, 0)
+	// c1 asks the owner: the session waits for the owner through it, its own status says nothing of that.
+	waiting := func(when string, want bool) {
+		t.Helper()
+		got, err := r.svc.RunState(t.Context(), par)
+		if err != nil || got.ChildrenWaiting != want || got.Waiting {
+			t.Fatalf("%s: children waiting %v, waiting %v, %v; want %v and false", when, got.ChildrenWaiting, got.Waiting, err, want)
+		}
+	}
+	waiting("c1 works", false)
+	mirror("c1", Mirror{LastSeq: 13, At: at.Add(5 * time.Minute), Status: "approval"})
+	waiting("c1 asks", true)
+	mirror("c1", Mirror{LastSeq: 14, At: at.Add(6 * time.Minute), Status: "working"})
+	waiting("c1 answered", false)
+	// A review session's request is its orchestrator's matter, as it is no started session by the count.
+	mirror("rev", Mirror{LastSeq: 5, At: at.Add(7 * time.Minute), Status: "question"})
+	waiting("a review session asks", false)
 }
 
 // After a restart of Flow nothing is known of a session's timers: RunState says so instead of "none", and
