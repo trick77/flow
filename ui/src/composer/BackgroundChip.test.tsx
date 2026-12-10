@@ -111,6 +111,42 @@ describe("BackgroundChip", () => {
     vi.unstubAllGlobals();
   });
 
+  it("caps its popover to the room above the composer", () => {
+    // jsdom has no layout: the composer's top at 300, the popover 8px above
+    // it, its CSS height 400px.
+    const rect = (top: number, bottom: number) =>
+      ({ top, bottom, left: 0, right: 0, width: 0, height: 0 }) as DOMRect;
+    vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.parentElement?.closest(".composer") ?? null;
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.classList.contains("composer")) return rect(300, 600);
+        if (this.classList.contains("bg-pop")) return rect(0, 292);
+        return rect(0, 0);
+      },
+    );
+    const real = window.getComputedStyle;
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) =>
+      el instanceof HTMLElement && el.classList.contains("bg-pop")
+        ? ({ maxHeight: el.style.maxHeight || "400px" } as CSSStyleDeclaration)
+        : real(el, pseudo),
+    );
+    try {
+      render(
+        <div className="composer">
+          <BackgroundChip sessionId="s1" tasks={[shell]} turnOpen={false} />
+        </div>,
+      );
+      // 300 - 14 (the room's gap) - 8 (the popover's gap).
+      expect(open().style.maxHeight).toBe("278px");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("shows nothing while no task runs", () => {
     const { container } = render(
       <BackgroundChip sessionId="s1" tasks={[]} turnOpen={false} />,

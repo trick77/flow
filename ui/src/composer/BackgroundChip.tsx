@@ -21,6 +21,7 @@ import { useFormatDuration, useNow } from "../timeline/time";
 import { useToolName } from "../timeline/toolName";
 import { capabilitiesOf, STOP_PENDING_MS, taskStoppable } from "./catalog";
 import { TaskOutputView } from "./TaskOutput";
+import { useFitAbove } from "./usagePopup";
 
 // The kinds in the order the chip names them.
 const KINDS: readonly BackgroundKind[] = [
@@ -197,6 +198,8 @@ export function BackgroundChip({
   const chip = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  useFitAbove(open, dialog);
   // The header's stop holds focus. Its unmount fires no blur: still set then.
   const stopAllFocused = useRef(false);
   // The task whose output shows, as last listed.
@@ -309,6 +312,7 @@ export function BackgroundChip({
       )}
       {open && (
         <div
+          ref={dialog}
           className={shownDetail ? "bg-pop wide" : "bg-pop"}
           role="dialog"
           aria-label={t("bgRunning", { count: n, n: formatNumber(n) })}
