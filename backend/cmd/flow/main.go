@@ -30,6 +30,7 @@ import (
 	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/configsync"
 	"github.com/trick77/flow/internal/credentials"
+	"github.com/trick77/flow/internal/dbbackup"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -184,8 +185,18 @@ func serve(logs *logstore.Store) (err error) {
 		} else {
 			close(previewPushed)
 		}
+		backedUp := make(chan struct{})
+		if cfg.BackupHours > 0 {
+			go func() {
+				defer close(backedUp)
+				dbbackup.Run(base, db, dbbackup.Dir(cfg.DBPath), time.Duration(cfg.BackupHours)*time.Hour,
+					areaLog("backup"))
+			}()
+		} else {
+			close(backedUp)
+		}
 		// Runs before db.Close (defers run last first): background title calls, the idle rule, the recap pass, the
-		// janitor and the preview log push end with base and are waited for, so none touches the database after it
+		// janitor, the preview log push and the database copy end with base and are waited for, so none touches the database after it
 		// closed. A recap call cut off by base stores nothing and is redone after the restart, so it needs no flush
 		// like the titles. Push deliveries have their own timeouts and are waited for too.
 		defer func() {
@@ -197,6 +208,7 @@ func serve(logs *logstore.Store) (err error) {
 			svc.WaitReports()
 			manager.WaitJanitor()
 			<-previewPushed
+			<-backedUp
 			if !svc.FlushTitles(titleFlushTimeout) {
 				slog.Warn("helper title calls still running at shutdown")
 			}
