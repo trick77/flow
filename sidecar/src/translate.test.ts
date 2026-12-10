@@ -2986,6 +2986,33 @@ describe("review findings in the translator", () => {
     expect(translator().translate(result(), turn()).endsTurn).toBe(true);
   });
 
+  it("an unstamped result before Claude Code started the turn's message is foreign unless zeroed", () => {
+    // A fresh process that has stamped nothing yet: without the lifecycle's
+    // word this result would be the turn's.
+    const tr = translator();
+    const early = tr.translate(
+      result({ total_cost_usd: 0, duration_ms: 10 }),
+      turn({ unstarted: true }),
+    );
+    expect(early.endsTurn).toBe(false);
+    expect(early.drafts.map((d) => d.kind)).toEqual(["provider.passthrough"]);
+    // A crash or startup failure before the message started still ends it.
+    expect(
+      tr.translate(
+        result({
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: [],
+          total_cost_usd: 0,
+        }),
+        turn({ unstarted: true }),
+      ).endsTurn,
+    ).toBe(true);
+    expect(tr.translate(result(), turn({ unstarted: false })).endsTurn).toBe(
+      true,
+    );
+  });
+
   it("review 8: two streams at once keep their own message ids", () => {
     const tr = translator();
     const ev = (parent: string | null, event: unknown) => ({

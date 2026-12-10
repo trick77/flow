@@ -4335,6 +4335,93 @@ describe("turns Claude Code begins itself", () => {
     await h.close();
     expect(h.drafts.some((d) => d.kind === "turn.started")).toBe(false);
   });
+
+  it("a resumed process's result before the message started does not end the owner's turn", async () => {
+    // Measured (Claude Code 2.1.341): a background task left running by the
+    // last process is closed with a notice at resume, and a zero-usage
+    // result comes between the message's queued and started lifecycle
+    // (unstamped: inferred, it ended the turn as one).
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(init());
+        ctx.emit({
+          ...base,
+          type: "system",
+          subtype: "task_notification",
+          task_id: "bg1",
+          tool_use_id: "toolu_bg",
+          status: "stopped",
+          output_file: "",
+          reason: "unfinished_at_resume",
+          summary: "Background shell command didn't finish",
+        });
+        ctx.lifecycle(u, "queued");
+        ctx.emit(
+          result(undefined, {
+            duration_ms: 10,
+            total_cost_usd: 0,
+            usage: { input_tokens: 0, output_tokens: 0 },
+          }),
+        );
+        ctx.lifecycle(u, "started");
+        ctx.emit({ ...requesting(u), user_message_uuid: u?.uuid });
+        ctx.emit(
+          assistant("msg_1", [
+            {
+              type: "tool_use",
+              id: "toolu_1",
+              name: "Read",
+              input: { file_path: `${CWD}/a.go` },
+            },
+          ]),
+        );
+        ctx.emit({
+          ...base,
+          type: "user",
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "toolu_1",
+                content: "package a",
+                is_error: false,
+              },
+            ],
+          },
+        });
+        ctx.emit(assistant("msg_2", [{ type: "text", text: "MARKER" }]));
+        ctx.emit(result(u, { total_cost_usd: 0.2 }));
+        ctx.lifecycle(u, "completed");
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ resume: true });
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    const ended = await h.kind("turn.ended");
+    expect(ended.data).toMatchObject({ outcome: "completed" });
+    await h.close();
+    const kinds = h.drafts.map((d) => d.kind);
+    // The early result passes through; the turn ends once, after its work.
+    expect(kinds.filter((k) => k === "turn.ended")).toHaveLength(1);
+    const end = kinds.indexOf("turn.ended");
+    expect(kinds.indexOf("tool.started")).toBeGreaterThanOrEqual(0);
+    expect(kinds.indexOf("tool.started")).toBeLessThan(end);
+    expect(kinds.indexOf("tool.finished")).toBeLessThan(end);
+    expect(kinds.indexOf("assistant.text")).toBeLessThan(end);
+    expect(
+      h.drafts.some(
+        (d) =>
+          d.kind === "provider.passthrough" &&
+          (d.data as { name: string }).name === "result",
+      ),
+    ).toBe(true);
+    expect(h.drafts.some((d) => d.kind === "turn.started")).toBe(false);
+    for (const d of h.drafts) expect(draftErrors(d), d.kind).toEqual([]);
+  });
 });
 
 describe("protocol", () => {

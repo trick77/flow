@@ -1197,6 +1197,12 @@ export class Session {
       }
       await this.emit({ kind: "turn.started", data });
     }
+    // Only a Claude Code that reports the lifecycle tells when the turn's
+    // message started (noteBegun ran in steered).
+    const turn = this.turn;
+    if (turn !== undefined) {
+      turn.unstarted = this.lifecycles && turn.own !== undefined && !turn.begun;
+    }
     let t;
     try {
       t = this.translator.translate(m, this.turn);
