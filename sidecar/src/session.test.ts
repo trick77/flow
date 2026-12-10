@@ -4705,6 +4705,8 @@ describe("schedules from recorded Claude Code runs", () => {
 });
 
 describe("steered messages", () => {
+  // The sidecar's log line once a stop waits for the result of its turn.
+  const AWAITING = "not dropped: awaiting result";
   // story is what the host reads about turns and messages, in order.
   const story = (h: ReturnType<typeof harness>) =>
     h.drafts
@@ -5030,8 +5032,8 @@ describe("steered messages", () => {
       await waitFor(() => sdk.calls[0]?.onCancel !== undefined, "taken");
       h.send("turn.interrupt", {});
       const ends = () => h.drafts.filter((d) => d.kind === "turn.ended");
-      await waitFor(() => sdk.calls[0].interrupts >= 1, "the interrupt");
-      await settle();
+      // The stop is through and waits for the result.
+      await waitFor(() => h.stderr().includes(AWAITING), "the stop's end");
       // No end before the result: the next message would run meanwhile.
       expect(ends()).toHaveLength(merged ? 1 : 0);
       late.open();
@@ -5044,6 +5046,94 @@ describe("steered messages", () => {
       expect(ends()).toHaveLength(merged ? 2 : 1);
     },
   );
+
+  // A stop on a fresh query, before the message reached Claude Code's queue:
+  // the cancel finds nothing to drop yet.
+  // The script reads nothing from the prompt stream before ended opens
+  // (the test opens it once the turn ended), unless it says otherwise.
+  async function stopUnqueued(
+    onCancel: (ctx: Ctx, uuid: string) => Promise<boolean>,
+    script?: (ctx: Ctx) => Promise<void>,
+  ) {
+    const ended = gate();
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.onCancel = (uuid) => onCancel(ctx, uuid);
+        if (script !== undefined) return script(ctx);
+        await ended.passed;
+        while ((await ctx.next()) !== undefined);
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+    await waitFor(() => sdk.calls[0]?.onCancel !== undefined, "the query");
+    h.send("turn.interrupt", {});
+    return { h, ctx: sdk.calls[0], ended };
+  }
+
+  it("a stop before the message is queued drops it once the interrupt lists it", async () => {
+    let ran: unknown = "not yet";
+    const ended = gate();
+    const { h, ctx } = await stopUnqueued(
+      async (ctx, uuid) => {
+        // It reaches the queue right after the first ask.
+        ctx.unread.add(uuid);
+        ctx.onCancel = undefined;
+        return false;
+      },
+      async (ctx) => {
+        await ended.passed;
+        ran = await ctx.next();
+      },
+    );
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "interrupted",
+    });
+    ended.open();
+    expect(ctx.cancels).toHaveLength(2);
+    expect(ctx.closed).toBe(false);
+    await h.close();
+    // Cancelled: Claude Code never hands it to the agent.
+    expect(ran).toBeUndefined();
+  });
+
+  it("a stop whose cancel fails ends the turn at once", async () => {
+    const { h, ctx, ended } = await stopUnqueued(async () => {
+      throw new Error("no control channel");
+    });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "interrupted",
+    });
+    ended.open();
+    expect(ctx.closed).toBe(false);
+    await h.close();
+  });
+
+  it("a message that starts only after the stop is stopped again", async () => {
+    const through = gate();
+    const { h, ctx } = await stopUnqueued(
+      async () => false,
+      async (ctx) => {
+        await ctx.interrupted();
+        // It arrives once the stop is through.
+        await through.passed;
+        const u = await ctx.next();
+        ctx.lifecycle(u, "started");
+        await ctx.interrupted();
+        ctx.emit(interruptedResult(u));
+        await ctx.next();
+      },
+    );
+    await waitFor(() => h.stderr().includes(AWAITING), "the stop's end");
+    through.open();
+    const end = (await h.kind("turn.ended")).data;
+    expect(end).toMatchObject({ outcome: "interrupted" });
+    expect(end).toHaveProperty("usage");
+    expect(ctx.interrupts).toBe(2);
+    expect(ctx.closed).toBe(false);
+    await h.close();
+  });
 
   it("a cancelled frame of the running message leaves the end to its result", async () => {
     const { h } = await running(async (ctx) => {
