@@ -376,6 +376,12 @@ svg.i.sch-chev {
   justify-content: space-between;
   gap: 12px;
 }
+/* The pages style a field's label as its direct child; this one sits in the
+   row with the count. */
+.sch-label > .label {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
 .sch-count {
   color: var(--color-muted);
   font-size: 0.75rem;
