@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef } from "react";
 
 import { streamSessionEvents, type EventSourceCtor } from "../api";
+import { isDurable } from "../contract/events";
 import type { SessionStatus, TypedEvent } from "../contract/events.gen";
 import {
   emptyStream,
@@ -46,8 +47,13 @@ const batchMs = 16;
 // A read-back is held back whole until the stream says it is over
 // (stream.caught_up): the view goes from what it had to the log's end in one
 // render, no turn of the past shows on the way. Without the marker (a sandbox
-// still on an older flowd), a pause this long in the frames ends the hold.
+// still on an older flowd), a pause this long in the log's events ends the
+// hold; live text does not count, an agent writing would keep it up for good.
 const stallMs = 600;
+// The longest a read-back is held, from its first frame: past it, what is
+// held shows and the rest follows in batches, rather than nothing for as long
+// as a huge log takes on a slow line.
+const holdMaxMs = 5000;
 
 // useSessionStream follows one session's event stream for as long as the
 // component lives; mount it with key={sessionId} so a switch starts afresh,
@@ -87,19 +93,21 @@ export function useSessionStream(
   });
   const { EventSource } = opts;
   useEffect(() => {
+    type Timer = ReturnType<typeof setTimeout> | undefined;
     let queue: TypedEvent[] = [];
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The live batch's window, the hold's pause and the hold's longest.
+    let timer: Timer;
+    let stall: Timer;
+    let cap: Timer;
     // Every (re)opened stream reads the log back first.
     let reading = true;
-    const flush = () => {
-      if (timer !== undefined) clearTimeout(timer);
-      timer = undefined;
-      if (queue.length === 0) return;
-      const events = queue;
-      queue = [];
-      dispatch({ type: "events", events });
-      // Heard once applied, not on arrival: frames still queued at unmount
-      // are dropped and come again on the next mount.
+    // The state says frames are held (StreamState.reading).
+    let marked = false;
+    // A hold of this stream ended on a pause: it sends no marker, as far as
+    // known, and its next read-back is not held. A marker says otherwise.
+    let markerless = false;
+    // Heard once applied, not on arrival.
+    const hear = (events: readonly TypedEvent[]) => {
       for (const event of events) {
         if (
           event.kind === "session.status" &&
@@ -109,38 +117,79 @@ export function useSessionStream(
         }
       }
     };
+    const flush = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      // An empty batch still takes the mark off the state.
+      if (queue.length === 0 && !marked) return;
+      const events = queue;
+      queue = [];
+      marked = false;
+      dispatch({ type: "events", events });
+      hear(events);
+    };
+    const endHold = () => {
+      reading = false;
+      if (stall !== undefined) clearTimeout(stall);
+      if (cap !== undefined) clearTimeout(cap);
+      stall = cap = undefined;
+      flush();
+    };
     const close = streamSessionEvents(sessionId, {
       EventSource,
       after: latest.current.lastSeq,
       onOpen: () => {
-        // What a broken stream left held does not come again.
-        flush();
-        reading = true;
+        if (reading) {
+          // The read-back broke before its end: the log's events stay held
+          // for the next one (they do not come again), its live text is
+          // stale.
+          queue = queue.filter((e) => isDurable(e.kind));
+        } else {
+          flush();
+          reading = !markerless;
+        }
         dispatch({ type: "open" });
       },
       onEvent: (event) => {
         queue.push(event);
+        if (event.kind === "stream.caught_up") markerless = false;
         if (!reading) {
           timer ??= setTimeout(flush, batchMs);
           return;
         }
         if (event.kind === "stream.caught_up") {
-          reading = false;
-          flush();
+          endHold();
           return;
         }
-        if (queue.length === 1) dispatch({ type: "reading" });
-        if (timer !== undefined) clearTimeout(timer);
-        timer = setTimeout(() => {
-          reading = false;
-          flush();
-        }, stallMs);
+        if (!marked) {
+          marked = true;
+          dispatch({ type: "reading" });
+        }
+        cap ??= setTimeout(endHold, holdMaxMs);
+        if (stall === undefined || isDurable(event.kind)) {
+          if (stall !== undefined) clearTimeout(stall);
+          stall = setTimeout(() => {
+            markerless = true;
+            endHold();
+          }, stallMs);
+        }
       },
     });
     return () => {
       close();
-      if (timer !== undefined) clearTimeout(timer);
-      remember(sessionId, latest.current);
+      for (const t of [timer, stall, cap]) {
+        if (t !== undefined) clearTimeout(t);
+      }
+      // What a read-back held so far is remembered: the next view reads on
+      // from there. A live batch still queued is not, it is streamed again.
+      const held = reading ? queue.filter((e) => isDurable(e.kind)) : [];
+      remember(
+        sessionId,
+        held.length === 0
+          ? latest.current
+          : reduceStream(latest.current, { type: "events", events: held }),
+      );
+      hear(held);
     };
   }, [sessionId, EventSource]);
   return state;

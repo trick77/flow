@@ -248,7 +248,8 @@ const STALL_MS = 600;
 // No item at all this long after mount: a stopped sandbox or an empty
 // stream shows its empty timeline rather than nothing.
 const EMPTY_MS = 1500;
-// The longest the timeline stays hidden, whatever the stream does.
+// The longest the timeline stays hidden with no frames held back, whatever
+// the stream does. A hold has its own longest (useSessionStream).
 const REVEAL_MAX_MS = 5000;
 
 // useReveal: whether the timeline shows yet. Hidden while the stream reads

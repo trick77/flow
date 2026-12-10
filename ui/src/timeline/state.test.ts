@@ -329,6 +329,22 @@ describe("restoreStream", () => {
     expect(foldEvents(done).replay).toBe(false);
   });
 
+  it("does not show a state that never held the whole log", () => {
+    const part = fixtureEvents("demo.jsonl")
+      .slice(0, 10)
+      .reduce<StreamState>(
+        (s, event) => reduceStream(s, { type: "event", event }),
+        { ...emptyStream, replayTo: 28 },
+      );
+    const s = restoreStream(part, 28);
+    expect(s.lastSeq).toBe(10);
+    expect(s.restored).toBeUndefined();
+    expect(foldEvents(s).ended).toBe(false);
+    // Once whole, it stays a transcript through later views.
+    const whole = restoreStream(restoreStream(remembered(), 40), 40);
+    expect(whole.restored).toBe(true);
+  });
+
   it("does not bring back a hold: the new stream reads back anew", () => {
     const held = reduceStream(remembered(), { type: "reading" });
     expect(held.reading).toBe(true);
