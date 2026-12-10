@@ -33,4 +33,10 @@ export const errors: Record<ErrorCode, string> = {
     "A setup script of this project failed. Its setup log is on the project's card under Projects; fix the script or retry setup there.",
   work_would_be_lost:
     "Archiving would delete unsaved work. Confirm to archive anyway.",
+  schedule_not_understood:
+    "Flow could not read that as a recurring time. Try other words.",
+  schedule_too_often: "Runs must be at least an hour apart.",
+  schedule_never_runs: "That time never comes. Pick another.",
+  schedule_busy: "The last run is still going in every project.",
+  too_many_schedules: "There are 50 schedules already. Delete one first.",
 };

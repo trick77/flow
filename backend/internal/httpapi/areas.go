@@ -89,6 +89,19 @@ type Timeline interface {
 	OverrideCourse(w http.ResponseWriter, r *http.Request)
 }
 
+// Schedules is the schedules area: sessions the server starts unattended, and their runs.
+type Schedules interface {
+	ListSchedules(w http.ResponseWriter, r *http.Request)
+	CreateSchedule(w http.ResponseWriter, r *http.Request)
+	ParseSchedule(w http.ResponseWriter, r *http.Request)
+	GetSchedule(w http.ResponseWriter, r *http.Request)
+	UpdateSchedule(w http.ResponseWriter, r *http.Request)
+	DeleteSchedule(w http.ResponseWriter, r *http.Request)
+	RunSchedule(w http.ResponseWriter, r *http.Request)
+	ListScheduleRuns(w http.ResponseWriter, r *http.Request)
+	AcknowledgeSchedule(w http.ResponseWriter, r *http.Request)
+}
+
 // Usage is the usage area: what a session used, from the usage ledger.
 type Usage interface {
 	GetSessionUsage(w http.ResponseWriter, r *http.Request)
@@ -161,6 +174,7 @@ type Areas struct {
 	Sandboxes     Sandboxes
 	Sessions      Sessions
 	Timeline      Timeline
+	Schedules     Schedules
 	Usage         Usage
 	Review        Review
 	Terminals     Terminals
@@ -351,6 +365,33 @@ func (n NotImplemented) ReplyPlan(w http.ResponseWriter, _ *http.Request) { n.an
 
 // OverrideCourse answers not_implemented.
 func (n NotImplemented) OverrideCourse(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListSchedules answers not_implemented.
+func (n NotImplemented) ListSchedules(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// CreateSchedule answers not_implemented.
+func (n NotImplemented) CreateSchedule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ParseSchedule answers not_implemented.
+func (n NotImplemented) ParseSchedule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetSchedule answers not_implemented.
+func (n NotImplemented) GetSchedule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// UpdateSchedule answers not_implemented.
+func (n NotImplemented) UpdateSchedule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// DeleteSchedule answers not_implemented.
+func (n NotImplemented) DeleteSchedule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// RunSchedule answers not_implemented.
+func (n NotImplemented) RunSchedule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListScheduleRuns answers not_implemented.
+func (n NotImplemented) ListScheduleRuns(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// AcknowledgeSchedule answers not_implemented.
+func (n NotImplemented) AcknowledgeSchedule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // GetSessionUsage answers not_implemented.
 func (n NotImplemented) GetSessionUsage(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

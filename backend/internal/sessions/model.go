@@ -72,8 +72,12 @@ type Session struct {
 	// ScheduleTargetID is the schedule run target the session was started for, fixed at creation; nil for a session
 	// no schedule started. The row it names may be gone (its schedule deleted, its run pruned).
 	ScheduleTargetID *string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// ScheduleID is the schedule of that target as read with the row (schedule_run_targets), no column of its own:
+	// "" for a session no schedule started and once the target is gone. Read in the row's own statement, so a list
+	// of sessions costs no query per session for it.
+	ScheduleID string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // RecapEntry is one stage of a session in a few sentences, written once and never changed; the entries of a

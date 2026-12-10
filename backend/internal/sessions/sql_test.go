@@ -26,6 +26,71 @@ func TestSQL_scheduleTargetID(t *testing.T) {
 	}
 }
 
+// A session's row is read with the schedule of its target, in a list too, and its summary carries it; with the
+// schedule gone (its targets with it) the session reads as one no schedule started.
+func TestSQL_scheduleID(t *testing.T) {
+	r := newRig(t)
+	st := r.svc.Store.(SQL)
+	scheduleOf := func(id string) string {
+		t.Helper()
+		se, err := st.Get(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := r.svc.Summary(t.Context(), se)
+		if err != nil || sum.ScheduleID != se.ScheduleID {
+			t.Errorf("%s: summary's schedule %q, row's %q, %v", id, sum.ScheduleID, se.ScheduleID, err)
+		}
+		return se.ScheduleID
+	}
+	target := "t1"
+	for _, se := range []Session{
+		{ID: "s-plain", Name: "plain"},
+		{ID: "s-run", Name: "run", ScheduleTargetID: &target},
+	} {
+		se.ProjectID, se.Provider, se.Model, se.Mode, se.Branch = "p1", "claude", "m", "auto", "flow/"+se.Name
+		if err := st.Create(t.Context(), se, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := scheduleOf("s-run"); got != "" {
+		t.Errorf("no target row: schedule %q", got)
+	}
+	for _, q := range []string{
+		`INSERT INTO schedules (id, name, prompt, provider, model, interval_text, cron_template, cron, time_zone)
+			VALUES ('sc1', 'Nightly', 'p', 'claude', 'm', 'daily', '0 9 * * *', '0 9 * * *', 'UTC')`,
+		`INSERT INTO schedule_runs (id, schedule_id, slot_at, started_at)
+			VALUES ('r1', 'sc1', '2026-12-10T08:00:00.000Z', '2026-12-10T08:00:00.000Z')`,
+		`INSERT INTO schedule_run_targets (id, run_id, schedule_id, project_id, project_name, session_id, status)
+			VALUES ('t1', 'r1', 'sc1', 'p1', 'demo', 's-run', 'running')`,
+	} {
+		if _, err := st.DB.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := scheduleOf("s-run"); got != "sc1" {
+		t.Errorf("schedule %q, want sc1", got)
+	}
+	if got := scheduleOf("s-plain"); got != "" {
+		t.Errorf("plain session's schedule %q", got)
+	}
+	list, err := st.List(t.Context(), ListFilter{})
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list %+v, %v", list, err)
+	}
+	for _, se := range list {
+		if want := map[string]string{"s-run": "sc1", "s-plain": ""}[se.ID]; se.ScheduleID != want {
+			t.Errorf("listed %s: schedule %q, want %q", se.ID, se.ScheduleID, want)
+		}
+	}
+	if _, err := st.DB.ExecContext(t.Context(), `DELETE FROM schedules WHERE id = 'sc1'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := scheduleOf("s-run"); got != "" {
+		t.Errorf("schedule deleted: still %q", got)
+	}
+}
+
 func TestSQL_GetByShortID(t *testing.T) {
 	r := newRig(t)
 	st := r.svc.Store.(SQL)

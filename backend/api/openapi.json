@@ -14,6 +14,7 @@
     { "name": "projects", "description": "Projects and their repositories." },
     { "name": "sandboxes", "description": "The one sandbox all projects run in." },
     { "name": "sessions", "description": "Sessions, their worktrees and the agent catalog." },
+    { "name": "schedules", "description": "Sessions the server starts unattended, at a time the owner set." },
     { "name": "timeline", "description": "Event streams, messages, commands and replies to requests." },
     { "name": "usage", "description": "What a session used: turns, tokens and cost from the usage ledger." },
     { "name": "review", "description": "Diffs per repository and the pull-request set." },
@@ -318,6 +319,71 @@
         "summary": "Add a repository", "description": "Adds a worktree on the session's branch.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionRepoAdd" } } } },
         "responses": { "200": { "$ref": "#/components/responses/Session" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/schedules": {
+      "get": {
+        "tags": ["schedules"], "operationId": "listSchedules", "x-flow-area": "schedules", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Schedules", "description": "Every schedule with its last run, oldest first.",
+        "responses": { "200": { "description": "The schedules.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScheduleList" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "post": {
+        "tags": ["schedules"], "operationId": "createSchedule", "x-flow-area": "schedules",
+        "summary": "Create a schedule", "description": "Stores the schedule, enabled, its first run at the next slot. With template and cron (both, as a parseSchedule preview of interval answered them) the saved slot is the previewed one: invalid_request (field cron) when the cron is no draw of the template. Without them interval is read anew, with parseSchedule's errors. invalid_request names the field: prompt (1 to 4000 characters), name (at most 80, one line; absent or empty: the prompt's first line), projectIds (1 to 100 existing projects, none twice), mode (plan is refused: nobody is there to decide), model (a composition is refused), provider, claudeAuth, effort. too_many_schedules at 50 schedules.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScheduleCreate" } } } },
+        "responses": { "201": { "$ref": "#/components/responses/Schedule" }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "502": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/schedules/parse": {
+      "post": {
+        "tags": ["schedules"], "operationId": "parseSchedule", "x-flow-area": "schedules",
+        "summary": "Preview an interval", "description": "Reads interval text with the helper model and draws a slot on the wall clock of the owner's time zone; saves nothing. Every call draws anew. schedule_not_understood when the text names no recurring time (or is empty, or longer than 200 characters), schedule_too_often when its runs are less than an hour apart, schedule_never_runs when no run is left, provider_unavailable (field interval) without a helper model, upstream when the helper model did not answer, invalid_request (field timeZone) when the profile's time zone cannot be read.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScheduleParse" } } } },
+        "responses": { "200": { "description": "The preview.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SchedulePreview" } } } }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "502": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/schedules/{scheduleId}": {
+      "parameters": [{ "$ref": "#/components/parameters/ScheduleID" }],
+      "get": {
+        "tags": ["schedules"], "operationId": "getSchedule", "x-flow-area": "schedules", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "A schedule", "description": "One schedule.",
+        "responses": { "200": { "$ref": "#/components/responses/Schedule" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "patch": {
+        "tags": ["schedules"], "operationId": "updateSchedule", "x-flow-area": "schedules",
+        "summary": "Update a schedule", "description": "Absent fields stay as they are; fields are checked as in createSchedule. The slot and the time zone change only with interval: alone it is read anew, with template and cron it is the previewed slot. enabled is written only when sent, so an edit made from a copy older than a disable by Flow leaves the schedule disabled; true clears the reason of that disable and takes the next slot.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScheduleUpdate" } } } },
+        "responses": { "200": { "$ref": "#/components/responses/Schedule" }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "502": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "delete": {
+        "tags": ["schedules"], "operationId": "deleteSchedule", "x-flow-area": "schedules",
+        "summary": "Delete a schedule", "description": "Deletes the schedule with its run history. The sessions it started stay as they are, a running one too; they no longer carry scheduleId.",
+        "responses": { "204": { "description": "Deleted." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/schedules/{scheduleId}/run": {
+      "parameters": [{ "$ref": "#/components/parameters/ScheduleID" }],
+      "post": {
+        "tags": ["schedules"], "operationId": "runSchedule", "x-flow-area": "schedules",
+        "summary": "Run now", "description": "Starts a run in every project of the schedule whose earlier run is over, whether the schedule is enabled or not; the next slot stays as it is. The sessions start in the background: follow schedule.updated. schedule_busy when every project still runs.",
+        "responses": { "202": { "description": "The run.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScheduleRun" } } } }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/schedules/{scheduleId}/runs": {
+      "parameters": [{ "$ref": "#/components/parameters/ScheduleID" }],
+      "get": {
+        "tags": ["schedules"], "operationId": "listScheduleRuns", "x-flow-area": "schedules", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Run history", "description": "The schedule's runs, newest first. Flow keeps the newest 100 of a schedule, for 90 days.",
+        "parameters": [{ "name": "limit", "in": "query", "required": false, "description": "At most this many, default 20; clamped to 1 to 100.", "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "The runs.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScheduleRunList" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/schedules/{scheduleId}/acknowledge": {
+      "parameters": [{ "$ref": "#/components/parameters/ScheduleID" }],
+      "post": {
+        "tags": ["schedules"], "operationId": "acknowledgeSchedule", "x-flow-area": "schedules",
+        "summary": "Mark failures seen", "description": "Marks the schedule's targets that failed before they had a session as seen by the owner: unacknowledged is 0 afterwards.",
+        "responses": { "204": { "description": "Marked." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/events": {
@@ -691,6 +757,7 @@
       "ProjectID": { "name": "projectId", "in": "path", "required": true, "description": "Project id.", "schema": { "type": "string" } },
       "RepoID": { "name": "repoId", "in": "path", "required": true, "description": "Project repository id.", "schema": { "type": "string" } },
       "SessionID": { "name": "sessionId", "in": "path", "required": true, "description": "Session id.", "schema": { "type": "string" } },
+      "ScheduleID": { "name": "scheduleId", "in": "path", "required": true, "description": "Schedule id.", "schema": { "type": "string" } },
       "MessageID": { "name": "messageId", "in": "path", "required": true, "description": "Message id.", "schema": { "type": "string" } },
       "AttachmentID": { "name": "attachmentId", "in": "path", "required": true, "description": "Attachment id.", "schema": { "type": "string" } },
       "TaskID": { "name": "taskId", "in": "path", "required": true, "description": "Background task id, the one its task rows carry.", "schema": { "type": "string" } },
@@ -708,6 +775,7 @@
       "Profile": { "description": "The profile.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Profile" } } } },
       "GitHubConnection": { "description": "The GitHub connection.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GitHubConnection" } } } },
       "Project": { "description": "The project.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Project" } } } },
+      "Schedule": { "description": "The schedule.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
       "Sandbox": { "description": "The sandbox.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sandbox" } } } },
       "Session": { "description": "The session.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } },
       "PullRequestSet": { "description": "The pull-request set.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PullRequestSet" } } } }
@@ -721,7 +789,8 @@
           "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy",
           "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use",
           "too_many_sessions", "sandbox_network_missing", "project_has_sessions",
-          "sandbox_setup_failed", "project_setup_failed", "work_would_be_lost"
+          "sandbox_setup_failed", "project_setup_failed", "work_would_be_lost",
+          "schedule_not_understood", "schedule_too_often", "schedule_never_runs", "schedule_busy", "too_many_schedules"
         ]
       },
       "Error": {
@@ -1269,6 +1338,7 @@
           "pinned": { "type": "boolean", "description": "Put at the top of the sidebar by the owner; a session another one started cannot be." },
           "settled": { "type": "boolean", "description": "Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived. A session another one started cannot be." },
           "scheduled": { "type": "boolean", "description": "The session's host has prompts scheduled to run later: its last schedule.updated had items." },
+          "scheduleId": { "type": "string", "description": "The schedule that started the session. Absent: none did, or that schedule or its run is gone." },
           "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." },
           "recap": { "type": "string", "description": "What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one." },
           "recapAt": { "type": "string", "format": "date-time", "description": "When recap was last written." },
@@ -1367,9 +1437,125 @@
       },
       "SeenMark": { "type": "object", "required": ["seq"], "properties": { "seq": { "type": "integer", "format": "int64" } } },
       "SessionRepoAdd": { "type": "object", "required": ["repoId"], "properties": { "repoId": { "type": "string" } } },
+      "ScheduleDisabledReason": {
+        "type": "string", "enum": ["failures", "no_projects"],
+        "description": "Why Flow switched a schedule off. failures: three runs in a row failed in every project. no_projects: its last project was deleted."
+      },
+      "ScheduleTargetStatus": {
+        "type": "string", "enum": ["pending", "running", "changed", "nothing", "unreported", "failed"],
+        "description": "pending: its session is still to start. running: the session works, or waits for the owner. changed, nothing: what the agent reported at the end (a nothing whose session held unsaved work reads changed). unreported: the session ended without a report. failed: the session failed, could not be started, or ran too long."
+      },
+      "ScheduleRunTarget": {
+        "type": "object", "description": "One project of a run, and the session started for it.",
+        "required": ["id", "projectName", "sessionArchived", "status", "waiting", "summary", "error"],
+        "properties": {
+          "id": { "type": "string" },
+          "projectId": { "type": "string", "description": "Absent once the project is deleted." },
+          "projectName": { "type": "string", "description": "The project's name when the run started." },
+          "sessionId": { "type": "string", "description": "Absent before the session exists, for a target that failed without one, and once it is deleted." },
+          "sessionArchived": { "type": "boolean" },
+          "status": { "$ref": "#/components/schemas/ScheduleTargetStatus" },
+          "waiting": { "type": "boolean", "description": "The session of a running target waits for the owner (approval, secret, question or plan)." },
+          "summary": { "type": "string", "description": "The sentence the agent reported; empty without a report." },
+          "error": { "type": "string", "description": "Why a failed target failed: an error code of the API, the turn's error code, timeout (it ran too long) or session_failed. Empty otherwise." },
+          "startedAt": { "type": "string", "format": "date-time", "description": "When its session started." },
+          "finishedAt": { "type": "string", "format": "date-time" },
+          "durationMs": { "type": "integer", "format": "int64" },
+          "costUsd": { "type": "number", "description": "What the session cost up to its end. Absent: not known, not zero." }
+        }
+      },
+      "ScheduleRun": {
+        "type": "object", "description": "One slot of a schedule that started anything, or a run the owner asked for.",
+        "required": ["id", "scheduleId", "slotAt", "manual", "startedAt", "targets"],
+        "properties": {
+          "id": { "type": "string" },
+          "scheduleId": { "type": "string" },
+          "slotAt": { "type": "string", "format": "date-time", "description": "The slot the run was due at; of a manual run, when it was asked for." },
+          "manual": { "type": "boolean", "description": "The owner asked for it (runSchedule)." },
+          "startedAt": { "type": "string", "format": "date-time" },
+          "finishedAt": { "type": "string", "format": "date-time", "description": "Absent while a target is pending or running." },
+          "targets": { "type": "array", "items": { "$ref": "#/components/schemas/ScheduleRunTarget" }, "description": "In the schedule's project order. A project whose earlier run was still open is not in the run." }
+        }
+      },
+      "ScheduleRunList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/ScheduleRun" } } } },
+      "Schedule": {
+        "type": "object", "description": "Makes the server start sessions unattended: at each slot one per project, with the prompt.",
+        "required": ["id", "name", "prompt", "projectIds", "provider", "model", "effort", "mode", "interval", "template", "cron", "timeZone", "summary", "enabled", "running", "unacknowledged", "createdAt", "updatedAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string", "description": "Also the title of the sessions it starts." },
+          "prompt": { "type": "string", "description": "The first message of each session; Flow appends the instruction to report the run." },
+          "projectIds": { "type": "array", "items": { "type": "string" }, "description": "The projects it runs in, in the owner's order. A deleted project leaves the list." },
+          "provider": { "$ref": "#/components/schemas/Provider" },
+          "claudeAuth": { "$ref": "#/components/schemas/ClaudeAuth", "description": "For provider claude." },
+          "model": { "type": "string", "description": "A model id; never a composition." },
+          "effort": { "$ref": "#/components/schemas/Effort" },
+          "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Never plan." },
+          "interval": { "type": "string", "description": "What the owner typed (\"once a day, early in the morning\")." },
+          "template": { "type": "string", "description": "The helper model's reading of interval: five cron fields, ~ or a~b where a slot is drawn." },
+          "cron": { "type": "string", "description": "The drawn slot it runs at: five cron fields on the wall clock of timeZone." },
+          "timeZone": { "type": "string", "description": "IANA name: the owner's time zone when the interval was saved." },
+          "summary": { "type": "string", "description": "cron in words (\"Daily at 07:52\")." },
+          "enabled": { "type": "boolean" },
+          "disabledReason": { "$ref": "#/components/schemas/ScheduleDisabledReason", "description": "Absent: enabled, or the owner paused it." },
+          "nextRunAt": { "type": "string", "format": "date-time", "description": "Absent while disabled." },
+          "running": { "type": "boolean", "description": "A target of one of its runs is pending or running." },
+          "lastRun": { "$ref": "#/components/schemas/ScheduleRun", "description": "Its newest run. Absent: it never ran." },
+          "unacknowledged": { "type": "integer", "description": "Targets that failed before they had a session and that the owner has not marked seen (acknowledgeSchedule)." },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ScheduleList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Schedule" } } } },
+      "ScheduleCreate": {
+        "type": "object", "required": ["prompt", "projectIds", "provider", "model", "interval"],
+        "properties": {
+          "name": { "type": "string", "description": "Absent or empty: the prompt's first line." },
+          "prompt": { "type": "string" },
+          "projectIds": { "type": "array", "items": { "type": "string" } },
+          "provider": { "$ref": "#/components/schemas/Provider" },
+          "claudeAuth": { "$ref": "#/components/schemas/ClaudeAuth", "description": "For provider claude; default subscription_token." },
+          "model": { "type": "string" },
+          "effort": { "$ref": "#/components/schemas/Effort", "description": "Absent: default." },
+          "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Absent: auto. plan is refused." },
+          "interval": { "type": "string" },
+          "template": { "type": "string", "description": "With cron: the template of a parseSchedule preview of interval." },
+          "cron": { "type": "string", "description": "With template: the cron of that preview." }
+        }
+      },
+      "ScheduleUpdate": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "Empty: the prompt's first line." },
+          "prompt": { "type": "string" },
+          "projectIds": { "type": "array", "items": { "type": "string" } },
+          "provider": { "$ref": "#/components/schemas/Provider" },
+          "claudeAuth": { "$ref": "#/components/schemas/ClaudeAuth" },
+          "model": { "type": "string" },
+          "effort": { "$ref": "#/components/schemas/Effort" },
+          "mode": { "$ref": "#/components/schemas/PermissionMode" },
+          "interval": { "type": "string" },
+          "template": { "type": "string", "description": "With interval and cron." },
+          "cron": { "type": "string", "description": "With interval and template." },
+          "enabled": { "type": "boolean" }
+        }
+      },
+      "ScheduleParse": { "type": "object", "required": ["interval"], "properties": { "interval": { "type": "string" } } },
+      "SchedulePreview": {
+        "type": "object", "description": "An interval read and a slot drawn, before anything is saved.",
+        "required": ["interval", "template", "cron", "timeZone", "summary", "nextRuns"],
+        "properties": {
+          "interval": { "type": "string", "description": "The text as read: trimmed." },
+          "template": { "type": "string" },
+          "cron": { "type": "string" },
+          "timeZone": { "type": "string" },
+          "summary": { "type": "string", "description": "cron in words." },
+          "nextRuns": { "type": "array", "items": { "type": "string", "format": "date-time" }, "description": "The next three runs." }
+        }
+      },
       "AppEventKind": {
         "type": "string",
-        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded"]
+        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed"]
       },
       "AppEvent": {
         "type": "object", "description": "One frame of /api/events; the field named by kind is set.",
@@ -1381,6 +1567,8 @@
           "project": { "$ref": "#/components/schemas/Project" },
           "projectId": { "type": "string" },
           "sandbox": { "$ref": "#/components/schemas/Sandbox" },
+          "schedule": { "$ref": "#/components/schemas/Schedule" },
+          "scheduleId": { "type": "string", "description": "Set for schedule.updated and schedule.removed." },
           "logId": { "type": "integer", "format": "int64", "description": "Set for log.recorded: the newest id of the records stored in one batch (page past the previous one with GET /api/logs?after=)." },
           "level": { "$ref": "#/components/schemas/LogLevel", "description": "Set for log.recorded: the highest level of the records stored in one batch." }
         }

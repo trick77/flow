@@ -36,10 +36,15 @@ const (
 	ErrorCodeSandboxSetupFailed    ErrorCode = "sandbox_setup_failed"
 	ErrorCodeProjectSetupFailed    ErrorCode = "project_setup_failed"
 	ErrorCodeWorkWouldBeLost       ErrorCode = "work_would_be_lost"
+	ErrorCodeScheduleNotUnderstood ErrorCode = "schedule_not_understood"
+	ErrorCodeScheduleTooOften      ErrorCode = "schedule_too_often"
+	ErrorCodeScheduleNeverRuns     ErrorCode = "schedule_never_runs"
+	ErrorCodeScheduleBusy          ErrorCode = "schedule_busy"
+	ErrorCodeTooManySchedules      ErrorCode = "too_many_schedules"
 )
 
 // ErrorCodeValues lists every ErrorCode.
-var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeProjectSetupFailed, ErrorCodeWorkWouldBeLost}
+var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeProjectSetupFailed, ErrorCodeWorkWouldBeLost, ErrorCodeScheduleNotUnderstood, ErrorCodeScheduleTooOften, ErrorCodeScheduleNeverRuns, ErrorCodeScheduleBusy, ErrorCodeTooManySchedules}
 
 // Error is part of the contract.
 type Error struct {
@@ -938,6 +943,8 @@ type SessionSummary struct {
 	Settled bool `json:"settled,omitempty"`
 	// The session's host has prompts scheduled to run later: its last schedule.updated had items.
 	Scheduled bool `json:"scheduled,omitempty"`
+	// The schedule that started the session. Absent: none did, or that schedule or its run is gone.
+	ScheduleID string `json:"scheduleId,omitempty"`
 	// Only on an archived session.
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 	// What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one.
@@ -1114,6 +1121,189 @@ type SessionRepoAdd struct {
 	RepoID string `json:"repoId"`
 }
 
+// ScheduleDisabledReason: Why Flow switched a schedule off. failures: three runs in a row failed in every
+// project. no_projects: its last project was deleted.
+type ScheduleDisabledReason string
+
+// ScheduleDisabledReason values.
+const (
+	ScheduleDisabledReasonFailures   ScheduleDisabledReason = "failures"
+	ScheduleDisabledReasonNoProjects ScheduleDisabledReason = "no_projects"
+)
+
+// ScheduleDisabledReasonValues lists every ScheduleDisabledReason.
+var ScheduleDisabledReasonValues = []ScheduleDisabledReason{ScheduleDisabledReasonFailures, ScheduleDisabledReasonNoProjects}
+
+// ScheduleTargetStatus: pending: its session is still to start. running: the session works, or waits for the
+// owner. changed, nothing: what the agent reported at the end (a nothing whose session held unsaved work reads
+// changed). unreported: the session ended without a report. failed: the session failed, could not be started, or
+// ran too long.
+type ScheduleTargetStatus string
+
+// ScheduleTargetStatus values.
+const (
+	ScheduleTargetStatusPending    ScheduleTargetStatus = "pending"
+	ScheduleTargetStatusRunning    ScheduleTargetStatus = "running"
+	ScheduleTargetStatusChanged    ScheduleTargetStatus = "changed"
+	ScheduleTargetStatusNothing    ScheduleTargetStatus = "nothing"
+	ScheduleTargetStatusUnreported ScheduleTargetStatus = "unreported"
+	ScheduleTargetStatusFailed     ScheduleTargetStatus = "failed"
+)
+
+// ScheduleTargetStatusValues lists every ScheduleTargetStatus.
+var ScheduleTargetStatusValues = []ScheduleTargetStatus{ScheduleTargetStatusPending, ScheduleTargetStatusRunning, ScheduleTargetStatusChanged, ScheduleTargetStatusNothing, ScheduleTargetStatusUnreported, ScheduleTargetStatusFailed}
+
+// ScheduleRunTarget: One project of a run, and the session started for it.
+type ScheduleRunTarget struct {
+	ID string `json:"id"`
+	// Absent once the project is deleted.
+	ProjectID string `json:"projectId,omitempty"`
+	// The project's name when the run started.
+	ProjectName string `json:"projectName"`
+	// Absent before the session exists, for a target that failed without one, and once it is deleted.
+	SessionID       string               `json:"sessionId,omitempty"`
+	SessionArchived bool                 `json:"sessionArchived"`
+	Status          ScheduleTargetStatus `json:"status"`
+	// The session of a running target waits for the owner (approval, secret, question or plan).
+	Waiting bool `json:"waiting"`
+	// The sentence the agent reported; empty without a report.
+	Summary string `json:"summary"`
+	// Why a failed target failed: an error code of the API, the turn's error code, timeout (it ran too long) or
+	// session_failed. Empty otherwise.
+	Error string `json:"error"`
+	// When its session started.
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	DurationMs int64      `json:"durationMs,omitempty"`
+	// What the session cost up to its end. Absent: not known, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+// ScheduleRun: One slot of a schedule that started anything, or a run the owner asked for.
+type ScheduleRun struct {
+	ID         string `json:"id"`
+	ScheduleID string `json:"scheduleId"`
+	// The slot the run was due at; of a manual run, when it was asked for.
+	SlotAt time.Time `json:"slotAt"`
+	// The owner asked for it (runSchedule).
+	Manual    bool      `json:"manual"`
+	StartedAt time.Time `json:"startedAt"`
+	// Absent while a target is pending or running.
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	// In the schedule's project order. A project whose earlier run was still open is not in the run.
+	Targets []ScheduleRunTarget `json:"targets"`
+}
+
+// ScheduleRunList is part of the contract.
+type ScheduleRunList struct {
+	Items []ScheduleRun `json:"items"`
+}
+
+// Schedule: Makes the server start sessions unattended: at each slot one per project, with the prompt.
+type Schedule struct {
+	ID string `json:"id"`
+	// Also the title of the sessions it starts.
+	Name string `json:"name"`
+	// The first message of each session; Flow appends the instruction to report the run.
+	Prompt string `json:"prompt"`
+	// The projects it runs in, in the owner's order. A deleted project leaves the list.
+	ProjectIds []string `json:"projectIds"`
+	Provider   Provider `json:"provider"`
+	// For provider claude.
+	ClaudeAuth ClaudeAuth `json:"claudeAuth,omitempty"`
+	// A model id; never a composition.
+	Model  string `json:"model"`
+	Effort Effort `json:"effort"`
+	// Never plan.
+	Mode PermissionMode `json:"mode"`
+	// What the owner typed ("once a day, early in the morning").
+	Interval string `json:"interval"`
+	// The helper model's reading of interval: five cron fields, ~ or a~b where a slot is drawn.
+	Template string `json:"template"`
+	// The drawn slot it runs at: five cron fields on the wall clock of timeZone.
+	Cron string `json:"cron"`
+	// IANA name: the owner's time zone when the interval was saved.
+	TimeZone string `json:"timeZone"`
+	// cron in words ("Daily at 07:52").
+	Summary string `json:"summary"`
+	Enabled bool   `json:"enabled"`
+	// Absent: enabled, or the owner paused it.
+	DisabledReason ScheduleDisabledReason `json:"disabledReason,omitempty"`
+	// Absent while disabled.
+	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
+	// A target of one of its runs is pending or running.
+	Running bool `json:"running"`
+	// Its newest run. Absent: it never ran.
+	LastRun *ScheduleRun `json:"lastRun,omitempty"`
+	// Targets that failed before they had a session and that the owner has not marked seen (acknowledgeSchedule).
+	Unacknowledged int       `json:"unacknowledged"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+// ScheduleList is part of the contract.
+type ScheduleList struct {
+	Items []Schedule `json:"items"`
+}
+
+// ScheduleCreate is part of the contract.
+type ScheduleCreate struct {
+	// Absent or empty: the prompt's first line.
+	Name       string   `json:"name,omitempty"`
+	Prompt     string   `json:"prompt"`
+	ProjectIds []string `json:"projectIds"`
+	Provider   Provider `json:"provider"`
+	// For provider claude; default subscription_token.
+	ClaudeAuth ClaudeAuth `json:"claudeAuth,omitempty"`
+	Model      string     `json:"model"`
+	// Absent: default.
+	Effort Effort `json:"effort,omitempty"`
+	// Absent: auto. plan is refused.
+	Mode     PermissionMode `json:"mode,omitempty"`
+	Interval string         `json:"interval"`
+	// With cron: the template of a parseSchedule preview of interval.
+	Template string `json:"template,omitempty"`
+	// With template: the cron of that preview.
+	Cron string `json:"cron,omitempty"`
+}
+
+// ScheduleUpdate is part of the contract.
+type ScheduleUpdate struct {
+	// Empty: the prompt's first line.
+	Name       string         `json:"name,omitempty"`
+	Prompt     string         `json:"prompt,omitempty"`
+	ProjectIds []string       `json:"projectIds,omitempty"`
+	Provider   Provider       `json:"provider,omitempty"`
+	ClaudeAuth ClaudeAuth     `json:"claudeAuth,omitempty"`
+	Model      string         `json:"model,omitempty"`
+	Effort     Effort         `json:"effort,omitempty"`
+	Mode       PermissionMode `json:"mode,omitempty"`
+	Interval   string         `json:"interval,omitempty"`
+	// With interval and cron.
+	Template string `json:"template,omitempty"`
+	// With interval and template.
+	Cron    string `json:"cron,omitempty"`
+	Enabled bool   `json:"enabled,omitempty"`
+}
+
+// ScheduleParse is part of the contract.
+type ScheduleParse struct {
+	Interval string `json:"interval"`
+}
+
+// SchedulePreview: An interval read and a slot drawn, before anything is saved.
+type SchedulePreview struct {
+	// The text as read: trimmed.
+	Interval string `json:"interval"`
+	Template string `json:"template"`
+	Cron     string `json:"cron"`
+	TimeZone string `json:"timeZone"`
+	// cron in words.
+	Summary string `json:"summary"`
+	// The next three runs.
+	NextRuns []time.Time `json:"nextRuns"`
+}
+
 // AppEventKind is part of the contract.
 type AppEventKind string
 
@@ -1127,10 +1317,12 @@ const (
 	AppEventKindConnectionsUpdated AppEventKind = "connections.updated"
 	AppEventKindProfileUpdated     AppEventKind = "profile.updated"
 	AppEventKindLogRecorded        AppEventKind = "log.recorded"
+	AppEventKindScheduleUpdated    AppEventKind = "schedule.updated"
+	AppEventKindScheduleRemoved    AppEventKind = "schedule.removed"
 )
 
 // AppEventKindValues lists every AppEventKind.
-var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded}
+var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved}
 
 // AppEvent: One frame of /api/events; the field named by kind is set.
 type AppEvent struct {
@@ -1140,6 +1332,9 @@ type AppEvent struct {
 	Project   *Project        `json:"project,omitempty"`
 	ProjectID string          `json:"projectId,omitempty"`
 	Sandbox   *Sandbox        `json:"sandbox,omitempty"`
+	Schedule  *Schedule       `json:"schedule,omitempty"`
+	// Set for schedule.updated and schedule.removed.
+	ScheduleID string `json:"scheduleId,omitempty"`
 	// Set for log.recorded: the newest id of the records stored in one batch (page past the previous one with GET
 	// /api/logs?after=).
 	LogID int64 `json:"logId,omitempty"`

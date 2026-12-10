@@ -42,6 +42,10 @@ func TestErrorCodeStatus(t *testing.T) {
 		ErrorCodeSandboxNetworkMissing: http.StatusServiceUnavailable,
 		ErrorCodeInternal:              http.StatusInternalServerError,
 		ErrorCodeTooManySessions:       http.StatusTooManyRequests,
+		// The interval's text is the request's: the owner rephrases it.
+		ErrorCodeScheduleNotUnderstood: http.StatusBadRequest,
+		ErrorCodeScheduleTooOften:      http.StatusBadRequest,
+		ErrorCodeScheduleNeverRuns:     http.StatusBadRequest,
 	}
 	for _, c := range ErrorCodeValues {
 		status := c.Status()

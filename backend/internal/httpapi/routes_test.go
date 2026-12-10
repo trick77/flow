@@ -119,7 +119,7 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) apitypes.ErrorCode 
 
 // concrete fills a pattern's wildcards.
 func concrete(path string) string {
-	r := strings.NewReplacer("{projectId}", "p1", "{repoId}", "r1", "{sessionId}", "s1", "{messageId}", "m1",
+	r := strings.NewReplacer("{projectId}", "p1", "{repoId}", "r1", "{sessionId}", "s1", "{scheduleId}", "c1", "{messageId}", "m1",
 		"{requestId}", "q1", "{terminalId}", "t1", "{keyId}", "k1", "{tokenId}", "a1", "{port}", "5173")
 	return r.Replace(path)
 }
