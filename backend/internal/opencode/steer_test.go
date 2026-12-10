@@ -321,6 +321,42 @@ func TestSteerRunNotMuted(t *testing.T) {
 	}
 }
 
+// A run started while a steer is held and not announced yet is no turn to the host, which sends the owner's
+// background stop and the stop of one task then: both are taken, not dropped as stops while a turn runs.
+func TestSteerRunTakesBackgroundStops(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		stop event.TurnInterrupt
+	}{
+		{"background", event.TurnInterrupt{Background: true}},
+		{"one task", event.TurnInterrupt{TaskID: "sh_2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			f.jobs = []map[string]any{runningJob(f, "sh_1"), runningJob(f, "sh_2")}
+			h := newSteerHarness(t, f, 0)
+			h.waitKind(event.KindTaskStarted, 2)
+			h.live()
+			h.steered("m2")
+			h.end("session.execution.succeeded")
+			h.frame("session.execution.started", nil)
+			// sh_1's result, which leaves the run unannounced: once its job's end is out, the start was handled.
+			f.mu.Lock()
+			f.jobs[0]["status"] = "completed"
+			f.mu.Unlock()
+			f.push(jobResult(f, "msg_j1", "sh_1", "completed"))
+			h.waitKind(event.KindTaskEnded, 1)
+			h.command("i1", event.CmdTurnInterrupt, tc.stop)
+			waitFor(t, "the job's cancel", func() bool { return slices.Equal(f.jobCancelIDs(), []string{"sh_2"}) })
+			h.delivered("msg_m2")
+			h.end("session.execution.succeeded")
+			wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+		})
+	}
+}
+
 // What meets no live turn of the owner's is handed back at once, nothing posted.
 func TestSteerHandedBack(t *testing.T) {
 	t.Parallel()

@@ -3718,7 +3718,7 @@ func (r *run) command(c event.Command) {
 			// The stop of one background job (its id is the task id the job reports carry). Never taken as a stop of
 			// the run, and only with no turn open: a muted result's run could stop the owner's turn. A cover turn is no
 			// one's while this session does not run: it only carries the subagents' work, the stop's target.
-			if r.turn == nil || r.coverOpen() && !r.parentRuns {
+			if !r.turnShown() || r.coverOpen() && !r.parentRuns {
 				r.stopJob(p.TaskID)
 			}
 			return
@@ -4934,7 +4934,7 @@ func (r *run) interrupt(p event.TurnInterrupt) {
 		// frame says what became of it, a cancelled one handing it back; a take-back that fails leaves it held.
 		r.cancelSteers()
 	}
-	if r.turn != nil && !r.stopChildren() {
+	if r.turnShown() && !r.stopChildren() {
 		r.stopFailed()
 	}
 	if !p.Background {
@@ -4950,9 +4950,15 @@ func (r *run) interrupt(p event.TurnInterrupt) {
 		}
 		return
 	}
-	if r.turn == nil {
+	if !r.turnShown() {
 		r.stopJobs()
 	}
+}
+
+// turnShown reports whether a turn is open that the host knows of: a run started while steers are held is not, until it
+// is announced (steerRun), and the host sends the stops of background work then as with none open.
+func (r *run) turnShown() bool {
+	return r.turn != nil && !r.turn.unannounced
 }
 
 // stopOpenTurn asks for the open turn to stop and keeps the turn open until its own end frame says so. Only a session
