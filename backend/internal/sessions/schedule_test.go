@@ -1,13 +1,17 @@
 package sessions
 
 import (
+	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
@@ -99,6 +103,68 @@ func TestCheckSettings(t *testing.T) {
 		case tc.field != "" && (!errors.As(err, &ae) || ae.Field != tc.field):
 			t.Errorf("%+v: %v, want invalid %s", tc, err, tc.field)
 		}
+	}
+}
+
+// A run.report of a session a schedule started reaches ReportRun with the outcome and the sentence; its refusals
+// come back as a code and a sentence for the agent. Any other session's is refused without asking, and so is an
+// outcome that is neither of the two.
+func TestControl_runReport(t *testing.T) {
+	type report struct{ session, outcome, summary string }
+	var mu sync.Mutex
+	var got []report
+	var answer error
+	r, par := childRig(t, parentAuto, func(s *Service) {
+		s.ReportRun = func(_ context.Context, sessionID, outcome, summary string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, report{sessionID, outcome, summary})
+			return answer
+		}
+	})
+	id, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sp, err := r.svc.Spec(t.Context(), row(t, r, id)); err != nil || !sp.ScheduleRun {
+		t.Errorf("spec of a schedule's session: ScheduleRun %v, %v", sp.ScheduleRun, err)
+	}
+	if sp, err := r.svc.Spec(t.Context(), row(t, r, par)); err != nil || sp.ScheduleRun {
+		t.Errorf("spec of the owner's session: ScheduleRun %v, %v", sp.ScheduleRun, err)
+	}
+
+	rep := ask(t, r, "r1", id, flowdproto.ControlRunReport,
+		flowdproto.RunReport{Outcome: flowdproto.RunOutcomeChanged, Summary: "Bumped two deps."})
+	if rep.Error != "" || string(rep.Data) != "{}" {
+		t.Errorf("reply %+v %s", rep, rep.Data)
+	}
+	mu.Lock()
+	if want := []report{{id, "changed", "Bumped two deps."}}; !slices.Equal(got, want) {
+		t.Errorf("reported %+v, want %+v", got, want)
+	}
+	answer = ErrNoScheduleRun
+	mu.Unlock()
+	refused(t, ask(t, r, "r2", id, flowdproto.ControlRunReport,
+		flowdproto.RunReport{Outcome: flowdproto.RunOutcomeNothing, Summary: "x"}), apitypes.ErrorCodeConflict)
+	mu.Lock()
+	answer = errors.New("store down")
+	mu.Unlock()
+	refused(t, ask(t, r, "r3", id, flowdproto.ControlRunReport,
+		flowdproto.RunReport{Outcome: flowdproto.RunOutcomeNothing, Summary: "x"}), apitypes.ErrorCodeInternal)
+
+	mu.Lock()
+	calls := len(got)
+	mu.Unlock()
+	refused(t, ask(t, r, "r4", id, flowdproto.ControlRunReport, flowdproto.RunReport{Outcome: "done", Summary: "x"}),
+		apitypes.ErrorCodeInvalidRequest)
+	refused(t, ask(t, r, "r5", par, flowdproto.ControlRunReport,
+		flowdproto.RunReport{Outcome: flowdproto.RunOutcomeChanged, Summary: "x"}), apitypes.ErrorCodeForbidden)
+	refused(t, ask(t, r, "r6", "nope", flowdproto.ControlRunReport,
+		flowdproto.RunReport{Outcome: flowdproto.RunOutcomeChanged, Summary: "x"}), apitypes.ErrorCodeNotFound)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != calls {
+		t.Errorf("a refused report reached ReportRun: %+v", got[calls:])
 	}
 }
 

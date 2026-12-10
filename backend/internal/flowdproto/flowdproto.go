@@ -359,6 +359,9 @@ type SessionSpec struct {
 	WorkIn      string `json:"workIn,omitempty"`
 	// ReviewRole is set for a session that reviews for the session WorkIn (ReviewRolePlan); empty for any other.
 	ReviewRole string `json:"reviewRole,omitempty"`
+	// ScheduleRun is set for a session a schedule started: its flow tool server offers report_run. A row fact, sent
+	// on every start; an older flowd ignores it and the run ends without a report.
+	ScheduleRun bool `json:"scheduleRun,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and
 	// demos (BACKEND_SESSION_REPLAY), whichever provider the session names. Provider decides the adapter otherwise:
 	// the Claude sidecar, or the OpenCode adapter over the sandbox's opencode serve.
@@ -489,7 +492,7 @@ type CommandResult struct {
 	Steered bool `json:"steered,omitempty"`
 }
 
-// ControlKind is a request flowd raises for Flow to decide: the child-session tools.
+// ControlKind is a request flowd raises for Flow to decide: the child-session tools, and a schedule run's report.
 type ControlKind string
 
 // ControlKind values.
@@ -500,6 +503,20 @@ const (
 	ControlChildList   ControlKind = "child.list"
 	ControlChildWait   ControlKind = "child.wait"
 	ControlChildEnd    ControlKind = "child.end"
+	ControlRunReport   ControlKind = "run.report"
+)
+
+// RunReport is the data of run.report: the report_run tool's input. Flow keeps it on the schedule run the calling
+// session was started for while that run is open, the last one of several; it answers no data.
+type RunReport struct {
+	Outcome string `json:"outcome"` // RunOutcomeChanged or RunOutcomeNothing
+	Summary string `json:"summary"`
+}
+
+// What a run.report says of its run: the session changed something, or found nothing to do.
+const (
+	RunOutcomeChanged = "changed"
+	RunOutcomeNothing = "nothing"
 )
 
 // ControlRequest is one item of the control stream. flowd keeps unanswered requests and sends

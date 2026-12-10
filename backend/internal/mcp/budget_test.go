@@ -28,16 +28,26 @@ var approved = map[string]int{
 	"wait_for_sessions": 248,
 	"end_session":       109,
 	"propose_plan":      111,
+	"report_run":        88,
 }
 
+// No one session is offered every tool (end_session and report_run exclude each other), so the count is held per
+// set of switches and the texts over all of them.
 func TestToolTextBudget(t *testing.T) {
-	s := newServer("/nonexistent", "", "", "", true, true)
 	perTool := map[string]int{}
-	for _, tl := range s.tools {
-		perTool[tl.name] = len(tl.description) + schemaDescLen(tl.inputSchema)
-	}
-	if len(s.tools) > toolCountCeiling {
-		t.Errorf("tool count %d, ceiling %d", len(s.tools), toolCountCeiling)
+	for _, plan := range []bool{false, true} {
+		for _, lead := range []bool{false, true} {
+			for _, report := range []bool{false, true} {
+				s := newServer("/nonexistent", "", "", "", plan, lead, report)
+				for _, tl := range s.tools {
+					perTool[tl.name] = len(tl.description) + schemaDescLen(tl.inputSchema)
+				}
+				if len(s.tools) > toolCountCeiling {
+					t.Errorf("plan %v, lead %v, report %v: tool count %d, ceiling %d", plan, lead, report,
+						len(s.tools), toolCountCeiling)
+				}
+			}
+		}
 	}
 	for _, name := range sortedKeys(perTool) {
 		n := perTool[name]

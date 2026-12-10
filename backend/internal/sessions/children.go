@@ -239,6 +239,8 @@ func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out
 	switch r.Kind {
 	case flowdproto.ControlChildCreate, flowdproto.ControlChildSend, flowdproto.ControlChildStatus,
 		flowdproto.ControlChildList, flowdproto.ControlChildWait, flowdproto.ControlChildEnd:
+	case flowdproto.ControlRunReport:
+		return s.runReport(ctx, r)
 	default:
 		return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, string(r.Kind)+" is not decided by Flow yet")
 	}
@@ -260,6 +262,43 @@ func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out
 	}
 	out, err = s.controlChild(ctx, caller, r)
 	return out, nil, err
+}
+
+// ErrNoScheduleRun is what ReportRun answers for a session with no open schedule run: its schedule is gone, or the
+// run is over.
+var ErrNoScheduleRun = errors.New("sessions: no open schedule run")
+
+// runReport decides a run.report: what the agent of a session a schedule started says of its run, handed to
+// ReportRun. An archived session's is taken too: the run may still be open. Refused for a session no schedule
+// started, an outcome that is neither of the two, and a session whose run is not open any more.
+func (s *Service) runReport(ctx context.Context, r flowdproto.ControlRequest) (any, func(bool), error) {
+	var in flowdproto.RunReport
+	if err := decodeData(r.Data, &in); err != nil {
+		return nil, nil, err
+	}
+	if in.Outcome != flowdproto.RunOutcomeChanged && in.Outcome != flowdproto.RunOutcomeNothing {
+		return nil, nil, refuse("outcome %q is neither %s nor %s", in.Outcome, flowdproto.RunOutcomeChanged,
+			flowdproto.RunOutcomeNothing)
+	}
+	caller, err := s.Store.Get(ctx, r.Session)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotFound, "no session "+r.Session)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if caller.ScheduleTargetID == nil || s.ReportRun == nil {
+		return nil, nil, apitypes.Fail(apitypes.ErrorCodeForbidden, "no schedule started this session: nothing to report")
+	}
+	err = s.ReportRun(ctx, caller.ID, in.Outcome, in.Summary)
+	if errors.Is(err, ErrNoScheduleRun) {
+		return nil, nil, apitypes.Fail(apitypes.ErrorCodeConflict,
+			"this session's scheduled run is over: nothing more to report")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return struct{}{}, nil, nil
 }
 
 // controlChild decides a request of caller's other than a child.wait.

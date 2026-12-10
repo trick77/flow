@@ -7,6 +7,8 @@
 // spec. The session tools (create_session, send_message, get_status, list_sessions, wait_for_sessions, and
 // end_session, served only with LeadVar set: orchestrator sessions) relay each call to flowd (layout.FlowdSocket, one
 // flowdproto.SocketControl line per call) and answer what Flow decided.
+// report_run, served only with ReportVar set and LeadVar not (sessions a schedule started), relays the run's outcome
+// the same way.
 // propose_plan, served only with PlanVar set (OpenCode sessions), answers that the plan is approved: the owner approved
 // it in the agent's permission step.
 // Owner: flowd runtime area (docs/ownership.md).
