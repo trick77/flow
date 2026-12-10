@@ -1234,15 +1234,18 @@ func (s *Service) startedSend(ctx context.Context, reqID string, caller Session,
 
 // childEnd archives a session the orchestrator caller started, whatever its turn and its queue hold; one with worktrees
 // of its own only when that loses no work (endUnlessLoss). One archived already is answered as it is. The caller hears no report of it: held while the stop may end the
-// turn, then marked told, also when refused after the stop; once stopped, a report of it already queued in the caller's
-// host is withdrawn (id withdraw-end-<reqID>). Locks as archive's: children-<caller>, then the session; a create under way is waited for.
+// turn, then marked told, also when refused after the stop. Once it is archived (by this end or before), a report of it
+// already queued in the caller's host is withdrawn (id withdraw-end-<reqID>); refused, the queued report stays: the
+// refusal does not carry the session's result. An owner's interrupt of the caller during the end may drain the queue
+// first: that report is delivered. Locks as archive's: children-<caller>, then the session; a create under way is waited for.
 func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in flowdproto.ChildRef) (flowdproto.ChildInfo, error) {
 	none := flowdproto.ChildInfo{}
 	var told map[string]int64
+	ended := false
 	// First defer, so it runs last: after releaseReports marked the session told (a later report sends nothing) and
 	// after every lock of childEnd's is gone (withdrawReports waits for a report being sent, which takes them).
 	defer func() {
-		if told != nil {
+		if ended {
 			s.withdrawReports(ctx, "end-"+reqID, caller.ID, []string{in.Session})
 		}
 	}()
@@ -1257,6 +1260,7 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 		return none, err
 	}
 	if target.ArchivedAt != nil {
+		ended = true
 		return s.childInfo(ctx, target)
 	}
 	defer s.Lock("children-" + caller.ID)()
@@ -1272,6 +1276,7 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 		return none, err
 	}
 	if target.ArchivedAt != nil {
+		ended = true
 		return s.childInfo(ctx, target)
 	}
 	// From here on a drop of the request no longer stops it: no archive is left half done.
@@ -1300,10 +1305,13 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 	if err != nil {
 		return none, err
 	}
+	// Archived: told and withdrawn even when the row cannot be read again.
+	ended = true
+	told = map[string]int64{target.ID: max(told[target.ID], target.StatusSeq)}
 	if target, err = s.Store.Get(ctx, target.ID); err != nil {
 		return none, err
 	}
-	told = map[string]int64{target.ID: target.StatusSeq}
+	told[target.ID] = max(told[target.ID], target.StatusSeq)
 	return s.childInfo(ctx, target)
 }
 
