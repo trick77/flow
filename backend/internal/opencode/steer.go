@@ -318,6 +318,10 @@ func (r *run) steerWaited() {
 		if r.turn != nil {
 			break
 		}
+		if r.heldBy(h.inbox) != h {
+			// Settled by an earlier one's: read in the turn its record opened and ended (readInRecord).
+			continue
+		}
 		if !h.cancelAsked {
 			r.cancelSteer(h)
 			continue
@@ -340,7 +344,10 @@ func (r *run) settleUnseenSteers() {
 		return
 	}
 	for _, h := range slices.Clone(r.steers) {
-		r.verifySteer(h, false)
+		if r.heldBy(h.inbox) == h {
+			// One settled by an earlier one's (read in the turn its record opened and ended) is not asked again.
+			r.verifySteer(h, false)
+		}
 	}
 	if r.turn == nil {
 		r.armSteerWait()

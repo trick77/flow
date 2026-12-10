@@ -705,6 +705,29 @@ func TestSteerSettledAfterBreak(t *testing.T) {
 		h.waitKind(event.KindTurnEnded, 2)
 		wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
 	})
+	t.Run("two ran together in the break", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		h := newSteerHarness(t, f, 0)
+		h.live()
+		h.steered("m2")
+		h.steered("m3")
+		h.end("session.execution.succeeded")
+		f.mu.Lock()
+		f.active = false
+		// One run took both: m2 is its turn, m3 read in it, and nothing opens a second turn for m3.
+		f.messageList = []map[string]any{idle("msg_i2"), user("msg_m3"), user("msg_m2"), idle("msg_i1"),
+			user("msg_m1")}
+		f.mu.Unlock()
+		f.closeStreams()
+		h.waitKind(event.KindTurnEnded, 2)
+		// Behind the settle: the next message is posted once the reconnect was handled whole.
+		h.command("m4", event.CmdMessageSend, event.MessageSend{MessageID: "m4", Text: "four",
+			Origin: event.MessageOriginUser})
+		waitFor(t, "the next post", func() bool { return f.promptCount() == 4 })
+		wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, word{event.KindMessageUser, "m3"},
+			endedOK)
+	})
 	t.Run("still pending", func(t *testing.T) {
 		t.Parallel()
 		h := broken(t, func(f *fakeServe) {
