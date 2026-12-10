@@ -121,6 +121,8 @@ export const schedules = {
   previewNext: "Next: {{runs}}",
   noHelper:
     "No helper model is configured, so Flow cannot read this text. Set one up on the server first.",
+  invalidTimeZone:
+    "Flow cannot use the time zone of your profile. Change it in Settings.",
   create: "Create schedule",
   save: "Save",
   saving: "Saving…",

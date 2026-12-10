@@ -53,7 +53,7 @@ func apiError(err error) error {
 		return &apitypes.Error{Code: apitypes.ErrorCodeScheduleTooOften, Field: "interval"}
 	case errors.Is(err, cron.ErrNeverRuns):
 		return &apitypes.Error{Code: apitypes.ErrorCodeScheduleNeverRuns, Field: "interval"}
-	case errors.Is(err, cron.ErrZone):
+	case errors.Is(err, ErrZone):
 		return apitypes.Invalid("timeZone")
 	case errors.Is(err, ErrNoGate):
 		return &apitypes.Error{Code: apitypes.ErrorCodeProviderUnavailable, Field: "interval",

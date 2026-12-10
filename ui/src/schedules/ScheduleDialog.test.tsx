@@ -293,6 +293,7 @@ describe("ScheduleDialog", () => {
         json(503, { code: "provider_unavailable", field: "interval" }),
         json(503, { code: "provider_unavailable" }),
         json(422, { code: "schedule_too_often", field: "interval" }),
+        json(400, { code: "invalid_request", field: "timeZone" }),
       ],
     });
     await ready();
@@ -308,6 +309,8 @@ describe("ScheduleDialog", () => {
     await fails("daily", en.noHelper);
     await fails("daily at 6", resources.en.errors.provider_unavailable);
     await fails("every minute", resources.en.errors.schedule_too_often);
+    // The profile's time zone cannot be used: its own sentence too.
+    await fails("every day", en.invalidTimeZone);
   });
 
   it("creates with the text and the slot shown", async () => {
@@ -395,6 +398,7 @@ describe("ScheduleDialog", () => {
         json(400, { code: "invalid_request", field: "projectIds" }),
         json(400, { code: "invalid_request", field: "cron" }),
         json(503, { code: "provider_unavailable", field: "interval" }),
+        json(400, { code: "invalid_request", field: "timeZone" }),
         json(500, { code: "internal" }),
       ],
     });
@@ -422,6 +426,13 @@ describe("ScheduleDialog", () => {
     fireEvent.click(save());
     expect(await screen.findByText(en.noHelper)).toBeInTheDocument();
     expect(save()).toBeDisabled();
+
+    // The profile's time zone refused at save: under the When field too.
+    when("once a day, late");
+    await screen.findByText(/Daily at 06:12/);
+    fireEvent.click(save());
+    expect(await screen.findByText(en.invalidTimeZone)).toHaveClass("err");
+    expect(field(en.when)).toBeInvalid();
 
     // No field: the failure in a line above the buttons.
     when("once a day");

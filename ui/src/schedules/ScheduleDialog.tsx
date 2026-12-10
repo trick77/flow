@@ -56,13 +56,14 @@ const FOCUSABLE =
   'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 // The slot under the When field. kept: an edited schedule's own, while its
-// text is as saved. failed: helper says no helper model is configured.
+// text is as saved. failed: own is the failure's own sentence, when it has
+// one (ownSentence); else its code's.
 type Slot =
   | { state: "kept" }
   | { state: "empty" }
   | { state: "reading" }
   | { state: "ready"; preview: SchedulePreview }
-  | { state: "failed"; code: ErrorCode; helper: boolean };
+  | { state: "failed"; code: ErrorCode; own?: "noHelper" | "invalidTimeZone" };
 
 type Field = "name" | "projects" | "model" | "mode" | "prompt" | "interval";
 
@@ -90,11 +91,20 @@ const invalidKeys = {
   interval: "invalidInterval",
 } as const satisfies Record<Field, string>;
 
-// noHelper: the helper model that reads the text is not configured.
-const noHelper = (err: unknown) =>
-  err instanceof ApiError &&
-  err.code === "provider_unavailable" &&
-  err.field === "interval";
+// ownSentence is the sentence of a failure the owner mends outside the
+// dialog: the helper model that reads the text is not configured, or the
+// profile's time zone, on whose wall clock the slot is drawn, cannot be
+// used. Both are said under the When field, where the slot would show.
+function ownSentence(err: unknown): "noHelper" | "invalidTimeZone" | undefined {
+  if (!(err instanceof ApiError)) return undefined;
+  if (err.code === "provider_unavailable" && err.field === "interval") {
+    return "noHelper";
+  }
+  if (err.code === "invalid_request" && err.field === "timeZone") {
+    return "invalidTimeZone";
+  }
+  return undefined;
+}
 
 // firstChoice is the model a new schedule begins on: the one last started
 // with in this browser, else the first available agent's default. Never a
@@ -198,7 +208,7 @@ export function ScheduleDialog({
         setSlot({
           state: "failed",
           code: errorCode(err),
-          helper: noHelper(err),
+          own: ownSentence(err),
         });
       },
     );
@@ -332,9 +342,11 @@ export function ScheduleDialog({
       const code = errorCode(err);
       const field =
         err instanceof ApiError && err.field ? fieldOf[err.field] : undefined;
-      if (field === "interval" && code !== "invalid_request") {
-        // The text itself was refused: said like a failed read.
-        setSlot({ state: "failed", code, helper: noHelper(err) });
+      const own = ownSentence(err);
+      if (own || (field === "interval" && code !== "invalid_request")) {
+        // The text itself was refused, or the zone it is read in: said like
+        // a failed read.
+        setSlot({ state: "failed", code, own });
       } else if (field && code === "invalid_request") {
         setRefused({ [field]: true });
       } else {
@@ -574,7 +586,7 @@ export function ScheduleDialog({
             )}
             {slot.state === "failed" && (
               <span className="err">
-                {slot.helper ? t("noHelper") : t(slot.code, { ns: "errors" })}
+                {slot.own ? t(slot.own) : t(slot.code, { ns: "errors" })}
               </span>
             )}
             {(slot.state === "ready" ||

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata" // as the server binary: every zone name loads, whatever the host's zoneinfo holds
 
 	"github.com/trick77/toolkit/cron"
 )
@@ -92,6 +93,29 @@ func TestInterpret_fixedTime(t *testing.T) {
 	}
 }
 
+// Every zone name the profile takes runs a schedule, the ones without an area too: the preview's slot, the save's
+// check and the worker's next slot all load it.
+func TestInterpret_zonesWithoutAnArea(t *testing.T) {
+	for zone, first := range map[string]time.Time{
+		"CET":   time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC),
+		"GMT":   time.Date(2026, 12, 11, 18, 0, 0, 0, time.UTC),
+		"Japan": time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC),
+		"UTC":   time.Date(2026, 12, 11, 18, 0, 0, 0, time.UTC),
+	} {
+		p, err := Interpret(t.Context(), "every Friday at 18:00", zone, reads("0 18 * * 5", nil), t0, seeded())
+		if err != nil || p.TimeZone != zone || !p.NextRuns[0].Equal(first) {
+			t.Errorf("%s: preview %+v, %v; want the first run at %v", zone, p, err, first)
+			continue
+		}
+		if _, err := CheckDrawn(p.Template, p.Cron, zone, t0); err != nil {
+			t.Errorf("%s: CheckDrawn: %v", zone, err)
+		}
+		if got := next(Schedule{Cron: p.Cron, TimeZone: zone}, t0); got == nil || !got.Equal(first) {
+			t.Errorf("%s: next slot %v, want %v", zone, got, first)
+		}
+	}
+}
+
 func TestInterpret_errors(t *testing.T) {
 	down := errors.New("down")
 	for name, tc := range map[string]struct {
@@ -111,8 +135,9 @@ func TestInterpret_errors(t *testing.T) {
 			func(context.Context, string) (string, bool, error) { return "", false, down }, down, 1},
 		"blank":        {"  ", zurich, reads("0 9 * * *", nil), ErrNotUnderstood, 0},
 		"too long":     {strings.Repeat("x", MaxIntervalLength+1), zurich, reads("0 9 * * *", nil), ErrNotUnderstood, 0},
-		"unknown zone": {"daily", "Mars/Olympus", reads("0 9 * * *", nil), cron.ErrZone, 0},
-		"server zone":  {"daily", "Local", reads("0 9 * * *", nil), cron.ErrZone, 0},
+		"unknown zone": {"daily", "Mars/Olympus", reads("0 9 * * *", nil), ErrZone, 0},
+		"server zone":  {"daily", "Local", reads("0 9 * * *", nil), ErrZone, 0},
+		"host's file":  {"daily", "localtime", reads("0 9 * * *", nil), ErrZone, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls := 0
@@ -185,7 +210,7 @@ func TestCheckDrawn(t *testing.T) {
 		{"two slots drawn close", "~ 7~10,7~10 * * *", "5 8,8 * * *", zurich, nil},
 		{"two minutes drawn close", "~,~ 9 * * *", "5,35 9 * * *", zurich, cron.ErrTooOften},
 		{"never", "0 9 30 2 *", "0 9 30 2 *", zurich, cron.ErrNeverRuns},
-		{"unknown zone", "~ 7~22 * * *", "37 14 * * *", "Mars/Olympus", cron.ErrZone},
+		{"unknown zone", "~ 7~22 * * *", "37 14 * * *", "Mars/Olympus", ErrZone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec, err := CheckDrawn(tc.template, tc.cron, tc.zone, t0)
