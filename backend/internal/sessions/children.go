@@ -295,7 +295,7 @@ func (s *Service) controlChild(ctx context.Context, caller Session, r flowdproto
 		if err := decodeData(r.Data, &in); err != nil {
 			return nil, err
 		}
-		return s.childEnd(ctx, caller, in)
+		return s.childEnd(ctx, r.ID, caller, in)
 	default: // ControlChildList
 		var in flowdproto.ChildList
 		if err := decodeData(r.Data, &in); err != nil {
@@ -1234,9 +1234,18 @@ func (s *Service) startedSend(ctx context.Context, reqID string, caller Session,
 
 // childEnd archives a session the orchestrator caller started, whatever its turn and its queue hold; one with worktrees
 // of its own only when that loses no work (endUnlessLoss). One archived already is answered as it is. The caller hears no report of it: held while the stop may end the
-// turn, then marked told, also when refused after the stop. Locks as archive's: children-<caller>, then the session; a create under way is waited for.
-func (s *Service) childEnd(ctx context.Context, caller Session, in flowdproto.ChildRef) (flowdproto.ChildInfo, error) {
+// turn, then marked told, also when refused after the stop; once stopped, a report of it already queued in the caller's
+// host is withdrawn (id withdraw-end-<reqID>). Locks as archive's: children-<caller>, then the session; a create under way is waited for.
+func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in flowdproto.ChildRef) (flowdproto.ChildInfo, error) {
 	none := flowdproto.ChildInfo{}
+	var told map[string]int64
+	// First defer, so it runs last: after releaseReports marked the session told (a later report sends nothing) and
+	// after every lock of childEnd's is gone (withdrawReports waits for a report being sent, which takes them).
+	defer func() {
+		if told != nil {
+			s.withdrawReports(ctx, "end-"+reqID, caller.ID, []string{in.Session})
+		}
+	}()
 	if rowRole(caller) != apitypes.SessionRoleOrchestrator {
 		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "only an orchestrator ends sessions")
 	}
@@ -1271,7 +1280,6 @@ func (s *Service) childEnd(ctx context.Context, caller Session, in flowdproto.Ch
 	}
 	ctx = undropped(ctx)
 	ids := []string{target.ID}
-	var told map[string]int64
 	s.holdReports(ids)
 	defer func() { s.releaseReports(ctx, ids, told) }()
 	if target.WorksIn != nil {
@@ -1393,14 +1401,15 @@ func (s *Service) childWait(ctx context.Context, reqID string, caller Session, i
 }
 
 // withdrawReports drops from parent's queue the reports of children still waiting there (decided while no wait ran,
-// behind an open turn, an owner question say): the wait reqID answered told their state. One command for all, under
-// every child's report lock (sorted, as report takes one: no lock cycle), so a report being sent right now is queued
-// first and none is sent before the withdraw. Sent as CommandIfRunning: a stopped sandbox is not started; a host that
+// behind an open turn, an owner question say): the wait reqID answered told their state, or the end reqID ended the
+// child. One command for all, under every child's report lock (sorted, as report takes one: no lock cycle), so a
+// report being sent right now is queued first and none is sent before the withdraw. No session lock may be held: a
+// report holding its lock takes the child's and the parent's. Sent as CommandIfRunning: a stopped sandbox is not started; a host that
 // is down is started held and stopped again, as for any removal, so the queue does not drain first. A failure is
 // logged; the reports then arrive late.
 //
-// Not closed: the answer reaches the agent first (only a delivered one may withdraw), so a turn that ends within that
-// round trip still delivers the queued report.
+// Not closed for a wait: the answer reaches the agent first (only a delivered one may withdraw), so a turn that ends
+// within that round trip still delivers the queued report.
 func (s *Service) withdrawReports(ctx context.Context, reqID, parent string, children []string) {
 	for _, id := range children {
 		defer s.Lock("report-" + id)()
