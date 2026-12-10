@@ -488,6 +488,8 @@ type PromptFile struct {
 // queue once the agent finished its current work, one item at a time.
 type Delivery string
 
+// The two deliveries. Flow posts every message steer (one that crosses a run of the server's own is taken in at its
+// next step boundary); queue is named for the inbox list.
 const (
 	DeliverySteer Delivery = "steer"
 	DeliveryQueue Delivery = "queue"

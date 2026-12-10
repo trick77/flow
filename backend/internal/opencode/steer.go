@@ -325,36 +325,35 @@ func (r *run) settleUnseenSteers() {
 // verifySteer settles a held steer from the server when no frame told its fate. The record is read first: a steer
 // there was delivered, read in the open turn or, with none open, by a run that is its own turn, taken up from the
 // record. Not there and still pending in the inbox, it stays held, taken back again when takeBack; in neither, it can
-// never run and is handed back. A read that fails leaves it held for the next try. True when it was settled.
-func (r *run) verifySteer(h *heldSteer, takeBack bool) bool {
+// never run and is handed back. A read that fails leaves it held for the next try.
+func (r *run) verifySteer(h *heldSteer, takeBack bool) {
 	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, h.inbox)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read for a steered message", "message", h.message, "err", err)
-		return false
+		return
 	}
 	if found {
 		if r.turn != nil {
 			r.release(h)
 			r.emit(adapterkit.Draft(event.KindMessageUser, steerWord{MessageID: h.message}))
-			return true
+			return
 		}
 		r.a.cfg.Log.Warn("opencode steered message ran unseen, taken up from the record", "message", h.message)
 		r.ownSteerTurn(h)
 		r.fromRecord(msgs)
-		return true
+		return
 	}
 	items, err := r.a.cfg.Client.Inbox(r.ctx, r.sid)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode inbox not read for a steered message", "message", h.message, "err", err)
-		return false
+		return
 	}
 	if slices.ContainsFunc(items, func(it InboxItem) bool { return it.ID == h.inbox }) {
 		if takeBack {
 			r.cancelSteer(h)
 		}
-		return false
+		return
 	}
 	r.release(h)
 	r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: h.message}))
-	return true
 }
