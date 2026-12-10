@@ -312,19 +312,26 @@ func (s SQL) SetEnabled(ctx context.Context, id string, enabled bool, next *time
 	return nil
 }
 
+// bumped sets updated_at in a statement of Flow's own (a disable, a claimed slot) that changes what the API shows of
+// the schedule's row: to the time given (store.Format), and at least a millisecond past what it was. The page drops
+// the answer to the owner's own request when it is older than what the stream showed (updatedAt), so a change made
+// after that answer was read must be newer than it, whatever the two clocks read: an edit under way may have taken
+// its time after this statement's caller took its own.
+const bumped = `updated_at = max(?, strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds'))`
+
 // Disable is Flow switching a schedule off for reason (a Reason* constant), only while it is enabled: a statement of
 // its own, so no edit under way can write over it. It reports whether it did.
 func (s SQL) Disable(ctx context.Context, id, reason string, at time.Time) (bool, error) {
 	return changed(s.DB.ExecContext(ctx, `UPDATE schedules SET enabled = 0, disabled_reason = ?, disabled_at = ?,
-		next_run_at = NULL WHERE id = ? AND enabled = 1`, reason, store.Format(at), id))
+		next_run_at = NULL, `+bumped+` WHERE id = ? AND enabled = 1`, reason, store.Format(at), store.Format(at), id))
 }
 
 // DisableProjectless disables every enabled schedule left without a project (ReasonNoProjects): the ids it disabled.
 func (s SQL) DisableProjectless(ctx context.Context, at time.Time) ([]string, error) {
 	rows, err := s.DB.QueryContext(ctx, `UPDATE schedules SET enabled = 0, disabled_reason = ?, disabled_at = ?,
-		next_run_at = NULL
+		next_run_at = NULL, `+bumped+`
 		WHERE enabled = 1 AND NOT EXISTS (SELECT 1 FROM schedule_projects sp WHERE sp.schedule_id = schedules.id)
-		RETURNING id`, ReasonNoProjects, store.Format(at))
+		RETURNING id`, ReasonNoProjects, store.Format(at), store.Format(at))
 	return collect(rows, err, func(sc interface{ Scan(...any) error }) (string, error) {
 		var id string
 		return id, sc.Scan(&id)
@@ -340,7 +347,8 @@ func (s SQL) Delete(ctx context.Context, id string) error {
 	return err
 }
 
-// SetFailures writes the count of consecutive runs in which every target failed.
+// SetFailures writes the count of consecutive runs in which every target failed. The API shows none of it, so
+// updated_at stays.
 func (s SQL) SetFailures(ctx context.Context, id string, n int) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE schedules SET failures = ? WHERE id = ?`, n, id)
 	return err
@@ -378,8 +386,9 @@ func (s SQL) Claim(ctx context.Context, scheduleID string, now time.Time, next *
 		return Run{}, notFound(err, "schedule "+scheduleID)
 	}
 	if !manual {
-		ok, err := changed(tx.ExecContext(ctx, `UPDATE schedules SET next_run_at = ?
-			WHERE id = ? AND enabled = 1 AND next_run_at <= ?`, store.Null(next), scheduleID, store.Format(now)))
+		ok, err := changed(tx.ExecContext(ctx, `UPDATE schedules SET next_run_at = ?, `+bumped+`
+			WHERE id = ? AND enabled = 1 AND next_run_at <= ?`, store.Null(next), store.Format(now), scheduleID,
+			store.Format(now)))
 		if err != nil {
 			return Run{}, err
 		}

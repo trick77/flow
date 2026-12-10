@@ -362,6 +362,62 @@ func TestDisable_survivesAStaleEdit(t *testing.T) {
 	}
 }
 
+// What Flow changes of a schedule's row by itself and the API shows (a disable, a claimed slot) moves updated_at on,
+// past what it was even when the statement's own time is not: the page drops an answer older than what the stream
+// showed, and an edit read just before must lose to the change made after it.
+func TestFlowsOwnChangesMoveUpdatedAt(t *testing.T) {
+	s := newStore(t)
+	for _, id := range []string{"claimed", "failing", "projectless", "ahead"} {
+		addSchedule(t, s, id, "p1")
+	}
+	created := get(t, s, "claimed").UpdatedAt
+	at := t0.Add(time.Minute)
+	moved := func(what, id string, want time.Time) {
+		t.Helper()
+		if got := get(t, s, id).UpdatedAt; !got.Equal(want) {
+			t.Errorf("%s: updated_at %v, want %v", what, got, want)
+		}
+	}
+	if _, err := s.Claim(t.Context(), "claimed", at, ptr(t0.Add(24*time.Hour)), t0, false); err != nil {
+		t.Fatal(err)
+	}
+	moved("a timed claim", "claimed", at)
+	// A manual run leaves the row as it is, and so does the failure count, which the API does not show.
+	if _, err := s.Claim(t.Context(), "failing", at, nil, at, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFailures(t.Context(), "failing", 2); err != nil {
+		t.Fatal(err)
+	}
+	moved("a manual claim and a failure count", "failing", created)
+	if ok, err := s.Disable(t.Context(), "failing", ReasonFailures, at); err != nil || !ok {
+		t.Fatalf("Disable = %v, %v", ok, err)
+	}
+	moved("a disable", "failing", at)
+	if _, err := s.DB.ExecContext(t.Context(), `DELETE FROM schedule_projects WHERE schedule_id = 'projectless'`); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := s.DisableProjectless(t.Context(), at); err != nil || !slices.Equal(ids, []string{"projectless"}) {
+		t.Fatalf("DisableProjectless = %v, %v", ids, err)
+	}
+	moved("a disable for no projects", "projectless", at)
+
+	// An edit took its time after the worker took its own, and wrote first.
+	edit := get(t, s, "ahead")
+	edit.UpdatedAt = at.Add(time.Second)
+	if err := s.SaveEdit(t.Context(), edit, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Claim(t.Context(), "ahead", at, ptr(t0.Add(24*time.Hour)), t0, false); err != nil {
+		t.Fatal(err)
+	}
+	moved("a claim behind an edit", "ahead", edit.UpdatedAt.Add(time.Millisecond))
+	if ok, err := s.Disable(t.Context(), "ahead", ReasonFailures, at); err != nil || !ok {
+		t.Fatalf("Disable = %v, %v", ok, err)
+	}
+	moved("a disable behind an edit", "ahead", edit.UpdatedAt.Add(2*time.Millisecond))
+}
+
 // An edit that read the schedule before the worker claimed its slot writes the edit and not the slot it read: the
 // claimed slot would come due again.
 func TestSaveEdit_keepsAClaimedSlot(t *testing.T) {
