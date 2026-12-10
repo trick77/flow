@@ -254,6 +254,45 @@ func TestSteerReadInARunOfTheServer(t *testing.T) {
 		word{event.KindTurnEnded, "completed/provider"})
 }
 
+// A frame before the held steer's delivery that does not say whose the run is leaves it unannounced: the delivery
+// still makes it the steer's own turn.
+func TestSteerRunNotSettledByOtherFrames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		before func(h *steerHarness)
+	}{
+		{"another session's step", func(h *steerHarness) {
+			h.f.push(jsonFrame("session.step.started", map[string]any{"sessionID": "ses_other",
+				"assistantMessageID": "msg_b1"}))
+		}},
+		{"the owner's command result", func(h *steerHarness) {
+			h.delivered("msg_shell")
+		}},
+		{"an enqueued item", func(h *steerHarness) {
+			h.f.push(jobResult(h.f, "msg_job", "sh_1", "completed"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newSteerHarness(t, newFake(t), 0)
+			h.live()
+			h.steered("m2")
+			h.end("session.execution.succeeded")
+			// The result of a command the owner ran, which the run takes in with what it delivers.
+			h.f.push(jsonFrame("session.inbox.enqueued", map[string]any{"inboxID": "msg_shell", "sessionID": h.f.sid,
+				"item": map[string]any{"type": "synthetic", "delivery": "steer", "payload": map[string]any{
+					"text": "ls", "metadata": map[string]any{"source": "shell", "shellID": "shl_1"}}}}))
+			h.frame("session.execution.started", nil)
+			tc.before(h)
+			h.delivered("msg_m2")
+			h.text("msg_a2")
+			h.end("session.execution.succeeded")
+			wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+		})
+	}
+}
+
 // What meets no live turn of the owner's is handed back at once, nothing posted.
 func TestSteerHandedBack(t *testing.T) {
 	t.Parallel()

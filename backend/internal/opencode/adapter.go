@@ -2844,12 +2844,13 @@ func (r *run) childRecord(id string) ([]Message, error) {
 }
 
 // countChild counts a subagent's steps into the turn open now, whichever kind it is, or, with none open, into the carry
-// the next turn the adapter opens takes in (takeCarry).
+// the next turn the adapter opens takes in (takeCarry). A run not announced yet (steerRun) takes the carry once it is,
+// and one dropped as empty leaves it for the next.
 func (r *run) countChild(s sums) {
 	if s.steps == 0 {
 		return
 	}
-	if r.turn != nil {
+	if r.turn != nil && !r.turn.unannounced {
 		r.turn.addSums(s)
 		return
 	}
