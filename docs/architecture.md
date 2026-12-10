@@ -1687,7 +1687,9 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
 - *Start.* Pending targets, oldest run first, while fewer than `BACKEND_SCHEDULE_PARALLEL` (default 3, 1 to 50)
   targets hold a slot across all schedules: each is an agent in the one sandbox. A `running` target holds one unless
   its session waits for the owner: that may take days, and a few such sessions would keep every schedule from
-  starting anything. Answered, they count again, so more than the limit may work for a while; nothing is stopped
+  starting anything. A session waits for the owner with a request of its own, or when a session it started has one
+  (`RunState.ChildrenWaiting`): its own status then says `done` or `working`, and it goes on no sooner. That reading
+  holds wherever waiting counts: here, for the time limit below and for the page's `waiting`. Answered, they count again, so more than the limit may work for a while; nothing is stopped
   for it, nothing new starts until fewer than the limit work. `CreateForSchedule` is the owner's
   create (a stopped sandbox is started for it), with the first message's clientId `sched-<target id>` and the target
   on the session's row (`sessions.schedule_target_id`). Creates run one after another inside the pass, each bounded

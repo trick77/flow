@@ -718,6 +718,49 @@ func TestPass_waitingAndStuck(t *testing.T) {
 	}
 }
 
+// A session whose started session waits for the owner waits for the owner itself, whatever its own status: it holds
+// no slot, shows as waiting, and is not given up at RunMax, which counts from the answer.
+func TestPass_startedSessionWaitingForTheOwner(t *testing.T) {
+	r := newWorkerRig(t)
+	r.svc.Parallel, r.svc.RunMax = 1, 2*time.Hour
+	addSchedule(t, r.st, "sc1", "p1", "p2")
+	r.pass()
+	run := func() Run { return r.runs("sc1")[0] }
+	p1 := r.of(run(), "p1")
+	if got := r.statuses(run()); got != "p1:running p2:pending" {
+		t.Fatalf("one slot: %s", got)
+	}
+	// p1 ended its turn to wait for a session it started, and that one asks the owner.
+	r.end(p1, "done")
+	r.fs.set(*p1.SessionID, func(st *sessions.RunState) { st.Children, st.ChildrenWaiting = 1, true })
+	r.pass()
+	if got := r.statuses(run()); got != "p1:running p2:running" {
+		t.Fatalf("p1 waits through its started session: %s", got)
+	}
+	if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || !v.LastRun.Targets[0].Waiting || v.LastRun.Targets[1].Waiting {
+		t.Errorf("view %+v, %v", v.LastRun, err)
+	}
+	r.endQuiet(r.of(run(), "p2"), "done")
+	r.advance(3 * time.Hour)
+	r.pass()
+	if got := r.statuses(run()); got != "p1:running p2:unreported" {
+		t.Fatalf("waiting past RunMax: %s", got)
+	}
+	r.sent()
+	// Answered: the started session works on, and p1 has RunMax from here.
+	r.fs.set(*p1.SessionID, func(st *sessions.RunState) { st.ChildrenWaiting = false })
+	r.advance(2*time.Hour - time.Second)
+	r.pass()
+	if got := r.of(run(), "p1"); got.Status != StatusRunning || len(r.sent()) != 0 {
+		t.Fatalf("just before RunMax after the answer: %+v", got)
+	}
+	r.advance(time.Second)
+	r.pass()
+	if got := r.of(run(), "p1"); got.Status != StatusFailed || got.Error != CodeTimeout {
+		t.Errorf("stuck for RunMax after the answer: %+v", got)
+	}
+}
+
 // Waiting for the owner is not running: a session that asks after five minutes and is answered seven hours later
 // has RunMax to go on from the answer, also across a restart of Flow, and is given up when it then never ends.
 func TestPass_runMaxCountsFromTheOwnersAnswer(t *testing.T) {

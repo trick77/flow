@@ -190,13 +190,19 @@ func (s *Service) slotsHeld(ctx context.Context) (int, error) {
 	held := 0
 	for _, t := range running {
 		if t.SessionID != nil {
-			if st, err := s.Sessions.RunState(ctx, *t.SessionID); err == nil && st.Waiting && !st.Archived {
+			if st, err := s.Sessions.RunState(ctx, *t.SessionID); err == nil && waits(st) {
 				continue
 			}
 		}
 		held++
 	}
 	return held, nil
+}
+
+// waits reports whether the session of a running target waits for the owner: with a request of its own, or for a
+// session it started that has one. It goes on no sooner than that one is answered.
+func waits(st sessions.RunState) bool {
+	return !st.Archived && (st.Waiting || st.ChildrenWaiting)
 }
 
 // start makes one pending target's session. A create that fails fails the target with the error's code, and the
@@ -325,7 +331,7 @@ func (s *Service) reconcile(ctx context.Context) error {
 			errs = append(errs, s.finalize(ctx, t, true, CodeSessionFailed, ""))
 		case over:
 			errs = append(errs, s.finalize(ctx, t, false, "", ""))
-		case st.Waiting:
+		case waits(st):
 			// Remembered on the target: the session's row forgets that it waited with its next status.
 			errs = append(errs, s.Store.TargetWaited(ctx, t.ID, now))
 		case stuck(t, now, cmp.Or(s.RunMax, DefaultRunMax)):

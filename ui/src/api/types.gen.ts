@@ -927,7 +927,10 @@ export interface ScheduleRunTarget {
   sessionId?: string;
   sessionArchived: boolean;
   status: ScheduleTargetStatus;
-  /** The session of a running target waits for the owner (approval, secret, question or plan). */
+  /**
+   * The session of a running target waits for the owner (approval, secret, question or plan), or for a
+   * session it started that does.
+   */
   waiting: boolean;
   /** The sentence the agent reported; empty without a report. */
   summary: string;

@@ -1164,7 +1164,8 @@ type ScheduleRunTarget struct {
 	SessionID       string               `json:"sessionId,omitempty"`
 	SessionArchived bool                 `json:"sessionArchived"`
 	Status          ScheduleTargetStatus `json:"status"`
-	// The session of a running target waits for the owner (approval, secret, question or plan).
+	// The session of a running target waits for the owner (approval, secret, question or plan), or for a session it
+	// started that does.
 	Waiting bool `json:"waiting"`
 	// The sentence the agent reported; empty without a report.
 	Summary string `json:"summary"`
