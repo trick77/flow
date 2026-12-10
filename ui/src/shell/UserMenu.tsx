@@ -22,12 +22,14 @@ function initials(name: string): string {
 // UserMenu is the sidebar's foot: the owner's avatar, name and plan, and a
 // menu with Projects, Settings, Usage, the server's log page and sign-out.
 // projectsOpen, settingsOpen, usageOpen and logsOpen mark the item of the
-// page shown. logUnseen puts the dot for unseen warnings on the Log item and,
-// so it shows with the menu closed, on the avatar; the account button keeps
-// its name and gets the unseen state as its description. In the rail
-// (compact) only the avatar shows; it opens Settings, settingsOpen marks it
-// (the rail has its own Projects, Usage and Log icons). Renders nothing
-// outside AuthGate.
+// page shown. logUnseen puts the dot for unseen warnings on the Log item,
+// settingsAlert (the sandbox is outdated) puts it on the Settings item; either
+// puts it on the avatar too, so it shows with the menu closed, and the item
+// with the dot says which. The account button keeps its name and gets the
+// reasons as its description. In the rail (compact) only the avatar shows; it
+// opens Settings, settingsOpen marks it, settingsAlert dots it (the rail has
+// its own Projects, Usage and Log icons, Log with its own dot). Renders
+// nothing outside AuthGate.
 export function UserMenu({
   onOpenProjects,
   onOpenSettings,
@@ -38,6 +40,7 @@ export function UserMenu({
   usageOpen = false,
   logsOpen = false,
   logUnseen = false,
+  settingsAlert = false,
   compact = false,
 }: {
   onOpenProjects?: () => void;
@@ -49,6 +52,7 @@ export function UserMenu({
   usageOpen?: boolean;
   logsOpen?: boolean;
   logUnseen?: boolean;
+  settingsAlert?: boolean;
   compact?: boolean;
 }) {
   const account = useContext(AccountContext);
@@ -59,6 +63,12 @@ export function UserMenu({
   if (!account) return null;
   const name = account.name;
   const unseen = logUnseen && onOpenLogs !== undefined;
+  const alert = settingsAlert && onOpenSettings !== undefined;
+  // What the avatar's dot stands for, in the menu's order.
+  const reasons = [
+    alert ? t("settingsAlert") : null,
+    unseen ? t("logUnseen") : null,
+  ].filter((r) => r !== null);
 
   if (compact) {
     return (
@@ -67,12 +77,21 @@ export function UserMenu({
           type="button"
           className="avatar"
           aria-label={t("account", { name })}
+          aria-describedby={alert ? unseenId : undefined}
           aria-current={settingsOpen ? "page" : undefined}
-          title={t("settings")}
+          title={
+            alert ? `${t("settings")}: ${t("settingsAlert")}` : t("settings")
+          }
           onClick={onOpenSettings}
         >
           {initials(name)}
+          {alert && <span className="log-dot" aria-hidden="true" />}
         </button>
+        {alert && (
+          <span id={unseenId} className="sr-only">
+            {t("settingsAlert")}
+          </span>
+        )}
       </div>
     );
   }
@@ -86,12 +105,12 @@ export function UserMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("account", { name })}
-        aria-describedby={unseen ? unseenId : undefined}
+        aria-describedby={reasons.length > 0 ? unseenId : undefined}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="avatar" aria-hidden="true">
           {initials(name)}
-          {unseen && <span className="log-dot" />}
+          {reasons.length > 0 && <span className="log-dot" />}
         </span>
         <span className="user-meta">
           <span className="nm">{name}</span>
@@ -99,9 +118,9 @@ export function UserMenu({
         </span>
         <Icon name="chevUpDown" />
       </button>
-      {unseen && (
+      {reasons.length > 0 && (
         <span id={unseenId} className="sr-only">
-          {t("logUnseen")}
+          {reasons.join(", ")}
         </span>
       )}
       {open && (
@@ -134,6 +153,13 @@ export function UserMenu({
             >
               <Icon name="sliders" />
               <span className="grow">{t("settings")}</span>
+              {alert && (
+                <span
+                  className="log-dot"
+                  role="img"
+                  aria-label={t("settingsAlert")}
+                />
+              )}
             </button>
           )}
           {onOpenUsage && (

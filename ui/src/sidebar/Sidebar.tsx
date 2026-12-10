@@ -1074,6 +1074,7 @@ export function Sidebar({
   usageOpen = false,
   logsOpen = false,
   logUnseen = false,
+  settingsAlert = false,
   projectsError = null,
   onPin,
   onSettle,
@@ -1110,6 +1111,9 @@ export function Sidebar({
   onOpenLogs?: () => void;
   logsOpen?: boolean;
   logUnseen?: boolean;
+  // The sandbox needs a rebuild: the same dot on Settings (account menu,
+  // avatar, the rail's avatar).
+  settingsAlert?: boolean;
   // The project list failed to load: an empty list is not "no projects".
   projectsError?: ErrorCode | null;
   // newSessionOpen marks New session as the view shown.
@@ -1800,6 +1804,7 @@ export function Sidebar({
             compact
             onOpenSettings={settings}
             settingsOpen={settingsOpen}
+            settingsAlert={settingsAlert}
           />
         </>
       ) : (
@@ -1853,6 +1858,7 @@ export function Sidebar({
             usageOpen={usageOpen}
             logsOpen={logsOpen}
             logUnseen={logUnseen}
+            settingsAlert={settingsAlert}
           />
         </>
       )}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import { resources } from "../i18n/resources";
 import { AccountContext } from "./AuthGate";
@@ -46,5 +46,52 @@ describe("UserMenu", () => {
     expect(screen.getByRole("menuitem", { name: en.log })).not.toHaveAttribute(
       "aria-current",
     );
+  });
+
+  it("dots Settings, not Log, for an outdated sandbox, and says so on the avatar", () => {
+    render(
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <UserMenu onOpenSettings={vi.fn()} onOpenLogs={vi.fn()} settingsAlert />
+      </AccountContext.Provider>,
+    );
+    const account = screen.getByRole("button", { name: "Account: owner" });
+    expect(account).toHaveAccessibleDescription(en.settingsAlert);
+    fireEvent.click(account);
+    const [settings, log] = ["settings", "log"].map((key) =>
+      screen
+        .getAllByRole("menuitem")
+        .find((item) => item.textContent === en[key as "settings" | "log"]),
+    );
+    expect(
+      within(settings!).getByRole("img", { name: en.settingsAlert }),
+    ).toBeInTheDocument();
+    expect(within(log!).queryByRole("img")).toBeNull();
+  });
+
+  it("names both reasons when the log has unseen warnings too", () => {
+    render(
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <UserMenu
+          onOpenSettings={vi.fn()}
+          onOpenLogs={vi.fn()}
+          settingsAlert
+          logUnseen
+        />
+      </AccountContext.Provider>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Account: owner" }),
+    ).toHaveAccessibleDescription(`${en.settingsAlert}, ${en.logUnseen}`);
+  });
+
+  it("dots the rail's avatar for an outdated sandbox", () => {
+    render(
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <UserMenu compact onOpenSettings={vi.fn()} settingsAlert />
+      </AccountContext.Provider>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Account: owner" }),
+    ).toHaveAccessibleDescription(en.settingsAlert);
   });
 });

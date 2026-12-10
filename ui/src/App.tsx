@@ -737,6 +737,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             usageOpen={view === "usage"}
             logsOpen={view === "logs"}
             logUnseen={logDot.unseen}
+            settingsAlert={sandbox?.outdated === true}
             projectsError={projectsError ?? error}
             onPin={actions.pin}
             onSettle={actions.settle}
