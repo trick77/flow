@@ -474,6 +474,7 @@ export class Session {
 
   private emit(d: EventDraft, cmd?: string): Promise<boolean> {
     if (cmd !== undefined) d.cmd = cmd;
+    this.translator.emitted(d);
     return this.deps.emit(d);
   }
 
