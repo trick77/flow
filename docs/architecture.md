@@ -130,7 +130,7 @@ against targeted escapes.
   when `SessionSpec.record`), cwd = the agent's working directory (below), own process group. First stdin line `sidecar.start`
   (`StartSpec`): `sessionId`, `resume`, `cwd`, current `model`/`effort`/`mode`/`modeCap`, `claudeAuth`, `claudeExecutable` =
   `layout.ClaudeCLI`, `settingsPath` = `layout.Settings`, `settings` = the session's settings layer (below),
-  `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN, BACKEND_SESSION_ID, BACKEND_PROJECT_ID}`, an orchestrator's also with `BACKEND_MCP_LEAD` (the flow tool server, see 6; the sidecar
+  `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN, BACKEND_SESSION_ID, BACKEND_PROJECT_ID}`, an orchestrator's also with `BACKEND_MCP_LEAD`, else a schedule's session's with `BACKEND_MCP_REPORT` (the flow tool server, see 6; the sidecar
   states `mcpServersDelivery: "argv"`: the SDK's coming default `initialize` makes a Claude Code older than 2.1.261,
   which an existing sandbox's image may hold, exit at startup; argv puts the token on the command line, which counts
   as readable inside the sandbox anyway) and its note in `appendSystemPrompt`, `version` (the sidecar sets
@@ -480,7 +480,9 @@ against targeted escapes.
   helper's 32, so they never hold up a `get`. A Flow restart loses nothing while the caller still waits: the next
   stream carries the request again, and a `child.create` sent twice answers the session the first made. A flowd
   restart drops the open requests with their callers' connections: the tool call fails and the agent may call
-  again.
+  again. The kinds: the child-session tools' (`child.*`, see 6) and `run.report` (`{outcome, summary}`, the
+  `report_run` tool of a schedule's session; answered with no data, the usual 120 s hold; one sent again after a Flow
+  restart stores the same report again).
 - **Load admission** (`internal/gate`, flowd-local). Two heavy checks at once in the one
   sandbox ran 35-40 % slower, close to the agent's 10 min tool limit, and flipped load-sensitive tests. Before a shell
   command runs, the agent's hook (Claude: the sidecar's PreToolUse; OpenCode: a plugin) asks `flowd.sock` (op
@@ -904,8 +906,9 @@ against targeted escapes.
 
 - **Decision.** One MCP stdio server, `flowd mcp` (`internal/mcp`: newline-delimited JSON-RPC on stdin/stdout, a
   tool table), configured identically for every session of a provider, orchestrators aside (stable tool list: eight
-  tools, plus `propose_plan` under OpenCode only and `end_session`, 109 B of text, in orchestrator sessions only; these
-  10 are the ceiling, `mcp/budget_test.go`). Why stdio: it survives flowd restarts
+  tools, plus `propose_plan` under OpenCode only and `end_session`, 109 B of text, in orchestrator sessions only, or
+  `report_run`, 88 B, in sessions a schedule started only; no session is offered both, so 10 stay the ceiling, held
+  per reachable combination, `mcp/budget_test.go`). Why stdio: it survives flowd restarts
   (a tool that needs flowd reconnects to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in
   flowd (a flowd restart breaks the MCP session). The house `toolkit/mcpserver` is not used: it serves HTTP only,
   with a short tool timeout; the stdio subset is served in-house. A `tools/call` runs in its own goroutine, so a call
@@ -917,7 +920,9 @@ against targeted escapes.
   `SessionSpec.projectId`) and `BACKEND_MCP_TOKEN` (the session's token, when the host has one) into the server's own
   process environment (Claude: the start spec's `env`; OpenCode: the registration's `environment`), never the
   session's; `flowd mcp` reads these three once at start, and `BACKEND_MCP_PLAN`, set for OpenCode sessions only, which
-  offers `propose_plan`, and `BACKEND_MCP_LEAD`, set for orchestrator sessions only, which offers `end_session`. Under OpenCode a subagent's call reaches its parent's
+  offers `propose_plan`, `BACKEND_MCP_LEAD`, set for orchestrator sessions only, which offers `end_session`, and
+  `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule started (`SessionSpec.scheduleRun`), which
+  offers `report_run` unless `BACKEND_MCP_LEAD` is set too. Under OpenCode a subagent's call reaches its parent's
   process, so they name the parent session.
 - **`list_projects`**: returns the projects of `/run/flow/projects.json` (see 5), read fresh on
   every call, with `current` set on exactly the project `BACKEND_PROJECT_ID` names (none without it), whatever the
@@ -947,6 +952,14 @@ against targeted escapes.
   mode lets the call run, so its result only tells the agent to go on; one that keeps the session in plan rejects it
   with that news, and a plan sent back rejects it with the owner's feedback
   (`docs/events.md`, "Plan mode").
+- **`report_run`** (`outcome`: `changed` or `nothing`; `summary`, one sentence): how the agent of a session a
+  schedule started tells its run's result ("Schedules" under Lifecycles). Relayed as control request `run.report`
+  (see 3). Flow stores it on the session's target while that is `running`, a later call replacing an earlier one,
+  and refuses it for a session no schedule started (`forbidden`) and once the run is over (`conflict`); an archived
+  caller's is taken, its run may still be open. The tool's text does not say when to call it: that rides the first
+  message's suffix, so the tool list and the system prompt note stay as budgeted. Sidecar: the call is allowed
+  without asking the owner, in every mode; a report that asked first would wait for nobody, and it changes only what
+  Flow shows of the run.
 - **`preview`** (`port` 1-65535 and/or `paths`, absolute or relative to the session's `cwd`, else `dir`): the owner
   cannot reach the sandbox's loopback, so an agent that says "open localhost:5173" hands out a dead link. The tool
   answers one line per item, `<port>: <origin>` and `<path>: <port-0 origin>/<worktree dir name>/<path in it>`, for a
@@ -990,7 +1003,7 @@ against targeted escapes.
 - **Identical prefix.** A session started by another (an implementer or review session aside) gets exactly what any session
   gets: the same system prompt preset, the same settings layer, the same MCP list and tools, the same MCP note; everything specific to it (the
   parent's instructions) is its first user message. So its prompt prefix matches the parent's and every other
-  session's and hits the cache (an orchestrator's aside: role text, `end_session`). The `preview` sentence keeps it so: it names the tool, never an address.
+  session's and hits the cache (an orchestrator's aside: role text, `end_session`; a schedule's session's too: `report_run`). The `preview` sentence keeps it so: it names the tool, never an address.
 
 **Why the timeline card comes from the agent's text.** Under OpenCode a call of `preview` reaches the event log as an
 `execute` call without structured arguments, and tool results carry no text, so neither the call nor its result
@@ -1647,6 +1660,103 @@ under the orchestrator. A turn whose ledger row names a parent stays `started` a
 live `parent_id`; without a live `works_in` it is not `implementer`. An absent cost means the provider reported none,
 not zero.
 
+**Schedules.** A schedule (`internal/schedules`) has the server start ordinary sessions with nobody there: at each
+slot of its cron, one session per project of the schedule, with every repository of the project, the schedule's
+name as title, its provider, model, effort, Claude credential mode and mode, and its prompt as first message. The
+settings are checked on save as a session's create checks them (`sessions.CheckSettings`), with two more refusals:
+a composition in place of a model (`model`; a schedule starts no orchestrator) and mode `plan` (`mode`; a plan
+waits for an owner who is not there). That leaves `auto`: the field stays and is checked against the modes there
+are, and the dialog shows no mode while one is all it could offer. A slot's work is a run (`schedule_runs`) with one target per project
+(`schedule_run_targets`): `pending` (no session yet) → `running` → one of `changed`, `nothing`, `unreported`,
+`failed`. The first message ends with a fixed suffix telling the agent that nobody answers and to call the flow tool
+`report_run` before it finishes (see 6); the report (`changed` or `nothing`, one sentence, cut to 500 characters) is
+kept on the target while it runs, the last of several. Not to be confused with the agent's own timers
+(`schedule.updated` in the session log, `SessionSummary.scheduled`, "Session idle" above): those live in the agent
+process, a schedule in Flow's database. Limits: 50 schedules, 1 to 100 projects each, a name of 80 characters (empty:
+the prompt's first line), a prompt of 4000 that with the suffix still fits one log line, interval text of 200.
+
+**Schedule worker.** One loop (`RunSchedules`), a pass at start, then every 30 s and at once after a run the owner
+asked for; one pass at a time, a failing step is logged and tried by the next pass. In order:
+- *Claim.* Every enabled schedule with `next_run_at` ≤ now gets, in one transaction, a run, a `pending` target for
+  each of its projects without an open one, and its next slot. The next slot is the cron's first after now, not
+  after the slot claimed: a downtime over several slots gives one run, never one per slot missed. The partial unique
+  index on (schedule, project) over `pending` and `running` is the overlap guard, per project: a project whose last
+  session still works is left out of the run, the others run. No project free: no run row, the slot moves on all the
+  same. The claim's own `enabled AND next_run_at <= now` guard lets one of two claims of a slot win. A target keeps
+  the project's name as it was (`project_name`): the row outlives its project and its session.
+- *Start.* Pending targets, oldest run first, while fewer than `BACKEND_SCHEDULE_PARALLEL` (default 3, 1 to 50)
+  targets are `running` across all schedules: each is an agent in the one sandbox. `CreateForSchedule` is the owner's
+  create (a stopped sandbox is started for it), with the first message's clientId `sched-<target id>` and the target
+  on the session's row (`sessions.schedule_target_id`). Creates run one after another inside the pass, each bounded
+  at 45 min (a bring-up with its setup scripts fits). A create that fails ends the target `failed` with the create's
+  error code and no session (`project_gone` for a project deleted meanwhile); those are the only ends the owner
+  finds in no session, so the schedule counts them (`unacknowledged`) until its page was opened.
+- *End.* One `UPDATE … WHERE status = 'running'` ends a target, so its two triggers together end it once and only
+  the one that wrote tells the owner. The fast one is the session's own done or failed note (`attachNotes` asks
+  `SessionEnded` first), which also carries the turn's error code. The other is the reconcile of every pass, from the
+  session's row as mirrored: it covers what the note never tells (a turn cut off by a sandbox stop, a `done` older
+  than 2 minutes, everything that ended while Flow was down). Both use one rule for "over": `failed` at once; `done`
+  only with no turn open, no background task and no timer of the agent's own pending (either starts another turn, in
+  which the agent may still report); an archived session whatever its status; a session whose row is gone is
+  `failed` (`session_gone`). The reconcile also wants the `done` 5 s old: the host writes `done` between two queued
+  messages too. That is deliberately above the 3 s the session note waits for the same reason, so the note comes
+  first and the reconcile is only the net. `approval`, `question` and `plan` are not over: the target stays
+  `running`, the session shows under "Needs you" with its usual push, and the project takes no further run meanwhile.
+- *Outcome.* A failed session → `failed` (the turn's code, else `session_failed`); else the report, `changed` or
+  `nothing`; none → `unreported`. Duration (from the target's start) and cost (the sum of the session's metered
+  turns; the follower meters a turn before it mirrors its end) are stored with it.
+- *Nothing.* A `nothing` target's session is archived (`ArchiveUnlessLoss`), then marked seen: it shows in the run
+  history only. The report is believed only as far as it can be checked, which is the session's local work: an
+  archive check that reached the sandbox and found work proves it wrong, the target flips to `changed` and the owner
+  is told. What left the sandbox (a push, a PR, an issue) no check sees; there the agent's word stands. An archive
+  that cannot be decided (the sandbox stopped or not reachable) is tried once per pass, 5 times in all
+  (`archive_tries`), then flips the same way: a session that cannot be put away stays in the sidebar, so the owner
+  hears of it. Seen is written after the archive, not before, so a flipped session is still unseen.
+  `archive_pending` ends with the archive or the flip: a session the owner brings back is not archived again.
+- *Stuck.* A target `running` longer than `BACKEND_SCHEDULE_RUN_MAX` (default 6 h) whose session does not wait for
+  the owner ends `failed` with `timeout`. The session is left alone: it may still finish, and then tells its end as
+  any session does.
+- *Run end.* A run ends once none of its targets is open. A run in which every target failed, manual ones too,
+  counts one failure; any other run resets the count. At three in a row Flow disables the schedule
+  (`disabled_reason` `failures`), as a statement of its own guarded by `enabled = 1`.
+- *No projects.* A deleted project takes its `schedule_projects` row along; a schedule left with none is disabled
+  (`no_projects`).
+- *Prune.* Once a day (first with the first pass): finished runs older than 90 days or beyond a schedule's newest
+  100 go with their targets. A session whose target is gone reads as one no schedule started (`schedule_target_id`
+  is no foreign key), as does one whose schedule was deleted: deleting a schedule drops its runs and leaves its
+  sessions, a running one too.
+
+An edit never writes `enabled`, its reason or the failure count: the copy an edit started from may be older than a
+disable by the worker, and writing it back would switch the schedule on again. `PATCH` writes the switch only when
+the request carries it and it differs, as its own statement; switching on clears the reason and the count and takes
+the next slot. An edit keeps a standing `next_run_at` (counted from now, an edit just after a slot came due would
+skip that run) and takes a new one only with a new interval, and only while the row itself is enabled. "Run now"
+claims every free project as a manual run, also of a disabled schedule, leaves `next_run_at` alone and answers
+`schedule_busy` when no project is free. Every change the page shows is published as `schedule.updated` with the
+schedule as the API answers it (`schedule.removed` for a delete); read and publish are one step under a lock, so a
+stale state never lands after a newer one or after the removal.
+
+Restart: the sessions live in flowd and run on while Flow is down; nothing of a run is in Flow's memory. The first
+pass reconciles what ended meanwhile and claims at most one run per schedule. A create cut off by the shutdown
+leaves its target `pending`: the next start creates again under the same clientId, which answers the session the
+first call made (if it made one), never a second. The worker stops before the other background work at shutdown:
+its pass starts sessions and sends notes, which the later waits cover.
+
+**Schedule interval (helper model).** The owner writes when in free text ("once a day, early in the morning"). The
+helper model reads it into a five-field cron template, never into a time: a field the text leaves open is `~`, one
+it narrows `a~b`, and the server draws those once (`toolkit/cron`; a bare `~` within minute 0-59, hour 0-23, day
+1-28, month 1-12, weekday 0-6), so schedules written the same way do not all start at 07:00. Stored: the text, the
+template, the drawn cron and the time zone, which is the owner profile's when the interval was read and changes only
+with the interval (a profile zone changed later moves no existing schedule). Refused: text that names no recurring
+time or a reading that is no template (`schedule_not_understood`), runs closer together than 1 h
+(`schedule_too_often`), a cron with no run left (`schedule_never_runs`). `POST /api/schedules/parse` previews
+(summary, zone, next three runs) and saves nothing; each call may draw another slot. A save hands the preview's
+template and cron back, and the server checks them instead of trusting them: the template is one, the cron is a draw
+of it field by field, it runs and keeps the 1 h floor. So the slot saved is the slot shown, and such a save needs no
+model call. Without a helper model no text is read and nothing previews (`provider_unavailable`, field `interval`):
+no schedule gets a new interval, existing ones run and every other field can be edited. One call per reading, the
+first 200 characters, metered as task `schedule`; a helper that does not answer is `upstream`.
+
 ## Owner operations on projects and the profile
 
 - **Project delete** (`DELETE /api/projects/{id}`). Refused with `project_has_sessions` while a session of the project
@@ -1847,6 +1957,16 @@ A child (a session another one started) sends only its `needs you` notes: its en
 Such a note names and opens the parent; its tag and the check that it still waits are the child's, so the parent's own
 notes do not replace it.
 
+A session a schedule started sends its `needs you` notes as any session. Its end is told by the schedule instead
+("Schedules" under Lifecycles): the session's `done` or `failed` note is dropped while its target runs and, after,
+while the session's status is still the one the target ended on, and one schedule note goes per target that ended
+`changed`, `unreported` or `failed`, a flip from `nothing` to `changed` included; `nothing` sends none. Title: the schedule's name and the project's;
+body: the reported sentence, else a fixed one (no report, or the failure with its error code). It opens the
+session and shares its tag, or opens `/schedules/<id>` for a target that failed before it had a session. No kind of
+its own: a failed target goes under `notifyTurnFailed`, any other under `notifyTurnDone`. It is sent when the
+target ends, also by the reconcile after a restart, so it has no 2 minute rule. A session the owner takes further
+after its run sends its own notes again.
+
 The session follower sends on a status change it mirrored, never for a turn ended `lost` (the mark lasts across
 stream reconnects until the next `turn.started` or status change) nor for the cut-off after a sandbox stop: a stop
 ends every running turn at once, one sandbox note covers them. A `done` or `failed` older than 2 minutes is history
@@ -1994,6 +2114,8 @@ nothing (owner decision).
 | Incus restart | units survive (spike 11) | Flow holds no exec, so Incus restarts in about 2 s |
 | setup script fails or runs past its limit | that repository's project is marked failed, its sessions blocked, its log kept; the sandbox and other projects run on | the owner reads `getSetupLog`, fixes the script (the changed hash runs it again) or uses "retry setup"; no rebuild |
 | session idle stop with an open approval, question or plan | the session's host shuts down gracefully (`BACKEND_SESSION_IDLE_STOP`, the clock in Flow's memory, restarted with Flow); the request ends `expired`, the turn `interrupted`; a later answer is refused `request_not_pending` | the next message resumes the session |
+| Flow down over one or several slots of a schedule | running schedule sessions go on in flowd; nothing is claimed or started | the first pass ends the targets whose session ended meanwhile (from the mirrored rows), claims one run per due schedule, never one per slot missed, and creates the sessions of `pending` targets, a create cut off by the shutdown again under the same clientId |
+| sandbox stopped or unreachable when a `nothing` session is to be archived | the target stays `nothing`, the session unarchived and unseen | one try per pass, 5 in all, then the target counts as `changed` and the owner is told |
 | Flow or flowd restart during a setup script | the job's unit runs on; the sandbox row turns `failed` at Flow's start (`Reconcile`), the repository row stays `running` | the next start finds the same job id and waits for it, never runs it twice |
 | host bridge `flowbr0` missing | the sandbox is `failed`, nothing created or started, no retry | host-setup.sh makes the network again; the next start brings the sandbox up |
 | bridge made again under the running sandbox | it runs on, cut off (Incus never re-attaches a NIC) | the next bring-up restarts it onto the bridge |
@@ -2035,6 +2157,7 @@ says, and refuses the merge while a stamp is missing.
 | Terminal scrollback | terminal unit memory (256 KiB ring) |
 | Claude login, transcripts, OpenCode data, caches | home volume |
 | Push subscriptions | Flow SQLite, table `push_subscriptions` |
+| Schedules, their runs and targets (the agent's report included) | Flow SQLite (`schedules`, `schedule_projects`, `schedule_runs`, `schedule_run_targets`); nothing in memory but the day of the last prune |
 | Presence (a Flow tab in front) | Flow memory only |
 
 ## Security rules that follow

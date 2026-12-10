@@ -216,8 +216,10 @@ Settings → Applications → Authorized GitHub Apps.
 ## Helper model
 
 Optional. A small model through llmwire (`github.com/trick77/toolkit/llmwire`), never through Anthropic, names a new
-session with a short title and writes each session's recap. `BACKEND_HELPER_MODEL` turns on both; there is no
-separate switch. Without a model a session's title stays its first message's first line and no session gets a recap.
+session with a short title, writes each session's recap and reads a schedule's "When" text. `BACKEND_HELPER_MODEL`
+turns on all three; there is no separate switch. Without a model a session's title stays its first message's first
+line, no session gets a recap, and a schedule's "When" cannot be read: none can be created or given another interval
+(existing ones keep running).
 
 | Setting | Value |
 |---|---|
@@ -251,9 +253,11 @@ What leaves the server, always with Flow's fixed instruction, to that provider (
   "Session secrets"). A recap call runs once a session with a finished turn has been quiet for 15 minutes, or once its
   finished turns have waited 15 minutes in a session that stays busy (an archived one at once), checked every minute
   while the sandbox is warm.
+- Schedule: the first 200 characters of a schedule's "When" text, on each preview while the owner types it (after
+  a pause) and on "Another slot". Never the schedule's prompt, name or projects.
 
 No repository content, no credential, nothing else of the session. One attempt per call, 20 s. Every call is a row in
-`metering_helper_calls` with its task (`title`, `recap`; tokens; cost at llmwire's list rate where it has one),
+`metering_helper_calls` with its task (`title`, `recap`, `schedule`; tokens; cost at llmwire's list rate where it has one),
 except one still running when the server shuts down: Flow ends it, waits up to 5 s, and writes no row for it.
 
 Push notifications: with push on (`BACKEND_SEAL_KEY` set), the server posts to the push service of each subscribed

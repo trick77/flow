@@ -19,7 +19,7 @@ below. A change to a contract or a shared file goes through the coordinator.
   hands the coordinator a `Run(ctx, args)` entry point in its own package)
 - `backend/internal/layout`, `flowdproto`, `hostproto`, `event`, `apitypes`, `sandbox` (interfaces), `contractgen`,
   `contractfixture` (test support), `config` (new `BACKEND_*` settings: `BACKEND_MAX_CHILD_SESSIONS` and `BACKEND_MAX_PEER_MESSAGES`, read by sessions;
-  the sealing key, …)
+  `BACKEND_SCHEDULE_PARALLEL` and `BACKEND_SCHEDULE_RUN_MAX`, read by schedules; the sealing key, …)
 - `docs/architecture.md`, `docs/events.md`, `docs/ownership.md`, `AGENTS.md`; `docs/schema.md` is generated
 
 Dependencies the coordinator adds when an area starts (vetted: stars, last commit 2026-11): `github.com/trick77/ship/kit/auth`
@@ -38,12 +38,13 @@ is added before code imports it.
 | projects | `internal/projects` | `httpapi.Projects`, `projects.Store` | sandboxes |
 | ideas | `internal/ideas` | `httpapi.Ideas`, `ideas.Store` (a project's kept thoughts; reads `projects`) | imports no area |
 | sandboxes and Incus | `internal/sandboxes`, `internal/sandbox/incus`, `deploy/` (host setup and teardown, base image, dev run), the sandbox network (`config/network.go`) | `httpapi.Sandboxes` (global: the one sandbox), `sandboxes.Store`, `sandboxes.Manager.Address` (the sandbox's fixed address), `sandbox.Runtime` | flowdproto, credentials.Sealer |
-| sessions | `internal/sessions` | `httpapi.Sessions`, `sessions.Store`, control requests (child tools) | flowdproto, projects, sandboxes, helper |
+| sessions | `internal/sessions` | `httpapi.Sessions`, `sessions.Store`, control requests (child tools; `run.report`, handed to schedules through `Service.ReportRun`), what schedules need of a session (`schedule.go`: `CheckSettings`, `CreateForSchedule`, `RunState`) | flowdproto, projects, sandboxes, helper |
+| schedules | `internal/schedules` | `httpapi.Schedules`, the worker (`RunSchedules`), interval text → drawn cron, the app events `schedule.updated` / `schedule.removed` | sessions (its `Sessions` interface; sessions never imports it: the done/failed note and the report reach it through hooks wired in `cmd/flow`), projects, notify (`ScheduleNote`), usage (`SessionCost`), profile (time zone), helper (`ParseSchedule`), toolkit/cron |
 | timeline API | `internal/timeline` | `httpapi.Timeline` (SSE by seq, log pages, commands) | flowdproto, sessions.Store |
 | review | `internal/review` | `httpapi.Review` | flowdproto, github |
 | terminal backend | `internal/terminals` | `httpapi.Terminals` | flowdproto |
 | preview | `internal/preview` | `httpapi.Previews`, `Options.Preview`, `Options.IsPreviewHost` | flowdproto |
-| helper-model tasks | `internal/helper` | titles, branch names, summaries, PR text | toolkit/llmwire, metering |
+| helper-model tasks | `internal/helper` | titles, branch names, summaries, PR text, a schedule's interval text as a cron template (`ParseSchedule`, task `schedule`; the draw and its limits are schedules') | toolkit/llmwire, toolkit/cron (`ValidTemplate`), metering |
 | metering | `internal/metering` | the usage ledger: `sessions.Meter` (fed by the follower), `metering.Store`, the `Record*` API | imports no area (every area may call it); reads `session_worktrees` + `project_repos` for a turn's repos |
 | usage | `internal/usage` | `httpapi.Usage` (one session's usage, usage across sessions) | sessions (the session lookup), metering (row types); reads the metering tables, `sessions`, `projects` and the profile's zone, read-only |
 | flowd runtime | `cmd/flowd`, `internal/supervisor`, `internal/flowdclient`, `internal/eventlog`, `internal/mcp`, `internal/gitdiff` (the parsers of git's diff output, shared by flowd and the session host), `internal/turnfacts` (a turn's changed files and added commits, from two snapshots of a work tree), `internal/gate` (load admission) | flowdproto server and client, units, credentials delivery, MCP, load admission (`admit` on flowd.sock), terminals (`flowd term`) | layout, hostproto |
@@ -58,6 +59,7 @@ is added before code imports it.
 | UI preview | `ui/src/preview`, `locales/en/preview.ts` | header's Preview button and list; opens previews in a new tab | API client |
 | UI terminal | `ui/src/terminal`, `locales/en/terminal.ts` | drawer over the WebSocket | API client |
 | UI pages | `ui/src/pages`, `locales/en/projects.ts`, `settings.ts` | Projects and Settings | API client |
+| UI schedules | `ui/src/schedules`, `locales/en/schedules.ts` | the Schedules list, a schedule's page with its run history, the edit dialog; the list kept from `schedule.updated` / `schedule.removed` | API client, UI pages (page frame, fields), UI composer (`sessionOptions.ts`: the pickers' options, shared with New session), the app stream UI shell and sidebar holds (`useSessions`' follower) |
 | UI API client | `ui/src/api` (not `*.gen.ts`), `locales/en/errors.ts` | typed fetch, error codes, EventSource by seq | `ui/src/api/types.gen.ts` |
 
 Metering call sites (spec "Metering from day one"). The follower already feeds turn starts and turns, status
