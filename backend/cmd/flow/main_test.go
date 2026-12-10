@@ -529,6 +529,36 @@ func TestAttachNotes_scheduleTellsItsOwn(t *testing.T) {
 	}
 }
 
+// The schedules' service is built with its events wired: the sessions call into it from the moment their hooks name
+// it, before the worker starts, and what those calls change must reach the owner's pages.
+func TestScheduleService_publishesFromTheStart(t *testing.T) {
+	db := testDB(t)
+	var events []apitypes.AppEvent
+	svc := sessionService(db, projects.SQL{DB: db}, nil, nil)
+	sched, api := scheduleService(testConfig(), db, svc, projects.SQL{DB: db},
+		notifyService(testConfig(), db, slog.New(slog.DiscardHandler)),
+		func(e apitypes.AppEvent) { events = append(events, e) })
+	if api.Service != sched || sched.Publish == nil || sched.Removed == nil {
+		t.Fatalf("service built without its events: publish %t, removed %t", sched.Publish != nil, sched.Removed != nil)
+	}
+	if err := sched.Store.Create(t.Context(), schedules.Schedule{ID: "sc1", Name: "Nightly", Prompt: "check",
+		Provider: "claude", Model: "m", Mode: "auto", IntervalText: "daily", CronTemplate: "0 9 * * *", Cron: "0 9 * * *",
+		TimeZone: "UTC", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	// What a session's end or an agent's report does at any time: an acknowledge stands in for them.
+	if err := sched.Acknowledge(t.Context(), "sc1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sched.Delete(t.Context(), "sc1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[0].Kind != apitypes.AppEventKindScheduleUpdated || events[0].ScheduleID != "sc1" ||
+		events[1].Kind != apitypes.AppEventKindScheduleRemoved || events[1].ScheduleID != "sc1" {
+		t.Errorf("events %+v, want schedule.updated then schedule.removed", events)
+	}
+}
+
 // The setup hook runs under the manager's lock: it hands the project lookup to Go and returns at once, even while
 // the lookup is blocked.
 func TestAttachNotes_setupHookDoesNotWait(t *testing.T) {
