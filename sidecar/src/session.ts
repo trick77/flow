@@ -241,6 +241,10 @@ function isLeadCall(toolName: string, input: Record<string, unknown>): boolean {
   );
 }
 
+// REPORT_RUN is offered only to a session a schedule started
+// (backend/internal/mcp).
+const REPORT_RUN = "mcp__flow__report_run";
+
 const INTERRUPTED = "Interrupted by the user.";
 const CANCELLED = "The request was cancelled.";
 const TOO_LARGE = "The request was too large to show to the user.";
@@ -1855,6 +1859,13 @@ export class Session {
       // A role starts review sessions for every plan, watches and ends its
       // started sessions: no click for each.
       if (p.main && this.spec.rolePrompt && isLeadCall(toolName, input)) {
+        p.resolve({ behavior: "allow", updatedInput: input });
+        return;
+      }
+      // A schedule's session runs unattended: a report that asked first
+      // would wait for an owner who is not there. It changes nothing but
+      // what Flow shows of the run.
+      if (toolName === REPORT_RUN) {
         p.resolve({ behavior: "allow", updatedInput: input });
         return;
       }

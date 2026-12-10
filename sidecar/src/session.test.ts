@@ -6336,6 +6336,29 @@ describe("lead calls", () => {
     expect(c.answer).toMatchObject({ behavior: "deny" });
   });
 
+  const REPORT = "mcp__flow__report_run";
+  const report = { outcome: "nothing", summary: "Both are current." };
+
+  for (const [what, over, agentID] of [
+    ["the main thread's", {}, undefined],
+    ["with a role", ROLE, undefined],
+    ["a subagent's", {}, "agent_1"],
+  ] as const) {
+    it.each(["plan", "auto"] as const)(
+      `a schedule's report is allowed unasked, ${what}, in %s mode`,
+      async (mode) => {
+        const c = await call({ ...over, mode }, REPORT, report, agentID);
+        expect(c.asked).toBe(false);
+        expect(c.answer).toEqual({ behavior: "allow", updatedInput: report });
+        expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
+        expect(c.finished?.data).toMatchObject({
+          toolId: "toolu_1",
+          status: "ok",
+        });
+      },
+    );
+  }
+
   it.each(asking)(
     "ask the owner: %s",
     async (_, over, name, input, agentID) => {
