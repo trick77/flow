@@ -122,7 +122,9 @@ type Admitter struct {
 	lastHeavy time.Time
 	// sample is the pressure last read, for the journal.
 	sample Sample
-	units  map[string]map[*Ticket]struct{}
+	// stopped is why the last dispatch left the queue's head waiting ("settle" or "pressure"), for the journal.
+	stopped string
+	units   map[string]map[*Ticket]struct{}
 
 	// persistMu orders the table's writes: each writes the table as it is once it holds the lock.
 	persistMu sync.Mutex
@@ -135,6 +137,21 @@ type waiter struct {
 	done   chan struct{} // closed under mu with ticket or err set
 	ticket *Ticket
 	err    error
+	// Why it was admitted, for the journal (set under mu with ticket): how many heavy calls already ran, the rule
+	// that let it in, and the pressure read for it (read false: none was read).
+	beside int
+	why    string
+	sample Sample
+	read   bool
+}
+
+// admitted is the journal's account of a heavy call's admission: beside how many, why, at which pressure.
+func (w *waiter) admitted() []any {
+	attrs := []any{"session", w.req.Session, "running", w.beside, "reason", w.why}
+	if w.read {
+		attrs = append(attrs, "cpuSomeAvg10", w.sample.CPUSomeAvg10)
+	}
+	return attrs
 }
 
 // New returns an Admitter with the learning table at path (loaded now; a missing or broken file is an empty table).
@@ -193,11 +210,10 @@ func (a *Admitter) Admit(ctx context.Context, req Request) (*Ticket, error) {
 	pos := a.positionLocked(w)
 	// Held: still queued after the first dispatch. Waited alone is not it: an admission at once takes its microseconds.
 	held := pos > 0
-	running, sample := a.running, a.sample
-	settling := time.Since(a.lastHeavy) < a.cfg.Settle
+	running, sample, stopped := a.running, a.sample, a.stopped
 	a.mu.Unlock()
 	switch {
-	case held && settling:
+	case held && stopped == "settle":
 		a.log.Info("gate holds a call", "session", req.Session, "command", head(segs), "running", running,
 			"reason", "settle")
 	case held:
@@ -240,9 +256,13 @@ func (a *Admitter) Admit(ctx context.Context, req Request) (*Ticket, error) {
 	if w.err != nil {
 		return nil, w.err
 	}
+	// Every heavy admission, held or not: whether the threshold fits shows in the pressure the calls were let in at
+	// (10.12.: three gates at once ran, none held, and nothing told the pressure they were admitted at).
 	if held {
-		a.log.Info("gate admits a held call", "session", req.Session, "command", head(segs),
-			"waited", w.ticket.Waited.Round(100*time.Millisecond))
+		a.log.Info("gate admits a held call", append(w.admitted(), "command", head(segs),
+			"waited", w.ticket.Waited.Round(100*time.Millisecond))...)
+	} else {
+		a.log.Info("gate admits a heavy call", append(w.admitted(), "command", head(segs))...)
 	}
 	w.ticket.begin()
 	return w.ticket, nil
@@ -292,21 +312,36 @@ func commandName(cmd string) string {
 func (a *Admitter) dispatchLocked() {
 	now := time.Now()
 	read, pressured := false, false
+	var sample Sample
+	var readErr error
 	for len(a.queue) > 0 {
 		w := a.queue[0]
-		if a.running > 0 && now.Sub(w.since) < a.cfg.MaxWait {
+		w.beside, w.read = a.running, false
+		switch {
+		case a.running == 0:
+			w.why = "alone"
+		case now.Sub(w.since) >= a.cfg.MaxWait:
+			w.why = "max wait"
+		default:
 			if now.Sub(a.lastHeavy) < a.cfg.Settle {
+				a.stopped = "settle"
 				return
 			}
 			if !read {
-				s, err := a.pressure.Pressure()
-				pressured, read = err == nil && a.cfg.Pressured(s), true
-				if err == nil {
-					a.sample = s
+				sample, readErr = a.pressure.Pressure()
+				pressured, read = readErr == nil && a.cfg.Pressured(sample), true
+				if readErr == nil {
+					a.sample = sample
 				}
 			}
 			if pressured {
+				a.stopped = "pressure"
 				return
+			}
+			if readErr != nil {
+				w.why = "pressure unreadable"
+			} else {
+				w.why, w.sample, w.read = "below threshold", sample, true
 			}
 		}
 		a.queue = a.queue[1:]
