@@ -30,6 +30,7 @@ import type {
   TurnEnded,
   Usage,
 } from "./contract/events.gen.js";
+import { EPHEMERAL_EVENT_KINDS } from "./contract/events.gen.js";
 import {
   byteLength,
   CAP,
@@ -176,10 +177,25 @@ function passthroughDisplay(name: string, raw: unknown): PassthroughDisplay {
       return "hidden";
     case "user":
       return interruptMarker(raw) ? "hidden" : "row";
-    case "system/thinking_tokens":
+    case THINKING_TOKENS:
       return "thinking";
   }
   return "row";
+}
+
+// THINKING_TOKENS is Claude Code's live thinking estimate.
+const THINKING_TOKENS = "system/thinking_tokens";
+
+// endsThinking: the draft goes into the log and shows something else than
+// thinking, so an estimate after it begins a new phase. Live frames and the
+// CLI's bookkeeping come in between the estimates of one phase.
+function endsThinking(d: EventDraft): boolean {
+  if ((EPHEMERAL_EVENT_KINDS as readonly string[]).includes(d.kind)) {
+    return false;
+  }
+  if (d.kind !== PASSTHROUGH) return true;
+  const display = (d.data as EventPayloads[typeof PASSTHROUGH]).display;
+  return display !== "hidden" && display !== "thinking";
 }
 
 // passthrough always sets display (passthroughDisplay's, or the one given):
@@ -588,6 +604,11 @@ export class Translator {
     string,
     { sentAt: number; held?: EventDraft }
   >();
+  // thinking: the thinking phase that has its estimate in the log, by its
+  // turn. Claude Code sends several estimates a second and the timeline reads
+  // only that one came: the rest of a phase is dropped (measured: 78 % of a
+  // long session's log).
+  private thinking: { turn?: Turn } | undefined;
   // context is the last context.updated of the main conversation, its size
   // with the limit it went out with. A new query resumes the same
   // conversation, so endQuery keeps it.
@@ -740,6 +761,21 @@ export class Translator {
   }
 
   translate(m: SDKMessage, turn?: Turn): Translation {
+    const estimate = messageName(m) === THINKING_TOKENS;
+    if (
+      estimate &&
+      this.thinking !== undefined &&
+      this.thinking.turn === turn
+    ) {
+      return { drafts: [], endsTurn: false };
+    }
+    const t = this.map(m, turn);
+    if (estimate) this.thinking = { turn };
+    else if (t.drafts.some(endsThinking)) this.thinking = undefined;
+    return t;
+  }
+
+  private map(m: SDKMessage, turn?: Turn): Translation {
     const echo = m as {
       user_message_uuid?: unknown;
       user_message_uuids?: unknown;
