@@ -405,6 +405,49 @@ describe("ContextButton", () => {
     expect(tip.textContent).toBe(`Turn 4${EN}·${EN}${day} 11:04`);
   });
 
+  it("shows the tip below the chart where the popover cuts it off above", async () => {
+    show(json(200, standard));
+    open();
+    const el = await chart();
+    // The chart at the popover's top edge (scrolled), room below.
+    const rects = new Map<string, DOMRect>([
+      ["ctx-chart", new DOMRect(0, 100, 200, 56)],
+      ["usage-pop", new DOMRect(0, 90, 200, 300)],
+    ]);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        for (const [cls, r] of rects)
+          if (this.classList.contains(cls)) return r;
+        if (!this.classList.contains("ctx-col")) return new DOMRect();
+        const i = [...this.parentElement!.children].indexOf(this);
+        return new DOMRect(i * 10, 0, 8, 100);
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(
+      function (this: Element) {
+        return rects.get("usage-pop")!.height;
+      },
+    );
+    hover(el, 1);
+    const tip = screen.getByRole("status").querySelector(".ctx-tip")!;
+    expect(tip).toHaveClass("below");
+    // Room above again: the tip goes back over the chart.
+    rects.set("usage-pop", new DOMRect(0, 0, 200, 300));
+    hover(el, 2);
+    expect(tip).not.toHaveClass("below");
+    // Scrolled under a pointer that stays on the column: no render, the
+    // scroll places it.
+    const pop = screen.getByRole("dialog");
+    rects.set("usage-pop", new DOMRect(0, 90, 200, 300));
+    fireEvent.scroll(pop);
+    expect(tip).toHaveClass("below");
+    // Cut off on both sides: above, the popover's scroll stays as it is.
+    rects.set("usage-pop", new DOMRect(0, 90, 200, 100));
+    fireEvent.scroll(pop);
+    expect(tip).not.toHaveClass("below");
+  });
+
   it("keeps the tip over the gap between two columns", async () => {
     show(json(200, standard));
     open();

@@ -451,6 +451,22 @@ function Turns({
   );
 }
 
+// The gap between the tip and the chart (.ctx-tip), in px.
+const TIP_GAP = 6;
+
+// placeTip puts the tip above the chart, or below it where the popover,
+// scrolled or capped, cuts it off above and it fits whole below. Cut off on
+// both sides it stays above: below, it would lengthen the popover's scroll.
+function placeTip(el: HTMLElement, chart: Element, pop: Element) {
+  const p = pop.getBoundingClientRect();
+  const c = chart.getBoundingClientRect();
+  // The popover clips inside its border.
+  const above = c.top - p.top - pop.clientTop;
+  const below = p.top + pop.clientTop + pop.clientHeight - c.bottom;
+  const need = el.offsetHeight + TIP_GAP;
+  el.classList.toggle("below", need > above && need <= below);
+}
+
 // Tip: the shown column's figures, over the column but within the chart.
 function Tip({
   index,
@@ -478,6 +494,22 @@ function Tip({
     const left = col.offsetLeft + col.offsetWidth / 2 - el.offsetWidth / 2;
     const max = chart.clientWidth - el.offsetWidth;
     el.style.left = `${Math.max(0, Math.min(left, max))}px`;
+    const pop = el.closest('[role="dialog"]');
+    if (!pop) return;
+    const side = () => placeTip(el, chart, pop);
+    side();
+    // The popover scrolls or changes height under a pointer that stays on
+    // the column: no render, the side is checked here.
+    pop.addEventListener("scroll", side, { passive: true });
+    const ro =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(side);
+    ro?.observe(pop);
+    return () => {
+      pop.removeEventListener("scroll", side);
+      ro?.disconnect();
+    };
   });
   return (
     <div className="ctx-tip" ref={tip}>
