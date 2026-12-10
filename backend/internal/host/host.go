@@ -1668,18 +1668,27 @@ func (h *Host) steeredStart(id string) {
 	}
 	m, ok := h.takeHanded(id)
 	if !ok {
-		if h.shutdownIdle {
-			h.stopWhenIdle()
-		}
+		h.handedGone()
 		return
 	}
 	turn := "t-" + strconv.Itoa(h.turns+1)
 	if err := h.tryAppend(event.KindMessageUser, "", turn, loggedMessage(m)); err != nil {
 		h.cfg.Log.Error("starting a steered message", "message", id, "err", err)
+		h.handedGone()
 		return
 	}
 	h.openTurn(turn, "", m)
 	h.carrySnapshots()
+}
+
+// handedGone: a handed message left with no turn opened for it; callers hold mu. What waited for its word goes on: a
+// shutdown when idle, or the queue behind it.
+func (h *Host) handedGone() {
+	if h.shutdownIdle {
+		h.stopWhenIdle()
+		return
+	}
+	h.drain()
 }
 
 // steeredBack: the adapter gave a handed message back unread; callers hold mu. It is an ordinary queued message now,

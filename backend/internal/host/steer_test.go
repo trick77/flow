@@ -589,6 +589,39 @@ func TestSteer_shutdownWhenIdle(t *testing.T) {
 	}
 }
 
+// A late start whose turn the host cannot open still ends the wait for it: the queue behind it runs, a shutdown when
+// idle stops.
+func TestSteer_lateStartNotOpened(t *testing.T) {
+	t.Run("gone from the queue", func(t *testing.T) {
+		r, f := steerRig(t)
+		steerOne(t, r, f, "m2")
+		command(t, r, send(t, "m3", "behind"))
+		r.h.Draft(turnEnd(event.TurnOutcomeCompleted, ""))
+		r.h.mu.Lock()
+		r.h.queue = slices.DeleteFunc(r.h.queue, func(m event.MessageSend) bool { return m.MessageID == "m2" })
+		r.h.mu.Unlock()
+		r.h.Draft(about(event.KindTurnStarted, "m2"))
+		if m := sentMessage(t, f); m.MessageID != "m3" {
+			t.Errorf("the adapter got %+v", m)
+		}
+	})
+	t.Run("not logged, shutdown when idle", func(t *testing.T) {
+		r, f := steerRig(t)
+		steerOne(t, r, f, "m2")
+		command(t, r, cmd(t, "down", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop,
+			WhenIdle: true}))
+		waittest.Recv(t, "the shutdown", f.got)
+		r.h.Draft(turnEnd(event.TurnOutcomeCompleted, ""))
+		_ = r.h.w.Close() // every append fails from here
+		r.h.Draft(about(event.KindTurnStarted, "m2"))
+		select {
+		case <-r.h.Stopped():
+		default:
+			t.Fatal("no stop")
+		}
+	})
+}
+
 // The adapter exits or the host stops with a message handed: the next host sends it once.
 func TestSteer_restart(t *testing.T) {
 	for name, end := range map[string]func(*rig, *fakeAdapter){
