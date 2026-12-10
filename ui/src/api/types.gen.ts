@@ -936,7 +936,8 @@ export interface ScheduleRunTarget {
   summary: string;
   /**
    * Why a failed target failed: an error code of the API, the turn's error code, timeout (it ran too
-   * long) or session_failed. Empty otherwise.
+   * long) or session_failed. On an unreported target session_removed: the owner archived or deleted its
+   * session before the run was over. Empty otherwise.
    */
   error: string;
   /** When its session started. */

@@ -44,8 +44,9 @@ const (
 	CodeTimeout = "timeout"
 	// CodeSessionFailed: the session's turn failed, or a sandbox stop cut it off, and no code is known.
 	CodeSessionFailed = "session_failed"
-	// CodeSessionGone: the session's row is gone.
-	CodeSessionGone = "session_gone"
+	// CodeSessionRemoved is no failure: the code of an unreported target whose session the owner archived or deleted
+	// before the run was over. Nobody is told, and the run counts as any that did not fail.
+	CodeSessionRemoved = "session_removed"
 	// CodeProjectGone: the project was deleted before the target's session started.
 	CodeProjectGone = "project_gone"
 	// CodeInternal: a create failed with an error that names no code.
@@ -310,12 +311,13 @@ func (s *Service) reconcile(ctx context.Context) error {
 		}
 		now := s.now()
 		if t.SessionID == nil {
-			errs = append(errs, s.finalize(ctx, t, true, CodeSessionGone, ""))
+			// A running target had a session: deleted, which took it off the target.
+			errs = append(errs, s.finalize(ctx, t, end{removed: true}))
 			continue
 		}
 		st, err := s.Sessions.RunState(ctx, *t.SessionID)
 		if errors.Is(err, sessions.ErrNotFound) {
-			errs = append(errs, s.finalize(ctx, t, true, CodeSessionGone, ""))
+			errs = append(errs, s.finalize(ctx, t, end{removed: true}))
 			continue
 		}
 		if err != nil {
@@ -328,14 +330,14 @@ func (s *Service) reconcile(ctx context.Context) error {
 		}
 		switch over, failed := ended(st, now, false); {
 		case over && failed:
-			errs = append(errs, s.finalize(ctx, t, true, CodeSessionFailed, ""))
+			errs = append(errs, s.finalize(ctx, t, end{failed: true, code: CodeSessionFailed, removed: st.Archived}))
 		case over:
-			errs = append(errs, s.finalize(ctx, t, false, "", ""))
+			errs = append(errs, s.finalize(ctx, t, end{removed: st.Archived}))
 		case waits(st):
 			// Remembered on the target: the session's row forgets that it waited with its next status.
 			errs = append(errs, s.Store.TargetWaited(ctx, t.ID, now))
 		case stuck(t, now, cmp.Or(s.RunMax, DefaultRunMax)):
-			errs = append(errs, s.finalize(ctx, t, true, CodeTimeout, ""))
+			errs = append(errs, s.finalize(ctx, t, end{failed: true, code: CodeTimeout}))
 		}
 	}
 	return errors.Join(errs...)
@@ -401,17 +403,31 @@ func (s *Service) SessionEnded(ctx context.Context, sessionID string, failed boo
 	} else if code == "" {
 		code = CodeSessionFailed
 	}
-	if err := s.finalize(ctx, t, failed, code, sessionID); err != nil && ctx.Err() == nil {
+	how := end{failed: failed, code: code, session: sessionID, removed: st.Archived}
+	if err := s.finalize(ctx, t, how); err != nil && ctx.Err() == nil {
 		s.log().Warn("schedules: ending a target", "target", t.ID, "err", err)
 	}
 	return true
 }
 
+// end is how the session of an open target ended, for finalize.
+type end struct {
+	// failed: the session failed, or the target is given up, with the error code.
+	failed bool
+	code   string
+	// session is the session that ended, for a target that may not name it yet (SessionEnded: a pending one); "" ends
+	// a running target only.
+	session string
+	// removed: the owner archived or deleted the session while its target was open. That is the owner's own doing,
+	// known to the owner: the target ends without a note, and one that had not reported is unreported with
+	// CodeSessionRemoved, which is no failure of the schedule's.
+	removed bool
+}
+
 // finalize ends an open target, once: of two calls for it (the fast path and the reconcile) one writes, tells the
 // owner and ends the run, the other does nothing. Its status follows the session and the agent's report: failed for
-// a failed session, else what was reported, unreported for none. session is the session that ended, for a target
-// that may not name it yet (SessionEnded: a pending one); "" ends a running target only.
-func (s *Service) finalize(ctx context.Context, t Target, failed bool, code, session string) error {
+// a failed session, else what was reported, unreported for none.
+func (s *Service) finalize(ctx context.Context, t Target, e end) error {
 	sch, err := s.Store.Get(ctx, t.ScheduleID)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -428,16 +444,18 @@ func (s *Service) finalize(ctx context.Context, t Target, failed bool, code, ses
 	}
 	now := s.now()
 	f := Final{Status: StatusUnreported, At: now}
-	if t.SessionID == nil && session != "" {
-		t.SessionID, f.SessionID = &session, session
+	if t.SessionID == nil && e.session != "" {
+		t.SessionID, f.SessionID = &e.session, e.session
 	}
 	switch {
-	case failed:
-		f.Status, f.Error = StatusFailed, code
+	case e.failed:
+		f.Status, f.Error = StatusFailed, e.code
 	case t.ReportedOutcome == OutcomeChanged:
 		f.Status = StatusChanged
 	case t.ReportedOutcome == OutcomeNothing:
 		f.Status = StatusNothing
+	case e.removed:
+		f.Error = CodeSessionRemoved
 	}
 	if t.StartedAt != nil {
 		f.DurationMs = max(now.Sub(*t.StartedAt).Milliseconds(), 0)
@@ -456,7 +474,7 @@ func (s *Service) finalize(ctx context.Context, t Target, failed bool, code, ses
 	if f.Status == StatusNothing {
 		// At once, so the session does not sit unseen in the sidebar until the next pass.
 		err = s.archive(ctx, sch, t)
-	} else {
+	} else if !e.removed {
 		s.tell(sch, t, f.Status)
 	}
 	s.publish(sch.ID)

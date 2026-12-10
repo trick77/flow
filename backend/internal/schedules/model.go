@@ -67,7 +67,7 @@ type Target struct {
 	// ReportedOutcome and Summary are the agent's last report: "" (none), changed or nothing, and its sentence.
 	ReportedOutcome string
 	Summary         string
-	// Error is an error code, of a failed target.
+	// Error is an error code: of a failed target why it failed, of an unreported one CodeSessionRemoved or none.
 	Error     string
 	StartedAt *time.Time
 	// WaitedAt is when the worker last saw the session wait for the owner, nil for one never seen waiting: how long

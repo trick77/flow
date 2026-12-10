@@ -1170,7 +1170,8 @@ type ScheduleRunTarget struct {
 	// The sentence the agent reported; empty without a report.
 	Summary string `json:"summary"`
 	// Why a failed target failed: an error code of the API, the turn's error code, timeout (it ran too long) or
-	// session_failed. Empty otherwise.
+	// session_failed. On an unreported target session_removed: the owner archived or deleted its session before the
+	// run was over. Empty otherwise.
 	Error string `json:"error"`
 	// When its session started.
 	StartedAt  *time.Time `json:"startedAt,omitempty"`

@@ -78,6 +78,7 @@ export const schedules = {
   working: "Still working.",
   pending: "Starts when a slot is free.",
   unreported: "The session ended without a report.",
+  sessionRemoved: "Session removed before it reported.",
   errorTimeout: "The run took too long and was given up.",
   errorSessionFailed: "The session failed.",
   errorOther: "The run failed ({{code}}).",
