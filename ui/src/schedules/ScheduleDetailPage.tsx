@@ -331,8 +331,12 @@ function RunGroup({
       : state === "failed"
         ? none
         : t("stillRunning");
+  // A project's name as it is now; a deleted one's (the target has lost its
+  // projectId) as the run stored it, said to be deleted.
   const nameOf = (tg: ScheduleRunTarget) =>
-    projects.find((p) => p.id === tg.projectId)?.name ?? tg.projectName;
+    tg.projectId === undefined
+      ? t("projectGone", { name: tg.projectName })
+      : (projects.find((p) => p.id === tg.projectId)?.name ?? tg.projectName);
 
   if (run.targets.length === 1) {
     const tg = run.targets[0];
@@ -419,7 +423,7 @@ function RunGroup({
         return (
           <div className="sch-run sub" key={tg.id}>
             <span className="at">
-              <ProjectBadge project={project} name={nameOf(tg)} />
+              <ProjectBadge project={project} name={tg.projectName} />
               <span className="nm">{nameOf(tg)}</span>
             </span>
             <span className="pl">
