@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trick77/ship/kit/waittest"
 
@@ -166,6 +167,49 @@ func TestControl_runReport(t *testing.T) {
 	if len(got) != calls {
 		t.Errorf("a refused report reached ReportRun: %+v", got[calls:])
 	}
+}
+
+// RunState tells of the sessions a session started what will start another turn of it: the ones not finished, and
+// the finished ones whose report it has not had a turn for, sent or not.
+func TestRunState_startedSessions(t *testing.T) {
+	r, par := reportRows(t, "c1", "cut")
+	st := r.svc.Store
+	at := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	mirror := func(id string, m Mirror) {
+		t.Helper()
+		if err := st.ApplyMirror(t.Context(), id, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(when string, children, reports int) {
+		t.Helper()
+		got, err := r.svc.RunState(t.Context(), par)
+		if err != nil || got.Children != children || got.Reports != reports {
+			t.Fatalf("%s: %d children, %d reports, %v; want %d and %d", when, got.Children, got.Reports, err, children, reports)
+		}
+	}
+	// A review session reports nothing, and a turn cut off by a sandbox stop is not reported by itself.
+	if err := st.Create(t.Context(), Session{ID: "rev", ProjectID: "p1", ParentID: &par, Name: "rev", Provider: "claude",
+		Model: "m", Mode: "auto", Branch: "b-rev", ReviewRole: "reviewer", Status: "working"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	mirror("rev", Mirror{LastSeq: 4, At: at.Add(time.Minute), Status: "done"})
+	mirror("cut", Mirror{At: at.Add(time.Minute), Status: "failed"})
+	// The parent ends its turn to wait for c1.
+	mirror(par, Mirror{LastSeq: 5, At: at, Status: "done"})
+	want("c1 works", 1, 0)
+	mirror("c1", Mirror{LastSeq: 9, At: at.Add(time.Minute), Status: "done"})
+	want("c1 done, not reported", 0, 1)
+	if err := st.MarkReported(t.Context(), "c1", 9); err != nil {
+		t.Fatal(err)
+	}
+	want("reported, the report's turn not mirrored yet", 0, 1)
+	mirror(par, Mirror{LastSeq: 6, At: at.Add(2 * time.Minute), Status: "working"})
+	mirror(par, Mirror{LastSeq: 8, At: at.Add(3 * time.Minute), Status: "done"})
+	want("after the report's turn", 0, 0)
+	// The parent messages c1 again: it works, and will report.
+	mirror("c1", Mirror{LastSeq: 12, At: at.Add(4 * time.Minute), Status: "working"})
+	want("c1 works again", 1, 0)
 }
 
 // RunState is the row as mirrored, and MarkAllSeen clears unseen up to the log's end.

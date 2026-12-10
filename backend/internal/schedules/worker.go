@@ -259,10 +259,11 @@ func errorCode(err error) string {
 // whether it failed. The rule mirrors how sessions decide that a session is done and stays so (the done note):
 //
 //   - failed is over at once: a turn that failed, or one a sandbox stop cut off. Neither goes on by itself.
-//   - done is over when no turn is open, no background task runs and the agent has no timer of its own pending
-//     (either starts another turn, in which the agent may still report), and it has stayed done for doneQuiet: the
-//     host writes done between two queued messages too. told waives the wait: the sessions' done note waited it out
-//     already.
+//   - done is over when no turn is open, no background task runs, the agent has no timer of its own pending, no
+//     session it started is unfinished and none of their reports is still to come (each starts another turn, in
+//     which the agent may still report: a session that starts others ends its turn to wait for them), and it has
+//     stayed done for doneQuiet: the host writes done between two queued messages too. told waives the wait: the
+//     sessions' done note waited it out already.
 //   - a session the owner archived is over whatever its status.
 //   - anything else is not: working and queued run, approval, question and plan wait for the owner (the target stays
 //     running, and shows under "Needs you"), idle is a session whose first turn has not started. Such a target ends
@@ -275,7 +276,7 @@ func ended(st sessions.RunState, now time.Time, told bool) (over, failed bool) {
 	case event.SessionStatusFailed:
 		return true, true
 	case event.SessionStatusDone:
-		if st.TurnOpen || st.BackgroundTasks > 0 || st.Scheduled {
+		if st.TurnOpen || st.BackgroundTasks > 0 || st.Scheduled || st.Children > 0 || st.Reports > 0 {
 			return false, false
 		}
 		return told || !now.Before(st.StatusAt.Add(doneQuiet)), false

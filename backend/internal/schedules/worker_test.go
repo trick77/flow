@@ -469,6 +469,45 @@ func TestPass_backgroundWorkKeepsTheTargetRunning(t *testing.T) {
 	}
 }
 
+// A session that starts other sessions ends its turn to wait for their reports: its run is not over while one of
+// them works or its report is still to come, by the reconcile and by the done note alike, and a session that
+// already reported nothing is not archived from under them.
+func TestPass_startedSessionsKeepTheTargetRunning(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	r.pass()
+	p1 := r.of(r.runs("sc1")[0], "p1")
+	status := func() string { return r.statuses(r.runs("sc1")[0]) }
+	r.report(p1, OutcomeNothing, "Nothing so far.")
+	r.end(p1, "done")
+	r.fs.set(*p1.SessionID, func(st *sessions.RunState) { st.Children = 2 })
+	if owned := r.svc.SessionEnded(t.Context(), *p1.SessionID, false, ""); !owned {
+		t.Error("the done note of a session waiting for those it started is not the schedule's")
+	}
+	r.advance(time.Hour)
+	r.pass()
+	if got := status(); got != "p1:running" || r.fs.archiveCalls != 0 || len(r.sent()) != 0 {
+		t.Fatalf("two started sessions work: %s, %d archive calls", got, r.fs.archiveCalls)
+	}
+	// Both finished; one report has not reached the session yet.
+	r.fs.set(*p1.SessionID, func(st *sessions.RunState) { st.Children, st.Reports = 0, 1 })
+	r.pass()
+	if got := status(); got != "p1:running" || r.fs.archiveCalls != 0 {
+		t.Fatalf("a report still to come: %s, %d archive calls", got, r.fs.archiveCalls)
+	}
+	// The report's turn: the agent reports again, and the run ends as that says.
+	r.fs.set(*p1.SessionID, func(st *sessions.RunState) { st.Reports = 0 })
+	r.report(p1, OutcomeChanged, "The two sessions opened a PR each.")
+	r.endQuiet(p1, "done")
+	r.pass()
+	if got := status(); got != "p1:changed" || r.fs.archiveCalls != 0 {
+		t.Errorf("after the reports: %s, %d archive calls", got, r.fs.archiveCalls)
+	}
+	if n := r.sent(); len(n) != 1 || n[0].Body != "The two sessions opened a PR each." {
+		t.Errorf("notes %+v", n)
+	}
+}
+
 func lost(reachable bool) error {
 	return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &apitypes.ArchiveCheck{Reachable: reachable}}
 }
