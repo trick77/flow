@@ -49,6 +49,15 @@ export type PickerSection = {
 // instead, in px.
 const MIN_BELOW = 220;
 
+// clipAncestor is el's nearest ancestor that clips it, null: none.
+export function clipAncestor(el: HTMLElement): HTMLElement | null {
+  for (let a = el.parentElement; a; a = a.parentElement) {
+    if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(a).overflowY))
+      return a;
+  }
+  return null;
+}
+
 // popupRoom is the room above and below el inside the nearest clipping
 // ancestor: the timeline, or a new session's page (.new-start) before its
 // first message. The timeline runs down behind the composer pinned to its
@@ -57,18 +66,15 @@ export function popupRoom(el: HTMLElement): { above: number; below: number } {
   const r = el.getBoundingClientRect();
   let top = 0;
   let bottom = window.innerHeight;
-  for (let a = el.parentElement; a; a = a.parentElement) {
-    const s = getComputedStyle(a);
-    if (/(auto|scroll|hidden|clip)/.test(s.overflowY)) {
-      const ar = a.getBoundingClientRect();
-      top = Math.max(top, ar.top);
-      bottom = Math.min(bottom, ar.bottom);
-      const dock = Array.from(a.children).find((c) =>
-        c.classList.contains("dock"),
-      );
-      if (dock) bottom -= dock.getBoundingClientRect().height;
-      break;
-    }
+  const a = clipAncestor(el);
+  if (a) {
+    const ar = a.getBoundingClientRect();
+    top = Math.max(top, ar.top);
+    bottom = Math.min(bottom, ar.bottom);
+    const dock = Array.from(a.children).find((c) =>
+      c.classList.contains("dock"),
+    );
+    if (dock) bottom -= dock.getBoundingClientRect().height;
   }
   const gap = 14;
   return {
