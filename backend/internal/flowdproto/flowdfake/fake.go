@@ -659,7 +659,7 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 		if h.turn != "" && p.WhenBusy != event.WhenBusyInterrupt {
 			m := *p
 			if h.waitFor != "" || m.Origin != event.MessageOriginUser || len(m.Attachments) > 0 ||
-				h.spec.Provider != event.ProviderClaude {
+				h.spec.Provider != event.ProviderClaude && h.spec.Provider != event.ProviderOpencode {
 				m.WhenBusy = event.WhenBusyQueue
 			}
 			h.queue = append(h.queue, m)

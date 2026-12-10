@@ -487,6 +487,85 @@ func TestSteerForgottenAtExitedEnd(t *testing.T) {
 	wantWords(t, h.drafts(), word{event.KindTurnEnded, "error/adapter_exited"})
 }
 
+// Through the host: a steer read in the turn is logged there, one too late for it opens its own turn.
+func TestSteerThroughTheHost(t *testing.T) {
+	t.Parallel()
+	frame := func(f *fakeServe, typ, inbox string) {
+		d := map[string]any{"sessionID": f.sid}
+		if inbox != "" {
+			d["inboxID"] = inbox
+		}
+		f.push(jsonFrame(typ, d))
+	}
+	run := func(t *testing.T) (*rig, *fakeServe) {
+		t.Helper()
+		f := newFake(t)
+		f.onPrompt = func(int, string) {}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "one")
+		waitFor(t, "the post", func() bool { return f.promptCount() == 1 })
+		frame(f, "session.execution.started", "")
+		frame(f, "session.inbox.delivered", "msg_m1")
+		// Once its text is logged, the turn is live at the adapter: a steer before that would be handed back.
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid, "assistantMessageID": "msg_a1",
+			"ordinal": 0, "text": "working"}))
+		r.waitKind(event.KindAssistantText, 1)
+		for _, id := range []string{"m2", "m3"} {
+			if _, err := r.h.Command(command(t, id, event.CmdMessageSend, event.MessageSend{MessageID: id,
+				Text: "also " + id, Origin: event.MessageOriginUser, WhenBusy: event.WhenBusySteer})); err != nil {
+				t.Fatal(err)
+			}
+		}
+		waitFor(t, "the steers' posts", func() bool { return f.promptCount() == 3 })
+		return r, f
+	}
+	turnsOf := func(evs []event.Event) map[string]string {
+		out := map[string]string{}
+		for _, e := range evs {
+			if e.Kind == event.KindMessageUser {
+				var u event.UserMessage
+				_ = json.Unmarshal(e.Data, &u)
+				out[u.MessageID] = e.Turn
+			}
+		}
+		return out
+	}
+	t.Run("read", func(t *testing.T) {
+		t.Parallel()
+		r, f := run(t)
+		frame(f, "session.inbox.delivered", "msg_m2")
+		frame(f, "session.inbox.delivered", "msg_m3")
+		frame(f, "session.execution.succeeded", "")
+		evs := r.waitKind(event.KindTurnEnded, 1)
+		if got := turnsOf(evs); got["m2"] != "t-1" || got["m3"] != "t-1" {
+			t.Errorf("user messages in %v, want both in t-1", got)
+		}
+		if r.h.Queued("m2") || r.h.Queued("m3") {
+			t.Error("still queued")
+		}
+	})
+	t.Run("late", func(t *testing.T) {
+		t.Parallel()
+		r, f := run(t)
+		frame(f, "session.inbox.delivered", "msg_m2")
+		frame(f, "session.execution.succeeded", "")
+		frame(f, "session.execution.started", "")
+		frame(f, "session.inbox.delivered", "msg_m3")
+		frame(f, "session.execution.succeeded", "")
+		evs := r.waitKind(event.KindTurnEnded, 2)
+		if got := turnsOf(evs); got["m2"] != "t-1" || got["m3"] != "t-2" {
+			t.Errorf("user messages in %v, want m3 opening t-2", got)
+		}
+		starts, turns := turnStarts(t, evs)
+		if len(starts) != 2 || starts[1].MessageID != "m3" || starts[1].Origin != "" || turns[1] != "t-2" {
+			t.Errorf("turn.started %+v in %v", starts, turns)
+		}
+		if n := f.promptCount(); n != 3 {
+			t.Errorf("%d posts: nothing is posted again", n)
+		}
+	})
+}
+
 // inboxItem is a pending item as the inbox list answers it.
 func inboxItem(f *fakeServe, id, typ, delivery string, metadata map[string]any) map[string]any {
 	payload := map[string]any{"text": id}
