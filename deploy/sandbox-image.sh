@@ -2,7 +2,9 @@
 # Builds the sandbox base image and publishes it under the alias flow-base (BACKEND_SANDBOX_IMAGE) in Incus' default
 # project, whose images the restricted project shares (features.images=false). Runs as root on the host after
 # host-setup.sh; the restricted certificate cannot publish images, so this is an admin step. Repeatable: every run
-# builds from scratch and replaces the image under the alias.
+# builds from scratch and replaces the image under the alias. Downloads come from the cache volume
+# flow-image-cache in the pool (made by the first run; what changed is fetched again, the rest is reused); to empty
+# it: incus storage volume delete <pool> flow-image-cache.
 #
 #   sh deploy/sandbox-image.sh
 #
@@ -47,6 +49,8 @@ RESOLVERS="${BACKEND_SANDBOX_RESOLVERS:-1.1.1.1,9.9.9.9}"
 BUILDER="flow-image-build"
 NETWORK_UNIT=/etc/systemd/network/00-flow-eth0.network
 SHARE=/usr/local/share/flow
+CACHE_VOLUME=flow-image-cache
+CACHE_PATH=/var/cache/flow-image
 
 check_settings
 BUILDER_ADDRESS="${BUILDER_ADDRESS:-$(builder_address)}"
@@ -70,6 +74,15 @@ trap 'exit 143' TERM
 incus delete --force "$BUILDER" </dev/null >/dev/null 2>&1 || true
 log "creating $BUILDER from $SOURCE at $BUILDER_ADDRESS"
 incus init -q "$SOURCE" "$BUILDER" --storage "$POOL" --no-profiles </dev/null
+# The download cache (provision.sh): a custom volume, not a host directory, so Incus maps it like the builder's
+# root filesystem (idmapped mounts are not on every pool). No size: the dir driver refuses one, on btrfs it would
+# switch quotas on for the whole filesystem; provision.sh's prune bounds it to one build.
+if ! incus storage volume show "$POOL" "$CACHE_VOLUME" </dev/null >/dev/null 2>&1; then
+	log "creating the download cache $CACHE_VOLUME"
+	incus storage volume create "$POOL" "$CACHE_VOLUME" </dev/null >/dev/null
+fi
+incus config device add "$BUILDER" cache disk pool="$POOL" source="$CACHE_VOLUME" path="$CACHE_PATH" \
+	</dev/null >/dev/null
 incus config device add "$BUILDER" eth0 nic nictype=bridged parent="$BRIDGE" name=eth0 \
 	security.port_isolation=true security.mac_filtering=true security.ipv4_filtering=true \
 	ipv4.address="$BUILDER_ADDRESS" </dev/null >/dev/null
@@ -104,6 +117,9 @@ unpinned="$(incus file pull "$BUILDER$SHARE/inventory" - </dev/null |
 
 log "publishing as $ALIAS"
 incus stop "$BUILDER" </dev/null
+# Nor the cache: publish never exports a custom volume, but its mount point stays in the root filesystem.
+incus config device remove "$BUILDER" cache </dev/null >/dev/null
+incus file delete "$BUILDER$CACHE_PATH" </dev/null 2>/dev/null || true
 # Neither the builder's address nor the image's DHCP unit belong in the image.
 incus file delete "$BUILDER$NETWORK_UNIT" </dev/null
 incus file delete "$BUILDER/etc/systemd/network/eth0.network" </dev/null 2>/dev/null || true

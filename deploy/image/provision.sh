@@ -42,13 +42,36 @@ step() { printf '%s provision: %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 DL=/var/tmp/flow-downloads
 rm -rf "$DL"
 mkdir -p "$DL"
-# fetch URL SHA256 FILE: download into $DL and refuse a file whose hash differs.
+# The download cache: sandbox-image.sh mounts its volume here, so a rebuild still starts from an empty Debian but
+# fetches only what changed. dl/ holds downloads by SHA-256, apt/ the .debs, playwright/ one browser set per
+# Playwright version; the prune step keeps only what this build used. Not mounted (a build by other means): no
+# cache, nothing written here, the build runs as without one.
+CACHE=/var/cache/flow-image
+CACHED=0
+if mountpoint -q "$CACHE"; then
+	CACHED=1
+	mkdir -p "$CACHE/dl" "$CACHE/apt/partial" "$CACHE/playwright"
+	# Leftovers of a build that died mid-copy.
+	rm -rf "$CACHE"/dl/.tmp-* "$CACHE"/playwright/.tmp-*
+	: >"$CACHE/.used"
+fi
+# fetch URL SHA256 FILE: into $DL, from the cache or downloaded; refuses a file whose hash differs.
 fetch() {
+	if [ "$CACHED" = 1 ] && [ -f "$CACHE/dl/$2" ] && cp "$CACHE/dl/$2" "$DL/$3" &&
+		printf '%s  %s\n' "$2" "$DL/$3" | sha256sum -c --quiet - >/dev/null 2>&1; then
+		echo "$2" >>"$CACHE/.used"
+		return
+	fi
 	curl -fsSL --retry 3 --retry-delay 2 -o "$DL/$3" "$1"
 	printf '%s  %s\n' "$2" "$DL/$3" | sha256sum -c --quiet - || {
 		echo "provision: checksum mismatch for $1" >&2
 		exit 1
 	}
+	if [ "$CACHED" = 1 ]; then
+		cp "$DL/$3" "$CACHE/dl/.tmp-$2"
+		mv "$CACHE/dl/.tmp-$2" "$CACHE/dl/$2"
+		echo "$2" >>"$CACHE/.used"
+	fi
 }
 # latest REPO ASSET: the newest release of a GitHub repository, for the tools that take no pin (versions.sh).
 # ASSET is the asset's exact name, {v} standing for the version (the tag without a leading v): a pattern would
@@ -94,6 +117,11 @@ cat >/etc/apt/apt.conf.d/01-flow-norecommends <<'EOF'
 APT::Install-Recommends "false";
 APT::Install-Suggests "false";
 EOF
+# Every apt-get keeps its .debs in the cache, Playwright's --with-deps included; apt checks each cached one against
+# the index. Removed again before the clean-up's apt-get clean, which would empty the cache.
+if [ "$CACHED" = 1 ]; then
+	printf 'Dir::Cache::Archives "%s/apt/";\n' "$CACHE" >/etc/apt/apt.conf.d/02-flow-cache
+fi
 
 step "Debian packages"
 apt-get update -qq
@@ -310,10 +338,24 @@ install -m 0755 "$DL/yq" /usr/local/bin/yq
 step "Playwright $PLAYWRIGHT_VERSION with Chromium and WebKit"
 npm_config_cache="$DL/npm" npm install -g --no-fund --no-audit --loglevel=error "playwright@$PLAYWRIGHT_VERSION"
 install -d -m 0755 "$BROWSERS"
+# Cached browsers carry Playwright's INSTALLATION_COMPLETE markers: install then skips their download and only adds
+# the system dependencies. A set enters the cache under a temporary name and is renamed when whole, so a build that
+# dies mid-copy never leaves a marked, broken set behind.
+PW_CACHE="$CACHE/playwright/$PLAYWRIGHT_VERSION-$ARCH"
+if [ "$CACHED" = 1 ] && [ -d "$PW_CACHE" ]; then
+	cp -a "$PW_CACHE/." "$BROWSERS/"
+fi
 PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" playwright install --with-deps chromium webkit >"$DL/playwright.log" 2>&1 || {
 	tail -n 40 "$DL/playwright.log" >&2
 	exit 1
 }
+if [ "$CACHED" = 1 ] && [ ! -d "$PW_CACHE" ]; then
+	tmp="$CACHE/playwright/.tmp-$PLAYWRIGHT_VERSION-$ARCH"
+	cp -a "$BROWSERS/." "$tmp/"
+	# Playwright's per-install bookkeeping, not part of a browser set.
+	rm -rf "$tmp/.links"
+	mv "$tmp" "$PW_CACHE"
+fi
 # The agent may add browser builds of other Playwright versions here (a repository pinning another one).
 chown -R "$AGENT:$AGENT" "$BROWSERS"
 
@@ -405,6 +447,21 @@ HOME=/tmp sh "$SHARE/check.sh" --versions || {
 	echo "provision: a tool does not start or does not report its pinned version (above)" >&2
 	exit 1
 }
+
+# The cache keeps what this build used, nothing more: so it never grows past one build. A build that fails before
+# this point keeps its extras until the next one that passes.
+if [ "$CACHED" = 1 ]; then
+	step "download cache: keep only this build's files"
+	# .debs no index offers any more (superseded by a point release or a Docker update); needs the lists.
+	apt-get autoclean -qq >/dev/null
+	rm -f /etc/apt/apt.conf.d/02-flow-cache
+	find "$CACHE/dl" -type f | while IFS= read -r f; do
+		grep -qxF "${f##*/}" "$CACHE/.used" || rm -f "$f"
+	done
+	find "$CACHE/playwright" -mindepth 1 -maxdepth 1 ! -path "$PW_CACHE" -exec rm -rf {} +
+	rm -f "$CACHE/.used"
+	printf 'cache: %s\n' "$(du -sh "$CACHE" | cut -f 1)"
+fi
 
 step "clean-up"
 rm -f /usr/sbin/policy-rc.d
