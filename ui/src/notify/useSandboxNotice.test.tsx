@@ -13,11 +13,13 @@ const enShell = resources.en.shell;
 function Harness({
   sandbox,
   open,
+  onSettings,
 }: {
   sandbox: Sandbox | null;
   open: () => void;
+  onSettings?: boolean;
 }) {
-  useSandboxNotice(sandbox, open);
+  useSandboxNotice(sandbox, open, onSettings);
   return <Notifications />;
 }
 
@@ -68,6 +70,44 @@ describe("useSandboxNotice", () => {
     // The same showing: not mounted anew.
     expect(slot()).toBe(box);
     expect(box).toHaveTextContent("Running the setup script of a/b…");
+  });
+
+  it("leaves Settings off a running operation while that page is open", () => {
+    const sb: Sandbox = { state: "setup", busy: true, step: "env" };
+    const open = vi.fn();
+    const view = render(<Harness sandbox={sb} open={open} onSettings />);
+    const box = slot()!;
+    expect(box).toHaveTextContent("Preparing the environment…");
+    expect(
+      within(box).queryByRole("button", { name: en.sandboxSettings }),
+    ).toBeNull();
+
+    view.rerender(<Harness sandbox={sb} open={open} />);
+    expect(slot()).toBe(box);
+    expect(
+      within(box).getByRole("button", { name: en.sandboxSettings }),
+    ).toBeInTheDocument();
+
+    // Opening Settings with the notice up takes the button away in place.
+    view.rerender(<Harness sandbox={sb} open={open} onSettings />);
+    expect(slot()).toBe(box);
+    expect(
+      within(box).queryByRole("button", { name: en.sandboxSettings }),
+    ).toBeNull();
+  });
+
+  it("leaves Details off a failure while Settings is open", () => {
+    const sb: Sandbox = { state: "failed", errorCode: "sandbox_setup_failed" };
+    const open = vi.fn();
+    const view = render(<Harness sandbox={sb} open={open} onSettings />);
+    expect(
+      within(slot()!).queryByRole("button", { name: en.sandboxDetails }),
+    ).toBeNull();
+
+    view.rerender(<Harness sandbox={sb} open={open} />);
+    expect(
+      within(slot()!).getByRole("button", { name: en.sandboxDetails }),
+    ).toBeInTheDocument();
   });
 
   it("says running once an operation ends, then goes", () => {

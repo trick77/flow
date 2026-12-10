@@ -412,7 +412,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     setView(v);
   }, []);
   // The one sandbox's state: a notice in the stack.
-  useSandboxNotice(sandbox, () => navigate("settings"));
+  useSandboxNotice(sandbox, () => navigate("settings"), view === "settings");
   // A launcher pick or a project's "+" (projectId) switches New session to
   // that project; plain New session keeps what it shows.
   const startNew = useCallback((projectId?: string) => {
