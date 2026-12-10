@@ -448,6 +448,18 @@ describe("Composer", () => {
   it.each<[string, Partial<Parameters<typeof Composer>[0]>]>([
     ["waits for a permission", { waiting: true }],
     ["is the agent's own", { turnOpen: true, turnOrigin: "provider" }],
+    [
+      "is a report's",
+      { turnOpen: true, turnOrigin: "user", turnFrom: "child_report" },
+    ],
+    [
+      "is the parent's",
+      { turnOpen: true, turnOrigin: "user", turnFrom: "parent_session" },
+    ],
+    [
+      "is a peer's",
+      { turnOpen: true, turnOrigin: "user", turnFrom: "peer_session" },
+    ],
   ])("queues while the turn %s", async (_, props) => {
     fetchMock.mockResolvedValue(reply(202, { messageId: "m", queued: true }));
     render(
@@ -464,8 +476,34 @@ describe("Composer", () => {
     expect(
       screen.queryByRole("button", { name: en.composer.steer }),
     ).toBeNull();
-    fireEvent.click(button(en.composer.queue));
+    expect(button(en.composer.queue)).toBeEnabled();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(sentBody()).not.toHaveProperty("whenBusy");
+    await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+  });
+
+  it.each<[string, Partial<Parameters<typeof Composer>[0]>]>([
+    ["the owner's", { turnFrom: "user" }],
+    ["unknown", {}],
+  ])("steers when the turn's message is %s", async (_, props) => {
+    fetchMock.mockResolvedValue(reply(202, { messageId: "m", queued: true }));
+    render(
+      <Composer
+        sessionId="s1"
+        running
+        provider="claude"
+        catalog={steerCatalog(true)}
+        turnOpen
+        turnOrigin="user"
+        {...props}
+      />,
+    );
+    const box = screen.getByLabelText(en.composer.placeholder);
+    fireEvent.change(box, { target: { value: "Use sqlite" } });
+    expect(button(en.composer.steer)).toBeEnabled();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(sentBody()).toMatchObject({ whenBusy: "steer" });
     await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
   });
 

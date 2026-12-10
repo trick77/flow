@@ -456,6 +456,10 @@ export interface Folded {
   // Who started the open turn (turn.started's origin, user when absent);
   // undefined while no turn is open.
   turnOrigin?: TurnOrigin;
+  // The origin of the message that started the open turn (the host steers
+  // only into the owner's); undefined while no turn is open, in a turn the
+  // provider began, or when the log holds no such message.
+  turnFrom?: MessageOrigin;
   // The running turn's turn.started time, for the working indicator's clock.
   turnStartedAt?: string;
   // The tool the open turn runs right now, for the working indicator.
@@ -1042,6 +1046,9 @@ function createFolder(): Folder {
   let provider: Provider | undefined;
   let turnOpen = false;
   let turnOrigin: TurnOrigin | undefined;
+  // The origin of the message that started the open turn; set by a message
+  // read while no turn is open, so it may lead its turn.started.
+  let turnFrom: MessageOrigin | undefined;
   let openTurn: string | undefined;
   // The open turn while no group of it follows a message read inside it.
   let bubbleTurn: string | undefined;
@@ -1464,6 +1471,10 @@ function createFolder(): Folder {
         queue = queue.filter((q) => q.messageId !== e.data.messageId);
         break;
       case "message.user":
+        // The message that starts a turn comes just before its turn.started
+        // (a steered one Claude Code began a turn for too); one read inside
+        // an open turn is not its, as on the host.
+        if (!turnOpen) turnFrom = e.data.origin ?? "user";
         // Delivered: no longer waiting, whatever the dequeue said.
         if (queue.some((q) => q.messageId === e.data.messageId)) {
           queue = queue.filter((q) => q.messageId !== e.data.messageId);
@@ -1537,6 +1548,7 @@ function createFolder(): Folder {
         }
         turnOpen = true;
         turnOrigin = e.data.origin ?? "user";
+        if (self) turnFrom = undefined;
         break;
       }
       case "turn.ended": {
@@ -1578,6 +1590,7 @@ function createFolder(): Folder {
         if (e.data.context !== undefined) reportContext(e.data.context);
         turnOpen = false;
         turnOrigin = undefined;
+        turnFrom = undefined;
         break;
       }
       case "assistant.text": {
@@ -2088,6 +2101,7 @@ function createFolder(): Folder {
     if (context !== undefined) out.context = context;
     if (compactedNow !== undefined) out.compactedNow = compactedNow;
     if (turnOrigin !== undefined) out.turnOrigin = turnOrigin;
+    if (turnOpen && turnFrom !== undefined) out.turnFrom = turnFrom;
     const nextLive = new Map<string, TextItem>();
     for (const b of live) {
       if (texts.has(b.blockId) || notes.has(b.blockId)) continue;
