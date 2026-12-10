@@ -4958,7 +4958,7 @@ describe("steered messages", () => {
     expect(uuids[0]).not.toBe(id);
   });
 
-  it.each(["its own cancel", "silence"])(
+  it.each(["its own cancel", "a cancel with no frame"])(
     "a stop ends a turn whose message never began at once: %s",
     async (how) => {
       const got = gate();
@@ -4967,11 +4967,10 @@ describe("steered messages", () => {
         ctx.lifecycle(u1, "started");
         ctx.emit(result(u1));
         const u2 = await ctx.next();
-        if (how === "its own cancel")
-          ctx.onCancel = async () => {
-            ctx.lifecycle(u2, "cancelled");
-            return true;
-          };
+        ctx.onCancel = async () => {
+          if (how === "its own cancel") ctx.lifecycle(u2, "cancelled");
+          return true;
+        };
         got.open();
         const u3 = await begun(ctx);
         ctx.emit(result(u3));
@@ -4993,6 +4992,56 @@ describe("steered messages", () => {
         ["turn.ended", "interrupted"],
         ["turn.ended", "completed"],
       ]);
+    },
+  );
+
+  it.each(["of the owner", "the provider turn took"])(
+    "a stop leaves a message Claude Code would not drop to its result: %s",
+    async (how) => {
+      const merged = how === "the provider turn took";
+      const late = gate();
+      const sdk = fakeSDK([
+        async (ctx) => {
+          if (merged) {
+            // A stamped turn first, then one Claude Code began itself,
+            // which the next message joins.
+            await userTurn(ctx, 0.1);
+            selfTurn(ctx, "the build finished");
+          }
+          // Taken, but nothing shows yet that it runs: the cancel finds it
+          // processing already and drops nothing.
+          const u = await ctx.next();
+          ctx.onCancel = async () => false;
+          await ctx.interrupted();
+          // The result comes after the stop is through.
+          await late.passed;
+          ctx.emit(interruptedResult(u));
+          await ctx.next();
+        },
+      ]);
+      const h = harness(sdk.query);
+      h.start();
+      if (merged) {
+        h.send("message.send", { messageId: "m0", text: "go", origin: "user" });
+        await h.kind("turn.ended");
+        await h.kind("assistant.text");
+      }
+      h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
+      await waitFor(() => sdk.calls[0]?.onCancel !== undefined, "taken");
+      h.send("turn.interrupt", {});
+      const ends = () => h.drafts.filter((d) => d.kind === "turn.ended");
+      await waitFor(() => sdk.calls[0].interrupts >= 1, "the interrupt");
+      await settle();
+      // No end before the result: the next message would run meanwhile.
+      expect(ends()).toHaveLength(merged ? 1 : 0);
+      late.open();
+      // Its result ends the turn, with what it cost.
+      await waitFor(() => ends().length >= (merged ? 2 : 1), "the end");
+      expect(ends()).toHaveLength(merged ? 2 : 1);
+      expect(ends().at(-1)?.data).toMatchObject({ outcome: "interrupted" });
+      expect(ends().at(-1)?.data).toHaveProperty("usage");
+      await h.close();
+      expect(ends()).toHaveLength(merged ? 2 : 1);
     },
   );
 
@@ -5260,7 +5309,7 @@ describe("steered messages", () => {
     expect(next).toBe("x");
   });
 
-  it("a plain message, or one with attachments, in a turn is refused", async () => {
+  it("a plain message in a turn is refused, one with attachments goes back", async () => {
     const end = gate();
     const { h } = await running(async (ctx) => {
       const u1 = await begun(ctx);
@@ -5268,26 +5317,29 @@ describe("steered messages", () => {
       ctx.emit(result(u1));
       await ctx.next();
     });
-    const cmds = [
-      h.send("message.send", { messageId: "m2", text: "x", origin: "user" }),
-      h.send("message.send", {
-        messageId: "m3",
-        text: "x",
-        origin: "user",
-        whenBusy: "steer",
-        attachments: [
-          { id: "img-1", name: "a.png", mediaType: "image/png", size: 9 },
-        ],
-      }),
-    ];
-    for (const cmd of cmds) {
-      const n = await h.kind("notice");
-      expect(n.cmd).toBe(cmd);
-      expect(n.data).toMatchObject({ code: "sidecar_busy" });
-    }
+    const plain = h.send("message.send", {
+      messageId: "m2",
+      text: "x",
+      origin: "user",
+    });
+    const n = await h.kind("notice");
+    expect(n.cmd).toBe(plain);
+    expect(n.data).toMatchObject({ code: "sidecar_busy" });
+    h.send("message.send", {
+      messageId: "m3",
+      text: "x",
+      origin: "user",
+      whenBusy: "steer",
+      attachments: [
+        { id: "img-1", name: "a.png", mediaType: "image/png", size: 9 },
+      ],
+    });
+    expect((await h.kind("message.queued")).data).toEqual({ messageId: "m3" });
     end.open();
     await h.kind("turn.ended");
     await h.close();
+    // m3 went back alone: no refusal of it besides.
+    expect(h.drafts.filter((d) => d.kind === "notice")).toHaveLength(1);
   });
 
   it("gives a held message back when Claude Code exits, before the turn's end", async () => {
