@@ -1,0 +1,97 @@
+package sessions
+
+import (
+	"context"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+)
+
+// What the schedules need of sessions (internal/schedules): a session started with nobody at the keyboard, and what
+// its worker reads of one to tell that it ended.
+
+// ScheduleStart is the session a schedule starts for one target of a run.
+type ScheduleStart struct {
+	// TargetID is the run target (schedule_run_targets.id): stored on the session's row, and the first message's
+	// clientId is made of it.
+	TargetID  string
+	ProjectID string
+	// Title is the schedule's name, Prompt the session's first message.
+	Title, Prompt string
+	// Provider, Model, Effort, ClaudeAuth and Mode as a create takes them (CheckSettings).
+	Provider, Model, Effort, ClaudeAuth, Mode string
+}
+
+// ScheduleClientID is the clientId of the first message of a target's session.
+func ScheduleClientID(targetID string) string { return "sched-" + targetID }
+
+// CheckSettings checks a provider, Claude credential mode, model, effort and mode kept to create sessions with later,
+// as that create will, with the same refusals, and a composition in place of a model refused (field model). The
+// effort is the one such a session runs at: default for none and for one the model does not take.
+func (s *Service) CheckSettings(provider, claudeAuth, model, effort, mode string) (string, error) {
+	st, err := s.settings(apitypes.SessionCreate{Provider: apitypes.Provider(provider),
+		ClaudeAuth: apitypes.ClaudeAuth(claudeAuth), Model: model, Effort: apitypes.Effort(effort),
+		Mode: apitypes.PermissionMode(mode)}, true)
+	return st.effort, err
+}
+
+// CreateForSchedule makes the session of a schedule's run target, as the owner's create would with every repository
+// of the project, the schedule's name as title and the prompt as first message: the id of the session. A stopped
+// sandbox is started for it, as for any create (Host). It is idempotent by the target: a second call (a retry after
+// a crash between the create and the target's update) answers the session the first one made. A failure leaves no
+// session behind (create's undo).
+func (s *Service) CreateForSchedule(ctx context.Context, in ScheduleStart) (string, error) {
+	repos, err := s.Projects.Repos(ctx, in.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	ids := make([]string, len(repos))
+	for i, r := range repos {
+		ids[i] = r.ID
+	}
+	created, err := s.createFor(ctx, apitypes.SessionCreate{ProjectID: in.ProjectID, RepoIds: ids,
+		Provider: apitypes.Provider(in.Provider), ClaudeAuth: apitypes.ClaudeAuth(in.ClaudeAuth), Model: in.Model,
+		Effort: apitypes.Effort(in.Effort), Mode: apitypes.PermissionMode(in.Mode), Title: in.Title,
+		Message: &apitypes.MessageCreate{ClientID: ScheduleClientID(in.TargetID), Text: in.Prompt}}, nil, in.TargetID)
+	if err != nil {
+		return "", err
+	}
+	return created.Summary.ID, nil
+}
+
+// RunState is what a schedule's worker reads of a session it started, as the mirror last wrote it.
+type RunState struct {
+	Status   string
+	StatusAt time.Time
+	// Waiting: the session waits for the owner (approval, secret, question or plan).
+	Waiting bool
+	// TurnOpen: a turn started and has not ended.
+	TurnOpen bool
+	// BackgroundTasks is how many background tasks run now; Scheduled whether its agent has timers of its own
+	// pending (false too when not looked at since Flow started). Either starts another turn by itself.
+	BackgroundTasks int
+	Scheduled       bool
+	Archived        bool
+	LastActivityAt  time.Time
+}
+
+// RunState reads a session for a schedule's worker; ErrNotFound for none.
+func (s *Service) RunState(ctx context.Context, id string) (RunState, error) {
+	se, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return RunState{}, err
+	}
+	return RunState{Status: se.Status, StatusAt: se.StatusAt, Waiting: waitsForOwner(se.Status),
+		TurnOpen: se.TurnStartedAt != nil, BackgroundTasks: se.BackgroundTasks,
+		Scheduled: se.ArchivedAt == nil && s.isScheduled(id), Archived: se.ArchivedAt != nil,
+		LastActivityAt: se.LastActivityAt}, nil
+}
+
+// MarkAllSeen marks the session seen up to the end of its log as mirrored now: nothing of it is news to the owner.
+func (s *Service) MarkAllSeen(ctx context.Context, id string) error {
+	se, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.MarkSeen(ctx, id, se.LastSeq)
+}

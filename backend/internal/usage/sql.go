@@ -107,6 +107,13 @@ func (s SQL) Subagents(ctx context.Context, sessionID string) ([]metering.Subage
 	return out, rows.Err()
 }
 
+// SessionCost is what the session's ended turns cost, as its usage totals them (totals); nil when none reported one.
+func (s SQL) SessionCost(ctx context.Context, sessionID string) (*float64, error) {
+	var sum sql.NullFloat64
+	err := s.DB.QueryRowContext(ctx, `SELECT SUM(cost_usd) FROM metering_turns WHERE session_id = ?`, sessionID).Scan(&sum)
+	return floatPtr(sum), err
+}
+
 // Helpers implements Ledger.
 func (s SQL) Helpers(ctx context.Context, sessionID string) (calls int, in, out int64, cost *float64, err error) {
 	var sum sql.NullFloat64

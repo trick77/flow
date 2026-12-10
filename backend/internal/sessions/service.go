@@ -386,49 +386,74 @@ type parentLink struct {
 // its parent and mode cap, its title is the parent's (title source parent), its role is always standard, and its
 // first message names the parent as its origin.
 func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent *parentLink) (apitypes.Session, error) {
+	return s.createFor(ctx, in, parent, "")
+}
+
+// settings is what a create's provider, model, effort and mode resolve to: what the session's row holds.
+type settings struct {
+	model, effort, role, mode string
+	// composition is the id of the composition given in place of a model; "": a model was.
+	composition string
+}
+
+// settings checks a create's provider, Claude credential mode, model, effort and mode and resolves them. single: a
+// composition in place of a model is refused, as for a session another one starts.
+func (s *Service) settings(in apitypes.SessionCreate, single bool) (settings, error) {
 	// A started session never orchestrates: one level deep.
 	lead, comp, composed := s.providers().ledComposition(in.Model)
-	if parent != nil && composed {
-		return apitypes.Session{}, apitypes.Invalid("model")
+	if single && composed {
+		return settings{}, apitypes.Invalid("model")
 	}
 	if _, ok := s.providers()[in.Provider]; !ok {
-		return apitypes.Session{}, apitypes.Invalid("provider")
+		return settings{}, apitypes.Invalid("provider")
 	}
 	if !slices.Contains(event.PermissionModeValues, event.PermissionMode(in.Mode)) {
-		return apitypes.Session{}, apitypes.Invalid("mode")
+		return settings{}, apitypes.Invalid("mode")
 	}
 	if in.ClaudeAuth != "" && !slices.Contains(event.ClaudeAuthValues, event.ClaudeAuth(in.ClaudeAuth)) {
-		return apitypes.Session{}, apitypes.Invalid("claudeAuth")
+		return settings{}, apitypes.Invalid("claudeAuth")
 	}
 	// A composition in place of a model: the session runs on its orchestrator's model and effort, under the role
 	// orchestrator. Past this point the composition's id is only recorded, the model is the one it resolves to.
-	model, effort, role, mode := in.Model, string(in.Effort), string(apitypes.SessionRoleStandard), string(in.Mode)
+	st := settings{model: in.Model, effort: string(in.Effort), role: string(apitypes.SessionRoleStandard),
+		mode: string(in.Mode)}
 	if composed {
 		if in.Provider != lead {
-			return apitypes.Session{}, apitypes.Invalid("model")
+			return settings{}, apitypes.Invalid("model")
 		}
 		// An effort that asks for no other one is taken: none, default (what an effort picker sends when nothing was
 		// chosen) or the composition's own. The session runs at the composition's effort either way.
-		if effort != "" && effort != string(event.EffortDefault) && effort != string(comp.Orchestrator.Effort) {
-			return apitypes.Session{}, apitypes.Invalid("effort")
+		if st.effort != "" && st.effort != string(event.EffortDefault) && st.effort != string(comp.Orchestrator.Effort) {
+			return settings{}, apitypes.Invalid("effort")
 		}
-		model, effort = comp.Orchestrator.Model, string(comp.Orchestrator.Effort)
-		role = string(apitypes.SessionRoleOrchestrator)
+		st.model, st.effort = comp.Orchestrator.Model, string(comp.Orchestrator.Effort)
+		st.role, st.composition = string(apitypes.SessionRoleOrchestrator), comp.ID
 		// An orchestrator plans before it changes anything, whatever mode was asked for. The server enforces that at
 		// the start only; later turns follow the role's text.
-		mode = string(event.PermissionModePlan)
+		st.mode = string(event.PermissionModePlan)
 	}
-	if !apitypes.ValidModel(model) {
-		return apitypes.Session{}, apitypes.Invalid("model")
+	if !apitypes.ValidModel(st.model) {
+		return settings{}, apitypes.Invalid("model")
 	}
-	if effort != "" && !validEffort(effort) {
-		return apitypes.Session{}, apitypes.Invalid("effort")
+	if st.effort != "" && !validEffort(st.effort) {
+		return settings{}, apitypes.Invalid("effort")
 	}
 	// An effort the model does not take is dropped and the session gets the default: one remembered from another agent,
 	// or a caller's inherited by a child on another model, must not fail a start.
-	if effort == "" || !s.providers().takesEffort(in.Provider, model, effort) {
-		effort = string(event.EffortDefault)
+	if st.effort == "" || !s.providers().takesEffort(in.Provider, st.model, st.effort) {
+		st.effort = string(event.EffortDefault)
 	}
+	return st, nil
+}
+
+// createFor is create, for a schedule's run target when targetID is not "" (CreateForSchedule): the row holds it.
+func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, parent *parentLink, targetID string) (
+	apitypes.Session, error) {
+	st, err := s.settings(in, parent != nil || targetID != "")
+	if err != nil {
+		return apitypes.Session{}, err
+	}
+	model, effort, role, mode := st.model, st.effort, st.role, st.mode
 	title := ""
 	if in.Title != "" {
 		var ok bool
@@ -502,7 +527,10 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 		return apitypes.Session{}, err
 	}
 	se := Session{ID: store.NewID(), ProjectID: in.ProjectID, Title: title, TitleSource: source, Provider: string(in.Provider),
-		Model: model, Effort: effort, Role: role, Composition: comp.ID, Mode: mode, Status: string(event.SessionStatusIdle)}
+		Model: model, Effort: effort, Role: role, Composition: st.composition, Mode: mode, Status: string(event.SessionStatusIdle)}
+	if targetID != "" {
+		se.ScheduleTargetID = &targetID
+	}
 	// The helper's title comes seconds later (retitle): browsers show a placeholder meanwhile, not the derived line,
 	// which stays the fallback.
 	se.TitlePending = source == "derived" && in.Message != nil && s.Titles != nil

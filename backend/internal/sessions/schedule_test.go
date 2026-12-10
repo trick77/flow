@@ -1,0 +1,135 @@
+package sessions
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/trick77/ship/kit/waittest"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/sandboxes"
+)
+
+func scheduleStart(target string) ScheduleStart {
+	return ScheduleStart{TargetID: target, ProjectID: "p1", Title: "Nightly deps", Prompt: "Check the deps",
+		Provider: "claude", Model: "m", Mode: "auto"}
+}
+
+// A schedule's session is the owner's create with every repository of the project, the schedule's name as its title
+// and the target on its row; a second call for the target answers the same session and runs the prompt once. The
+// sandbox is brought up for it (Ensure), as for any create.
+func TestCreateForSchedule(t *testing.T) {
+	r := newRig(t)
+	// Nobody is there to start a stopped sandbox: the create must not go by the no-start path.
+	r.sb.warmErr = sandboxes.ErrNotWarm
+	id, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := r.sb.ensures.Load(); n < 1 {
+		t.Errorf("sandbox ensured %d times, want at least once", n)
+	}
+	se, err := r.svc.Store.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wts, _ := r.svc.Store.Worktrees(t.Context(), id)
+	if se.Title != "Nightly deps" || se.TitleSource != "owner" || se.ScheduleTargetID == nil ||
+		*se.ScheduleTargetID != "t1" || se.ClientID != "sched-t1" || se.Mode != "auto" || se.ParentID != nil ||
+		len(wts) != 2 {
+		t.Errorf("session %+v, %d worktrees", se, len(wts))
+	}
+	again, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t1"))
+	if err != nil || again != id {
+		t.Errorf("second create for the target = %q, %v; want %q", again, err, id)
+	}
+	n := 0
+	for _, e := range logOf(t, r, id) {
+		if e.Kind == event.KindMessageUser {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the prompt ran %d times", n)
+	}
+	other, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t2"))
+	if err != nil || other == id {
+		t.Errorf("another target's session = %q, %v", other, err)
+	}
+}
+
+// A create that fails leaves no session, and its error carries the code the target is failed with.
+func TestCreateForSchedule_failure(t *testing.T) {
+	r := newRig(t)
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: &failingEnsure{failingCommand: failingCommand{Fake: r.sb.api}}}
+	_, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t1"))
+	failsWith(t, "failing host", err, apitypes.ErrorCodeSandboxUnavailable)
+	if list, _ := r.svc.Store.List(t.Context(), ListFilter{}); len(list) != 0 {
+		t.Errorf("failed create left %d sessions", len(list))
+	}
+	in := scheduleStart("t2")
+	in.Model = apitypes.Orchestrated
+	_, err = r.svc.CreateForSchedule(t.Context(), in)
+	var ae *apitypes.Error
+	if !errors.As(err, &ae) || ae.Field != "model" {
+		t.Errorf("a composition: %v, want invalid model", err)
+	}
+}
+
+// CheckSettings refuses what a create refuses, and a composition; the effort is the one the session would run at.
+func TestCheckSettings(t *testing.T) {
+	r := newRig(t)
+	for _, tc := range []struct{ provider, auth, model, effort, mode, field, want string }{
+		{"claude", "", "opus", "", "auto", "", "default"},
+		{"claude", "subscription_token", "opus", "high", "auto", "", "high"},
+		{"opencode", "", "deepseek/deepseek-flash", "xhigh", "auto", "", "default"},
+		{"nope", "", "opus", "", "auto", "provider", ""},
+		{"claude", "nope", "opus", "", "auto", "claudeAuth", ""},
+		{"claude", "", "", "", "auto", "model", ""},
+		{"claude", "", apitypes.Orchestrated, "", "auto", "model", ""},
+		{"claude", "", "opus", "nope", "auto", "effort", ""},
+		{"claude", "", "opus", "", "nope", "mode", ""},
+	} {
+		effort, err := r.svc.CheckSettings(tc.provider, tc.auth, tc.model, tc.effort, tc.mode)
+		var ae *apitypes.Error
+		switch {
+		case tc.field == "" && (err != nil || effort != tc.want):
+			t.Errorf("%+v: %q, %v", tc, effort, err)
+		case tc.field != "" && (!errors.As(err, &ae) || ae.Field != tc.field):
+			t.Errorf("%+v: %v, want invalid %s", tc, err, tc.field)
+		}
+	}
+}
+
+// RunState is the row as mirrored, and MarkAllSeen clears unseen up to the log's end.
+func TestRunStateAndMarkAllSeen(t *testing.T) {
+	r := newRig(t)
+	if err := r.svc.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waittest.For(t, "the session done", func() bool {
+		st, err := r.svc.RunState(t.Context(), id)
+		return err == nil && st.Status == string(event.SessionStatusDone) && !st.TurnOpen
+	})
+	st, _ := r.svc.RunState(t.Context(), id)
+	if st.Waiting || st.Archived || st.BackgroundTasks != 0 || st.StatusAt.IsZero() {
+		t.Errorf("state %+v", st)
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), id); !se.Unseen {
+		t.Fatal("a finished turn left the session seen: nothing to mark")
+	}
+	if err := r.svc.MarkAllSeen(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), id); se.Unseen {
+		t.Error("still unseen after MarkAllSeen")
+	}
+	if _, err := r.svc.RunState(t.Context(), "nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no session: %v", err)
+	}
+}

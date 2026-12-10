@@ -190,6 +190,21 @@ func TestUsage_subscription(t *testing.T) {
 	}
 }
 
+// SessionCost is the usage's total cost of the session, and nil for a session no turn reported a cost for.
+func TestSessionCost(t *testing.T) {
+	r := newRig(t)
+	r.subscription(t)
+	r.session(t, "s2", "opencode", "")
+	u, _ := r.get(t, "s1")
+	got, err := SQL{DB: r.db}.SessionCost(t.Context(), "s1")
+	if err != nil || got == nil || u.Totals.CostUSD == nil || *got != *u.Totals.CostUSD || *got != 2 {
+		t.Errorf("cost %v, %v; the usage's total %v", got, err, u.Totals.CostUSD)
+	}
+	if got, err := (SQL{DB: r.db}).SessionCost(t.Context(), "s2"); err != nil || got != nil {
+		t.Errorf("no turns: %v, %v", got, err)
+	}
+}
+
 func TestUsage_noTurns(t *testing.T) {
 	r := newRig(t)
 	r.session(t, "s1", "opencode", "")

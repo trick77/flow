@@ -163,6 +163,35 @@ func TestSystemNotes(t *testing.T) {
 	}
 }
 
+// A schedule note names the schedule and the project, says the reported sentence or a fixed one, and opens the
+// session, or the schedule when the run had none.
+func TestScheduleNote(t *testing.T) {
+	const sep = "\u2002·\u2002"
+	for _, tc := range []struct {
+		d    ScheduleDetail
+		want Note
+	}{
+		{ScheduleDetail{ScheduleID: "sc1", Name: "Nightly deps", Project: "demo", SessionID: "s 1",
+			Summary: "Bumped **two** deps, opened [#12](https://example.test/12)."},
+			Note{Kind: KindTurnDone, Title: "Nightly deps" + sep + "demo", Body: "Bumped two deps, opened #12.",
+				URL: "/session/s%201", Tag: "session-s 1"}},
+		{ScheduleDetail{ScheduleID: "sc1", Name: "Nightly deps", Project: "demo", SessionID: "s1"},
+			Note{Kind: KindTurnDone, Title: "Nightly deps" + sep + "demo",
+				Body: "The scheduled run ended without a report.", URL: "/session/s1", Tag: "session-s1"}},
+		{ScheduleDetail{ScheduleID: "sc1", Name: "Nightly deps", Project: "demo", SessionID: "s1", Failed: true,
+			ErrorCode: "timeout", Summary: "Nothing to do."},
+			Note{Kind: KindTurnFailed, Title: "Nightly deps" + sep + "demo", Body: "The scheduled run failed: timeout",
+				URL: "/session/s1", Tag: "session-s1"}},
+		{ScheduleDetail{ScheduleID: "sc/1", Failed: true},
+			Note{Kind: KindTurnFailed, Title: "Untitled schedule", Body: "The scheduled run failed.",
+				URL: "/schedules/sc%2F1", Tag: "schedule-sc/1"}},
+	} {
+		if got := ScheduleNote(tc.d); text(got) != text(tc.want) || got.Still != nil {
+			t.Errorf("%+v:\n got %+v\nwant %+v", tc.d, text(got), text(tc.want))
+		}
+	}
+}
+
 // noteText is a note without Still: what can be compared.
 type noteText struct {
 	Kind                  Kind
