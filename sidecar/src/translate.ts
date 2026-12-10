@@ -771,8 +771,16 @@ export class Translator {
     }
     const t = this.map(m, turn);
     if (estimate) this.thinking = { turn };
-    else if (t.drafts.some(endsThinking)) this.thinking = undefined;
+    else t.drafts.forEach((d) => this.emitted(d));
     return t;
+  }
+
+  // emitted hears every draft the session writes, also those translate never
+  // returned (a permission, question or plan request, the row of a message
+  // the mapping failed on): one that shows something else than thinking ends
+  // the phase, so the next estimate is logged and brings the indicator back.
+  emitted(d: EventDraft): void {
+    if (endsThinking(d)) this.thinking = undefined;
   }
 
   private map(m: SDKMessage, turn?: Turn): Translation {

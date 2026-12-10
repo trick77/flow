@@ -3864,6 +3864,36 @@ describe("stdio loop against a stand-in SDK", () => {
     await h.close();
   });
 
+  it("a thinking estimate is logged again after an event the translator did not return", async () => {
+    const estimate = { ...base, type: "system", subtype: "thinking_tokens" };
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(estimate);
+        ctx.emit(estimate);
+        // No rate_limit_info: the session writes the notice and the row.
+        ctx.emit({ ...base, type: "rate_limit_event" });
+        ctx.emit(estimate);
+        ctx.emit(estimate);
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "go", origin: "user" });
+    await h.kind("turn.ended");
+    const names = h.drafts
+      .filter((d) => d.kind === "provider.passthrough")
+      .map((d) => (d.data as { name: string }).name);
+    expect(names).toEqual([
+      "system/thinking_tokens",
+      "rate_limit_event",
+      "system/thinking_tokens",
+    ]);
+    await h.close();
+  });
+
   it("a message the mapping cannot handle gets its row, whatever its name", async () => {
     const sdk = fakeSDK([
       async (ctx) => {
