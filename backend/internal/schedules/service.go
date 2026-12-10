@@ -1,0 +1,569 @@
+package schedules
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"log/slog"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/trick77/toolkit/cron"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/notify"
+	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/sessions"
+	"github.com/trick77/flow/internal/store"
+)
+
+// The owner's limits.
+const (
+	// MaxSchedules is how many schedules there may be.
+	MaxSchedules = 50
+	// MaxProjects is how many projects one schedule may run in.
+	MaxProjects = 100
+	// MaxNameLength and MaxPromptLength bound a schedule's name and prompt, in characters.
+	MaxNameLength   = 80
+	MaxPromptLength = 4000
+	// MaxSummaryLength is how many characters of a reported sentence are kept.
+	MaxSummaryLength = 500
+)
+
+const (
+	// DefaultRunsLimit is how many runs Runs lists when asked for none.
+	DefaultRunsLimit = 20
+	// MaxRunsLimit is the most Runs lists: what Prune keeps.
+	MaxRunsLimit = KeepRuns
+)
+
+// ErrTooMany means Create found MaxSchedules schedules.
+var ErrTooMany = errors.New("schedules: too many schedules")
+
+// ErrNoGate means interval text cannot be read: no helper model is configured.
+var ErrNoGate = errors.New("schedules: no helper model reads interval text")
+
+// Sessions is what the schedules need of the sessions area (*sessions.Service is one).
+type Sessions interface {
+	// CheckSettings checks the settings of the sessions a schedule starts and answers the effort they run at.
+	CheckSettings(provider, claudeAuth, model, effort, mode string) (runsAt string, err error)
+	// CreateForSchedule makes a target's session, idempotent by the target: its id.
+	CreateForSchedule(ctx context.Context, in sessions.ScheduleStart) (string, error)
+	// RunState reads a session; sessions.ErrNotFound for none.
+	RunState(ctx context.Context, id string) (sessions.RunState, error)
+	MarkAllSeen(ctx context.Context, id string) error
+	// ArchiveUnlessLoss archives a session unless work would be lost (work_would_be_lost with its check).
+	ArchiveUnlessLoss(ctx context.Context, id string) error
+}
+
+var _ Sessions = (*sessions.Service)(nil)
+
+// Projects is what the schedules need of the projects area (projects.Store is one): projects.ErrNotFound for none.
+type Projects interface {
+	Get(ctx context.Context, id string) (projects.Project, error)
+}
+
+// Service is the schedules area's core: the owner's operations on schedules, and the worker that runs them
+// (worker.go).
+type Service struct {
+	Store    SQL
+	Sessions Sessions
+	Projects Projects
+	// Zone reads the owner profile's time zone, the wall clock a new interval is drawn on; nil or "": UTC.
+	Zone func(ctx context.Context) (string, error)
+	// Gate reads interval text (helper.Service.ParseSchedule); nil: no helper model, text is refused with ErrNoGate
+	// and only a template and cron handed back from an earlier preview can be saved.
+	Gate Gate
+	// Cost is what a session cost so far (usage.SQL.SessionCost), nil when not known; nil: no cost is stored.
+	Cost func(ctx context.Context, sessionID string) (*float64, error)
+	// Notify sends the note of a finished target (notify.Service.Notify). Must not block. nil: nobody.
+	Notify func(notify.Note)
+	// Publish is told the id of a schedule after every change its page shows (an edit, a claim, a target's start or
+	// end, a report, a disable); Removed the id of a deleted one. They must not block. nil: nobody.
+	Publish func(scheduleID string)
+	Removed func(scheduleID string)
+	// Now is the clock; nil: time.Now.
+	Now func() time.Time
+	// Rand draws the slots of the intervals read; nil: a fresh one per draw. Used under the service's lock.
+	Rand *rand.Rand
+	Log  *slog.Logger
+	// Tick is how often RunSchedules looks (0: DefaultTick).
+	Tick time.Duration
+	// Parallel is how many targets may run at once, across all schedules (BACKEND_SCHEDULE_PARALLEL; 0:
+	// DefaultParallel).
+	Parallel int
+	// RunMax is how long a target may run, not waiting for the owner, before it counts as failed
+	// (BACKEND_SCHEDULE_RUN_MAX; 0: DefaultRunMax).
+	RunMax time.Duration
+
+	// working holds RunSchedules started by GoSchedules (WaitSchedules waits for it).
+	working sync.WaitGroup
+	// kick wakes RunSchedules before its tick (a run the owner asked for); made on first use, under mu.
+	kick chan struct{}
+	// prunedAt is the last prune (zero: none yet), owned by the pass.
+	prunedAt time.Time
+
+	// mu guards Rand and kick.
+	mu sync.Mutex
+	// passing lets one pass run at a time; ending one run's end at a time (the failures count is read, then written).
+	passing, ending sync.Mutex
+}
+
+// TargetView is a target as the page shows it, with what its session says now.
+type TargetView struct {
+	Target
+	// SessionArchived: its session is archived. Waiting: the session of a running target waits for the owner.
+	SessionArchived bool
+	Waiting         bool
+}
+
+// RunView is a run with its targets as the page shows them; Run.Targets is nil.
+type RunView struct {
+	Run     Run
+	Targets []TargetView
+}
+
+// View is a schedule as the page shows it.
+type View struct {
+	Schedule Schedule
+	// Summary is the cron in words ("Daily at 07:52"); "" for a stored cron that no longer parses.
+	Summary string
+	// Running: one of its targets is open.
+	Running bool
+	// LastRun is its newest run; nil when it never ran.
+	LastRun *RunView
+	// Unacknowledged counts the targets that failed before they had a session and that the owner has not seen.
+	Unacknowledged int
+}
+
+// Input is a new schedule. Name "" takes the prompt's first line; Mode "" is auto. Template and Cron are both empty
+// (Interval is read, Gate) or both those of a preview of Interval (checked, CheckDrawn).
+type Input struct {
+	Name, Prompt                              string
+	ProjectIDs                                []string
+	Provider, Model, Effort, ClaudeAuth, Mode string
+	Interval, Template, Cron                  string
+}
+
+// Patch changes the fields that are set; ProjectIDs nil keeps the projects. Interval, Template and Cron go together
+// as in Input: Interval alone is read anew, all three are a preview's. Enabled is the owner's switch, written only
+// when set.
+type Patch struct {
+	Name, Prompt                              *string
+	ProjectIDs                                []string
+	Provider, Model, Effort, ClaudeAuth, Mode *string
+	Interval, Template, Cron                  *string
+	Enabled                                   *bool
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Service) log() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
+}
+
+func (s *Service) publish(scheduleID string) {
+	if s.Publish != nil {
+		s.Publish(scheduleID)
+	}
+}
+
+func (s *Service) zone(ctx context.Context) (string, error) {
+	if s.Zone == nil {
+		return "", nil
+	}
+	return s.Zone(ctx)
+}
+
+// Preview reads interval text and draws a slot on the owner's wall clock, saving nothing. Its errors: ErrNoGate,
+// ErrNotUnderstood, cron.ErrTooOften, cron.ErrNeverRuns, cron.ErrZone, and the gate's own, wrapped.
+func (s *Service) Preview(ctx context.Context, interval string) (Preview, error) {
+	if s.Gate == nil {
+		return Preview{}, ErrNoGate
+	}
+	zone, err := s.zone(ctx)
+	if err != nil {
+		return Preview{}, err
+	}
+	// One draw at a time: a rand.Rand is not safe for concurrent use. The gate's call is held under the lock too
+	// only when a Rand is injected (tests); a fresh one per draw needs none.
+	if s.Rand == nil {
+		return Interpret(ctx, interval, zone, s.Gate, s.now(), nil)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Interpret(ctx, interval, zone, s.Gate, s.now(), s.Rand)
+}
+
+// slot is an interval as a schedule stores it.
+type slot struct{ text, template, cron, zone string }
+
+// readSlot is the slot of an interval the owner saves: the preview handed back (template and cron, checked against
+// each other and the gap floor), or the text read anew. Invalid for a template without its cron or the reverse, a
+// cron that is no draw of its template, and text that is blank or too long beside a preview's.
+func (s *Service) readSlot(ctx context.Context, interval, template, cronExpr string) (slot, error) {
+	if template == "" && cronExpr == "" {
+		p, err := s.Preview(ctx, interval)
+		return slot{text: p.Interval, template: p.Template, cron: p.Cron, zone: p.TimeZone}, err
+	}
+	zone, err := s.zone(ctx)
+	if err != nil {
+		return slot{}, err
+	}
+	interval = strings.TrimSpace(interval)
+	if interval == "" || len([]rune(interval)) > MaxIntervalLength {
+		return slot{}, apitypes.Invalid("interval")
+	}
+	if template == "" {
+		return slot{}, apitypes.Invalid("template")
+	}
+	if cronExpr == "" {
+		return slot{}, apitypes.Invalid("cron")
+	}
+	loc, err := cron.LoadLocation(zone)
+	if err != nil {
+		return slot{}, err
+	}
+	spec, err := CheckDrawn(template, cronExpr, zone, s.now())
+	if errors.Is(err, ErrSlot) {
+		return slot{}, apitypes.Invalid("cron")
+	}
+	if err != nil {
+		return slot{}, err
+	}
+	return slot{text: interval, template: strings.Join(strings.Fields(template), " "), cron: spec.String(),
+		zone: loc.String()}, nil
+}
+
+// next is the first slot of the schedule's cron after now; nil for a cron or zone that no longer reads, or one with
+// no run left.
+func next(sch Schedule, now time.Time) *time.Time {
+	spec, err := cron.ParseCron(sch.Cron)
+	if err != nil {
+		return nil
+	}
+	loc, err := cron.LoadLocation(sch.TimeZone)
+	if err != nil {
+		return nil
+	}
+	if t := spec.Next(now, loc); !t.IsZero() {
+		return &t
+	}
+	return nil
+}
+
+// derivedName is a schedule's name from its prompt: the first line, cut.
+func derivedName(prompt string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
+	if r := []rune(strings.TrimSpace(line)); len(r) > MaxNameLength {
+		return strings.TrimSpace(string(r[:MaxNameLength]))
+	}
+	return strings.TrimSpace(line)
+}
+
+// check validates what the owner set on a schedule, the interval aside, and writes back what is stored in its
+// place: the name trimmed or derived, the mode's default, the effort its sessions run at, no Claude credential mode
+// for another provider. The error names the field (apitypes.Invalid).
+func (s *Service) check(ctx context.Context, sch *Schedule) error {
+	sch.Prompt = strings.TrimSpace(sch.Prompt)
+	// The prompt is a session's first message with the run's suffix after it: it has to fit a log line too.
+	if n := len([]rune(sch.Prompt)); n < 1 || n > MaxPromptLength || !event.TextFits(sch.Prompt+runSuffix) {
+		return apitypes.Invalid("prompt")
+	}
+	if sch.Name = strings.TrimSpace(sch.Name); sch.Name == "" {
+		sch.Name = derivedName(sch.Prompt)
+	}
+	// A session's title: one line of clean text.
+	if sch.Name == "" || len([]rune(sch.Name)) > MaxNameLength || !apitypes.Clean(sch.Name) {
+		return apitypes.Invalid("name")
+	}
+	sch.Mode = cmp.Or(sch.Mode, string(event.PermissionModeAuto))
+	// A plan waits for the owner's decision, and nobody is there.
+	if sch.Mode == string(event.PermissionModePlan) {
+		return apitypes.Invalid("mode")
+	}
+	effort, err := s.Sessions.CheckSettings(sch.Provider, sch.ClaudeAuth, sch.Model, sch.Effort, sch.Mode)
+	if err != nil {
+		return err
+	}
+	sch.Effort = effort
+	if sch.Provider != string(apitypes.ProviderClaude) {
+		sch.ClaudeAuth = ""
+	}
+	if sch.ProjectIDs == nil {
+		return nil // an edit that keeps the projects
+	}
+	if len(sch.ProjectIDs) < 1 || len(sch.ProjectIDs) > MaxProjects {
+		return apitypes.Invalid("projectIds")
+	}
+	for i, id := range sch.ProjectIDs {
+		if slices.Contains(sch.ProjectIDs[:i], id) {
+			return apitypes.Invalid("projectIds")
+		}
+		if _, err := s.Projects.Get(ctx, id); err != nil {
+			if errors.Is(err, projects.ErrNotFound) {
+				return apitypes.Invalid("projectIds")
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// Create stores a new schedule, enabled, its first slot the next of its cron. Its errors: ErrTooMany, a field's
+// apitypes.Invalid, and Preview's for an interval read anew.
+func (s *Service) Create(ctx context.Context, in Input) (View, error) {
+	n, err := s.Store.Count(ctx)
+	if err != nil {
+		return View{}, err
+	}
+	if n >= MaxSchedules {
+		return View{}, ErrTooMany
+	}
+	if in.ProjectIDs == nil {
+		in.ProjectIDs = []string{}
+	}
+	sch := Schedule{ID: store.NewID(), Name: in.Name, Prompt: in.Prompt, ProjectIDs: in.ProjectIDs,
+		Provider: in.Provider, Model: in.Model, Effort: in.Effort, ClaudeAuth: in.ClaudeAuth, Mode: in.Mode,
+		Enabled: true}
+	if err := s.check(ctx, &sch); err != nil {
+		return View{}, err
+	}
+	// Last: the one check that may ask the helper model.
+	sl, err := s.readSlot(ctx, in.Interval, in.Template, in.Cron)
+	if err != nil {
+		return View{}, err
+	}
+	now := s.now()
+	sch.IntervalText, sch.CronTemplate, sch.Cron, sch.TimeZone = sl.text, sl.template, sl.cron, sl.zone
+	sch.NextRunAt, sch.CreatedAt = next(sch, now), now
+	if err := s.Store.Create(ctx, sch); err != nil {
+		return View{}, err
+	}
+	s.publish(sch.ID)
+	return s.Get(ctx, sch.ID)
+}
+
+func set(dst *string, v *string) {
+	if v != nil {
+		*dst = *v
+	}
+}
+
+// Update changes the set fields of a schedule. The interval's slot and time zone change only with the interval.
+// Enabled is written only when set, and as its own statement: an edit made from a copy older than a disable by the
+// worker leaves the schedule disabled. Switching it on clears the reason and the failures of that disable and takes
+// the next slot. Its errors: ErrNotFound, and Create's.
+func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) {
+	sch, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	set(&sch.Name, p.Name)
+	set(&sch.Prompt, p.Prompt)
+	set(&sch.Provider, p.Provider)
+	set(&sch.Model, p.Model)
+	set(&sch.Effort, p.Effort)
+	set(&sch.ClaudeAuth, p.ClaudeAuth)
+	set(&sch.Mode, p.Mode)
+	sch.ProjectIDs = p.ProjectIDs
+	if err := s.check(ctx, &sch); err != nil {
+		return View{}, err
+	}
+	now := s.now()
+	if p.Interval != nil || p.Template != nil || p.Cron != nil {
+		interval, template, cronExpr := sch.IntervalText, "", ""
+		set(&interval, p.Interval)
+		set(&template, p.Template)
+		set(&cronExpr, p.Cron)
+		sl, err := s.readSlot(ctx, interval, template, cronExpr)
+		if err != nil {
+			return View{}, err
+		}
+		sch.IntervalText, sch.CronTemplate, sch.Cron, sch.TimeZone = sl.text, sl.template, sl.cron, sl.zone
+		sch.NextRunAt = nil
+	}
+	// A slot that stands is kept: counted from now, an edit just after a slot came due would skip that run. The
+	// store takes it only while the row is enabled, whatever this copy says.
+	if sch.NextRunAt == nil {
+		sch.NextRunAt = next(sch, now)
+	}
+	sch.UpdatedAt = now
+	if err := s.Store.SaveEdit(ctx, sch); err != nil {
+		return View{}, err
+	}
+	if p.Enabled != nil {
+		// Only a change of the switch: an edit that repeats enabled must not clear the failures counted so far.
+		cur, err := s.Store.Get(ctx, id)
+		if err != nil {
+			return View{}, err
+		}
+		if cur.Enabled != *p.Enabled {
+			if err := s.Store.SetEnabled(ctx, id, *p.Enabled, next(sch, now), now); err != nil {
+				return View{}, err
+			}
+		}
+	}
+	s.publish(id)
+	return s.Get(ctx, id)
+}
+
+// Delete removes the schedule with its runs. Its sessions stay as they are, a running one too.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	if err := s.Store.Delete(ctx, id); err != nil {
+		return err
+	}
+	if s.Removed != nil {
+		s.Removed(id)
+	}
+	return nil
+}
+
+// Get is one schedule as the page shows it; ErrNotFound for none.
+func (s *Service) Get(ctx context.Context, id string) (View, error) {
+	sch, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	return s.view(ctx, sch)
+}
+
+// List is every schedule as the page shows it, oldest first.
+func (s *Service) List(ctx context.Context) ([]View, error) {
+	list, err := s.Store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]View, 0, len(list))
+	for _, sch := range list {
+		v, err := s.view(ctx, sch)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (s *Service) view(ctx context.Context, sch Schedule) (View, error) {
+	v := View{Schedule: sch}
+	if spec, err := cron.ParseCron(sch.Cron); err == nil {
+		v.Summary = spec.Describe()
+	}
+	open, err := s.Store.OpenTargets(ctx, sch.ID)
+	if err != nil {
+		return View{}, err
+	}
+	v.Running = open > 0
+	if v.Unacknowledged, err = s.Store.Unacknowledged(ctx, sch.ID); err != nil {
+		return View{}, err
+	}
+	last, err := s.Store.LastRun(ctx, sch.ID)
+	if err != nil || last == nil {
+		return v, err
+	}
+	rv := s.runView(ctx, *last)
+	v.LastRun = &rv
+	return v, nil
+}
+
+// runView adds to a run's targets what their sessions say now. A session that cannot be read shows as neither
+// archived nor waiting: the list is still worth showing.
+func (s *Service) runView(ctx context.Context, run Run) RunView {
+	out := RunView{Run: run, Targets: make([]TargetView, 0, len(run.Targets))}
+	out.Run.Targets = nil
+	for _, t := range run.Targets {
+		tv := TargetView{Target: t}
+		if t.SessionID != nil {
+			st, err := s.Sessions.RunState(ctx, *t.SessionID)
+			switch {
+			case err == nil:
+				tv.SessionArchived, tv.Waiting = st.Archived, t.Status == StatusRunning && st.Waiting && !st.Archived
+			case !errors.Is(err, sessions.ErrNotFound) && ctx.Err() == nil:
+				s.log().Warn("schedules: reading a target's session", "session", *t.SessionID, "err", err)
+			}
+		}
+		out.Targets = append(out.Targets, tv)
+	}
+	return out
+}
+
+// Runs lists the schedule's runs, newest first: limit at most, DefaultRunsLimit for 0, never more than MaxRunsLimit.
+// ErrNotFound for no such schedule.
+func (s *Service) Runs(ctx context.Context, id string, limit int) ([]RunView, error) {
+	if _, err := s.Store.Get(ctx, id); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = DefaultRunsLimit
+	}
+	runs, err := s.Store.Runs(ctx, id, min(limit, MaxRunsLimit))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RunView, 0, len(runs))
+	for _, r := range runs {
+		out = append(out, s.runView(ctx, r))
+	}
+	return out, nil
+}
+
+// RunNow starts a run the owner asked for, in every project of the schedule without an open target, whether the
+// schedule is enabled or not; its slot stays as it is. The sessions start with the worker's next pass, which it
+// wakes. ErrBusy when no project is free, ErrNotFound for no such schedule.
+func (s *Service) RunNow(ctx context.Context, id string) (RunView, error) {
+	now := s.now()
+	run, err := s.Store.Claim(ctx, id, now, nil, now, true)
+	if err != nil {
+		return RunView{}, err
+	}
+	s.publish(id)
+	s.wake()
+	return s.runView(ctx, run), nil
+}
+
+// Acknowledge marks the schedule's targets that failed before they had a session as seen by the owner. ErrNotFound
+// for no such schedule.
+func (s *Service) Acknowledge(ctx context.Context, id string) error {
+	if _, err := s.Store.Get(ctx, id); err != nil {
+		return err
+	}
+	if err := s.Store.Acknowledge(ctx, id, s.now()); err != nil {
+		return err
+	}
+	s.publish(id)
+	return nil
+}
+
+// Report stores what the agent of a schedule's session reports of its run (report_run): outcome is OutcomeChanged or
+// OutcomeNothing (else invalid, field outcome), summary one sentence, cut to MaxSummaryLength. A later report
+// replaces an earlier one. ErrNotFound when the session has no running target: no schedule started it, or its run
+// is over.
+func (s *Service) Report(ctx context.Context, sessionID, outcome, summary string) error {
+	if outcome != OutcomeChanged && outcome != OutcomeNothing {
+		return apitypes.Invalid("outcome")
+	}
+	summary = strings.Join(strings.Fields(summary), " ")
+	if r := []rune(summary); len(r) > MaxSummaryLength {
+		summary = string(r[:MaxSummaryLength])
+	}
+	if err := s.Store.Report(ctx, sessionID, outcome, summary); err != nil {
+		return err
+	}
+	if t, err := s.Store.TargetBySession(ctx, sessionID); err == nil {
+		s.publish(t.ScheduleID)
+	}
+	return nil
+}

@@ -78,6 +78,12 @@ type Config struct {
 	// SessionIdleStop: a running session host without activity that long is stopped (sessions.Service.RunIdle);
 	// 0 turns the rule off.
 	SessionIdleStop time.Duration
+	// ScheduleParallel is how many sessions started by schedules may run at once, across all schedules
+	// (schedules.Service.Parallel).
+	ScheduleParallel int
+	// ScheduleRunMax: a schedule's session that runs longer, not waiting for the owner, counts as failed
+	// (schedules.Service.RunMax).
+	ScheduleRunMax time.Duration
 	// JanitorHours is the interval of the sandbox janitor while the sandbox runs (sandboxes.Manager.RunJanitor);
 	// 0 turns it off.
 	JanitorHours int
@@ -184,6 +190,15 @@ const DefaultMaxPeerMessages = 5
 // reply.
 const maxMaxPeerMessages = 50
 
+// DefaultScheduleParallel is BACKEND_SCHEDULE_PARALLEL when unset.
+const DefaultScheduleParallel = 3
+
+// maxScheduleParallel bounds BACKEND_SCHEDULE_PARALLEL: every one is a running agent in the one sandbox.
+const maxScheduleParallel = 50
+
+// DefaultScheduleRunMax is BACKEND_SCHEDULE_RUN_MAX when unset.
+const DefaultScheduleRunMax = 6 * time.Hour
+
 // DefaultJanitorHours is the janitor's interval when BACKEND_JANITOR_HOURS is unset: once a day.
 const DefaultJanitorHours = 24
 
@@ -231,6 +246,8 @@ func Load(getenv func(string) string) (Config, error) {
 		MaxChildSessions:    r.Int("BACKEND_MAX_CHILD_SESSIONS", DefaultMaxChildSessions),
 		MaxPeerMessages:     r.Int("BACKEND_MAX_PEER_MESSAGES", DefaultMaxPeerMessages),
 		SessionIdleStop:     r.Duration("BACKEND_SESSION_IDLE_STOP", DefaultSessionIdleStop),
+		ScheduleParallel:    r.Int("BACKEND_SCHEDULE_PARALLEL", DefaultScheduleParallel),
+		ScheduleRunMax:      r.Duration("BACKEND_SCHEDULE_RUN_MAX", DefaultScheduleRunMax),
 		JanitorHours:        r.Int("BACKEND_JANITOR_HOURS", DefaultJanitorHours),
 		JanitorCacheGB:      r.Int("BACKEND_JANITOR_CACHE_GB", DefaultJanitorCacheGB),
 		BackupHours:         r.Int("BACKEND_BACKUP_HOURS", DefaultBackupHours),
@@ -268,6 +285,12 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.SessionIdleStop < 0 {
 		r.Fail("BACKEND_SESSION_IDLE_STOP: want 0 (off) or a duration above zero")
+	}
+	if cfg.ScheduleParallel < 1 || cfg.ScheduleParallel > maxScheduleParallel {
+		r.Fail("BACKEND_SCHEDULE_PARALLEL: want 1 to %d", maxScheduleParallel)
+	}
+	if cfg.ScheduleRunMax <= 0 {
+		r.Fail("BACKEND_SCHEDULE_RUN_MAX: want a duration above zero")
 	}
 	if cfg.JanitorHours < 0 || cfg.JanitorHours > maxJanitorHours {
 		r.Fail("BACKEND_JANITOR_HOURS: want 0 (off) to %d", maxJanitorHours)
