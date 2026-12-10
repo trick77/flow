@@ -103,7 +103,11 @@ describe("SessionPickers", () => {
     const picker = screen.getByRole("button", {
       name: "Model: Claude Code, Haiku 5.5",
     });
-    expect(picker).toBeDisabled();
+    // Waiting for the answer: no second change, but not dimmed (disabled).
+    expect(picker).toHaveAttribute("aria-disabled", "true");
+    expect(picker).toBeEnabled();
+    fireEvent.click(picker);
+    expect(screen.queryByRole("menu")).toBeNull();
     expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1");
     expect(fetchMock.mock.calls[0][1]?.method).toBe("PATCH");
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
@@ -135,6 +139,9 @@ describe("SessionPickers", () => {
     await waitFor(() =>
       expect(props.onError).toHaveBeenLastCalledWith("not_implemented"),
     );
+    expect(
+      screen.getByRole("button", { name: "Permission mode: Accept edits" }),
+    ).not.toHaveAttribute("aria-disabled");
     expect(
       screen.getByRole("button", { name: "Permission mode: Accept edits" }),
     ).toBeEnabled();
@@ -332,11 +339,11 @@ describe("SessionPickers", () => {
     const pending = screen.getByRole("button", {
       name: "Model: Claude Code, Opus 5.5, effort: Max",
     });
-    expect(pending).toBeDisabled();
+    expect(pending).toHaveAttribute("aria-disabled", "true");
     expect(pending.querySelector(".pick-sub")).toHaveTextContent(/^Max$/);
     expect(
       screen.getByRole("button", { name: /^Permission mode/ }),
-    ).toBeDisabled();
+    ).toHaveAttribute("aria-disabled", "true");
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
       effort: "max",
     });
@@ -402,8 +409,11 @@ describe("SessionPickers", () => {
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: /^Model: Claude Code, Haiku 5.5/ }),
-      ).toBeEnabled(),
+      ).not.toHaveAttribute("aria-disabled"),
     );
+    expect(
+      screen.getByRole("button", { name: /^Model: Claude Code, Haiku 5.5/ }),
+    ).toBeEnabled();
     expect(
       screen.getByRole("button", {
         name: "Model: Claude Code, Haiku 5.5, effort: High",

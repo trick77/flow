@@ -189,7 +189,7 @@ export function SessionPickers({
           value={shownModel}
           options={modelOptions}
           onChange={(m) => m !== shownModel && change({ model: m })}
-          disabled={busy}
+          waiting={busy}
           note={turnRunning ? t("modelNextTurn") : undefined}
           title={turnRunning ? t("modelNextTurn") : undefined}
           sections={
@@ -227,7 +227,7 @@ export function SessionPickers({
           value={shownEffort}
           options={effortOptions}
           onChange={(e) => e !== shownEffort && change({ effort: e })}
-          disabled={busy}
+          waiting={busy}
           note={turnRunning ? t("modelNextTurn") : t("effortLowered")}
           title={turnRunning ? t("modelNextTurn") : undefined}
         >
@@ -244,7 +244,7 @@ export function SessionPickers({
             value={shownMode}
             options={modeOptions}
             onChange={(m) => m !== shownMode && change({ mode: m })}
-            disabled={busy}
+            waiting={busy}
           >
             <Icon name="shield" />
             <span className="mode-t">{t(modeKeys[shownMode].label)}</span>
