@@ -499,8 +499,9 @@ against targeted escapes.
   check light. A chain teaches its one heavy command, or as a whole when it has none, nothing when several; a cheap
   chain lowers at a quarter of the weight: the hook does not hear the exit status, a step failing before the check
   ends the chain cheap. Comments and wrappers (`time`, `timeout`, `nice`, `env`) are ignored; a push that deletes or
-  dry-runs is no check. Pressure: one check alone reads 20-30 % some avg10, two at once 33-40 %; at 35 a
-  second check still runs beside the first, a third waits. Holds (settle or pressure), every heavy admission
+  dry-runs is no check. Pressure: one check alone peaks at 20-30 % some avg10, two at once average 33-40 % and
+  read 31.5 and 34.6 when another came (journal, 10.12.: at 35 it got in); at 30 a second check mostly runs beside
+  the first and a third mostly waits, the ranges barely part. Holds (settle or pressure), every heavy admission
   (beside how many, why: alone, below threshold with the pressure read, max wait, pressure unreadable) and learnt
   runs go to the journal by program name, never the arguments: whether the threshold fits shows in the pressure
   calls were let in at. Only a Claude session's own unit is measured, the shared opencode

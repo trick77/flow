@@ -54,12 +54,15 @@ type Config struct {
 }
 
 // DefaultConfig returns the thresholds. CPUSomeAvg10 from the pressure sampler (deploy/pressure-sample.sh, 9.12.): one
-// check alone (go test, vitest, the gate; 4-6.6 of 7 cores) reads 20-30 % at its peak, two at once average 33-40 %
-// over their runs (deploy/gate-measure.sh, 7.12.). At 35 a second check still runs beside the first (about +35 %
-// throughput, measured), a third waits.
+// check alone (go test, vitest, the gate; 4-6.6 of 7 cores) reads 20-30 % at its peak (30.5 the highest, briefly);
+// two at once average 33-40 % over their runs (deploy/gate-measure.sh, 7.12.), and the journal read 31.5 and 34.6
+// when another came (10.12., few readings, capped by the then threshold of 35, which let it in). At 30 a second check
+// mostly runs beside the first (about +35 % throughput, measured) and a third mostly waits; the ranges barely part,
+// so a second can wait while the first peaks and a third get in while two dip. The journal's admissions with
+// running=2 show how often.
 func DefaultConfig() Config {
 	return Config{
-		CPUSomeAvg10:     35,
+		CPUSomeAvg10:     30,
 		Settle:           20 * time.Second,
 		MaxWait:          10 * time.Minute,
 		Poll:             2 * time.Second,
