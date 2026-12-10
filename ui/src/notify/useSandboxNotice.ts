@@ -14,8 +14,10 @@ const SLOT = "sandbox";
 // useSandboxNotice tells the one sandbox's state in the notice stack: it
 // serves every session, so it sits beside all of them. While an operation
 // runs (or a start was asked) a notice with the running step stays, updated
-// in place; when it ends running, "Sandbox running" shows for a while.
-// Failed stays with its error and Details (the Settings page); down (stopped,
+// in place, with Settings unless that page is open already (its actions start
+// most operations); when it ends running, "Sandbox running" shows for a while.
+// Failed stays with its error and Details (the Settings page, again left off
+// there); down (stopped,
 // none, an operation that did not finish) stays with Start. Running idle
 // with nothing before it (page load, reconnect) shows nothing. Dismissed,
 // it stays away until the state (state:busy) changes. A refused start is a
@@ -23,6 +25,7 @@ const SLOT = "sandbox";
 export function useSandboxNotice(
   sandbox: Sandbox | null | undefined,
   openSettings: () => void,
+  onSettings = false,
 ): void {
   const { t } = useTranslation("shell");
   const { t: tSide } = useTranslation("sidebar");
@@ -108,7 +111,7 @@ export function useSandboxNotice(
           title: starting && !busy ? t("sandboxStarting") : label,
           body: stepText,
           icon: "box",
-          actions: [settings],
+          actions: onSettings ? undefined : [settings],
         },
         null,
       );
@@ -148,12 +151,14 @@ export function useSandboxNotice(
           body: errorText,
           icon: "alert",
           error: true,
-          actions: [
-            {
-              label: tSide("sandboxDetails"),
-              run: () => latest.current.openSettings(),
-            },
-          ],
+          actions: onSettings
+            ? undefined
+            : [
+                {
+                  label: tSide("sandboxDetails"),
+                  run: () => latest.current.openSettings(),
+                },
+              ],
         },
         null,
       );
@@ -185,6 +190,7 @@ export function useSandboxNotice(
     stepText,
     errorText,
     startable,
+    onSettings,
     t,
     tSide,
   ]);
