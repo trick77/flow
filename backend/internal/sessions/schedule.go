@@ -2,10 +2,13 @@ package sessions
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/sandboxes"
 )
 
 // What the schedules need of sessions (internal/schedules): a session started with nobody at the keyboard, and what
@@ -69,15 +72,19 @@ type RunState struct {
 	// TurnOpen: a turn started and has not ended.
 	TurnOpen bool
 	// BackgroundTasks is how many background tasks run now; Scheduled whether its agent has timers of its own
-	// pending (false too when not looked at since Flow started). Either starts another turn by itself.
+	// pending. Either starts another turn by itself. ScheduledKnown is false while the timers have not been looked at
+	// since Flow started: Scheduled is then false whatever the agent set, until RecoverScheduled's read is through.
 	BackgroundTasks int
 	Scheduled       bool
+	ScheduledKnown  bool
 	// Children is how many sessions it started that are neither archived nor finished (as MaxChildren counts them):
 	// each tells it when it is, in a turn of its own. Reports is how many finished ones it has not had that turn
 	// for yet (pendingReports). Either starts another turn by itself, too.
 	Children, Reports int
-	Archived          bool
-	LastActivityAt    time.Time
+	// ChildrenWaiting: one of those unfinished sessions waits for the owner, and this one for it.
+	ChildrenWaiting bool
+	Archived        bool
+	LastActivityAt  time.Time
 	// ScheduleTargetID is the run target the session was started for, on its row from its creation; nil for a
 	// session no schedule started.
 	ScheduleTargetID *string
@@ -90,18 +97,39 @@ func (s *Service) RunState(ctx context.Context, id string) (RunState, error) {
 		return RunState{}, err
 	}
 	st := RunState{Status: se.Status, StatusAt: se.StatusAt, Waiting: waitsForOwner(se.Status),
-		TurnOpen: se.TurnStartedAt != nil, BackgroundTasks: se.BackgroundTasks,
-		Scheduled: se.ArchivedAt == nil && s.isScheduled(id), Archived: se.ArchivedAt != nil,
-		LastActivityAt: se.LastActivityAt, ScheduleTargetID: se.ScheduleTargetID}
+		TurnOpen: se.TurnStartedAt != nil, BackgroundTasks: se.BackgroundTasks, ScheduledKnown: true,
+		Archived: se.ArchivedAt != nil, LastActivityAt: se.LastActivityAt, ScheduleTargetID: se.ScheduleTargetID}
 	if st.Archived {
-		return st, nil // its run is over whatever it started
+		return st, nil // its run is over whatever it started or scheduled
 	}
+	sched, known := s.schedule(id)
+	st.Scheduled, st.ScheduledKnown = sched.pending, known
 	children, err := s.Store.Children(ctx, id)
 	if err != nil {
 		return RunState{}, err
 	}
 	st.Children, st.Reports = unfinished(children), pendingReports(se, children)
+	st.ChildrenWaiting = slices.ContainsFunc(children, func(c Session) bool {
+		return c.ReviewRole == "" && waitsForOwner(c.Status)
+	})
 	return st, nil
+}
+
+// RecoverScheduled has the timers of a session whose RunState says ScheduledKnown false read back from its log,
+// beside the caller (goRecover, as the idle pass asks for it): a later RunState knows them. A sandbox that does not
+// run has no host and so no timer, which is recorded at once; one that cannot be asked now is asked by the next
+// call. ctx bounds the read, so it is the caller's loop's, not a request's.
+func (s *Service) RecoverScheduled(ctx context.Context, id string) {
+	if _, known := s.schedule(id); known {
+		return
+	}
+	api, err := s.Sandboxes.Warm(ctx)
+	switch {
+	case err == nil:
+		s.goRecover(ctx, api, id)
+	case errors.Is(err, sandboxes.ErrNotWarm), errors.Is(err, sandboxes.ErrNotFound):
+		s.clearScheduled(ctx, id)
+	}
 }
 
 // pendingReports counts the finished sessions among those parent started whose report has not started a turn of

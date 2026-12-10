@@ -264,7 +264,8 @@ func errorCode(err error) string {
 //     session it started is unfinished and none of their reports is still to come (each starts another turn, in
 //     which the agent may still report: a session that starts others ends its turn to wait for them), and it has
 //     stayed done for doneQuiet: the host writes done between two queued messages too. told waives the wait: the
-//     sessions' done note waited it out already.
+//     sessions' done note waited it out already. Timers not looked at since Flow started count as pending: they
+//     live in the agent's process, which a restart of Flow leaves running.
 //   - a session the owner archived is over whatever its status.
 //   - anything else is not: working and queued run, approval, question and plan wait for the owner (the target stays
 //     running, and shows under "Needs you"), idle is a session whose first turn has not started. Such a target ends
@@ -279,6 +280,9 @@ func ended(st sessions.RunState, now time.Time, told bool) (over, failed bool) {
 	case event.SessionStatusDone:
 		if st.TurnOpen || st.BackgroundTasks > 0 || st.Scheduled || st.Children > 0 || st.Reports > 0 {
 			return false, false
+		}
+		if !st.ScheduledKnown {
+			return false, false // a timer may be pending: the reconcile has them read (RecoverScheduled)
 		}
 		return told || !now.Before(st.StatusAt.Add(doneQuiet)), false
 	}
@@ -311,6 +315,10 @@ func (s *Service) reconcile(ctx context.Context) error {
 		if err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		if !st.ScheduledKnown {
+			// Flow started again and has not read this session's timers yet: read beside the pass, known to a later one.
+			s.Sessions.RecoverScheduled(ctx, *t.SessionID)
 		}
 		switch over, failed := ended(st, now, false); {
 		case over && failed:

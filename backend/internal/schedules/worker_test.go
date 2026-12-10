@@ -38,6 +38,8 @@ type fakeSessions struct {
 	archiveCalls int
 	archived     []string
 	seen         []string
+	// recovered are the sessions RecoverScheduled was asked for.
+	recovered []string
 }
 
 func (f *fakeSessions) CheckSettings(provider, claudeAuth, model, effort, mode string) (string, error) {
@@ -70,7 +72,8 @@ func (f *fakeSessions) create(ctx context.Context, in sessions.ScheduleStart) (s
 		schedule_target_id) VALUES (?, ?, ?, 'claude', 'm', 'auto', 'b', ?)`, id, in.ProjectID, id, in.TargetID); err != nil {
 		return "", err
 	}
-	f.states[id] = &sessions.RunState{Status: "working", TurnOpen: true, ScheduleTargetID: &in.TargetID}
+	f.states[id] = &sessions.RunState{Status: "working", TurnOpen: true, ScheduledKnown: true,
+		ScheduleTargetID: &in.TargetID}
 	f.starts = append(f.starts, in)
 	return id, nil
 }
@@ -88,6 +91,12 @@ func (f *fakeSessions) RunState(_ context.Context, id string) (sessions.RunState
 		return sessions.RunState{}, sessions.ErrNotFound
 	}
 	return *st, nil
+}
+
+func (f *fakeSessions) RecoverScheduled(_ context.Context, id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recovered = append(f.recovered, id)
 }
 
 func (f *fakeSessions) MarkAllSeen(_ context.Context, id string) error {
@@ -476,6 +485,47 @@ func TestPass_backgroundWorkKeepsTheTargetRunning(t *testing.T) {
 	r.pass()
 	if got := r.statuses(r.runs("sc1")[0]); got != "p1:unreported p2:unreported" {
 		t.Errorf("background work over: %s", got)
+	}
+}
+
+// Flow starts again while a done session has a timer of its agent's pending: until the timers are read back the
+// session's row looks as over as any, and its target stays running, by the reconcile, which asks for the read, and
+// by the done note alike. Read, the timer keeps it running as before; none found ends it.
+func TestPass_timersUnknownAfterARestart(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1", "p2")
+	r.pass()
+	run := r.runs("sc1")[0]
+	p1, p2 := r.of(run, "p1"), r.of(run, "p2")
+	r.end(p1, "done")
+	r.end(p2, "done")
+	for _, tg := range []Target{p1, p2} {
+		r.fs.set(*tg.SessionID, func(st *sessions.RunState) { st.ScheduledKnown = false })
+	}
+	r.advance(time.Hour)
+	r.svc = r.service()
+	r.pass()
+	if got := r.statuses(r.runs("sc1")[0]); got != "p1:running p2:running" {
+		t.Fatalf("timers not read yet: %s", got)
+	}
+	if want := []string{*p1.SessionID, *p2.SessionID}; !slices.Equal(r.fs.recovered, want) {
+		t.Errorf("timers asked to be read for %v, want %v", r.fs.recovered, want)
+	}
+	if owned := r.svc.SessionEnded(t.Context(), *p1.SessionID, false, ""); !owned {
+		t.Error("the done note of a running target is not the schedule's")
+	}
+	if got := r.statuses(r.runs("sc1")[0]); got != "p1:running p2:running" {
+		t.Fatalf("after the done note: %s", got)
+	}
+	// The read is through: p1's agent has a timer, p2's has none.
+	r.fs.set(*p1.SessionID, func(st *sessions.RunState) { st.ScheduledKnown, st.Scheduled = true, true })
+	r.fs.set(*p2.SessionID, func(st *sessions.RunState) { st.ScheduledKnown = true })
+	r.pass()
+	if got := r.statuses(r.runs("sc1")[0]); got != "p1:running p2:unreported" {
+		t.Fatalf("timers read: %s", got)
+	}
+	if n := len(r.fs.recovered); n != 2 {
+		t.Errorf("known timers asked to be read again: %d calls, want 2", n)
 	}
 }
 
