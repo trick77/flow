@@ -484,14 +484,43 @@ type PromptFile struct {
 	Name string `json:"name,omitempty"`
 }
 
-// Prompt enqueues a user message with its files (none: nil) and returns its inbox id, which the session's inbox
-// events carry.
-func (c *Client) Prompt(ctx context.Context, sessionID, messageID, text string, files []PromptFile) (string, error) {
+// Delivery is when the server hands an inbox item to the agent: steer before its next model call, even mid-work;
+// queue once the agent finished its current work, one item at a time.
+type Delivery string
+
+const (
+	DeliverySteer Delivery = "steer"
+	DeliveryQueue Delivery = "queue"
+)
+
+// steerMark is the metadata a steered message is posted with (Steer), which the inbox list echoes (InboxItem.Steered):
+// the model never sees it.
+const steerMark = "flow"
+
+// Prompt enqueues a user message with its files (none: nil) under delivery and returns its inbox id, which the
+// session's inbox events carry. Every post of Flow's goes as steer, the server's default: a queued prompt is not
+// promoted together with the steer items already pending (the owner's shell results, resume false), so the model would
+// answer those first in a step of their own.
+func (c *Client) Prompt(ctx context.Context, sessionID, messageID, text string, files []PromptFile,
+	delivery Delivery) (string, error) {
+	return c.post(ctx, sessionID, messageID, text, files, delivery, nil)
+}
+
+// Steer enqueues a user message into the running execution (delivery steer), marked as steered so a later life can tell
+// it from an ordinary post (Inbox), and returns its inbox id.
+func (c *Client) Steer(ctx context.Context, sessionID, messageID, text string) (string, error) {
+	return c.post(ctx, sessionID, messageID, text, nil, DeliverySteer, map[string]any{steerMark: "steer"})
+}
+
+func (c *Client) post(ctx context.Context, sessionID, messageID, text string, files []PromptFile, delivery Delivery,
+	metadata map[string]any) (string, error) {
 	body := struct {
-		ID    string       `json:"id,omitempty"`
-		Text  string       `json:"text"`
-		Files []PromptFile `json:"files,omitempty"`
-	}{ID: messageID, Text: text, Files: files}
+		ID       string         `json:"id,omitempty"`
+		Text     string         `json:"text"`
+		Files    []PromptFile   `json:"files,omitempty"`
+		Delivery Delivery       `json:"delivery,omitempty"`
+		Metadata map[string]any `json:"metadata,omitempty"`
+	}{ID: messageID, Text: text, Files: files, Delivery: delivery, Metadata: metadata}
 	var out struct {
 		Data struct {
 			ID string `json:"id"`
@@ -547,6 +576,38 @@ func (c *Client) CancelPrompt(ctx context.Context, sessionID, inboxID string) er
 		return nil
 	}
 	return err
+}
+
+// InboxItem is one item the server holds pending for a session, not delivered yet: its id, its type (user, synthetic,
+// …), its delivery, and whether it is a message Flow steered (Steer).
+type InboxItem struct {
+	ID       string
+	Type     string
+	Delivery Delivery
+	Steered  bool
+}
+
+// Inbox lists the session's pending inbox items, in the server's order. A delivered or cancelled item is not listed.
+func (c *Client) Inbox(ctx context.Context, sessionID string) ([]InboxItem, error) {
+	var out struct {
+		Data []struct {
+			ID       string   `json:"id"`
+			Type     string   `json:"type"`
+			Delivery Delivery `json:"delivery"`
+			Payload  struct {
+				Metadata map[string]any `json:"metadata"`
+			} `json:"payload"`
+		} `json:"data"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/api/session/"+url.PathEscape(sessionID)+"/inbox", nil, &out); err != nil {
+		return nil, err
+	}
+	items := make([]InboxItem, 0, len(out.Data))
+	for _, d := range out.Data {
+		items = append(items, InboxItem{ID: d.ID, Type: d.Type, Delivery: d.Delivery,
+			Steered: d.Payload.Metadata[steerMark] == "steer"})
+	}
+	return items, nil
 }
 
 // Running reports whether the session executes now: the active list holds every session that runs, and a session

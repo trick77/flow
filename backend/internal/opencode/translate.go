@@ -392,6 +392,7 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		t.finish(d.ID)
 		return []event.EventDraft{draft}, false
 	case "session.created", "session.renamed", "session.inbox.enqueued", "session.inbox.delivered",
+		"session.inbox.cancelled",
 		"session.execution.started", "session.instructions.updated", "session.step.first-token",
 		"session.step.streamed", "session.text.started", "session.reasoning.started",
 		"session.reasoning.delta", "session.tool.input.ended", "session.usage.updated",

@@ -3960,7 +3960,8 @@ func (r *run) send(c event.Command) {
 		return
 	}
 	posted := promptID(m.MessageID)
-	id, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, posted, m.Text, files)
+	// Steer, also for a message that crosses a run of the server's own: that run takes it in at its next step boundary.
+	id, err := r.a.cfg.Client.Prompt(r.ctx, r.sid, posted, m.Text, files, DeliverySteer)
 	if err != nil {
 		if IsNotFound(err) {
 			// The server no longer knows the session (it restarted): create it again, so the next turn finds it. The
