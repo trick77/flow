@@ -293,6 +293,34 @@ func TestSteerRunNotSettledByOtherFrames(t *testing.T) {
 	}
 }
 
+// A run that starts while a steer is held and a cancelled job's result is muted is not stopped: the server promotes the
+// pending steer with the result, and a steer delivered into a stopped run would never be answered. It is the steer's
+// own turn.
+func TestSteerRunNotMuted(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	h := newSteerHarness(t, f, 0)
+	h.live()
+	h.steered("m2")
+	f.mu.Lock()
+	f.jobs = []map[string]any{runningJob(f, "sh_1")}
+	f.mu.Unlock()
+	h.end("session.execution.succeeded")
+	h.command("i1", event.CmdTurnInterrupt, event.TurnInterrupt{Background: true})
+	waitFor(t, "the job's cancel", func() bool { return slices.Equal(f.jobCancelIDs(), []string{"sh_1"}) })
+	interrupts := f.interruptCount()
+	f.push(jobResult(f, "msg_job", "sh_1", "cancelled"))
+	h.frame("session.execution.started", nil)
+	h.delivered("msg_job")
+	h.delivered("msg_m2")
+	h.text("msg_a2")
+	h.end("session.execution.succeeded")
+	wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+	if n := f.interruptCount(); n != interrupts {
+		t.Errorf("%d stops of the steer's run", n-interrupts)
+	}
+}
+
 // What meets no live turn of the owner's is handed back at once, nothing posted.
 func TestSteerHandedBack(t *testing.T) {
 	t.Parallel()
