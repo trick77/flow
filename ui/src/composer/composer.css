@@ -1537,8 +1537,9 @@ button.bg-task-open:focus-visible {
 /* What the composition saved against one model: an estimate, so it stays quiet. */
 .usage-saved {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  gap: 2px 6px;
   margin-top: 8px;
   color: var(--color-muted);
 }
@@ -1553,6 +1554,10 @@ button.bg-task-open:focus-visible {
   border-radius: 5px;
   box-shadow: 0 0 0 1px var(--color-border-strong);
   color: var(--color-ink-dim);
+  font-size: 0.75rem;
+}
+.usage-saved .skipped {
+  flex: 1 0 100%;
   font-size: 0.75rem;
 }
 .usage-hint {

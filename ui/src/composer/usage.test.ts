@@ -88,43 +88,32 @@ describe("money", () => {
 });
 
 describe("saved", () => {
-  const baseline = { model: "fable", costUsd: 44 };
+  const baseline = {
+    model: "fable",
+    costUsd: 44,
+    comparedCostUsd: 2.5,
+    skippedTurns: 0,
+  };
 
-  it("counts the started sessions' costs in the total", () => {
+  it("compares the compared turns' cost, not the total", () => {
     expect(
       saved(
         usage({
-          baseline,
-          totals: totals({ costUsd: 2 }),
-          started: [started({ totals: totals({ costUsd: 0.5 }) })],
+          baseline: { ...baseline, skippedTurns: 2 },
+          totals: totals({ costUsd: 30, unreportedTurns: 2 }),
         }),
       ),
-    ).toEqual({ model: "fable", amount: 41.5, share: 41.5 / 44 });
+    ).toEqual({ model: "fable", amount: 41.5, share: 41.5 / 44, skipped: 2 });
   });
 
   it("is undefined without a baseline", () => {
     expect(saved(usage({ totals: totals({ costUsd: 10 }) }))).toBeUndefined();
   });
 
-  it("is undefined while the total is unknown", () => {
-    expect(saved(usage({ baseline }))).toBeUndefined();
-  });
-
-  it("is undefined while the total is a lower bound", () => {
-    expect(
-      saved(
-        usage({
-          baseline,
-          totals: totals({ costUsd: 10, unreportedTurns: 1 }),
-        }),
-      ),
-    ).toBeUndefined();
-  });
-
-  it("is undefined when the baseline is equal to or below the total", () => {
-    for (const costUsd of [44, 50]) {
+  it("is undefined when the baseline is equal to or below the compared cost", () => {
+    for (const comparedCostUsd of [44, 50]) {
       expect(
-        saved(usage({ baseline, totals: totals({ costUsd }) })),
+        saved(usage({ baseline: { ...baseline, comparedCostUsd } })),
       ).toBeUndefined();
     }
   });
@@ -133,8 +122,7 @@ describe("saved", () => {
     expect(
       saved(
         usage({
-          baseline: { ...baseline, costUsd: 20 },
-          totals: totals({ costUsd: 19.95 }),
+          baseline: { ...baseline, costUsd: 20, comparedCostUsd: 19.95 },
         }),
       ),
     ).toBeUndefined();
@@ -143,8 +131,7 @@ describe("saved", () => {
   it("keeps a saving of exactly one percent", () => {
     const s = saved(
       usage({
-        baseline: { ...baseline, costUsd: 20 },
-        totals: totals({ costUsd: 19.8 }),
+        baseline: { ...baseline, costUsd: 20, comparedCostUsd: 19.8 },
       }),
     );
     expect(s).toBeDefined();
