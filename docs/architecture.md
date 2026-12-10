@@ -1100,8 +1100,10 @@ write the address there.
   `wait_for_sessions` in flight on it returns (one for all its sessions once the others are ready too). The tool prints
   `Ended.`, then the session's line with `ended` and its last text; one archived mid-turn (stored status
   `working` or `queued`) is told as `failed`, its text starting with the interruption, there and in every later look.
-  Known gap: a report already past its hold check when
-  the end arrives still goes out.
+  Once the stop happened (ended, or refused after it), a report of the session still queued in the caller's host is
+  withdrawn: one `report.withdraw` (id `withdraw-end-<end request id>`), sent after the end's locks are gone and the
+  state is marked reported, under the session's report lock, so a report already past its hold check is queued first,
+  then withdrawn. Refused before the stop, the session goes on and its queued report stays.
 - **Reports.** Flow reports a started session once per status change: done (after 3 s without a further change, so
   a queued message's next turn comes first), failed, or waiting for the owner (approval, question, plan: outcome
   `needs_user`, sent at once, while the child's turn is still open). `sessions.status_seq` is the seq of the status

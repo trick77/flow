@@ -1062,7 +1062,7 @@ func TestChildEnd_callerArchivedMeanwhile(t *testing.T) {
 	unlock := r.svc.Lock("children-" + lead.ID)
 	ch := make(chan error, 1)
 	go func() {
-		_, err := r.svc.childEnd(t.Context(), lead, flowdproto.ChildRef{Session: c.ID})
+		_, err := r.svc.childEnd(t.Context(), "end-1", lead, flowdproto.ChildRef{Session: c.ID})
 		ch <- err
 	}()
 	waittest.For(t, "the end waits for the lock", func() bool {
@@ -1366,6 +1366,143 @@ func TestChildEnd_noReport(t *testing.T) {
 	}
 	if st := row(t, r, other.ID); st.ReportedSeq != 102 {
 		t.Errorf("the other session is reported up to %d", st.ReportedSeq)
+	}
+	noHolds(t, r)
+}
+
+// queuedReport opens a turn in lead that waits for the owner and queues c's failed report (seq 100) behind it.
+func queuedReport(t *testing.T, r *rig, lead, c string) {
+	t.Helper()
+	busyParent(t, r, lead)
+	move(t, r, c, "failed", 100, "x")
+	r.svc.reportPass(t.Context(), map[string]reportBackoff{})
+	eventually(t, "the report queued", func() bool { return queuedIn(t, r, lead) >= 1 })
+}
+
+// afterTurn queues a message behind lead's open turn, ends that turn and waits for the message's own: a report still
+// queued ahead of it was delivered by then. The reports lead's log holds.
+func afterTurn(t *testing.T, r *rig, lead string) []reported {
+	t.Helper()
+	say(t, r, lead, "after", event.MessageOriginUser)
+	release(t, r, lead, "hold on")
+	eventually(t, "the message after the report gets its turn", func() bool {
+		return len(messagesIn(t, r, lead, "say-"+lead+"-after")) > 0
+	})
+	return reportsIn(t, r, lead)
+}
+
+// A report of the session queued behind the orchestrator's open turn goes with the end: no turn about a session ended.
+// So when the end is refused after the stop; refused before it, the session goes on and its report stays.
+func TestChildEnd_withdrawsTheQueuedReport(t *testing.T) {
+	for name, tc := range map[string]struct {
+		composition string
+		setup       func(r *rig, c string)
+		code        apitypes.ErrorCode
+		withdrawn   bool
+	}{
+		"ended": {composition: apitypes.OrchestratedOpencode, withdrawn: true},
+		"refused before the stop": {composition: apitypes.Orchestrated, code: apitypes.ErrorCodeWorkWouldBeLost,
+			setup: func(r *rig, c string) {
+				r.sb.api.SetArchiveLoss(c, flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{{Repo: "o/a",
+					ChangedFiles: 1}}})
+			}},
+		"refused after the stop": {composition: apitypes.Orchestrated, code: apitypes.ErrorCodeWorkWouldBeLost,
+			withdrawn: true, setup: func(r *rig, c string) {
+				r.svc.Sandboxes = &fakeSandboxesAPI{api: hookedStop{API: r.sb.api, id: c, first: func() {
+					r.sb.api.SetArchiveLoss(c, flowdproto.ArchiveLoss{Stray: 1})
+				}}}
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, lead := leadRig(t, tc.composition)
+			c := worker(t, r, "c1", lead)
+			queuedReport(t, r, lead.ID, c.ID)
+			if tc.setup != nil {
+				tc.setup(r, c.ID)
+			}
+			rep := end(t, r, lead.ID, c.ID)
+			if tc.code != "" {
+				refused(t, rep, tc.code)
+			} else if !info(t, rep).Ended {
+				t.Fatal("not ended")
+			}
+			// The withdraw goes before the end answers: a log without it now has none.
+			gone := dequeuedIn(t, r, lead.ID)
+			got := afterTurn(t, r, lead.ID)
+			if !tc.withdrawn {
+				if len(gone) != 0 || len(got) != 1 || got[0].Session != c.ID {
+					t.Errorf("dequeued %v, delivered %+v", gone, got)
+				}
+				return
+			}
+			if len(gone) != 1 || gone["report-"+c.ID+"-100"] != "withdraw-end-end-"+c.ID {
+				t.Errorf("dequeued %v", gone)
+			}
+			if len(got) != 0 {
+				t.Errorf("delivered %+v", got)
+			}
+		})
+	}
+}
+
+// heldReport is a flowd whose child.report to parent tells on sending, then waits for proceed before it is queued.
+type heldReport struct {
+	flowdproto.API
+	parent           string
+	sending, proceed chan struct{}
+}
+
+func (h heldReport) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
+	if c.Session == h.parent && c.Kind == event.CmdChildReport {
+		h.sending <- struct{}{}
+		<-h.proceed
+	}
+	return h.API.Command(ctx, c)
+}
+
+// A report past its hold check when the end arrives is queued, then withdrawn: the end waits for it outside its
+// session locks (the report takes them after its send) and answers.
+func TestChildEnd_withdrawsAReportBeingSent(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	c := worker(t, r, "c1", lead)
+	busyParent(t, r, lead.ID)
+	move(t, r, c.ID, "failed", 100, "x")
+	api := heldReport{API: r.sb.api, parent: lead.ID, sending: make(chan struct{}, 1), proceed: make(chan struct{})}
+	var once sync.Once
+	proceed := func() { once.Do(func() { close(api.proceed) }) }
+	t.Cleanup(proceed)
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: api}
+	ctx := waittest.Context(t)
+	passed := make(chan struct{}, 1)
+	go func() {
+		r.svc.reportPass(ctx, map[string]reportBackoff{})
+		passed <- struct{}{}
+	}()
+	waittest.Recv(t, "the report being sent", api.sending)
+	raw, _ := json.Marshal(flowdproto.ChildRef{Session: c.ID})
+	ended := make(chan flowdproto.ControlReply, 1)
+	go func() {
+		rep, _ := r.svc.decide(ctx, flowdproto.ControlRequest{ID: "end-1", Session: lead.ID,
+			Kind: flowdproto.ControlChildEnd, Data: raw})
+		ended <- rep
+	}()
+	waittest.For(t, "the end, past its stop, waits for the report", func() bool {
+		r.svc.mu.Lock()
+		l := r.svc.locks["report-"+c.ID]
+		waiting := l != nil && l.users == 2
+		r.svc.mu.Unlock()
+		return waiting && row(t, r, c.ID).ArchivedAt != nil
+	})
+	proceed()
+	if !info(t, waittest.Recv(t, "the end's answer", ended)).Ended {
+		t.Error("not ended")
+	}
+	waittest.Recv(t, "the report pass", passed)
+	if gone := dequeuedIn(t, r, lead.ID); len(gone) != 1 || gone["report-"+c.ID+"-100"] != "withdraw-end-end-1" {
+		t.Errorf("dequeued %v", gone)
+	}
+	if got := afterTurn(t, r, lead.ID); len(got) != 0 {
+		t.Errorf("delivered %+v", got)
 	}
 	noHolds(t, r)
 }

@@ -928,9 +928,9 @@ export interface ChildReport {
 }
 
 /**
- * To a parent's host: a delivered wait_for_sessions answer told it these sessions' state, so every
- * report of theirs still queued is dropped (message.dequeued, removed), a peer reply excepted. None
- * queued: nothing happens.
+ * To a parent's host: a delivered wait_for_sessions answer told it these sessions' state, or
+ * end_session ended them, so every report of theirs still queued is dropped (message.dequeued,
+ * removed), a peer reply excepted. None queued: nothing happens.
  */
 export interface ReportWithdraw {
   sessions: string[];

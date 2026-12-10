@@ -889,7 +889,7 @@
     },
     "ReportWithdraw": {
       "type": "object",
-      "description": "To a parent's host: a delivered wait_for_sessions answer told it these sessions' state, so every report of theirs still queued is dropped (message.dequeued, removed), a peer reply excepted. None queued: nothing happens.",
+      "description": "To a parent's host: a delivered wait_for_sessions answer told it these sessions' state, or end_session ended them, so every report of theirs still queued is dropped (message.dequeued, removed), a peer reply excepted. None queued: nothing happens.",
       "required": ["sessions"],
       "properties": {
         "sessions": { "type": "array", "items": { "type": "string" } }
