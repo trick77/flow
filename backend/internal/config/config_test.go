@@ -200,6 +200,38 @@ func TestLoad_sessionIdleStop(t *testing.T) {
 	}
 }
 
+// The sessions schedules run at once: 3 by default, 1 to 50, anything else fails the start.
+func TestLoad_scheduleParallel(t *testing.T) {
+	for value, want := range map[string]int{"": 3, "1": 1, "12": 12, "50": 50} {
+		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_SCHEDULE_PARALLEL": value})))
+		if err != nil || cfg.ScheduleParallel != want {
+			t.Errorf("%q: %d, %v, want %d", value, cfg.ScheduleParallel, err, want)
+		}
+	}
+	for _, value := range []string{"0", "51", "-1", "three"} {
+		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_SCHEDULE_PARALLEL": value}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_SCHEDULE_PARALLEL") {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+}
+
+// A schedule session's longest run: 6 hours by default, zero, a negative or unparsable value fails the start.
+func TestLoad_scheduleRunMax(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": 6 * time.Hour, "30m": 30 * time.Minute, "12h": 12 * time.Hour} {
+		cfg, err := Load(lookup(oidcVars(map[string]string{"BACKEND_SCHEDULE_RUN_MAX": value})))
+		if err != nil || cfg.ScheduleRunMax != want {
+			t.Errorf("%q: %v, %v, want %v", value, cfg.ScheduleRunMax, err, want)
+		}
+	}
+	for _, value := range []string{"0", "-1h", "soon", "6"} {
+		if _, err := Load(lookup(oidcVars(map[string]string{"BACKEND_SCHEDULE_RUN_MAX": value}))); err == nil ||
+			!strings.Contains(err.Error(), "BACKEND_SCHEDULE_RUN_MAX") {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+}
+
 // The janitor's interval: 24 hours by default, 0 turns it off, anything but a whole number from 0 to 8760 fails the
 // start.
 func TestLoad_janitorHours(t *testing.T) {
