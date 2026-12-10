@@ -954,8 +954,10 @@ against targeted escapes.
   (`docs/events.md`, "Plan mode").
 - **`report_run`** (`outcome`: `changed` or `nothing`; `summary`, one sentence): how the agent of a session a
   schedule started tells its run's result ("Schedules" under Lifecycles). Relayed as control request `run.report`
-  (see 3). Flow stores it on the session's target while that is `running`, a later call replacing an earlier one,
-  and refuses it for a session no schedule started (`forbidden`) and once the run is over (`conflict`); an archived
+  (see 3). Flow stores it on the session's target (the one on the session's row, `schedule_target_id`) while that is
+  open, a later call replacing an earlier one: `running`, or still `pending` for an agent that reports before its
+  create has answered, where the start leaves the report in place. It refuses it for a session no schedule started
+  (`forbidden`) and once the run is over (`conflict`); an archived
   caller's is taken, its run may still be open. The tool's text does not say when to call it: that rides the first
   message's suffix, so the tool list and the system prompt note stay as budgeted. Sidecar: the call is allowed
   without asking the owner, in every mode; a report that asked first would wait for nobody, and it changes only what
@@ -1670,7 +1672,7 @@ are, and the dialog shows no mode while one is all it could offer. A slot's work
 (`schedule_run_targets`): `pending` (no session yet) → `running` → one of `changed`, `nothing`, `unreported`,
 `failed`. The first message ends with a fixed suffix telling the agent that nobody answers and to call the flow tool
 `report_run` before it finishes (see 6); the report (`changed` or `nothing`, one sentence, cut to 500 characters) is
-kept on the target while it runs, the last of several. Not to be confused with the agent's own timers
+kept on the target while it is open, the last of several. Not to be confused with the agent's own timers
 (`schedule.updated` in the session log, `SessionSummary.scheduled`, "Session idle" above): those live in the agent
 process, a schedule in Flow's database. Limits: 50 schedules, 1 to 100 projects each, a name of 80 characters (empty:
 the prompt's first line), a prompt of 4000 that with the suffix still fits one log line, interval text of 200.

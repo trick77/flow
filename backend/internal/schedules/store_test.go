@@ -405,11 +405,14 @@ func TestTargetLifecycle(t *testing.T) {
 	if err != nil || len(pending) != 2 || pending[0].ID != run.Targets[0].ID || pending[1].ID != run.Targets[1].ID {
 		t.Fatalf("PendingTargets = %+v, %v; want the first two in project order", pending, err)
 	}
-	// A report before the session's target runs has nowhere to go.
-	if err := s.Report(t.Context(), "se-"+run.Targets[0].ID, OutcomeNothing, "x"); !errors.Is(err, ErrNotFound) {
+	// A report can come before the target names its session: kept, and still there once it runs.
+	if err := s.Report(t.Context(), run.Targets[0].ID, OutcomeChanged, "Early."); err != nil {
 		t.Errorf("Report before the start: %v", err)
 	}
 	sid := start(t, s, run.Targets[0], t0.Add(time.Second))
+	if got := target(t, s, run.Targets[0].ID); got.ReportedOutcome != OutcomeChanged || got.Summary != "Early." {
+		t.Errorf("the early report after the start: %+v", got)
+	}
 	if ok, err := s.StartTarget(t.Context(), run.Targets[0].ID, sid, t0); err != nil || ok {
 		t.Errorf("second StartTarget = %v, %v", ok, err)
 	}
@@ -425,14 +428,14 @@ func TestTargetLifecycle(t *testing.T) {
 		t.Fatalf("RunningTargets = %+v, %v", running, err)
 	}
 	// The last report wins.
-	if err := s.Report(t.Context(), sid, OutcomeChanged, "Opened a pull request."); err != nil {
+	if err := s.Report(t.Context(), run.Targets[0].ID, OutcomeChanged, "Opened a pull request."); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Report(t.Context(), sid, OutcomeNothing, "All dependencies are current."); err != nil {
+	if err := s.Report(t.Context(), run.Targets[0].ID, OutcomeNothing, "All dependencies are current."); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Report(t.Context(), "other", OutcomeNothing, "x"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("Report of a session without a target: %v", err)
+		t.Errorf("Report on no target: %v", err)
 	}
 	byS, err := s.TargetBySession(t.Context(), sid)
 	if err != nil || byS.ID != run.Targets[0].ID || byS.ReportedOutcome != OutcomeNothing ||
@@ -465,7 +468,7 @@ func TestTargetLifecycle(t *testing.T) {
 		t.Error("Finalize took a status that is not final")
 	}
 	// A report after the end is refused.
-	if err := s.Report(t.Context(), sid, OutcomeChanged, "late"); !errors.Is(err, ErrNotFound) {
+	if err := s.Report(t.Context(), byS.ID, OutcomeChanged, "late"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Report after the end: %v", err)
 	}
 	if list, _ := s.RunningTargets(t.Context()); len(list) != 0 {

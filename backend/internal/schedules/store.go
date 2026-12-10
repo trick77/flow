@@ -486,13 +486,14 @@ func (s SQL) FailTarget(ctx context.Context, id, code string, at time.Time) (boo
 		finished_at = ? WHERE id = ? AND status = 'pending'`, code, store.Format(at), id))
 }
 
-// Report stores what the session's agent reports of its run (an Outcome* constant and one sentence) on the session's
-// running target; a later report replaces it. ErrNotFound when the session has no running target.
-func (s SQL) Report(ctx context.Context, sessionID, outcome, summary string) error {
+// Report stores what the agent of the target's session reports of its run (an Outcome* constant and one sentence) on
+// the open target; a later report replaces it. A pending one is taken too: its session runs before StartTarget has
+// written it, and StartTarget leaves the report as it is. ErrNotFound for no such target and for one that ended.
+func (s SQL) Report(ctx context.Context, id, outcome, summary string) error {
 	ok, err := changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET reported_outcome = ?, summary = ?
-		WHERE session_id = ? AND status = 'running'`, outcome, summary, sessionID))
+		WHERE id = ? AND status IN ('pending', 'running')`, outcome, summary, id))
 	if err == nil && !ok {
-		return fmt.Errorf("%w: running target of session %s", ErrNotFound, sessionID)
+		return fmt.Errorf("%w: open target %s", ErrNotFound, id)
 	}
 	return err
 }
