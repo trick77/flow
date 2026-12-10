@@ -253,6 +253,27 @@ export interface ApiTokenCreated {
   secret: string;
 }
 
+export interface Idea {
+  id: string;
+  projectId: string;
+  text: string;
+  createdAt: string;
+  /** When it was marked done; absent: open. */
+  doneAt?: string;
+}
+
+export interface IdeaCreate {
+  /** 1 to 2000 characters after trimming. */
+  text: string;
+}
+
+export interface IdeaUpdate {
+  /** 1 to 2000 characters after trimming. */
+  text?: string;
+  /** true marks it done, false opens it again. */
+  done?: boolean;
+}
+
 export interface PushConfig {
   /** The server sends push notifications; false without a configured seal key. */
   available: boolean;

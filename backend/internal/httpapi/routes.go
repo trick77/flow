@@ -102,6 +102,11 @@ var Routes = []Route{
 	{"POST", "/api/tokens", "createApiToken", "tokens", false, false, func(a *Areas) http.HandlerFunc { return a.Tokens.CreateAPIToken }},
 	{"DELETE", "/api/tokens/{tokenId}", "deleteApiToken", "tokens", false, false, func(a *Areas) http.HandlerFunc { return a.Tokens.DeleteAPIToken }},
 
+	{"GET", "/api/projects/{projectId}/ideas", "listProjectIdeas", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.ListProjectIdeas }},
+	{"POST", "/api/projects/{projectId}/ideas", "createProjectIdea", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.CreateProjectIdea }},
+	{"PATCH", "/api/ideas/{ideaId}", "updateIdea", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.UpdateIdea }},
+	{"DELETE", "/api/ideas/{ideaId}", "deleteIdea", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.DeleteIdea }},
+
 	{"GET", "/api/push", "getPush", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.GetPush }},
 	{"PUT", "/api/push/subscription", "savePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.SavePushSubscription }},
 	{"DELETE", "/api/push/subscription", "deletePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.DeletePushSubscription }},
@@ -153,6 +158,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Tokens == nil {
 		a.Tokens = n
+	}
+	if a.Ideas == nil {
+		a.Ideas = n
 	}
 	if a.Notifications == nil {
 		a.Notifications = n
