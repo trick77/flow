@@ -876,6 +876,41 @@ describe("Sidebar", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows a status section without rows folded, its heading disabled", () => {
+    const working = () =>
+      screen.getByRole("region", { name: en.sectionWorking });
+    const fold = () =>
+      within(working()).getByRole("button", { name: /^Working/ });
+    const idle = sessions.filter((x) => x.status !== "working");
+    renderSidebar({ sessions: idle });
+    // Still a focus stop: a heading in focus keeps it when its rows leave.
+    expect(fold()).toHaveAttribute("aria-disabled", "true");
+    expect(fold()).toBeEnabled();
+    expect(fold()).toHaveAttribute("aria-expanded", "false");
+    expect(fold().querySelector(".chev.open")).toBeNull();
+    expect(fold()).toHaveTextContent("0");
+    expect(within(working()).getAllByRole("button")).toEqual([fold()]);
+    expect(screen.queryByText(en.empty)).not.toBeInTheDocument();
+    // A click on it folds nothing: with rows back the section is open.
+    fireEvent.click(fold());
+    cleanup();
+    renderSidebar();
+    expect(fold()).not.toHaveAttribute("aria-disabled");
+    expect(fold()).toHaveAttribute("aria-expanded", "true");
+    expect(
+      within(working()).getByRole("button", { name: /Beta work/ }),
+    ).toBeInTheDocument();
+    // Folded by the owner, it is still folded after a time without rows.
+    fireEvent.click(fold());
+    cleanup();
+    renderSidebar({ sessions: idle });
+    expect(fold()).toHaveAttribute("aria-disabled", "true");
+    cleanup();
+    renderSidebar();
+    expect(fold()).not.toHaveAttribute("aria-disabled");
+    expect(fold()).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("folds a project, says what it hides, and keeps it folded", () => {
     const list = [
       ...sessions,

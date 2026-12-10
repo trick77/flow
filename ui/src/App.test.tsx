@@ -339,7 +339,13 @@ describe("App", () => {
     ).toBeInTheDocument();
     expect(await screen.findByText(en.shell.empty)).toBeInTheDocument();
     expect(screen.getByText(en.shell.emptyHint)).toBeInTheDocument();
-    expect(screen.getAllByText(en.sidebar.empty)).toHaveLength(4);
+    // By status without sessions: four headings that fold nothing.
+    expect(screen.queryByText(en.sidebar.empty)).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("button", { expanded: false })
+        .filter((b) => b.getAttribute("aria-disabled") === "true"),
+    ).toHaveLength(4);
   });
 
   it("opens New session on a project's + and on Add a project the projects page", async () => {
