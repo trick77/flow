@@ -1415,6 +1415,71 @@ function currentStep(rows: ActivityRow[]): ActivityRow | undefined {
   return undefined;
 }
 
+// agentProgress: the step is a running subagent call, or a call under one:
+// that subagent (the topmost) and its latest step at any depth, the running
+// call if there is one. Between its own calls a subagent thinks or writes,
+// for minutes at times; its name alone then reads as a hang.
+function agentProgress(
+  rows: ActivityRow[],
+  step: ActivityRow | undefined,
+): { agent: ToolRow; inner?: ActivityRow } | undefined {
+  if (step?.type !== "tool") return undefined;
+  const calls = new Map<string, ToolRow>();
+  for (const r of rows) if (r.type === "tool") calls.set(r.toolId, r);
+  let agent: ToolRow | undefined;
+  for (let r: ToolRow | undefined = step; r;) {
+    if (knownKind(r.kind) === "subagent" && !r.finished) agent = r;
+    r = r.parent !== undefined ? calls.get(r.parent) : undefined;
+  }
+  if (agent === undefined) return undefined;
+  const under = (r: ActivityRow): boolean => {
+    if (r.type !== "tool") return false;
+    for (let p = r.parent; p !== undefined; p = calls.get(p)?.parent) {
+      if (p === agent.toolId) return true;
+    }
+    return false;
+  };
+  let inner: ActivityRow | undefined;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (!under(r) || !rowStep(r)) continue;
+    if (r.type === "tool" && !r.finished) return { agent, inner: r };
+    inner ??= r;
+  }
+  return { agent, inner };
+}
+
+// AgentStep is a running subagent on the live line: its name, its latest
+// step and how many calls it made ("Subagent X › Editing a.go · 54 tool
+// uses"). Short of room, the subagent's name gives way first (on a phone it
+// goes), then its step; the count, what moves, stays.
+function AgentStep({ agent, inner }: { agent: ToolRow; inner?: ActivityRow }) {
+  const { t } = useTranslation("timeline");
+  const uses = agent.task?.usage?.toolUses;
+  return (
+    <span className={inner ? "fold-step agent stepped" : "fold-step agent"}>
+      <span className="fold-sep">{t("separator")}</span>
+      <span className="agent-name">
+        <StepHead row={agent} />
+      </span>
+      {inner && (
+        <>
+          <span className="fold-sep in">{t("stepIn")}</span>
+          <span className="agent-inner">
+            <StepHead row={inner} />
+          </span>
+        </>
+      )}
+      {uses !== undefined && uses > 0 && (
+        <span className="fold-sep">
+          {t("separator") +
+            t("taskToolUses", { count: uses, n: formatNumber(uses) })}
+        </span>
+      )}
+    </span>
+  );
+}
+
 // RunningClock is "Working for 2m 14s" counting from turn.started (from now
 // without it).
 export function RunningClock({ startedAt }: { startedAt?: string }) {
@@ -1463,6 +1528,7 @@ function FoldLine({
   const failed = counted.filter(rowFailed).length;
   const running = late ? late.size : fold.rows.filter(rowRunning).length;
   const step = live ? currentStep(fold.rows) : undefined;
+  const agent = live ? agentProgress(fold.rows, step) : undefined;
   const showThinking =
     live &&
     thinking !== undefined &&
@@ -1483,15 +1549,20 @@ function FoldLine({
           {t("stepsRunning", { count: running, n: formatNumber(running) })}
         </span>
       )}
-      {live && (showThinking || step) && (
-        <span className="fold-step">
-          {t("separator")}
-          {showThinking ? (
-            <Verb text={t("thinkingNow")} followed={false} />
-          ) : (
-            step && <StepHead row={step} />
-          )}
-        </span>
+      {live && !showThinking && agent ? (
+        <AgentStep agent={agent.agent} inner={agent.inner} />
+      ) : (
+        live &&
+        (showThinking || step) && (
+          <span className="fold-step">
+            {t("separator")}
+            {showThinking ? (
+              <Verb text={t("thinkingNow")} followed={false} />
+            ) : (
+              step && <StepHead row={step} />
+            )}
+          </span>
+        )
       )}
       {failed > 0 && (
         <span className="fold-failed">

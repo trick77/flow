@@ -922,6 +922,42 @@ svg.i {
   text-overflow: ellipsis;
   color: var(--color-trace-title);
 }
+/* A running subagent's line: its name shrinks first, then its step; the
+   separators and the tool-use count keep their room. */
+.fold-head > .fold-step.agent {
+  display: flex;
+  align-items: baseline;
+}
+.fold-step.agent > .fold-sep {
+  flex: none;
+  white-space: pre;
+}
+.fold-step.agent > .agent-name,
+.fold-step.agent > .agent-inner {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fold-step.agent > .agent-name {
+  flex: 0 3 auto;
+  min-width: 3em;
+}
+.fold-step.agent > .agent-inner {
+  flex: 0 1 auto;
+  min-width: 4em;
+}
+/* On a phone the step and the count are all there is room for; without a
+   step yet the name stays. */
+@media (max-width: 600px) {
+  .fold-step.agent.stepped > .agent-name,
+  .fold-step.agent > .fold-sep.in {
+    display: none;
+  }
+  .fold-step.agent > .agent-inner {
+    min-width: 1.5em;
+  }
+}
 .fold-step .verb {
   color: var(--color-trace);
   margin-right: 6px;
