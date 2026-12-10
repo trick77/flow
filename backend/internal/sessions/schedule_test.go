@@ -212,6 +212,63 @@ func TestRunState_startedSessions(t *testing.T) {
 	want("c1 works again", 1, 0)
 }
 
+// After a restart of Flow nothing is known of a session's timers: RunState says so instead of "none", and
+// RecoverScheduled has them read back from the log, or records none for a sandbox that does not run.
+func TestRunState_timersUnknownUntilRecovered(t *testing.T) {
+	r := newRig(t)
+	timer, stopped := newSession(t, r), newSession(t, r)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer func() {
+		cancel()
+		r.svc.recovering.Wait()
+	}()
+	for _, id := range []string{timer, stopped} {
+		if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: 100, Status: "done"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(id string) RunState {
+		t.Helper()
+		st, err := r.svc.RunState(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	if st := state(timer); !st.ScheduledKnown || st.Scheduled {
+		t.Fatalf("a new session's timers: %+v", st)
+	}
+	r.svc.mu.Lock()
+	r.svc.scheduled = nil // a restart: nothing in memory
+	r.svc.mu.Unlock()
+	if st := state(timer); st.ScheduledKnown || st.Scheduled {
+		t.Fatalf("after the restart: known %v, scheduled %v", st.ScheduledKnown, st.Scheduled)
+	}
+	own := r.svc.Sandboxes
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: readBack{API: r.sb.api, log: []event.Event{scheduleEvent(t, 9, 2)}}}
+	r.svc.RecoverScheduled(ctx, timer)
+	waittest.For(t, "the timers read back", func() bool { return state(timer).ScheduledKnown })
+	if st := state(timer); !st.Scheduled {
+		t.Errorf("read back: %+v, want a timer pending", st)
+	}
+	// A sandbox that does not run has no host: known at once, with no read.
+	r.svc.Sandboxes, r.sb.warmErr = own, sandboxes.ErrNotWarm
+	r.svc.RecoverScheduled(ctx, stopped)
+	if st := state(stopped); !st.ScheduledKnown || st.Scheduled {
+		t.Errorf("stopped sandbox: %+v", st)
+	}
+	// An archived session's run is over whatever its agent scheduled.
+	r.svc.mu.Lock()
+	r.svc.scheduled = nil
+	r.svc.mu.Unlock()
+	if err := r.svc.Store.Archive(ctx, timer, false); err != nil {
+		t.Fatal(err)
+	}
+	if st := state(timer); !st.Archived || !st.ScheduledKnown {
+		t.Errorf("archived: %+v", st)
+	}
+}
+
 // RunState is the row as mirrored, and MarkAllSeen clears unseen up to the log's end.
 func TestRunStateAndMarkAllSeen(t *testing.T) {
 	r := newRig(t)

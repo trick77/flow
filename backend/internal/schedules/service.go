@@ -55,6 +55,8 @@ type Sessions interface {
 	CreateForSchedule(ctx context.Context, in sessions.ScheduleStart) (string, error)
 	// RunState reads a session; sessions.ErrNotFound for none.
 	RunState(ctx context.Context, id string) (sessions.RunState, error)
+	// RecoverScheduled has the agent's timers of a session read whose RunState does not know them (ScheduledKnown).
+	RecoverScheduled(ctx context.Context, id string)
 	MarkAllSeen(ctx context.Context, id string) error
 	// ArchiveUnlessLoss archives a session unless work would be lost (work_would_be_lost with its check).
 	ArchiveUnlessLoss(ctx context.Context, id string) error

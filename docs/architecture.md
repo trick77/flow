@@ -1708,7 +1708,10 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
   still to come (each starts another turn, in which the agent may still report: a session that starts others ends
   its turn to wait for them, and ended there its `nothing` would archive it from under them). A report is still to
   come while it is not sent, and while it was sent after the session's status last changed: its turn moves that
-  status, and until the follower has mirrored the turn's start the rows show the session as done as before. An
+  status, and until the follower has mirrored the turn's start the rows show the session as done as before. The
+  agent's timers are known only in memory: after a restart of Flow a session's count as pending until they were read
+  back from its log (`RunState.ScheduledKnown`; the reconcile asks for the read, `RecoverScheduled`), so the first
+  pass does not end a `done` session that a timer will wake. An
   archived session is over whatever its status; a session whose row is gone is
   `failed` (`session_gone`). The reconcile also wants the `done` 5 s old: the host writes `done` between two queued
   messages too. That is deliberately above the 3 s the session note waits for the same reason, so the note comes
