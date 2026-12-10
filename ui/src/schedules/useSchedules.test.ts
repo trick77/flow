@@ -64,6 +64,24 @@ describe("applyScheduleAnswer", () => {
     expect(applyScheduleAnswer(list, updated(stale))).toBe(list);
   });
 
+  // Flow turned the schedule off after the owner's edit was read: the
+  // server's disable carries a later updatedAt than the edit's answer.
+  it("does not switch a schedule back on that Flow turned off meanwhile", () => {
+    const disabled = schedule({
+      enabled: false,
+      disabledReason: "failures",
+      nextRunAt: undefined,
+      updatedAt: "2026-11-26T10:00:05.001Z",
+    });
+    const answer = schedule({
+      name: "Renamed",
+      enabled: true,
+      updatedAt: "2026-11-26T10:00:05Z",
+    });
+    const list = [disabled];
+    expect(applyScheduleAnswer(list, updated(answer))).toBe(list);
+  });
+
   it("adds an unknown schedule and removes one", () => {
     const made = schedule({ id: "new" });
     expect(applyScheduleAnswer([known], updated(made))).toEqual([known, made]);

@@ -26,9 +26,10 @@ export function applyScheduleEvent(list: Schedule[], e: AppEvent): Schedule[] {
 // applyScheduleAnswer changes the list by the answer of the owner's own
 // request (a schedule as answered, or a removal). An answer is no event: one
 // that comes back after the stream has shown a newer state must not set it
-// back. So an older answer is dropped, and what the runs change (running,
-// lastRun, unacknowledged, nextRunAt of a known schedule) stays the
-// stream's.
+// back. So an older answer is dropped (the server moves updatedAt with
+// everything it changes of the schedule itself: a disable, a claimed slot's
+// nextRunAt), and what the runs change (running, lastRun, unacknowledged)
+// stays the stream's.
 export function applyScheduleAnswer(list: Schedule[], e: AppEvent): Schedule[] {
   const answer = e.schedule;
   if (e.kind !== "schedule.updated" || !answer) {

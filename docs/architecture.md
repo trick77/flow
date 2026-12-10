@@ -1763,7 +1763,12 @@ enabled. "Run now"
 claims every free project as a manual run, also of a disabled schedule, leaves `next_run_at` alone and answers
 `schedule_busy` when no project is free. Every change the page shows is published as `schedule.updated` with the
 schedule as the API answers it (`schedule.removed` for a delete); read and publish are one step under a lock, so a
-stale state never lands after a newer one or after the removal.
+stale state never lands after a newer one or after the removal. The answer to the owner's own request is no event
+and may come back after the stream showed a later state: the page drops one whose `updatedAt` is older than what it
+shows. So what Flow itself changes of the row that the API shows (a disable, a claimed slot's `next_run_at`) moves
+`updated_at` too, to its own time and at least a millisecond past the row's: an edit read just before may have
+taken its time later. What the runs change (`running`, `lastRun`, `unacknowledged`) is in no column: there the
+page keeps the stream's.
 
 Restart: the sessions live in flowd and run on while Flow is down; nothing of a run is in Flow's memory. The first
 pass reconciles what ended meanwhile and claims at most one run per schedule. A create cut off by the shutdown
