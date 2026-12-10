@@ -132,7 +132,7 @@ func TestPreview(t *testing.T) {
 		t.Errorf("%d gate calls, the save asked again", calls)
 	}
 	r.svc.Zone = func(context.Context) (string, error) { return "Mars/Olympus", nil }
-	if _, err := r.svc.Preview(t.Context(), "once a day"); !errors.Is(err, cron.ErrZone) {
+	if _, err := r.svc.Preview(t.Context(), "once a day"); !errors.Is(err, ErrZone) {
 		t.Errorf("unknown zone: %v", err)
 	}
 }

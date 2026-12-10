@@ -1749,7 +1749,12 @@ helper model reads it into a five-field cron template, never into a time: a fiel
 it narrows `a~b`, and the server draws those once (`toolkit/cron`; a bare `~` within minute 0-59, hour 0-23, day
 1-28, month 1-12, weekday 0-6), so schedules written the same way do not all start at 07:00. Stored: the text, the
 template, the drawn cron and the time zone, which is the owner profile's when the interval was read and changes only
-with the interval (a profile zone changed later moves no existing schedule). Refused: text that names no recurring
+with the interval (a profile zone changed later moves no existing schedule). The zone is loaded by its name as the
+profile stores it, so every name the profile takes runs a schedule, the ones without an area too (`CET`, `GMT`,
+`Japan`; not through `toolkit/cron`'s loader, which takes `Area/City` only); an empty one is UTC. A name that loads
+no zone, and `Local`, `localtime` and `posixrules` (the server's clock, never the owner's), is `invalid_request`
+with the field `timeZone`: the dialog says under When that the profile's zone cannot be used, and the owner changes
+it in Settings. Refused: text that names no recurring
 time or a reading that is no template (`schedule_not_understood`), runs closer together than 1 h
 (`schedule_too_often`), a cron with no run left (`schedule_never_runs`). `POST /api/schedules/parse` previews
 (summary, zone, next three runs) and saves nothing; each call may draw another slot. A save hands the preview's

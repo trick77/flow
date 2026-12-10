@@ -188,7 +188,7 @@ func (s *Service) zone(ctx context.Context) (string, error) {
 }
 
 // Preview reads interval text and draws a slot on the owner's wall clock, saving nothing. Its errors: ErrNoGate,
-// ErrNotUnderstood, cron.ErrTooOften, cron.ErrNeverRuns, cron.ErrZone, and the gate's own, wrapped.
+// ErrNotUnderstood, cron.ErrTooOften, cron.ErrNeverRuns, ErrZone, and the gate's own, wrapped.
 func (s *Service) Preview(ctx context.Context, interval string) (Preview, error) {
 	if s.Gate == nil {
 		return Preview{}, ErrNoGate
@@ -232,7 +232,7 @@ func (s *Service) readSlot(ctx context.Context, interval, template, cronExpr str
 	if cronExpr == "" {
 		return slot{}, apitypes.Invalid("cron")
 	}
-	loc, err := cron.LoadLocation(zone)
+	loc, err := LoadZone(zone)
 	if err != nil {
 		return slot{}, err
 	}
@@ -254,7 +254,7 @@ func next(sch Schedule, now time.Time) *time.Time {
 	if err != nil {
 		return nil
 	}
-	loc, err := cron.LoadLocation(sch.TimeZone)
+	loc, err := LoadZone(sch.TimeZone)
 	if err != nil {
 		return nil
 	}

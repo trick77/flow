@@ -31,6 +31,30 @@ var ErrGate = errors.New("schedules: the gate could not be asked")
 // it.
 var ErrSlot = errors.New("schedules: the cron is no draw of the template")
 
+// ErrZone is a time zone name that loads no zone, or names the server's own.
+var ErrZone = errors.New("schedules: the time zone cannot be used")
+
+// LoadZone loads the zone a schedule runs on by its name, as the profile stores the owner's: any name of the time
+// zone database, the ones without an area too ("CET", "GMT", "Japan"), which the profile accepts like any other;
+// "" is UTC. ErrZone for a name that loads none, and for the ones that would name the server's clock instead of the
+// owner's: "Local", and the files a host's zoneinfo holds beside the zones ("localtime", "posixrules"), which load
+// on the host and not in the image.
+func LoadZone(name string) (*time.Location, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return time.UTC, nil
+	}
+	switch strings.ToLower(name) {
+	case "local", "localtime", "posixrules":
+		return nil, fmt.Errorf("%w: %q", ErrZone, name)
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil || loc == time.Local {
+		return nil, fmt.Errorf("%w: %q", ErrZone, name)
+	}
+	return loc, nil
+}
+
 // Gate reads interval text as a cron template whose free fields are "~" or "a~b" (helper.Service.ParseSchedule). ok
 // false: the text names no recurring time; err: the gate could not be asked.
 type Gate func(ctx context.Context, text string) (template string, ok bool, err error)
@@ -51,14 +75,14 @@ type Preview struct {
 
 // Interpret reads interval text through gate and draws a slot on the wall clock of zone (an IANA name; "" is UTC).
 // Its errors: ErrNotUnderstood (no text, too much of it, the gate's no, or a reading that is no template),
-// cron.ErrZone, cron.ErrTooOften (runs closer together than MinGap), cron.ErrNeverRuns, and the gate's own, wrapped.
+// ErrZone, cron.ErrTooOften (runs closer together than MinGap), cron.ErrNeverRuns, and the gate's own, wrapped.
 // A nil rng draws from a fresh one.
 func Interpret(ctx context.Context, interval, zone string, gate Gate, now time.Time, rng *rand.Rand) (Preview, error) {
 	interval = strings.TrimSpace(interval)
 	if interval == "" || len([]rune(interval)) > MaxIntervalLength {
 		return Preview{}, ErrNotUnderstood
 	}
-	loc, err := cron.LoadLocation(zone)
+	loc, err := LoadZone(zone)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -97,9 +121,9 @@ var drawn = [5]struct{ min, max int }{{0, 59}, {0, 23}, {1, 28}, {1, 12}, {0, 6}
 // CheckDrawn verifies a template and a cron a client hands back from a preview, so the saved slot is the one the
 // owner saw without the client being trusted with it: the template is one, the cron parses and is a draw of it
 // (ErrSlot otherwise), it runs (cron.ErrNeverRuns) and keeps MinGap (cron.ErrTooOften) on the wall clock of zone
-// (cron.ErrZone). The spec is the cron's.
+// (ErrZone). The spec is the cron's.
 func CheckDrawn(template, cronExpr, zone string, now time.Time) (cron.Spec, error) {
-	loc, err := cron.LoadLocation(zone)
+	loc, err := LoadZone(zone)
 	if err != nil {
 		return cron.Spec{}, err
 	}
