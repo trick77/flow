@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -512,15 +513,29 @@ func TestSteerStopTakeBackFails(t *testing.T) {
 		}
 		return 0
 	}
+	// The wait's take-back (the second) is held at the server until the steer was seen still held.
+	var calls atomic.Int32
+	arrived, release := make(chan struct{}), make(chan struct{})
+	f.beforeCancel = func() {
+		if calls.Add(1) == 2 {
+			close(arrived)
+			<-release
+		}
+	}
 	h := newSteerHarness(t, f, 20*time.Millisecond)
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(free) // before the adapter stops and the server closes
 	h.live()
 	h.steered("m2")
 	h.command("i1", event.CmdTurnInterrupt, event.TurnInterrupt{})
 	waitFor(t, "the stop", func() bool { return f.interruptCount() >= 2 })
 	h.end("session.execution.interrupted")
+	waittest.Done(t, "the wait's take-back", arrived)
 	if got := words(t, h.drafts()); !slices.Equal(got, []word{endedOff}) {
 		t.Errorf("drafts %+v: want the steer still held", got)
 	}
+	free()
 	h.waitKind(event.KindMessageQueued, 1)
 	wantWords(t, h.drafts(), endedOff, backM2)
 }

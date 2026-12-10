@@ -246,6 +246,7 @@ type fakeServe struct {
 	cancelStatus       int
 	cancelStatusFor    func(n int) int
 	cancelCalls        int
+	beforeCancel       func() // at each inbox DELETE before anything is recorded, outside the lock: may block
 	interruptStatusFor func(n int) int
 	interruptReplyFor  func(n int) bool
 	// permissionsStatus, agentStatus and modelStatus refuse the rules PATCH and the two setting POSTs; the counts
@@ -1195,6 +1196,9 @@ func (f *fakeServe) jobCancelIDs() []string {
 // cancel answers the inbox DELETE: the queued prompt is dropped, or already gone.
 func (f *fakeServe) cancel(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+	if f.beforeCancel != nil {
+		f.beforeCancel()
+	}
 	f.mu.Lock()
 	f.order = append(f.order, "cancel")
 	status := f.cancelStatus
