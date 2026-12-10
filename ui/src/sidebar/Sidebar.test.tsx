@@ -9,6 +9,7 @@ import {
 import { useState } from "react";
 
 import type { Project, SessionSummary } from "../api/types.gen";
+import { schedule } from "../test/schedules";
 import { resources } from "../i18n/resources";
 import { AccountContext } from "../shell/AuthGate";
 import { RECAP_CARD_DELAY } from "./RecapCard";
@@ -1718,7 +1719,7 @@ describe("Sidebar", () => {
     const { props, rerender } = renderSidebar({ onOpenArchived });
     const list = screen.getByRole("navigation", { name: en.listLabel });
     const entry = within(list).getByRole("button", { name: en.archived });
-    expect(entry).toHaveClass("nav-row", "arch");
+    expect(entry).toHaveClass("nav-row", "foot");
     expect(list.lastElementChild).toBe(entry);
     fireEvent.click(entry);
     expect(onOpenArchived).toHaveBeenCalledTimes(1);
@@ -1743,6 +1744,119 @@ describe("Sidebar", () => {
     cleanup();
     renderSidebar();
     expect(screen.queryByRole("button", { name: en.archived })).toBeNull();
+  });
+
+  it("has Schedules right above Archived, not in the rail, marking the page shown", () => {
+    const onOpenSchedules = vi.fn();
+    const { props, rerender } = renderSidebar({
+      onOpenSchedules,
+      onOpenArchived: vi.fn(),
+    });
+    const wrap = (over: Partial<Parameters<typeof Sidebar>[0]>) => (
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <Sidebar {...props} {...over} />
+      </AccountContext.Provider>
+    );
+    const list = screen.getByRole("navigation", { name: en.listLabel });
+    const entry = within(list).getByRole("button", { name: en.schedules });
+    expect(entry).toHaveClass("nav-row", "foot");
+    expect(entry.nextElementSibling).toBe(
+      within(list).getByRole("button", { name: en.archived }),
+    );
+    expect(list.lastElementChild).toBe(entry.nextElementSibling);
+    // Nothing to look at: no number.
+    expect(entry.querySelector(".nav-count")).toBeNull();
+    expect(entry).not.toHaveAttribute("aria-current");
+    fireEvent.click(entry);
+    expect(onOpenSchedules).toHaveBeenCalledTimes(1);
+    // Called bare: the handler's argument is a schedule's id.
+    expect(onOpenSchedules).toHaveBeenCalledWith();
+    expect(props.onCloseDrawer).not.toHaveBeenCalled();
+
+    rerender(wrap({ schedulesOpen: true }));
+    expect(screen.getByRole("button", { name: en.schedules })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    // The drawer closes on it, like the other entries.
+    rerender(wrap({ narrow: true, drawerOpen: true }));
+    fireEvent.click(screen.getByRole("button", { name: en.schedules }));
+    expect(onOpenSchedules).toHaveBeenCalledTimes(2);
+    expect(props.onCloseDrawer).toHaveBeenCalledTimes(1);
+    // The rail has none.
+    rerender(wrap({ rail: true }));
+    expect(screen.queryByRole("button", { name: en.schedules })).toBeNull();
+    // Without the handler there is no entry.
+    cleanup();
+    renderSidebar();
+    expect(screen.queryByRole("button", { name: en.schedules })).toBeNull();
+  });
+
+  it("counts on Schedules the unseen sessions of known schedules and their unseen failures", () => {
+    const known = (id: string, unacknowledged = 0) =>
+      schedule({ id, unacknowledged });
+    const done = (
+      id: string,
+      title: string,
+      unseen: boolean,
+      scheduleId?: string,
+    ) => s({ id, title, status: "done", unseen, scheduleId });
+    const mine = [
+      done("u1", "Unseen run", true, "a"),
+      done("u2", "Seen run", false, "a"),
+      // Its schedule was deleted since.
+      done("u3", "Other unseen", true, "gone"),
+      done("u4", "Plain unseen", true),
+    ];
+    const { props, rerender } = renderSidebar({
+      sessions: mine,
+      schedules: [known("a"), known("b")],
+      onOpenSchedules: vi.fn(),
+    });
+    const wrap = (over: Partial<Parameters<typeof Sidebar>[0]>) => (
+      <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
+        <Sidebar {...props} {...over} />
+      </AccountContext.Provider>
+    );
+    const entry = () =>
+      screen.getByRole("button", { name: new RegExp(`^${en.schedules}`) });
+    const count = () => entry().querySelector(".nav-count [aria-hidden]");
+    expect(count()).toHaveTextContent(/^1$/);
+    expect(entry()).toHaveAccessibleName(
+      `${en.schedules} 1 schedule run to look at`,
+    );
+
+    // The mark of a known schedule's session, with its name for a reader.
+    const mark = (title: RegExp) =>
+      within(screen.getByRole("button", { name: title })).queryByRole("img", {
+        name: en.fromSchedule,
+      });
+    expect(mark(/Unseen run/)).toHaveClass("s-sched");
+    expect(mark(/Unseen run/)).toHaveAttribute("title", en.fromSchedule);
+    expect(mark(/Seen run/)).toBeInTheDocument();
+    expect(mark(/Other unseen/)).toBeNull();
+    expect(mark(/Plain unseen/)).toBeNull();
+
+    // Failed runs that left no session count too, of every schedule.
+    rerender(wrap({ schedules: [known("a", 2), known("b", 1)] }));
+    expect(count()).toHaveTextContent(/^4$/);
+    expect(entry()).toHaveAccessibleName(
+      `${en.schedules} 4 schedule runs to look at`,
+    );
+    // The session is opened: one less.
+    rerender(
+      wrap({
+        schedules: [known("a", 2), known("b", 1)],
+        sessions: mine.map((x) =>
+          x.id === "u1" ? { ...x, unseen: false } : x,
+        ),
+      }),
+    );
+    expect(count()).toHaveTextContent(/^3$/);
+    // The schedule is deleted: its sessions lose mark and count.
+    rerender(wrap({ schedules: [known("b")] }));
+    expect(entry().querySelector(".nav-count")).toBeNull();
+    expect(mark(/Unseen run/)).toBeNull();
   });
 
   it("has Projects first in the account menu and in the rail, marking the page shown", () => {

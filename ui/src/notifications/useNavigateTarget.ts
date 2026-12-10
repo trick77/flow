@@ -35,7 +35,8 @@ interface Latest {
   // reads counts the list loads applied so far (useSessions).
   reads: number;
   onSession: (id: string) => void;
-  onView: (view: Exclude<View, "session">) => void;
+  // scheduleId: the schedule whose own page the schedules view shows.
+  onView: (view: Exclude<View, "session">, scheduleId?: string) => void;
   // onNone: Back or Forward led to an address that names nothing.
   onNone: () => void;
   reload: () => void | Promise<unknown>;
@@ -74,7 +75,8 @@ function attempt(
   const t = p.target;
   if (t.view !== "session") {
     settle(slot);
-    now.onView(t.view);
+    if (t.view === "schedules" && t.id !== undefined) now.onView(t.view, t.id);
+    else now.onView(t.view);
     return;
   }
   if (now.sessionIds.includes(t.id)) {

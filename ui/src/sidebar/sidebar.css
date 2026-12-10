@@ -74,14 +74,33 @@
   background: var(--color-raised);
   color: var(--color-ink);
 }
-/* "Archived sessions" at the end of the list (mock: .nav-row.arch). */
-.nav-row.arch {
+/* "Schedules" and "Archived sessions" at the end of the list (mock:
+   .nav-row.foot), the first set off from the sessions. */
+.nav-row.foot {
   margin-top: 16px;
   color: var(--color-muted-2);
   font-size: 0.8125rem;
 }
-.nav-row.arch:hover {
+.nav-row.foot + .nav-row.foot {
+  margin-top: 0;
+}
+.nav-row.foot:hover,
+.nav-row.foot[aria-current="page"] {
   color: var(--color-ink);
+}
+/* How many schedule runs want a look (mock: .count). */
+.nav-count {
+  min-width: 18px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--color-unread) 16%, transparent);
+  color: var(--color-unread-ink);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
 }
 /* The gold dot marks what wants the owner: warnings and errors not seen yet
    (the account menu's Log item, the rail's Log icon) and an outdated sandbox

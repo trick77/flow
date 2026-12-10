@@ -1,0 +1,292 @@
+import { Fragment, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import type {
+  Project,
+  Schedule,
+  ScheduleRun,
+  ScheduleRunTarget,
+  SessionSummary,
+} from "../api/types.gen";
+import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
+import { ProjectBadge } from "../shell/ProjectBadge";
+import { sectionOf } from "../sidebar/group";
+
+// How many of a schedule's projects a row names before "+n".
+export const BADGES = 3;
+
+// The middot between the parts of a line, an en space on each side: plain
+// spaces read cramped.
+const ENSP = String.fromCharCode(0x2002);
+export function useSeparator(): string {
+  const { t } = useTranslation("schedules");
+  return `${ENSP}${t("separator")}${ENSP}`;
+}
+
+// Joined puts the separator between the parts that are there.
+export function Joined({ parts }: { parts: readonly ReactNode[] }) {
+  const sep = useSeparator();
+  const shown = parts.filter((p) => p !== null && p !== false && p !== "");
+  return (
+    <>
+      {shown.map((p, i) => (
+        <Fragment key={i}>
+          {i > 0 && sep}
+          {p}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+// ProjectBadges are a schedule's projects in its order: the first three with
+// badge and name, then how many more.
+export function ProjectBadges({
+  ids,
+  projects,
+  className,
+}: {
+  ids: readonly string[];
+  projects: readonly Project[];
+  className: string;
+}) {
+  const { t } = useTranslation("schedules");
+  const byId = new Map(projects.map((p) => [p.id, p]));
+  const known = ids.flatMap((id) => byId.get(id) ?? []);
+  const more = known.length - BADGES;
+  return (
+    <span className={className}>
+      {known.length === 0 && <span>{t("noProjects")}</span>}
+      {known.slice(0, BADGES).map((p) => (
+        <span key={p.id} className="sch-p">
+          <ProjectBadge project={p} />
+          <span>{p.name}</span>
+        </span>
+      ))}
+      {more > 0 && (
+        <span
+          className="sch-plus"
+          title={known
+            .slice(BADGES)
+            .map((p) => p.name)
+            .join(t("listSeparator"))}
+        >
+          <span aria-hidden="true">
+            {t("moreProjects", { n: formatNumber(more) })}
+          </span>
+          <span className="sr">
+            {t("moreProjectsLabel", { count: more, n: formatNumber(more) })}
+          </span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+// Toggle is the switch that pauses and resumes a schedule.
+export function Toggle({
+  on,
+  label,
+  disabled,
+  onChange,
+}: {
+  on: boolean;
+  label: string;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      className="sch-tog"
+      aria-checked={on}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+    />
+  );
+}
+
+// TargetState is a target's status, or needs: its session waits for the
+// owner.
+export type TargetState = ScheduleRunTarget["status"] | "needs";
+
+// LiveSession finds a session in the app's live list.
+export type LiveSession = (id: string) => SessionSummary | undefined;
+
+// targetState follows the live session list where it holds the target's
+// session: a target's waiting flag changes without a schedule.updated.
+export function targetState(
+  tg: ScheduleRunTarget,
+  live: LiveSession,
+): TargetState {
+  if (tg.status !== "running") return tg.status;
+  const s = tg.sessionId ? live(tg.sessionId) : undefined;
+  const waits = s ? sectionOf(s) === "needs" : tg.waiting;
+  return waits ? "needs" : "running";
+}
+
+export type PillTone = "changed" | "failed" | "running" | "needs" | "plain";
+
+const toneClass: Record<PillTone, string> = {
+  changed: "pill-sun",
+  failed: "pill-err",
+  running: "pill-cold",
+  needs: "sch-pill-needs",
+  plain: "pill-mute",
+};
+
+// Pill is a run's or a target's state in a word.
+export function Pill({
+  tone,
+  dot = false,
+  children,
+}: {
+  tone: PillTone;
+  dot?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <span className={`label-pill sch-pill ${toneClass[tone]}`}>
+      {dot && <span className="sch-dot" aria-hidden="true" />}
+      {children}
+    </span>
+  );
+}
+
+const statusKeys = {
+  pending: "statusPending",
+  running: "statusRunning",
+  needs: "statusNeeds",
+  changed: "statusChanged",
+  nothing: "statusNothing",
+  unreported: "statusUnreported",
+  failed: "statusFailed",
+} as const satisfies Record<TargetState, string>;
+
+const stateTone: Record<TargetState, PillTone> = {
+  pending: "running",
+  running: "running",
+  needs: "needs",
+  changed: "changed",
+  nothing: "plain",
+  // Left under Unseen like a changed one.
+  unreported: "changed",
+  failed: "failed",
+};
+
+// TargetPill is one target's state.
+export function TargetPill({ state }: { state: TargetState }) {
+  const { t } = useTranslation("schedules");
+  return (
+    <Pill tone={stateTone[state]} dot={state === "changed"}>
+      {t(statusKeys[state])}
+    </Pill>
+  );
+}
+
+// countStates counts a run's targets by state.
+export function countStates(
+  run: ScheduleRun,
+  live: LiveSession,
+): Record<TargetState, number> {
+  const n: Record<TargetState, number> = {
+    pending: 0,
+    running: 0,
+    needs: 0,
+    changed: 0,
+    nothing: 0,
+    unreported: 0,
+    failed: 0,
+  };
+  for (const tg of run.targets) n[targetState(tg, live)] += 1;
+  return n;
+}
+
+// RunPill is a whole run in a pill: "Needs you" or "Running" while a target
+// is open; then one project's state, or of several the counts of those that
+// did not end with nothing to do.
+export function RunPill({
+  run,
+  live,
+}: {
+  run: ScheduleRun;
+  live: LiveSession;
+}) {
+  const { t } = useTranslation("schedules");
+  if (run.targets.length === 0) return null;
+  const n = countStates(run, live);
+  if (n.needs > 0) return <TargetPill state="needs" />;
+  if (n.running + n.pending > 0) return <TargetPill state="running" />;
+  if (run.targets.length === 1) {
+    return <TargetPill state={targetState(run.targets[0], live)} />;
+  }
+  const parts = [
+    n.changed > 0 && t("countChanged", { n: formatNumber(n.changed) }),
+    n.failed > 0 && t("countFailed", { n: formatNumber(n.failed) }),
+    n.unreported > 0 && t("countUnreported", { n: formatNumber(n.unreported) }),
+  ];
+  if (!parts.some(Boolean)) return <TargetPill state="nothing" />;
+  const tone: PillTone =
+    n.changed > 0 ? "changed" : n.failed > 0 ? "failed" : "changed";
+  return (
+    <Pill tone={tone} dot={n.changed > 0}>
+      <Joined parts={parts} />
+    </Pill>
+  );
+}
+
+const sameDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate();
+
+// useWhen words a schedule's times: a past one "Today, 06:12" or the date,
+// the next run "next tomorrow, 06:12".
+export function useWhen() {
+  const { t } = useTranslation("schedules");
+  const past = (iso: string) => {
+    const at = new Date(iso);
+    return sameDay(at, new Date())
+      ? t("today", { time: formatTime(at) })
+      : formatDateTime(at);
+  };
+  const next = (iso: string) => {
+    const at = new Date(iso);
+    const now = new Date();
+    if (sameDay(at, now)) return t("nextToday", { time: formatTime(at) });
+    const tomorrow = new Date(now);
+    tomorrow.setDate(now.getDate() + 1);
+    return sameDay(at, tomorrow)
+      ? t("nextTomorrow", { time: formatTime(at) })
+      : t("nextAt", { at: formatDateTime(at) });
+  };
+  return { past, next };
+}
+
+// knownSchedule is the schedule a session's scheduleId names, while the
+// list holds it: a session keeps the id of a deleted schedule until it is
+// read again.
+export function knownSchedule(
+  schedules: readonly Schedule[],
+  s: Pick<SessionSummary, "scheduleId">,
+): Schedule | undefined {
+  return s.scheduleId === undefined
+    ? undefined
+    : schedules.find((x) => x.id === s.scheduleId);
+}
+
+// scheduleAttention is the number on the sidebar's Schedules row: the live
+// sessions a known schedule started that are unseen, and the failed runs
+// that left no session to look at.
+export function scheduleAttention(
+  schedules: readonly Schedule[],
+  sessions: readonly SessionSummary[],
+): number {
+  const unseen = sessions.filter(
+    (s) => s.unseen && knownSchedule(schedules, s) !== undefined,
+  ).length;
+  return schedules.reduce((n, x) => n + x.unacknowledged, unseen);
+}

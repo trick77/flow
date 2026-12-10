@@ -1,0 +1,601 @@
+/* The schedules pages: the list of schedules, a schedule's own page with
+   its runs, and the dialog that makes or edits one (mock: .sch, .run,
+   .picker, .preview). Page frame, buttons, fields and pills are the pages'. */
+.sch-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-card);
+}
+/* One schedule. Its button's area is the whole row; the switch and the menu
+   lie above it. */
+.sch-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  column-gap: 14px;
+  align-items: center;
+  padding: 12px 14px;
+}
+.sch-row + .sch-row {
+  border-top: 1px solid var(--color-border);
+}
+.sch-row:first-child .sch-main::after {
+  border-radius: 11px 11px 0 0;
+}
+.sch-row:last-child .sch-main::after {
+  border-radius: 0 0 11px 11px;
+}
+.sch-row:only-child .sch-main::after {
+  border-radius: 11px;
+}
+.sch-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+.sch-main::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.sch-main:hover::after {
+  background: rgba(255, 255, 255, 0.015);
+}
+.sch-main:focus-visible {
+  outline: none;
+}
+.sch-main:focus-visible::after {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: -2px;
+}
+.sch-proj {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.sch-p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.sch-p span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sch-plus {
+  flex: 0 0 auto;
+  margin-left: -4px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--color-active);
+  color: var(--color-ink-dim);
+  font-size: 0.6875rem;
+}
+.sch-name {
+  overflow: hidden;
+  color: var(--color-ink);
+  font-size: 0.9375rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sch-when {
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+.sch-when b,
+.page-lead b {
+  color: var(--color-ink-dim);
+  font-weight: 400;
+}
+.sch-row.off .sch-name,
+.sch-row.off .sch-when b {
+  color: var(--color-muted);
+}
+/* Why Flow switched it off. */
+.sch-note {
+  display: block;
+  color: var(--color-danger);
+  font-size: 0.75rem;
+}
+.sch-last {
+  display: flex;
+}
+.sch-pill {
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.sch-pill-needs {
+  background: color-mix(in srgb, var(--color-accent-strong) 14%, transparent);
+  color: var(--color-accent-strong);
+}
+.sch-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-unread);
+}
+/* The switch that pauses a schedule. */
+.sch-tog {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--color-track);
+  transition: background-color 0.15s;
+}
+.sch-tog::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--color-ink-dim);
+  transition: left 0.15s;
+}
+.sch-tog[aria-checked="true"] {
+  background: var(--color-success);
+}
+.sch-tog[aria-checked="true"]::after {
+  left: 17px;
+  background: var(--color-ink);
+}
+.sch-tog:focus-visible {
+  border-radius: 10px;
+}
+.sch-tog:disabled {
+  opacity: 0.6;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sch-tog,
+  .sch-tog::after {
+    transition: none;
+  }
+}
+.sch-more {
+  position: relative;
+  z-index: 1;
+}
+.sch-more:has(.pop) {
+  z-index: 2;
+}
+.pop.down.sch-pop {
+  left: auto;
+  right: 0;
+  width: 190px;
+  transform-origin: top right;
+}
+.sch-pop .opt {
+  align-items: center;
+}
+.sch-pop .opt svg.i {
+  width: 15px;
+  height: 15px;
+  color: var(--color-muted);
+}
+svg.i.sch-chev {
+  width: 15px;
+  height: 15px;
+  color: var(--color-faint);
+}
+.confirm.sch-confirm {
+  position: relative;
+  z-index: 1;
+  grid-column: 1 / -1;
+}
+
+/* A schedule's own page. */
+.sch-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+.sch-back:hover {
+  color: var(--color-ink);
+}
+.sch-back svg.i {
+  width: 14px;
+  height: 14px;
+}
+.page-head {
+  min-width: 0;
+}
+.page-head .sch-proj {
+  margin-bottom: 4px;
+}
+.sch-acts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sch-runs {
+  padding: 4px 14px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-card);
+}
+.sch-runs-h {
+  padding: 6px 0 8px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.sch-runs .page-note,
+.sch-runs .page-error {
+  margin: 4px 0 8px;
+}
+.sch-rungroup {
+  padding: 3px 0;
+  border-top: 1px solid var(--color-border);
+}
+.sch-run {
+  display: grid;
+  grid-template-columns: 132px 150px minmax(0, 1fr) 62px 62px 96px;
+  column-gap: 12px;
+  align-items: center;
+  padding: 4px 0;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+.sch-run.slot {
+  font-weight: 500;
+}
+.sch-run.sub {
+  grid-template-columns: 118px 150px minmax(0, 1fr) 62px 62px 96px;
+  padding: 3px 0 3px 14px;
+}
+.sch-run .at,
+.sch-run .num {
+  color: var(--color-muted-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sch-run .at {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.sch-run.sub .at {
+  color: var(--color-ink-dim);
+}
+.sch-run.sub.quietrow .at {
+  color: var(--color-muted-2);
+}
+.sch-run .at .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sch-manual {
+  padding: 0 5px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 5px;
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  font-weight: 400;
+}
+.sch-run .pl {
+  display: flex;
+  min-width: 0;
+}
+.sch-run .num {
+  text-align: right;
+}
+.sch-run .sum {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sch-run .sum.quiet {
+  color: var(--color-muted-2);
+  font-weight: 400;
+}
+.sch-run .lnk {
+  font-size: 0.75rem;
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+.sch-open {
+  color: var(--color-ink-dim);
+}
+.sch-open:hover {
+  color: var(--color-ink);
+  text-decoration: underline;
+}
+.sch-run .gone {
+  color: var(--color-faint);
+}
+
+/* The dialog. */
+.sch-dlg-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(var(--blur-scrim));
+  backdrop-filter: blur(var(--blur-scrim));
+}
+.sch-dlg {
+  width: 560px;
+  max-width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 20px 22px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 14px;
+  background: var(--color-popover);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  outline: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sch-dlg-scrim {
+    animation: scrim-in var(--dur-fast) var(--ease-settle);
+  }
+  .sch-dlg {
+    animation: dialog-in var(--dur-fast) var(--ease-settle);
+  }
+}
+.sch-dlg-title {
+  margin: 0 0 14px;
+  color: var(--color-ink-bright);
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  font-weight: 400;
+}
+.sch-dlg .field {
+  margin-bottom: 12px;
+}
+.sch-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sch-count {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.sch-link {
+  flex: 0 0 auto;
+  color: var(--color-ink-dim);
+  font-size: 0.75rem;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+.sch-link:not(:disabled):hover {
+  color: var(--color-ink);
+}
+.sch-link:disabled {
+  opacity: 0.5;
+}
+.sch-picker {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg);
+}
+.sch-picker:focus-within {
+  border-color: var(--color-border-strong);
+}
+.sch-picker-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-muted);
+}
+.sch-picker-top svg.i {
+  width: 14px;
+  height: 14px;
+}
+.sch-picker-top input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--color-ink-bright);
+  font-size: 0.8125rem;
+}
+.sch-picker-top input::placeholder {
+  color: var(--color-faint);
+}
+.sch-picker-list {
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.sch-picker-empty {
+  margin: 0;
+  padding: 6px;
+  color: var(--color-muted-2);
+  font-size: 0.8125rem;
+}
+/* One project: the pages' checkbox (.check, .box), its badge, its name and
+   its repositories at the right. */
+.field label.sch-opt {
+  display: grid;
+  grid-template-columns: 15px 16px minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.field label.sch-opt:hover {
+  background: var(--color-raised);
+}
+.sch-opt:has(input:checked) {
+  color: var(--color-ink);
+}
+.sch-opt .box {
+  margin-top: 0;
+}
+.sch-opt .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sch-opt .repo {
+  overflow: hidden;
+  color: var(--color-muted-2);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sch-picker-sum {
+  overflow: hidden;
+  padding: 6px 10px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sch-catalog {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+.sch-three {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  column-gap: 12px;
+}
+/* A picker as a field: the pages' input, its value and the chevron. */
+button.input.sch-sel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+.sch-sel[aria-expanded="true"] {
+  border-color: var(--color-accent-strong);
+}
+.sch-sel svg.i {
+  width: 14px;
+  height: 14px;
+  color: var(--color-muted);
+}
+.sch-sel-t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sch-dlg .pick-wrap .pop {
+  width: max(100%, 260px);
+}
+.sch-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sch-preview {
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--color-success) 25%, transparent);
+  border-radius: 8px;
+  background: var(--color-success-tint);
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+.sch-preview .sch-link {
+  float: right;
+  margin-left: 10px;
+  color: var(--color-muted);
+}
+.sch-preview .next {
+  margin-top: 3px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.sch-dlg-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+/* .btn's hover is the page's raised tone; the dialog is lighter. */
+.sch-dlg .btn:not(.primary):not(:disabled):hover {
+  background: var(--color-active);
+}
+
+/* Narrow: the last run's pill goes under the schedule's lines; a run's
+   line stacks into its state, its sentence and its numbers. */
+@media (max-width: 700px) {
+  .sch-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    row-gap: 6px;
+  }
+  .sch-last {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .sch-last:empty,
+  svg.i.sch-chev {
+    display: none;
+  }
+  .sch-run,
+  .sch-run.sub {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    row-gap: 3px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .sch-run .pl {
+    grid-column: 2 / -1;
+    justify-content: flex-end;
+  }
+  .sch-run .sum {
+    grid-column: 1 / -1;
+    white-space: normal;
+  }
+  .sch-run .num {
+    text-align: left;
+  }
+  .sch-run .num:empty {
+    display: none;
+  }
+  .sch-dlg-scrim {
+    align-items: flex-start;
+    padding: 10px;
+  }
+  .sch-dlg {
+    padding: 16px;
+  }
+}

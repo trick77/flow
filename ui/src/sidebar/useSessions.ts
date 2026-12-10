@@ -195,6 +195,13 @@ export interface SessionsState extends Lists {
   reload: () => Promise<void>;
 }
 
+// StreamFollower hears the app stream useSessions holds: every frame, and
+// every (re)open (the stream has no replay: a follower reads its list again).
+export interface StreamFollower {
+  onEvent: (e: AppEvent) => void;
+  onOpen: () => void;
+}
+
 const noneHidden: ReadonlySet<string> = new Set();
 
 // withoutHidden drops a removed session from the hidden set: it is gone for
@@ -226,8 +233,16 @@ const replayChange = (lists: Lists, c: Change) =>
 // useSessions keeps the session and project lists and the sandbox: loaded on mount and on
 // every (re)open of /api/events (it has no replay), changed by its events in
 // between. Events that arrive while a load is under way are applied again on
-// top of its answer; only the newest of overlapping loads counts.
-export function useSessions(EventSource?: EventSourceCtor): SessionsState {
+// top of its answer; only the newest of overlapping loads counts. also: a
+// list kept elsewhere that follows the same stream (the app opens one).
+export function useSessions(
+  EventSource?: EventSourceCtor,
+  also?: StreamFollower,
+): SessionsState {
+  const follower = useRef(also);
+  useEffect(() => {
+    follower.current = also;
+  });
   const [lists, setLists] = useState<Lists>(empty);
   const [loaded, setLoaded] = useState(false);
   const [reads, setReads] = useState(0);
@@ -305,8 +320,12 @@ export function useSessions(EventSource?: EventSourceCtor): SessionsState {
     void reload();
     return streamAppEvents({
       EventSource,
-      onOpen: () => void reload(),
+      onOpen: () => {
+        void reload();
+        follower.current?.onOpen();
+      },
       onEvent: (e) => {
+        follower.current?.onEvent(e);
         // The frame carries no profile: readers fetch it again.
         if (e.kind === "profile.updated") setProfileRev((r) => r + 1);
         if (e.kind === "connections.updated") {

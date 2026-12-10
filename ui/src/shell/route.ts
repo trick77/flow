@@ -1,24 +1,45 @@
 // View is what the centre column shows: a session, the start of a new one,
 // or one of the pages.
 export type View =
-  "session" | "new" | "projects" | "settings" | "archived" | "logs" | "usage";
+  | "session"
+  | "new"
+  | "projects"
+  | "settings"
+  | "archived"
+  | "schedules"
+  | "logs"
+  | "usage";
 
-// Route is what the address names: a session, or a page.
+// Route is what the address names: a session, or a page. The schedules page
+// with an id is that schedule's own page.
 export type Route =
-  { view: "session"; id: string } | { view: Exclude<View, "session"> };
+  | { view: "session"; id: string }
+  | { view: "schedules"; id?: string }
+  | { view: Exclude<View, "session" | "schedules"> };
 
 const pages: readonly Exclude<View, "session">[] = [
   "new",
   "projects",
   "settings",
   "archived",
+  "schedules",
   "logs",
   "usage",
 ];
 
+// decoded is a path segment as written; null for one that does not decode
+// or is empty.
+function decoded(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment) || null;
+  } catch {
+    return null;
+  }
+}
+
 // routeFromPath reads a canonical path ("/session/<id>", "/new",
-// "/projects", "/settings", "/archived", "/logs", "/usage"), one trailing slash
-// tolerated; anything else is null.
+// "/projects", "/settings", "/archived", "/schedules", "/schedules/<id>",
+// "/logs", "/usage"), one trailing slash tolerated; anything else is null.
 export function routeFromPath(pathname: string): Route | null {
   const path =
     pathname.length > 1 && pathname.endsWith("/")
@@ -26,13 +47,13 @@ export function routeFromPath(pathname: string): Route | null {
       : pathname;
   const session = /^\/session\/([^/]+)$/.exec(path);
   if (session) {
-    let id: string;
-    try {
-      id = decodeURIComponent(session[1]);
-    } catch {
-      return null;
-    }
-    return id === "" ? null : { view: "session", id };
+    const id = decoded(session[1]);
+    return id === null ? null : { view: "session", id };
+  }
+  const schedule = /^\/schedules\/([^/]+)$/.exec(path);
+  if (schedule) {
+    const id = decoded(schedule[1]);
+    return id === null ? null : { view: "schedules", id };
   }
   const page = pages.find((p) => path === `/${p}`);
   return page ? { view: page } : null;
@@ -58,7 +79,11 @@ export function routeFromLocation(
 
 // pathForRoute is the canonical path of a route.
 export function pathForRoute(route: Route): string {
-  return route.view === "session"
-    ? `/session/${encodeURIComponent(route.id)}`
-    : `/${route.view}`;
+  if (route.view === "session") {
+    return `/session/${encodeURIComponent(route.id)}`;
+  }
+  if (route.view === "schedules" && route.id !== undefined) {
+    return `/schedules/${encodeURIComponent(route.id)}`;
+  }
+  return `/${route.view}`;
 }
