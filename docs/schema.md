@@ -2,7 +2,7 @@
 
 # Database schema
 
-28 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+29 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -645,6 +645,29 @@ Checks:
 
 - `CHECK (state IN ('none', 'setup', 'warm', 'stopping', 'stopped', 'failed'))`
 
+## session_pending_settings
+
+Go types:
+
+- `sessions.PendingSettings` (internal/sessions): PendingSettings is a settings change made while the session's host was down, waiting for its next start; "" keeps a field.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `seq` | INTEGER | no |  | 1 |
+| `session_id` | TEXT | no |  |  |
+| `cmd_id` | TEXT | no |  |  |
+| `model` | TEXT | no | `''` |  |
+| `effort` | TEXT | no | `''` |  |
+| `mode` | TEXT | no | `''` |  |
+
+Foreign keys:
+
+- `session_id` → `sessions` (`id`), on delete CASCADE
+
+Indexes:
+
+- `session_pending_settings_session` (`session_id`, `seq`)
+
 ## session_recap_entries
 
 Go types:
@@ -1142,6 +1165,14 @@ erDiagram
         TEXT created_at
         TEXT updated_at
     }
+    session_pending_settings {
+        INTEGER seq PK
+        TEXT session_id FK
+        TEXT cmd_id
+        TEXT model
+        TEXT effort
+        TEXT mode
+    }
     session_recap_entries {
         INTEGER id PK
         TEXT session_id FK
@@ -1228,6 +1259,7 @@ erDiagram
         TEXT recap_pending_at
     }
     project_repos }o--|| projects : "project_id"
+    session_pending_settings }o--|| sessions : "session_id"
     session_recap_entries }o--|| sessions : "session_id"
     session_requests }o--|| sessions : "from_session"
     session_worktrees }o--|| project_repos : "repo_id"

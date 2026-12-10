@@ -765,6 +765,52 @@ func (s SQL) LogDropped(ctx context.Context, id string) error {
 	return affected(res, err, "archived session "+id)
 }
 
+// HoldSettings implements Store.
+func (s SQL) HoldSettings(ctx context.Context, p PendingSettings) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE sessions SET model = CASE WHEN ? = '' THEN model ELSE ? END,
+		effort = CASE WHEN ? = '' THEN effort ELSE ? END, mode = CASE WHEN ? = '' THEN mode ELSE ? END, updated_at = ?
+		WHERE id = ?`, p.Model, p.Model, p.Effort, p.Effort, p.Mode, p.Mode, store.Format(time.Now()), p.SessionID)
+	if err := affected(res, err, "session "+p.SessionID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO session_pending_settings (session_id, cmd_id, model, effort, mode)
+		VALUES (?, ?, ?, ?, ?)`, p.SessionID, p.CmdID, p.Model, p.Effort, p.Mode); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// PendingSettings implements Store.
+func (s SQL) PendingSettings(ctx context.Context, id string) ([]PendingSettings, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT seq, cmd_id, model, effort, mode FROM session_pending_settings
+		WHERE session_id = ? ORDER BY seq`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PendingSettings
+	for rows.Next() {
+		p := PendingSettings{SessionID: id}
+		if err := rows.Scan(&p.Seq, &p.CmdID, &p.Model, &p.Effort, &p.Mode); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// DropPendingSettings implements Store.
+func (s SQL) DropPendingSettings(ctx context.Context, id, cmdID string) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM session_pending_settings WHERE session_id = ? AND cmd_id = ?`,
+		id, cmdID)
+	return err
+}
+
 // Delete implements Store; the worktree rows go with the session (ON DELETE CASCADE).
 func (s SQL) Delete(ctx context.Context, id string) error {
 	res, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)

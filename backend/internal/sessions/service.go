@@ -1462,10 +1462,10 @@ type Flags struct {
 // Update changes a session's title, model, effort or permission mode; absent (empty) fields stay. A mode above the
 // session's cap is mode_above_cap. A model, effort or mode change goes to the agent as settings.set (the host logs
 // session.settings, the sidecar calls setModel / applyFlagSettings / setPermissionMode on a running query, or starts
-// its next one with them): the log is
-// the record a restarted host takes its settings from, over the spec, so a change only written to the row would be
-// undone at the next start. It therefore starts a stopped sandbox and host, as sending a message does. A title
-// change alone touches only the row, as do the flags f.
+// its next one with them): the log is the record a restarted host takes its settings from, over the spec, so a
+// change only written to the row would be undone at the next start. A host that is down is not started for it: the
+// change is held and goes with the next start's spec (changeSettings). A title change alone touches only the row, as
+// do the flags f.
 //
 // A child belongs to the session that started it, also once that one is archived: pinning it, setting it aside or
 // giving it a title is conflict (that field); clearing a flag and the settings stay open.
@@ -1580,8 +1580,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		set.Mode = mode
 	}
 	if set.Model != "" || set.Effort != "" || set.Mode != "" {
-		// Held: a host started for it must not first send queued messages under the old settings.
-		if _, _, err := s.CommandHeld(ctx, id, "settings-"+store.NewID(), event.CmdSettingsSet, set, true, true); err != nil {
+		if err := s.changeSettings(ctx, id, set); err != nil {
 			return apitypes.Session{}, err
 		}
 	}
@@ -1604,6 +1603,78 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		out.Summary.Mode = apitypes.PermissionMode(set.Mode)
 	}
 	return out, nil
+}
+
+// changeSettings sends set to a running host as settings.set. A host that is down (or a sandbox that is) is not
+// started for it: the change is held (row and pending settings), the next start takes it from the spec and logs
+// it before the agent starts. A host started for a mere setting cost a sandbox and agent start and a
+// session.resumed in the timeline at every switch. Only a clear answer counts as down: a flowd that cannot be asked
+// gets the command the way any other does (ensureHost's retry), and is held only when that found the sandbox stopped.
+func (s *Service) changeSettings(ctx context.Context, id string, set event.SettingsSet) error {
+	cmdID := "settings-" + store.NewID()
+	s.Touch(id) // before the lock: an idle stop waiting for it then sees the change
+	defer s.Lock(id)()
+	if !s.hostDown(ctx, id) {
+		c, err := event.NewCommand(cmdID, id, event.CmdSettingsSet, set)
+		if err != nil {
+			return err
+		}
+		// Held, should it have died just now: a host started for it must not first send queued messages under the
+		// old settings.
+		_, ran, err := s.commandHeldLocked(ctx, id, c, false, true)
+		if err != nil || ran {
+			return err
+		}
+	}
+	se, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if se.ArchivedAt != nil {
+		return apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
+	}
+	if err := s.Store.HoldSettings(ctx, PendingSettings{SessionID: id, CmdID: cmdID, Model: set.Model,
+		Effort: string(set.Effort), Mode: string(set.Mode)}); err != nil {
+		return err
+	}
+	s.Log.Info("session settings held", "session", id, "cmd", cmdID)
+	s.Publish(ctx, id)
+	return nil
+}
+
+// keepHeld leaves out of a mirrored session.settings the fields a held change sets: that event was logged before
+// the change was held (the host is down while one is), and would put the value the owner changed back in the row.
+// A read that fails keeps the mirror as it is.
+func (s *Service) keepHeld(ctx context.Context, id string, m *Mirror) {
+	held, err := s.Store.PendingSettings(ctx, id)
+	if err != nil {
+		return
+	}
+	for _, p := range held {
+		if p.Model != "" {
+			m.Model = ""
+		}
+		if p.Effort != "" {
+			m.Effort = ""
+		}
+		if p.Mode != "" {
+			m.Mode = ""
+		}
+	}
+}
+
+// hostDown reports whether flowd says plainly that the session's host does not run: the sandbox is stopped or gone,
+// or flowd answers that the host is not active or unknown. An error asking says nothing.
+func (s *Service) hostDown(ctx context.Context, id string) bool {
+	api, err := s.Sandboxes.Warm(ctx)
+	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	running, err := hostRunning(ctx, api, id)
+	return errors.Is(err, flowdproto.ErrNotFound) || (err == nil && !running)
 }
 
 // MarkSeen records that the owner has seen the session up to seq; unseen clears once that reaches its last seq.
@@ -1676,6 +1747,14 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		Worktrees: []flowdproto.WorktreeSpec{}, Replay: s.Replay}
 	if s.Limits != nil {
 		spec.Limits = s.Limits()
+	}
+	held, err := s.Store.PendingSettings(ctx, se.ID)
+	if err != nil {
+		return flowdproto.SessionSpec{}, err
+	}
+	for _, p := range held {
+		spec.Settings = append(spec.Settings, flowdproto.HeldSettings{ID: p.CmdID, Set: event.SettingsSet{
+			Model: p.Model, Effort: event.Effort(p.Effort), Mode: event.PermissionMode(p.Mode)}})
 	}
 	if se.ParentID != nil {
 		spec.ParentID = *se.ParentID
@@ -1828,6 +1907,7 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 		}
 		s.recordWorktrees(ctx, se.ID, st.Worktrees)
 		s.setWorktreesUnsure(se.ID, false) // flowd made sure they exist
+		s.sendHeldSettings(ctx, api, se.ID, spec.Settings)
 		if st.Started {
 			s.Log.Info("host started", "session", se.ID, "reason", spec.ResumeReason,
 				"sandbox_ms", sandboxD.Milliseconds(), "spec_ms", specD.Milliseconds(),
@@ -1835,6 +1915,26 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 				"session_ms", sessionD.Milliseconds(), "total_ms", time.Since(t0).Milliseconds())
 		}
 		return api, st.Started, nil
+	}
+}
+
+// sendHeldSettings sends the spec's held changes, in order, as the commands they stand for and drops each the host
+// took. A host this start started has logged them already and answers duplicate; one that ran already (flowd
+// restarted it on its own, from the spec it kept) ignored the spec's, and one that could not log them started without:
+// either takes them now. One not taken stays held for the next start; a failure stops the rest, keeping the order.
+func (s *Service) sendHeldSettings(ctx context.Context, api flowdproto.API, id string, held []flowdproto.HeldSettings) {
+	for _, h := range held {
+		c, err := event.NewCommand(h.ID, id, event.CmdSettingsSet, h.Set)
+		if err == nil {
+			_, err = api.Command(ctx, c)
+		}
+		if err == nil {
+			err = s.Store.DropPendingSettings(ctx, id, h.ID)
+		}
+		if err != nil {
+			s.Log.Warn("held settings not sent", "session", id, "cmd", h.ID, "err", err)
+			return
+		}
 	}
 }
 
@@ -1952,6 +2052,13 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 	}
 	s.Touch(id) // before the lock: an idle stop waiting for it then sees the command
 	defer s.Lock(id)()
+	return s.commandHeldLocked(ctx, id, c, mayStart, stopAfter)
+}
+
+// commandHeldLocked is CommandHeld for a caller that holds the session's lock.
+func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Command, mayStart, stopAfter bool) (
+	flowdproto.CommandResult, bool, error) {
+	kind, cmdID := c.Kind, c.ID
 	if kind == event.CmdMessageSendNow { // the one held command that starts a turn
 		se, err := s.Store.Get(ctx, id)
 		if err == nil {
@@ -3158,11 +3265,13 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 				st := p.(*event.SessionSettings)
 				m.Model, m.Effort, m.Mode, m.ModeCap = st.Model, string(st.Effort), string(st.Mode), string(st.ModeCap)
 				publish = true
+				s.keepHeld(ctx, se.ID, &m)
 			}
 		case event.KindPlanResolved:
 			if p, err := e.Payload(); err == nil {
 				if pr := p.(*event.PlanResolved); pr.Decision == event.PlanDecisionApproved && pr.Mode != "" {
 					m.Mode, publish = string(pr.Mode), true
+					s.keepHeld(ctx, se.ID, &m)
 				}
 			}
 		}

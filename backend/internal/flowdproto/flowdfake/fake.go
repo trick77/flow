@@ -357,6 +357,15 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 		}
 		f.append(h, event.KindSessionResumed, "", event.SessionResumed{Reason: reason, ProviderSessionID: s.ID})
 	}
+	// As the host: a held change the log lacks is logged at the start, under its command id.
+	for _, held := range s.Settings {
+		if !started || h.cmds[held.ID] {
+			continue
+		}
+		set := held.Set
+		f.apply(h, held.ID, &set)
+		h.cmds[held.ID] = true
+	}
 	h.state.Unit = flowdproto.UnitActive
 	if started {
 		h.state.Hello, h.state.PeerMessages = true, true
