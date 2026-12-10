@@ -492,6 +492,9 @@ export interface Folded {
   // The last durable seq folded: the reveal times its quiet gap on it, so
   // live text deltas do not count as the read-back going on.
   readSeq: number;
+  // Frames of a read-back are held back (StreamState.reading): the reveal
+  // waits for them rather than showing what stands before them.
+  reading: boolean;
   provider?: Provider;
   // The queue, head first.
   queue: QueuedMessage[];
@@ -964,7 +967,7 @@ interface TurnInfo {
 // How far the stream has read the log: the Folded fields of the same names.
 type ReadState = Pick<
   Folded,
-  "replay" | "caughtUp" | "ended" | "readBack" | "readSeq"
+  "replay" | "caughtUp" | "ended" | "readBack" | "readSeq" | "reading"
 >;
 
 interface Folder {
@@ -2417,6 +2420,7 @@ export function foldEvents(state: StreamState): Folded {
     ended: readBack || state.restored === true,
     readBack,
     readSeq: state.lastSeq,
+    reading: state.reading === true,
   };
   const first = events[0];
   if (first === undefined) return createFolder().snapshot(state.live, read);

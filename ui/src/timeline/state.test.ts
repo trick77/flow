@@ -17,6 +17,35 @@ function feed(events: Parameters<typeof mk>[]): StreamState {
 }
 
 describe("reduceStream", () => {
+  it("marks held frames until events are applied, whatever they are", () => {
+    const held = reduceStream(emptyStream, { type: "reading" });
+    expect(held.reading).toBe(true);
+    expect(foldEvents(held).reading).toBe(true);
+    expect(reduceStream(held, { type: "reading" })).toBe(held);
+    // A reopen alone applies nothing.
+    expect(reduceStream(held, { type: "open" }).reading).toBe(true);
+    // Durable or not, even a replay that changes nothing else.
+    const durable = reduceStream(held, {
+      type: "events",
+      events: fixtureEvents("demo.jsonl").slice(0, 3),
+    });
+    expect(durable.reading).toBeUndefined();
+    expect(durable.lastSeq).toBe(3);
+    expect(foldEvents(durable).reading).toBe(false);
+    const again = reduceStream(
+      { ...durable, reading: true },
+      { type: "events", events: fixtureEvents("demo.jsonl").slice(0, 3) },
+    );
+    expect(again.reading).toBeUndefined();
+    expect(again.events).toBe(durable.events);
+    const marker = reduceStream(held, {
+      type: "event",
+      event: mk("stream.caught_up", { seq: 0 }),
+    });
+    expect(marker.reading).toBeUndefined();
+    expect(marker.caughtUp).toBe(true);
+  });
+
   it("keeps durable events in seq order and drops replays", () => {
     let s = emptyStream;
     for (const e of fixtureEvents("demo.jsonl")) {
@@ -298,6 +327,12 @@ describe("restoreStream", () => {
     });
     expect(foldEvents(done).readBack).toBe(true);
     expect(foldEvents(done).replay).toBe(false);
+  });
+
+  it("does not bring back a hold: the new stream reads back anew", () => {
+    const held = reduceStream(remembered(), { type: "reading" });
+    expect(held.reading).toBe(true);
+    expect(restoreStream(held, 40).reading).toBeUndefined();
   });
 
   it("keeps the remembered replayTo without a later summary seq", () => {

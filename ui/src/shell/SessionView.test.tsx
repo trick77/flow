@@ -514,6 +514,7 @@ describe("SessionView header", () => {
           { seq: 3, turn: "t" },
         ),
       );
+      es.caughtUp();
     });
     expect(await screen.findByText("Hi")).toBeInTheDocument();
     expect(screen.queryByText("Which?")).toBeNull();
@@ -691,6 +692,7 @@ describe("SessionView header", () => {
           { seq: 3, turn: "t" },
         ),
       );
+      es.caughtUp();
     });
     // The worktrees are read: the repos menu's entries turn active.
     fireEvent.click(

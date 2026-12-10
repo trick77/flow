@@ -66,8 +66,19 @@ const view = (...sessions: SessionSummary[]) => (
 const streams = (id = "kid") =>
   FakeEventSource.forUrl(`/api/sessions/${id}/events`);
 
-// feed hands a stream its events; they show a moment later (its batch).
+// feed hands a (re)opened stream its events and the end of its read-back:
+// they show with it.
 function feed(es: FakeEventSource, ...events: TypedEvent[]) {
+  act(() => {
+    es.open();
+    for (const e of events) es.emit("flow", e);
+    es.caughtUp();
+  });
+}
+
+// feedBroken hands a (re)opened stream its events with no end of the
+// read-back: held back until the stream opens again.
+function feedBroken(es: FakeEventSource, ...events: TypedEvent[]) {
   act(() => {
     es.open();
     for (const e of events) es.emit("flow", e);
@@ -130,13 +141,14 @@ describe("ChildRequests", () => {
       }) as TypedEvent;
     const own = () =>
       screen.queryByRole("group", { name: "Update loom waits for you" });
-    // The other child's stream gets its events after this one's, with the
-    // same delay: its card on screen, this one's are folded.
-    feed(streams()[0], turn, approval);
+    // This child's stream breaks twice short of its log's end. The reopen
+    // applies what the first try left held: folded, the request open, and
+    // still no card. The other child's card on screen says a render came.
+    feedBroken(streams()[0], turn, approval);
     feed(streams("probe")[0], turn, request("probe 1", 2));
     await screen.findByText("probe 1");
     expect(own()).toBeNull();
-    feed(streams()[0], resolved);
+    feedBroken(streams()[0], resolved);
     feed(streams("probe")[0], request("probe 2", 3));
     await screen.findByText("probe 2");
     expect(own()).toBeNull();

@@ -57,6 +57,18 @@ export class FakeEventSource implements EventSourceLike {
     this.dispatch(type, text, seq === undefined ? "" : String(seq));
   }
 
+  // caughtUp says a session's log is read to its end, as its stream does
+  // after the events a (re)opened one starts with.
+  caughtUp(seq = 0): void {
+    this.emit("flow", {
+      v: 1,
+      ts: "2026-11-26T12:00:00Z",
+      session: "s1",
+      kind: "stream.caught_up",
+      data: { seq },
+    });
+  }
+
   // fail fires error; closed=true is the browser giving up (readyState 2),
   // false a reconnect it handles by itself (readyState 0).
   fail(closed: boolean): void {

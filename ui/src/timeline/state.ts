@@ -22,6 +22,10 @@ export interface StreamState {
   // once, while the new stream reads back what came since. Kept across
   // reconnects.
   restored?: true;
+  // Frames of a read-back have arrived and are held back until it ends
+  // (useSessionStream): the state is behind the stream, not at rest. Gone
+  // with the events that end the hold.
+  reading?: true;
 }
 
 export const emptyStream: StreamState = {
@@ -53,7 +57,9 @@ export type StreamAction =
   | { type: "events"; events: readonly TypedEvent[] }
   // The stream (re)opened: open blocks are unknown until the next snapshot
   // or delta.
-  | { type: "open" };
+  | { type: "open" }
+  // Frames of a read-back are held back: more is on its way.
+  | { type: "reading" };
 
 // restoreStream brings back a remembered state for a new view of its
 // session, whose summary stands at sinceSeq: what came between the state's
@@ -69,6 +75,7 @@ export function restoreStream(
     restored: true,
   };
   delete next.caughtUp;
+  delete next.reading;
   if (
     sinceSeq !== undefined &&
     (state.replayTo === undefined || sinceSeq > state.replayTo)
@@ -88,9 +95,16 @@ export function reduceStream(
   if (action.type === "open") {
     return state.live.length === 0 ? state : { ...state, live: [] };
   }
+  if (action.type === "reading") {
+    return state.reading ? state : { ...state, reading: true };
+  }
   const batch = action.type === "event" ? [action.event] : action.events;
   const appended: TypedEvent[] = [];
   let next = state;
+  if (state.reading) {
+    next = { ...state };
+    delete next.reading;
+  }
   for (const e of batch) next = step(next, e, appended);
   if (appended.length === 0) return next;
   const events = state.events.concat(appended);

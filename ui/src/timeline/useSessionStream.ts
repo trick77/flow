@@ -38,10 +38,16 @@ export function clearSessionStreamCache(): void {
   cache.clear();
 }
 
-// Frames arriving within this many ms are applied as one: a long read-back
-// is a few renders, not one per frame. A timer, not an animation frame: those
+// Live frames arriving within this many ms are applied as one: a burst is a
+// few renders, not one per frame. A timer, not an animation frame: those
 // stall in a background tab.
 const batchMs = 16;
+
+// A read-back is held back whole until the stream says it is over
+// (stream.caught_up): the view goes from what it had to the log's end in one
+// render, no turn of the past shows on the way. Without the marker (a sandbox
+// still on an older flowd), a pause this long in the frames ends the hold.
+const stallMs = 600;
 
 // useSessionStream follows one session's event stream for as long as the
 // component lives; mount it with key={sessionId} so a switch starts afresh,
@@ -83,6 +89,8 @@ export function useSessionStream(
   useEffect(() => {
     let queue: TypedEvent[] = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Every (re)opened stream reads the log back first.
+    let reading = true;
     const flush = () => {
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
@@ -105,12 +113,28 @@ export function useSessionStream(
       EventSource,
       after: latest.current.lastSeq,
       onOpen: () => {
+        // What a broken stream left held does not come again.
         flush();
+        reading = true;
         dispatch({ type: "open" });
       },
       onEvent: (event) => {
         queue.push(event);
-        timer ??= setTimeout(flush, batchMs);
+        if (!reading) {
+          timer ??= setTimeout(flush, batchMs);
+          return;
+        }
+        if (event.kind === "stream.caught_up") {
+          reading = false;
+          flush();
+          return;
+        }
+        if (queue.length === 1) dispatch({ type: "reading" });
+        if (timer !== undefined) clearTimeout(timer);
+        timer = setTimeout(() => {
+          reading = false;
+          flush();
+        }, stallMs);
       },
     });
     return () => {
