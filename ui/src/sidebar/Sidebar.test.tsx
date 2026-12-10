@@ -1839,6 +1839,24 @@ describe("Sidebar", () => {
     fireEvent.click(icon);
     expect(onOpenLogs).toHaveBeenCalledTimes(4);
 
+    // An outdated sandbox: the dot on the rail's avatar, then on the full
+    // avatar and the Settings item.
+    rerender(wrap({ rail: true, settingsAlert: true }));
+    expect(
+      screen.getByRole("button", { name: "Account: owner" }),
+    ).toHaveAccessibleDescription(shell.settingsAlert);
+    rerender(wrap({ settingsAlert: true }));
+    const alerted = screen.getByRole("button", { name: "Account: owner" });
+    expect(alerted).toHaveAccessibleDescription(shell.settingsAlert);
+    fireEvent.click(alerted);
+    const settingsItem = screen
+      .getAllByRole("menuitem")
+      .find((i) => i.textContent === shell.settings);
+    expect(
+      within(settingsItem!).getByRole("img", { name: shell.settingsAlert }),
+    ).toBeInTheDocument();
+    fireEvent.click(alerted);
+
     // Without the handler there is none, and no dot on the avatar.
     cleanup();
     const { container: bare } = renderSidebar({ logUnseen: true });

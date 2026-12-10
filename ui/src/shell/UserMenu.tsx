@@ -64,11 +64,15 @@ export function UserMenu({
   const name = account.name;
   const unseen = logUnseen && onOpenLogs !== undefined;
   const alert = settingsAlert && onOpenSettings !== undefined;
-  // What the avatar's dot stands for, in the menu's order.
-  const reasons = [
-    alert ? t("settingsAlert") : null,
-    unseen ? t("logUnseen") : null,
-  ].filter((r) => r !== null);
+  // What the avatar's dot stands for.
+  const reason =
+    alert && unseen
+      ? t("settingsAlertAndLogUnseen")
+      : alert
+        ? t("settingsAlert")
+        : unseen
+          ? t("logUnseen")
+          : null;
 
   if (compact) {
     return (
@@ -79,9 +83,7 @@ export function UserMenu({
           aria-label={t("account", { name })}
           aria-describedby={alert ? unseenId : undefined}
           aria-current={settingsOpen ? "page" : undefined}
-          title={
-            alert ? `${t("settings")}: ${t("settingsAlert")}` : t("settings")
-          }
+          title={alert ? t("settingsWithAlert") : t("settings")}
           onClick={onOpenSettings}
         >
           {initials(name)}
@@ -105,12 +107,12 @@ export function UserMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("account", { name })}
-        aria-describedby={reasons.length > 0 ? unseenId : undefined}
+        aria-describedby={reason !== null ? unseenId : undefined}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="avatar" aria-hidden="true">
           {initials(name)}
-          {reasons.length > 0 && <span className="log-dot" />}
+          {reason !== null && <span className="log-dot" />}
         </span>
         <span className="user-meta">
           <span className="nm">{name}</span>
@@ -118,9 +120,9 @@ export function UserMenu({
         </span>
         <Icon name="chevUpDown" />
       </button>
-      {reasons.length > 0 && (
+      {reason !== null && (
         <span id={unseenId} className="sr-only">
-          {reasons.join(", ")}
+          {reason}
         </span>
       )}
       {open && (

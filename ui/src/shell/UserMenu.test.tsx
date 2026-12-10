@@ -81,7 +81,7 @@ describe("UserMenu", () => {
     );
     expect(
       screen.getByRole("button", { name: "Account: owner" }),
-    ).toHaveAccessibleDescription(`${en.settingsAlert}, ${en.logUnseen}`);
+    ).toHaveAccessibleDescription(en.settingsAlertAndLogUnseen);
   });
 
   it("dots the rail's avatar for an outdated sandbox", () => {

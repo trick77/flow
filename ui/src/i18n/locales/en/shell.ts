@@ -29,6 +29,9 @@ export const shell = {
   // The same dot on the Settings item (and the avatars): the sandbox needs a
   // rebuild (Sandbox.outdated).
   settingsAlert: "Sandbox outdated",
+  settingsAlertAndLogUnseen: "Sandbox outdated, unseen warnings",
+  // The rail avatar's tooltip with the dot.
+  settingsWithAlert: "Settings: sandbox outdated",
   // The header's menu button on narrow screens.
   openSidebar: "Open sidebar",
   // The sandbox chip (Projects and Settings headers) and the sandbox
