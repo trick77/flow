@@ -29,8 +29,8 @@ BROWSERS=/opt/ms-playwright
 
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in
-amd64) NODE_ARCH=x64 CLAUDE_ARCH=linux-x64 OPENCODE_ARCH=linux-x64 SC_ARCH=x86_64 ;;
-arm64) NODE_ARCH=arm64 CLAUDE_ARCH=linux-arm64 OPENCODE_ARCH=linux-arm64 SC_ARCH=aarch64 ;;
+amd64) NODE_ARCH=x64 CLAUDE_ARCH=linux-x64 OPENCODE_ARCH=linux-x64 SC_ARCH=x86_64 UV_ARCH=x86_64-unknown-linux-gnu ;;
+arm64) NODE_ARCH=arm64 CLAUDE_ARCH=linux-arm64 OPENCODE_ARCH=linux-arm64 SC_ARCH=aarch64 UV_ARCH=aarch64-unknown-linux-gnu ;;
 *)
 	echo "provision: unsupported architecture $ARCH" >&2
 	exit 1
@@ -290,6 +290,23 @@ mkdir -p "$DL/shellcheck"
 tar -C "$DL/shellcheck" -xJf "$DL/shellcheck.tar.xz"
 install -m 0755 "$(find "$DL/shellcheck" -type f -name shellcheck | head -n 1)" /usr/local/bin/shellcheck
 
+step "uv, latest release"
+latest astral-sh/uv "uv-$UV_ARCH.tar.gz"
+UV_VERSION="$LATEST_VERSION"
+fetch "$LATEST_URL" "$LATEST_SHA256" uv.tar.gz
+mkdir -p "$DL/uv"
+tar -C "$DL/uv" -xzf "$DL/uv.tar.gz"
+for b in uv uvx; do
+	install -m 0755 "$(find "$DL/uv" -type f -name "$b" | head -n 1)" "/usr/local/bin/$b"
+done
+
+# mikefarah's yq (Go, YAML like jq), not Debian's yq (a Python wrapper around jq): a bare binary.
+step "yq, latest release"
+latest mikefarah/yq "yq_linux_$ARCH"
+YQ_VERSION="$LATEST_VERSION"
+fetch "$LATEST_URL" "$LATEST_SHA256" yq
+install -m 0755 "$DL/yq" /usr/local/bin/yq
+
 step "Playwright $PLAYWRIGHT_VERSION with Chromium and WebKit"
 npm_config_cache="$DL/npm" npm install -g --no-fund --no-audit --loglevel=error "playwright@$PLAYWRIGHT_VERSION"
 install -d -m 0755 "$BROWSERS"
@@ -365,6 +382,8 @@ first() { env DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1 "$@" 2>&1 | he
 	printf 'opencode\t%s\t%s\n' "$OPENCODE_VERSION" "$(HOME=/tmp first opencode --version)"
 	printf 'gh\t%s\t%s\n' "$GH_VERSION" "$(first gh --version)"
 	printf 'shellcheck\t%s\t%s\n' "$SHELLCHECK_VERSION" "$(shellcheck --version | awk '/^version:/ { print $2 }')"
+	printf 'uv\t%s\t%s\n' "$UV_VERSION" "$(first uv --version)"
+	printf 'yq\t%s\t%s\n' "$YQ_VERSION" "$(first yq --version)"
 	printf 'playwright\t%s\t%s\n' "$PLAYWRIGHT_VERSION" "$(first playwright --version)"
 	for b in "$BROWSERS"/*/; do
 		printf 'browser\t-\t%s\n' "$(basename "$b")"

@@ -8,7 +8,7 @@
 #
 # What the image holds: the versions in image/versions.sh (the one place to bump them), installed by
 # image/provision.sh: Debian 13 with systemd; Go, Node with npm, Claude Code's CLI (/usr/local/bin/claude),
-# OpenCode, gh and shellcheck (latest releases, no pin), Playwright with Chromium and WebKit (/opt/ms-playwright), Docker Engine with compose and
+# OpenCode, gh, shellcheck, uv and yq (latest releases, no pin), Playwright with Chromium and WebKit (/opt/ms-playwright), Docker Engine with compose and
 # buildx, rootless: the agent's own daemon in its systemd user manager (/etc/systemd/user/docker.service, socket
 # /run/user/65532/docker.sock), the rootful units masked; git, make, gcc, PostgreSQL client tools and the rest of
 # versions.sh's Debian list; the agent user flow (uid and gid 65532, never 1000: layout.AgentUID), not in the docker
@@ -100,7 +100,7 @@ incus exec "$BUILDER" -- sh "$SHARE/provision.sh" </dev/null
 incus exec "$BUILDER" -- rm -f "$SHARE/provision.sh" </dev/null
 # The unpinned tools' versions this build resolved (the inventory's second column), for the image's description.
 unpinned="$(incus file pull "$BUILDER$SHARE/inventory" - </dev/null |
-	awk -F '\t' '$1 == "gh" || $1 == "shellcheck" { printf "%s%s %s", sep, $1, $2; sep = ", " }')"
+	awk -F '\t' '$1 == "gh" || $1 == "shellcheck" || $1 == "uv" || $1 == "yq" { printf "%s%s %s", sep, $1, $2; sep = ", " }')"
 
 log "publishing as $ALIAS"
 incus stop "$BUILDER" </dev/null
