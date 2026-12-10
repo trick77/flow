@@ -488,11 +488,10 @@ export class Session {
         this.handBack(messageId);
         return;
       }
-      if (attachments.length === 0) {
-        this.steer(this.turn, cmd, messageId, text);
-        return;
-      }
-      this.handBack(messageId);
+      // One with images is not pushed into a turn: it waits as queued.
+      if (attachments.length === 0) this.steer(this.turn, cmd, messageId, text);
+      else this.handBack(messageId);
+      return;
     }
     const uuid = messageUUID(messageId, cmd);
     if (this.turn?.provider === true) {
@@ -776,12 +775,15 @@ export class Session {
   // interrupt: after it Claude Code starts the next message at once. One that
   // was about to be read then could not be cancelled, but after the interrupt.
   // turn is the one the stop ends: its own message goes too while it has not
-  // begun.
-  private async stopQuery(q: Query, turn?: RunningTurn): Promise<void> {
+  // begun. True when Claude Code dropped that message: no result comes.
+  private async stopQuery(q: Query, turn?: RunningTurn): Promise<boolean> {
     const pushed = [...this.held.values()].filter((h) => h.pushed);
     const taken: Promise<unknown>[] = pushed.map((h) => this.takeBack(h));
-    if (turn?.own !== undefined && !turn.begun)
-      taken.push(this.cancel(q, turn.own));
+    const own =
+      turn?.own !== undefined && !turn.begun
+        ? this.cancel(q, turn.own)
+        : Promise.resolve(false);
+    taken.push(own);
     let still: string[] = [];
     try {
       still = (await q.interrupt())?.still_queued ?? [];
@@ -793,6 +795,7 @@ export class Session {
       if (this.held.get(h.uuid) === h && still.includes(h.uuid))
         await this.takeBack(h);
     }
+    return own;
   }
 
   // deliver pushes the message into the prompt stream, its images first. The
@@ -1457,10 +1460,12 @@ export class Session {
         q.close();
       }, this.deps.interruptGraceMs ?? 30_000);
     }
-    await this.stopQuery(q, turn);
-    // Claude Code never began the turn's message, and now will not: there is
-    // no result to wait for. One whose files are still read ends in deliver.
-    if (this.turn !== turn || turn.begun || (turn.unsent ?? 0) > 0) return;
+    const dropped = await this.stopQuery(q, turn);
+    // Claude Code dropped the turn's message unread: there is no result to
+    // wait for. One it would not drop runs already (no frame said so yet):
+    // its result ends the turn. One whose files are still read ends in
+    // deliver.
+    if (this.turn !== turn || !dropped || (turn.unsent ?? 0) > 0) return;
     await this.lost();
   }
 
