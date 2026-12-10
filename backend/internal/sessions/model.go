@@ -68,9 +68,12 @@ type Session struct {
 	UnsettledAt *time.Time
 	// ClientID is the clientId of the message the session was created with ("" without one): a repeated create with
 	// it answers this session.
-	ClientID  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ClientID string
+	// ScheduleTargetID is the schedule run target the session was started for, fixed at creation; nil for a session
+	// no schedule started. The row it names may be gone (its schedule deleted, its run pruned).
+	ScheduleTargetID *string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // RecapEntry is one stage of a session in a few sentences, written once and never changed; the entries of a
