@@ -296,6 +296,35 @@ describe("ScheduleDetailPage", () => {
     expect(all).toHaveTextContent("$3.00");
   });
 
+  it("says of a run's project that it was deleted since", async () => {
+    routeFetch({
+      [RUNS]: runsOf([
+        run("r1", [
+          target({ id: "ta", status: "nothing" }),
+          target({
+            id: "tb",
+            projectId: undefined,
+            projectName: "omega",
+            status: "failed",
+            error: "timeout",
+          }),
+          target({
+            id: "tc",
+            projectId: undefined,
+            projectName: "zeta",
+            status: "nothing",
+          }),
+        ]),
+      ]),
+    });
+    renderPage([schedule()]);
+    const g = await group("2026-11-25T05:12:00Z");
+    const [, omega, fold] = [...g.querySelectorAll<HTMLElement>(".sch-run")];
+    expect(omega.querySelector(".nm")).toHaveTextContent(/^omega \(deleted\)$/);
+    // A project that is still there keeps its plain name.
+    expect(fold).toHaveTextContent("alpha, zeta (deleted)");
+  });
+
   it("follows the live session of a running target", async () => {
     routeFetch({
       [RUNS]: runsOf([
