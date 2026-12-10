@@ -191,14 +191,16 @@ func (a *Admitter) Admit(ctx context.Context, req Request) (*Ticket, error) {
 	a.queue = append(a.queue, w)
 	a.dispatchLocked()
 	pos := a.positionLocked(w)
+	// Held: still queued after the first dispatch. Waited alone is not it: an admission at once takes its microseconds.
+	held := pos > 0
 	running, sample := a.running, a.sample
 	settling := time.Since(a.lastHeavy) < a.cfg.Settle
 	a.mu.Unlock()
 	switch {
-	case pos > 0 && settling:
+	case held && settling:
 		a.log.Info("gate holds a call", "session", req.Session, "command", head(segs), "running", running,
 			"reason", "settle")
-	case pos > 0:
+	case held:
 		a.log.Info("gate holds a call", "session", req.Session, "command", head(segs), "running", running,
 			"reason", "pressure", "cpuSomeAvg10", sample.CPUSomeAvg10)
 	}
@@ -238,9 +240,9 @@ func (a *Admitter) Admit(ctx context.Context, req Request) (*Ticket, error) {
 	if w.err != nil {
 		return nil, w.err
 	}
-	if w.ticket.Waited > 0 {
+	if held {
 		a.log.Info("gate admits a held call", "session", req.Session, "command", head(segs),
-			"waited", w.ticket.Waited.Round(time.Second))
+			"waited", w.ticket.Waited.Round(100*time.Millisecond))
 	}
 	w.ticket.begin()
 	return w.ticket, nil
