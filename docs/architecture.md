@@ -1715,7 +1715,12 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
   `archive_pending` ends with the archive or the flip: a session the owner brings back is not archived again.
 - *Stuck.* A target `running` longer than `BACKEND_SCHEDULE_RUN_MAX` (default 6 h) whose session does not wait for
   the owner ends `failed` with `timeout`. The session is left alone: it may still finish, and then tells its end as
-  any session does.
+  any session does. Waiting for the owner is not running: every pass that finds the session waiting writes the time
+  on the target (`waited_at`), and the limit counts from the later of that and the start. A session that asked after
+  five minutes and was answered seven hours later so has the whole limit to go on, and is given up when it then
+  never ends. On the target because the session's row forgets that it waited with its next status, and so that a
+  restart of Flow does not time out a session just answered. Not the session's last activity instead: that moves with
+  every event, and a session that never stops working would never be given up.
 - *Run end.* A run ends once none of its targets is open. A run in which every target failed, manual ones too,
   counts one failure; any other run resets the count. At three in a row Flow disables the schedule
   (`disabled_reason` `failures`), as a statement of its own guarded by `enabled = 1`.

@@ -293,11 +293,26 @@ func (s *Service) reconcile(ctx context.Context) error {
 			errs = append(errs, s.finalize(ctx, t, true, CodeSessionFailed))
 		case over:
 			errs = append(errs, s.finalize(ctx, t, false, ""))
-		case !st.Waiting && t.StartedAt != nil && !now.Before(t.StartedAt.Add(cmp.Or(s.RunMax, DefaultRunMax))):
+		case st.Waiting:
+			// Remembered on the target: the session's row forgets that it waited with its next status.
+			errs = append(errs, s.Store.TargetWaited(ctx, t.ID, now))
+		case stuck(t, now, cmp.Or(s.RunMax, DefaultRunMax)):
 			errs = append(errs, s.finalize(ctx, t, true, CodeTimeout))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// stuck reports whether a running target whose session does not wait for the owner has run longer than runMax.
+// Waiting for the owner is not running: the time counts from when the session was last seen waiting, as exact as the
+// passes are apart, else from the target's start. So a session the owner answers after hours has runMax to go on,
+// and one that then never ends is given up runMax after the answer.
+func stuck(t Target, now time.Time, runMax time.Duration) bool {
+	from := t.StartedAt
+	if t.WaitedAt != nil && (from == nil || t.WaitedAt.After(*from)) {
+		from = t.WaitedAt
+	}
+	return from != nil && !now.Before(from.Add(runMax))
 }
 
 // SessionEnded is the fast path of the reconcile: the sessions' done or failed note of a session (failed, with the

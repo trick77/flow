@@ -710,6 +710,7 @@ Go types:
 | `archive_pending` | INTEGER | no | `0` |  |
 | `archive_tries` | INTEGER | no | `0` |  |
 | `acknowledged_at` | TEXT | yes |  |  |
+| `waited_at` | TEXT | yes |  |  |
 
 Foreign keys:
 
@@ -1353,6 +1354,7 @@ erDiagram
         INTEGER archive_pending
         INTEGER archive_tries
         TEXT acknowledged_at
+        TEXT waited_at
     }
     schedule_runs {
         TEXT id PK

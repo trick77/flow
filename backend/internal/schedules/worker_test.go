@@ -579,6 +579,46 @@ func TestPass_waitingAndStuck(t *testing.T) {
 	}
 }
 
+// Waiting for the owner is not running: a session that asks after five minutes and is answered seven hours later
+// has RunMax to go on from the answer, also across a restart of Flow, and is given up when it then never ends.
+func TestPass_runMaxCountsFromTheOwnersAnswer(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	r.pass()
+	p1 := r.of(r.runs("sc1")[0], "p1")
+	status := func() string { return r.statuses(r.runs("sc1")[0]) }
+	r.advance(5 * time.Minute)
+	r.fs.set(*p1.SessionID, func(st *sessions.RunState) { st.Status, st.Waiting = "question", true })
+	r.pass()
+	r.advance(7 * time.Hour)
+	r.pass()
+	if got := status(); got != "p1:running" {
+		t.Fatalf("waiting past RunMax: %s", got)
+	}
+	answered := r.clock()
+	r.fs.set(*p1.SessionID, func(st *sessions.RunState) { st.Status, st.Waiting = "working", false })
+	r.advance(time.Minute)
+	r.pass()
+	if got := status(); got != "p1:running" || len(r.sent()) != 0 {
+		t.Fatalf("right after the owner's answer: %s", got)
+	}
+	// Flow starts again: what it knows of the wait is on the target.
+	r.svc = r.service()
+	r.setNow(answered.Add(DefaultRunMax - time.Second))
+	r.pass()
+	if got := status(); got != "p1:running" {
+		t.Fatalf("just before RunMax after the answer: %s", got)
+	}
+	r.advance(time.Second)
+	r.pass()
+	if got := r.of(r.runs("sc1")[0], "p1"); got.Status != StatusFailed || got.Error != CodeTimeout {
+		t.Errorf("stuck for RunMax after the answer: %+v", got)
+	}
+	if n := r.sent(); len(n) != 1 || n[0].Kind != notify.KindTurnFailed {
+		t.Errorf("notes %+v, want the one of the timeout", n)
+	}
+}
+
 // The done note's fast path and the reconcile end a target once between them: one note, however they interleave.
 func TestSessionEnded_withReconcileEndsOnce(t *testing.T) {
 	r := newWorkerRig(t)
