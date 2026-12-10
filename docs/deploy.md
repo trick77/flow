@@ -276,6 +276,46 @@ with Traefik v3's `HostRegexp` and sends it to the same service; Flow checks the
 other. Other names under the domain stay with whatever serves them. Port 0 (`preview-<12 hex>-0.`, the files of a
 session's directory) matches the same `[0-9]{1,5}`: no new router, no new certificate, `compose.yaml` stays as it is.
 
+## Backup
+
+Flow brings no backup of its own; the host's file backup reads its data, made consistent first:
+
+| What | Where on the host | How |
+|---|---|---|
+| Database | `./data/backup/flow.db` | Flow's copy (`VACUUM INTO`) every `BACKEND_BACKUP_HOURS` (default 1, 0 off); the live `flow.db` with its `-wal` is no consistent copy |
+| Work volume (checkouts, worktrees, session logs) | `<pool>/.flow-backup/flow-work` | read-only btrfs snapshot, `deploy/backup-hook.sh pre` |
+| Home volume (logins, transcripts, agent config) | `<pool>/.flow-backup/flow-home` | same; its `cache/` left out |
+| `.env` | `./.env` | holds `BACKEND_SEAL_KEY`: without it the stored credentials cannot be read. Only into an encrypted backup |
+
+`<pool>` is `/var/lib/incus/storage-pools/<BACKEND_INCUS_POOL>`. Not backed up: the sandbox's root filesystem and
+its Docker data (a rebuild makes them again), `/etc/flow-host` (host-setup makes it again; Flow then needs
+`docker compose up -d`). Snapshots need the pool on btrfs (`POOL_PATH`, "Sizing a dedicated host"); a dir pool's
+volumes can only be read live, and the hook refuses one. The copy is a second full database in `./data`, a third
+while one is written: on a dir pool it shares `/` with everything else (the known gap above).
+
+With duply, in the profile's `pre` and `post`:
+
+```sh
+sh /path/to/flow/deploy/backup-hook.sh pre || exit 1     # pre
+sh /path/to/flow/deploy/backup-hook.sh post               # post
+```
+
+Run it as `duply <profile> pre+bkp_post` (cron too), never `duply <profile> backup`: `backup` is
+`pre_bkp_post`, whose `_` runs `bkp` even when `pre` failed (duply 2.5.6), and a backup without the snapshots
+records every volume file as deleted. `+` skips `bkp` then; `post` runs either way. The selection lines go first into the profile's `exclude` file (`sh deploy/backup-hook.sh excludes` prints them
+with this host's paths; first match decides). They need a `SOURCE` holding both the pool and the checkout,
+usually `/`. The hook takes the settings host-setup takes (`BACKEND_INCUS_POOL`, `BACKEND_INCUS_PROJECT`,
+`BACKEND_HOME_VOLUME`, `BACKEND_WORK_VOLUME`) from the environment, and `COMPOSE_DIR` when the checkout is not the
+compose directory. A run that failed before `post` leaves the snapshots; the next `pre` replaces them, and refuses while
+another duplicity runs (it may be reading them). `pre` warns when the database copy is missing or older than a day
+(Flow down).
+
+Restore, with Flow and the sandbox stopped (`docker compose down`; the sandbox first, in Settings):
+- Database: the copy becomes `data/flow.db`, `flow.db-wal` and `flow.db-shm` go, owner 65532.
+- Volumes: the snapshot's tree back into `<pool>/custom/flow_flow-work` and `…/flow_flow-home` (`rsync -aHAX
+  --delete`), owners as backed up: files carry host uid 1065532, the agent's in the sandbox (shared idmap,
+  docs/architecture.md).
+
 ## Update
 
 ```sh
