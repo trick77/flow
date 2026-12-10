@@ -83,6 +83,37 @@ function fitAbove(d: HTMLElement, box: HTMLElement) {
     d.style.maxHeight = `${max}px`;
 }
 
+// useFitAbove gives the open popover in dialog, placed above the composer, no
+// more height than the room above it: on a phone its CSS height runs up
+// behind the header, its top out of sight, and it then has nothing to
+// scroll, a swipe scrolls the thread. Fitted again as the composer or the
+// area above it changes size (an attachment strip, a banner, the window).
+export function useFitAbove(
+  open: boolean,
+  dialog: RefObject<HTMLElement | null>,
+) {
+  useLayoutEffect(() => {
+    const d = open ? dialog.current : null;
+    const box = d?.offsetParent;
+    if (!d || !(box instanceof HTMLElement)) return;
+    const fit = () => fitAbove(d, box);
+    fit();
+    window.addEventListener("resize", fit);
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(fit);
+      // The border box: the composer grows by more than its content.
+      ro.observe(box, { box: "border-box" });
+      const clip = clipAncestor(box);
+      if (clip) ro.observe(clip, { box: "border-box" });
+    }
+    return () => {
+      window.removeEventListener("resize", fit);
+      ro?.disconnect();
+    };
+  }, [open, dialog]);
+}
+
 // useUsagePopup is a popover of the session's figures above the composer:
 // opening it focuses it, Escape closes it and focuses its button, the focus
 // moving out of wrap closes it. onKeyDown and onBlur go on wrap. ends counts
@@ -109,31 +140,7 @@ export function useUsagePopup({ ends, endedAt }: TurnEnded): {
     if (open) dialog.current?.focus({ preventScroll: true });
   }, [open]);
 
-  // No more height than the room above the composer it sits on: on a phone
-  // its CSS height runs up behind the header, the total out of sight, and the
-  // popover then has nothing to scroll, a swipe scrolls the thread. Fitted
-  // again as the composer or the area above it changes size (an attachment
-  // strip, a banner, the window).
-  useLayoutEffect(() => {
-    const d = open ? dialog.current : null;
-    const box = d?.offsetParent;
-    if (!d || !(box instanceof HTMLElement)) return;
-    const fit = () => fitAbove(d, box);
-    fit();
-    window.addEventListener("resize", fit);
-    let ro: ResizeObserver | undefined;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(fit);
-      // The border box: the composer grows by more than its content.
-      ro.observe(box, { box: "border-box" });
-      const clip = clipAncestor(box);
-      if (clip) ro.observe(clip, { box: "border-box" });
-    }
-    return () => {
-      window.removeEventListener("resize", fit);
-      ro?.disconnect();
-    };
-  }, [open]);
+  useFitAbove(open, dialog);
 
   const toggle = () => {
     if (!open) setJustEnded(performance.now() - endedAt.current < SETTLE_MS);

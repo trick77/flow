@@ -1119,9 +1119,23 @@ button.picker:disabled:hover .prov-cc {
     animation: pop-in var(--dur-fast) var(--ease-settle);
   }
 }
+/* A task's output: under a capped height its text gives way, the header
+   and note keep theirs; with the text at its least, the popover scrolls. */
 .bg-pop.wide {
+  display: flex;
+  flex-direction: column;
   width: min(720px, 100%);
-  overflow: hidden;
+  overflow-x: hidden;
+}
+.bg-pop.wide > .bg-out {
+  min-height: 0;
+}
+.bg-pop.wide .bg-out-h,
+.bg-pop.wide .bg-out-note {
+  flex: none;
+}
+.bg-pop.wide .bg-out-text {
+  min-height: 3.5rem;
 }
 .bg-pop-h {
   display: flex;
