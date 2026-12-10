@@ -3013,6 +3013,45 @@ describe("review findings in the translator", () => {
     );
   });
 
+  it("an unstamped result of a task notification's run never ends the owner's turn", () => {
+    const notice = { origin: { kind: "task-notification" } };
+    // Measured (Claude Code 2.1.341): no stamp, num_turns 0, zero usage.
+    const early = translator().translate(
+      result({ ...notice, total_cost_usd: 0, num_turns: 0 }),
+      turn(),
+    );
+    expect(early.endsTurn).toBe(false);
+    expect(early.drafts.map((d) => d.kind)).toEqual(["provider.passthrough"]);
+    // Zeroed too: it is the notification run's error, not the owner's.
+    const zero = result({
+      ...notice,
+      subtype: "error_during_execution",
+      is_error: true,
+      errors: [],
+      total_cost_usd: 0,
+    });
+    expect(translator().translate(zero, turn()).endsTurn).toBe(false);
+    // A crashed worker's zeroed result, with no origin, still ends it.
+    const crash = result({
+      subtype: "error_during_execution",
+      is_error: true,
+      errors: [],
+      total_cost_usd: 0,
+    });
+    expect(translator().translate(crash, turn()).endsTurn).toBe(true);
+    // One stamped with the turn's message is its own, whatever its origin.
+    expect(translator().translate(echoed(U, notice), turn()).endsTurn).toBe(
+      true,
+    );
+    // A turn Claude Code began for the notification ends with it.
+    expect(
+      translator().translate(
+        result(notice),
+        turn({ provider: true, uuids: new Set() }),
+      ).endsTurn,
+    ).toBe(true);
+  });
+
   it("review 8: two streams at once keep their own message ids", () => {
     const tr = translator();
     const ev = (parent: string | null, event: unknown) => ({

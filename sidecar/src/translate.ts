@@ -74,10 +74,8 @@ export interface Turn {
   // or a turn Claude Code began itself, is still ahead of it: a result that
   // names only that one does not end the turn.
   unread?: string;
-  // unstarted: Claude Code reports its commands' lifecycle and has not
-  // started the turn's own message yet. A result now answers a run of its
-  // own, such as the zero-usage one a resumed process writes for the notice
-  // that closed a background task of the last process.
+  // unstarted: Claude Code said it queued the turn's own message and has not
+  // started it yet. An unstamped result now answers a run of its own.
   unstarted?: boolean;
 }
 
@@ -1239,11 +1237,13 @@ export class Translator {
   // stamp out on a turn without a client uuid (one Claude Code started
   // itself), on a crashed worker's zeroed result, and in older CLIs. So an
   // unstamped result is the running turn's only when it is zeroed or this
-  // CLI has never stamped a frame, and not before the turn's message started
-  // where the lifecycle tells: a fresh process has stamped nothing yet when
-  // it answers a task's notice at resume. A turn Claude Code began itself
-  // has no uuid to echo: the unstamped result is its own, a stamped one is
-  // not.
+  // CLI has never stamped a frame. Never one of a task notification's run
+  // (origin), zeroed or not: a resumed process answers the notice that
+  // closed a background task of the last one before the owner's message
+  // starts, maybe before any lifecycle frame and with nothing stamped yet.
+  // Without an origin, the lifecycle tells: not before the turn's queued
+  // message started. A turn Claude Code began itself has no uuid to echo:
+  // the unstamped result is its own, a stamped one is not.
   private belongs(m: SDKResultMessage, turn: Turn): boolean {
     if ((turn.unsent ?? 0) > 0) return false;
     const uuids = answeredMessages(m);
@@ -1257,6 +1257,7 @@ export class Translator {
         return false;
       return uuids.some((u) => turn.uuids.has(u));
     }
+    if (m.origin?.kind === "task-notification") return false;
     if (zeroed(m)) return true;
     return turn.unstarted !== true && !this.echoes;
   }
