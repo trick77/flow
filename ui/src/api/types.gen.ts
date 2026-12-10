@@ -2,8 +2,8 @@
 // Regenerate: CONTRACTGEN_UPDATE=1 go test ./internal/contractgen/ (in backend/)
 
 /** Every error the API answers with. The UI maps each to a sentence in its errors namespace. */
-export type ErrorCode = "not_implemented" | "unauthenticated" | "forbidden" | "preview_origin" | "not_found" | "invalid_request" | "conflict" | "internal" | "upstream" | "github_not_connected" | "sandbox_unavailable" | "sandbox_busy" | "session_archived" | "request_not_pending" | "mode_above_cap" | "provider_unavailable" | "repo_in_use" | "too_many_sessions" | "sandbox_network_missing" | "project_has_sessions" | "sandbox_setup_failed" | "project_setup_failed" | "work_would_be_lost";
-export const ERROR_CODE_VALUES: readonly ErrorCode[] = ["not_implemented", "unauthenticated", "forbidden", "preview_origin", "not_found", "invalid_request", "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy", "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use", "too_many_sessions", "sandbox_network_missing", "project_has_sessions", "sandbox_setup_failed", "project_setup_failed", "work_would_be_lost"];
+export type ErrorCode = "not_implemented" | "unauthenticated" | "forbidden" | "preview_origin" | "not_found" | "invalid_request" | "conflict" | "internal" | "upstream" | "github_not_connected" | "sandbox_unavailable" | "sandbox_busy" | "session_archived" | "request_not_pending" | "mode_above_cap" | "provider_unavailable" | "repo_in_use" | "too_many_sessions" | "sandbox_network_missing" | "project_has_sessions" | "sandbox_setup_failed" | "project_setup_failed" | "work_would_be_lost" | "schedule_not_understood" | "schedule_too_often" | "schedule_never_runs" | "schedule_busy" | "too_many_schedules";
+export const ERROR_CODE_VALUES: readonly ErrorCode[] = ["not_implemented", "unauthenticated", "forbidden", "preview_origin", "not_found", "invalid_request", "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy", "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use", "too_many_sessions", "sandbox_network_missing", "project_has_sessions", "sandbox_setup_failed", "project_setup_failed", "work_would_be_lost", "schedule_not_understood", "schedule_too_often", "schedule_never_runs", "schedule_busy", "too_many_schedules"];
 
 export interface Error {
   code: ErrorCode;
@@ -762,6 +762,8 @@ export interface SessionSummary {
   settled?: boolean;
   /** The session's host has prompts scheduled to run later: its last schedule.updated had items. */
   scheduled?: boolean;
+  /** The schedule that started the session. Absent: none did, or that schedule or its run is gone. */
+  scheduleId?: string;
   /** Only on an archived session. */
   archivedAt?: string;
   /**
@@ -898,8 +900,175 @@ export interface SessionRepoAdd {
   repoId: string;
 }
 
-export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded";
-export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded"];
+/**
+ * Why Flow switched a schedule off. failures: three runs in a row failed in every project.
+ * no_projects: its last project was deleted.
+ */
+export type ScheduleDisabledReason = "failures" | "no_projects";
+export const SCHEDULE_DISABLED_REASON_VALUES: readonly ScheduleDisabledReason[] = ["failures", "no_projects"];
+
+/**
+ * pending: its session is still to start. running: the session works, or waits for the owner. changed,
+ * nothing: what the agent reported at the end (a nothing whose session held unsaved work reads
+ * changed). unreported: the session ended without a report. failed: the session failed, could not be
+ * started, or ran too long.
+ */
+export type ScheduleTargetStatus = "pending" | "running" | "changed" | "nothing" | "unreported" | "failed";
+export const SCHEDULE_TARGET_STATUS_VALUES: readonly ScheduleTargetStatus[] = ["pending", "running", "changed", "nothing", "unreported", "failed"];
+
+/** One project of a run, and the session started for it. */
+export interface ScheduleRunTarget {
+  id: string;
+  /** Absent once the project is deleted. */
+  projectId?: string;
+  /** The project's name when the run started. */
+  projectName: string;
+  /** Absent before the session exists, for a target that failed without one, and once it is deleted. */
+  sessionId?: string;
+  sessionArchived: boolean;
+  status: ScheduleTargetStatus;
+  /** The session of a running target waits for the owner (approval, secret, question or plan). */
+  waiting: boolean;
+  /** The sentence the agent reported; empty without a report. */
+  summary: string;
+  /**
+   * Why a failed target failed: an error code of the API, the turn's error code, timeout (it ran too
+   * long) or session_failed. Empty otherwise.
+   */
+  error: string;
+  /** When its session started. */
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+  /** What the session cost up to its end. Absent: not known, not zero. */
+  costUsd?: number;
+}
+
+/** One slot of a schedule that started anything, or a run the owner asked for. */
+export interface ScheduleRun {
+  id: string;
+  scheduleId: string;
+  /** The slot the run was due at; of a manual run, when it was asked for. */
+  slotAt: string;
+  /** The owner asked for it (runSchedule). */
+  manual: boolean;
+  startedAt: string;
+  /** Absent while a target is pending or running. */
+  finishedAt?: string;
+  /** In the schedule's project order. A project whose earlier run was still open is not in the run. */
+  targets: ScheduleRunTarget[];
+}
+
+export interface ScheduleRunList {
+  items: ScheduleRun[];
+}
+
+/** Makes the server start sessions unattended: at each slot one per project, with the prompt. */
+export interface Schedule {
+  id: string;
+  /** Also the title of the sessions it starts. */
+  name: string;
+  /** The first message of each session; Flow appends the instruction to report the run. */
+  prompt: string;
+  /** The projects it runs in, in the owner's order. A deleted project leaves the list. */
+  projectIds: string[];
+  provider: Provider;
+  /** For provider claude. */
+  claudeAuth?: ClaudeAuth;
+  /** A model id; never a composition. */
+  model: string;
+  effort: Effort;
+  /** Never plan. */
+  mode: PermissionMode;
+  /** What the owner typed ("once a day, early in the morning"). */
+  interval: string;
+  /** The helper model's reading of interval: five cron fields, ~ or a~b where a slot is drawn. */
+  template: string;
+  /** The drawn slot it runs at: five cron fields on the wall clock of timeZone. */
+  cron: string;
+  /** IANA name: the owner's time zone when the interval was saved. */
+  timeZone: string;
+  /** cron in words ("Daily at 07:52"). */
+  summary: string;
+  enabled: boolean;
+  /** Absent: enabled, or the owner paused it. */
+  disabledReason?: ScheduleDisabledReason;
+  /** Absent while disabled. */
+  nextRunAt?: string;
+  /** A target of one of its runs is pending or running. */
+  running: boolean;
+  /** Its newest run. Absent: it never ran. */
+  lastRun?: ScheduleRun;
+  /**
+   * Targets that failed before they had a session and that the owner has not marked seen
+   * (acknowledgeSchedule).
+   */
+  unacknowledged: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScheduleList {
+  items: Schedule[];
+}
+
+export interface ScheduleCreate {
+  /** Absent or empty: the prompt's first line. */
+  name?: string;
+  prompt: string;
+  projectIds: string[];
+  provider: Provider;
+  /** For provider claude; default subscription_token. */
+  claudeAuth?: ClaudeAuth;
+  model: string;
+  /** Absent: default. */
+  effort?: Effort;
+  /** Absent: auto. plan is refused. */
+  mode?: PermissionMode;
+  interval: string;
+  /** With cron: the template of a parseSchedule preview of interval. */
+  template?: string;
+  /** With template: the cron of that preview. */
+  cron?: string;
+}
+
+export interface ScheduleUpdate {
+  /** Empty: the prompt's first line. */
+  name?: string;
+  prompt?: string;
+  projectIds?: string[];
+  provider?: Provider;
+  claudeAuth?: ClaudeAuth;
+  model?: string;
+  effort?: Effort;
+  mode?: PermissionMode;
+  interval?: string;
+  /** With interval and cron. */
+  template?: string;
+  /** With interval and template. */
+  cron?: string;
+  enabled?: boolean;
+}
+
+export interface ScheduleParse {
+  interval: string;
+}
+
+/** An interval read and a slot drawn, before anything is saved. */
+export interface SchedulePreview {
+  /** The text as read: trimmed. */
+  interval: string;
+  template: string;
+  cron: string;
+  timeZone: string;
+  /** cron in words. */
+  summary: string;
+  /** The next three runs. */
+  nextRuns: string[];
+}
+
+export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed";
+export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed"];
 
 /** One frame of /api/events; the field named by kind is set. */
 export interface AppEvent {
@@ -909,6 +1078,9 @@ export interface AppEvent {
   project?: Project;
   projectId?: string;
   sandbox?: Sandbox;
+  schedule?: Schedule;
+  /** Set for schedule.updated and schedule.removed. */
+  scheduleId?: string;
   /**
    * Set for log.recorded: the newest id of the records stored in one batch (page past the previous one
    * with GET /api/logs?after=).

@@ -30,6 +30,7 @@ import (
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandbox"
 	"github.com/trick77/flow/internal/sandboxes"
+	"github.com/trick77/flow/internal/schedules"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
 )
@@ -66,9 +67,10 @@ func TestAttachHelper(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 	svc := &sessions.Service{}
 	on := config.Helper{Model: "glm-5.3-flash"}
-	if err := attachHelper(svc, on, envMap(map[string]string{"LLMWIRE_ZAI_API_KEY": secret}), nil, log); err != nil ||
-		svc.Titles == nil || svc.Recaps == nil {
-		t.Fatalf("on: %v, titles %v, recaps %v", err, svc.Titles, svc.Recaps)
+	sched := &schedules.Service{}
+	if err := attachHelper(svc, sched, on, envMap(map[string]string{"LLMWIRE_ZAI_API_KEY": secret}), nil, log); err != nil ||
+		svc.Titles == nil || svc.Recaps == nil || sched.Gate == nil {
+		t.Fatalf("on: %v, titles %v, recaps %v, gate set %v", err, svc.Titles, svc.Recaps, sched.Gate != nil)
 	}
 	out := buf.String()
 	for _, want := range []string{`msg="helper model on"`, "model=glm-5.3-flash", "provider=zai",
@@ -85,9 +87,9 @@ func TestAttachHelper(t *testing.T) {
 		"missing key": {Model: "glm-5.3-flash"},
 	} {
 		buf.Reset()
-		svc := &sessions.Service{}
-		err := attachHelper(svc, h, envMap(nil), nil, log)
-		if svc.Titles != nil || svc.Recaps != nil || (err == nil) != (h.Model == "") || buf.Len() != 0 ||
+		svc, sched := &sessions.Service{}, &schedules.Service{}
+		err := attachHelper(svc, sched, h, envMap(nil), nil, log)
+		if svc.Titles != nil || svc.Recaps != nil || sched.Gate != nil || (err == nil) != (h.Model == "") || buf.Len() != 0 ||
 			(err != nil && !strings.Contains(err.Error(), "LLMWIRE_ZAI_API_KEY")) {
 			t.Errorf("%s: %v, titles %v, recaps %v, logged %q", name, err, svc.Titles, svc.Recaps, buf.String())
 		}
@@ -394,7 +396,7 @@ func TestAttachNotes(t *testing.T) {
 		"s2": {ID: "s2", ProjectID: "gone", Provider: "opencode", Status: "question"},
 		"s3": {ID: "s3", ProjectID: "p1"}}}
 	svc, m, gh := &sessions.Service{Store: st}, &sandboxes.Manager{}, &github.Service{}
-	attachNotes(t.Context(), n, svc, m, gh, ps)
+	attachNotes(t.Context(), n, svc, m, gh, ps, nil)
 	for _, what := range sessions.NoteValues {
 		if _, ok := notify.SessionNote(what, notify.SessionDetail{ID: "s1", Title: "t", Project: "p"}); !ok {
 			t.Errorf("no note for %q", what)
@@ -461,7 +463,7 @@ func TestAttachNotes_child(t *testing.T) {
 		"c1":  child,
 		"c2":  {ID: "c2", Title: "Orphan", ParentID: &gone, ProjectID: "p1", Provider: "claude", Status: "plan"}}}
 	svc := &sessions.Service{Store: st}
-	attachNotes(t.Context(), n, svc, &sandboxes.Manager{}, &github.Service{}, ps)
+	attachNotes(t.Context(), n, svc, &sandboxes.Manager{}, &github.Service{}, ps, nil)
 	for _, what := range sessions.NoteValues {
 		svc.Notify("c1", what, sessions.NoteDetail{Excerpt: "x"})
 	}
@@ -489,6 +491,44 @@ func TestAttachNotes_child(t *testing.T) {
 	}
 }
 
+// A session a schedule started and still tells of sends no done or failed note of its own: the schedule is asked,
+// with whether the turn failed and its error code. Its waiting notes go out unasked, and so does the end of a
+// session the schedule does not claim.
+func TestAttachNotes_scheduleTellsItsOwn(t *testing.T) {
+	ps := projects.SQL{DB: testDB(t)}
+	if err := ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo", Dir: "demo-p1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	n := &notes{}
+	st := rows{m: map[string]sessions.Session{
+		"run":   {ID: "run", Title: "Nightly", ProjectID: "p1", Provider: "claude", Status: "approval"},
+		"plain": {ID: "plain", Title: "Fix it", ProjectID: "p1", Provider: "claude", Status: "done"}}}
+	svc := &sessions.Service{Store: st}
+	type asked struct {
+		id     string
+		failed bool
+		code   string
+	}
+	var got []asked
+	attachNotes(t.Context(), n, svc, &sandboxes.Manager{}, &github.Service{}, ps,
+		func(_ context.Context, id string, failed bool, code string) bool {
+			got = append(got, asked{id, failed, code})
+			return id == "run"
+		})
+	svc.Notify("run", sessions.NoteDone, sessions.NoteDetail{ErrorCode: "ignored by the schedule"})
+	svc.Notify("run", sessions.NoteFailed, sessions.NoteDetail{ErrorCode: "max_turns"})
+	svc.Notify("run", sessions.NoteApproval, sessions.NoteDetail{Excerpt: "Bash: git push"})
+	svc.Notify("plain", sessions.NoteDone, sessions.NoteDetail{})
+	if want := []asked{{"run", false, "ignored by the schedule"}, {"run", true, "max_turns"}, {"plain", false, ""}}; !slices.Equal(got, want) {
+		t.Errorf("asked %+v, want %+v", got, want)
+	}
+	notes := n.list()
+	if len(notes) != 2 || notes[0].Kind != notify.KindNeedsYou || notes[0].URL != "/session/run" ||
+		notes[1].Kind != notify.KindTurnDone || notes[1].URL != "/session/plain" {
+		t.Errorf("notes %+v", notes)
+	}
+}
+
 // The setup hook runs under the manager's lock: it hands the project lookup to Go and returns at once, even while
 // the lookup is blocked.
 func TestAttachNotes_setupHookDoesNotWait(t *testing.T) {
@@ -496,7 +536,7 @@ func TestAttachNotes_setupHookDoesNotWait(t *testing.T) {
 	ps := slowProjects{SQL: projects.SQL{DB: db}, gate: make(chan struct{})}
 	n := &notes{}
 	m := &sandboxes.Manager{}
-	attachNotes(t.Context(), n, &sessions.Service{}, m, &github.Service{}, ps)
+	attachNotes(t.Context(), n, &sessions.Service{}, m, &github.Service{}, ps, nil)
 	returned := make(chan struct{})
 	go func() { m.SetupFailed("slow", projects.Repo{FullName: "dev/alpha"}); close(returned) }()
 	select {

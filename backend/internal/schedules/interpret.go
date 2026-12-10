@@ -24,6 +24,9 @@ const previewRuns = 3
 // ErrNotUnderstood is interval text that names no time a schedule can run at ("when it rains").
 var ErrNotUnderstood = errors.New("schedules: not a time that can be scheduled")
 
+// ErrGate wraps the gate's own error: the helper model could not be asked, which says nothing of the text.
+var ErrGate = errors.New("schedules: the gate could not be asked")
+
 // ErrSlot is a template and cron handed back that are no preview's: the template is none, or the cron is no draw of
 // it.
 var ErrSlot = errors.New("schedules: the cron is no draw of the template")
@@ -61,7 +64,7 @@ func Interpret(ctx context.Context, interval, zone string, gate Gate, now time.T
 	}
 	template, ok, err := gate(ctx, interval)
 	if err != nil {
-		return Preview{}, fmt.Errorf("interpret interval: %w", err)
+		return Preview{}, fmt.Errorf("%w: %w", ErrGate, err)
 	}
 	if !ok || !cron.ValidTemplate(template) {
 		return Preview{}, ErrNotUnderstood

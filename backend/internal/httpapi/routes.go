@@ -66,6 +66,16 @@ var Routes = []Route{
 	{"GET", "/api/events", "streamAppEvents", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.StreamAppEvents }},
 	{"GET", "/api/sessions/{sessionId}/events", "streamSessionEvents", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.StreamSessionEvents }},
 	{"GET", "/api/sessions/{sessionId}/log", "readSessionLog", "timeline", false, true, func(a *Areas) http.HandlerFunc { return a.Timeline.ReadSessionLog }},
+	{"GET", "/api/schedules", "listSchedules", "schedules", false, true, func(a *Areas) http.HandlerFunc { return a.Schedules.ListSchedules }},
+	{"POST", "/api/schedules", "createSchedule", "schedules", false, false, func(a *Areas) http.HandlerFunc { return a.Schedules.CreateSchedule }},
+	{"POST", "/api/schedules/parse", "parseSchedule", "schedules", false, false, func(a *Areas) http.HandlerFunc { return a.Schedules.ParseSchedule }},
+	{"GET", "/api/schedules/{scheduleId}", "getSchedule", "schedules", false, true, func(a *Areas) http.HandlerFunc { return a.Schedules.GetSchedule }},
+	{"PATCH", "/api/schedules/{scheduleId}", "updateSchedule", "schedules", false, false, func(a *Areas) http.HandlerFunc { return a.Schedules.UpdateSchedule }},
+	{"DELETE", "/api/schedules/{scheduleId}", "deleteSchedule", "schedules", false, false, func(a *Areas) http.HandlerFunc { return a.Schedules.DeleteSchedule }},
+	{"POST", "/api/schedules/{scheduleId}/run", "runSchedule", "schedules", false, false, func(a *Areas) http.HandlerFunc { return a.Schedules.RunSchedule }},
+	{"GET", "/api/schedules/{scheduleId}/runs", "listScheduleRuns", "schedules", false, true, func(a *Areas) http.HandlerFunc { return a.Schedules.ListScheduleRuns }},
+	{"POST", "/api/schedules/{scheduleId}/acknowledge", "acknowledgeSchedule", "schedules", false, false, func(a *Areas) http.HandlerFunc { return a.Schedules.AcknowledgeSchedule }},
+
 	{"GET", "/api/usage", "getUsage", "usage", false, true, func(a *Areas) http.HandlerFunc { return a.Usage.GetUsage }},
 	{"GET", "/api/sessions/{sessionId}/usage", "getSessionUsage", "usage", false, true, func(a *Areas) http.HandlerFunc { return a.Usage.GetSessionUsage }},
 	{"POST", "/api/sessions/{sessionId}/messages", "sendMessage", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.SendMessage }},
@@ -138,6 +148,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Timeline == nil {
 		a.Timeline = n
+	}
+	if a.Schedules == nil {
+		a.Schedules = n
 	}
 	if a.Usage == nil {
 		a.Usage = n

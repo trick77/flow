@@ -95,7 +95,8 @@ func (c ErrorCode) Status() int {
 		return http.StatusForbidden
 	case ErrorCodeNotFound:
 		return http.StatusNotFound
-	case ErrorCodeInvalidRequest, ErrorCodeModeAboveCap:
+	case ErrorCodeInvalidRequest, ErrorCodeModeAboveCap, ErrorCodeScheduleNotUnderstood, ErrorCodeScheduleTooOften,
+		ErrorCodeScheduleNeverRuns:
 		return http.StatusBadRequest
 	case ErrorCodeUpstream:
 		return http.StatusBadGateway
