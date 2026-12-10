@@ -3466,6 +3466,82 @@ describe("how a passed-through message shows", () => {
     expect(shown({ ...estimate, extra: "x".repeat(CAP) })).toEqual(thinking);
   });
 
+  describe("one thinking estimate per phase", () => {
+    const estimate = (n: number) =>
+      ({
+        ...base,
+        type: "system",
+        subtype: "thinking_tokens",
+        estimated_tokens: n,
+      }) as unknown as SDKMessage;
+    const turn = () => ({
+      uuids: new Set<string>(),
+      interrupted: false,
+      denied: new Set<string>(),
+    });
+    const kinds = (
+      t: Translator,
+      m: SDKMessage,
+      of?: ReturnType<typeof turn>,
+    ) => valid(t.translate(m, of).drafts).map((d) => d.kind);
+
+    it("drops the estimates after a phase's first", () => {
+      const t = translator();
+      const a = turn();
+      expect(kinds(t, estimate(2), a)).toEqual(["provider.passthrough"]);
+      expect(kinds(t, estimate(5), a)).toEqual([]);
+      expect(kinds(t, estimate(9), a)).toEqual([]);
+    });
+
+    it("logs one again once the agent did something else", () => {
+      const t = translator();
+      const a = turn();
+      kinds(t, estimate(2), a);
+      expect(
+        kinds(t, assistant("msg_A", [{ type: "text", text: "hi" }]), a),
+      ).toContain("assistant.text");
+      expect(kinds(t, estimate(3), a)).toEqual(["provider.passthrough"]);
+      expect(kinds(t, estimate(4), a)).toEqual([]);
+    });
+
+    it("stays in the phase through the CLI's bookkeeping and live frames", () => {
+      const t = translator();
+      const a = turn();
+      kinds(t, estimate(2), a);
+      expect(
+        kinds(
+          t,
+          {
+            ...base,
+            type: "rate_limit_event",
+            rate_limit_info: { status: "allowed" },
+          } as unknown as SDKMessage,
+          a,
+        ),
+      ).toEqual(["provider.passthrough"]);
+      expect(
+        kinds(
+          t,
+          {
+            ...base,
+            type: "tool_progress",
+            tool_use_id: "toolu_1",
+            parent_tool_use_id: null,
+            elapsed_time_seconds: 1,
+          } as unknown as SDKMessage,
+          a,
+        ),
+      ).toEqual(["tool.progress"]);
+      expect(kinds(t, estimate(3), a)).toEqual([]);
+    });
+
+    it("logs one for each turn", () => {
+      const t = translator();
+      expect(kinds(t, estimate(2), turn())).toEqual(["provider.passthrough"]);
+      expect(kinds(t, estimate(2), turn())).toEqual(["provider.passthrough"]);
+    });
+  });
+
   it("leaves every other message its row", () => {
     expect(
       shown({ ...base, type: "system", subtype: "workspace_indexed" }),

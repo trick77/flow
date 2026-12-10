@@ -97,7 +97,10 @@ name instead is listed under "Pass-through".
   `hidden` gets no row: Claude's `command_lifecycle`, `rate_limit_event` (whatever its status; refusals and warnings are
   notices instead) and the user message that is only the interrupt marker (`[Request interrupted by user…]`). `thinking`,
   Claude's `system/thinking_tokens`, becomes one "Thinking" indicator, on its own, while it is the running turn's
-  latest activity. Seen as rows in a real session they were noise, one per message. The sidecar
+  latest activity. Seen as rows in a real session they were noise, one per message. Claude Code sends several
+  estimates a second: the sidecar passes on the first of a thinking phase and drops the rest until a durable event
+  that is no `hidden` pass-through follows or the turn changes (they were 78 % of a long session's log, read back
+  on every cold open), so the metering counts phases for this name, not estimates. The sidecar
   sets `display` on every pass-through, `row` on all others (a message its mapping failed on included, whatever its
   name; task messages are read as below all the same); OpenCode's adapter never sets it. Without it, as in logs written
   before the field, the UI's fold tells Claude's by message name.
