@@ -1,11 +1,14 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -148,6 +151,39 @@ func TestLoneHeavyNeverWaits(t *testing.T) {
 			t.Errorf("waited %v after the first released", tk2.Waited)
 		}
 		tk2.Release()
+	})
+}
+
+// The journal tells of a call held and let in later, never of one admitted at once: on the real clock its Waited is
+// not quite 0 (synctest's clock would hide that).
+func TestHeldLogged(t *testing.T) {
+	r := newRig(t)
+	var buf bytes.Buffer
+	r.a.log = slog.New(slog.NewTextHandler(&buf, nil))
+	tk := mustAdmit(t, r, r.req("a", heavyCmd))
+	tk.Release()
+	if strings.Contains(buf.String(), "held") || strings.Contains(buf.String(), "holds") {
+		t.Errorf("a call admitted at once logged: %s", buf.String())
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		var buf bytes.Buffer
+		r.a.log = slog.New(slog.NewTextHandler(&buf, nil))
+		count := func(msg string) int { return strings.Count(buf.String(), `msg="`+msg+`"`) }
+
+		first := mustAdmit(t, r, r.req("a", heavyCmd))
+		ch := r.admitAsync(t.Context(), r.req("b", heavyCmd))
+		synctest.Wait()
+		if count("gate holds a call") != 1 {
+			t.Errorf("hold not logged: %s", buf.String())
+		}
+		first.Release()
+		synctest.Wait()
+		recv(t, ch).t.Release()
+		if count("gate admits a held call") != 1 {
+			t.Errorf("admission after the hold not logged once: %s", buf.String())
+		}
 	})
 }
 
