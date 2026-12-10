@@ -383,7 +383,11 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 		return View{}, err
 	}
 	now := s.now()
-	if p.Interval != nil || p.Template != nil || p.Cron != nil {
+	// A slot that stands is the row's to keep: counted from now, an edit just after a slot came due would skip that
+	// run, and written back from this copy, a slot the worker claimed since the read would run again. Only a new
+	// interval takes a new one, which the store takes only while the row is enabled, whatever this copy says.
+	newSlot := p.Interval != nil || p.Template != nil || p.Cron != nil
+	if newSlot {
 		interval, template, cronExpr := sch.IntervalText, "", ""
 		set(&interval, p.Interval)
 		set(&template, p.Template)
@@ -393,15 +397,10 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 			return View{}, err
 		}
 		sch.IntervalText, sch.CronTemplate, sch.Cron, sch.TimeZone = sl.text, sl.template, sl.cron, sl.zone
-		sch.NextRunAt = nil
-	}
-	// A slot that stands is kept: counted from now, an edit just after a slot came due would skip that run. The
-	// store takes it only while the row is enabled, whatever this copy says.
-	if sch.NextRunAt == nil {
 		sch.NextRunAt = next(sch, now)
 	}
 	sch.UpdatedAt = now
-	if err := s.Store.SaveEdit(ctx, sch); err != nil {
+	if err := s.Store.SaveEdit(ctx, sch, newSlot); err != nil {
 		return View{}, err
 	}
 	if p.Enabled != nil {

@@ -334,6 +334,47 @@ func TestUpdate_staleCopyDoesNotEnable(t *testing.T) {
 	}
 }
 
+// claimingProjects has the worker claim a schedule's slot while an update checks its projects: between the update's
+// read and its write.
+type claimingProjects struct {
+	projects.SQL
+	claim func(ctx context.Context) error
+}
+
+func (p claimingProjects) Get(ctx context.Context, id string) (projects.Project, error) {
+	if err := p.claim(ctx); err != nil {
+		return projects.Project{}, err
+	}
+	return p.SQL.Get(ctx, id)
+}
+
+// An update that overlaps the worker's claim of the slot keeps the slot the claim moved on to, for an edit as for a
+// pause and resume: the slot runs once.
+func TestUpdate_overlappingClaimRunsTheSlotOnce(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	claimed := false
+	r.svc.Projects = claimingProjects{SQL: projects.SQL{DB: r.st.DB}, claim: func(ctx context.Context) error {
+		if claimed {
+			return nil
+		}
+		claimed = true
+		return r.svc.claimDue(ctx)
+	}}
+	v, err := r.svc.Update(t.Context(), "sc1", Patch{ProjectIDs: []string{"p1"}, Name: ptr("Renamed")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tomorrow := t0.Add(24 * time.Hour)
+	if got := v.Schedule; got.Name != "Renamed" || got.NextRunAt == nil || !got.NextRunAt.Equal(tomorrow) {
+		t.Fatalf("after the edit: %q, next run %v, want %v", got.Name, got.NextRunAt, tomorrow)
+	}
+	r.pass()
+	if n := len(r.runs("sc1")); n != 1 {
+		t.Errorf("%d runs of one slot", n)
+	}
+}
+
 // Runs lists the newest first, with what the targets' sessions say; Report takes the two outcomes of a running
 // target's session only.
 func TestRunsAndReport(t *testing.T) {
