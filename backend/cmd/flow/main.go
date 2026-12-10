@@ -271,12 +271,20 @@ func attachHelper(svc *sessions.Service, sched *schedules.Service, h config.Help
 }
 
 // scheduleService is the schedules area's service on svc's sessions: the worker that starts them and the owner's
-// operations. Its interval gate comes with the helper model (attachHelper), its events with its API (wire).
-func scheduleService(cfg config.Config, db *sql.DB, svc *sessions.Service, ps projects.Store,
-	notes *notify.Service) *schedules.Service {
-	return &schedules.Service{Store: schedules.SQL{DB: db}, Sessions: svc, Projects: ps,
+// operations, with its API, which turns the service's changes into app events through publish. Its interval gate
+// comes with the helper model (attachHelper).
+//
+// The service comes back with every hook set: the sessions call into it (a session's end, an agent's report) as soon
+// as their own hooks name it, long before its worker starts, and a hook set after that would be written under a
+// running reader and miss what those calls changed.
+func scheduleService(cfg config.Config, db *sql.DB, svc *sessions.Service, ps projects.Store, notes *notify.Service,
+	publish func(apitypes.AppEvent)) (*schedules.Service, *schedules.API) {
+	sched := &schedules.Service{Store: schedules.SQL{DB: db}, Sessions: svc, Projects: ps,
 		Zone: profileZone{store: profile.SQL{DB: db}}.TimeZone, Cost: usage.SQL{DB: db}.SessionCost,
 		Notify: notes.Notify, Log: areaLog("schedules"), Parallel: cfg.ScheduleParallel, RunMax: cfg.ScheduleRunMax}
+	api := &schedules.API{Service: sched, Publish: publish}
+	sched.Publish, sched.Removed = api.PublishUpdated, api.PublishRemoved
+	return sched, api
 }
 
 // reportRun is the sessions' ReportRun on sched: a run.report stored on the session's running target.
@@ -389,7 +397,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return nil, nil, nil, nil, err
 	}
 	notes := notifyService(cfg, db, areaLog("notifications"))
-	sched := scheduleService(cfg, db, svc, projectStore, notes)
+	publish := func(e apitypes.AppEvent) { hub.Publish(e) }
+	sched, schedulesAPI := scheduleService(cfg, db, svc, projectStore, notes, publish)
 	// A schedule's session that ends is told by its schedule, with what the agent reported, not as a turn that is done.
 	attachNotes(ctx, notes, svc, manager, gh, projectStore, sched.SessionEnded)
 	svc.ReportRun = reportRun(sched)
@@ -413,7 +422,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.CloseTerminals = func(ctx context.Context, api flowdproto.API, id string) error {
 		return api.CloseTerminal(ctx, terminals.SessionTerminalID(id, 1))
 	}
-	publish := func(e apitypes.AppEvent) { hub.Publish(e) }
 	cs := &configsync.Service{Profile: profile.SQL{DB: db}, Jobs: manager, Publish: publish, Log: areaLog("configsync")}
 	// A sync the last process left running never ends: recorded failed before anything serves.
 	if err := cs.Recover(ctx); err != nil {
@@ -471,9 +479,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.GoSettle(ctx)
 	svc.GoIdle(ctx)
 	svc.GoRecap(ctx)
-	// Wired before its worker starts: every change of a pass reaches the owner as schedule.updated.
-	schedulesAPI := &schedules.API{Service: sched, Publish: publish}
-	sched.Publish, sched.Removed = schedulesAPI.PublishUpdated, schedulesAPI.PublishRemoved
 	areas.Schedules = schedulesAPI
 	// After Start: a pass reads what the followers mirrored, and starts sessions as the owner would.
 	sched.GoSchedules(ctx)
