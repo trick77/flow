@@ -137,6 +137,9 @@ interface RunningTurn extends Turn {
   // result.
   own?: string;
   begun: boolean;
+  // queued: Claude Code said (command_lifecycle) it holds own; until own
+  // began, a result unstamped for it answers something else (unstarted).
+  queued?: boolean;
   // restop: stopped before own began, and Claude Code would not drop it; it
   // is interrupted again when it starts.
   restop?: boolean;
@@ -704,6 +707,8 @@ export class Session {
     const turn = this.turn;
     if (turn?.own === undefined || turn.begun) return;
     if (raw.type === "command_lifecycle") {
+      if (raw.state === "queued" && raw.command_uuid === turn.own)
+        turn.queued = true;
       turn.begun = raw.state === "started" && raw.command_uuid === turn.own;
       if (turn.begun && turn.restop === true && this.q !== undefined) {
         // It reached Claude Code after the stop's interrupt: stopped now.
@@ -1197,11 +1202,11 @@ export class Session {
       }
       await this.emit({ kind: "turn.started", data });
     }
-    // Only a Claude Code that reports the lifecycle tells when the turn's
-    // message started (noteBegun ran in steered).
+    // Only the lifecycle of the turn's own message tells that it waits
+    // (noteBegun ran in steered): any other frame, or none, says nothing.
     const turn = this.turn;
     if (turn !== undefined) {
-      turn.unstarted = this.lifecycles && turn.own !== undefined && !turn.begun;
+      turn.unstarted = turn.queued === true && !turn.begun;
     }
     let t;
     try {
