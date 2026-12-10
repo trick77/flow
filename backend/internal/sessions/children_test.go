@@ -1392,22 +1392,29 @@ func afterTurn(t *testing.T, r *rig, lead string) []reported {
 }
 
 // A report of the session queued behind the orchestrator's open turn goes with the end: no turn about a session ended.
-// So when the end is refused after the stop; refused before it, the session goes on and its report stays.
+// So for one the owner archived before the end. A refused end leaves it, before the stop or after: the refusal does not
+// tell the session's result.
 func TestChildEnd_withdrawsTheQueuedReport(t *testing.T) {
 	for name, tc := range map[string]struct {
 		composition string
-		setup       func(r *rig, c string)
+		setup       func(t *testing.T, r *rig, c string)
 		code        apitypes.ErrorCode
 		withdrawn   bool
 	}{
 		"ended": {composition: apitypes.OrchestratedOpencode, withdrawn: true},
+		"archived by the owner": {composition: apitypes.OrchestratedOpencode, withdrawn: true,
+			setup: func(t *testing.T, r *rig, c string) {
+				if err := r.svc.Store.Archive(t.Context(), c, false); err != nil {
+					t.Fatal(err)
+				}
+			}},
 		"refused before the stop": {composition: apitypes.Orchestrated, code: apitypes.ErrorCodeWorkWouldBeLost,
-			setup: func(r *rig, c string) {
+			setup: func(_ *testing.T, r *rig, c string) {
 				r.sb.api.SetArchiveLoss(c, flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{{Repo: "o/a",
 					ChangedFiles: 1}}})
 			}},
 		"refused after the stop": {composition: apitypes.Orchestrated, code: apitypes.ErrorCodeWorkWouldBeLost,
-			withdrawn: true, setup: func(r *rig, c string) {
+			setup: func(_ *testing.T, r *rig, c string) {
 				r.svc.Sandboxes = &fakeSandboxesAPI{api: hookedStop{API: r.sb.api, id: c, first: func() {
 					r.sb.api.SetArchiveLoss(c, flowdproto.ArchiveLoss{Stray: 1})
 				}}}
@@ -1418,7 +1425,7 @@ func TestChildEnd_withdrawsTheQueuedReport(t *testing.T) {
 			c := worker(t, r, "c1", lead)
 			queuedReport(t, r, lead.ID, c.ID)
 			if tc.setup != nil {
-				tc.setup(r, c.ID)
+				tc.setup(t, r, c.ID)
 			}
 			rep := end(t, r, lead.ID, c.ID)
 			if tc.code != "" {
