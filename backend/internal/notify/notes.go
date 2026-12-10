@@ -88,6 +88,48 @@ func SessionNote(what string, d SessionDetail) (Note, bool) {
 		URL: "/session/" + url.PathEscape(cmp.Or(d.OpenID, d.ID)), Tag: "session-" + d.ID, Urgent: n.kind == KindNeedsYou}, true
 }
 
+// ScheduleDetail is what a schedule note says of one project's finished run. Summary is the agent's reported
+// sentence as written: the note cleans and cuts it.
+type ScheduleDetail struct {
+	ScheduleID, Name, Project string
+	// SessionID is the run's session; "" for a run that failed before it had one.
+	SessionID string
+	// Failed: the run failed, with ErrorCode; else it ended, with or without a report.
+	Failed    bool
+	ErrorCode string
+	Summary   string
+}
+
+// ScheduleNote is the note for a schedule's run in one project that the owner should look at: it changed something,
+// ended without a report, or failed. It stands in for the session's own done or failed note, under their switches
+// (a failed run under Profile.NotifyTurnFailed, any other under Profile.NotifyTurnDone). The title is the schedule's
+// name and the project's; the body the reported sentence, else a fixed one. It links to the session, and shares its
+// tag, or to /schedules/<id> for a run without one.
+func ScheduleNote(d ScheduleDetail) Note {
+	title := "Untitled schedule"
+	if d.Name != "" {
+		title = shorten(d.Name, titleRunes)
+	}
+	if d.Project != "" {
+		title += " · " + d.Project
+	}
+	n := Note{Kind: KindTurnDone, Title: title, Body: excerpt(d.Summary, false),
+		URL: "/schedules/" + url.PathEscape(d.ScheduleID), Tag: "schedule-" + d.ScheduleID}
+	if d.SessionID != "" {
+		n.URL, n.Tag = "/session/"+url.PathEscape(d.SessionID), "session-"+d.SessionID
+	}
+	switch {
+	case d.Failed:
+		n.Kind, n.Body = KindTurnFailed, "The scheduled run failed."
+		if d.ErrorCode != "" {
+			n.Body = "The scheduled run failed: " + d.ErrorCode
+		}
+	case n.Body == "":
+		n.Body = "The scheduled run ended without a report."
+	}
+	return n
+}
+
 // duration reads a turn's length: "45 s" under a minute (at least 1 s), "4 min" under an hour (rounded down), else
 // "1 h 12 min" or "2 h".
 func duration(ms int64) string {
