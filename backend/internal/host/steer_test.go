@@ -518,6 +518,77 @@ func TestSteer_processGone(t *testing.T) {
 	}
 }
 
+// A shutdown when idle waits for the adapter's word about a handed message, also when it comes after the turn's end:
+// a turn Claude Code starts for it runs and ends before the host stops, and the message never runs again; one given
+// back stays queued for the next start.
+func TestSteer_shutdownWhenIdle(t *testing.T) {
+	stopped := func(r *rig) bool {
+		select {
+		case <-r.h.Stopped():
+			return true
+		default:
+			return false
+		}
+	}
+	shutdown := func(t *testing.T, r *rig, f *fakeAdapter) {
+		command(t, r, cmd(t, "down", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop,
+			WhenIdle: true}))
+		if c := waittest.Recv(t, "the shutdown", f.got); c.Kind != event.CmdHostShutdown {
+			t.Fatalf("the adapter got %s", c.Kind)
+		}
+	}
+	for _, when := range []string{"during the turn", "after its end"} { // when the shutdown comes
+		after := when == "after its end"
+		t.Run("its turn "+when, func(t *testing.T) {
+			r, f := steerRig(t)
+			steerOne(t, r, f, "m2")
+			if !after {
+				shutdown(t, r, f)
+			}
+			r.h.Draft(turnEnd(event.TurnOutcomeCompleted, ""))
+			if after {
+				shutdown(t, r, f)
+			}
+			if stopped(r) {
+				t.Fatal("stopped with the message handed")
+			}
+			r.h.Draft(about(event.KindTurnStarted, "m2"))
+			if stopped(r) || r.h.Queued("m2") {
+				t.Fatalf("stopped %v, queued %v in its turn", stopped(r), r.h.Queued("m2"))
+			}
+			r.h.Draft(turnEnd(event.TurnOutcomeInterrupted, ""))
+			if !stopped(r) {
+				t.Fatal("no stop after its turn")
+			}
+			r.stop()
+			f = newFake()
+			r = startCfg(t, Config{Spec: steerSpec(), LogPath: r.path, Adapter: f})
+			nothingSent(t, r, f)
+			if got := users(t, r.events()); !slices.Equal(got, []string{"m1", "m2"}) {
+				t.Errorf("user messages %v", got)
+			}
+		})
+		t.Run("given back "+when, func(t *testing.T) {
+			r, f := steerRig(t)
+			steerOne(t, r, f, "m2")
+			if !after {
+				shutdown(t, r, f)
+			}
+			r.h.Draft(turnEnd(event.TurnOutcomeCompleted, ""))
+			if after {
+				shutdown(t, r, f)
+			}
+			if stopped(r) {
+				t.Fatal("stopped with the message handed")
+			}
+			r.h.Draft(about(event.KindMessageQueued, "m2"))
+			if !stopped(r) || !r.h.Queued("m2") {
+				t.Fatalf("stopped %v, queued %v", stopped(r), r.h.Queued("m2"))
+			}
+		})
+	}
+}
+
 // The adapter exits or the host stops with a message handed: the next host sends it once.
 func TestSteer_restart(t *testing.T) {
 	for name, end := range map[string]func(*rig, *fakeAdapter){
