@@ -761,4 +761,10 @@ func TestPressured(t *testing.T) {
 			t.Errorf("%+v: %v", tc.s, got)
 		}
 	}
+	// The default against the readings it was set from: one check alone is no pressure, two at once are.
+	for avg10, want := range map[float64]bool{20: false, 28: false, 30: false, 31.5: true, 34.6: true, 40: true} {
+		if got := c.Pressured(Sample{CPUSomeAvg10: avg10}); got != want {
+			t.Errorf("default at %v: pressured %v, want %v", avg10, got, want)
+		}
+	}
 }
