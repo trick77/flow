@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -228,6 +229,106 @@ func TestCommandHeld_keepsTheQueueStill(t *testing.T) {
 	if _, ran, err := r.svc.CommandHeld(t.Context(), id, "remove-m3", event.CmdMessageRemove,
 		event.MessageRemove{MessageID: "m3"}, false, true); err != nil || ran {
 		t.Errorf("stopped sandbox: ran %v, %v", ran, err)
+	}
+}
+
+// resumes counts the session.resumed events in the fake host's log.
+func resumes(t *testing.T, r *rig, id string) int {
+	t.Helper()
+	n := 0
+	for _, e := range logOf(t, r, id) {
+		if e.Kind == event.KindSessionResumed {
+			n++
+		}
+	}
+	return n
+}
+
+// A settings change on a session whose host is down starts nothing: each is held (row and a pending row of its own),
+// the next start's spec carries them in order, the host logs each under its id, and Flow drops them once the host
+// took them. A running host takes a held change left over (flowd restarted it from its kept spec) as its command.
+func TestUpdate_heldWhileTheHostIsDown(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := r.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := newSession(t, r)
+	if err := r.sb.api.StopSession(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	before := resumes(t, r, id)
+	for _, body := range []string{`{"mode":"plan"}`, `{"model":"claude-sonnet-5-5"}`, `{"mode":"accept_edits"}`} {
+		w := patch(t, r, id, body)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if st, _ := r.sb.api.Session(t.Context(), id); st.Unit == "active" || resumes(t, r, id) != before ||
+		len(settingsOf(t, r, id)) != 0 {
+		t.Errorf("host %s, %d resumes, settings %v: a held change started it", st.Unit, resumes(t, r, id)-before,
+			settingsOf(t, r, id))
+	}
+	se, _ := r.svc.Store.Get(t.Context(), id)
+	held, err := r.svc.Store.PendingSettings(t.Context(), id)
+	if err != nil || len(held) != 3 || held[0].Mode != "plan" || held[1].Model != "claude-sonnet-5-5" ||
+		held[1].Mode != "" || held[2].Mode != "accept_edits" || se.Model != "claude-sonnet-5-5" ||
+		se.Mode != "accept_edits" {
+		t.Fatalf("held %+v (%v), row %s %s", held, err, se.Model, se.Mode)
+	}
+
+	if _, err := r.svc.Host(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	var cmds []string
+	for _, e := range logOf(t, r, id) {
+		if e.Kind == event.KindSessionSettings {
+			cmds = append(cmds, e.Cmd)
+		}
+	}
+	want := []string{held[0].CmdID, held[1].CmdID, held[2].CmdID}
+	if !slices.Equal(cmds, want) {
+		t.Errorf("start logged %v, want the held changes in order %v", cmds, want)
+	}
+	if rest, err := r.svc.Store.PendingSettings(t.Context(), id); err != nil || len(rest) != 0 {
+		t.Errorf("still held after the start: %+v, %v", rest, err)
+	}
+	waitRow(t, r, id, func(se Session) bool { return se.Model == "claude-sonnet-5-5" && se.Mode == "accept_edits" })
+
+	// Left over on a running host: sent as its command, once.
+	if err := r.svc.Store.HoldSettings(t.Context(), PendingSettings{SessionID: id, CmdID: "settings-left",
+		Mode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := r.svc.Host(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := settingsOf(t, r, id); len(got) != 4 || got[3].Mode != "plan" {
+		t.Errorf("a running host's held change: %+v", got)
+	}
+	if rest, err := r.svc.Store.PendingSettings(t.Context(), id); err != nil || len(rest) != 0 {
+		t.Errorf("still held after the command: %+v, %v", rest, err)
+	}
+}
+
+// A session.settings mirrored while a change is held (logged before it, the follower behind) leaves the held fields
+// in the row: the owner's change is not undone there, the other fields are taken.
+func TestFollow_keepsAHeldChangeInTheRow(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	if err := r.sb.api.StopSession(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	if w := patch(t, r, id, `{"mode":"plan"}`); w.Code != http.StatusOK {
+		t.Fatalf("mode: %d %s", w.Code, w.Body)
+	}
+	m := Mirror{Model: "x-model", Mode: "auto"}
+	r.svc.keepHeld(t.Context(), id, &m)
+	if m.Mode != "" || m.Model != "x-model" {
+		t.Errorf("mirror %+v, want the mode left out and the model kept", m)
 	}
 }
 

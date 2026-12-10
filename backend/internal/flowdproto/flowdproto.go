@@ -370,6 +370,17 @@ type SessionSpec struct {
 	// Preferences are the owner's as the profile has them now. flowd keeps the ones of the session's first start
 	// (host.Spec.Preferences) and ignores later ones: a session keeps what it started with.
 	Preferences Preferences `json:"preferences,omitzero"`
+	// Settings are the settings changes the owner made while the host was down, oldest first. A host this call
+	// starts applies each as its settings.set command ID would, after reading its log, so the agent starts with them;
+	// one whose log already holds an ID skips that one. A running host ignores them: Flow sends them as those
+	// commands, as it does after a start for a host that could not log them.
+	Settings []HeldSettings `json:"settings,omitempty"`
+}
+
+// HeldSettings is a settings change waiting for the host's start, under the command id it is logged with.
+type HeldSettings struct {
+	ID  string            `json:"id"`
+	Set event.SettingsSet `json:"set"`
 }
 
 // AgentSpec is a subagent the session's role defines, by the name the agent calls it. Model and effort are Flow's

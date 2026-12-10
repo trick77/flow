@@ -142,7 +142,9 @@ against targeted escapes.
   reported `turn.ended.costUsd` of turns ended after the marker (turns without one add nothing, so their spend lands in
   the next reported turn, as inside one SDK process). `priorModelUsage` = the `modelTotals` of the last `turn.ended`
   after the marker that has it, absent when none has. Model, effort and modes from `session.settings` and approved
-  plans, the mode held to the cap (a lower cap pulls the mode in force down; the host logs and sends that mode).
+  plans, the mode held to the cap (a lower cap pulls the mode in force down; the host logs and sends that mode). A
+  change the owner made while the host was down comes in the spec (`settings`) and is logged before the agent starts;
+  a spec whose change the log already holds (flowd's kept one) is not applied again, it would undo a later change.
   **Provisional:** what Claude Code does with `sessionId` for a session it has (an init with no transcript written yet)
   and with `resume` for one it lacks is not verified.
 - **Agent working directory** (owner decision, deviates from the spec's "cwd = session directory"). A session made

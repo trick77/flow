@@ -319,6 +319,19 @@ func New(cfg Config) (*Host, error) {
 		h.append(event.KindSessionResumed, "", event.SessionResumed{Reason: cfg.ResumeReason,
 			ProviderSessionID: s.Session.ID})
 	}
+	// Changes made while the host was down, before the agent starts: it starts with them. One the log holds (a spec
+	// flowd kept from an earlier start) is not applied again: a later change would be undone.
+	for _, held := range s.Session.Settings {
+		if held.ID == "" || h.seen[held.ID] {
+			continue
+		}
+		set := held.Set
+		if err := h.logSettings(held.ID, &set); err != nil {
+			cfg.Log.Warn("held settings not logged", "session", s.Session.ID, "cmd", held.ID, "err", err)
+			continue
+		}
+		h.seen[held.ID] = true
+	}
 	return h, nil
 }
 
@@ -730,6 +743,25 @@ func (h *Host) Command(c event.Command) (duplicate bool, err error) {
 	return false, nil
 }
 
+// logSettings logs a settings change as session.settings under cmd, which puts it in force for the host (observe).
+// A cap below the mode in force pulls the mode down with it (p is changed): the log and the agent get the mode in
+// force.
+func (h *Host) logSettings(cmd string, p *event.SettingsSet) error {
+	modeCap := h.modeCap
+	if p.ModeCap != "" {
+		modeCap = p.ModeCap
+	}
+	mode := h.mode
+	if p.Mode != "" {
+		mode = p.Mode
+	}
+	if m := capped(mode, modeCap); m != mode {
+		p.Mode = m
+	}
+	return h.tryAppend(event.KindSessionSettings, cmd, h.turn, event.SessionSettings{Model: p.Model,
+		Effort: p.Effort, Mode: p.Mode, ModeCap: p.ModeCap})
+}
+
 // Notice logs a notice flowd raised for the session, inside the running turn if one runs (the turn whose command
 // met it); false while the host stops.
 func (h *Host) Notice(n event.Notice) bool {
@@ -947,21 +979,8 @@ func (h *Host) apply(c event.Command, p any) error {
 		h.setStatus(h.goingOn())
 		h.send(c)
 	case *event.SettingsSet:
-		// A cap below the mode in force pulls the mode down with it; the log and the agent get the mode in force.
-		modeCap := h.modeCap
-		if p.ModeCap != "" {
-			modeCap = p.ModeCap
-		}
-		mode := h.mode
-		if p.Mode != "" {
-			mode = p.Mode
-		}
-		if m := capped(mode, modeCap); m != mode {
-			p.Mode = m
-		}
 		// Written first: a change the log does not hold must not reach the agent either.
-		if err := h.tryAppend(event.KindSessionSettings, cmd, h.turn, event.SessionSettings{Model: p.Model,
-			Effort: p.Effort, Mode: p.Mode, ModeCap: p.ModeCap}); err != nil {
+		if err := h.logSettings(cmd, p); err != nil {
 			return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
 		}
 		if b, err := json.Marshal(p); err == nil {

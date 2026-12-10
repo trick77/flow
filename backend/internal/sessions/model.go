@@ -83,6 +83,19 @@ type RecapEntry struct {
 	CreatedAt time.Time
 }
 
+// PendingSettings is a settings change made while the session's host was down, waiting for its next start; "" keeps
+// a field.
+//
+// Table: session_pending_settings
+type PendingSettings struct {
+	Seq       int64 // the order the changes were made in
+	SessionID string
+	CmdID     string // the session.settings the host logs for it carries this command id
+	Model     string
+	Effort    string
+	Mode      string
+}
+
 // Request is a message one session sent another it did not start, and the reply owed for it.
 //
 // Table: session_requests

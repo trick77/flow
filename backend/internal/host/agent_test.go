@@ -15,6 +15,7 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/hostproto"
 )
 
@@ -338,6 +339,48 @@ func TestSettings_modeHeldToTheCap(t *testing.T) {
 	<-f.got
 	if st := r.h.AgentState(); st.Mode != event.PermissionModePlan {
 		t.Errorf("agent state %+v", st)
+	}
+}
+
+// A change held while the host was down is logged at its start under its command id, held to the cap, and the agent
+// starts with it. A later start whose log holds it (the spec flowd kept) does not apply it again: that would undo a
+// change made since.
+func TestSettings_heldChangeAtStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	r := start(t, path, newFake())
+	r.stop()
+	sp := spec()
+	sp.Session.ModeCap = event.PermissionModeAuto
+	sp.Session.Settings = []flowdproto.HeldSettings{
+		{ID: "settings-0", Set: event.SettingsSet{Mode: event.PermissionModePlan}},
+		{ID: "settings-1", Set: event.SettingsSet{Model: "m2", Mode: event.PermissionModeFullAccess}}}
+	r = startCfg(t, Config{LogPath: path, Adapter: newFake(), Spec: sp})
+	if st := r.h.AgentState(); st.Model != "m2" || st.Mode != event.PermissionModeAuto {
+		t.Errorf("agent starts with %+v", st)
+	}
+	evs := r.waitKind(event.KindSessionSettings, 2)
+	last := evs[len(evs)-1]
+	var logged event.SessionSettings
+	_ = json.Unmarshal(last.Data, &logged)
+	if evs[len(evs)-3].Kind != event.KindSessionResumed || evs[len(evs)-2].Cmd != "settings-0" ||
+		last.Cmd != "settings-1" || logged.Model != "m2" || logged.Mode != event.PermissionModeAuto {
+		t.Errorf("logged %v, last %+v", kinds(evs[len(evs)-3:]), logged)
+	}
+	f := newFake()
+	r.stop()
+	r = startCfg(t, Config{LogPath: path, Adapter: f, Spec: sp})
+	if _, err := r.h.Command(cmd(t, "s2", event.CmdSettingsSet,
+		event.SettingsSet{Mode: event.PermissionModeAcceptEdits})); err != nil {
+		t.Fatal(err)
+	}
+	waittest.Recv(t, "s2 at the adapter", f.got)
+	r.stop()
+	r = startCfg(t, Config{LogPath: path, Adapter: newFake(), Spec: sp})
+	if st := r.h.AgentState(); st.Mode != event.PermissionModeAcceptEdits {
+		t.Errorf("the kept spec undid a later change: %+v", st)
+	}
+	if n := count(r.events(), event.KindSessionSettings); n != 3 {
+		t.Errorf("%d session.settings, want the two held ones and the later one", n)
 	}
 }
 

@@ -169,4 +169,11 @@ type Store interface {
 	SetBranches(ctx context.Context, id, branch string, byPath map[string]string) (applied bool, err error)
 	// Branches lists the branches of the project's sessions and their worktrees, archived ones included.
 	Branches(ctx context.Context, projectID string) ([]string, error)
+	// HoldSettings adds p as the session's latest held change and writes its fields to the row as well, in one
+	// transaction.
+	HoldSettings(ctx context.Context, p PendingSettings) error
+	// PendingSettings lists the session's held changes, oldest first.
+	PendingSettings(ctx context.Context, id string) ([]PendingSettings, error)
+	// DropPendingSettings removes the held change under cmdID.
+	DropPendingSettings(ctx context.Context, id, cmdID string) error
 }
