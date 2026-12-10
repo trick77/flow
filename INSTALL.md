@@ -70,7 +70,7 @@ To undo everything it made: `sh deploy/host-teardown.sh` (after `docker compose 
 sh deploy/sandbox-image.sh
 ```
 
-A few minutes. It ends with `done ... flow-base`. Run it again later to refresh the tools; the running sandbox gets the new
+A few minutes. It pulls the checkout first (`PULL=0` skips that) and ends with `done ... flow-base`. Run it again later to refresh the tools; the running sandbox gets the new
 image through Rebuild (Settings), which keeps the home and work volumes and loses the Docker data inside.
 
 ## 5. Register Flow at the OIDC provider

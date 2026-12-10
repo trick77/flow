@@ -128,7 +128,8 @@ makes a running Flow container again with its static address (until then the fir
 sh deploy/sandbox-image.sh
 ```
 
-Builds the base image and publishes it as `flow-base` (`BACKEND_SANDBOX_IMAGE`). Takes a while the first time;
+Builds the base image and publishes it as `flow-base` (`BACKEND_SANDBOX_IMAGE`). It pulls the checkout first
+(fast-forward only, as the checkout's owner) and stops when that fails; `PULL=0` builds what is checked out. Takes a while the first time;
 later runs fetch only what changed from the download cache, the custom volume `flow-image-cache` in the pool
 (`incus storage volume delete <pool> flow-image-cache` empties it). Repeat it to update the tools, then the running sandbox gets the new image through Rebuild (Settings, or
 `POST /api/sandbox/rebuild`), which keeps the home and work volumes and loses the Docker data inside. After a new
