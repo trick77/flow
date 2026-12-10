@@ -1716,8 +1716,11 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
   agent's timers are known only in memory: after a restart of Flow a session's count as pending until they were read
   back from its log (`RunState.ScheduledKnown`; the reconcile asks for the read, `RecoverScheduled`), so the first
   pass does not end a `done` session that a timer will wake. An
-  archived session is over whatever its status; a session whose row is gone is
-  `failed` (`session_gone`). The reconcile also wants the `done` 5 s old: the host writes `done` between two queued
+  archived session is over whatever its status, and so is one whose row is gone: the owner archived or deleted it
+  while its run was open, which is the owner's own doing and no result of the schedule's. Such a target ends without
+  a note, as what its agent had reported, else `unreported` with the code `session_removed` (the history says
+  "Session removed"), never `failed` for the removal: it counts toward no disable. Only a session that had failed
+  before stays `failed`. The reconcile also wants the `done` 5 s old: the host writes `done` between two queued
   messages too. That is deliberately above the 3 s the session note waits for the same reason, so the note comes
   first and the reconcile is only the net. `approval`, `question` and `plan` are not over: the target stays
   `running`, the session shows under "Needs you" with its usual push, and the project takes no further run meanwhile.
@@ -1991,7 +1994,8 @@ notes do not replace it.
 A session a schedule started sends its `needs you` notes as any session. Its end is told by the schedule instead
 ("Schedules" under Lifecycles): the session's `done` or `failed` note is dropped while its target runs and, after,
 while the session's status is still the one the target ended on, and one schedule note goes per target that ended
-`changed`, `unreported` or `failed`, a flip from `nothing` to `changed` included; `nothing` sends none. Title: the schedule's name and the project's;
+`changed`, `unreported` or `failed`, a flip from `nothing` to `changed` included; `nothing` sends none, nor does a
+target whose session the owner archived or deleted while it was open. Title: the schedule's name and the project's;
 body: the reported sentence, else a fixed one (no report, or the failure with its error code). It opens the
 session and shares its tag, or opens `/schedules/<id>` for a target that failed before it had a session. No kind of
 its own: a failed target goes under `notifyTurnFailed`, any other under `notifyTurnDone`. It is sent when the

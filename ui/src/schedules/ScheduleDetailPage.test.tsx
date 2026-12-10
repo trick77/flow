@@ -368,6 +368,31 @@ describe("ScheduleDetailPage", () => {
     expect(pending.querySelector(".num")).toHaveTextContent(en.stillRunning);
   });
 
+  it("says of a session the owner removed that it was removed", async () => {
+    routeFetch({
+      [RUNS]: runsOf([
+        run("r1", [
+          target({
+            status: "unreported",
+            error: "session_removed",
+            sessionArchived: true,
+            sessionId: "sa",
+          }),
+        ]),
+        run("r0", [target({ status: "unreported", sessionId: "sb" })], {
+          slotAt: "2026-11-24T05:12:00Z",
+        }),
+      ]),
+    });
+    renderPage([schedule()]);
+    const removed = await group("2026-11-25T05:12:00Z");
+    expect(removed).toHaveTextContent(en.statusUnreported);
+    expect(removed).toHaveTextContent(en.sessionRemoved);
+    expect(removed).not.toHaveTextContent(en.unreported);
+    const silent = await group("2026-11-24T05:12:00Z");
+    expect(silent).toHaveTextContent(en.unreported);
+  });
+
   it("follows the live session of a running target", async () => {
     routeFetch({
       [RUNS]: runsOf([

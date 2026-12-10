@@ -961,8 +961,92 @@ func TestSessionEnded_concurrent(t *testing.T) {
 	}
 }
 
+// The owner archives or deletes the session of a run that is not over: that is the owner's own doing and no result
+// of the schedule's. The target ends unreported with session_removed, or as its agent had reported, nobody is told,
+// and a run of nothing but such targets is no failed run: after two failed runs it does not disable the schedule.
+func TestPass_sessionRemovedByTheOwner(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1", "p2", "p3")
+	if err := r.st.SetFailures(t.Context(), "sc1", MaxFailures-1); err != nil {
+		t.Fatal(err)
+	}
+	remove := func(tg Target, deleted bool) {
+		t.Helper()
+		if !deleted {
+			r.fs.set(*tg.SessionID, func(st *sessions.RunState) { st.Archived = true })
+			return
+		}
+		r.fs.mu.Lock()
+		delete(r.fs.states, *tg.SessionID)
+		r.fs.mu.Unlock()
+		if _, err := r.st.DB.ExecContext(t.Context(), `DELETE FROM sessions WHERE id = ?`, *tg.SessionID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A run in which every session is removed before it reported.
+	r.pass()
+	run := r.runs("sc1")[0]
+	p1, p2, p3 := r.of(run, "p1"), r.of(run, "p2"), r.of(run, "p3")
+	remove(p1, true)
+	remove(p2, false)
+	remove(p3, true)
+	r.pass()
+	if got := r.runs("sc1")[0]; r.statuses(got) != "p1:unreported p2:unreported p3:unreported" || got.FinishedAt == nil {
+		t.Fatalf("every session removed: %s, finished %v", r.statuses(got), got.FinishedAt)
+	}
+	for _, tg := range []Target{p1, p2, p3} {
+		if e := target(t, r.st, tg.ID); e.Error != CodeSessionRemoved || e.FinishedAt == nil {
+			t.Errorf("removed target %+v", e)
+		}
+	}
+	if sch := get(t, r.st, "sc1"); !sch.Enabled || sch.Failures != 0 {
+		t.Errorf("removed sessions counted as a failed run: enabled %v, failures %d", sch.Enabled, sch.Failures)
+	}
+	if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || v.Unacknowledged != 0 {
+		t.Errorf("view %+v, %v", v, err)
+	}
+	if n := r.sent(); len(n) != 0 {
+		t.Errorf("the owner was told of the owner's own doing: %+v", n)
+	}
+	// What the agent reported before stands, told to nobody either.
+	r.setNow(t0.Add(24 * time.Hour))
+	r.pass()
+	run = r.runs("sc1")[1]
+	p3 = r.of(run, "p3")
+	r.report(p3, OutcomeChanged, "Opened a PR.")
+	remove(r.of(run, "p1"), false)
+	remove(r.of(run, "p2"), true)
+	remove(p3, true)
+	r.pass()
+	if got := r.runs("sc1")[1]; r.statuses(got) != "p1:unreported p2:unreported p3:changed" || got.FinishedAt == nil {
+		t.Fatalf("one had reported: %s, finished %v", r.statuses(got), got.FinishedAt)
+	}
+	if e := target(t, r.st, p3.ID); e.Error != "" || e.Summary != "Opened a PR." {
+		t.Errorf("removed after its report: %+v", e)
+	}
+	if n := r.sent(); len(n) != 0 {
+		t.Errorf("notes %+v", n)
+	}
+	// A session that failed is a failed run all the same, archived or not; only the note is spared.
+	r.setNow(t0.Add(48 * time.Hour))
+	r.pass()
+	run = r.runs("sc1")[2]
+	for _, p := range []string{"p1", "p2", "p3"} {
+		tg := r.of(run, p)
+		r.end(tg, "failed")
+		remove(tg, false)
+	}
+	r.pass()
+	if got := r.runs("sc1")[2]; r.statuses(got) != "p1:failed p2:failed p3:failed" {
+		t.Fatalf("failed and archived: %s", r.statuses(got))
+	}
+	if sch := get(t, r.st, "sc1"); sch.Failures != 1 || len(r.sent()) != 0 {
+		t.Errorf("failures %d, want 1 and no note", sch.Failures)
+	}
+}
+
 // Flow starts again: a target whose session ended meanwhile is ended by the first pass, a pending one is started,
-// and one whose session is gone fails.
+// and one whose session is gone ends without a word.
 func TestPass_afterRestart(t *testing.T) {
 	r := newWorkerRig(t)
 	r.svc.Parallel = 2
@@ -983,14 +1067,14 @@ func TestPass_afterRestart(t *testing.T) {
 	r.svc = r.service()
 	r.svc.Parallel = 2
 	r.pass()
-	if got := r.statuses(r.runs("sc1")[0]); got != "p1:changed p2:failed p3:running" {
+	if got := r.statuses(r.runs("sc1")[0]); got != "p1:changed p2:unreported p3:running" {
 		t.Fatalf("after the restart: %s", got)
 	}
-	if got := r.of(run, "p2"); got.Error != CodeSessionGone {
-		t.Errorf("target of the lost session %+v", got)
+	if got := r.of(run, "p2"); got.Error != CodeSessionRemoved {
+		t.Errorf("target of the deleted session %+v", got)
 	}
-	if n := r.sent(); len(n) != 2 {
-		t.Errorf("%d notes, want 2", len(n))
+	if n := r.sent(); len(n) != 1 || n[0].Body != "Released 1.2." {
+		t.Errorf("notes %+v, want the one of the changed target", n)
 	}
 }
 

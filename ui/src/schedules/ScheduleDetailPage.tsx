@@ -261,7 +261,12 @@ function useTargetText() {
     if (state === "needs") return t("waitingForYou");
     if (state === "failed") return failure(tg.error);
     if (tg.summary !== "") return tg.summary;
-    if (state === "unreported") return t("unreported");
+    if (state === "unreported") {
+      // The owner archived or deleted the session before its run was over.
+      return tg.error === "session_removed"
+        ? t("sessionRemoved")
+        : t("unreported");
+    }
     if (state === "running") return t("working");
     if (state === "pending") return t("pending");
     return "";
