@@ -172,6 +172,24 @@ runs ctags sh -c 'ctags --version | grep "Universal Ctags"'
 runs ffmpeg ffmpeg -version
 runs imagemagick magick -version
 runs rsvg-convert rsvg-convert --version
+# poppler prints its version on stderr, three lines; the first holds it.
+runs pdftoppm sh -c 'pdftoppm -v 2>&1 | head -n 1'
+runs pdftotext sh -c 'pdftotext -v 2>&1 | head -n 1'
+runs pandoc sh -c 'pandoc --version | head -n 1'
+runs python-venv sh -c "python3 -m venv '$WORK/venv' && '$WORK/venv/bin/pip' --version"
+runs g++ sh -c 'g++ --version | head -n 1'
+runs pkgconf pkgconf --version
+runs git-lfs git lfs version
+runs git-lfs-filters git config --system --get filter.lfs.process
+runs wget sh -c 'wget --version | head -n 1'
+runs rsync sh -c 'rsync --version | head -n 1'
+runs patch sh -c 'patch --version | head -n 1'
+runs tree tree --version
+runs dig dig -v
+runs nc sh -c 'nc -h 2>&1 | head -n 1'
+runs lsof lsof -v
+runs strace sh -c 'strace -V | head -n 1'
+runs gpg sh -c 'gpg --version | head -n 1'
 
 # Docker (the agent's rootless daemon): pull, run, and the container reaches the internet (DNS and HTTPS) through
 # the sandbox's NAT.
