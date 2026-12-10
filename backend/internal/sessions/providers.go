@@ -90,9 +90,10 @@ var providerSpecs = providerTable{
 		},
 		DefaultModel: opencodeDefaultModel,
 		// The adapter stops a background job by id, but drops that stop during the owner's turn
-		// (TestTaskStopInTurnIgnored); auto sends OpenCode no ask rules; a plan is proposed through the flow tool propose_plan.
+		// (TestTaskStopInTurnIgnored); auto sends OpenCode no ask rules; a plan is proposed through the flow tool propose_plan;
+		// a message goes into a running turn with delivery steer (opencode/steer.go).
 		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: false, AutoAsks: false,
-			PlanApproval: true, Steer: false},
+			PlanApproval: true, Steer: true},
 	},
 }
 

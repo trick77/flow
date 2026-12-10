@@ -657,7 +657,8 @@ func TestSendMessage_whenBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	post(s.Summary.ID, `{"clientId":"o1","text":"go"}`)
-	if _, a := post(s.Summary.ID, `{"clientId":"o2","text":"x","whenBusy":"steer"}`); !a.Queued || a.Steered || sent() != event.WhenBusyQueue {
+	// OpenCode takes it too (delivery steer).
+	if _, a := post(s.Summary.ID, `{"clientId":"o2","text":"x","whenBusy":"steer"}`); !a.Queued || !a.Steered || sent() != event.WhenBusySteer {
 		t.Errorf("opencode: %+v, sent %q", a, sent())
 	}
 }
