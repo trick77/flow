@@ -982,6 +982,8 @@ function MainView({
     onSeen,
   });
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  // Counts the composer's sends: each takes the timeline to its end.
+  const [sent, setSent] = useState(0);
   // A rename under way shows at once; a refusal puts the old title back.
   const [renaming, setRenaming] = useState<string | null>(null);
   // A rename holds one notice slot: another try takes the old failure
@@ -1197,6 +1199,7 @@ function MainView({
                 modeCap={session.modeCap}
                 mode={session.mode}
                 role={session.role}
+                pinAt={sent}
                 onAnswerInComposer={(requestId) => {
                   // The box takes the focus; text already typed in it is
                   // the answer, sent as the composer would send it. Only
@@ -1248,6 +1251,7 @@ function MainView({
                       inputRef={composerInput}
                       onUpdated={onUpdated}
                       onSend={send}
+                      onSending={() => setSent((n) => n + 1)}
                       failedSend={
                         failedSend?.failed && {
                           messageId: failedSend.messageId,

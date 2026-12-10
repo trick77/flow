@@ -97,6 +97,7 @@ export function Composer({
   inputRef,
   onUpdated,
   onSend,
+  onSending,
   failedSend,
   onFailedTaken,
   initialDraft,
@@ -164,6 +165,8 @@ export function Composer({
     echo: { messageId: string; text: string; ts: string },
     outcome: Promise<SendOutcome>,
   ) => boolean;
+  // Any send leaves the box: a message, an answer, a shell command, images.
+  onSending?: () => void;
   // A message of this session whose send failed after the composer that
   // sent it was gone. Taken (text into the box, its error in a notice, then
   // onFailedTaken) only into an empty, idle box in plain mode; until then
@@ -342,6 +345,7 @@ export function Composer({
   const send = (toQueue = false) => {
     const body = text.trim();
     if (body === "" || busy || attach.busy || stranded) return;
+    onSending?.();
     clear(sendSlot);
     setSending(true);
     const shell = bash;
