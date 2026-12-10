@@ -35,7 +35,7 @@ OPENCODE_VERSION=2.5.0
 OPENCODE_SHA256_amd64=2f98ccdfaeb230b02cefc2088cf550bd35bc4e25118d1e4def4da953acd3e128
 OPENCODE_SHA256_arm64=23ca0076a63c187405eb16a659cb4de319200b16d022915baa84fda5f759836c
 
-# No pin: gh and shellcheck come as their latest GitHub release at build time (provision.sh latest), checked
+# No pin: gh, shellcheck, uv and yq come as their latest GitHub release at build time (provision.sh latest), checked
 # against GitHub's asset digest, their versions in the inventory. Standalone tools nothing in Flow depends on: a
 # bump commit each would buy nothing. The digest comes from the same place as the file, so it catches a broken
 # download, not a compromised release.

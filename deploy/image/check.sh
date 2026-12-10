@@ -56,6 +56,9 @@ versions() {
 	want opencode "$OPENCODE_VERSION" opencode --version
 	# The unpinned ones (versions.sh): they start; shellcheck at least its minimum.
 	runs gh sh -c 'gh --version | head -n 1'
+	runs uv uv --version
+	runs uvx uvx --version
+	runs yq yq --version
 	have="$(shellcheck --version 2>&1 | awk '/^version:/ { print $2 }')"
 	is shellcheck "$have" "want at least $SHELLCHECK_MIN, got: ${have:-nothing}" at_least "$have" "$SHELLCHECK_MIN"
 	want playwright "$PLAYWRIGHT_VERSION" playwright --version
