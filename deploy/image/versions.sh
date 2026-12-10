@@ -1,5 +1,6 @@
 # shellcheck shell=sh disable=SC2034 # read by sandbox-image.sh, provision.sh and check.sh
-# Every pinned version of the sandbox base image, one place: a bump edits only this file. Per architecture
+# Every pinned version of the sandbox base image, one place: a bump edits only this file (the few unpinned tools
+# are named below). Per architecture
 # (Debian's names: amd64, arm64) the SHA-256 of each download; the upstream publishes it unless noted.
 # Sourced on the host, in the builder and in every sandbox (/usr/local/share/flow/versions.sh).
 
@@ -34,16 +35,13 @@ OPENCODE_VERSION=2.5.0
 OPENCODE_SHA256_amd64=2f98ccdfaeb230b02cefc2088cf550bd35bc4e25118d1e4def4da953acd3e128
 OPENCODE_SHA256_arm64=23ca0076a63c187405eb16a659cb4de319200b16d022915baa84fda5f759836c
 
-# GitHub CLI: gh_<version>_checksums.txt.
-GH_VERSION=2.106.1
-GH_SHA256_amd64=1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d
-GH_SHA256_arm64=b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024
-
-# ShellCheck: Debian 13 ships 0.10.0, which fails riptide's scripts (SC2317) where 0.11.0 passes (spike 10).
-# GitHub's asset digests.
-SHELLCHECK_VERSION=0.11.0
-SHELLCHECK_SHA256_amd64=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
-SHELLCHECK_SHA256_arm64=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
+# No pin: gh and shellcheck come as their latest GitHub release at build time (provision.sh latest), checked
+# against GitHub's asset digest, their versions in the inventory. Standalone tools nothing in Flow depends on: a
+# bump commit each would buy nothing. The digest comes from the same place as the file, so it catches a broken
+# download, not a compromised release.
+# ShellCheck at least SHELLCHECK_MIN: Debian 13's 0.10.0 fails riptide's scripts (SC2317) where 0.11.0 passes
+# (spike 10).
+SHELLCHECK_MIN=0.11.0
 
 # Playwright, installed globally from npm (npm checks the registry's integrity), with its Chromium and WebKit
 # builds and their system dependencies (playwright install --with-deps).

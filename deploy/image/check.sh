@@ -5,7 +5,7 @@
 #   incus exec --project flow <sandbox> -- systemd-run --quiet --wait --pipe --collect --uid=flow \
 #     -p MemorySwapMax=0 sh /usr/local/share/flow/check.sh </dev/null
 #
-# Each tool must start and report its pinned version (versions.sh beside it); Docker runs rootless, the agent's own
+# Each tool must start and report its pinned version (versions.sh beside it), an unpinned one must start; Docker runs rootless, the agent's own
 # daemon (the agent is not in the docker group, no rootful socket), and must run a container that reaches the
 # internet through the nested NAT, publish a port below 1024 and reach a sandbox server through host-gateway, and
 # its user slice must have no TasksMax of its own; the agent's login shell must point at that daemon;
@@ -13,7 +13,8 @@
 # screenshot, WebKit must launch; a Go program must build with the race detector; npm ci must install. Prints one
 # line per check, exits 1 if any failed. Needs the internet (Docker Hub, the npm registry, example.com).
 #
-#   sh check.sh --versions    only the tools' versions against the pins, as any user, no network and no Docker
+#   sh check.sh --versions    only the tools' versions against the pins (and the unpinned ones start), as any
+#                             user, no network and no Docker
 #                             daemon: provision.sh runs it in the builder and fails the build on a mismatch.
 set -u
 
@@ -53,8 +54,10 @@ versions() {
 	want npm "$NPM_VERSION" npm --version
 	want claude "$CLAUDE_VERSION" /usr/local/bin/claude --version
 	want opencode "$OPENCODE_VERSION" opencode --version
-	want gh "$GH_VERSION" gh --version
-	want shellcheck "$SHELLCHECK_VERSION" sh -c 'shellcheck --version | grep "^version:"'
+	# The unpinned ones (versions.sh): they start; shellcheck at least its minimum.
+	runs gh sh -c 'gh --version | head -n 1'
+	have="$(shellcheck --version 2>&1 | awk '/^version:/ { print $2 }')"
+	is shellcheck "$have" "want at least $SHELLCHECK_MIN, got: ${have:-nothing}" at_least "$have" "$SHELLCHECK_MIN"
 	want playwright "$PLAYWRIGHT_VERSION" playwright --version
 	# docker --version: the client alone, it never dials the daemon (docker version would, and waits on the socket).
 	want docker "$DOCKER_VERSION" docker --version
@@ -73,6 +76,8 @@ is() {
 	if "$@"; then ok "$name" "$good"; else bad "$name" "$fail"; fi
 }
 writable_dir() { [ -d "$1" ] && [ -w "$1" ]; }
+# at_least HAVE MIN: version HAVE sorts at or above MIN.
+at_least() { [ -n "$1" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$2" ]; }
 # runs NAME COMMAND...: the command must exit 0; its last line is shown.
 runs() {
 	name="$1"

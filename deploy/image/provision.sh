@@ -50,6 +50,33 @@ fetch() {
 		exit 1
 	}
 }
+# latest REPO ASSET: the newest release of a GitHub repository, for the tools that take no pin (versions.sh).
+# ASSET is the asset's exact name, {v} standing for the version (the tag without a leading v): a pattern would
+# also match its siblings (.tar.gz beside a bare binary, .sha256, .deb). Sets LATEST_VERSION, LATEST_URL and
+# LATEST_SHA256, the digest GitHub computed for the asset; refuses a release without exactly one such asset.
+# Unauthenticated: 60 API requests an hour per address, shared with the host and every sandbox behind its NAT.
+latest() {
+	code="$(curl -sS --retry 3 --retry-delay 2 -o "$DL/latest.json" -D "$DL/latest.headers" -w '%{http_code}' \
+		-H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$1/releases/latest")" || code=000
+	if [ "$code" != 200 ]; then
+		printf 'provision: GitHub answered %s for the latest release of %s (%s)\n' "$code" "$1" \
+			"$(grep -i -E '^x-ratelimit-(remaining|reset):' "$DL/latest.headers" 2>/dev/null | tr -d '\r' | paste -sd ';' -)" >&2
+		exit 1
+	fi
+	tag="$(jq -r '.tag_name // empty' "$DL/latest.json")"
+	LATEST_VERSION="${tag#v}"
+	name="$(printf '%s' "$2" | sed "s/{v}/$LATEST_VERSION/g")"
+	found="$(jq -r --arg n "$name" '[.assets[] | select(.name == $n)] | if length == 1 then .[0] | "\(.browser_download_url) \(.digest // "")" else empty end' "$DL/latest.json")"
+	LATEST_URL="${found%% *}"
+	LATEST_SHA256="${found#* sha256:}"
+	case "$found" in
+	"https://"*" sha256:"*) ;;
+	*)
+		printf 'provision: %s %s has no single asset %s with a sha256 digest\n' "$1" "${tag:-?}" "$name" >&2
+		exit 1
+		;;
+	esac
+}
 
 export DEBIAN_FRONTEND=noninteractive
 # No service starts while packages install (Docker's would fail in the builder, and none should run there);
@@ -247,16 +274,21 @@ mkdir -p "$DL/opencode"
 tar -C "$DL/opencode" -xzf "$DL/opencode.tar.gz"
 install -m 0755 "$(find "$DL/opencode" -type f -name opencode | head -n 1)" /usr/local/bin/opencode
 
-step "GitHub CLI $GH_VERSION"
-fetch "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$ARCH.tar.gz" "$(pinned GH)" gh.tar.gz
-tar -C "$DL" -xzf "$DL/gh.tar.gz"
-install -m 0755 "$DL/gh_${GH_VERSION}_linux_$ARCH/bin/gh" /usr/local/bin/gh
+step "GitHub CLI, latest release"
+latest cli/cli "gh_{v}_linux_$ARCH.tar.gz"
+GH_VERSION="$LATEST_VERSION"
+fetch "$LATEST_URL" "$LATEST_SHA256" gh.tar.gz
+mkdir -p "$DL/gh"
+tar -C "$DL/gh" -xzf "$DL/gh.tar.gz"
+install -m 0755 "$(find "$DL/gh" -type f -path '*/bin/gh' | head -n 1)" /usr/local/bin/gh
 
-step "shellcheck $SHELLCHECK_VERSION"
-fetch "https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.linux.$SC_ARCH.tar.xz" \
-	"$(pinned SHELLCHECK)" shellcheck.tar.xz
-tar -C "$DL" -xJf "$DL/shellcheck.tar.xz"
-install -m 0755 "$DL/shellcheck-v$SHELLCHECK_VERSION/shellcheck" /usr/local/bin/shellcheck
+step "shellcheck, latest release"
+latest koalaman/shellcheck "shellcheck-v{v}.linux.$SC_ARCH.tar.xz"
+SHELLCHECK_VERSION="$LATEST_VERSION"
+fetch "$LATEST_URL" "$LATEST_SHA256" shellcheck.tar.xz
+mkdir -p "$DL/shellcheck"
+tar -C "$DL/shellcheck" -xJf "$DL/shellcheck.tar.xz"
+install -m 0755 "$(find "$DL/shellcheck" -type f -name shellcheck | head -n 1)" /usr/local/bin/shellcheck
 
 step "Playwright $PLAYWRIGHT_VERSION with Chromium and WebKit"
 npm_config_cache="$DL/npm" npm install -g --no-fund --no-audit --loglevel=error "playwright@$PLAYWRIGHT_VERSION"
@@ -347,8 +379,8 @@ first() { env DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1 "$@" 2>&1 | he
 } >"$INVENTORY"
 chmod 0644 "$INVENTORY"
 
-# The inventory only records; this refuses: every tool must start and report exactly its pin (check.sh's own
-# comparison), else the build fails here and nothing is published.
+# The inventory only records; this refuses: every pinned tool must start and report exactly its pin, every latest
+# one must start (check.sh's own comparison), else the build fails here and nothing is published.
 step "versions against the pins"
 HOME=/tmp sh "$SHARE/check.sh" --versions || {
 	echo "provision: a tool does not start or does not report its pinned version (above)" >&2
