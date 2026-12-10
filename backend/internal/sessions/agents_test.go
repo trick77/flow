@@ -146,7 +146,7 @@ func TestListAgents(t *testing.T) {
 			PlanApproval: true, Steer: true}); p.Capabilities != want {
 			t.Errorf("%s: claude capabilities %+v, want %+v", tc.name, p.Capabilities, want)
 		}
-		if want := (apitypes.ProviderCapabilities{TaskStop: true, PlanApproval: true}); oc.Capabilities != want {
+		if want := (apitypes.ProviderCapabilities{TaskStop: true, PlanApproval: true, Steer: true}); oc.Capabilities != want {
 			t.Errorf("%s: opencode capabilities %+v, want %+v", tc.name, oc.Capabilities, want)
 		}
 	}
@@ -267,7 +267,7 @@ func TestProviderSpecs(t *testing.T) {
 
 func TestSteers(t *testing.T) {
 	svc := &Service{}
-	for provider, want := range map[string]bool{"claude": true, "opencode": false, "nope": false} {
+	for provider, want := range map[string]bool{"claude": true, "opencode": true, "nope": false} {
 		if got := svc.Steers(provider); got != want {
 			t.Errorf("%s steers %v, want %v", provider, got, want)
 		}

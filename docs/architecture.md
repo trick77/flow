@@ -300,7 +300,9 @@ against targeted escapes.
   request, and the next message starts a new sidecar that resumes. The message is never sent again by itself (owner
   decision: it may have started work, and running it twice can repeat commands); the owner re-sends. A message
   steered into the turn and not reported read goes back to the host's queue and runs next: a new sidecar does not
-  inherit Claude Code's queue. Exit between turns: restarted on the next message. Start failure: the turn ends `error` / `adapter`. A sidecar refusing its start
+  inherit Claude Code's queue. OpenCode's steered messages live in `opencode serve`'s inbox, which outlives the host: a
+  host that goes away takes its held ones back, and the next host's adapter takes back what an earlier one left
+  pending before its first post, so the queued copy runs once (`docs/events.md`, steer). Exit between turns: restarted on the next message. Start failure: the turn ends `error` / `adapter`. A sidecar refusing its start
   line is killed. Host stop: `host.shutdown` (the host's own, or an immediate one), stdin closed, 40 s (past the
   sidecar's 30 s interrupt grace, so Claude Code closes in order), SIGTERM, 5 s, SIGKILL to the process group: at
   most 45 s (`claude.StopLimit`) for a sidecar that holds nothing open, below systemd's 90 s stop timeout; a process
@@ -878,7 +880,8 @@ against targeted escapes.
   UI approximates that as "no turn open, or the open turn is the agent's own" and releases a taken stop after a
   while so a dropped one can be tried again), `autoAsks` (auto still asks before risky
   commands), `planApproval` (a plan turn ends in a plan the owner approves or rejects), `steer` (a message can be
-  handed into a running turn). The UI reads them for the
+  handed into a running turn: Claude through the sidecar's prompt stream, OpenCode as a prompt with `delivery: steer`).
+  The UI reads them for the
   task stop and the mode hints; where a capability exists, it decides, not the provider name. A harness limit is
   declared there, not emulated.
 
@@ -1975,7 +1978,7 @@ nothing (owner decision).
 | flowd restart or update | no unit is its child; turns go on, logs keep growing; open control requests are dropped with their callers' connections (the tool call fails) | flowd reattaches by unit name and socket; Flow's streams reconnect; the agent may call the tool again |
 | host crash | sidecar dies with it; turn lost | flowd restarts it on the next message: `turn.ended {lost}`, open requests `expired`, `session.resumed` |
 | sidecar exit or broken pipe | during a turn: `notice {message_may_not_have_run}` (not for a turn the provider began), `turn.ended {error, adapter_exited}`, open request `expired`; between turns: nothing | the host lives on; the owner re-sends if needed; the next message starts a sidecar with `resume` |
-| opencode serve restart | the host's event stream breaks; the turn stays open | once the stream is back the adapter reads the message list from the turn's prompt on (OpenCode's `/api/event` has no replay, [openapi.json](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/openapi.json)), emits what it missed, takes usage and cost from the list and ends the turn if the list shows its end; after two minutes without the list the turn ends with `message_may_not_have_run` and `adapter_exited` |
+| opencode serve restart | the host's event stream breaks; the turn stays open | once the stream is back the adapter reads the message list from the turn's prompt on (OpenCode's `/api/event` has no replay, [openapi.json](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/openapi.json)), emits what it missed, takes usage and cost from the list and ends the turn if the list shows its end; after two minutes without the list the turn ends with `message_may_not_have_run` and `adapter_exited`; a steered message still held is settled from the list and the inbox |
 | sandbox stop | all units end | Flow sets a cut-off turn's row `failed` (not reported until the restarted host logs that `failed`) and keeps it open (`turn_started_at`); on start, only the hosts of those sessions start at once (two at a time, after the sandbox is warm), log the turn `lost` and `session.resumed {sandbox_start}`, leave queued messages queued and are stopped again; every other host starts when needed, and a message's start drains the queue |
 | host (machine) reboot | Incus starts nothing by default; Flow reconciles | the sandbox starts on demand |
 | Incus restart | units survive (spike 11) | Flow holds no exec, so Incus restarts in about 2 s |
