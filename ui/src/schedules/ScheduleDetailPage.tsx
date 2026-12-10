@@ -325,12 +325,15 @@ function RunGroup({
       </span>
     );
   };
-  const took = (tg: ScheduleRunTarget, state: TargetState) =>
-    tg.durationMs !== undefined
-      ? duration(tg.durationMs)
-      : state === "failed"
-        ? none
-        : t("stillRunning");
+  // How long a target took. Whether it ended is the end's to say, not the
+  // duration's: the API leaves a duration of 0 out (a session that ended
+  // before its target was started). One that failed before it had a session
+  // never started and took no time to speak of.
+  const took = (tg: ScheduleRunTarget) => {
+    if (tg.finishedAt === undefined) return t("stillRunning");
+    if (tg.durationMs !== undefined) return duration(tg.durationMs);
+    return tg.startedAt === undefined ? none : duration(0);
+  };
   // A project's name as it is now; a deleted one's (the target has lost its
   // projectId) as the run stored it, said to be deleted.
   const nameOf = (tg: ScheduleRunTarget) =>
@@ -359,7 +362,7 @@ function RunGroup({
           >
             {text}
           </span>
-          <span className="num">{took(tg, state)}</span>
+          <span className="num">{took(tg)}</span>
           <span className="num">{usd(tg.costUsd)}</span>
           <span className="lnk">{where(tg, nameOf(tg))}</span>
         </div>
@@ -432,7 +435,7 @@ function RunGroup({
             <span className="sum" title={text}>
               {text}
             </span>
-            <span className="num">{took(tg, state)}</span>
+            <span className="num">{took(tg)}</span>
             <span className="num">{usd(tg.costUsd)}</span>
             <span className="lnk">{where(tg, nameOf(tg))}</span>
           </div>
