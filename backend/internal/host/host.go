@@ -1580,13 +1580,14 @@ func queued(m event.MessageSend, front bool) event.MessageQueued {
 // steers reports whether m is handed into the open turn rather than queued behind it; callers hold mu. Not while the
 // turn waits for the owner, has ended at the adapter (its end facts are being read) or the host stops when idle. Only
 // into a turn the owner's own message started: what a turn of another session's message or report says last is that
-// session's answer, and the sidecar hands a message back that meets a turn the provider started. The replay plays a
+// session's answer, and an adapter hands a message back that meets a turn the provider started. The replay plays a
 // turn for every message.
 func (h *Host) steers(m event.MessageSend) bool {
 	s := h.cfg.Spec.Session
 	return m.WhenBusy == event.WhenBusySteer && m.Origin == event.MessageOriginUser && len(m.Attachments) == 0 &&
-		s.Provider == event.ProviderClaude && !s.Replay && h.turn != "" && !h.providerTurn &&
-		h.turnFrom == event.MessageOriginUser && h.ending == nil && h.pendingID == "" && !h.shutdownIdle
+		(s.Provider == event.ProviderClaude || s.Provider == event.ProviderOpencode) && !s.Replay && h.turn != "" &&
+		!h.providerTurn && h.turnFrom == event.MessageOriginUser && h.ending == nil && h.pendingID == "" &&
+		!h.shutdownIdle
 }
 
 // steer queues m and hands it to the adapter for the open turn; callers hold mu. It stays in the queue until the
@@ -1676,7 +1677,7 @@ func (h *Host) steeredRead(id string) {
 	}
 }
 
-// steeredStart: a handed message came too late for its turn, and Claude Code began one for it by itself; callers hold
+// steeredStart: a handed message came too late for its turn, and the provider began one for it by itself; callers hold
 // mu. The adapter runs it already: nothing is sent. Also while a shutdown waits until idle: the turn runs, and left
 // queued the message would run again after the next start. With a turn open it is not taken, as in steeredRead.
 func (h *Host) steeredStart(id string) {
@@ -1795,7 +1796,7 @@ func processGone(t event.TurnEnded) bool {
 }
 
 // drain starts the next queued message when no turn runs. A report at the head goes in one turn with every report
-// queued directly behind it. Nothing starts while the adapter holds a steered message: Claude Code may start that
+// queued directly behind it. Nothing starts while the adapter holds a steered message: the provider may start that
 // one's turn by itself at any moment, and a message sent then would meet a busy sidecar.
 func (h *Host) drain() {
 	// A host waiting to stop when idle starts no turn: the queue waits for the next start.

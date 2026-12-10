@@ -15,19 +15,33 @@ import (
 )
 
 // steerSpec is a Claude session on the adapter the test gives it (spec's is a replay, which takes no steered message).
-func steerSpec() Spec {
+func steerSpec() Spec { return steerSpecOf(event.ProviderClaude) }
+
+// steerSpecOf is steerSpec for a session of provider p.
+func steerSpecOf(p event.Provider) Spec {
 	s := spec()
 	s.Session.Replay = false
+	s.Session.Provider = p
 	return s
 }
 
-// steerRig is a host whose turn m1 runs.
-func steerRig(t *testing.T) (*rig, *fakeAdapter) {
+// steerRig is a host of a Claude session whose turn m1 runs.
+func steerRig(t *testing.T) (*rig, *fakeAdapter) { return steerRigOf(t, event.ProviderClaude) }
+
+// steerRigOf is steerRig for a session of provider p.
+func steerRigOf(t *testing.T, p event.Provider) (*rig, *fakeAdapter) {
 	t.Helper()
 	f := newFake()
-	r := startCfg(t, Config{Spec: steerSpec(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+	r := startCfg(t, Config{Spec: steerSpecOf(p), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
 	openTurn(t, r, f)
 	return r, f
+}
+
+// eachSteerProvider runs test once per provider that takes steered messages: the host's side is the same for each.
+func eachSteerProvider(t *testing.T, test func(t *testing.T, p event.Provider)) {
+	for _, p := range []event.Provider{event.ProviderClaude, event.ProviderOpencode} {
+		t.Run(string(p), func(t *testing.T) { test(t, p) })
+	}
 }
 
 func steerMsg(t *testing.T, id string) event.Command {
@@ -130,8 +144,10 @@ func TestSteer_answer(t *testing.T) {
 }
 
 // The agent reads the message inside the open turn: logged there, with no turn of its own.
-func TestSteer_readInTheTurn(t *testing.T) {
-	r, f := steerRig(t)
+func TestSteer_readInTheTurn(t *testing.T) { eachSteerProvider(t, testSteerReadInTheTurn) }
+
+func testSteerReadInTheTurn(t *testing.T, p event.Provider) {
+	r, f := steerRigOf(t, p)
 	from := len(r.events())
 	steerOne(t, r, f, "m2")
 	if dup, err := r.h.Command(steerMsg(t, "m2")); !dup || err != nil || !r.h.Steered("m2") {
@@ -165,10 +181,12 @@ func TestSteer_readInTheTurn(t *testing.T) {
 
 // It came too late: the turn's end starts nothing while the adapter holds it, whatever else is queued; Claude Code's
 // own turn for it opens without a second send, and the queue runs on after that one.
-func TestSteer_lateStart(t *testing.T) {
+func TestSteer_lateStart(t *testing.T) { eachSteerProvider(t, testSteerLateStart) }
+
+func testSteerLateStart(t *testing.T, provider event.Provider) {
 	for _, end := range []event.EventDraft{turnEnd(event.TurnOutcomeCompleted, ""),
 		turnEnd(event.TurnOutcomeError, "rate_limit")} { // the process runs on after an error like that
-		r, f := steerRig(t)
+		r, f := steerRigOf(t, provider)
 		command(t, r, send(t, "m0", "before"))
 		steerOne(t, r, f, "m2")
 		command(t, r, send(t, "m3", "behind"))
@@ -182,7 +200,7 @@ func TestSteer_lateStart(t *testing.T) {
 		r.h.Draft(about(event.KindTurnStarted, "m2"))
 		evs := r.events()
 		p, turn := turnStartedOf(t, evs, 2)
-		if want := (event.TurnStarted{MessageID: "m2", Provider: event.ProviderClaude, Model: "m",
+		if want := (event.TurnStarted{MessageID: "m2", Provider: provider, Model: "m",
 			Effort: event.EffortDefault}); p != want || turn != "t-2" {
 			t.Errorf("turn.started %+v in %q", p, turn)
 		}
@@ -232,9 +250,11 @@ func TestSteer_handBackAfterInterrupt(t *testing.T) {
 
 // Sent now, the adapter is asked to take it back first: unread, it ends the turn and runs ahead of what is queued;
 // read meanwhile, the turn goes on.
-func TestSteer_sendNow(t *testing.T) {
+func TestSteer_sendNow(t *testing.T) { eachSteerProvider(t, testSteerSendNow) }
+
+func testSteerSendNow(t *testing.T, p event.Provider) {
 	now := func(t *testing.T) (*rig, *fakeAdapter) {
-		r, f := steerRig(t)
+		r, f := steerRigOf(t, p)
 		command(t, r, send(t, "m0", "before"))
 		steerOne(t, r, f, "m2")
 		for _, id := range []string{"n1", "n2"} { // the second changes nothing
@@ -389,9 +409,11 @@ func TestSteer_turnOriginRecovered(t *testing.T) {
 }
 
 // A removal waits for the adapter's word: unread, the message leaves removed; read, it stays.
-func TestSteer_remove(t *testing.T) {
+func TestSteer_remove(t *testing.T) { eachSteerProvider(t, testSteerRemove) }
+
+func testSteerRemove(t *testing.T, p event.Provider) {
 	remove := func(t *testing.T) (*rig, *fakeAdapter) {
-		r, f := steerRig(t)
+		r, f := steerRigOf(t, p)
 		steerOne(t, r, f, "m2")
 		command(t, r, cmd(t, "x1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m2"}))
 		if c := waittest.Recv(t, "the removal", f.got); c.Kind != event.CmdMessageRemove {
@@ -473,8 +495,7 @@ func TestSteer_downgrades(t *testing.T) {
 		plain(t, r, f, with(t, func(m *event.MessageSend) { m.Origin = event.MessageOriginParentSession }))
 	})
 	for name, edit := range map[string]func(*Spec){
-		"opencode": func(s *Spec) { s.Session.Provider = event.ProviderOpencode },
-		"replay":   func(s *Spec) { s.Session.Replay = true },
+		"replay": func(s *Spec) { s.Session.Replay = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := steerSpec()
@@ -623,7 +644,9 @@ func TestSteer_lateStartNotOpened(t *testing.T) {
 }
 
 // The adapter exits or the host stops with a message handed: the next host sends it once.
-func TestSteer_restart(t *testing.T) {
+func TestSteer_restart(t *testing.T) { eachSteerProvider(t, testSteerRestart) }
+
+func testSteerRestart(t *testing.T, p event.Provider) {
 	for name, end := range map[string]func(*rig, *fakeAdapter){
 		"adapter exit": func(r *rig, f *fakeAdapter) { close(f.out); r.waitKind(event.KindTurnEnded, 1) },
 		"stop":         func(*rig, *fakeAdapter) {},
@@ -632,7 +655,7 @@ func TestSteer_restart(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, f := steerRig(t)
+			r, f := steerRigOf(t, p)
 			steerOne(t, r, f, "m2")
 			end(r, f)
 			r.stop()
@@ -640,7 +663,7 @@ func TestSteer_restart(t *testing.T) {
 				t.Error("still handed")
 			}
 			f = newFake()
-			r = startCfg(t, Config{Spec: steerSpec(), LogPath: r.path, Adapter: f})
+			r = startCfg(t, Config{Spec: steerSpecOf(p), LogPath: r.path, Adapter: f})
 			if m := sentMessage(t, f); m.MessageID != "m2" || m.WhenBusy != "" || r.h.Steered("m2") {
 				t.Errorf("the adapter got %+v", m)
 			}
