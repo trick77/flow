@@ -22,7 +22,6 @@ import type {
 import { clear, show, useOwnedSlots } from "../notify";
 import {
   AgentPill,
-  ORCHESTRATED_OPENCODE,
   useAgentName,
   useCompositionName,
 } from "../shell/AgentPill";
@@ -33,7 +32,6 @@ import type { Echo } from "../shell/SessionView";
 import { UserMessage } from "../timeline/Cards";
 import {
   choiceKey,
-  compositionModels,
   defaultAuth,
   defaultChoice,
   defaultEffort,
@@ -57,9 +55,10 @@ import { ideaText, isIdeaDraft } from "./idea";
 import { IdeaList, useIdeas } from "./IdeaList";
 import { IdeaSaved, IdeaTag } from "./IdeaNote";
 import { useSlashMenu } from "./SlashMenu";
-import { authKeys, effortKeys, modeHintKey, modeKeys } from "./modes";
-import { Picker, type PickerOption } from "./Picker";
+import { authKeys, effortKeys, modeKeys } from "./modes";
+import { Picker } from "./Picker";
 import { useStartProfile } from "./identity";
+import { useSessionOptions } from "./sessionOptions";
 import { loadPrefs, modelEffortKey, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
 import { useShiftTabMode } from "./useShiftTabMode";
@@ -130,6 +129,7 @@ export function NewSession({
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
   const compositionName = useCompositionName();
+  const options = useSessionOptions();
   const [catalogState, retry] = useCatalog(true);
   const profile = useStartProfile(hidden, profileRev);
   const noIdentity = profile.identityMissing;
@@ -554,54 +554,9 @@ export function NewSession({
     }
   };
 
-  const modelOptions: PickerOption<string>[] = (
-    catalog?.providers ?? []
-  ).flatMap((p) => {
-    // What such a model lacks follows its agent: Claude a sign-in, OpenCode
-    // a stored provider key.
-    const unavailable = t(
-      p.provider === "claude" ? "agentUnavailable" : "agentNoKey",
-    );
-    const group = agentName(p.provider);
-    return [
-      ...p.models.map((m) => ({
-        value: choiceKey(p.provider, m.id),
-        label: m.label,
-        description: p.available ? (m.via ?? undefined) : unavailable,
-        disabled: !p.available,
-        group,
-      })),
-      ...(p.compositions ?? []).map((c) => ({
-        value: choiceKey(p.provider, c.id),
-        label: compositionName(c.id),
-        description: c.available
-          ? compositionModels(catalog, c).join(", ")
-          : // With Claude there, only OpenCode's key can be missing.
-            p.available && c.id === ORCHESTRATED_OPENCODE
-            ? t("agentNoKey")
-            : unavailable,
-        disabled: !p.available || !c.available,
-        group,
-      })),
-    ];
-  });
-  const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => {
-    // No model picked yet: the default hints. A picked agent: what it
-    // declares, none for auto and plan while that is unknown.
-    const hint = choice
-      ? modeHintKey(m, choice.provider.capabilities)
-      : modeKeys[m].hint;
-    return {
-      value: m,
-      label: t(modeKeys[m].label),
-      description: hint && t(hint),
-    };
-  });
-  const effortOptions: PickerOption<Effort>[] = offeredEfforts.map((e) => ({
-    value: e,
-    label: t(effortKeys[e]),
-    description: e === "default" ? t("effortDefaultHint") : undefined,
-  }));
+  const modelOptions = options.models(catalog, { compositions: true });
+  const modeOptions = options.modes(modes, choice?.provider);
+  const effortOptions = options.efforts(offeredEfforts);
   const modelName = choice
     ? t("modelOf", {
         agent: agentName(choice.provider.provider),
@@ -610,9 +565,7 @@ export function NewSession({
           : choice.model.label,
       })
     : "";
-  const authOptions: PickerOption<ClaudeAuth>[] = auths
-    .filter((a) => a in authKeys)
-    .map((a) => ({ value: a, label: t(authKeys[a]) }));
+  const authOptions = options.auths(auths);
 
   let dock: ReactNode;
   // The project's ideas go with the box: no box, no list.
