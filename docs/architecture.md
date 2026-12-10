@@ -500,8 +500,10 @@ against targeted escapes.
   chain lowers at a quarter of the weight: the hook does not hear the exit status, a step failing before the check
   ends the chain cheap. Comments and wrappers (`time`, `timeout`, `nice`, `env`) are ignored; a push that deletes or
   dry-runs is no check. Pressure: one check alone reads 20-30 % some avg10, two at once 33-40 %; at 35 a
-  second check still runs beside the first, a third waits. Holds, admissions after a wait and learnt runs go to the
-  journal by program name, never the arguments. Only a Claude session's own unit is measured, the shared opencode
+  second check still runs beside the first, a third waits. Holds (settle or pressure), every heavy admission
+  (beside how many, why: alone, below threshold with the pressure read, max wait, pressure unreadable) and learnt
+  runs go to the journal by program name, never the arguments: whether the threshold fits shows in the pressure
+  calls were let in at. Only a Claude session's own unit is measured, the shared opencode
   unit's CPU time is every OpenCode session's, so OpenCode's runs teach nothing (the list still holds them). A ticket held an hour is dropped unlearnt: a release that never comes (a
   stuck hook, a lost task end) must not count as a running heavy command for good. Identity: the caller's cgroup names a Claude session; in the shared opencode
   unit the request names it. `admit.cancel` from the session's own host ends the waits of the calls it made itself

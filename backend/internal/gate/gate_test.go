@@ -154,35 +154,80 @@ func TestLoneHeavyNeverWaits(t *testing.T) {
 	})
 }
 
-// The journal tells of a call held and let in later, never of one admitted at once: on the real clock its Waited is
-// not quite 0 (synctest's clock would hide that).
-func TestHeldLogged(t *testing.T) {
+// The journal tells of every heavy admission with why and at which pressure, and of a held one as held, never of one
+// admitted at once as held: on the real clock its Waited is not quite 0 (synctest's clock would hide that).
+func TestAdmissionsLogged(t *testing.T) {
 	r := newRig(t)
 	var buf bytes.Buffer
 	r.a.log = slog.New(slog.NewTextHandler(&buf, nil))
 	tk := mustAdmit(t, r, r.req("a", heavyCmd))
 	tk.Release()
 	if strings.Contains(buf.String(), "held") || strings.Contains(buf.String(), "holds") {
-		t.Errorf("a call admitted at once logged: %s", buf.String())
+		t.Errorf("a call admitted at once logged as held: %s", buf.String())
+	}
+	if !strings.Contains(buf.String(), `msg="gate admits a heavy call" session=a running=0 reason=alone`) {
+		t.Errorf("a lone admission not logged: %s", buf.String())
 	}
 
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t)
 		var buf bytes.Buffer
 		r.a.log = slog.New(slog.NewTextHandler(&buf, nil))
-		count := func(msg string) int { return strings.Count(buf.String(), `msg="`+msg+`"`) }
+		has := func(s string) bool { return strings.Contains(buf.String(), s) }
 
 		first := mustAdmit(t, r, r.req("a", heavyCmd))
 		ch := r.admitAsync(t.Context(), r.req("b", heavyCmd))
 		synctest.Wait()
-		if count("gate holds a call") != 1 {
+		if strings.Count(buf.String(), `msg="gate holds a call"`) != 1 {
 			t.Errorf("hold not logged: %s", buf.String())
 		}
-		first.Release()
+		// The pressure drops: past the settle time b is let in beside a, at the pressure read for it.
+		r.p.set(12.5)
+		time.Sleep(r.cfg.Settle + r.cfg.Poll)
+		synctest.Wait()
+		b := recv(t, ch).t
+		if !has(`msg="gate admits a held call" session=b running=1 reason="below threshold" cpuSomeAvg10=12.5`) {
+			t.Errorf("admission below the threshold not logged with its pressure: %s", buf.String())
+		}
+		// A third while both run, past the longest wait: let in by the cap, no reading of its own.
+		r.p.set(95)
+		ch = r.admitAsync(t.Context(), r.req("c", heavyCmd))
+		synctest.Wait()
+		time.Sleep(r.cfg.MaxWait)
 		synctest.Wait()
 		recv(t, ch).t.Release()
-		if count("gate admits a held call") != 1 {
-			t.Errorf("admission after the hold not logged once: %s", buf.String())
+		if !has(`msg="gate admits a held call" session=c running=2 reason="max wait" command`) {
+			t.Errorf("admission at the cap not logged: %s", buf.String())
+		}
+		first.Release()
+		b.Release()
+	})
+
+	// Let in at once beside a running one: with the pressure read for it, or with none when it cannot be read.
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		var buf bytes.Buffer
+		r.a.log = slog.New(slog.NewTextHandler(&buf, nil))
+		first := mustAdmit(t, r, r.req("a", heavyCmd))
+		time.Sleep(r.cfg.Settle)
+		r.p.mu.Lock()
+		r.p.err = errors.New("no psi")
+		r.p.mu.Unlock()
+		second := mustAdmit(t, r, r.req("b", heavyCmd))
+		if !strings.Contains(buf.String(), `msg="gate admits a heavy call" session=b running=1 reason="pressure unreadable" command`) {
+			t.Errorf("admission without a reading not logged so: %s", buf.String())
+		}
+		r.p.mu.Lock()
+		r.p.err = nil
+		r.p.mu.Unlock()
+		r.p.set(10)
+		time.Sleep(r.cfg.Settle)
+		third := mustAdmit(t, r, r.req("c", heavyCmd))
+		if !strings.Contains(buf.String(), `msg="gate admits a heavy call" session=c running=2 reason="below threshold" cpuSomeAvg10=10`) {
+			t.Errorf("admission at once below the threshold not logged so: %s", buf.String())
+		}
+		for _, tk := range []*Ticket{first, second, third} {
+			tk.Release()
 		}
 	})
 }
