@@ -26,10 +26,11 @@ type fakeSessions struct {
 	mu     sync.Mutex
 	states map[string]*sessions.RunState
 	starts []sessions.ScheduleStart
-	// createErr fails every create, creating runs at its start; stateErrs fails the next that many RunState calls,
-	// stateFails counting them.
+	// createErr fails every create, creating runs at its start, created once the session is there and before the
+	// create answers; stateErrs fails the next that many RunState calls, stateFails counting them.
 	createErr  error
 	creating   func()
+	created    func(id string)
 	stateErrs  int
 	stateFails int
 	// archiveErr, when set, is ArchiveUnlessLoss's answer; archiveCalls counts its calls.
@@ -44,6 +45,15 @@ func (f *fakeSessions) CheckSettings(provider, claudeAuth, model, effort, mode s
 }
 
 func (f *fakeSessions) CreateForSchedule(ctx context.Context, in sessions.ScheduleStart) (string, error) {
+	id, err := f.create(ctx, in)
+	// As the real create: the session's follower runs before the create has answered.
+	if err == nil && f.created != nil {
+		f.created(id)
+	}
+	return id, err
+}
+
+func (f *fakeSessions) create(ctx context.Context, in sessions.ScheduleStart) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.creating != nil {
@@ -60,7 +70,7 @@ func (f *fakeSessions) CreateForSchedule(ctx context.Context, in sessions.Schedu
 		schedule_target_id) VALUES (?, ?, ?, 'claude', 'm', 'auto', 'b', ?)`, id, in.ProjectID, id, in.TargetID); err != nil {
 		return "", err
 	}
-	f.states[id] = &sessions.RunState{Status: "working", TurnOpen: true}
+	f.states[id] = &sessions.RunState{Status: "working", TurnOpen: true, ScheduleTargetID: &in.TargetID}
 	f.starts = append(f.starts, in)
 	return id, nil
 }
@@ -733,6 +743,48 @@ func TestSessionEnded_withReconcileEndsOnce(t *testing.T) {
 	}
 	if owned := r.svc.SessionEnded(t.Context(), "s-plain", false, ""); owned {
 		t.Error("a session no schedule started is the schedule's")
+	}
+}
+
+// A first turn that fails before the create has answered finds its target still pending, naming no session: the
+// failed note is the schedule's all the same, and ends the target with the session and the turn's error code. One
+// note, and the later start and reconcile add none.
+func TestSessionEnded_beforeTheTargetIsStarted(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	owned := false
+	r.fs.created = func(id string) {
+		at := r.clock()
+		r.fs.set(id, func(st *sessions.RunState) { st.Status, st.StatusAt, st.TurnOpen = "failed", at, false })
+		owned = r.svc.SessionEnded(t.Context(), id, true, "overloaded")
+	}
+	r.pass()
+	if !owned {
+		t.Error("the failed note of a session whose target is still pending is not the schedule's")
+	}
+	run := r.runs("sc1")[0]
+	got := r.of(run, "p1")
+	if got.Status != StatusFailed || got.Error != "overloaded" || got.SessionID == nil || *got.SessionID != "s-"+got.ID ||
+		got.StartedAt == nil || got.FinishedAt == nil {
+		t.Fatalf("target %+v", got)
+	}
+	notes := r.sent()
+	if len(notes) != 1 || notes[0].Kind != notify.KindTurnFailed || notes[0].Body != "The scheduled run failed: overloaded" {
+		t.Fatalf("notes %+v, want the schedule's one with the turn's code", notes)
+	}
+	r.advance(doneQuiet)
+	r.pass()
+	if n := r.sent(); len(n) != 0 {
+		t.Errorf("a later pass told it again: %+v", n)
+	}
+	// A failure with a session: the owner finds it there, nothing to acknowledge on the schedule's page.
+	if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || v.Unacknowledged != 0 || v.Running ||
+		v.LastRun == nil || v.LastRun.Run.FinishedAt == nil || v.Schedule.Failures != 1 {
+		t.Errorf("view %+v, %v", v, err)
+	}
+	// The same note again is still the schedule's, and tells nothing.
+	if !r.svc.SessionEnded(t.Context(), *got.SessionID, true, "overloaded") || len(r.sent()) != 0 {
+		t.Error("a repeated failed note is not the schedule's, or told again")
 	}
 }
 

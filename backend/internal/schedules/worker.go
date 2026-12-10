@@ -235,7 +235,8 @@ func (s *Service) start(ctx context.Context, t Target) error {
 		s.log().Warn("schedule session not created", "schedule", sch.ID, "target", t.ID, "err", err)
 		return fail(errorCode(err))
 	}
-	// Not started any more: the schedule was deleted meanwhile. The session stays, as its sessions do.
+	// Not pending any more: the session's first turn ended before the create answered, and its note ended the target
+	// (SessionEnded), or the schedule was deleted meanwhile. The session stays, as its sessions do.
 	if ok, err := s.Store.StartTarget(ctx, t.ID, sessionID, s.now()); err != nil || !ok {
 		return err
 	}
@@ -299,12 +300,12 @@ func (s *Service) reconcile(ctx context.Context) error {
 		}
 		now := s.now()
 		if t.SessionID == nil {
-			errs = append(errs, s.finalize(ctx, t, true, CodeSessionGone))
+			errs = append(errs, s.finalize(ctx, t, true, CodeSessionGone, ""))
 			continue
 		}
 		st, err := s.Sessions.RunState(ctx, *t.SessionID)
 		if errors.Is(err, sessions.ErrNotFound) {
-			errs = append(errs, s.finalize(ctx, t, true, CodeSessionGone))
+			errs = append(errs, s.finalize(ctx, t, true, CodeSessionGone, ""))
 			continue
 		}
 		if err != nil {
@@ -313,14 +314,14 @@ func (s *Service) reconcile(ctx context.Context) error {
 		}
 		switch over, failed := ended(st, now, false); {
 		case over && failed:
-			errs = append(errs, s.finalize(ctx, t, true, CodeSessionFailed))
+			errs = append(errs, s.finalize(ctx, t, true, CodeSessionFailed, ""))
 		case over:
-			errs = append(errs, s.finalize(ctx, t, false, ""))
+			errs = append(errs, s.finalize(ctx, t, false, "", ""))
 		case st.Waiting:
 			// Remembered on the target: the session's row forgets that it waited with its next status.
 			errs = append(errs, s.Store.TargetWaited(ctx, t.ID, now))
 		case stuck(t, now, cmp.Or(s.RunMax, DefaultRunMax)):
-			errs = append(errs, s.finalize(ctx, t, true, CodeTimeout))
+			errs = append(errs, s.finalize(ctx, t, true, CodeTimeout, ""))
 		}
 	}
 	return errors.Join(errs...)
@@ -344,20 +345,36 @@ func stuck(t Target, now time.Time, runMax time.Duration) bool {
 // target and has not gone on since that target ended. The caller then sends no note of its own. False for a session
 // no schedule started, one whose schedule or run is gone, and one the owner took further after its run (a later
 // turn's note is the session's own).
+//
+// The target is the one on the session's row, there from the session's creation, not the one that names the session:
+// a target names its session only once the create has answered (StartTarget), and a first turn can fail before
+// that. Such a target, still pending, is the schedule's all the same and ends here, with the session and the turn's
+// error code; StartTarget then finds it ended.
 func (s *Service) SessionEnded(ctx context.Context, sessionID string, failed bool, code string) (owned bool) {
-	t, err := s.Store.TargetBySession(ctx, sessionID)
+	st, stErr := s.Sessions.RunState(ctx, sessionID)
+	var t Target
+	var err error
+	switch {
+	case stErr != nil:
+		// Not readable now: only a target that names the session can be told.
+		t, err = s.Store.TargetBySession(ctx, sessionID)
+	case st.ScheduleTargetID == nil:
+		return false
+	default:
+		t, err = s.Store.Target(ctx, *st.ScheduleTargetID)
+	}
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) && ctx.Err() == nil {
 			s.log().Warn("schedules: reading an ended session's target", "session", sessionID, "err", err)
 		}
 		return false
 	}
-	st, err := s.Sessions.RunState(ctx, sessionID)
-	if err != nil {
-		// Not readable now: the reconcile ends the target; the note of a target still running is not the session's.
-		return t.Status == StatusRunning
+	open := t.Status == StatusRunning || t.Status == StatusPending
+	if stErr != nil {
+		// The reconcile ends the target; the note of a target still open is not the session's.
+		return open
 	}
-	if t.Status != StatusRunning {
+	if !open {
 		return t.FinishedAt != nil && !st.StatusAt.After(*t.FinishedAt)
 	}
 	over, rowFailed := ended(st, s.now(), true)
@@ -370,16 +387,17 @@ func (s *Service) SessionEnded(ctx context.Context, sessionID string, failed boo
 	} else if code == "" {
 		code = CodeSessionFailed
 	}
-	if err := s.finalize(ctx, t, failed, code); err != nil && ctx.Err() == nil {
+	if err := s.finalize(ctx, t, failed, code, sessionID); err != nil && ctx.Err() == nil {
 		s.log().Warn("schedules: ending a target", "target", t.ID, "err", err)
 	}
 	return true
 }
 
-// finalize ends a running target, once: of two calls for it (the fast path and the reconcile) one writes, tells the
+// finalize ends an open target, once: of two calls for it (the fast path and the reconcile) one writes, tells the
 // owner and ends the run, the other does nothing. Its status follows the session and the agent's report: failed for
-// a failed session, else what was reported, unreported for none.
-func (s *Service) finalize(ctx context.Context, t Target, failed bool, code string) error {
+// a failed session, else what was reported, unreported for none. session is the session that ended, for a target
+// that may not name it yet (SessionEnded: a pending one); "" ends a running target only.
+func (s *Service) finalize(ctx context.Context, t Target, failed bool, code, session string) error {
 	sch, err := s.Store.Get(ctx, t.ScheduleID)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -396,6 +414,9 @@ func (s *Service) finalize(ctx context.Context, t Target, failed bool, code stri
 	}
 	now := s.now()
 	f := Final{Status: StatusUnreported, At: now}
+	if t.SessionID == nil && session != "" {
+		t.SessionID, f.SessionID = &session, session
+	}
 	switch {
 	case failed:
 		f.Status, f.Error = StatusFailed, code
