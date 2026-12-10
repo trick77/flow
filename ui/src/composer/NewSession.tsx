@@ -9,7 +9,7 @@ import {
 } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
-import { answerLost, createSession, errorCode } from "../api";
+import { answerLost, createIdea, createSession, errorCode } from "../api";
 import type {
   AgentCatalog,
   ClaudeAuth,
@@ -53,6 +53,9 @@ import { AttachmentStrip } from "./AttachmentStrip";
 import { useAttachments, type Draft } from "./attachments";
 import "./composer.css";
 import { ComposerActions } from "./ComposerActions";
+import { ideaText, isIdeaDraft } from "./idea";
+import { IdeaList, useIdeas } from "./IdeaList";
+import { IdeaSaved, IdeaTag } from "./IdeaNote";
 import { authKeys, effortKeys, modeHintKey, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
 import { useStartProfile } from "./identity";
@@ -230,6 +233,16 @@ export function NewSession({
   const project =
     projects.find((p) => p.id === projectId) ??
     defaultProject(projects, prefs, currentProjectId);
+  // The project's ideas, listed under the box; read again each time the view
+  // shows.
+  const ideas = useIdeas(project?.id, !hidden);
+  // An idea is being kept; the one kept last, told under the box until the
+  // text changes, with the project it went to.
+  const [keeping, setKeeping] = useState(false);
+  const [savedIdea, setSavedIdea] = useState<{
+    project: string;
+    createdAt: string;
+  } | null>(null);
   // Another project is another draft: the old start's and images' failures
   // go.
   const shownProject = project?.id;
@@ -340,9 +353,56 @@ export function NewSession({
     !checking &&
     !attach.busy;
 
+  // A text that begins with "/idea" (idea.ts) is kept as an idea of the
+  // project and starts no session; it needs no agent, model or mode.
+  const idea = isIdeaDraft(text);
+  const keepIdea = () => {
+    const kept = ideaText(text);
+    if (kept === null || !project || busy || keeping) return;
+    clear(START_SLOT);
+    setLost(false);
+    setSavedIdea(null);
+    setKeeping(true);
+    const name = project.name;
+    createIdea(project.id, kept)
+      .then((saved) => {
+        ideas.add(saved);
+        draftId.current = null;
+        setText("");
+        setSavedIdea({ project: name, createdAt: saved.createdAt });
+      })
+      .catch((err: unknown) =>
+        show(START_SLOT, {
+          title: t("actionFailed", { ns: "notify" }),
+          body: t(errorCode(err), { ns: "errors" }),
+          icon: "alert",
+          error: true,
+        }),
+      )
+      .finally(() => setKeeping(false));
+  };
+  // An idea of the list goes into the box as the task to start; a text
+  // already typed stays above it.
+  const takeIdea = (taken: string) => {
+    if (!project || busy || keeping) return;
+    draftId.current = null;
+    setLost(false);
+    setSavedIdea(null);
+    if (projectId === undefined) setProjectId(project.id);
+    setText((typed) =>
+      typed.trim() === "" ? taken : `${typed.trimEnd()}\n\n${taken}`,
+    );
+    textarea.current?.focus({ preventScroll: true });
+  };
+
   const start = () => {
+    if (idea) {
+      keepIdea();
+      return;
+    }
     const body = text.trim();
     if (!ready || !project || !choice || !sentMode || body === "") return;
+    setSavedIdea(null);
     clear(START_SLOT);
     setBusy(true);
     setLost(false);
@@ -541,6 +601,8 @@ export function NewSession({
     .map((a) => ({ value: a, label: t(authKeys[a]) }));
 
   let dock: ReactNode;
+  // The project's ideas go with the box: no box, no list.
+  let ideaList: ReactNode = null;
   if (!project && !projectsLoaded) {
     dock = (
       <p className="start-notice" role="status">
@@ -604,6 +666,14 @@ export function NewSession({
       </div>
     );
   } else {
+    ideaList = (
+      <IdeaList
+        project={project.name}
+        ideas={ideas}
+        disabled={busy || keeping}
+        onUse={takeIdea}
+      />
+    );
     dock = (
       <>
         {noIdentity && (
@@ -615,7 +685,7 @@ export function NewSession({
           </div>
         )}
         <form
-          className="composer"
+          className={idea ? "composer idea" : "composer"}
           onSubmit={onSubmit}
           aria-label={t("newTitle")}
           {...drop.dropHandlers}
@@ -631,12 +701,13 @@ export function NewSession({
             // prompt to type into it until the start fails or the view moves.
             placeholder={pending ? undefined : t("startPlaceholder")}
             value={text}
-            readOnly={busy}
-            aria-busy={busy}
+            readOnly={busy || keeping}
+            aria-busy={busy || keeping}
             autoFocus
             onChange={(e) => {
               draftId.current = null;
               setLost(false);
+              setSavedIdea(null);
               // A draft keeps its project: opening a session of another
               // project meanwhile must not move it there.
               if (projectId === undefined) setProjectId(project.id);
@@ -668,14 +739,23 @@ export function NewSession({
                 },
               ]}
             />
+            {idea && <IdeaTag project={project.name} />}
             <span className="grow" />
             <button
               className="send labeled"
               type="submit"
-              disabled={!ready || text.trim() === ""}
+              disabled={
+                idea
+                  ? busy || keeping || ideaText(text) === null
+                  : !ready || text.trim() === ""
+              }
             >
               <span className="send-t">
-                {busy ? t("starting") : t("startIn", { project: project.name })}
+                {idea
+                  ? t("ideaSave")
+                  : busy
+                    ? t("starting")
+                    : t("startIn", { project: project.name })}
               </span>
               <Icon name="arrowUp" />
             </button>
@@ -786,6 +866,12 @@ export function NewSession({
             {checking ? t("startLostChecking") : t("startLost")}
           </p>
         )}
+        {savedIdea && !pending && (
+          <IdeaSaved
+            project={savedIdea.project}
+            createdAt={savedIdea.createdAt}
+          />
+        )}
       </>
     );
   }
@@ -868,6 +954,7 @@ export function NewSession({
               {dock}
             </div>
           </div>
+          {!pending && ideaList}
         </div>
       </div>
     </section>

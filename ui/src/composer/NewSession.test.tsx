@@ -2369,4 +2369,379 @@ describe("NewSession", () => {
       expect(props.onCreated).not.toHaveBeenCalled();
     });
   });
+
+  describe("ideas", () => {
+    const c = en.composer;
+    type Row = {
+      id: string;
+      projectId: string;
+      text: string;
+      createdAt: string;
+      doneAt?: string;
+    };
+    const idea = (
+      id: string,
+      text: string,
+      day: string,
+      over: Partial<Row> = {},
+    ): Row => ({
+      id,
+      projectId: "p1",
+      text,
+      createdAt: `2026-${day}T10:00:00Z`,
+      ...over,
+    });
+    // The ideas the server holds, per project; changed by the requests.
+    let stored: Record<string, Row[]>;
+    // What was asked of the ideas routes, as "METHOD url body".
+    let asked: string[];
+    // listHold, when set, holds every list read until it resolves.
+    let listHold: Promise<void> | undefined;
+    // refuse, when set, answers every change with this code.
+    let refuse: { status: number; code: string } | undefined;
+    // listFails is how many list reads still fail.
+    let listFails: number;
+    beforeEach(() => {
+      stored = {
+        p1: [
+          idea("i3", "Admin UI for downloads", "12-10"),
+          idea("i2", "Search in tool output", "12-07"),
+          idea("i1", "Export as markdown", "11-19", {
+            doneAt: "2026-12-02T09:00:00Z",
+          }),
+        ],
+        p2: [idea("h1", "Harbor idea", "12-05", { projectId: "p2" })],
+      };
+      asked = [];
+      listHold = undefined;
+      refuse = undefined;
+      listFails = 0;
+    });
+
+    function serveIdeas() {
+      serve();
+      const base = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const list = /^\/api\/projects\/([^/]+)\/ideas$/.exec(url);
+        const one = /^\/api\/ideas\/([^/]+)$/.exec(url);
+        if (!list && !one) return base(input, init);
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        asked.push(
+          [method, url, body ? JSON.stringify(body) : ""].join(" ").trim(),
+        );
+        if (list && method === "GET") {
+          if (listFails > 0) {
+            listFails -= 1;
+            return json(500, { code: "internal" });
+          }
+          const rows = [...(stored[list[1]] ?? [])];
+          await listHold;
+          return json(200, rows);
+        }
+        if (refuse) return json(refuse.status, { code: refuse.code });
+        if (list) {
+          const row = idea("new", body.text, "12-11", { projectId: list[1] });
+          stored[list[1]] = [row, ...(stored[list[1]] ?? [])];
+          return json(201, row);
+        }
+        const id = one![1];
+        const project = Object.keys(stored).find((p) =>
+          stored[p].some((r) => r.id === id),
+        );
+        if (!project) return json(404, { code: "not_found" });
+        if (method === "DELETE") {
+          stored[project] = stored[project].filter((r) => r.id !== id);
+          return new Response(null, { status: 204 });
+        }
+        const old = stored[project].find((r) => r.id === id)!;
+        const next: Row = { ...old, ...(body.text ? { text: body.text } : {}) };
+        if (body.done === true) next.doneAt = "2026-12-11T08:00:00Z";
+        if (body.done === false) delete next.doneAt;
+        stored[project] = stored[project].map((r) => (r.id === id ? next : r));
+        return json(200, next);
+      });
+    }
+
+    const section = (project = "riptide") =>
+      screen.findByRole("region", {
+        name: c.ideasOf.replace("{{project}}", project),
+      });
+    // The rows on screen as "day text", top to bottom.
+    const rows = (el: HTMLElement) =>
+      within(el)
+        .queryAllByRole("listitem")
+        .map((li) => li.textContent);
+    const rowOf = (el: HTMLElement, text: string) =>
+      within(el).getByText(text).closest("li")!;
+    const act1 = (el: HTMLElement, text: string, name: string) =>
+      fireEvent.click(within(rowOf(el, text)).getByRole("button", { name }));
+    const changes = () => asked.filter((a) => !a.startsWith("GET "));
+
+    it("lists the project's open ideas under the box with their day, the done ones folded", async () => {
+      serveIdeas();
+      view();
+      const el = await section();
+      expect(rows(el)).toEqual([
+        "10.12.2026Admin UI for downloads",
+        "07.12.2026Search in tool output",
+      ]);
+      expect(within(el).getByText(c.ideasHint)).toBeInTheDocument();
+      const fold = within(el).getByRole("button", { expanded: false });
+      expect(fold).toHaveTextContent(`${c.ideasDone}1`);
+      fireEvent.click(fold);
+      expect(rows(el)).toEqual([
+        "10.12.2026Admin UI for downloads",
+        "07.12.2026Search in tool output",
+        "19.11.2026Export as markdown",
+      ]);
+      expect(rowOf(el, "Export as markdown")).toHaveClass("done");
+      expect(asked).toEqual(["GET /api/projects/p1/ideas"]);
+    });
+
+    it("shows no list for a project without ideas", async () => {
+      stored.p1 = [];
+      serveIdeas();
+      view();
+      await box();
+      await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(1));
+      expect(asked).toEqual(["GET /api/projects/p1/ideas"]);
+      // The empty answer is in: an idea kept now lists, alone.
+      const input = await box();
+      fireEvent.change(input, { target: { value: "/idea First" } });
+      expect(screen.queryByRole("region", { name: /Ideas/ })).toBeNull();
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(rows(await section())).toEqual(["11.12.2026First"]);
+    });
+
+    it("puts a clicked idea into the box, under a text already typed", async () => {
+      serveIdeas();
+      view();
+      const el = await section();
+      const input = await box();
+      fireEvent.click(within(el).getByText("Search in tool output"));
+      expect(input).toHaveValue("Search in tool output");
+      expect(input).toHaveFocus();
+      fireEvent.change(input, { target: { value: "First this. " } });
+      fireEvent.click(within(el).getByText("Admin UI for downloads"));
+      expect(input).toHaveValue("First this.\n\nAdmin UI for downloads");
+      // Taken, not used up: the idea stays until it is marked done.
+      expect(changes()).toEqual([]);
+      expect(rows(el)).toHaveLength(2);
+    });
+
+    it("keeps /idea typed into the box, lists it first and starts no session", async () => {
+      serveIdeas();
+      const props = view();
+      const el = await section();
+      const input = await box();
+      fireEvent.change(input, { target: { value: "/idea Dark mode" } });
+      expect(input.closest("form")).toHaveClass("idea");
+      const save = screen.getByRole("button", { name: c.ideaSave });
+      expect(save).toBeEnabled();
+      fireEvent.keyDown(input, { key: "Enter" });
+
+      const saved = await screen.findByText(
+        c.ideaSaved.replace("{{project}}", "riptide"),
+      );
+      expect(saved.closest("p")).toHaveTextContent("11.12.2026");
+      expect(input).toHaveValue("");
+      expect(rows(el)[0]).toBe("11.12.2026Dark mode");
+      expect(rows(el)).toHaveLength(3);
+      expect(changes()).toEqual([
+        'POST /api/projects/p1/ideas {"text":"Dark mode"}',
+      ]);
+      expect(posted()).toBeUndefined();
+      expect(props.onCreated).not.toHaveBeenCalled();
+      expect(startButton()).toBeInTheDocument();
+    });
+
+    it("keeps an idea before the agents have answered", async () => {
+      serveIdeas();
+      profileHold = new Promise(() => {});
+      view();
+      const input = await box();
+      fireEvent.change(input, { target: { value: "/idee Dark mode" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await screen.findByText(c.ideaSaved.replace("{{project}}", "riptide"));
+      expect(changes()).toHaveLength(1);
+    });
+
+    it("tells a refused idea and keeps its text", async () => {
+      serveIdeas();
+      refuse = { status: 400, code: "invalid_request" };
+      view();
+      const input = await box();
+      fireEvent.change(input, { target: { value: "/idea Dark mode" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        en.errors.invalid_request,
+      );
+      await waitFor(() => expect(input).not.toHaveAttribute("readonly"));
+      expect(input).toHaveValue("/idea Dark mode");
+    });
+
+    it("marks an idea done and opens it again", async () => {
+      serveIdeas();
+      view();
+      const el = await section();
+      act1(el, "Search in tool output", c.ideaDone);
+      await waitFor(() =>
+        expect(rows(el)).toEqual(["10.12.2026Admin UI for downloads"]),
+      );
+      const fold = within(el).getByRole("button", { expanded: false });
+      expect(fold).toHaveTextContent(`${c.ideasDone}2`);
+      fireEvent.click(fold);
+      act1(el, "Search in tool output", c.ideaReopen);
+      await waitFor(() => expect(rows(el)).toHaveLength(3));
+      expect(rowOf(el, "Search in tool output")).not.toHaveClass("done");
+      expect(changes()).toEqual([
+        'PATCH /api/ideas/i2 {"done":true}',
+        'PATCH /api/ideas/i2 {"done":false}',
+      ]);
+    });
+
+    it("edits an idea's text in place: Enter saves, Escape and an unchanged text do not", async () => {
+      serveIdeas();
+      view();
+      const el = await section();
+      const edit = () => within(el).getByLabelText(c.ideaEditLabel);
+
+      act1(el, "Search in tool output", c.ideaEdit);
+      fireEvent.change(edit(), { target: { value: "thrown away" } });
+      fireEvent.keyDown(edit(), { key: "Escape" });
+      expect(within(el).queryByLabelText(c.ideaEditLabel)).toBeNull();
+
+      act1(el, "Search in tool output", c.ideaEdit);
+      fireEvent.keyDown(edit(), { key: "Enter" });
+      expect(changes()).toEqual([]);
+
+      act1(el, "Search in tool output", c.ideaEdit);
+      expect(edit()).toHaveValue("Search in tool output");
+      fireEvent.change(edit(), { target: { value: " Search everywhere " } });
+      fireEvent.keyDown(edit(), { key: "Enter" });
+      expect(await within(el).findByText("Search everywhere")).toBeVisible();
+      expect(changes()).toEqual([
+        'PATCH /api/ideas/i2 {"text":"Search everywhere"}',
+      ]);
+      expect(rows(el)[1]).toBe("07.12.2026Search everywhere");
+    });
+
+    it("keeps an idea's line breaks while it is edited: Shift+Enter breaks the line", async () => {
+      stored.p1 = [idea("i5", "first line\nsecond line", "12-09")];
+      serveIdeas();
+      view();
+      const el = await section();
+      fireEvent.click(within(el).getByRole("button", { name: c.ideaEdit }));
+      const edit = within(el).getByLabelText(c.ideaEditLabel);
+      expect(edit).toHaveValue("first line\nsecond line");
+      fireEvent.keyDown(edit, { key: "Enter", shiftKey: true });
+      expect(changes()).toEqual([]);
+      fireEvent.change(edit, {
+        target: { value: "first line\nsecond line\nthird" },
+      });
+      fireEvent.keyDown(edit, { key: "Enter" });
+      await waitFor(() => expect(changes().length).toBeGreaterThanOrEqual(1));
+      expect(changes()).toEqual([
+        `PATCH /api/ideas/i5 ${JSON.stringify({ text: "first line\nsecond line\nthird" })}`,
+      ]);
+    });
+
+    it("lists an idea kept after the list could not be read", async () => {
+      listFails = 1;
+      serveIdeas();
+      view();
+      const input = await box();
+      await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(1));
+      fireEvent.change(input, { target: { value: "/idea Dark mode" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      // The list is read again and holds the new idea with the old ones.
+      const el = await section();
+      expect(rows(el)).toEqual([
+        "11.12.2026Dark mode",
+        "10.12.2026Admin UI for downloads",
+        "07.12.2026Search in tool output",
+      ]);
+    });
+
+    it("deletes an idea", async () => {
+      serveIdeas();
+      view();
+      const el = await section();
+      act1(el, "Admin UI for downloads", c.ideaDelete);
+      await waitFor(() =>
+        expect(rows(el)).toEqual(["07.12.2026Search in tool output"]),
+      );
+      expect(changes()).toEqual(["DELETE /api/ideas/i3"]);
+    });
+
+    it("drops an idea that is gone already and tells it", async () => {
+      serveIdeas();
+      view();
+      const el = await section();
+      refuse = { status: 404, code: "not_found" };
+      act1(el, "Admin UI for downloads", c.ideaDone);
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        en.errors.not_found,
+      );
+      await waitFor(() =>
+        expect(rows(el)).toEqual(["07.12.2026Search in tool output"]),
+      );
+    });
+
+    it("shows the other project's ideas after a switch, never the old one's", async () => {
+      serveIdeas();
+      view();
+      await section();
+      let release: () => void = () => {};
+      listHold = new Promise((r) => (release = r));
+      pickIn("p2");
+      // The new project's list has not answered: nothing of riptide stays.
+      await waitFor(() =>
+        expect(asked).toContain("GET /api/projects/p2/ideas"),
+      );
+      expect(screen.queryByText("Admin UI for downloads")).toBeNull();
+      expect(screen.queryByRole("region", { name: /Ideas/ })).toBeNull();
+      release();
+      const el = await section("harbor");
+      expect(rows(el)).toEqual(["05.12.2026Harbor idea"]);
+    });
+
+    it("reads the ideas again each time the view shows", async () => {
+      serveIdeas();
+      const { props, rerender } = viewWithRerender();
+      const el = await section();
+      expect(rows(el)).toHaveLength(2);
+      rerender({ ...props, hidden: true });
+      // Kept in a session meanwhile.
+      stored.p1 = [idea("i9", "From a session", "12-11"), ...stored.p1];
+      rerender({ ...props, hidden: false });
+      await waitFor(() => expect(rows(el)).toHaveLength(3));
+      expect(rows(el)[0]).toBe("11.12.2026From a session");
+      expect(asked).toEqual([
+        "GET /api/projects/p1/ideas",
+        "GET /api/projects/p1/ideas",
+      ]);
+    });
+
+    it("reads the list once more when an idea was kept while it was being read", async () => {
+      serveIdeas();
+      let release: () => void = () => {};
+      listHold = new Promise((r) => (release = r));
+      view();
+      const input = await box();
+      await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(1));
+      expect(asked).toEqual(["GET /api/projects/p1/ideas"]);
+      fireEvent.change(input, { target: { value: "/idea Dark mode" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await screen.findByText(c.ideaSaved.replace("{{project}}", "riptide"));
+      // The held read began before the idea was kept: its answer lacks it.
+      release();
+      const el = await section();
+      await waitFor(() => expect(rows(el)).toHaveLength(3));
+      expect(rows(el)[0]).toBe("11.12.2026Dark mode");
+      expect(asked.filter((a) => a.startsWith("GET "))).toHaveLength(2);
+    });
+  });
 });

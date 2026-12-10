@@ -1232,6 +1232,7 @@ function MainView({
                     )}
                     <Composer
                       sessionId={session.id}
+                      project={{ id: session.projectId, name: projectName }}
                       provider={session.provider}
                       role={session.role}
                       composition={session.composition}

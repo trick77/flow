@@ -2053,3 +2053,191 @@ describe("Composer context meter", () => {
     }
   });
 });
+
+describe("Composer ideas", () => {
+  const c = en.composer;
+  const project = { id: "p1", name: "riptide" };
+  const kept = {
+    id: "i1",
+    projectId: "p1",
+    text: "Admin UI",
+    createdAt: "2026-12-10T10:00:00Z",
+  };
+  const ideasRoute = "POST /api/projects/p1/ideas";
+  const box = () => screen.getByLabelText(c.placeholder);
+  const type = (value: string) =>
+    fireEvent.change(box(), { target: { value } });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a text that begins with /idea for the project and sends no message", async () => {
+    const calls = routeFetch({ [ideasRoute]: json(201, kept) });
+    const onSend = sending(true);
+    const { container } = render(
+      <Composer
+        sessionId="s1"
+        project={project}
+        running={false}
+        onSend={onSend}
+      />,
+    );
+    type("/idea  Admin UI ");
+    expect(container.querySelector(".composer")).toHaveClass("idea");
+    expect(
+      screen.getByText(c.ideaFor.replace("{{project}}", "riptide")),
+    ).toBeInTheDocument();
+    expect(screen.getByText(c.ideaStays)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: c.ideaSave }));
+
+    const saved = await screen.findByRole("status");
+    expect(saved).toHaveTextContent(
+      c.ideaSaved.replace("{{project}}", "riptide"),
+    );
+    expect(saved).toHaveTextContent("10.12.2026");
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        url: "/api/projects/p1/ideas",
+        body: { text: "Admin UI" },
+      },
+    ]);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("");
+    expect(container.querySelector(".composer")).not.toHaveClass("idea");
+
+    // The next text takes the line down.
+    type("x");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("takes the German /idee and any case", async () => {
+    const calls = routeFetch({ [ideasRoute]: json(201, kept) });
+    render(<Composer sessionId="s1" project={project} running={false} />);
+    type("/IDEE Admin UI");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await screen.findByRole("status");
+    expect(calls.map((x) => x.body)).toEqual([{ text: "Admin UI" }]);
+  });
+
+  it("sends nothing for the bare prefix, and keeps it in the box", () => {
+    const calls = routeFetch({});
+    render(<Composer sessionId="s1" project={project} running={false} />);
+    type("/idea ");
+    expect(screen.getByRole("button", { name: c.ideaSave })).toBeDisabled();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(calls).toEqual([]);
+    expect(box()).toHaveValue("/idea ");
+  });
+
+  it("never sends an idea draft as a message when it has no project", () => {
+    const calls = routeFetch({});
+    render(<Composer sessionId="s1" running={false} />);
+    type("/idea Admin UI");
+    expect(screen.getByRole("button", { name: c.ideaSave })).toBeDisabled();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(calls).toEqual([]);
+    expect(box()).toHaveValue("/idea Admin UI");
+  });
+
+  it("keeps an idea while a turn runs, without steering or queueing it", async () => {
+    const calls = routeFetch({ [ideasRoute]: json(201, kept) });
+    render(
+      <Composer
+        sessionId="s1"
+        project={project}
+        running={true}
+        provider="claude"
+        catalog={steerCatalog(true)}
+      />,
+    );
+    type("/idea Admin UI");
+    expect(
+      screen.queryByRole("button", { name: c.queueInstead }),
+    ).not.toBeInTheDocument();
+    fireEvent.keyDown(box(), { key: "Enter", altKey: true });
+    await screen.findByRole("status");
+    expect(calls.map((x) => x.url)).toEqual(["/api/projects/p1/ideas"]);
+  });
+
+  it("keeps an idea instead of answering a waiting question", async () => {
+    const calls = routeFetch({ [ideasRoute]: json(201, kept) });
+    render(
+      <Composer
+        sessionId="s1"
+        project={project}
+        running={true}
+        waiting
+        questionId="q1"
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(c.answerPlaceholder), {
+      target: { value: "/idea Admin UI" },
+    });
+    fireEvent.keyDown(screen.getByLabelText(c.answerPlaceholder), {
+      key: "Enter",
+    });
+    await screen.findByRole("status");
+    expect(calls.map((x) => x.url)).toEqual(["/api/projects/p1/ideas"]);
+  });
+
+  it("runs /idea as a command in bash mode", async () => {
+    const calls = routeFetch({
+      "POST /api/sessions/s1/messages": json(202, {}),
+    });
+    const { container } = render(
+      <Composer sessionId="s1" project={project} running={false} />,
+    );
+    type("!");
+    const bashBox = container.querySelector("textarea")!;
+    fireEvent.change(bashBox, { target: { value: "/idea x" } });
+    expect(container.querySelector(".composer")).not.toHaveClass("idea");
+    fireEvent.keyDown(bashBox, { key: "Enter" });
+    await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(1));
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/api/sessions/s1/messages");
+    expect(calls[0].body).toMatchObject({ text: "/idea x", shell: true });
+  });
+
+  it("hands a refused idea to a notice when its box is gone", async () => {
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((r) => (answer = r))),
+    );
+    const { unmount } = render(
+      <Composer sessionId="s1" project={project} running={false} />,
+    );
+    type("/idea Admin UI");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    // Another session shows before the server answers.
+    unmount();
+    await act(async () => answer(json(500, { code: "internal" })));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(c.ideaNotSaved);
+    expect(alert).toHaveTextContent("Admin UI");
+  });
+
+  it("keeps the text and tells the failure when the idea is refused", async () => {
+    const calls = routeFetch({
+      [ideasRoute]: [json(500, { code: "internal" }), json(201, kept)],
+    });
+    render(<Composer sessionId="s1" project={project} running={false} />);
+    type("/idea Admin UI");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      en.errors.internal,
+    );
+    await waitFor(() => expect(box()).not.toHaveAttribute("readonly"));
+    expect(box()).toHaveValue("/idea Admin UI");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    // The retry keeps it and takes the failure down.
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await screen.findByRole("status");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(calls).toHaveLength(2);
+    expect(box()).toHaveValue("");
+  });
+});
