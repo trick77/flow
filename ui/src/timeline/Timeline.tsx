@@ -260,29 +260,31 @@ const REVEAL_MAX_MS = 5000;
 // A stream with no read-back (no summary seq, or an empty log) shows at once.
 // Once shown, it stays.
 function useReveal(folded: Folded): boolean {
-  const { caughtUp, readSeq, ended } = folded;
+  const { caughtUp, readSeq, ended, reading } = folded;
   const [shown, setShown] = useState(
     ended || (caughtUp && (!folded.replay || readSeq === 0)),
   );
   // Set during render, not in an effect: no timer, no extra frame.
   if (ended && !shown) setShown(true);
   const hasItems = folded.items.length > 0;
+  // No timer runs while frames are held back (reading): what stands is behind
+  // the stream, and the hold has its own end.
   // Every new durable event restarts the gap.
   useEffect(() => {
-    if (shown || (!caughtUp && !hasItems)) return;
+    if (shown || reading || (!caughtUp && !hasItems)) return;
     const id = setTimeout(() => setShown(true), caughtUp ? QUIET_MS : STALL_MS);
     return () => clearTimeout(id);
-  }, [shown, caughtUp, hasItems, readSeq]);
+  }, [shown, reading, caughtUp, hasItems, readSeq]);
   useEffect(() => {
-    if (shown || hasItems) return;
+    if (shown || reading || hasItems) return;
     const id = setTimeout(() => setShown(true), EMPTY_MS);
     return () => clearTimeout(id);
-  }, [shown, hasItems]);
+  }, [shown, reading, hasItems]);
   useEffect(() => {
-    if (shown) return;
+    if (shown || reading) return;
     const id = setTimeout(() => setShown(true), REVEAL_MAX_MS);
     return () => clearTimeout(id);
-  }, [shown]);
+  }, [shown, reading]);
   return shown || ended;
 }
 

@@ -287,6 +287,7 @@ async function emitDemo(es: FakeEventSource, upTo = Infinity) {
     fixtureLines("demo.jsonl")
       .slice(0, upTo)
       .forEach((line) => es.emit("flow", line));
+    es.caughtUp();
   });
   await batchWindow();
 }
@@ -865,6 +866,7 @@ describe("App", () => {
           { seq: 1 },
         ),
       );
+      es.caughtUp();
     });
     await batchWindow();
     expect(bubbles()).toHaveLength(1);
@@ -1011,6 +1013,35 @@ describe("App", () => {
     expect(screen.getByText("Allowed once")).toBeInTheDocument();
   });
 
+  it("shows no state of the past while the log is read back", async () => {
+    serve({
+      sessions: [summary({ status: "idle", lastSeq: 16 })],
+      projects: [project],
+      calls: [],
+    });
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    const es = await doneStream();
+    const stop = () => screen.queryByRole("button", { name: en.composer.stop });
+    // The log up to a running turn, its end not said yet: the composer
+    // stands as the row has it, the timeline waits.
+    act(() => {
+      es.open();
+      fixtureLines("demo.jsonl")
+        .slice(0, 16)
+        .forEach((line) => es.emit("flow", line));
+    });
+    await batchWindow();
+    expect(stop()).toBeNull();
+    expect(screen.getByRole("log")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("log")).toBeEmptyDOMElement();
+    // With the end, all of it at once.
+    act(() => es.caughtUp(16));
+    expect(stop()).toBeInTheDocument();
+    expect(screen.getByRole("log")).not.toHaveAttribute("aria-busy");
+    expect(screen.getByRole("log")).not.toBeEmptyDOMElement();
+  });
+
   it("follows the selected session's status and the app stream", async () => {
     const server: Server = {
       sessions: [summary({ status: "idle" })],
@@ -1023,7 +1054,14 @@ describe("App", () => {
     const es = await doneStream();
 
     // Part way in, the turn runs: status working, stop button, indicator.
-    await emitDemo(es, 16);
+    // Live, past the read-back: a state read back is not said.
+    await emitDemo(es, 1);
+    act(() => {
+      fixtureLines("demo.jsonl")
+        .slice(1, 16)
+        .forEach((line) => es.emit("flow", line));
+    });
+    await batchWindow();
     const working = screen.getByRole("region", {
       name: en.sidebar.sectionWorking,
     });
@@ -1168,6 +1206,7 @@ describe("App", () => {
           { seq: 3, turn: "t1" },
         ),
       ].forEach((e) => es.emit("flow", e));
+      es.caughtUp();
     });
     await batchWindow();
     const late = "1 task runs in the background";
@@ -1252,6 +1291,7 @@ describe("App", () => {
           { seq: 3, turn: "t1", parentTool: "ag" },
         ),
       ].forEach((e) => es.emit("flow", e));
+      es.caughtUp();
     });
     const name = /^Running tasks: 1 agent/;
     await screen.findByRole("button", { name });
@@ -2367,6 +2407,7 @@ describe("App", () => {
           { seq: 2, turn: "t" },
         ),
       );
+      es.caughtUp();
     });
     await batchWindow();
     fireEvent.click(
@@ -2415,6 +2456,7 @@ describe("App", () => {
           { seq: 2, turn: "t" },
         ),
       );
+      es.caughtUp();
     });
     await batchWindow();
     const box = screen.getByLabelText(en.composer.answerPlaceholder);
@@ -2469,6 +2511,7 @@ describe("App", () => {
       );
       es.emit("flow", asked("q1", "Older?", 2));
       es.emit("flow", asked("q2", "Newer?", 3));
+      es.caughtUp();
     });
     await batchWindow();
     const box = screen.getByLabelText(en.composer.answerPlaceholder);
@@ -2891,6 +2934,7 @@ describe("App", () => {
           { seq: 4, turn: "t1" },
         ),
       ].forEach((e) => es.emit("flow", e));
+      es.caughtUp();
     });
     await batchWindow();
     expect(planBtn).toBeEnabled();
@@ -2984,6 +3028,7 @@ describe("App", () => {
           { seq: 1, turn: "t1" },
         ),
       );
+      es.caughtUp();
     });
     await batchWindow();
     fireEvent.click(more);
@@ -3610,6 +3655,7 @@ describe("App address", () => {
             { seq: 1 },
           ),
         );
+        es.caughtUp();
       });
       fireEvent.click(await screen.findByRole("link", { name: address }));
       await waitFor(() =>
@@ -3815,6 +3861,7 @@ describe("App address", () => {
         act(() => {
           es.open();
           for (const e of events) es.emit("flow", e);
+          es.caughtUp();
         });
       }
       await screen.findByText("Own question?");
@@ -4093,6 +4140,7 @@ describe("App: a first message with images", () => {
           { seq: 1 },
         ),
       );
+      es.caughtUp();
     });
     await batchWindow();
     expect(bubbles()).toHaveLength(1);

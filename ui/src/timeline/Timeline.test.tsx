@@ -3254,8 +3254,10 @@ describe("Timeline live region at mount", () => {
       act(() => {
         es.open();
         for (const l of fixtureLines("demo.jsonl")) es.emit("flow", l);
-        vi.advanceTimersByTime(16);
+        // No stream.caught_up: the pause ends the hold.
+        vi.advanceTimersByTime(600);
       });
+      expect(screen.getByRole("log").children.length).toBeGreaterThan(0);
       expect(screen.getByRole("status")).toBeEmptyDOMElement();
       act(() => {
         es.emit(
@@ -3421,6 +3423,28 @@ describe("Timeline reveal", () => {
     expect(pending()).toBe(false);
   });
 
+  it("stays hidden while frames of the read-back are held back", () => {
+    const held = (n: number) =>
+      foldEvents({
+        ...stateOf(events.slice(0, n)),
+        replayTo: 99,
+        reading: true,
+      });
+    // Empty or not, past every timer.
+    const { rerender } = render(view(held(0)));
+    wait(6000);
+    expect(pending()).toBe(true);
+    rerender(view(held(10)));
+    wait(6000);
+    expect(pending()).toBe(true);
+    // The hold ended without the stream's word: the timers run from there.
+    rerender(view(at(20, 99)));
+    wait(599);
+    expect(pending()).toBe(true);
+    wait(1);
+    expect(pending()).toBe(false);
+  });
+
   it("short of the summary's seq, waits out a pause in the burst", () => {
     const { rerender } = render(view(at(0, 99)));
     rerender(view(at(10, 99)));
@@ -3557,6 +3581,7 @@ function Probe({
       <span data-testid="seq">{state.lastSeq}</span>
       <span data-testid="count">{state.events.length}</span>
       <span data-testid="caught">{state.caughtUp ? "yes" : "no"}</span>
+      <span data-testid="reading">{state.reading ? "yes" : "no"}</span>
       <span data-testid="live">{state.live.map((b) => b.text).join("|")}</span>
     </div>
   );
@@ -3581,14 +3606,18 @@ describe("useSessionStream", () => {
       for (const line of fixtureLines("demo.jsonl").slice(0, 5)) {
         es.emit("flow", line);
       }
-      es.emit("flow", mk("assistant.text_delta", { blockId: "b", text: "Hi" }));
     });
     // Statuses are heard with the batch that applies them.
     expect(onStatus).not.toHaveBeenCalled();
     expect(screen.getByTestId("seq")).toHaveTextContent("0");
-    flushBatch();
+    act(() => es.caughtUp(5));
     expect(onStatus).toHaveBeenCalledWith("working");
     expect(screen.getByTestId("seq")).toHaveTextContent("5");
+    act(() => {
+      es.emit("flow", mk("assistant.text_delta", { blockId: "b", text: "Hi" }));
+    });
+    expect(screen.getByTestId("live")).toBeEmptyDOMElement();
+    flushBatch();
     expect(screen.getByTestId("live")).toHaveTextContent("Hi");
     act(() => es.open());
     expect(screen.getByTestId("live")).toBeEmptyDOMElement();
@@ -3601,6 +3630,7 @@ describe("useSessionStream", () => {
     const es = FakeEventSource.last();
     act(() => {
       es.open();
+      es.caughtUp();
       for (const line of fixtureLines("demo.jsonl").slice(0, 3)) {
         es.emit("flow", line);
       }
@@ -3650,9 +3680,95 @@ describe("useSessionStream", () => {
       // The server starts after 5; a replay of 5 would be dropped anyway.
       for (const line of lines.slice(4, 7)) again.emit("flow", line);
     });
+    // The gap comes whole, with the end of its read-back.
     flushBatch();
+    expect(screen.getByTestId("seq")).toHaveTextContent("5");
+    act(() => again.caughtUp(7));
     expect(screen.getByTestId("seq")).toHaveTextContent("7");
     expect(screen.getByTestId("count")).toHaveTextContent("7");
+    expect(screen.getByTestId("caught")).toHaveTextContent("yes");
+  });
+
+  it("holds a read-back whole until the stream says it is over", () => {
+    const lines = fixtureLines("demo.jsonl");
+    render(<Probe id="s1" />);
+    const es = FakeEventSource.last();
+    act(() => es.open());
+    expect(screen.getByTestId("reading")).toHaveTextContent("no");
+    // Frames over many batch windows, a live delta among them: none applied.
+    for (let i = 0; i < 20; i++) {
+      act(() => {
+        es.emit("flow", lines[i]);
+        vi.advanceTimersByTime(100);
+      });
+      expect(screen.getByTestId("seq")).toHaveTextContent("0");
+      expect(screen.getByTestId("reading")).toHaveTextContent("yes");
+    }
+    act(() => {
+      es.emit("flow", mk("assistant.text_delta", { blockId: "z", text: "Hi" }));
+      vi.advanceTimersByTime(100);
+    });
+    expect(screen.getByTestId("live")).toBeEmptyDOMElement();
+    act(() => es.caughtUp(20));
+    expect(screen.getByTestId("seq")).toHaveTextContent("20");
+    expect(screen.getByTestId("count")).toHaveTextContent("20");
+    expect(screen.getByTestId("caught")).toHaveTextContent("yes");
+    expect(screen.getByTestId("reading")).toHaveTextContent("no");
+    expect(screen.getByTestId("live")).toHaveTextContent("Hi");
+  });
+
+  it("without the marker, ends the hold on a pause in the frames", () => {
+    const lines = fixtureLines("demo.jsonl");
+    render(<Probe id="s1" />);
+    const es = FakeEventSource.last();
+    act(() => {
+      es.open();
+      for (const line of lines.slice(0, 3)) es.emit("flow", line);
+      vi.advanceTimersByTime(599);
+    });
+    expect(screen.getByTestId("seq")).toHaveTextContent("0");
+    // A frame starts the pause again.
+    act(() => {
+      es.emit("flow", lines[3]);
+      vi.advanceTimersByTime(599);
+    });
+    expect(screen.getByTestId("seq")).toHaveTextContent("0");
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByTestId("seq")).toHaveTextContent("4");
+    expect(screen.getByTestId("reading")).toHaveTextContent("no");
+    expect(screen.getByTestId("caught")).toHaveTextContent("no");
+    // From there the stream is live.
+    act(() => es.emit("flow", lines[4]));
+    flushBatch();
+    expect(screen.getByTestId("seq")).toHaveTextContent("5");
+  });
+
+  it("holds the read-back of a reopened stream again", () => {
+    const lines = fixtureLines("demo.jsonl");
+    render(<Probe id="s1" />);
+    const es = FakeEventSource.last();
+    act(() => {
+      es.open();
+      for (const line of lines.slice(0, 3)) es.emit("flow", line);
+      es.caughtUp(3);
+    });
+    expect(screen.getByTestId("seq")).toHaveTextContent("3");
+    act(() => {
+      es.open();
+      for (const line of lines.slice(3, 6)) es.emit("flow", line);
+      vi.advanceTimersByTime(100);
+    });
+    expect(screen.getByTestId("seq")).toHaveTextContent("3");
+    // The stream breaks before its end: what it left held is applied, not
+    // lost, and the next read-back is held in turn.
+    act(() => {
+      es.open();
+      es.emit("flow", lines[6]);
+      vi.advanceTimersByTime(100);
+    });
+    expect(screen.getByTestId("seq")).toHaveTextContent("6");
+    act(() => es.caughtUp(7));
+    expect(screen.getByTestId("seq")).toHaveTextContent("7");
   });
 
   it("hears a status once, not again for a frame dropped at unmount", () => {
@@ -3673,8 +3789,8 @@ describe("useSessionStream", () => {
     act(() => {
       again.open();
       for (const line of lines.slice(0, 5)) again.emit("flow", line);
+      again.caughtUp(5);
     });
-    flushBatch();
     expect(onStatus).toHaveBeenCalledTimes(1);
     expect(onStatus).toHaveBeenCalledWith("working");
   });
