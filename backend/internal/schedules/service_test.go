@@ -65,6 +65,40 @@ func TestCreate(t *testing.T) {
 	}
 }
 
+// A name taken from the prompt is never refused for what the prompt may hold and a name may not: tabs, control and
+// invisible characters are taken out of it, and the prompt stays as typed.
+func TestCreate_derivedNameIsCleaned(t *testing.T) {
+	// Written as code points: none of them shows in a source line.
+	zwsp, bom, rlo, wj, zwj := string(rune(0x200b)), string(rune(0xfeff)), string(rune(0x202e)), string(rune(0x2060)),
+		string(rune(0x200d))
+	for _, tc := range []struct{ prompt, want string }{
+		{"Check\tthe  deps\r\nand bump them", "Check the deps"},
+		{zwsp + bom + "\n\t\nBump\x07 " + rlo + "deps" + wj + " now\n", "Bump deps now"},
+		{"- [ ]\ttask\x00one", "- [ ] taskone"},
+		{strings.Repeat("ab\t", 40), strings.TrimSpace(strings.Repeat("ab ", 27))[:MaxNameLength]},
+		{"family" + zwj + " check", "family" + zwj + " check"}, // a joiner stays: emoji and some scripts need it
+	} {
+		r := newWorkerRig(t)
+		in := input()
+		in.Name, in.Prompt = "", tc.prompt
+		v, err := r.svc.Create(t.Context(), in)
+		if err != nil {
+			t.Errorf("prompt %q: %v", tc.prompt, err)
+			continue
+		}
+		if got := v.Schedule; got.Name != tc.want || !apitypes.Clean(got.Name) || got.Prompt != strings.TrimSpace(tc.prompt) {
+			t.Errorf("prompt %q: name %q, want %q; prompt stored %q", tc.prompt, got.Name, tc.want, got.Prompt)
+		}
+	}
+	// A name the owner typed is still the owner's to fix.
+	r := newWorkerRig(t)
+	in := input()
+	in.Name = "Nightly\tdeps"
+	if _, err := r.svc.Create(t.Context(), in); !invalid(err, "name") {
+		t.Errorf("a typed name with a tab: %v", err)
+	}
+}
+
 // Without a template the interval text is read by the gate and a slot drawn on the owner's wall clock.
 func TestCreate_readsTheInterval(t *testing.T) {
 	r := newWorkerRig(t)

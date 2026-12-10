@@ -1675,7 +1675,7 @@ are, and the dialog shows no mode while one is all it could offer. A slot's work
 kept on the target while it is open, the last of several. Not to be confused with the agent's own timers
 (`schedule.updated` in the session log, `SessionSummary.scheduled`, "Session idle" above): those live in the agent
 process, a schedule in Flow's database. Limits: 50 schedules, 1 to 100 projects each, a name of 80 characters (empty:
-the prompt's first line), a prompt of 4000 that with the suffix still fits one log line, interval text of 200.
+the prompt's first line, without the tabs, control and invisible characters a name is refused for), a prompt of 4000 that with the suffix still fits one log line, interval text of 200.
 
 **Schedule worker.** One loop (`RunSchedules`), a pass at start, then every 30 s and at once after a run the owner
 asked for; one pass at a time, a failing step is logged and tried by the next pass. In order:
