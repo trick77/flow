@@ -1003,7 +1003,7 @@ func (h *Host) apply(c event.Command, p any) error {
 		// The adapter hears the shutdown in the host's own mode: when idle it lets the turn and the user's shell
 		// commands finish, else it stops now. Leftover processes of a finished command (detached) are never waited
 		// for, a dev server would hold the host forever: the adapter kills them when it stops.
-		if (h.turn != "" || len(h.shells) > 0) && p.WhenIdle {
+		if (h.turn != "" || len(h.shells) > 0 || len(h.handed) > 0) && p.WhenIdle {
 			h.shutdownIdle = true
 			h.send(c)
 			return nil
@@ -1668,15 +1668,27 @@ func (h *Host) steeredStart(id string) {
 	}
 	m, ok := h.takeHanded(id)
 	if !ok {
+		h.handedGone()
 		return
 	}
 	turn := "t-" + strconv.Itoa(h.turns+1)
 	if err := h.tryAppend(event.KindMessageUser, "", turn, loggedMessage(m)); err != nil {
 		h.cfg.Log.Error("starting a steered message", "message", id, "err", err)
+		h.handedGone()
 		return
 	}
 	h.openTurn(turn, "", m)
 	h.carrySnapshots()
+}
+
+// handedGone: a handed message left with no turn opened for it; callers hold mu. What waited for its word goes on: a
+// shutdown when idle, or the queue behind it.
+func (h *Host) handedGone() {
+	if h.shutdownIdle {
+		h.stopWhenIdle()
+		return
+	}
+	h.drain()
 }
 
 // steeredBack: the adapter gave a handed message back unread; callers hold mu. It is an ordinary queued message now,
@@ -1703,6 +1715,10 @@ func (h *Host) steeredBack(id string) {
 			q.Steer = h.handed[m.MessageID]
 			h.append(event.KindMessageQueued, "", q)
 		}
+	}
+	if h.shutdownIdle {
+		h.stopWhenIdle() // a shutdown when idle waited for the adapter's word about it
+		return
 	}
 	h.drain()
 }
@@ -1986,9 +2002,11 @@ func (h *Host) draft(d event.EventDraft) {
 }
 
 // stopWhenIdle stops the host for a host.shutdown that waited until idle, once neither a turn nor a user shell
-// command runs any more; callers hold mu.
+// command runs any more and the adapter has said what became of every handed message; callers hold mu. Stopped
+// before that, a handed message Claude Code starts a turn for stays in the logged queue and runs again after the
+// next start.
 func (h *Host) stopWhenIdle() {
-	if h.turn == "" && len(h.shells) == 0 {
+	if h.turn == "" && len(h.shells) == 0 && len(h.handed) == 0 {
 		h.requestStop()
 	}
 }

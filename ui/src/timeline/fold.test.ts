@@ -3998,6 +3998,103 @@ describe("background tasks", () => {
     expect(ended.turnOrigin).toBeUndefined();
   });
 
+  describe("names the message that started the open turn", () => {
+    type Origin = "user" | "child_report" | "parent_session" | "peer_session";
+    const user = (seq: number, origin?: Origin, turnId?: string) =>
+      mk(
+        "message.user",
+        // origin left out: the contract's default, the owner.
+        origin === undefined
+          ? ({ messageId: `m${seq}`, text: "hi" } as never)
+          : { messageId: `m${seq}`, text: "hi", origin },
+        turnId === undefined ? { seq } : { seq, turn: turnId },
+      );
+    const started = (seq: number, id: string, origin?: "provider") =>
+      mk("turn.started", origin === undefined ? {} : { origin }, {
+        seq,
+        turn: id,
+      });
+    const ended = (seq: number, id: string) =>
+      mk(
+        "turn.ended",
+        { outcome: "completed", durationMs: 5 },
+        { seq, turn: id },
+      );
+
+    it.each([
+      ["the owner's", "user", "user"],
+      ["a report", "child_report", "child_report"],
+      ["a parent session's", "parent_session", "parent_session"],
+      ["a peer's", "peer_session", "peer_session"],
+      ["one without origin", undefined, "user"],
+    ] as const)("%s", (_, origin, want) => {
+      const f = foldGrown([user(1, origin), started(2, "t1")]);
+      expect(f.turnFrom).toBe(want);
+    });
+
+    it("none in a turn the provider began", () => {
+      const f = foldGrown([
+        user(1, "user"),
+        started(2, "t1"),
+        ended(3, "t1"),
+        started(4, "t2", "provider"),
+      ]);
+      expect(f.turnOrigin).toBe("provider");
+      expect(f.turnFrom).toBeUndefined();
+    });
+
+    it("none once the turn ended, the next message's after", () => {
+      const done = [user(1, "child_report"), started(2, "t1"), ended(3, "t1")];
+      expect(foldGrown(done).turnFrom).toBeUndefined();
+      expect(
+        foldGrown([...done, user(4, "user"), started(5, "t2")]).turnFrom,
+      ).toBe("user");
+    });
+
+    it("keeps it when a message is read inside the turn", () => {
+      const owner = foldGrown([
+        user(1, "user"),
+        started(2, "t1"),
+        user(3, "child_report", "t1"),
+      ]);
+      expect(owner.turnFrom).toBe("user");
+      const report = foldGrown([
+        user(1, "child_report"),
+        started(2, "t1"),
+        user(3, "user", "t1"),
+      ]);
+      expect(report.turnFrom).toBe("child_report");
+    });
+
+    it("the owner's for a steered message that came too late", () => {
+      const f = foldGrown([
+        user(1, "child_report"),
+        started(2, "t1"),
+        mk(
+          "message.queued",
+          { messageId: "s", text: "hi", origin: "user", steer: true },
+          { seq: 3 },
+        ),
+        ended(4, "t1"),
+        mk("message.dequeued", { messageId: "s", reason: "sent" }, { seq: 5 }),
+        mk(
+          "message.user",
+          { messageId: "s", text: "hi", origin: "user" },
+          { seq: 6, turn: "t2" },
+        ),
+        started(7, "t2"),
+      ]);
+      expect(f.turnOpen).toBe(true);
+      expect(f.turnFrom).toBe("user");
+    });
+
+    it("none from a log without the turn's message", () => {
+      const f = foldGrown([started(5, "t3")]);
+      expect(f.turnOpen).toBe(true);
+      expect(f.turnFrom).toBeUndefined();
+    });
+  });
+
   it("is filled while the turn is open", () => {
     const f = foldGrown([turn, agent(2)]);
     expect(f.turnOpen).toBe(true);

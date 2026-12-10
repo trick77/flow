@@ -137,6 +137,9 @@ interface RunningTurn extends Turn {
   // result.
   own?: string;
   begun: boolean;
+  // restop: stopped before own began, and Claude Code would not drop it; it
+  // is interrupted again when it starts.
+  restop?: boolean;
 }
 
 // Held is a steered message the agent has not read yet.
@@ -488,11 +491,10 @@ export class Session {
         this.handBack(messageId);
         return;
       }
-      if (attachments.length === 0) {
-        this.steer(this.turn, cmd, messageId, text);
-        return;
-      }
-      this.handBack(messageId);
+      // One with images is not pushed into a turn: it waits as queued.
+      if (attachments.length === 0) this.steer(this.turn, cmd, messageId, text);
+      else this.handBack(messageId);
+      return;
     }
     const uuid = messageUUID(messageId, cmd);
     if (this.turn?.provider === true) {
@@ -618,11 +620,20 @@ export class Session {
   // cancel has Claude Code drop a message it has not read; false when it did
   // not.
   private async cancel(q: Query, uuid: string): Promise<boolean> {
+    return (await this.tryCancel(q, uuid)) === true;
+  }
+
+  // tryCancel is cancel that tells a refusal (false: not in Claude Code's
+  // queue, being read or not there yet) from a failure (undefined).
+  private async tryCancel(
+    q: Query,
+    uuid: string,
+  ): Promise<boolean | undefined> {
     try {
       return await queueControl(q).cancelAsyncMessage(uuid);
     } catch (err) {
       this.deps.log(`cancelling message ${uuid} failed: ${errorText(err)}`);
-      return false;
+      return undefined;
     }
   }
 
@@ -694,6 +705,14 @@ export class Session {
     if (turn?.own === undefined || turn.begun) return;
     if (raw.type === "command_lifecycle") {
       turn.begun = raw.state === "started" && raw.command_uuid === turn.own;
+      if (turn.begun && turn.restop === true && this.q !== undefined) {
+        // It reached Claude Code after the stop's interrupt: stopped now.
+        turn.restop = false;
+        const q = this.q;
+        q.interrupt().catch((err: unknown) =>
+          this.deps.log(`interrupt failed: ${errorText(err)}`),
+        );
+      }
       return;
     }
     turn.begun =
@@ -776,12 +795,17 @@ export class Session {
   // interrupt: after it Claude Code starts the next message at once. One that
   // was about to be read then could not be cancelled, but after the interrupt.
   // turn is the one the stop ends: its own message goes too while it has not
-  // begun.
-  private async stopQuery(q: Query, turn?: RunningTurn): Promise<void> {
+  // begun. True when no result is to be waited for: Claude Code dropped that
+  // message, or the cancel failed and nothing tells. A refusal leaves it
+  // running; one that came before the message reached Claude Code's queue is
+  // asked again once the interrupt lists it there.
+  private async stopQuery(q: Query, turn?: RunningTurn): Promise<boolean> {
     const pushed = [...this.held.values()].filter((h) => h.pushed);
     const taken: Promise<unknown>[] = pushed.map((h) => this.takeBack(h));
-    if (turn?.own !== undefined && !turn.begun)
-      taken.push(this.cancel(q, turn.own));
+    const own = turn?.own !== undefined && !turn.begun ? turn.own : undefined;
+    const ownCancel =
+      own !== undefined ? this.tryCancel(q, own) : Promise.resolve(false);
+    taken.push(ownCancel);
     let still: string[] = [];
     try {
       still = (await q.interrupt())?.still_queued ?? [];
@@ -793,6 +817,11 @@ export class Session {
       if (this.held.get(h.uuid) === h && still.includes(h.uuid))
         await this.takeBack(h);
     }
+    if (own === undefined) return false;
+    let dropped = await ownCancel;
+    if (dropped === false && still.includes(own) && !turn?.begun)
+      dropped = await this.tryCancel(q, own);
+    return dropped !== false;
   }
 
   // deliver pushes the message into the prompt stream, its images first. The
@@ -1457,10 +1486,20 @@ export class Session {
         q.close();
       }, this.deps.interruptGraceMs ?? 30_000);
     }
-    await this.stopQuery(q, turn);
-    // Claude Code never began the turn's message, and now will not: there is
-    // no result to wait for. One whose files are still read ends in deliver.
-    if (this.turn !== turn || turn.begun || (turn.unsent ?? 0) > 0) return;
+    const dropped = await this.stopQuery(q, turn);
+    if (this.turn !== turn || (turn.unsent ?? 0) > 0) return;
+    if (!dropped) {
+      // Claude Code would not drop the turn's message: it runs (no frame
+      // said so yet), and its result ends the turn. One that starts only
+      // now missed the interrupt: its start frame stops it again.
+      if (turn.own !== undefined && !turn.begun) {
+        turn.restop = true;
+        this.deps.log("stopped turn's message not dropped: awaiting result");
+      }
+      return;
+    }
+    // Dropped unread: there is no result to wait for. One whose files are
+    // still read ends in deliver.
     await this.lost();
   }
 

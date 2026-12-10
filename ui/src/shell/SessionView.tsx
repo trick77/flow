@@ -1269,6 +1269,7 @@ function MainView({
                       runningChildren={runningChildren}
                       turnOpen={liveTurnOpen}
                       turnOrigin={liveTurnOrigin}
+                      turnFrom={down ? undefined : folded.turnFrom}
                       usageTurn={{
                         open: folded.turnOpen,
                         startedAt: folded.turnStartedAt,

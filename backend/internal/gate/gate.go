@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -51,11 +53,13 @@ type Config struct {
 	MaxHeld time.Duration
 }
 
-// DefaultConfig returns the thresholds. Placeholders until the pressure sampler's data (deploy/pressure-sample.sh)
-// gives measured ones: one go test on 5.5 of 7 cores alone read cpu some avg10 22 %.
+// DefaultConfig returns the thresholds. CPUSomeAvg10 from the pressure sampler (deploy/pressure-sample.sh, 9.12.): one
+// check alone (go test, vitest, the gate; 4-6.6 of 7 cores) reads 20-30 % at its peak, two at once average 33-40 %
+// over their runs (deploy/gate-measure.sh, 7.12.). At 35 a second check still runs beside the first (about +35 %
+// throughput, measured), a third waits.
 func DefaultConfig() Config {
 	return Config{
-		CPUSomeAvg10:     60,
+		CPUSomeAvg10:     35,
 		Settle:           20 * time.Second,
 		MaxWait:          10 * time.Minute,
 		Poll:             2 * time.Second,
@@ -116,7 +120,9 @@ type Admitter struct {
 	running int // admitted heavy tickets not yet released
 	// lastHeavy is when a heavy call was last admitted (Settle counts from it).
 	lastHeavy time.Time
-	units     map[string]map[*Ticket]struct{}
+	// sample is the pressure last read, for the journal.
+	sample Sample
+	units  map[string]map[*Ticket]struct{}
 
 	// persistMu orders the table's writes: each writes the table as it is once it holds the lock.
 	persistMu sync.Mutex
@@ -124,7 +130,7 @@ type Admitter struct {
 
 type waiter struct {
 	req    Request
-	key    string
+	learn  segment
 	since  time.Time
 	done   chan struct{} // closed under mu with ticket or err set
 	ticket *Ticket
@@ -141,21 +147,61 @@ func New(cfg Config, p Pressure, path string, log *slog.Logger) *Admitter {
 	return a
 }
 
+// classifyLocked decides a call by its chain's commands: heavy when one of them is (learnt heavy, or listed and not
+// yet measured), or the whole chain was learnt heavy. It learns under one key: a lone command's own; in a chain, its
+// one heavy command, or, with none, the whole chain (an unlisted check only ever run inside the same chain); a chain
+// with several heavy commands teaches nothing, since its CPU time cannot be put on one.
+func (a *Admitter) classifyLocked(segs []segment, whole segment) (heavy bool, learn segment) {
+	var heavies []segment
+	for _, s := range segs {
+		if a.heavySegmentLocked(s) {
+			heavies = append(heavies, s)
+		}
+	}
+	if len(segs) == 1 {
+		return len(heavies) > 0, segs[0]
+	}
+	switch len(heavies) {
+	case 0:
+		learn = whole
+	case 1:
+		learn = heavies[0]
+	}
+	learn.chain = true
+	return len(heavies) > 0 || a.heavySegmentLocked(whole), learn
+}
+
 // Admit returns once the call may run, or with ctx's error or ErrCanceled. A returned ticket must be released.
 func (a *Admitter) Admit(ctx context.Context, req Request) (*Ticket, error) {
-	key := Key(req.Repo, req.Command)
+	segs := segments(req.Repo, req.Command)
+	// Without the push collapse: `git push && npm run build` is not a push.
+	var whole segment
+	if c := Normalize(dropHeredocs(req.Command)); c != "" {
+		whole.key = req.Repo + ":" + c
+	}
 	a.mu.Lock()
-	if !a.heavyLocked(key) {
-		t := a.ticketLocked(req, key, false, 0)
+	heavy, learn := a.classifyLocked(segs, whole)
+	if !heavy {
+		t := a.ticketLocked(req, learn, false, 0)
 		a.mu.Unlock()
 		t.begin()
 		return t, nil
 	}
-	w := &waiter{req: req, key: key, since: time.Now(), done: make(chan struct{})}
+	w := &waiter{req: req, learn: learn, since: time.Now(), done: make(chan struct{})}
 	a.queue = append(a.queue, w)
 	a.dispatchLocked()
 	pos := a.positionLocked(w)
+	running, sample := a.running, a.sample
+	settling := time.Since(a.lastHeavy) < a.cfg.Settle
 	a.mu.Unlock()
+	switch {
+	case pos > 0 && settling:
+		a.log.Info("gate holds a call", "session", req.Session, "command", head(segs), "running", running,
+			"reason", "settle")
+	case pos > 0:
+		a.log.Info("gate holds a call", "session", req.Session, "command", head(segs), "running", running,
+			"reason", "pressure", "cpuSomeAvg10", sample.CPUSomeAvg10)
+	}
 	shown := 0
 	show := func(p int) {
 		if p > 0 && p != shown && req.Waiting != nil {
@@ -192,8 +238,52 @@ func (a *Admitter) Admit(ctx context.Context, req Request) (*Ticket, error) {
 	if w.err != nil {
 		return nil, w.err
 	}
+	if w.ticket.Waited > 0 {
+		a.log.Info("gate admits a held call", "session", req.Session, "command", head(segs),
+			"waited", w.ticket.Waited.Round(time.Second))
+	}
 	w.ticket.begin()
 	return w.ticket, nil
+}
+
+// head names a call in the journal by its repository and each command's program and subcommand.
+func head(segs []segment) string {
+	if len(segs) == 0 {
+		return ""
+	}
+	repo, _, _ := strings.Cut(segs[0].key, ":")
+	names := make([]string, 0, len(segs))
+	for _, s := range segs {
+		_, cmd, _ := strings.Cut(s.key, ":")
+		names = append(names, commandName(cmd))
+	}
+	return repo + ":" + strings.Join(names, "; ")
+}
+
+func keyHead(key string) string {
+	repo, cmd, _ := strings.Cut(key, ":")
+	return repo + ":" + commandName(cmd)
+}
+
+var (
+	programWord    = regexp.MustCompile(`^[A-Za-z0-9_./+-]{1,40}$`)
+	subcommandWord = regexp.MustCompile(`^[a-z][a-z0-9-]{0,19}$`)
+	// withSubcommand are programs whose second word names what runs, not data.
+	withSubcommand = map[string]bool{"go": true, "git": true, "make": true, "npm": true, "npx": true, "pnpm": true,
+		"yarn": true, "bunx": true, "cargo": true, "docker": true, "gh": true, "uv": true}
+)
+
+// commandName is a command's program and, for a program known to take one, its subcommand (`go test`, `make check`):
+// never an argument, an assignment or a quoted word, which can hold a secret (`export GH_TOKEN=…`, `echo <token>`).
+func commandName(cmd string) string {
+	f := strings.Fields(cmd)
+	if len(f) == 0 || !programWord.MatchString(f[0]) {
+		return "?"
+	}
+	if len(f) > 1 && withSubcommand[f[0]] && subcommandWord.MatchString(f[1]) {
+		return f[0] + " " + f[1]
+	}
+	return f[0]
 }
 
 // dispatchLocked admits waiters from the head of the queue for as long as the rule lets them.
@@ -209,13 +299,16 @@ func (a *Admitter) dispatchLocked() {
 			if !read {
 				s, err := a.pressure.Pressure()
 				pressured, read = err == nil && a.cfg.Pressured(s), true
+				if err == nil {
+					a.sample = s
+				}
 			}
 			if pressured {
 				return
 			}
 		}
 		a.queue = a.queue[1:]
-		w.ticket = a.ticketLocked(w.req, w.key, true, now.Sub(w.since))
+		w.ticket = a.ticketLocked(w.req, w.learn, true, now.Sub(w.since))
 		a.running++
 		a.lastHeavy = now
 		close(w.done)
@@ -274,15 +367,21 @@ func (a *Admitter) Waiting() []Waiter {
 	return out
 }
 
-func (a *Admitter) heavyLocked(key string) bool {
-	e, ok := a.table[key]
-	return ok && key != "" && e.CoreSeconds >= a.cfg.HeavyCoreSeconds
+// heavySegmentLocked: a measured command by its runs, an unmeasured one by the list.
+func (a *Admitter) heavySegmentLocked(s segment) bool {
+	if s.key == "" {
+		return false
+	}
+	if e, ok := a.table[s.key]; ok {
+		return e.CoreSeconds >= a.cfg.HeavyCoreSeconds
+	}
+	return s.listed
 }
 
 // Ticket is an admitted call's run; Release or Drop ends it.
 type Ticket struct {
 	a      *Admitter
-	key    string
+	learn  segment
 	unit   string
 	heavy  bool
 	usage  func() (time.Duration, error)
@@ -297,8 +396,8 @@ type Ticket struct {
 	once sync.Once
 }
 
-func (a *Admitter) ticketLocked(req Request, key string, heavy bool, waited time.Duration) *Ticket {
-	t := &Ticket{a: a, key: key, unit: req.Unit, heavy: heavy, usage: req.Usage, Waited: waited}
+func (a *Admitter) ticketLocked(req Request, learn segment, heavy bool, waited time.Duration) *Ticket {
+	t := &Ticket{a: a, learn: learn, unit: req.Unit, heavy: heavy, usage: req.Usage, Waited: waited}
 	if t.unit != "" {
 		others := a.units[t.unit]
 		if others == nil {
@@ -358,33 +457,57 @@ func (t *Ticket) end(learn bool) {
 		if t.heavy {
 			a.running--
 		}
-		changed := learn && !t.overlapped && a.learnLocked(t.key, used.Seconds(), time.Now())
+		changed := learn && !t.overlapped && a.learnLocked(t.learn, used.Seconds(), time.Now())
+		var now float64
+		if changed {
+			now = a.table[t.learn.key].CoreSeconds
+		}
 		a.dispatchLocked()
 		a.mu.Unlock()
-		if changed {
+		switch {
+		case changed:
+			a.log.Info("gate learnt", "command", keyHead(t.learn.key), "run", used.Round(time.Second),
+				"coreSeconds", now)
 			a.persist()
+		case learn && t.overlapped && t.learn.key != "" && (t.heavy || t.learn.listed):
+			a.log.Info("gate learns nothing: another run overlapped in its unit", "command", keyHead(t.learn.key))
 		}
 	})
 }
 
-// learnLocked folds a run into the key's entry: an EWMA, so one cached or cut-short run does not flip a heavy check
-// to light. A new key is kept only when its run was heavy: unknown is light already, and the many light commands
-// would push the heavy ones out of the capped table.
-func (a *Admitter) learnLocked(key string, coreSeconds float64, now time.Time) bool {
-	if key == "" {
+// learnLocked folds a run into the command's entry: an EWMA, so one cached or cut-short run does not flip a heavy check
+// to light. A new key is kept only when its run was heavy or it is listed: an unknown unlisted one is light already,
+// and the many light commands would push the heavy ones out of the capped table; a listed one measured light must be
+// kept to override the list, but starts from a heavy prior (twice the line), so it takes two light runs (an all-cached
+// go test, a push with nothing new) to turn it. A chain's run lowers an entry at a quarter of the weight: the hook
+// does not hear the exit status, and a step failing before the heavy command (`npm run lint && npx vitest run`) ends
+// the run cheap; one such run must not turn a check light, yet a check only ever chained and always light (a push
+// with no gate hook) must turn light in the end (three runs from the prior).
+func (a *Admitter) learnLocked(s segment, coreSeconds float64, now time.Time) bool {
+	if s.key == "" {
 		return false
 	}
-	e, ok := a.table[key]
+	e, ok := a.table[s.key]
 	switch {
 	case ok:
-		e.CoreSeconds = (e.CoreSeconds + coreSeconds) / 2
+	case s.listed:
+		e.CoreSeconds = 2 * a.cfg.HeavyCoreSeconds
 	case coreSeconds >= a.cfg.HeavyCoreSeconds:
 		e.CoreSeconds = coreSeconds
+		e.Seen = now
+		a.table[s.key] = e
+		trimTable(a.table, a.cfg.MaxEntries)
+		return true
 	default:
 		return false
 	}
+	if s.chain && coreSeconds < e.CoreSeconds {
+		e.CoreSeconds = (3*e.CoreSeconds + coreSeconds) / 4
+	} else {
+		e.CoreSeconds = (e.CoreSeconds + coreSeconds) / 2
+	}
 	e.Seen = now
-	a.table[key] = e
+	a.table[s.key] = e
 	trimTable(a.table, a.cfg.MaxEntries)
 	return true
 }

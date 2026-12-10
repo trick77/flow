@@ -19,7 +19,11 @@ import type {
   Provider,
   SessionRole,
 } from "../api/types.gen";
-import type { ContextUsage, TurnOrigin } from "../contract/events.gen";
+import type {
+  ContextUsage,
+  MessageOrigin,
+  TurnOrigin,
+} from "../contract/events.gen";
 import { clear, show, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
 import type { BackgroundTask, Compaction } from "../timeline/fold";
@@ -88,6 +92,7 @@ export function Composer({
   runningChildren,
   turnOpen = false,
   turnOrigin,
+  turnFrom,
   usageTurn,
   inputRef,
   onUpdated,
@@ -141,6 +146,9 @@ export function Composer({
   runningChildren?: readonly RunningChild[];
   turnOpen?: boolean;
   turnOrigin?: TurnOrigin;
+  // The origin of the message that started the open turn; undefined when
+  // unknown, taken as the owner's.
+  turnFrom?: MessageOrigin;
   // The log's open turn, whatever the sandbox does: its end renews the cost
   // and the context popover. Absent: turnOpen.
   usageTurn?: UsageTurn;
@@ -318,12 +326,14 @@ export function Composer({
   };
 
   // A message goes into the running turn, unless it is sent to the queue.
-  // Not into one that waits for the owner or that the agent began itself:
-  // the host queues it there.
+  // Not into one that waits for the owner, that the agent began itself or
+  // that a report or another session's message started: the host queues it
+  // there. A turn whose starting message is unknown counts as the owner's.
   const steers =
     running &&
     !waiting &&
     turnOrigin !== "provider" &&
+    (turnFrom === undefined || turnFrom === "user") &&
     !bash &&
     !questionId &&
     attach.items.length === 0 &&

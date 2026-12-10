@@ -105,15 +105,21 @@ button.picker:hover .prov-cc,
   gap: inherit;
   min-width: 0;
 }
-button.picker:disabled {
+button.picker:disabled,
+button.picker[aria-disabled="true"] {
   cursor: default;
+}
+/* Waiting (aria-disabled) keeps full opacity: a quick change would flash. */
+button.picker:disabled {
   opacity: 0.6;
 }
-button.picker:disabled:hover {
+button.picker:disabled:hover,
+button.picker[aria-disabled="true"]:hover {
   background: transparent;
   color: var(--color-ink-warm);
 }
-button.picker:disabled:hover .prov-cc {
+button.picker:disabled:hover .prov-cc,
+button.picker[aria-disabled="true"]:hover .prov-cc {
   background: var(--color-track);
   color: var(--color-ink-warm);
 }

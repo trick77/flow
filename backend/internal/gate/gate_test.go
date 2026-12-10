@@ -79,6 +79,9 @@ func newRig(t *testing.T) *rig {
 	return &rig{a: a, p: p, u: &fakeUsage{used: map[string]time.Duration{}}, cfg: cfg, table: path}
 }
 
+// learnt reports whether an unlisted command's key was learnt heavy.
+func learnt(a *Admitter, key string) bool { return a.heavySegmentLocked(segment{key: key}) }
+
 func (r *rig) req(session, cmd string) Request {
 	unit := "u-" + session
 	return Request{Session: session, ToolID: "t-" + session, Command: cmd, Repo: "r", Unit: unit, Usage: r.u.reader(unit)}
@@ -473,7 +476,7 @@ func TestLightNeverWaits(t *testing.T) {
 func TestLearning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t)
-		const cmd = "go test -race ./..."
+		const cmd = "cargo test --release" // unlisted
 		key := Key("r", cmd)
 		run := func(session string, used time.Duration, drop bool) *Ticket {
 			tk := mustAdmit(t, r, r.req(session, cmd))
@@ -492,11 +495,11 @@ func TestLearning(t *testing.T) {
 			t.Error("a light new key was stored")
 		}
 		run("a", 10*time.Minute, true)
-		if r.a.heavyLocked(key) {
+		if learnt(r.a, key) {
 			t.Error("a dropped run was learnt")
 		}
 		run("a", 300*time.Second, false)
-		if !r.a.heavyLocked(key) {
+		if !learnt(r.a, key) {
 			t.Fatal("not heavy after a heavy run")
 		}
 		run("a", 5*time.Second, false)
@@ -524,6 +527,105 @@ func TestLearning(t *testing.T) {
 	})
 }
 
+// A chain is heavy by its heavy command and learns under that command's key alone, only upward; a listed check is
+// heavy before it was ever measured and turns light after two light runs of its own; a chain with two heavy commands
+// teaches nothing; a chain with none is learnt as a whole.
+func TestChains(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		run := func(session, cmd string, used time.Duration) *Ticket {
+			t.Helper()
+			tk := mustAdmit(t, r, r.req(session, cmd))
+			r.u.add("u-"+session, used)
+			tk.Release()
+			return tk
+		}
+
+		// An agent's own steps around a listed check: heavy at once, learnt under the check.
+		vitest := Key("r", "npx vitest run")
+		chain := `pkill -f '[v]ite --port 5180'; cd ui && npx vitest run 2>&1 | grep -E "Tests |FAIL" && ` +
+			`cd .. && git add ui/src && git commit -q -m "ui: x; y"`
+		if !run("a", chain, 200*time.Second).Heavy() {
+			t.Fatal("a chain with a listed check is light")
+		}
+		if e := r.a.table[vitest]; e.CoreSeconds != 230 { // a chain's quarter weight against the listed prior of 240
+			t.Fatalf("chain not learnt under its check: %+v", r.a.table)
+		}
+		if _, ok := r.a.table[Key("r", "git add ui/src")]; ok {
+			t.Error("an appended step was learnt")
+		}
+		// The same check with other steps around it is the same check.
+		if !run("a", "npx prettier --write src >/dev/null; npx vitest run > /tmp/v.log 2>&1; npx tsc -b",
+			200*time.Second).Heavy() {
+			t.Error("the check with other steps is light")
+		}
+
+		// An unlisted check learnt heavy alone makes a chain with it heavy.
+		run("b", "cargo test", 300*time.Second)
+		if !run("b", "cargo fmt && cargo test 2>&1 | tail -5; git status", 300*time.Second).Heavy() {
+			t.Error("a chain with a learnt check is light")
+		}
+
+		// Two heavy commands in one chain: heavy, but neither learns its CPU time.
+		before := r.a.table[vitest]
+		if !run("c", "npx vitest run && cargo test", 5*time.Second).Heavy() {
+			t.Error("two heavy commands light")
+		}
+		if r.a.table[vitest] != before || r.a.table[Key("r", "cargo test")].CoreSeconds != 300 {
+			t.Errorf("a chain of two heavy commands was learnt: %+v", r.a.table)
+		}
+
+		// A step failing before the check ends the chain cheap: one such run lowers the check a quarter, it stays heavy.
+		run("c", "npm run lint && npx vitest run", time.Second)
+		if !learnt(r.a, vitest) {
+			t.Errorf("one cheap chain turned its check light: %+v", r.a.table[vitest])
+		}
+
+		// A listed push measured light (no gate hook in this repo) turns light: the first cheap run of its own (nothing
+		// new to push) does not flip it, a second does.
+		for i, want := range []bool{true, true, false} {
+			if tk := run("d", "git push -u origin feature-1", time.Second); tk.Heavy() != want {
+				t.Errorf("push run %d: heavy %v, want %v (%+v)", i, tk.Heavy(), want, r.a.table[Key("r", "git push")])
+			}
+		}
+		// In another repo only ever chained and always light, it turns light too, slower (240 listed, then 180, 135,
+		// 101 learnt).
+		for i, want := range []bool{true, true, true, false} {
+			req := r.req("g", "git add -A && git commit -qm x && git push -u origin y")
+			req.Repo = "other"
+			tk := mustAdmit(t, r, req)
+			r.u.add("u-g", time.Second)
+			tk.Release()
+			if tk.Heavy() != want {
+				t.Errorf("chained push run %d: heavy %v, want %v (%+v)", i, tk.Heavy(), want, r.a.table["other:git push"])
+			}
+		}
+
+		// An unlisted check only ever run inside the same chain is learnt as the whole chain.
+		build := "cargo build --release && git add -A && git commit -q -m x"
+		if run("f", build, 300*time.Second).Heavy() {
+			t.Fatal("an unknown chain heavy")
+		}
+		if !run("f", build, 300*time.Second).Heavy() {
+			t.Error("a chain learnt heavy as a whole is light")
+		}
+
+		// A gated push after a commit with a heredoc message is the push, the message no command.
+		commit := "git add -A && git commit -m \"$(cat <<'EOF'\nui: a; b && c\n\nEOF\n)\" && git push -u origin x"
+		segs := segments("r", commit)
+		if len(segs) != 3 || segs[2].key != "r:git push" || !segs[2].listed {
+			t.Errorf("commit and push: %+v", segs)
+		}
+
+		// One package's tests or one test file are not listed: they would queue behind a check.
+		for _, cmd := range []string{"go test ./internal/redact/", "npx vitest run src/composer/X.test.tsx"} {
+			if run("e", cmd, time.Second).Heavy() {
+				t.Errorf("%q heavy", cmd)
+			}
+		}
+	})
+}
+
 // The table survives a restart; a broken file is an empty table; the cap drops the entries seen longest ago.
 func TestTablePersistence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -533,7 +635,7 @@ func TestTablePersistence(t *testing.T) {
 		r.u.add("u-a", 200*time.Second)
 		tk.Release()
 		b := New(r.cfg, r.p, r.table, nil)
-		if !b.heavyLocked(Key("r", cmd)) {
+		if !learnt(b, Key("r", cmd)) {
 			t.Fatalf("not heavy after reload: %+v", b.table)
 		}
 
@@ -557,7 +659,7 @@ func TestTablePersistence(t *testing.T) {
 			tk.Release()
 		}
 		f := New(cfg, r.p, e.path, nil)
-		if len(f.table) != 2 || f.heavyLocked(Key("r", "one")) || !f.heavyLocked(Key("r", "three")) {
+		if len(f.table) != 2 || learnt(f, Key("r", "one")) || !learnt(f, Key("r", "three")) {
 			t.Errorf("capped table %+v", f.table)
 		}
 	})
