@@ -24,6 +24,8 @@ type steerHarness struct {
 	a  *opencode.Adapter
 	mu sync.Mutex
 	ds []event.EventDraft
+	// stop ends the adapter's run as the host's going away does, and waits for it; twice is once.
+	stop func()
 }
 
 // newSteerHarness starts the adapter over f; wait is its SteerWait (zero: one no test sits through).
@@ -58,10 +60,11 @@ func newSteerHarness(t *testing.T, f *fakeServe, wait time.Duration) *steerHarne
 			}
 		}
 	}()
-	t.Cleanup(func() {
+	h.stop = func() {
 		cancel()
 		<-done
-	})
+	}
+	t.Cleanup(h.stop)
 	return h
 }
 
@@ -482,4 +485,147 @@ func TestSteerForgottenAtExitedEnd(t *testing.T) {
 	h.waitKind(event.KindTurnEnded, 1)
 	waitFor(t, "the take-back", func() bool { return slices.Contains(f.cancelledIDs(), "msg_m2") })
 	wantWords(t, h.drafts(), word{event.KindTurnEnded, "error/adapter_exited"})
+}
+
+// inboxItem is a pending item as the inbox list answers it.
+func inboxItem(f *fakeServe, id, typ, delivery string, metadata map[string]any) map[string]any {
+	payload := map[string]any{"text": id}
+	if metadata != nil {
+		payload["metadata"] = metadata
+	}
+	return map[string]any{"id": id, "sessionID": f.sid, "type": typ, "delivery": delivery, "payload": payload,
+		"time": map[string]any{"created": 1796218990989}}
+}
+
+// A life's start takes back the steered messages an earlier life left pending, and nothing else: an ordinary prompt,
+// a shell's result and a queued item stay.
+func TestSteerSweptAtLifeStart(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	steered := map[string]any{"flow": "steer"}
+	f.pending = []map[string]any{inboxItem(f, "msg_old", "user", "steer", steered),
+		inboxItem(f, "msg_plain", "user", "steer", nil),
+		inboxItem(f, "msg_shell", "synthetic", "steer", map[string]any{"source": "shell"}),
+		inboxItem(f, "msg_later", "user", "queue", steered)}
+	newSteerHarness(t, f, 0)
+	// The job list is read right after the sweep, on the same connect.
+	waitFor(t, "the life's start", func() bool { return slices.Contains(f.requests(), "jobs") })
+	if got := f.cancelledIDs(); !slices.Equal(got, []string{"msg_old"}) {
+		t.Errorf("cancels %v, want the steered one alone", got)
+	}
+	if got := f.pendingIDs(); !slices.Equal(got, []string{"msg_plain", "msg_shell", "msg_later"}) {
+		t.Errorf("pending %v", got)
+	}
+}
+
+// A sweep the first connect could not make goes before the life's first post.
+func TestSteerSweptBeforeFirstPost(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.pending = []map[string]any{inboxItem(f, "msg_old", "user", "steer", map[string]any{"flow": "steer"})}
+	f.inboxStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	h := newSteerHarness(t, f, 0)
+	h.command("m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "one",
+		Origin: event.MessageOriginUser})
+	waitFor(t, "the post", func() bool { return f.promptCount() == 1 })
+	got := f.requests()
+	cancel, prompt := slices.Index(got, "cancel"), slices.Index(got, "prompt")
+	if cancel < 0 || cancel > prompt || !slices.Equal(f.cancelledIDs(), []string{"msg_old"}) {
+		t.Errorf("requests %v, cancels %v: want the take-back before the post", got, f.cancelledIDs())
+	}
+}
+
+// A host that goes away takes its held steers back before it stops the session: the next host sends them again.
+func TestSteerTakenBackWhenTheHostGoes(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	h := newSteerHarness(t, f, 0)
+	h.live()
+	h.steered("m2")
+	n := len(f.requests())
+	h.stop()
+	if got := f.orderSince(n); len(got) < 2 || got[0] != "cancel" || got[1] != "interrupt" {
+		t.Errorf("requests %v, want the take-back before the interrupt", got)
+	}
+	if got := f.cancelledIDs(); !slices.Equal(got, []string{"msg_m2"}) {
+		t.Errorf("cancels %v", got)
+	}
+}
+
+// A stream break while a steer is held, its turn over: once back, the server says what became of it.
+func TestSteerSettledAfterBreak(t *testing.T) {
+	t.Parallel()
+	idle := func(id string) map[string]any {
+		return map[string]any{"id": id, "type": "idle", "outcome": "succeeded"}
+	}
+	user := func(id string) map[string]any { return map[string]any{"id": id, "type": "user"} }
+	// broken ends m1's turn, holds m2 and breaks the stream once the server is set up as edit says.
+	broken := func(t *testing.T, edit func(f *fakeServe)) *steerHarness {
+		t.Helper()
+		f := newFake(t)
+		h := newSteerHarness(t, f, 0)
+		h.live()
+		h.steered("m2")
+		h.end("session.execution.succeeded")
+		f.mu.Lock()
+		f.active = false
+		edit(f)
+		f.mu.Unlock()
+		f.closeStreams()
+		return h
+	}
+	t.Run("ran in the break", func(t *testing.T) {
+		t.Parallel()
+		h := broken(t, func(f *fakeServe) {
+			f.messageList = []map[string]any{idle("msg_i2"), user("msg_m2"), idle("msg_i1"), user("msg_m1")}
+		})
+		h.waitKind(event.KindTurnEnded, 2)
+		wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+	})
+	t.Run("still pending", func(t *testing.T) {
+		t.Parallel()
+		h := broken(t, func(f *fakeServe) {
+			f.messageList = []map[string]any{idle("msg_i1"), user("msg_m1")}
+		})
+		// The life's start read the inbox once; the settle after the reconnect reads it again.
+		waitFor(t, "the settle", func() bool {
+			h.f.mu.Lock()
+			defer h.f.mu.Unlock()
+			return h.f.inboxCalls >= 2
+		})
+		h.frame("session.execution.started", nil)
+		h.delivered("msg_m2")
+		h.end("session.execution.succeeded")
+		wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+	})
+	t.Run("gone in the break", func(t *testing.T) {
+		t.Parallel()
+		h := broken(t, func(f *fakeServe) {
+			// Taken back with its cancelled frame lost in the break.
+			f.pending = nil
+			f.messageList = []map[string]any{idle("msg_i1"), user("msg_m1")}
+		})
+		h.waitKind(event.KindMessageQueued, 1)
+		wantWords(t, h.drafts(), endedOK, backM2)
+	})
+	t.Run("turn open at the break", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		h := newSteerHarness(t, f, 0)
+		h.live()
+		h.steered("m2")
+		f.mu.Lock()
+		f.active = false
+		// m1's execution ended in the break, and the server ran m2 by itself after it.
+		f.messageList = []map[string]any{idle("msg_i2"), user("msg_m2"), idle("msg_i1"), user("msg_m1")}
+		f.mu.Unlock()
+		f.closeStreams()
+		h.waitKind(event.KindTurnEnded, 2)
+		wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+	})
 }

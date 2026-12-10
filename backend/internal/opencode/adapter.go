@@ -468,6 +468,10 @@ type run struct {
 	steers     []*heldSteer
 	steerC     <-chan time.Time
 	steerTimer *time.Timer
+	// steersUnseen: the stream broke while steers were held, so their frames may be lost; the reconnect asks the
+	// server (settleUnseenSteers). inboxSwept: this life took back what an earlier one left steered (sweepInbox).
+	steersUnseen bool
+	inboxSwept   bool
 }
 
 // limitsAnswer is how a ModelLimits call returned; model is the model the call was asked for, "" for the run's first.
@@ -576,6 +580,8 @@ func (r *run) loop() {
 			r.closeStream()
 			// Read before stopTurn clears the turn: what stopTurn interrupts may still be running on serve.
 			r.mcpKeep = r.turn != nil || r.dirty || r.unchecked || len(r.running) > 0
+			// Before the interrupt, which would leave them for the next post: the host sends them again itself.
+			r.dropSteers()
 			r.stopTurn()
 			return
 		case a := <-r.shellAnswers:
@@ -872,6 +878,7 @@ func (r *run) broke(err error) {
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
 	// The owner's commands that run lose their frames with the stream: one whose call returned already ends here.
 	r.shellsUnseen()
+	r.steersUnseen = r.steersUnseen || len(r.steers) > 0
 	if len(r.running) > 0 {
 		// The children's frames in the break are lost as this session's are; their records bring them back.
 		r.childrenUnseen = true
@@ -1782,6 +1789,7 @@ func (r *run) frame(env Envelope) {
 		r.connected = true
 		r.delay = r.a.cfg.Reconnect
 		r.registerMCP()
+		r.sweepInbox()
 		if !r.jobsListed {
 			// A life's start: the server's background jobs outlive a host, so the jobs of the session that still run
 			// are reported running again, and their ends follow as for any job this life reported. A subagent among
@@ -1806,6 +1814,8 @@ func (r *run) frame(env Envelope) {
 			r.catchUp()
 		}
 		r.checkIdle()
+		// After the check: a run of the server's own it took up reads the steers it took in from its record.
+		r.settleUnseenSteers()
 		if !open {
 			// After the check: a run of the server's own it took up is the turn the children's rows go into.
 			r.catchUpChildren()
@@ -3980,6 +3990,10 @@ func (r *run) send(c event.Command) {
 	// this adapter ended by itself). Only a stop the server answered leaves the flag clear; a failed call means the
 	// earlier execution may still run, so this message is not posted at all. A message that crosses a run of the
 	// server's own stops nothing: that run is the one it goes into, and the flags stay for the post after it.
+	if fresh {
+		// A sweep the life's first connect could not make is tried once more before anything is posted.
+		r.sweepInbox()
+	}
 	if !cross && (fresh || r.dirty || r.unchecked) {
 		if _, err := r.interruptSession(r.ctx); err != nil && !IsNotFound(err) {
 			r.a.cfg.Log.Error("opencode interrupt before the post failed", "err", err)

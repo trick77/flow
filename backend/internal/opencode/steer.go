@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"time"
@@ -219,6 +220,49 @@ func (r *run) readInRecord(msgs []Message) []event.EventDraft {
 	return ds
 }
 
+// sweepInbox takes back, once a life, the steered messages an earlier life left pending: opencode serve outlives the
+// host (its own unit), and its inbox with it. The restarted host sends such a message again as an ordinary one, which
+// under the same id would be the pending item answered back and nothing new (measured, 2.5.1: taken back first, the
+// same id posts anew and runs once); and left there, the next run would deliver it besides. Only items marked steered
+// (Client.Steer), so an ordinary prompt another life left is not touched, nor this life's held steers. A list that
+// cannot be read is tried again at the next connect and before the life's first post.
+func (r *run) sweepInbox() {
+	if r.inboxSwept {
+		return
+	}
+	items, err := r.a.cfg.Client.Inbox(r.ctx, r.sid)
+	if err != nil && !IsNotFound(err) {
+		r.a.cfg.Log.Warn("opencode inbox not read at a life's start", "err", err)
+		return
+	}
+	r.inboxSwept = true
+	for _, it := range items {
+		if it.Type != "user" || it.Delivery != DeliverySteer || !it.Steered || r.heldBy(it.ID) != nil {
+			continue
+		}
+		if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, it.ID); err != nil {
+			r.a.cfg.Log.Warn("opencode steered message of an earlier life not taken back", "inbox", it.ID, "err", err)
+		}
+	}
+}
+
+// dropSteers takes every held steer back as the host goes away, as far as the server answers in a short bound: the
+// host makes each an ordinary queued message again, and the next life sweeps what is left (sweepInbox).
+func (r *run) dropSteers() {
+	if len(r.steers) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
+	defer cancel()
+	for _, h := range r.steers {
+		if err := r.a.cfg.Client.CancelPrompt(ctx, r.sid, h.inbox); err != nil {
+			r.a.cfg.Log.Warn("opencode steered message not taken back while stopping", "message", h.message, "err", err)
+		}
+	}
+	r.steers = nil
+	r.stopSteerWait()
+}
+
 // armSteerWait (re)starts the wait of the held steers while no turn is open; nothing held, nothing to wait for.
 func (r *run) armSteerWait() {
 	r.stopSteerWait()
@@ -253,7 +297,25 @@ func (r *run) steerWaited() {
 			r.cancelSteer(h)
 			continue
 		}
-		r.verifySteer(h)
+		r.verifySteer(h, true)
+	}
+	if r.turn == nil {
+		r.armSteerWait()
+	}
+}
+
+// settleUnseenSteers settles the held steers once the stream is back after a break that came with no turn open, or
+// whose turn ended from the record: their frames may be lost. Each is asked of the server (verifySteer); one still
+// pending stays held, for the run the server starts for it or the wait. With a turn open, its record (readInRecord) and
+// its own frames tell, and its end starts the wait.
+func (r *run) settleUnseenSteers() {
+	unseen := r.steersUnseen
+	r.steersUnseen = false
+	if !unseen || r.turn != nil {
+		return
+	}
+	for _, h := range slices.Clone(r.steers) {
+		r.verifySteer(h, false)
 	}
 	if r.turn == nil {
 		r.armSteerWait()
@@ -262,9 +324,9 @@ func (r *run) steerWaited() {
 
 // verifySteer settles a held steer from the server when no frame told its fate. The record is read first: a steer
 // there was delivered, read in the open turn or, with none open, by a run that is its own turn, taken up from the
-// record. Not there and still pending in the inbox, it is taken back again; in neither, it can never run and is handed
-// back. A read that fails leaves it held for the next try. True when it was settled.
-func (r *run) verifySteer(h *heldSteer) bool {
+// record. Not there and still pending in the inbox, it stays held, taken back again when takeBack; in neither, it can
+// never run and is handed back. A read that fails leaves it held for the next try. True when it was settled.
+func (r *run) verifySteer(h *heldSteer, takeBack bool) bool {
 	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, h.inbox)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read for a steered message", "message", h.message, "err", err)
@@ -287,7 +349,9 @@ func (r *run) verifySteer(h *heldSteer) bool {
 		return false
 	}
 	if slices.ContainsFunc(items, func(it InboxItem) bool { return it.ID == h.inbox }) {
-		r.cancelSteer(h)
+		if takeBack {
+			r.cancelSteer(h)
+		}
 		return false
 	}
 	r.release(h)

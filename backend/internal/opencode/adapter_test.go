@@ -154,11 +154,12 @@ type fakeServe struct {
 	seen    map[string]bool
 	// pending are the inbox items the server holds undelivered, in the order they came: every accepted prompt, and
 	// what a test puts there itself. A delivered frame the fake pushes takes an item out and into delivered; a DELETE
-	// of a pending one pushes its cancelled frame, of a delivered one nothing. inboxStatus refuses the inbox list.
-	pending     []map[string]any
-	delivered   map[string]bool
-	inboxStatus int
-	inboxCalls  int
+	// of a pending one pushes its cancelled frame, of a delivered one nothing. inboxStatusFor refuses the n-th inbox
+	// list, from zero.
+	pending        []map[string]any
+	delivered      map[string]bool
+	inboxStatusFor func(n int) int
+	inboxCalls     int
 	// order is the requests as they arrived ("interrupt", "prompt", "cancel", "permissions", "agent", "model"),
 	// for the tests that assert their order.
 	order []string
@@ -1224,8 +1225,11 @@ func (f *fakeServe) cancel(w http.ResponseWriter, r *http.Request) {
 func (f *fakeServe) inboxList(w http.ResponseWriter) {
 	f.mu.Lock()
 	f.order = append(f.order, "inbox")
+	status := 0
+	if f.inboxStatusFor != nil {
+		status = f.inboxStatusFor(f.inboxCalls)
+	}
 	f.inboxCalls++
-	status := f.inboxStatus
 	list := slices.Clone(f.pending)
 	f.mu.Unlock()
 	if status != 0 {
@@ -5554,9 +5558,10 @@ func TestPromptTimeoutMarksDirty(t *testing.T) {
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("second turn.ended %+v", te)
 	}
-	// The life's start read the job list, so no turn end reads it here.
+	// The life's start read the inbox and the job list, so no turn end reads it here.
 	reqs := f.requests()
-	if len(reqs) < 4 || reqs[0] != "jobs" || reqs[len(reqs)-2] != "interrupt" || reqs[len(reqs)-1] != "prompt" {
+	if len(reqs) < 5 || reqs[0] != "inbox" || reqs[1] != "jobs" || reqs[len(reqs)-2] != "interrupt" ||
+		reqs[len(reqs)-1] != "prompt" {
 		t.Errorf("requests %v, want the second prompt after an interrupt", reqs)
 	}
 }
