@@ -72,6 +72,8 @@ step "Debian packages"
 apt-get update -qq
 # shellcheck disable=SC2086 # the package list is meant to split
 apt-get install -y -qq $DEBIAN_PACKAGES >/dev/null
+# LFS' filters in the system git config: without them a clone of an LFS repository holds only pointer files.
+git lfs install --system >/dev/null
 
 step "Docker Engine $DOCKER_VERSION from Docker's repository"
 install -d -m 0755 /etc/apt/keyrings
