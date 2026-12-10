@@ -1,0 +1,296 @@
+package opencode
+
+import (
+	"encoding/json"
+	"slices"
+	"time"
+
+	"github.com/trick77/flow/internal/adapterkit"
+	"github.com/trick77/flow/internal/event"
+)
+
+// SteerWait is how long a steered message may stay held with no turn open before it is taken back: the server starts
+// a run for one that came too late for its turn at once (measured, 2.5.1), so a steer still pending after this has
+// nothing to start it. A take-back whose cancelled frame did not come by the next expiry is settled from the record
+// and the inbox (verifySteer).
+const SteerWait = 30 * time.Second
+
+// heldSteer is an owner's message posted into the running execution (delivery steer) whose fate the server has not
+// told yet: inbox is the id it was posted under, message Flow's. cancelAsked: a take-back (DELETE) went out for it, so
+// only the frames decide now, a cancelled one handing it back; a delivered one says it was read all the same.
+type heldSteer struct {
+	inbox, message string
+	cancelAsked    bool
+}
+
+// steerWord is the payload of a draft about a steered message: the host reads it and never logs it as it comes.
+type steerWord struct {
+	MessageID string `json:"messageId"`
+}
+
+// steer hands an owner's message into the open turn (message.send with whenBusy steer): the host queued it and
+// waits for one draft about it (host.Adapter). It is posted with delivery steer only into a live turn of a message of
+// the owner's whose stream is up: a run of the server's own, one a message crosses, one stopped, one whose prompt is
+// not delivered yet or whose record is being caught up gives it back at once, nothing posted. A post the server
+// refused is given back; one whose answer was lost may have been taken, so it is taken back, and its frames decide.
+func (r *run) steer(m event.MessageSend) {
+	t := r.turn
+	if t == nil || t.provider || t.unannounced || t.hasCrossed() || t.interrupted || !t.live || r.catchingUp ||
+		!r.connected || len(m.Attachments) > 0 {
+		r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: m.MessageID}))
+		return
+	}
+	id := promptID(m.MessageID)
+	if _, err := r.a.cfg.Client.Steer(r.ctx, r.sid, id, m.Text); err != nil {
+		r.a.cfg.Log.Warn("opencode steered message not posted", "message", m.MessageID, "err", err)
+		if refused(err) {
+			r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: m.MessageID}))
+			return
+		}
+		r.cancelSteer(r.hold(id, m.MessageID))
+		return
+	}
+	r.hold(id, m.MessageID)
+}
+
+// hold adds a posted steer to the held ones, in the order they were posted.
+func (r *run) hold(inbox, message string) *heldSteer {
+	h := &heldSteer{inbox: inbox, message: message}
+	r.steers = append(r.steers, h)
+	return h
+}
+
+// heldBy is the held steer posted under the inbox id, nil for none.
+func (r *run) heldBy(inbox string) *heldSteer {
+	if i := slices.IndexFunc(r.steers, func(h *heldSteer) bool { return h.inbox == inbox }); i >= 0 {
+		return r.steers[i]
+	}
+	return nil
+}
+
+// release drops a held steer: its one draft went out, or the host no longer waits for one.
+func (r *run) release(h *heldSteer) {
+	r.steers = slices.DeleteFunc(r.steers, func(x *heldSteer) bool { return x == h })
+	if len(r.steers) == 0 {
+		r.stopSteerWait()
+	}
+}
+
+// cancelSteer takes a held steer back from the server. The answer is 204 whether it was still pending or delivered
+// already, so the call decides nothing: the cancelled frame hands it back, a delivered one says it was read. A call
+// that fails leaves it held as it was; the next take-back (a stop, a remove, the wait) tries again.
+func (r *run) cancelSteer(h *heldSteer) {
+	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, h.inbox); err != nil {
+		r.a.cfg.Log.Warn("opencode steered message not taken back", "message", h.message, "err", err)
+		return
+	}
+	h.cancelAsked = true
+}
+
+// cancelSteers takes every held steer back: a stop does so before its interrupt, which leaves a pending steer in the
+// inbox (measured, 2.5.1), for the next post to deliver with its own.
+func (r *run) cancelSteers() {
+	for _, h := range slices.Clone(r.steers) {
+		r.cancelSteer(h)
+	}
+}
+
+// removeSteer is a message.remove, which the host sends for a held message the owner removed or sent now: it is taken
+// back, and the frames decide. Any other id is the host's own queue, nothing of the adapter's.
+func (r *run) removeSteer(c event.Command) {
+	var p event.MessageRemove
+	if err := json.Unmarshal(c.Data, &p); err != nil {
+		r.a.cfg.Log.Warn("opencode message.remove unreadable", "err", err)
+		return
+	}
+	if h := r.heldBy(promptID(p.MessageID)); h != nil {
+		r.cancelSteer(h)
+	}
+}
+
+// steerWords turns a frame about a held steer into its draft: cancelled, it is handed back; delivered, it was read in
+// the open turn, or, with none open, it starts its own (ownSteerTurn). Frames of this session only.
+func (r *run) steerWords(env Envelope) {
+	if env.Type != "session.inbox.cancelled" && env.Type != "session.inbox.delivered" {
+		return
+	}
+	h := r.heldBy(inboxID(env.Data))
+	if h == nil {
+		return
+	}
+	switch {
+	case env.Type == "session.inbox.cancelled":
+		r.release(h)
+		r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: h.message}))
+	case r.turn == nil:
+		r.ownSteerTurn(h)
+	default:
+		r.release(h)
+		r.emit(adapterkit.Draft(event.KindMessageUser, steerWord{MessageID: h.message}))
+	}
+}
+
+// ownSteerTurn makes the run the server started for a held steer that came too late for its turn that message's own
+// turn: its turn.started names the message, and from here it is a turn like a posted message's, delivered, with the
+// steer's inbox id as its prompt and anchor. The run is open already, unannounced (steerRun), or none is.
+func (r *run) ownSteerTurn(h *heldSteer) {
+	r.release(h)
+	if r.turn == nil {
+		r.steerRunStarted()
+	}
+	t := r.turn
+	r.takeCarry()
+	t.provider, t.unannounced = false, false
+	t.prompt, t.anchor, t.message = h.inbox, h.inbox, h.message
+	r.emit(adapterkit.Draft(event.KindTurnStarted, event.TurnStarted{MessageID: h.message}))
+}
+
+// steerRunStarted opens the turn of a run the server started while steers are held and no turn is open, without
+// announcing it: whose it is shows at its first delivery (steerRun). The subagents' sums carried while no turn was
+// open go in only then: a run that turns out empty is dropped with whatever it holds.
+func (r *run) steerRunStarted() {
+	r.turn = r.newTurn(&turn{provider: true, live: true, unannounced: true})
+	r.cover = nil
+	r.deliverFails = 0
+	r.stopAcked = false
+	r.stopDelivery()
+}
+
+// steerRun settles an unannounced run at its first frame (steerRunStarted). The delivery of a held steer makes it that
+// message's turn; an end before any delivery is the empty execution a prompt of an id the server knew already
+// resumes (measured, 2.5.1), which is nobody's turn and is dropped; anything else makes it a run of the server's own,
+// announced as always, in which a held steer delivered later is read. True when the frame was consumed.
+func (r *run) steerRun(env Envelope) bool {
+	if env.SessionID == r.sid {
+		if env.Type == "session.inbox.delivered" {
+			if h := r.heldBy(inboxID(env.Data)); h != nil {
+				r.ownSteerTurn(h)
+				return true
+			}
+		}
+		if endsTurn(env.Type) {
+			r.parentRuns = false
+			r.endTurnNow()
+			r.armSteerWait()
+			r.coverRunning()
+			return true
+		}
+	}
+	r.turn.unannounced = false
+	r.takeCarry()
+	r.announce()
+	return false
+}
+
+// steersAtEnd is the one place every turn.ended passes before it goes out (emit), so the host has each held steer's
+// word in the right order: one read in the turn has its message.user out already (steerWords, readInRecord); with
+// none open the host would hand it back, and it would run twice. An end that says the process is gone (the host clears
+// what it handed and sends it again as an ordinary message) owes no word: each is taken back as far as the server
+// answers and forgotten. After any other end a held steer waits for the run the server starts for it, at most
+// SteerWait.
+func (r *run) steersAtEnd(d event.EventDraft) {
+	var te event.TurnEnded
+	_ = json.Unmarshal(d.Data, &te)
+	if te.Outcome == event.TurnOutcomeLost ||
+		te.Outcome == event.TurnOutcomeError && te.ErrorCode == adapterkit.CodeExited {
+		for _, h := range slices.Clone(r.steers) {
+			if !h.cancelAsked {
+				r.cancelSteer(h)
+			}
+		}
+		r.steers = nil
+		r.stopSteerWait()
+		return
+	}
+	r.armSteerWait()
+}
+
+// readInRecord is the message.user of each held steer the record shows taken into the execution it starts with
+// (deliveredIn): a stream break took its delivered frame. Released here, so the end built from the same record comes
+// after their words.
+func (r *run) readInRecord(msgs []Message) []event.EventDraft {
+	var ds []event.EventDraft
+	for _, h := range slices.Clone(r.steers) {
+		if deliveredIn(msgs, h.inbox) {
+			r.release(h)
+			ds = append(ds, adapterkit.Draft(event.KindMessageUser, steerWord{MessageID: h.message}))
+		}
+	}
+	return ds
+}
+
+// armSteerWait (re)starts the wait of the held steers while no turn is open; nothing held, nothing to wait for.
+func (r *run) armSteerWait() {
+	r.stopSteerWait()
+	if len(r.steers) == 0 {
+		return
+	}
+	r.steerTimer = time.NewTimer(r.a.cfg.SteerWait)
+	r.steerC = r.steerTimer.C
+}
+
+func (r *run) stopSteerWait() {
+	if r.steerTimer != nil {
+		r.steerTimer.Stop()
+		r.steerTimer = nil
+	}
+	r.steerC = nil
+}
+
+// steerWaited: held steers saw no run start for them in SteerWait with no turn open. Each is taken back; one taken back
+// before whose cancelled frame never came (the server had nothing under its id, or the stream lost the frame) is
+// settled from the server instead (verifySteer). The wait runs again while any is held. A turn open now has its end
+// restart the wait.
+func (r *run) steerWaited() {
+	if r.turn != nil {
+		return
+	}
+	for _, h := range slices.Clone(r.steers) {
+		if r.turn != nil {
+			break
+		}
+		if !h.cancelAsked {
+			r.cancelSteer(h)
+			continue
+		}
+		r.verifySteer(h)
+	}
+	if r.turn == nil {
+		r.armSteerWait()
+	}
+}
+
+// verifySteer settles a held steer from the server when no frame told its fate. The record is read first: a steer
+// there was delivered, read in the open turn or, with none open, by a run that is its own turn, taken up from the
+// record. Not there and still pending in the inbox, it is taken back again; in neither, it can never run and is handed
+// back. A read that fails leaves it held for the next try. True when it was settled.
+func (r *run) verifySteer(h *heldSteer) bool {
+	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, h.inbox)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode message list not read for a steered message", "message", h.message, "err", err)
+		return false
+	}
+	if found {
+		if r.turn != nil {
+			r.release(h)
+			r.emit(adapterkit.Draft(event.KindMessageUser, steerWord{MessageID: h.message}))
+			return true
+		}
+		r.a.cfg.Log.Warn("opencode steered message ran unseen, taken up from the record", "message", h.message)
+		r.ownSteerTurn(h)
+		r.fromRecord(msgs)
+		return true
+	}
+	items, err := r.a.cfg.Client.Inbox(r.ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode inbox not read for a steered message", "message", h.message, "err", err)
+		return false
+	}
+	if slices.ContainsFunc(items, func(it InboxItem) bool { return it.ID == h.inbox }) {
+		r.cancelSteer(h)
+		return false
+	}
+	r.release(h)
+	r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: h.message}))
+	return true
+}

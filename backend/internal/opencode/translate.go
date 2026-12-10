@@ -54,6 +54,9 @@ type turn struct {
 	// oldTail: a turn opened for a subagent's work while an earlier execution of this session may still run (dirty,
 	// stale): this session's frames are that execution's tail, not the turn's, until a start frame of the session.
 	oldTail bool
+	// unannounced: a run the server started while steers were held, not announced yet: its first delivery says whether
+	// it is a held steer's own turn or a run of the server's (steerRun). Always with provider.
+	unannounced bool
 	// base is what the turn summed before its anchor moved to a later entry (rebase): the record since the new anchor
 	// holds none of those steps, so a resync adds to it instead of starting from nothing.
 	base sums

@@ -1,0 +1,485 @@
+package opencode_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/opencode"
+	"github.com/trick77/ship/kit/waittest"
+)
+
+// steerHarness runs the adapter alone over a fake serve, its drafts collected: what the host is owed about a steered
+// message is the drafts themselves, which the host never logs as they come.
+type steerHarness struct {
+	t  *testing.T
+	f  *fakeServe
+	a  *opencode.Adapter
+	mu sync.Mutex
+	ds []event.EventDraft
+}
+
+// newSteerHarness starts the adapter over f; wait is its SteerWait (zero: one no test sits through).
+func newSteerHarness(t *testing.T, f *fakeServe, wait time.Duration) *steerHarness {
+	t.Helper()
+	if wait == 0 {
+		wait = time.Hour
+	}
+	if f.onPrompt == nil {
+		f.onPrompt = func(int, string) {} // the test pushes the frames itself
+	}
+	h := &steerHarness{t: t, f: f}
+	h.a = opencode.New(opencode.Config{Client: opencode.NewClient(f.URL(), password), Session: sid,
+		Dir: t.TempDir(), Model: model, Reconnect: 10 * time.Millisecond, SteerWait: wait,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	ctx, cancel := context.WithCancel(context.Background())
+	out := make(chan event.EventDraft)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = h.a.Run(ctx, out)
+	}()
+	go func() {
+		for {
+			select {
+			case d := <-out:
+				h.mu.Lock()
+				h.ds = append(h.ds, d)
+				h.mu.Unlock()
+			case <-done:
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return h
+}
+
+func (h *steerHarness) drafts() []event.EventDraft {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.ds)
+}
+
+// waitDrafts waits until cond holds for the drafts so far and returns them.
+func (h *steerHarness) waitDrafts(what string, cond func([]event.EventDraft) bool) []event.EventDraft {
+	h.t.Helper()
+	var ds []event.EventDraft
+	waittest.For(h.t, what, func() bool {
+		ds = h.drafts()
+		return cond(ds)
+	})
+	return ds
+}
+
+// waitKind waits for the n-th draft of kind.
+func (h *steerHarness) waitKind(kind event.EventKind, n int) []event.EventDraft {
+	h.t.Helper()
+	return h.waitDrafts(string(kind), func(ds []event.EventDraft) bool { return countDrafts(ds, kind) >= n })
+}
+
+func countDrafts(ds []event.EventDraft, kind event.EventKind) int {
+	n := 0
+	for _, d := range ds {
+		if d.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+func (h *steerHarness) command(id string, kind event.CommandKind, payload any) {
+	h.t.Helper()
+	_ = h.a.Send(command(h.t, id, kind, payload))
+}
+
+// frame pushes one frame of the session.
+func (h *steerHarness) frame(typ string, data map[string]any) {
+	d := map[string]any{"sessionID": h.f.sid}
+	for k, v := range data {
+		d[k] = v
+	}
+	h.f.push(jsonFrame(typ, d))
+}
+
+func (h *steerHarness) delivered(inbox string) {
+	h.frame("session.inbox.delivered", map[string]any{"inboxID": inbox})
+}
+
+// text pushes a text block and waits for its draft: every frame before it was handled.
+func (h *steerHarness) text(id string) {
+	h.t.Helper()
+	n := countDrafts(h.drafts(), event.KindAssistantText)
+	h.frame("session.text.ended", map[string]any{"assistantMessageID": id, "ordinal": 0, "text": id})
+	h.waitKind(event.KindAssistantText, n+1)
+}
+
+// live starts message m1's turn and waits until its execution runs.
+func (h *steerHarness) live() {
+	h.t.Helper()
+	h.command("m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "one",
+		Origin: event.MessageOriginUser})
+	waitFor(h.t, "the post", func() bool { return h.f.promptCount() == 1 })
+	h.frame("session.execution.started", nil)
+	h.delivered("msg_m1")
+	h.text("msg_a1")
+}
+
+// steer hands message id into the open turn.
+func (h *steerHarness) steer(id string) {
+	h.command(id, event.CmdMessageSend, event.MessageSend{MessageID: id, Text: "also " + id,
+		Origin: event.MessageOriginUser, WhenBusy: event.WhenBusySteer})
+}
+
+// steered hands message id into the open turn and waits for its post.
+func (h *steerHarness) steered(id string) {
+	h.t.Helper()
+	n := h.f.promptCount()
+	h.steer(id)
+	waitFor(h.t, "the steer's post", func() bool { return h.f.promptCount() == n+1 })
+	h.f.mu.Lock()
+	p := h.f.prompts[n]
+	h.f.mu.Unlock()
+	if p.id != "msg_"+id || p.delivery != "steer" || !p.steered || p.text != "also "+id {
+		h.t.Fatalf("posted %+v", p)
+	}
+}
+
+// end pushes the execution's end and waits for the turn's.
+func (h *steerHarness) end(typ string) {
+	h.t.Helper()
+	n := countDrafts(h.drafts(), event.KindTurnEnded)
+	h.frame(typ, nil)
+	h.waitKind(event.KindTurnEnded, n+1)
+}
+
+// word is a draft about a steered message: its kind and the message it names.
+type word struct {
+	kind event.EventKind
+	id   string
+}
+
+// words are the drafts that carry a messageId (the steer's words and turn.started), and every turn.ended, in order.
+func words(t *testing.T, ds []event.EventDraft) []word {
+	t.Helper()
+	var out []word
+	for _, d := range ds {
+		switch d.Kind {
+		case event.KindMessageUser, event.KindMessageQueued, event.KindTurnStarted:
+			var p struct {
+				MessageID string `json:"messageId"`
+				Origin    string `json:"origin"`
+			}
+			if err := json.Unmarshal(d.Data, &p); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, word{d.Kind, p.MessageID + p.Origin})
+		case event.KindTurnEnded:
+			var p event.TurnEnded
+			if err := json.Unmarshal(d.Data, &p); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, word{d.Kind, string(p.Outcome) + "/" + p.ErrorCode + string(p.Origin)})
+		}
+	}
+	return out
+}
+
+func wantWords(t *testing.T, ds []event.EventDraft, want ...word) {
+	t.Helper()
+	if got := words(t, ds); !slices.Equal(got, want) {
+		t.Errorf("drafts %+v\nwant %+v", got, want)
+	}
+}
+
+var (
+	readM2   = word{event.KindMessageUser, "m2"}
+	backM2   = word{event.KindMessageQueued, "m2"}
+	endedOK  = word{event.KindTurnEnded, "completed/"}
+	endedOff = word{event.KindTurnEnded, "interrupted/"}
+)
+
+// The agent reads the steer inside the running execution: message.user, then the turn's end; posted as steer, marked.
+func TestSteerReadInTheTurn(t *testing.T) {
+	t.Parallel()
+	h := newSteerHarness(t, newFake(t), 0)
+	h.live()
+	h.steered("m2")
+	h.delivered("msg_m2")
+	h.end("session.execution.succeeded")
+	wantWords(t, h.drafts(), readM2, endedOK)
+}
+
+// A steer that came too late for its turn: the server starts a run for it, which is that message's own turn, not a
+// run of the server's, and ends like any.
+func TestSteerLateOwnTurn(t *testing.T) {
+	t.Parallel()
+	h := newSteerHarness(t, newFake(t), 0)
+	h.live()
+	h.steered("m2")
+	h.end("session.execution.succeeded")
+	h.frame("session.execution.started", nil)
+	h.delivered("msg_m2")
+	h.text("msg_a2")
+	h.end("session.execution.succeeded")
+	wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+}
+
+// The run that follows the turn is one a background result started: announced as the server's, and the held steer
+// delivered in it is read there.
+func TestSteerReadInARunOfTheServer(t *testing.T) {
+	t.Parallel()
+	h := newSteerHarness(t, newFake(t), 0)
+	h.live()
+	h.steered("m2")
+	h.end("session.execution.succeeded")
+	h.frame("session.execution.started", nil)
+	h.delivered("msg_job")
+	h.delivered("msg_m2")
+	h.end("session.execution.succeeded")
+	wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "provider"}, readM2,
+		word{event.KindTurnEnded, "completed/provider"})
+}
+
+// What meets no live turn of the owner's is handed back at once, nothing posted.
+func TestSteerHandedBack(t *testing.T) {
+	t.Parallel()
+	t.Run("no turn", func(t *testing.T) {
+		t.Parallel()
+		h := newSteerHarness(t, newFake(t), 0)
+		h.steer("m2")
+		h.waitKind(event.KindMessageQueued, 1)
+		wantWords(t, h.drafts(), backM2)
+		if n := h.f.promptCount(); n != 0 {
+			t.Errorf("%d posts", n)
+		}
+	})
+	t.Run("prompt not delivered", func(t *testing.T) {
+		t.Parallel()
+		h := newSteerHarness(t, newFake(t), 0)
+		h.command("m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "one",
+			Origin: event.MessageOriginUser})
+		waitFor(t, "the post", func() bool { return h.f.promptCount() == 1 })
+		h.steer("m2")
+		h.waitKind(event.KindMessageQueued, 1)
+		if n := h.f.promptCount(); n != 1 {
+			t.Errorf("%d posts", n)
+		}
+	})
+	t.Run("stopped", func(t *testing.T) {
+		t.Parallel()
+		h := newSteerHarness(t, newFake(t), 0)
+		h.live()
+		h.command("i1", event.CmdTurnInterrupt, event.TurnInterrupt{})
+		h.steer("m2")
+		h.waitKind(event.KindMessageQueued, 1)
+		if n := h.f.promptCount(); n != 1 {
+			t.Errorf("%d posts", n)
+		}
+	})
+	t.Run("refused", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		f.promptStatusFor = func(n int) int {
+			if n == 1 {
+				return http.StatusBadRequest
+			}
+			return 0
+		}
+		h := newSteerHarness(t, f, 0)
+		h.live()
+		h.steer("m2")
+		h.waitKind(event.KindMessageQueued, 1)
+		if got := f.cancelledIDs(); len(got) != 0 {
+			t.Errorf("cancels %v: a refused post took nothing", got)
+		}
+	})
+}
+
+// A post whose answer was lost may have been taken: it is taken back, and, the server holding nothing under it, handed
+// back once the wait finds it in neither the record nor the inbox.
+func TestSteerUnclearPost(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.promptStatusFor = func(n int) int {
+		if n == 1 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	h := newSteerHarness(t, f, 20*time.Millisecond)
+	h.live()
+	h.steer("m2")
+	waitFor(t, "the take-back", func() bool { return slices.Contains(f.cancelledIDs(), "msg_m2") })
+	h.end("session.execution.succeeded")
+	h.waitKind(event.KindMessageQueued, 1)
+	wantWords(t, h.drafts(), endedOK, backM2)
+}
+
+// Remove (and send now, which the host sends as a remove) takes a held steer back: the cancelled frame hands it back.
+// One read already is not taken back, and stays read.
+func TestSteerRemove(t *testing.T) {
+	t.Parallel()
+	t.Run("pending", func(t *testing.T) {
+		t.Parallel()
+		h := newSteerHarness(t, newFake(t), 0)
+		h.live()
+		h.steered("m2")
+		h.command("r1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m2"})
+		h.waitKind(event.KindMessageQueued, 1)
+		h.end("session.execution.succeeded")
+		wantWords(t, h.drafts(), backM2, endedOK)
+		if got := h.f.cancelledIDs(); !slices.Equal(got, []string{"msg_m2"}) {
+			t.Errorf("cancels %v", got)
+		}
+	})
+	t.Run("read first", func(t *testing.T) {
+		t.Parallel()
+		h := newSteerHarness(t, newFake(t), 0)
+		h.live()
+		h.steered("m2")
+		h.delivered("msg_m2")
+		h.waitKind(event.KindMessageUser, 1)
+		h.command("r1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m2"})
+		// Behind the remove: once its interrupt is in, the remove was handled.
+		h.command("i1", event.CmdTurnInterrupt, event.TurnInterrupt{})
+		waitFor(t, "the stop", func() bool { return h.f.interruptCount() >= 2 })
+		h.end("session.execution.interrupted")
+		wantWords(t, h.drafts(), readM2, endedOff)
+		if got := h.f.cancelledIDs(); len(got) != 0 {
+			t.Errorf("cancels %v", got)
+		}
+	})
+	t.Run("delivered meanwhile", func(t *testing.T) {
+		t.Parallel()
+		// The server delivered it as the take-back went out: 204 without a frame, and the delivery says read.
+		f := newFake(t)
+		h := newSteerHarness(t, f, 0)
+		h.live()
+		h.steered("m2")
+		f.mu.Lock()
+		f.pending = nil
+		f.delivered["msg_m2"] = true
+		f.mu.Unlock()
+		h.command("r1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m2"})
+		waitFor(t, "the take-back", func() bool { return slices.Contains(f.cancelledIDs(), "msg_m2") })
+		h.delivered("msg_m2")
+		h.end("session.execution.succeeded")
+		wantWords(t, h.drafts(), readM2, endedOK)
+	})
+}
+
+// A stop takes every held steer back before its interrupt: the interrupt would leave them for the next post.
+func TestSteerStopTakesBackFirst(t *testing.T) {
+	t.Parallel()
+	h := newSteerHarness(t, newFake(t), 0)
+	h.live()
+	h.steered("m2")
+	n := len(h.f.requests())
+	h.command("i1", event.CmdTurnInterrupt, event.TurnInterrupt{})
+	h.waitKind(event.KindMessageQueued, 1)
+	h.end("session.execution.interrupted")
+	if got := h.f.orderSince(n); len(got) < 2 || got[0] != "cancel" || got[1] != "interrupt" {
+		t.Errorf("requests %v, want the take-back before the interrupt", got)
+	}
+	wantWords(t, h.drafts(), backM2, endedOff)
+}
+
+// A take-back that fails leaves the steer held: no word without the cancelled frame. The wait after the turn takes it
+// back again.
+func TestSteerStopTakeBackFails(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.cancelStatusFor = func(n int) int {
+		if n == 0 {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}
+	h := newSteerHarness(t, f, 20*time.Millisecond)
+	h.live()
+	h.steered("m2")
+	h.command("i1", event.CmdTurnInterrupt, event.TurnInterrupt{})
+	waitFor(t, "the stop", func() bool { return f.interruptCount() >= 2 })
+	h.end("session.execution.interrupted")
+	if got := words(t, h.drafts()); !slices.Equal(got, []word{endedOff}) {
+		t.Errorf("drafts %+v: want the steer still held", got)
+	}
+	h.waitKind(event.KindMessageQueued, 1)
+	wantWords(t, h.drafts(), endedOff, backM2)
+}
+
+// A steer still held SteerWait after its turn, with no run started for it, is taken back.
+func TestSteerTakenBackAfterWait(t *testing.T) {
+	t.Parallel()
+	h := newSteerHarness(t, newFake(t), 20*time.Millisecond)
+	h.live()
+	h.steered("m2")
+	h.end("session.execution.succeeded")
+	h.waitKind(event.KindMessageQueued, 1)
+	wantWords(t, h.drafts(), endedOK, backM2)
+	if got := h.f.cancelledIDs(); !slices.Equal(got, []string{"msg_m2"}) {
+		t.Errorf("cancels %v", got)
+	}
+}
+
+// The empty execution a post of an id the server knew resumes is nobody's turn: no run of the server's is announced,
+// and the steer still held starts its own turn when its run comes.
+func TestSteerEmptyRunIgnored(t *testing.T) {
+	t.Parallel()
+	h := newSteerHarness(t, newFake(t), 0)
+	h.live()
+	h.steered("m2")
+	h.end("session.execution.succeeded")
+	h.frame("session.execution.started", nil)
+	h.frame("session.execution.succeeded", nil)
+	h.frame("session.execution.started", nil)
+	h.delivered("msg_m2")
+	h.end("session.execution.succeeded")
+	wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+}
+
+// A stream break hid the steer's delivery: the record shows it in the execution, so it is read before the turn's end,
+// also when that end says the execution went unseen.
+func TestSteerReadFromRecordBeforeExitedEnd(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	h := newSteerHarness(t, f, 0)
+	h.live()
+	h.steered("m2")
+	f.mu.Lock()
+	f.messageList = []map[string]any{{"id": "msg_m2", "type": "user"}, {"id": "msg_m1", "type": "user"}}
+	f.active = false
+	f.mu.Unlock()
+	f.closeStreams()
+	h.waitKind(event.KindTurnEnded, 1)
+	wantWords(t, h.drafts(), readM2, word{event.KindTurnEnded, "error/adapter_exited"})
+}
+
+// An end that says the execution went unseen, the steer not in the record: the host sends it again as an ordinary
+// message, so the adapter owes no word; it takes the steer back so it cannot run besides.
+func TestSteerForgottenAtExitedEnd(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	h := newSteerHarness(t, f, 0)
+	h.live()
+	h.steered("m2")
+	f.mu.Lock()
+	f.messageList = []map[string]any{{"id": "msg_m1", "type": "user"}}
+	f.active = false
+	f.mu.Unlock()
+	f.closeStreams()
+	h.waitKind(event.KindTurnEnded, 1)
+	waitFor(t, "the take-back", func() bool { return slices.Contains(f.cancelledIDs(), "msg_m2") })
+	wantWords(t, h.drafts(), word{event.KindTurnEnded, "error/adapter_exited"})
+}
