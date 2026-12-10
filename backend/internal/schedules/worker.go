@@ -150,17 +150,17 @@ func (s *Service) claimDue(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// startPending starts the sessions of pending targets, oldest run first, while fewer than Parallel targets run.
-// Every target it takes ends running or failed, so the loop ends; a create cut off by shutdown leaves its target
-// pending for the next start of Flow, whose create answers the session this one may have made (the message's
-// clientId).
+// startPending starts the sessions of pending targets, oldest run first, while fewer than Parallel targets hold a
+// slot (slotsHeld). Every target it takes ends running or failed, so the loop ends; a create cut off by shutdown
+// leaves its target pending for the next start of Flow, whose create answers the session this one may have made (the
+// message's clientId).
 func (s *Service) startPending(ctx context.Context) error {
 	for ctx.Err() == nil {
-		running, err := s.Store.CountRunning(ctx)
+		held, err := s.slotsHeld(ctx)
 		if err != nil {
 			return err
 		}
-		free := cmp.Or(s.Parallel, DefaultParallel) - running
+		free := cmp.Or(s.Parallel, DefaultParallel) - held
 		if free <= 0 {
 			return nil
 		}
@@ -175,6 +175,28 @@ func (s *Service) startPending(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// slotsHeld counts the running targets that hold one of the Parallel slots: all but those whose session waits for
+// the owner. Such a session does nothing until it is answered, which may take days; counted, a few of them would
+// keep every schedule from starting anything. Once answered they count again, so more than Parallel targets may
+// work for a while: nothing is stopped for it, only nothing new starts until the count is below Parallel again. A
+// session that cannot be read holds its slot.
+func (s *Service) slotsHeld(ctx context.Context) (int, error) {
+	running, err := s.Store.RunningTargets(ctx)
+	if err != nil {
+		return 0, err
+	}
+	held := 0
+	for _, t := range running {
+		if t.SessionID != nil {
+			if st, err := s.Sessions.RunState(ctx, *t.SessionID); err == nil && st.Waiting && !st.Archived {
+				continue
+			}
+		}
+		held++
+	}
+	return held, nil
 }
 
 // start makes one pending target's session. A create that fails fails the target with the error's code, and the

@@ -445,13 +445,6 @@ func (s SQL) RunningTargets(ctx context.Context) ([]Target, error) {
 	return s.targets(ctx, `WHERE t.status = 'running'`)
 }
 
-// CountRunning is the number of running targets, across all schedules.
-func (s SQL) CountRunning(ctx context.Context) (int, error) {
-	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM schedule_run_targets WHERE status = 'running'`).Scan(&n)
-	return n, err
-}
-
 // OpenTargets is the number of the schedule's pending and running targets.
 func (s SQL) OpenTargets(ctx context.Context, scheduleID string) (int, error) {
 	var n int
