@@ -1,5 +1,9 @@
 // The conversation timeline: tool rows, cards, dividers. Owned by the timeline
 // area.
+
+// EN is an en space, as a literal one trips eslint.
+const EN = String.fromCharCode(0x2002);
+
 export const timeline = {
   label: "Conversation",
   worked: "Worked for {{duration}}",
@@ -97,6 +101,8 @@ export const timeline = {
   durationSeconds: "{{s}}s",
   durationMinutes: "{{m}}m {{s}}s",
   durationHours: "{{h}}h {{m}}m",
+  // Between a running subagent and its latest step on the live line.
+  stepIn: `${EN}›${EN}`,
   separator: " · ",
   sessionResumed: "Session resumed",
   resumedAt: "Session resumed · {{when}}",

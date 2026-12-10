@@ -1127,6 +1127,71 @@ describe("Timeline while a turn runs", () => {
     expect(document.querySelectorAll(".spin")).toHaveLength(0);
   });
 
+  it("shows a running subagent's latest step and tool uses", () => {
+    const at = (seq: number, parent?: string) => ({
+      seq,
+      turn: "t",
+      ...(parent && { parentTool: parent }),
+    });
+    const agent = (extra: TypedEvent[]) =>
+      foldEvents(
+        stateOf([
+          mk("turn.started", { messageId: "m" }, at(1)),
+          mk(
+            "tool.started",
+            {
+              toolId: "ag",
+              name: "Agent",
+              kind: "subagent",
+              description: "review",
+            },
+            at(2),
+          ),
+          mk(
+            "task.started",
+            { taskId: "k", kind: "agent", background: false, output: false },
+            at(3, "ag"),
+          ),
+          ...extra,
+        ]),
+      );
+    // Nothing under it yet: its name alone, as before.
+    const { rerender } = show(agent([]), true);
+    expect(head()).toHaveTextContent(/^Working for [^·]+ · Subagent review$/);
+    // Between its calls: the latest one it made and how many.
+    const between = [
+      mk(
+        "tool.started",
+        { toolId: "e1", name: "Edit", kind: "edit", path: "a.go" },
+        at(4, "ag"),
+      ),
+      mk("tool.finished", { toolId: "e1", status: "ok" }, at(5, "ag")),
+      mk("task.updated", { taskId: "k", usage: { toolUses: 54 } }, at(6, "ag")),
+    ];
+    rerender(<Timeline sessionId="s1" folded={agent(between)} working />);
+    expect(head()).toHaveTextContent(
+      /^Working for [^·]+ · Subagent review › Edited a\.go · 54 tool uses$/,
+    );
+    // A call of its own runs: that call, still under the subagent's name.
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={agent([
+          ...between,
+          mk(
+            "tool.started",
+            { toolId: "b1", name: "Bash", kind: "bash", command: "go test" },
+            at(7, "ag"),
+          ),
+        ])}
+        working
+      />,
+    );
+    expect(head()).toHaveTextContent(
+      /^Working for [^·]+ · Subagent review › Running go test · 54 tool uses$/,
+    );
+  });
+
   it("says a held shell call waits for free capacity, until it starts or ends", () => {
     const held = (extra: TypedEvent[]) =>
       running(3, [
