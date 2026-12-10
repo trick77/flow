@@ -114,6 +114,10 @@ type Service struct {
 	// them all); an old waiting status only once the follower caught up and the session still waits. Must not
 	// block. d is what the follower saw of the event, as it was when the note was made. nil: nobody.
 	Notify func(sessionID, what string, d NoteDetail)
+	// ReportRun takes what the agent of a session a schedule started reports of its run (run.report): outcome is
+	// flowdproto.RunOutcomeChanged or RunOutcomeNothing. ErrNoScheduleRun when the session has no open run. nil: no
+	// schedules, every report is refused.
+	ReportRun func(ctx context.Context, sessionID, outcome, summary string) error
 	// noteQuiet and doneQuiet override the consts of the same names (tests); 0: the const.
 	noteQuiet, doneQuiet time.Duration
 	// Now is the idle rule's and Notify's clock; nil: time.Now.
@@ -1896,7 +1900,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		ClaudeAuth: event.ClaudeAuth(se.ClaudeAuth), Model: se.Model, Effort: event.Effort(rowEffort(se)),
 		Mode:    event.PermissionMode(se.Mode),
 		ModeCap: event.PermissionMode(se.ModeCap), ProviderSessionID: se.ProviderSessionID,
-		Worktrees: []flowdproto.WorktreeSpec{}, Replay: s.Replay}
+		Worktrees: []flowdproto.WorktreeSpec{}, ScheduleRun: se.ScheduleTargetID != nil, Replay: s.Replay}
 	if s.Limits != nil {
 		spec.Limits = s.Limits()
 	}

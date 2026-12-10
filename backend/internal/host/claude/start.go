@@ -103,6 +103,8 @@ type Session struct {
 	Role        string
 	Composition string
 	Agents      []flowdproto.AgentSpec
+	// ScheduleRun: a schedule started the session (SessionSpec.ScheduleRun), so its tool server offers report_run.
+	ScheduleRun bool
 	// AttachmentsDir holds the session's image attachments by id (layout.AttachmentsDir); the sidecar reads a
 	// message's attachments from there.
 	AttachmentsDir string
@@ -174,7 +176,8 @@ const mcpNote = adapterkit.FlowNote
 
 // NewStartSpec builds the start line's data. The flow MCP server's env is per session (its token, the session's id
 // and project, mcp.SessionIDVar and mcp.ProjectIDVar). The system prompt note is the same for every session, and so is
-// the tool list except end_session, which only an orchestrator gets (mcp.LeadVar).
+// the tool list except end_session, which only an orchestrator gets (mcp.LeadVar), and report_run, which only a
+// session a schedule started gets (mcp.ReportVar).
 func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	mode := st.Mode
 	if mode == "" {
@@ -198,8 +201,11 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 		if s.MCPToken != "" {
 			srv.Env[MCPTokenVar] = s.MCPToken
 		}
-		if s.Role == RoleOrchestrator {
+		switch {
+		case s.Role == RoleOrchestrator:
 			srv.Env[mcp.LeadVar] = "1"
+		case s.ScheduleRun:
+			srv.Env[mcp.ReportVar] = "1"
 		}
 		spec.MCPServers = map[string]MCPServer{"flow": srv}
 		if spec.AppendSystemPrompt != "" {

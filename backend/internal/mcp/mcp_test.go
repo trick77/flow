@@ -27,7 +27,7 @@ type reply struct {
 // replies, one per output line.
 func exchange(t *testing.T, projectsFile string, lines ...string) []reply {
 	t.Helper()
-	return exchangeWith(t, newServer(projectsFile, "", "", "", false, false), lines...)
+	return exchangeWith(t, newServer(projectsFile, "", "", "", false, false, false), lines...)
 }
 
 // exchangeWith feeds the lines to s and returns its replies, one per output line. The input stays open until every
@@ -84,7 +84,7 @@ type callResult struct {
 
 func call(t *testing.T, projectsFile, line string) callResult {
 	t.Helper()
-	return callWith(t, newServer(projectsFile, "", "", "", false, false), line)
+	return callWith(t, newServer(projectsFile, "", "", "", false, false, false), line)
 }
 
 // callWith sends one tools/call line to s and returns its result.
@@ -218,7 +218,7 @@ func TestToolsList(t *testing.T) {
 func secretServer(t *testing.T, sessionID string) (*server, string) {
 	t.Helper()
 	root := t.TempDir()
-	s := newServer("/nonexistent", sessionID, "", "", false, false)
+	s := newServer("/nonexistent", sessionID, "", "", false, false, false)
 	s.secretFile = func(session, name string) string { return filepath.Join(root, session, name) }
 	return s, root
 }
@@ -382,15 +382,15 @@ func TestListProjects_currentFromEnvironment(t *testing.T) {
 		{"p9", `{"projects":[{"id":"p1","name":"one","repos":[{"fullName":"o/r","defaultBranch":"master"}]},` +
 			`{"id":"p2","name":"two","repos":[]}]}`},
 	} {
-		res := callWith(t, newServer(path, "s1", c.projectID, "", false, false), req)
+		res := callWith(t, newServer(path, "s1", c.projectID, "", false, false, false), req)
 		if res.IsError != nil || res.Content[0].Text != c.want {
 			t.Errorf("project %q: %+v, want %s", c.projectID, res, c.want)
 		}
 	}
 }
 
-// The server takes session, project, token and the plan and lead switches from the environment and asks it for nothing
-// else.
+// The server takes session, project, token and the plan, lead and report switches from the environment and asks it for
+// nothing else.
 func TestServerFromEnv(t *testing.T) {
 	env := map[string]string{SessionIDVar: "s1", ProjectIDVar: "p1", "BACKEND_MCP_TOKEN": "t", "OTHER": "x"}
 	var asked []string
@@ -401,7 +401,7 @@ func TestServerFromEnv(t *testing.T) {
 	if s.sessionID != "s1" || s.projectID != "p1" || s.token != "t" {
 		t.Errorf("session %q, project %q, token %q", s.sessionID, s.projectID, s.token)
 	}
-	if !slices.Equal(asked, []string{SessionIDVar, ProjectIDVar, TokenVar, PlanVar, LeadVar}) {
+	if !slices.Equal(asked, []string{SessionIDVar, ProjectIDVar, TokenVar, PlanVar, LeadVar, ReportVar}) {
 		t.Errorf("asked for %v", asked)
 	}
 }
@@ -474,7 +474,7 @@ func blockingTool(ended chan<- struct{}) tool {
 // A tools/call that blocks holds back no later request; the end of the input ends the call, and it writes no result.
 func TestSlowCallDoesNotBlock(t *testing.T) {
 	ended := make(chan struct{})
-	s := newServer("/nonexistent", "", "", "", false, false)
+	s := newServer("/nonexistent", "", "", "", false, false, false)
 	s.tools = []tool{blockingTool(ended)}
 	p := servePiped(s)
 	p.send(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`,
@@ -493,7 +493,7 @@ func TestSlowCallDoesNotBlock(t *testing.T) {
 // notifications/cancelled ends the call it names, which writes no result; another call and later requests go on.
 func TestCancelledCall(t *testing.T) {
 	ended := make(chan struct{})
-	s := newServer("/nonexistent", "", "", "", false, false)
+	s := newServer("/nonexistent", "", "", "", false, false, false)
 	s.tools = []tool{blockingTool(ended)}
 	p := servePiped(s)
 	p.send(t, `{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"slow"}}`,

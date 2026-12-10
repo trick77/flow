@@ -65,6 +65,19 @@ func TestNewAdapter_selection(t *testing.T) {
 		"BACKEND_MCP_PLAN": "1"}; !reflect.DeepEqual(env, want) {
 		t.Errorf("opencode tool server environment without a token %v, want %v", env, want)
 	}
+	// A session a schedule started gets the report switch, under either provider.
+	if oa, err := mkIn([]string{"PATH=/bin", opencode.PasswordVar + "=x"},
+		func(s *Spec) { s.Session.Provider = event.ProviderOpencode; s.Session.ScheduleRun = true }); err != nil {
+		t.Fatalf("opencode for a schedule: %v", err)
+	} else if env, want := oa.(*opencode.Adapter).Config().MCPEnv, map[string]string{"BACKEND_SESSION_ID": sid,
+		"BACKEND_MCP_PLAN": "1", "BACKEND_MCP_REPORT": "1"}; !reflect.DeepEqual(env, want) {
+		t.Errorf("opencode tool server environment for a schedule %v, want %v", env, want)
+	}
+	if ca, err := mk(func(s *Spec) { s.Session.ScheduleRun = true }); err != nil {
+		t.Fatalf("claude for a schedule: %v", err)
+	} else if !ca.(*claude.Adapter).Config().Session.ScheduleRun {
+		t.Error("claude session for a schedule has no report switch")
+	}
 	if n := stateCalls - before; n != 0 {
 		t.Errorf("building the opencode adapter read the state %d times", n)
 	}

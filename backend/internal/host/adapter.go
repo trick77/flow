@@ -65,8 +65,9 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 		Session: claude.Session{ID: s.ID, Cwd: spec.AgentDir(), ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: paths.Claude,
 			SettingsPath: paths.Settings, Version: version, MCPCommand: exe, MCPToken: lookup(environ, claude.MCPTokenVar),
 			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role,
-			Composition: s.Composition, Agents: s.Agents, AttachmentsDir: attachmentsDir(logPath),
-			AdmitSocket: layout.FlowdSocket, HistoryDir: historyDir(s.ProjectDir)},
+			Composition: s.Composition, Agents: s.Agents, ScheduleRun: s.ScheduleRun,
+			AttachmentsDir: attachmentsDir(logPath), AdmitSocket: layout.FlowdSocket,
+			HistoryDir: historyDir(s.ProjectDir)},
 		State: state,
 		Log:   log,
 	}
@@ -104,7 +105,7 @@ func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func(
 		Reviewer:    s.ReviewRole,
 		// BinDir's symlink, not this host's resolved binary: serve outlives the host, and old releases are pruned.
 		MCPCommand: []string{layout.BinDir + "/flowd", "mcp"},
-		MCPEnv:     mcpEnv(s.ID, s.ProjectID, lookup(environ, claude.MCPTokenVar)),
+		MCPEnv:     mcpEnv(s.ID, s.ProjectID, lookup(environ, claude.MCPTokenVar), s.ScheduleRun),
 		// The host runs inside the sandbox beside opencode serve: both see the same files.
 		AttachmentsDir: attachmentsDir(logPath),
 		AdmitSocket:    layout.FlowdSocket,
@@ -139,9 +140,12 @@ func historyDir(projectDir string) string {
 // mcpEnv names the session and, when it has one, its project to the flow tool server (mcp.SessionIDVar,
 // mcp.ProjectIDVar), and hands it the session's MCP token when the host has one (claude.MCPTokenVar), with which it
 // proves its session to flowd. It is the OpenCode session's only (the Claude start spec builds its own), so it turns
-// on propose_plan (mcp.PlanVar).
-func mcpEnv(sessionID, projectID, token string) map[string]string {
+// on propose_plan (mcp.PlanVar), and report_run (mcp.ReportVar) for a session a schedule started.
+func mcpEnv(sessionID, projectID, token string, scheduleRun bool) map[string]string {
 	env := map[string]string{mcp.SessionIDVar: sessionID, mcp.PlanVar: "1"}
+	if scheduleRun {
+		env[mcp.ReportVar] = "1"
+	}
 	if projectID != "" {
 		env[mcp.ProjectIDVar] = projectID
 	}

@@ -1202,6 +1202,18 @@ func TestStartSpec_mcpEnv(t *testing.T) {
 	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != adapterkit.FlowNote {
 		t.Errorf("orchestrator: %+v, note %q", s.MCPServers, s.AppendSystemPrompt)
 	}
+	// A session a schedule started has the report switch; the lead switch wins over it.
+	s = claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, ScheduleRun: true}, adapterkit.AgentState{})
+	want.Env = map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_REPORT": "1"}
+	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != adapterkit.FlowNote {
+		t.Errorf("schedule run: %+v, note %q", s.MCPServers, s.AppendSystemPrompt)
+	}
+	s = claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, Role: claude.RoleOrchestrator,
+		ScheduleRun: true}, adapterkit.AgentState{})
+	want.Env = map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_LEAD": "1"}
+	if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) {
+		t.Errorf("orchestrator with a schedule run: %+v", s.MCPServers)
+	}
 }
 
 // The session's settings layer is the shared base plus empty attribution texts, unless the owner kept Claude's
