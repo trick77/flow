@@ -34,6 +34,34 @@ describe("route", () => {
     );
   });
 
+  it("reads the schedules page and a schedule's own page", () => {
+    expect(routeFromPath("/schedules")).toEqual({ view: "schedules" });
+    expect(pathForRoute({ view: "schedules" })).toBe("/schedules");
+    expect(routeFromPath("/schedules/sc1")).toEqual({
+      view: "schedules",
+      id: "sc1",
+    });
+    expect(routeFromPath("/schedules/sc1/")).toEqual({
+      view: "schedules",
+      id: "sc1",
+    });
+    expect(pathForRoute({ view: "schedules", id: "sc1" })).toBe(
+      "/schedules/sc1",
+    );
+    for (const id of ["a/b", "a b", "50%", "a?b#c"]) {
+      const path = pathForRoute({ view: "schedules", id });
+      expect(path.slice("/schedules/".length)).not.toMatch(/[/ ?#]/);
+      expect(routeFromPath(path)).toEqual({ view: "schedules", id });
+    }
+    expect(routeFromPath("/schedules/a/b")).toBeNull();
+    expect(routeFromPath("/schedules/%E0%A4%A")).toBeNull();
+    // The older query spelling names pages only.
+    expect(routeFromLocation("/schedules/sc1", "?session=s2")).toEqual({
+      view: "schedules",
+      id: "sc1",
+    });
+  });
+
   it("takes one trailing slash", () => {
     expect(routeFromPath("/settings/")).toEqual({ view: "settings" });
     expect(routeFromPath("/session/s1/")).toEqual({

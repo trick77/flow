@@ -27,6 +27,7 @@ import { shortId } from "./preview";
 import { AccountContext } from "./shell/AuthGate";
 import { installPush, workerMessage } from "./test/fakePush";
 import { fixtureLines, mk } from "./test/flowEvents";
+import { schedule } from "./test/schedules";
 import { clearSessionStreamCache } from "./timeline/useSessionStream";
 
 // The start question splits around the project name's span; match the whole line.
@@ -3486,6 +3487,150 @@ describe("App address", () => {
     await travel(-1);
     await screen.findByRole("heading", { level: 1, name: en.logs.title });
     expect(path()).toBe("/logs");
+  });
+
+  describe("schedules", () => {
+    const nightly = schedule({
+      id: "sc1",
+      name: "Nightly check",
+      projectIds: [project.id],
+    });
+    // serveSchedules answers the list, and every schedule's runs with none.
+    const serveSchedules = (sessions: SessionSummary[], list = [nightly]) =>
+      serve({
+        sessions,
+        projects: [project],
+        calls: [],
+        extra: (url) =>
+          url === "/api/schedules"
+            ? new Response(JSON.stringify({ items: list }))
+            : /^\/api\/schedules\/[^/]+\/runs/.test(url)
+              ? new Response(JSON.stringify({ items: [] }))
+              : undefined,
+      });
+    const entry = () =>
+      within(
+        screen.getByRole("navigation", { name: en.sidebar.listLabel }),
+      ).getByRole("button", { name: new RegExp(`^${en.sidebar.schedules}`) });
+    const listed = () =>
+      screen.findByRole("list", { name: en.schedules.title });
+    const own = () =>
+      screen.findByRole("region", { name: "Runs of Nightly check" });
+
+    it("names the list and a schedule's own page; Back and Forward follow", async () => {
+      window.history.replaceState(null, "", "/session/s2");
+      serveSchedules(three());
+      render(<App EventSource={FakeEventSource} />);
+      await screen.findByRole("heading", { level: 2, name: "Second one" });
+      expect(entry()).not.toHaveAttribute("aria-current");
+      fireEvent.click(entry());
+      await at("/schedules");
+      expect(entry()).toHaveAttribute("aria-current", "page");
+      fireEvent.click(
+        within(await listed()).getByRole("button", { name: /Daily at 06:12/ }),
+      );
+      await own();
+      await at("/schedules/sc1");
+      expect(entry()).toHaveAttribute("aria-current", "page");
+
+      await travel(-1);
+      await listed();
+      expect(path()).toBe("/schedules");
+      await travel(1);
+      await own();
+      expect(path()).toBe("/schedules/sc1");
+      // The page's own way back to the list is a step forward.
+      fireEvent.click(
+        within(screen.getByRole("main")).getByRole("button", {
+          name: en.schedules.back,
+        }),
+      );
+      await listed();
+      await at("/schedules");
+      await travel(-1);
+      await own();
+      await travel(-1);
+      await listed();
+      await travel(-1);
+      await screen.findByRole("heading", { level: 2, name: "Second one" });
+      expect(path()).toBe("/session/s2");
+      expect(entry()).not.toHaveAttribute("aria-current");
+    });
+
+    it.each([
+      ["/schedules", listed],
+      ["/schedules/sc1", own],
+    ])("opens %s on a reload", async (address, find) => {
+      window.history.replaceState(null, "", address);
+      serveSchedules(three());
+      const before = window.history.length;
+      render(<App EventSource={FakeEventSource} />);
+      await find();
+      await act(async () => {});
+      expect(path()).toBe(address);
+      expect(window.history.length).toBe(before);
+    });
+
+    it("counts on the sidebar entry what the schedules left to look at", async () => {
+      const mine = (id: string, title: string, unseen: boolean) =>
+        summary({ id, title, status: "done", unseen, scheduleId: "sc1" });
+      serveSchedules([
+        summary({}),
+        mine("r1", "Run one", true),
+        mine("r2", "Run two", false),
+        // Its schedule is deleted: not counted, not marked.
+        summary({
+          id: "r3",
+          title: "Orphan run",
+          status: "done",
+          unseen: true,
+          scheduleId: "gone",
+        }),
+      ]);
+      render(<App EventSource={FakeEventSource} />);
+      await waitFor(() => expect(entry()).toHaveTextContent("1"));
+      expect(entry()).toHaveAccessibleName(
+        `${en.sidebar.schedules} 1 schedule run to look at`,
+      );
+      const mark = (name: RegExp) =>
+        within(row(name)).queryByRole("img", {
+          name: en.sidebar.fromSchedule,
+        });
+      expect(mark(/Run one/)).toBeInTheDocument();
+      expect(mark(/Run two/)).toBeInTheDocument();
+      expect(mark(/Orphan run/)).toBeNull();
+      expect(mark(new RegExp(summary({}).title))).toBeNull();
+
+      // A run failed before it had a session: the schedule says so.
+      const app = FakeEventSource.forUrl("/api/events")[0];
+      act(() =>
+        app.emit("app", {
+          kind: "schedule.updated",
+          scheduleId: "sc1",
+          schedule: { ...nightly, unacknowledged: 2 },
+        }),
+      );
+      expect(entry()).toHaveTextContent("3");
+      expect(entry()).toHaveAccessibleName(
+        `${en.sidebar.schedules} 3 schedule runs to look at`,
+      );
+      // Another unseen session of it.
+      act(() =>
+        app.emit("app", {
+          kind: "session.updated",
+          sessionId: "r2",
+          session: mine("r2", "Run two", true),
+        }),
+      );
+      expect(entry()).toHaveTextContent("4");
+      // The schedule goes: its sessions stay, unmarked and uncounted.
+      act(() =>
+        app.emit("app", { kind: "schedule.removed", scheduleId: "sc1" }),
+      );
+      expect(entry()).toHaveAccessibleName(en.sidebar.schedules);
+      expect(entry().querySelector(".nav-count")).toBeNull();
+      expect(mark(/Run one/)).toBeNull();
+    });
   });
 
   it.each([

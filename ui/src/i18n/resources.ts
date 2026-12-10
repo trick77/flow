@@ -8,6 +8,7 @@ import { notify } from "./locales/en/notify";
 import { panel } from "./locales/en/panel";
 import { preview } from "./locales/en/preview";
 import { projects } from "./locales/en/projects";
+import { schedules } from "./locales/en/schedules";
 import { settings } from "./locales/en/settings";
 import { shell } from "./locales/en/shell";
 import { sidebar } from "./locales/en/sidebar";
@@ -30,6 +31,7 @@ export const resources = {
     panel,
     preview,
     projects,
+    schedules,
     settings,
     shell,
     sidebar,
@@ -50,6 +52,7 @@ export const namespaces = [
   "panel",
   "preview",
   "projects",
+  "schedules",
   "settings",
   "shell",
   "sidebar",

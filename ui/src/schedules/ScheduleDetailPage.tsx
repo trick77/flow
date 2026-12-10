@@ -1,0 +1,458 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { acknowledgeSchedule, errorCode, listScheduleRuns } from "../api";
+import {
+  ERROR_CODE_VALUES,
+  type AgentCatalog,
+  type AppEvent,
+  type ErrorCode,
+  type Project,
+  type Schedule,
+  type ScheduleRun,
+  type ScheduleRunTarget,
+  type SessionSummary,
+} from "../api/types.gen";
+import { formatNumber, formatUsd } from "../i18n/format";
+import { Page } from "../pages/Page";
+import { Icon } from "../shell/Icon";
+import { ProjectBadge } from "../shell/ProjectBadge";
+import { useFormatDuration } from "../timeline/time";
+import {
+  countStates,
+  Joined,
+  ProjectBadges,
+  RunPill,
+  TargetPill,
+  targetState,
+  Toggle,
+  useWhen,
+  type LiveSession,
+  type TargetState,
+} from "./parts";
+import { ScheduleDialog } from "./ScheduleDialog";
+import { DisabledNote, liveOf, WhenLine } from "./SchedulesPage";
+import { useScheduleActions } from "./useScheduleActions";
+import "./schedules.css";
+
+// ScheduleDetailPage is one schedule's own page: what it is, its switch,
+// Edit and Run now, and its runs, newest first. The runs are read when the
+// page opens and again with every schedule.updated of this schedule (the
+// app's list then holds another object for it). Opening it marks the failed
+// runs that left no session as seen.
+export function ScheduleDetailPage({
+  scheduleId,
+  schedules,
+  loaded,
+  error,
+  projects,
+  sessions,
+  catalog,
+  onApply,
+  onList,
+  onOpenSession,
+  onBack,
+}: {
+  scheduleId: string;
+  schedules: Schedule[];
+  loaded: boolean;
+  error: ErrorCode | null;
+  projects: Project[];
+  sessions: readonly SessionSummary[];
+  catalog?: AgentCatalog;
+  onApply: (e: AppEvent) => void;
+  // Back to the list of schedules.
+  onList: () => void;
+  onOpenSession: (sessionId: string) => void;
+  onBack?: () => void;
+}) {
+  const { t } = useTranslation("schedules");
+  const schedule = schedules.find((s) => s.id === scheduleId);
+  const up = (
+    <button type="button" className="sch-back" onClick={onList}>
+      <Icon name="back" />
+      {t("back")}
+    </button>
+  );
+  if (!schedule) {
+    return (
+      <Page title={t("title")} lead={t("lead")} above={up} onBack={onBack}>
+        {error ? (
+          <p className="page-error" role="alert">
+            {t("loadFailed")} {t(error, { ns: "errors" })}
+          </p>
+        ) : (
+          <p className="page-note">{t(loaded ? "notFound" : "loading")}</p>
+        )}
+      </Page>
+    );
+  }
+  return (
+    <Detail
+      schedule={schedule}
+      projects={projects}
+      sessions={sessions}
+      catalog={catalog}
+      onApply={onApply}
+      onOpenSession={onOpenSession}
+      onBack={onBack}
+      above={up}
+    />
+  );
+}
+
+function Detail({
+  schedule: s,
+  projects,
+  sessions,
+  catalog,
+  onApply,
+  onOpenSession,
+  onBack,
+  above,
+}: {
+  schedule: Schedule;
+  projects: Project[];
+  sessions: readonly SessionSummary[];
+  catalog?: AgentCatalog;
+  onApply: (e: AppEvent) => void;
+  onOpenSession: (sessionId: string) => void;
+  onBack?: () => void;
+  above: ReactNode;
+}) {
+  const { t } = useTranslation("schedules");
+  const actions = useScheduleActions(s, onApply);
+  const live = liveOf(sessions);
+  const [editing, setEditing] = useState(false);
+  const [runs, setRuns] = useState<ScheduleRun[] | null>(null);
+  const [runsError, setRunsError] = useState<ErrorCode | null>(null);
+
+  useEffect(() => {
+    // A reload keeps the runs shown until its answer; only the newest
+    // answer counts.
+    let current = true;
+    listScheduleRuns(s.id).then(
+      (list) => {
+        if (!current) return;
+        setRunsError(null);
+        setRuns(list.items);
+      },
+      (err: unknown) => {
+        if (current) setRunsError(errorCode(err));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [s]);
+
+  // Seen by being here; a failure leaves the number for the next visit.
+  const unacknowledged = s.unacknowledged > 0;
+  useEffect(() => {
+    if (unacknowledged) acknowledgeSchedule(s.id).catch(() => {});
+  }, [s.id, unacknowledged]);
+
+  return (
+    <Page
+      title={s.name}
+      above={above}
+      kicker={
+        <ProjectBadges
+          ids={s.projectIds}
+          projects={projects}
+          className="sch-proj"
+        />
+      }
+      lead={
+        <>
+          <WhenLine schedule={s} enabled={actions.enabled} catalog={catalog} />
+          <DisabledNote schedule={s} />
+        </>
+      }
+      onBack={onBack}
+      action={
+        <div className="sch-acts">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setEditing(true)}
+          >
+            {t("edit")}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={actions.busy}
+            onClick={actions.runNow}
+          >
+            {t("runNow")}
+          </button>
+          <Toggle
+            on={actions.enabled}
+            label={t("toggle", { name: s.name })}
+            disabled={actions.busy}
+            onChange={actions.setEnabled}
+          />
+        </div>
+      }
+    >
+      <section
+        className="sch-runs"
+        aria-label={t("runsLabel", { name: s.name })}
+      >
+        <div className="sch-runs-h">
+          <Joined
+            parts={[t("runs"), s.projectIds.length > 1 && t("runsPerProject")]}
+          />
+        </div>
+        {runsError && (
+          <p className="page-error" role="alert">
+            {t("runsFailed")} {t(runsError, { ns: "errors" })}
+          </p>
+        )}
+        {runs === null
+          ? !runsError && <p className="page-note">{t("runsLoading")}</p>
+          : runs.length === 0 && <p className="page-note">{t("runsEmpty")}</p>}
+        {runs?.map((run) => (
+          <RunGroup
+            key={run.id}
+            run={run}
+            projects={projects}
+            live={live}
+            onOpenSession={onOpenSession}
+          />
+        ))}
+      </section>
+      {editing && (
+        <ScheduleDialog
+          schedule={s}
+          projects={projects}
+          onSaved={(saved) => {
+            onApply({
+              kind: "schedule.updated",
+              schedule: saved,
+              scheduleId: saved.id,
+            });
+            setEditing(false);
+          }}
+          onClose={() => setEditing(false)}
+        />
+      )}
+    </Page>
+  );
+}
+
+// useTargetText is the line beside a target's pill: the agent's sentence,
+// else what its state means; for a failed one, why.
+function useTargetText() {
+  const { t } = useTranslation("schedules");
+  const failure = (code: string) => {
+    if ((ERROR_CODE_VALUES as readonly string[]).includes(code)) {
+      return t(code as ErrorCode, { ns: "errors" });
+    }
+    if (code === "timeout") return t("errorTimeout");
+    if (code === "" || code === "session_failed")
+      return t("errorSessionFailed");
+    return t("errorOther", { code });
+  };
+  return (tg: ScheduleRunTarget, state: TargetState) => {
+    if (state === "needs") return t("waitingForYou");
+    if (state === "failed") return failure(tg.error);
+    if (tg.summary !== "") return tg.summary;
+    if (state === "unreported") return t("unreported");
+    if (state === "running") return t("working");
+    if (state === "pending") return t("pending");
+    return "";
+  };
+}
+
+// runCost is what a run's sessions cost together; undefined when none of
+// them says.
+function runCost(targets: readonly ScheduleRunTarget[]): number | undefined {
+  const known = targets.flatMap((tg) => tg.costUsd ?? []);
+  return known.length > 0 ? known.reduce((a, b) => a + b, 0) : undefined;
+}
+
+// RunGroup is one run. Of one project: a single line. Of several: a line
+// with its totals, below it each project that did not end with nothing to
+// do, and those that did folded into one line.
+function RunGroup({
+  run,
+  projects,
+  live,
+  onOpenSession,
+}: {
+  run: ScheduleRun;
+  projects: readonly Project[];
+  live: LiveSession;
+  onOpenSession: (sessionId: string) => void;
+}) {
+  const { t } = useTranslation("schedules");
+  const when = useWhen();
+  const duration = useFormatDuration();
+  const textOf = useTargetText();
+  const none = t("noValue");
+  const usd = (v: number | undefined) =>
+    v === undefined ? none : formatUsd(v);
+  const at = (
+    <span className="at">
+      {when.past(run.slotAt)}
+      {run.manual && <span className="sch-manual">{t("manual")}</span>}
+    </span>
+  );
+  // Where a target's session is: open in the list, archived, or never made.
+  const where = (tg: ScheduleRunTarget, project: string) => {
+    const session = tg.sessionId ? live(tg.sessionId) : undefined;
+    if (session) {
+      return (
+        <button
+          type="button"
+          className="sch-open"
+          aria-label={t("openSessionOf", { project })}
+          onClick={() => onOpenSession(session.id)}
+        >
+          {t("openSession")}
+        </button>
+      );
+    }
+    return (
+      <span className="gone">
+        {t(
+          tg.sessionId || tg.sessionArchived ? "sessionArchived" : "noSession",
+        )}
+      </span>
+    );
+  };
+  const took = (tg: ScheduleRunTarget, state: TargetState) =>
+    tg.durationMs !== undefined
+      ? duration(tg.durationMs)
+      : state === "failed"
+        ? none
+        : t("stillRunning");
+  const nameOf = (tg: ScheduleRunTarget) =>
+    projects.find((p) => p.id === tg.projectId)?.name ?? tg.projectName;
+
+  if (run.targets.length === 1) {
+    const tg = run.targets[0];
+    const state = targetState(tg, live);
+    const text = textOf(tg, state);
+    return (
+      <div
+        className="sch-rungroup"
+        role="group"
+        aria-label={when.past(run.slotAt)}
+      >
+        <div className="sch-run">
+          {at}
+          <span className="pl">
+            <TargetPill state={state} />
+          </span>
+          <span
+            className={state === "nothing" ? "sum quiet" : "sum"}
+            title={text}
+          >
+            {text}
+          </span>
+          <span className="num">{took(tg, state)}</span>
+          <span className="num">{usd(tg.costUsd)}</span>
+          <span className="lnk">{where(tg, nameOf(tg))}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const n = countStates(run, live);
+  const total = run.targets.length;
+  const counts = [
+    n.changed > 0 && t("countChanged", { n: formatNumber(n.changed) }),
+    n.failed > 0 && t("countFailed", { n: formatNumber(n.failed) }),
+    n.unreported > 0 && t("countUnreported", { n: formatNumber(n.unreported) }),
+    n.running + n.needs > 0 &&
+      t("countRunning", { n: formatNumber(n.running + n.needs) }),
+    n.pending > 0 && t("countPending", { n: formatNumber(n.pending) }),
+    n.nothing > 0 &&
+      (n.nothing === total
+        ? t("allNothing")
+        : t("countNothing", { n: formatNumber(n.nothing) })),
+  ].filter(Boolean);
+  const sentence = t("runSentence", {
+    projects: t("projects", { count: total, n: formatNumber(total) }),
+    counts: counts.join(t("listSeparator")),
+  });
+  const quiet = run.targets.filter((tg) => tg.status === "nothing");
+  const loud = run.targets.filter((tg) => tg.status !== "nothing");
+  const quietNames = quiet.map(nameOf).join(t("listSeparator"));
+  const allQuiet = loud.length === 0;
+  return (
+    <div
+      className="sch-rungroup"
+      role="group"
+      aria-label={when.past(run.slotAt)}
+    >
+      <div className="sch-run slot">
+        {at}
+        <span className="pl">
+          <RunPill run={run} live={live} />
+        </span>
+        <span
+          className={allQuiet ? "sum quiet" : "sum"}
+          title={allQuiet ? quietNames : sentence}
+        >
+          {sentence}
+        </span>
+        <span className="num">
+          {run.finishedAt
+            ? duration(Date.parse(run.finishedAt) - Date.parse(run.startedAt))
+            : t("stillRunning")}
+        </span>
+        <span className="num">{usd(runCost(run.targets))}</span>
+        <span className="lnk">
+          {allQuiet && <span className="gone">{t("sessionArchived")}</span>}
+        </span>
+      </div>
+      {loud.map((tg) => {
+        const state = targetState(tg, live);
+        const text = textOf(tg, state);
+        const project = projects.find((p) => p.id === tg.projectId);
+        return (
+          <div className="sch-run sub" key={tg.id}>
+            <span className="at">
+              <ProjectBadge project={project} name={nameOf(tg)} />
+              <span className="nm">{nameOf(tg)}</span>
+            </span>
+            <span className="pl">
+              <TargetPill state={state} />
+            </span>
+            <span className="sum" title={text}>
+              {text}
+            </span>
+            <span className="num">{took(tg, state)}</span>
+            <span className="num">{usd(tg.costUsd)}</span>
+            <span className="lnk">{where(tg, nameOf(tg))}</span>
+          </div>
+        );
+      })}
+      {quiet.length > 0 && !allQuiet && (
+        <div className="sch-run sub quietrow">
+          <span className="at">
+            {t("projects", {
+              count: quiet.length,
+              n: formatNumber(quiet.length),
+            })}
+          </span>
+          <span className="pl">
+            <TargetPill state="nothing" />
+          </span>
+          <span className="sum quiet" title={quietNames}>
+            {quietNames}
+          </span>
+          <span className="num" />
+          <span className="num">{usd(runCost(quiet))}</span>
+          <span className="lnk">
+            <span className="gone">{t("sessionArchived")}</span>
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}

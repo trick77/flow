@@ -140,6 +140,13 @@ export const sidebar = {
   // The sidebar's last entry, opening the archived sessions' page (its
   // strings: projects namespace).
   archived: "Archived sessions",
+  // The entry above it, opening the schedules page, and what its number
+  // counts: unseen sessions a schedule started and failed runs without one.
+  schedules: "Schedules",
+  schedulesAttention_one: "{{n}} schedule run to look at",
+  schedulesAttention_other: "{{n}} schedule runs to look at",
+  // A session a schedule started (not "scheduled": its own timers).
+  fromSchedule: "Started by a schedule",
   // The rail's icons for the projects page and the server's log page; the
   // log's dot marks warnings and errors the owner has not seen yet.
   projects: "Projects",

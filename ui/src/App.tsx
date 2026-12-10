@@ -40,6 +40,7 @@ import {
 } from "./shell";
 import { SIDEBAR_ID } from "./shell/drawer";
 import { pathForRoute, routeFromLocation, routeFromPath } from "./shell/route";
+import { ScheduleDetailPage, SchedulesPage, useSchedules } from "./schedules";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
 import { ArchiveConfirm, forgetSends, type Echo } from "./shell/SessionView";
 import {
@@ -63,6 +64,8 @@ const SCRATCH_SLOT = "scratch-create";
 export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const { t } = useTranslation("shell");
   const titleOf = useSessionTitle();
+  // The schedules follow the stream useSessions holds.
+  const sched = useSchedules();
   const {
     sessions,
     projects,
@@ -85,7 +88,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     logAlertId,
     reload,
     reads,
-  } = useSessions(EventSource);
+  } = useSessions(EventSource, sched.follower);
   // First messages with images whose upload or send failed, by session:
   // the session's composer loads each into its box, whenever it shows.
   const [drafts, setDrafts] = useState<Readonly<Record<string, FailedDraft>>>(
@@ -128,6 +131,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // list again when one has been sent.
   const [flushedRev, setFlushedRev] = useState(0);
   const [view, setView] = useState<View>(initialRoute?.view ?? "session");
+  // The schedule whose own page the schedules view shows; null: the list.
+  const [scheduleId, setScheduleId] = useState<string | null>(
+    initialRoute?.view === "schedules" ? (initialRoute.id ?? null) : null,
+  );
   // How the archived page opens: from the search with its query and the
   // chosen session. n counts the searches' openings: each starts the page
   // anew; a plain one keeps a page already open as it is.
@@ -411,6 +418,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     cancelTarget.current();
     setView(v);
   }, []);
+  // The schedules: their list, or one schedule's own page (id).
+  const openSchedules = useCallback((id?: string) => {
+    cancelTarget.current();
+    setScheduleId(id ?? null);
+    setView("schedules");
+  }, []);
   // The one sandbox's state: a notice in the stack.
   useSandboxNotice(sandbox, () => navigate("settings"), view === "settings");
   // A launcher pick or a project's "+" (projectId) switches New session to
@@ -544,13 +557,14 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     [onSelect, mainOf],
   );
   const onTargetView = useCallback(
-    (v: Exclude<View, "session">) => {
+    (v: Exclude<View, "session">, schedule?: string) => {
       if (v === "new") startNew();
       else if (v === "archived") openArchived();
+      else if (v === "schedules") openSchedules(schedule);
       else setView(v);
       setDrawerOpen(false);
     },
-    [startNew, openArchived],
+    [startNew, openArchived, openSchedules],
   );
   // Back onto an address that names nothing shows what a reload of it
   // shows: the session view.
@@ -651,7 +665,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         ? addressId
           ? pathForRoute({ view: "session", id: addressId })
           : "/"
-        : pathForRoute({ view });
+        : view === "schedules"
+          ? pathForRoute({ view, id: scheduleId ?? undefined })
+          : pathForRoute({ view });
     const here = location.pathname + location.search;
     const shownBefore = lastWant.current;
     lastWant.current = want;
@@ -669,6 +685,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     else history.pushState(null, "", want);
   }, [
     view,
+    scheduleId,
     addressId,
     loaded,
     pending,
@@ -730,6 +747,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onOpenSettings={() => navigate("settings")}
             onOpenProjects={() => navigate("projects")}
             onOpenArchived={openArchived}
+            schedules={sched.schedules}
+            onOpenSchedules={openSchedules}
+            schedulesOpen={view === "schedules"}
             onOpenLogs={() => navigate("logs")}
             onOpenUsage={() => navigate("usage")}
             projectsOpen={view === "projects"}
@@ -813,6 +833,38 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 rev={removedRev + flushedRev}
                 onBack={back}
               />
+            </ViewBoundary>
+          )}
+          {view === "schedules" && (
+            <ViewBoundary resetKey={scheduleId ?? ""}>
+              {scheduleId === null ? (
+                <SchedulesPage
+                  schedules={sched.schedules}
+                  loaded={sched.loaded}
+                  error={sched.error}
+                  projects={projects}
+                  sessions={sessions}
+                  catalog={catalog}
+                  onApply={sched.apply}
+                  onOpen={openSchedules}
+                  onBack={back}
+                />
+              ) : (
+                <ScheduleDetailPage
+                  key={scheduleId}
+                  scheduleId={scheduleId}
+                  schedules={sched.schedules}
+                  loaded={sched.loaded}
+                  error={sched.error}
+                  projects={projects}
+                  sessions={sessions}
+                  catalog={catalog}
+                  onApply={sched.apply}
+                  onList={() => openSchedules()}
+                  onOpenSession={onSelect}
+                  onBack={back}
+                />
+              )}
             </ViewBoundary>
           )}
           {view === "logs" && (

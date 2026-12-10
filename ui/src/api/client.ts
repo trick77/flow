@@ -47,6 +47,14 @@ import {
   type QuestionAnswer,
   type ReplyDecision,
   type Sandbox,
+  type Schedule,
+  type ScheduleCreate,
+  type ScheduleList,
+  type ScheduleParse,
+  type SchedulePreview,
+  type ScheduleRun,
+  type ScheduleRunList,
+  type ScheduleUpdate,
   type SecretValue,
   type Session,
   type SessionCreate,
@@ -814,6 +822,63 @@ export function listLogs(q: LogQuery = {}): Promise<LogPage> {
   }
   const qs = params.toString();
   return request<LogPage>("GET", `/api/logs${qs ? `?${qs}` : ""}`);
+}
+
+export function listSchedules(): Promise<ScheduleList> {
+  return request<ScheduleList>("GET", "/api/schedules");
+}
+
+export function createSchedule(body: ScheduleCreate): Promise<Schedule> {
+  return request<Schedule>("POST", "/api/schedules", body);
+}
+
+// parseSchedule reads an interval and draws a slot, saving nothing: each
+// call may draw another one.
+export function parseSchedule(
+  body: ScheduleParse,
+  signal?: AbortSignal,
+): Promise<SchedulePreview> {
+  return request<SchedulePreview>("POST", "/api/schedules/parse", body, signal);
+}
+
+export function getSchedule(scheduleId: string): Promise<Schedule> {
+  return request<Schedule>("GET", `/api/schedules/${seg(scheduleId)}`);
+}
+
+// updateSchedule changes the fields sent; enabled pauses and resumes.
+export function updateSchedule(
+  scheduleId: string,
+  body: ScheduleUpdate,
+): Promise<Schedule> {
+  return request<Schedule>("PATCH", `/api/schedules/${seg(scheduleId)}`, body);
+}
+
+// deleteSchedule leaves the sessions it started alone.
+export function deleteSchedule(scheduleId: string): Promise<void> {
+  return request<void>("DELETE", `/api/schedules/${seg(scheduleId)}`);
+}
+
+// runSchedule starts a run now, in every project whose last run has ended;
+// schedule_busy when there is none.
+export function runSchedule(scheduleId: string): Promise<ScheduleRun> {
+  return request<ScheduleRun>("POST", `/api/schedules/${seg(scheduleId)}/run`);
+}
+
+// listScheduleRuns is a schedule's runs, newest first.
+export function listScheduleRuns(
+  scheduleId: string,
+  limit?: number,
+): Promise<ScheduleRunList> {
+  const qs = limit === undefined ? "" : `?limit=${limit}`;
+  return request<ScheduleRunList>(
+    "GET",
+    `/api/schedules/${seg(scheduleId)}/runs${qs}`,
+  );
+}
+
+// acknowledgeSchedule marks its failed targets without a session as seen.
+export function acknowledgeSchedule(scheduleId: string): Promise<void> {
+  return request<void>("POST", `/api/schedules/${seg(scheduleId)}/acknowledge`);
 }
 
 // SandboxAction is what the owner can do with the sandbox.

@@ -9,18 +9,23 @@ import "./pages.css";
 // Page is the frame of Projects and Settings: a header with the way back to
 // the session (when there is one) and the sandbox chip (when given), then
 // the title, its lead and the page's own content in a scroll area that fades
-// at its edges.
+// at its edges. A page under another one (a schedule's own) has the way up
+// above its title (above) and a line over it (kicker).
 export function Page({
   title,
   lead,
   action,
+  above,
+  kicker,
   onBack,
   sandbox,
   children,
 }: {
   title: string;
-  lead: string;
+  lead: ReactNode;
   action?: ReactNode;
+  above?: ReactNode;
+  kicker?: ReactNode;
   onBack?: () => void;
   // sandbox: the one sandbox's state, shown as the header chip.
   sandbox?: Sandbox;
@@ -50,8 +55,10 @@ export function Page({
       <div className="pg-body">
         <div className="page">
           <div className="page-in">
+            {above}
             <div className="page-top">
-              <div>
+              <div className="page-head">
+                {kicker}
                 <h1 className="page-title">{title}</h1>
                 <p className="page-lead">{lead}</p>
               </div>

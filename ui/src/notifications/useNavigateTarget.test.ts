@@ -127,6 +127,15 @@ describe("useNavigateTarget", () => {
     expect(result.current.pending).toBe(false);
   });
 
+  it("names the schedule of a schedule's own page, none for the list", () => {
+    const { onView } = mount();
+    pop("/schedules");
+    expect(onView).toHaveBeenLastCalledWith("schedules");
+    pop("/schedules/sc1");
+    expect(onView).toHaveBeenLastCalledWith("schedules", "sc1");
+    expect(onView).toHaveBeenCalledTimes(2);
+  });
+
   it("says when Back leads to an address naming nothing", () => {
     const { onSession, onNone, result, rerender } = mount();
     pop("/session/s9");

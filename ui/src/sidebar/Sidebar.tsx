@@ -15,12 +15,14 @@ import { useTranslation } from "react-i18next";
 import type {
   ErrorCode,
   Project,
+  Schedule,
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
 import { CourseLine } from "../course/CourseLine";
 import { formatNumber } from "../i18n/format";
 import { Roll } from "../Roll";
+import { knownSchedule, scheduleAttention } from "../schedules/parts";
 import { AgentPill } from "../shell/AgentPill";
 import { shortBranch } from "../shell/branch";
 import { ProjectBadge } from "../shell/ProjectBadge";
@@ -401,6 +403,7 @@ function SessionRow({
   onSelect,
   inProject = false,
   onShelf = false,
+  fromSchedule = false,
   handlers,
   actsOpen = false,
   onOpenActs,
@@ -417,6 +420,8 @@ function SessionRow({
   onSelect: (id: string) => void;
   inProject?: boolean;
   onShelf?: boolean;
+  // A schedule the app knows started the session: its own mark.
+  fromSchedule?: boolean;
   handlers?: RowActionHandlers;
   actsOpen?: boolean;
   onOpenActs?: (id: string, open: boolean) => void;
@@ -496,6 +501,16 @@ function SessionRow({
   );
   const meta = (
     <>
+      {fromSchedule && (
+        <span
+          className="s-sched"
+          role="img"
+          aria-label={t("fromSchedule")}
+          title={t("fromSchedule")}
+        >
+          <Icon name="repeat" />
+        </span>
+      )}
       {scheduled && (
         <span
           className="s-sched"
@@ -1039,6 +1054,7 @@ const childrenKey = (id: string) => CHILDREN + id;
 const isChildrenKey = (key: string) => key.startsWith(CHILDREN);
 
 const noSessions: readonly SessionSummary[] = [];
+const noSchedules: readonly Schedule[] = [];
 
 // A radio group's unchecked radios (tabindex -1) are reached by arrow keys,
 // not Tab: they are not the drawer's first or last stop.
@@ -1074,6 +1090,9 @@ export function Sidebar({
   onOpenSettings,
   onOpenProjects,
   onOpenArchived,
+  schedules = noSchedules,
+  onOpenSchedules,
+  schedulesOpen = false,
   onOpenLogs,
   onOpenUsage,
   projectsOpen = false,
@@ -1108,6 +1127,12 @@ export function Sidebar({
   // The archived sessions' page: the list's last entry (not in the rail).
   // From the search: the query as the page's filter, at the chosen session.
   onOpenArchived?: (target?: { query: string; id?: string }) => void;
+  // The schedules page: the entry above Archived (not in the rail), with
+  // the number of schedule runs to look at; schedulesOpen marks it as the
+  // view shown. schedules: the ones known, whose sessions carry their mark.
+  schedules?: readonly Schedule[];
+  onOpenSchedules?: () => void;
+  schedulesOpen?: boolean;
   // The usage page: an item in the account menu (an icon in the rail);
   // usageOpen marks it as the view shown.
   onOpenUsage?: () => void;
@@ -1292,6 +1317,13 @@ export function Sidebar({
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
+  const openSchedules = onOpenSchedules
+    ? () => {
+        onOpenSchedules();
+        if (narrow) onCloseDrawer?.();
+      }
+    : undefined;
+  const attention = scheduleAttention(schedules, sessions);
   const openLogs = onOpenLogs
     ? () => {
         onOpenLogs();
@@ -1462,6 +1494,7 @@ export function Sidebar({
             onToggle={onToggle}
             inProject={inProject}
             onShelf={onShelf}
+            fromSchedule={knownSchedule(schedules, s) !== undefined}
             project={projectOf.get(s.projectId)}
             selected={s.id === selectedId}
             onSelect={select}
@@ -1840,10 +1873,32 @@ export function Sidebar({
             )}
             {!loaded && <p className="sb-empty">{t("loading")}</p>}
             {loaded && sectionList()}
+            {openSchedules && (
+              <button
+                type="button"
+                className="nav-row foot"
+                aria-current={schedulesOpen ? "page" : undefined}
+                onClick={openSchedules}
+              >
+                <Icon name="clock" />
+                <span>{t("schedules")}</span>{" "}
+                {attention > 0 && (
+                  <span className="nav-count">
+                    <span aria-hidden="true">{formatNumber(attention)}</span>
+                    <span className="sr">
+                      {t("schedulesAttention", {
+                        count: attention,
+                        n: formatNumber(attention),
+                      })}
+                    </span>
+                  </span>
+                )}
+              </button>
+            )}
             {openArchived && (
               <button
                 type="button"
-                className="nav-row arch"
+                className="nav-row foot"
                 onClick={() => openArchived()}
               >
                 <Icon name="archive" />
