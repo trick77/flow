@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
 )
 
 // What the schedules need of sessions (internal/schedules): a session started with nobody at the keyboard, and what
@@ -71,8 +72,12 @@ type RunState struct {
 	// pending (false too when not looked at since Flow started). Either starts another turn by itself.
 	BackgroundTasks int
 	Scheduled       bool
-	Archived        bool
-	LastActivityAt  time.Time
+	// Children is how many sessions it started that are neither archived nor finished (as MaxChildren counts them):
+	// each tells it when it is, in a turn of its own. Reports is how many finished ones it has not had that turn
+	// for yet (pendingReports). Either starts another turn by itself, too.
+	Children, Reports int
+	Archived          bool
+	LastActivityAt    time.Time
 }
 
 // RunState reads a session for a schedule's worker; ErrNotFound for none.
@@ -81,10 +86,38 @@ func (s *Service) RunState(ctx context.Context, id string) (RunState, error) {
 	if err != nil {
 		return RunState{}, err
 	}
-	return RunState{Status: se.Status, StatusAt: se.StatusAt, Waiting: waitsForOwner(se.Status),
+	st := RunState{Status: se.Status, StatusAt: se.StatusAt, Waiting: waitsForOwner(se.Status),
 		TurnOpen: se.TurnStartedAt != nil, BackgroundTasks: se.BackgroundTasks,
 		Scheduled: se.ArchivedAt == nil && s.isScheduled(id), Archived: se.ArchivedAt != nil,
-		LastActivityAt: se.LastActivityAt}, nil
+		LastActivityAt: se.LastActivityAt}
+	if st.Archived {
+		return st, nil // its run is over whatever it started
+	}
+	children, err := s.Store.Children(ctx, id)
+	if err != nil {
+		return RunState{}, err
+	}
+	st.Children, st.Reports = unfinished(children), pendingReports(se, children)
+	return st, nil
+}
+
+// pendingReports counts the finished sessions among those parent started whose report has not started a turn of
+// parent yet: not sent (status_seq above reported_seq, as RunReports reads what is due), or sent after parent's
+// status last changed. A report starts a turn, which moves the parent's status past the child's; until the follower
+// has mirrored that turn's start the rows say sent, and the parent looks as done as before. A review session reports
+// nothing, and a status written without an event (a turn a sandbox stop cut off) is not reported by itself.
+func pendingReports(parent Session, children []Session) int {
+	n := 0
+	for _, c := range children {
+		finished := c.Status == string(event.SessionStatusDone) || c.Status == string(event.SessionStatusFailed)
+		if c.ReviewRole != "" || !finished || c.StatusSeq == 0 {
+			continue
+		}
+		if c.StatusSeq > c.ReportedSeq || c.StatusAt.After(parent.StatusAt) {
+			n++
+		}
+	}
+	return n
 }
 
 // MarkAllSeen marks the session seen up to the end of its log as mirrored now: nothing of it is news to the owner.

@@ -1699,8 +1699,13 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
   `SessionEnded` first), which also carries the turn's error code. The other is the reconcile of every pass, from the
   session's row as mirrored: it covers what the note never tells (a turn cut off by a sandbox stop, a `done` older
   than 2 minutes, everything that ended while Flow was down). Both use one rule for "over": `failed` at once; `done`
-  only with no turn open, no background task and no timer of the agent's own pending (either starts another turn, in
-  which the agent may still report); an archived session whatever its status; a session whose row is gone is
+  only with no turn open, no background task, no timer of the agent's own pending, no unfinished session of those it
+  started (`create_session`; counted as the limit on started sessions counts them) and no report of a finished one
+  still to come (each starts another turn, in which the agent may still report: a session that starts others ends
+  its turn to wait for them, and ended there its `nothing` would archive it from under them). A report is still to
+  come while it is not sent, and while it was sent after the session's status last changed: its turn moves that
+  status, and until the follower has mirrored the turn's start the rows show the session as done as before. An
+  archived session is over whatever its status; a session whose row is gone is
   `failed` (`session_gone`). The reconcile also wants the `done` 5 s old: the host writes `done` between two queued
   messages too. That is deliberately above the 3 s the session note waits for the same reason, so the note comes
   first and the reconcile is only the net. `approval`, `question` and `plan` are not over: the target stays
