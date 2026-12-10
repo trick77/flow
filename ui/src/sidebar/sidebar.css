@@ -203,6 +203,14 @@
   background: var(--color-raised);
   color: var(--color-ink-bright);
 }
+/* A section without rows: its heading folds nothing and does not answer the
+   pointer. It stays a focus stop (aria-disabled, not disabled). */
+.sb-section-h .fold-btn[aria-disabled="true"],
+.sb-section-h .fold-btn[aria-disabled="true"]:hover {
+  background: none;
+  color: var(--color-muted-2);
+  cursor: default;
+}
 .sidebar svg.chev {
   display: block;
   width: 14px;

@@ -718,17 +718,22 @@ function Chevron({ open }: { open: boolean }) {
 }
 
 // FoldHeading is a section's heading as its fold button: chevron, label,
-// count.
+// count. Disabled, it folds nothing: a section without rows. aria-disabled,
+// not disabled: a heading that holds the focus when its last row leaves keeps
+// it (a disabled button drops it to the body, out of the drawer's key
+// handling).
 function FoldHeading({
   label,
   count,
   open,
   onToggle,
+  disabled = false,
 }: {
   label: string;
   count: number;
   open: boolean;
   onToggle: () => void;
+  disabled?: boolean;
 }) {
   return (
     <h2 className="sb-section-h is-fold">
@@ -736,7 +741,8 @@ function FoldHeading({
         type="button"
         className="fold-btn"
         aria-expanded={open}
-        onClick={onToggle}
+        aria-disabled={disabled || undefined}
+        onClick={disabled ? undefined : onToggle}
       >
         <Chevron open={open} />
         <span>{label}</span>
@@ -1650,8 +1656,11 @@ export function Sidebar({
         {pinnedSection(layout.pinned)}
         {SECTION_ORDER.map((id) => {
           const key = `section:${id}`;
-          const open = !folds.isFolded(key);
           const list = layout.sections[id];
+          // Without rows the section shows folded and its heading folds
+          // nothing; the owner's own fold is kept for when rows are back.
+          const empty = list.length === 0;
+          const open = !empty && !folds.isFolded(key);
           return foldable(
             key,
             "",
@@ -1661,16 +1670,9 @@ export function Sidebar({
               count={list.length}
               open={open}
               onToggle={() => folds.toggle(key)}
+              disabled={empty}
             />,
-            <Roll open={open}>
-              {() =>
-                list.length === 0 ? (
-                  <p className="sb-empty">{t("empty")}</p>
-                ) : (
-                  rows(key, list)
-                )
-              }
-            </Roll>,
+            <Roll open={open}>{() => rows(key, list)}</Roll>,
           );
         })}
         {settledSection(layout.settled)}
