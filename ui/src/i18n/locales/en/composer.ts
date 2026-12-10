@@ -57,6 +57,27 @@ export const composer = {
   attachTotalTooLarge: "Images of one message may total 20 MB at most.",
   // The session's first message and its images are still being sent.
   firstSending: "Sending the first message…",
+  // "/idea …" typed into the box: kept for the project, not sent. In the
+  // box's bar while typing, on the send button, under the box once kept.
+  ideaFor: "Idea for {{project}}",
+  ideaForNone: "Idea for this project",
+  ideaStays: "stays in Flow, the agent never sees it",
+  ideaSave: "Save idea",
+  ideaSaved: "Idea saved for {{project}}",
+  ideaSavedNone: "Idea saved",
+  // A notice's title, over the idea's text: it could not be kept, and the
+  // box it was typed into is gone.
+  ideaNotSaved: "This idea was not saved",
+  // The project's ideas under the new session's box.
+  ideasOf: "Ideas for {{project}}",
+  ideasHint: "click one to put it into the box",
+  ideasDone: "Done",
+  ideaUse: "Put into the box",
+  ideaDone: "Mark as done",
+  ideaReopen: "Open again",
+  ideaEdit: "Edit",
+  ideaEditLabel: "Idea",
+  ideaDelete: "Delete",
   // The context window's ring, last of the bar's left group after the "+" and
   // the cost icon.
   contextLabel: "Context window",

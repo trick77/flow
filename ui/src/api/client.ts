@@ -18,6 +18,9 @@ import {
   type GitHubInstallations,
   type GitHubRepoList,
   type Harness,
+  type Idea,
+  type IdeaCreate,
+  type IdeaUpdate,
   type InterruptRequest,
   type LogPage,
   type MessageAccepted,
@@ -632,6 +635,26 @@ export function createApiToken(
 // deleteApiToken revokes a token: a request with it is refused from then on.
 export function deleteApiToken(id: string): Promise<void> {
   return request<void>("DELETE", `/api/tokens/${seg(id)}`);
+}
+
+// listIdeas is every idea kept for a project, open and done, newest first.
+export function listIdeas(projectId: string): Promise<Idea[]> {
+  return request<Idea[]>("GET", `/api/projects/${seg(projectId)}/ideas`);
+}
+
+// createIdea keeps a thought for a project; no agent sees it.
+export function createIdea(projectId: string, text: string): Promise<Idea> {
+  const body: IdeaCreate = { text };
+  return request<Idea>("POST", `/api/projects/${seg(projectId)}/ideas`, body);
+}
+
+// updateIdea sets the fields sent: the text, or done (false opens it again).
+export function updateIdea(ideaId: string, update: IdeaUpdate): Promise<Idea> {
+  return request<Idea>("PATCH", `/api/ideas/${seg(ideaId)}`, update);
+}
+
+export function deleteIdea(ideaId: string): Promise<void> {
+  return request<void>("DELETE", `/api/ideas/${seg(ideaId)}`);
 }
 
 // startGitHubDeviceFlow asks GitHub for a device code: the owner enters the

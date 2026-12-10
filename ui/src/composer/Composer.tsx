@@ -9,12 +9,19 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { errorCode, interruptTurn, replyQuestion, sendMessage } from "../api";
+import {
+  createIdea,
+  errorCode,
+  interruptTurn,
+  replyQuestion,
+  sendMessage,
+} from "../api";
 import type {
   AgentCatalog,
   Attachment,
   Effort,
   ErrorCode,
+  Idea,
   PermissionMode,
   Provider,
   SessionRole,
@@ -24,7 +31,7 @@ import type {
   MessageOrigin,
   TurnOrigin,
 } from "../contract/events.gen";
-import { clear, show, useOwnedSlots } from "../notify";
+import { clear, notify, show, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
 import type { BackgroundTask, Compaction } from "../timeline/fold";
 import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
@@ -36,6 +43,8 @@ import { ComposerActions } from "./ComposerActions";
 import { ContextButton } from "./ContextButton";
 import { QueueBar, type Queued } from "./QueueBar";
 import { capabilitiesOf, toggledMode } from "./catalog";
+import { ideaText, isIdeaDraft } from "./idea";
+import { IdeaSaved, IdeaTag } from "./IdeaNote";
 import { modeKeys } from "./modes";
 import {
   SessionPickers,
@@ -64,12 +73,16 @@ export type SendOutcome =
 // A "!" typed first switches to bash mode, as in the Claude Code CLI: the
 // text runs as a shell command in the sandbox instead of going to the agent;
 // Esc or Backspace on an empty box leaves it, and so does a sent command.
+// A text that begins with "/idea" (idea.ts) is kept as an idea of the
+// session's project instead: nothing goes to the agent, whatever the turn
+// does, and the images in the box stay for the next message.
 // Images dropped, pasted or picked go with the next message (not with a
 // shell command or an answer): uploaded on send, then referenced by it.
 // initialDraft is the first message of a session just started with images
 // that the app could not send: it shows in the box, its error in a notice.
 export function Composer({
   sessionId,
+  project,
   running,
   background = false,
   provider,
@@ -105,6 +118,9 @@ export function Composer({
   firstPending = false,
 }: {
   sessionId: string;
+  // The session's project: where an idea typed here is kept. Without it an
+  // idea draft is not taken (and never sent as a message).
+  project?: { id: string; name?: string };
   running: boolean;
   // No turn runs, a background task still does: stop ends it. A message
   // sent meanwhile is sent, not queued.
@@ -278,8 +294,12 @@ export function Composer({
     setBashOn(on);
   };
 
+  // The idea kept last, told under the box until the text changes.
+  const [savedIdea, setSavedIdea] = useState<Idea | null>(null);
+
   const edit = (value: string) => {
     renewDraft();
+    if (value !== "") setSavedIdea(null);
     // A "!" typed or pasted first into an empty box switches to bash mode
     // and is not kept.
     if (!bash && !questionId && text === "" && value.startsWith("!")) {
@@ -342,9 +362,46 @@ export function Composer({
     attach.items.length === 0 &&
     capabilitiesOf(catalog, provider)?.steer === true;
 
+  // An idea draft is kept, never sent: not as a message, an answer or with
+  // images. Not in bash mode, where the text is a command.
+  const idea = !bash && isIdeaDraft(text);
+  const keepIdea = () => {
+    const kept = ideaText(text);
+    if (kept === null || !project || busy) return;
+    clear(sendSlot);
+    setSavedIdea(null);
+    setSending(true);
+    createIdea(project.id, kept)
+      .then((saved) => {
+        if (!alive.current) return;
+        edit("");
+        setSavedIdea(saved);
+      })
+      .catch((err: unknown) => {
+        if (alive.current) {
+          fail(sendSlot, errorCode(err));
+          return;
+        }
+        // The box that held the text is gone (another session shows): the
+        // notice carries the idea, so it is not lost with it.
+        notify({
+          title: t("ideaNotSaved"),
+          body: kept,
+          icon: "alert",
+          error: true,
+        });
+      })
+      .finally(() => setSending(false));
+  };
+
   const send = (toQueue = false) => {
+    if (idea) {
+      keepIdea();
+      return;
+    }
     const body = text.trim();
     if (body === "" || busy || attach.busy || stranded) return;
+    setSavedIdea(null);
     onSending?.();
     clear(sendSlot);
     setSending(true);
@@ -521,17 +578,16 @@ export function Composer({
       : running
         ? t(steers ? "steer" : "queue")
         : t("send");
-  const cantSend = busy || attach.busy || stranded || text.trim() === "";
+  const cantSend = idea
+    ? busy || !project || ideaText(text) === null
+    : busy || attach.busy || stranded || text.trim() === "";
+  const boxClass = bash ? "composer bash" : idea ? "composer idea" : "composer";
   return (
     <div className="dock-in" ref={dockRef}>
       {!bash && (
         <QueueBar sessionId={sessionId} queue={queue} toolSince={toolSince} />
       )}
-      <form
-        className={bash ? "composer bash" : "composer"}
-        onSubmit={onSubmit}
-        {...drop.dropHandlers}
-      >
+      <form className={boxClass} onSubmit={onSubmit} {...drop.dropHandlers}>
         {bash && (
           <span className="bash-chip" aria-hidden="true">
             !
@@ -593,6 +649,7 @@ export function Composer({
               compacted={compactedNow}
             />
           </div>
+          {idea && <IdeaTag project={project?.name} />}
           <span className="grow" />
           <BackgroundChip
             sessionId={sessionId}
@@ -615,7 +672,7 @@ export function Composer({
               <span>{t("stopLabel")}</span>
             </button>
           )}
-          {steers && (
+          {steers && !idea && (
             <button
               className="comp-actions comp-later"
               type="button"
@@ -630,8 +687,8 @@ export function Composer({
           <button
             className={bash ? "send run" : "send"}
             type="submit"
-            aria-label={sendName}
-            title={steers ? sendName : undefined}
+            aria-label={idea ? t("ideaSave") : sendName}
+            title={idea ? t("ideaSave") : steers ? sendName : undefined}
             disabled={cantSend}
           >
             <Icon name={bash ? "run" : "arrowUp"} />
@@ -660,7 +717,10 @@ export function Composer({
           {t("firstSending")}
         </p>
       )}
-      {stranded && <p className="comp-error">{t("attachStranded")}</p>}
+      {savedIdea && !firstPending && (
+        <IdeaSaved project={project?.name} createdAt={savedIdea.createdAt} />
+      )}
+      {stranded && !idea && <p className="comp-error">{t("attachStranded")}</p>}
     </div>
   );
 }

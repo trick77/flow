@@ -669,6 +669,222 @@ button.picker[aria-disabled="true"]:hover .prov-cc {
   background: color-mix(in srgb, var(--color-bash) 85%, white);
 }
 
+/* An idea draft ("/idea …"): the highlight colour on the frame and the send
+   button, and a line in the bar saying where the text goes. */
+.composer.idea {
+  border-color: var(--color-sun-line);
+}
+.composer.idea:has(textarea:focus-visible) {
+  box-shadow:
+    0 0 0 3px var(--color-sun-tint),
+    0 14px 24px rgba(0, 0, 0, 0.22);
+}
+.composer.idea .send:not(.stop):not(:disabled) {
+  background: var(--color-sun);
+  color: var(--color-sel);
+}
+.composer.idea .send:not(.stop):not(:disabled):hover {
+  background: color-mix(in srgb, var(--color-sun) 85%, white);
+}
+.idea-tag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 4px;
+  color: var(--color-sun);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  white-space: nowrap;
+}
+.idea-tag > span {
+  flex: 0 0 auto;
+}
+.idea-tag > .idea-tag-rest {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.comp-note.idea-saved {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  color: var(--color-sun);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The project's ideas under the new session's box: one line each, the day
+   it was kept first; its actions show on hover or focus, always on touch. */
+.ideas {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 776px;
+  padding: 8px 0 24px;
+}
+.ideas-h {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 0 8px 6px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 400;
+}
+.ideas-n {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--color-active);
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ideas-hint {
+  margin-left: auto;
+  color: var(--color-faint);
+}
+.idea-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.idea-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 40px;
+  padding: 7px 8px;
+  border-top: 1px solid var(--color-border-faint);
+  border-radius: 8px;
+}
+.idea-list > .idea-row:first-child {
+  border-top-color: transparent;
+}
+.idea-row:hover,
+.idea-row:focus-within {
+  background: var(--color-card);
+}
+.idea-when {
+  flex: 0 0 76px;
+  padding-top: 2px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1.375rem;
+  font-variant-numeric: tabular-nums;
+}
+.idea-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 2px;
+  color: var(--color-ink-soft);
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.idea-row.done .idea-text {
+  color: var(--color-faint);
+  text-decoration: line-through;
+}
+.idea-acts {
+  display: flex;
+  gap: 2px;
+  flex: 0 0 auto;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.idea-row:hover .idea-acts,
+.idea-row:focus-within .idea-acts {
+  opacity: 1;
+}
+.idea-acts .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+.idea-acts .icon-btn svg.i {
+  width: 15px;
+  height: 15px;
+}
+/* Two classes: the page's :focus-visible ring loads later and would add a
+   second frame around the field's own. */
+.idea-row .idea-edit {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 26px;
+  max-height: 220px;
+  padding: 1px 6px;
+  resize: none;
+  field-sizing: content;
+  line-height: 1.375rem;
+  border: 1px solid var(--color-accent-strong);
+  border-radius: 6px;
+  background: var(--color-raised);
+  color: var(--color-ink-bright);
+  font: inherit;
+  font-size: 0.9375rem;
+  outline: none;
+}
+.idea-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.idea-fold:hover {
+  color: var(--color-muted);
+}
+.idea-fold svg.i {
+  width: 12px;
+  height: 12px;
+}
+@media (hover: none) {
+  .idea-acts {
+    opacity: 1;
+  }
+  .ideas-hint {
+    display: none;
+  }
+}
+@media (max-width: 520px) {
+  /* The day and the actions on one line, the text below at full width. */
+  .idea-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 8px;
+  }
+  .idea-when {
+    padding-top: 0;
+  }
+  .idea-text,
+  .idea-edit {
+    grid-area: 2 / 1 / auto / -1;
+    padding-top: 0;
+  }
+  .idea-acts {
+    grid-area: 1 / 2;
+  }
+  .idea-tag-rest,
+  .idea-tag > [aria-hidden] {
+    display: none;
+  }
+}
+
 /* A new session before its first message: the question and the composer as
    one group in the upper middle of the page. */
 .new-start {
