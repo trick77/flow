@@ -68,7 +68,9 @@ const replay = (list: Schedule[], c: Change) =>
 // /api/events (it has no replay), changed by its schedule.updated and
 // schedule.removed frames in between. Changes that arrive while a load is
 // under way are applied again on top of its answer; only the newest of
-// overlapping loads counts. The stream is useSessions's: follower hears it.
+// overlapping loads counts. A failed load's error stands until a load
+// succeeds (reload: the pages' Retry) or the stream brings a schedule's
+// change. The stream is useSessions's: follower hears it.
 export function useSchedules(): SchedulesState {
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -108,6 +110,9 @@ export function useSchedules(): SchedulesState {
     }
     during.current?.push(c);
     setSchedules((prev) => replay(prev, c));
+    // The stream brings schedules again: a load that failed before is no
+    // reason to hide them. Only a reload makes the list whole (Retry).
+    if (!c.answer) setError(null);
   }, []);
   const apply = useCallback(
     (e: AppEvent) => change({ e, answer: true }),

@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
+  ErrorCode,
   Project,
   Schedule,
   ScheduleRun,
@@ -21,6 +22,26 @@ const ENSP = String.fromCharCode(0x2002);
 export function useSeparator(): string {
   const { t } = useTranslation("schedules");
   return `${ENSP}${t("separator")}${ENSP}`;
+}
+
+// LoadFailed says that the list of schedules could not be loaded, and why,
+// with a button that loads it again.
+export function LoadFailed({
+  error,
+  onRetry,
+}: {
+  error: ErrorCode;
+  onRetry: () => void;
+}) {
+  const { t } = useTranslation("schedules");
+  return (
+    <p className="page-error" role="alert">
+      {t("loadFailed")} {t(error, { ns: "errors" })}{" "}
+      <button type="button" className="btn sm" onClick={onRetry}>
+        {t("retry")}
+      </button>
+    </p>
+  );
 }
 
 // Joined puts the separator between the parts that are there.
