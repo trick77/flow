@@ -846,6 +846,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                   sessions={sessions}
                   catalog={catalog}
                   onApply={sched.apply}
+                  onRetry={() => void sched.reload()}
                   onOpen={openSchedules}
                   onBack={back}
                 />
@@ -860,6 +861,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                   sessions={sessions}
                   catalog={catalog}
                   onApply={sched.apply}
+                  onRetry={() => void sched.reload()}
                   onList={() => openSchedules()}
                   onOpenSession={onSelect}
                   onBack={back}

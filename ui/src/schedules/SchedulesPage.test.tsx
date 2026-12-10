@@ -7,7 +7,12 @@ import {
   within,
 } from "@testing-library/react";
 
-import type { AppEvent, Schedule, SessionSummary } from "../api/types.gen";
+import type {
+  AppEvent,
+  ErrorCode,
+  Schedule,
+  SessionSummary,
+} from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
 import { formatDateTime } from "../i18n/format";
 import { resources } from "../i18n/resources";
@@ -40,16 +45,19 @@ function renderPage(
   over: {
     sessions?: SessionSummary[];
     loaded?: boolean;
+    error?: ErrorCode;
   } = {},
 ) {
   const onApply = vi.fn<(e: AppEvent) => void>();
   const onOpen = vi.fn();
+  const onRetry = vi.fn();
   render(
     <>
       <SchedulesPage
         schedules={schedules}
         loaded={over.loaded ?? true}
-        error={null}
+        error={over.error ?? null}
+        onRetry={onRetry}
         projects={projects}
         sessions={over.sessions ?? []}
         catalog={catalog}
@@ -59,7 +67,7 @@ function renderPage(
       <Notifications />
     </>,
   );
-  return { onApply, onOpen };
+  return { onApply, onOpen, onRetry };
 }
 
 const row = (name: string) =>
@@ -71,6 +79,15 @@ describe("SchedulesPage", () => {
     vi.unstubAllGlobals();
     act(() => resetNotices());
     act(() => resetCatalog());
+  });
+
+  it("offers to load a list again that could not be loaded", () => {
+    const { onRetry } = renderPage([], { error: "sandbox_unavailable" });
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(en.loadFailed);
+    expect(alert).toHaveTextContent(resources.en.errors.sandbox_unavailable);
+    fireEvent.click(within(alert).getByRole("button", { name: en.retry }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("shows a row per schedule: projects, name, slot, next run, model and mode", () => {

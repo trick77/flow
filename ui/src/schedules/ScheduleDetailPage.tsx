@@ -21,6 +21,7 @@ import { useFormatDuration } from "../timeline/time";
 import {
   countStates,
   Joined,
+  LoadFailed,
   ProjectBadges,
   RunPill,
   TargetPill,
@@ -49,6 +50,7 @@ export function ScheduleDetailPage({
   sessions,
   catalog,
   onApply,
+  onRetry,
   onList,
   onOpenSession,
   onBack,
@@ -57,6 +59,8 @@ export function ScheduleDetailPage({
   schedules: Schedule[];
   loaded: boolean;
   error: ErrorCode | null;
+  // Loads the list again, after a load that failed.
+  onRetry: () => void;
   projects: Project[];
   sessions: readonly SessionSummary[];
   catalog?: AgentCatalog;
@@ -78,9 +82,7 @@ export function ScheduleDetailPage({
     return (
       <Page title={t("title")} lead={t("lead")} above={up} onBack={onBack}>
         {error ? (
-          <p className="page-error" role="alert">
-            {t("loadFailed")} {t(error, { ns: "errors" })}
-          </p>
+          <LoadFailed error={error} onRetry={onRetry} />
         ) : (
           <p className="page-note">{t(loaded ? "notFound" : "loading")}</p>
         )}

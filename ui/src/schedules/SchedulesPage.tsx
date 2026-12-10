@@ -16,6 +16,7 @@ import { Icon } from "../shell/Icon";
 import { useMenu } from "../shell/useMenu";
 import {
   Joined,
+  LoadFailed,
   ProjectBadges,
   RunPill,
   Toggle,
@@ -93,12 +94,15 @@ export function SchedulesPage({
   sessions,
   catalog,
   onApply,
+  onRetry,
   onOpen,
   onBack,
 }: {
   schedules: Schedule[];
   loaded: boolean;
   error: ErrorCode | null;
+  // Loads the list again, after a load that failed.
+  onRetry: () => void;
   projects: Project[];
   // The live sessions: a run's session waiting for the owner shows at once.
   sessions: readonly SessionSummary[];
@@ -125,9 +129,7 @@ export function SchedulesPage({
   return (
     <Page title={t("title")} lead={t("lead")} onBack={onBack} action={add}>
       {error ? (
-        <p className="page-error" role="alert">
-          {t("loadFailed")} {t(error, { ns: "errors" })}
-        </p>
+        <LoadFailed error={error} onRetry={onRetry} />
       ) : !loaded ? (
         <p className="page-note">{t("loading")}</p>
       ) : schedules.length === 0 ? (

@@ -9,6 +9,7 @@ import {
 
 import type {
   AppEvent,
+  ErrorCode,
   Schedule,
   ScheduleRun,
   SessionSummary,
@@ -46,8 +47,10 @@ function page(
     onApply: (e: AppEvent) => void;
     onList: () => void;
     onOpenSession: (id: string) => void;
+    onRetry: () => void;
   },
   loaded = true,
+  error: ErrorCode | null = null,
 ) {
   return (
     <>
@@ -55,7 +58,7 @@ function page(
         scheduleId="sc1"
         schedules={schedules}
         loaded={loaded}
-        error={null}
+        error={error}
         projects={projects}
         sessions={sessions}
         catalog={catalog}
@@ -70,13 +73,15 @@ function renderPage(
   schedules: Schedule[],
   sessions: SessionSummary[] = [],
   loaded = true,
+  error: ErrorCode | null = null,
 ) {
   const handlers = {
     onApply: vi.fn<(e: AppEvent) => void>(),
     onList: vi.fn(),
     onOpenSession: vi.fn(),
+    onRetry: vi.fn(),
   };
-  const view = render(page(schedules, sessions, handlers, loaded));
+  const view = render(page(schedules, sessions, handlers, loaded, error));
   return {
     ...handlers,
     rerender: (next: Schedule[], nextSessions = sessions) =>
@@ -403,6 +408,16 @@ describe("ScheduleDetailPage", () => {
     expect(screen.getByText(en.notFound)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: en.back }));
     expect(onList).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers to load a list again that could not be loaded", () => {
+    routeFetch({});
+    const { onRetry } = renderPage([], [], true, "sandbox_unavailable");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(en.loadFailed);
+    expect(screen.queryByText(en.notFound)).toBeNull();
+    fireEvent.click(within(alert).getByRole("button", { name: en.retry }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("waits for the list before saying so", () => {

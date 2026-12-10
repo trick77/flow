@@ -193,4 +193,24 @@ describe("useSchedules", () => {
     expect(result.current.error).toBeNull();
     expect(result.current.schedules).toEqual([a]);
   });
+
+  it("drops a failed load's error once the stream brings a schedule", async () => {
+    const a = schedule({ id: "a" });
+    routeFetch({
+      [LIST]: json(503, { code: "sandbox_unavailable" }),
+      "GET /api/sessions": json(200, { items: [] }),
+      "GET /api/projects": json(200, { items: [] }),
+    });
+    const { result } = renderBoth();
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.error).toBe("sandbox_unavailable");
+    // Another kind of frame says nothing of the schedules.
+    act(() =>
+      stream().emit("app", { kind: "session.removed", sessionId: "x" }),
+    );
+    expect(result.current.error).toBe("sandbox_unavailable");
+    act(() => stream().emit("app", updated(a)));
+    expect(result.current.error).toBeNull();
+    expect(result.current.schedules).toEqual([a]);
+  });
 });
