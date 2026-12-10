@@ -37,6 +37,36 @@ DIR="$(dirname "$0")"
 # Bridge, subnet, range and gateway as host-setup.sh and Flow read them (BACKEND_SANDBOX_*).
 # shellcheck source=deploy/host-lib.sh
 . "$DIR/host-lib.sh"
+
+# Build from the upstream's state, not from the last pull: pull first (fast-forward only), and when that moved HEAD
+# run the new script from the start (sh reads a script while running it, the rest of this one may have changed).
+# The pull runs as the checkout's owner: their git credentials and config, files stay theirs, and root in a foreign
+# checkout trips git's safe.directory. PULL=0 builds what is checked out; a copy that is no checkout is built as is.
+if [ "${PULL:-1}" = 1 ] && [ -z "${SANDBOX_IMAGE_PULLED:-}" ]; then
+	repo="$(cd "$DIR/.." && pwd)"
+	if [ -e "$repo/.git" ]; then
+		owner="$(stat -c %U "$repo")"
+		as_owner() {
+			if [ "$owner" = "$(id -un)" ]; then
+				"$@"
+			else
+				runuser -u "$owner" -- env HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@"
+			fi
+		}
+		before="$(as_owner git -C "$repo" rev-parse HEAD </dev/null)" || die "git rev-parse failed in $repo"
+		log "pulling $repo as $owner"
+		as_owner git -C "$repo" pull --ff-only </dev/null ||
+			die "git pull failed in $repo: fix the checkout, or PULL=0 to build what is checked out"
+		after="$(as_owner git -C "$repo" rev-parse HEAD </dev/null)" || die "git rev-parse failed in $repo"
+		if [ "$before" != "$after" ]; then
+			log "updated to $(printf '%.12s' "$after"): starting the new script"
+			SANDBOX_IMAGE_PULLED=1 exec sh "$0" "$@"
+		fi
+	else
+		log "$repo is no git checkout: building what is there"
+	fi
+fi
+
 for f in versions.sh provision.sh check.sh; do
 	[ -f "$DIR/image/$f" ] || die "$DIR/image/$f missing"
 done
