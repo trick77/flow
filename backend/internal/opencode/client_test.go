@@ -396,7 +396,7 @@ func TestPrompt(t *testing.T) {
 		_, _ = io.WriteString(w, `{"data":{"id":"msg_9","sessionID":"ses_1","type":"user",`+
 			`"payload":{"text":"hi"},"delivery":"steer"}}`)
 	})
-	id, err := c.Prompt(t.Context(), "ses_1", "msg_9", "hi", nil)
+	id, err := c.Prompt(t.Context(), "ses_1", "msg_9", "hi", nil, DeliverySteer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,74 @@ func TestPrompt(t *testing.T) {
 	if got.User != "opencode" || got.Password != "s3cret" {
 		t.Errorf("auth %q/%q", got.User, got.Password)
 	}
+	wantBody(t, got.Body, `{"id":"msg_9","text":"hi","delivery":"steer"}`)
+}
+
+// A queued prompt names its delivery too; none leaves it to the server.
+func TestPrompt_delivery(t *testing.T) {
+	t.Parallel()
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		_, _ = io.WriteString(w, `{"data":{"id":"msg_9"}}`)
+	})
+	if _, err := c.Prompt(t.Context(), "ses_1", "msg_9", "hi", nil, DeliveryQueue); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, got.Body, `{"id":"msg_9","text":"hi","delivery":"queue"}`)
+	if _, err := c.Prompt(t.Context(), "ses_1", "msg_9", "hi", nil, ""); err != nil {
+		t.Fatal(err)
+	}
 	wantBody(t, got.Body, `{"id":"msg_9","text":"hi"}`)
+}
+
+// A steered message goes as steer, marked so a later life can tell it from an ordinary post.
+func TestSteer(t *testing.T) {
+	t.Parallel()
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		_, _ = io.WriteString(w, `{"data":{"id":"msg_9"}}`)
+	})
+	id, err := c.Steer(t.Context(), "ses_1", "msg_9", "also")
+	if err != nil || id != "msg_9" {
+		t.Fatalf("id %q, %v", id, err)
+	}
+	if got.Method != http.MethodPost || got.URI != "/api/session/ses_1/prompt" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	wantBody(t, got.Body, `{"id":"msg_9","text":"also","delivery":"steer","metadata":{"flow":"steer"}}`)
+}
+
+// The inbox list as opencode serve 2.5.1 answers it: each pending item's id, type, delivery and payload.
+func TestInbox(t *testing.T) {
+	t.Parallel()
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		_, _ = io.WriteString(w, `{"data":[`+
+			`{"id":"msg_a","sessionID":"ses_1","time":{"created":1796218990989},"type":"user",`+
+			`"payload":{"text":"also","metadata":{"flow":"steer"}},"delivery":"steer"},`+
+			`{"id":"msg_b","sessionID":"ses_1","time":{"created":1796218990990},"type":"user",`+
+			`"payload":{"text":"plain"},"delivery":"steer"},`+
+			`{"id":"msg_c","sessionID":"ses_1","time":{"created":1796218990991},"type":"synthetic",`+
+			`"payload":{"text":"done","metadata":{"source":"shell"}},"delivery":"steer"},`+
+			`{"id":"msg_d","sessionID":"ses_1","time":{"created":1796218990992},"type":"user",`+
+			`"payload":{"text":"later"},"delivery":"queue"}]}`)
+	})
+	items, err := c.Inbox(t.Context(), "ses_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodGet || got.URI != "/api/session/ses_1/inbox" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	want := []InboxItem{{ID: "msg_a", Type: "user", Delivery: DeliverySteer, Steered: true},
+		{ID: "msg_b", Type: "user", Delivery: DeliverySteer}, {ID: "msg_c", Type: "synthetic", Delivery: DeliverySteer},
+		{ID: "msg_d", Type: "user", Delivery: DeliveryQueue}}
+	if !slices.Equal(items, want) {
+		t.Errorf("items %+v, want %+v", items, want)
+	}
 }
 
 // Files go as uri and name only: the server refuses any other key on a file.
@@ -421,11 +488,11 @@ func TestPrompt_withFiles(t *testing.T) {
 		_, _ = io.WriteString(w, `{"data":{"id":"msg_9"}}`)
 	})
 	files := []PromptFile{{URI: "file:///srv/a/att1", Name: "shot.png"}, {URI: "file:///srv/a/att2"}}
-	if _, err := c.Prompt(t.Context(), "ses_1", "msg_9", "look", files); err != nil {
+	if _, err := c.Prompt(t.Context(), "ses_1", "msg_9", "look", files, DeliverySteer); err != nil {
 		t.Fatal(err)
 	}
 	wantBody(t, got.Body, `{"id":"msg_9","text":"look","files":[{"uri":"file:///srv/a/att1","name":"shot.png"},`+
-		`{"uri":"file:///srv/a/att2"}]}`)
+		`{"uri":"file:///srv/a/att2"}],"delivery":"steer"}`)
 }
 
 func TestPrompt_withoutMessageID(t *testing.T) {
@@ -435,10 +502,10 @@ func TestPrompt_withoutMessageID(t *testing.T) {
 		got = record(t, r)
 		_, _ = io.WriteString(w, `{"data":{"id":"msg_9"}}`)
 	})
-	if _, err := c.Prompt(t.Context(), "ses_1", "", "hi", nil); err != nil {
+	if _, err := c.Prompt(t.Context(), "ses_1", "", "hi", nil, DeliverySteer); err != nil {
 		t.Fatal(err)
 	}
-	wantBody(t, got.Body, `{"text":"hi"}`)
+	wantBody(t, got.Body, `{"text":"hi","delivery":"steer"}`)
 }
 
 // The id ends up in a path, where a slash would make it a different resource.
@@ -1027,7 +1094,7 @@ func TestAPIError(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	_, err := c.Prompt(ctx, "ses_1", "", "hi", nil)
+	_, err := c.Prompt(ctx, "ses_1", "", "hi", nil, DeliverySteer)
 	var e *APIError
 	if !errors.As(err, &e) || e.Status != http.StatusNotFound || e.Tag != "SessionNotFoundError" ||
 		e.Message != "no such session" {

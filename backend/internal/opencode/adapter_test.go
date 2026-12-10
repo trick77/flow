@@ -3,6 +3,7 @@ package opencode_test
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -109,10 +110,13 @@ func (s *fakeStream) close() {
 	}
 }
 
-// promptPost is one prompt request the fake accepted: the id it was posted under, its text and its files.
+// promptPost is one prompt request the fake accepted: the id it was posted under, its text and its files, the
+// delivery it named and whether it was marked steered.
 type promptPost struct {
 	id, text string
 	files    []opencode.PromptFile
+	delivery string
+	steered  bool
 }
 
 // instructionPost is one instruction entry the fake took: its key and the value it carries.
@@ -148,6 +152,13 @@ type fakeServe struct {
 	bodies  []createBody
 	prompts []promptPost
 	seen    map[string]bool
+	// pending are the inbox items the server holds undelivered, in the order they came: every accepted prompt, and
+	// what a test puts there itself. A delivered frame the fake pushes takes an item out and into delivered; a DELETE
+	// of a pending one pushes its cancelled frame, of a delivered one nothing. inboxStatus refuses the inbox list.
+	pending     []map[string]any
+	delivered   map[string]bool
+	inboxStatus int
+	inboxCalls  int
 	// order is the requests as they arrived ("interrupt", "prompt", "cancel", "permissions", "agent", "model"),
 	// for the tests that assert their order.
 	order []string
@@ -406,7 +417,7 @@ func newFake(t *testing.T) *fakeServe {
 	gate := make(chan struct{})
 	close(gate)
 	f := &fakeServe{t: t, sid: "ses_" + sid, streams: map[*fakeStream]struct{}{}, gate: gate, active: true,
-		seen: map[string]bool{}, frames: readFixture(t), mcpC: make(chan struct{}, 64)}
+		seen: map[string]bool{}, delivered: map[string]bool{}, frames: readFixture(t), mcpC: make(chan struct{}, 64)}
 	f.srv = httptest.NewServer(f)
 	t.Cleanup(f.srv.Close)
 	return f
@@ -581,6 +592,8 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.message(w, r)
 	case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/inbox/"):
 		f.cancel(w, r)
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/inbox"):
+		f.inboxList(w)
 	default:
 		http.NotFound(w, r)
 	}
@@ -931,9 +944,11 @@ func (f *fakeServe) events(w http.ResponseWriter, r *http.Request) {
 
 func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ID    string                `json:"id"`
-		Text  string                `json:"text"`
-		Files []opencode.PromptFile `json:"files"`
+		ID       string                `json:"id"`
+		Text     string                `json:"text"`
+		Files    []opencode.PromptFile `json:"files"`
+		Delivery string                `json:"delivery"`
+		Metadata map[string]any        `json:"metadata"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	f.mu.Lock()
@@ -946,13 +961,24 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.seen[body.ID] {
-		// The same message again is the same message: answered, not run a second time.
+		// The same message again is the same message: answered, not run a second time. Measured (2.5.1): one the
+		// server delivered already still resumes the session, an execution without a model call.
+		again := f.delivered[body.ID]
 		f.mu.Unlock()
 		_, _ = io.WriteString(w, `{"data":{"id":"`+body.ID+`"}}`)
+		if again {
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+			f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+		}
 		return
 	}
 	n := len(f.prompts)
-	f.prompts = append(f.prompts, promptPost{id: body.ID, text: body.Text, files: body.Files})
+	delivery := cmp.Or(body.Delivery, "steer")
+	f.prompts = append(f.prompts, promptPost{id: body.ID, text: body.Text, files: body.Files, delivery: body.Delivery,
+		steered: body.Metadata["flow"] == "steer"})
 	if f.connected == 0 {
 		f.promptBeforeConnected = true
 	}
@@ -964,6 +990,12 @@ func (f *fakeServe) prompt(w http.ResponseWriter, r *http.Request) {
 	onPrompt := f.onPrompt
 	if status == 0 {
 		f.seen[body.ID] = true
+		payload := map[string]any{"text": body.Text}
+		if body.Metadata != nil {
+			payload["metadata"] = body.Metadata
+		}
+		f.pending = append(f.pending, map[string]any{"id": body.ID, "sessionID": f.sid, "type": "user",
+			"delivery": delivery, "payload": payload, "time": map[string]any{"created": 1796218990989}})
 	}
 	f.mu.Unlock()
 	fl, _ := w.(http.Flusher)
@@ -1172,11 +1204,68 @@ func (f *fakeServe) cancel(w http.ResponseWriter, r *http.Request) {
 	if status == 0 {
 		status = http.StatusNoContent
 	}
+	held := false
 	if status/100 == 2 {
 		f.cancels = append(f.cancels, id)
+		// Measured (2.5.1): a pending item goes with session.inbox.cancelled, a delivered one without a frame.
+		if i := slices.IndexFunc(f.pending, func(m map[string]any) bool { return m["id"] == id }); i >= 0 {
+			f.pending = slices.Delete(f.pending, i, i+1)
+			held = true
+		}
 	}
 	f.mu.Unlock()
+	if held {
+		f.push(jsonFrame("session.inbox.cancelled", map[string]any{"sessionID": f.sid, "inboxID": id}))
+	}
 	w.WriteHeader(status)
+}
+
+// inboxList answers the inbox list: the pending items, in order.
+func (f *fakeServe) inboxList(w http.ResponseWriter) {
+	f.mu.Lock()
+	f.order = append(f.order, "inbox")
+	f.inboxCalls++
+	status := f.inboxStatus
+	list := slices.Clone(f.pending)
+	f.mu.Unlock()
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"_tag":"InternalError","message":"no"}`)
+		return
+	}
+	if list == nil {
+		list = []map[string]any{}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": list})
+}
+
+// pendingIDs are the ids of the inbox items the fake holds undelivered.
+func (f *fakeServe) pendingIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, m := range f.pending {
+		out = append(out, m["id"].(string))
+	}
+	return out
+}
+
+// deliver marks a pending item delivered as its frame goes out; called by push.
+func (f *fakeServe) deliver(raw string) {
+	var fr struct {
+		Type string `json:"type"`
+		Data struct {
+			SessionID string `json:"sessionID"`
+			InboxID   string `json:"inboxID"`
+		} `json:"data"`
+	}
+	if json.Unmarshal([]byte(raw), &fr) != nil || fr.Type != "session.inbox.delivered" || fr.Data.SessionID != f.sid {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pending = slices.DeleteFunc(f.pending, func(m map[string]any) bool { return m["id"] == fr.Data.InboxID })
+	f.delivered[fr.Data.InboxID] = true
 }
 
 func (f *fakeServe) interrupt(w http.ResponseWriter, r *http.Request) {
@@ -1293,6 +1382,7 @@ func (f *fakeServe) sendFixture(assistantID, inboxID, from, stop string) {
 
 // push sends one frame to every open stream.
 func (f *fakeServe) push(raw string) {
+	f.deliver(raw)
 	f.mu.Lock()
 	streams := make([]*fakeStream, 0, len(f.streams))
 	for s := range f.streams {
@@ -1930,6 +2020,13 @@ func TestTextTurn(t *testing.T) {
 	}
 	if ids := r.f.promptIDs(); len(ids) != 1 || ids[0] != "msg_m1" {
 		t.Errorf("prompt ids %v, want msg_m1", ids)
+	}
+	// Steer, named: a queued prompt would go behind the steer items already pending (the owner's shell results).
+	r.f.mu.Lock()
+	p := r.f.prompts[0]
+	r.f.mu.Unlock()
+	if p.delivery != "steer" || p.steered {
+		t.Errorf("delivery %q, steered %v: want steer, unmarked", p.delivery, p.steered)
 	}
 }
 
