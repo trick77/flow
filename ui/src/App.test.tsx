@@ -1031,7 +1031,7 @@ describe("App", () => {
         .slice(0, 16)
         .forEach((line) => es.emit("flow", line));
     });
-    await batchWindow();
+    // No wait between here and the end: no timer of the hold can fire.
     expect(stop()).toBeNull();
     expect(screen.getByRole("log")).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("log")).toBeEmptyDOMElement();

@@ -77,7 +77,7 @@ function feed(es: FakeEventSource, ...events: TypedEvent[]) {
 }
 
 // feedBroken hands a (re)opened stream its events with no end of the
-// read-back: held back until the stream opens again.
+// read-back: held back until a read-back ends.
 function feedBroken(es: FakeEventSource, ...events: TypedEvent[]) {
   act(() => {
     es.open();
@@ -141,9 +141,9 @@ describe("ChildRequests", () => {
       }) as TypedEvent;
     const own = () =>
       screen.queryByRole("group", { name: "Update loom waits for you" });
-    // This child's stream breaks twice short of its log's end. The reopen
-    // applies what the first try left held: folded, the request open, and
-    // still no card. The other child's card on screen says a render came.
+    // This child's stream breaks twice short of its log's end: what each
+    // try read stays held, an open request among it, and no card shows. The
+    // other child's card on screen says a render came.
     feedBroken(streams()[0], turn, approval);
     feed(streams("probe")[0], turn, request("probe 1", 2));
     await screen.findByText("probe 1");

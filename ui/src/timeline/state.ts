@@ -70,10 +70,10 @@ export function restoreStream(
   state: StreamState,
   sinceSeq?: number,
 ): StreamState {
-  const next: StreamState = {
-    ...reduceStream(state, { type: "open" }),
-    restored: true,
-  };
+  const next: StreamState = { ...reduceStream(state, { type: "open" }) };
+  // A state that never held the whole log (its view went away mid
+  // read-back) is a head start, not a transcript to show.
+  if (state.caughtUp || state.restored) next.restored = true;
   delete next.caughtUp;
   delete next.reading;
   if (
