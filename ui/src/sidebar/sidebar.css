@@ -638,7 +638,8 @@ button.sb-prow:hover {
   padding: 8px 0 10px;
   border-top: 1px solid var(--color-border-side);
 }
-/* The rail's avatar opens Settings: a ring while Settings shows. */
+/* The rail's avatar: the dot for an outdated sandbox at its corner, as on the
+   full avatar. */
 .rail-foot .avatar {
   position: relative;
 }
@@ -649,6 +650,7 @@ button.sb-prow:hover {
   box-sizing: content-box;
   border: 2px solid var(--color-panel);
 }
+/* It opens Settings: a ring while Settings shows. */
 .rail-foot .avatar[aria-current="page"] {
   box-shadow:
     0 0 0 2px var(--color-panel),
