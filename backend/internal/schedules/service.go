@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/trick77/toolkit/cron"
 
@@ -268,13 +269,30 @@ func next(sch Schedule, now time.Time) *time.Time {
 	return nil
 }
 
-// derivedName is a schedule's name from its prompt: the first line, cut.
+// derivedName is a schedule's name from its prompt: the first line with anything to read, cut. The owner typed no
+// name, so none is refused: what a name must not hold (apitypes.Clean: a tab, a control or an invisible character,
+// all fine in a prompt) is taken out, white space as one space. The name is the title of the sessions, where an
+// unclean one would fail every create. "" for a prompt with nothing to read.
 func derivedName(prompt string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
-	if r := []rune(strings.TrimSpace(line)); len(r) > MaxNameLength {
-		return strings.TrimSpace(string(r[:MaxNameLength]))
+	for line := range strings.Lines(prompt) {
+		line = strings.Map(func(r rune) rune {
+			switch {
+			case unicode.IsSpace(r):
+				return ' '
+			case !apitypes.Clean(string(r)):
+				return -1
+			}
+			return r
+		}, line)
+		name := strings.Join(strings.Fields(line), " ")
+		if r := []rune(name); len(r) > MaxNameLength {
+			name = strings.TrimSpace(string(r[:MaxNameLength]))
+		}
+		if name != "" {
+			return name
+		}
 	}
-	return strings.TrimSpace(line)
+	return ""
 }
 
 // check validates what the owner set on a schedule, the interval aside, and writes back what is stored in its
