@@ -83,8 +83,9 @@
 .nav-row.arch:hover {
   color: var(--color-ink);
 }
-/* The gold dot marks warnings and errors not seen yet: on the account menu's
-   Log item, the avatar and the rail's Log icon. */
+/* The gold dot marks what wants the owner: warnings and errors not seen yet
+   (the account menu's Log item, the rail's Log icon) and an outdated sandbox
+   (the Settings item, the rail's avatar); either also dots the avatar. */
 .log-dot {
   display: inline-block;
   flex: 0 0 auto;
@@ -638,6 +639,16 @@ button.sb-prow:hover {
   border-top: 1px solid var(--color-border-side);
 }
 /* The rail's avatar opens Settings: a ring while Settings shows. */
+.rail-foot .avatar {
+  position: relative;
+}
+.rail-foot .avatar .log-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  box-sizing: content-box;
+  border: 2px solid var(--color-panel);
+}
 .rail-foot .avatar[aria-current="page"] {
   box-shadow:
     0 0 0 2px var(--color-panel),

@@ -26,6 +26,9 @@ export const shell = {
   usage: "Usage",
   log: "Log",
   logUnseen: "Unseen warnings",
+  // The same dot on the Settings item (and the avatars): the sandbox needs a
+  // rebuild (Sandbox.outdated).
+  settingsAlert: "Sandbox outdated",
   // The header's menu button on narrow screens.
   openSidebar: "Open sidebar",
   // The sandbox chip (Projects and Settings headers) and the sandbox
