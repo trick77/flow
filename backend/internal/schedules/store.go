@@ -1,5 +1,5 @@
-// Package schedules holds the schedules: sessions the server starts unattended, one per project at each slot, and
-// their runs.
+// Package schedules holds the schedules: sessions the server starts unattended, one per project at each slot, their
+// runs, and the reading of the owner's interval text into a cron (interpret.go).
 package schedules
 
 import (
