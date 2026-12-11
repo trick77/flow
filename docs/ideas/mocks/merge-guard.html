@@ -72,6 +72,12 @@ body.today .legend, body.today #marks { display: none; }
 .callout b { color: var(--ink-dim); font-weight: 560; }
 .main { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 body.today .course, body.today .card, body.plain .course { display: none !important; }
+/* today's recap line under the header (Recap.tsx), unchanged */
+.recap-bar { flex: 0 0 auto; padding: 0 16px; border-bottom: 1px solid #2a2a28; }
+.recap-btn { display: flex; align-items: center; gap: 10px; max-width: 760px; margin: 0 auto; width: 100%; height: 36px; color: var(--trace); font-size: .8125rem; }
+.recap-btn svg { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.recap-btn .lbl { flex: 0 0 auto; color: #8f8b82; }
+.recap-btn .txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-dim); }
 .top { flex: 0 0 auto; height: 44px; display: flex; align-items: center; gap: 9px; padding: 0 20px; border-bottom: 1px solid var(--border); font-size: .9375rem; color: var(--muted); white-space: nowrap; min-width: 0; }
 .top .ttl { color: var(--ink-bright); overflow: hidden; text-overflow: ellipsis; }
 .top .sep { color: var(--faint); }
@@ -174,13 +180,14 @@ body.today .course, body.today .card, body.plain .course { display: none !import
   <span class="seg big" id="mode"><button data-m="today" aria-pressed="false">Today</button><button data-m="new" aria-pressed="true">New</button></span>
   <span class="seg" id="scen"></span>
   <span class="seg" id="marks"><button aria-pressed="true">Mark what is new</button></span>
-  <div class="legend"><span><b>1</b>A stamp per step, from what Flow saw, bound to a commit</span><span><b>2</b>A commit after a stamp makes it stale</span><span><b>3</b>Flow refuses the merge while a stamp is missing</span><span><b>4</b>Your override: once, for this commit</span><span><b>5</b>A step Flow cannot see is never stamped done</span></div>
+  <div class="legend"><span><b>1</b>A stamp per step, from what Flow saw, bound to a commit</span><span><b>2</b>A commit after a stamp makes it stale</span><span><b>3</b>Flow refuses the merge while a stamp is missing</span><span><b>4</b>Your override: once, for this commit</span><span><b>5</b>A step Flow cannot see is never stamped done</span><span><b>6</b>The recap (unchanged, above the strip) is told refusals and overrides</span></div>
   <div class="mocknote" id="mocknote"></div>
 </div>
 <div class="app">
 <aside class="sidebar" id="side"></aside>
 <main class="main">
   <header class="top" id="top"></header>
+  <div class="recap-bar"><button class="recap-btn"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="lbl">Recap</span><span class="txt" id="recap"></span><span>▾</span></button></div>
   <div class="course" id="course"></div>
   <div class="scroll" id="scroll"><div class="tl" id="tl"></div></div>
   <div class="dock"><div class="composer" id="composer">Message the orchestrator…</div></div>
@@ -224,7 +231,7 @@ const stamped = (e, state, label, t) => [e[0], e[1], e[2], t || e[3], "", "", st
 const S = [
   { name: "Ready to merge", head: "f02a9b1", steps: [plan, check, units, review, fixes, gate, st("Merge", "done", "#812 15:48", { fact: "gh pr merge exited 0, PR #812 merged", source: "tool call + GitHub", time: "15:48" })],
     tl: [T.rev, T.revEnd, T.c1, T.c2, stamped(T.push, "done", "Gate · f02a9b1"), stamped(T.merge, "done", "Merge · #812")], end: ["ok", "Merged as #812. Release waits for your word."] },
-  { name: "Review missing", bad: 1, head: "e93b7d0",
+  { name: "Review missing", bad: 1, head: "e93b7d0", recap: "Built the phase display in four units and pushed e93b7d0; Flow refused the merge because no code review ran after the last unit.",
     steps: [plan, check, units, st("Code review", "missing", "no review after e93b7d0", { fact: "No code-reviewer session ended after the last unit", source: "started sessions", commit: "e93b7d0" }), st("Fixes", "pending", ""), st("Gate", "done", "passed on e93b7d0", { ...gate.d, commit: "e93b7d0", time: "14:55" }), st("Merge", "refused", "refused 14:57", { fact: "gh pr merge refused by Flow", source: "PreToolUse hook" })],
     tl: [["commit", "Commit", "e93b7d0 unit 4", "14:51"], stamped(T.push, "done", "Gate · e93b7d0", "14:55"), ["pr", "Shell", "gh pr merge 812 --rebase", "14:57", "bad", "refused by Flow"]],
     card: { missing: ["Code review: no review session ended after e93b7d0"], have: ["Gate passed on e93b7d0"], head: "e93b7d0" } },
@@ -236,7 +243,7 @@ const S = [
     steps: [plan, check, units, st("Code review", "missing", "no review after e93b7d0", { fact: "No code-reviewer session ended after the last unit", source: "started sessions", commit: "e93b7d0" }), st("Fixes", "pending", ""), gate, st("Merge", "refused", "refused 15:47", { fact: "git push origin top:master refused by Flow", source: "PreToolUse hook" })],
     tl: [T.c2, stamped(T.push, "done", "Gate · f02a9b1"), ["shell", "Shell", "git push origin phase-display:master", "15:47", "bad", "refused by Flow"]],
     card: { missing: ["Code review: no review session ended after e93b7d0"], have: ["Gate passed on f02a9b1"], head: "f02a9b1", what: "Push to master" } },
-  { name: "Overridden", head: "f02a9b1",
+  { name: "Overridden", head: "f02a9b1", recap: "Built the phase display in four units; merged as #812 with your override, without a code review.",
     steps: [plan, check, units, st("Code review", "overridden", "skipped, your override", { fact: "You let the merge through without a review", source: "your override at 15:48, for f02a9b1 only", commit: "f02a9b1", time: "15:48" }), st("Fixes", "pending", ""), gate, st("Merge", "done", "#812 15:49", { fact: "gh pr merge exited 0", source: "tool call + GitHub", time: "15:49" })],
     tl: [T.c2, stamped(T.push, "done", "Gate · f02a9b1"), ["pr", "Shell", "gh pr merge 812 --rebase", "15:47", "bad", "refused by Flow"], ["user", "Override", "merge f02a9b1 without code review", "15:48"], stamped(T.merge, "done", "Merge · #812", "15:49")], end: ["ok", "Merged as #812 with your override. The stamp stays marked."] },
   { name: "OpenCode: gate unseen", bad: 1, head: "f02a9b1", note: "Open point: under OpenCode a shell call carries no exit code in Flow's events. Shown as unseen, never as passed. Does the guard refuse or let through then? To decide.",
@@ -277,11 +284,15 @@ function render() {
     // a session the owner drives: unchanged, the merge runs as today
     $("#top").innerHTML = `<span class="proj">flow</span><span class="sep">/</span><span class="ttl">Why is the gate slow on arm64?</span><span class="chipb">gate-arm64</span><span class="pill plain">CC</span>`;
     $("#composer").textContent = "Message Claude…";
+    $("#recap").textContent = "Found the arm64 gate slow on a cold Go build cache; the cache now persists between runs, merged as #815.";
     $("#tl").innerHTML = `<div class="u-msg"><div class="bubble">Merge the arm64 cache fix.</div></div><div class="fold">${[["shell", "Shell", "git push origin gate-arm64", "15:50"], ["pr", "Shell", "gh pr merge 815 --rebase", "15:52"]].map(trow).join("")}</div><div class="idle ok"><i></i><span>Merged as #815</span></div>`;
     closePop(); return;
   }
   $("#top").innerHTML = `<span class="proj">flow</span><span class="sep">/</span><span class="ttl">${TITLE}</span><span class="chipb">phase-display</span><span class="pill">OR</span>`;
   $("#composer").textContent = "Message the orchestrator…";
+  // the recap stays the helper model's text; new it is fed the refusals and overrides as items
+  if (mode === "new" && sn.recap) $("#recap").setAttribute("data-new", "6"); else $("#recap").removeAttribute("data-new");
+  $("#recap").textContent = mode === "new" && sn.recap ? sn.recap :"Planned the phase display in two rounds, built it in four units: phase events, tool-call phases, the strip and the sidebar label.";
   $("#scen").querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", i === cur));
   $("#mocknote").textContent = sn.note || "";
   // narrow: only the steps that need a look stay, the stamped ones collapse into a count
