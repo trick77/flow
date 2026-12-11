@@ -101,6 +101,9 @@ type Hello struct {
 	Busy bool `json:"busy"`
 	// PeerMessages: the host heads and masks a message of origin peer_session. Absent from a host from before.
 	PeerMessages bool `json:"peerMessages,omitempty"`
+	// UserRuns counts the owner's bash-mode runs (shell.run) still running or detached (their leftovers run on). nil
+	// from a host from before.
+	UserRuns *int `json:"userRuns,omitempty"`
 }
 
 // Frame is one item of a subscription.

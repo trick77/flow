@@ -372,6 +372,7 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 	if started {
 		// As flowd: a host starts from the release flowd runs.
 		h.state.Hello, h.state.PeerMessages, h.state.Release = true, true, f.hello.Release
+		h.state.UserRuns = 0
 	}
 	h.released = false // the start claims the session directory again
 	f.notify()
@@ -409,11 +410,23 @@ func (f *Fake) SetHello(id string, hello, peerMessages bool) {
 }
 
 // SetHostRelease puts a running session's host on release r, as one a flowd of another release started; its next
-// start takes flowd's release again.
+// start takes flowd's release again. An unknown session is left alone.
 func (f *Fake) SetHostRelease(id, r string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sessions[id].state.Release = r
+	if h, ok := f.sessions[id]; ok {
+		h.state.Release = r
+	}
+}
+
+// SetUserRuns sets how many of the owner's bash-mode runs the running host has going (running or detached); a stop
+// or the next start sets 0. An unknown session is left alone.
+func (f *Fake) SetUserRuns(id string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if h, ok := f.sessions[id]; ok {
+		h.state.UserRuns = n
+	}
 }
 
 // Seed puts a stopped session with the log events as it is (gaps and all) and lastSeq as Session reports it, for a
@@ -450,6 +463,7 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 		f.endTurn(h, event.TurnOutcomeLost, "")
 	}
 	h.state.Unit, h.state.Hello, h.state.PeerMessages, h.state.Release = flowdproto.UnitInactive, false, false, ""
+	h.state.UserRuns = 0
 	f.dropSecrets(id)
 	f.pruneAttachments(id)
 	if remove {

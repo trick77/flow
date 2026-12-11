@@ -430,6 +430,10 @@ type SessionState struct {
 	// Release is the release directory the running host's unit starts from (its ExecStart), with Hello; a host
 	// keeps the release it started from until it stops. Empty when flowd cannot tell.
 	Release string `json:"release,omitempty"`
+	// UserRuns counts the owner's bash-mode runs the running host has going, still running or detached (a dev server
+	// started with `&`), with Hello: they die with the host. A host from before that does not say is counted from
+	// its log since its start.
+	UserRuns int `json:"userRuns,omitempty"`
 }
 
 // SessionHistory heads an archived session's history file: what Flow's database holds of it and flowd does not know.

@@ -253,11 +253,17 @@ func TestHostRelease(t *testing.T) {
 	if r := release(); r != "r0" {
 		t.Errorf("set: %q", r)
 	}
+	f.SetHostRelease("unknown", "r0") // left alone
+	f.SetUserRuns("unknown", 1)
+	f.SetUserRuns(sid, 2)
+	if st, _ := f.Session(ctx, sid); st.UserRuns != 2 {
+		t.Errorf("user runs %d", st.UserRuns)
+	}
 	if err := f.StopSession(ctx, sid, false); err != nil {
 		t.Fatal(err)
 	}
-	if r := release(); r != "" {
-		t.Errorf("stopped: %q", r)
+	if st, _ := f.Session(ctx, sid); st.Release != "" || st.UserRuns != 0 {
+		t.Errorf("stopped: %+v", st)
 	}
 	if _, err := f.EnsureSession(ctx, spec); err != nil {
 		t.Fatal(err)
