@@ -62,6 +62,8 @@ type Sessions interface {
 	MarkAllSeen(ctx context.Context, id string) error
 	// ArchiveUnlessLoss archives a session unless work would be lost (work_would_be_lost with its check).
 	ArchiveUnlessLoss(ctx context.Context, id string) error
+	// RetitleForSchedule gives name to the schedule's live sessions whose title is still the schedule's.
+	RetitleForSchedule(ctx context.Context, scheduleID, name string) error
 }
 
 var _ Sessions = (*sessions.Service)(nil)
@@ -121,8 +123,8 @@ type Service struct {
 	// mu guards Rand, kick and closing.
 	mu sync.Mutex
 	// passing lets one pass run at a time; ending one run's end at a time (the failures count is read, then written);
-	// replacing one look at the sessions a later run replaces at a time.
-	passing, ending, replacing sync.Mutex
+	// replacing one look at the sessions a later run replaces at a time; titling one syncTitles at a time.
+	passing, ending, replacing, titling sync.Mutex
 }
 
 // TargetView is a target as the page shows it, with what its session says now.
@@ -303,6 +305,25 @@ func derivedName(prompt string) string {
 	return ""
 }
 
+// syncTitles gives the schedule's name to the sessions it started: a run's session is created with the name as its
+// title, and the title follows the name from then on (sessions.Service.RetitleForSchedule: live sessions the owner
+// has not renamed). Every change of a name comes here after it is stored: the helper's name (askName), an update
+// (Update), and a target's start (start), whose create may have read the name just before another of them changed
+// it. The name is read here, under a lock: of two changes one after the other, the sync that comes last gives the
+// name stored last, whichever was stored first. A failure is logged, not returned: the name is stored, and the next
+// change or the next start of a run brings the titles up again.
+func (s *Service) syncTitles(ctx context.Context, id string) {
+	s.titling.Lock()
+	defer s.titling.Unlock()
+	sch, err := s.Store.Get(ctx, id)
+	if err == nil {
+		err = s.Sessions.RetitleForSchedule(ctx, id, sch.Name)
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) && ctx.Err() == nil {
+		s.log().Warn("schedules: giving the sessions the schedule's name", "schedule", id, "err", err)
+	}
+}
+
 // nameTimeout bounds a Namer call with what it stores after it: the helper bounds its own call well below it.
 const nameTimeout = time.Minute
 
@@ -342,6 +363,7 @@ func (s *Service) askName(id, prompt string) {
 		}
 		if applied {
 			s.publish(id)
+			s.syncTitles(ctx, id)
 		}
 	})
 }
@@ -463,7 +485,7 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 	if err != nil {
 		return View{}, err
 	}
-	source := nameSource(sch)
+	source, was := nameSource(sch), sch.Name
 	if p.Name != nil {
 		source = SourcePrompt
 		if strings.TrimSpace(*p.Name) != "" {
@@ -524,6 +546,9 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 		}
 	}
 	s.publish(id)
+	if sch.Name != was {
+		s.syncTitles(ctx, id)
+	}
 	if sch.NameSource == SourcePrompt {
 		s.askName(id, sch.Prompt)
 	}

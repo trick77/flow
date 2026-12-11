@@ -1664,7 +1664,7 @@ not zero.
 
 **Schedules.** A schedule (`internal/schedules`) has the server start ordinary sessions with nobody there: at each
 slot of its cron, one session per project of the schedule, with every repository of the project, the schedule's
-name as title, its provider, model, effort, Claude credential mode and mode, and its prompt as first message. The
+name as title (kept equal to it, see "Schedule session titles" below), its provider, model, effort, Claude credential mode and mode, and its prompt as first message. The
 settings are checked on save as a session's create checks them (`sessions.CheckSettings`), with two more refusals:
 a composition in place of a model (`model`; a schedule starts no orchestrator) and mode `plan` (`mode`; a plan
 waits for an owner who is not there). That leaves `auto`: the field stays and is checked against the modes there
@@ -1827,8 +1827,25 @@ answer: the first line stays. An update writes a name that is not the owner's ag
 except the helper's own while the prompt stands, so a pause asks for nothing and renames nothing. A name in the
 update is the owner's; an empty one hands it back to Flow. For '' the update decides: a name equal to the prompt's
 first line was derived, any other is the owner's. The dialog shows a name Flow wrote as an empty field and sends a
-name only when one was typed. A run's sessions take the name the schedule has when the run starts. The calls end
-with the base context and are waited for with the worker (`WaitSchedules`), before the database closes.
+name only when one was typed. The calls end with the base context and are waited for with the worker
+(`WaitSchedules`), before the database closes.
+
+**Schedule session titles.** A run's session is created with the schedule's name as its title, and the title equals
+the name from then on: every change of the name (the helper's answer seconds after a save, the owner's edit, the
+first line an update derives again) is followed by one statement that gives it to the schedule's sessions, found by
+`schedule_target_id` → target → schedule, and a `session.updated` per session it changed (`RetitleForSchedule`).
+It takes the sessions that are not archived and whose title is still the schedule's: such a title is stored with
+`title_source` `parent`, the title given by what started the session (a session's, or here the schedule's; no value
+of its own, which would need the sessions table rebuilt for its CHECK), where it used to be `owner`. An owner's
+rename makes it `owner`, and that session keeps its title whatever the schedule is named later. The session's own
+helper title is never asked for a schedule's session (only a `derived` title is replaced). As a rename, the sync
+moves the title alone: the session's name, its worktree directories and its branch stay those of the creation, which
+were made from the name the schedule had then (only a session's helper title renames a branch). The name is read
+inside the sync, under a lock, so of two changes the sync that runs last gives the name stored last. A session
+created while the name changes is covered from both sides: the statement goes by the schedule, not by a list read
+before, and a target's start runs the sync again once its create has answered, since the create read the name
+before and the session's row may not have been there for the change's own sync. That sync at each start also
+brings the titles up after a restart that cut one off. A name longer than a title (80 bytes) is cut as a title is.
 
 **System stats.** flowd's `GET /v1/stats` reports CPU pressure (PSI `some`/`full` avg10) and memory (current, max;
 0 no limit) of the sandbox's root cgroup, and the usage of its three filesystems (root, home volume, work volume; one

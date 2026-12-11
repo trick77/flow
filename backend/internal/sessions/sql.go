@@ -304,6 +304,28 @@ func (s SQL) HelperTitle(ctx context.Context, id, title string) (bool, error) {
 	return n > 0, err
 }
 
+// ScheduleTitle implements Store. One statement by the schedule, not a list of sessions read before: a session
+// created meanwhile is in it as soon as its row is.
+func (s SQL) ScheduleTitle(ctx context.Context, scheduleID, title string) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `UPDATE sessions SET title = ?, updated_at = ?
+		WHERE archived_at IS NULL AND title_source = 'parent' AND title <> ?
+			AND schedule_target_id IN (SELECT t.id FROM schedule_run_targets t WHERE t.schedule_id = ?)
+		RETURNING id`, title, store.Format(time.Now()), title, scheduleID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // EndTitlePending implements Store.
 func (s SQL) EndTitlePending(ctx context.Context, id string) (bool, error) {
 	q, args := `UPDATE sessions SET title_pending = 0, updated_at = ? WHERE title_pending = 1`,

@@ -42,6 +42,9 @@ type fakeSessions struct {
 	seen         []string
 	// recovered are the sessions RecoverScheduled was asked for.
 	recovered []string
+	// retitled are the title changes of RetitleForSchedule, "session=title", under tmu.
+	tmu      sync.Mutex
+	retitled []string
 }
 
 func (f *fakeSessions) CheckSettings(provider, claudeAuth, model, effort, mode string) (string, error) {
@@ -70,8 +73,9 @@ func (f *fakeSessions) create(ctx context.Context, in sessions.ScheduleStart) (s
 	if _, ok := f.states[id]; ok {
 		return id, nil // idempotent by the target
 	}
-	if _, err := f.st.DB.ExecContext(ctx, `INSERT INTO sessions (id, project_id, name, provider, model, mode, branch,
-		schedule_target_id) VALUES (?, ?, ?, 'claude', 'm', 'auto', 'b', ?)`, id, in.ProjectID, id, in.TargetID); err != nil {
+	if _, err := f.st.DB.ExecContext(ctx, `INSERT INTO sessions (id, project_id, name, title, title_source, provider,
+		model, mode, branch, schedule_target_id) VALUES (?, ?, ?, ?, 'parent', 'claude', 'm', 'auto', 'b', ?)`, id,
+		in.ProjectID, id, in.Title, in.TargetID); err != nil {
 		return "", err
 	}
 	f.states[id] = &sessions.RunState{Status: "working", TurnOpen: true, ScheduledKnown: true,
@@ -121,6 +125,20 @@ func (f *fakeSessions) ArchiveUnlessLoss(_ context.Context, id string) error {
 	f.states[id].Archived = true
 	f.archived = append(f.archived, id)
 	return nil
+}
+
+// RetitleForSchedule is the sessions' own statement on the rows create made; retitled are the sessions it changed,
+// in the order of the calls.
+func (f *fakeSessions) RetitleForSchedule(ctx context.Context, scheduleID, name string) error {
+	ids, err := sessions.SQL{DB: f.st.DB}.ScheduleTitle(ctx, scheduleID, name)
+	slices.Sort(ids)
+	// A lock of its own: a test has a name change land while a create holds mu.
+	f.tmu.Lock()
+	defer f.tmu.Unlock()
+	for _, id := range ids {
+		f.retitled = append(f.retitled, id+"="+name)
+	}
+	return err
 }
 
 // set changes a session's state.

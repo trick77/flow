@@ -28,9 +28,16 @@ func TestCreateForSchedule(t *testing.T) {
 	r := newRig(t)
 	// Nobody is there to start a stopped sandbox: the create must not go by the no-start path.
 	r.sb.warmErr = sandboxes.ErrNotWarm
+	// The title is the schedule's: the helper model is not asked for another.
+	titles := &fakeTitler{title: "Helper title", ok: true}
+	r.svc.Titles = titles
 	id, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t1"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	r.svc.titling.Wait()
+	if n := titles.count(); n != 0 {
+		t.Errorf("the helper model was asked for a title %d times", n)
 	}
 	if n := r.sb.ensures.Load(); n < 1 {
 		t.Errorf("sandbox ensured %d times, want at least once", n)
@@ -40,7 +47,7 @@ func TestCreateForSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	wts, _ := r.svc.Store.Worktrees(t.Context(), id)
-	if se.Title != "Nightly deps" || se.TitleSource != "owner" || se.ScheduleTargetID == nil ||
+	if se.Title != "Nightly deps" || se.TitleSource != "parent" || se.TitlePending || se.ScheduleTargetID == nil ||
 		*se.ScheduleTargetID != "t1" || se.ClientID != "sched-t1" || se.Mode != "auto" || se.ParentID != nil ||
 		len(wts) != 2 {
 		t.Errorf("session %+v, %d worktrees", se, len(wts))

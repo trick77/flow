@@ -6,11 +6,14 @@ import "time"
 //
 // Table: sessions
 type Session struct {
-	ID                string
-	ProjectID         string
-	ParentID          *string
-	Name              string
-	Title             string
+	ID        string
+	ProjectID string
+	ParentID  *string
+	Name      string
+	Title     string
+	// TitleSource is who wrote Title: owner (typed at creation, or a rename), helper (the helper model), derived
+	// (the first message's line) or parent (given by what started the session: the session that did, or the
+	// schedule, whose name the title of its sessions then follows).
 	TitleSource       string
 	TitlePending      bool // the helper model is asked for the title, no answer yet: Title is the derived one
 	Provider          string
