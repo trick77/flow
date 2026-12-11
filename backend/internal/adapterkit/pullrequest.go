@@ -64,11 +64,20 @@ func lastURLOnItsOwnLine(output string) (repo, digits string, ok bool) {
 	return repo, digits, ok
 }
 
-// runsPRCreate reports whether some segment of the command line runs gh pr create: a shell runs the segments split at
-// &&, ||, ;, | and the newlines one after another, so a multi-line command line holds one command per line.
+// Segments are the commands of a command line as this package reads them: split at &&, ||, ;, |, & and the newlines,
+// each with what may stand in front of its command skipped (skipCommandPrefix). A shell runs the segments one after
+// another, so a multi-line command line holds one command per line. Not a shell parser: quotes are not read.
+func Segments(command string) []string {
+	segs := strings.FieldsFunc(command, isShellSeparator)
+	for i, seg := range segs {
+		segs[i] = skipCommandPrefix(seg)
+	}
+	return segs
+}
+
+// runsPRCreate reports whether some segment of the command line runs gh pr create.
 func runsPRCreate(command string) bool {
-	for _, seg := range strings.FieldsFunc(command, isShellSeparator) {
-		s := skipCommandPrefix(seg)
+	for _, s := range Segments(command) {
 		rest, found := strings.CutPrefix(s, prCreate)
 		if !found {
 			continue
