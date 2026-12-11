@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+import type { PermissionMode } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import type { PlanItem } from "./fold";
 import { continueModes, defaultContinueMode, PlanCard } from "./PlanCard";
@@ -22,8 +23,8 @@ function item(over: Partial<PlanItem> = {}): PlanItem {
 const posted = (fetchMock: ReturnType<typeof vi.fn>) =>
   JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
 
-// A wider catalog than the default, for the picker and the cap.
-const ALL = ["plan", "accept_edits", "auto", "full_access"] as const;
+// Every mode the contract knows, as the catalog lists them.
+const ALL = ["plan", "auto"] as const;
 
 describe("PlanCard", () => {
   const fetchMock = vi.fn<typeof fetch>();
@@ -44,18 +45,14 @@ describe("PlanCard", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByText("0044_pg_jobs.sql").tagName).toBe("CODE");
-    expect(
-      screen.getByRole("button", { name: "Continue in: Accept edits" }),
-    ).toBeInTheDocument();
+    // One mode to continue in: nothing to pick.
+    expect(screen.queryByRole("button", { name: /^Continue in/ })).toBeNull();
     const approve = screen.getByRole("button", {
       name: en.timeline.approvePlan,
     });
     fireEvent.click(approve);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/plans/p-1");
-    expect(posted(fetchMock)).toEqual({
-      decision: "approved",
-      mode: "accept_edits",
-    });
+    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
     await waitFor(() => expect(approve).toBeDisabled());
   });
 
@@ -69,7 +66,7 @@ describe("PlanCard", () => {
     expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
   });
 
-  it("approves in the mode picked, within the cap", () => {
+  it("approves without a mode under a cap of plan", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(
       <PlanCard
@@ -77,17 +74,13 @@ describe("PlanCard", () => {
         sessionId="s1"
         mode="plan"
         modes={ALL}
-        modeCap="auto"
+        modeCap="plan"
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Continue in/ }));
-    const opts = screen.getAllByRole("menuitemradio").map((o) => o.textContent);
-    expect(opts).toEqual(["Accept edits", "Auto"]);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Auto" }));
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
     );
-    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
+    expect(posted(fetchMock)).toEqual({ decision: "approved" });
   });
 
   it("approves an orchestrator session in auto by default", () => {
@@ -101,9 +94,6 @@ describe("PlanCard", () => {
         role="orchestrator"
       />,
     );
-    expect(
-      screen.getByRole("button", { name: "Continue in: Auto" }),
-    ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
     );
@@ -118,42 +108,31 @@ describe("PlanCard", () => {
         sessionId="s1"
         mode="plan"
         modes={ALL}
-        modeCap="accept_edits"
+        modeCap="plan"
         role="orchestrator"
       />,
     );
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
     );
-    expect(posted(fetchMock)).toEqual({
-      decision: "approved",
-      mode: "accept_edits",
-    });
+    expect(posted(fetchMock)).toEqual({ decision: "approved" });
   });
 
-  it("lets an orchestrator session pick another mode", () => {
+  it("approves in auto under a cap of a removed mode", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(
       <PlanCard
         item={item()}
         sessionId="s1"
-        mode="plan"
+        mode={"accept_edits" as PermissionMode}
         modes={ALL}
-        modeCap="auto"
-        role="orchestrator"
+        modeCap={"full_access" as PermissionMode}
       />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: /^Continue in/ }));
-    fireEvent.click(
-      screen.getByRole("menuitemradio", { name: "Accept edits" }),
     );
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
     );
-    expect(posted(fetchMock)).toEqual({
-      decision: "approved",
-      mode: "accept_edits",
-    });
+    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
   });
 
   it("keeps planning with feedback", () => {
@@ -332,37 +311,49 @@ describe("PlanCard", () => {
     );
   });
 
+  // Logs keep the modes of their day: an approval into a removed mode shows
+  // as approved, without a mode, and nothing throws.
+  it.each(["accept_edits", "full_access", "ask"])(
+    "shows a plan approved into the removed mode %s without the mode",
+    (mode) => {
+      render(
+        <PlanCard
+          item={item({
+            open: false,
+            resolved: {
+              requestId: "p-1",
+              decision: "approved",
+              mode: mode as PermissionMode,
+            },
+          })}
+          sessionId="s1"
+        />,
+      );
+      expect(document.querySelector(".resolved")?.textContent).toBe(
+        en.timeline.planApproved,
+      );
+    },
+  );
+
   it("offers the modes after plan, within the cap", () => {
-    expect(continueModes(ALL)).toEqual(["accept_edits", "auto", "full_access"]);
-    expect(continueModes(ALL, "accept_edits")).toEqual(["accept_edits"]);
-    // A cap the catalog does not list still holds.
-    expect(continueModes(["plan", "auto"], "accept_edits")).toEqual([]);
-    expect(continueModes(["plan", "auto"], "auto")).toEqual(["auto"]);
-    expect(continueModes(["plan", "auto"])).toEqual(["auto"]);
-    expect(defaultContinueMode(["accept_edits", "auto"], "auto")).toBe("auto");
-    expect(defaultContinueMode(["accept_edits", "auto"], "plan")).toBe(
-      "accept_edits",
-    );
-    expect(defaultContinueMode([])).toBeUndefined();
-    const offered = ["accept_edits", "auto", "full_access"] as const;
-    expect(defaultContinueMode(offered, "plan")).toBe("accept_edits");
-    expect(defaultContinueMode(offered, "plan", "standard")).toBe(
-      "accept_edits",
-    );
-    expect(defaultContinueMode(offered, "plan", "orchestrator")).toBe("auto");
-    expect(defaultContinueMode(offered, "accept_edits", "orchestrator")).toBe(
-      "accept_edits",
-    );
+    expect(continueModes(ALL)).toEqual(["auto"]);
+    expect(continueModes(ALL, "auto")).toEqual(["auto"]);
+    expect(continueModes(ALL, "plan")).toEqual([]);
+    // A cap of a removed mode, as an old log holds it, holds nothing back.
+    expect(continueModes(ALL, "accept_edits" as PermissionMode)).toEqual([
+      "auto",
+    ]);
+    // A removed mode a catalog would still list is not offered.
     expect(
-      defaultContinueMode(
-        ["accept_edits", "full_access"],
-        "plan",
-        "orchestrator",
-      ),
-    ).toBe("accept_edits");
-    expect(defaultContinueMode(["accept_edits"], "plan", "orchestrator")).toBe(
-      "accept_edits",
-    );
+      continueModes(["plan", "accept_edits" as PermissionMode, "auto"]),
+    ).toEqual(["auto"]);
+    expect(defaultContinueMode(["auto"], "auto")).toBe("auto");
+    expect(defaultContinueMode(["auto"], "plan")).toBe("auto");
+    expect(defaultContinueMode([])).toBeUndefined();
     expect(defaultContinueMode(["auto"], "plan", "standard")).toBe("auto");
+    expect(defaultContinueMode(["auto"], "plan", "orchestrator")).toBe("auto");
+    expect(
+      defaultContinueMode(["auto"], "accept_edits" as PermissionMode),
+    ).toBe("auto");
   });
 });

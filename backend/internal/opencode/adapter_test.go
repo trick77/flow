@@ -1887,12 +1887,8 @@ var (
 	childPlanRules = []opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretRule, planDeny}
 )
 
-// acceptEditsRules is what accept_edits asks for: shell only, then the flow tools' rules. autoRules is auto's: the flow
-// tools' rules alone.
-var (
-	acceptEditsRules = []opencode.Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretRule, planDeny}
-	autoRules        = []opencode.Rule{secretRule, planDeny}
-)
+// autoRules is auto's: the flow tools' rules alone.
+var autoRules = []opencode.Rule{secretRule, planDeny}
 
 // findNotice is the first notice with the code, nil without one.
 func findNotice(t *testing.T, evs []event.Event, code string) *event.Notice {
@@ -2558,8 +2554,6 @@ func TestCreateCarriesSettings(t *testing.T) {
 	}{
 		{"plan runs the plan agent with edits denied", event.PermissionModePlan, event.EffortDefault, "plan", planRules,
 			"high"},
-		{"accept_edits runs build and asks for shell", event.PermissionModeAcceptEdits, event.EffortDefault, "build",
-			acceptEditsRules, "high"},
 		{"auto runs build with the flow tools' rules alone", event.PermissionModeAuto, event.EffortDefault, "build",
 			autoRules, "high"},
 		{"low effort runs at low", event.PermissionModeAuto, event.EffortLow, "build", autoRules, "low"},
@@ -2633,7 +2627,7 @@ func TestStateWinsOverConfig(t *testing.T) {
 	var calls atomic.Int32
 	state := func() opencode.State {
 		calls.Add(1)
-		return opencode.State{Model: model, Effort: event.EffortLow, Mode: event.PermissionModeAcceptEdits,
+		return opencode.State{Model: model, Effort: event.EffortLow, Mode: event.PermissionModeAuto,
 			ModeCap: event.PermissionModeAuto}
 	}
 	var built atomic.Int32
@@ -2654,8 +2648,8 @@ func TestStateWinsOverConfig(t *testing.T) {
 	if b.Agent != "build" {
 		t.Errorf("agent %q, want build", b.Agent)
 	}
-	if b.Permissions == nil || !slices.Equal(*b.Permissions, acceptEditsRules) {
-		t.Errorf("rules %+v, want accept_edits'", b.Permissions)
+	if b.Permissions == nil || !slices.Equal(*b.Permissions, autoRules) {
+		t.Errorf("rules %+v, want auto's", b.Permissions)
 	}
 	want := opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: "low"}
 	if b.Model == nil || *b.Model != want {
@@ -3734,7 +3728,6 @@ func TestImplementerModeChange(t *testing.T) {
 		mode event.PermissionMode
 		own  []opencode.Rule
 	}{
-		{event.PermissionModeAcceptEdits, acceptEditsRules[:len(acceptEditsRules)-2]},
 		{event.PermissionModePlan, planRules[:len(planRules)-2]},
 		{event.PermissionModeAuto, nil},
 	} {
@@ -3841,21 +3834,21 @@ func TestReviewerModeChange(t *testing.T) {
 	}
 }
 
-// A mode change reaches the session: the rules follow the mode, and only entering plan switches the agent.
+// A mode change reaches the session: the rules follow the mode, and the agent switches with it: plan runs its own,
+// auto the session's.
 func TestSettingsSetMode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		mode  event.PermissionMode
-		rules []opencode.Rule
-		// agent is set when the change also switches the agent: plan runs its own, and every other mode the session's.
-		agent string
+		from, mode event.PermissionMode
+		rules      []opencode.Rule
+		agent      string
 	}{
-		{event.PermissionModeAcceptEdits, acceptEditsRules, ""},
-		{event.PermissionModePlan, planRules, "plan"},
+		{event.PermissionModePlan, event.PermissionModeAuto, autoRules, "build"},
+		{event.PermissionModeAuto, event.PermissionModePlan, planRules, "plan"},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			f := newFake(t)
-			r := newRig(t, opts{serve: f})
+			r := newRig(t, opts{serve: f, mode: tc.from})
 			r.send("m1", "one")
 			r.waitKind(event.KindTurnEnded, 1)
 			r.settings("s1", event.SettingsSet{Mode: tc.mode})
@@ -3863,13 +3856,7 @@ func TestSettingsSetMode(t *testing.T) {
 			if got := f.ruleLists()[1]; !slices.Equal(got, tc.rules) {
 				t.Errorf("rules %+v, want %v", got, tc.rules)
 			}
-			// Only the create's agent call without a switch, since both modes outside plan run the same agent.
-			agents := f.agentCalls()
-			if tc.agent == "" {
-				if len(agents) != 1 {
-					t.Errorf("agent calls %v, want only the first create's", agents)
-				}
-			} else if len(agents) != 2 || agents[1] != tc.agent {
+			if agents := f.agentCalls(); len(agents) != 2 || agents[1] != tc.agent {
 				t.Errorf("agent calls %v, want a second one with %q", agents, tc.agent)
 			}
 			if n := len(f.modelCalls()); n != 1 {
@@ -3891,28 +3878,28 @@ func TestSettingsSetModeRefused(t *testing.T) {
 		}
 		return 0
 	}
-	r := newRig(t, opts{serve: f})
+	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
-	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAcceptEdits})
+	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAuto})
 	evs := r.waitNotice("mode_change_failed")
-	if n := findNotice(t, evs, "mode_change_failed"); n == nil || n.Params["mode"] != "accept_edits" {
-		t.Errorf("notice %+v, want accept_edits refused", n)
+	if n := findNotice(t, evs, "mode_change_failed"); n == nil || n.Params["mode"] != "auto" {
+		t.Errorf("notice %+v, want auto refused", n)
 	}
 	evs = r.waitSettings("s1", 2)
-	if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Mode != event.PermissionModeAuto {
-		t.Errorf("session.settings %+v, want the auto mode still in force", got)
+	if got := settingsBy(t, evs, "s1"); len(got) == 0 || got[len(got)-1].Mode != event.PermissionModePlan {
+		t.Errorf("session.settings %+v, want the plan mode still in force", got)
 	}
-	r.settings("s2", event.SettingsSet{Mode: event.PermissionModeAcceptEdits})
+	r.settings("s2", event.SettingsSet{Mode: event.PermissionModeAuto})
 	waitFor(t, "the second rules patch", func() bool { return len(f.ruleLists()) == 2 })
-	if got := f.ruleLists()[1]; !slices.Equal(got, acceptEditsRules) {
-		t.Errorf("rules %+v, want accept_edits'", got)
+	if got := f.ruleLists()[1]; !slices.Equal(got, autoRules) {
+		t.Errorf("rules %+v, want auto's", got)
 	}
 }
 
 // A mode change holds the stricter state between its two calls: entering plan the agent comes first, since the plan
 // agent decides what it may touch; leaving plan the rules come first, since they already narrow what the agent then
-// allows; outside plan the agent does not change at all.
+// allows.
 func TestSettingsModeCallOrder(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3922,7 +3909,6 @@ func TestSettingsModeCallOrder(t *testing.T) {
 	}{
 		{"entering plan", event.PermissionModeAuto, event.PermissionModePlan, []string{"agent", "permissions"}},
 		{"leaving plan", event.PermissionModePlan, event.PermissionModeAuto, []string{"permissions", "agent"}},
-		{"outside plan", event.PermissionModeAuto, event.PermissionModeAcceptEdits, []string{"permissions"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake(t)
@@ -3986,7 +3972,7 @@ func TestSettingsCapRefused(t *testing.T) {
 	r := newRig(t, opts{serve: f, mode: event.PermissionModeAuto})
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
-	r.settings("s1", event.SettingsSet{ModeCap: event.PermissionModeAcceptEdits})
+	r.settings("s1", event.SettingsSet{ModeCap: event.PermissionModePlan})
 	r.waitNotice("mode_change_failed")
 	evs := r.waitSettings("s1", 2)
 	got := settingsBy(t, evs, "s1")
@@ -10220,15 +10206,15 @@ func TestBackgroundStopLeavesChildJobs(t *testing.T) {
 func TestSubagentModeChangeReachesChildren(t *testing.T) {
 	t.Parallel()
 	const child = "ses_child"
-	r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
+	r := subagentRigWith(t, opts{mode: event.PermissionModePlan}, func(f *fakeServe) { launch(f, "call_sub", child) })
 	f := r.f
 	r.waitKind(event.KindTurnStarted, 2)
-	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAcceptEdits})
+	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAuto})
 	waitFor(t, "the child's rules", func() bool { return len(f.childRuleLists(child)) == 1 })
-	if got := f.childRuleLists(child)[0]; !slices.Equal(got, acceptEditsRules) {
-		t.Errorf("child's rules %+v, want %+v", got, acceptEditsRules)
+	if got := f.childRuleLists(child)[0]; !slices.Equal(got, autoRules) {
+		t.Errorf("child's rules %+v, want %+v", got, autoRules)
 	}
-	if got := f.ruleLists(); len(got) != 2 || !slices.Equal(got[1], acceptEditsRules) {
+	if got := f.ruleLists(); len(got) != 2 || !slices.Equal(got[1], autoRules) {
 		t.Errorf("parent's rules %+v, want the mode's", got)
 	}
 	n := len(f.requests())
@@ -10371,10 +10357,8 @@ func TestSubagentModeChangeReachesIdleChild(t *testing.T) {
 		// session are the session's own rules where they differ: it alone may propose a plan.
 		session []opencode.Rule
 	}{
-		{event.PermissionModeAcceptEdits, acceptEditsRules, nil},
 		{event.PermissionModePlan, childPlanRules, planRules},
-		// A mode without rules of its own still sends the flow tools' rules, to the session and to the child (the rig's
-		// cap is auto, so full access, which sends the same list, cannot be set here).
+		// A mode without rules of its own still sends the flow tools' rules, to the session and to the child.
 		{event.PermissionModeAuto, autoRules, nil},
 	} {
 		session := step.session
@@ -11091,7 +11075,7 @@ func TestSubagentDeletedChildForgotten(t *testing.T) {
 	f.push(jsonFrame("permission.asked", map[string]any{"id": "per_p", "sessionID": f.sid, "action": "shell",
 		"resources": []string{"ls"}, "save": []string{}}))
 	waitFor(t, "the refusal", func() bool { return len(f.permissionPaths()) == 1 })
-	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAcceptEdits})
+	r.settings("s1", event.SettingsSet{Mode: event.PermissionModePlan})
 	waitFor(t, "the parent's rules", func() bool { return len(f.ruleLists()) == 2 })
 	if got := f.childRuleLists(child); len(got) != 0 {
 		t.Errorf("child's rule lists %+v, want none for a deleted session", got)

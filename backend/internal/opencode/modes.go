@@ -19,13 +19,13 @@ func agentFor(mode event.PermissionMode, agent string) string {
 }
 
 // rulesFor translates a mode into OpenCode's rules. OpenCode's default allows everything, so Flow has to send the
-// ask rules. auto and full access have no rules of their own: they run on that default policy, nothing but a secret
+// ask rules. auto has no rules of its own: it runs on that default policy, nothing but a secret
 // asks, and the sandbox is the boundary. No mode returns nil: the PATCH needs the list to replace an earlier mode's
 // rules. No mode denies the subagent tool: a child session inherits the parent session's rules (measured, opencode
 // serve 2.4.2: a parent's `shell: ask` made the child ask), so no rule needs a copy for the child, and plan's edit deny
 // holds for a child of plan as well (planRules). A child keeps what it inherited at its creation, so a mode change sends its rules
 // to every running child too, and a change to plan stops the running children instead (modeToChildren). Every list
-// ends with the rules of the flow tools (withSecretAsk, withPlanRule), the empty ones of auto and full access included:
+// ends with the rules of the flow tools (withSecretAsk, withPlanRule), the empty one of auto included:
 // every caller that sends rules takes them from here, for a child from childRulesFor, for an implementer from
 // implementerRulesFor, or for a reviewer from reviewerRules (run.rules, run.childRules).
 func rulesFor(mode event.PermissionMode) []Rule {
@@ -49,10 +49,8 @@ func modeRules(mode event.PermissionMode) []Rule {
 		// The plan agent decides what it may touch; the edit deny is for its children, which run another agent, and ask
 		// rules on top of it would only narrow its plan.
 		rules = append(rules, planRules()...)
-	case event.PermissionModeAcceptEdits:
-		rules = append(rules, ask("shell"))
-	case event.PermissionModeAuto, event.PermissionModeFullAccess:
-		// No ask rules of their own: everything but a secret runs.
+	case event.PermissionModeAuto:
+		// No ask rules of its own: everything but a secret runs.
 	}
 	return rules
 }

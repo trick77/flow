@@ -135,7 +135,6 @@ export function SessionPickers({
       value: m,
       label: t(modeKeys[m].label),
       description: hint && t(hint),
-      warn: m === "full_access",
       disabled: aboveCap(m, modeCap),
     };
   });

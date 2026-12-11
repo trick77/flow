@@ -52,9 +52,7 @@ describe("parseEvent", () => {
 
   it("orders permission modes from least to most permissive", () => {
     expect(PERMISSION_MODE_VALUES[0]).toBe("plan");
-    expect(PERMISSION_MODE_VALUES[PERMISSION_MODE_VALUES.length - 1]).toBe(
-      "full_access",
-    );
+    expect(PERMISSION_MODE_VALUES).toEqual(["plan", "auto"]);
     expect(SESSION_STATUS_VALUES).toContain("queued");
   });
 });

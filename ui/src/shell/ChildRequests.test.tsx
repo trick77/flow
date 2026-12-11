@@ -53,7 +53,7 @@ const plan = mk(
 
 const catalog: AgentCatalog = {
   providers: [],
-  modes: ["plan", "accept_edits", "auto"],
+  modes: ["plan", "auto"],
 };
 
 const view = (...sessions: SessionSummary[]) => (
@@ -161,18 +161,14 @@ describe("ChildRequests", () => {
     const calls = routeFetch({
       "POST /api/sessions/kid/plans/plan": json(204),
     });
-    render(
-      view(child({ status: "plan", mode: "plan", modeCap: "accept_edits" })),
-    );
+    render(view(child({ status: "plan", mode: "plan", modeCap: "plan" })));
     feed(streams()[0], turn, plan);
     const approve = await screen.findByRole("button", {
       name: en.timeline.approvePlan,
     });
     await act(async () => fireEvent.click(approve));
-    expect(calls[0].body).toEqual({
-      decision: "approved",
-      mode: "accept_edits",
-    });
+    // Capped at plan: no mode to continue in.
+    expect(calls[0].body).toEqual({ decision: "approved" });
   });
 
   it("streams a child only while it waits", async () => {

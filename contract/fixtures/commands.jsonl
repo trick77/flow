@@ -5,10 +5,10 @@
 {"v":1,"id":"0193a8f2-6000-7000-8000-000000000012","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"turn.interrupt","data":{}}
 {"v":1,"id":"0193a8f2-6000-7000-8000-000000000002","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"permission.reply","data":{"requestId":"perm-0001","decision":"allow_once"}}
 {"v":1,"id":"0193a8f2-6000-7000-8000-000000000005","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"question.reply","data":{"requestId":"q-0001","answers":[{"questionId":"q0","optionIds":["o0"]}]}}
-{"v":1,"id":"0193a8f2-6000-7000-8000-000000000006","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"plan.reply","data":{"requestId":"plan-0001","decision":"approved","mode":"accept_edits"}}
-{"v":1,"id":"0193a8f2-6000-7000-8000-000000000004","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"settings.set","data":{"model":"claude-sonnet-4-5","mode":"accept_edits"}}
+{"v":1,"id":"0193a8f2-6000-7000-8000-000000000006","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"plan.reply","data":{"requestId":"plan-0001","decision":"approved","mode":"auto"}}
+{"v":1,"id":"0193a8f2-6000-7000-8000-000000000004","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"settings.set","data":{"model":"claude-sonnet-4-5","mode":"auto"}}
 {"v":1,"id":"gate-0193a8f2-0001-q","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"gate.update","data":{"state":"queued","toolId":"toolu_07","position":2}}
-{"v":1,"id":"child-0193a8f2-7000-7000-8000-00000000c001","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"child.start","data":{"session":"0193a8f2-7000-7000-8000-00000000c001","title":"Update loom to paged tool listing","repos":["dev/loom"],"mode":"accept_edits"}}
+{"v":1,"id":"child-0193a8f2-7000-7000-8000-00000000c001","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"child.start","data":{"session":"0193a8f2-7000-7000-8000-00000000c001","title":"Update loom to paged tool listing","repos":["dev/loom"],"mode":"auto"}}
 {"v":1,"id":"report-0193a8f2-7000-7000-8000-00000000c001-1","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"child.report","data":{"session":"0193a8f2-7000-7000-8000-00000000c001","outcome":"done","summary":"Registry.Refresh pages through ListTools; make check passed.","title":"Update loom to paged tool listing"}}
 {"v":1,"id":"sent-0193a8f2-7000-7000-8000-00000000c001-1","session":"0193a8f2-7000-7000-8000-00000000c001","kind":"report.sent","data":{"parentSession":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","outcome":"done"}}
 {"v":1,"id":"withdraw-w-17","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"report.withdraw","data":{"sessions":["0193a8f2-7000-7000-8000-00000000c001"]}}

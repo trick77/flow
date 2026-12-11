@@ -247,7 +247,7 @@ describe("ChildStartedCard", () => {
           session: "c1",
           title: "Update loom",
           repos: ["dev/loom", "dev/toolkit"],
-          mode: "accept_edits",
+          mode: "auto",
         }}
       />,
     );
@@ -258,7 +258,7 @@ describe("ChildStartedCard", () => {
     expect(link).toHaveAttribute("href", "/session/c1");
     expect(link).toHaveClass("card-title");
     expect(container.querySelector(".card-sub")).toHaveTextContent(
-      `${en.composer.modeAcceptEdits} · dev/loom · dev/toolkit`,
+      `${en.composer.modeAuto} · dev/loom · dev/toolkit`,
     );
     // Label and title go together; each part of the line below stays whole.
     const lead = container.querySelector(".child-lead");
@@ -266,7 +266,7 @@ describe("ChildStartedCard", () => {
     expect(lead).toContainElement(link);
     expect(
       [...container.querySelectorAll(".child-part")].map((p) => p.textContent),
-    ).toEqual([en.composer.modeAcceptEdits, "dev/loom", "dev/toolkit"]);
+    ).toEqual([en.composer.modeAuto, "dev/loom", "dev/toolkit"]);
   });
 
   it("leaves the line out without mode and repos", () => {

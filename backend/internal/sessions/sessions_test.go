@@ -111,7 +111,7 @@ func TestCreateFollowAndList(t *testing.T) {
 	}
 	updates, unsub, _ := r.hub.Subscribe("")
 	defer unsub()
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1","r2"],"provider":"claude","model":"m","mode":"accept_edits",
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1","r2"],"provider":"claude","model":"m","mode":"auto",
 		"message":{"clientId":"c1","text":"Persist the sidebar width\nper user"}}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
@@ -534,6 +534,14 @@ func TestCreate_refusals(t *testing.T) {
 		"message":{"clientId":"c","text":`+string(big)+`}}`); w.Code != 400 {
 		t.Errorf("first message over the encoded limit: %d", w.Code)
 	}
+	// The removed modes are refused like any unknown one, on the field.
+	for _, mode := range []string{"accept_edits", "full_access"} {
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"`+mode+`"}`)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"invalid_request"`) ||
+			!strings.Contains(w.Body.String(), `"field":"mode"`) {
+			t.Errorf("mode %s: %d %s", mode, w.Code, w.Body)
+		}
+	}
 	r.sb.err = apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "down")
 	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto"}`); w.Code != 503 {
 		t.Errorf("sandbox down: %d", w.Code)
@@ -874,7 +882,7 @@ func TestCreate_orchestrated(t *testing.T) {
 	}
 
 	// An orchestrator starts in plan whatever mode was asked for; a plain session keeps its own.
-	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"accept_edits",
+	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto",
 		"title":"o-mode"}`)
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if w.Code != http.StatusCreated || s.Summary.Mode != apitypes.PermissionModePlan {
@@ -883,13 +891,13 @@ func TestCreate_orchestrated(t *testing.T) {
 	if spec, ok := r.sb.api.Spec(s.Summary.ID); !ok || spec.Mode != event.PermissionModePlan {
 		t.Errorf("orchestrator spec mode %+v (found %v)", spec, ok)
 	}
-	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"accept_edits",
+	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
 		"title":"plain-mode"}`)
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
-	if w.Code != http.StatusCreated || s.Summary.Mode != apitypes.PermissionModeAcceptEdits {
+	if w.Code != http.StatusCreated || s.Summary.Mode != apitypes.PermissionModeAuto {
 		t.Errorf("plain mode: %d %+v", w.Code, s.Summary)
 	}
-	if spec, ok := r.sb.api.Spec(s.Summary.ID); !ok || spec.Mode != event.PermissionModeAcceptEdits {
+	if spec, ok := r.sb.api.Spec(s.Summary.ID); !ok || spec.Mode != event.PermissionModeAuto {
 		t.Errorf("plain spec mode %+v (found %v)", spec, ok)
 	}
 

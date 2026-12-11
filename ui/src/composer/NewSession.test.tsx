@@ -95,7 +95,7 @@ const catalog: AgentCatalog = {
       models: [{ id: "qwen", label: "Qwen3 Coder", via: "openrouter" }],
     },
   ],
-  modes: ["plan", "accept_edits", "auto", "full_access"],
+  modes: ["plan", "auto"],
 };
 
 const profile: Profile = {
@@ -339,9 +339,7 @@ describe("NewSession", () => {
       within(modelMenu).getByRole("menuitemradio", { name: /Haiku 5.5/ }),
     );
     fireEvent.click(screen.getByRole("button", { name: /^Permission mode:/ }));
-    const full = screen.getByRole("menuitemradio", { name: /Full access/ });
-    expect(full).toHaveClass("warn");
-    fireEvent.click(full);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Auto/ }));
 
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
@@ -350,7 +348,7 @@ describe("NewSession", () => {
       projectId: "p1",
       repoIds: ["r1"],
       model: "claude-haiku-5-5",
-      mode: "full_access",
+      mode: "auto",
     });
 
     // The next new session keeps the project and model, and starts in plan.
@@ -620,7 +618,7 @@ describe("NewSession", () => {
 
   it("sends plan for a composition when the catalog offers no plan", async () => {
     ownerDefault = "";
-    serve({ ...composed(), modes: ["accept_edits", "auto"] });
+    serve({ ...composed(), modes: ["auto"] });
     const props = view();
     await modelButton("Opus 5.5");
     pickModel("Opus 5.5", new RegExp(claudeOnly));

@@ -637,8 +637,7 @@ func (h *Host) continueMode() event.PermissionMode {
 	return event.PermissionModeAuto
 }
 
-// capped is mode held to cap: an agent never starts or runs above its session's cap (the SDK refuses
-// bypassPermissions without the start flag the cap decides).
+// capped is mode held to cap: an agent never starts or runs above its session's cap.
 func capped(mode, modeCap event.PermissionMode) event.PermissionMode {
 	if modeCap != "" && modeRank(modeCap) >= 0 && modeRank(mode) > modeRank(modeCap) {
 		return modeCap

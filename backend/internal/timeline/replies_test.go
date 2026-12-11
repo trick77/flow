@@ -88,14 +88,14 @@ func TestReplies_questionAndPlan(t *testing.T) {
 		}
 	}
 
-	if code := r.post(t, base+"/plans/p1", `{"decision":"approved","mode":"accept_edits"}`); code != http.StatusNoContent {
+	if code := r.post(t, base+"/plans/p1", `{"decision":"approved","mode":"auto"}`); code != http.StatusNoContent {
 		t.Fatalf("plan approval: %d", code)
 	}
 	c = r.fake.last()
 	var pr event.PlanReply
 	_ = json.Unmarshal(c.Data, &pr)
 	if c.Kind != event.CmdPlanReply || c.ID != "reply-p1" || pr.Decision != event.PlanReplyDecisionApproved ||
-		pr.Mode != event.PermissionModeAcceptEdits {
+		pr.Mode != event.PermissionModeAuto {
 		t.Errorf("plan command %s %s %+v", c.Kind, c.ID, pr)
 	}
 	if code := r.post(t, base+"/plans/p2", `{"decision":"rejected","feedback":"smaller steps"}`); code != http.StatusNoContent {
@@ -103,7 +103,8 @@ func TestReplies_questionAndPlan(t *testing.T) {
 	}
 	for body, want := range map[string]int{
 		`{"decision":"maybe"}`: 400, `{"decision":"rejected","mode":"auto"}`: 400,
-		`{"decision":"approved","mode":"root"}`: 400,
+		`{"decision":"approved","mode":"root"}`: 400, `{"decision":"approved","mode":"accept_edits"}`: 400,
+		`{"decision":"approved","mode":"full_access"}`: 400,
 	} {
 		if code := r.post(t, base+"/plans/p9", body); code != want {
 			t.Errorf("plan reply %s: %d, want %d", body, code, want)
@@ -126,10 +127,10 @@ func TestReplies_questionAndPlan(t *testing.T) {
 // A plan approved into a mode above the session's cap is refused, as a mode change is.
 func TestReplies_planModeAboveCap(t *testing.T) {
 	r := newRig(t)
-	if err := r.api.Sessions.Store.ApplyMirror(t.Context(), r.id, sessions.Mirror{ModeCap: "accept_edits"}); err != nil {
+	if err := r.api.Sessions.Store.ApplyMirror(t.Context(), r.id, sessions.Mirror{ModeCap: "plan"}); err != nil {
 		t.Fatal(err)
 	}
-	code, body := r.do(t, "POST", "/s/"+r.id+"/plans/p1", `{"decision":"approved","mode":"full_access"}`)
+	code, body := r.do(t, "POST", "/s/"+r.id+"/plans/p1", `{"decision":"approved","mode":"auto"}`)
 	if code != http.StatusBadRequest || !strings.Contains(string(body), "mode_above_cap") {
 		t.Errorf("plan approval above the cap: %d %s", code, body)
 	}
@@ -272,7 +273,7 @@ func TestReplies_planMode(t *testing.T) {
 	if pr := reply(orch, "o1", `{"decision":"approved"}`); pr.Mode != "" {
 		t.Errorf("orchestrator approval without a mode: %q", pr.Mode)
 	}
-	if pr := reply(orch, "o2", `{"decision":"approved","mode":"accept_edits"}`); pr.Mode != event.PermissionModeAcceptEdits {
+	if pr := reply(orch, "o2", `{"decision":"approved","mode":"auto"}`); pr.Mode != event.PermissionModeAuto {
 		t.Errorf("orchestrator approval with a mode: %q", pr.Mode)
 	}
 	if code, b := r.do(t, "POST", "/s/"+orch+"/plans/o2b", `{"decision":"approved","mode":"ask"}`); code !=

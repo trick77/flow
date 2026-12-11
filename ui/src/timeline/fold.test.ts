@@ -933,7 +933,7 @@ describe("foldEvents on started sessions", () => {
         session: "c1",
         title: "Update loom",
         repos: ["dev/loom"],
-        mode: "accept_edits",
+        mode: "auto",
       },
       { seq, turn: "t1" },
     );
@@ -969,7 +969,7 @@ describe("foldEvents on started sessions", () => {
         session: "c1",
         title: "Update loom",
         repos: ["dev/loom"],
-        mode: "accept_edits",
+        mode: "auto",
       },
       {
         type: "child-reported",

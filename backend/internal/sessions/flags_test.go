@@ -90,7 +90,7 @@ func TestUpdateSession_child(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, body := range []string{`{"pinned":false}`, `{"settled":false}`, `{"model":"claude-sonnet-5-5"}`,
-		`{"effort":"max"}`, `{"mode":"accept_edits"}`} {
+		`{"effort":"max"}`, `{"mode":"plan"}`} {
 		if w := patch(t, r, id, body); w.Code != http.StatusOK {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)
 		}
@@ -441,7 +441,7 @@ func TestUpdateSession_settleRefusedSendsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, body := range []string{`{"settled":true,"model":"claude-sonnet-5-5"}`, `{"settled":true,"effort":"max"}`,
-		`{"settled":true,"mode":"accept_edits","title":"x"}`} {
+		`{"settled":true,"mode":"plan","title":"x"}`} {
 		w := patch(t, r, id, body)
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"field":"settled"`) {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)

@@ -19,8 +19,6 @@ export interface PickerOption<T extends string> {
   // Shown before the label (a badge, a pill).
   lead?: ReactNode;
   disabled?: boolean;
-  // The option is the risky one (full access).
-  warn?: boolean;
   // A heading shown above the first option of its group.
   group?: string;
 }
@@ -256,7 +254,6 @@ function SearchList<T extends string>({
             title={o.label}
             className={[
               "opt",
-              o.warn ? "warn" : "",
               i === current ? "active" : "",
               o.disabled ? "off" : "",
             ]
@@ -375,7 +372,7 @@ export function Picker<T extends string>({
       type="button"
       role="menuitemradio"
       aria-checked={checked}
-      className={o.warn ? "opt warn" : "opt"}
+      className="opt"
       disabled={o.disabled}
       onClick={() => {
         pick();

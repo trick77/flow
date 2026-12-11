@@ -566,14 +566,14 @@ describe("Composer", () => {
         running={false}
         provider="claude"
         model="claude-opus-5-5"
-        mode="accept_edits"
+        mode="auto"
       />,
     );
     expect(
       screen.getByRole("img", { name: "Model: Claude Code, claude-opus-5-5" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("img", { name: "Permission mode: Accept edits" }),
+      screen.getByRole("img", { name: "Permission mode: Auto" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Model/ })).toBeNull();
   });
@@ -716,7 +716,7 @@ describe("Composer", () => {
           models: [{ id: "claude-opus-5-5", label: "Opus 5.5" }],
         },
       ],
-      modes: ["plan" as const, "accept_edits" as const, "auto" as const],
+      modes: ["plan" as const, "auto" as const],
     };
     const { rerender } = render(
       <Composer
@@ -756,7 +756,7 @@ describe("Composer", () => {
         provider="claude"
         model="claude-opus-5-5"
         mode="plan"
-        modeCap="accept_edits"
+        modeCap="plan"
         catalog={catalog}
         onUpdated={onUpdated}
       />,

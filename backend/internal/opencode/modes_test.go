@@ -18,8 +18,8 @@ func TestAgentFor(t *testing.T) {
 		{"plan runs the plan agent", event.PermissionModePlan, "", "plan"},
 		{"plan ignores the session's agent", event.PermissionModePlan, "build", "plan"},
 		{"auto runs the session's agent", event.PermissionModeAuto, "build", "build"},
-		{"no agent falls back to build", event.PermissionModeAcceptEdits, "", "build"},
-		{"a session agent is kept", event.PermissionModeFullAccess, "oracle", "oracle"},
+		{"no agent falls back to build", event.PermissionModeAuto, "", "build"},
+		{"a session agent is kept", event.PermissionModeAuto, "oracle", "oracle"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := agentFor(tc.mode, tc.agent); got != tc.want {
@@ -37,19 +37,16 @@ var (
 )
 
 // allModes is every mode, the empty one included.
-var allModes = []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAcceptEdits, event.PermissionModeAuto, event.PermissionModeFullAccess, ""}
+var allModes = []event.PermissionMode{event.PermissionModePlan, event.PermissionModeAuto, ""}
 
 func TestRulesFor(t *testing.T) {
 	t.Parallel()
-	askRules := []Rule{{Action: "shell", Resource: "*", Effect: "ask"}, secretAsk, planDeny}
 	for _, tc := range []struct {
 		mode event.PermissionMode
 		want []Rule
 	}{
 		{event.PermissionModePlan, []Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretAsk, planAsk}},
-		{event.PermissionModeAcceptEdits, slices.Clone(askRules)},
 		{event.PermissionModeAuto, []Rule{secretAsk, planDeny}},
-		{event.PermissionModeFullAccess, []Rule{secretAsk, planDeny}},
 		{"", []Rule{secretAsk, planDeny}},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
@@ -61,6 +58,20 @@ func TestRulesFor(t *testing.T) {
 				t.Errorf("rulesFor(%q) = %v, want %v", tc.mode, got, tc.want)
 			}
 		})
+	}
+}
+
+// auto has no rule of its own, an ask least of all: everything but a secret runs, and the sandbox is the boundary.
+func TestModeRulesAuto_asksNothing(t *testing.T) {
+	t.Parallel()
+	rules := modeRules(event.PermissionModeAuto)
+	if rules == nil || len(rules) != 0 {
+		t.Errorf("modeRules(auto) = %#v, want an empty list", rules)
+	}
+	for _, r := range rulesFor(event.PermissionModeAuto) {
+		if r.Effect == "ask" && r != secretAsk {
+			t.Errorf("rulesFor(auto) asks %v, want only the secret ask", r)
+		}
 	}
 }
 
