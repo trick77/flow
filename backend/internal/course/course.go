@@ -97,8 +97,10 @@ type Fold struct {
 	gitMoved   bool                 // git may have moved, or a stamp waits for its commit (GitMoved)
 	approvedAt time.Time            // the latest plan approval
 	pushing    map[string]time.Time // git push calls running (the pre-push gate runs inside), by tool id: start
-	pushedAt   time.Time            // when the last git push call ended ok: the gate passed by then
-	gateHead   string               // the HEAD the gate was last seen passed on (SawGit), and when
+	pushStart  time.Time            // the last push call that ended ok: its start and end
+	pushEnd    time.Time
+	pushRead   bool   // git not read since that push ended (SawGit): the gate shows running meanwhile
+	gateHead   string // the HEAD the gate was last seen passed on (SawGit), and when (zero: unknown)
 	gateAt     time.Time
 }
 
@@ -117,12 +119,18 @@ func (f *Fold) SawGit(git []Git) {
 			s.commit = headOf(git, f.head())
 		}
 	}
-	// The gate passed on a new HEAD: by the end of the push that ran it, when this session pushed (zero when it was
-	// pushed before the course began, or by hand: no time shown).
-	if g := gateStep(event.CourseStep{}, git); g.State == event.CourseStateDone && g.Commit != f.gateHead {
-		// Taken once: a later HEAD pushed outside this session's calls gets no time from an older push.
-		f.gateHead, f.gateAt, f.pushedAt = g.Commit, f.pushedAt, time.Time{}
+	if len(f.pushing) > 0 {
+		return // a push runs: the read after its end says what it did
 	}
+	// The gate passed on a new HEAD: at the end of the push call just read after, when one was; otherwise it was
+	// pushed outside this session's own calls (before the course, a unit, by hand) and has no time.
+	if g := gateStep(event.CourseStep{}, git); g.State == event.CourseStateDone && g.Commit != f.gateHead {
+		f.gateHead, f.gateAt = g.Commit, time.Time{}
+		if f.pushRead {
+			f.gateAt = f.pushEnd
+		}
+	}
+	f.pushRead = false
 }
 
 // headOf is the HEAD a merge would take: the first worktree with commits of its own, else the first one, else
@@ -205,11 +213,15 @@ func (f *Fold) Apply(e event.Event) {
 			for _, id := range []event.CourseStepId{event.CourseStepIdMock, event.CourseStepIdPlanCheck} {
 				if s := f.steps[id]; !s.at.After(f.approvedAt) {
 					f.reset(id)
+					if id == event.CourseStepIdPlanCheck {
+						f.checkTool, f.checkChild = "", false
+					}
 				}
 			}
-			// A child of the old cycle that reports later counts for nothing here.
+			// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its
+			// call or session: its end still counts.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
-			f.checkTool, f.checkChild, f.refusedFor = "", false, nil
+			f.refusedFor = nil
 		}
 		f.begin(event.CourseStepIdPlan, at)
 	case *event.PlanResolved:
@@ -222,9 +234,17 @@ func (f *Fold) Apply(e event.Event) {
 			f.finish(event.CourseStepIdMock, at) // the plan approved after the mock accepts it
 		}
 		if f.checkChild || f.steps[event.CourseStepIdPlanCheck].state == event.CourseStateRunning {
-			f.checkChild = false
 			f.finish(event.CourseStepIdPlanCheck, at)
 		}
+		// A check still open checked the plan just approved: its later end belongs to no newer plan.
+		f.checkTool, f.checkChild = "", false
+	case *event.TurnEnded:
+		// The turn's own calls end with it, whether their tool.finished came or not (a lost turn, a dead adapter). A
+		// push's read still due (pushRead) stays: it may land after the turn's end.
+		if len(f.pushing) > 0 || f.pushRead {
+			f.gitMoved = true
+		}
+		clear(f.pushing)
 	case *event.ToolStarted:
 		f.toolStarted(e, p)
 	case *event.ToolFinished:
@@ -406,14 +426,15 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	default:
 		cmd, ok := f.bash[p.ToolID]
 		delete(f.bash, p.ToolID)
-		if _, pushing := f.pushing[p.ToolID]; pushing {
+		if start, pushing := f.pushing[p.ToolID]; pushing {
 			delete(f.pushing, p.ToolID)
 			if p.Status == event.ToolStatusOk {
-				f.pushedAt = at
+				f.pushStart, f.pushEnd, f.pushRead = start, at, true
 			}
 		}
-		// Any git command may have moved HEAD (commit, rebase, reset) or the remote-tracking ref; gh merges.
-		if ok && (strings.Contains(cmd, "git") || strings.Contains(cmd, "merge")) {
+		// A git command may have moved HEAD (commit, rebase, reset) or the remote-tracking ref; a push or merge through
+		// a wrapper (make push, a script) too.
+		if ok && (runsGit(cmd) || strings.Contains(cmd, "push") || strings.Contains(cmd, "merge")) {
 			f.gitMoved = true
 		}
 		if !ok || p.Status != event.ToolStatusOk {
@@ -481,10 +502,14 @@ func (f *Fold) Steps(git []Git) []event.CourseStep {
 		switch id {
 		case event.CourseStepIdGate:
 			cs = gateStep(cs, git)
+			gated := len(ahead(git)) > 0 && cs.State != event.CourseStateOff // a pre-push hook, something to push
 			switch {
-			case len(f.pushing) > 0:
-				// A push runs the pre-push gate: what git says now is the state before it.
-				started := slices.MinFunc(slices.Collect(maps.Values(f.pushing)), time.Time.Compare)
+			case gated && (len(f.pushing) > 0 || f.pushRead):
+				// A push runs the pre-push gate, or ended and git is not read since: what git says now is from before.
+				started := f.pushStart
+				if len(f.pushing) > 0 {
+					started = slices.MinFunc(slices.Collect(maps.Values(f.pushing)), time.Time.Compare)
+				}
 				cs.State, cs.Commit, cs.At = event.CourseStateRunning, "", &started
 			case cs.State == event.CourseStateDone && cs.Commit == f.gateHead && !f.gateAt.IsZero():
 				gateAt := f.gateAt
