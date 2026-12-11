@@ -1367,7 +1367,7 @@
           "lastActivityAt": { "type": "string", "format": "date-time" },
           "createdAt": { "type": "string", "format": "date-time" },
           "pinned": { "type": "boolean", "description": "Put at the top of the sidebar by the owner; a session another one started cannot be." },
-          "settled": { "type": "boolean", "description": "Set aside by the owner or by the idle rule: out of the sidebar's main list, not archived. A session another one started cannot be." },
+          "settled": { "type": "boolean", "description": "Set aside by the owner, by the idle rule or as a schedule's changed run: out of the sidebar's main list, not archived. A session another one started cannot be." },
           "scheduled": { "type": "boolean", "description": "The session's host has prompts scheduled to run later: its last schedule.updated had items." },
           "scheduleId": { "type": "string", "description": "The schedule that started the session. Absent: none did, or that schedule or its run is gone." },
           "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." },

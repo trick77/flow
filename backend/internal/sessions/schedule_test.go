@@ -515,3 +515,65 @@ func TestUpdate_pinOfAScheduleSessionWaitsForItsLock(t *testing.T) {
 		t.Error("an archived session was pinned")
 	}
 }
+
+// SettleIf asks may with the session's lock held: a yes sets it aside and announces it, a no keeps it as it is. A
+// busy session is refused as Update refuses it, whatever may says; a pinned one may says no to stays pinned.
+func TestSettleIf(t *testing.T) {
+	r := newRig(t)
+	t.Run("yes", func(t *testing.T) {
+		id := newSession(t, r)
+		updates, unsub, _ := r.hub.Subscribe("")
+		defer unsub()
+		asked := false
+		if err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { asked = true; return true }); err != nil {
+			t.Fatal(err)
+		}
+		if !asked || !settledRow(t, r, id) {
+			t.Errorf("may asked %v, settled %v", asked, settledRow(t, r, id))
+		}
+		if got := updatesOf(updates, id); len(got) != 1 || !got[0].Settled {
+			t.Errorf("session.updated %+v", got)
+		}
+	})
+	t.Run("no", func(t *testing.T) {
+		id := newSession(t, r)
+		updates, unsub, _ := r.hub.Subscribe("")
+		defer unsub()
+		asked := false
+		err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { asked = true; return false })
+		if !errors.Is(err, ErrKept) || !asked || settledRow(t, r, id) {
+			t.Errorf("may asked %v, settled %v, err %v; want ErrKept and the row untouched", asked,
+				settledRow(t, r, id), err)
+		}
+		if got := updatesOf(updates, id); len(got) != 0 {
+			t.Errorf("a kept session was announced: %+v", got)
+		}
+	})
+	t.Run("busy", func(t *testing.T) {
+		id := newSession(t, r)
+		if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: "working"}); err != nil {
+			t.Fatal(err)
+		}
+		err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { return true })
+		var ae *apitypes.Error
+		if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeConflict || ae.Field != "settled" {
+			t.Errorf("busy session: %v, want conflict (field settled)", err)
+		}
+		if settledRow(t, r, id) {
+			t.Error("a busy session was set aside")
+		}
+	})
+	t.Run("pinned", func(t *testing.T) {
+		id := newSession(t, r)
+		pinned := true
+		if err := r.svc.Store.Update(t.Context(), id, Patch{Pinned: &pinned}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { return false }); !errors.Is(err, ErrKept) {
+			t.Errorf("pinned session: %v, want ErrKept", err)
+		}
+		if se := row(t, r, id); !se.Pinned || se.SettledAt != nil {
+			t.Errorf("pinned session %+v, want it pinned and not set aside", se)
+		}
+	})
+}

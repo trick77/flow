@@ -42,6 +42,7 @@ type fakeSessions struct {
 	archiveCalls int
 	archived     []string
 	seen         []string
+	settled      []string
 	// recovered are the sessions RecoverScheduled was asked for.
 	recovered []string
 	// retitled are the title changes of RetitleForSchedule, "session=title", under tmu.
@@ -111,6 +112,20 @@ func (f *fakeSessions) MarkAllSeen(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seen = append(f.seen, id)
+	return nil
+}
+
+func (f *fakeSessions) SettleIf(_ context.Context, id string, may func(sessions.RunState) bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st, ok := f.states[id]
+	if !ok {
+		return sessions.ErrNotFound
+	}
+	if !may(*st) {
+		return sessions.ErrKept
+	}
+	f.settled = append(f.settled, id)
 	return nil
 }
 
@@ -470,9 +485,15 @@ func TestPass_outcomes(t *testing.T) {
 	if n := notes[1]; n.Title != "Nightly sc1"+sep+"project p3" || n.Body != "The scheduled run ended without a report." {
 		t.Errorf("unreported note %+v", n)
 	}
-	// Nothing: archived and seen, in that order of sessions; the others are left as their turn's end left them.
-	if !slices.Equal(r.fs.archived, []string{*p2.SessionID}) || !slices.Equal(r.fs.seen, []string{*p2.SessionID}) {
-		t.Errorf("archived %v, seen %v, want only %s", r.fs.archived, r.fs.seen, *p2.SessionID)
+	// The changed target's session is set aside and then marked seen; the nothing target's is archived and seen (in
+	// that order of sessions); unreported and failed stay as their turn's end left them.
+	if !slices.Equal(r.fs.archived, []string{*p2.SessionID}) ||
+		!slices.Equal(r.fs.settled, []string{*p1.SessionID}) ||
+		!slices.Contains(r.fs.seen, *p1.SessionID) || !slices.Contains(r.fs.seen, *p2.SessionID) ||
+		slices.Contains(r.fs.settled, *p3.SessionID) || slices.Contains(r.fs.settled, *p4.SessionID) ||
+		slices.Contains(r.fs.seen, *p3.SessionID) || slices.Contains(r.fs.seen, *p4.SessionID) {
+		t.Errorf("archived %v, settled %v, seen %v; want %s settled and seen, %s archived and seen", r.fs.archived,
+			r.fs.settled, r.fs.seen, *p1.SessionID, *p2.SessionID)
 	}
 	got := r.of(run, "p1")
 	if got.DurationMs == nil || *got.DurationMs != (10*time.Minute+doneQuiet).Milliseconds() || got.CostUSD == nil ||
@@ -626,8 +647,9 @@ func TestPass_nothingWithWorkBecomesChanged(t *testing.T) {
 	if len(notes) != 1 || notes[0].Body != "Nothing to do." || notes[0].URL != "/session/"+*p1.SessionID {
 		t.Errorf("notes %+v", notes)
 	}
-	if len(r.fs.seen) != 0 || len(r.fs.archived) != 0 {
-		t.Errorf("seen %v, archived %v", r.fs.seen, r.fs.archived)
+	if !slices.Equal(r.fs.settled, []string{*p1.SessionID}) || !slices.Equal(r.fs.seen, []string{*p1.SessionID}) ||
+		len(r.fs.archived) != 0 {
+		t.Errorf("settled %v, seen %v, archived %v", r.fs.settled, r.fs.seen, r.fs.archived)
 	}
 	r.pass()
 	if n := r.sent(); len(n) != 0 || r.fs.archiveCalls != 1 {
@@ -635,8 +657,38 @@ func TestPass_nothingWithWorkBecomesChanged(t *testing.T) {
 	}
 }
 
-// An archive that cannot be done now is tried again pass by pass, with no note; once it works the session is
-// archived. After five tries the target becomes changed and the owner is told once.
+// A changed run whose session the owner took over is neither set aside nor marked seen: the target stays changed
+// and the owner is still told of it.
+func TestPass_changedRunOfATakenOverSessionStays(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*sessions.RunState)
+	}{
+		{"the owner wrote", func(st *sessions.RunState) { st.OwnerWrote = true }},
+		{"pinned", func(st *sessions.RunState) { st.Pinned = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newWorkerRig(t)
+			addSchedule(t, r.st, "sc1", "p1")
+			r.pass()
+			p1 := r.of(r.runs("sc1")[0], "p1")
+			r.report(p1, OutcomeChanged, "Opened a PR.")
+			r.fs.set(*p1.SessionID, tc.set)
+			r.endQuiet(p1, "done")
+			r.pass()
+			if got := r.of(r.runs("sc1")[0], "p1"); got.Status != StatusChanged {
+				t.Fatalf("target %+v", got)
+			}
+			if n := r.sent(); len(n) != 1 || n[0].Body != "Opened a PR." {
+				t.Errorf("notes %+v", n)
+			}
+			if len(r.fs.settled) != 0 || len(r.fs.seen) != 0 {
+				t.Errorf("settled %v, seen %v; want the owner's session as it is", r.fs.settled, r.fs.seen)
+			}
+		})
+	}
+}
+
 func TestPass_archiveRetries(t *testing.T) {
 	for _, tc := range []struct {
 		name string
