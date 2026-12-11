@@ -102,7 +102,9 @@ export function CourseStrip({ course }: { course: Course }) {
                   </span>
                 )}
               </span>
-              <span className="cs-sm">{summary(t, s)}</span>
+              <span className="cs-sm" title={summary(t, s)}>
+                {summary(t, s)}
+              </span>
             </button>
           </div>
         ))}

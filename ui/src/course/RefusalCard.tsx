@@ -31,6 +31,8 @@ export function RefusalCard({
     ...(reviewMissing ? [t("missingReview")] : []),
     ...(gateMissing ? [t("missingGate", { head })] : []),
   ];
+  // Nothing missing: the agent mended it, its next merge goes through.
+  if (missing.length === 0) return null;
   const have = [
     ...(review?.state === "done"
       ? [t("haveReview", { commit: short(review.commit) })]
@@ -56,7 +58,7 @@ export function RefusalCard({
         <span className="refused">
           <Dot state="refused" />
         </span>
-        {t("cardTitle", { count: Math.max(missing.length, 1), head })}
+        {t("cardTitle", { count: missing.length, head })}
       </h5>
       <p>{t("cardBody")}</p>
       <ul>

@@ -4,7 +4,6 @@ export const course = {
   label: "Course",
   head: "HEAD",
   stamped: "{{done}} of {{total}} stamped",
-  stampedShort: "stamped",
   guardOff: "Merge guard off",
   guardOffTitle:
     "The merge guard is off for this project: merges run without the stamps.",

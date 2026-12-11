@@ -94,6 +94,23 @@ describe("RefusalCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("is not there once nothing is missing", () => {
+    const { container } = render(
+      <RefusalCard
+        sessionId="s1"
+        course={{
+          ...refusedCourse,
+          steps: [
+            step("code_review", "done", { commit: HEAD }),
+            step("gate", "done", { commit: HEAD }),
+            step("merge", "refused"),
+          ],
+        }}
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("lists what is missing and asks the orchestrator for it", async () => {
     const calls = routeFetch({
       "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
