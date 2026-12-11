@@ -1,6 +1,7 @@
 package schedules
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -111,6 +112,60 @@ func TestTitles_followAnUpdate(t *testing.T) {
 	if n := r.settled(); n != 0 {
 		t.Fatalf("%d namer calls left", n)
 	}
+}
+
+// The helper's name lands while an update that leaves name and prompt alone is under way, after that update read
+// the schedule: the update does not write the first line it read back over it, and nobody is asked again. Schedule
+// and sessions end with the helper's name.
+func TestTitles_updateOverlapsTheHelpersName(t *testing.T) {
+	r := newNameRig(t)
+	sch := r.create("", "Check the deps")
+	c := r.call(sch.ID, "Check the deps")
+	ids := r.started(sch.ID)
+	// The zone is read for the new interval, after the update read the schedule and before it saves.
+	r.svc.Zone = func(context.Context) (string, error) {
+		c.answer <- namerAnswer{"Bump deps", true}
+		if n := r.settled(); n != 0 {
+			t.Errorf("%d namer calls left", n)
+		}
+		return "Europe/Zurich", nil
+	}
+	in := input()
+	got := r.update(sch.ID, Patch{Interval: &in.Interval, Template: &in.Template, Cron: ptr("0 10 * * *")})
+	if got.Name != "Bump deps" || got.NameSource != SourceHelper || got.Cron != "0 10 * * *" {
+		t.Errorf("after the update: %q by %q, cron %q", got.Name, got.NameSource, got.Cron)
+	}
+	r.titled("after the update", ids, "Bump deps", "Bump deps")
+	if n := r.settled(); n != 0 {
+		t.Errorf("the update asked the namer %d times for a name the helper wrote", n)
+	}
+}
+
+// An update whose switch fails after the edit was stored: the new name is the schedule's all the same, so the
+// sessions take it, the namer is asked and the page is told.
+func TestTitles_updateFailsAfterTheSave(t *testing.T) {
+	r := newNameRig(t)
+	sch := r.create("Nightly deps", "Check the deps")
+	ids := r.started(sch.ID)
+	r.exec(`CREATE TRIGGER no_switch BEFORE UPDATE OF enabled ON schedules
+		BEGIN SELECT RAISE(FAIL, 'the switch is stuck'); END`)
+	before := r.publishedTimes()
+	if _, err := r.svc.Update(t.Context(), sch.ID, Patch{Name: ptr(""), Enabled: ptr(false)}); err == nil {
+		t.Fatal("the update worked, want the switch's failure")
+	}
+	r.named("after the failed update", sch.ID, "Check the deps", SourcePrompt)
+	r.titled("after the failed update", ids, "Check the deps", "Check the deps")
+	if n := r.publishedTimes(); n <= before {
+		t.Error("the stored edit was not published")
+	}
+	if t.Failed() {
+		return // no namer call to wait for
+	}
+	r.call(sch.ID, "Check the deps").answer <- namerAnswer{"Bump deps", true}
+	if n := r.settled(); n != 0 {
+		t.Errorf("%d more namer calls", n)
+	}
+	r.titled("after the helper's name", ids, "Bump deps", "Bump deps")
 }
 
 // The helper's name lands while a run's first create is under way: the create read the old name, and the rename's
