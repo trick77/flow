@@ -2,7 +2,7 @@
 // and the merge guard. Owned by the course area.
 export const course = {
   label: "Course",
-  stamped: "{{done}} of {{total}} stamped",
+  stamped: "{{done}} of {{total}}",
   guardOff: "Merge guard off",
   guardOffTitle:
     "The merge guard is off for this project: merges run without the stamps.",
