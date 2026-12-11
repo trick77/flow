@@ -228,7 +228,6 @@ function ProjectCard({
   sandbox?: Sandbox;
 }) {
   const { t } = useTranslation("projects");
-  const { t: tc } = useTranslation("course");
   const stepOf = useSandboxStep();
   // sending: this card's own request is under way.
   const [sending, setSending] = useState(false);
@@ -348,11 +347,6 @@ function ProjectCard({
     if (!inFlight.current) sendModel(v);
   };
 
-  // The badge colour saves on choice, as the default model does: the choice
-  // shows at once (swatch and badge), arrow keys step from it, one request
-  // at a time and the latest choice sent after it, never the same value
-  // twice in a row. A refused request with a newer choice waiting sends that
-  // one; with none, the stored colour shows again and a notice says why.
   // The merge guard: one change at a time, the box held while it is sent.
   const [wantedGuard, setWantedGuard] = useState<boolean | null>(null);
   const guardSlot = `project-guard-${project.id}`;
@@ -377,6 +371,12 @@ function ProjectCard({
       },
     );
   };
+
+  // The badge colour saves on choice, as the default model does: the choice
+  // shows at once (swatch and badge), arrow keys step from it, one request
+  // at a time and the latest choice sent after it, never the same value
+  // twice in a row. A refused request with a newer choice waiting sends that
+  // one; with none, the stored colour shows again and a notice says why.
   const storedColorOf = (p: Project): ProjectColor => p.color ?? "auto";
   const [wantedColor, setWantedColor] = useState<ProjectColor | null>(null);
   const wantedC = useRef<ProjectColor | null>(null);
@@ -544,12 +544,12 @@ function ProjectCard({
             onChange={chooseColor}
           />
         </dd>
-        <dt>{tc("projectGuard")}</dt>
+        <dt>{t("mergeGuard")}</dt>
         <dd className="pcard-guard">
-          <label className="check" title={tc("projectGuardHint")}>
+          <label className="check" title={t("mergeGuardHint")}>
             <input
               type="checkbox"
-              aria-label={tc("projectGuardLabel", { name: project.name })}
+              aria-label={t("mergeGuardLabel", { name: project.name })}
               checked={wantedGuard ?? project.mergeGuard}
               disabled={wantedGuard !== null}
               onChange={(e) => chooseGuard(e.target.checked)}

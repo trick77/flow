@@ -94,6 +94,26 @@ describe("RefusalCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("lists only what the refusal missed", () => {
+    render(
+      <RefusalCard
+        sessionId="s1"
+        course={{
+          ...refusedCourse,
+          steps: [
+            step("code_review", "missing"),
+            step("gate", "pending"),
+            step("merge", "refused"),
+          ],
+        }}
+      />,
+    );
+    expect(
+      screen.getByText("Merge refused: 1 stamp missing for 4f2a9c1"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Gate: not passed/)).toBeNull();
+  });
+
   it("is not there once nothing is missing", () => {
     const { container } = render(
       <RefusalCard
