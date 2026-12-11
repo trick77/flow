@@ -292,6 +292,9 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
         {sb.outdated && (
           <p className="conn-note ds">{t("sandboxOutdatedHint")}</p>
         )}
+        {sb.state === "stopped" && !busy && (
+          <p className="conn-note ds">{t("sandboxStoppedNote")}</p>
+        )}
         {busy && stepText && <p className="conn-note ds">{stepText}</p>}
         {busy && <p className="conn-note ds">{t("sandboxBusyNote")}</p>}
         {confirm && !busy && (

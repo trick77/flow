@@ -8,8 +8,7 @@ export const settings = {
   close: "Close",
   // Profile.
   profile: "Profile",
-  profileHint:
-    "Used as author for commits the agents make in your worktrees. New sessions get it; running ones keep theirs.",
+  profileHint: "Author of the agents' commits.",
   gitName: "Git name",
   gitNamePlaceholder: "Your name",
   gitEmail: "Git email",
@@ -25,8 +24,7 @@ export const settings = {
   invalidGitEmail: "Enter an address like name@example.com.",
   // Agent.
   agent: "Agent",
-  agentHint:
-    "How agents work with you, in every project. New sessions get it; running ones keep what they started with.",
+  agentHint: "How agents work with you, in every project.",
   defaultModel: "Default model",
   defaultModelHint:
     "What a new session begins with, in every project without a default of its own. You can still pick another model for each session.",
@@ -88,7 +86,9 @@ export const settings = {
   // Connections.
   connections: "Connections",
   connectionsHint:
-    "Secrets stay on this server, encrypted, and reach only your own sandboxes. Flow never shows a stored value again.",
+    "Secrets stay on this server, encrypted. Flow never shows a stored value again.",
+  secretHint:
+    "Stored encrypted on this server; it reaches only your own sandboxes.",
   claudeToken: "Claude subscription token",
   claudeTokenHint:
     "Run claude setup-token on any machine and paste the token here. Used by sessions in subscription token mode.",
@@ -115,8 +115,8 @@ export const settings = {
     "Delete the stored {{what}}? Sessions that use it stop working until you store another.",
   // The one sandbox.
   sandbox: "Sandbox",
-  sandboxHint:
-    "The one sandbox every project and session runs in. A session that sends a message starts it when it is stopped.",
+  sandboxHint: "The one sandbox every project and session runs in.",
+  sandboxStoppedNote: "A session that sends a message starts it.",
   sandboxUnknown: "The sandbox state is not known yet.",
   sandboxNone: "Not set up",
   sandboxSetup: "Setting up",
@@ -148,8 +148,9 @@ export const settings = {
   confirmRebuildAction: "Rebuild sandbox",
   // Harnesses.
   harnesses: "Harnesses",
-  harnessesHint:
-    "The agent CLIs in the sandbox image. Flow pins them and never updates them in place: a Flow release bumps the pins, the base image is rebuilt, then Rebuild brings the sandbox up to date.",
+  harnessesHint: "The agent CLIs in the sandbox image, pinned by Flow.",
+  harnessUpdateHint:
+    "Flow never updates it in place: a Flow release bumps the pin, the base image is rebuilt, then Rebuild brings the sandbox up to date.",
   harnessesLoadFailed: "The harnesses could not be loaded.",
   harnessPinned: "Pinned {{version}}",
   harnessSdk: "Agent SDK {{version}}",
@@ -164,8 +165,7 @@ export const settings = {
   harnessesLoading: "Checking versions…",
   // API tokens.
   tokens: "API tokens",
-  tokensHint:
-    "Read-only access for scripts and agents: logs, sessions, sandbox journals. A token cannot change anything.",
+  tokensHint: "Read-only access for scripts and agents.",
   tokenNew: "New token",
   tokenNewValue: "Read-only, shown once",
   tokenNewHint:

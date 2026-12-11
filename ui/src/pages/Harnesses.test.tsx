@@ -102,6 +102,12 @@ describe("Harnesses", () => {
     expect(pills[0]).toHaveClass("pill-ok");
   });
 
+  it("says how a pinned harness gets its update", async () => {
+    await renderList(json(200, [{ ...claude, outdated: false }]));
+    const r = row("Claude Code");
+    expect(within(r).getByText(en.harnessUpdateHint)).toHaveClass("ds");
+  });
+
   it("says when the upstream check failed", async () => {
     const { latest: _l, checkedAt: _c, ...unchecked } = opencode;
     await renderList(json(200, [unchecked]));

@@ -88,6 +88,9 @@ function HarnessRow({ harness: h }: { harness: Harness }) {
             ))}
           </div>
           {rebuild && <div className="ds">{rebuild}</div>}
+          {h.updateAvailable && !rebuild && (
+            <div className="ds">{t("harnessUpdateHint")}</div>
+          )}
         </div>
         {h.updateAvailable ? (
           <span className="label-pill pill-sun" role="status">
