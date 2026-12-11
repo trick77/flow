@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,17 +18,19 @@ import (
 	"github.com/trick77/flow/internal/turnfacts"
 )
 
-// fakeGit is a worktree's push state the test sets.
+// fakeGit is a worktree's push state the test sets; err fails every read.
 type fakeGit struct {
-	mu sync.Mutex
-	s  turnfacts.PushState
+	mu  sync.Mutex
+	s   turnfacts.PushState
+	err error
 }
 
 func (g *fakeGit) set(s turnfacts.PushState) { g.mu.Lock(); g.s = s; g.mu.Unlock() }
-func (g *fakeGit) read(context.Context, string) (turnfacts.PushState, error) {
+func (g *fakeGit) fail(err error)            { g.mu.Lock(); g.err = err; g.mu.Unlock() }
+func (g *fakeGit) read(context.Context, string, string) (turnfacts.PushState, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.s, nil
+	return g.s, g.err
 }
 
 func orchestrator() Spec {
@@ -52,7 +56,7 @@ func lastCourse(t *testing.T, evs []event.Event) event.CourseUpdated {
 
 func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	g := &fakeGit{}
-	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true})
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true, Ahead: 1})
 	f := newFake()
 	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
 		Push: g.read})
@@ -89,7 +93,7 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 		t.Fatalf("override not taken: %+v", v)
 	}
 	// A new commit the override does not cover, and the push hook skipped: both named.
-	g.set(turnfacts.PushState{Head: "c2", Pushed: "c1", Hook: true})
+	g.set(turnfacts.PushState{Head: "c2", Pushed: "c1", Hook: true, Ahead: 1})
 	if v := r.h.CourseCheck("git push --no-verify origin flow/demo:master"); !v.Deny || !strings.Contains(v.Reason, "--no-verify") {
 		t.Fatalf("verdict %+v", v)
 	}
@@ -111,6 +115,36 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	}
 }
 
+// A merge is judged on git as it is now: a read that fails refuses it, whatever git said before; and the course is
+// logged again only when it changed.
+func TestCourse_gitUnreadRefusesAndNoRepeats(t *testing.T) {
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true})
+	f := newFake()
+	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Push: g.read})
+	r.waitKind(event.KindCourseUpdated, 1)
+	// Nothing ahead of the base: a merge has nothing to wait for.
+	if v := r.h.CourseCheck("gh pr merge 1"); v.Deny {
+		t.Fatalf("nothing to merge refused: %+v", v)
+	}
+	g.fail(errors.New("git timed out"))
+	if v := r.h.CourseCheck("gh pr merge 1"); !v.Deny || !strings.Contains(v.Reason, "could not read git") {
+		t.Fatalf("verdict on an unread git %+v", v)
+	}
+	if n := count(r.events(), event.KindCourseRefused); n != 0 {
+		t.Fatalf("an unread git logged %d refusals", n)
+	}
+	before := count(r.events(), event.KindCourseUpdated)
+	for i := range 5 {
+		f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: fmt.Sprint("b", i), Text: "x"})
+	}
+	r.waitKind(event.KindAssistantText, 5)
+	if n := count(r.events(), event.KindCourseUpdated); n != before {
+		t.Fatalf("course.updated %d after unrelated events, want %d", n, before)
+	}
+}
+
 func TestCourse_onlyForTheOrchestrator(t *testing.T) {
 	s := spec()
 	s.Session.Replay = false
@@ -129,7 +163,7 @@ func TestCourse_onlyForTheOrchestrator(t *testing.T) {
 
 func TestCourse_recoveredAfterRestart(t *testing.T) {
 	g := &fakeGit{}
-	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true})
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true, Ahead: 1})
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	f := newFake()
 	r := startCfg(t, Config{Spec: orchestrator(), LogPath: path, Adapter: f, Push: g.read})
@@ -143,7 +177,7 @@ func TestCourse_recoveredAfterRestart(t *testing.T) {
 	if v := r2.h.CourseCheck("gh pr merge 3"); v.Deny {
 		t.Fatalf("override lost over the restart: %+v", v)
 	}
-	g.set(turnfacts.PushState{Head: "c9", Pushed: "c9", Hook: true})
+	g.set(turnfacts.PushState{Head: "c9", Pushed: "c9", Hook: true, Ahead: 1})
 	if v := r2.h.CourseCheck("gh pr merge 3"); !v.Deny {
 		t.Fatal("the commit before the restart did not count")
 	}

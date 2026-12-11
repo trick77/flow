@@ -21,9 +21,9 @@ import (
 // what git says about the worktrees, writes course.updated when a stamp changes and answers the merge guard's
 // course_check. Only an orchestrator session has one; every other session's log never carries a course event.
 
-// PushReader reads a worktree's HEAD, remote-tracking ref and pre-push hook (turnfacts.Push); nil reads no git, as
-// Config.Facts nil runs none.
-type PushReader func(ctx context.Context, dir string) (turnfacts.PushState, error)
+// PushReader reads a worktree's HEAD, remote-tracking ref, pre-push hook and commits ahead of base (turnfacts.Push);
+// nil reads no git, as Config.Facts nil runs none.
+type PushReader func(ctx context.Context, dir, base string) (turnfacts.PushState, error)
 
 // courseGitWait bounds one read of every worktree's push state: the guard holds the agent's command meanwhile.
 var courseGitWait = 5 * time.Second
@@ -57,10 +57,7 @@ func (h *Host) courseWrite() {
 	if h.course == nil || h.stopped {
 		return
 	}
-	c := event.CourseUpdated{Steps: h.course.Steps(h.courseGit, !h.guardOff), Guard: !h.guardOff}
-	if len(h.courseGit) > 0 {
-		c.Head = h.courseGit[0].Head
-	}
+	c := event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Guard: !h.guardOff, Head: h.course.Head(h.courseGit)}
 	b, err := json.Marshal(c)
 	if err != nil || bytes.Equal(b, h.courseLast) {
 		return
@@ -78,8 +75,8 @@ func (h *Host) courseAfter(e event.Event) {
 	switch e.Kind {
 	case event.KindCommitsAdded, event.KindWorktreeAdded, event.KindCourseOverridden:
 		h.courseReadGit()
-	case event.KindToolFinished:
-		if h.course.GitMoved() { // a push or a merge the agent ran
+	default:
+		if h.course.GitMoved() { // a push, a merge, a unit's end, a review waiting for its commit
 			h.courseReadGit()
 		}
 	}
@@ -103,8 +100,9 @@ func (h *Host) courseReadGit() {
 			git := h.readGit(wts)
 			h.mu.Lock()
 			h.guardOff = h.readGuardOff()
-			if git != nil {
+			if git != nil && h.course != nil {
 				h.courseGit = git
+				h.course.SawGit(git)
 			}
 			h.courseWrite()
 			again := h.courseAgain && !h.stopped
@@ -130,12 +128,12 @@ func (h *Host) readGit(wts []event.WorktreeAdded) []course.Git {
 	defer cancel()
 	out := make([]course.Git, 0, len(wts))
 	for _, wt := range wts {
-		s, err := h.cfg.Push(ctx, wt.Path)
+		s, err := h.cfg.Push(ctx, wt.Path, wt.BaseRef)
 		if err != nil {
 			h.cfg.Log.Warn("course: git not read", "repo", wt.Repo, "err", err)
 			return nil
 		}
-		out = append(out, course.Git{Repo: wt.Repo, Head: s.Head, Pushed: s.Pushed, Hook: s.Hook})
+		out = append(out, course.Git{Repo: wt.Repo, Head: s.Head, Pushed: s.Pushed, Hook: s.Hook, Ahead: s.Ahead})
 	}
 	return out
 }
@@ -185,12 +183,18 @@ func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 		return hostproto.CourseVerdict{Deny: true, Reason: "Flow's session host is stopping; run the command again."}
 	}
 	h.guardOff = off
-	if git != nil {
-		h.courseGit = git
-	}
 	if off {
 		h.courseWrite()
 		return hostproto.CourseVerdict{}
+	}
+	if git == nil && h.cfg.Push != nil && len(wts) > 0 {
+		// What git said before may be a commit behind: a merge is judged on HEAD as it is, or not at all.
+		return hostproto.CourseVerdict{Deny: true,
+			Reason: "Flow's merge guard could not read git in the session's worktrees just now. Run the command again."}
+	}
+	if git != nil {
+		h.courseGit = git
+		h.course.SawGit(git)
 	}
 	missing, head, _ := h.course.Check(command, h.courseGit)
 	if len(missing) == 0 {

@@ -9,7 +9,7 @@ import (
 
 func push(t *testing.T, dir string) PushState {
 	t.Helper()
-	s, err := Push(context.Background(), dir)
+	s, err := Push(context.Background(), dir, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestPush(t *testing.T) {
 	commit(t, dir, "one")
 	git(t, dir, "checkout", "-q", "-b", "feature")
 
-	if s := push(t, dir); s.Head != head(t, dir) || s.Pushed != "" || s.Hook {
+	if s := push(t, dir); s.Head != head(t, dir) || s.Pushed != "" || s.Hook || s.Ahead != 0 {
 		t.Fatalf("before any push: %+v", s)
 	}
 	git(t, dir, "push", "-q", "origin", "feature")
@@ -34,8 +34,12 @@ func TestPush(t *testing.T) {
 	}
 	write(t, dir, "a", []byte("2"))
 	commit(t, dir, "two")
-	if s := push(t, dir); s.Pushed == "" || s.Pushed == s.Head {
+	if s := push(t, dir); s.Pushed == "" || s.Pushed == s.Head || s.Ahead != 1 {
 		t.Fatalf("a commit after the push: %+v", s)
+	}
+	// A base that does not resolve counts as work: the guard must not wave it through.
+	if s, err := Push(context.Background(), dir, "origin/nope"); err != nil || s.Ahead != 1 {
+		t.Fatalf("unknown base: %+v %v", s, err)
 	}
 
 	// A hook counts where git runs it and only when executable.

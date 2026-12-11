@@ -85,12 +85,12 @@ func want(t *testing.T, steps []event.CourseStep, id event.CourseStepId, state e
 
 const twoFindings = "Skill \"code-review\" completed (forked execution).\n\nResult:\n```json\n[\n  {\"file\": \"a.go\", \"line\": 3, \"summary\": \"x\"},\n  {\"file\": \"b.go\", \"line\": 4, \"summary\": \"y\"}\n]\n```"
 
-var pushed = []Git{{Repo: "o/r", Head: "c3", Pushed: "c3", Hook: true}}
+var pushed = []Git{{Repo: "o/r", Head: "c3", Pushed: "c3", Hook: true, Ahead: 1}}
 
 func TestFullCourse(t *testing.T) {
 	l := newLog(t).proposed().agent("pr1", "plan-reviewer").done("pr1").approved().
 		agent("u1", "implementer").agent("u2", "implementer").done("u1")
-	steps := l.f.Steps(nil, true)
+	steps := l.f.Steps(nil)
 	want(t, steps, event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
 	if u := want(t, steps, event.CourseStepIdUnits, event.CourseStateRunning, 1); u.Count != 2 {
 		t.Fatalf("units count %d", u.Count)
@@ -99,13 +99,14 @@ func TestFullCourse(t *testing.T) {
 		t.Fatal("mock shown without a mock")
 	}
 	l.done("u2").commit("c1").review("r1", twoFindings)
-	r := want(t, l.f.Steps(nil, true), event.CourseStepIdCodeReview, event.CourseStateDone, 1)
+	l.f.SawGit(nil) // no git read: the log's HEAD
+	r := want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateDone, 1)
 	if r.Count != 2 || r.Level != "high" || r.Commit != "c1" {
 		t.Fatalf("review %+v", r)
 	}
 	// A fix after the review: fixes, never a new unit, and the review stays done.
 	l.agent("f1", "implementer").done("f1").commit("c3")
-	steps = l.f.Steps(pushed, true)
+	steps = l.f.Steps(pushed)
 	want(t, steps, event.CourseStepIdUnits, event.CourseStateDone, 1)
 	if fx := want(t, steps, event.CourseStepIdFixes, event.CourseStateDone, 1); fx.Count != 1 {
 		t.Fatalf("fixes %+v", fx)
@@ -116,7 +117,7 @@ func TestFullCourse(t *testing.T) {
 		t.Fatalf("check: %v %s %v", missing, head, merge)
 	}
 	l.bash("m1", "gh pr merge 812 --rebase", event.ToolStatusOk)
-	if m := want(t, l.f.Steps(pushed, true), event.CourseStepIdMerge, event.CourseStateDone, 1); m.Pr != 812 {
+	if m := want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateDone, 1); m.Pr != 812 {
 		t.Fatalf("merge %+v", m)
 	}
 }
@@ -124,20 +125,20 @@ func TestFullCourse(t *testing.T) {
 func TestMockSendsPlanBack(t *testing.T) {
 	l := newLog(t)
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "Write", Kind: event.ToolKindEdit, Path: "docs/ideas/mocks/x.html"})
-	want(t, l.f.Steps(nil, true), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
 	// Feedback, a second mock in another turn: round 2.
 	l.turn = "t2"
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w2", Name: "Edit", Kind: event.ToolKindEdit, Path: "docs/ideas/mocks/x.html"})
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w3", Name: "Edit", Kind: event.ToolKindEdit, Path: "docs/ideas/mocks/x.html"})
-	want(t, l.f.Steps(nil, true), event.CourseStepIdMock, event.CourseStateRunning, 2)
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 2)
 	l.turn = "t3"
 	l.proposed()
 	// The plan sent back to the mock: a mock write in a turn of its own after the plan went out, round 3.
 	l.turn = "t4"
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w4", Name: "Edit", Kind: event.ToolKindEdit, Path: "docs/ideas/mocks/x.html"})
-	want(t, l.f.Steps(nil, true), event.CourseStepIdMock, event.CourseStateRunning, 3)
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 3)
 	l.approved()
-	steps := l.f.Steps(nil, true)
+	steps := l.f.Steps(nil)
 	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 3)
 	want(t, steps, event.CourseStepIdPlan, event.CourseStateDone, 1)
 }
@@ -145,17 +146,17 @@ func TestMockSendsPlanBack(t *testing.T) {
 func TestNewPlanAfterUnitsOpensACycle(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c1").review("r1", twoFindings)
 	l.proposed()
-	steps := l.f.Steps(nil, true)
+	steps := l.f.Steps(nil)
 	want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 2)
 	want(t, steps, event.CourseStepIdUnits, event.CourseStatePending, 1)
 	want(t, steps, event.CourseStepIdCodeReview, event.CourseStatePending, 1)
 	l.approved().agent("u2", "implementer").done("u2").commit("c2")
 	// The old cycle's review does not cover the new units.
-	missing, _, _ := l.f.Check("gh pr merge 3", []Git{{Repo: "o/r", Head: "c2", Pushed: "c2", Hook: true}})
+	missing, _, _ := l.f.Check("gh pr merge 3", []Git{{Repo: "o/r", Head: "c2", Pushed: "c2", Hook: true, Ahead: 1}})
 	if !slices.Equal(missing, []event.CourseStepId{event.CourseStepIdCodeReview}) {
 		t.Fatalf("missing %v", missing)
 	}
-	want(t, l.f.Steps(nil, true), event.CourseStepIdUnits, event.CourseStateDone, 2)
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 2)
 }
 
 func TestRefusedThenOverridden(t *testing.T) {
@@ -165,7 +166,7 @@ func TestRefusedThenOverridden(t *testing.T) {
 		t.Fatalf("missing %v head %s", missing, head)
 	}
 	l.add(event.KindCourseRefused, event.CourseRefused{Command: "gh pr merge 5", Missing: missing, Head: head})
-	steps := l.f.Steps(pushed, true)
+	steps := l.f.Steps(pushed)
 	want(t, steps, event.CourseStepIdCodeReview, event.CourseStateMissing, 0)
 	want(t, steps, event.CourseStepIdMerge, event.CourseStateRefused, 1)
 	l.add(event.KindCourseOverridden, event.CourseOverridden{Head: "c3"})
@@ -173,12 +174,12 @@ func TestRefusedThenOverridden(t *testing.T) {
 		t.Fatalf("override not taken: %v", missing)
 	}
 	l.bash("m1", "gh pr merge 5", event.ToolStatusOk)
-	steps = l.f.Steps(pushed, true)
+	steps = l.f.Steps(pushed)
 	want(t, steps, event.CourseStepIdCodeReview, event.CourseStateOverridden, 0)
 	want(t, steps, event.CourseStepIdMerge, event.CourseStateDone, 0)
 	// The override holds for its commit only.
 	l.commit("c4")
-	if missing, _, _ := l.f.Check("gh pr merge 5", []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true}}); len(missing) != 1 {
+	if missing, _, _ := l.f.Check("gh pr merge 5", []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 1}}); len(missing) != 1 {
 		t.Fatalf("override carried to a new commit: %v", missing)
 	}
 }
@@ -191,13 +192,18 @@ func TestGateFromGit(t *testing.T) {
 		state event.CourseState
 		miss  bool
 	}{
-		{"pushed at HEAD", []Git{{Head: "c2", Pushed: "c2", Hook: true}}, event.CourseStateDone, false},
-		{"pushed before the last commit", []Git{{Head: "c2", Pushed: "c1", Hook: true}}, event.CourseStateStale, true},
-		{"never pushed", []Git{{Head: "c2", Hook: true}}, event.CourseStatePending, true},
-		{"no pre-push hook", []Git{{Head: "c2"}}, event.CourseStateOff, false},
+		{"pushed at HEAD", []Git{{Head: "c2", Pushed: "c2", Hook: true, Ahead: 1}}, event.CourseStateDone, false},
+		{"pushed before the last commit", []Git{{Head: "c2", Pushed: "c1", Hook: true, Ahead: 1}}, event.CourseStateStale, true},
+		{"never pushed", []Git{{Head: "c2", Hook: true, Ahead: 1}}, event.CourseStatePending, true},
+		{"no pre-push hook", []Git{{Head: "c2", Ahead: 1}}, event.CourseStateOff, false},
+		// Two repositories, one with work: the untouched one neither gates nor blocks.
+		{"one repo of two changed", []Git{{Head: "x0", Hook: true}, {Head: "c2", Pushed: "c2", Hook: true, Ahead: 2}},
+			event.CourseStateDone, false},
+		{"both changed, one not pushed", []Git{{Head: "x1", Hook: true, Ahead: 1}, {Head: "c2", Pushed: "c2", Hook: true, Ahead: 2}},
+			event.CourseStatePending, true},
 	}
 	for _, c := range cases {
-		want(t, l.f.Steps(c.git, true), event.CourseStepIdGate, c.state, 0)
+		want(t, l.f.Steps(c.git), event.CourseStepIdGate, c.state, 0)
 		missing, _, _ := l.f.Check("gh pr merge 1", c.git)
 		if got := slices.Contains(missing, event.CourseStepIdGate); got != c.miss {
 			t.Errorf("%s: gate missing %v, want %v", c.name, got, c.miss)
@@ -209,12 +215,37 @@ func TestGateFromGit(t *testing.T) {
 	}
 }
 
+// One turn: a unit, then the merge, no review and no commits.added yet (it comes at the turn's end): git's commits
+// ahead of the base require the review.
+func TestReviewRequiredWithinTheTurn(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	if !l.f.GitMoved() {
+		t.Fatal("a unit's end asked for no git read")
+	}
+	git := []Git{{Repo: "o/r", Head: "c1", Pushed: "c1", Hook: true, Ahead: 1}}
+	missing, head, _ := l.f.Check("gh pr merge 4", git)
+	if !slices.Equal(missing, []event.CourseStepId{event.CourseStepIdCodeReview}) || head != "c1" {
+		t.Fatalf("missing %v head %s", missing, head)
+	}
+	// The review's commit comes from git once it is read.
+	l.review("r1", twoFindings)
+	l.f.SawGit(git)
+	if r := want(t, l.f.Steps(git), event.CourseStepIdCodeReview, event.CourseStateDone, 1); r.Commit != "c1" {
+		t.Fatalf("review commit %q", r.Commit)
+	}
+	// Nothing ahead of the base: nothing to review or gate.
+	fresh := newLog(t).proposed().approved()
+	if missing, _, _ := fresh.f.Check("gh pr merge 4", []Git{{Head: "b", Hook: true}}); len(missing) != 0 {
+		t.Fatalf("nothing to merge, missing %v", missing)
+	}
+}
+
 func TestSubagentCallsDoNotCount(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer")
 	l.parent = "u1"
 	l.agent("x", "implementer").bash("m", "gh pr merge 3", event.ToolStatusOk)
 	l.parent = ""
-	steps := l.f.Steps(nil, true)
+	steps := l.f.Steps(nil)
 	if u := want(t, steps, event.CourseStepIdUnits, event.CourseStateRunning, 1); u.Count != 1 {
 		t.Fatalf("units %+v", u)
 	}
@@ -223,19 +254,19 @@ func TestSubagentCallsDoNotCount(t *testing.T) {
 
 func TestReviewBeforeUnitsIgnored(t *testing.T) {
 	l := newLog(t).proposed().approved().review("r0", twoFindings)
-	want(t, l.f.Steps(nil, true), event.CourseStepIdCodeReview, event.CourseStatePending, 0)
+	want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStatePending, 0)
 }
 
 func TestMixedComposition(t *testing.T) {
 	l := newLog(t).proposed()
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session", Kind: event.ToolKindMCP,
 		Input: raw(map[string]string{"role": "plan-reviewer", "prompt": "check"})})
-	want(t, l.f.Steps(nil, true), event.CourseStepIdPlanCheck, event.CourseStateRunning, 1)
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 1)
 	l.approved()
-	want(t, l.f.Steps(nil, true), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c2", Name: "mcp__flow__create_session", Kind: event.ToolKindMCP,
 		Input: raw(map[string]string{"prompt": "unit 1"})})
-	want(t, l.f.Steps(nil, true), event.CourseStepIdUnits, event.CourseStateRunning, 1)
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 1)
 	l.add(event.KindChildReported, event.ChildReported{Session: "k", Outcome: event.ReportOutcomeDone})
-	want(t, l.f.Steps(nil, true), event.CourseStepIdUnits, event.CourseStateDone, 1)
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 1)
 }
