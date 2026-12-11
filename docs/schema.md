@@ -2,7 +2,7 @@
 
 # Database schema
 
-36 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+37 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -51,6 +51,35 @@ Indexes:
 Checks:
 
 - `CHECK (kind IN ('github', 'claude_token', 'anthropic', 'opencode_provider'))`
+
+## egress_log
+
+Go types:
+
+- `egress.LogRow` (internal/egress): LogRow is one day's connections of the sandbox to one host and port with one verdict, from one project (empty: origin unknown, or the project deleted since). Rows older than LogKeep are pruned.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `day` | TEXT | no |  |  |
+| `host` | TEXT | no |  |  |
+| `port` | INTEGER | no |  |  |
+| `verdict` | TEXT | no |  |  |
+| `project_id` | TEXT | yes |  |  |
+| `count` | INTEGER | no |  |  |
+| `first_seen` | TEXT | no |  |  |
+| `last_seen` | TEXT | no |  |  |
+
+Foreign keys:
+
+- `project_id` → `projects` (`id`), on delete SET NULL
+
+Indexes:
+
+- `egress_log_key` (`day`, `host`, `port`, `verdict`, `coalesce(project_id, '')`) unique
+
+Checks:
+
+- `CHECK (verdict IN ('allow', 'unlisted', 'deny'))`
 
 ## log_records
 
@@ -1078,6 +1107,16 @@ erDiagram
         TEXT created_at
         TEXT updated_at
     }
+    egress_log {
+        TEXT day
+        TEXT host
+        INTEGER port
+        TEXT verdict
+        TEXT project_id FK
+        INTEGER count
+        TEXT first_seen
+        TEXT last_seen
+    }
     log_records {
         INTEGER id PK
         TEXT at
@@ -1555,6 +1594,7 @@ erDiagram
         INTEGER processes
         INTEGER process_limit
     }
+    egress_log }o--o| projects : "project_id"
     project_ideas }o--|| projects : "project_id"
     project_repos }o--|| projects : "project_id"
     schedule_projects }o--|| projects : "project_id"

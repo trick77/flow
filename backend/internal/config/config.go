@@ -47,6 +47,8 @@ type Config struct {
 	SandboxNetwork sandbox.Network
 	// SandboxAddress is the one sandbox's fixed address, inside SandboxNetwork.Range (network.go).
 	SandboxAddress netip.Addr
+	// Egress routes the sandbox's internet traffic through Flow's proxy (egress.go).
+	Egress Egress
 	// SandboxMemoryReserveMiB is the host RAM the sandbox leaves to Flow, Traefik and the host: its limits.memory is
 	// the host's RAM less this (SandboxMemoryFromHost), which also keeps it from swapping (spike finding 7).
 	SandboxMemoryReserveMiB int64
@@ -260,6 +262,7 @@ func Load(getenv func(string) string) (Config, error) {
 		SidecarDir: r.String("BACKEND_SIDECAR_DIR", "/opt/flow/sidecar"),
 	}
 	cfg.SandboxAddress = loadSandboxAddress(r, cfg.SandboxNetwork)
+	cfg.Egress = loadEgress(r, cfg.SandboxNetwork)
 	cfg.SandboxMemoryReserveMiB = loadSandboxMemoryReserve(r)
 	refuseRetiredMemory(r)
 	cfg.Session = loadSessionLimits(r, cfg.SandboxCPUs)
