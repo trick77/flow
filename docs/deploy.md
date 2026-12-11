@@ -288,12 +288,34 @@ session's directory) matches the same `[0-9]{1,5}`: no new router, no new certif
 `BACKEND_EGRESS_PROXY=1` sends the sandbox's internet traffic through Flow's proxy (docs/architecture.md, "Sandbox
 egress"). Run this release's `deploy/host-setup.sh` first: it adds the accept in `flow-sb-lan` that lets the
 sandbox reach the proxy on `CONTAINER_ADDRESS:EGRESS_PORT` (3128); without it flowd's probe fails and the sandbox
-stays as it was. Then set `BACKEND_EGRESS_LISTEN=<CONTAINER_ADDRESS>:3128` and `BACKEND_EGRESS_DENY` (the host's
-public addresses) in `.env` and restart Flow. The proxy dials from Flow's container, which host-setup's
-`flow-sb-lan` does not cover: Flow refuses private, link-local and shared ranges itself (every default of
-`LAN_DESTINATIONS`), but a public network you added to `LAN_DESTINATIONS` must be repeated in
-`BACKEND_EGRESS_DENY`, or the sandbox reaches it through the proxy. Switching off is `BACKEND_EGRESS_PROXY=0` with the listen address kept:
-sessions started while it was on keep using the proxy until they end.
+stays as it was. Then set `BACKEND_EGRESS_LISTEN=<CONTAINER_ADDRESS>:3128` in `.env` and restart Flow. The proxy
+dials from Flow's container (IPv4 only), which host-setup's `flow-sb-lan` does not cover: Flow refuses private,
+link-local and shared ranges itself (every default of `LAN_DESTINATIONS`) and its own public address (the A records
+of `BACKEND_PUBLIC_FQDN`, and of a preview name under `BACKEND_PREVIEW_DOMAIN` and its apex when it differs, read at
+start and every 10 min). A public network you added to `LAN_DESTINATIONS` must also go into Settings › Network ›
+Blocked (it takes IPv4 addresses and CIDR networks, checked after resolution in every mode, even for an allowed
+host), or the sandbox reaches it through the proxy. Upgrading from a release with `BACKEND_EGRESS_DENY`: Flow turns
+its entries into blocked address rules ("from .env") at start; remove the line from `.env` afterwards.
+
+Order of switching on, each step only after the one before looks right:
+
+1. `BACKEND_EGRESS_PROXY=1`, restart Flow. The mode (Settings › Network) starts `off`: everything is allowed and
+   logged.
+2. Watch Settings › Network › Recent for a few days: every host the sandbox reaches shows there. Allow the ones it
+   needs, block the rest, until nothing unexpected shows.
+3. The lock: `EGRESS_LOCK=1 sh deploy/host-setup.sh`. firewalld policy `flow-sb-egress` refuses everything the
+   sandbox's address sends outside the sandbox subnet, DNS included, so Flow's proxy is its only way out (the
+   image builder is not locked). The manifest records it: later runs without `EGRESS_LOCK` keep it.
+4. Mode `ask`: an unknown host waits for your answer in a banner (Always allow, Allow for 1 h, Block), or `strict`.
+
+The status line in Settings › Network: green "Egress lock active" (the sandbox cannot get past Flow), orange "Not
+locked" (it can: step 3 is missing or was undone), red "Proxy not running" (Flow's listener or flowd's DNS and
+interception, with the reason), grey "Unknown" (sandbox stopped, or the check got no answer). Checked at each
+sandbox start and every 10 min; red and orange also send a push note.
+
+Switching back: `EGRESS_LOCK=0 sh deploy/host-setup.sh` removes the lock first, then `BACKEND_EGRESS_PROXY=0` with
+the listen address kept: sessions started while it was on keep using the proxy until they end. Switching off with
+the lock still in place cuts the sandbox off the internet. `host-teardown.sh` removes the lock with the rest.
 
 ## Backup
 

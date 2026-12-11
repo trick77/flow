@@ -1324,14 +1324,29 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
 - **Sandbox egress** (`BACKEND_EGRESS_PROXY`, default off). On, the sandbox reaches the internet through Flow
   (`internal/egress`), no TLS interception. The proxy listens whenever `BACKEND_EGRESS_LISTEN` is set, switch on or
   off: hosts started while it was on keep the proxy in their environment until they end, so switching off must not
-  cut them; the switch only tells flowd what to do (below). `BACKEND_EGRESS_DENY` is required with a listen address
-  (`none` where the host has nothing to keep out, flow-dev). One decision per target
+  cut them; the switch only tells flowd what to do (below). One decision per target
   (`egress.Decide`: host, port, origin): denying rules, the built-in list (agents' APIs, GitHub, the registries),
-  allowing rules, then the mode; only mode `off` exists yet (allow, log as `unlisted`). A rule without a port is 443
-  and 80. Whatever the decision, the target check holds: Flow resolves the name itself (IPv4 only) and dials exactly
-  the address it checked; IP literals are refused (the interception pool `198.18.0.0/15` with them), and so is a
-  name with any address that is private, shared, loopback, link-local (metadata), multicast, reserved, on the
-  sandbox subnet or in `BACKEND_EGRESS_DENY` (the host's public addresses), so rebinding onto the bridge fails.
+  allowing rules, the hour's allowances, then the mode: `off` (allow, log as `unlisted`), `ask`, `strict` (refuse);
+  one mode for the whole sandbox, `owner_profile.egress_mode`, default `off`. A rule without a port is 443 and 80; an
+  answer for another port stores that port, or the retry would ask again.
+  Rules (`egress_rules`, kind `host`: a host or `*.domain`, allow or deny; kind `net`: an IPv4 address or CIDR
+  network, deny only, refused after resolution in every mode like the built-in refused classes, even for an allowed
+  host) hold for the whole sandbox; the project that asked first
+  is only noted, and its delete takes its rules in the same transaction (foreign key, cascade): another project's
+  next connection asks again. Mode `ask`: the connection is held while the owner is asked, about 25 s on Way 1 (gh,
+  Go, Chromium, apt wait 30-60 s on a CONNECT) and 8 s on Way 2 (Node and docker pull give up their TLS handshake
+  after 10 s, measured), told apart by flowd's `Flow-Intercepted` header on its CONNECT (a client faking it only
+  waits shorter); then refused. The question stays open 10 min, one per host and port however many connections ask
+  (`egress.asked` / `egress.settled` on `/api/events`, a needs-you push note); the answer counts for the next try.
+  Always and Block store a rule, Allow for 1 h is an allowance in memory only (a restart forgets it, nothing
+  saved). Every change (answer, rule by hand, removal, mode) settles the open questions it now decides. Questions
+  block no turn and do not count as busy. Rules and mode are read from memory per connection, written through to
+  the database first. Whatever the decision, the target check holds: Flow resolves the name itself (IPv4 only) and
+  dials exactly the address it checked, over IPv4 only; IP literals are refused (the interception pool
+  `198.18.0.0/15` with them), and so is a name with any address that is private, shared, loopback, link-local
+  (metadata), multicast, reserved, on the sandbox subnet, Flow's own public address (the A records of
+  `BACKEND_PUBLIC_FQDN`, and of `BACKEND_PREVIEW_DOMAIN`'s apex when it differs, read at start and every 10 min) or
+  in a `net` rule, so rebinding onto the bridge or the host fails.
   The proxy listens on `BACKEND_EGRESS_LISTEN` (production `CONTAINER_ADDRESS:3128`; flow-dev, Flow on the host,
   the bridge's gateway), the address the sandbox dials too, and serves only the sandbox's address; anything else is
   closed unanswered. CONNECT and plain http; a refusal is a 403 with a short reason (clients show "Forbidden" or
@@ -1364,8 +1379,13 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   pushes; it first takes the earlier flowd's rules and drop-in away (nobody listens behind them) and engages again
   only after its probe passed. Units read the proxy at their start: those
   started while on keep it after the switch goes off, which is why the proxy listens as long as the address is set.
-  `GET /v1/egress` reports engaged, DNS, listener and whether a direct connection to `1.1.1.1:443` gets out (no host
-  lock yet); Flow asks 20 s after each bring-up and every 10 min, and logs it.
+  `GET /v1/egress` reports engaged, DNS, listener and what a direct connection to `1.1.1.1:443` did: reached,
+  refused (a reject, unreachable or reset came back) or unknown (a timeout: a dropping firewall and a dead uplink
+  look alike); Flow asks 20 s after each bring-up and every 10 min. The lock's state for the settings page:
+  `locked` (refused), `not_locked` (reached: host-setup's `flow-sb-egress` missing), `proxy_down` (Flow's listener
+  or flowd's DNS and interception not running), `unknown` (sandbox not warm, no answer, timeout), `off` (switch off).
+  Turning `proxy_down` or `not_locked` sends a system push note, once per change. The lock itself is the host's
+  (`EGRESS_LOCK=1`, docs/deploy.md): the sandbox's address reaches nothing outside its subnet, DNS included.
 - **Missing bridge.** `docker network rm` deletes `flowbr0` even with the sandbox attached; it runs on, cut off,
   and Incus never re-attaches it. Flow checks the bridge's ports before every bring-up: bridge missing → the
   sandbox is `failed` (`sandbox_network_missing`), nothing is created, started or delivered and nothing retries by

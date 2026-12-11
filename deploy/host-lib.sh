@@ -63,6 +63,14 @@ POLICY_DOCKER=flow-sb-docker
 POLICY_LAN=flow-sb-lan
 POLICY_INCUS=flow-sb-incus
 POLICIES="$POLICY_HOST $POLICY_DOCKER $POLICY_LAN $POLICY_INCUS"
+# The egress lock (EGRESS_LOCK=1): the sandbox reaches nothing outside its subnet but through Flow's proxy. Not in
+# POLICIES: made only while locked (egress_locked); the teardown and the foreign-rule check take it too.
+POLICY_EGRESS=flow-sb-egress
+# EGRESS_LOCK: 1 locks, 0 unlocks, unset keeps what the manifest recorded (`egress-lock`; none: unlocked).
+EGRESS_LOCK="${EGRESS_LOCK-}"
+# The one sandbox's address (Flow's BACKEND_SANDBOX_ADDRESS, same default): the lock's source. Never the image
+# builder's: building an image fetches packages directly.
+SANDBOX_ADDRESS="${BACKEND_SANDBOX_ADDRESS:-}"
 RULE_UNIT=flow-sandbox-published.service
 RULE_UNIT_FILE=/etc/systemd/system/$RULE_UNIT
 IPV6_UNIT=flow-sandbox-ipv6.service
@@ -143,6 +151,13 @@ record() {
 	grep -qxF "$*" "$MANIFEST" 2>/dev/null || printf '%s\n' "$*" >>"$MANIFEST"
 }
 recorded() { grep -qxF "$*" "$MANIFEST" 2>/dev/null; }
+# unrecord drops a line from the manifest once what it names is gone (the egress lock's switch-off).
+unrecord() {
+	[ "$DRY_RUN" = 1 ] && return 0
+	recorded "$@" || return 0
+	grep -vxF "$*" "$MANIFEST" >"$MANIFEST.flow-tmp" || true
+	mv -f "$MANIFEST.flow-tmp" "$MANIFEST"
+}
 
 # The manifest line a setup writes before it creates a pool on POOL_PATH: `pool-path <pool> <path>`.
 # pool_path_line POOL prints the path.
@@ -164,6 +179,13 @@ policy_rules() {
 			printf 'rule family="ipv4" source address="%s" destination address="%s" reject\n' "$RANGE" "$d"
 		done
 		;;
+	# The lock: from the sandbox, everything outside its subnet, DNS included. Flow's proxy lies inside the subnet
+	# (CONTAINER_ADDRESS, or the gateway on a host-run Flow, which is input, not forwarded), so no priority against
+	# flow-sb-lan's accept is needed; inside the subnet flow-sb-lan's 172.16/12 reject still holds.
+	"$POLICY_EGRESS")
+		printf 'rule family="ipv4" source address="%s" destination NOT address="%s" reject\n' \
+			"$SANDBOX_ADDRESS" "$SUBNET"
+		;;
 	# Every container (all Docker bridges are in zone docker) but Flow's: the Incus API's port, on the listen
 	# address (any host address for a wildcard listener). A wildcard listens on IPv6 too, whichever spelling
 	# (measured, Incus 6.0.4: 0.0.0.0, [::] and :port all bind *:port), and Flow dials over IPv4: then IPv6 to the
@@ -180,9 +202,14 @@ policy_rules() {
 # own_stale POLICY RULE: a rule of Flow's that an earlier run made and these settings no longer want; policy()
 # replaces or removes it instead of refusing it as someone else's. flow-sb-incus: rules for another
 # CONTAINER_ADDRESS or INCUS_LISTEN. flow-sb-host: the zone-wide IPv6 reject of setups before IPV6_NFT. flow-sb-lan:
-# the egress proxy's accept for another range, CONTAINER_ADDRESS or EGRESS_PORT.
+# the egress proxy's accept for another range, CONTAINER_ADDRESS or EGRESS_PORT. flow-sb-egress: the lock for
+# another sandbox address or subnet.
 own_stale() {
 	case "$1" in
+	"$POLICY_EGRESS")
+		printf '%s\n' "$2" | grep -Eqx \
+			'rule family="ipv4" source address="[0-9.]+" destination NOT address="[0-9./]+" reject'
+		;;
 	"$POLICY_LAN")
 		printf '%s\n' "$2" | grep -Eqx \
 			'rule priority="-100" family="ipv4" source address="[0-9./]+" destination address="[0-9.]+" port port="[0-9]+" protocol="tcp" accept'
@@ -199,8 +226,18 @@ policy_egress() {
 	case "$1" in
 	"$POLICY_HOST" | "$POLICY_INCUS") echo HOST ;;
 	"$POLICY_DOCKER") echo docker ;;
-	"$POLICY_LAN") echo ANY ;;
+	"$POLICY_LAN" | "$POLICY_EGRESS") echo ANY ;;
 	esac
+}
+
+# egress_locked: whether this run wants the lock. EGRESS_LOCK=1 or 0 decides (host-setup.sh records it); unset, the
+# manifest's `egress-lock` line keeps an earlier run's lock.
+egress_locked() {
+	case "$EGRESS_LOCK" in
+	1) return 0 ;;
+	0) return 1 ;;
+	esac
+	recorded "egress-lock"
 }
 
 # listen_ip prints INCUS_LISTEN's IPv4 address, nothing for a wildcard (0.0.0.0, [::], empty).
@@ -221,6 +258,24 @@ builder_address() {
 			for (a = hi(r); a >= lo(r); a--) {
 				o = a % 256
 				if (o != 0 && o != 255 && a != hi(s) && a != ip(g)) { print str(a); exit 0 }
+			}
+			exit 1
+		}'
+}
+
+# sandbox_address is what config's loadSandboxAddress computes without BACKEND_SANDBOX_ADDRESS: the lowest address
+# of RANGE (inside SUBNET) that does not end in .0 or .255 and is neither the subnet's network or broadcast address,
+# the gateway nor the builder's. Flow's resolvers (public, outside RANGE) are not checked.
+sandbox_address() {
+	b="$(builder_address)" || return 1
+	awk -v r="$RANGE" -v s="$SUBNET" -v g="$GATEWAY" -v b="$b" "$cidr_awk"'
+		function str(n) { return sprintf("%d.%d.%d.%d", int(n / 16777216) % 256, int(n / 65536) % 256, int(n / 256) % 256, n % 256) }
+		BEGIN {
+			for (a = lo(r); a <= hi(r); a++) {
+				o = a % 256
+				if (o != 0 && o != 255 && a >= lo(s) && a <= hi(s) && a != lo(s) && a != hi(s) && a != ip(g) && a != ip(b)) {
+					print str(a); exit 0
+				}
 			}
 			exit 1
 		}'
@@ -302,6 +357,16 @@ check_settings() {
 	cidr_valid "$CONTAINER_ADDRESS/32" || die "CONTAINER_ADDRESS $CONTAINER_ADDRESS is not an IPv4 address"
 	printf '%s\n' "$EGRESS_PORT" | grep -Eqx '[1-9][0-9]{0,4}' && [ "$EGRESS_PORT" -le 65535 ] ||
 		die "EGRESS_PORT $EGRESS_PORT is not a port"
+	case "$EGRESS_LOCK" in
+	"" | 0 | 1) ;;
+	*) die "EGRESS_LOCK $EGRESS_LOCK is not 1 (lock), 0 (unlock) or unset (as recorded)" ;;
+	esac
+	if [ -z "$SANDBOX_ADDRESS" ]; then
+		SANDBOX_ADDRESS="$(sandbox_address)" || die "the sandbox range $RANGE holds no address for the sandbox"
+	fi
+	if ! cidr_valid "$SANDBOX_ADDRESS/32" || ! ip_in "$SANDBOX_ADDRESS" "$RANGE"; then
+		die "BACKEND_SANDBOX_ADDRESS $SANDBOX_ADDRESS is not an address of the sandbox range $RANGE"
+	fi
 	ip_in "$CONTAINER_ADDRESS" "$SUBNET" || die "CONTAINER_ADDRESS $CONTAINER_ADDRESS is not in $SUBNET"
 	! ip_in "$CONTAINER_ADDRESS" "$RANGE" || die "CONTAINER_ADDRESS $CONTAINER_ADDRESS lies in the sandbox range $RANGE"
 	! ip_in "$CONTAINER_ADDRESS" "$DOCKER_RANGE" ||

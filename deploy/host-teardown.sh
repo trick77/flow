@@ -131,7 +131,7 @@ if recorded "unit $LISTEN_UNIT" && [ -f "$LISTEN_UNIT_FILE" ]; then
 fi
 
 reload=0
-for p in $POLICIES; do
+for p in $POLICIES $POLICY_EGRESS; do
 	if recorded "policy $p" && firewall-cmd --permanent --get-policies | tr ' ' '\n' | grep -qx "$p"; then
 		log "deleting firewalld policy $p"
 		run firewall-cmd -q --permanent --delete-policy="$p"
@@ -141,7 +141,7 @@ done
 if [ "$reload" = 1 ]; then
 	reload_firewalld
 fi
-for p in $POLICIES; do
+for p in $POLICIES $POLICY_EGRESS; do
 	if recorded "policy $p" && [ -f "/etc/firewalld/policies/$p.xml.old" ]; then
 		run rm -f "/etc/firewalld/policies/$p.xml.old"
 	fi

@@ -17,6 +17,11 @@
 #      Docker bridge is in zone `docker`, and a client certificate alone was the only bar before). Matched by source
 #      address: a container on $DOCKER_NETWORK with raw sockets could forge it or take the address over on the
 #      bridge (not measured); Incus' client certificate stays the other bar.
+#   2b. With EGRESS_LOCK=1 the egress lock, firewalld policy flow-sb-egress: the sandbox's address
+#      (BACKEND_SANDBOX_ADDRESS) reaches nothing outside $SUBNET, DNS included, so its only way out is Flow's proxy
+#      (docs/deploy.md, "Sandbox egress": only once Flow's switch is on and its log looked sane). Recorded
+#      (`egress-lock`): later runs keep it without the variable; EGRESS_LOCK=0 removes it. The image builder's
+#      address is not locked.
 #   3. One DOCKER-USER rule: the sandbox may not reach other containers' published ports (firewalld accepts DNAT'd
 #      traffic before any policy). Persistence: the systemd unit flow-sandbox-published.service, bound to
 #      docker.service (WantedBy + PartOf + After) and ordered before incus.service, inserts it once Docker has made
@@ -81,7 +86,8 @@
 #
 # Settings (environment): BACKEND_SANDBOX_BRIDGE, _SUBNET, _RANGE, _GATEWAY, BACKEND_INCUS_POOL
 # and BACKEND_INCUS_PROJECT as Flow reads them (PROJECT overrides the latter); DOCKER_NETWORK, DOCKER_RANGE,
-# BAN_CHAIN (empty: none), BAN_REQUIRE, BAN_WAIT, INCUS_LISTEN, CONTAINER_ADDRESS, EGRESS_PORT, INCUS_DIR, CERT_DIR,
+# BAN_CHAIN (empty: none), BAN_REQUIRE, BAN_WAIT, INCUS_LISTEN, CONTAINER_ADDRESS, EGRESS_PORT, EGRESS_LOCK (1 lock,
+# 0 unlock, unset as recorded), BACKEND_SANDBOX_ADDRESS (as Flow reads it), INCUS_DIR, CERT_DIR,
 # CERT_OWNER,
 # POOL_PATH (empty: the path an earlier run recorded in the manifest, else a dir pool), STATE_DIR, OTHER_CHURN.
 # Defaults in host-lib.sh.
@@ -211,7 +217,7 @@ fi
 # anyone else's: what is missing is added below.
 policy_exists() { firewall-cmd --permanent --get-policies | tr ' ' '\n' | grep -qx "$1"; }
 # Rules of Flow's earlier settings or versions are not foreign (own_stale, host-lib.sh): policy() removes them.
-for p in $POLICIES; do
+for p in $POLICIES $POLICY_EGRESS; do
 	policy_exists "$p" || continue
 	foreign="$(firewall-cmd --permanent --policy="$p" --list-rich-rules | while IFS= read -r r; do
 		[ -z "$r" ] || policy_rules "$p" | grep -qxF "$r" || own_stale "$p" "$r" || printf '%s; ' "$r"
@@ -373,6 +379,23 @@ policy() {
 for p in $POLICIES; do
 	policy "$p"
 done
+# The egress lock: made while wanted (recorded first, so later runs keep it without EGRESS_LOCK); EGRESS_LOCK=0
+# takes ours away and forgets it. A lock another setup made (not recorded here) is left as it is.
+if egress_locked; then
+	[ "$EGRESS_LOCK" != 1 ] || record "egress-lock"
+	log "egress lock: $SANDBOX_ADDRESS reaches nothing outside $SUBNET but Flow's proxy"
+	policy "$POLICY_EGRESS"
+elif [ "$EGRESS_LOCK" = 0 ]; then
+	if recorded "policy $POLICY_EGRESS" && policy_exists "$POLICY_EGRESS"; then
+		log "removing the egress lock (firewalld policy $POLICY_EGRESS)"
+		run firewall-cmd -q --permanent --delete-policy="$POLICY_EGRESS"
+		reload=1
+	elif policy_exists "$POLICY_EGRESS"; then
+		log "firewalld policy $POLICY_EGRESS exists, not made by a setup with $STATE_DIR: left as it is"
+	fi
+	unrecord "policy $POLICY_EGRESS"
+	unrecord "egress-lock"
+fi
 if [ "$reload" = 1 ]; then
 	log "reloading firewalld (Docker re-applies its rules)"
 	reload_firewalld
@@ -534,7 +557,14 @@ wait_ban_first || true
 snapshot "$RUN_DIR/after"
 compare "$RUN_DIR/before" "$RUN_DIR/after" setup
 firewall-cmd -q --zone=docker --query-interface="$BRIDGE" || fail "$BRIDGE is not in firewalld zone docker"
-for p in $POLICIES; do
+active_policies="$POLICIES"
+if egress_locked; then
+	active_policies="$POLICIES $POLICY_EGRESS"
+elif [ "$EGRESS_LOCK" = 0 ] && firewall-cmd --get-policies | tr ' ' '\n' | grep -qx "$POLICY_EGRESS" &&
+	! policy_exists "$POLICY_EGRESS"; then
+	fail "policy $POLICY_EGRESS is still active after its removal"
+fi
+for p in $active_policies; do
 	firewall-cmd --get-policies | tr ' ' '\n' | grep -qx "$p" || fail "policy $p is not active"
 	policy_rules "$p" | while IFS= read -r rule; do
 		firewall-cmd -q --policy="$p" --query-rich-rule="$rule" || echo "$p: $rule"
