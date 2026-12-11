@@ -5,7 +5,7 @@ import { json, routeFetch } from "../test/routeFetch";
 import { CourseLine } from "./CourseLine";
 import { CourseLoops } from "./CourseLoops";
 import { place } from "./layout";
-import { current, wayKind, ways } from "./model";
+import { current, reach, wayKind, ways } from "./model";
 import { RefusalCard } from "./RefusalCard";
 
 const HEAD = "4f2a9c1d0e";
@@ -138,6 +138,44 @@ describe("current", () => {
     expect(
       current({ guard: true, steps: [step("merge", "done")] }),
     ).toBeUndefined();
+  });
+
+  it("does not take an earlier push for how far the course got", () => {
+    // Pushed for the pull request, not reviewed yet: the review is next.
+    const pushed: Course = {
+      guard: true,
+      steps: [
+        step("plan", "done"),
+        step("units", "done"),
+        step("code_review", "pending"),
+        step("gate", "done"),
+        step("merge", "pending"),
+      ],
+    };
+    expect(reach(pushed)).toBe(1);
+    expect(current(pushed)?.id).toBe("code_review");
+    // A commit since that push: still the review, not the stale gate.
+    pushed.steps[3] = step("gate", "stale");
+    expect(current(pushed)?.id).toBe("code_review");
+    pushed.steps[3] = step("gate", "done");
+    // Reviewed: the gate counts, the merge is next.
+    pushed.steps[2] = step("code_review", "done");
+    expect(reach(pushed)).toBe(3);
+    expect(current(pushed)?.id).toBe("merge");
+  });
+
+  it("names the release, not a stamp gone stale behind the merge", () => {
+    expect(
+      current({
+        guard: true,
+        steps: [
+          step("code_review", "done"),
+          step("gate", "stale"),
+          step("merge", "done"),
+          step("release", "pending"),
+        ],
+      })?.id,
+    ).toBe("release");
   });
 });
 

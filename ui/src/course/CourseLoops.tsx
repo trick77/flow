@@ -1,10 +1,20 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Course, CourseStep, CourseStepId } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
 import { place } from "./layout";
-import { current, short, summary, wayKind, ways, why, type Way } from "./model";
+import {
+  current,
+  reach,
+  short,
+  summary,
+  wayKind,
+  ways,
+  why,
+  type Now,
+  type Way,
+} from "./model";
 import "./course.css";
 
 // Dot is a step's mark: a check when stamped, a sign for what wants a look.
@@ -101,7 +111,18 @@ function Head({ x, y, turn }: { x: number; y: number; turn: number }) {
 // them. Two neighbours that send work back and forth form an eye, forward over
 // the top and back along the bottom; a way that skips a step runs as a line
 // below. Dotted: possible. Solid: taken, with its count. Amber: open now.
-export function CourseLoops({ course }: { course: Course }) {
+//
+// now is where the course stands: its step carries the one mark of it, in the
+// colour of what the course waits on. children go under the drawing.
+export function CourseLoops({
+  course,
+  now,
+  children,
+}: {
+  course: Course;
+  now?: Now;
+  children?: ReactNode;
+}) {
   const { t } = useTranslation("course");
   // By step id: mock and fixes enter the list once they run, which shifts
   // the steps after them.
@@ -147,10 +168,19 @@ export function CourseLoops({ course }: { course: Course }) {
   const col = W / steps.length;
   const x = (i: number) => (i + 0.5) * col;
   const height = lanes ? LANE + (lanes - 1) * LANE_GAP + 10 : 80;
-  const here = current(course)?.id;
+  const here = (now?.step ?? current(course))?.id;
   // The course got as far as step i, or past it.
-  const reached = (i: number) =>
-    steps.slice(i).some((s) => s.state !== "pending" && s.state !== "off");
+  const last = reach(course);
+  const reached = (i: number) => i <= last;
+  // Narrow, the box scrolls: the step the course stands at is in sight.
+  useEffect(() => {
+    const scroller = box.current?.parentElement;
+    const el = box.current?.querySelector<HTMLElement>("[aria-current]");
+    if (!scroller || !el) return;
+    scroller.scrollTo?.({
+      left: el.offsetLeft - (scroller.clientWidth - el.offsetWidth) / 2,
+    });
+  }, [here]);
   const name = (id: CourseStepId) => t(`step.${id}`);
   const wayClass = (w: Way) =>
     `cl-way ${w.state}` +
@@ -192,7 +222,7 @@ export function CourseLoops({ course }: { course: Course }) {
                   }}
                 >
                   {t(`phase.${phase}`)}
-                  {pass > 1 && <> · {t("pass", { n: pass })}</>}
+                  {pass > 1 && <>&ensp;·&ensp;{t("pass", { n: pass })}</>}
                 </span>
               );
             })}
@@ -204,7 +234,12 @@ export function CourseLoops({ course }: { course: Course }) {
             aria-label={t("label")}
           >
             {steps.map((s) => (
-              <div role="listitem" key={s.id} className={"cl-st " + s.state}>
+              <div
+                role="listitem"
+                key={s.id}
+                className={"cl-st " + s.state}
+                aria-current={s.id === here ? "step" : undefined}
+              >
                 <button
                   type="button"
                   aria-expanded={open === s.id}
@@ -314,7 +349,11 @@ export function CourseLoops({ course }: { course: Course }) {
             {steps.map((s, i) => (
               <g
                 key={s.id}
-                className={"cl-nd " + s.state + (s.id === here ? " here" : "")}
+                className={
+                  "cl-nd " +
+                  s.state +
+                  (s.id === here ? " here" + (now ? " m-" + now.mode : "") : "")
+                }
                 transform={`translate(${x(i)} ${Y})`}
               >
                 {s.id === here && <circle r="15" className="cl-halo" />}
@@ -324,6 +363,7 @@ export function CourseLoops({ course }: { course: Course }) {
           </svg>
         </div>
       </div>
+      {children}
       {shown && (
         <div
           id={popId}

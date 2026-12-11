@@ -13,7 +13,7 @@
    reasons would not be readable. */
 .cl-scroll {
   overflow-x: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
 }
 .cl {
   position: relative;
@@ -179,6 +179,180 @@
   fill: none;
   stroke: var(--color-ink-dim);
   stroke-width: 1.25;
+}
+/* Where the course stands (CourseNow.tsx, NowCard.tsx): amber waits for the
+   owner, rain for a machine, clay is work. The step it stands at takes that
+   colour: one mark, not two. */
+.m-you {
+  --m: var(--color-sun);
+}
+.m-machine {
+  --m: var(--color-rain);
+}
+.m-work {
+  --m: var(--color-accent-strong);
+}
+.cl-nd.here.running {
+  --c: var(--m, var(--color-rain));
+}
+.cl-nd.here .cl-halo {
+  stroke: var(--m, var(--color-ink-dim));
+}
+.cl-nd.m-you .cl-halo {
+  stroke-width: 2;
+}
+.cl-nd.m-work .cl-halo,
+.cl-nd.m-machine .cl-halo {
+  stroke-width: 2;
+  stroke-dasharray: 4.2 4.2;
+}
+.cl-nd.m-work .cl-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cl-turn 7s linear infinite;
+}
+.cl-nd.m-you .cl-pulse,
+.cl-nd.m-machine .cl-pulse {
+  animation: none;
+}
+@keyframes cl-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cl-nd.m-work .cl-halo {
+    animation: none;
+  }
+}
+.cn {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 9px 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--m, var(--color-muted));
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+.cn:hover,
+.cn[aria-expanded="true"] {
+  border-color: var(--color-border);
+  background: var(--color-raised);
+}
+.cn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--m);
+}
+.cn-where {
+  color: var(--color-muted);
+}
+/* A narrow head keeps the session's title readable. */
+@media (max-width: 720px) {
+  .cn-where {
+    display: none;
+  }
+}
+.cn-chev {
+  width: 6px;
+  height: 6px;
+  margin: 0 1px 2px 2px;
+  border: solid var(--color-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.cn[aria-expanded="true"] .cn-chev {
+  margin-bottom: -3px;
+  transform: rotate(-135deg);
+}
+.cn-card {
+  max-width: 760px;
+  margin: 4px auto 10px;
+  padding: 9px 13px 10px;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--m);
+  border-radius: 8px;
+  background: var(--color-card);
+  font-size: 0.8125rem;
+}
+.cn-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  color: var(--m);
+  font-weight: 620;
+}
+.cn-head b {
+  font-weight: inherit;
+}
+.cn-head span {
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.cn-card p {
+  margin: 2px 0 0;
+  color: var(--color-ink-bright);
+}
+.cn-card ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cn-card li {
+  display: flex;
+  gap: 9px;
+  align-items: baseline;
+  margin-top: 3px;
+  color: var(--color-ink-dim);
+}
+.cn-card li::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--m);
+  transform: translateY(-1px);
+}
+.cn-role {
+  flex: 0 0 100px;
+  overflow: hidden;
+  color: var(--color-muted);
+  font: 0.75rem var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cn-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cn-card li em {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-faint);
+  font-size: 0.6875rem;
+  font-style: normal;
+}
+.cn-time {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.cn-card .cn-fine {
+  margin-top: 7px;
+  color: var(--color-faint);
+  font-size: 0.6875rem;
 }
 /* A way back: possible, taken, open now. */
 .cl-way {

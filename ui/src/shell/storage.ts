@@ -28,6 +28,7 @@ export const STORAGE_KEYS = {
   folds: "flow.sidebar.folds",
   panelWidth: "flow.panel.width",
   newSession: "flow.newSession",
+  courseFolds: "flow.course.folds",
   // In sessionStorage, not localStorage: the address a signed-out visit
   // asked for, opened after the sign-in round trip.
   returnTo: "flow.returnTo",
