@@ -201,6 +201,90 @@ func TestGateWhilePushing(t *testing.T) {
 	want(t, l.f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0)
 }
 
+func pushStart(l *log, id, cmd string) {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash", Kind: event.ToolKindBash, Command: cmd})
+}
+
+// The push's end is the gate's time, also when git is read meanwhile, and stays running until git is read after it.
+func TestGateTimeFromThePushRead(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	pushStart(l, "p", "git push origin x && gh pr create")
+	l.f.SawGit(pushed) // the ref moved, the call still runs
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "p", Status: event.ToolStatusOk})
+	end := l.at
+	old := []Git{{Repo: "o/r", Head: "c3", Pushed: "c2", Hook: true, Ahead: 1}}
+	want(t, l.f.Steps(old), event.CourseStepIdGate, event.CourseStateRunning, 0) // read still due
+	l.f.SawGit(pushed)
+	if s := want(t, l.f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0); s.At == nil || !s.At.Equal(end) {
+		t.Fatalf("gate at %v, want %v", s.At, end)
+	}
+	// A push that changes nothing lends its time to no later HEAD.
+	pushStart(l, "q", "git push")
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "q", Status: event.ToolStatusOk})
+	l.f.SawGit(pushed)
+	later := []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}}
+	l.f.SawGit(later)
+	if s := want(t, l.f.Steps(later), event.CourseStepIdGate, event.CourseStateDone, 0); s.At != nil {
+		t.Fatalf("gate at %v from a no-op push", s.At)
+	}
+}
+
+// A push whose call never ends (a lost turn) runs no longer than its turn; with no hook there is no gate to run.
+func TestGatePushEndsWithTurnOrNoHook(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	old := []Git{{Repo: "o/r", Head: "c3", Pushed: "c2", Hook: true, Ahead: 1}}
+	pushStart(l, "p", "git push origin x")
+	want(t, l.f.Steps(old), event.CourseStepIdGate, event.CourseStateRunning, 0)
+	l.f.GitMoved()
+	l.add(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeLost})
+	want(t, l.f.Steps(old), event.CourseStepIdGate, event.CourseStateStale, 0)
+	if !l.f.GitMoved() {
+		t.Fatal("a turn that ended mid-push did not ask for git")
+	}
+	pushStart(l, "h", "git push origin x")
+	want(t, l.f.Steps([]Git{{Repo: "o/r", Head: "c3", Hook: false, Ahead: 1}}), event.CourseStepIdGate,
+		event.CourseStateOff, 0)
+}
+
+func TestPushesAndRunsGit(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"git push origin x":                             true,
+		"cd w && git push -u origin x":                  true,
+		"git push -fn origin x":                         false,
+		"git push origin :old":                          false,
+		"git push -d origin old":                        false,
+		"git -c core.hooksPath=/dev/null push origin x": false,
+		"git push --no-verify origin x":                 false,
+	} {
+		if got := pushes(cmd); got != want {
+			t.Errorf("pushes(%q) = %v", cmd, got)
+		}
+	}
+	for cmd, want := range map[string]bool{
+		"git rebase origin/master": true,
+		"env X=1 git commit -m x":  true,
+		"cat .gitignore":           false,
+		"go run github.com/a/b@v1": false,
+	} {
+		if got := runsGit(cmd); got != want {
+			t.Errorf("runsGit(%q) = %v", cmd, got)
+		}
+	}
+}
+
+// A plan check still running when the reworked plan comes keeps its call; one open at the approval ends there.
+func TestPlanCheckAcrossCycles(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	l.agent("pr1", "plan-reviewer").proposed()
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 0)
+	l.done("pr1")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 0)
+
+	l2 := newLog(t).proposed().agent("pr1", "plan-reviewer").approved()
+	l2.done("pr1").agent("u1", "implementer").done("u1").proposed()
+	want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStatePending, 0)
+}
+
 func TestNewPlanAfterUnitsOpensACycle(t *testing.T) {
 	l := newLog(t).proposed().agent("pr1", "plan-reviewer").done("pr1").approved().
 		agent("u1", "implementer").done("u1").commit("c1").review("r1", twoFindings)

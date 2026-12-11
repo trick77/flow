@@ -79,20 +79,42 @@ func launched(words []string) []string {
 	return words
 }
 
-// pushes reports whether a command line runs a git push that the pre-push gate runs in: not --no-verify, not a dry
-// run, not --delete.
+// runsGit reports whether a command line runs git itself in one of its segments (not a word that only contains
+// "git": .gitignore, github.com).
+func runsGit(command string) bool {
+	for _, seg := range adapterkit.Segments(command) {
+		if w := launched(strings.Fields(seg)); len(w) > 0 && w[0] == "git" {
+			return true
+		}
+	}
+	return false
+}
+
+// pushes reports whether a command line runs a git push that the pre-push gate runs in: not --no-verify, not with
+// the hooks path moved, not a dry run, not a delete (--delete, -d, or a :<dst> refspec).
 func pushes(command string) bool {
 	for _, seg := range adapterkit.Segments(command) {
 		words := launched(strings.Fields(seg))
-		if len(words) < 2 || words[0] != "git" {
+		if len(words) < 2 || words[0] != "git" || strings.Contains(seg, "core.hooksPath") {
 			continue
 		}
 		args, ok := pushArgs(words[1:])
-		if ok && !slices.ContainsFunc(args, func(a string) bool {
-			return a == "--no-verify" || a == "-n" || a == "--dry-run" || a == "-d" || a == "--delete"
-		}) {
+		if ok && !slices.ContainsFunc(args, skipsGate) {
 			return true
 		}
+	}
+	return false
+}
+
+// skipsGate: a push argument after which the pre-push gate does not judge a new HEAD.
+func skipsGate(a string) bool {
+	switch {
+	case a == "--no-verify" || a == "--dry-run" || a == "--delete":
+		return true
+	case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--"):
+		return strings.ContainsAny(a[1:], "nd") // short flags, combined or not (-n, -fn, -d)
+	case strings.HasPrefix(strings.TrimPrefix(a, "+"), ":"):
+		return true // :<dst> deletes dst
 	}
 	return false
 }
