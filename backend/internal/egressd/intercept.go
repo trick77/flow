@@ -120,7 +120,8 @@ func (i *Interceptor) connect(ctx context.Context, target string) (net.Conn, []b
 	}
 	stop := context.AfterFunc(ctx, func() { _ = up.Close() })
 	defer stop()
-	if _, err := io.WriteString(up, "CONNECT "+target+" HTTP/1.1\r\nHost: "+target+"\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(up, "CONNECT "+target+" HTTP/1.1\r\nHost: "+target+"\r\n"+egress.InterceptHeader+
+		": 1\r\n\r\n"); err != nil {
 		_ = up.Close()
 		return nil, nil, err
 	}

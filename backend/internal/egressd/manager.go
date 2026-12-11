@@ -472,11 +472,23 @@ func (m *Manager) Status(ctx context.Context) flowdproto.EgressStatus {
 	if m.pool != nil {
 		st.Names = m.pool.Len()
 	}
-	st.Direct = flowdproto.DirectRefused
-	if m.o.Direct(ctx) == nil {
-		st.Direct = flowdproto.DirectReached
-	}
+	st.Direct = DirectOutcome(m.o.Direct(ctx))
 	return st
+}
+
+// DirectOutcome reads a direct connection attempt: reached without an error; unknown when it timed out or was cut
+// off (nothing came back, which a lock that drops would also do, but a network that is down too); refused for an
+// answer that says no (a firewall's reject: connection refused, host or network unreachable, a reset).
+func DirectOutcome(err error) string {
+	var ne net.Error
+	switch {
+	case err == nil:
+		return flowdproto.DirectReached
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled),
+		errors.Is(err, os.ErrDeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return flowdproto.DirectUnknown
+	}
+	return flowdproto.DirectRefused
 }
 
 func probe(ctx context.Context, proxy string) error {
