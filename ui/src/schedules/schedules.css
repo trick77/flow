@@ -85,7 +85,7 @@
 .sch-name {
   overflow: hidden;
   color: var(--color-ink);
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
