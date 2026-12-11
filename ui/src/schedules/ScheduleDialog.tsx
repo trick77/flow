@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -161,6 +162,17 @@ export function ScheduleDialog({
     () =>
       schedule?.projectIds.filter((id) => projects.some((p) => p.id === id)) ??
       [],
+  );
+  // A scratch project is no place for a schedule: it is offered only where
+  // the edited schedule already runs in it, so it can be taken out.
+  const offered = useMemo(
+    () =>
+      projects.filter(
+        (p) =>
+          p.kind !== "scratch" ||
+          (schedule?.projectIds.includes(p.id) ?? false),
+      ),
+    [projects, schedule],
   );
   const [picked, setPicked] = useState<
     { provider: Provider; model: string } | undefined
@@ -400,6 +412,7 @@ export function ScheduleDialog({
     ? t(effortKeys[chosenEffort], { ns: "composer" })
     : "";
   const nameId = `${uid}-name`;
+  const nameHintId = `${uid}-name-hint`;
   const promptId = `${uid}-prompt`;
   const whenId = `${uid}-when`;
   const slotId = `${uid}-slot`;
@@ -435,13 +448,20 @@ export function ScheduleDialog({
             maxLength={NAME_MAX}
             placeholder={t("namePlaceholder")}
             aria-invalid={refused.name || undefined}
+            aria-describedby={refused.name ? undefined : nameHintId}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          {refusal("name")}
+          {refusal("name") ?? (
+            <span id={nameHintId} className="hint">
+              {flowNamed && schedule
+                ? t("nameHintWritten", { name: schedule.name })
+                : t("nameHint")}
+            </span>
+          )}
         </div>
         <ProjectPicker
-          projects={projects}
+          projects={offered}
           value={projectIds}
           onChange={setProjectIds}
           error={refused.projects ? t("invalidProjects") : undefined}

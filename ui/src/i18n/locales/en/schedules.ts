@@ -87,6 +87,10 @@ export const schedules = {
   editTitle: "Edit schedule",
   name: "Name",
   namePlaceholder: "Written from the prompt",
+  nameHint: "Leave it empty and Flow names the schedule from its prompt.",
+  // An edited schedule whose name Flow wrote: the field is empty, the name is here.
+  nameHintWritten:
+    "Flow named it “{{name}}” from the prompt. Type a name to keep your own.",
   projects: "Projects",
   selectedCount: "{{n}} of {{total}} selected",
   filterPlaceholder: "Filter by project or owner/repo",

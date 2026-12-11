@@ -545,6 +545,66 @@ describe("ScheduleDialog", () => {
     });
   });
 
+  it("says under the name that Flow writes one when it is left empty", async () => {
+    renderDialog({});
+    await ready();
+    expect(field(en.name)).toHaveAccessibleDescription(en.nameHint);
+  });
+
+  it("edits: says the name Flow wrote under the empty field", async () => {
+    const edited = schedule({ name: "Bump deps", nameSource: "helper" });
+    renderDialog({}, edited);
+    await ready();
+    expect(field(en.name)).toHaveValue("");
+    expect(field(en.name)).toHaveAccessibleDescription(
+      en.nameHintWritten.replace("{{name}}", "Bump deps"),
+    );
+  });
+
+  it("edits: an owner's name gets the plain hint", async () => {
+    const edited = schedule({ name: "Mine", nameSource: "owner" });
+    renderDialog({}, edited);
+    await ready();
+    expect(field(en.name)).toHaveValue("Mine");
+    expect(field(en.name)).toHaveAccessibleDescription(en.nameHint);
+  });
+
+  it("offers no scratch project", async () => {
+    const calls = routeFetch({ "GET /api/agents": json(200, catalog) });
+    render(
+      <ScheduleDialog
+        projects={[
+          ...projects,
+          { ...project("ps", "scratch"), kind: "scratch" },
+        ]}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await ready();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(projects.length);
+    expect(screen.queryByRole("checkbox", { name: /scratch/ })).toBeNull();
+  });
+
+  it("edits: a scratch project the schedule runs in stays, to be taken out", async () => {
+    const edited = schedule({ projectIds: ["pa", "ps"] });
+    routeFetch({ "GET /api/agents": json(200, catalog) });
+    render(
+      <ScheduleDialog
+        schedule={edited}
+        projects={[
+          ...projects,
+          { ...project("ps", "scratch"), kind: "scratch" },
+        ]}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await ready();
+    expect(box(/scratch/)).toBeChecked();
+  });
+
   it.each(["prompt", "helper"] as const)(
     "edits: a name written from the %s shows empty and is not sent",
     async (nameSource) => {
