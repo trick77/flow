@@ -12,7 +12,8 @@
 .course {
   display: flex;
   align-items: stretch;
-  max-width: 760px;
+  /* Nine steps with their lines ("9 findings · 13:53") uncut. */
+  max-width: 900px;
   margin: 0 auto;
   padding: 9px 0;
   overflow-x: auto;

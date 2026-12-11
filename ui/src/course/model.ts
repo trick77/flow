@@ -101,6 +101,8 @@ export function summary(t: T, s: CourseStep): string {
       return t("sm.mergeRefused");
     case "merge:overridden":
       return t("sm.mergeOverridden");
+    case "release:done":
+      return t("sm.releaseDone", { at: at(s) });
   }
   return t(`state.${s.state}`);
 }
