@@ -26,6 +26,7 @@ const (
 	toolTask         = "Task" // an older SDK's name for Agent
 	toolSkill        = "Skill"
 	toolCreate       = "mcp__flow__create_session"
+	toolSend         = "mcp__flow__send_message"
 	agentImplementer = "implementer"
 	agentPlanReview  = "plan-reviewer"
 	skillReview      = "code-review"
@@ -83,6 +84,7 @@ type Fold struct {
 	unitsOpen  map[string]bool // implementer Agent calls not finished, by tool id
 	creates    []create        // create_session calls waiting for their child.started, in order
 	children   map[string]bool // implementer sessions started and not ended (done or failed), by session id
+	implement  map[string]bool // implementer sessions of this cycle, ended too: a message runs one again
 	reviewTool string          // the open code-review skill call
 	reviewWas  step            // the review step before its open call began: back to it when the call fails
 	checkTool  string          // the open plan-reviewer Agent call
@@ -90,6 +92,7 @@ type Fold struct {
 	mockTurn   string          // the turn of the last mock write
 	committed  bool            // the session added commits (commits.added), in any cycle
 	bash       map[string]string
+	sends      map[string]string    // send_message calls that started a unit, by tool id: the session
 	heads      map[string]string    // HEAD by repo from commits.added
 	repos      []string             // repos in the order their worktrees were added (head)
 	overrides  map[string]bool      // heads the owner let through
@@ -165,7 +168,7 @@ func (f *Fold) work(git []Git) bool { return f.committed || len(ahead(git)) > 0 
 // New is an empty course.
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
-		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
+		implement: map[string]bool{}, sends: map[string]string{}, bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
@@ -231,6 +234,7 @@ func (f *Fold) Apply(e event.Event) {
 			// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its
 			// call or session: its end still counts.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
+			f.implement, f.sends = map[string]bool{}, map[string]string{}
 			f.refusedFor = nil
 		}
 		f.begin(event.CourseStepIdPlan, at)
@@ -266,6 +270,7 @@ func (f *Fold) Apply(e event.Event) {
 			f.creates = f.creates[1:]
 			if c.unit {
 				f.children[p.Session] = true
+				f.implement[p.Session] = true
 			}
 		}
 	case *event.ChildReported:
@@ -328,6 +333,19 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			f.checkStarted(at)
 			break
 		}
+		f.unitStarted(at)
+	case toolSend:
+		// An orchestrator hands an implementer session that reported done its next unit by message, not a new
+		// session: it runs again until its next done or failed report. A message to one still running steers it.
+		var in struct {
+			Session string `json:"session"`
+		}
+		_ = json.Unmarshal(p.Input, &in)
+		if !f.implement[in.Session] || f.children[in.Session] {
+			break
+		}
+		f.children[in.Session] = true
+		f.sends[p.ToolID] = in.Session
 		f.unitStarted(at)
 	case toolSkill:
 		var in struct {
@@ -437,6 +455,14 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			s.cut = true
 		} else {
 			s.count = findings(p.Output)
+		}
+	case f.sends[p.ToolID] != "":
+		session := f.sends[p.ToolID]
+		delete(f.sends, p.ToolID)
+		if p.Status != event.ToolStatusOk {
+			// Not delivered: the session does not run for it.
+			delete(f.children, session)
+			f.unitEnded(at)
 		}
 	case p.Status != event.ToolStatusOk && f.createWaiting(p.ToolID):
 		// A create_session call that failed before its child.started: no session ran. One that ended ok waits on: its
