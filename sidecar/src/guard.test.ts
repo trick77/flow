@@ -101,6 +101,27 @@ describe("guardHook", () => {
     expect((await p).deny).toBe(true);
   });
 
+  it("sends the whole command, a merge after a long heredoc included", async () => {
+    const cmd = `git commit -F- <<EOF\n${"x".repeat(40 << 10)}\nEOF\ngh pr merge 5`;
+    const p = guardHook(f.path)(pre(cmd), "tu1", opts());
+    const c = await f.next();
+    expect(c.req).toMatchObject({ check: { command: cmd } });
+    c.answer({ id: "guard", check: {} });
+    expect(await p).toEqual({});
+  });
+
+  it("denies a command past the host's line limit unasked", async () => {
+    const v = await check(
+      "/nonexistent.sock",
+      `gh pr merge 5 # ${"x".repeat(1 << 20)}`,
+      new AbortController().signal,
+    );
+    expect(v).toMatchObject({
+      deny: true,
+      reason: expect.stringContaining("this long"),
+    });
+  });
+
   it("denies at the deadline", async () => {
     // Never answered: the deadline denies, whether the request got out or not.
     const v = await check(
