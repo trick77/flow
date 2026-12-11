@@ -317,7 +317,8 @@ plan, mock, plan check, units, code review, fixes, gate, merge, release, each wi
 
 Facts, never claims: plan = the owner's approval; mock = an `*.html` the orchestrator wrote before it; plan check =
 a `plan-reviewer` run (Claude composition) or the review session's report (Mixed); units = implementer runs after
-the approval, a started session's ending only on its done or failed report; code review = the orchestrator's own
+the approval, a started session's ending only on its done or failed report, a `send_message` to one that reported
+so running it again until its next; code review = the orchestrator's own
 `code-review` Skill call that ended `ok` after the latest approval (a unit started after it takes it back; a failed
 re-review keeps the earlier stamp); fixes = implementer runs after that review (shown, never blocking: one review per
 build); merge = a `gh pr merge` (not `--auto`) or a push to the default branch that ended ok; a refusal shows what it
