@@ -170,6 +170,7 @@ func TestRefusedThenOverridden(t *testing.T) {
 	want(t, steps, event.CourseStepIdCodeReview, event.CourseStateMissing, 0)
 	want(t, steps, event.CourseStepIdMerge, event.CourseStateRefused, 1)
 	l.add(event.KindCourseOverridden, event.CourseOverridden{Head: "c3"})
+	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateOverridden, 0)
 	if missing, _, _ := l.f.Check("gh pr merge 5", pushed); len(missing) != 0 {
 		t.Fatalf("override not taken: %v", missing)
 	}
