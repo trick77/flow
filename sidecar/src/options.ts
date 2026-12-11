@@ -499,8 +499,9 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     canUseTool: st.canUseTool,
     // Both names of the subagent tool: Agent, and Task from older Claude
     // Code versions (subagentHook above says why).
-    // The merge guard before the admission: a refused merge never waits
-    // for a slot.
+    // The merge guard: Claude Code runs matching hooks side by side, so a
+    // refused merge may still take an admission ticket; its result releases
+    // it (Admission.toolResults).
     hooks: admitHooks(
       {
         PreToolUse: [
