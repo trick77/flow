@@ -310,7 +310,10 @@ type dockerVolume struct {
 }
 
 // dockerVolumeRoot is where the rootful daemon's local driver keeps its volumes (rootless: layout.AgentVolumeRoot).
-const dockerVolumeRoot = "/var/lib/docker/volumes"
+const dockerVolumeRoot = dockerDataRoot + "/volumes"
+
+// dockerDataRoot is the rootful daemon's data root (rootless: agentDockerDataRoot).
+const dockerDataRoot = "/var/lib/docker"
 
 // dockerNetwork is the part of an entry of GET /networks and of GET /networks/<id> the janitor reads; Containers is
 // filled only by the latter.

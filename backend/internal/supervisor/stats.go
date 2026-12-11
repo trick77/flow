@@ -103,6 +103,17 @@ func (c *sizeCache) wait() <-chan struct{} {
 	return c.done
 }
 
+// agentDockerDataRoot is the rootless daemon's data root (rootful: dockerDataRoot).
+const agentDockerDataRoot = layout.Home + "/.local/share/docker"
+
+// dockerData is the data root of the daemon in use, as the sandbox sees it.
+func (s *Supervisor) dockerData() string {
+	if s.rootlessDocker() {
+		return agentDockerDataRoot
+	}
+	return dockerDataRoot
+}
+
 // measureSizes sizes the home volume's build caches, the agent's Docker data, the session logs and each project's
 // work directory, largest first; a directory that is not there is left out.
 func (s *Supervisor) measureSizes() []flowdproto.DirSize {
@@ -116,7 +127,7 @@ func (s *Supervisor) measureSizes() []flowdproto.DirSize {
 	for _, rel := range homeCaches {
 		add(flowdproto.SizeCache, path.Base(rel), rel)
 	}
-	add(flowdproto.SizeDocker, "docker", layout.Home+"/.local/share/docker")
+	add(flowdproto.SizeDocker, "docker", s.dockerData())
 	add(flowdproto.SizeLogs, "sessions", layout.Logs)
 	if ents, err := os.ReadDir(s.p(layout.Work)); err == nil {
 		for _, e := range ents {

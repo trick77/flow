@@ -131,9 +131,17 @@ func TestMeasureSizes(t *testing.T) {
 		t.Errorf("measureSizes = %+v", got)
 	}
 
-	writeSized(t, at(layout.Home+"/.local/share/docker/overlay2/l"), 1000)
+	// Rootful: Docker's data is below /var/lib/docker; the rootless path is not the daemon's.
+	writeSized(t, at("/var/lib/docker/overlay2/l"), 1000)
+	writeSized(t, at(layout.Home+"/.local/share/docker/overlay2/l"), 700)
 	if got := s.measureSizes(); len(got) != 6 || got[0] != (flowdproto.DirSize{Kind: flowdproto.SizeDocker, Name: "docker", Bytes: 1000}) {
-		t.Errorf("with docker: %+v", got)
+		t.Errorf("rootful docker: %+v", got)
+	}
+
+	// Rootless: below the agent's home.
+	writeDockerUserUnit(t, root)
+	if got := s.measureSizes(); len(got) != 6 || got[0] != (flowdproto.DirSize{Kind: flowdproto.SizeDocker, Name: "docker", Bytes: 700}) {
+		t.Errorf("rootless docker: %+v", got)
 	}
 }
 
