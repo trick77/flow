@@ -30,13 +30,16 @@ describe("CourseStrip", () => {
   it("shows a stamp per step and opens what Flow saw", () => {
     render(<CourseStrip course={refusedCourse} />);
     expect(screen.getAllByRole("listitem")).toHaveLength(5);
-    expect(screen.getByText("4f2a9c1")).toBeInTheDocument();
+    // No commit ids in the strip: the gate says when it passed.
+    expect(screen.queryByText("4f2a9c1")).toBeNull();
+    expect(screen.getByText("passed on HEAD")).toBeInTheDocument();
     expect(screen.getByText("no review after the last unit")).toBeVisible();
     expect(screen.getByText("✓ 3 of 5 stamped")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Gate/ }));
     const pop = screen.getByRole("region", { name: "Gate" });
-    expect(pop).toHaveTextContent("passed on 4f2a9c1");
+    expect(pop).toHaveTextContent("passed on HEAD");
+    expect(pop).toHaveTextContent("Commit4f2a9c1");
     expect(pop).toHaveTextContent("pre-push hook installed");
 
     fireEvent.keyDown(document, { key: "Escape" });
@@ -212,13 +215,34 @@ describe("summary", () => {
       <CourseStrip
         course={{
           guard: true,
-          steps: [step("code_review", "done", { commit: HEAD, ...more })],
+          steps: [
+            step("code_review", "done", {
+              commit: HEAD,
+              at: "2026-12-11T13:05:00Z",
+              ...more,
+            }),
+          ],
         }}
       />
     );
     const { rerender } = render(strip({}));
-    expect(screen.getByText("0 findings · 4f2a9c1")).toBeInTheDocument();
+    expect(screen.getByText(/^0 findings · \d\d:\d\d$/)).toBeInTheDocument();
     rerender(strip({ cut: true }));
-    expect(screen.getByText("ran on 4f2a9c1")).toBeInTheDocument();
+    expect(screen.getByText(/^ran \d\d:\d\d$/)).toBeInTheDocument();
+  });
+
+  it("says when the gate passed, or that it runs", () => {
+    const strip = (more: Partial<CourseStep>) => (
+      <CourseStrip
+        course={{
+          guard: true,
+          steps: [step("gate", "done", { commit: HEAD, ...more })],
+        }}
+      />
+    );
+    const { rerender } = render(strip({ at: "2026-12-11T14:05:28Z" }));
+    expect(screen.getByText(/^passed \d\d:\d\d$/)).toBeInTheDocument();
+    rerender(strip({ state: "running", at: "2026-12-11T13:58:22Z" }));
+    expect(screen.getByText(/^running since \d\d:\d\d$/)).toBeInTheDocument();
   });
 });
