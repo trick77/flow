@@ -2479,12 +2479,10 @@ describe("system messages and signals", () => {
         type: "system",
         subtype: "status",
         status: null,
-        permissionMode: "acceptEdits",
+        permissionMode: "auto",
       }).drafts,
     );
-    expect(out).toEqual([
-      { kind: "session.settings", data: { mode: "accept_edits" } },
-    ]);
+    expect(out).toEqual([{ kind: "session.settings", data: { mode: "auto" } }]);
     expect(
       tr.translate({
         ...base,
@@ -2625,13 +2623,13 @@ describe("permission callback", () => {
           suppressAlwaysAllowRule: true,
         },
       ),
-      { cwd: CWD, mode: "accept_edits", modeCap: "accept_edits" },
+      { cwd: CWD, mode: "plan", modeCap: "plan" },
     );
     expect(valid([d])[0].data).toMatchObject({
       kind: "edit",
       path: "x.go",
       canAlwaysAllow: false,
-      modeCap: "accept_edits",
+      modeCap: "plan",
     });
   });
 
@@ -2737,13 +2735,13 @@ describe("permission callback", () => {
       planResult(r, {
         requestId: "req_9",
         decision: "approved",
-        mode: "accept_edits",
+        mode: "auto",
       }),
     ).toEqual({
       behavior: "allow",
       updatedInput: r.input,
       updatedPermissions: [
-        { type: "setMode", mode: "acceptEdits", destination: "session" },
+        { type: "setMode", mode: "auto", destination: "session" },
       ],
     });
     expect(

@@ -93,7 +93,7 @@ func TestInterrupt_expiresTheOpenRequest(t *testing.T) {
 	}
 	var ce *CommandError
 	_, err := r.h.Command(cmd(t, "r1", event.CmdPlanReply, event.PlanReply{RequestID: "pl1",
-		Decision: event.PlanReplyDecisionApproved, Mode: event.PermissionModeAcceptEdits}))
+		Decision: event.PlanReplyDecisionApproved, Mode: event.PermissionModeAuto}))
 	if !errors.As(err, &ce) || ce.Code != hostproto.CodeNotPending {
 		t.Errorf("reply after the interrupt: %v", err)
 	}

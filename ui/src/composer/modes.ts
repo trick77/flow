@@ -8,16 +8,13 @@ import type {
 // The composer namespace's name and one-line hint of each permission mode.
 export const modeKeys = {
   plan: { label: "modePlan", hint: "modePlanHint" },
-  accept_edits: { label: "modeAcceptEdits", hint: "modeAcceptEditsHint" },
   auto: { label: "modeAuto", hint: "modeAutoHint" },
-  full_access: { label: "modeFullAccess", hint: "modeFullAccessHint" },
 } as const satisfies Record<PermissionMode, { label: string; hint: string }>;
 
 // modeHintKey is a mode's hint for an agent, following what the agent
 // declares: an auto that asks nothing, a plan without an approval step.
 // Unknown capabilities (a catalog that did not load) give auto and plan no
 // hint: one agent's promise ("risky ones ask") must not show for another.
-// The other modes mean the same for every agent and keep theirs.
 export function modeHintKey(
   mode: PermissionMode,
   caps: ProviderCapabilities | undefined,

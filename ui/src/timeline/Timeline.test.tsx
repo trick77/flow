@@ -238,8 +238,8 @@ describe("Timeline", () => {
         sessionId="s1"
         folded={folded}
         working={false}
-        modes={["plan", "accept_edits", "auto"]}
-        modeCap="accept_edits"
+        modes={["plan", "auto"]}
+        modeCap="plan"
         mode="plan"
         onAnswerInComposer={onAnswerInComposer}
       />,
@@ -249,9 +249,21 @@ describe("Timeline", () => {
       screen.getByRole("button", { name: en.timeline.answerInComposer }),
     );
     expect(onAnswerInComposer).toHaveBeenCalledWith("q");
-    // Capped at accept_edits: the only mode to continue in, no picker.
     expect(row("plan:p")).toHaveTextContent("Go");
-    expect(screen.queryByRole("button", { name: /^Continue in/ })).toBeNull();
+    // Capped at plan: the approval names no mode to continue in.
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      fireEvent.click(
+        screen.getByRole("button", { name: en.timeline.approvePlan }),
+      );
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+        decision: "approved",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("renders the finished demo turn, its fold collapsed until opened", () => {
@@ -4053,5 +4065,59 @@ describe("useSessionStream", () => {
     expect(screen.getByTestId("seq")).toHaveTextContent("0");
     expect(screen.getByTestId("caught")).toHaveTextContent("no");
     expect(FakeEventSource.last().url).toBe("/api/sessions/s2/events");
+  });
+});
+
+// Logs keep the modes of their day: a removed mode shows no label, and
+// nothing throws.
+describe("Timeline of a log with a removed mode", () => {
+  it.each(["accept_edits", "full_access", "ask"])("renders %s", (removed) => {
+    const mode = removed as never;
+    show(
+      foldEvents(
+        stateOf([
+          mk("session.started", {
+            provider: "claude",
+            model: "m",
+            mode,
+            cwd: "/",
+          }),
+          mk("session.settings", { mode }, { seq: 2 }),
+          mk("turn.started", { messageId: "m" }, { seq: 3, turn: "t" }),
+          mk(
+            "plan.proposed",
+            { requestId: "p", plan: "1. Go" },
+            { seq: 4, turn: "t" },
+          ),
+          mk(
+            "plan.resolved",
+            { requestId: "p", decision: "approved", mode },
+            { seq: 5, turn: "t" },
+          ),
+          mk(
+            "child.started",
+            { session: "c1", title: "Kid", repos: ["dev/loom"], mode },
+            { seq: 6, turn: "t" },
+          ),
+          mk(
+            "permission.requested",
+            {
+              requestId: "r",
+              tool: "Bash",
+              kind: "command",
+              command: "ls",
+              mode,
+              canAlwaysAllow: false,
+            },
+            { seq: 7, turn: "t" },
+          ),
+        ]),
+      ),
+      true,
+    );
+    // The outcome alone: no mode follows it.
+    expect(screen.getByText(en.timeline.planApproved)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Kid" })).toBeInTheDocument();
+    expect(row("perm:r").querySelector(".cwd")).toBeNull();
   });
 });

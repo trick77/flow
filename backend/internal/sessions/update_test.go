@@ -76,18 +76,18 @@ func TestUpdateSession(t *testing.T) {
 		t.Errorf("title change: %+v, source %s, settings %v", s.Summary, se.TitleSource, settingsOf(t, r, id))
 	}
 
-	w = patch(t, r, id, `{"model":"claude-sonnet-5-5","mode":"accept_edits"}`)
+	w = patch(t, r, id, `{"model":"claude-sonnet-5-5","mode":"plan"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("model and mode: %d %s", w.Code, w.Body)
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
-	if s.Summary.Model != "claude-sonnet-5-5" || s.Summary.Mode != "accept_edits" {
+	if s.Summary.Model != "claude-sonnet-5-5" || s.Summary.Mode != "plan" {
 		t.Errorf("answer %+v", s.Summary)
 	}
-	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Model != "claude-sonnet-5-5" || got[0].Mode != "accept_edits" {
+	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Model != "claude-sonnet-5-5" || got[0].Mode != "plan" {
 		t.Errorf("session.settings %+v", got)
 	}
-	waitRow(t, r, id, func(se Session) bool { return se.Model == "claude-sonnet-5-5" && se.Mode == "accept_edits" })
+	waitRow(t, r, id, func(se Session) bool { return se.Model == "claude-sonnet-5-5" && se.Mode == "plan" })
 	// The same values again change nothing.
 	if w := patch(t, r, id, `{"model":"claude-sonnet-5-5"}`); w.Code != http.StatusOK || len(settingsOf(t, r, id)) != 1 {
 		t.Errorf("unchanged model sent again: %d, %v", w.Code, settingsOf(t, r, id))
@@ -117,12 +117,13 @@ func TestUpdateSession(t *testing.T) {
 	}
 	waitRow(t, r, id, func(se Session) bool { return se.Effort == "default" })
 
-	_ = r.svc.Store.ApplyMirror(t.Context(), id, Mirror{ModeCap: "accept_edits"})
+	_ = r.svc.Store.ApplyMirror(t.Context(), id, Mirror{ModeCap: "plan"})
 	for body, code := range map[string]string{
 		`{"effort":"huge"}`: "invalid_request", `{"effort":"Max"}`: "invalid_request",
-		`{"mode":"full_access"}`: "mode_above_cap", `{"mode":"root"}`: "invalid_request",
-		`{"mode":"ask"}`:  "invalid_request",
-		`{"model":"a b"}`: "invalid_request", `{"title":"   "}`: "invalid_request", `{"title":"a\u0007b"}`: "invalid_request",
+		`{"mode":"auto"}`: "mode_above_cap", `{"mode":"root"}`: "invalid_request",
+		`{"mode":"ask"}`: "invalid_request", `{"mode":"accept_edits"}`: `"field":"mode"`,
+		`{"mode":"full_access"}`: `"field":"mode"`,
+		`{"model":"a b"}`:        "invalid_request", `{"title":"   "}`: "invalid_request", `{"title":"a\u0007b"}`: "invalid_request",
 	} {
 		if w := patch(t, r, id, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), code) {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)
@@ -153,21 +154,21 @@ func TestFollow_mirrorsSettingsAndPlanMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := newSession(t, r)
-	c, _ := event.NewCommand("s1", id, event.CmdSettingsSet, event.SettingsSet{Model: "x-model", Mode: "auto"})
+	c, _ := event.NewCommand("s1", id, event.CmdSettingsSet, event.SettingsSet{Model: "x-model", Mode: "plan"})
 	if _, err := r.sb.api.Command(ctx, c); err != nil {
 		t.Fatal(err)
 	}
-	waitRow(t, r, id, func(se Session) bool { return se.Model == "x-model" && se.Mode == "auto" })
+	waitRow(t, r, id, func(se Session) bool { return se.Model == "x-model" && se.Mode == "plan" })
 	if _, err := r.svc.Command(ctx, id, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "plan",
 		Origin: event.MessageOriginUser}); err != nil {
 		t.Fatal(err)
 	}
 	waitRow(t, r, id, func(se Session) bool { return se.Status == "plan" })
 	if _, err := r.svc.Command(ctx, id, "reply-pl1", event.CmdPlanReply, event.PlanReply{RequestID: "pl1",
-		Decision: event.PlanReplyDecisionApproved, Mode: "accept_edits"}); err != nil {
+		Decision: event.PlanReplyDecisionApproved, Mode: "auto"}); err != nil {
 		t.Fatal(err)
 	}
-	waitRow(t, r, id, func(se Session) bool { return se.Mode == "accept_edits" })
+	waitRow(t, r, id, func(se Session) bool { return se.Mode == "auto" })
 }
 
 func waitRow(t *testing.T, r *rig, id string, ok func(Session) bool) {
@@ -259,7 +260,7 @@ func TestUpdate_heldWhileTheHostIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := resumes(t, r, id)
-	for _, body := range []string{`{"mode":"plan"}`, `{"model":"claude-sonnet-5-5"}`, `{"mode":"accept_edits"}`} {
+	for _, body := range []string{`{"mode":"plan"}`, `{"model":"claude-sonnet-5-5"}`, `{"mode":"auto"}`} {
 		w := patch(t, r, id, body)
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
@@ -273,8 +274,8 @@ func TestUpdate_heldWhileTheHostIsDown(t *testing.T) {
 	se, _ := r.svc.Store.Get(t.Context(), id)
 	held, err := r.svc.Store.PendingSettings(t.Context(), id)
 	if err != nil || len(held) != 3 || held[0].Mode != "plan" || held[1].Model != "claude-sonnet-5-5" ||
-		held[1].Mode != "" || held[2].Mode != "accept_edits" || se.Model != "claude-sonnet-5-5" ||
-		se.Mode != "accept_edits" {
+		held[1].Mode != "" || held[2].Mode != "auto" || se.Model != "claude-sonnet-5-5" ||
+		se.Mode != "auto" {
 		t.Fatalf("held %+v (%v), row %s %s", held, err, se.Model, se.Mode)
 	}
 
@@ -294,7 +295,7 @@ func TestUpdate_heldWhileTheHostIsDown(t *testing.T) {
 	if rest, err := r.svc.Store.PendingSettings(t.Context(), id); err != nil || len(rest) != 0 {
 		t.Errorf("still held after the start: %+v, %v", rest, err)
 	}
-	waitRow(t, r, id, func(se Session) bool { return se.Model == "claude-sonnet-5-5" && se.Mode == "accept_edits" })
+	waitRow(t, r, id, func(se Session) bool { return se.Model == "claude-sonnet-5-5" && se.Mode == "auto" })
 
 	// Left over on a running host: sent as its command, once.
 	if err := r.svc.Store.HoldSettings(t.Context(), PendingSettings{SessionID: id, CmdID: "settings-left",
@@ -437,12 +438,12 @@ func TestUpdate_orchestratorKeepsItsModel(t *testing.T) {
 		t.Errorf("session.settings %+v, want none for a refused change", got)
 	}
 	for _, body := range []string{`{"model":"claude-fable-5-2"}`, `{"model":"orchestrated"}`, `{"effort":"medium"}`,
-		`{"title":"Renamed"}`, `{"mode":"accept_edits"}`} {
+		`{"title":"Renamed"}`, `{"mode":"auto"}`} {
 		if w := patch(t, r, id, body); w.Code != http.StatusOK {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)
 		}
 	}
-	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Mode != "accept_edits" || got[0].Model != "" || got[0].Effort != "" {
+	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Mode != "auto" || got[0].Model != "" || got[0].Effort != "" {
 		t.Errorf("session.settings %+v, want the mode change only", got)
 	}
 }
@@ -631,13 +632,13 @@ func TestUpdate_keepsAMirroredCorrection(t *testing.T) {
 	r := newRig(t)
 	id := newSession(t, r)
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: correctingAPI{API: r.sb.api, correct: func() {
-		_ = r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Mode: "plan"})
+		_ = r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Mode: "auto"})
 	}}}
-	if w := patch(t, r, id, `{"mode":"accept_edits"}`); w.Code != http.StatusOK {
+	if w := patch(t, r, id, `{"mode":"plan"}`); w.Code != http.StatusOK {
 		t.Fatalf("mode change: %d %s", w.Code, w.Body)
 	}
-	if se, _ := r.svc.Store.Get(t.Context(), id); se.Mode != "plan" {
-		t.Errorf("row mode %s after the agent put plan in force", se.Mode)
+	if se, _ := r.svc.Store.Get(t.Context(), id); se.Mode != "auto" {
+		t.Errorf("row mode %s after the agent put auto in force", se.Mode)
 	}
 }
 

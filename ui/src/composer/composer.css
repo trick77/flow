@@ -358,9 +358,6 @@ button.picker[aria-disabled="true"]:hover .prov-cc {
 .opt .mono-badge {
   margin-top: 2px;
 }
-.opt.warn .t {
-  color: var(--color-accent-strong);
-}
 
 /* A long menu: a search field on top, the options as a listbox, the active
    one (the field keeps the focus) highlighted as a focused option is. */

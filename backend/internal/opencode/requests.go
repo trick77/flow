@@ -58,7 +58,7 @@ type requests struct {
 	r   replier
 	sid string
 	cwd string
-	// modes is the mode and cap in force, read at each request: a cap below full_access is what the owner sees.
+	// modes is the mode and cap in force, read at each request: a cap below auto is what the owner sees.
 	modes func() (mode, cap event.PermissionMode)
 	// tool is the turn's memory of a tool call: its name and the input it was called with.
 	tool func(id string) (name string, input json.RawMessage, ok bool)
@@ -161,7 +161,7 @@ func (q *requests) permissionAsked(ctx context.Context, e Envelope, live bool) [
 		tool = nil
 	}
 	mode, cap := q.modes()
-	if cap == "" || cap == event.PermissionModeFullAccess {
+	if cap == "" || cap == event.PermissionModeAuto {
 		// Nothing is capped below the most permissive mode, so there the frame says nothing.
 		cap = ""
 	}

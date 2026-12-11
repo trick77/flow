@@ -19,7 +19,7 @@ import (
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
-// An orchestrator in plan hands an implementer no message, and none is made in plan itself; a mode between is fine.
+// An orchestrator in plan hands an implementer no message, and none is made in plan itself; auto is fine.
 func TestWorksIn_plan(t *testing.T) {
 	r, lead := leadRig(t, "orchestrated-opencode")
 	c := worker(t, r, "c1", lead)
@@ -27,8 +27,8 @@ func TestWorksIn_plan(t *testing.T) {
 		Mode: event.PermissionModePlan})
 	failsWith(t, "mode plan", err, apitypes.ErrorCodeInvalidRequest)
 	if _, err := r.svc.childCreate(t.Context(), "c3", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Mode: event.PermissionModeAcceptEdits}); err != nil {
-		t.Errorf("mode accept_edits: %v", err)
+		Mode: event.PermissionModeAuto}); err != nil {
+		t.Errorf("mode auto: %v", err)
 	}
 	if _, err := r.svc.childSend(t.Context(), "m1", lead, flowdproto.ChildSend{Session: c.ID, Text: "more"}); err != nil {
 		t.Fatal(err)
@@ -113,9 +113,9 @@ func TestWorksIn_changeToPlanStops(t *testing.T) {
 			event.SessionSettings{Mode: mode})}}, row(t, r, lead.ID), map[string]bool{}, map[string]toolInfo{})
 		r.svc.planning.Wait()
 	}
-	change(event.PermissionModeAcceptEdits)
+	change(event.PermissionModeAuto)
 	if len(stops) != 0 {
-		t.Errorf("stopped %v for accept_edits", stops)
+		t.Errorf("stopped %v for auto", stops)
 	}
 	change(event.PermissionModePlan)
 	if !slices.Equal(stops, []string{c.ID}) {

@@ -49,8 +49,7 @@ func (s *server) requestSecretTool() tool {
 			"required": []string{"name", "purpose"},
 		},
 		// Measured on Claude Code 2.1.336 / SDK 0.3.336: with this the permission callback fires for the call in
-		// every mode Flow maps, bypassPermissions (full access) included, although the SDK warns there that
-		// canUseTool is not invoked for ordinary calls; without it the call would be let through unasked. OpenCode
+		// every mode Flow maps, auto included; without it the call would be let through unasked. OpenCode
 		// asks through a permission rule its adapter sets. No readOnlyHint: that would let the call pass without
 		// the owner.
 		meta: map[string]any{"anthropic/requiresUserInteraction": true},

@@ -258,11 +258,8 @@ func TestMigration0048_movesAskToAuto(t *testing.T) {
 		}
 	}
 	_ = db.Close()
-	db, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	// Through 0048 only: 0051 moves accept_edits later.
+	db = migrateBefore(t, path, "0049")
 	for id, want := range map[string][2]string{
 		"a": {"auto", "auto"}, "b": {"plan", "auto"}, "c": {"auto", ""}, "d": {"plan", "accept_edits"},
 	} {
@@ -270,6 +267,49 @@ func TestMigration0048_movesAskToAuto(t *testing.T) {
 		if err := db.QueryRowContext(t.Context(), `SELECT mode, mode_cap FROM sessions WHERE id = ?`, id).
 			Scan(&mode, &modeCap); err != nil || mode != want[0] || modeCap != want[1] {
 			t.Errorf("session %s: mode %q, cap %q, %v; want %v", id, mode, modeCap, err, want)
+		}
+	}
+}
+
+// 0051 moves a mode, a cap and a pending mode of accept_edits or full_access to auto and leaves plan, auto and an
+// empty value alone.
+func TestMigration0051_movesAcceptEditsAndFullAccessToAuto(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0051")
+	for _, q := range []string{
+		`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`,
+		`INSERT INTO sessions (id, project_id, name, provider, model, mode, mode_cap, branch) VALUES
+			('a', 'p1', 'a', 'claude', 'm', 'accept_edits', 'full_access', 'b'),
+			('b', 'p1', 'b', 'claude', 'm', 'full_access', '', 'b'),
+			('c', 'p1', 'c', 'claude', 'm', 'plan', 'accept_edits', 'b'),
+			('d', 'p1', 'd', 'claude', 'm', 'plan', 'auto', 'b')`,
+		`INSERT INTO session_pending_settings (session_id, cmd_id, mode) VALUES
+			('a', 'c1', 'accept_edits'), ('a', 'c2', 'full_access'), ('a', 'c3', 'plan'), ('a', 'c4', '')`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for id, want := range map[string][2]string{
+		"a": {"auto", "auto"}, "b": {"auto", ""}, "c": {"plan", "auto"}, "d": {"plan", "auto"},
+	} {
+		var mode, modeCap string
+		if err := db.QueryRowContext(t.Context(), `SELECT mode, mode_cap FROM sessions WHERE id = ?`, id).
+			Scan(&mode, &modeCap); err != nil || mode != want[0] || modeCap != want[1] {
+			t.Errorf("session %s: mode %q, cap %q, %v; want %v", id, mode, modeCap, err, want)
+		}
+	}
+	for cmd, want := range map[string]string{"c1": "auto", "c2": "auto", "c3": "plan", "c4": ""} {
+		var mode string
+		if err := db.QueryRowContext(t.Context(), `SELECT mode FROM session_pending_settings WHERE cmd_id = ?`, cmd).
+			Scan(&mode); err != nil || mode != want {
+			t.Errorf("pending %s: mode %q, %v; want %q", cmd, mode, err, want)
 		}
 	}
 }

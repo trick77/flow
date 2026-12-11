@@ -79,8 +79,9 @@ func TestAgentState_fromTheLog(t *testing.T) {
 	evs = append(evs,
 		ev(t, event.KindSessionSettings, "", event.SessionSettings{Model: "m1", Effort: event.EffortMax,
 			ModeCap: event.PermissionModeAuto}),
+		ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModePlan}),
 		ev(t, event.KindPlanResolved, "t-4", event.PlanResolved{RequestID: "p", Decision: "approved",
-			Mode: event.PermissionModeAcceptEdits}),
+			Mode: event.PermissionModeAuto}),
 		ev(t, event.KindPlanResolved, "t-4", event.PlanResolved{RequestID: "q", Decision: "rejected",
 			Mode: event.PermissionModePlan}))
 	writeLog(t, path, evs...)
@@ -88,7 +89,7 @@ func TestAgentState_fromTheLog(t *testing.T) {
 	r = start(t, path, newFake())
 	got := r.h.AgentState()
 	want := AgentState{Resume: true, PriorCostUSD: 0.35, Model: "m1", Effort: event.EffortMax,
-		Mode: event.PermissionModeAcceptEdits, ModeCap: event.PermissionModeAuto}
+		Mode: event.PermissionModeAuto, ModeCap: event.PermissionModeAuto}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("AgentState = %+v, want %+v", got, want)
 	}
@@ -261,7 +262,7 @@ func TestAgentState_noProviderSessionYet(t *testing.T) {
 	r.stop()
 	r = start(t, path, newFake())
 	if st := r.h.AgentState(); st.Resume || st.PriorCostUSD != 0 || st.Model != "claude-opus-5-5" ||
-		st.Mode != event.PermissionModeAcceptEdits {
+		st.Mode != event.PermissionModeAuto {
 		t.Errorf("fresh session after a restart: %+v", st)
 	}
 	f := newFake()
@@ -318,7 +319,7 @@ func TestAgentState_initMarksTheProviderSession(t *testing.T) {
 // starts with it.
 func TestSettings_modeHeldToTheCap(t *testing.T) {
 	f := newFake()
-	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f) // spec mode accept_edits
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f) // spec mode auto
 	if _, err := r.h.Command(cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{ModeCap: event.PermissionModePlan})); err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +336,7 @@ func TestSettings_modeHeldToTheCap(t *testing.T) {
 		t.Errorf("logged %+v", logged)
 	}
 	// A mode asked above the cap is held to it as well.
-	_, _ = r.h.Command(cmd(t, "s2", event.CmdSettingsSet, event.SettingsSet{Mode: event.PermissionModeFullAccess}))
+	_, _ = r.h.Command(cmd(t, "s2", event.CmdSettingsSet, event.SettingsSet{Mode: event.PermissionModeAuto}))
 	<-f.got
 	if st := r.h.AgentState(); st.Mode != event.PermissionModePlan {
 		t.Errorf("agent state %+v", st)
@@ -353,7 +354,7 @@ func TestSettings_heldChangeAtStart(t *testing.T) {
 	sp.Session.ModeCap = event.PermissionModeAuto
 	sp.Session.Settings = []flowdproto.HeldSettings{
 		{ID: "settings-0", Set: event.SettingsSet{Mode: event.PermissionModePlan}},
-		{ID: "settings-1", Set: event.SettingsSet{Model: "m2", Mode: event.PermissionModeFullAccess}}}
+		{ID: "settings-1", Set: event.SettingsSet{Model: "m2", Mode: event.PermissionModeAuto}}}
 	r = startCfg(t, Config{LogPath: path, Adapter: newFake(), Spec: sp})
 	if st := r.h.AgentState(); st.Model != "m2" || st.Mode != event.PermissionModeAuto {
 		t.Errorf("agent starts with %+v", st)
@@ -370,17 +371,31 @@ func TestSettings_heldChangeAtStart(t *testing.T) {
 	r.stop()
 	r = startCfg(t, Config{LogPath: path, Adapter: f, Spec: sp})
 	if _, err := r.h.Command(cmd(t, "s2", event.CmdSettingsSet,
-		event.SettingsSet{Mode: event.PermissionModeAcceptEdits})); err != nil {
+		event.SettingsSet{Mode: event.PermissionModePlan})); err != nil {
 		t.Fatal(err)
 	}
 	waittest.Recv(t, "s2 at the adapter", f.got)
 	r.stop()
 	r = startCfg(t, Config{LogPath: path, Adapter: newFake(), Spec: sp})
-	if st := r.h.AgentState(); st.Mode != event.PermissionModeAcceptEdits {
+	if st := r.h.AgentState(); st.Mode != event.PermissionModePlan {
 		t.Errorf("the kept spec undid a later change: %+v", st)
 	}
 	if n := count(r.events(), event.KindSessionSettings); n != 3 {
 		t.Errorf("%d session.settings, want the two held ones and the later one", n)
+	}
+	r.stop()
+
+	// A held mode above the cap is logged held to it.
+	capped := spec()
+	capped.Session.ModeCap = event.PermissionModePlan
+	capped.Session.Settings = []flowdproto.HeldSettings{
+		{ID: "settings-0", Set: event.SettingsSet{Mode: event.PermissionModeAuto}}}
+	r = startCfg(t, Config{LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: newFake(), Spec: capped})
+	evs = r.waitKind(event.KindSessionSettings, 1)
+	logged = event.SessionSettings{}
+	_ = json.Unmarshal(evs[len(evs)-1].Data, &logged)
+	if evs[len(evs)-1].Cmd != "settings-0" || logged.Mode != event.PermissionModePlan {
+		t.Errorf("held change logged %+v, want plan", logged)
 	}
 }
 
@@ -388,11 +403,11 @@ func TestSettings_heldChangeAtStart(t *testing.T) {
 func TestAgentState_clampsAnOldLog(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	writeLog(t, path, ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m",
-		Mode: event.PermissionModeFullAccess, ModeCap: event.PermissionModeFullAccess, Cwd: "/"}),
-		ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModeFullAccess}),
-		ev(t, event.KindSessionSettings, "", event.SessionSettings{ModeCap: event.PermissionModeAcceptEdits}))
+		Mode: event.PermissionModeAuto, ModeCap: event.PermissionModeAuto, Cwd: "/"}),
+		ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModeAuto}),
+		ev(t, event.KindSessionSettings, "", event.SessionSettings{ModeCap: event.PermissionModePlan}))
 	r := start(t, path, newFake())
-	if st := r.h.AgentState(); st.Mode != event.PermissionModeAcceptEdits {
+	if st := r.h.AgentState(); st.Mode != event.PermissionModePlan {
 		t.Errorf("mode %s above the cap %s", st.Mode, st.ModeCap)
 	}
 }
@@ -409,18 +424,22 @@ func TestPlanReply_namesAMode(t *testing.T) {
 		log           []event.Event
 		want          event.PermissionMode
 	}{
-		"started in plan":         {event.PermissionModePlan, "", nil, event.PermissionModeAuto},
-		"started in plan, capped": {event.PermissionModePlan, event.PermissionModeAcceptEdits, nil, event.PermissionModeAcceptEdits},
-		"a cap of plan":           {event.PermissionModePlan, event.PermissionModePlan, nil, event.PermissionModePlan},
-		"entered plan from accept_edits": {event.PermissionModeAuto, "", []event.Event{
-			settings(event.PermissionModeAcceptEdits), settings(event.PermissionModePlan)}, event.PermissionModeAcceptEdits},
+		"started in plan": {event.PermissionModePlan, "", nil, event.PermissionModeAuto},
+		"a cap of plan":   {event.PermissionModePlan, event.PermissionModePlan, nil, event.PermissionModePlan},
+		"entered plan from auto": {event.PermissionModeAuto, "", []event.Event{
+			settings(event.PermissionModeAuto), settings(event.PermissionModePlan)}, event.PermissionModeAuto},
 		// The restarted host's spec is the row, by then plan: the mode before plan comes from the log alone.
 		"restarted in plan": {event.PermissionModePlan, "", []event.Event{
 			ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m",
-				Mode: event.PermissionModeFullAccess, Cwd: "/"}),
-			settings(event.PermissionModePlan)}, event.PermissionModeFullAccess},
-		"no longer in plan": {event.PermissionModeFullAccess, "", []event.Event{settings(event.PermissionModePlan),
-			settings(event.PermissionModeAcceptEdits)}, event.PermissionModeAcceptEdits},
+				Mode: event.PermissionModeAuto, Cwd: "/"}),
+			settings(event.PermissionModePlan)}, event.PermissionModeAuto},
+		// A log from before the removal of accept_edits: the mode before plan is unknown, auto stands in.
+		"entered plan from a removed mode": {event.PermissionModePlan, "", []event.Event{
+			ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m",
+				Mode: "accept_edits", Cwd: "/"}),
+			settings(event.PermissionModePlan)}, event.PermissionModeAuto},
+		"no longer in plan": {event.PermissionModeAuto, "", []event.Event{settings(event.PermissionModePlan),
+			settings(event.PermissionModeAuto)}, event.PermissionModeAuto},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "events.jsonl")
@@ -474,23 +493,33 @@ func TestAgentState_skipsARemovedMode(t *testing.T) {
 			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModePlan,
 				ModeCap: event.PermissionModePlan}),
 			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: "ask", ModeCap: "ask"}),
-		}, event.PermissionModeAuto, event.PermissionModeFullAccess},
+		}, event.PermissionModeAuto, event.PermissionModeAuto},
 		"approved plan": {[]event.Event{started,
 			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModePlan}),
 			ev(t, event.KindPlanResolved, "", event.PlanResolved{RequestID: "p", Decision: event.PlanDecisionApproved,
 				Mode: "ask"}),
-		}, event.PermissionModeAuto, event.PermissionModeFullAccess},
+		}, event.PermissionModeAuto, event.PermissionModeAuto},
 		"a valid change after the ask": {[]event.Event{started,
 			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: "ask", ModeCap: "ask"}),
 			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModePlan,
-				ModeCap: event.PermissionModeAcceptEdits}),
-		}, event.PermissionModePlan, event.PermissionModeAcceptEdits},
+				ModeCap: event.PermissionModePlan}),
+		}, event.PermissionModePlan, event.PermissionModePlan},
+		// accept_edits and full_access went the same way as ask.
+		"accept_edits and full_access": {[]event.Event{
+			ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "m",
+				Mode: "accept_edits", ModeCap: "full_access", Cwd: "/"}),
+			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModePlan,
+				ModeCap: event.PermissionModePlan}),
+			ev(t, event.KindSessionSettings, "", event.SessionSettings{Mode: "full_access", ModeCap: "full_access"}),
+			ev(t, event.KindPlanResolved, "", event.PlanResolved{RequestID: "p", Decision: event.PlanDecisionApproved,
+				Mode: "accept_edits"}),
+		}, event.PermissionModeAuto, event.PermissionModeAuto},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "events.jsonl")
 			writeLog(t, path, tc.log...)
 			sp := spec()
-			sp.Session.Mode, sp.Session.ModeCap = event.PermissionModeAuto, event.PermissionModeFullAccess
+			sp.Session.Mode, sp.Session.ModeCap = event.PermissionModeAuto, event.PermissionModeAuto
 			r := startCfg(t, Config{LogPath: path, Adapter: newFake(), Spec: sp})
 			if st := r.h.AgentState(); st.Mode != tc.mode || st.ModeCap != tc.modeCap {
 				t.Errorf("agent state mode %q cap %q, want %q and %q", st.Mode, st.ModeCap, tc.mode, tc.modeCap)

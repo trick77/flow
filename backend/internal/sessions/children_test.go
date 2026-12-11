@@ -131,7 +131,7 @@ func startChild(t *testing.T, r *rig, reqID, parent string, in flowdproto.ChildC
 // A started session's row holds its parent, project, the lower mode and the parent's mode as its cap; its first
 // message names the parent; the parent's log tells of it under child-<id>; the same request again starts none.
 func TestChildCreate(t *testing.T) {
-	r, par := childRig(t, strings.Replace(parentAuto, `"mode":"auto"`, `"mode":"accept_edits"`, 1))
+	r, par := childRig(t, parentAuto)
 	in := flowdproto.ChildCreate{Title: "Fix the tests", Prompt: "Make the tests green", Mode: event.PermissionModePlan}
 	got := info(t, ask(t, r, "req-1", par, flowdproto.ControlChildCreate, in))
 	if got.Title != "Fix the tests" || got.Mode != event.PermissionModePlan ||
@@ -143,7 +143,7 @@ func TestChildCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if child.ParentID == nil || *child.ParentID != par || child.ProjectID != "p1" || child.Mode != "plan" ||
-		child.ModeCap != "accept_edits" || child.Role != "standard" || child.TitleSource != "parent" ||
+		child.ModeCap != "auto" || child.Role != "standard" || child.TitleSource != "parent" ||
 		child.ClientID != "req-1" {
 		t.Errorf("child row %+v", child)
 	}
@@ -554,15 +554,16 @@ func TestChild_targetNotFound(t *testing.T) {
 	}
 }
 
-// A requested mode above the caller's is lowered to it; an unknown one (the removed ask included) is refused.
+// A requested mode above the caller's is lowered to it; an unknown one (the removed ask, accept_edits and
+// full_access included) is refused.
 func TestChildCreate_mode(t *testing.T) {
-	r, par := childRig(t, strings.Replace(parentAuto, `"mode":"auto"`, `"mode":"accept_edits"`, 1))
+	r, par := childRig(t, strings.Replace(parentAuto, `"mode":"auto"`, `"mode":"plan"`, 1))
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Mode: event.PermissionModeFullAccess})
-	if child.Mode != "accept_edits" || child.ModeCap != "accept_edits" {
+		Mode: event.PermissionModeAuto})
+	if child.Mode != "plan" || child.ModeCap != "plan" {
 		t.Errorf("mode %s cap %s", child.Mode, child.ModeCap)
 	}
-	for _, mode := range []event.PermissionMode{"yolo", "ask"} {
+	for _, mode := range []event.PermissionMode{"yolo", "ask", "accept_edits", "full_access"} {
 		refused(t, ask(t, r, "c-"+string(mode), par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t",
 			Prompt: "p", Mode: mode}), apitypes.ErrorCodeInvalidRequest)
 	}

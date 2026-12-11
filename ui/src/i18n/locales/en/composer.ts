@@ -129,16 +129,12 @@ export const composer = {
   contextTipCompacted: "Compacted",
   contextTipFromTo: "{{before}} → {{after}}",
   modePlan: "Plan",
-  modeAcceptEdits: "Accept edits",
   modeAuto: "Auto",
-  modeFullAccess: "Full access",
   modePlanHint: "Read and propose, no edits or commands",
   modePlanHintNoApproval:
     "No file edits. No approval step: switch the mode to go on",
-  modeAcceptEditsHint: "Edits apply, commands still ask",
   modeAutoHint: "Safe commands run, risky ones ask",
   modeAutoHintNothingAsks: "Nothing asks. Sandbox limits still apply",
-  modeFullAccessHint: "Nothing asks. Sandbox limits still apply",
   // The model and mode pickers.
   model: "Model",
   modelOf: "Model: {{agent}}, {{model}}",

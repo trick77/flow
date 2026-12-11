@@ -146,7 +146,6 @@ export function PlanCard({
   const options: PickerOption<PermissionMode>[] = offered.map((m) => ({
     value: m,
     label: t(modeKeys[m].label, { ns: "composer" }),
-    warn: m === "full_access",
   }));
 
   return (

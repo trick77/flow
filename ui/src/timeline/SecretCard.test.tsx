@@ -14,7 +14,7 @@ const request: PermissionRequested = {
   tool: "mcp__flow__request_secret",
   kind: "secret",
   input: { name: "STRIPE_KEY", purpose: "Run the payment tests" },
-  mode: "accept_edits",
+  mode: "auto",
   canAlwaysAllow: false,
 };
 

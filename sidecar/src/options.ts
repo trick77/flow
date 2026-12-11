@@ -24,7 +24,7 @@ import {
   type PermissionMode,
 } from "./contract/events.gen.js";
 import type { Admission } from "./admit.js";
-import { allowsFullAccess, toSDKMode } from "./modes.js";
+import { toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
 
 // START_KIND is the sidecar's own first command, written by the host before
@@ -490,8 +490,6 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     // Claude Code's own system prompt: the SDK's default is a minimal one.
     systemPrompt: { type: "preset", preset: "claude_code" },
     permissionMode: toSDKMode(st.mode),
-    // bypassPermissions is refused later unless allowed at the start.
-    allowDangerouslySkipPermissions: allowsFullAccess(st.modeCap),
     canUseTool: st.canUseTool,
     // Both names of the subagent tool: Agent, and Task from older Claude
     // Code versions (subagentHook above says why).

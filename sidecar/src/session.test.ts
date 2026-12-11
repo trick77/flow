@@ -286,13 +286,6 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
         if (ctx.failStop.has(taskId)) throw new Error(`no task ${taskId}`);
       },
       setPermissionMode: async (mode: string) => {
-        // As the SDK: bypassPermissions only when allowed at the start.
-        if (
-          mode === "bypassPermissions" &&
-          !options.allowDangerouslySkipPermissions
-        ) {
-          throw new Error("bypassPermissions not allowed");
-        }
         ctx.modes.push(mode);
         return { mode };
       },
@@ -882,7 +875,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.send("plan.reply", {
       requestId: "req_3",
       decision: "approved",
-      mode: "accept_edits",
+      mode: "auto",
     });
     expect((await h.kind("turn.ended")).data).toMatchObject({
       outcome: "completed",
@@ -895,7 +888,7 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(answers.plan).toMatchObject({
       behavior: "allow",
       updatedPermissions: [
-        { type: "setMode", mode: "acceptEdits", destination: "session" },
+        { type: "setMode", mode: "auto", destination: "session" },
       ],
     });
 
@@ -906,8 +899,8 @@ describe("stdio loop against a stand-in SDK", () => {
       origin: "user",
     });
     const p4 = await h.kind("permission.requested");
-    // After the approved plan the session continues in accept_edits.
-    expect(p4.data).toMatchObject({ requestId: "req_4", mode: "accept_edits" });
+    // After the approved plan the session continues in auto.
+    expect(p4.data).toMatchObject({ requestId: "req_4", mode: "auto" });
     h.send("turn.interrupt", {});
     expect((await h.kind("tool.finished")).data).toMatchObject({
       toolId: "toolu_4",
@@ -973,7 +966,7 @@ describe("stdio loop against a stand-in SDK", () => {
     ]);
     const h = harness(sdk.query);
     h.start({
-      modeCap: "accept_edits",
+      modeCap: "auto",
       // A passed-in entrypoint never wins over the fixed one.
       env: { GIT_AUTHOR_NAME: "Dev", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" },
       additionalDirectories: ["/srv/flow-home/cache"],
@@ -991,7 +984,6 @@ describe("stdio loop against a stand-in SDK", () => {
       settings: "/etc/flow/claude-settings.json",
       systemPrompt: { type: "preset", preset: "claude_code" },
       permissionMode: "auto",
-      allowDangerouslySkipPermissions: false,
       additionalDirectories: ["/srv/flow-home/cache"],
       mcpServers: {
         flow: {
@@ -1004,6 +996,8 @@ describe("stdio loop against a stand-in SDK", () => {
       mcpServersDelivery: "argv",
     });
     expect(o.resume).toBeUndefined();
+    // No mode Flow runs needs the SDK's bypass.
+    expect(o.allowDangerouslySkipPermissions).toBeUndefined();
     expect(o.extraArgs).toEqual({ "thinking-display": "summarized" });
     // A start without a role: no subagent definitions, Claude Code's own
     // prompt.
@@ -3072,7 +3066,7 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(sdk.calls[0].closed).toBe(true);
   });
 
-  it("review 6 and 7: a cap from settings.set reaches requests and a restarted query; a refused mode is undone", async () => {
+  it("review 6 and 7: a cap from settings.set reaches requests; a refused mode is undone, for a restarted query too", async () => {
     const sdk = fakeSDK([
       async (ctx) => {
         const u = await ctx.next();
@@ -3101,38 +3095,43 @@ describe("stdio loop against a stand-in SDK", () => {
         await ctx.next();
       },
     ]);
-    const h = harness(sdk.query);
-    h.start({ mode: "accept_edits", modeCap: "accept_edits" });
+    // The SDK refuses the change to auto.
+    const query: QueryFn = (params) => {
+      const q = sdk.query(params);
+      const set = q.setPermissionMode.bind(q);
+      return Object.assign(q, {
+        setPermissionMode: async (
+          mode: Parameters<Query["setPermissionMode"]>[0],
+        ) => {
+          if (mode === "auto") throw new Error("refused");
+          return set(mode);
+        },
+      });
+    };
+    const h = harness(query);
+    h.start({ mode: "plan", modeCap: "plan" });
     h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
     await h.kind("turn.ended");
-    // The first query was started with the cap accept_edits: bypass is refused.
-    const cmd = h.send("settings.set", {
-      mode: "full_access",
-      modeCap: "full_access",
-    });
+    const cmd = h.send("settings.set", { mode: "auto", modeCap: "auto" });
     expect(await h.kind("notice")).toMatchObject({
       cmd,
       data: { code: "mode_change_failed" },
     });
     expect(await h.kind("session.settings")).toMatchObject({
       cmd,
-      data: { mode: "accept_edits" },
+      data: { mode: "plan" },
     });
     h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
     expect((await h.kind("permission.requested")).data).toMatchObject({
-      mode: "accept_edits",
-      modeCap: "full_access",
+      mode: "plan",
+      modeCap: "auto",
     });
     h.send("permission.reply", { requestId: "req_k", decision: "allow_once" });
     await h.kind("turn.ended");
     h.send("message.send", { messageId: "m3", text: "c", origin: "user" });
     await h.kind("turn.ended");
     await h.close();
-    expect(sdk.calls[0].options.allowDangerouslySkipPermissions).toBe(false);
-    expect(sdk.calls[1].options).toMatchObject({
-      allowDangerouslySkipPermissions: true,
-      permissionMode: "acceptEdits",
-    });
+    expect(sdk.calls[1].options.permissionMode).toBe("plan");
   });
 
   it("settings changes apply in order: a refused mode does not undo a later one", async () => {
@@ -3147,7 +3146,7 @@ describe("stdio loop against a stand-in SDK", () => {
         await ctx.next();
       },
     ]);
-    // The refusal of bypass arrives late, once the later change was read.
+    // The refusal of auto arrives late, once the later change was read.
     let read = () => {};
     const laterRead = new Promise<void>((r) => (read = r));
     const query: QueryFn = (params) => {
@@ -3157,16 +3156,19 @@ describe("stdio loop against a stand-in SDK", () => {
         setPermissionMode: async (
           mode: Parameters<Query["setPermissionMode"]>[0],
         ) => {
-          if (mode === "bypassPermissions") await laterRead;
+          if (mode === "auto") {
+            await laterRead;
+            throw new Error("refused");
+          }
           return set(mode);
         },
       });
     };
     const h = harness(query);
-    h.start({ mode: "accept_edits", modeCap: "accept_edits" });
+    h.start({ mode: "plan" });
     h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
     await h.kind("turn.ended");
-    const a = h.send("settings.set", { mode: "full_access" });
+    const a = h.send("settings.set", { mode: "auto" });
     h.send("settings.set", { mode: "plan" });
     void h.taken().then(read);
     expect(
@@ -3352,7 +3354,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
     await h.kind("turn.ended");
     await waitFor(() => release !== undefined, "the re-assert");
-    h.send("settings.set", { mode: "accept_edits" });
+    h.send("settings.set", { mode: "plan" });
     // A turn after the change: the sidecar took the change by its end, and
     // the change goes to the SDK only after the re-assert's answer.
     h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
@@ -3364,7 +3366,7 @@ describe("stdio loop against a stand-in SDK", () => {
     release?.();
     await waitFor(() => asked.length >= 2, "the owner's change");
     await h.close();
-    expect(asked).toEqual(["auto", "acceptEdits"]);
+    expect(asked).toEqual(["auto", "plan"]);
     // The re-assert's answer does not override the owner's change, and the
     // drift reported while it waited raised no notice.
     expect(h.drafts.filter((d) => d.kind === "session.settings")).toEqual([]);
@@ -3427,17 +3429,18 @@ describe("stdio loop against a stand-in SDK", () => {
     const sdk = fakeSDK([
       async (ctx) => {
         const u = await ctx.next();
-        ctx.emit({ ...init(), permissionMode: "default" });
+        // acceptEdits and bypassPermissions have no Flow mode either.
+        ctx.emit({ ...init(), permissionMode: "acceptEdits" });
         ctx.emit(result(u));
         const v = await ctx.next();
-        ctx.emit(status("acceptEdits"));
-        ctx.emit(status("dontAsk"));
+        ctx.emit(status("auto"));
+        ctx.emit(status("bypassPermissions"));
         ctx.emit(result(v));
         await ctx.next();
       },
     ]);
     const h = harness(sdk.query);
-    h.start({ mode: "accept_edits" });
+    h.start({ mode: "auto" });
     h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
     await h.kind("turn.ended");
     h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
@@ -3450,7 +3453,7 @@ describe("stdio loop against a stand-in SDK", () => {
       "the second re-assert",
     );
     await h.close();
-    expect(sdk.calls[0].modes).toEqual(["acceptEdits", "acceptEdits"]);
+    expect(sdk.calls[0].modes).toEqual(["auto", "auto"]);
     expect(
       h.drafts.filter(
         (d) =>
@@ -3479,7 +3482,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.start({ mode: "auto" });
     h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
     await h.kind("turn.ended");
-    h.send("settings.set", { mode: "accept_edits" });
+    h.send("settings.set", { mode: "plan" });
     expect(
       await h.until(
         (d) =>
@@ -3488,11 +3491,11 @@ describe("stdio loop against a stand-in SDK", () => {
         "the drift notice",
       ),
     ).toMatchObject({
-      data: { params: { mode: "accept_edits", sdkMode: "default" } },
+      data: { params: { mode: "plan", sdkMode: "default" } },
     });
     await h.close();
     // The change, then one re-assert.
-    expect(asked).toEqual(["acceptEdits", "acceptEdits"]);
+    expect(asked).toEqual(["plan", "plan"]);
   });
 
   it("settings: a call refused after its query was replaced puts nothing back", async () => {
@@ -6373,7 +6376,7 @@ describe("lead calls", () => {
     ["with a role", ROLE],
     ["without one", {}],
   ] as const) {
-    it.each(["plan", "accept_edits", "auto"])(
+    it.each(["plan", "auto"])(
       `a subagent ends no session, ${what}, in %s mode`,
       async (mode) => {
         const c = await call(

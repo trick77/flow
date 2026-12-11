@@ -7,26 +7,18 @@ import type { PermissionMode } from "./contract/events.gen.js";
 
 const TO_SDK: Record<PermissionMode, SDKPermissionMode> = {
   plan: "plan",
-  accept_edits: "acceptEdits",
   auto: "auto",
-  full_access: "bypassPermissions",
 };
 
 export function toSDKMode(m: PermissionMode): SDKPermissionMode {
   return TO_SDK[m];
 }
 
-// fromSDKMode is the Flow mode of an SDK mode; default and dontAsk have none.
+// fromSDKMode is the Flow mode of an SDK mode; default, acceptEdits,
+// bypassPermissions and dontAsk have none.
 export function fromSDKMode(m: string | undefined): PermissionMode | undefined {
   for (const [flow, sdk] of Object.entries(TO_SDK)) {
     if (sdk === m) return flow as PermissionMode;
   }
   return undefined;
-}
-
-// allowsFullAccess: the SDK refuses bypassPermissions unless the query was
-// started with allowDangerouslySkipPermissions, so that flag is set exactly
-// when the session's cap (if any) lets it reach full_access, the highest mode.
-export function allowsFullAccess(cap: PermissionMode | undefined): boolean {
-  return cap === undefined || cap === "full_access";
 }

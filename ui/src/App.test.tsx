@@ -75,7 +75,7 @@ function summary(over: Partial<SessionSummary>): SessionSummary {
     titlePending: false,
     provider: "claude",
     model: "claude-opus-5-5",
-    mode: "accept_edits",
+    mode: "auto",
     status: "done",
     unseen: false,
     repos: ["scener"],

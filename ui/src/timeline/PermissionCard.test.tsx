@@ -13,7 +13,7 @@ const request: PermissionRequested = {
   kind: "command",
   command: "make check",
   cwd: "/home/flow/work/scener",
-  mode: "accept_edits",
+  mode: "auto",
   canAlwaysAllow: true,
 };
 
@@ -41,7 +41,7 @@ describe("PermissionCard", () => {
     expect(screen.getByText(en.timeline.approvalNeeded)).toBeInTheDocument();
     expect(document.querySelector(".cmd")?.textContent).toBe("$ make check");
     expect(document.querySelector(".cwd")?.textContent).toBe(
-      "in /home/flow/work/scener · mode Accept edits",
+      "in /home/flow/work/scener · mode Auto",
     );
   });
 
@@ -117,9 +117,7 @@ describe("PermissionCard", () => {
       screen.getByText("OpenCode wants to edit a file"),
     ).toBeInTheDocument();
     expect(document.querySelector(".cmd")?.textContent).toBe("ui/src/App.tsx");
-    expect(document.querySelector(".cwd")?.textContent).toBe(
-      "mode Accept edits",
-    );
+    expect(document.querySelector(".cwd")?.textContent).toBe("mode Auto");
     expect(
       screen.getByRole("button", { name: en.timeline.allowAlways }),
     ).toBeInTheDocument();
@@ -156,6 +154,24 @@ describe("PermissionCard", () => {
       `${en.timeline.resolvedRemembered} make check`,
     );
   });
+
+  it.each(["accept_edits", "full_access", "ask"])(
+    "leaves the removed mode %s of an old request unnamed",
+    (mode) => {
+      render(
+        <PermissionCard
+          item={item({
+            request: { ...request, mode: mode as PermissionRequested["mode"] },
+          })}
+          sessionId="s1"
+          provider="claude"
+        />,
+      );
+      expect(document.querySelector(".cwd")?.textContent).toBe(
+        "in /home/flow/work/scener",
+      );
+    },
+  );
 
   it("names an unknown agent and request kind neutrally", () => {
     render(

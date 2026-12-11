@@ -79,19 +79,17 @@ const (
 // ClaudeAuthValues lists every ClaudeAuth.
 var ClaudeAuthValues = []ClaudeAuth{ClaudeAuthSubscriptionToken, ClaudeAuthSubscriptionLogin, ClaudeAuthAPIKey}
 
-// PermissionMode: Flow's modes, ordered from least to most permissive: plan, accept_edits, auto, full_access.
+// PermissionMode: Flow's modes, ordered from least to most permissive: plan, auto.
 type PermissionMode string
 
 // PermissionMode values.
 const (
-	PermissionModePlan        PermissionMode = "plan"
-	PermissionModeAcceptEdits PermissionMode = "accept_edits"
-	PermissionModeAuto        PermissionMode = "auto"
-	PermissionModeFullAccess  PermissionMode = "full_access"
+	PermissionModePlan PermissionMode = "plan"
+	PermissionModeAuto PermissionMode = "auto"
 )
 
 // PermissionModeValues lists every PermissionMode.
-var PermissionModeValues = []PermissionMode{PermissionModePlan, PermissionModeAcceptEdits, PermissionModeAuto, PermissionModeFullAccess}
+var PermissionModeValues = []PermissionMode{PermissionModePlan, PermissionModeAuto}
 
 // Effort: The agent's reasoning effort, least to most: low, medium, high, xhigh, max. default: Flow passes none
 // and the agent uses its own (per model). An absent effort reads as default.

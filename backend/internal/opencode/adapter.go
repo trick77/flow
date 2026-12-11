@@ -3847,12 +3847,12 @@ func (r *run) settings(c event.Command) {
 			// The host logged the new cap already and holds its view of the mode to it; a cap left there would show a
 			// mode stricter than the rules OpenCode still runs, so the frame puts the cap back too. No cap is the most
 			// permissive one, since a frame cannot clear a field: host, sessions and UI compare a cap by rank, so a
-			// full_access cap holds nothing back, exactly like none.
+			// cap of auto holds nothing back, exactly like none.
 			back := &event.SessionSettings{Mode: r.mode}
 			if s.ModeCap != "" {
 				back.ModeCap = r.cap
 				if back.ModeCap == "" {
-					back.ModeCap = event.PermissionModeFullAccess
+					back.ModeCap = event.PermissionModeAuto
 				}
 			}
 			r.modeRefused(c, s.Mode, err, back)

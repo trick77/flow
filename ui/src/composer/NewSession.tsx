@@ -595,7 +595,6 @@ export function NewSession({
       value: m,
       label: t(modeKeys[m].label),
       description: hint && t(hint),
-      warn: m === "full_access",
     };
   });
   const effortOptions: PickerOption<Effort>[] = offeredEfforts.map((e) => ({
