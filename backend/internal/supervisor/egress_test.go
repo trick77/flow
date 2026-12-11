@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/trick77/flow/internal/egressd"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -37,7 +39,12 @@ func fakeEgress(t *testing.T, root string, probe func(context.Context, string) e
 	m := egressd.NewManager(egressd.Options{
 		StatePath: filepath.Join(root, "egress.json"), PoolPath: filepath.Join(root, "pool.json"),
 		DropIn: filepath.Join(root, "dropin.conf"), Firewall: nopFirewall{}, Probe: probe,
-		Direct: func(context.Context) error { return errors.New("refused") },
+		Direct: func(_ context.Context, target string) error {
+			if target != "140.82.121.4:443" {
+				return context.DeadlineExceeded // unknown: refused only for the target Flow names
+			}
+			return errors.New("refused")
+		},
 		ListenDNS: func(string) (net.PacketConn, net.Listener, error) {
 			pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 			if err != nil {
@@ -137,11 +144,21 @@ func TestEgressEnv_noneWhileOff(t *testing.T) {
 	if got := s.gitProxyEnv(); len(got) != 0 {
 		t.Errorf("git env while off: %v", got)
 	}
-	st, err := s.EgressStatus(t.Context())
-	if err != nil || st.Wanted || st.Engaged || st.Direct != flowdproto.DirectRefused {
+	// Over the wire: the target Flow names reaches the manager's dial.
+	srv := httptest.NewServer(s.Handler("tok"))
+	t.Cleanup(srv.Close)
+	c := flowdclient.NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"),
+		Token: "tok"})
+	st, err := c.EgressStatus(t.Context(), "140.82.121.4:443")
+	if err != nil || st.Wanted || st.Engaged || st.Direct != flowdproto.DirectRefused ||
+		st.DirectTarget != "140.82.121.4:443" {
 		t.Errorf("%+v %v", st, err)
 	}
-	if _, err := New(Options{Root: t.TempDir()}).EgressStatus(t.Context()); !errors.Is(err,
+	if st, err := c.EgressStatus(t.Context(), ""); err != nil || st.Direct != flowdproto.DirectUnknown ||
+		st.DirectTarget != egressd.DefaultDirectTarget {
+		t.Errorf("no target: %+v %v", st, err)
+	}
+	if _, err := New(Options{Root: t.TempDir()}).EgressStatus(t.Context(), ""); !errors.Is(err,
 		flowdproto.ErrNotImplemented) {
 		t.Errorf("without a manager: %v", err)
 	}

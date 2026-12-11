@@ -1163,9 +1163,10 @@ type API interface {
 	// On the wire: POST /v1/sessions/{id}/branch.
 	RenameBranch(ctx context.Context, sessionID string, r BranchRename) (BranchRenamed, error)
 	// EgressStatus reports flowd's side of the sandbox's way out, with a direct connection attempt past Flow's proxy
-	// (a few seconds at most). ErrNotImplemented from a flowd without egress; the client's ErrUnsupported from one
-	// older than the route.
-	EgressStatus(ctx context.Context) (EgressStatus, error)
+	// (a few seconds at most) to direct, an IPv4 address:port Flow resolved (empty or not one: flowd's
+	// DefaultDirectTarget). ErrNotImplemented from a flowd without egress; the client's ErrUnsupported from one older
+	// than the route. On the wire: GET /v1/egress?direct=<ip:port>.
+	EgressStatus(ctx context.Context, direct string) (EgressStatus, error)
 }
 
 // Endpoint is where and how Flow reaches the sandbox's flowd.

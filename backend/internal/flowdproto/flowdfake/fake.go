@@ -139,21 +139,27 @@ type Fake struct {
 	renames      []flowdproto.BranchRename
 	// Egress answers EgressStatus (Wanted and Engaged follow the last Env's Egress unless EgressFixed); EgressErr
 	// fails it; egressChecks counts calls.
-	Egress       flowdproto.EgressStatus
-	EgressFixed  bool
-	EgressErr    error
+	Egress      flowdproto.EgressStatus
+	EgressFixed bool
+	EgressErr   error
+	// EgressDirect is the direct target the last EgressStatus named.
+	EgressDirect string
 	egressChecks int
 }
 
 // EgressStatus implements flowdproto.API.
-func (f *Fake) EgressStatus(context.Context) (flowdproto.EgressStatus, error) {
+func (f *Fake) EgressStatus(_ context.Context, direct string) (flowdproto.EgressStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.egressChecks++
+	f.EgressDirect = direct
 	if f.EgressErr != nil {
 		return flowdproto.EgressStatus{}, f.EgressErr
 	}
 	st := f.Egress
+	if direct != "" {
+		st.DirectTarget = direct
+	}
 	if !f.EgressFixed {
 		on := f.env.Egress != nil
 		st.Wanted, st.Engaged, st.DNS, st.Interceptor = on, on, on, on

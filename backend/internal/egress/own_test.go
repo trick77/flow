@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 )
 
@@ -79,21 +81,38 @@ func TestOwn_refreshKeepsTheLastKnown(t *testing.T) {
 }
 
 func TestOwn_runRefreshesUntilDone(t *testing.T) {
-	res := &switchResolver{m: map[string][]string{"flow.example": {"203.0.113.9"}}, looked: make(chan string)}
-	o := &Own{Names: []string{"flow.example"}, Resolver: res}
+	// The public name does not resolve at first: Run retries at the short interval (the long one is an hour) until
+	// it does, and tells the watch once it is known.
+	res := &switchResolver{m: map[string][]string{}, looked: make(chan string)}
+	changed := make(chan struct{}, 1)
+	o := &Own{Names: []string{"flow.example"}, Required: "flow.example", Resolver: res,
+		Changed: func() { changed <- struct{}{} }}
+	if o.Known() || !(&Own{}).Known() {
+		t.Fatal("known before a lookup, or unknown without a required name")
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
-		o.Run(ctx, time.Millisecond)
+		o.Run(ctx, time.Hour, time.Millisecond)
 		close(done)
 	}()
-	// The first lookup at start, a second from the ticker.
 	for range 2 {
+		waittest.Recv(t, "retry", res.looked)
+	}
+	res.set(map[string][]string{"flow.example": {"203.0.113.9"}})
+	guard := time.NewTimer(30 * time.Second)
+	defer guard.Stop()
+	for told := false; !told; {
 		select {
-		case <-res.looked:
-		case <-time.After(30 * time.Second):
-			t.Fatal("no lookup")
+		case <-res.looked: // a lookup in flight may have read the old map
+		case <-changed:
+			told = true
+		case <-guard.C:
+			t.Fatal("not told known")
 		}
+	}
+	if !o.Known() {
+		t.Error("not known")
 	}
 	cancel()
 	for {

@@ -1379,12 +1379,16 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   pushes; it first takes the earlier flowd's rules and drop-in away (nobody listens behind them) and engages again
   only after its probe passed. Units read the proxy at their start: those
   started while on keep it after the switch goes off, which is why the proxy listens as long as the address is set.
-  `GET /v1/egress` reports engaged, DNS, listener and what a direct connection to `1.1.1.1:443` did: reached,
-  refused (a reject, unreachable or reset came back) or unknown (a timeout: a dropping firewall and a dead uplink
-  look alike); Flow asks 20 s after each bring-up and every 10 min. The lock's state for the settings page:
+  `GET /v1/egress?direct=<ip:port>` reports engaged, DNS, listener and what a direct connection to that address
+  did: reached, refused (a reject, unreachable or reset came back) or unknown (a timeout: a dropping firewall and a
+  dead uplink look alike). Flow names an address of github.com (built-in, so every network reaches it; `1.1.1.1:443`,
+  flowd's fallback when github.com does not resolve, is often filtered and reads as unknown); Flow asks 20 s after
+  each bring-up and every 10 min. The lock's state for the settings page:
   `locked` (refused), `not_locked` (reached: host-setup's `flow-sb-egress` missing), `proxy_down` (Flow's listener
-  or flowd's DNS and interception not running), `unknown` (sandbox not warm, no answer, timeout), `off` (switch off).
-  Turning `proxy_down` or `not_locked` sends a system push note, once per change. The lock itself is the host's
+  or flowd's DNS and interception not running, or Flow's own public address not resolved yet: looked up before the
+  proxy listens, retried every 30 s), `unknown` (sandbox not warm, no answer, timeout), `off` (switch off).
+  Turning `proxy_down` or `not_locked` sends a system push note, once per bad state: a sandbox stop and start in
+  between (unknown) is no change, only a good state is. The lock itself is the host's
   (`EGRESS_LOCK=1`, docs/deploy.md): the sandbox's address reaches nothing outside its subnet, DNS included.
 - **Missing bridge.** `docker network rm` deletes `flowbr0` even with the sandbox attached; it runs on, cut off,
   and Incus never re-attaches it. Flow checks the bridge's ports before every bring-up: bridge missing → the

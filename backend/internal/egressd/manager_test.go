@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -56,6 +57,7 @@ type rigM struct {
 	probeOK bool
 	probes  int
 	reloads int
+	directs []string
 }
 
 func (r *rigM) setProbe(ok bool) {
@@ -98,7 +100,12 @@ func newManagerRigFW(t *testing.T, dir string, probeOK bool, fw *fakeFirewall) *
 			}
 			return nil
 		},
-		Direct: func(context.Context) error { return errors.New("refused") },
+		Direct: func(_ context.Context, target string) error {
+			r.mu.Lock()
+			r.directs = append(r.directs, target)
+			r.mu.Unlock()
+			return errors.New("refused")
+		},
 		ListenDNS: func(string) (net.PacketConn, net.Listener, error) {
 			pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 			if err != nil {
@@ -140,17 +147,30 @@ func TestManager_engagesAfterTheProbeAndDisengages(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(r.dir, "network.d")); err != nil || fi.Mode().Perm() != 0o755 {
 		t.Errorf("drop-in directory %v %v: networkd (systemd-network) must list it", fi.Mode(), err)
 	}
-	st := r.m.Status(t.Context())
+	st := r.m.Status(t.Context(), "140.82.121.4:443")
 	if !st.Wanted || !st.Engaged || !st.DNS || !st.Interceptor || st.Direct != flowdproto.DirectRefused ||
-		st.Proxy != on.Proxy {
+		st.Proxy != on.Proxy || st.DirectTarget != "140.82.121.4:443" {
 		t.Errorf("status %+v", st)
+	}
+	// Anything but an IPv4 address:port is flowd's own target.
+	for _, bad := range []string{"", "github.com:443", "[2001:db8::1]:443", "140.82.121.4:0"} {
+		if st := r.m.Status(t.Context(), bad); st.DirectTarget != DefaultDirectTarget {
+			t.Errorf("%q: %s", bad, st.DirectTarget)
+		}
+	}
+	r.mu.Lock()
+	directs := slices.Clone(r.directs)
+	r.mu.Unlock()
+	if want := []string{"140.82.121.4:443", DefaultDirectTarget, DefaultDirectTarget, DefaultDirectTarget,
+		DefaultDirectTarget}; !slices.Equal(directs, want) {
+		t.Errorf("dialled %v", directs)
 	}
 	r.m.Set(2, nil)
 	waittest.For(t, "disengaged", func() bool {
 		fw, _, _ := r.fw.state()
 		return r.m.Engaged() == nil && !fw && r.dropIn() == ""
 	})
-	st = r.m.Status(t.Context())
+	st = r.m.Status(t.Context(), "")
 	if st.Wanted || st.Engaged || st.DNS || st.Interceptor {
 		t.Errorf("status after off %+v", st)
 	}
@@ -169,7 +189,7 @@ func TestManager_probeFailureLeavesTheSandboxAloneAndRetries(t *testing.T) {
 	if fw, applies, _ := r.fw.state(); fw || applies != 0 {
 		t.Error("rules set without a probe through the proxy")
 	}
-	if st := r.m.Status(t.Context()); !st.Wanted || st.Engaged || st.Error == "" {
+	if st := r.m.Status(t.Context(), ""); !st.Wanted || st.Engaged || st.Error == "" {
 		t.Errorf("status %+v", st)
 	}
 	r.setProbe(true)
@@ -206,7 +226,7 @@ func TestManager_restartWithAFailingProbeRevertsTheSandbox(t *testing.T) {
 	if fw, _, _ := r2.fw.state(); fw || r2.dropIn() != "" || r2.m.Engaged() != nil {
 		t.Errorf("rules %v, drop-in %q left behind with no listener", fw, r2.dropIn())
 	}
-	if st := r2.m.Status(t.Context()); !st.Wanted || st.Engaged || st.Error == "" {
+	if st := r2.m.Status(t.Context(), ""); !st.Wanted || st.Engaged || st.Error == "" {
 		t.Errorf("status %+v", st)
 	}
 	r2.setProbe(true)
@@ -240,7 +260,7 @@ func TestManager_olderPushChangesNothing(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r.dir, "egress.json")); err != nil {
 		t.Errorf("kept setting gone: %v", err)
 	}
-	if st := r.m.Status(t.Context()); !st.Wanted {
+	if st := r.m.Status(t.Context(), ""); !st.Wanted {
 		t.Errorf("status %+v", st)
 	}
 }

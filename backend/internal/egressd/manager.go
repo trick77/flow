@@ -27,8 +27,17 @@ import (
 // InterceptPort is where flowd's interception listener takes the redirected connections.
 const InterceptPort = 7435
 
-// DirectTarget is what the status check tries to reach past Flow's proxy.
-const DirectTarget = "1.1.1.1:443"
+// DefaultDirectTarget is what the status check tries to reach past Flow's proxy when Flow names no address (Flow
+// resolves a host of the built-in list: 1.1.1.1:443 is often filtered, which reads as unknown).
+const DefaultDirectTarget = "1.1.1.1:443"
+
+// directTarget is target when it is an IPv4 address:port, else DefaultDirectTarget.
+func directTarget(target string) string {
+	if ap, err := netip.ParseAddrPort(target); err == nil && ap.Addr().Is4() && ap.Port() != 0 {
+		return ap.String()
+	}
+	return DefaultDirectTarget
+}
 
 // Options are the Manager's paths and seams; zero values are the real thing where one exists.
 type Options struct {
@@ -41,8 +50,8 @@ type Options struct {
 	Firewall Firewall
 	// Probe checks that the sandbox reaches Flow's proxy (nil: GET of egress.ProbeHost through it).
 	Probe func(ctx context.Context, proxy string) error
-	// Direct tries DirectTarget past the proxy (nil: a TCP dial, 3 s).
-	Direct func(ctx context.Context) error
+	// Direct tries target (address:port) past the proxy (nil: a TCP dial, 3 s).
+	Direct func(ctx context.Context, target string) error
 	// ListenDNS and ListenIntercept open the listeners (nil: UDP and TCP on address:53, TCP on :InterceptPort).
 	ListenDNS       func(address string) (net.PacketConn, net.Listener, error)
 	ListenIntercept func() (net.Listener, error)
@@ -458,10 +467,11 @@ func (m *Manager) keep(e *flowdproto.Egress) error {
 }
 
 // Status reports the state, with a direct connection attempt past the proxy.
-func (m *Manager) Status(ctx context.Context) flowdproto.EgressStatus {
+func (m *Manager) Status(ctx context.Context, target string) flowdproto.EgressStatus {
+	target = directTarget(target)
 	m.mu.Lock()
 	st := flowdproto.EgressStatus{Wanted: m.want != nil, Engaged: m.engaged != nil, DNS: m.dnsUDP != nil,
-		Interceptor: m.stopInt != nil, DirectTarget: DirectTarget}
+		Interceptor: m.stopInt != nil, DirectTarget: target}
 	if m.want != nil {
 		st.Proxy = m.want.Proxy
 	}
@@ -472,7 +482,7 @@ func (m *Manager) Status(ctx context.Context) flowdproto.EgressStatus {
 	if m.pool != nil {
 		st.Names = m.pool.Len()
 	}
-	st.Direct = DirectOutcome(m.o.Direct(ctx))
+	st.Direct = DirectOutcome(m.o.Direct(ctx, target))
 	return st
 }
 
@@ -513,8 +523,8 @@ func probe(ctx context.Context, proxy string) error {
 	return nil
 }
 
-func direct(ctx context.Context) error {
-	c, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp4", DirectTarget)
+func direct(ctx context.Context, target string) error {
+	c, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp4", target)
 	if err != nil {
 		return err
 	}

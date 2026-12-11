@@ -289,9 +289,11 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 				}
 				return project, session
 			}},
-		rec:   &egress.Recorder{Store: egress.SQL{DB: db}, Log: log},
-		watch: &egress.Watch{On: cfg.Egress.On, Log: log},
-		own:   &egress.Own{Names: cfg.OwnNames(), Resolver: net.DefaultResolver, Log: log},
+		rec: &egress.Recorder{Store: egress.SQL{DB: db}, Log: log},
+		watch: &egress.Watch{On: cfg.Egress.On, Log: log,
+			Direct: egress.ResolveDirect(net.DefaultResolver, egress.DirectHost)},
+		own: &egress.Own{Names: cfg.OwnNames(), Required: cfg.PublicHost(), Resolver: net.DefaultResolver,
+			Log: log},
 	}
 	if err := eg.svc.Load(ctx); err != nil {
 		return nil, err
@@ -314,6 +316,14 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 				return s.ProjectID, err == nil
 			}}
 		eg.watch.Listening = eg.proxy.Status
+		eg.watch.OwnKnown = eg.own.Known
+		// Before the proxy listens: a sandbox's first connection must not reach Flow's own address unrefused. The
+		// watch hears of later lookups only: this one, before the alarm is wired and the proxy listens, would
+		// take the alarm for a proxy_down nobody was told about.
+		first, cancel := context.WithTimeout(ctx, ownFirstLookup)
+		eg.own.Refresh(first)
+		cancel()
+		eg.own.Changed = eg.watch.Changed
 	}
 	return eg, nil
 }
@@ -344,7 +354,7 @@ func (eg *egressParts) run(ctx context.Context, cfg config.Config, manager *sand
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	if eg.proxy != nil {
-		wg.Go(func() { eg.own.Run(ctx, egress.OwnEvery) })
+		wg.Go(func() { eg.own.Run(ctx, egress.OwnEvery, egress.OwnRetry) })
 		wg.Go(func() { eg.rec.Run(ctx) })
 		wg.Go(func() { eg.proxy.Run(ctx, cfg.Egress.Listen.String()) })
 	}
@@ -362,6 +372,9 @@ func (eg *egressParts) run(ctx context.Context, cfg config.Config, manager *sand
 	}()
 	return done
 }
+
+// ownFirstLookup bounds the lookup of Flow's own addresses at start (Own's names, 15 s each at most otherwise).
+const ownFirstLookup = 10 * time.Second
 
 // egressCheckEvery is the interval of flowd's egress status check while the switch is on.
 const egressCheckEvery = 10 * time.Minute

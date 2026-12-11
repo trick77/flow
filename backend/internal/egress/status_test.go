@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,12 +17,14 @@ import (
 )
 
 type fakeStatus struct {
-	st    flowdproto.EgressStatus
-	err   error
-	calls chan struct{}
+	st     flowdproto.EgressStatus
+	err    error
+	calls  chan struct{}
+	direct string
 }
 
-func (f *fakeStatus) EgressStatus(context.Context) (flowdproto.EgressStatus, error) {
+func (f *fakeStatus) EgressStatus(_ context.Context, direct string) (flowdproto.EgressStatus, error) {
+	f.direct = direct
 	if f.calls != nil {
 		f.calls <- struct{}{}
 	}
@@ -111,6 +114,80 @@ func TestWatch_states(t *testing.T) {
 	}
 	if s, _, _ := (&Watch{}).Status(); s != apitypes.EgressStateOff {
 		t.Errorf("switch off: %s", s)
+	}
+}
+
+// A lock still missing after a sandbox stop and start is the same news: one alarm. A good state between two bad
+// ones makes the second news again.
+func TestWatch_alarmsOncePerBadStateAcrossRestarts(t *testing.T) {
+	var alarms []apitypes.EgressState
+	w := &Watch{On: true, Log: slog.New(slog.DiscardHandler),
+		Alarm: func(s apitypes.EgressState, _ string) { alarms = append(alarms, s) }}
+	open := &fakeStatus{st: withDirect(flowdproto.DirectReached)}
+	w.Check(t.Context(), open)
+	w.Stopped()
+	w.Check(t.Context(), open)
+	w.Stopped()
+	w.Check(t.Context(), &fakeStatus{st: withDirect(flowdproto.DirectUnknown)})
+	w.Check(t.Context(), open)
+	w.Check(t.Context(), &fakeStatus{st: withDirect(flowdproto.DirectRefused)})
+	w.Check(t.Context(), open)
+	w.Check(t.Context(), &fakeStatus{st: flowdproto.EgressStatus{Wanted: true}})
+	want := []apitypes.EgressState{apitypes.EgressStateNotLocked, apitypes.EgressStateNotLocked,
+		apitypes.EgressStateProxyDown}
+	if !slices.Equal(alarms, want) {
+		t.Errorf("alarms %v, want %v", alarms, want)
+	}
+
+	// A bad state seen before anyone listens (Flow's start) is not an alarm given.
+	listening := false
+	early := &Watch{On: true, Log: slog.New(slog.DiscardHandler), Listening: func() (bool, error) { return listening, nil }}
+	early.Changed()
+	var told []apitypes.EgressState
+	early.Alarm = func(s apitypes.EgressState, _ string) { told = append(told, s) }
+	early.Stopped()
+	if !slices.Equal(told, []apitypes.EgressState{apitypes.EgressStateProxyDown}) {
+		t.Errorf("early alarms %v", told)
+	}
+}
+
+// The direct target comes from Flow (a resolved built-in host); without Own's public address the proxy cannot keep
+// the sandbox off Flow's front door, which reads as proxy_down, and Own's lookup tells the watch.
+func TestWatch_directTargetAndOwnAddress(t *testing.T) {
+	known := false
+	var alarms []string
+	w := &Watch{On: true, Log: slog.New(slog.DiscardHandler), OwnKnown: func() bool { return known },
+		Direct: func(context.Context) string { return "140.82.121.4:443" },
+		Alarm:  func(_ apitypes.EgressState, reason string) { alarms = append(alarms, reason) }}
+	api := &fakeStatus{st: withDirect(flowdproto.DirectRefused)}
+	w.Check(t.Context(), api)
+	if api.direct != "140.82.121.4:443" {
+		t.Errorf("direct %q", api.direct)
+	}
+	if s, reason, _ := w.Status(); s != apitypes.EgressStateProxyDown || reason != "Flow's own address unknown" {
+		t.Errorf("own unknown: %s %q", s, reason)
+	}
+	known = true
+	w.Changed()
+	if s, _, _ := w.Status(); s != apitypes.EgressStateLocked {
+		t.Errorf("own known: %s", s)
+	}
+	if !slices.Equal(alarms, []string{"Flow's own address unknown"}) {
+		t.Errorf("alarms %v", alarms)
+	}
+}
+
+func TestResolveDirect(t *testing.T) {
+	r := fakeResolver{"github.com": {"::ffff:140.82.121.4", "140.82.121.3"}}
+	if got := ResolveDirect(r, "github.com")(t.Context()); got != "140.82.121.4:443" {
+		t.Errorf("resolved %q", got)
+	}
+	if got := ResolveDirect(r, "nowhere.example")(t.Context()); got != "" {
+		t.Errorf("unresolved %q", got)
+	}
+	v6 := fakeResolver{"github.com": {"2001:db8::1"}}
+	if got := ResolveDirect(v6, "github.com")(t.Context()); got != "" {
+		t.Errorf("IPv6 only %q", got)
 	}
 }
 
