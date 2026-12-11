@@ -3782,7 +3782,7 @@ describe("foldEvents with the owner's shell commands", () => {
         { seq: 2 },
       ),
       shell("shell-r", 3, "sleep 60"),
-      mk("session.resumed", { reason: "host_restart" }, { seq: 4 }),
+      mk("session.resumed", { reason: "message" }, { seq: 4 }),
     ]);
     const [d, r] = (f.items as FoldItem[])
       .filter((i) => i.type === "fold")
@@ -3801,7 +3801,7 @@ describe("foldEvents with the owner's shell commands", () => {
     const events = [shell("shell-r1", 1)];
     const f = foldGrown([
       ...events,
-      mk("session.resumed", { reason: "host_restart" }, { seq: 2 }),
+      mk("session.resumed", { reason: "message" }, { seq: 2 }),
     ]);
     expect(f.shellRunning).toBe(false);
     expect(((f.items[0] as FoldItem).rows[0] as ToolRow).finished?.status).toBe(

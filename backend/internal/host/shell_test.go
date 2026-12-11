@@ -189,57 +189,6 @@ func TestShellRun_shellsStopLeavesTheTurn(t *testing.T) {
 	}
 }
 
-// A shutdown when idle waits for the user's shell commands as for a turn; meanwhile no turn starts and no new
-// command runs.
-func TestShellRun_shutdownWhenIdleWaits(t *testing.T) {
-	f := newFake()
-	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
-	_, _ = r.h.Command(cmd(t, "sh1", event.CmdShellRun, event.ShellRun{RunID: "sh1", Command: "ls"}))
-	f.next(t)
-	d := draft(event.KindToolStarted, event.ToolStarted{ToolID: "shell-sh1", Name: "Bash", Kind: event.ToolKindBash,
-		Origin: event.ToolOriginUser})
-	d.Cmd = "sh1"
-	f.out <- d
-	r.waitKind(event.KindToolStarted, 1)
-	if _, err := r.h.Command(cmd(t, "sd", event.CmdHostShutdown,
-		event.HostShutdown{Reason: event.ShutdownReasonStop, WhenIdle: true})); err != nil {
-		t.Fatal(err)
-	}
-	if c := f.next(t); c.Kind != event.CmdHostShutdown {
-		t.Errorf("adapter got %s", c.Kind)
-	}
-	if _, err := r.h.Command(send(t, "m1", "hi")); err != nil || !r.h.Queued("m1") {
-		t.Errorf("message while waiting to stop: err %v, queued %v", err, r.h.Queued("m1"))
-	}
-	// With the queue holding one, a second message and a send-now still start nothing.
-	if _, err := r.h.Command(cmd(t, "m2", event.CmdMessageSend, event.MessageSend{MessageID: "m2", Text: "now",
-		Origin: event.MessageOriginUser, WhenBusy: event.WhenBusyInterrupt})); err != nil || !r.h.Queued("m2") {
-		t.Errorf("second message while waiting to stop: err %v, queued %v", err, r.h.Queued("m2"))
-	}
-	if _, err := r.h.Command(cmd(t, "now", event.CmdMessageSendNow, event.MessageSendNow{MessageID: "m1"})); err != nil ||
-		!r.h.Queued("m1") {
-		t.Errorf("send now while waiting to stop: err %v, queued %v", err, r.h.Queued("m1"))
-	}
-	f.none(t)
-	if _, err := r.h.Command(cmd(t, "sh2", event.CmdShellRun, event.ShellRun{RunID: "sh2", Command: "ls"})); err == nil {
-		t.Error("a host waiting to stop took a shell run")
-	}
-	select {
-	case <-r.h.Stopped():
-		t.Fatal("stopped with a user command running")
-	case <-time.After(50 * time.Millisecond):
-	}
-	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "shell-sh1", Status: event.ToolStatusOk})
-	select {
-	case <-r.h.Stopped():
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("no stop after the user command ended")
-	}
-	if n := count(r.events(), event.KindTurnStarted); n != 0 {
-		t.Errorf("%d turns started on a stopping host", n)
-	}
-}
-
 // When the adapter's run ends its user commands are gone: no interrupt is forwarded for them any more.
 func TestShellRun_adapterEndForgetsShells(t *testing.T) {
 	f := newFake()
@@ -258,9 +207,9 @@ func TestShellRun_adapterEndForgetsShells(t *testing.T) {
 	f.none(t)
 }
 
-// A user command that exits while processes it started run on (tool.finished detached) is no longer waited for by a
-// shutdown when idle, but a stop of the shells still reaches the adapter for it, by run too, until the final
-// tool.finished of the same toolId says those processes are gone. Both rows are written outside any turn.
+// A user command that exits while processes it started run on (tool.finished detached) still takes a stop of the
+// shells, by run too, until the final tool.finished of the same toolId says those processes are gone. Both rows are
+// written outside any turn.
 func TestShellRun_detached(t *testing.T) {
 	f := newFake()
 	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
@@ -287,7 +236,7 @@ func TestShellRun_detached(t *testing.T) {
 	_, _ = r.h.Command(cmd(t, "i-x", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true, RunID: "nope"}))
 	f.none(t)
 
-	// sh2 ends for good: a shutdown when idle does not wait for sh1's leftovers.
+	// sh2 ends for good: a stop of it reaches the adapter no more.
 	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "shell-sh2", Status: event.ToolStatusOk})
 	r.waitKind(event.KindToolFinished, 2)
 	_, _ = r.h.Command(cmd(t, "i-sh2b", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true, RunID: "sh2"}))
@@ -306,35 +255,5 @@ func TestShellRun_detached(t *testing.T) {
 		if (e.Kind == event.KindToolFinished || e.Kind == event.KindToolStarted) && e.Turn != "" {
 			t.Errorf("%s in turn %q", e.Kind, e.Turn)
 		}
-	}
-}
-
-// A shutdown when idle waits for a running user command but not for the leftovers it detached from.
-func TestShellRun_shutdownWhenIdleSkipsDetached(t *testing.T) {
-	f := newFake()
-	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
-	_, _ = r.h.Command(cmd(t, "sh1", event.CmdShellRun, event.ShellRun{RunID: "sh1", Command: "npm run dev &"}))
-	f.next(t)
-	d := draft(event.KindToolStarted, event.ToolStarted{ToolID: "shell-sh1", Name: "Bash", Kind: event.ToolKindBash,
-		Origin: event.ToolOriginUser})
-	d.Cmd = "sh1"
-	f.out <- d
-	r.waitKind(event.KindToolStarted, 1)
-	if _, err := r.h.Command(cmd(t, "sd", event.CmdHostShutdown,
-		event.HostShutdown{Reason: event.ShutdownReasonStop, WhenIdle: true})); err != nil {
-		t.Fatal(err)
-	}
-	f.next(t)
-	select {
-	case <-r.h.Stopped():
-		t.Fatal("stopped with a user command running")
-	case <-time.After(50 * time.Millisecond):
-	}
-	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "shell-sh1", Status: event.ToolStatusOk,
-		Detached: true})
-	select {
-	case <-r.h.Stopped():
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("a shutdown when idle waited for a detached command's leftovers")
 	}
 }

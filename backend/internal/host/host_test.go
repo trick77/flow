@@ -423,23 +423,35 @@ func TestOtherCommandsAndDrafts(t *testing.T) {
 	r.waitKind(event.KindPlanProposed, 1)
 	_, _ = r.h.Command(cmd(t, "pl", event.CmdPlanReply, event.PlanReply{RequestID: "pl", Decision: "approved"}))
 	f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: "b", Text: "Hello"})
-	_, _ = r.h.Command(cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: "stop", WhenIdle: true}))
 	f.out <- event.EventDraft{Kind: event.KindTurnEnded, Data: []byte(`{"outcome":"error","durationMs":1}`)}
+	// The waiting message runs next; a shutdown now stops it.
+	for c := waittest.Recv(t, "the waiting message", f.got); c.Kind != event.CmdMessageSend; {
+		c = waittest.Recv(t, "the waiting message", f.got)
+	}
+	failed := false
+	for _, e := range r.events() {
+		var st event.SessionStatusChanged
+		if e.Kind == event.KindSessionStatus && json.Unmarshal(e.Data, &st) == nil &&
+			st.Status == event.SessionStatusFailed {
+			failed = true
+		}
+	}
+	if !failed {
+		t.Error("no failed status after an error")
+	}
+	_, _ = r.h.Command(cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: "stop"}))
 	select {
 	case <-r.h.Stopped():
 	case <-time.After(waittest.HangGuard):
-		t.Fatal("no stop after the turn ended")
+		t.Fatal("no stop after the shutdown")
 	}
 	if _, err := r.h.Command(send(t, "late", "x")); err == nil {
 		t.Error("a stopping host took a message")
 	}
-	evs := r.waitKind(event.KindTurnEnded, 1)
+	evs := r.waitKind(event.KindTurnEnded, 2)
 	gapless(t, evs)
 	if count(evs, event.KindSessionStarted) != 1 {
 		t.Error("the adapter's session.started was logged twice")
-	}
-	if r.h.Hello(0).Status != event.SessionStatusFailed {
-		t.Errorf("status after an error %s", r.h.Hello(0).Status)
 	}
 }
 

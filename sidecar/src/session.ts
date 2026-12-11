@@ -336,11 +336,8 @@ export class Session {
   private holding: Pending | undefined;
   private holdTimer: ReturnType<typeof setTimeout> | undefined;
   private interruptTimer: ReturnType<typeof setTimeout> | undefined;
-  // draining: a shutdown waits for the running turn (whenIdle) and takes no
-  // new message; stopping: the session is ending now.
-  private draining = false;
+  // stopping: the session is ending now.
   private stopping = false;
-  private wakeStop: (() => void) | undefined;
   private closing: Promise<void> | undefined;
   // settingsChain passes settings.set changes (and a mode re-assert) to
   // settingsQuery one after another, so the SDK ends in the mode asked last;
@@ -409,9 +406,7 @@ export class Session {
   // shutdown instead. It never blocks the reader: what takes time
   // (interrupt, mode changes) runs on its own.
   handle(c: TypedCommand): void {
-    const refused =
-      this.stopping || (this.draining && c.kind === "message.send");
-    if (refused) {
+    if (this.stopping) {
       void this.emit(
         notice("sidecar_shutting_down", "warning", { kind: c.kind }),
         c.id,
@@ -680,7 +675,7 @@ export class Session {
       const own = this.openTurn(h.uuid, h.cmd);
       own.begun = true;
       // A session that ends stops it at once (shutdown).
-      own.interrupted = this.stopping || this.draining;
+      own.interrupted = this.stopping;
       await this.emit({
         kind: "turn.started",
         data: { messageId: h.messageId },
@@ -1176,7 +1171,6 @@ export class Session {
     if (
       this.turn === undefined &&
       !this.stopping &&
-      !this.draining &&
       this.translator.selfStarted(m)
     ) {
       // Claude Code began a turn by itself (a background task ended, a
@@ -1990,25 +1984,13 @@ export class Session {
     }
   }
 
-  // shutdown ends the session: after the running turn (whenIdle) or now,
-  // interrupting it. Resolves when the query is closed and every draft is out.
-  // An immediate shutdown (stdin closed, SIGTERM, host.shutdown without
-  // whenIdle) also cuts a when-idle one short.
-  shutdown(whenIdle: boolean): Promise<void> {
-    if (whenIdle) this.draining = true;
-    else {
-      this.stopping = true;
-      this.wakeStop?.();
-    }
+  // shutdown ends the session now, interrupting the running turn (stdin
+  // closed, SIGTERM, host.shutdown). Resolves when the query is closed and
+  // every draft is out.
+  shutdown(): Promise<void> {
+    this.stopping = true;
     if (this.closing !== undefined) return this.closing;
     this.closing = (async () => {
-      if (!this.stopping) {
-        await Promise.race([
-          this.idle(),
-          new Promise<void>((r) => (this.wakeStop = r)),
-        ]);
-      }
-      this.stopping = true;
       await this.stopTurn();
       // Before the query closes: a steered message must not start a turn in
       // it unseen. One that did start meanwhile is stopped like any turn.

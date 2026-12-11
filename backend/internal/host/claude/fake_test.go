@@ -169,10 +169,7 @@ func ended(outcome event.TurnOutcome, cost float64) event.TurnEnded {
 // turn plays one turn; stop reports that the process ends with code.
 func (f *fake) turn(id, text string) (code int, stop bool) {
 	switch text {
-	case "hello", "exit", "slow":
-		if text == "slow" {
-			time.Sleep(300 * time.Millisecond)
-		}
+	case "hello", "exit":
 		f.emit(event.KindAssistantTextDelta, event.AssistantTextDelta{BlockID: id + ":0", Text: "Hel"})
 		f.emit(event.KindAssistantText, event.AssistantText{BlockID: id + ":0", Text: "Hello"})
 		f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
@@ -322,12 +319,8 @@ func (f *fake) turn(id, text string) (code int, stop bool) {
 				if f.has("ignore-shutdown") {
 					continue
 				}
-				var p event.HostShutdown
-				_ = json.Unmarshal(m["data"], &p)
-				if !p.WhenIdle {
-					f.emit(event.KindTurnEnded, ended(event.TurnOutcomeInterrupted, 0))
-					return 0, true
-				}
+				f.emit(event.KindTurnEnded, ended(event.TurnOutcomeInterrupted, 0))
+				return 0, true
 			}
 		}
 	case "flood":

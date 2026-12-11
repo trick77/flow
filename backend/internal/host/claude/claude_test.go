@@ -818,34 +818,6 @@ func TestMalformedDrafts_requestAndTurnEnd(t *testing.T) {
 	r.waitKind(event.KindTurnEnded, 2)
 }
 
-// host.shutdown when idle: the turn finishes, the sidecar is told so and ends.
-func TestShutdown_whenIdle(t *testing.T) {
-	r := newRig(t, opts{})
-	r.send("m1", "slow")
-	r.waitCmds("message.send", 1)
-	if _, err := r.h.Command(command(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: "upgrade",
-		WhenIdle: true})); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-r.h.Stopped():
-	case <-time.After(60 * time.Second):
-		t.Fatal("no stop after the turn")
-	}
-	// A stop that waited out DefaultKillWait (stdout still open) fails.
-	if took := r.stop(); took >= claude.DefaultKillWait {
-		t.Errorf("stop took %s", took)
-	}
-	evs := r.events()
-	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
-		t.Errorf("turn %+v", te)
-	}
-	sd := r.cmds("host.shutdown")
-	if len(sd) != 1 || !strings.Contains(string(sd[0].Data), `"whenIdle":true`) {
-		t.Errorf("the sidecar got shutdowns %+v", sd)
-	}
-}
-
 // host.shutdown now: the host ends the turn itself, the sidecar is interrupted and told to stop now.
 func TestShutdown_immediate(t *testing.T) {
 	t.Parallel()
@@ -867,9 +839,6 @@ func TestShutdown_immediate(t *testing.T) {
 	}
 	if te, e := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted || e.Cmd != "sd" {
 		t.Errorf("turn %+v by %q", te, e.Cmd)
-	}
-	if sd := r.cmds("host.shutdown"); strings.Contains(string(sd[0].Data), "whenIdle") {
-		t.Errorf("shutdown %s", sd[0].Data)
 	}
 	if len(r.cmds("turn.interrupt")) != 1 {
 		t.Error("the sidecar was not interrupted")

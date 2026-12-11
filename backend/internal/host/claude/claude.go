@@ -565,12 +565,7 @@ func (r *run) command(c event.Command) {
 			r.interrupted = true
 		}
 	case event.CmdHostShutdown:
-		// A shutdown when idle waits for the user's shell commands as for the turn (the host stops once they
-		// ended), not for what finished ones left running; stop() ends whatever still runs when the host goes.
-		var p event.HostShutdown
-		if json.Unmarshal(c.Data, &p) != nil || !p.WhenIdle {
-			r.shells.killAll()
-		}
+		r.shells.killAll()
 		if r.p != nil {
 			r.p.shutdown = true
 		}

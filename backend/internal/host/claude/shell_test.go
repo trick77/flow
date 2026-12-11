@@ -348,31 +348,9 @@ func TestShell_pendingContextBounded(t *testing.T) {
 	}
 }
 
-// A shutdown when idle waits for a running user command and stops the host once it ended on its own; a shutdown now
-// kills it.
-func TestShell_shutdownWhenIdleWaits(t *testing.T) {
+// A shutdown kills a running user command.
+func TestShell_shutdownKills(t *testing.T) {
 	r := shellRig(t, 0)
-	r.shell("sh1", "sleep 0.5; echo done")
-	r.waitKind(event.KindToolStarted, 1)
-	if _, err := r.h.Command(command(t, "sd", event.CmdHostShutdown,
-		event.HostShutdown{Reason: event.ShutdownReasonStop, WhenIdle: true})); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-r.h.Stopped():
-		t.Fatal("the host stopped with a user command running")
-	case <-time.After(200 * time.Millisecond):
-	}
-	select {
-	case <-r.h.Stopped():
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("no stop after the user command ended")
-	}
-	if _, _, end, _ := toolRows(t, r.events(), "shell-sh1"); end.Status != event.ToolStatusOk || end.Output != "done\n" {
-		t.Errorf("command a shutdown waited for: %+v", end)
-	}
-
-	r = shellRig(t, 0)
 	mark := filepath.Join(t.TempDir(), "running")
 	r.shell("sh2", "touch "+mark+"; sleep 30")
 	r.waitKind(event.KindToolStarted, 1)
@@ -589,8 +567,8 @@ func TestShell_detachedEndsOnItsOwn(t *testing.T) {
 	}
 }
 
-// A stop of one run kills only that run's leftovers; a shutdown when idle does not wait for the others, and the
-// adapter kills them when it stops.
+// A stop of one run kills only that run's leftovers; a shutdown does not wait for the others, and the adapter kills
+// them when it stops.
 func TestShell_detachedStopByRunAndShutdown(t *testing.T) {
 	r := shellRig(t, 0)
 	r.shell("sh1", "echo $$; sleep 30 >/dev/null 2>&1 & exit 0")
@@ -620,13 +598,13 @@ func TestShell_detachedStopByRunAndShutdown(t *testing.T) {
 		t.Fatal("a stop of sh1 killed sh2's process")
 	}
 	if _, err := r.h.Command(command(t, "sd", event.CmdHostShutdown,
-		event.HostShutdown{Reason: event.ShutdownReasonStop, WhenIdle: true})); err != nil {
+		event.HostShutdown{Reason: event.ShutdownReasonStop})); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case <-r.h.Stopped():
 	case <-time.After(waittest.HangGuard):
-		t.Fatal("a shutdown when idle waited for a detached command's process")
+		t.Fatal("a shutdown waited for a detached command's process")
 	}
 	r.stop()
 	if !groupGone(pgid2) {

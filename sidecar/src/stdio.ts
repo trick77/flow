@@ -285,9 +285,8 @@ export async function runSidecar(
           continue;
         }
         if (line.command.kind === "host.shutdown") {
-          // whenIdle lets the running turn finish; the reader keeps going so
-          // its replies (and a later immediate stop) still arrive.
-          void session.shutdown(line.command.data.whenIdle === true).then(stop);
+          // The reader keeps going while the session closes.
+          void session.shutdown().then(stop);
           continue;
         }
         session.handle(line.command);
@@ -296,6 +295,6 @@ export async function runSidecar(
   }
   deps.signal?.removeEventListener("abort", stop);
   // stdin closed (the host is gone) or a shutdown finished.
-  await session?.shutdown(false);
+  await session?.shutdown();
   await writer.flush();
 }

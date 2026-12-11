@@ -149,13 +149,11 @@ type ResumeReason string
 const (
 	ResumeReasonMessage      ResumeReason = "message"
 	ResumeReasonSandboxStart ResumeReason = "sandbox_start"
-	ResumeReasonHostRestart  ResumeReason = "host_restart"
-	ResumeReasonUpgrade      ResumeReason = "upgrade"
 	ResumeReasonCommand      ResumeReason = "command"
 )
 
 // ResumeReasonValues lists every ResumeReason.
-var ResumeReasonValues = []ResumeReason{ResumeReasonMessage, ResumeReasonSandboxStart, ResumeReasonHostRestart, ResumeReasonUpgrade, ResumeReasonCommand}
+var ResumeReasonValues = []ResumeReason{ResumeReasonMessage, ResumeReasonSandboxStart, ResumeReasonCommand}
 
 // SessionResumed is part of the contract.
 type SessionResumed struct {
@@ -1225,19 +1223,16 @@ type ShutdownReason string
 
 // ShutdownReason values.
 const (
-	ShutdownReasonUpgrade ShutdownReason = "upgrade"
 	ShutdownReasonStop    ShutdownReason = "stop"
 	ShutdownReasonArchive ShutdownReason = "archive"
 )
 
 // ShutdownReasonValues lists every ShutdownReason.
-var ShutdownReasonValues = []ShutdownReason{ShutdownReasonUpgrade, ShutdownReasonStop, ShutdownReasonArchive}
+var ShutdownReasonValues = []ShutdownReason{ShutdownReasonStop, ShutdownReasonArchive}
 
 // HostShutdown is part of the contract.
 type HostShutdown struct {
 	Reason ShutdownReason `json:"reason"`
-	// Wait for the running turn to end.
-	WhenIdle bool `json:"whenIdle,omitempty"`
 }
 
 // CommandKind is the kind of a Command: it selects the payload type of its data.

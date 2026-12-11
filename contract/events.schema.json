@@ -162,7 +162,7 @@
         }
       }
     },
-    "ResumeReason": { "type": "string", "enum": ["message", "sandbox_start", "host_restart", "upgrade", "command"] },
+    "ResumeReason": { "type": "string", "enum": ["message", "sandbox_start", "command"] },
     "SessionResumed": {
       "type": "object",
       "required": ["reason"],
@@ -929,13 +929,12 @@
         "command": { "type": "string" }
       }
     },
-    "ShutdownReason": { "type": "string", "enum": ["upgrade", "stop", "archive"] },
+    "ShutdownReason": { "type": "string", "enum": ["stop", "archive"] },
     "HostShutdown": {
       "type": "object",
       "required": ["reason"],
       "properties": {
-        "reason": { "$ref": "#/$defs/ShutdownReason" },
-        "whenIdle": { "type": "boolean", "description": "Wait for the running turn to end." }
+        "reason": { "$ref": "#/$defs/ShutdownReason" }
       }
     }
   }
