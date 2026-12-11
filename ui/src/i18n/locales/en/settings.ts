@@ -3,6 +3,9 @@ export const settings = {
   title: "Settings",
   lead: "Applies to every project and session on this server.",
   loadFailed: "The settings could not be loaded.",
+  // A setting's row.
+  notSet: "Not set",
+  close: "Close",
   // Profile.
   profile: "Profile",
   profileHint:

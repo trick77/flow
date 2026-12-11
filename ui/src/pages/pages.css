@@ -943,6 +943,136 @@ textarea.input.prose {
 .conn-row .conn-note > .row-inline {
   margin-top: 6px;
 }
+/* A setting in one line: label, value, chevron; the whole line opens its
+   editor below. */
+.conn-row.set-row {
+  padding: 0;
+}
+.set-row-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  min-width: 0;
+}
+button.set-row-head {
+  cursor: pointer;
+  border-radius: inherit;
+}
+button.set-row-head:hover {
+  background: var(--color-raised);
+}
+button.set-row-head:focus-visible {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: -2px;
+}
+.set-row-label {
+  flex: 0 0 168px;
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+}
+.set-row-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-warm);
+  font-size: 0.8125rem;
+}
+.set-row-value.muted {
+  color: var(--color-muted);
+}
+.set-row-value.warn {
+  color: var(--color-sun);
+}
+.set-row-value.err {
+  color: var(--color-danger);
+}
+.set-row-value .mono {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.set-row-value .sync {
+  color: var(--color-muted);
+}
+.set-row-value .sync.err {
+  color: var(--color-danger);
+}
+/* A value that holds a control (a switch) wraps instead of cutting off. */
+.set-row-value:has(.check) {
+  white-space: normal;
+}
+.set-row-value .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  position: relative;
+  cursor: pointer;
+  color: var(--color-ink-warm);
+  line-height: 1.35;
+}
+.set-row-chev {
+  flex: 0 0 auto;
+  color: var(--color-muted-2);
+  transition: transform 0.16s ease;
+}
+[aria-expanded="true"] > .set-row-chev {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .set-row-chev {
+    transition: none;
+  }
+}
+.set-row-ctl {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.set-row-note {
+  margin: -4px 14px 12px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.set-row-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 14px 14px;
+}
+.set-row-panel > .field {
+  margin: 0;
+}
+.set-row-panel > .hint,
+.set-row-panel > .err {
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.set-row-panel > .hint {
+  color: var(--color-muted-2);
+}
+.set-row-panel > .err {
+  color: var(--color-danger);
+}
+.set-row-panel .field label.check + label.check {
+  margin-top: 4px;
+}
+/* A muted line below a section's rows. */
+.set-note {
+  margin: 8px 0 0;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
 /* GitHub's device flow: the code to enter, large and copyable */
 .conn-device {
   margin: 12px 0 0 42px;
@@ -1078,6 +1208,9 @@ textarea.input.prose {
   }
   .conn-main .acts {
     margin-left: auto;
+  }
+  .set-row-label {
+    flex-basis: 38%;
   }
 }
 
