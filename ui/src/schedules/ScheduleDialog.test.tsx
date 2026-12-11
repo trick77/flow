@@ -545,6 +545,59 @@ describe("ScheduleDialog", () => {
     });
   });
 
+  it.each(["prompt", "helper"] as const)(
+    "edits: a name written from the %s shows empty and is not sent",
+    async (nameSource) => {
+      const edited = schedule({ name: "Check the versions", nameSource });
+      const { sent, onSaved, onClose } = renderDialog(
+        { "PATCH /api/schedules/sc1": json(200, edited) },
+        edited,
+      );
+      await ready();
+      expect(field(en.name)).toHaveValue("");
+      expect(field(en.name)).toHaveAttribute("placeholder", en.namePlaceholder);
+      // Nothing changed: the empty field is no change of the name.
+      fireEvent.click(save(en.save));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(sent("PATCH")).toHaveLength(0);
+
+      type(en.prompt, "Check again.");
+      fireEvent.click(save(en.save));
+      await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+      expect(sent("PATCH")[0].body).toEqual({ prompt: "Check again." });
+    },
+  );
+
+  it("edits: a name typed over one Flow wrote is sent", async () => {
+    const edited = schedule({
+      name: "Check the versions",
+      nameSource: "helper",
+    });
+    const { sent, onSaved } = renderDialog(
+      { "PATCH /api/schedules/sc1": json(200, edited) },
+      edited,
+    );
+    await ready();
+    type(en.name, " Versions ");
+    fireEvent.click(save(en.save));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(sent("PATCH")[0].body).toEqual({ name: "Versions" });
+  });
+
+  it("edits: an owner's name shows, and cleared it is sent empty", async () => {
+    const edited = schedule({ name: "Versions", nameSource: "owner" });
+    const { sent, onSaved } = renderDialog(
+      { "PATCH /api/schedules/sc1": json(200, edited) },
+      edited,
+    );
+    await ready();
+    expect(field(en.name)).toHaveValue("Versions");
+    type(en.name, "");
+    fireEvent.click(save(en.save));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(sent("PATCH")[0].body).toEqual({ name: "" });
+  });
+
   it("edits: closes without a request when nothing changed", async () => {
     const { sent, onSaved, onClose } = renderDialog({}, schedule());
     await ready();

@@ -124,7 +124,8 @@ function firstChoice(catalog: AgentCatalog): Choice | undefined {
 }
 
 // ScheduleDialog makes a schedule or edits one: its name, projects, model,
-// effort, mode, prompt and when it runs. The When text is read by the
+// effort, mode, prompt and when it runs. Without a name Flow writes one from
+// the prompt. The When text is read by the
 // server after a rest (PARSE_DELAY_MS) and the slot it drew is shown;
 // Another slot draws again. Save sends the text with that slot, so the
 // saved one is the one shown. An edited schedule keeps its slot while the
@@ -150,7 +151,12 @@ export function ScheduleDialog({
   const catalog =
     catalogState.state === "ready" ? catalogState.catalog : undefined;
 
-  const [name, setName] = useState(schedule?.name ?? "");
+  // A name Flow wrote (the prompt's first line, the helper model's) is not
+  // the owner's to keep: the field is empty and says so, and only a typed
+  // name is sent. A schedule that does not say who wrote its name shows it.
+  const flowNamed =
+    schedule?.nameSource === "prompt" || schedule?.nameSource === "helper";
+  const [name, setName] = useState(flowNamed ? "" : (schedule?.name ?? ""));
   const [projectIds, setProjectIds] = useState<string[]>(
     () =>
       schedule?.projectIds.filter((id) => projects.some((p) => p.id === id)) ??
@@ -292,7 +298,10 @@ export function ScheduleDialog({
     let call: Promise<Schedule>;
     if (schedule) {
       const body: ScheduleUpdate = {};
-      if (name.trim() !== schedule.name) body.name = name.trim();
+      // An owner's name cleared is sent empty: Flow names it again.
+      if (name.trim() !== (flowNamed ? "" : schedule.name)) {
+        body.name = name.trim();
+      }
       if (prompt.trim() !== schedule.prompt) body.prompt = prompt.trim();
       if (!sameIds(projectIds, schedule.projectIds)) {
         body.projectIds = projectIds;

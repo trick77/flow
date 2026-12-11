@@ -86,7 +86,7 @@ export const schedules = {
   newTitle: "New schedule",
   editTitle: "Edit schedule",
   name: "Name",
-  namePlaceholder: "The prompt's first line",
+  namePlaceholder: "Written from the prompt",
   projects: "Projects",
   selectedCount: "{{n}} of {{total}} selected",
   filterPlaceholder: "Filter by project or owner/repo",
