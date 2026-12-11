@@ -229,9 +229,12 @@ reported). Claude: the growth of each `modelUsage` entry since the previous `res
 starts from an empty baseline. A resumed one, whose SDK process counts on from the session's lifetime totals (measured),
 starts from those totals as of the last result: every `turn.ended` whose result carried a `modelUsage` has the whole
 baseline after it as `modelTotals` (every model's, also one idle in the turn; not the turn's work), and the host passes
-the last one after the `provider_session` marker as `priorModelUsage` in the start spec. With none logged the session
-has no baseline and lists nothing until a result with a non-empty `modelUsage` has set it, whatever `priorCostUsd` is;
-that turn's `modelTotals` serve the next resume. The first `modelUsage` after a resume is checked against the passed
+the last one after the `provider_session` marker as `priorModelUsage` in the start spec. With none logged and a
+`priorCostUsd` of 0 (no earlier turn reported a cost) the baseline is empty: the first result's whole total is the
+turn's cost, so its whole `modelUsage` is the turn's models; a result that bills a cost first without a `modelUsage`
+drops that baseline. With none logged and a cost above 0 the session has no
+baseline and lists nothing until a result with a non-empty `modelUsage` has set it; that turn's `modelTotals` serve the
+next resume. The first `modelUsage` after a resume is checked against the passed
 baseline: it must list every model of the baseline, with no token count below the baseline's and no `costUSD` more than
 1e-6 below. Cumulative totals only grow, so anything else means the process counts from another point (that covers a
 `/clear` earlier in the session, whose effect on a resumed process's totals is not measured), and the session is treated

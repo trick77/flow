@@ -590,6 +590,9 @@ export class Translator {
   // unchecked: modelTotals is the host's word (priorModelUsage), which no
   // result has confirmed yet (continues).
   private unchecked = false;
+  // uncosted: modelTotals is the empty baseline of a resume with no earlier
+  // cost, which no result has confirmed or billed past yet.
+  private uncosted = false;
   // echoes: Claude Code stamps frames with the uuid of the user message
   // they answer (user_message_uuid); once seen, a result without the stamp
   // belongs to a turn it started itself.
@@ -622,12 +625,20 @@ export class Translator {
     // A session that was not resumed has done nothing yet, so its baseline is
     // empty. A resumed one runs in a fresh SDK process whose modelUsage still
     // holds the earlier turns: its baseline is what they used. When that is
-    // unknown it has none until a result sets one, whatever priorCostUsd says
-    // (a resume whose earlier turns reported no cost sends 0).
+    // unknown it has none until a result sets one. Except when no earlier turn
+    // reported a cost (priorCostUsd 0): costDelta then bills the first
+    // result's whole total to its turn, so its models count from an empty
+    // baseline too, else the cost stands with no model to carry it (a turn the
+    // host ended, such as an expired question, reports nothing). That reads 0
+    // as "no cost reported": Claude Code prices every model it bills, so
+    // earlier turns that all reported exactly 0 are not expected.
     if (cfg.resumed !== true) this.modelTotals = {};
     else if (cfg.priorModelUsage !== undefined) {
       this.modelTotals = priorTotals(cfg.priorModelUsage);
       this.unchecked = true;
+    } else if (cfg.priorCostUsd === 0) {
+      this.modelTotals = {};
+      this.uncosted = true;
     }
   }
 
@@ -1334,6 +1345,15 @@ export class Translator {
     // recount a single counter of a model; treating that as a restart
     // reported the session's lifetime usage a second time.
     const reset = spend?.reset === true;
+    // The empty baseline of a resume with no earlier cost holds only while
+    // the cost total has billed nothing past it: a result that bills a cost
+    // without a modelUsage leaves no baseline, so the next one is not listed
+    // with that spend in it a second time.
+    if (this.uncosted && (reset || snap !== undefined)) this.uncosted = false;
+    else if (this.uncosted && cost !== undefined && cost > 0) {
+      this.uncosted = false;
+      this.modelTotals = undefined;
+    }
     // The baseline before this result: the turn's model reads it, and only
     // then is it extended.
     let prev = this.modelTotals;
