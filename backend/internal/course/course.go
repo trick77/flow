@@ -89,10 +89,11 @@ type Fold struct {
 	mockTurn   string          // the turn of the last mock write
 	committed  bool            // the session added commits (commits.added), in any cycle
 	bash       map[string]string
-	heads      map[string]string // HEAD by repo from commits.added
-	repos      []string          // repos in the order their worktrees were added (head)
-	overrides  map[string]bool   // heads the owner let through
-	gitMoved   bool              // git may have moved, or a stamp waits for its commit (GitMoved)
+	heads      map[string]string    // HEAD by repo from commits.added
+	repos      []string             // repos in the order their worktrees were added (head)
+	overrides  map[string]bool      // heads the owner let through
+	refusedFor []event.CourseStepId // what the last refusal found missing
+	gitMoved   bool                 // git may have moved, or a stamp waits for its commit (GitMoved)
 }
 
 // GitMoved reports, once, whether git may have moved since the last call (a shell command that may have pushed or
@@ -184,10 +185,12 @@ func (f *Fold) Apply(e event.Event) {
 		if f.approved {
 			// The course came back to the plan after an approval: a new cycle.
 			f.approved = false
-			f.reset(event.CourseStepIdUnits, event.CourseStepIdCodeReview, event.CourseStepIdFixes,
-				event.CourseStepIdMerge)
+			// The new plan has its own mock and check, or none: the old cycle's stamps say nothing about it.
+			f.reset(event.CourseStepIdMock, event.CourseStepIdPlanCheck, event.CourseStepIdUnits,
+				event.CourseStepIdCodeReview, event.CourseStepIdFixes, event.CourseStepIdMerge)
 			// A child of the old cycle that reports later counts for nothing here.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
+			f.checkTool, f.checkChild, f.refusedFor = "", false, nil
 		}
 		f.begin(event.CourseStepIdPlan, at)
 	case *event.PlanResolved:
@@ -238,6 +241,7 @@ func (f *Fold) Apply(e event.Event) {
 		if s.rounds == 0 {
 			s.rounds = 1
 		}
+		f.refusedFor = slices.Clone(p.Missing)
 	case *event.CourseOverridden:
 		f.overrides[p.Head] = true
 	case *event.WorktreeAdded:
@@ -282,7 +286,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			Args  string `json:"args"`
 		}
 		_ = json.Unmarshal(p.Input, &in)
-		if !isReviewSkill(in.Skill) || !f.built() {
+		// Any review after the approval counts: the orchestrator may commit a fix itself, no unit. A unit that starts
+		// after it takes the stamp back (unitStarted).
+		if !isReviewSkill(in.Skill) || (!f.approved && !f.built()) {
 			break
 		}
 		f.reviewTool = p.ToolID
@@ -316,9 +322,14 @@ func (f *Fold) built() bool {
 
 // unitStarted counts an implementer run: a unit before the cycle's review, a fix after it.
 func (f *Fold) unitStarted(at time.Time) {
-	if f.steps[event.CourseStepIdCodeReview].state == event.CourseStateDone {
-		f.begin(event.CourseStepIdFixes, at).count++
-		return
+	review := f.steps[event.CourseStepIdCodeReview]
+	if review.state == event.CourseStateDone {
+		if f.built() {
+			f.begin(event.CourseStepIdFixes, at).count++
+			return
+		}
+		// The review ran before any unit: it reviewed none of them.
+		f.reset(event.CourseStepIdCodeReview)
 	}
 	f.begin(event.CourseStepIdUnits, at).count++
 }
@@ -378,7 +389,8 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if !ok || p.Status != event.ToolStatusOk {
 			break
 		}
-		if m, found := Merging(cmd, f.Defaults); found && (m.PRMerge || m.DefaultPush) {
+		// --auto only turns auto-merge on: the merge has not happened.
+		if m, found := Merging(cmd, f.Defaults); found && ((m.PRMerge && !m.Auto) || m.DefaultPush) {
 			s := f.finish(event.CourseStepIdMerge, at)
 			s.pr, s.commit = m.PR, "" // from git (SawGit)
 		}
@@ -456,29 +468,30 @@ func (f *Fold) Steps(git []Git) []event.CourseStep {
 		}
 		out = append(out, cs)
 	}
-	return settled(out)
+	return f.settled(out)
 }
 
-// settled takes a refusal back once the stamps it missed are there: the merge waits for the agent's next try, no
-// longer for the owner.
-func settled(out []event.CourseStep) []event.CourseStep {
-	var review, gate, merge *event.CourseStep
-	for i := range out {
-		switch out[i].ID {
-		case event.CourseStepIdCodeReview:
-			review = &out[i]
-		case event.CourseStepIdGate:
-			gate = &out[i]
-		case event.CourseStepIdMerge:
-			merge = &out[i]
-		}
-	}
-	if merge == nil || merge.State != event.CourseStateRefused || review == nil || gate == nil {
+// settled reads a refusal against what it found missing: a gate it missed and that is still not passed shows as
+// missing (the card lists it), and once every missed stamp is there the merge waits for the agent's next try, no
+// longer for the owner. A step the refusal did not miss is no part of it, whatever its state.
+func (f *Fold) settled(out []event.CourseStep) []event.CourseStep {
+	i := slices.IndexFunc(out, func(s event.CourseStep) bool { return s.ID == event.CourseStepIdMerge })
+	if i < 0 || out[i].State != event.CourseStateRefused {
 		return out
 	}
-	if review.State == event.CourseStateDone &&
-		(gate.State == event.CourseStateDone || gate.State == event.CourseStateOff) {
-		merge.State = event.CourseStatePending
+	open := false
+	for j := range out {
+		s := &out[j]
+		if !slices.Contains(f.refusedFor, s.ID) || s.State == event.CourseStateDone || s.State == event.CourseStateOff {
+			continue
+		}
+		open = true
+		if s.ID == event.CourseStepIdGate && s.State == event.CourseStatePending {
+			s.State = event.CourseStateMissing
+		}
+	}
+	if !open {
+		out[i].State = event.CourseStatePending
 	}
 	return out
 }

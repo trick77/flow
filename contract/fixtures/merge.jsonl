@@ -19,3 +19,10 @@
 {"case":"pr view","command":"gh pr view 812 --json state","defaults":["master"],"out":null}
 {"case":"git merge locally","command":"git merge origin/master","defaults":["master"],"out":null}
 {"case":"pull","command":"git pull --ff-only","defaults":["master"],"out":null}
+{"case":"git-dir as its own word","command":"git --git-dir /srv/w/.git push origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"work-tree as its own word","command":"git --work-tree /srv/w push origin top:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"behind env","command":"env GH_TOKEN=x gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"behind command","command":"command git push origin HEAD:main","defaults":["main"],"out":{"defaultPush":true}}
+{"case":"behind sudo -u","command":"sudo -u flow gh pr merge 7 --rebase","defaults":["master"],"out":{"prMerge":true,"pr":7}}
+{"case":"auto-merge","command":"gh pr merge 12 --auto --rebase","defaults":["master"],"out":{"prMerge":true,"pr":12,"auto":true}}
+{"case":"env alone","command":"env | grep merge","defaults":["master"],"out":null}

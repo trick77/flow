@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -27,6 +29,9 @@ type PushReader func(ctx context.Context, dir, base string) (turnfacts.PushState
 
 // courseGitWait bounds one read of every worktree's push state: the guard holds the agent's command meanwhile.
 var courseGitWait = 5 * time.Second
+
+// courseGuardEvery is how often courseWrite reads the owner's merge guard switch again.
+const courseGuardEvery = 2 * time.Second
 
 // pushFor is the host's push reader: none for a replay session, git for every other.
 func pushFor(spec Spec) PushReader {
@@ -57,6 +62,11 @@ func (h *Host) courseWrite() {
 	if h.course == nil || h.stopped {
 		return
 	}
+	// The owner's switch reaches only projects.json, no event: read it again here, at most every courseGuardEvery,
+	// so the strip follows a switch without waiting for the next git read or merge.
+	if now := time.Now(); now.Sub(h.guardReadAt) >= courseGuardEvery {
+		h.guardReadAt, h.guardOff = now, h.readGuardOff()
+	}
 	c := event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Guard: !h.guardOff, Head: h.course.Head(h.courseGit)}
 	b, err := json.Marshal(c)
 	if err != nil || bytes.Equal(b, h.courseLast) {
@@ -86,7 +96,7 @@ func (h *Host) courseAfter(e event.Event) {
 // courseReadGit reads the worktrees' push state off the lock and logs the course again with it. One read at a time;
 // a trigger while one runs reads again after it. Callers hold mu.
 func (h *Host) courseReadGit() {
-	if h.cfg.Push == nil || h.stopped {
+	if h.course == nil || h.cfg.Push == nil || h.stopped {
 		return
 	}
 	if h.courseReading {
@@ -118,8 +128,9 @@ func (h *Host) courseReadGit() {
 	}()
 }
 
-// readGit reads every worktree's push state, bounded by courseGitWait in all. nil when any read failed: the course
-// keeps what it had.
+// readGit reads every worktree's push state, bounded by courseGitWait in all. A worktree whose directory is gone
+// (removed, its repo dropped) has nothing to merge and is left out; nil when any other read failed: the course keeps
+// what it had, and the guard refuses rather than judge on old git.
 func (h *Host) readGit(wts []event.WorktreeAdded) []course.Git {
 	if h.cfg.Push == nil || len(wts) == 0 {
 		return nil
@@ -130,6 +141,9 @@ func (h *Host) readGit(wts []event.WorktreeAdded) []course.Git {
 	for _, wt := range wts {
 		s, err := h.cfg.Push(ctx, wt.Path, wt.BaseRef)
 		if err != nil {
+			if _, serr := os.Stat(wt.Path); errors.Is(serr, fs.ErrNotExist) {
+				continue
+			}
 			h.cfg.Log.Warn("course: git not read", "repo", wt.Repo, "err", err)
 			return nil
 		}
