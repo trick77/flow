@@ -121,7 +121,9 @@ func TestCourse_gitUnreadRefusesAndNoRepeats(t *testing.T) {
 	g := &fakeGit{}
 	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true})
 	f := newFake()
-	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+	s := orchestrator()
+	s.Worktrees[0].Path = t.TempDir() // there: a failed read is git's, not a worktree gone
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
 		Push: g.read})
 	r.waitKind(event.KindCourseUpdated, 1)
 	// Nothing ahead of the base: a merge has nothing to wait for.
@@ -131,6 +133,13 @@ func TestCourse_gitUnreadRefusesAndNoRepeats(t *testing.T) {
 	g.fail(errors.New("git timed out"))
 	if v := r.h.CourseCheck("gh pr merge 1"); !v.Deny || !strings.Contains(v.Reason, "could not read git") {
 		t.Fatalf("verdict on an unread git %+v", v)
+	}
+	// A worktree whose directory is gone has nothing to merge: it no longer holds every merge back.
+	r.h.mu.Lock()
+	r.h.worktrees[0].Path = filepath.Join(t.TempDir(), "gone")
+	r.h.mu.Unlock()
+	if v := r.h.CourseCheck("gh pr merge 1"); v.Deny {
+		t.Fatalf("a removed worktree refused the merge: %+v", v)
 	}
 	if n := count(r.events(), event.KindCourseRefused); n != 0 {
 		t.Fatalf("an unread git logged %d refusals", n)

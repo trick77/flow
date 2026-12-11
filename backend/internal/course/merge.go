@@ -13,6 +13,8 @@ type Merge struct {
 	// PRMerge: a gh pr merge; PR the pull request it names (0: none named, gh takes the branch's).
 	PRMerge bool
 	PR      int
+	// Auto: gh pr merge --auto, which only turns auto-merge on: guarded like a merge, but nothing merged yet.
+	Auto bool
 	// DefaultPush: a git push whose refspec targets a default branch (a stack fast-forwarded to master).
 	DefaultPush bool
 	// NoVerify: a git push --no-verify, which skips the pre-push gate.
@@ -28,14 +30,16 @@ type Merge struct {
 func Merging(command string, defaults []string) (Merge, bool) {
 	var m Merge
 	for _, seg := range adapterkit.Segments(command) {
-		words := strings.Fields(seg)
+		words := launched(strings.Fields(seg))
 		switch {
 		case len(words) >= 3 && words[0] == "gh" && words[1] == "pr" && words[2] == "merge":
 			m.PRMerge = true
 			for _, w := range words[3:] {
-				if n, err := strconv.Atoi(strings.TrimPrefix(w, "#")); err == nil && n > 0 {
+				if w == "--auto" {
+					m.Auto = true
+				}
+				if n, err := strconv.Atoi(strings.TrimPrefix(w, "#")); err == nil && n > 0 && m.PR == 0 {
 					m.PR = n
-					break
 				}
 			}
 		case len(words) >= 2 && words[0] == "git":
@@ -54,6 +58,27 @@ func Merging(command string, defaults []string) (Merge, bool) {
 	return m, m.PRMerge || m.DefaultPush || m.NoVerify
 }
 
+// launched drops what runs a command without being it: env with its assignments and options, command, exec,
+// nohup, nice, sudo and its options (sudo -u x: the -u value too).
+func launched(words []string) []string {
+	for len(words) > 0 {
+		switch words[0] {
+		case "env", "command", "exec", "nohup", "nice", "sudo":
+			sudo := words[0] == "sudo"
+			words = words[1:]
+			for len(words) > 0 && (strings.HasPrefix(words[0], "-") || strings.Contains(words[0], "=")) {
+				if sudo && (words[0] == "-u" || words[0] == "-g") && len(words) > 1 {
+					words = words[1:]
+				}
+				words = words[1:]
+			}
+		default:
+			return words
+		}
+	}
+	return words
+}
+
 // pushArgs are the words after push, when the git words (git's own options first) run push.
 func pushArgs(words []string) ([]string, bool) {
 	for i := 0; i < len(words); i++ {
@@ -61,7 +86,8 @@ func pushArgs(words []string) ([]string, bool) {
 		switch {
 		case w == "push":
 			return words[i+1:], true
-		case w == "-C" || w == "-c":
+		case w == "-C" || w == "-c" || w == "--git-dir" || w == "--work-tree" || w == "--namespace" ||
+			w == "--super-prefix" || w == "--config-env":
 			i++ // the option's value
 		case strings.HasPrefix(w, "-"):
 		default:

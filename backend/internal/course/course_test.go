@@ -144,10 +144,12 @@ func TestMockSendsPlanBack(t *testing.T) {
 }
 
 func TestNewPlanAfterUnitsOpensACycle(t *testing.T) {
-	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c1").review("r1", twoFindings)
+	l := newLog(t).proposed().agent("pr1", "plan-reviewer").done("pr1").approved().
+		agent("u1", "implementer").done("u1").commit("c1").review("r1", twoFindings)
 	l.proposed()
 	steps := l.f.Steps(nil)
 	want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 2)
+	want(t, steps, event.CourseStepIdPlanCheck, event.CourseStatePending, 1)
 	want(t, steps, event.CourseStepIdUnits, event.CourseStatePending, 1)
 	want(t, steps, event.CourseStepIdCodeReview, event.CourseStatePending, 1)
 	l.approved().agent("u2", "implementer").done("u2").commit("c2")
@@ -157,6 +159,13 @@ func TestNewPlanAfterUnitsOpensACycle(t *testing.T) {
 		t.Fatalf("missing %v", missing)
 	}
 	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 2)
+}
+
+// gh pr merge --auto is guarded like a merge but merges nothing yet.
+func TestAutoMergeIsNotDone(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
+	l.bash("m", "gh pr merge 12 --auto --rebase", event.ToolStatusOk)
+	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStatePending, 0)
 }
 
 func TestRefusedThenOverridden(t *testing.T) {
@@ -193,9 +202,29 @@ func TestRefusalTakenBackOnceStamped(t *testing.T) {
 	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateRefused, 1)
 	l.review("r", twoFindings)
 	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStatePending, 1)
-	// Still refused while the gate has not seen HEAD.
-	want(t, l.f.Steps([]Git{{Repo: "o/r", Head: "c3", Pushed: "c1", Hook: true, Ahead: 1}}),
-		event.CourseStepIdMerge, event.CourseStateRefused, 1)
+}
+
+// Units in started sessions: nothing of the orchestrator's own is ahead, the refusal misses only the review. Once it
+// ran, the merge no longer waits for the owner, and the untouched gate is no part of it.
+func TestRefusalReadsWhatItMissed(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	idle := []Git{{Repo: "o/r", Head: "c0", Hook: true}}
+	missing, head, _ := l.f.Check("gh pr merge 12", idle)
+	if !slices.Equal(missing, []event.CourseStepId{event.CourseStepIdCodeReview}) {
+		t.Fatalf("missing %v", missing)
+	}
+	l.add(event.KindCourseRefused, event.CourseRefused{Command: "gh pr merge 12", Missing: missing, Head: head})
+	want(t, l.f.Steps(idle), event.CourseStepIdGate, event.CourseStatePending, 0)
+	l.review("r", twoFindings)
+	want(t, l.f.Steps(idle), event.CourseStepIdMerge, event.CourseStatePending, 0)
+
+	// A gate the refusal missed shows as missing while it stays unpassed.
+	l2 := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").review("r", twoFindings)
+	unpushed := []Git{{Repo: "o/r", Head: "c3", Hook: true, Ahead: 1}}
+	missing, head, _ = l2.f.Check("gh pr merge 12", unpushed)
+	l2.add(event.KindCourseRefused, event.CourseRefused{Command: "gh pr merge 12", Missing: missing, Head: head})
+	want(t, l2.f.Steps(unpushed), event.CourseStepIdGate, event.CourseStateMissing, 0)
+	want(t, l2.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStatePending, 0)
 }
 
 func TestGateFromGit(t *testing.T) {
@@ -268,7 +297,22 @@ func TestSubagentCallsDoNotCount(t *testing.T) {
 
 func TestReviewBeforeUnitsIgnored(t *testing.T) {
 	l := newLog(t).proposed().approved().review("r0", twoFindings)
+	// A unit after it: the review saw none of its work, and the unit is a unit, not a fix.
+	l.agent("u1", "implementer")
 	want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStatePending, 0)
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 1)
+	if _, ok := stepOf(l.f.Steps(nil), event.CourseStepIdFixes); ok {
+		t.Fatal("unit counted as a fix")
+	}
+}
+
+// The orchestrator fixes something itself, no unit, and reviews it: the review counts.
+func TestReviewWithoutUnits(t *testing.T) {
+	l := newLog(t).proposed().approved().commit("c3").review("r", twoFindings)
+	want(t, l.f.Steps(pushed), event.CourseStepIdCodeReview, event.CourseStateDone, 1)
+	if missing, _, _ := l.f.Check("gh pr merge 5", pushed); len(missing) != 0 {
+		t.Fatalf("missing %v", missing)
+	}
 }
 
 func TestMixedComposition(t *testing.T) {

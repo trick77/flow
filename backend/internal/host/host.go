@@ -257,13 +257,15 @@ type Host struct {
 
 	// course is an orchestrator session's course (course.go), nil for every other session. courseGit is what git
 	// said last about the worktrees, courseLast the last course.updated logged (its data); courseReading: a git read
-	// runs, courseAgain: another was asked for meanwhile. guardOff is the project's merge guard switch as last read.
+	// runs, courseAgain: another was asked for meanwhile. guardOff is the project's merge guard switch as last read,
+	// at guardReadAt.
 	course        *course.Fold
 	courseGit     []course.Git
 	courseLast    []byte
 	courseReading bool
 	courseAgain   bool
 	guardOff      bool
+	guardReadAt   time.Time
 }
 
 // beginReply marks a command reply as in flight; call the result once it is written.
