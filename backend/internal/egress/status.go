@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -24,7 +25,13 @@ type Watch struct {
 	// Alarm is told when the state turns proxy_down or not_locked, once per change (the push notification); nil:
 	// nobody. Called without the lock.
 	Alarm func(state apitypes.EgressState, reason string)
-	Log   *slog.Logger
+	// Direct names the address flowd tries past the proxy (an address of a built-in host, which every network
+	// lets through); "" leaves it to flowd. nil: "".
+	Direct func(ctx context.Context) string
+	// OwnKnown reports whether Flow knows its own public address (Own.Known); not known, the proxy cannot keep the
+	// sandbox off Flow's front door: proxy_down. nil: known.
+	OwnKnown func() bool
+	Log      *slog.Logger
 	// Now is the clock (tests); nil: time.Now.
 	Now func() time.Time
 
@@ -34,12 +41,38 @@ type Watch struct {
 	st      flowdproto.EgressStatus
 	err     error
 	at      time.Time
+	// logged is the state last logged; alarmed the bad state last alarmed, kept through unknown (a sandbox stop
+	// and start) and cleared by a good one, so a lock still missing after a restart does not alarm again.
+	logged  apitypes.EgressState
 	alarmed apitypes.EgressState
+}
+
+// DirectHost is the built-in host whose address flowd tries past the proxy: every network that runs Flow reaches
+// GitHub, while 1.1.1.1:443 (flowd's fallback) is often filtered as a DNS-over-HTTPS endpoint.
+const DirectHost = "github.com"
+
+// ResolveDirect returns a Watch.Direct that resolves host's first IPv4 address (5 s at most) as address:443; ""
+// when it does not resolve, for flowd's own fallback.
+func ResolveDirect(r Resolver, host string) func(context.Context) string {
+	return func(ctx context.Context) string {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		addrs, err := r.LookupNetIP(ctx, "ip4", host)
+		if err != nil {
+			return ""
+		}
+		for _, a := range addrs {
+			if a = a.Unmap(); a.Is4() {
+				return netip.AddrPortFrom(a, 443).String()
+			}
+		}
+		return ""
+	}
 }
 
 // StatusAPI is flowd's status call.
 type StatusAPI interface {
-	EgressStatus(ctx context.Context) (flowdproto.EgressStatus, error)
+	EgressStatus(ctx context.Context, direct string) (flowdproto.EgressStatus, error)
 }
 
 // Run checks flowd's side every every until ctx ends: warm returns the sandbox's flowd, an error while it is not warm
@@ -77,7 +110,11 @@ func (w *Watch) CheckLater(ctx context.Context, api StatusAPI, d time.Duration) 
 func (w *Watch) Check(ctx context.Context, api StatusAPI) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	st, err := api.EgressStatus(ctx)
+	direct := ""
+	if w.Direct != nil {
+		direct = w.Direct(ctx)
+	}
+	st, err := api.EgressStatus(ctx, direct)
 	w.mu.Lock()
 	w.checked, w.stopped, w.st, w.err, w.at = true, false, st, err, w.now()
 	w.mu.Unlock()
@@ -113,6 +150,9 @@ func (w *Watch) Status() (apitypes.EgressState, string, time.Time) {
 			return apitypes.EgressStateProxyDown, reason, w.lastAt()
 		}
 	}
+	if w.OwnKnown != nil && !w.OwnKnown() {
+		return apitypes.EgressStateProxyDown, "Flow's own address unknown", w.lastAt()
+	}
 	running := w.Running == nil || w.Running()
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -146,31 +186,42 @@ func (w *Watch) lastAt() time.Time {
 	return w.at
 }
 
-// changed logs a new state and raises the alarm for proxy_down and not_locked, once per change.
+// Changed reads the state again and logs and alarms a change (Own's lookup, which the status depends on, calls it).
+func (w *Watch) Changed() { w.changed() }
+
+// changed logs a new state and raises the alarm for proxy_down and not_locked, once per bad state: unknown between
+// two equal bad states does not count as a change.
 func (w *Watch) changed() {
 	state, reason, _ := w.Status()
+	bad := state == apitypes.EgressStateProxyDown || state == apitypes.EgressStateNotLocked
 	w.mu.Lock()
-	same := state == w.alarmed
-	w.alarmed = state
+	same := state == w.logged
+	w.logged = state
+	alarm := bad && state != w.alarmed && w.Alarm != nil
+	switch {
+	case alarm:
+		w.alarmed = state
+	case !bad && state != apitypes.EgressStateUnknown:
+		w.alarmed = ""
+	}
 	w.mu.Unlock()
-	if same {
-		return
+	if !same {
+		log := w.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		switch state {
+		case apitypes.EgressStateProxyDown:
+			log.Error("egress: the sandbox's way out is broken", "reason", reason)
+		case apitypes.EgressStateNotLocked:
+			log.Warn("egress: not locked", "reason", reason)
+		case apitypes.EgressStateLocked:
+			log.Info("egress: locked, everything goes through Flow")
+		default:
+			log.Info("egress: state "+string(state), "reason", reason)
+		}
 	}
-	log := w.Log
-	if log == nil {
-		log = slog.Default()
-	}
-	switch state {
-	case apitypes.EgressStateProxyDown:
-		log.Error("egress: the sandbox's way out is broken", "reason", reason)
-	case apitypes.EgressStateNotLocked:
-		log.Warn("egress: not locked", "reason", reason)
-	case apitypes.EgressStateLocked:
-		log.Info("egress: locked, everything goes through Flow")
-	default:
-		log.Info("egress: state "+string(state), "reason", reason)
-	}
-	if w.Alarm != nil && (state == apitypes.EgressStateProxyDown || state == apitypes.EgressStateNotLocked) {
+	if alarm {
 		w.Alarm(state, reason)
 	}
 }

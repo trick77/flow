@@ -69,10 +69,10 @@ func (s *Supervisor) gitProxyEnv() []string {
 }
 
 // EgressStatus implements flowdproto.API.
-func (s *Supervisor) EgressStatus(ctx context.Context) (flowdproto.EgressStatus, error) {
+func (s *Supervisor) EgressStatus(ctx context.Context, direct string) (flowdproto.EgressStatus, error) {
 	if s.o.Egress == nil {
 		return flowdproto.EgressStatus{}, &codeError{code: flowdproto.CodeNotImplemented,
 			err: fmt.Errorf("%w: egress has no manager in this flowd", flowdproto.ErrNotImplemented)}
 	}
-	return s.o.Egress.Status(ctx), nil
+	return s.o.Egress.Status(ctx, direct), nil
 }

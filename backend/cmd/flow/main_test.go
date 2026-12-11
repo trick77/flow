@@ -45,6 +45,29 @@ func testDB(t *testing.T) *sql.DB {
 	return db
 }
 
+// The retired BACKEND_EGRESS_DENY becomes blocked address rules at start, once however often Flow starts; the
+// watch learns of Own's later lookups only.
+func TestNewEgress_seedsTheRetiredDenyList(t *testing.T) {
+	db := testDB(t)
+	cfg := config.Config{Egress: config.Egress{Listen: netip.MustParseAddrPort("127.0.0.1:3128"), LegacyDenySet: true,
+		LegacyDeny: []netip.Prefix{netip.MustParsePrefix("203.0.113.7/32")}}}
+	for range 2 {
+		eg, err := newEgress(t.Context(), cfg, db, func(apitypes.AppEvent) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules := eg.svc.RuleList()
+		if len(rules) != 1 || rules[0].Pattern != "203.0.113.7/32" || !rules[0].FromEnv ||
+			!eg.svc.Refuses(netip.MustParseAddr("203.0.113.7")) {
+			t.Errorf("rules %+v", rules)
+		}
+		if eg.proxy == nil || eg.watch.OwnKnown == nil || eg.own.Changed == nil || eg.watch.Direct == nil {
+			t.Error("proxy, own address and direct target not wired")
+		}
+		eg.svc.Close()
+	}
+}
+
 // The running server's session service feeds the metering ledger on Flow's database.
 func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	db := testDB(t)

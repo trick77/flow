@@ -43,7 +43,7 @@ func (s *Supervisor) Handler(token string) http.Handler {
 		reply(w, h, err)
 	})
 	mux.HandleFunc(flowdproto.RouteEgress, func(w http.ResponseWriter, r *http.Request) {
-		st, err := s.EgressStatus(r.Context())
+		st, err := s.EgressStatus(r.Context(), r.URL.Query().Get("direct"))
 		reply(w, st, err)
 	})
 	mux.HandleFunc(flowdproto.RouteEnv, func(w http.ResponseWriter, r *http.Request) {

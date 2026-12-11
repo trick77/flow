@@ -265,7 +265,8 @@ func TestPushEnv_egress(t *testing.T) {
 	if e.Egress == nil || *e.Egress != *r.m.Egress || e.Egress == r.m.Egress {
 		t.Errorf("egress %+v, want a copy of %+v", e.Egress, r.m.Egress)
 	}
-	if st, err := f.EgressStatus(t.Context()); err != nil || !st.Engaged || st.Proxy != "172.30.1.2:3128" {
+	if st, err := f.EgressStatus(t.Context(), "140.82.121.4:443"); err != nil || !st.Engaged ||
+		st.Proxy != "172.30.1.2:3128" || st.DirectTarget != "140.82.121.4:443" || f.EgressDirect != st.DirectTarget {
 		t.Errorf("fake status %+v %v", st, err)
 	}
 }

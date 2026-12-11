@@ -22,16 +22,39 @@ type OwnAddr struct {
 // refuses them, so the sandbox never reaches Flow's front door from outside (its sign-in, its previews). A name that
 // fails to resolve keeps its last known addresses. IPv4 only: the proxy dials nothing else.
 type Own struct {
-	Names    []string
+	Names []string
+	// Required is the name whose addresses must be known (BACKEND_PUBLIC_FQDN); "": none.
+	Required string
 	Resolver Resolver
 	Log      *slog.Logger
+	// Changed is told after a refresh that changed whether Required is known; nil: nobody.
+	Changed func()
 
 	mu    sync.Mutex
 	addrs map[string][]netip.Addr
 }
 
+// OwnRetry is how often Own reads its names while Required's addresses are not known.
+const OwnRetry = 30 * time.Second
+
+// Known reports whether Required's addresses are known (always, without Required).
+func (o *Own) Known() bool {
+	if o.Required == "" {
+		return true
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.addrs[o.Required]) > 0
+}
+
 // Refresh resolves every name once.
 func (o *Own) Refresh(ctx context.Context) {
+	was := o.Known()
+	defer func() {
+		if o.Changed != nil && o.Known() != was {
+			o.Changed()
+		}
+	}()
 	for _, name := range o.Names {
 		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		got, err := o.Resolver.LookupNetIP(rctx, "ip4", name)
@@ -43,7 +66,11 @@ func (o *Own) Refresh(ctx context.Context) {
 			}
 		}
 		if err != nil || len(v4) == 0 {
-			if o.Log != nil {
+			// A name that never resolved (a preview domain's apex without a record) is no news.
+			o.mu.Lock()
+			had := len(o.addrs[name]) > 0
+			o.mu.Unlock()
+			if o.Log != nil && (had || name == o.Required) {
 				o.Log.Warn("egress: own address not resolved, keeping the last known", "name", name, "err", err)
 			}
 			continue
@@ -58,14 +85,18 @@ func (o *Own) Refresh(ctx context.Context) {
 	}
 }
 
-// Run refreshes now and every interval until ctx ends.
-func (o *Own) Run(ctx context.Context, every time.Duration) {
-	o.Refresh(ctx)
-	t := time.NewTicker(every)
-	defer t.Stop()
+// Run refreshes every interval until ctx ends, every retry while Required's addresses are not known. The first
+// refresh is the caller's (before the proxy listens).
+func (o *Own) Run(ctx context.Context, every, retry time.Duration) {
 	for {
+		wait := every
+		if !o.Known() {
+			wait = retry
+		}
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			return
 		case <-t.C:
 			o.Refresh(ctx)
