@@ -1,0 +1,21 @@
+{"case":"a pull request merge","command":"gh pr merge 812 --rebase","defaults":["master"],"out":{"prMerge":true,"pr":812}}
+{"case":"merge without a number","command":"gh pr merge --rebase","defaults":["master"],"out":{"prMerge":true}}
+{"case":"merge after cd","command":"cd /srv/work/flow && gh pr merge 5 --squash","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"merge with a hash number","command":"gh pr merge #77","defaults":["master"],"out":{"prMerge":true,"pr":77}}
+{"case":"merge behind an assignment","command":"GH_TOKEN=x gh pr merge 9","defaults":["master"],"out":{"prMerge":true,"pr":9}}
+{"case":"merge on its own line","command":"git fetch origin\ngh pr merge 12 --rebase","defaults":["master"],"out":{"prMerge":true,"pr":12}}
+{"case":"a stack fast-forwarded to master","command":"git push origin top-branch:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"HEAD to main","command":"git push origin HEAD:main","defaults":["main"],"out":{"defaultPush":true}}
+{"case":"full ref target","command":"git push origin feature:refs/heads/master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"forced push to master","command":"git push origin +feature:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"bare default refspec","command":"git push origin master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"git -C before push","command":"git -C /srv/work/flow push origin x:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"no-verify push","command":"git push --no-verify origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"a feature push","command":"git push origin feature","defaults":["master"],"out":null}
+{"case":"push of the branch, upstream set","command":"git push -u origin flow/course-stamps","defaults":["master"],"out":null}
+{"case":"dry run is not no-verify","command":"git push -n origin feature","defaults":["master"],"out":null}
+{"case":"another repo's default","command":"git push origin feature:main","defaults":["master"],"out":null}
+{"case":"merge only mentioned","command":"echo gh pr merge 5","defaults":["master"],"out":null}
+{"case":"pr view","command":"gh pr view 812 --json state","defaults":["master"],"out":null}
+{"case":"git merge locally","command":"git merge origin/master","defaults":["master"],"out":null}
+{"case":"pull","command":"git pull --ff-only","defaults":["master"],"out":null}

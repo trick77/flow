@@ -1,0 +1,402 @@
+// Package course folds an orchestrated session's log into its course: plan, mock, plan check, units, code review,
+// fixes, gate, merge, each with a stamp Flow saw for itself (a plan approval, a subagent or session it ran, a skill
+// call and its end, a commit, git's own refs), never the agent's word. The session host keeps one Fold per
+// orchestrator session, writes course.updated when a stamp changes and asks Check before a merge command runs
+// (docs/architecture.md, "Course and merge guard").
+//
+// The course is not a line: a mock sends the plan back, a plan check's objections do, a new plan approval after
+// units opens a new cycle. A step that begins again counts a round. The merge guard reads only the latest cycle.
+package course
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/trick77/flow/internal/event"
+)
+
+// Names of the calls the fold reads. The orchestrator runs on Claude in both compositions: its subagents are Agent
+// calls, its code review is Claude Code's code-review skill, its started sessions are flow tool calls.
+const (
+	toolAgent        = "Agent"
+	toolTask         = "Task" // an older SDK's name for Agent
+	toolSkill        = "Skill"
+	toolCreate       = "mcp__flow__create_session"
+	agentImplementer = "implementer"
+	agentPlanReview  = "plan-reviewer"
+	skillReview      = "code-review"
+)
+
+// Git is what the host read from one worktree's git when it asked: HEAD, the commit its branch's remote-tracking
+// ref points at (empty: never pushed), and whether a pre-push hook is installed (the gate).
+type Git struct {
+	Repo   string
+	Head   string
+	Pushed string
+	Hook   bool
+}
+
+// step is one step's fold state.
+type step struct {
+	state  event.CourseState
+	rounds int
+	at     time.Time
+	commit string
+	count  int
+	level  string
+	pr     int
+}
+
+// Fold is one session's course, fed every logged event in order (Apply). Not safe for concurrent use: the host
+// holds its lock.
+type Fold struct {
+	// Defaults are the default branches of the session's repositories: a push to one is a merge.
+	Defaults []string
+	steps    map[event.CourseStepId]*step
+	// cycle facts: since the latest plan approval
+	approved   bool
+	unitsOpen  map[string]bool // implementer Agent calls not finished, by tool id
+	childOpen  int             // implementer sessions started and not reported
+	reviewTool string          // the open code-review skill call
+	checkTool  string          // the open plan-reviewer Agent call
+	checkChild bool            // a plan review session started and not yet waited for
+	mockTurn   string          // the turn of the last mock write
+	committed  bool            // the session added commits (commits.added), in any cycle
+	bash       map[string]string
+	heads      map[string]string // HEAD by repo from commits.added
+	overrides  map[string]bool   // heads the owner let through
+}
+
+// New is an empty course.
+func New() *Fold {
+	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, bash: map[string]string{},
+		heads: map[string]string{}, overrides: map[string]bool{}}
+	for _, id := range event.CourseStepIdValues {
+		f.steps[id] = &step{state: event.CourseStatePending}
+	}
+	return f
+}
+
+// begin moves a step to running, counting a round when it was not running already.
+func (f *Fold) begin(id event.CourseStepId, at time.Time) *step {
+	s := f.steps[id]
+	if s.state != event.CourseStateRunning {
+		s.rounds++
+	}
+	s.state, s.at = event.CourseStateRunning, at
+	return s
+}
+
+func (f *Fold) finish(id event.CourseStepId, at time.Time) *step {
+	s := f.steps[id]
+	if s.rounds == 0 {
+		s.rounds = 1
+	}
+	s.state, s.at = event.CourseStateDone, at
+	return s
+}
+
+// reset puts steps of a new cycle back to pending; their rounds stay.
+func (f *Fold) reset(ids ...event.CourseStepId) {
+	for _, id := range ids {
+		s := f.steps[id]
+		s.state, s.commit, s.count, s.level, s.pr = event.CourseStatePending, "", 0, "", 0
+	}
+}
+
+// Apply folds one logged event. Only the main thread's events count: a subagent's own calls (ParentTool) are its
+// work inside a step the fold already counts.
+func (f *Fold) Apply(e event.Event) {
+	if e.ParentTool != "" {
+		return
+	}
+	p, err := e.Payload()
+	if err != nil {
+		return
+	}
+	at := e.TS
+	switch p := p.(type) {
+	case *event.PlanProposed:
+		if f.approved {
+			// The course came back to the plan after an approval: a new cycle.
+			f.approved = false
+			f.reset(event.CourseStepIdUnits, event.CourseStepIdCodeReview, event.CourseStepIdFixes,
+				event.CourseStepIdMerge)
+			f.unitsOpen, f.childOpen, f.reviewTool = map[string]bool{}, 0, ""
+		}
+		f.begin(event.CourseStepIdPlan, at)
+	case *event.PlanResolved:
+		if p.Decision != event.PlanDecisionApproved {
+			break
+		}
+		f.approved = true
+		f.finish(event.CourseStepIdPlan, at)
+		if f.steps[event.CourseStepIdMock].state == event.CourseStateRunning {
+			f.finish(event.CourseStepIdMock, at) // the plan approved after the mock accepts it
+		}
+		if f.checkChild || f.steps[event.CourseStepIdPlanCheck].state == event.CourseStateRunning {
+			f.checkChild = false
+			f.finish(event.CourseStepIdPlanCheck, at)
+		}
+	case *event.ToolStarted:
+		f.toolStarted(e, p)
+	case *event.ToolFinished:
+		f.toolFinished(at, p)
+	case *event.ChildReported:
+		if !p.Peer && f.childOpen > 0 {
+			f.childOpen--
+			f.unitEnded(at)
+		}
+	case *event.CommitsAdded:
+		f.heads[p.Repo] = p.Head
+		f.committed = true
+	case *event.CourseRefused:
+		s := f.steps[event.CourseStepIdMerge]
+		s.state, s.at, s.commit = event.CourseStateRefused, at, p.Head
+		if s.rounds == 0 {
+			s.rounds = 1
+		}
+	case *event.CourseOverridden:
+		f.overrides[p.Head] = true
+	}
+}
+
+func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
+	at := e.TS
+	switch p.Name {
+	case toolAgent, toolTask:
+		switch p.AgentType {
+		case agentImplementer:
+			f.unitsOpen[p.ToolID] = true
+			f.unitStarted(at)
+		case agentPlanReview:
+			f.checkTool = p.ToolID
+			f.begin(event.CourseStepIdPlanCheck, at).count++
+		}
+	case toolCreate:
+		var in struct {
+			Role string `json:"role"`
+		}
+		_ = json.Unmarshal(p.Input, &in)
+		if in.Role == agentPlanReview {
+			f.checkChild = true
+			f.begin(event.CourseStepIdPlanCheck, at).count++
+			break
+		}
+		f.childOpen++
+		f.unitStarted(at)
+	case toolSkill:
+		var in struct {
+			Skill string `json:"skill"`
+			Args  string `json:"args"`
+		}
+		_ = json.Unmarshal(p.Input, &in)
+		if !isReviewSkill(in.Skill) || !f.built() {
+			break
+		}
+		f.reviewTool = p.ToolID
+		s := f.begin(event.CourseStepIdCodeReview, at)
+		s.count, s.level, s.commit = 0, firstWord(in.Args), ""
+	default:
+		switch p.Kind {
+		case event.ToolKindEdit, event.ToolKindWrite:
+			// A mock is an HTML page the orchestrator writes before the plan is approved; writes of one turn are one
+			// round, the next turn's (after the owner's feedback) another.
+			if strings.HasSuffix(strings.ToLower(p.Path), ".html") && !f.approved &&
+				(f.mockTurn != e.Turn || f.steps[event.CourseStepIdMock].state != event.CourseStateRunning) {
+				f.mockTurn = e.Turn
+				f.steps[event.CourseStepIdMock].state = event.CourseStateDone // begin counts a new round
+				f.begin(event.CourseStepIdMock, at)
+			}
+		case event.ToolKindBash:
+			if p.Command != "" {
+				f.bash[p.ToolID] = p.Command
+			}
+		}
+	}
+}
+
+// built: units ran in this cycle (or a fix did), so a code review now reviews them.
+func (f *Fold) built() bool {
+	u := f.steps[event.CourseStepIdUnits]
+	return u.state != event.CourseStatePending
+}
+
+// unitStarted counts an implementer run: a unit before the cycle's review, a fix after it.
+func (f *Fold) unitStarted(at time.Time) {
+	if f.steps[event.CourseStepIdCodeReview].state == event.CourseStateDone {
+		f.begin(event.CourseStepIdFixes, at).count++
+		return
+	}
+	f.begin(event.CourseStepIdUnits, at).count++
+}
+
+// unitEnded marks units or fixes done once none runs.
+func (f *Fold) unitEnded(at time.Time) {
+	if len(f.unitsOpen) > 0 || f.childOpen > 0 {
+		return
+	}
+	for _, id := range []event.CourseStepId{event.CourseStepIdFixes, event.CourseStepIdUnits} {
+		if s := f.steps[id]; s.state == event.CourseStateRunning {
+			s.state, s.at = event.CourseStateDone, at
+		}
+	}
+}
+
+func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
+	switch {
+	case f.unitsOpen[p.ToolID]:
+		delete(f.unitsOpen, p.ToolID)
+		f.unitEnded(at)
+	case p.ToolID == f.checkTool:
+		f.checkTool = ""
+		f.finish(event.CourseStepIdPlanCheck, at)
+	case p.ToolID == f.reviewTool:
+		f.reviewTool = ""
+		s := f.steps[event.CourseStepIdCodeReview]
+		if p.Status != event.ToolStatusOk {
+			s.state = event.CourseStatePending
+			break
+		}
+		f.finish(event.CourseStepIdCodeReview, at)
+		s.commit = f.head()
+		if !p.OutputTruncated {
+			s.count = findings(p.Output)
+		}
+	default:
+		cmd, ok := f.bash[p.ToolID]
+		delete(f.bash, p.ToolID)
+		if !ok || p.Status != event.ToolStatusOk {
+			break
+		}
+		if m, found := Merging(cmd, f.Defaults); found && (m.PRMerge || m.DefaultPush) {
+			s := f.finish(event.CourseStepIdMerge, at)
+			s.pr, s.commit = m.PR, f.head()
+		}
+	}
+}
+
+// head is the session's HEAD as the log knows it: the first repo's last commits.added. Steps prefers git's own.
+func (f *Fold) head() string {
+	for _, h := range f.heads {
+		return h
+	}
+	return ""
+}
+
+func isReviewSkill(name string) bool {
+	return name == skillReview || strings.HasSuffix(name, ":"+skillReview)
+}
+
+func firstWord(s string) string {
+	if w := strings.Fields(s); len(w) > 0 {
+		return w[0]
+	}
+	return ""
+}
+
+// finding is the start of one finding in the code-review skill's JSON result: each object carries a summary.
+var finding = regexp.MustCompile(`"summary"\s*:`)
+
+// findings counts the findings in a code-review skill's output ("Result:" and a JSON array of objects).
+func findings(out string) int {
+	return len(finding.FindAllStringIndex(out, -1))
+}
+
+// Steps is the course to show, given what git says now (nil: not read, the gate stays as the log left it) and
+// whether the guard is on. A step the course never reached in a way the owner would look for stays out: the mock
+// unless one was written, the fixes unless any ran.
+func (f *Fold) Steps(git []Git, guard bool) []event.CourseStep {
+	head := f.head()
+	if len(git) > 0 && git[0].Head != "" {
+		head = git[0].Head
+	}
+	out := make([]event.CourseStep, 0, len(event.CourseStepIdValues))
+	for _, id := range event.CourseStepIdValues {
+		s := *f.steps[id]
+		if (id == event.CourseStepIdMock || id == event.CourseStepIdFixes) && s.rounds == 0 {
+			continue
+		}
+		cs := event.CourseStep{ID: id, State: s.state, Round: max(s.rounds, 1), Commit: s.commit, Count: s.count,
+			Level: s.level, Pr: s.pr}
+		if !s.at.IsZero() {
+			at := s.at
+			cs.At = &at
+		}
+		switch id {
+		case event.CourseStepIdGate:
+			cs = gateStep(cs, git)
+		case event.CourseStepIdCodeReview:
+			if s.state != event.CourseStateDone && s.state != event.CourseStateRunning && f.committed {
+				merge := f.steps[event.CourseStepIdMerge]
+				switch {
+				case f.overrides[head] && merge.state == event.CourseStateDone:
+					cs.State = event.CourseStateOverridden
+				case merge.state == event.CourseStateRefused:
+					cs.State = event.CourseStateMissing
+				}
+			}
+		}
+		out = append(out, cs)
+	}
+	return out
+}
+
+// gateStep reads the gate from git: off without a pre-push hook in any worktree that has commits, done when every
+// such worktree's remote-tracking ref is HEAD, stale when one was pushed at another commit, pending before any push.
+func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
+	if len(git) == 0 {
+		return cs
+	}
+	hook, stale, pending := false, "", false
+	for _, g := range git {
+		if g.Head == "" {
+			continue
+		}
+		hook = hook || g.Hook
+		switch {
+		case g.Pushed == "":
+			pending = true
+		case g.Pushed != g.Head:
+			stale = g.Pushed
+		}
+	}
+	cs.Round = 1
+	switch {
+	case !hook:
+		cs.State, cs.Commit = event.CourseStateOff, ""
+	case stale != "":
+		cs.State, cs.Commit = event.CourseStateStale, stale
+	case pending:
+		cs.State, cs.Commit = event.CourseStatePending, ""
+	default:
+		cs.State, cs.Commit = event.CourseStateDone, git[0].Head
+	}
+	return cs
+}
+
+// Check is the merge guard's answer for a command line: the steps it lacks for HEAD (none: let it run). A command
+// that merges nothing needs nothing.
+func (f *Fold) Check(command string, git []Git) (missing []event.CourseStepId, head string, merge bool) {
+	m, ok := Merging(command, f.Defaults)
+	if !ok {
+		return nil, "", false
+	}
+	head = f.head()
+	if len(git) > 0 && git[0].Head != "" {
+		head = git[0].Head
+	}
+	if f.overrides[head] {
+		return nil, head, true
+	}
+	if f.committed && f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone {
+		missing = append(missing, event.CourseStepIdCodeReview)
+	}
+	gate := gateStep(event.CourseStep{}, git)
+	if m.NoVerify || (gate.State != event.CourseStateDone && gate.State != event.CourseStateOff && len(git) > 0) {
+		missing = append(missing, event.CourseStepIdGate)
+	}
+	return missing, head, true
+}
