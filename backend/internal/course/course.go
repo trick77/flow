@@ -1,5 +1,5 @@
 // Package course folds an orchestrated session's log into its course: plan, mock, plan check, units, code review,
-// fixes, gate, merge, each with a stamp Flow saw for itself (a plan approval, a subagent or session it ran, a skill
+// fixes, gate, merge, release, each with a stamp Flow saw for itself (a plan approval, a subagent or session it ran, a skill
 // call and its end, a commit, git's own refs), never the agent's word. The session host keeps one Fold per
 // orchestrator session, writes course.updated when a stamp changes and asks Check before a merge command runs
 // (docs/architecture.md, "Course and merge guard").
@@ -460,14 +460,16 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if !ok || p.Status != event.ToolStatusOk {
 			break
 		}
+		m, found := Merging(cmd, f.Defaults)
 		// --auto only turns auto-merge on: the merge has not happened.
-		if m, found := Merging(cmd, f.Defaults); found && ((m.PRMerge && !m.Auto) || m.DefaultPush) {
+		if found && ((m.PRMerge && !m.Auto) || m.DefaultPush) {
 			s := f.finish(event.CourseStepIdMerge, at)
 			s.pr, s.commit = m.PR, "" // from git (SawGit)
-			// A new merge is not in the release made before it.
-			if r := f.steps[event.CourseStepIdRelease]; r.state == event.CourseStateDone && r.at.Before(at) {
-				f.reset(event.CourseStepIdRelease)
-			}
+		}
+		// A new merge, now or by auto-merge later, is not in the release made before it.
+		if r := f.steps[event.CourseStepIdRelease]; found && (m.PRMerge || m.DefaultPush) &&
+			r.state == event.CourseStateDone && r.at.Before(at) {
+			f.reset(event.CourseStepIdRelease)
 		}
 		if Releasing(cmd) {
 			f.finish(event.CourseStepIdRelease, at)

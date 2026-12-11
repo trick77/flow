@@ -56,8 +56,14 @@ export function CourseStrip({ course }: { course: Course }) {
 
   const steps = course.steps;
   const anyLook = steps.some(needsLook);
+  // Narrow: the steps that want a look, else the furthest one stamped (the
+  // merge stays in view while the release is still to come).
+  const furthest = steps.reduce(
+    (last, s, i) => (s.state !== "pending" ? i : last),
+    -1,
+  );
   const keep = (s: CourseStep, i: number) =>
-    anyLook ? needsLook(s) : i === steps.length - 1;
+    anyLook ? needsLook(s) : i === (furthest < 0 ? steps.length - 1 : furthest);
   const shown = steps.find((s) => s.id === open);
 
   return (
