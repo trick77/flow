@@ -79,6 +79,24 @@ func launched(words []string) []string {
 	return words
 }
 
+// pushes reports whether a command line runs a git push that the pre-push gate runs in: not --no-verify, not a dry
+// run, not --delete.
+func pushes(command string) bool {
+	for _, seg := range adapterkit.Segments(command) {
+		words := launched(strings.Fields(seg))
+		if len(words) < 2 || words[0] != "git" {
+			continue
+		}
+		args, ok := pushArgs(words[1:])
+		if ok && !slices.ContainsFunc(args, func(a string) bool {
+			return a == "--no-verify" || a == "-n" || a == "--dry-run" || a == "-d" || a == "--delete"
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
 // pushArgs are the words after push, when the git words (git's own options first) run push.
 func pushArgs(words []string) ([]string, bool) {
 	for i := 0; i < len(words); i++ {

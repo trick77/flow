@@ -10,6 +10,7 @@ package course
 
 import (
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -94,6 +95,11 @@ type Fold struct {
 	overrides  map[string]bool      // heads the owner let through
 	refusedFor []event.CourseStepId // what the last refusal found missing
 	gitMoved   bool                 // git may have moved, or a stamp waits for its commit (GitMoved)
+	approvedAt time.Time            // the latest plan approval
+	pushing    map[string]time.Time // git push calls running (the pre-push gate runs inside), by tool id: start
+	pushedAt   time.Time            // when the last git push call ended ok: the gate passed by then
+	gateHead   string               // the HEAD the gate was last seen passed on (SawGit), and when
+	gateAt     time.Time
 }
 
 // GitMoved reports, once, whether git may have moved since the last call (a shell command that may have pushed or
@@ -110,6 +116,12 @@ func (f *Fold) SawGit(git []Git) {
 		if s := f.steps[id]; s.state == event.CourseStateDone && s.commit == "" {
 			s.commit = headOf(git, f.head())
 		}
+	}
+	// The gate passed on a new HEAD: by the end of the push that ran it, when this session pushed (zero when it was
+	// pushed before the course began, or by hand: no time shown).
+	if g := gateStep(event.CourseStep{}, git); g.State == event.CourseStateDone && g.Commit != f.gateHead {
+		// Taken once: a later HEAD pushed outside this session's calls gets no time from an older push.
+		f.gateHead, f.gateAt, f.pushedAt = g.Commit, f.pushedAt, time.Time{}
 	}
 }
 
@@ -135,7 +147,8 @@ func (f *Fold) work(git []Git) bool { return f.committed || len(ahead(git)) > 0 
 // New is an empty course.
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
-		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{}}
+		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
+		pushing: map[string]time.Time{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
 	}
@@ -165,7 +178,7 @@ func (f *Fold) finish(id event.CourseStepId, at time.Time) *step {
 func (f *Fold) reset(ids ...event.CourseStepId) {
 	for _, id := range ids {
 		s := f.steps[id]
-		s.state, s.commit, s.count, s.cut, s.level, s.pr = event.CourseStatePending, "", 0, false, "", 0
+		s.state, s.at, s.commit, s.count, s.cut, s.level, s.pr = event.CourseStatePending, time.Time{}, "", 0, false, "", 0
 	}
 }
 
@@ -185,9 +198,15 @@ func (f *Fold) Apply(e event.Event) {
 		if f.approved {
 			// The course came back to the plan after an approval: a new cycle.
 			f.approved = false
-			// The new plan has its own mock and check, or none: the old cycle's stamps say nothing about it.
-			f.reset(event.CourseStepIdMock, event.CourseStepIdPlanCheck, event.CourseStepIdUnits,
-				event.CourseStepIdCodeReview, event.CourseStepIdFixes, event.CourseStepIdMerge)
+			// The new plan has its own mock and check, or none: the old cycle's stamps say nothing about it. A mock or
+			// check since the approval was made for this new plan (the orchestrator checks a plan before proposing it).
+			f.reset(event.CourseStepIdUnits, event.CourseStepIdCodeReview, event.CourseStepIdFixes,
+				event.CourseStepIdMerge)
+			for _, id := range []event.CourseStepId{event.CourseStepIdMock, event.CourseStepIdPlanCheck} {
+				if s := f.steps[id]; !s.at.After(f.approvedAt) {
+					f.reset(id)
+				}
+			}
 			// A child of the old cycle that reports later counts for nothing here.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
 			f.checkTool, f.checkChild, f.refusedFor = "", false, nil
@@ -197,7 +216,7 @@ func (f *Fold) Apply(e event.Event) {
 		if p.Decision != event.PlanDecisionApproved {
 			break
 		}
-		f.approved = true
+		f.approved, f.approvedAt = true, at
 		f.finish(event.CourseStepIdPlan, at)
 		if f.steps[event.CourseStepIdMock].state == event.CourseStateRunning {
 			f.finish(event.CourseStepIdMock, at) // the plan approved after the mock accepts it
@@ -310,6 +329,10 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			if p.Command != "" {
 				f.bash[p.ToolID] = p.Command
 			}
+			// A push in the background returns at once: its end is not the gate's (git tells, later).
+			if !p.Background && pushes(p.Command) {
+				f.pushing[p.ToolID] = at
+			}
 		}
 	}
 }
@@ -383,7 +406,14 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	default:
 		cmd, ok := f.bash[p.ToolID]
 		delete(f.bash, p.ToolID)
-		if ok && (strings.Contains(cmd, "push") || strings.Contains(cmd, "merge")) {
+		if _, pushing := f.pushing[p.ToolID]; pushing {
+			delete(f.pushing, p.ToolID)
+			if p.Status == event.ToolStatusOk {
+				f.pushedAt = at
+			}
+		}
+		// Any git command may have moved HEAD (commit, rebase, reset) or the remote-tracking ref; gh merges.
+		if ok && (strings.Contains(cmd, "git") || strings.Contains(cmd, "merge")) {
 			f.gitMoved = true
 		}
 		if !ok || p.Status != event.ToolStatusOk {
@@ -451,6 +481,15 @@ func (f *Fold) Steps(git []Git) []event.CourseStep {
 		switch id {
 		case event.CourseStepIdGate:
 			cs = gateStep(cs, git)
+			switch {
+			case len(f.pushing) > 0:
+				// A push runs the pre-push gate: what git says now is the state before it.
+				started := slices.MinFunc(slices.Collect(maps.Values(f.pushing)), time.Time.Compare)
+				cs.State, cs.Commit, cs.At = event.CourseStateRunning, "", &started
+			case cs.State == event.CourseStateDone && cs.Commit == f.gateHead && !f.gateAt.IsZero():
+				gateAt := f.gateAt
+				cs.At = &gateAt
+			}
 		case event.CourseStepIdMerge:
 			if s.state == event.CourseStateRefused && f.overrides[head] {
 				cs.State = event.CourseStateOverridden // the owner's pass, the agent's next try still to come
