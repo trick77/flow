@@ -2191,7 +2191,10 @@ describe("turn results", () => {
     });
   });
 
-  it("a resumed session whose earlier turns reported no cost still has no baseline", () => {
+  it("a resumed session whose earlier turns reported no cost lists its first result as the turn's work", () => {
+    // An earlier turn the host ended (an expired question) reported nothing:
+    // the first result's totals hold its work, and the turn's cost is that
+    // whole total, so its models are too.
     const tr = translator({ resumed: true, prior: 0 });
     const first = valid(
       tr.translate(
@@ -2202,8 +2205,49 @@ describe("turn results", () => {
         turn(),
       ).drafts,
     )[0].data;
+    expect(first).toMatchObject({
+      costUsd: 0.3,
+      model: "claude-opus-5-5",
+      models: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 100000,
+          outputTokens: 40,
+          costUsd: 0.3,
+        },
+      ],
+    });
+  });
+
+  it("a resumed session with no earlier cost has no baseline once a result billed a cost without models", () => {
+    const tr = translator({ resumed: true, prior: 0 });
+    const first = valid(
+      tr.translate(
+        result({
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: [],
+          total_cost_usd: 0.3,
+          modelUsage: {},
+        }),
+        turn({ interrupted: true }),
+      ).drafts,
+    )[0].data;
+    expect(first).toMatchObject({ costUsd: 0.3 });
     expect(first).not.toHaveProperty("models");
-    expect(first).toMatchObject({ costUsd: 0.3, model: "claude-opus-5-5" });
+    // The 0.3 is billed: this result's totals hold it, so they only become
+    // the baseline.
+    const adopted = valid(
+      tr.translate(
+        result({
+          total_cost_usd: 3.05,
+          modelUsage: { "claude-opus-5-5": entry(100000, 0, 0, 0, 3.05) },
+        }),
+        turn(),
+      ).drafts,
+    )[0].data;
+    expect(adopted).toMatchObject({ costUsd: 2.75 });
+    expect(adopted).not.toHaveProperty("models");
   });
 
   it("a session that was not resumed reports its first result as the turn's work", () => {
