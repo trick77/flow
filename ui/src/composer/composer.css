@@ -801,7 +801,7 @@ button.picker[aria-disabled="true"]:hover .prov-cc {
   flex: 1 1 auto;
   min-width: 0;
   padding-top: 2px;
-  color: var(--color-ink-soft);
+  color: var(--color-ink-dim);
   font-size: 0.9375rem;
   line-height: 1.375rem;
   text-align: left;
