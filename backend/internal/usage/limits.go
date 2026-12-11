@@ -38,7 +38,7 @@ func (a *API) GetUsageLimits(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		out.Limits = append(out.Limits, apitypes.UsageLimit{Provider: l.Provider, LimitType: l.LimitType,
-			Status: l.Status, ReportedAt: l.At, Utilization: l.Utilization, ResetsAt: l.ResetsAt})
+			Status: l.Status, ChangedAt: l.At, Utilization: l.Utilization, ResetsAt: l.ResetsAt})
 	}
 	slices.SortFunc(out.Limits, func(x, y apitypes.UsageLimit) int {
 		return cmp.Or(cmp.Compare(x.Provider, y.Provider), cmp.Compare(x.LimitType, y.LimitType))
@@ -48,7 +48,7 @@ func (a *API) GetUsageLimits(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		out.History = append(out.History, apitypes.UsageLimitPoint{Provider: l.Provider, LimitType: l.LimitType,
-			At: l.At, Utilization: *l.Utilization})
+			At: l.At, Utilization: *l.Utilization, ResetsAt: l.ResetsAt})
 	}
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }

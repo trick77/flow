@@ -1740,8 +1740,8 @@ type UsageLimit struct {
 	LimitType string `json:"limitType"`
 	// The provider's status for the limit, e.g. allowed.
 	Status string `json:"status"`
-	// When the provider reported it.
-	ReportedAt time.Time `json:"reportedAt"`
+	// When this state was first reported; the provider repeats an unchanged state without a new row.
+	ChangedAt time.Time `json:"changedAt"`
 	// The share used, 0 to 1. Absent: not reported.
 	Utilization *float64 `json:"utilization,omitempty"`
 	// When the limit resets. Absent: not reported.
@@ -1758,6 +1758,8 @@ type UsageLimitPoint struct {
 	At time.Time `json:"at"`
 	// The share used, 0 to 1.
 	Utilization float64 `json:"utilization"`
+	// When the window this report belongs to resets. Absent: not reported.
+	ResetsAt *time.Time `json:"resetsAt,omitempty"`
 }
 
 // SystemStatus: The server and the sandbox now.
@@ -1831,9 +1833,10 @@ type SystemSize struct {
 
 // SystemHistory: The sandbox's load over a window.
 type SystemHistory struct {
-	// The window's first instant.
+	// The window's first instant: to minus the range.
 	From time.Time `json:"from"`
-	// The window's end, exclusive: now.
+	// The window's end, exclusive: the end of the bucket holding now, a multiple of stepSeconds since the Unix
+	// epoch. Every point's at lies in [from, to - stepSeconds].
 	To time.Time `json:"to"`
 	// A bucket's length.
 	StepSeconds int `json:"stepSeconds"`

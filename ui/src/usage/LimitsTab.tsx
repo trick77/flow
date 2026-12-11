@@ -54,6 +54,25 @@ function localDay(t: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// Report is one reported utilisation and when its window resets.
+type Report = { t: number; v: number; resets?: number };
+
+// withResets orders a series' reports and ends a held value at its window's
+// reset when that comes before the next report (or now): the series drops to
+// 0 there, a reset window starts empty.
+function withResets(reports: readonly Report[], now: number) {
+  const sorted = [...reports].sort((a, b) => a.t - b.t);
+  const out: { t: number; v: number }[] = [];
+  sorted.forEach((p, i) => {
+    out.push({ t: p.t, v: p.v });
+    const next = i + 1 < sorted.length ? sorted[i + 1].t : now;
+    if (p.resets !== undefined && p.resets > p.t && p.resets < next) {
+      out.push({ t: p.resets, v: 0 });
+    }
+  });
+  return out;
+}
+
 // useLimits reads the limits on mount and every POLL while the page is
 // visible, and again when it shows; one read at a time. A failed read keeps
 // the last good answer.
@@ -137,7 +156,10 @@ export function LimitsTab({ now: fixedNow }: { now?: number }) {
   }
 
   const from = now - WEEK;
-  const byKey = new Map<string, LineSeries>();
+  const byKey = new Map<
+    string,
+    { key: string; label: string; points: Report[] }
+  >();
   // Series follow the rows' order; history-only types come after.
   for (const l of ordered(data.limits)) {
     byKey.set(keyOf(l), {
@@ -153,13 +175,19 @@ export function LimitsTab({ now: fixedNow }: { now?: number }) {
       s = { key, label: label(p.limitType), points: [] };
       byKey.set(key, s);
     }
-    s.points.push({ t: Date.parse(p.at), v: p.utilization });
+    const resets = p.resetsAt ? Date.parse(p.resetsAt) : NaN;
+    s.points.push({
+      t: Date.parse(p.at),
+      v: p.utilization,
+      resets: Number.isNaN(resets) ? undefined : resets,
+    });
   }
-  const series = [...byKey.values()]
+  const series: LineSeries[] = [...byKey.values()]
     .filter((s) => s.points.length > 0)
     .map((s, i) => ({
-      ...s,
-      points: [...s.points].sort((a, b) => a.t - b.t),
+      key: s.key,
+      label: s.label,
+      points: withResets(s.points, now),
       dashed: i > 0,
     }));
 
@@ -241,8 +269,8 @@ export function LimitsTab({ now: fixedNow }: { now?: number }) {
   );
 }
 
-// LimitRow is one limit window: name, meter, percent and when it resets and
-// was reported.
+// LimitRow is one limit window: name, meter, percent, when it resets and how
+// long its state has not changed.
 function LimitRow({
   limit,
   label,
@@ -255,7 +283,7 @@ function LimitRow({
   const { t } = useTranslation("usage");
   const resets = limit.resetsAt ? new Date(limit.resetsAt) : null;
   const valid = resets !== null && !Number.isNaN(resets.getTime());
-  const ago = formatAgo(now - Date.parse(limit.reportedAt));
+  const unchanged = formatAgo(now - Date.parse(limit.changedAt));
   const parts = [
     valid &&
       t("limitResets", {
@@ -264,7 +292,9 @@ function LimitRow({
             ? formatTime(resets)
             : formatDateTime(resets),
       }),
-    ago === null ? t("limitReportedNow") : t("limitReported", { ago }),
+    unchanged === null
+      ? t("limitChangedNow")
+      : t("limitUnchanged", { duration: unchanged }),
   ].filter((p): p is string => typeof p === "string");
   const used = limit.utilization;
   return (

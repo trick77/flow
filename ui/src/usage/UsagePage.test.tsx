@@ -177,7 +177,7 @@ const limits: UsageLimits = {
       provider: "claude",
       limitType: "five_hour",
       status: "allowed",
-      reportedAt: "2026-12-10T11:00:00Z",
+      changedAt: "2026-12-10T11:00:00Z",
       utilization: 0.34,
     },
   ],

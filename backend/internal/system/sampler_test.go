@@ -330,6 +330,96 @@ func TestSampler_prune(t *testing.T) {
 	})
 }
 
+// slowSandbox answers Warm with api after delay.
+type slowSandbox struct {
+	api   flowdproto.API
+	delay time.Duration
+}
+
+func (f *slowSandbox) Warm(context.Context) (flowdproto.API, error) {
+	time.Sleep(f.delay)
+	return f.api, nil
+}
+
+// A sample is stamped with its tick truncated to the interval, not when the calls answered: consecutive ticks give
+// consecutive stamps however long the calls take, the first one included.
+func TestSampler_stamps(t *testing.T) {
+	db := openDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		st := SQL{DB: db}
+		delay := 7 * time.Second
+		// Start off the minute: the first stamp is now truncated to it.
+		time.Sleep(13 * time.Second)
+		first := time.Now().Truncate(DefaultEvery).UTC()
+		stop := start(&Sampler{Sandbox: &slowSandbox{api: warmFake(), delay: delay}, States: &fakeStates{},
+			Store: st, Log: logger(&logBuf{})})
+		defer stop()
+		time.Sleep(delay)
+		synctest.Wait()
+		for i := range 3 {
+			tick()
+			time.Sleep(delay)
+			synctest.Wait()
+			got := rows(t, st)
+			if len(got) != i+2 {
+				t.Fatalf("rows after %d ticks = %v, want %d", i+1, ats(got), i+2)
+			}
+			for j, x := range got {
+				if want := first.Add(time.Duration(j) * DefaultEvery); !x.At.Equal(want) {
+					t.Errorf("row %d at %v, want %v", j, x.At, want)
+				}
+			}
+		}
+	})
+}
+
+// A sample stuck in Warm past its deadline is not started again while it runs; the ticks meanwhile skip, its late
+// answer is not written, and the tick after it ends samples again.
+func TestSampler_stuck(t *testing.T) {
+	db := openDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		st := SQL{DB: db}
+		sb := &stuckSandbox{gate: make(chan struct{}), api: warmFake()}
+		var log logBuf
+		stop := start(&Sampler{Sandbox: sb, States: &fakeStates{}, Store: st, Log: logger(&log)})
+		defer stop()
+		for range 3 {
+			tick()
+		}
+		if n := sb.count(); n != 1 {
+			t.Fatalf("Warm called %d times while stuck, want 1", n)
+		}
+		close(sb.gate)
+		synctest.Wait()
+		if got := rows(t, st); len(got) != 0 {
+			t.Errorf("rows after the late answer = %v, want none", ats(got))
+		}
+		if n := log.warns(); n != 1 {
+			t.Errorf("warns after the late answer = %d, want 1: %s", n, log.String())
+		}
+		tick()
+		if n, got := sb.count(), rows(t, st); n != 2 || len(got) != 1 {
+			t.Errorf("after release: Warm called %d times, rows %v; want 2 and one row", n, ats(got))
+		}
+	})
+}
+
+// Run returns on cancel while a sample is stuck in Warm, without waiting for it.
+func TestSampler_stopsWhileStuck(t *testing.T) {
+	db := openDB(t)
+	synctest.Test(t, func(t *testing.T) {
+		sb := &stuckSandbox{gate: make(chan struct{}), api: warmFake()}
+		stop := start(&Sampler{Sandbox: sb, States: &fakeStates{}, Store: SQL{DB: db}, Log: logger(&logBuf{})})
+		stop()
+		if n := sb.count(); n != 1 {
+			t.Errorf("Warm called %d times, want 1", n)
+		}
+		// The stuck call ends after Run returned; the bubble waits for it.
+		close(sb.gate)
+		synctest.Wait()
+	})
+}
+
 // Run returns once its context ends.
 func TestSampler_stops(t *testing.T) {
 	db := openDB(t)

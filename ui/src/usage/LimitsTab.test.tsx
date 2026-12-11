@@ -24,7 +24,7 @@ function limit(over: Partial<UsageLimit> = {}): UsageLimit {
     provider: "claude",
     limitType: "five_hour",
     status: "allowed",
-    reportedAt: iso(NOW - 3 * MIN),
+    changedAt: iso(NOW - 3 * MIN),
     utilization: 0.34,
     resetsAt: iso(new Date(2026, 11, 11, 16, 0).getTime()),
     ...over,
@@ -84,10 +84,11 @@ describe("LimitsTab", () => {
       "aria-valuenow",
       "0.34",
     );
-    const reported = en.limitReported.replace(
-      "{{ago}}",
+    const reported = en.limitUnchanged.replace(
+      "{{duration}}",
       formatAgo(3 * MIN) ?? "",
     );
+    expect(reported).toBe("unchanged for 3m");
     const resets = (time: string) => en.limitResets.replace("{{time}}", time);
     // Resets today: the time alone.
     expect(five.querySelector(".sub")?.textContent).toBe(
@@ -144,7 +145,7 @@ describe("LimitsTab", () => {
               limitType: "tokens_daily",
               utilization: undefined,
               resetsAt: undefined,
-              reportedAt: iso(NOW - 10_000),
+              changedAt: iso(NOW - 10_000),
             }),
           ],
         }),
@@ -155,8 +156,8 @@ describe("LimitsTab", () => {
     const [row] = rows(container);
     expect(within(row).getByText(en.none)).toBeInTheDocument();
     expect(within(row).queryByRole("meter")).toBeNull();
-    // No reset: only the report, under a minute ago.
-    expect(row.querySelector(".sub")?.textContent).toBe(en.limitReportedNow);
+    // No reset: only the change, under a minute ago.
+    expect(row.querySelector(".sub")?.textContent).toBe(en.limitChangedNow);
   });
 
   it("says when a limit is reached", async () => {
@@ -264,6 +265,50 @@ describe("LimitsTab", () => {
         '[data-series="claude/seven_day_opus"] .sys-line',
       ),
     ).toHaveClass("dashed");
+  });
+
+  describe("a window's reset", () => {
+    const at = (h: number) => NOW + h * 60 * MIN;
+    const report = (h: number, utilization: number, resetsH?: number) => ({
+      provider: "claude",
+      limitType: "five_hour",
+      at: iso(at(h)),
+      utilization,
+      resetsAt: resetsH === undefined ? undefined : iso(at(resetsH)),
+    });
+    // chartRows are the hidden table's rows: time and value.
+    async function chartRows(history: UsageLimits["history"]) {
+      routeFetch({
+        "GET /api/usage/limits": json(200, { limits: [], history }),
+      });
+      render(<LimitsTab now={NOW} />);
+      const table = await screen.findByRole("table", {
+        name: en.limitsChartTitle,
+      });
+      return within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => r.textContent);
+    }
+    const row = (h: number, v: number) =>
+      formatDateTime(new Date(at(h))) + formatShare(v);
+
+    it("ends a held value at a reset that passed: 0 from then on", async () => {
+      expect(await chartRows([report(-4, 0.85, -1)])).toEqual([
+        row(-4, 0.85),
+        row(-1, 0),
+      ]);
+    });
+
+    it("holds the value up to now while the reset lies ahead", async () => {
+      expect(await chartRows([report(-4, 0.85, 1)])).toEqual([row(-4, 0.85)]);
+    });
+
+    it("follows a report that came after the reset", async () => {
+      expect(
+        await chartRows([report(-4, 0.85, -2), report(-1, 0.1, 3)]),
+      ).toEqual([row(-4, 0.85), row(-2, 0), row(-1, 0.1)]);
+    });
   });
 
   it("leaves the chart out without history", async () => {

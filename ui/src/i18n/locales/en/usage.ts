@@ -106,8 +106,10 @@ export const usage = {
   limitSevenDayOverage: "Weekly, incl. overage",
   limitOverage: "Overage",
   limitResets: "Resets {{time}}",
-  limitReported: "reported {{ago}} ago",
-  limitReportedNow: "reported just now",
+  // How long the reported state has not changed; the provider repeats an
+  // unchanged state without a new row.
+  limitUnchanged: "unchanged for {{duration}}",
+  limitChangedNow: "changed just now",
   // Between the parts of a limit's sub line.
   limitSep: SEP,
   limitReached: "limit reached",

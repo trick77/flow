@@ -45,7 +45,7 @@ type OpsRange = (typeof OPS_RANGES)[number];
 
 const STORAGE_KEY = "flow:system-page:v1";
 // The status is read this often while the page is visible (ms), the history
-// this often.
+// and the operations this often.
 const POLL = 5000;
 const HISTORY_POLL = 60_000;
 
@@ -85,6 +85,9 @@ const STATE_KEYS = {
   stopped: "stateStopped",
   failed: "stateFailed",
 } as const satisfies Record<SandboxState, string>;
+
+// The states in which the sandbox has no figures to give.
+const DOWN_STATES: readonly SandboxState[] = ["none", "stopped", "failed"];
 
 // useStatus reads the system status and the sandbox at once and every POLL
 // while the page is visible, and again when it shows; one read at a time. A
@@ -137,13 +140,13 @@ interface Loaded<R, T> {
   failed?: ErrorCode;
 }
 
-// useRanged reads for a range on mount, on a range change and every
-// `every` ms when given; an answer for a range no longer chosen, or after
-// unmount, is dropped.
+// useRanged reads for a range on mount, on a range change, and every `every`
+// ms while the page is visible and again when it shows; an answer for a range
+// no longer chosen, or after unmount, is dropped.
 function useRanged<R extends string, T>(
   range: R,
   read: (range: R) => Promise<T>,
-  every?: number,
+  every: number,
 ): Loaded<R, T> | null {
   const [loaded, setLoaded] = useState<Loaded<R, T> | null>(null);
   useEffect(() => {
@@ -158,11 +161,16 @@ function useRanged<R extends string, T>(
         },
       );
     };
+    const tick = () => {
+      if (!document.hidden) load();
+    };
     load();
-    const timer = every ? setInterval(load, every) : undefined;
+    const timer = setInterval(tick, every);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       alive = false;
-      if (timer !== undefined) clearInterval(timer);
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
     };
   }, [range, read, every]);
   return loaded;
@@ -229,7 +237,7 @@ export function SystemPage({ onBack }: { onBack?: () => void }) {
   const [harnesses, setHarnesses] = useState<Harness[]>([]);
   const { status, sandbox, failed, now } = useStatus();
   const history = useRanged(historyRange, getSystemHistory, HISTORY_POLL);
-  const ops = useRanged(opsRange, getSystemOperations);
+  const ops = useRanged(opsRange, getSystemOperations, HISTORY_POLL);
 
   useEffect(() => {
     let alive = true;
@@ -263,6 +271,9 @@ export function SystemPage({ onBack }: { onBack?: () => void }) {
   };
   const sep = t("sep");
   const live = status?.live;
+  // Without live figures, a stopped sandbox says so; any other state (or an
+  // unknown one) means the figures did not come.
+  const down = sandbox !== null && DOWN_STATES.includes(sandbox.state);
 
   return (
     <Page title={t("title")} lead={t("lead")} onBack={onBack}>
@@ -311,6 +322,7 @@ export function SystemPage({ onBack }: { onBack?: () => void }) {
         {status && !live && (
           <p className="sys-note">
             {(() => {
+              if (!down) return t("unavailableNote");
               const points = history?.data?.points ?? [];
               const last = points[points.length - 1];
               return last
@@ -322,6 +334,7 @@ export function SystemPage({ onBack }: { onBack?: () => void }) {
         {(history || live) && (
           <Resources
             live={live}
+            down={down}
             history={history?.data}
             range={history?.range ?? historyRange}
             now={now}
@@ -339,7 +352,11 @@ export function SystemPage({ onBack }: { onBack?: () => void }) {
         </div>
         {!status && !failed && <p className="page-note">{t("loading")}</p>}
         {status && live && <Storage live={live} ago={ago} />}
-        {status && !live && <p className="sys-note">{t("storageStopped")}</p>}
+        {status && !live && (
+          <p className="sys-note">
+            {down ? t("storageStopped") : t("storageUnavailable")}
+          </p>
+        )}
         {status && (
           <div className="sys-db">
             <span className="nm">
@@ -461,12 +478,15 @@ function Versions({
 
 function Resources({
   live,
+  down,
   history,
   range,
   now,
   dateTime,
 }: {
   live?: SystemLive;
+  // The sandbox is stopped: a row without a figure says "not running".
+  down: boolean;
   history?: SystemHistory;
   range: HistoryRange;
   now: number;
@@ -548,7 +568,9 @@ function Resources({
                 {r.value !== undefined ? (
                   <span className="v">{r.value}</span>
                 ) : (
-                  <span className="v mut">{t("notRunning")}</span>
+                  <span className="v mut">
+                    {down ? t("notRunning") : t("unavailable")}
+                  </span>
                 )}
               </div>
               {r.meter && (

@@ -1855,12 +1855,12 @@
         }
       },
       "UsageLimit": {
-        "type": "object", "description": "One subscription limit as the provider last reported it.", "required": ["provider", "limitType", "status", "reportedAt"],
+        "type": "object", "description": "One subscription limit as the provider last reported it.", "required": ["provider", "limitType", "status", "changedAt"],
         "properties": {
           "provider": { "type": "string", "description": "The provider." },
           "limitType": { "type": "string", "description": "The provider's name for the limit, e.g. five_hour." },
           "status": { "type": "string", "description": "The provider's status for the limit, e.g. allowed." },
-          "reportedAt": { "type": "string", "format": "date-time", "description": "When the provider reported it." },
+          "changedAt": { "type": "string", "format": "date-time", "description": "When this state was first reported; the provider repeats an unchanged state without a new row." },
           "utilization": { "type": "number", "description": "The share used, 0 to 1. Absent: not reported." },
           "resetsAt": { "type": "string", "format": "date-time", "description": "When the limit resets. Absent: not reported." }
         }
@@ -1871,7 +1871,8 @@
           "provider": { "type": "string", "description": "The provider." },
           "limitType": { "type": "string", "description": "The provider's name for the limit." },
           "at": { "type": "string", "format": "date-time", "description": "When the provider reported it." },
-          "utilization": { "type": "number", "description": "The share used, 0 to 1." }
+          "utilization": { "type": "number", "description": "The share used, 0 to 1." },
+          "resetsAt": { "type": "string", "format": "date-time", "description": "When the window this report belongs to resets. Absent: not reported." }
         }
       },
       "SystemStatus": {
@@ -1918,8 +1919,8 @@
       "SystemHistory": {
         "type": "object", "description": "The sandbox's load over a window.", "required": ["from", "to", "stepSeconds", "points"],
         "properties": {
-          "from": { "type": "string", "format": "date-time", "description": "The window's first instant." },
-          "to": { "type": "string", "format": "date-time", "description": "The window's end, exclusive: now." },
+          "from": { "type": "string", "format": "date-time", "description": "The window's first instant: to minus the range." },
+          "to": { "type": "string", "format": "date-time", "description": "The window's end, exclusive: the end of the bucket holding now, a multiple of stepSeconds since the Unix epoch. Every point's at lies in [from, to - stepSeconds]." },
           "stepSeconds": { "type": "integer", "description": "A bucket's length." },
           "points": { "type": "array", "items": { "$ref": "#/components/schemas/SystemPoint" }, "description": "The buckets holding samples, oldest first; a missing bucket is a gap." }
         }

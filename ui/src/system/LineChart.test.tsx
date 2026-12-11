@@ -121,6 +121,32 @@ describe("LineChart", () => {
     expect(rows).toEqual(["m120%" + en.none, "m220%40%", "m350%40%"]);
   });
 
+  it("draws the newest bucket, one step before the end, inside the plot", () => {
+    // The server's window ends with the bucket holding now: its start is to - step.
+    const { container } = chart([
+      {
+        key: "cpu",
+        label: "CPU",
+        points: [
+          { t: 6 * MIN, v: 10 },
+          { t: 7 * MIN, v: 20 },
+        ],
+      },
+    ]);
+    const d =
+      container
+        .querySelector('[data-series="cpu"] [data-run]')
+        ?.getAttribute("d") ?? "";
+    const xs = [...d.matchAll(/[ML]([\d.-]+) /g)].map((m) => Number(m[1]));
+    expect(xs).toHaveLength(2);
+    // The plot is 600 wide without an axis; the newest point sits at its right edge.
+    expect(xs[1]).toBe(600);
+    for (const x of xs) {
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(600);
+    }
+  });
+
   it("says so without samples", () => {
     chart([{ key: "cpu", label: "CPU", points: [] }]);
     expect(screen.getByText(en.noSamples)).toBeInTheDocument();

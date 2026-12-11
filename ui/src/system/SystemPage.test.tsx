@@ -236,12 +236,50 @@ describe("SystemPage", () => {
   it("says the sandbox is stopped without any history", async () => {
     routes({
       "GET /api/system": json(200, status({ live: undefined })),
+      "GET /api/sandbox": json(200, { ...sandbox, state: "none" }),
       "GET /api/system/history": json(200, history(0)),
     });
     await show();
     expect(screen.getByText(en.stopped)).toBeInTheDocument();
     expect(screen.getAllByText(en.noSamples)).toHaveLength(3);
   });
+
+  it("calls a failed sandbox stopped too", async () => {
+    routes({
+      "GET /api/system": json(200, status({ live: undefined })),
+      "GET /api/sandbox": json(200, { ...sandbox, state: "failed" }),
+    });
+    await show();
+    const res = section(en.resources);
+    expect(res).toHaveTextContent("Sandbox is stopped. Showing history up to");
+    expect(within(res).getAllByText(en.notRunning)).toHaveLength(3);
+    expect(
+      within(section(en.storage)).getByText(en.storageStopped),
+    ).toBeInTheDocument();
+  });
+
+  it.each(["warm", "setup", "stopping"] as const)(
+    "says the figures are unavailable, not stopped, while %s",
+    async (state) => {
+      routes({
+        "GET /api/system": json(200, status({ live: undefined })),
+        "GET /api/sandbox": json(200, { ...sandbox, state }),
+      });
+      await show();
+      const res = section(en.resources);
+      expect(within(res).getByText(en.unavailableNote)).toBeInTheDocument();
+      expect(res).not.toHaveTextContent(en.stopped);
+      expect(screen.queryByRole("meter")).toBeNull();
+      expect(within(res).getAllByText(en.unavailable)).toHaveLength(3);
+      expect(within(res).queryByText(en.notRunning)).toBeNull();
+      const storage = section(en.storage);
+      expect(
+        within(storage).getByText(en.storageUnavailable),
+      ).toBeInTheDocument();
+      expect(within(storage).queryByText(en.storageStopped)).toBeNull();
+      expect(within(storage).getByText(en.database)).toBeInTheDocument();
+    },
+  );
 
   it("has no memory meter without a limit", async () => {
     routes({
@@ -327,6 +365,53 @@ describe("SystemPage", () => {
     expect(
       within(section(en.resources)).getByRole("radio", { name: "14d" }),
     ).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("reads the operations again every minute while visible", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const calls = routes({
+        "GET /api/system/operations": [
+          json(200, operations()),
+          json(200, operations({ sessionsRunning: 7 })),
+          json(200, operations({ sessionsRunning: 9 })),
+        ],
+      });
+      const view = await show();
+      const ops = () => urls(calls, "/api/system/operations").length;
+      expect(ops()).toBe(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(59_000);
+      });
+      expect(ops()).toBe(1);
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(ops()).toBe(2);
+      expect(within(section(en.operations)).getByText("7")).toBeInTheDocument();
+
+      hidden = true;
+      await act(async () => {
+        vi.advanceTimersByTime(180_000);
+      });
+      expect(ops()).toBe(2);
+
+      hidden = false;
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(ops()).toBe(3);
+      expect(within(section(en.operations)).getByText("9")).toBeInTheDocument();
+
+      view.unmount();
+      await act(async () => {
+        vi.advanceTimersByTime(180_000);
+      });
+      expect(ops()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("polls while visible, after a failure too, and stops on unmount", async () => {

@@ -1485,8 +1485,8 @@ export interface UsageLimit {
   limitType: string;
   /** The provider's status for the limit, e.g. allowed. */
   status: string;
-  /** When the provider reported it. */
-  reportedAt: string;
+  /** When this state was first reported; the provider repeats an unchanged state without a new row. */
+  changedAt: string;
   /** The share used, 0 to 1. Absent: not reported. */
   utilization?: number;
   /** When the limit resets. Absent: not reported. */
@@ -1503,6 +1503,8 @@ export interface UsageLimitPoint {
   at: string;
   /** The share used, 0 to 1. */
   utilization: number;
+  /** When the window this report belongs to resets. Absent: not reported. */
+  resetsAt?: string;
 }
 
 /** The server and the sandbox now. */
@@ -1566,9 +1568,12 @@ export interface SystemSize {
 
 /** The sandbox's load over a window. */
 export interface SystemHistory {
-  /** The window's first instant. */
+  /** The window's first instant: to minus the range. */
   from: string;
-  /** The window's end, exclusive: now. */
+  /**
+   * The window's end, exclusive: the end of the bucket holding now, a multiple of stepSeconds since the
+   * Unix epoch. Every point's at lies in [from, to - stepSeconds].
+   */
   to: string;
   /** A bucket's length. */
   stepSeconds: number;
