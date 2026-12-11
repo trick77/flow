@@ -496,6 +496,9 @@ func (s *Service) finalize(ctx context.Context, t Target, e end) error {
 		err = s.archive(ctx, sch, t)
 	case !e.removed:
 		s.tell(sch, t, f.Status)
+		if f.Status == StatusChanged {
+			s.settle(ctx, t)
+		}
 		// At once, too: the sidebar shows the new session in the old one's place, not beside it.
 		err = s.replaceFor(ctx, t)
 	}
@@ -615,6 +618,32 @@ func keeps(st sessions.RunState) bool {
 	return st.OwnerWrote || st.Pinned || waits(st) || goesOn(st)
 }
 
+// settle sets the session of a changed run aside (the sidebar's Done shelf) and marks it seen, unless the owner took
+// it over (keeps). Seen comes after the settle: the status mirror brings a set-aside session with an unseen turn end
+// back into the main list. The note (tell) is what tells the owner of the run; the session itself need not stay in
+// the main list. A kept, gone or archived session is no failure of the schedule's, and neither is a shutdown.
+func (s *Service) settle(ctx context.Context, t Target) {
+	if t.SessionID == nil {
+		return
+	}
+	id := *t.SessionID
+	err := s.Sessions.SettleIf(ctx, id, func(st sessions.RunState) bool { return !keeps(st) })
+	if err == nil {
+		if err := s.Sessions.MarkAllSeen(ctx, id); err != nil && ctx.Err() == nil {
+			s.log().Warn("schedules: marking a settled session seen", "session", id, "err", err)
+		}
+		return
+	}
+	var ae *apitypes.Error
+	switch {
+	case errors.Is(err, sessions.ErrKept), ctx.Err() != nil:
+	case errors.As(err, &ae) && (ae.Code == apitypes.ErrorCodeNotFound || ae.Code == apitypes.ErrorCodeConflict ||
+		ae.Code == apitypes.ErrorCodeSessionArchived):
+	default:
+		s.log().Warn("schedules: setting a changed run's session aside", "target", t.ID, "session", id, "err", err)
+	}
+}
+
 // archiveNothing archives the sessions of nothing targets that are still to be archived: the ones an earlier try
 // could not.
 func (s *Service) archiveNothing(ctx context.Context) error {
@@ -681,6 +710,7 @@ func (s *Service) archive(ctx context.Context, sch Schedule, t Target) error {
 	s.log().Info("schedule target reported nothing, counts as changed", "target", t.ID, "session", *t.SessionID,
 		"work", lost)
 	s.tell(sch, t, StatusChanged)
+	s.settle(ctx, t)
 	s.publish(sch.ID)
 	return s.replaceFor(ctx, t) // its session stays after all
 }

@@ -62,8 +62,8 @@ func TestReplace_aKeptRunArchivesTheOneBefore(t *testing.T) {
 	}
 	r.sent()
 	two := r.finish(r.of(r.again("sc1"), "p1"), OutcomeChanged)
-	if got := r.archivedSessions(); !slices.Equal(got, []string{*one.SessionID}) || !slices.Equal(r.fs.seen, got) {
-		t.Fatalf("archived %v, seen %v, want %s", got, r.fs.seen, *one.SessionID)
+	if got := r.archivedSessions(); !slices.Equal(got, []string{*one.SessionID}) || !slices.Contains(r.fs.seen, *one.SessionID) {
+		t.Fatalf("archived %v, seen %v, want %s replaced", got, r.fs.seen, *one.SessionID)
 	}
 	if got := target(t, r.st, one.ID); got.Replacement != ReplaceDone || got.Status != StatusChanged {
 		t.Errorf("replaced target %+v", got)
@@ -152,11 +152,12 @@ func TestReplace_theOwnersSessionStays(t *testing.T) {
 			addSchedule(t, r.st, "sc1", "p1")
 			one := r.first("sc1")
 			r.fs.set(*one.SessionID, tc.set)
+			r.fs.seen = nil // the second run's own session is settled and seen; its replacement is not
 			r.finish(r.of(r.again("sc1"), "p1"), OutcomeChanged)
 			if got := target(t, r.st, one.ID); got.Replacement != ReplaceDone {
 				t.Fatalf("replacement %q, want it settled", got.Replacement)
 			}
-			if r.archiveCalls() != 0 || len(r.fs.seen) != 0 {
+			if r.archiveCalls() != 0 || slices.Contains(r.fs.seen, *one.SessionID) {
 				t.Errorf("%d archive calls, seen %v", r.archiveCalls(), r.fs.seen)
 			}
 			// The owner's reason is gone by the next run: that one replaces the second run's session only.
@@ -189,13 +190,14 @@ func TestReplace_decidedAsTheArchiveHasTheLock(t *testing.T) {
 			r := newWorkerRig(t)
 			addSchedule(t, r.st, "sc1", "p1")
 			one := r.first("sc1")
+			r.fs.seen = nil // the second run's own session is settled and seen; its replacement is not
 			r.fs.archiving = func(id string) {
 				if id == *one.SessionID {
 					r.fs.set(id, tc.set)
 				}
 			}
 			r.finish(r.of(r.again("sc1"), "p1"), OutcomeChanged)
-			if got := r.archivedSessions(); len(got) != 0 || len(r.fs.seen) != 0 {
+			if got := r.archivedSessions(); len(got) != 0 || slices.Contains(r.fs.seen, *one.SessionID) {
 				t.Errorf("archived %v, seen %v, want the session kept", got, r.fs.seen)
 			}
 			if got := target(t, r.st, one.ID); got.Replacement != tc.want || got.ArchiveTries != 0 || r.archiveCalls() != 1 {
@@ -234,13 +236,14 @@ func TestReplace_workWouldBeLost(t *testing.T) {
 	addSchedule(t, r.st, "sc1", "p1")
 	one := r.first("sc1")
 	r.sent()
+	r.fs.seen = nil // the second run's own session is settled and seen; its replacement is not
 	r.fs.archiveErrOf = map[string]error{*one.SessionID: lost(true)}
 	r.finish(r.of(r.again("sc1"), "p1"), OutcomeChanged)
 	r.pass()
 	if got := target(t, r.st, one.ID); got.Replacement != ReplaceDone || got.Status != StatusChanged || got.ArchiveTries != 0 {
 		t.Errorf("target %+v", got)
 	}
-	if r.archiveCalls() != 1 || len(r.archivedSessions()) != 0 || len(r.fs.seen) != 0 {
+	if r.archiveCalls() != 1 || len(r.archivedSessions()) != 0 || slices.Contains(r.fs.seen, *one.SessionID) {
 		t.Errorf("%d archive calls, archived %v, seen %v", r.archiveCalls(), r.archivedSessions(), r.fs.seen)
 	}
 	if n := r.sent(); len(n) != 1 {

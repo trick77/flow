@@ -181,3 +181,47 @@ func (s *Service) MarkAllSeen(ctx context.Context, id string) error {
 	}
 	return s.MarkSeen(ctx, id, se.LastSeq)
 }
+
+// SettleIf sets a session aside (the sidebar's Done shelf) once may, asked of the session with its lock held, says
+// yes; ErrKept for a no, the session untouched. It is how a schedule's run that ended changed puts its session away:
+// may sees the session as it is when the lock is taken, so a message or a pin that lands while it waits keeps the
+// session. Busy is refused as Update refuses it (conflict, field settled), in the write's own guard; an archived or
+// unknown session answers as there.
+func (s *Service) SettleIf(ctx context.Context, id string, may func(RunState) bool) error {
+	se, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+	}
+	if err != nil {
+		return err
+	}
+	if se.ArchivedAt != nil {
+		return apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
+	}
+	if se.ParentID != nil {
+		return &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
+	}
+	defer s.Lock(id)()
+	st, err := s.RunState(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+	}
+	if err != nil {
+		return err
+	}
+	if st.Archived {
+		return apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
+	}
+	if !may(st) {
+		return ErrKept
+	}
+	settled := true
+	if err := s.writeRow(ctx, se, Patch{Settled: &settled}); err != nil {
+		if errors.Is(err, ErrBusy) {
+			return &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
+		}
+		return err
+	}
+	s.Publish(ctx, id)
+	return nil
+}
