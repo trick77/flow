@@ -1589,8 +1589,8 @@ clears `unseen` stamps `unsettled_at`. The server sets aside by itself, hourly, 
 `BACKEND_SESSION_SETTLE_DAYS` days (default 7, 0 off; `sessions.Service.RunSettle`) and announces it. It skips a
 child, one that is pinned, unseen, working, queued or waiting for the owner, one whose `unsettled_at` falls within
 those days, and a parent while a child of it, not archived, is not idle, done or failed. A schedule's run that ends
-`changed` sets its session aside at once and then marks it seen, unless the owner took it over (`SettleIf`; see
-"Schedule worker"). Archived sessions are out of
+`changed` sets its session aside at once and then marks it seen, and counts on Schedules until its page is opened,
+unless the owner took it over (`SettleIf`; see "Schedule worker"). Archived sessions are out of
 the sidebar's list and come from `GET /api/sessions?archived=true`, each with its `archivedAt`, children left out.
 
 **Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
@@ -1699,8 +1699,9 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
   create (a stopped sandbox is started for it), with the first message's clientId `sched-<target id>` and the target
   on the session's row (`sessions.schedule_target_id`). Creates run one after another inside the pass, each bounded
   at 45 min (a bring-up with its setup scripts fits). A create that fails ends the target `failed` with the create's
-  error code and no session (`project_gone` for a project deleted meanwhile); those are the only ends the owner
-  finds in no session, so the schedule counts them (`unacknowledged`) until its page was opened.
+  error code and no session (`project_gone` for a project deleted meanwhile); those are ends the owner finds in no
+  session, so the schedule counts them (`unacknowledged`) until its page was opened. So does a changed run whose
+  session Flow set aside (`set_aside`): that one left the main list, where the owner would otherwise see it.
 - *End.* One `UPDATE … WHERE status = 'running'` ends a target, so its two triggers together end it once and only
   the one that wrote tells the owner. The fast one is the session's own done or failed note (`attachNotes` asks
   `SessionEnded` first), which also carries the turn's error code. It finds the target by the session's row
@@ -1730,17 +1731,17 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
 - *Outcome.* A failed session → `failed` (the turn's code, else `session_failed`); else the report, `changed` or
   `nothing`; none → `unreported`. Duration (from the target's start) and cost (the sum of the session's metered
   turns; the follower meters a turn before it mirrors its end) are stored with it. A `changed` target's session is
-  set aside at once (the sidebar's Done shelf, as the idle rule does) and then marked seen: the note is what tells
-  the owner of the run. A session the owner took over (a message of the owner's, a pin) stays as it is, and
-  `unreported` and `failed` stay in the main list.
+  set aside at once (the sidebar's Done shelf, as the idle rule does) and then marked seen, and the target counts
+  (`unacknowledged`) until its page was opened: the note is what tells the owner of the run. A session the owner took
+  over (a message of the owner's, a pin) stays as it is, and `unreported` and `failed` stay in the main list. A settle
+  is tried once: one that fails leaves the session unseen in the main list, where the owner sees it; there is no retry.
 - *Nothing.* A `nothing` target's session is archived (`ArchiveUnlessLoss`), then marked seen: it shows in the run
   history only. The report is believed only as far as it can be checked, which is the session's local work: an
   archive check that reached the sandbox and found work proves it wrong, the target flips to `changed` and the owner
   is told. What left the sandbox (a push, a PR, an issue) no check sees; there the agent's word stands. An archive
   that cannot be decided (the sandbox stopped or not reachable) is tried once per pass, 5 times in all
-  (`archive_tries`), then flips the same way: a session that cannot be put away stays in the sidebar, so the owner
-  hears of it. Seen is written after the archive, not before: a session that flips follows the `changed` rule, set
-  aside and marked seen.
+  (`archive_tries`), then flips the same way: a session that cannot be put away follows the `changed` rule, set aside
+  and marked seen, and counted on Schedules. Seen is written after the archive, not before.
   `archive_pending` ends with the archive or the flip: a session the owner brings back is not archived again.
 - *Replace.* A target that ends with a session the owner is shown (`changed`, `unreported`, `failed`; a `nothing`
   target that flips to `changed` too) replaces the sessions its schedule left in the same project before: a daily

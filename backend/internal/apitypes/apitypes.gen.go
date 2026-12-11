@@ -1255,7 +1255,8 @@ type Schedule struct {
 	Running bool `json:"running"`
 	// Its newest run. Absent: it never ran.
 	LastRun *ScheduleRun `json:"lastRun,omitempty"`
-	// Targets that failed before they had a session and that the owner has not marked seen (acknowledgeSchedule).
+	// Targets the owner has not marked seen (acknowledgeSchedule): the ones that failed before they had a session,
+	// and changed runs whose session Flow set aside.
 	Unacknowledged int       `json:"unacknowledged"`
 	CreatedAt      time.Time `json:"createdAt"`
 	UpdatedAt      time.Time `json:"updatedAt"`

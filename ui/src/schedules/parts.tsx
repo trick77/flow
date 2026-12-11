@@ -193,7 +193,7 @@ const stateTone: Record<TargetState, PillTone> = {
   needs: "needs",
   changed: "changed",
   nothing: "plain",
-  // Left under Unseen like a changed one.
+  // An unreported run stays under Unseen; a changed one goes to Done.
   unreported: "changed",
   failed: "failed",
 };
@@ -300,8 +300,8 @@ export function knownSchedule(
 }
 
 // scheduleAttention is the number on the sidebar's Schedules row: the live
-// sessions a known schedule started that are unseen, and the failed runs
-// that left no session to look at.
+// sessions a known schedule started that are unseen, the changed runs whose
+// session Flow set aside, and the failed runs that left no session to look at.
 export function scheduleAttention(
   schedules: readonly Schedule[],
   sessions: readonly SessionSummary[],

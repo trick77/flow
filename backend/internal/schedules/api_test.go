@@ -321,6 +321,19 @@ func TestAPI_runNowAndRuns(t *testing.T) {
 	r.endQuiet(p1, "done")
 	r.fs.set(*r.of(r.runs("sc1")[0], "p2").SessionID, func(st *sessions.RunState) { st.Status, st.Waiting = "approval", true })
 	r.pass()
+	// The changed run's session went to Done: the schedule counts it until its page is opened, and the event says so.
+	if sch := into[apitypes.Schedule](t, r.do("GET", "/api/schedules/sc1", ""), http.StatusOK); sch.Unacknowledged != 1 {
+		t.Errorf("unacknowledged %d after a changed run, want its set-aside session counted", sch.Unacknowledged)
+	}
+	found := false
+	for _, e := range r.took() {
+		if e.Schedule != nil && e.Schedule.Unacknowledged == 1 {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("no schedule.updated carried the changed run's count")
+	}
 	list := into[apitypes.ScheduleRunList](t, r.do("GET", "/api/schedules/sc1/runs", ""), http.StatusOK)
 	if len(list.Items) != 1 || len(list.Items[0].Targets) != 2 {
 		t.Fatalf("runs %+v", list)

@@ -126,7 +126,7 @@ func scanSchedule(sc interface{ Scan(...any) error }) (Schedule, error) {
 
 const targetCols = `t.id, t.run_id, t.schedule_id, t.project_id, t.project_name, t.session_id, t.status,
 	t.reported_outcome, t.summary, t.error, t.started_at, t.waited_at, t.finished_at, t.duration_ms, t.cost_usd,
-	t.archive_pending, t.archive_tries, t.replacement, t.acknowledged_at`
+	t.archive_pending, t.archive_tries, t.replacement, t.set_aside, t.acknowledged_at`
 
 func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 	var t Target
@@ -135,7 +135,7 @@ func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 	var cost sql.NullFloat64
 	err := sc.Scan(&t.ID, &t.RunID, &t.ScheduleID, &project, &t.ProjectName, &session, &t.Status, &t.ReportedOutcome,
 		&t.Summary, &t.Error, &started, &waited, &finished, &duration, &cost, &t.ArchivePending, &t.ArchiveTries,
-		&t.Replacement, &acked)
+		&t.Replacement, &t.SetAside, &acked)
 	t.WaitedAt = store.ParseNull(waited)
 	if project.Valid {
 		t.ProjectID = &project.String
@@ -676,23 +676,29 @@ func (s SQL) FlipChanged(ctx context.Context, id string) (bool, error) {
 	return true, tx.Commit()
 }
 
-// unseenFailure selects what the owner cannot see anywhere else: a target that failed before it had a session.
-// started_at tells, not session_id: that one is NULL again once a session is deleted.
-const unseenFailure = `status = 'failed' AND started_at IS NULL AND acknowledged_at IS NULL`
-
-// Acknowledge marks the schedule's targets that failed without a session as seen by the owner.
-func (s SQL) Acknowledge(ctx context.Context, scheduleID string, at time.Time) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET acknowledged_at = ?
-		WHERE schedule_id = ? AND `+unseenFailure, store.Format(at), scheduleID)
+// MarkSetAside records that Flow set the changed run's session aside: it counts in unacknowledged until acknowledged.
+func (s SQL) MarkSetAside(ctx context.Context, targetID string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET set_aside = 1 WHERE id = ?`, targetID)
 	return err
 }
 
-// Unacknowledged is the number of the schedule's targets that failed without a session and that the owner has not
-// acknowledged.
+// needsAcknowledge selects what the owner cannot see anywhere else or has not seen on the schedule: a target that
+// failed before it had a session, and a changed one whose session Flow set aside. started_at tells, not session_id:
+// that one is NULL again once a session is deleted.
+const needsAcknowledge = `acknowledged_at IS NULL AND ((status = 'failed' AND started_at IS NULL) OR set_aside = 1)`
+
+// Acknowledge marks the schedule's targets that need the owner as seen by the owner.
+func (s SQL) Acknowledge(ctx context.Context, scheduleID string, at time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET acknowledged_at = ?
+		WHERE schedule_id = ? AND `+needsAcknowledge, store.Format(at), scheduleID)
+	return err
+}
+
+// Unacknowledged is the number of the schedule's targets that need the owner and that the owner has not acknowledged.
 func (s SQL) Unacknowledged(ctx context.Context, scheduleID string) (int, error) {
 	var n int
 	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM schedule_run_targets
-		WHERE schedule_id = ? AND `+unseenFailure, scheduleID).Scan(&n)
+		WHERE schedule_id = ? AND `+needsAcknowledge, scheduleID).Scan(&n)
 	return n, err
 }
 

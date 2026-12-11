@@ -383,7 +383,7 @@
       "parameters": [{ "$ref": "#/components/parameters/ScheduleID" }],
       "post": {
         "tags": ["schedules"], "operationId": "acknowledgeSchedule", "x-flow-area": "schedules",
-        "summary": "Mark failures seen", "description": "Marks the schedule's targets that failed before they had a session as seen by the owner: unacknowledged is 0 afterwards.",
+        "summary": "Mark runs seen", "description": "Marks the schedule's targets that need the owner as seen: the ones that failed before they had a session, and changed runs whose session Flow set aside. unacknowledged is 0 afterwards.",
         "responses": { "204": { "description": "Marked." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
@@ -1537,7 +1537,7 @@
           "nextRunAt": { "type": "string", "format": "date-time", "description": "Absent while disabled." },
           "running": { "type": "boolean", "description": "A target of one of its runs is pending or running." },
           "lastRun": { "$ref": "#/components/schemas/ScheduleRun", "description": "Its newest run. Absent: it never ran." },
-          "unacknowledged": { "type": "integer", "description": "Targets that failed before they had a session and that the owner has not marked seen (acknowledgeSchedule)." },
+          "unacknowledged": { "type": "integer", "description": "Targets the owner has not marked seen (acknowledgeSchedule): the ones that failed before they had a session, and changed runs whose session Flow set aside." },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" }
         }

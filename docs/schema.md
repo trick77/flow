@@ -737,6 +737,7 @@ Go types:
 | `acknowledged_at` | TEXT | yes |  |  |
 | `waited_at` | TEXT | yes |  |  |
 | `replacement` | TEXT | no | `''` |  |
+| `set_aside` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -762,6 +763,7 @@ Checks:
 - `CHECK (reported_outcome IN ('', 'changed', 'nothing'))`
 - `CHECK (archive_pending IN (0, 1))`
 - `CHECK (replacement IN ('', 'pending', 'done'))`
+- `CHECK (set_aside IN (0, 1))`
 
 ## schedule_runs
 
@@ -1416,6 +1418,7 @@ erDiagram
         TEXT acknowledged_at
         TEXT waited_at
         TEXT replacement
+        INTEGER set_aside
     }
     schedule_runs {
         TEXT id PK

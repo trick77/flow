@@ -3,7 +3,7 @@
 // word for a session's own timers.
 export const schedules = {
   title: "Schedules",
-  lead: "Sessions Flow starts on its own. A run that changed something stays under Unseen until you open it.",
+  lead: "Sessions Flow starts on its own. A run that changed something goes to Done and counts on Schedules until you open its schedule.",
   add: "New schedule",
   loading: "Loading schedules…",
   loadFailed: "The schedules could not be loaded.",
