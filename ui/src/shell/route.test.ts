@@ -15,11 +15,14 @@ describe("route", () => {
       { view: "archived" },
       { view: "logs" },
       { view: "usage" },
+      { view: "system" },
     ];
     for (const r of routes) expect(routeFromPath(pathForRoute(r))).toEqual(r);
     expect(pathForRoute({ view: "settings" })).toBe("/settings");
     expect(pathForRoute({ view: "usage" })).toBe("/usage");
     expect(routeFromPath("/usage")).toEqual({ view: "usage" });
+    expect(pathForRoute({ view: "system" })).toBe("/system");
+    expect(routeFromPath("/system/")).toEqual({ view: "system" });
     expect(pathForRoute({ view: "session", id: "s1" })).toBe("/session/s1");
   });
 

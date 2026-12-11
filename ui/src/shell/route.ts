@@ -8,7 +8,8 @@ export type View =
   | "archived"
   | "schedules"
   | "logs"
-  | "usage";
+  | "usage"
+  | "system";
 
 // Route is what the address names: a session, or a page. The schedules page
 // with an id is that schedule's own page.
@@ -25,6 +26,7 @@ const pages: readonly Exclude<View, "session">[] = [
   "schedules",
   "logs",
   "usage",
+  "system",
 ];
 
 // decoded is a path segment as written; null for one that does not decode
@@ -39,7 +41,7 @@ function decoded(segment: string): string | null {
 
 // routeFromPath reads a canonical path ("/session/<id>", "/new",
 // "/projects", "/settings", "/archived", "/schedules", "/schedules/<id>",
-// "/logs", "/usage"), one trailing slash tolerated; anything else is null.
+// "/logs", "/usage", "/system"), one trailing slash tolerated; anything else is null.
 export function routeFromPath(pathname: string): Route | null {
   const path =
     pathname.length > 1 && pathname.endsWith("/")

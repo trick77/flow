@@ -20,24 +20,27 @@ function initials(name: string): string {
 }
 
 // UserMenu is the sidebar's foot: the owner's avatar, name and plan, and a
-// menu with Projects, Settings, Usage, the server's log page and sign-out.
-// projectsOpen, settingsOpen, usageOpen and logsOpen mark the item of the
+// menu with Projects, Settings, Usage, System, the server's log page and
+// sign-out. projectsOpen, settingsOpen, usageOpen, systemOpen and logsOpen
+// mark the item of the
 // page shown. logUnseen puts the dot for unseen warnings on the Log item,
 // settingsAlert (the sandbox is outdated) puts it on the Settings item; either
 // puts it on the avatar too, so it shows with the menu closed, and the item
 // with the dot says which. The account button keeps its name and gets the
 // reasons as its description. In the rail (compact) only the avatar shows; it
 // opens Settings, settingsOpen marks it, settingsAlert dots it (the rail has
-// its own Projects, Usage and Log icons, Log with its own dot). Renders
+// its own Projects, Usage, System and Log icons, Log with its own dot). Renders
 // nothing outside AuthGate.
 export function UserMenu({
   onOpenProjects,
   onOpenSettings,
   onOpenUsage,
+  onOpenSystem,
   onOpenLogs,
   projectsOpen = false,
   settingsOpen = false,
   usageOpen = false,
+  systemOpen = false,
   logsOpen = false,
   logUnseen = false,
   settingsAlert = false,
@@ -46,10 +49,12 @@ export function UserMenu({
   onOpenProjects?: () => void;
   onOpenSettings?: () => void;
   onOpenUsage?: () => void;
+  onOpenSystem?: () => void;
   onOpenLogs?: () => void;
   projectsOpen?: boolean;
   settingsOpen?: boolean;
   usageOpen?: boolean;
+  systemOpen?: boolean;
   logsOpen?: boolean;
   logUnseen?: boolean;
   settingsAlert?: boolean;
@@ -179,6 +184,21 @@ export function UserMenu({
               <span className="grow">{t("usage")}</span>
             </button>
           )}
+          {onOpenSystem && (
+            <button
+              className="opt"
+              type="button"
+              role="menuitem"
+              aria-current={systemOpen ? "page" : undefined}
+              onClick={() => {
+                setOpen(false);
+                onOpenSystem();
+              }}
+            >
+              <Icon name="system" />
+              <span className="grow">{t("system")}</span>
+            </button>
+          )}
           {onOpenLogs && (
             <button
               className="opt"
@@ -201,9 +221,11 @@ export function UserMenu({
               )}
             </button>
           )}
-          {(onOpenProjects || onOpenSettings || onOpenUsage || onOpenLogs) && (
-            <div className="pop-sep" role="separator" />
-          )}
+          {(onOpenProjects ||
+            onOpenSettings ||
+            onOpenUsage ||
+            onOpenSystem ||
+            onOpenLogs) && <div className="pop-sep" role="separator" />}
           <button
             className="opt"
             type="button"

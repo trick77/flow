@@ -1,11 +1,13 @@
 import {
   LOCALE,
   formatAgo,
+  formatBytes,
   formatCompact,
   formatDate,
   formatDateTime,
   formatDay,
   formatDayShort,
+  formatDuration,
   formatNumber,
   formatShare,
   formatTime,
@@ -117,5 +119,41 @@ describe("format", () => {
     expect(formatAgo(3 * 24 * 60 * min)).toBe("3d");
     expect(formatAgo(15 * 24 * 60 * min)).toBe("2w");
     expect(formatAgo(800 * 24 * 60 * min)).toBe("2y");
+  });
+
+  it.each([
+    [0, "0 B"],
+    [-5, "0 B"],
+    [512, "512 B"],
+    [999, "999 B"],
+    [1024, "1 KB"],
+    [1536, "1.5 KB"],
+    [184 * 1024 ** 2, "184 MB"],
+    [99.94 * 1024 ** 2, "99.9 MB"],
+    [99.96 * 1024 ** 2, "100 MB"],
+    [9.4 * 1024 ** 3, "9.4 GB"],
+    [60 * 1024 ** 3, "60 GB"],
+    [1023.9 * 1024 ** 3, "1 TB"],
+    [2.5 * 1024 ** 4, "2.5 TB"],
+  ])("writes %d bytes as %s", (bytes, text) => {
+    expect(formatBytes(bytes)).toBe(text);
+  });
+
+  it("keeps the apostrophe for large terabytes", () => {
+    expect(formatBytes(1500 * 1024 ** 4)).toMatch(
+      new RegExp(`^1${apostrophe}500 TB$`),
+    );
+  });
+
+  it.each([
+    [0, "0m"],
+    [59_999, "0m"],
+    [-1, "0m"],
+    [52 * 60_000, "52m"],
+    [60 * 60_000, "1h 0m"],
+    [(3 * 60 + 12) * 60_000 + 30_000, "3h 12m"],
+    [(6 * 24 + 4) * 60 * 60_000 + 5 * 60_000, "6d 4h"],
+  ])("writes %d ms as %s", (ms, text) => {
+    expect(formatDuration(ms)).toBe(text);
   });
 });

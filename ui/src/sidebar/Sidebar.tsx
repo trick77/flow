@@ -1095,9 +1095,11 @@ export function Sidebar({
   schedulesOpen = false,
   onOpenLogs,
   onOpenUsage,
+  onOpenSystem,
   projectsOpen = false,
   settingsOpen = false,
   usageOpen = false,
+  systemOpen = false,
   logsOpen = false,
   logUnseen = false,
   settingsAlert = false,
@@ -1137,6 +1139,9 @@ export function Sidebar({
   // usageOpen marks it as the view shown.
   onOpenUsage?: () => void;
   usageOpen?: boolean;
+  // The system page: the same, next to Usage.
+  onOpenSystem?: () => void;
+  systemOpen?: boolean;
   // The server's log page: an item in the account menu (an icon in the
   // rail); logsOpen marks it as the view shown, logUnseen puts the dot on
   // it (and on the avatar).
@@ -1333,6 +1338,12 @@ export function Sidebar({
   const openUsage = onOpenUsage
     ? () => {
         onOpenUsage();
+        if (narrow) onCloseDrawer?.();
+      }
+    : undefined;
+  const openSystem = onOpenSystem
+    ? () => {
+        onOpenSystem();
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
@@ -1795,7 +1806,7 @@ export function Sidebar({
             />
           )}
           <span className="rail-grow" />
-          {(openProjects || openUsage || openLogs) && (
+          {(openProjects || openUsage || openSystem || openLogs) && (
             <div className="rail-col rail-pages">
               {openProjects && (
                 <button
@@ -1819,6 +1830,18 @@ export function Sidebar({
                   onClick={openUsage}
                 >
                   <Icon name="usage" />
+                </button>
+              )}
+              {openSystem && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t("system")}
+                  aria-current={systemOpen ? "page" : undefined}
+                  title={t("system")}
+                  onClick={openSystem}
+                >
+                  <Icon name="system" />
                 </button>
               )}
               {openLogs && (
@@ -1910,10 +1933,12 @@ export function Sidebar({
             onOpenProjects={openProjects}
             onOpenSettings={settings}
             onOpenUsage={openUsage}
+            onOpenSystem={openSystem}
             onOpenLogs={openLogs}
             projectsOpen={projectsOpen}
             settingsOpen={settingsOpen}
             usageOpen={usageOpen}
+            systemOpen={systemOpen}
             logsOpen={logsOpen}
             logUnseen={logUnseen}
             settingsAlert={settingsAlert}

@@ -24,6 +24,7 @@ export const shell = {
   // The account menu's items for usage and the server's log page; the dot (on
   // it and on the avatar) marks warnings and errors the owner has not seen yet.
   usage: "Usage",
+  system: "System",
   log: "Log",
   logUnseen: "Unseen warnings",
   // The same dot on the Settings item (and the avatars): the sandbox needs a

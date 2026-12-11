@@ -62,6 +62,9 @@ import {
   type SessionUpdate,
   type SessionUsage,
   type SetupLog,
+  type SystemHistory,
+  type SystemOperations,
+  type SystemStatus,
   type TaskOutput,
   type UsageReport,
 } from "./types.gen";
@@ -561,6 +564,30 @@ export function getSessionUsage(
 // calendar days, from the server's ledger.
 export function getUsage(days: 7 | 30 | 90): Promise<UsageReport> {
   return request<UsageReport>("GET", `/api/usage?days=${days}`);
+}
+
+// getSystem reads the server's build and uptime, the database's size and,
+// while the sandbox is warm, its load and storage now.
+export function getSystem(): Promise<SystemStatus> {
+  return request<SystemStatus>("GET", "/api/system");
+}
+
+// getSystemHistory reads the sandbox's sampled load over the range.
+export function getSystemHistory(
+  range: "1h" | "24h" | "7d" | "14d",
+): Promise<SystemHistory> {
+  return request<SystemHistory>("GET", `/api/system/history?range=${range}`);
+}
+
+// getSystemOperations reads sessions now and turns, counters and waits over
+// the range.
+export function getSystemOperations(
+  range: "24h" | "7d" | "30d",
+): Promise<SystemOperations> {
+  return request<SystemOperations>(
+    "GET",
+    `/api/system/operations?range=${range}`,
+  );
 }
 
 // readTaskOutput reads what a background task wrote, at most 64 KiB from

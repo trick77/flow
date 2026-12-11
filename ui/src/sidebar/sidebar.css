@@ -749,6 +749,10 @@ button.sb-prow:hover {
 .user-pop .opt {
   align-items: center;
 }
+/* The entry of the page shown. */
+.user-pop .opt[aria-current="page"] {
+  background: var(--color-active);
+}
 .user-pop .opt .log-dot {
   margin-right: 4px;
 }
