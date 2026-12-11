@@ -156,6 +156,18 @@ func TestSystemNotes(t *testing.T) {
 			URL: "/projects", Tag: "setup-p1"}},
 		{GitHubLostNote(), Note{Kind: KindSystem, Title: "GitHub connection lost",
 			Body: "Connect GitHub again in Settings.", URL: "/settings", Tag: "github"}},
+		{EgressAlarmNote(true), Note{Kind: KindSystem, Title: "Egress not locked",
+			Body: "The sandbox reaches the internet past Flow's proxy. Run host-setup.sh with EGRESS_LOCK=1.",
+			URL:  "/settings", Tag: "egress"}},
+		{EgressAlarmNote(false), Note{Kind: KindSystem, Title: "Egress proxy not running",
+			Body: "The sandbox has no way out through Flow. Open Settings to see why.", URL: "/settings", Tag: "egress"}},
+		{EgressAskNote("a.example", 443, "demo", "Fix the build"), Note{Kind: KindNeedsYou,
+			Title: "Network access asked", Body: "Fix the build in demo wants to reach a.example:443",
+			URL: "/settings/network", Tag: "egress-a.example-443"}},
+		{EgressAskNote("a.example", 80, "demo", ""), Note{Kind: KindNeedsYou, Title: "Network access asked",
+			Body: "demo wants to reach a.example:80", URL: "/settings/network", Tag: "egress-a.example-80"}},
+		{EgressAskNote("a.example", 22, "", ""), Note{Kind: KindNeedsYou, Title: "Network access asked",
+			Body: "The sandbox wants to reach a.example:22", URL: "/settings/network", Tag: "egress-a.example-22"}},
 	} {
 		if text(tc.got) != text(tc.want) || tc.got.Still != nil {
 			t.Errorf("%+v, want %+v", tc.got, tc.want)

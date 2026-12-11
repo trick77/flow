@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
+
+	"github.com/trick77/flow/internal/apitypes"
 )
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
@@ -76,7 +78,10 @@ func (r *rig) dials() []string {
 
 // newRig serves a proxy on loopback, the sandbox being 127.0.0.1 unless sandbox says otherwise. Dials record the
 // checked address and reach a local echo server instead (port 443) or a local HTTP server (port 80).
-func newRig(t *testing.T, sandbox string) *rig {
+func newRig(t *testing.T, sandbox string) *rig { t.Helper(); return newRigWith(t, sandbox, nil) }
+
+// newRigWith is newRig with set changing the proxy before it serves.
+func newRigWith(t *testing.T, sandbox string, set func(*Proxy)) *rig {
 	t.Helper()
 	r := &rig{rec: &memRecorder{}, dialHit: make(chan struct{}, 16)}
 	echo, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -143,6 +148,9 @@ func newRig(t *testing.T, sandbox string) *rig {
 			}
 			return (&net.Dialer{}).DialContext(ctx, network, target)
 		},
+	}
+	if set != nil {
+		set(r.proxy)
 	}
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -412,5 +420,113 @@ func TestProxy_probeIsAnsweredUnlogged(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent || len(r.rec.all()) != 0 || len(r.dials()) != 0 {
 		t.Errorf("status %d, entries %v, dials %v", resp.StatusCode, r.rec.all(), r.dials())
+	}
+}
+
+type holdCall struct {
+	host string
+	o    Origin
+	wait time.Duration
+}
+
+type fakeAsker struct {
+	calls   chan holdCall
+	verdict Verdict
+}
+
+func (f *fakeAsker) Hold(_ context.Context, host string, _ int, o Origin, wait time.Duration) Verdict {
+	v := f.verdict // read before the test hears of the call and changes it
+	f.calls <- holdCall{host, o, wait}
+	return v
+}
+
+func TestProxy_asksTheOwnerHoldingByPath(t *testing.T) {
+	asker := &fakeAsker{calls: make(chan holdCall, 4), verdict: Allow}
+	r := newRigWith(t, "127.0.0.1", func(p *Proxy) {
+		p.Policy = func() Policy { return Policy{Mode: ModeAsk} }
+		p.Asker = asker
+		p.Hold, p.HoldIntercepted = 7*time.Second, 3*time.Second
+	})
+	// A session's client: the explicit path's wait, the origin named.
+	if _, _, code := r.connect(t, "example.com:443", "s-known:"); code != http.StatusOK {
+		t.Fatalf("answered allow: %d", code)
+	}
+	if c := waittest.Recv(t, "hold", asker.calls); c.wait != 7*time.Second || c.o.ProjectID != "proj-1" {
+		t.Errorf("hold %+v", c)
+	}
+	// flowd's interceptor (marked, no userinfo): the shorter wait.
+	c, err := net.Dial("tcp4", r.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_, _ = io.WriteString(c, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n"+InterceptHeader+
+		": 1\r\n\r\n")
+	if c := waittest.Recv(t, "hold", asker.calls); c.wait != 3*time.Second || c.o != (Origin{}) {
+		t.Errorf("intercepted hold %+v", c)
+	}
+	// The mark with a session's userinfo counts for nothing.
+	asker.verdict = Deny
+	if _, _, code := r.connect(t, "example.com:443", "s-known:"); code != http.StatusForbidden {
+		t.Errorf("refused after the hold: %d", code)
+	}
+	if c := waittest.Recv(t, "hold", asker.calls); c.wait != 7*time.Second {
+		t.Errorf("hold %+v", c)
+	}
+	waittest.For(t, "recorded", func() bool { return len(r.rec.all()) >= 2 })
+	for _, e := range r.rec.all() {
+		if e.Verdict == AskOwner {
+			t.Errorf("ask logged: %+v", e)
+		}
+	}
+}
+
+func TestProxy_askWithoutAskerRefusesAtOnce(t *testing.T) {
+	r := newRigWith(t, "127.0.0.1", func(p *Proxy) { p.Policy = func() Policy { return Policy{Mode: ModeAsk} } })
+	if _, _, code := r.connect(t, "example.com:443", ""); code != http.StatusForbidden {
+		t.Errorf("status %d", code)
+	}
+	if e := r.rec.all(); len(e) != 1 || e[0].Verdict != Deny {
+		t.Errorf("recorded %+v", e)
+	}
+}
+
+func TestProxy_realServiceDefaultWaits(t *testing.T) {
+	svc := &Service{Store: SQL{DB: openDB(t)}, Log: slog.New(slog.DiscardHandler)}
+	if err := svc.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetMode(t.Context(), ModeAsk); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	published := make(chan apitypes.AppEvent, 4)
+	svc.Publish = func(e apitypes.AppEvent) { published <- e }
+	r := newRigWith(t, "127.0.0.1", func(p *Proxy) { p.Policy, p.Asker = svc.Policy, svc })
+	done := make(chan int, 1)
+	go func() {
+		c, err := net.Dial("tcp4", r.addr)
+		if err != nil {
+			done <- 0
+			return
+		}
+		defer func() { _ = c.Close() }()
+		_, _ = io.WriteString(c, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+		resp, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: http.MethodConnect})
+		if err != nil {
+			done <- 0
+			return
+		}
+		done <- resp.StatusCode
+	}()
+	e := waittest.Recv(t, "asked", published)
+	if e.EgressAsk == nil || e.EgressAsk.Host != "example.com" {
+		t.Fatalf("asked %+v", e)
+	}
+	if err := svc.Answer(t.Context(), e.EgressAsk.ID, AnswerAlways); err != nil {
+		t.Fatal(err)
+	}
+	if code := waittest.Recv(t, "answer", done); code != http.StatusOK {
+		t.Errorf("status %d", code)
 	}
 }

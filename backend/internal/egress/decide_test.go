@@ -42,6 +42,54 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+func TestDecide_modesAndAllowances(t *testing.T) {
+	p := Policy{Rules: []Rule{{Pattern: "x.example", Allow: false}},
+		Temporary: []Rule{{Pattern: "hour.example", Allow: true}}}
+	for _, c := range []struct {
+		mode Mode
+		host string
+		want Verdict
+	}{
+		{ModeOff, "new.example", Unlisted},
+		{"", "new.example", Unlisted},
+		{ModeAsk, "new.example", AskOwner},
+		{ModeStrict, "new.example", Deny},
+		{ModeAsk, "hour.example", Allow},
+		{ModeStrict, "github.com", Allow},
+		{ModeAsk, "x.example", Deny},
+	} {
+		p.Mode = c.mode
+		if got := Decide(c.host, 443, Origin{}, p); got != c.want {
+			t.Errorf("%q %s: %s, want %s", c.mode, c.host, got, c.want)
+		}
+	}
+	if AskOwner.Allowed() {
+		t.Error("ask is not allowed by itself")
+	}
+	for m, ok := range map[Mode]bool{ModeOff: true, ModeAsk: true, ModeStrict: true, "": false, "on": false} {
+		if m.Valid() != ok {
+			t.Errorf("%q valid %v", m, !ok)
+		}
+	}
+	for port, want := range map[int]int{443: 0, 80: 0, 8443: 8443, 22: 22} {
+		if got := RulePort(port); got != want {
+			t.Errorf("RulePort(%d) = %d", port, got)
+		}
+	}
+	for p, ok := range map[string]bool{"a.example": true, "*.example.com": true, "x_y.example": true,
+		"localhost": false, "1.2.3.4": false, "*.1.2.3": false, "a..b": false, ".a.b": false, "a.b.": false,
+		"*.": false, "": false, "a b.example": false, "**.a.b": false} {
+		if ValidPattern(p) != ok {
+			t.Errorf("ValidPattern(%q) = %v", p, !ok)
+		}
+	}
+	for _, b := range Builtin {
+		if b.Why == "" || !ValidPattern(b.Pattern) {
+			t.Errorf("built-in %+v", b)
+		}
+	}
+}
+
 func TestNormalizeHost(t *testing.T) {
 	if got := NormalizeHost("GitHub.COM."); got != "github.com" {
 		t.Errorf("got %q", got)

@@ -409,6 +409,192 @@ type Presence struct {
 	Active bool `json:"active"`
 }
 
+// EgressMode: What happens to a host no rule names: off allows and logs it, ask holds the connection and asks
+// the owner, strict refuses it.
+type EgressMode string
+
+// EgressMode values.
+const (
+	EgressModeOff    EgressMode = "off"
+	EgressModeAsk    EgressMode = "ask"
+	EgressModeStrict EgressMode = "strict"
+)
+
+// EgressModeValues lists every EgressMode.
+var EgressModeValues = []EgressMode{EgressModeOff, EgressModeAsk, EgressModeStrict}
+
+// EgressState: The lock as last checked. off: the sandbox reaches the internet directly (BACKEND_EGRESS_PROXY
+// off). locked: everything goes through Flow, the host's firewall refuses the rest. not_locked: through Flow,
+// but the sandbox also reaches the internet past it (host-setup.sh's lock missing). proxy_down: Flow's proxy or
+// flowd's DNS and interception do not run (reason). unknown: the sandbox is stopped, or the check did not tell.
+type EgressState string
+
+// EgressState values.
+const (
+	EgressStateOff       EgressState = "off"
+	EgressStateLocked    EgressState = "locked"
+	EgressStateNotLocked EgressState = "not_locked"
+	EgressStateProxyDown EgressState = "proxy_down"
+	EgressStateUnknown   EgressState = "unknown"
+)
+
+// EgressStateValues lists every EgressState.
+var EgressStateValues = []EgressState{EgressStateOff, EgressStateLocked, EgressStateNotLocked, EgressStateProxyDown, EgressStateUnknown}
+
+// EgressCounts is part of the contract.
+type EgressCounts struct {
+	Connections int64 `json:"connections"`
+	// Connections refused.
+	Blocked int64 `json:"blocked"`
+	// Questions open now.
+	Waiting int `json:"waiting"`
+}
+
+// EgressBuiltin is part of the contract.
+type EgressBuiltin struct {
+	Pattern string `json:"pattern"`
+	// Who needs it, a few words.
+	Why string `json:"why"`
+}
+
+// EgressOverview is part of the contract.
+type EgressOverview struct {
+	// BACKEND_EGRESS_PROXY: the sandbox goes through Flow.
+	Enabled bool        `json:"enabled"`
+	Mode    EgressMode  `json:"mode"`
+	State   EgressState `json:"state"`
+	// For proxy_down and unknown: what was found, as logged.
+	Reason string `json:"reason,omitempty"`
+	// When flowd's side was last checked.
+	CheckedAt *time.Time   `json:"checkedAt,omitempty"`
+	Today     EgressCounts `json:"today"`
+	// Allowing rules.
+	Allowed int `json:"allowed"`
+	// Denying rules.
+	Blocked int             `json:"blocked"`
+	Builtin []EgressBuiltin `json:"builtin"`
+}
+
+// EgressModeUpdate is part of the contract.
+type EgressModeUpdate struct {
+	Mode EgressMode `json:"mode"`
+}
+
+// EgressVerdict is part of the contract.
+type EgressVerdict string
+
+// EgressVerdict values.
+const (
+	EgressVerdictAllow EgressVerdict = "allow"
+	EgressVerdictDeny  EgressVerdict = "deny"
+)
+
+// EgressVerdictValues lists every EgressVerdict.
+var EgressVerdictValues = []EgressVerdict{EgressVerdictAllow, EgressVerdictDeny}
+
+// EgressRule is part of the contract.
+type EgressRule struct {
+	ID string `json:"id"`
+	// A host, or *.domain for every name below domain.
+	Pattern string `json:"pattern"`
+	// Absent: 443 and 80.
+	Port    int           `json:"port,omitempty"`
+	Verdict EgressVerdict `json:"verdict"`
+	// The project that asked first; absent: added by hand or asked from outside a session.
+	ProjectID string `json:"projectId,omitempty"`
+	// The session that asked.
+	SessionID string    `json:"sessionId,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	// The last connection it decided, from the target log (7 days).
+	LastUsed *time.Time `json:"lastUsed,omitempty"`
+}
+
+// EgressRuleCreate is part of the contract.
+type EgressRuleCreate struct {
+	Pattern string        `json:"pattern"`
+	Port    int           `json:"port,omitempty"`
+	Verdict EgressVerdict `json:"verdict"`
+	// Noted as the first asker (from the Recent list); absent: by hand.
+	ProjectID string `json:"projectId,omitempty"`
+}
+
+// EgressResult: builtin, allowed (a rule or an hour's allowance), unlisted (no rule, mode off let it through),
+// blocked (a rule refuses it), refused (refused without a rule: unanswered, strict, or an address the sandbox
+// may not reach), waiting (a question is open).
+type EgressResult string
+
+// EgressResult values.
+const (
+	EgressResultBuiltin  EgressResult = "builtin"
+	EgressResultAllowed  EgressResult = "allowed"
+	EgressResultUnlisted EgressResult = "unlisted"
+	EgressResultBlocked  EgressResult = "blocked"
+	EgressResultRefused  EgressResult = "refused"
+	EgressResultWaiting  EgressResult = "waiting"
+)
+
+// EgressResultValues lists every EgressResult.
+var EgressResultValues = []EgressResult{EgressResultBuiltin, EgressResultAllowed, EgressResultUnlisted, EgressResultBlocked, EgressResultRefused, EgressResultWaiting}
+
+// EgressLogEntry is part of the contract.
+type EgressLogEntry struct {
+	Host   string       `json:"host"`
+	Port   int          `json:"port"`
+	Result EgressResult `json:"result"`
+	// Projects it was seen from, empty: origin unknown.
+	ProjectIds []string `json:"projectIds"`
+	// Connections in the 7 days.
+	Count    int64     `json:"count"`
+	LastSeen time.Time `json:"lastSeen"`
+}
+
+// EgressAsk is part of the contract.
+type EgressAsk struct {
+	ID   string `json:"id"`
+	Host string `json:"host"`
+	Port int    `json:"port"`
+	// Absent: no session named itself (OpenCode, Docker, flowd).
+	ProjectID    string    `json:"projectId,omitempty"`
+	ProjectName  string    `json:"projectName,omitempty"`
+	SessionID    string    `json:"sessionId,omitempty"`
+	SessionTitle string    `json:"sessionTitle,omitempty"`
+	AskedAt      time.Time `json:"askedAt"`
+	// When the question closes unanswered.
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// EgressAnswerKind is part of the contract.
+type EgressAnswerKind string
+
+// EgressAnswerKind values.
+const (
+	EgressAnswerKindAlways EgressAnswerKind = "always"
+	EgressAnswerKindHour   EgressAnswerKind = "hour"
+	EgressAnswerKindBlock  EgressAnswerKind = "block"
+)
+
+// EgressAnswerKindValues lists every EgressAnswerKind.
+var EgressAnswerKindValues = []EgressAnswerKind{EgressAnswerKindAlways, EgressAnswerKindHour, EgressAnswerKindBlock}
+
+// EgressAnswer is part of the contract.
+type EgressAnswer struct {
+	Answer EgressAnswerKind `json:"answer"`
+}
+
+// EgressOutcome: How a question closed: allowed (always, an hour, a rule or the mode), blocked, expired (10
+// minutes unanswered).
+type EgressOutcome string
+
+// EgressOutcome values.
+const (
+	EgressOutcomeAllowed EgressOutcome = "allowed"
+	EgressOutcomeBlocked EgressOutcome = "blocked"
+	EgressOutcomeExpired EgressOutcome = "expired"
+)
+
+// EgressOutcomeValues lists every EgressOutcome.
+var EgressOutcomeValues = []EgressOutcome{EgressOutcomeAllowed, EgressOutcomeBlocked, EgressOutcomeExpired}
+
 // Connections is part of the contract.
 type Connections struct {
 	Github  GitHubConnection `json:"github"`
@@ -1344,10 +1530,12 @@ const (
 	AppEventKindLogRecorded        AppEventKind = "log.recorded"
 	AppEventKindScheduleUpdated    AppEventKind = "schedule.updated"
 	AppEventKindScheduleRemoved    AppEventKind = "schedule.removed"
+	AppEventKindEgressAsked        AppEventKind = "egress.asked"
+	AppEventKindEgressSettled      AppEventKind = "egress.settled"
 )
 
 // AppEventKindValues lists every AppEventKind.
-var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved}
+var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved, AppEventKindEgressAsked, AppEventKindEgressSettled}
 
 // AppEvent: One frame of /api/events; the field named by kind is set.
 type AppEvent struct {
@@ -1365,6 +1553,12 @@ type AppEvent struct {
 	LogID int64 `json:"logId,omitempty"`
 	// Set for log.recorded: the highest level of the records stored in one batch.
 	Level LogLevel `json:"level,omitempty"`
+	// Set for egress.asked: a new question.
+	EgressAsk *EgressAsk `json:"egressAsk,omitempty"`
+	// Set for egress.settled: the question that closed.
+	EgressAskID string `json:"egressAskId,omitempty"`
+	// Set for egress.settled.
+	EgressOutcome EgressOutcome `json:"egressOutcome,omitempty"`
 }
 
 // LogLevel is part of the contract.

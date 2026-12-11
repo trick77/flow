@@ -128,6 +128,15 @@ var Routes = []Route{
 	{"DELETE", "/api/push/subscription", "deletePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.DeletePushSubscription }},
 	{"POST", "/api/push/test", "testPush", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.TestPush }},
 	{"POST", "/api/presence", "markPresence", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.MarkPresence }},
+
+	{"GET", "/api/egress", "getEgress", "egress", false, true, func(a *Areas) http.HandlerFunc { return a.Egress.GetEgress }},
+	{"PUT", "/api/egress/mode", "setEgressMode", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.SetEgressMode }},
+	{"GET", "/api/egress/rules", "listEgressRules", "egress", false, true, func(a *Areas) http.HandlerFunc { return a.Egress.ListEgressRules }},
+	{"POST", "/api/egress/rules", "createEgressRule", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.CreateEgressRule }},
+	{"DELETE", "/api/egress/rules/{ruleId}", "deleteEgressRule", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.DeleteEgressRule }},
+	{"GET", "/api/egress/log", "listEgressLog", "egress", false, true, func(a *Areas) http.HandlerFunc { return a.Egress.ListEgressLog }},
+	{"GET", "/api/egress/asks", "listEgressAsks", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.ListEgressAsks }},
+	{"POST", "/api/egress/asks/{askId}", "answerEgressAsk", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.AnswerEgressAsk }},
 }
 
 // withDefaults fills every nil area with NotImplemented.
@@ -186,6 +195,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Notifications == nil {
 		a.Notifications = n
+	}
+	if a.Egress == nil {
+		a.Egress = n
 	}
 	return &a
 }

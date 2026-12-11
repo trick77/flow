@@ -6,22 +6,29 @@ import (
 	"strings"
 )
 
-// Mode is what happens to a host no rule names. Only ModeOff exists yet: allow and log.
+// Mode is what happens to a host no rule names, for the whole sandbox.
 type Mode string
 
-// Modes.
+// Modes: off allows and logs, ask holds the connection and asks the owner, strict refuses.
 const (
-	ModeOff Mode = "off"
+	ModeOff    Mode = "off"
+	ModeAsk    Mode = "ask"
+	ModeStrict Mode = "strict"
 )
+
+// Valid reports whether m is one of the modes.
+func (m Mode) Valid() bool { return m == ModeOff || m == ModeAsk || m == ModeStrict }
 
 // Verdict is the decision's outcome, as the target log records it.
 type Verdict string
 
-// Verdicts. Unlisted is allowed because the mode lets an unknown host through, not because a rule names it.
+// Verdicts. Unlisted is allowed because the mode lets an unknown host through, not because a rule names it. Ask is
+// never logged: AskOwner makes the proxy ask the owner, and it logs what came of it.
 const (
 	Allow    Verdict = "allow"
 	Unlisted Verdict = "unlisted"
 	Deny     Verdict = "deny"
+	AskOwner Verdict = "ask"
 )
 
 // Allowed reports whether the connection may go ahead.
@@ -33,12 +40,16 @@ type Rule struct {
 	Pattern string
 	Port    int
 	Allow   bool
+	// Why is a built-in rule's reason, a few words for the settings page.
+	Why string
 }
 
-// Policy is what the decision weighs besides the built-in list: the sandbox's rules and its mode.
+// Policy is what the decision weighs besides the built-in list: the sandbox's rules, the hosts allowed for an hour
+// (allowing rules, after the stored ones) and its mode.
 type Policy struct {
-	Rules []Rule
-	Mode  Mode
+	Rules     []Rule
+	Temporary []Rule
+	Mode      Mode
 }
 
 // Origin is who asked: a session and its project, both empty when unknown (a client without the proxy's userinfo, or
@@ -48,25 +59,64 @@ type Origin struct {
 }
 
 // Decide is the one decision over host:port (host already normalized: NormalizeHost). Order: denying rules, the
-// built-in list, allowing rules, the mode. The origin does not change the outcome yet: rules hold for the whole
-// sandbox; it is passed so the owner's answer can name who asked.
+// built-in list, allowing rules, the hour's allowances, the mode. The origin does not change the outcome: rules hold
+// for the whole sandbox; it is passed so the owner's answer can name who asked.
 func Decide(host string, port int, _ Origin, p Policy) Verdict {
 	for _, r := range p.Rules {
 		if !r.Allow && r.matches(host, port) {
 			return Deny
 		}
 	}
-	for _, r := range Builtin {
+	if Builtin.match(host, port) {
+		return Allow
+	}
+	for _, rs := range [][]Rule{p.Rules, p.Temporary} {
+		for _, r := range rs {
+			if r.Allow && r.matches(host, port) {
+				return Allow
+			}
+		}
+	}
+	switch p.Mode {
+	case ModeAsk:
+		return AskOwner
+	case ModeStrict:
+		return Deny
+	}
+	return Unlisted
+}
+
+// RulePort is the port a rule for one connection to port names: 0 (443 and 80) for those two, else the port itself,
+// or the next connection would ask again.
+func RulePort(port int) int {
+	if port == 443 || port == 80 {
+		return 0
+	}
+	return port
+}
+
+// ValidPattern reports whether p can be a rule's pattern: a host name (letters, digits, '-', '_', at least one dot)
+// or *.domain; no IP address (the proxy refuses those anyway).
+func ValidPattern(p string) bool {
+	name := strings.TrimPrefix(p, "*.")
+	if !validHost(name) || !strings.Contains(name, ".") || strings.HasPrefix(name, ".") ||
+		strings.HasSuffix(name, ".") || strings.Contains(name, "..") {
+		return false
+	}
+	last := name[strings.LastIndexByte(name, '.')+1:]
+	return strings.Trim(last, "0123456789") != "" // a numeric last label is an address
+}
+
+// Rules is a rule list.
+type Rules []Rule
+
+func (rs Rules) match(host string, port int) bool {
+	for _, r := range rs {
 		if r.matches(host, port) {
-			return Allow
+			return true
 		}
 	}
-	for _, r := range p.Rules {
-		if r.Allow && r.matches(host, port) {
-			return Allow
-		}
-	}
-	return Unlisted // ModeOff, the only mode
+	return false
 }
 
 func (r Rule) matches(host string, port int) bool {
@@ -90,21 +140,21 @@ func NormalizeHost(host string) string {
 
 // Builtin is what every sandbox reaches without a rule: the agents' APIs, GitHub, and the package registries the
 // image's toolchains use. Docker Hub needs its token service and its blob CDN besides the registry.
-var Builtin = []Rule{
-	{Pattern: "api.anthropic.com", Allow: true},
-	{Pattern: "*.anthropic.com", Allow: true},
-	{Pattern: "github.com", Allow: true},
-	{Pattern: "api.github.com", Allow: true},
-	{Pattern: "codeload.github.com", Allow: true},
-	{Pattern: "*.githubusercontent.com", Allow: true},
-	{Pattern: "ghcr.io", Allow: true},
-	{Pattern: "registry.npmjs.org", Allow: true},
-	{Pattern: "proxy.golang.org", Allow: true},
-	{Pattern: "sum.golang.org", Allow: true},
-	{Pattern: "pypi.org", Allow: true},
-	{Pattern: "files.pythonhosted.org", Allow: true},
-	{Pattern: "deb.debian.org", Allow: true},
-	{Pattern: "registry-1.docker.io", Allow: true},
-	{Pattern: "auth.docker.io", Allow: true},
-	{Pattern: "production.cloudflare.docker.com", Allow: true},
+var Builtin = Rules{
+	{Pattern: "api.anthropic.com", Allow: true, Why: "Claude"},
+	{Pattern: "*.anthropic.com", Allow: true, Why: "Claude"},
+	{Pattern: "github.com", Allow: true, Why: "git, gh"},
+	{Pattern: "api.github.com", Allow: true, Why: "gh"},
+	{Pattern: "codeload.github.com", Allow: true, Why: "archives"},
+	{Pattern: "*.githubusercontent.com", Allow: true, Why: "downloads, raw files"},
+	{Pattern: "ghcr.io", Allow: true, Why: "images"},
+	{Pattern: "registry.npmjs.org", Allow: true, Why: "npm"},
+	{Pattern: "proxy.golang.org", Allow: true, Why: "Go modules"},
+	{Pattern: "sum.golang.org", Allow: true, Why: "Go checksums"},
+	{Pattern: "pypi.org", Allow: true, Why: "pip, uv"},
+	{Pattern: "files.pythonhosted.org", Allow: true, Why: "pip, uv"},
+	{Pattern: "deb.debian.org", Allow: true, Why: "apt"},
+	{Pattern: "registry-1.docker.io", Allow: true, Why: "Docker Hub"},
+	{Pattern: "auth.docker.io", Allow: true, Why: "Docker Hub"},
+	{Pattern: "production.cloudflare.docker.com", Allow: true, Why: "Docker Hub"},
 }

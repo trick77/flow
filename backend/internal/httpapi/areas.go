@@ -173,6 +173,18 @@ type Notifications interface {
 	MarkPresence(w http.ResponseWriter, r *http.Request)
 }
 
+// Egress is the egress area: the sandbox's way out through Flow (mode, host rules, target log, open questions).
+type Egress interface {
+	GetEgress(w http.ResponseWriter, r *http.Request)
+	SetEgressMode(w http.ResponseWriter, r *http.Request)
+	ListEgressRules(w http.ResponseWriter, r *http.Request)
+	CreateEgressRule(w http.ResponseWriter, r *http.Request)
+	DeleteEgressRule(w http.ResponseWriter, r *http.Request)
+	ListEgressLog(w http.ResponseWriter, r *http.Request)
+	ListEgressAsks(w http.ResponseWriter, r *http.Request)
+	AnswerEgressAsk(w http.ResponseWriter, r *http.Request)
+}
+
 // Areas holds one implementation per area; a nil one answers not_implemented.
 type Areas struct {
 	Auth          Auth
@@ -193,6 +205,7 @@ type Areas struct {
 	Tokens        Tokens
 	Ideas         Ideas
 	Notifications Notifications
+	Egress        Egress
 }
 
 // Guard admits the owner: it wraps every route the spec does not mark public (security: []). The auth area
@@ -494,3 +507,27 @@ func (n NotImplemented) TestPush(w http.ResponseWriter, _ *http.Request) { n.ans
 
 // MarkPresence answers not_implemented.
 func (n NotImplemented) MarkPresence(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetEgress answers not_implemented.
+func (n NotImplemented) GetEgress(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// SetEgressMode answers not_implemented.
+func (n NotImplemented) SetEgressMode(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListEgressRules answers not_implemented.
+func (n NotImplemented) ListEgressRules(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// CreateEgressRule answers not_implemented.
+func (n NotImplemented) CreateEgressRule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// DeleteEgressRule answers not_implemented.
+func (n NotImplemented) DeleteEgressRule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListEgressLog answers not_implemented.
+func (n NotImplemented) ListEgressLog(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListEgressAsks answers not_implemented.
+func (n NotImplemented) ListEgressAsks(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// AnswerEgressAsk answers not_implemented.
+func (n NotImplemented) AnswerEgressAsk(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

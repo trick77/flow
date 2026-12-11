@@ -77,6 +77,17 @@ func (r *Recorder) Record(e Entry) {
 		Count: 1, FirstSeen: at, LastSeen: at}
 }
 
+// Pending is a copy of the rows recorded and not written yet.
+func (r *Recorder) Pending() []LogRow {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]LogRow, 0, len(r.pending))
+	for _, row := range r.pending {
+		out = append(out, *row)
+	}
+	return out
+}
+
 // Flush writes what was recorded since the last flush. Rows a failed write held are kept for the next one.
 func (r *Recorder) Flush(ctx context.Context) error {
 	r.mu.Lock()
@@ -216,10 +227,13 @@ func (s SQL) Prune(ctx context.Context, day string) (int64, error) {
 	return res.RowsAffected()
 }
 
-// Rows reads the log, newest day first (tests, and the settings page later).
-func (s SQL) Rows(ctx context.Context) ([]LogRow, error) {
+// Rows reads the whole log, newest day first.
+func (s SQL) Rows(ctx context.Context) ([]LogRow, error) { return s.rows(ctx, "") }
+
+// rows reads the log rows from day on ("": all), newest day first.
+func (s SQL) rows(ctx context.Context, day string) ([]LogRow, error) {
 	q, err := s.DB.QueryContext(ctx, `SELECT day, host, port, verdict, coalesce(project_id, ''), count, first_seen,
-		last_seen FROM egress_log ORDER BY day DESC, host, port, verdict, project_id`)
+		last_seen FROM egress_log WHERE day >= ? ORDER BY day DESC, host, port, verdict, project_id`, day)
 	if err != nil {
 		return nil, err
 	}
