@@ -973,6 +973,21 @@ func TestEnv_dockerVars(t *testing.T) {
 	}
 }
 
+// Flow's egress proxy variables reach the sidecar, and through it Claude Code and its commands: without them the
+// session's traffic loses its origin (measured: everything logged without a project).
+func TestEnv_proxyVars(t *testing.T) {
+	t.Parallel()
+	vars := []string{"HTTP_PROXY=http://s-a:@172.30.0.1:3128", "HTTPS_PROXY=http://s-a:@172.30.0.1:3128",
+		"http_proxy=http://s-a:@172.30.0.1:3128", "https_proxy=http://s-a:@172.30.0.1:3128",
+		"NO_PROXY=localhost", "no_proxy=localhost", "GIT_HTTP_PROXY_AUTHMETHOD=basic", "NODE_USE_ENV_PROXY=1"}
+	env, _ := claude.Env(vars, event.ClaudeAuthSubscriptionLogin)
+	for _, kv := range vars {
+		if !slices.Contains(env, kv) {
+			t.Errorf("%s dropped: %v", kv, env)
+		}
+	}
+}
+
 func TestRecord_flag(t *testing.T) {
 	t.Parallel()
 	rec := filepath.Join(t.TempDir(), layout.SDKRecording)

@@ -247,6 +247,29 @@ func TestPushProjects_concurrent(t *testing.T) {
 	}
 }
 
+// Every set pushed carries the egress setting while the switch is on, a copy; none while it is off.
+func TestPushEnv_egress(t *testing.T) {
+	r := envRig(t)
+	f := flowdfake.New()
+	if err := r.m.pushEnv(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	if e := f.Env(); e.Egress != nil {
+		t.Errorf("egress off: pushed %+v", e.Egress)
+	}
+	r.m.Egress = &flowdproto.Egress{Proxy: "172.30.1.2:3128", Address: "172.30.128.1"}
+	if err := r.m.pushEnv(t.Context(), f); err != nil {
+		t.Fatal(err)
+	}
+	e := f.Env()
+	if e.Egress == nil || *e.Egress != *r.m.Egress || e.Egress == r.m.Egress {
+		t.Errorf("egress %+v, want a copy of %+v", e.Egress, r.m.Egress)
+	}
+	if st, err := f.EgressStatus(t.Context()); err != nil || !st.Engaged || st.Proxy != "172.30.1.2:3128" {
+		t.Errorf("fake status %+v %v", st, err)
+	}
+}
+
 // Every set pushed carries the preview settings the manager holds, a copy of them; none while previews are off.
 func TestPushEnv_preview(t *testing.T) {
 	r := envRig(t)

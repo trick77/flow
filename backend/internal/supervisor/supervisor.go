@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/flow/internal/egressd"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -51,6 +52,8 @@ type Options struct {
 	HostWait time.Duration
 	// HelperWait bounds how long git's credential helper waits for a push bringing a usable GitHub token (10 s).
 	HelperWait time.Duration
+	// Egress routes the sandbox through Flow's proxy when Flow's push says so (run makes it); nil: never.
+	Egress *egressd.Manager
 }
 
 // Supervisor is flowd's state.
@@ -92,6 +95,9 @@ type Supervisor struct {
 	ocWorker   sync.Once
 	ocNoWorker bool
 	ocSkipped  []string
+	// ocProxyWait says an egress-only change to opencode.env waits for the running turns (guarded by ocMu): the
+	// worker retries until they are over.
+	ocProxyWait bool
 	// ocKick wakes the worker: one kick pending is enough, since it syncs the set as it stands.
 	ocKick chan struct{}
 	// ocBusy says whether an OpenCode session runs a turn now; ocRetry and ocRetryMax bound the wait between the worker's
@@ -268,6 +274,7 @@ func New(o Options) *Supervisor {
 	s.dirSizes = &sizeCache{measure: s.measureSizes, now: time.Now}
 	if r, ok := s.o.Run.(ExecRunner); ok && r.AgentEnv == nil {
 		r.AgentEnv = s.agentDockerEnv
+		r.GitEnv = s.gitProxyEnv
 		s.o.Run = r
 	}
 	return s
@@ -414,6 +421,9 @@ func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 		if err := s.writeGitIdentity(ctx); err != nil {
 			s.o.Log.Error("writing git identity", "err", err)
 		}
+	}
+	if newer && s.o.Egress != nil {
+		s.o.Egress.Set(e.Revision, e.Egress)
 	}
 	if newer {
 		s.kickOpenCode()
@@ -1183,7 +1193,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if sp.ResumeReason != "" {
 		argv = append(argv, "--resume", string(sp.ResumeReason))
 	}
-	envFile, err := s.writeSessionEnv(layout.SessionEnvFile(sp.ID), sp)
+	envFile, err := s.writeSessionEnv(layout.SessionEnvFile(sp.ID), sp, sp.ID)
 	if err != nil {
 		return flowdproto.SessionState{}, err
 	}

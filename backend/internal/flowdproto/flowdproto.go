@@ -78,6 +78,7 @@ const (
 	RouteSessionLogDrop = "DELETE /v1/sessions/{id}/log"
 	RouteTaskOutput     = "GET /v1/sessions/{id}/tasks/{task}/output"
 	RouteBranchRename   = "POST /v1/sessions/{id}/branch"
+	RouteEgress         = "GET /v1/egress"
 )
 
 // Errors, as the HTTP client maps flowd's error codes; test with errors.Is.
@@ -219,7 +220,43 @@ type Env struct {
 	// (layout.PreviewFile). Nil means previews are off: flowd removes the file. A flowd from before the field ignores
 	// it, and its absence from an older Flow reads as off.
 	Preview *Preview `json:"preview,omitempty"`
+	// Egress routes the sandbox's internet traffic through Flow's proxy (BACKEND_EGRESS_PROXY); nil: off. flowd keeps
+	// the last one on /run, so a flowd restart re-engages without waiting for a push.
+	Egress *Egress `json:"egress,omitempty"`
 }
+
+// Egress is what flowd needs to route the sandbox through Flow: the proxy (host:port, reached from the sandbox) and
+// the sandbox's own address (flowd's DNS listens there).
+type Egress struct {
+	Proxy   string `json:"proxy"`
+	Address string `json:"address"`
+}
+
+// EgressStatus is flowd's side of the sandbox's way out, for Flow's status check.
+type EgressStatus struct {
+	// Wanted: Flow pushed egress on (or flowd restored it); Engaged: flowd's DNS, interception and rules run and the
+	// sandbox's resolvers point at flowd. Wanted but not engaged: the probe through Flow's proxy failed (Error) and
+	// flowd retries, leaving the sandbox as it was.
+	Wanted  bool   `json:"wanted"`
+	Engaged bool   `json:"engaged"`
+	Proxy   string `json:"proxy,omitempty"`
+	Error   string `json:"error,omitempty"`
+	// DNS, Interceptor: flowd's resolver and redirect listener run.
+	DNS         bool `json:"dns"`
+	Interceptor bool `json:"interceptor"`
+	// Direct is what a direct connection from the sandbox to DirectTarget did: refused (the host's lock holds) or
+	// reached (it does not).
+	Direct       string `json:"direct"`
+	DirectTarget string `json:"directTarget"`
+	// Names is how many names hold a fake address.
+	Names int `json:"names"`
+}
+
+// Direct outcomes in EgressStatus.
+const (
+	DirectRefused = "refused"
+	DirectReached = "reached"
+)
 
 // Preview is the scheme, domain and port of every preview address, scheme://preview-<short>-<port>.<domain>[:Port].
 type Preview struct {
@@ -1124,6 +1161,10 @@ type API interface {
 	// starts a host; a running one logs worktree.added with the new branch. ErrNotFound for a session without a spec.
 	// On the wire: POST /v1/sessions/{id}/branch.
 	RenameBranch(ctx context.Context, sessionID string, r BranchRename) (BranchRenamed, error)
+	// EgressStatus reports flowd's side of the sandbox's way out, with a direct connection attempt past Flow's proxy
+	// (a few seconds at most). ErrNotImplemented from a flowd without egress; the client's ErrUnsupported from one
+	// older than the route.
+	EgressStatus(ctx context.Context) (EgressStatus, error)
 }
 
 // Endpoint is where and how Flow reaches the sandbox's flowd.

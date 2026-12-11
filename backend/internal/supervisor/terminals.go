@@ -115,7 +115,7 @@ func (s *Supervisor) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSp
 	}
 	auth := termAuth(t)
 	// The terminal's own file (its id is no session's): the session's agent keeps its own and its MCP token.
-	envFile, err := s.writeSessionEnv(layout.SessionEnvFile(t.ID), flowdproto.SessionSpec{ID: t.ID, Provider: event.ProviderClaude, ClaudeAuth: auth})
+	envFile, err := s.writeSessionEnv(layout.SessionEnvFile(t.ID), flowdproto.SessionSpec{ID: t.ID, Provider: event.ProviderClaude, ClaudeAuth: auth}, t.Session)
 	if err != nil {
 		return flowdproto.TerminalState{}, err
 	}

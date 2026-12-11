@@ -6,6 +6,13 @@
 #   sh deploy/dev-flow.sh /tmp/flowup     (holds flow, flowd-linux-amd64 and/or flowd-linux-arm64, and sidecar/:
 #                                          package.json, dist/ and the production node_modules)
 #
+# Sandbox egress through Flow (docs/architecture.md, "Sandbox egress"): Flow runs on the host here, so its proxy
+# listens on the bridge's gateway. Add to $ENV_FILE BACKEND_EGRESS_PROXY=1, BACKEND_EGRESS_LISTEN=172.30.0.1:3128
+# and BACKEND_EGRESS_DENY=none, and let the sandbox reach the gateway's port (flow-sb-host rejects the range):
+#   firewall-cmd --policy=flow-sb-host --add-rich-rule='rule priority="-100" family="ipv4" source
+#     address="<BACKEND_SANDBOX_ADDRESS>" destination address="172.30.0.1" port port="3128" protocol="tcp" accept'
+# (runtime only; a firewalld reload drops it).
+#
 # Sessions replay the recorded demo turn (BACKEND_SESSION_REPLAY=1) unless the running Flow has a Claude or OpenCode
 # credential stored; set BACKEND_SESSION_REPLAY=0 or 1 when running this to decide yourself.
 set -eu

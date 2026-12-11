@@ -38,6 +38,9 @@ type Cmd struct {
 // reach the agent's rootless Docker daemon (New sets it to agentDockerEnv); a command run as root gets none of it.
 type ExecRunner struct {
 	AgentEnv func() []string
+	// GitEnv, when set, adds to every git command what reaches Flow's egress proxy (New sets it to gitProxyEnv);
+	// nothing else gets it, Docker least of all.
+	GitEnv func() []string
 }
 
 // unprivileged makes flowd act as if it were not root. Tests only: run as root they cannot let the agent user
@@ -69,6 +72,9 @@ func (r ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	cmd.Env = append(os.Environ(), c.Env...)
 	if c.AsAgent && r.AgentEnv != nil {
 		cmd.Env = append(cmd.Env, r.AgentEnv()...)
+	}
+	if c.Name == "git" && r.GitEnv != nil {
+		cmd.Env = append(cmd.Env, r.GitEnv()...)
 	}
 	if c.AsAgent && asRoot() {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: agentCredential(nil)}

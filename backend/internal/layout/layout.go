@@ -141,8 +141,14 @@ const PlaywrightDir = "/opt/ms-playwright"
 
 // /run (tmpfs).
 const (
-	Run         = "/run/flow"
-	Credentials = Run + "/credentials" // root 0711: root-written files the agent reads by name
+	Run = "/run/flow"
+	// EgressState is the last egress setting Flow pushed (absent: off), EgressPool the fake address map
+	// (internal/egressd): a flowd restart keeps both, a reboot drops both. EgressDropIn switches eth0's resolvers to
+	// flowd's DNS (networkd reads drop-ins from /run too).
+	EgressState  = Run + "/egress.json"
+	EgressPool   = Run + "/egress-pool.json"
+	EgressDropIn = "/run/systemd/network/00-flow-eth0.network.d/flow-egress.conf"
+	Credentials  = Run + "/credentials" // root 0711: root-written files the agent reads by name
 	// GHConfigDir is GH_CONFIG_DIR of every unit (root 0755): flowd rewrites its hosts.yml (root 0644) atomically
 	// (temp file + rename) on every push, and every gh run is a new process that reads it, so a process running
 	// for days sees the current token. Never GH_TOKEN: an environment variable is frozen at process start.

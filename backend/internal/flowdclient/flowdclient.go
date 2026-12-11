@@ -273,6 +273,18 @@ func (c *Client) Hello(ctx context.Context) (flowdproto.Hello, error) {
 	return h, nil
 }
 
+// EgressStatus implements flowdproto.API; a flowd older than the route is ErrUnsupported.
+func (c *Client) EgressStatus(ctx context.Context) (flowdproto.EgressStatus, error) {
+	var st flowdproto.EgressStatus
+	if err := c.call(ctx, http.MethodGet, "/v1/egress", nil, &st); err != nil {
+		if fe := (*Error)(nil); errors.As(err, &fe) && fe.Status == http.StatusNotFound {
+			return st, fmt.Errorf("%w: flowd has no %s", ErrUnsupported, flowdproto.RouteEgress)
+		}
+		return st, err
+	}
+	return st, nil
+}
+
 // PutEnv implements flowdproto.API.
 func (c *Client) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	return c.call(ctx, http.MethodPut, "/v1/env", e, nil)
