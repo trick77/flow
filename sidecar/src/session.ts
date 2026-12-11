@@ -280,7 +280,7 @@ export class Session {
   private resumeNext: boolean;
   private q: Query | undefined;
   // modeDrift: the query that reported an SDK mode Flow has no mode for
-  // (default, dontAsk), and how far Flow went about it: putting Flow's mode
+  // (default, acceptEdits, bypassPermissions, dontAsk), and how far Flow went about it: putting Flow's mode
   // back (reasserting), told the owner after the SDK answered that with such
   // a mode again (reported). Cleared when the SDK reports or answers a mode
   // Flow has.
@@ -1607,12 +1607,12 @@ export class Session {
   }
 
   // sdkModeReported looks at a mode the SDK reports for q (init, status, a
-  // setPermissionMode answer). One Flow has no mode for (default, dontAsk)
-  // would run the agent unlike what Flow shows: Flow's mode is put back once
-  // (reassertMode), and only when the SDK answers that with such a mode
-  // again is the owner told, once (mode_unmapped). Never a loop of
-  // re-asserts. A mode Flow has ends the drift: a later one is put back once
-  // again.
+  // setPermissionMode answer). One Flow has no mode for (default,
+  // acceptEdits, bypassPermissions, dontAsk: fromSDKMode) would run the agent
+  // unlike what Flow shows: Flow's mode is put back once (reassertMode), and
+  // only when the SDK answers that with such a mode again is the owner told,
+  // once (mode_unmapped). Never a loop of re-asserts. A mode Flow has ends
+  // the drift: a later one is put back once again.
   private sdkModeReported(q: Query | undefined, sdkMode: unknown): void {
     if (typeof sdkMode !== "string" || q === undefined || this.q !== q) {
       return;
