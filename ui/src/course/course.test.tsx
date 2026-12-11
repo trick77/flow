@@ -166,4 +166,39 @@ describe("RefusalCard", () => {
       "The pass did not reach the session.",
     );
   });
+
+  it("does not call a pass failed when only the message failed", async () => {
+    routeFetch({
+      "POST /api/sessions/s1/course/override": new Response(null, {
+        status: 204,
+      }),
+      "POST /api/sessions/s1/messages": json(503, {
+        code: "sandbox_unavailable",
+      }),
+    });
+    render(<RefusalCard sessionId="s1" course={refusedCourse} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Merge anyway, once for 4f2a9c1" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The message to the orchestrator did not go out.",
+    );
+  });
+});
+
+describe("summary", () => {
+  it("tells a clean review from a cut one", () => {
+    const strip = (more: Partial<CourseStep>) => (
+      <CourseStrip
+        course={{
+          guard: true,
+          steps: [step("code_review", "done", { commit: HEAD, ...more })],
+        }}
+      />
+    );
+    const { rerender } = render(strip({}));
+    expect(screen.getByText("0 findings · 4f2a9c1")).toBeInTheDocument();
+    rerender(strip({ cut: true }));
+    expect(screen.getByText("ran on 4f2a9c1")).toBeInTheDocument();
+  });
 });

@@ -32,7 +32,9 @@ export function Dot({ state }: { state: CourseStep["state"] }) {
 // into a count and only those that want a look stay.
 export function CourseStrip({ course }: { course: Course }) {
   const { t } = useTranslation("course");
-  const [open, setOpen] = useState<number | null>(null);
+  // By step id: mock and fixes enter the list once they run, which shifts
+  // the steps after them.
+  const [open, setOpen] = useState<CourseStep["id"] | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const popId = useId();
 
@@ -56,7 +58,7 @@ export function CourseStrip({ course }: { course: Course }) {
   const anyLook = steps.some(needsLook);
   const keep = (s: CourseStep, i: number) =>
     anyLook ? needsLook(s) : i === steps.length - 1;
-  const shown = open !== null ? steps[open] : undefined;
+  const shown = steps.find((s) => s.id === open);
 
   return (
     <div className="course-bar" ref={wrap}>
@@ -83,9 +85,9 @@ export function CourseStrip({ course }: { course: Course }) {
           >
             <button
               type="button"
-              aria-expanded={open === i}
-              aria-controls={open === i ? popId : undefined}
-              onClick={() => setOpen(open === i ? null : i)}
+              aria-expanded={open === s.id}
+              aria-controls={open === s.id ? popId : undefined}
+              onClick={() => setOpen(open === s.id ? null : s.id)}
             >
               <Dot state={s.state} />
               <span className="cs-ln" />
