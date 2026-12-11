@@ -423,7 +423,7 @@ func TestSampler_stopsWhileStuck(t *testing.T) {
 // Run returns once its context ends.
 func TestSampler_stops(t *testing.T) {
 	db := openDB(t)
-	synctest.Test(t, func(t *testing.T) {
+	synctest.Test(t, func(_ *testing.T) {
 		stop := start(&Sampler{Sandbox: &fakeSandbox{api: warmFake()}, States: &fakeStates{}, Store: SQL{DB: db},
 			Log: logger(&logBuf{})})
 		stop()

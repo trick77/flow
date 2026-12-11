@@ -271,8 +271,8 @@ func (s SQL) LimitHistory(ctx context.Context, from string) ([]metering.Limit, e
 }
 
 func (s SQL) limits(ctx context.Context, where string, args ...any) ([]metering.Limit, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT provider, limit_type, utilization, resets_at, status, at
-		FROM metering_limits l WHERE `+where, args...) //nolint:gosec // constant fragments
+	q := `SELECT provider, limit_type, utilization, resets_at, status, at FROM metering_limits l WHERE ` + where //nolint:gosec // constant fragments
+	rows, err := s.DB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

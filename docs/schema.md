@@ -463,6 +463,7 @@ Indexes:
 Go types:
 
 - `metering.Wait` (internal/metering): Wait is a bottleneck: something waited for a resource from StartedAt to EndedAt.
+- `system.WaitTotal` (internal/system): WaitTotal is the waits of one reason added up.
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |

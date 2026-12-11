@@ -15,3 +15,12 @@ type Sample struct {
 	Processes    int
 	ProcessLimit int
 }
+
+// WaitTotal is the waits of one reason added up.
+//
+// Table: metering_waits
+type WaitTotal struct {
+	Reason  string
+	TotalMs int64
+	Count   int
+}
