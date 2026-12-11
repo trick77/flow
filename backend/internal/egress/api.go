@@ -23,6 +23,8 @@ const maxRecent = 500
 type API struct {
 	Service *Service
 	Watch   *Watch
+	// Own is Flow's own addresses, shown read-only; nil: none.
+	Own *Own
 	// Pending is what the recorder holds but has not written yet (Recorder.Pending): today's counts and the Recent
 	// list include it. nil: none.
 	Pending func() []LogRow
@@ -44,7 +46,9 @@ func fail(w http.ResponseWriter, err error) {
 	var inv ErrInvalid
 	switch {
 	case errors.As(err, &inv):
-		err = apitypes.Invalid(inv.Field)
+		e := apitypes.Invalid(inv.Field)
+		e.Detail = inv.Why
+		err = e
 	case errors.Is(err, ErrNoProject):
 		err = apitypes.Invalid("projectId")
 	case errors.Is(err, ErrNotFound):
@@ -65,7 +69,10 @@ func (a *API) GetEgress(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) overview(ctx context.Context) (apitypes.EgressOverview, error) {
 	o := apitypes.EgressOverview{Mode: apitypes.EgressMode(a.Service.Mode()), State: apitypes.EgressStateOff,
-		Builtin: make([]apitypes.EgressBuiltin, 0, len(Builtin))}
+		Builtin: make([]apitypes.EgressBuiltin, 0, len(Builtin)), Own: []apitypes.EgressOwnAddress{}}
+	for _, own := range a.Own.List() {
+		o.Own = append(o.Own, apitypes.EgressOwnAddress{Address: own.Addr.String(), Name: own.Name})
+	}
 	if a.Watch != nil {
 		o.Enabled = a.Watch.On
 		var at time.Time
@@ -133,9 +140,13 @@ func (a *API) SetEgressMode(w http.ResponseWriter, r *http.Request) {
 }
 
 func ruleView(r RuleRow, used time.Time) apitypes.EgressRule {
-	v := apitypes.EgressRule{ID: strconv.FormatInt(r.ID, 10), Pattern: r.Pattern, Port: r.Port,
-		Verdict: apitypes.EgressVerdict(r.Verdict), ProjectID: r.ProjectID, SessionID: r.SessionID,
-		CreatedAt: r.CreatedAt}
+	kind := r.Kind
+	if kind == "" {
+		kind = KindHost
+	}
+	v := apitypes.EgressRule{ID: strconv.FormatInt(r.ID, 10), Kind: apitypes.EgressRuleKind(kind), Pattern: r.Pattern,
+		Port: r.Port, Verdict: apitypes.EgressVerdict(r.Verdict), ProjectID: r.ProjectID, SessionID: r.SessionID,
+		FromEnv: r.FromEnv, CreatedAt: r.CreatedAt}
 	if !used.IsZero() {
 		v.LastUsed = &used
 	}
@@ -248,6 +259,7 @@ func (a *API) ListEgressLog(w http.ResponseWriter, r *http.Request) {
 		}
 		slices.Sort(g.e.ProjectIds)
 		g.e.Result = result(k, g.last, waiting[k], p)
+		g.e.Ruleable = ValidPattern(k.host)
 		out = append(out, g.e)
 	}
 	slices.SortFunc(out, func(x, y apitypes.EgressLogEntry) int {

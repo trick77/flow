@@ -357,7 +357,19 @@ export interface EgressOverview {
   /** Denying rules. */
   blocked: number;
   builtin: EgressBuiltin[];
+  /** Flow's own public IPv4 addresses, always refused. */
+  own: EgressOwnAddress[];
 }
+
+export interface EgressOwnAddress {
+  address: string;
+  /** The name it resolved from: BACKEND_PUBLIC_FQDN or the preview domain. */
+  name: string;
+}
+
+/** host: a host or *.domain. net: an IPv4 address or network, blocked after resolution in every mode. */
+export type EgressRuleKind = "host" | "net";
+export const EGRESS_RULE_KIND_VALUES: readonly EgressRuleKind[] = ["host", "net"];
 
 export interface EgressModeUpdate {
   mode: EgressMode;
@@ -368,7 +380,8 @@ export const EGRESS_VERDICT_VALUES: readonly EgressVerdict[] = ["allow", "deny"]
 
 export interface EgressRule {
   id: string;
-  /** A host, or *.domain for every name below domain. */
+  kind: EgressRuleKind;
+  /** A host, or *.domain for every name below domain; kind net: a.b.c.d/n. */
   pattern: string;
   /** Absent: 443 and 80. */
   port?: number;
@@ -377,12 +390,15 @@ export interface EgressRule {
   projectId?: string;
   /** The session that asked. */
   sessionId?: string;
+  /** Seeded from the retired BACKEND_EGRESS_DENY. */
+  fromEnv?: boolean;
   createdAt: string;
   /** The last connection it decided, from the target log (7 days). */
   lastUsed?: string;
 }
 
 export interface EgressRuleCreate {
+  /** A host, *.domain, or an IPv4 address or network (deny only, no port). */
   pattern: string;
   port?: number;
   verdict: EgressVerdict;
@@ -400,6 +416,8 @@ export const EGRESS_RESULT_VALUES: readonly EgressResult[] = ["builtin", "allowe
 
 export interface EgressLogEntry {
   host: string;
+  /** A rule can name it; false for an address or a single-label name, which the proxy refuses anyway. */
+  ruleable: boolean;
   port: number;
   result: EgressResult;
   /** Projects it was seen from, empty: origin unknown. */

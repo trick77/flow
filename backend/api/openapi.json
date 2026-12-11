@@ -1149,7 +1149,7 @@
         }
       },
       "EgressOverview": {
-        "type": "object", "required": ["enabled", "mode", "state", "today", "allowed", "blocked", "builtin"],
+        "type": "object", "required": ["enabled", "mode", "state", "today", "allowed", "blocked", "builtin", "own"],
         "properties": {
           "enabled": { "type": "boolean", "description": "BACKEND_EGRESS_PROXY: the sandbox goes through Flow." },
           "mode": { "$ref": "#/components/schemas/EgressMode" },
@@ -1159,23 +1159,34 @@
           "today": { "$ref": "#/components/schemas/EgressCounts" },
           "allowed": { "type": "integer", "description": "Allowing rules." },
           "blocked": { "type": "integer", "description": "Denying rules." },
-          "builtin": { "type": "array", "items": { "$ref": "#/components/schemas/EgressBuiltin" } }
+          "builtin": { "type": "array", "items": { "$ref": "#/components/schemas/EgressBuiltin" } },
+          "own": { "type": "array", "items": { "$ref": "#/components/schemas/EgressOwnAddress" }, "description": "Flow's own public IPv4 addresses, always refused." }
         }
       },
+      "EgressOwnAddress": {
+        "type": "object", "required": ["address", "name"],
+        "properties": {
+          "address": { "type": "string" },
+          "name": { "type": "string", "description": "The name it resolved from: BACKEND_PUBLIC_FQDN or the preview domain." }
+        }
+      },
+      "EgressRuleKind": { "type": "string", "description": "host: a host or *.domain. net: an IPv4 address or network, blocked after resolution in every mode.", "enum": ["host", "net"] },
       "EgressModeUpdate": {
         "type": "object", "required": ["mode"],
         "properties": { "mode": { "$ref": "#/components/schemas/EgressMode" } }
       },
       "EgressVerdict": { "type": "string", "enum": ["allow", "deny"] },
       "EgressRule": {
-        "type": "object", "required": ["id", "pattern", "verdict", "createdAt"],
+        "type": "object", "required": ["id", "kind", "pattern", "verdict", "createdAt"],
         "properties": {
           "id": { "type": "string" },
-          "pattern": { "type": "string", "description": "A host, or *.domain for every name below domain." },
+          "kind": { "$ref": "#/components/schemas/EgressRuleKind" },
+          "pattern": { "type": "string", "description": "A host, or *.domain for every name below domain; kind net: a.b.c.d/n." },
           "port": { "type": "integer", "description": "Absent: 443 and 80." },
           "verdict": { "$ref": "#/components/schemas/EgressVerdict" },
           "projectId": { "type": "string", "description": "The project that asked first; absent: added by hand or asked from outside a session." },
           "sessionId": { "type": "string", "description": "The session that asked." },
+          "fromEnv": { "type": "boolean", "description": "Seeded from the retired BACKEND_EGRESS_DENY." },
           "createdAt": { "type": "string", "format": "date-time" },
           "lastUsed": { "type": "string", "format": "date-time", "description": "The last connection it decided, from the target log (7 days)." }
         }
@@ -1183,7 +1194,7 @@
       "EgressRuleCreate": {
         "type": "object", "required": ["pattern", "verdict"],
         "properties": {
-          "pattern": { "type": "string" },
+          "pattern": { "type": "string", "description": "A host, *.domain, or an IPv4 address or network (deny only, no port)." },
           "port": { "type": "integer" },
           "verdict": { "$ref": "#/components/schemas/EgressVerdict" },
           "projectId": { "type": "string", "description": "Noted as the first asker (from the Recent list); absent: by hand." }
@@ -1191,9 +1202,10 @@
       },
       "EgressResult": { "type": "string", "description": "builtin, allowed (a rule or an hour's allowance), unlisted (no rule, mode off let it through), blocked (a rule refuses it), refused (refused without a rule: unanswered, strict, or an address the sandbox may not reach), waiting (a question is open).", "enum": ["builtin", "allowed", "unlisted", "blocked", "refused", "waiting"] },
       "EgressLogEntry": {
-        "type": "object", "required": ["host", "port", "result", "projectIds", "count", "lastSeen"],
+        "type": "object", "required": ["host", "port", "result", "projectIds", "count", "lastSeen", "ruleable"],
         "properties": {
           "host": { "type": "string" },
+          "ruleable": { "type": "boolean", "description": "A rule can name it; false for an address or a single-label name, which the proxy refuses anyway." },
           "port": { "type": "integer" },
           "result": { "$ref": "#/components/schemas/EgressResult" },
           "projectIds": { "type": "array", "items": { "type": "string" }, "description": "Projects it was seen from, empty: origin unknown." },

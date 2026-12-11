@@ -334,7 +334,11 @@ func TestService_refusals(t *testing.T) {
 		row   RuleRow
 		field string
 	}{
-		{RuleRow{Pattern: "1.2.3.4", Verdict: Allow}, "pattern"},
+		{RuleRow{Pattern: "1.2.3.4", Verdict: Allow}, "verdict"},
+		{RuleRow{Pattern: "1.2.3.0/24", Port: 443, Verdict: Deny}, "port"},
+		{RuleRow{Pattern: "2001:db8::1", Verdict: Deny}, "pattern"},
+		{RuleRow{Pattern: "2001:db8::/32", Verdict: Deny}, "pattern"},
+		{RuleRow{Pattern: "1.2.3.0/33", Verdict: Deny}, "pattern"},
 		{RuleRow{Pattern: "localhost", Verdict: Allow}, "pattern"},
 		{RuleRow{Pattern: "a..example", Verdict: Allow}, "pattern"},
 		{RuleRow{Pattern: "*.", Verdict: Allow}, "pattern"},

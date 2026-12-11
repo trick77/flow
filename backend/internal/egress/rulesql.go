@@ -31,14 +31,14 @@ type RuleStore interface {
 
 var _ RuleStore = SQL{}
 
-const ruleColumns = `id, pattern, coalesce(port, 0), verdict, coalesce(project_id, ''), coalesce(session_id, ''),
-	created_at`
+const ruleColumns = `id, kind, pattern, coalesce(port, 0), verdict, coalesce(project_id, ''),
+	coalesce(session_id, ''), from_env, created_at`
 
 func scanRule(sc interface{ Scan(...any) error }) (RuleRow, error) {
 	var r RuleRow
-	var verdict, created string
-	err := sc.Scan(&r.ID, &r.Pattern, &r.Port, &verdict, &r.ProjectID, &r.SessionID, &created)
-	r.Verdict, r.CreatedAt = Verdict(verdict), store.Parse(created)
+	var kind, verdict, created string
+	err := sc.Scan(&r.ID, &kind, &r.Pattern, &r.Port, &verdict, &r.ProjectID, &r.SessionID, &r.FromEnv, &created)
+	r.Kind, r.Verdict, r.CreatedAt = RuleKind(kind), Verdict(verdict), store.Parse(created)
 	return r, err
 }
 
@@ -77,14 +77,18 @@ func (s SQL) PutRule(ctx context.Context, r RuleRow) (RuleRow, error) {
 			return RuleRow{}, fmt.Errorf("%w: %s", ErrNoProject, r.ProjectID)
 		}
 	}
-	out, err := scanRule(tx.QueryRowContext(ctx, `INSERT INTO egress_rules (pattern, port, verdict, project_id,
-		session_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
+	if r.Kind == "" {
+		r.Kind = KindHost
+	}
+	out, err := scanRule(tx.QueryRowContext(ctx, `INSERT INTO egress_rules (kind, pattern, port, verdict, project_id,
+		session_id, from_env, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (pattern, coalesce(port, 0)) DO UPDATE SET verdict = excluded.verdict,
 		project_id = coalesce(egress_rules.project_id, excluded.project_id),
 		session_id = coalesce(egress_rules.session_id, excluded.session_id)
-		RETURNING `+ruleColumns, r.Pattern, sql.NullInt64{Int64: int64(r.Port), Valid: r.Port != 0}, string(r.Verdict),
+		RETURNING `+ruleColumns, string(r.Kind), r.Pattern, sql.NullInt64{Int64: int64(r.Port), Valid: r.Port != 0},
+		string(r.Verdict),
 		sql.NullString{String: r.ProjectID, Valid: r.ProjectID != ""},
-		sql.NullString{String: r.SessionID, Valid: r.SessionID != ""}, store.Format(r.CreatedAt)))
+		sql.NullString{String: r.SessionID, Valid: r.SessionID != ""}, r.FromEnv, store.Format(r.CreatedAt)))
 	if err != nil {
 		return RuleRow{}, err
 	}

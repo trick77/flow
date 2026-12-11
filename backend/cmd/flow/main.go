@@ -268,6 +268,7 @@ type egressParts struct {
 	rec   *egress.Recorder
 	proxy *egress.Proxy
 	watch *egress.Watch
+	own   *egress.Own
 }
 
 // newEgress loads the rules and the mode and builds the proxy whenever BACKEND_EGRESS_LISTEN is set, the switch on or
@@ -290,14 +291,23 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 			}},
 		rec:   &egress.Recorder{Store: egress.SQL{DB: db}, Log: log},
 		watch: &egress.Watch{On: cfg.Egress.On, Log: log},
+		own:   &egress.Own{Names: cfg.OwnNames(), Resolver: net.DefaultResolver, Log: log},
 	}
 	if err := eg.svc.Load(ctx); err != nil {
 		return nil, err
 	}
+	if cfg.Egress.LegacyDenySet {
+		n, err := eg.svc.SeedEnv(ctx, cfg.Egress.LegacyDeny)
+		if err != nil {
+			return nil, err
+		}
+		log.Warn("BACKEND_EGRESS_DENY is retired: its networks are blocked address rules now (Settings > Network); "+
+			"remove the line from .env", "added", n)
+	}
 	if cfg.Egress.Listen.IsValid() {
-		deny := append([]netip.Prefix{cfg.SandboxNetwork.Subnet}, cfg.Egress.Deny...)
 		eg.proxy = &egress.Proxy{Sandbox: cfg.SandboxAddress,
-			Targets:  egress.Targets{Resolver: net.DefaultResolver, Deny: deny},
+			Targets: egress.Targets{Resolver: net.DefaultResolver, Deny: []netip.Prefix{cfg.SandboxNetwork.Subnet},
+				Refused: []func(netip.Addr) bool{eg.own.Refuses, eg.svc.Refuses}},
 			Recorder: eg.rec, Policy: eg.svc.Policy, Asker: eg.svc, Log: log,
 			Project: func(ctx context.Context, id string) (string, bool) {
 				s, err := sessionStore.Get(ctx, id)
@@ -309,7 +319,7 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 }
 
 func (eg *egressParts) api() *egress.API {
-	return &egress.API{Service: eg.svc, Watch: eg.watch, Pending: eg.rec.Pending}
+	return &egress.API{Service: eg.svc, Watch: eg.watch, Own: eg.own, Pending: eg.rec.Pending}
 }
 
 // attach hands the questions and the lock's alarms to the notes, follows a project's delete (its rules went with
@@ -334,6 +344,7 @@ func (eg *egressParts) run(ctx context.Context, cfg config.Config, manager *sand
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	if eg.proxy != nil {
+		wg.Go(func() { eg.own.Run(ctx, egress.OwnEvery) })
 		wg.Go(func() { eg.rec.Run(ctx) })
 		wg.Go(func() { eg.proxy.Run(ctx, cfg.Egress.Listen.String()) })
 	}

@@ -258,7 +258,7 @@ func TestProxy_refusesTargets(t *testing.T) {
 		"res.example:443",     // reserved
 		"pool.example:443",    // a name onto the pool
 		"lan.example:443",     // private
-		"host.example:443",    // BACKEND_EGRESS_DENY
+		"host.example:443",    // Deny
 		"nowhere.example:443", // does not resolve
 	} {
 		_, _, code := r.connect(t, target, "")
@@ -478,6 +478,26 @@ func TestProxy_asksTheOwnerHoldingByPath(t *testing.T) {
 		if e.Verdict == AskOwner {
 			t.Errorf("ask logged: %+v", e)
 		}
+	}
+}
+
+func TestProxy_noQuestionForWhatNoRuleCanName(t *testing.T) {
+	asker := &fakeAsker{calls: make(chan holdCall, 4), verdict: Allow}
+	r := newRigWith(t, "127.0.0.1", func(p *Proxy) {
+		p.Policy = func() Policy { return Policy{Mode: ModeAsk} }
+		p.Asker = asker
+	})
+	for _, target := range []string{"93.184.216.34:443", "localhost:443", "intranet:80"} {
+		if _, _, code := r.connect(t, target, "s-known:"); code != http.StatusForbidden {
+			t.Errorf("%s: %d", target, code)
+		}
+	}
+	// A name a rule can name is asked about: the first hold call is that one, none came before it.
+	if _, _, code := r.connect(t, "example.com:443", "s-known:"); code != http.StatusOK {
+		t.Fatalf("example.com: %d", code)
+	}
+	if c := waittest.Recv(t, "hold", asker.calls); c.host != "example.com" {
+		t.Errorf("asked about %s", c.host)
 	}
 }
 
