@@ -787,8 +787,9 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 		Decision: event.PlanReplyDecision(in.Decision), Feedback: in.Feedback, Mode: mode})
 }
 
-// commitID is a commit id as git prints it, short or whole.
-var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+// commitID is a whole commit id (SHA-1 or SHA-256): the host compares an override with HEAD as git prints it in
+// full, so a short id would be accepted and never match.
+var commitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // OverrideCourse implements httpapi.Timeline: the owner lets one commit through the merge guard (course.override).
 // Only an orchestrator session keeps a course; the host refuses the command for every other (invalid → conflict

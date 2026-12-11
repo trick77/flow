@@ -275,12 +275,80 @@ func TestMixedComposition(t *testing.T) {
 	l := newLog(t).proposed()
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session", Kind: event.ToolKindMCP,
 		Input: raw(map[string]string{"role": "plan-reviewer", "prompt": "check"})})
+	l.add(event.KindChildStarted, event.ChildStarted{Session: "r"})
 	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 1)
 	l.approved()
 	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c2", Name: "mcp__flow__create_session", Kind: event.ToolKindMCP,
-		Input: raw(map[string]string{"prompt": "unit 1"})})
+	for _, c := range []struct{ tool, session string }{{"c2", "a"}, {"c3", "b"}} {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: c.tool, Name: "mcp__flow__create_session",
+			Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "unit"})})
+		l.add(event.KindChildStarted, event.ChildStarted{Session: c.session})
+	}
 	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 1)
-	l.add(event.KindChildReported, event.ChildReported{Session: "k", Outcome: event.ReportOutcomeDone})
+	// A waits for the owner, then ends; the plan reviewer's report and a peer's count for nothing: B still runs.
+	l.add(event.KindChildReported, event.ChildReported{Session: "a", Outcome: event.ReportOutcomeNeedsUser})
+	l.add(event.KindChildReported, event.ChildReported{Session: "a", Outcome: event.ReportOutcomeDone})
+	l.add(event.KindChildReported, event.ChildReported{Session: "r", Outcome: event.ReportOutcomeDone})
+	l.add(event.KindChildReported, event.ChildReported{Session: "b", Outcome: event.ReportOutcomeDone, Peer: true})
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 1)
+	l.add(event.KindChildReported, event.ChildReported{Session: "b", Outcome: event.ReportOutcomeFailed})
 	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 1)
+	// Units ran in started sessions, whose worktrees this host does not read: a merge still needs the review.
+	if missing, _, _ := l.f.Check("gh pr merge 12 --rebase", nil); !slices.Contains(missing, event.CourseStepIdCodeReview) {
+		t.Fatalf("merge of a started session's work without review: missing %v", missing)
+	}
+}
+
+// Without git the head is the first worktree's last commit, the same on every call.
+func TestHeadFollowsWorktreeOrder(t *testing.T) {
+	l := newLog(t)
+	l.add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: "o/b"})
+	l.add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: "o/a"})
+	l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: "o/a", Head: "a1"})
+	l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: "o/b", Head: "b1"})
+	for range 20 {
+		if h := l.f.Head(nil); h != "b1" {
+			t.Fatalf("head %s, want b1", h)
+		}
+	}
+}
+
+// A re-review that fails leaves the first review's stamp.
+func TestFailedReReviewKeepsTheStamp(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
+	first := want(t, l.f.Steps(pushed), event.CourseStepIdCodeReview, event.CourseStateDone, 1)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "r2", Name: "Skill", Kind: event.ToolKindOther,
+		Input: raw(map[string]string{"skill": "code-review", "args": "medium"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "r2", Status: event.ToolStatusInterrupted})
+	s := want(t, l.f.Steps(pushed), event.CourseStepIdCodeReview, event.CourseStateDone, 2)
+	if s.Count != first.Count || s.Level != first.Level {
+		t.Fatalf("stamp changed: %+v, was %+v", s, first)
+	}
+	if missing, _, _ := l.f.Check("gh pr merge 5", pushed); len(missing) != 0 {
+		t.Fatalf("missing %v after a failed re-review", missing)
+	}
+}
+
+// A cut review output counts no findings and says so; a clean one counts 0.
+func TestReviewCountOrCut(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "r", Name: "Skill", Kind: event.ToolKindOther,
+		Input: raw(map[string]string{"skill": "code-review"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "r", Status: event.ToolStatusOk, Output: "Result: [{\"summary\":", OutputTruncated: true})
+	if s := want(t, l.f.Steps(pushed), event.CourseStepIdCodeReview, event.CourseStateDone, 1); !s.Cut || s.Count != 0 {
+		t.Fatalf("cut output: %+v", s)
+	}
+}
+
+// A push --no-verify to a feature branch is refused for its gate only and is no merge.
+func TestNoVerifyBranchPushIsNoMerge(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
+	l.add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: "o/r", BaseRef: "origin/master"})
+	cmd := "git push --no-verify -u origin feature"
+	missing, head, merge := l.f.Check(cmd, pushed)
+	if !merge || !slices.Equal(missing, []event.CourseStepId{event.CourseStepIdGate}) {
+		t.Fatalf("missing %v merge %v", missing, merge)
+	}
+	l.add(event.KindCourseRefused, event.CourseRefused{Command: cmd, Missing: missing, Head: head})
+	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStatePending, 0)
 }

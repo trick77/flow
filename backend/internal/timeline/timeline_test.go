@@ -486,22 +486,25 @@ func TestInterruptTurn_taskID(t *testing.T) {
 func TestOverrideCourse(t *testing.T) {
 	r := newRig(t)
 	r.api.Sessions.Store = orchestratorStore{r.api.Sessions.Store.(sessions.SQL)}
-	for body, code := range map[string]int{`{"head":"5c1e0b"}`: http.StatusBadRequest,
-		`{"head":"5C1E0B2"}`: http.StatusBadRequest, `{"head":"5c1e0b2; rm"}`: http.StatusBadRequest} {
+	const head = "5c1e0b2a9f3d4e8b7c6a5d4e3f2a1b0c9d8e7f6a"
+	// A short id would be taken and never match HEAD: refused.
+	for body, code := range map[string]int{`{"head":"5c1e0b2"}`: http.StatusBadRequest,
+		`{"head":"5C1E0B2A9F3D4E8B7C6A5D4E3F2A1B0C9D8E7F6A"}`: http.StatusBadRequest,
+		`{"head":"` + head + `; rm"}`:                         http.StatusBadRequest} {
 		if c := r.post(t, "/s/"+r.id+"/course/override", body); c != code {
 			t.Errorf("%s: %d, want %d", body, c, code)
 		}
 	}
-	if c := r.post(t, "/s/"+r.id+"/course/override", `{"head":"5c1e0b2"}`); c != http.StatusNoContent {
+	if c := r.post(t, "/s/"+r.id+"/course/override", `{"head":"`+head+`"}`); c != http.StatusNoContent {
 		t.Fatalf("override: %d", c)
 	}
 	var p event.CourseOverride
-	if c := r.fake.last(); c.Kind != event.CmdCourseOverride || json.Unmarshal(c.Data, &p) != nil || p.Head != "5c1e0b2" {
+	if c := r.fake.last(); c.Kind != event.CmdCourseOverride || json.Unmarshal(c.Data, &p) != nil || p.Head != head {
 		t.Errorf("override sent %s %s", c.Kind, c.Data)
 	}
 
 	std := newRig(t)
-	if c := std.post(t, "/s/"+std.id+"/course/override", `{"head":"5c1e0b2"}`); c != http.StatusConflict {
+	if c := std.post(t, "/s/"+std.id+"/course/override", `{"head":"`+head+`"}`); c != http.StatusConflict {
 		t.Errorf("standard session: %d, want conflict", c)
 	}
 }

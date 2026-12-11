@@ -792,6 +792,7 @@ export interface CourseStep {
   at?: string;
   commit?: string;
   count?: number;
+  cut?: boolean;
   level?: string;
   pr?: number;
 }
@@ -804,7 +805,7 @@ export interface Course {
 }
 
 export interface CourseOverride {
-  /** The commit the merge guard lets through; 7 to 64 hex characters. */
+  /** The commit the merge guard lets through: the whole id, 40 or 64 lowercase hex characters. */
   head: string;
 }
 
