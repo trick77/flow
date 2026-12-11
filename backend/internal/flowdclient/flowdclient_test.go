@@ -265,7 +265,7 @@ func TestPreviewLog(t *testing.T) {
 	}
 }
 
-// The drop of a session's log is a DELETE of its log route without a body. flowd's cleanup_incomplete is
+// The drop of a session's log is a DELETE of its log route, the history head as its body. flowd's cleanup_incomplete is
 // ErrCleanupIncomplete, its not_found ErrNotFound; a 404 without that code (a flowd predating the route) is
 // ErrUnsupported, never ErrNotFound.
 func TestDropSessionLog(t *testing.T) {
@@ -290,19 +290,24 @@ func TestDropSessionLog(t *testing.T) {
 	defer srv.Close()
 	ctx := t.Context()
 	c := NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "t"})
-	if err := c.DropSessionLog(ctx, "s/1"); err != nil {
+	h := flowdproto.SessionHistory{Title: "Fix login", Project: "web", Branch: "flow/fix-login", Recap: "Fixed it."}
+	if err := c.DropSessionLog(ctx, "s/1", h); err != nil {
 		t.Fatal(err)
 	}
-	if gotMethod != http.MethodDelete || gotPath != "/v1/sessions/s%2F1/log" || len(gotBody) != 0 {
-		t.Errorf("drop: %s %s, %d body bytes", gotMethod, gotPath, len(gotBody))
+	if gotMethod != http.MethodDelete || gotPath != "/v1/sessions/s%2F1/log" ||
+		string(gotBody) != `{"title":"Fix login","project":"web","branch":"flow/fix-login","recap":"Fixed it."}` {
+		t.Errorf("drop: %s %s, body %s", gotMethod, gotPath, gotBody)
 	}
-	if err := c.DropSessionLog(ctx, "busy"); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+	none := flowdproto.SessionHistory{}
+	if err := c.DropSessionLog(ctx, "busy", none); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 		t.Errorf("drop refused: %v", err)
 	}
-	if err := c.DropSessionLog(ctx, "gone"); !errors.Is(err, flowdproto.ErrNotFound) || errors.Is(err, ErrUnsupported) {
+	if err := c.DropSessionLog(ctx, "gone", none); !errors.Is(err, flowdproto.ErrNotFound) ||
+		errors.Is(err, ErrUnsupported) {
 		t.Errorf("drop of a log that is not there: %v", err)
 	}
-	if err := c.DropSessionLog(ctx, "old"); !errors.Is(err, ErrUnsupported) || errors.Is(err, flowdproto.ErrNotFound) {
+	if err := c.DropSessionLog(ctx, "old", none); !errors.Is(err, ErrUnsupported) ||
+		errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("drop to a flowd without the route: %v", err)
 	}
 }

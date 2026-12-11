@@ -249,7 +249,7 @@ func TestAttachment_goneAfterArchive(t *testing.T) {
 	if _, err := os.Lstat(filepath.Dir(pendingAt(r, "unsent"))); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("pending directory left after the archive: %v", err)
 	}
-	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+	if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := r.api.Attachment(ctx, "s1", "a1"); !errors.Is(err, flowdproto.ErrNotFound) {

@@ -234,7 +234,7 @@ func TestStopWithRemove_dropsClaudeStateAndLog(t *testing.T) {
 			t.Errorf("%s gone: %v", p, err)
 		}
 	}
-	if err := r.api.DropSessionLog(ctx, id); err != nil {
+	if err := r.api.DropSessionLog(ctx, id, flowdproto.SessionHistory{}); err != nil {
 		t.Fatalf("drop of the log: %v", err)
 	}
 	for _, p := range []string{events, spec, filepath.Join(r.root, layout.SessionLogDir(id))} {
@@ -279,7 +279,7 @@ func TestStopWithRemove_failedStepKeepsLogForRetry(t *testing.T) {
 			t.Errorf("%s gone after a failed step: %v", p, err)
 		}
 	}
-	if err := r.api.DropSessionLog(ctx, "s1"); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+	if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 		t.Fatalf("drop of the log with the claim held = %v, want ErrCleanupIncomplete", err)
 	}
 	if _, err := os.Stat(filepath.Join(r.root, layout.SessionSpecFile("s1"))); err != nil {
@@ -296,7 +296,7 @@ func TestStopWithRemove_failedStepKeepsLogForRetry(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r.root, layout.EventLog("s1"))); err != nil {
 		t.Errorf("log gone after the retry: %v", err)
 	}
-	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+	if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); err != nil {
 		t.Fatalf("drop of the log after the retry: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(r.root, layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {
@@ -330,7 +330,7 @@ func TestStopWithRemove_claimOfAnotherSessionDropsOwnLog(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r.root, layout.EventLog("s1"))); err != nil {
 		t.Errorf("the archived session's log is gone: %v", err)
 	}
-	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+	if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); err != nil {
 		t.Fatalf("drop of the log: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(r.root, layout.SessionDir(testPD, "demo"))); err != nil {
@@ -358,7 +358,7 @@ func TestStopWithRemove_repeatAfterDroppedLog(t *testing.T) {
 	if err := r.api.StopSession(ctx, "s1", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+	if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); err != nil {
 		t.Fatal(err)
 	}
 	otherLog := filepath.Join(r.root, layout.EventLog("s2"))
@@ -371,7 +371,7 @@ func TestStopWithRemove_repeatAfterDroppedLog(t *testing.T) {
 	if err := r.api.StopSession(ctx, "s1", true); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Fatalf("second archive = %v, want ErrNotFound", err)
 	}
-	if err := r.api.DropSessionLog(ctx, "s1"); !errors.Is(err, flowdproto.ErrNotFound) {
+	if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Fatalf("second drop of the log = %v, want ErrNotFound", err)
 	}
 	for _, p := range []string{otherLog, filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))} {
@@ -602,19 +602,19 @@ func TestDropSessionLog_removalFails(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(locked, "a1")); err != nil {
 		t.Errorf("archive without a spec removed the attachment: %v", err)
 	}
-	if err := s.DropSessionLog(ctx, id); err == nil || errors.Is(err, flowdproto.ErrNotFound) {
+	if err := s.DropSessionLog(ctx, id, flowdproto.SessionHistory{}); err == nil || errors.Is(err, flowdproto.ErrNotFound) {
 		t.Fatalf("drop of a log that cannot be removed = %v, want a failure", err)
 	}
 	if err := os.Chmod(locked, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DropSessionLog(ctx, id); err != nil {
+	if err := s.DropSessionLog(ctx, id, flowdproto.SessionHistory{}); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	if _, err := os.Lstat(logDir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("log directory kept: %v", err)
 	}
-	if err := s.DropSessionLog(ctx, id); !errors.Is(err, flowdproto.ErrNotFound) {
+	if err := s.DropSessionLog(ctx, id, flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Fatalf("repeat = %v, want ErrNotFound", err)
 	}
 }
@@ -631,7 +631,7 @@ func TestDropSessionLog_forgetsTheReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.log(id)
-	if err := s.DropSessionLog(ctx, id); err != nil {
+	if err := s.DropSessionLog(ctx, id, flowdproto.SessionHistory{}); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.Lock()
@@ -655,7 +655,7 @@ func TestDropSessionLog_lateReadCachesNothing(t *testing.T) {
 	if err := s.StopSession(ctx, id, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DropSessionLog(ctx, id); err != nil {
+	if err := s.DropSessionLog(ctx, id, flowdproto.SessionHistory{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.logReader(id); !errors.Is(err, flowdproto.ErrNotFound) {
@@ -690,14 +690,14 @@ func TestDropSessionLog_afterArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The rig's host is running: refused.
-	if err := r.api.DropSessionLog(ctx, "s1"); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+	if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 		t.Fatalf("drop with the host running = %v, want ErrCleanupIncomplete", err)
 	}
 	// A plain stop keeps the claim: still refused.
 	if err := r.api.StopSession(ctx, "s1", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.api.DropSessionLog(ctx, "s1"); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+	if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 		t.Fatalf("drop with the claim held = %v, want ErrCleanupIncomplete", err)
 	}
 	if err := r.api.StopSession(ctx, "s1", true); err != nil {
@@ -716,7 +716,7 @@ func TestDropSessionLog_afterArchive(t *testing.T) {
 	if se != nil || ee != nil || ae != nil {
 		t.Fatalf("after the archive: session %v, events %v, attachment %v", se, ee, ae)
 	}
-	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+	if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); err != nil {
 		t.Fatalf("drop after the archive: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(r.root, layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {
@@ -728,7 +728,7 @@ func TestDropSessionLog_afterArchive(t *testing.T) {
 			t.Errorf("%s after the drop = %v, want ErrNotFound", name, err)
 		}
 	}
-	if err := r.api.DropSessionLog(ctx, "nobody"); !errors.Is(err, flowdproto.ErrNotFound) {
+	if err := r.api.DropSessionLog(ctx, "nobody", flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("drop of an unknown session = %v, want ErrNotFound", err)
 	}
 }

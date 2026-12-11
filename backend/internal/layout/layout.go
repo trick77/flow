@@ -324,6 +324,45 @@ func Worktree(projectDir, session, repo string) string {
 // Checkout is a repository's main checkout, the source of its worktrees.
 func Checkout(projectDir, repo string) string { return path.Join(ProjectWork(projectDir), repo) }
 
+// HistoryDir holds the project's archived sessions' threads as text (HistoryFile), beside .sessions: an agent of any
+// session of the project greps it when asked about past work. It goes with the project's directory.
+func HistoryDir(projectDir string) string { return path.Join(ProjectWork(projectDir), ".history") }
+
+// HistoryFile is one archived session's thread in HistoryDir: <yyyy-mm-dd>-<slug>-<session id>.md, the date the
+// archive's, the slug from the title (HistorySlug). The id keeps two sessions of one day and title apart.
+func HistoryFile(projectDir, date, slug, sessionID string) string {
+	name := date + "-" + sessionID + ".md"
+	if slug != "" {
+		name = date + "-" + slug + "-" + sessionID + ".md"
+	}
+	return path.Join(HistoryDir(projectDir), name)
+}
+
+// historySlugRunes bounds HistorySlug: the name stays readable in a listing and well below a file name's limit.
+const historySlugRunes = 48
+
+// HistorySlug is title as a file name part: lower-case ASCII letters and digits, any run of other characters one
+// "-", at most historySlugRunes long, "" for a title without any.
+func HistorySlug(title string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(title) {
+		if b.Len() >= historySlugRunes {
+			break
+		}
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(r)
+			dash = false
+			continue
+		}
+		dash = true
+	}
+	return strings.TrimSuffix(b.String()[:min(b.Len(), historySlugRunes)], "-")
+}
+
 // EventLog is a session's append-only log.
 func EventLog(sessionID string) string { return path.Join(SessionLogDir(sessionID), "events.jsonl") }
 

@@ -275,7 +275,7 @@ func TestWorkIn_otherArchivedFirst(t *testing.T) {
 	if err := r.api.StopSession(ctx, "s1", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.api.DropSessionLog(ctx, "s1"); err != nil {
+	if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := r.api.Session(ctx, "s2"); err != nil || st.Unit != flowdproto.UnitActive {
@@ -287,7 +287,7 @@ func TestWorkIn_otherArchivedFirst(t *testing.T) {
 	if err := r.api.StopSession(ctx, "s2", true); err != nil {
 		t.Errorf("archive: %v", err)
 	}
-	if err := r.api.DropSessionLog(ctx, "s2"); err != nil {
+	if err := r.api.DropSessionLog(ctx, "s2", flowdproto.SessionHistory{}); err != nil {
 		t.Errorf("drop log: %v", err)
 	}
 }

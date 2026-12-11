@@ -1400,9 +1400,10 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 // ErrCleanupIncomplete, nothing removed, while the host unit is active or activating, or while the claim of the
 // directory the spec names still holds this id: the archive has not finished, and its retry reads spec.json. A spec
 // gone, behind a link (errPlantedPath: dropLogDir removes the link itself), not flowd's (errBadSpec), or naming a directory flowd did not make or another session claims holds nothing
-// back: no archive retry works from it. A log directory that is not there is ErrNotFound. Under the unit's lock,
-// as StopSession.
-func (s *Supervisor) DropSessionLog(ctx context.Context, id string) error {
+// back: no archive retry works from it. A log directory that is not there is ErrNotFound. With a spec flowd made, the
+// thread goes to the project's history file first (writeHistory, best effort: a failure is logged, the log goes
+// anyway). Under the unit's lock, as StopSession.
+func (s *Supervisor) DropSessionLog(ctx context.Context, id string, h flowdproto.SessionHistory) error {
 	if !layout.ValidName(id) {
 		return invalid("session id %q", id)
 	}
@@ -1416,9 +1417,11 @@ func (s *Supervisor) DropSessionLog(ctx context.Context, id string) error {
 		return cleanupIncomplete(fmt.Errorf("session log of %s: host unit %s", id, st))
 	}
 	sp, err := s.readSpec(id)
+	withSpec := false
 	switch {
 	case err == nil:
 		if _, ok := specSessionDir(sp); ok {
+			withSpec = true
 			claim := s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))
 			b, err := os.ReadFile(claim) //nolint:gosec // layout path
 			switch {
@@ -1437,6 +1440,11 @@ func (s *Supervisor) DropSessionLog(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: session log of %s", flowdproto.ErrNotFound, id)
 	} else if err != nil {
 		return err
+	}
+	if withSpec {
+		if err := s.writeHistory(id, sp, h); err != nil {
+			s.o.Log.Warn("archive: history not written", "session", id, "err", err)
+		}
 	}
 	if err := s.dropLogDir(id); err != nil {
 		return fmt.Errorf("session log of %s: %w", id, err)
