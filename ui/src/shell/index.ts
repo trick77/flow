@@ -13,6 +13,7 @@ export { ProjectBadge } from "./ProjectBadge";
 export { DrawerContext, MenuButton, type Drawer } from "./drawer";
 export { Header, SandboxChip } from "./Header";
 export { type View } from "./route";
+export { Segment } from "./Segment";
 export { readStored, STORAGE_KEYS, writeStored } from "./storage";
 export { NARROW, useMediaQuery } from "./useMediaQuery";
 export { Icon, type IconName } from "./Icon";

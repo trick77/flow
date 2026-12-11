@@ -139,6 +139,42 @@ const agoFormats = new Map(
   ]),
 );
 
+const byteUnits = ["B", "KB", "MB", "GB", "TB"] as const;
+
+// formatBytes is a size in powers of 1024: one decimal below 100 of a unit,
+// none from 100 on ("512 B", "9.4 GB", "184 MB"); a value that would round to
+// 1'024 moves up a unit.
+export function formatBytes(bytes: number): string {
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  while (unit < byteUnits.length - 1) {
+    const digits = unit === 0 || value >= 100 ? 0 : 1;
+    const rounded = Number(value.toFixed(digits));
+    if (rounded < 1024) break;
+    value /= 1024;
+    unit++;
+  }
+  const digits = unit === 0 || value >= 99.95 ? 0 : 1;
+  return `${formatNumber(value, { maximumFractionDigits: digits })} ${byteUnits[unit]}`;
+}
+
+// formatDuration is a span in its two largest units of days, hours and
+// minutes, both always shown once the larger is: "52m", "3h 12m", "6d 4h".
+// Under a minute it is "0m".
+export function formatDuration(ms: number): string {
+  const minutes = Math.max(
+    0,
+    Math.floor((Number.isFinite(ms) ? ms : 0) / MINUTE),
+  );
+  const d = Math.floor(minutes / (24 * 60));
+  const h = Math.floor(minutes / 60) % 24;
+  const m = minutes % 60;
+  const unit = (n: number, name: string) => agoFormats.get(name)!.format(n);
+  if (d > 0) return `${unit(d, "day")} ${unit(h, "hour")}`;
+  if (h > 0) return `${unit(h, "hour")} ${unit(m, "minute")}`;
+  return unit(m, "minute");
+}
+
 // formatAgo is how long ago something was, in the largest whole unit: "4m",
 // "2h", "3d", "5w", "1y". Under a minute (and a time in the future) it is
 // null: the caller says "now" in its own words.

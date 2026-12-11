@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -21,7 +20,7 @@ import {
   formatUsd,
 } from "../i18n/format";
 import { Page } from "../pages/Page";
-import { useMediaQuery } from "../shell";
+import { Segment, useMediaQuery } from "../shell";
 import { seriesColors, stackOrder } from "./colors";
 import {
   buckets,
@@ -93,58 +92,6 @@ function readPrefs(): { days: Days; measure: Measure; tab: Tab } {
   } catch {
     return fallback;
   }
-}
-
-// Segment is one row of radio buttons; the arrow keys move between them.
-function Segment<T extends string | number>({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: readonly (readonly [T, string])[];
-  value: T;
-  onChange: (next: T) => void;
-}) {
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLSpanElement>) => {
-    const step =
-      e.key === "ArrowRight" || e.key === "ArrowDown"
-        ? 1
-        : e.key === "ArrowLeft" || e.key === "ArrowUp"
-          ? -1
-          : 0;
-    if (step === 0) return;
-    e.preventDefault();
-    const i = options.findIndex(([option]) => option === value);
-    const next = options[(i + step + options.length) % options.length][0];
-    onChange(next);
-    e.currentTarget
-      .querySelector<HTMLElement>(`[data-value="${String(next)}"]`)
-      ?.focus();
-  };
-  return (
-    <span
-      className="log-seg"
-      role="radiogroup"
-      aria-label={label}
-      onKeyDown={onKeyDown}
-    >
-      {options.map(([option, text]) => (
-        <button
-          key={String(option)}
-          type="button"
-          role="radio"
-          data-value={String(option)}
-          aria-checked={value === option}
-          tabIndex={value === option ? 0 : -1}
-          onClick={() => onChange(option)}
-        >
-          {text}
-        </button>
-      ))}
-    </span>
-  );
 }
 
 // rank is a labelled value in a ranked list; an absent value sorts last.

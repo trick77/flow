@@ -6,35 +6,64 @@ import { UserMenu } from "./UserMenu";
 
 const en = resources.en.shell;
 
-function menu(over: { usageOpen?: boolean; onOpenUsage?: () => void } = {}) {
+function menu(
+  over: {
+    usageOpen?: boolean;
+    systemOpen?: boolean;
+    onOpenUsage?: () => void;
+    onOpenSystem?: () => void;
+  } = {},
+) {
   const onOpenUsage = over.onOpenUsage ?? vi.fn();
+  const onOpenSystem = over.onOpenSystem ?? vi.fn();
   render(
     <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
       <UserMenu
         onOpenSettings={vi.fn()}
         onOpenUsage={onOpenUsage}
+        onOpenSystem={onOpenSystem}
         onOpenLogs={vi.fn()}
         usageOpen={over.usageOpen}
+        systemOpen={over.systemOpen}
       />
     </AccountContext.Provider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
-  return onOpenUsage;
+  return { onOpenUsage, onOpenSystem };
 }
 
 describe("UserMenu", () => {
-  it("puts Usage between Settings and Log and opens it", () => {
-    const onOpenUsage = menu();
+  it("puts Usage and System between Settings and Log and opens Usage", () => {
+    const { onOpenUsage } = menu();
     const items = screen.getAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
       en.settings,
       en.usage,
+      en.system,
       en.log,
       en.signOut,
     ]);
     fireEvent.click(screen.getByRole("menuitem", { name: en.usage }));
     expect(onOpenUsage).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("opens System and closes the menu", () => {
+    const { onOpenSystem } = menu();
+    fireEvent.click(screen.getByRole("menuitem", { name: en.system }));
+    expect(onOpenSystem).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("marks System as the current page", () => {
+    menu({ systemOpen: true });
+    expect(screen.getByRole("menuitem", { name: en.system })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(
+      screen.getByRole("menuitem", { name: en.usage }),
+    ).not.toHaveAttribute("aria-current");
   });
 
   it("marks Usage as the current page", () => {

@@ -152,6 +152,7 @@ export const sidebar = {
   projects: "Projects",
   log: "Log",
   usage: "Usage",
+  system: "System",
   logUnseen: "Unseen warnings",
   // The sandbox notice's actions (its state: shell namespace). Details and
   // Settings open the Settings page.
