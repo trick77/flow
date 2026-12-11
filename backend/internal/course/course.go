@@ -27,6 +27,7 @@ const (
 	toolSkill        = "Skill"
 	toolCreate       = "mcp__flow__create_session"
 	toolSend         = "mcp__flow__send_message"
+	toolWait         = "mcp__flow__wait_for_sessions"
 	agentImplementer = "implementer"
 	agentPlanReview  = "plan-reviewer"
 	skillReview      = "code-review"
@@ -73,6 +74,13 @@ type create struct {
 	unit bool // an implementer, not a plan reviewer
 }
 
+// send is a send_message call that started a unit: its session, and the steps it changed as they were before, put back
+// when the message was not delivered.
+type send struct {
+	session string
+	was     map[event.CourseStepId]step
+}
+
 // Fold is one session's course, fed every logged event in order (Apply). Not safe for concurrent use: the host
 // holds its lock.
 type Fold struct {
@@ -84,7 +92,7 @@ type Fold struct {
 	unitsOpen  map[string]bool // implementer Agent calls not finished, by tool id
 	creates    []create        // create_session calls waiting for their child.started, in order
 	children   map[string]bool // implementer sessions started and not ended (done or failed), by session id
-	implement  map[string]bool // implementer sessions of this cycle, ended too: a message runs one again
+	implement  map[string]bool // implementer sessions ever started, ended too: a message runs one again
 	reviewTool string          // the open code-review skill call
 	reviewWas  step            // the review step before its open call began: back to it when the call fails
 	checkTool  string          // the open plan-reviewer Agent call
@@ -92,7 +100,8 @@ type Fold struct {
 	mockTurn   string          // the turn of the last mock write
 	committed  bool            // the session added commits (commits.added), in any cycle
 	bash       map[string]string
-	sends      map[string]string    // send_message calls that started a unit, by tool id: the session
+	sends      map[string]send      // send_message calls that started a unit, by tool id
+	waits      map[string]bool      // wait_for_sessions calls running, by tool id
 	heads      map[string]string    // HEAD by repo from commits.added
 	repos      []string             // repos in the order their worktrees were added (head)
 	overrides  map[string]bool      // heads the owner let through
@@ -168,7 +177,7 @@ func (f *Fold) work(git []Git) bool { return f.committed || len(ahead(git)) > 0 
 // New is an empty course.
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
-		implement: map[string]bool{}, sends: map[string]string{}, bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
+		implement: map[string]bool{}, sends: map[string]send{}, waits: map[string]bool{}, bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
@@ -232,9 +241,9 @@ func (f *Fold) Apply(e event.Event) {
 				}
 			}
 			// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its
-			// call or session: its end still counts.
+			// call or session: its end still counts. An implementer stays one: a message hands it the new plan's units.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
-			f.implement, f.sends = map[string]bool{}, map[string]string{}
+			f.sends = map[string]send{}
 			f.refusedFor = nil
 		}
 		f.begin(event.CourseStepIdPlan, at)
@@ -344,9 +353,16 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		if !f.implement[in.Session] || f.children[in.Session] {
 			break
 		}
+		was := map[event.CourseStepId]step{}
+		for _, id := range []event.CourseStepId{event.CourseStepIdUnits, event.CourseStepIdFixes,
+			event.CourseStepIdCodeReview} {
+			was[id] = *f.steps[id]
+		}
 		f.children[in.Session] = true
-		f.sends[p.ToolID] = in.Session
+		f.sends[p.ToolID] = send{session: in.Session, was: was}
 		f.unitStarted(at)
+	case toolWait:
+		f.waits[p.ToolID] = true
 	case toolSkill:
 		var in struct {
 			Skill string `json:"skill"`
@@ -415,6 +431,31 @@ func (f *Fold) unitStarted(at time.Time) {
 	f.begin(event.CourseStepIdUnits, at).count++
 }
 
+// waitLine is the head of one session in a wait_for_sessions answer, as mcp's infoLine writes it:
+// <session> "<title>" status=<status>[ ended] mode=…; the session's last text follows on lines indented by two spaces.
+var waitLine = regexp.MustCompile(`^(\S+) "(?:[^"\\]|\\.)*" status=([a-z_]+)( ended)? `)
+
+// WaitedEnded is the sessions a wait_for_sessions answer tells are at rest: done, failed, idle or ended. One that waits
+// for the owner is not: its unit goes on once answered. mcp's tests hold infoLine to it.
+func WaitedEnded(output string) []string {
+	var out []string
+	for _, l := range strings.Split(output, "\n") {
+		m := waitLine.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		switch event.SessionStatus(m[2]) {
+		case event.SessionStatusDone, event.SessionStatusFailed, event.SessionStatusIdle:
+			out = append(out, m[1])
+		default:
+			if m[3] != "" {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
 // unitEnded marks units or fixes done once none runs.
 func (f *Fold) unitEnded(at time.Time) {
 	if len(f.unitsOpen) > 0 || len(f.children) > 0 || slices.ContainsFunc(f.creates, func(c create) bool { return c.unit }) {
@@ -456,12 +497,31 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		} else {
 			s.count = findings(p.Output)
 		}
-	case f.sends[p.ToolID] != "":
-		session := f.sends[p.ToolID]
+	case f.sends[p.ToolID].session != "":
+		s := f.sends[p.ToolID]
 		delete(f.sends, p.ToolID)
 		if p.Status != event.ToolStatusOk {
-			// Not delivered: the session does not run for it.
-			delete(f.children, session)
+			// Not delivered: the session does not run for it, and no unit or fix was handed out.
+			delete(f.children, s.session)
+			for id, was := range s.was {
+				*f.steps[id] = was
+			}
+			f.unitEnded(at)
+		}
+	case f.waits[p.ToolID]:
+		delete(f.waits, p.ToolID)
+		if p.Status != event.ToolStatusOk || p.OutputTruncated {
+			break
+		}
+		// A wait's answer tells the sessions' state, and their reports are withdrawn for it: no child.reported comes.
+		ended := false
+		for _, id := range WaitedEnded(p.Output) {
+			if f.children[id] {
+				delete(f.children, id)
+				ended = true
+			}
+		}
+		if ended {
 			f.unitEnded(at)
 		}
 	case p.Status != event.ToolStatusOk && f.createWaiting(p.ToolID):
