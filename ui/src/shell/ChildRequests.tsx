@@ -53,8 +53,6 @@ function ChildRequest({
           live={false}
           modes={catalog?.modes}
           modeCap={child.modeCap}
-          mode={child.mode}
-          role={child.role}
         />
       ))}
     </div>

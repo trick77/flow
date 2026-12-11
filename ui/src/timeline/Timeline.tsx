@@ -16,7 +16,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { SessionRole } from "../api/types.gen";
 import {
   capabilitiesOf,
   taskStoppable,
@@ -50,12 +49,10 @@ import { SecretCard } from "./SecretCard";
 
 // What the question and plan cards need of the session besides its id.
 export interface CardContext {
-  // The catalog's permission modes and the session's cap and mode, for the
-  // mode an approved plan continues in; its role picks that mode's default.
+  // The catalog's permission modes and the session's cap, for the mode an
+  // approved plan continues in.
   modes?: readonly PermissionMode[];
   modeCap?: PermissionMode;
-  mode?: PermissionMode;
-  role?: SessionRole;
   // Hands a question, by its request id, over to the composer.
   onAnswerInComposer?: (requestId: string) => void;
 }
@@ -85,8 +82,6 @@ export const Item = memo(function Item({
   thinking,
   modes,
   modeCap,
-  mode,
-  role,
   onAnswerInComposer,
 }: {
   item: TimelineItem;
@@ -117,8 +112,6 @@ export const Item = memo(function Item({
           sessionId={sessionId}
           modes={modes}
           modeCap={modeCap}
-          mode={mode}
-          role={role}
         />
       );
     case "user":
@@ -837,8 +830,6 @@ export function Timeline({
               thinking={item === tail ? folded.thinking : undefined}
               modes={ctx.modes}
               modeCap={ctx.modeCap}
-              mode={ctx.mode}
-              role={ctx.role}
               onAnswerInComposer={onAnswerInComposer}
             />
           ))}

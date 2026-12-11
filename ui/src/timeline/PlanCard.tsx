@@ -2,10 +2,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, replyPlan } from "../api";
-import type { ErrorCode, PlanAnswer, SessionRole } from "../api/types.gen";
+import type { ErrorCode, PlanAnswer } from "../api/types.gen";
 import { aboveCap } from "../composer/catalog";
 import { modeKeys } from "../composer/modes";
-import { Picker, type PickerOption } from "../composer/Picker";
 import type { PermissionMode } from "../contract/events.gen";
 import { Icon } from "../shell/Icon";
 import type { PlanItem } from "./fold";
@@ -14,29 +13,15 @@ import { Markdown } from "./Markdown";
 // What the card offers until the catalog has loaded: the catalog's own list.
 const DEFAULT_MODES: readonly PermissionMode[] = ["plan", "auto"];
 
-// continueModes are the modes an approved plan can continue in: every mode
-// but plan itself, in the catalog's order, those above the cap (by the
-// contract's order, so a cap the catalog does not list still holds) left out.
-export function continueModes(
+// continueMode is the mode an approved plan continues in: auto when the
+// catalog offers it within the cap (a cap the contract does not list holds
+// nothing back), else none, and the host picks (a cap of plan keeps the
+// session planning).
+export function continueMode(
   modes: readonly PermissionMode[],
   cap?: PermissionMode,
-): PermissionMode[] {
-  return modes.filter(
-    (m) => m !== "plan" && m in modeKeys && !aboveCap(m, cap),
-  );
-}
-
-// defaultContinueMode: the session's mode when it is offered (never plan),
-// else auto for an orchestrator session (offered only within the cap), else
-// the most careful one offered.
-export function defaultContinueMode(
-  offered: readonly PermissionMode[],
-  current?: PermissionMode,
-  role?: SessionRole,
 ): PermissionMode | undefined {
-  if (current && offered.includes(current)) return current;
-  if (role === "orchestrator" && offered.includes("auto")) return "auto";
-  return offered[0];
+  return modes.includes("auto") && !aboveCap("auto", cap) ? "auto" : undefined;
 }
 
 // PlanStatus is a plan's state in one line: waiting, or how it was decided.
@@ -103,29 +88,21 @@ export function PlanCard({
   sessionId,
   modes = DEFAULT_MODES,
   modeCap,
-  mode,
-  role,
 }: {
   item: PlanItem;
   sessionId: string;
   // The catalog's modes, least to most permissive; the cap bounds them.
   modes?: readonly PermissionMode[];
   modeCap?: PermissionMode;
-  // The session's mode now.
-  mode?: PermissionMode;
-  // The session's role: an orchestrator session continues in auto.
-  role?: SessionRole;
 }) {
   const { t } = useTranslation("timeline");
-  const offered = continueModes(modes, modeCap);
-  const [chosen, setChosen] = useState<PermissionMode>();
   const [rejecting, setRejecting] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<ErrorCode | null>(null);
   if (!item.open) return <Resolved item={item} />;
 
-  const next = chosen ?? defaultContinueMode(offered, mode, role);
+  const next = continueMode(modes, modeCap);
   const reply = (answer: PlanAnswer) => {
     setSent(true);
     setError(null);
@@ -143,10 +120,6 @@ export function PlanCard({
       ...(text === "" ? {} : { feedback: text }),
     });
   };
-  const options: PickerOption<PermissionMode>[] = offered.map((m) => ({
-    value: m,
-    label: t(modeKeys[m].label, { ns: "composer" }),
-  }));
 
   return (
     <div className="card plan" data-testid={item.key}>
@@ -224,21 +197,6 @@ export function PlanCard({
           >
             {t("approvePlan")}
           </button>
-          {next && options.length > 1 && (
-            <Picker
-              label={t("continueIn", {
-                mode: t(modeKeys[next].label, { ns: "composer" }),
-              })}
-              heading={t("continueInLabel")}
-              value={next}
-              options={options}
-              onChange={setChosen}
-              disabled={sent}
-            >
-              <Icon name="shield" />
-              <span>{t(modeKeys[next].label, { ns: "composer" })}</span>
-            </Picker>
-          )}
           <button
             className="btn"
             type="button"
