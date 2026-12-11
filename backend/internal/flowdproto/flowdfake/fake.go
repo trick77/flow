@@ -107,6 +107,7 @@ type Fake struct {
 	janitors      []flowdproto.JanitorOptions
 	journal       map[string][]string
 	ports         []flowdproto.Listener
+	stats         flowdproto.Stats
 	portHs        map[int]http.Handler
 	// secrets holds PutSecret's values by session id and name (secretKey); secretPuts and secretDrops count calls.
 	secrets     map[string][]byte
@@ -1260,6 +1261,35 @@ func (f *Fake) Ports(context.Context) ([]flowdproto.Listener, error) {
 	out := append([]flowdproto.Listener{}, f.ports...)
 	slices.SortStableFunc(out, func(a, b flowdproto.Listener) int { return a.Port - b.Port })
 	return out, nil
+}
+
+// SetStats sets what Stats answers.
+func (f *Fake) SetStats(st flowdproto.Stats) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stats = copyStats(st, true)
+}
+
+// Stats implements flowdproto.API: what SetStats set, without Sizes and SizedAt unless sizes; Disks never nil.
+func (f *Fake) Stats(_ context.Context, sizes bool) (flowdproto.Stats, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return copyStats(f.stats, sizes), nil
+}
+
+// copyStats is a deep copy of st, its sizes only when sizes.
+func copyStats(st flowdproto.Stats, sizes bool) flowdproto.Stats {
+	st.Disks = append([]flowdproto.Disk{}, st.Disks...)
+	if !sizes {
+		st.Sizes, st.SizedAt = nil, nil
+		return st
+	}
+	st.Sizes = slices.Clone(st.Sizes)
+	if st.SizedAt != nil {
+		at := *st.SizedAt
+		st.SizedAt = &at
+	}
+	return st
 }
 
 // SetJournal sets the lines Journal answers for a unit name (flowdproto.JournalQuery's names).

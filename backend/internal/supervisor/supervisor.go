@@ -123,6 +123,8 @@ type Supervisor struct {
 	gate       *gate.Admitter
 	peerCgroup func(net.Conn) string
 	gateNote   func(ctx context.Context, c event.Command)
+	// dirSizes holds the last measurement of the directory sizes Stats reports (stats.go).
+	dirSizes *sizeCache
 }
 
 // sessionLog is one session's log reader and what Session read from it last (guarded by its own mu).
@@ -263,6 +265,7 @@ func New(o Options) *Supervisor {
 	s.gate = gate.New(gate.DefaultConfig(), cgroupPressure{root: s.p(layout.CgroupRoot)}, s.p(layout.GateTable), o.Log)
 	s.peerCgroup = peerCgroupOf
 	s.gateNote = s.relayGateNote
+	s.dirSizes = &sizeCache{measure: s.measureSizes, now: time.Now}
 	if r, ok := s.o.Run.(ExecRunner); ok && r.AgentEnv == nil {
 		r.AgentEnv = s.agentDockerEnv
 		s.o.Run = r

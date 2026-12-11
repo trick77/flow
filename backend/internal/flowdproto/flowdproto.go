@@ -63,6 +63,7 @@ const (
 	RouteTerminalDelete = "DELETE /v1/terminals/{id}"
 	RoutePort           = "/v1/ports/{port}/"
 	RoutePorts          = "GET /v1/ports"
+	RouteStats          = "GET /v1/stats"
 	RouteJobPut         = "PUT /v1/jobs/{id}"
 	RouteJobGet         = "GET /v1/jobs/{id}"
 	RouteJobLog         = "GET /v1/jobs/{id}/log"
@@ -896,6 +897,42 @@ type Listener struct {
 	Stray bool `json:"stray,omitempty"`
 }
 
+// Stats is the sandbox's load and disk: CPU pressure and memory from its cgroup, the volumes' usage and, when asked
+// for, the sizes of the directories that fill them.
+type Stats struct {
+	CPUSomeAvg10 float64 `json:"cpuSomeAvg10"` // PSI avg10 in percent
+	CPUFullAvg10 float64 `json:"cpuFullAvg10"`
+	MemCurrent   int64   `json:"memCurrent"` // bytes
+	MemMax       int64   `json:"memMax"`     // bytes, 0: no limit
+	Disks        []Disk  `json:"disks"`      // never null
+	// Sizes is the last measurement of the directories, largest first; SizedAt is when it was taken, nil: not
+	// measured yet.
+	Sizes   []DirSize  `json:"sizes,omitempty"`
+	SizedAt *time.Time `json:"sizedAt,omitempty"`
+}
+
+// Disk is one mounted volume's usage in bytes; Mount is its path in the sandbox.
+type Disk struct {
+	Mount string `json:"mount"`
+	Total int64  `json:"total"`
+	Used  int64  `json:"used"`
+}
+
+// DirSize is the bytes of the regular files below one directory; Kind is a Size* constant.
+type DirSize struct {
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	Bytes int64  `json:"bytes"`
+}
+
+// DirSize kinds: a home volume build cache, the agent's Docker data, the session logs, a project's work directory.
+const (
+	SizeCache   = "cache"
+	SizeDocker  = "docker"
+	SizeLogs    = "logs"
+	SizeProject = "project"
+)
+
 // JournalQuery asks for the tail of one unit's systemd journal. Unit is a name, never a systemd unit: "flowd"
 // (layout.FlowdUnit), "opencode" (layout.OpenCodeUnit), "docker" (the sandbox's Docker daemon: docker.service, or
 // the agent's user unit on a rootless image) or "session:<id>" (layout.HostUnit, whose journal carries the sidecar's
@@ -1045,6 +1082,9 @@ type API interface {
 	Files(id string) http.Handler
 	// Ports lists the listeners a preview may reach, sorted by port.
 	Ports(ctx context.Context) ([]Listener, error)
+	// Stats returns the sandbox's load and disk usage. sizes asks for directory sizes too: they are measured in the
+	// background and held, so the answer carries the last measurement or none. On the wire: GET ?sizes=1.
+	Stats(ctx context.Context, sizes bool) (Stats, error)
 	// Janitor frees disk: flowd releases nothing runs from, Docker's old images, build cache and anonymous volumes
 	// (never containers or named volumes), and retries the OpenCode session deletes archives left marked. Best
 	// effort: a step that fails is logged and the rest runs.
