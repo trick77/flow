@@ -165,6 +165,14 @@ function routes(report: UsageReport) {
   };
 }
 
+// showTab selects a tab by its label.
+function showTab(name: string) {
+  fireEvent.click(screen.getByRole("tab", { name }));
+}
+
+const usageCalls = (calls: { url: string }[]) =>
+  calls.filter((c) => c.url.includes("/api/usage")).length;
+
 function deferred(body: unknown) {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   const stream = new ReadableStream<Uint8Array>({
@@ -274,6 +282,7 @@ describe("UsagePage", () => {
     routeFetch(routes(base()));
     render(<UsagePage />);
     await screen.findByText(en.heroTokens);
+    showTab(en.tabModels);
     fireEvent.click(screen.getByRole("radio", { name: en.breakdownDay }));
     const region = screen.getByRole("region", { name: en.dayTable });
     expect(within(region).getByRole("table")).toBeInTheDocument();
@@ -284,6 +293,7 @@ describe("UsagePage", () => {
     routeFetch(routes(base()));
     render(<UsagePage />);
     await screen.findByText(en.heroTokens);
+    showTab(en.tabModels);
     const open = screen.getByRole("button", { name: /Open Opus 5.5/ });
     open.focus();
     fireEvent.click(open);
@@ -353,6 +363,7 @@ describe("UsagePage", () => {
     routeFetch(routes(base()));
     render(<UsagePage />);
     await screen.findByText(en.heroTokens);
+    showTab(en.tabModels);
     expect(screen.queryByText(/Subagents/)).toBeNull();
     const open = screen.getByRole("button", { name: /Open Free/ });
     const row = open.closest("tr") as HTMLElement;
@@ -412,6 +423,7 @@ describe("UsagePage", () => {
     ];
     routeFetch(routes(report));
     render(<UsagePage />);
+    showTab(en.tabSessions);
     await screen.findByText("Claude one");
     const dot = (title: string) =>
       (
@@ -440,6 +452,7 @@ describe("UsagePage", () => {
     ];
     routeFetch(routes(report));
     render(<UsagePage />);
+    showTab(en.tabModels);
     const opener = await screen.findByRole("button", {
       name: /Open GLM 5.3 Flash/,
     });
@@ -471,6 +484,7 @@ describe("UsagePage", () => {
     routeFetch(routes(base()));
     render(<UsagePage />);
     await screen.findByText(en.heroTokens);
+    showTab(en.tabModels);
     const opener = screen.getByRole("button", { name: /Open Opus 5.5/ });
     opener.focus();
     fireEvent.click(opener);
@@ -513,6 +527,7 @@ describe("UsagePage", () => {
     render(<UsagePage />);
     await screen.findByText(en.heroTokens);
     expect(screen.getAllByText(en.unknownModel).length).toBeGreaterThan(0);
+    showTab(en.tabModels);
     const open = screen.getByRole("button", { name: /Open Unknown model/ });
     fireEvent.click(open);
     expect(
@@ -536,6 +551,7 @@ describe("UsagePage", () => {
     render(<UsagePage />);
     await screen.findByText(en.heroTokens);
     fireEvent.click(screen.getByRole("radio", { name: en.measureCost }));
+    showTab(en.tabSessions);
     const row = screen
       .getByText("No cost")
       .closest(".up-rank-row") as HTMLElement;
@@ -561,6 +577,7 @@ describe("UsagePage", () => {
     routeFetch(routes(report));
     render(<UsagePage />);
     await screen.findByText(en.heroTokens);
+    showTab(en.tabSessions);
     const bars = (label: string) =>
       (
         screen.getByText(label).closest(".up-rank-row") as HTMLElement
@@ -621,6 +638,7 @@ describe("UsagePage", () => {
     routeFetch(routes(report));
     render(<UsagePage />);
     await screen.findByText(en.heroTokens);
+    showTab(en.tabModels);
     fireEvent.click(screen.getByRole("radio", { name: en.breakdownDay }));
     const region = screen.getByRole("region", { name: en.dayTable });
     expect(
@@ -628,6 +646,137 @@ describe("UsagePage", () => {
     ).toBeInTheDocument();
     expect(
       within(region).getByText("Sonnet 5.5 (OpenCode)"),
+    ).toBeInTheDocument();
+  });
+
+  it("opens on Overview: hero and totals, no breakdown", async () => {
+    routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+    expect(screen.getByRole("tab", { name: en.tabOverview })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("heading", { name: en.totals })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: en.breakdown })).toBeNull();
+    const panel = screen.getByRole("tabpanel");
+    expect(panel).toHaveAttribute(
+      "aria-labelledby",
+      screen.getByRole("tab", { name: en.tabOverview }).id,
+    );
+  });
+
+  it("shows the breakdown on Models and hides the totals", async () => {
+    routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+    showTab(en.tabModels);
+    const models = screen.getByRole("tab", { name: en.tabModels });
+    expect(models).toHaveAttribute("aria-selected", "true");
+    expect(models).toHaveAttribute("tabIndex", "0");
+    expect(screen.getByRole("tab", { name: en.tabOverview })).toHaveAttribute(
+      "tabIndex",
+      "-1",
+    );
+    expect(screen.getByRole("heading", { name: en.breakdown })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: en.totals })).toBeNull();
+    expect(screen.queryByText(en.heroTokens)).toBeNull();
+    expect(screen.getByRole("tabpanel")).toHaveAttribute(
+      "aria-labelledby",
+      models.id,
+    );
+  });
+
+  it("moves between tabs with the arrow keys, Home and End", async () => {
+    routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+    const tab = (name: string) => screen.getByRole("tab", { name });
+    const expectOn = (name: string) => {
+      expect(tab(name)).toHaveAttribute("aria-selected", "true");
+      expect(tab(name)).toHaveFocus();
+    };
+    tab(en.tabOverview).focus();
+    fireEvent.keyDown(tab(en.tabOverview), { key: "ArrowRight" });
+    expectOn(en.tabModels);
+    expect(screen.getByRole("heading", { name: en.breakdown })).toBeTruthy();
+    fireEvent.keyDown(tab(en.tabModels), { key: "End" });
+    expectOn(en.tabSessions);
+    fireEvent.keyDown(tab(en.tabSessions), { key: "Home" });
+    expectOn(en.tabOverview);
+    fireEvent.keyDown(tab(en.tabOverview), { key: "ArrowLeft" });
+    expectOn(en.tabSessions);
+    fireEvent.keyDown(tab(en.tabSessions), { key: "ArrowRight" });
+    expectOn(en.tabOverview);
+  });
+
+  it("restores the stored tab on remount", async () => {
+    routeFetch(routes(base()));
+    const { unmount } = render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+    showTab(en.tabSessions);
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem(STORAGE) ?? "{}")).toMatchObject({
+        tab: "sessions",
+      }),
+    );
+    unmount();
+    render(<UsagePage />);
+    await screen.findByRole("heading", { name: en.byProject });
+    expect(screen.getByRole("tab", { name: en.tabSessions })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("falls back to Overview for an unknown stored tab", async () => {
+    localStorage.setItem(
+      STORAGE,
+      JSON.stringify({ days: 7, measure: "cost", tab: "nope" }),
+    );
+    const calls = routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.heroCost);
+    expect(screen.getByRole("tab", { name: en.tabOverview })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(calls.find((c) => c.url.includes("/api/usage"))?.url).toContain(
+      "days=7",
+    );
+  });
+
+  it("switches tabs without asking for the report again", async () => {
+    const calls = routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+    expect(usageCalls(calls)).toBe(1);
+    showTab(en.tabModels);
+    showTab(en.tabSessions);
+    showTab(en.tabOverview);
+    await screen.findByText(en.heroTokens);
+    expect(usageCalls(calls)).toBe(1);
+  });
+
+  it("keeps the tabs and controls while loading and on error", async () => {
+    const later = deferred({ code: "internal" });
+    routeFetch({
+      "GET /api/agents": json(200, catalog),
+      "GET /api/usage": new Response(later.response.body, { status: 500 }),
+    });
+    render(<UsagePage />);
+    const panel = screen.getByRole("tabpanel");
+    expect(within(panel).getByText(en.loading)).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: en.tabs })).toBeInTheDocument();
+    expect(
+      screen.getByRole("radiogroup", { name: en.range }),
+    ).toBeInTheDocument();
+    later.release();
+    const alert = await screen.findByRole("alert");
+    expect(screen.getByRole("tabpanel").contains(alert)).toBe(true);
+    expect(screen.getByRole("tablist", { name: en.tabs })).toBeInTheDocument();
+    expect(
+      screen.getByRole("radiogroup", { name: en.measure }),
     ).toBeInTheDocument();
   });
 });
