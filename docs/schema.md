@@ -2,7 +2,7 @@
 
 # Database schema
 
-37 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+38 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -80,6 +80,35 @@ Indexes:
 Checks:
 
 - `CHECK (verdict IN ('allow', 'unlisted', 'deny'))`
+
+## egress_rules
+
+Go types:
+
+- `egress.RuleRow` (internal/egress): RuleRow is one host rule of the sandbox: allow or deny, for the whole sandbox. ProjectID is the project that asked first (empty: added by hand, or asked from outside a session); its delete takes the rule with it.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER | no |  | 1 |
+| `pattern` | TEXT | no |  |  |
+| `port` | INTEGER | yes |  |  |
+| `verdict` | TEXT | no |  |  |
+| `project_id` | TEXT | yes |  |  |
+| `session_id` | TEXT | yes |  |  |
+| `created_at` | TEXT | no |  |  |
+
+Foreign keys:
+
+- `project_id` → `projects` (`id`), on delete CASCADE
+
+Indexes:
+
+- `egress_rules_key` (`pattern`, `coalesce(port, 0)`) unique
+
+Checks:
+
+- `CHECK (port BETWEEN 1 AND 65535)`
+- `CHECK (verdict IN ('allow', 'deny'))`
 
 ## log_records
 
@@ -549,6 +578,7 @@ Go types:
 | `notify_turn_done` | INTEGER | no | `1` |  |
 | `notify_turn_failed` | INTEGER | no | `1` |  |
 | `notify_system` | INTEGER | no | `1` |  |
+| `egress_mode` | TEXT | no | `'off'` |  |
 
 Checks:
 
@@ -563,6 +593,7 @@ Checks:
 - `CHECK (notify_turn_done IN (0, 1))`
 - `CHECK (notify_turn_failed IN (0, 1))`
 - `CHECK (notify_system IN (0, 1))`
+- `CHECK (egress_mode IN ('off', 'ask', 'strict'))`
 
 ## project_cleanups
 
@@ -1117,6 +1148,15 @@ erDiagram
         TEXT first_seen
         TEXT last_seen
     }
+    egress_rules {
+        INTEGER id PK
+        TEXT pattern
+        INTEGER port
+        TEXT verdict
+        TEXT project_id FK
+        TEXT session_id
+        TEXT created_at
+    }
     log_records {
         INTEGER id PK
         TEXT at
@@ -1365,6 +1405,7 @@ erDiagram
         INTEGER notify_turn_done
         INTEGER notify_turn_failed
         INTEGER notify_system
+        TEXT egress_mode
     }
     project_cleanups {
         TEXT project_dir PK
@@ -1595,6 +1636,7 @@ erDiagram
         INTEGER process_limit
     }
     egress_log }o--o| projects : "project_id"
+    egress_rules }o--o| projects : "project_id"
     project_ideas }o--|| projects : "project_id"
     project_repos }o--|| projects : "project_id"
     schedule_projects }o--|| projects : "project_id"

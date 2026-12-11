@@ -244,8 +244,8 @@ type EgressStatus struct {
 	// DNS, Interceptor: flowd's resolver and redirect listener run.
 	DNS         bool `json:"dns"`
 	Interceptor bool `json:"interceptor"`
-	// Direct is what a direct connection from the sandbox to DirectTarget did: refused (the host's lock holds) or
-	// reached (it does not).
+	// Direct is what a direct connection from the sandbox to DirectTarget did: refused (a reject or reset came back:
+	// the host's lock holds), reached (it does not), or unknown (no answer in time; an older flowd says refused).
 	Direct       string `json:"direct"`
 	DirectTarget string `json:"directTarget"`
 	// Names is how many names hold a fake address.
@@ -256,6 +256,7 @@ type EgressStatus struct {
 const (
 	DirectRefused = "refused"
 	DirectReached = "reached"
+	DirectUnknown = "unknown"
 )
 
 // Preview is the scheme, domain and port of every preview address, scheme://preview-<short>-<port>.<domain>[:Port].

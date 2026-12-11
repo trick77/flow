@@ -16,3 +16,22 @@ type LogRow struct {
 	FirstSeen time.Time
 	LastSeen  time.Time
 }
+
+// RuleRow is one host rule of the sandbox: allow or deny, for the whole sandbox. ProjectID is the project that asked
+// first (empty: added by hand, or asked from outside a session); its delete takes the rule with it.
+//
+// Table: egress_rules
+type RuleRow struct {
+	ID        int64
+	Pattern   string
+	Port      int // 0: 443 and 80
+	Verdict   Verdict
+	ProjectID string
+	SessionID string
+	CreatedAt time.Time
+}
+
+// Rule is the row as the decision takes it.
+func (r RuleRow) Rule() Rule {
+	return Rule{Pattern: r.Pattern, Port: r.Port, Allow: r.Verdict == Allow}
+}

@@ -1,0 +1,122 @@
+package egress
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/trick77/flow/internal/store"
+)
+
+// ErrNotFound is returned for no such rule or question.
+var ErrNotFound = errors.New("egress: not found")
+
+// ErrNoProject is returned when a rule names a project Flow does not know.
+var ErrNoProject = errors.New("egress: no such project")
+
+// RuleStore keeps the sandbox's rules and mode.
+type RuleStore interface {
+	Rules(ctx context.Context) ([]RuleRow, error)
+	// PutRule stores r, replacing the verdict of a rule with the same pattern and port; the replaced rule keeps its
+	// first asker. ErrNoProject for a project that is not there.
+	PutRule(ctx context.Context, r RuleRow) (RuleRow, error)
+	// DeleteRule removes the rule; ErrNotFound when there is none.
+	DeleteRule(ctx context.Context, id int64) error
+	Mode(ctx context.Context) (Mode, error)
+	SetMode(ctx context.Context, m Mode) error
+	// LogSince reads the target log from day (YYYY-MM-DD) on.
+	LogSince(ctx context.Context, day string) ([]LogRow, error)
+}
+
+var _ RuleStore = SQL{}
+
+const ruleColumns = `id, pattern, coalesce(port, 0), verdict, coalesce(project_id, ''), coalesce(session_id, ''),
+	created_at`
+
+func scanRule(sc interface{ Scan(...any) error }) (RuleRow, error) {
+	var r RuleRow
+	var verdict, created string
+	err := sc.Scan(&r.ID, &r.Pattern, &r.Port, &verdict, &r.ProjectID, &r.SessionID, &created)
+	r.Verdict, r.CreatedAt = Verdict(verdict), store.Parse(created)
+	return r, err
+}
+
+// Rules implements RuleStore, newest first.
+func (s SQL) Rules(ctx context.Context) ([]RuleRow, error) {
+	q, err := s.DB.QueryContext(ctx, `SELECT `+ruleColumns+` FROM egress_rules ORDER BY created_at DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = q.Close() }()
+	var out []RuleRow
+	for q.Next() {
+		r, err := scanRule(q)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, q.Err()
+}
+
+// PutRule implements RuleStore. The project's existence is checked in the statement's transaction: a project
+// deleted meanwhile fails it instead of the foreign key.
+func (s SQL) PutRule(ctx context.Context, r RuleRow) (RuleRow, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return RuleRow{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if r.ProjectID != "" {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM projects WHERE id = ?`, r.ProjectID).Scan(&n); err != nil {
+			return RuleRow{}, err
+		}
+		if n == 0 {
+			return RuleRow{}, fmt.Errorf("%w: %s", ErrNoProject, r.ProjectID)
+		}
+	}
+	out, err := scanRule(tx.QueryRowContext(ctx, `INSERT INTO egress_rules (pattern, port, verdict, project_id,
+		session_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (pattern, coalesce(port, 0)) DO UPDATE SET verdict = excluded.verdict,
+		project_id = coalesce(egress_rules.project_id, excluded.project_id),
+		session_id = coalesce(egress_rules.session_id, excluded.session_id)
+		RETURNING `+ruleColumns, r.Pattern, sql.NullInt64{Int64: int64(r.Port), Valid: r.Port != 0}, string(r.Verdict),
+		sql.NullString{String: r.ProjectID, Valid: r.ProjectID != ""},
+		sql.NullString{String: r.SessionID, Valid: r.SessionID != ""}, store.Format(r.CreatedAt)))
+	if err != nil {
+		return RuleRow{}, err
+	}
+	return out, tx.Commit()
+}
+
+// DeleteRule implements RuleStore.
+func (s SQL) DeleteRule(ctx context.Context, id int64) error {
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM egress_rules WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: rule %d", ErrNotFound, id)
+	}
+	return nil
+}
+
+// Mode implements RuleStore.
+func (s SQL) Mode(ctx context.Context) (Mode, error) {
+	var m string
+	err := s.DB.QueryRowContext(ctx, `SELECT egress_mode FROM owner_profile`).Scan(&m)
+	return Mode(m), err
+}
+
+// SetMode implements RuleStore.
+func (s SQL) SetMode(ctx context.Context, m Mode) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE owner_profile SET egress_mode = ?`, string(m))
+	return err
+}
+
+// LogSince implements RuleStore, newest first.
+func (s SQL) LogSince(ctx context.Context, day string) ([]LogRow, error) {
+	return s.rows(ctx, day)
+}

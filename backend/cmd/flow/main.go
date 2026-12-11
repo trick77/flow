@@ -172,8 +172,13 @@ func serve(logs *logstore.Store) (err error) {
 				err = fatalLogged{err}
 			}
 		}()
+		eg, err := newEgress(base, cfg, db, func(e apitypes.AppEvent) { hub.Publish(e) })
+		if err != nil {
+			return err
+		}
+		opts.Areas.Egress = eg.api()
 		var p *preview.Service
-		svc, manager, notes, sched, err := wire(base, cfg, db, hub, &opts.Areas,
+		svc, manager, notes, sched, err := wire(base, cfg, db, hub, eg, &opts.Areas,
 			func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
 				var err error
 				p, err = wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts)
@@ -207,7 +212,7 @@ func serve(logs *logstore.Store) (err error) {
 			(&system.Sampler{Sandbox: manager, States: manager.Runtime, Store: system.SQL{DB: db},
 				Log: areaLog("system")}).Run(base)
 		}()
-		egressDone := runEgress(base, cfg, db, manager)
+		egressDone := eg.run(base, cfg, manager)
 		// Runs before db.Close (defers run last first): background title calls, the idle rule, the recap pass, the
 		// schedules' worker, the janitor, the preview log push, the resource sampler and the database copy end with base
 		// and are waited for, so none touches the database after it closed. A recap call cut off by base stores nothing
@@ -256,47 +261,92 @@ func serve(logs *logstore.Store) (err error) {
 	return httpx.Serve(context.Background(), srv, shutdownTimeout)
 }
 
-// runEgress starts the sandbox's egress proxy and its target log whenever BACKEND_EGRESS_LISTEN is set, the switch
-// on or off: hosts started while it was on keep the proxy in their environment. The channel closes once both ended
-// with ctx (the log's last write done), at once without a listen address. With the switch on, flowd's side is checked
-// every egressCheckEvery while the sandbox is warm (and at each bring-up: the manager's Warmed).
-func runEgress(ctx context.Context, cfg config.Config, db *sql.DB, manager *sandboxes.Manager) <-chan struct{} {
-	done := make(chan struct{})
-	if !cfg.Egress.Listen.IsValid() {
-		close(done)
-		return done
-	}
+// egressParts is the sandbox's way out as Flow holds it: rules, mode and open questions, the target log, the proxy
+// (nil without BACKEND_EGRESS_LISTEN) and the lock's state.
+type egressParts struct {
+	svc   *egress.Service
+	rec   *egress.Recorder
+	proxy *egress.Proxy
+	watch *egress.Watch
+}
+
+// newEgress loads the rules and the mode and builds the proxy whenever BACKEND_EGRESS_LISTEN is set, the switch on or
+// off: hosts started while it was on keep the proxy in their environment.
+func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(apitypes.AppEvent)) (*egressParts,
+	error) {
 	log := areaLog("egress")
-	rec := &egress.Recorder{Store: egress.SQL{DB: db}, Log: log}
-	sessionStore := sessions.SQL{DB: db}
-	deny := append([]netip.Prefix{cfg.SandboxNetwork.Subnet}, cfg.Egress.Deny...)
-	p := &egress.Proxy{Sandbox: cfg.SandboxAddress, Targets: egress.Targets{Resolver: net.DefaultResolver, Deny: deny},
-		Recorder: rec, Log: log,
-		Project: func(ctx context.Context, id string) (string, bool) {
-			s, err := sessionStore.Get(ctx, id)
-			return s.ProjectID, err == nil
-		}}
+	sessionStore, projectStore := sessions.SQL{DB: db}, projects.SQL{DB: db}
+	eg := &egressParts{
+		svc: &egress.Service{Store: egress.SQL{DB: db}, Publish: publish, Log: log,
+			Names: func(ctx context.Context, projectID, sessionID string) (string, string) {
+				var project, session string
+				if p, err := projectStore.Get(ctx, projectID); err == nil {
+					project = p.Name
+				}
+				if s, err := sessionStore.Get(ctx, sessionID); err == nil {
+					session = s.Title
+				}
+				return project, session
+			}},
+		rec:   &egress.Recorder{Store: egress.SQL{DB: db}, Log: log},
+		watch: &egress.Watch{On: cfg.Egress.On, Log: log},
+	}
+	if err := eg.svc.Load(ctx); err != nil {
+		return nil, err
+	}
+	if cfg.Egress.Listen.IsValid() {
+		deny := append([]netip.Prefix{cfg.SandboxNetwork.Subnet}, cfg.Egress.Deny...)
+		eg.proxy = &egress.Proxy{Sandbox: cfg.SandboxAddress,
+			Targets:  egress.Targets{Resolver: net.DefaultResolver, Deny: deny},
+			Recorder: eg.rec, Policy: eg.svc.Policy, Asker: eg.svc, Log: log,
+			Project: func(ctx context.Context, id string) (string, bool) {
+				s, err := sessionStore.Get(ctx, id)
+				return s.ProjectID, err == nil
+			}}
+		eg.watch.Listening = eg.proxy.Status
+	}
+	return eg, nil
+}
+
+func (eg *egressParts) api() *egress.API {
+	return &egress.API{Service: eg.svc, Watch: eg.watch, Pending: eg.rec.Pending}
+}
+
+// attach hands the questions and the lock's alarms to the notes, follows a project's delete (its rules went with
+// it) and the sandbox's state.
+func (eg *egressParts) attach(ctx context.Context, notes *notify.Service, manager *sandboxes.Manager) {
+	eg.svc.Asked = func(a egress.Ask) {
+		notes.Notify(notify.EgressAskNote(a.Host, a.Port, a.ProjectName, a.SessionTitle))
+	}
+	eg.watch.Alarm = func(state apitypes.EgressState, _ string) {
+		notes.Notify(notify.EgressAlarmNote(state == apitypes.EgressStateNotLocked))
+	}
+	eg.watch.Running = func() bool {
+		sb, err := manager.Lookup(ctx)
+		return err == nil && sb.State == apitypes.SandboxStateWarm
+	}
+}
+
+// run starts the proxy and the target log (with a listen address) and, with the switch on, flowd's check every
+// egressCheckEvery while the sandbox is warm (and at each bring-up: the manager's Warmed). The channel closes once
+// all ended with ctx (the log's last write done).
+func (eg *egressParts) run(ctx context.Context, cfg config.Config, manager *sandboxes.Manager) <-chan struct{} {
+	done := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Go(func() { rec.Run(ctx) })
-	wg.Go(func() { p.Run(ctx, cfg.Egress.Listen.String()) })
+	if eg.proxy != nil {
+		wg.Go(func() { eg.rec.Run(ctx) })
+		wg.Go(func() { eg.proxy.Run(ctx, cfg.Egress.Listen.String()) })
+	}
 	if cfg.Egress.On {
 		wg.Go(func() {
-			t := time.NewTicker(egressCheckEvery)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-				}
-				if api, err := manager.Warm(ctx); err == nil {
-					checkEgress(ctx, api)
-				}
-			}
+			eg.watch.Run(ctx, egressCheckEvery, func(ctx context.Context) (egress.StatusAPI, error) {
+				return manager.Warm(ctx)
+			})
 		})
 	}
 	go func() {
 		wg.Wait()
+		eg.svc.Close()
 		close(done)
 	}()
 	return done
@@ -304,28 +354,6 @@ func runEgress(ctx context.Context, cfg config.Config, db *sql.DB, manager *sand
 
 // egressCheckEvery is the interval of flowd's egress status check while the switch is on.
 const egressCheckEvery = 10 * time.Minute
-
-// checkEgress asks flowd how the sandbox's way out stands and logs it (the settings page shows it later): not
-// engaged or a part not running is an error; the sandbox reaching DirectTarget past the proxy means the host's lock
-// is not in place.
-func checkEgress(ctx context.Context, api flowdproto.API) {
-	log := areaLog("egress")
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	st, err := api.EgressStatus(ctx)
-	switch {
-	case err != nil:
-		log.Warn("egress status unknown", "err", err)
-	case !st.Engaged || !st.DNS || !st.Interceptor:
-		log.Error("egress not engaged in the sandbox", "wanted", st.Wanted, "dns", st.DNS,
-			"interceptor", st.Interceptor, "err", st.Error)
-	case st.Direct == flowdproto.DirectReached:
-		log.Info("egress engaged, not locked: the sandbox reaches "+st.DirectTarget+" past Flow's proxy",
-			"proxy", st.Proxy, "names", st.Names)
-	default:
-		log.Info("egress engaged and locked", "proxy", st.Proxy, "names", st.Names)
-	}
-}
 
 // logHelperOff says at start that no helper model is configured; logged with or without Incus.
 func logHelperOff(log *slog.Logger) {
@@ -437,7 +465,7 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 // wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials,
 // notifications. previews builds the preview service (nil while previews are off) once the sessions and the sandbox
 // manager exist, before any of their hooks is set or can run.
-func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent],
+func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent], eg *egressParts,
 	areas *httpapi.Areas, previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
 ) (*sessions.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, error) {
 	key, err := sealKey(cfg)
@@ -485,6 +513,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return nil, nil, nil, nil, err
 	}
 	notes := notifyService(cfg, db, areaLog("notifications"))
+	eg.attach(ctx, notes, manager)
 	publish := func(e apitypes.AppEvent) { hub.Publish(e) }
 	sched, schedulesAPI := scheduleService(ctx, cfg, db, svc, projectStore, notes, publish)
 	// A schedule's session that ends is told by its schedule, with what the agent reported, not as a turn that is done.
@@ -540,13 +569,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		}
 		if cfg.Egress.On {
 			// flowd engages after the push, once its probe through the proxy got through: ask a little later.
-			go func() {
-				select {
-				case <-ctx.Done():
-				case <-time.After(20 * time.Second):
-					checkEgress(ctx, api)
-				}
-			}()
+			go eg.watch.CheckLater(ctx, api, 20*time.Second)
 		}
 		svc.Sweep(context.WithoutCancel(ctx), api)
 		svc.CloseLostTurns(context.WithoutCancel(ctx), api)
@@ -589,6 +612,12 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 			// The pushed set carries the project list: the warm sandbox gets a change of it at once.
 			if e.Kind == apitypes.AppEventKindProjectUpdated || e.Kind == apitypes.AppEventKindProjectRemoved {
 				go manager.PushProjects(context.WithoutCancel(ctx))
+			}
+			// The delete took the rules the project asked first: the proxy decides without them from now on.
+			if e.Kind == apitypes.AppEventKindProjectRemoved {
+				if err := eg.svc.Reload(context.WithoutCancel(ctx)); err != nil {
+					slog.Error("egress rules not read after a project's delete", "err", err)
+				}
 			}
 		}}
 	areas.Projects = projectsAPI

@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -20,6 +21,10 @@ import (
 // never decided or logged (.invalid never resolves anywhere).
 const ProbeHost = "probe.flow.invalid"
 
+// InterceptHeader marks a CONNECT of flowd's interceptor: its client waits in a TLS handshake, which some give up on
+// after 10 s, so a question holds it shorter. Only a shorter wait: a client sending it gains nothing.
+const InterceptHeader = "Flow-Intercepted"
+
 // Proxy is the sandbox's way out: an explicit HTTP proxy (CONNECT and plain http) that takes connections only from
 // the sandbox's address, decides each target (Decide), checks where it resolves (Targets), dials exactly the checked
 // address and records the outcome. A client names its session in Proxy-Authorization's user, s-<session id> with an
@@ -34,6 +39,14 @@ type Proxy struct {
 	Project func(ctx context.Context, sessionID string) (projectID string, ok bool)
 	// Recorder gets every decision; nil records none.
 	Recorder interface{ Record(Entry) }
+	// Asker holds a connection the mode asks the owner about until the answer or wait ran out (Service.Hold); nil
+	// refuses it at once.
+	Asker interface {
+		Hold(ctx context.Context, host string, port int, o Origin, wait time.Duration) Verdict
+	}
+	// Hold and HoldIntercepted are how long a connection waits for the owner's answer, one a client sent here and one
+	// flowd intercepted (InterceptHeader); 0: HoldExplicit, HoldIntercepted.
+	Hold, HoldIntercepted time.Duration
 	// Dial connects to a checked address (tests); nil: a net.Dialer with a 10 s timeout.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	Log  *slog.Logger
@@ -164,7 +177,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin := p.origin(r)
-	addrs, err := p.check(r.Context(), host, n, origin)
+	intercepted := r.Header.Get(InterceptHeader) != "" && origin.SessionID == ""
+	r.Header.Del(InterceptHeader)
+	addrs, err := p.check(r.Context(), host, n, origin, intercepted)
 	if err != nil {
 		p.Log.Info("egress refused", "host", host, "port", n, "project", origin.ProjectID, "reason", err.Error())
 		refuse(w, err)
@@ -177,13 +192,27 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.forward(w, r, addrs, port)
 }
 
-// check decides host:port and resolves it, recording the outcome; a refusal is the error, its text the 403's.
-func (p *Proxy) check(ctx context.Context, host string, port int, o Origin) ([]netip.Addr, error) {
+// check decides host:port and resolves it, recording the outcome; a refusal is the error, its text the 403's. A host
+// the mode asks about waits for the owner's answer (shorter for an intercepted connection).
+func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, intercepted bool) ([]netip.Addr, error) {
 	var policy Policy
 	if p.Policy != nil {
 		policy = p.Policy()
 	}
 	v := Decide(host, port, o, policy)
+	if v == AskOwner {
+		v = Deny
+		if p.Asker != nil {
+			wait := cmp.Or(p.Hold, HoldExplicit)
+			if intercepted {
+				wait = cmp.Or(p.HoldIntercepted, HoldIntercepted)
+			}
+			v = p.Asker.Hold(ctx, host, port, o, wait)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // the client went away: nothing to answer, nothing to log
+		}
+	}
 	var addrs []netip.Addr
 	var err error
 	if !v.Allowed() {

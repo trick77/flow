@@ -26,6 +26,7 @@
     { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
     { "name": "ideas", "description": "Thoughts the owner keeps for a project, never sent to an agent." },
     { "name": "notifications", "description": "Push notifications to the owner's browsers." },
+    { "name": "egress", "description": "The sandbox's way out through Flow: mode, host rules, the target log and open questions." },
     { "name": "meta", "description": "The running build." }
   ],
   "paths": {
@@ -777,6 +778,65 @@
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Presence" } } } },
         "responses": { "204": { "description": "Noted." }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
+    },
+    "/api/egress": {
+      "get": {
+        "tags": ["egress"], "operationId": "getEgress", "x-flow-area": "egress", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "The sandbox's way out", "description": "Whether the sandbox reaches the internet through Flow (BACKEND_EGRESS_PROXY), the mode for hosts no rule names, the lock's state as last checked, today's counts (UTC day; the log is written every 30 s, so they trail by that much), the number of rules and the built-in list.",
+        "responses": { "200": { "description": "The overview.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressOverview" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/egress/mode": {
+      "put": {
+        "tags": ["egress"], "operationId": "setEgressMode", "x-flow-area": "egress",
+        "summary": "Set the mode", "description": "What happens to a host no rule names, for the whole sandbox. Questions still open are settled by the new mode where it decides them (off allows, strict refuses). invalid_request (field mode) for another value.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressModeUpdate" } } } },
+        "responses": { "200": { "description": "The overview.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressOverview" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/egress/rules": {
+      "get": {
+        "tags": ["egress"], "operationId": "listEgressRules", "x-flow-area": "egress", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "The sandbox's rules", "description": "Every rule, allowing and denying, newest first. They hold for the whole sandbox; projectId names the project that asked first.",
+        "responses": { "200": { "description": "The rules.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/EgressRule" } } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "post": {
+        "tags": ["egress"], "operationId": "createEgressRule", "x-flow-area": "egress",
+        "summary": "Add a rule", "description": "Allows or blocks a host (or *.domain, every name below it) for the whole sandbox. A rule for the same pattern and port is replaced (it keeps its first asker). Questions it decides are settled. invalid_request (field pattern) for a pattern that is not a host name or *.domain, (field port) for a port outside 1-65535, (field projectId) for a project Flow does not know.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressRuleCreate" } } } },
+        "responses": { "201": { "description": "The rule.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressRule" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/egress/rules/{ruleId}": {
+      "parameters": [{ "$ref": "#/components/parameters/RuleID" }],
+      "delete": {
+        "tags": ["egress"], "operationId": "deleteEgressRule", "x-flow-area": "egress",
+        "summary": "Remove a rule", "description": "Removes it for the whole sandbox: the host's next connection is decided by the mode again (asked, in mode ask).",
+        "responses": { "204": { "description": "Removed." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/egress/log": {
+      "get": {
+        "tags": ["egress"], "operationId": "listEgressLog", "x-flow-area": "egress", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Recent targets", "description": "The hosts the sandbox reached or tried in the last 7 days (UTC), one entry per host and port, the most recent first, at most 500; hosts asked about right now come first.",
+        "responses": { "200": { "description": "The entries.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/EgressLogEntry" } } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/egress/asks": {
+      "get": {
+        "tags": ["egress"], "operationId": "listEgressAsks", "x-flow-area": "egress",
+        "summary": "Open questions", "description": "The hosts waiting for the owner's answer, oldest first. A question stays open 10 minutes; the connection that asked waits about 25 s (8 s for one the sandbox intercepted) and is refused after that, the answer counts for the next try.",
+        "responses": { "200": { "description": "The questions.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/EgressAsk" } } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/egress/asks/{askId}": {
+      "parameters": [{ "$ref": "#/components/parameters/AskID" }],
+      "post": {
+        "tags": ["egress"], "operationId": "answerEgressAsk", "x-flow-area": "egress",
+        "summary": "Answer a question", "description": "always: a rule allows the host for the whole sandbox, the asking project noted as the first asker. hour: allowed for one hour, kept in memory only (nothing saved, a restart forgets it). block: a rule refuses it. Connections waiting on it go ahead or are refused at once. not_found for a question no longer open, invalid_request (field answer) for another value.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressAnswer" } } } },
+        "responses": { "204": { "description": "Answered." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
     }
   },
   "components": {
@@ -797,7 +857,9 @@
       "KeyID": { "name": "keyId", "in": "path", "required": true, "description": "API key id.", "schema": { "type": "string" } },
       "TokenID": { "name": "tokenId", "in": "path", "required": true, "description": "API token id.", "schema": { "type": "string" } },
       "IdeaID": { "name": "ideaId", "in": "path", "required": true, "description": "Idea id.", "schema": { "type": "string" } },
-      "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox; 0 is the files of the session's directory.", "schema": { "type": "integer" } }
+      "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox; 0 is the files of the session's directory.", "schema": { "type": "integer" } },
+      "RuleID": { "name": "ruleId", "in": "path", "required": true, "description": "Egress rule id.", "schema": { "type": "string" } },
+      "AskID": { "name": "askId", "in": "path", "required": true, "description": "Egress question id.", "schema": { "type": "string" } }
     },
     "responses": {
       "Error": { "description": "An error code.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
@@ -1069,6 +1131,96 @@
           "active": { "type": "boolean", "description": "The tab is in front; false forgets it at once." }
         }
       },
+      "EgressMode": { "type": "string", "description": "What happens to a host no rule names: off allows and logs it, ask holds the connection and asks the owner, strict refuses it.", "enum": ["off", "ask", "strict"] },
+      "EgressState": { "type": "string", "description": "The lock as last checked. off: the sandbox reaches the internet directly (BACKEND_EGRESS_PROXY off). locked: everything goes through Flow, the host's firewall refuses the rest. not_locked: through Flow, but the sandbox also reaches the internet past it (host-setup.sh's lock missing). proxy_down: Flow's proxy or flowd's DNS and interception do not run (reason). unknown: the sandbox is stopped, or the check did not tell.", "enum": ["off", "locked", "not_locked", "proxy_down", "unknown"] },
+      "EgressCounts": {
+        "type": "object", "required": ["connections", "blocked", "waiting"],
+        "properties": {
+          "connections": { "type": "integer", "format": "int64" },
+          "blocked": { "type": "integer", "format": "int64", "description": "Connections refused." },
+          "waiting": { "type": "integer", "description": "Questions open now." }
+        }
+      },
+      "EgressBuiltin": {
+        "type": "object", "required": ["pattern", "why"],
+        "properties": {
+          "pattern": { "type": "string" },
+          "why": { "type": "string", "description": "Who needs it, a few words." }
+        }
+      },
+      "EgressOverview": {
+        "type": "object", "required": ["enabled", "mode", "state", "today", "allowed", "blocked", "builtin"],
+        "properties": {
+          "enabled": { "type": "boolean", "description": "BACKEND_EGRESS_PROXY: the sandbox goes through Flow." },
+          "mode": { "$ref": "#/components/schemas/EgressMode" },
+          "state": { "$ref": "#/components/schemas/EgressState" },
+          "reason": { "type": "string", "description": "For proxy_down and unknown: what was found, as logged." },
+          "checkedAt": { "type": "string", "format": "date-time", "description": "When flowd's side was last checked." },
+          "today": { "$ref": "#/components/schemas/EgressCounts" },
+          "allowed": { "type": "integer", "description": "Allowing rules." },
+          "blocked": { "type": "integer", "description": "Denying rules." },
+          "builtin": { "type": "array", "items": { "$ref": "#/components/schemas/EgressBuiltin" } }
+        }
+      },
+      "EgressModeUpdate": {
+        "type": "object", "required": ["mode"],
+        "properties": { "mode": { "$ref": "#/components/schemas/EgressMode" } }
+      },
+      "EgressVerdict": { "type": "string", "enum": ["allow", "deny"] },
+      "EgressRule": {
+        "type": "object", "required": ["id", "pattern", "verdict", "createdAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "pattern": { "type": "string", "description": "A host, or *.domain for every name below domain." },
+          "port": { "type": "integer", "description": "Absent: 443 and 80." },
+          "verdict": { "$ref": "#/components/schemas/EgressVerdict" },
+          "projectId": { "type": "string", "description": "The project that asked first; absent: added by hand or asked from outside a session." },
+          "sessionId": { "type": "string", "description": "The session that asked." },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "lastUsed": { "type": "string", "format": "date-time", "description": "The last connection it decided, from the target log (7 days)." }
+        }
+      },
+      "EgressRuleCreate": {
+        "type": "object", "required": ["pattern", "verdict"],
+        "properties": {
+          "pattern": { "type": "string" },
+          "port": { "type": "integer" },
+          "verdict": { "$ref": "#/components/schemas/EgressVerdict" },
+          "projectId": { "type": "string", "description": "Noted as the first asker (from the Recent list); absent: by hand." }
+        }
+      },
+      "EgressResult": { "type": "string", "description": "builtin, allowed (a rule or an hour's allowance), unlisted (no rule, mode off let it through), blocked (a rule refuses it), refused (refused without a rule: unanswered, strict, or an address the sandbox may not reach), waiting (a question is open).", "enum": ["builtin", "allowed", "unlisted", "blocked", "refused", "waiting"] },
+      "EgressLogEntry": {
+        "type": "object", "required": ["host", "port", "result", "projectIds", "count", "lastSeen"],
+        "properties": {
+          "host": { "type": "string" },
+          "port": { "type": "integer" },
+          "result": { "$ref": "#/components/schemas/EgressResult" },
+          "projectIds": { "type": "array", "items": { "type": "string" }, "description": "Projects it was seen from, empty: origin unknown." },
+          "count": { "type": "integer", "format": "int64", "description": "Connections in the 7 days." },
+          "lastSeen": { "type": "string", "format": "date-time" }
+        }
+      },
+      "EgressAsk": {
+        "type": "object", "required": ["id", "host", "port", "askedAt", "expiresAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "host": { "type": "string" },
+          "port": { "type": "integer" },
+          "projectId": { "type": "string", "description": "Absent: no session named itself (OpenCode, Docker, flowd)." },
+          "projectName": { "type": "string" },
+          "sessionId": { "type": "string" },
+          "sessionTitle": { "type": "string" },
+          "askedAt": { "type": "string", "format": "date-time" },
+          "expiresAt": { "type": "string", "format": "date-time", "description": "When the question closes unanswered." }
+        }
+      },
+      "EgressAnswerKind": { "type": "string", "enum": ["always", "hour", "block"] },
+      "EgressAnswer": {
+        "type": "object", "required": ["answer"],
+        "properties": { "answer": { "$ref": "#/components/schemas/EgressAnswerKind" } }
+      },
+      "EgressOutcome": { "type": "string", "description": "How a question closed: allowed (always, an hour, a rule or the mode), blocked, expired (10 minutes unanswered).", "enum": ["allowed", "blocked", "expired"] },
       "Connections": {
         "type": "object", "required": ["github", "claude", "apiKeys"],
         "properties": {
@@ -1591,7 +1743,7 @@
       },
       "AppEventKind": {
         "type": "string",
-        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed"]
+        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled"]
       },
       "AppEvent": {
         "type": "object", "description": "One frame of /api/events; the field named by kind is set.",
@@ -1606,7 +1758,10 @@
           "schedule": { "$ref": "#/components/schemas/Schedule" },
           "scheduleId": { "type": "string", "description": "Set for schedule.updated and schedule.removed." },
           "logId": { "type": "integer", "format": "int64", "description": "Set for log.recorded: the newest id of the records stored in one batch (page past the previous one with GET /api/logs?after=)." },
-          "level": { "$ref": "#/components/schemas/LogLevel", "description": "Set for log.recorded: the highest level of the records stored in one batch." }
+          "level": { "$ref": "#/components/schemas/LogLevel", "description": "Set for log.recorded: the highest level of the records stored in one batch." },
+          "egressAsk": { "$ref": "#/components/schemas/EgressAsk", "description": "Set for egress.asked: a new question." },
+          "egressAskId": { "type": "string", "description": "Set for egress.settled: the question that closed." },
+          "egressOutcome": { "$ref": "#/components/schemas/EgressOutcome", "description": "Set for egress.settled." }
         }
       },
       "LogLevel": { "type": "string", "enum": ["INFO", "WARN", "ERROR"] },

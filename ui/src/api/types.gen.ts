@@ -311,6 +311,132 @@ export interface Presence {
   active: boolean;
 }
 
+/**
+ * What happens to a host no rule names: off allows and logs it, ask holds the connection and asks the
+ * owner, strict refuses it.
+ */
+export type EgressMode = "off" | "ask" | "strict";
+export const EGRESS_MODE_VALUES: readonly EgressMode[] = ["off", "ask", "strict"];
+
+/**
+ * The lock as last checked. off: the sandbox reaches the internet directly (BACKEND_EGRESS_PROXY off).
+ * locked: everything goes through Flow, the host's firewall refuses the rest. not_locked: through
+ * Flow, but the sandbox also reaches the internet past it (host-setup.sh's lock missing). proxy_down:
+ * Flow's proxy or flowd's DNS and interception do not run (reason). unknown: the sandbox is stopped,
+ * or the check did not tell.
+ */
+export type EgressState = "off" | "locked" | "not_locked" | "proxy_down" | "unknown";
+export const EGRESS_STATE_VALUES: readonly EgressState[] = ["off", "locked", "not_locked", "proxy_down", "unknown"];
+
+export interface EgressCounts {
+  connections: number;
+  /** Connections refused. */
+  blocked: number;
+  /** Questions open now. */
+  waiting: number;
+}
+
+export interface EgressBuiltin {
+  pattern: string;
+  /** Who needs it, a few words. */
+  why: string;
+}
+
+export interface EgressOverview {
+  /** BACKEND_EGRESS_PROXY: the sandbox goes through Flow. */
+  enabled: boolean;
+  mode: EgressMode;
+  state: EgressState;
+  /** For proxy_down and unknown: what was found, as logged. */
+  reason?: string;
+  /** When flowd's side was last checked. */
+  checkedAt?: string;
+  today: EgressCounts;
+  /** Allowing rules. */
+  allowed: number;
+  /** Denying rules. */
+  blocked: number;
+  builtin: EgressBuiltin[];
+}
+
+export interface EgressModeUpdate {
+  mode: EgressMode;
+}
+
+export type EgressVerdict = "allow" | "deny";
+export const EGRESS_VERDICT_VALUES: readonly EgressVerdict[] = ["allow", "deny"];
+
+export interface EgressRule {
+  id: string;
+  /** A host, or *.domain for every name below domain. */
+  pattern: string;
+  /** Absent: 443 and 80. */
+  port?: number;
+  verdict: EgressVerdict;
+  /** The project that asked first; absent: added by hand or asked from outside a session. */
+  projectId?: string;
+  /** The session that asked. */
+  sessionId?: string;
+  createdAt: string;
+  /** The last connection it decided, from the target log (7 days). */
+  lastUsed?: string;
+}
+
+export interface EgressRuleCreate {
+  pattern: string;
+  port?: number;
+  verdict: EgressVerdict;
+  /** Noted as the first asker (from the Recent list); absent: by hand. */
+  projectId?: string;
+}
+
+/**
+ * builtin, allowed (a rule or an hour's allowance), unlisted (no rule, mode off let it through),
+ * blocked (a rule refuses it), refused (refused without a rule: unanswered, strict, or an address the
+ * sandbox may not reach), waiting (a question is open).
+ */
+export type EgressResult = "builtin" | "allowed" | "unlisted" | "blocked" | "refused" | "waiting";
+export const EGRESS_RESULT_VALUES: readonly EgressResult[] = ["builtin", "allowed", "unlisted", "blocked", "refused", "waiting"];
+
+export interface EgressLogEntry {
+  host: string;
+  port: number;
+  result: EgressResult;
+  /** Projects it was seen from, empty: origin unknown. */
+  projectIds: string[];
+  /** Connections in the 7 days. */
+  count: number;
+  lastSeen: string;
+}
+
+export interface EgressAsk {
+  id: string;
+  host: string;
+  port: number;
+  /** Absent: no session named itself (OpenCode, Docker, flowd). */
+  projectId?: string;
+  projectName?: string;
+  sessionId?: string;
+  sessionTitle?: string;
+  askedAt: string;
+  /** When the question closes unanswered. */
+  expiresAt: string;
+}
+
+export type EgressAnswerKind = "always" | "hour" | "block";
+export const EGRESS_ANSWER_KIND_VALUES: readonly EgressAnswerKind[] = ["always", "hour", "block"];
+
+export interface EgressAnswer {
+  answer: EgressAnswerKind;
+}
+
+/**
+ * How a question closed: allowed (always, an hour, a rule or the mode), blocked, expired (10 minutes
+ * unanswered).
+ */
+export type EgressOutcome = "allowed" | "blocked" | "expired";
+export const EGRESS_OUTCOME_VALUES: readonly EgressOutcome[] = ["allowed", "blocked", "expired"];
+
 export interface Connections {
   github: GitHubConnection;
   claude: ClaudeSignIn;
@@ -1091,8 +1217,8 @@ export interface SchedulePreview {
   nextRuns: string[];
 }
 
-export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed";
-export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed"];
+export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed" | "egress.asked" | "egress.settled";
+export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled"];
 
 /** One frame of /api/events; the field named by kind is set. */
 export interface AppEvent {
@@ -1112,6 +1238,12 @@ export interface AppEvent {
   logId?: number;
   /** Set for log.recorded: the highest level of the records stored in one batch. */
   level?: LogLevel;
+  /** Set for egress.asked: a new question. */
+  egressAsk?: EgressAsk;
+  /** Set for egress.settled: the question that closed. */
+  egressAskId?: string;
+  /** Set for egress.settled. */
+  egressOutcome?: EgressOutcome;
 }
 
 export type LogLevel = "INFO" | "WARN" | "ERROR";

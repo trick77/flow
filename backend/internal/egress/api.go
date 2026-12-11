@@ -1,0 +1,313 @@
+package egress
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/httpapi"
+)
+
+// RecentDays is how far back the Recent list and a rule's last use look.
+const RecentDays = 7
+
+// maxRecent bounds the Recent list.
+const maxRecent = 500
+
+// API implements httpapi.Egress.
+type API struct {
+	Service *Service
+	Watch   *Watch
+	// Pending is what the recorder holds but has not written yet (Recorder.Pending): today's counts and the Recent
+	// list include it. nil: none.
+	Pending func() []LogRow
+	// Now is the clock (tests); nil: time.Now.
+	Now func() time.Time
+}
+
+var _ httpapi.Egress = (*API)(nil)
+
+func (a *API) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+// fail maps the service's errors to the API's.
+func fail(w http.ResponseWriter, err error) {
+	var inv ErrInvalid
+	switch {
+	case errors.As(err, &inv):
+		err = apitypes.Invalid(inv.Field)
+	case errors.Is(err, ErrNoProject):
+		err = apitypes.Invalid("projectId")
+	case errors.Is(err, ErrNotFound):
+		err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+	}
+	httpapi.WriteError(w, err)
+}
+
+// GetEgress implements httpapi.Egress.
+func (a *API) GetEgress(w http.ResponseWriter, r *http.Request) {
+	o, err := a.overview(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, o)
+}
+
+func (a *API) overview(ctx context.Context) (apitypes.EgressOverview, error) {
+	o := apitypes.EgressOverview{Mode: apitypes.EgressMode(a.Service.Mode()), State: apitypes.EgressStateOff,
+		Builtin: make([]apitypes.EgressBuiltin, 0, len(Builtin))}
+	if a.Watch != nil {
+		o.Enabled = a.Watch.On
+		var at time.Time
+		o.State, o.Reason, at = a.Watch.Status()
+		if !at.IsZero() {
+			o.CheckedAt = &at
+		}
+	}
+	for _, r := range a.Service.RuleList() {
+		if r.Verdict == Allow {
+			o.Allowed++
+		} else {
+			o.Blocked++
+		}
+	}
+	for _, r := range Builtin {
+		o.Builtin = append(o.Builtin, apitypes.EgressBuiltin{Pattern: r.Pattern, Why: r.Why})
+	}
+	today := a.now().UTC().Format(time.DateOnly)
+	rows, err := a.log(ctx, today)
+	if err != nil {
+		return o, err
+	}
+	for _, row := range rows {
+		if row.Day != today {
+			continue
+		}
+		o.Today.Connections += row.Count
+		if row.Verdict == Deny {
+			o.Today.Blocked += row.Count
+		}
+	}
+	o.Today.Waiting = len(a.Service.Asks())
+	return o, nil
+}
+
+// log is the stored log from day on with what the recorder still holds.
+func (a *API) log(ctx context.Context, day string) ([]LogRow, error) {
+	rows, err := a.Service.Store.LogSince(ctx, day)
+	if err != nil {
+		return nil, err
+	}
+	if a.Pending != nil {
+		for _, row := range a.Pending() {
+			if row.Day >= day {
+				rows = append(rows, row)
+			}
+		}
+	}
+	return rows, nil
+}
+
+// SetEgressMode implements httpapi.Egress.
+func (a *API) SetEgressMode(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.EgressModeUpdate
+	if err := httpapi.Decode(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	if err := a.Service.SetMode(r.Context(), Mode(in.Mode)); err != nil {
+		fail(w, err)
+		return
+	}
+	a.GetEgress(w, r)
+}
+
+func ruleView(r RuleRow, used time.Time) apitypes.EgressRule {
+	v := apitypes.EgressRule{ID: strconv.FormatInt(r.ID, 10), Pattern: r.Pattern, Port: r.Port,
+		Verdict: apitypes.EgressVerdict(r.Verdict), ProjectID: r.ProjectID, SessionID: r.SessionID,
+		CreatedAt: r.CreatedAt}
+	if !used.IsZero() {
+		v.LastUsed = &used
+	}
+	return v
+}
+
+// ListEgressRules implements httpapi.Egress: a rule's last use is the newest log row it decides that way.
+func (a *API) ListEgressRules(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.log(r.Context(), a.since())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	rules := a.Service.RuleList()
+	out := make([]apitypes.EgressRule, 0, len(rules))
+	for _, rule := range rules {
+		var used time.Time
+		rr := rule.Rule()
+		for _, row := range rows {
+			if (row.Verdict == Deny) == (rule.Verdict == Deny) && rr.matches(row.Host, row.Port) &&
+				row.LastSeen.After(used) {
+				used = row.LastSeen
+			}
+		}
+		out = append(out, ruleView(rule, used))
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+func (a *API) since() string {
+	return a.now().UTC().AddDate(0, 0, -(RecentDays - 1)).Format(time.DateOnly)
+}
+
+// CreateEgressRule implements httpapi.Egress.
+func (a *API) CreateEgressRule(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.EgressRuleCreate
+	if err := httpapi.Decode(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	rule, err := a.Service.Put(r.Context(), RuleRow{Pattern: in.Pattern, Port: in.Port, Verdict: Verdict(in.Verdict),
+		ProjectID: in.ProjectID})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusCreated, ruleView(rule, time.Time{}))
+}
+
+// DeleteEgressRule implements httpapi.Egress.
+func (a *API) DeleteEgressRule(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("ruleId"), 10, 64)
+	if err != nil {
+		fail(w, ErrNotFound)
+		return
+	}
+	if err := a.Service.Remove(r.Context(), id); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ListEgressLog implements httpapi.Egress: per host and port over RecentDays, its result now (open question,
+// denying rule, built-in, allowing rule or allowance), else what the newest row says.
+func (a *API) ListEgressLog(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.log(r.Context(), a.since())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	type agg struct {
+		e        apitypes.EgressLogEntry
+		last     Verdict
+		projects map[string]bool
+	}
+	byKey := map[hostPort]*agg{}
+	for _, row := range rows {
+		k := hostPort{row.Host, row.Port}
+		g := byKey[k]
+		if g == nil {
+			g = &agg{e: apitypes.EgressLogEntry{Host: row.Host, Port: row.Port}, projects: map[string]bool{}}
+			byKey[k] = g
+		}
+		g.e.Count += row.Count
+		if !row.LastSeen.Before(g.e.LastSeen) {
+			g.e.LastSeen, g.last = row.LastSeen, row.Verdict
+		}
+		if row.ProjectID != "" {
+			g.projects[row.ProjectID] = true
+		}
+	}
+	waiting := map[hostPort]bool{}
+	for _, q := range a.Service.Asks() {
+		k := hostPort{q.Host, q.Port}
+		waiting[k] = true
+		if byKey[k] == nil {
+			byKey[k] = &agg{e: apitypes.EgressLogEntry{Host: q.Host, Port: q.Port, LastSeen: q.AskedAt},
+				projects: map[string]bool{q.ProjectID: q.ProjectID != ""}}
+		}
+	}
+	p := a.Service.Policy()
+	out := make([]apitypes.EgressLogEntry, 0, len(byKey))
+	for k, g := range byKey {
+		g.e.ProjectIds = []string{}
+		for id, ok := range g.projects {
+			if ok {
+				g.e.ProjectIds = append(g.e.ProjectIds, id)
+			}
+		}
+		slices.Sort(g.e.ProjectIds)
+		g.e.Result = result(k, g.last, waiting[k], p)
+		out = append(out, g.e)
+	}
+	slices.SortFunc(out, func(x, y apitypes.EgressLogEntry) int {
+		if wx, wy := x.Result == apitypes.EgressResultWaiting, y.Result == apitypes.EgressResultWaiting; wx != wy {
+			if wx {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(y.LastSeen.Compare(x.LastSeen), cmp.Compare(x.Host, y.Host), cmp.Compare(x.Port, y.Port))
+	})
+	if len(out) > maxRecent {
+		out = out[:maxRecent]
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// result is a host's result now: what the policy says when a rule, the built-in list or an allowance names it, else
+// the newest logged verdict (unlisted: mode off let it through, or a rule allowed it that is gone now).
+func result(k hostPort, last Verdict, waiting bool, p Policy) apitypes.EgressResult {
+	if waiting {
+		return apitypes.EgressResultWaiting
+	}
+	for _, r := range p.Rules {
+		if !r.Allow && r.matches(k.host, k.port) {
+			return apitypes.EgressResultBlocked
+		}
+	}
+	if Builtin.match(k.host, k.port) {
+		return apitypes.EgressResultBuiltin
+	}
+	if Rules(p.Rules).match(k.host, k.port) || Rules(p.Temporary).match(k.host, k.port) {
+		return apitypes.EgressResultAllowed
+	}
+	if last == Deny {
+		return apitypes.EgressResultRefused
+	}
+	return apitypes.EgressResultUnlisted
+}
+
+// ListEgressAsks implements httpapi.Egress.
+func (a *API) ListEgressAsks(w http.ResponseWriter, _ *http.Request) {
+	asks := a.Service.Asks()
+	out := make([]apitypes.EgressAsk, 0, len(asks))
+	for _, q := range asks {
+		out = append(out, *askView(q))
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// AnswerEgressAsk implements httpapi.Egress.
+func (a *API) AnswerEgressAsk(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.EgressAnswer
+	if err := httpapi.Decode(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	if err := a.Service.Answer(r.Context(), r.PathValue("askId"), Answer(in.Answer)); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

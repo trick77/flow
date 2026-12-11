@@ -231,6 +231,31 @@ func GitHubLostNote() Note {
 		URL: "/settings", Tag: "github"}
 }
 
+// EgressAskNote is the note for a host the sandbox wants to reach and no rule names: host:port, and who asked (the
+// session's title in its project; "The sandbox" when no session named itself). It opens the network page.
+func EgressAskNote(host string, port int, project, session string) Note {
+	who := "The sandbox"
+	if session != "" {
+		who = in(shorten(session, titleRunes), project)
+	} else if project != "" {
+		who = project
+	}
+	return Note{Kind: KindNeedsYou, Title: "Network access asked", Body: fmt.Sprintf("%s wants to reach %s:%d", who, host, port),
+		URL: "/settings/network", Tag: fmt.Sprintf("egress-%s-%d", host, port)}
+}
+
+// EgressAlarmNote is the note for the sandbox's way out turning broken: notLocked says the sandbox reaches the
+// internet past Flow, else Flow's proxy or flowd's interception does not run.
+func EgressAlarmNote(notLocked bool) Note {
+	if notLocked {
+		return Note{Kind: KindSystem, Title: "Egress not locked",
+			Body: "The sandbox reaches the internet past Flow's proxy. Run host-setup.sh with EGRESS_LOCK=1.",
+			URL:  "/settings", Tag: "egress"}
+	}
+	return Note{Kind: KindSystem, Title: "Egress proxy not running",
+		Body: "The sandbox has no way out through Flow. Open Settings to see why.", URL: "/settings", Tag: "egress"}
+}
+
 // in appends " in <project>" to s, nothing for no project.
 func in(s, project string) string {
 	if project == "" {
