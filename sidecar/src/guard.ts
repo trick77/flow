@@ -25,11 +25,14 @@ import { obj, str } from "./util.js";
 // GUARD_DEADLINE_MS: the host reads git in every worktree (bounded at 5 s)
 // before it answers.
 export const GUARD_DEADLINE_MS = 30_000;
-const MAX_COMMAND = 16 << 10;
+// MAX_LINE: the host's request line limit (event.MaxLine).
+const MAX_LINE = 1 << 20;
 const MAX_ANSWER = 16 << 10;
 
 const UNREACHABLE =
   "Flow's merge guard could not check this command (the session host did not answer). Run it again; if this repeats, tell the owner.";
+const TOO_LONG =
+  "Flow's merge guard cannot check a command this long. Run the merge or push as a command of its own.";
 
 // mayMerge is the cheap prefilter: false only for a command that can name
 // neither `gh … merge` nor `git … push`. It must never be false for a command
@@ -59,6 +62,18 @@ export function check(
       resolve(unreachable);
       return;
     }
+    // The whole command goes to the host: a merge after a long heredoc must not
+    // fall off a cut. One past the host's line limit is denied, not cut.
+    const line =
+      JSON.stringify({
+        id: "guard",
+        op: "course_check",
+        check: { command },
+      }) + "\n";
+    if (Buffer.byteLength(line) > MAX_LINE) {
+      resolve({ deny: true, reason: TOO_LONG });
+      return;
+    }
     let done = false;
     let buf = "";
     const conn = createConnection(socket);
@@ -78,13 +93,7 @@ export function check(
     conn.on("close", () => finish(unreachable));
     conn.setEncoding("utf8");
     conn.on("connect", () => {
-      conn.write(
-        JSON.stringify({
-          id: "guard",
-          op: "course_check",
-          check: { command: command.slice(0, MAX_COMMAND) },
-        }) + "\n",
-      );
+      conn.write(line);
     });
     conn.on("data", (chunk: string) => {
       buf += chunk;
