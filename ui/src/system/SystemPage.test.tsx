@@ -351,7 +351,10 @@ describe("SystemPage", () => {
   it("opens in one step once every first read is in", async () => {
     const list = held(harnesses);
     routes({ "GET /api/harnesses": list.response });
-    await show();
+    // The grace never runs out here: only the last answer reveals the page.
+    await act(async () => {
+      render(<SystemPage grace={3_600_000} />);
+    });
     expect(screen.queryByRole("heading", { name: en.versions })).toBeNull();
     expect(screen.queryByText(en.loading)).toBeNull();
     await act(async () => list.release());
