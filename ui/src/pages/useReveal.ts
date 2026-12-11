@@ -8,7 +8,10 @@ export const REVEAL_GRACE = 800;
 // in (ready), or once grace ms have passed without them, and from then on.
 // Shown piece by piece as each read answers, a page opens through a row of
 // loading notes and jumps at every answer; held back, it opens in one step.
-export function useReveal(ready: boolean, grace = REVEAL_GRACE): boolean {
+export function useReveal(
+  ready: boolean,
+  grace: number = REVEAL_GRACE,
+): boolean {
   const [shown, setShown] = useState(ready);
   if (ready && !shown) setShown(true);
   useEffect(() => {

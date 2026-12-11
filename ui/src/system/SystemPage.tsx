@@ -228,7 +228,14 @@ const countText = (v: number) => formatNumber(v, { maximumFractionDigits: 0 });
 
 // SystemPage is the system page: the builds running, the sandbox's load now
 // and over a range, what fills its disks, and how sessions and turns went.
-export function SystemPage({ onBack }: { onBack?: () => void }) {
+// grace overrides how long it holds its content back for the first reads.
+export function SystemPage({
+  onBack,
+  grace,
+}: {
+  onBack?: () => void;
+  grace?: number;
+}) {
   const { t } = useTranslation("system");
   const initial = useMemo(() => readPrefs(), []);
   const [historyRange, setHistoryRange] = useState<HistoryRange>(
@@ -245,6 +252,7 @@ export function SystemPage({ onBack }: { onBack?: () => void }) {
       history !== null &&
       ops !== null &&
       harnesses !== null,
+    grace,
   );
 
   useEffect(() => {
