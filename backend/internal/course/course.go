@@ -60,8 +60,15 @@ type step struct {
 	at     time.Time
 	commit string
 	count  int
+	cut    bool
 	level  string
 	pr     int
+}
+
+// create is a create_session call whose child.started has not come yet.
+type create struct {
+	tool string
+	unit bool // an implementer, not a plan reviewer
 }
 
 // Fold is one session's course, fed every logged event in order (Apply). Not safe for concurrent use: the host
@@ -73,14 +80,17 @@ type Fold struct {
 	// cycle facts: since the latest plan approval
 	approved   bool
 	unitsOpen  map[string]bool // implementer Agent calls not finished, by tool id
-	childOpen  int             // implementer sessions started and not reported
+	creates    []create        // create_session calls waiting for their child.started, in order
+	children   map[string]bool // implementer sessions started and not ended (done or failed), by session id
 	reviewTool string          // the open code-review skill call
+	reviewWas  step            // the review step before its open call began: back to it when the call fails
 	checkTool  string          // the open plan-reviewer Agent call
 	checkChild bool            // a plan review session started and not yet waited for
 	mockTurn   string          // the turn of the last mock write
 	committed  bool            // the session added commits (commits.added), in any cycle
 	bash       map[string]string
 	heads      map[string]string // HEAD by repo from commits.added
+	repos      []string          // repos in the order their worktrees were added (head)
 	overrides  map[string]bool   // heads the owner let through
 	gitMoved   bool              // git may have moved, or a stamp waits for its commit (GitMoved)
 }
@@ -117,13 +127,14 @@ func headOf(git []Git, fallback string) string {
 // Head is the HEAD the course is about: the one a merge would take (headOf), else the log's.
 func (f *Fold) Head(git []Git) string { return headOf(git, f.head()) }
 
-// work: there is something to merge, by git (a worktree with commits of its own) or by the log.
-func (f *Fold) work(git []Git) bool { return f.committed || len(ahead(git)) > 0 }
+// work: there is something to merge, by git (a worktree with commits of its own), by the log, or because units ran
+// in this cycle (a started session commits in its own worktree, which this host does not read).
+func (f *Fold) work(git []Git) bool { return f.committed || len(ahead(git)) > 0 || f.built() }
 
 // New is an empty course.
 func New() *Fold {
-	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, bash: map[string]string{},
-		heads: map[string]string{}, overrides: map[string]bool{}}
+	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
+		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
 	}
@@ -153,7 +164,7 @@ func (f *Fold) finish(id event.CourseStepId, at time.Time) *step {
 func (f *Fold) reset(ids ...event.CourseStepId) {
 	for _, id := range ids {
 		s := f.steps[id]
-		s.state, s.commit, s.count, s.level, s.pr = event.CourseStatePending, "", 0, "", 0
+		s.state, s.commit, s.count, s.cut, s.level, s.pr = event.CourseStatePending, "", 0, false, "", 0
 	}
 }
 
@@ -175,7 +186,8 @@ func (f *Fold) Apply(e event.Event) {
 			f.approved = false
 			f.reset(event.CourseStepIdUnits, event.CourseStepIdCodeReview, event.CourseStepIdFixes,
 				event.CourseStepIdMerge)
-			f.unitsOpen, f.childOpen, f.reviewTool = map[string]bool{}, 0, ""
+			// A child of the old cycle that reports later counts for nothing here.
+			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
 		}
 		f.begin(event.CourseStepIdPlan, at)
 	case *event.PlanResolved:
@@ -195,15 +207,32 @@ func (f *Fold) Apply(e event.Event) {
 		f.toolStarted(e, p)
 	case *event.ToolFinished:
 		f.toolFinished(at, p)
+	case *event.ChildStarted:
+		// child.started follows its create_session call: the oldest one still waiting is this child's.
+		if len(f.creates) > 0 {
+			c := f.creates[0]
+			f.creates = f.creates[1:]
+			if c.unit {
+				f.children[p.Session] = true
+			}
+		}
 	case *event.ChildReported:
-		if !p.Peer && f.childOpen > 0 {
-			f.childOpen--
+		// A started session reports on every stop; only done or failed ends its unit, waiting for the owner does not.
+		if !p.Peer && f.children[p.Session] && p.Outcome != event.ReportOutcomeNeedsUser {
+			delete(f.children, p.Session)
 			f.unitEnded(at)
 		}
 	case *event.CommitsAdded:
+		if _, ok := f.heads[p.Repo]; !ok && !slices.Contains(f.repos, p.Repo) {
+			f.repos = append(f.repos, p.Repo)
+		}
 		f.heads[p.Repo] = p.Head
 		f.committed = true
 	case *event.CourseRefused:
+		// A push --no-verify to a feature branch is refused for its gate, but no merge was tried.
+		if m, ok := Merging(p.Command, f.Defaults); ok && !m.PRMerge && !m.DefaultPush {
+			break
+		}
 		s := f.steps[event.CourseStepIdMerge]
 		s.state, s.at, s.commit = event.CourseStateRefused, at, p.Head
 		if s.rounds == 0 {
@@ -212,6 +241,9 @@ func (f *Fold) Apply(e event.Event) {
 	case *event.CourseOverridden:
 		f.overrides[p.Head] = true
 	case *event.WorktreeAdded:
+		if !slices.Contains(f.repos, p.Repo) {
+			f.repos = append(f.repos, p.Repo)
+		}
 		// A worktree is cut from origin/<default>: that branch is what a push must not land on unguarded.
 		if b, ok := strings.CutPrefix(p.BaseRef, "origin/"); ok && b != "" && !slices.Contains(f.Defaults, b) {
 			f.Defaults = append(f.Defaults, b)
@@ -236,12 +268,13 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			Role string `json:"role"`
 		}
 		_ = json.Unmarshal(p.Input, &in)
-		if in.Role == agentPlanReview {
+		unit := in.Role != agentPlanReview
+		f.creates = append(f.creates, create{tool: p.ToolID, unit: unit})
+		if !unit {
 			f.checkChild = true
 			f.begin(event.CourseStepIdPlanCheck, at).count++
 			break
 		}
-		f.childOpen++
 		f.unitStarted(at)
 	case toolSkill:
 		var in struct {
@@ -253,8 +286,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			break
 		}
 		f.reviewTool = p.ToolID
+		f.reviewWas = *f.steps[event.CourseStepIdCodeReview]
 		s := f.begin(event.CourseStepIdCodeReview, at)
-		s.count, s.level, s.commit = 0, firstWord(in.Args), ""
+		s.count, s.cut, s.level, s.commit = 0, false, firstWord(in.Args), ""
 	default:
 		switch p.Kind {
 		case event.ToolKindEdit, event.ToolKindWrite:
@@ -291,7 +325,7 @@ func (f *Fold) unitStarted(at time.Time) {
 
 // unitEnded marks units or fixes done once none runs.
 func (f *Fold) unitEnded(at time.Time) {
-	if len(f.unitsOpen) > 0 || f.childOpen > 0 {
+	if len(f.unitsOpen) > 0 || len(f.children) > 0 || slices.ContainsFunc(f.creates, func(c create) bool { return c.unit }) {
 		return
 	}
 	f.gitMoved = true // the unit's commits and pushes are its own, in no event of this log
@@ -314,14 +348,27 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		f.reviewTool = ""
 		s := f.steps[event.CourseStepIdCodeReview]
 		if p.Status != event.ToolStatusOk {
-			s.state = event.CourseStatePending
+			// A failed or stopped re-review leaves the earlier review's stamp as it was; its round still counts.
+			rounds := s.rounds
+			*s = f.reviewWas
+			s.rounds = rounds
+			if s.state == event.CourseStateRunning {
+				s.state = event.CourseStatePending
+			}
 			break
 		}
 		f.finish(event.CourseStepIdCodeReview, at)
 		s.commit, f.gitMoved = "", true // HEAD from git (SawGit): the log's lags a turn behind
-		if !p.OutputTruncated {
+		if p.OutputTruncated {
+			s.cut = true
+		} else {
 			s.count = findings(p.Output)
 		}
+	case p.Status != event.ToolStatusOk && f.createWaiting(p.ToolID):
+		// A create_session call that failed before its child.started: no session ran. One that ended ok waits on: its
+		// child.started may come after the call's end.
+		f.creates = slices.DeleteFunc(f.creates, func(c create) bool { return c.tool == p.ToolID })
+		f.unitEnded(at)
 	default:
 		cmd, ok := f.bash[p.ToolID]
 		delete(f.bash, p.ToolID)
@@ -338,12 +385,19 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	}
 }
 
-// head is the session's HEAD as the log knows it: the first repo's last commits.added. Steps prefers git's own.
+// head is the session's HEAD as the log knows it: the first repo's (worktree order) last commits.added. Steps
+// prefers git's own.
 func (f *Fold) head() string {
-	for _, h := range f.heads {
-		return h
+	for _, r := range f.repos {
+		if h := f.heads[r]; h != "" {
+			return h
+		}
 	}
 	return ""
+}
+
+func (f *Fold) createWaiting(tool string) bool {
+	return slices.ContainsFunc(f.creates, func(c create) bool { return c.tool == tool })
 }
 
 func isReviewSkill(name string) bool {
@@ -377,7 +431,7 @@ func (f *Fold) Steps(git []Git) []event.CourseStep {
 			continue
 		}
 		cs := event.CourseStep{ID: id, State: s.state, Round: max(s.rounds, 1), Commit: s.commit, Count: s.count,
-			Level: s.level, Pr: s.pr}
+			Cut: s.cut, Level: s.level, Pr: s.pr}
 		if !s.at.IsZero() {
 			at := s.at
 			cs.At = &at
@@ -472,7 +526,9 @@ func (f *Fold) Check(command string, git []Git) (missing []event.CourseStepId, h
 	if f.overrides[head] {
 		return nil, head, true
 	}
-	if f.work(git) && f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone {
+	// A push --no-verify that merges nothing skips only the gate: a branch push needs no review.
+	merges := m.PRMerge || m.DefaultPush
+	if merges && f.work(git) && f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone {
 		missing = append(missing, event.CourseStepIdCodeReview)
 	}
 	gate := gateStep(event.CourseStep{}, git)

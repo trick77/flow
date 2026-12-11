@@ -1260,9 +1260,11 @@ type CourseStep struct {
 	At *time.Time `json:"at,omitempty"`
 	// The commit the stamp holds for (gate, code_review: HEAD when it ran; merge refused or overridden: HEAD then).
 	Commit string `json:"commit,omitempty"`
-	// units: implementer runs; code_review: findings (absent when its output was cut); fixes: implementer runs after
-	// the review; plan_check: review runs.
+	// units: implementer runs; code_review: findings (unknown when cut is set); fixes: implementer runs after the
+	// review; plan_check: review runs.
 	Count int `json:"count,omitempty"`
+	// code_review: its output was cut, so the findings were not counted.
+	Cut bool `json:"cut,omitempty"`
 	// code_review: the level it ran at (high, medium, ...).
 	Level string `json:"level,omitempty"`
 	// merge: the pull request merged.

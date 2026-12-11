@@ -1287,6 +1287,7 @@
           "at": { "type": "string", "format": "date-time" },
           "commit": { "type": "string" },
           "count": { "type": "integer" },
+          "cut": { "type": "boolean" },
           "level": { "type": "string" },
           "pr": { "type": "integer" }
         }
@@ -1301,7 +1302,7 @@
       },
       "CourseOverride": {
         "type": "object", "required": ["head"],
-        "properties": { "head": { "type": "string", "description": "The commit the merge guard lets through; 7 to 64 hex characters." } }
+        "properties": { "head": { "type": "string", "description": "The commit the merge guard lets through: the whole id, 40 or 64 lowercase hex characters." } }
       },
       "SessionList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/SessionSummary" } } } },
       "PullRequestState": { "type": "string", "enum": ["not_opened", "draft", "open", "merged", "closed"] },

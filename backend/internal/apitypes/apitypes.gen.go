@@ -993,6 +993,7 @@ type CourseStep struct {
 	At     *time.Time   `json:"at,omitempty"`
 	Commit string       `json:"commit,omitempty"`
 	Count  int          `json:"count,omitempty"`
+	Cut    bool         `json:"cut,omitempty"`
 	Level  string       `json:"level,omitempty"`
 	Pr     int          `json:"pr,omitempty"`
 }
@@ -1007,7 +1008,7 @@ type Course struct {
 
 // CourseOverride is part of the contract.
 type CourseOverride struct {
-	// The commit the merge guard lets through; 7 to 64 hex characters.
+	// The commit the merge guard lets through: the whole id, 40 or 64 lowercase hex characters.
 	Head string `json:"head"`
 }
 

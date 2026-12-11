@@ -942,7 +942,8 @@
         "round": { "type": "integer", "description": "How often the step began, from 1: a step the course came back to runs again in a new round." },
         "at": { "type": "string", "format": "date-time", "description": "When the stamp was set (the step's last change)." },
         "commit": { "type": "string", "description": "The commit the stamp holds for (gate, code_review: HEAD when it ran; merge refused or overridden: HEAD then)." },
-        "count": { "type": "integer", "description": "units: implementer runs; code_review: findings (absent when its output was cut); fixes: implementer runs after the review; plan_check: review runs." },
+        "count": { "type": "integer", "description": "units: implementer runs; code_review: findings (unknown when cut is set); fixes: implementer runs after the review; plan_check: review runs." },
+        "cut": { "type": "boolean", "description": "code_review: its output was cut, so the findings were not counted." },
         "level": { "type": "string", "description": "code_review: the level it ran at (high, medium, ...)." },
         "pr": { "type": "integer", "description": "merge: the pull request merged." }
       }

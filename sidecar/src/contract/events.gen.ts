@@ -978,10 +978,12 @@ export interface CourseStep {
    */
   commit?: string;
   /**
-   * units: implementer runs; code_review: findings (absent when its output was cut); fixes: implementer
-   * runs after the review; plan_check: review runs.
+   * units: implementer runs; code_review: findings (unknown when cut is set); fixes: implementer runs
+   * after the review; plan_check: review runs.
    */
   count?: number;
+  /** code_review: its output was cut, so the findings were not counted. */
+  cut?: boolean;
   /** code_review: the level it ran at (high, medium, ...). */
   level?: string;
   /** merge: the pull request merged. */
