@@ -26,7 +26,7 @@ import {
   type Part,
 } from "./search";
 import { isScratch } from "./scratch";
-import { statusClass, statusKey } from "./status";
+import { shownStatus, statusClass, statusKey } from "./status";
 
 // The recap snippet's width on a narrow screen (search.ts snippet).
 const NARROW_RECAP = 80;
@@ -394,8 +394,10 @@ export function SearchPalette({
                     )}
                   </span>
                   <span className="pal-right">
-                    <span className={`status ${statusClass(r.session.status)}`}>
-                      {t(statusKey(r.session.status))}
+                    <span
+                      className={`status ${statusClass(shownStatus(r.session))}`}
+                    >
+                      {t(statusKey(shownStatus(r.session)))}
                     </span>
                     <AgentPill
                       provider={r.session.provider}

@@ -47,7 +47,7 @@ import {
 import { useColdRequests } from "../preview/PreviewButton";
 import { PreviewRequestsDialog } from "../preview/PreviewRequests";
 import type { SessionPatch } from "../sidebar";
-import { isBusy } from "../sidebar/group";
+import { turnOpen } from "../sidebar/group";
 import {
   TerminalDrawer,
   TerminalToggle,
@@ -963,7 +963,7 @@ function MainView({
     () =>
       down
         ? []
-        : started.filter(isBusy).map((s) => ({
+        : started.filter(turnOpen).map((s) => ({
             id: s.id,
             title: titleOf(s),
             startedAt: s.turnStartedAt,

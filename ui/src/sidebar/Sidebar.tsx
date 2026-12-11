@@ -59,7 +59,7 @@ import { ProjectLauncher } from "./ProjectLauncher";
 import { isScratch } from "./scratch";
 import { SearchPalette } from "./SearchPalette";
 import { isSearchShortcut, shortcutKey } from "./shortcut";
-import { showsTime, statusClass, statusKey } from "./status";
+import { shownStatus, showsTime, statusClass, statusKey } from "./status";
 import { useFolds } from "./useFolds";
 import "./sidebar.css";
 
@@ -521,22 +521,6 @@ function SessionRow({
           <Icon name="clock" />
         </span>
       )}
-      {session.backgroundTasks > 0 && (
-        <span
-          className="s-bg"
-          role="img"
-          aria-label={t("backgroundTasks", {
-            count: session.backgroundTasks,
-            n: formatNumber(session.backgroundTasks),
-          })}
-          title={t("backgroundTasks", {
-            count: session.backgroundTasks,
-            n: formatNumber(session.backgroundTasks),
-          })}
-        >
-          <Icon name="background" />
-        </span>
-      )}
     </>
   );
   return (
@@ -651,7 +635,9 @@ function ChildRow({
         <span className="s-title">{titleOf(session)}</span>
         <span className="s-right">
           <RowStatus
-            status={sectionOf(session) === "needs" ? "working" : session.status}
+            status={
+              sectionOf(session) === "needs" ? "working" : shownStatus(session)
+            }
             unseen={false}
             at={session.lastActivityAt}
             onShelf={onShelf}

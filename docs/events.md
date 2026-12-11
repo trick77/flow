@@ -296,7 +296,8 @@ Next to the status the host derives `session.background` (`count`) and writes it
 The count is the adapter's task table's: the adapter sends `session.background` after a task event that changed it,
 and the host logs it only when it differs from the last one logged.
 
-Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued; Unseen
+Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued, or idle/done with
+`backgroundTasks` > 0 (the row says Working, its status word and dot too); Unseen
 (id `done`) = done, failed while `unseen`; Seen (id `idle`) = the rest. The spec's "waiting" is `question`/`plan`;
 "needs approval" is `approval`. Two owner flags on the summary sit above the status: `pinned` sessions lead the list in
 their own section, `settled` ones (set aside, not archived) sit in a folded section below it. A child (`parentId`) is

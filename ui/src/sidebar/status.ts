@@ -13,6 +13,18 @@ const statusKeys = {
 
 export type StatusKey = (typeof statusKeys)[SessionStatus];
 
+// Shown is what the sidebar needs to place and word a session.
+export type Shown = Pick<SessionSummary, "status"> &
+  Partial<Pick<SessionSummary, "backgroundTasks">>;
+
+// shownStatus is the status the sidebar shows: a session idle or done while
+// background tasks still run works all the same; any other status (one that
+// waits for the owner, a failed turn) keeps its word.
+export function shownStatus(s: Shown): SessionStatus {
+  const idle = s.status === "idle" || s.status === "done";
+  return idle && (s.backgroundTasks ?? 0) > 0 ? "working" : s.status;
+}
+
 // statusKey is the sidebar namespace's word for a status; an unknown one
 // (a newer server) reads as idle.
 export function statusKey(status: SessionStatus): StatusKey {
