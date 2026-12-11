@@ -36,17 +36,26 @@ export function useIdeas(
   // and the list is read once more.
   const changes = useRef(new Map<string, number>());
   const [again, setAgain] = useState(0);
+  // Counts the re-reads asked for. A read answering before its effect was
+  // cleaned up (the cleanup runs after the render) is not stale yet: it must
+  // see that a newer read is already coming and not ask for one more.
+  const asks = useRef(0);
+  const askAgain = useCallback(() => {
+    asks.current += 1;
+    setAgain((n) => n + 1);
+  }, []);
   // The project whose list is held.
   const held = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (projectId === undefined || !active) return;
     let stale = false;
+    const mine = asks.current;
     const before = changes.current.get(projectId) ?? 0;
     listIdeas(projectId).then(
       (list) => {
-        if (stale) return;
+        if (stale || asks.current !== mine) return;
         if ((changes.current.get(projectId) ?? 0) !== before) {
-          setAgain((n) => n + 1);
+          askAgain();
           return;
         }
         held.current = projectId;
@@ -57,21 +66,24 @@ export function useIdeas(
     return () => {
       stale = true;
     };
-  }, [projectId, active, again]);
+  }, [projectId, active, again, askAgain]);
 
   // A change applies to the list it was made on only: after a switch of the
   // project the answer of the old one's request touches nothing. Without
   // that project's list (its read failed, or has not answered) there is
   // nothing to apply it to: the list is read, and holds the change.
-  const change = useCallback((of: string, next: (list: Idea[]) => Idea[]) => {
-    changes.current.set(of, (changes.current.get(of) ?? 0) + 1);
-    if (held.current !== of) setAgain((n) => n + 1);
-    setState((s) =>
-      s !== undefined && s.projectId === of
-        ? { projectId: of, list: next(s.list) }
-        : s,
-    );
-  }, []);
+  const change = useCallback(
+    (of: string, next: (list: Idea[]) => Idea[]) => {
+      changes.current.set(of, (changes.current.get(of) ?? 0) + 1);
+      if (held.current !== of) askAgain();
+      setState((s) =>
+        s !== undefined && s.projectId === of
+          ? { projectId: of, list: next(s.list) }
+          : s,
+      );
+    },
+    [askAgain],
+  );
   const add = useCallback(
     (idea: Idea) =>
       change(idea.projectId, (list) => [
