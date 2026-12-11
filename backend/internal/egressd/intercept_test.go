@@ -15,7 +15,39 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
+
+	"github.com/trick77/flow/internal/egress"
+	"github.com/trick77/flow/internal/flowdproto"
 )
+
+func TestDirectOutcome(t *testing.T) {
+	deadline, cancel := context.WithTimeout(t.Context(), time.Nanosecond)
+	defer cancel()
+	<-deadline.Done()
+	_, dialErr := (&net.Dialer{}).DialContext(deadline, "tcp4", "192.0.2.1:443")
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{nil, flowdproto.DirectReached},
+		{syscall.ECONNREFUSED, flowdproto.DirectRefused},
+		{&net.OpError{Op: "dial", Err: syscall.EHOSTUNREACH}, flowdproto.DirectRefused},
+		{syscall.ECONNRESET, flowdproto.DirectRefused},
+		{context.DeadlineExceeded, flowdproto.DirectUnknown},
+		{dialErr, flowdproto.DirectUnknown},
+		{&net.OpError{Op: "dial", Err: timeoutErr{}}, flowdproto.DirectUnknown},
+	} {
+		if got := DirectOutcome(c.err); got != c.want {
+			t.Errorf("%v: %s, want %s", c.err, got, c.want)
+		}
+	}
+}
+
+type timeoutErr struct{}
+
+func (timeoutErr) Error() string   { return "i/o timeout" }
+func (timeoutErr) Timeout() bool   { return true }
+func (timeoutErr) Temporary() bool { return true }
 
 // fakeProxy answers each CONNECT with status (200: then echoes) and reports the target it was asked for.
 func fakeProxy(t *testing.T, status int) (string, <-chan string) {
@@ -37,6 +69,10 @@ func fakeProxy(t *testing.T, status int) (string, <-chan string) {
 				br := bufio.NewReader(c)
 				req, err := http.ReadRequest(br)
 				if err != nil {
+					return
+				}
+				if req.Header.Get(egress.InterceptHeader) != "1" {
+					targets <- "CONNECT without the interception mark"
 					return
 				}
 				targets <- req.Method + " " + req.Host + " auth=" + req.Header.Get("Proxy-Authorization")
