@@ -106,6 +106,72 @@ export function DefaultModelSelect({
   );
 }
 
+// useDefaultModelLabel names a stored default model as DefaultModelSelect's
+// option for it does: noneLabel for none, "(not available)" for one no
+// available provider offers, "(not in the catalog)" for one it does not know.
+export function useDefaultModelLabel(): (
+  value: string,
+  noneLabel: string,
+) => string {
+  const { t } = useTranslation("settings");
+  const catalog = useKnownCatalog();
+  const compositionName = useCompositionName();
+  return (value, noneLabel) => {
+    if (value === "") return noneLabel;
+    const providers = catalog?.providers ?? [];
+    for (const p of providers) {
+      const m = p.models.find((x) => x.id === value);
+      if (!m) continue;
+      const offered = providers.some(
+        (q) => q.available && q.models.some((x) => x.id === value),
+      );
+      return offered
+        ? m.label
+        : t("defaultModelUnavailable", { model: m.label });
+    }
+    const c = compositionOf(catalog, value);
+    if (c) {
+      const name = compositionName(c.id);
+      return c.available ? name : t("defaultModelUnavailable", { model: name });
+    }
+    return catalog ? t("defaultModelUnknown", { model: value }) : value;
+  };
+}
+
+// CompositionList is a chosen composition's make-up, read-only; nothing for
+// a value that is no composition.
+export function CompositionList({ value }: { value: string }) {
+  const { t } = useTranslation("settings");
+  const catalog = useKnownCatalog();
+  const composition = compositionOf(catalog, value);
+  if (!composition) return null;
+
+  const role = (r: CompositionRole) => {
+    const model = r.provider
+      ? modelLabel(catalog, r.provider, r.model)
+      : anyModelLabel(catalog, r.model);
+    return r.effort
+      ? t("compositionEffort", {
+          model,
+          effort: t(effortKeys[r.effort], { ns: "composer" }),
+        })
+      : model;
+  };
+
+  return (
+    <dl className="composition" aria-label={t("compositionLabel")}>
+      <dt>{t("roleOrchestrator")}</dt>
+      <dd>{role(composition.orchestrator)}</dd>
+      {composition.subagents.map((s) => (
+        <Fragment key={s.name}>
+          <dt>{s.name}</dt>
+          <dd>{role(s)}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
 // DefaultModelField is DefaultModelSelect with its label and hint; a chosen
 // composition shows its make-up read-only.
 export function DefaultModelField({
@@ -125,23 +191,7 @@ export function DefaultModelField({
   disabled?: boolean;
   onChange: (value: string) => void;
 }) {
-  const { t } = useTranslation("settings");
-  const catalog = useKnownCatalog();
   const hintId = `${id}-hint`;
-  const composition = compositionOf(catalog, value);
-
-  const role = (r: CompositionRole) => {
-    const model = r.provider
-      ? modelLabel(catalog, r.provider, r.model)
-      : anyModelLabel(catalog, r.model);
-    return r.effort
-      ? t("compositionEffort", {
-          model,
-          effort: t(effortKeys[r.effort], { ns: "composer" }),
-        })
-      : model;
-  };
-
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
@@ -156,18 +206,7 @@ export function DefaultModelField({
       <span className="hint" id={hintId}>
         {hint}
       </span>
-      {composition && (
-        <dl className="composition" aria-label={t("compositionLabel")}>
-          <dt>{t("roleOrchestrator")}</dt>
-          <dd>{role(composition.orchestrator)}</dd>
-          {composition.subagents.map((s) => (
-            <Fragment key={s.name}>
-              <dt>{s.name}</dt>
-              <dd>{role(s)}</dd>
-            </Fragment>
-          ))}
-        </dl>
-      )}
+      <CompositionList value={value} />
     </div>
   );
 }

@@ -14,8 +14,9 @@ export const settings = {
   gitNamePlaceholder: "Your name",
   gitEmail: "Git email",
   gitEmailPlaceholder: "name@example.com",
-  identityHalf:
-    "Sessions get a git identity only when both name and email are set.",
+  identityHalf: "Not set: sessions get no git identity",
+  identityHint:
+    "Sessions get a git identity only when both name and email are set. New sessions get it; running ones keep theirs.",
   save: "Save",
   saving: "Saving…",
   saved: "Saved",
@@ -37,13 +38,14 @@ export const settings = {
   compositionEffort: "{{model}}, effort {{effort}}",
   agentLanguage: "Agent language",
   agentLanguageHint:
-    "What agents talk to you in, whatever the interface language; with no preference, the language you write in. Code, comments, commits, pull requests and everything on GitHub stay in the repository's language.",
+    "What agents talk to you in, whatever the interface language; with no preference, the language you write in. Code, comments, commits, pull requests and everything on GitHub stay in the repository's language. New sessions get it; running ones keep what they started with.",
   langAuto: "No preference",
   langEn: "English",
   // Proper names of the languages: they stay as each names itself.
   langDe: "Deutsch",
   langDeCh: "Deutsch (Schweiz)",
-  instructions: "Instructions for every session",
+  instructions: "Instructions",
+  instructionsNone: "None",
   instructionsPlaceholder: "For example: Run the tests before every commit.",
   instructionsHint:
     "Your standing instructions, added to the system prompt of every new session in every project.",
@@ -74,9 +76,15 @@ export const settings = {
     "The sandbox runs an older Flow. Restart it and sync again.",
   configSyncFailed: "Sync failed.",
   configSyncUsing: "Using {{commit}}.",
-  attribution: "Add Claude attribution to commits and pull requests",
+  // The sync state in the config repository's row.
+  configShortNever: "· not synced yet",
+  configShortSyncing: "· syncing…",
+  configShortSynced: "· synced {{commit}}",
+  configShortFailed: "· sync failed",
+  attributionLabel: "Claude attribution",
+  attribution: "Add to commits and pull requests",
   attributionHint:
-    "When off, commits and pull requests carry no Co-Authored-By trailer or Claude line.",
+    "When off, they carry no Co-Authored-By trailer or Claude line. New sessions get it; running ones keep what they started with.",
   // Connections.
   connections: "Connections",
   connectionsHint:

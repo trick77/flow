@@ -33,11 +33,16 @@ import { NotificationsSection } from "../notifications/NotificationsSection";
 import { clear, notify, show } from "../notify";
 import { Icon, type IconName } from "../shell";
 import { ApiTokens } from "./ApiTokens";
-import { DefaultModelField } from "./DefaultModelField";
+import {
+  CompositionList,
+  DefaultModelSelect,
+  useDefaultModelLabel,
+} from "./DefaultModelField";
 import { GitHubRow } from "./GitHubRow";
 import { Harnesses } from "./Harnesses";
 import { Page } from "./Page";
 import { SandboxSection } from "./SandboxSection";
+import { SettingLine, SettingRow } from "./SettingRow";
 
 // MAX_SECRET is the backend's bound on a stored secret (credentials.MaxSecret).
 const MAX_SECRET = 4096;
@@ -187,14 +192,14 @@ export function SettingsPage({
               <h2 id="set-profile">{t("profile")}</h2>
               <p className="sec-hint">{t("profileHint")}</p>
             </div>
-            <ProfileForm initial={loaded.profile} />
+            <ProfileRows initial={loaded.profile} />
           </section>
           <section className="set-sec" aria-labelledby="set-agent">
             <div>
               <h2 id="set-agent">{t("agent")}</h2>
               <p className="sec-hint">{t("agentHint")}</p>
             </div>
-            <AgentForm
+            <AgentRows
               initial={loaded.profile}
               sync={loaded.profile.configSync}
               onSync={setSync}
@@ -289,102 +294,86 @@ function failureOf(err: unknown): Failure {
   };
 }
 
-// ProfileForm edits the git identity. It says when only half of it is set:
-// sessions then get none.
-function ProfileForm({ initial }: { initial: Profile }) {
-  const { t } = useTranslation("settings");
-  const [saved, setSaved] = useState(initial);
-  const [name, setName] = useState(initial.gitName);
-  const [email, setEmail] = useState(initial.gitEmail);
-  const [busy, setBusy] = useState(false);
-  // Only a field's refusal: any other failure goes to the notices.
-  const [failure, setFailure] = useState<Failure>();
+type Identity = Pick<Profile, "gitName" | "gitEmail">;
 
-  const dirty =
-    name.trim() !== saved.gitName || email.trim() !== saved.gitEmail;
-  // An edit is a new draft: the last save's failure goes.
-  const edit = (set: (v: string) => void, v: string) => {
-    clear("settings-profile-save");
-    set(v);
+// ProfileRows is the git identity, a row for each half. The empty half says
+// so when only one is set: sessions then get none.
+function ProfileRows({ initial }: { initial: Profile }) {
+  const { t } = useTranslation("settings");
+  const [saved, setSaved] = useState<Identity>({
+    gitName: initial.gitName,
+    gitEmail: initial.gitEmail,
+  });
+  const half = (saved.gitName === "") !== (saved.gitEmail === "");
+  const stored = (p: Profile) => {
+    setSaved({ gitName: p.gitName, gitEmail: p.gitEmail });
+    notify({ title: t("saved"), body: "", icon: "check" });
   };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    clear("settings-profile-save");
-    setBusy(true);
-    setFailure(undefined);
-    updateProfile({ gitName: name, gitEmail: email }).then(
-      (p) => {
-        setSaved(p);
-        setName(p.gitName);
-        setEmail(p.gitEmail);
-        setBusy(false);
-        notify({ title: t("saved"), body: "", icon: "check" });
-      },
-      (err: unknown) => {
-        const f = failureOf(err);
-        if (f.field === "gitName" || f.field === "gitEmail") setFailure(f);
-        else
-          show("settings-profile-save", {
-            title: t("actionFailed", { ns: "notify" }),
-            body: t(f.code, { ns: "errors" }),
-            icon: "alert",
-            error: true,
-          });
-        setBusy(false);
-      },
+  const row = (
+    field: keyof Identity,
+    texts: {
+      label: "gitName" | "gitEmail";
+      placeholder: "gitNamePlaceholder" | "gitEmailPlaceholder";
+      invalid: "invalidGitName" | "invalidGitEmail";
+    },
+    email: boolean,
+  ) => {
+    const v = saved[field];
+    return (
+      <SettingRow
+        label={t(texts.label)}
+        value={v === "" ? (half ? t("identityHalf") : t("notSet")) : v}
+        tone={v === "" ? (half ? "warn" : "muted") : undefined}
+        hint={t("identityHint")}
+        saved={v}
+        dirty={(d) => d.trim() !== v}
+        save={(d) =>
+          updateProfile(
+            field === "gitName" ? { gitName: d } : { gitEmail: d },
+          ).then(stored)
+        }
+        slot={`settings-profile-${field}-save`}
+        fieldError={(f) => (f.field === field ? t(texts.invalid) : undefined)}
+      >
+        {({ draft, set, invalid, inputId, hintId }) => (
+          <input
+            id={inputId}
+            className="input"
+            type="text"
+            inputMode={email ? "email" : undefined}
+            autoComplete="off"
+            autoFocus
+            placeholder={t(texts.placeholder)}
+            value={draft}
+            aria-describedby={hintId}
+            aria-invalid={invalid === field || undefined}
+            onChange={(e) => set(e.target.value)}
+          />
+        )}
+      </SettingRow>
     );
   };
-  const half = (saved.gitName === "") !== (saved.gitEmail === "");
   return (
-    <form onSubmit={submit} aria-label={t("profile")}>
-      <div className="field">
-        <label htmlFor="git-name">{t("gitName")}</label>
-        <input
-          id="git-name"
-          className="input"
-          type="text"
-          autoComplete="off"
-          placeholder={t("gitNamePlaceholder")}
-          value={name}
-          aria-invalid={failure?.field === "gitName" || undefined}
-          onChange={(e) => edit(setName, e.target.value)}
-        />
-        {failure?.field === "gitName" && (
-          <span className="err" role="alert">
-            {t("invalidGitName")}
-          </span>
-        )}
-      </div>
-      <div className="field">
-        <label htmlFor="git-email">{t("gitEmail")}</label>
-        <input
-          id="git-email"
-          className="input"
-          type="text"
-          inputMode="email"
-          autoComplete="off"
-          placeholder={t("gitEmailPlaceholder")}
-          value={email}
-          aria-invalid={failure?.field === "gitEmail" || undefined}
-          onChange={(e) => edit(setEmail, e.target.value)}
-        />
-        {failure?.field === "gitEmail" && (
-          <span className="err" role="alert">
-            {t("invalidGitEmail")}
-          </span>
-        )}
-      </div>
-      <div className="row-inline">
-        <button type="submit" className="btn" disabled={busy || !dirty}>
-          {busy ? t("saving") : t("save")}
-        </button>
-        {half && !dirty && (
-          <span className="form-status" role="status">
-            {t("identityHalf")}
-          </span>
-        )}
-      </div>
-    </form>
+    <div className="conn">
+      {row(
+        "gitName",
+        {
+          label: "gitName",
+          placeholder: "gitNamePlaceholder",
+          invalid: "invalidGitName",
+        },
+        false,
+      )}
+      {row(
+        "gitEmail",
+        {
+          label: "gitEmail",
+          placeholder: "gitEmailPlaceholder",
+          invalid: "invalidGitEmail",
+        },
+        true,
+      )}
+    </div>
   );
 }
 
@@ -519,12 +508,36 @@ const languageKeys: Record<
   "de-CH": "langDeCh",
 };
 
-// AgentForm edits how the agents of new sessions work with the owner: the
-// model a new session begins with, the language they talk in (independent of the UI's), the owner's standing
-// instructions, and whether Claude adds its attribution to commits and pull
-// requests (off unless turned on here), and the config repository with its
-// sync state (sync, onSync: the page holds it, a profile.updated changes it).
-function AgentForm({
+// syncShortKeys is a sync state in a word or two, for the row's value.
+const syncShortKeys: Record<
+  ConfigSync["state"],
+  | "configShortNever"
+  | "configShortSyncing"
+  | "configShortSynced"
+  | "configShortFailed"
+> = {
+  never: "configShortNever",
+  syncing: "configShortSyncing",
+  synced: "configShortSynced",
+  failed: "configShortFailed",
+};
+
+// firstLine is the start of the standing instructions for the row's value:
+// their first line, an ellipsis when more follow.
+function firstLine(text: string): string {
+  const at = text.indexOf("\n");
+  return at < 0 ? text : `${text.slice(0, at)} …`;
+}
+
+// AgentRows is how the agents of new sessions work with the owner, a row
+// each: the model a new session begins with, the language they talk in
+// (independent of the UI's), the owner's standing instructions, the config
+// repository with its sync state (sync, onSync: the page holds it, a
+// profile.updated changes it), and whether Claude adds its attribution to
+// commits and pull requests (off unless turned on here). Each row saves only
+// its own field: the page read the others once, and one set elsewhere since
+// must not be overwritten.
+function AgentRows({
   initial,
   sync,
   onSync,
@@ -536,28 +549,54 @@ function AgentForm({
   onSaved: (s: ConfigSync, repoChanged: boolean) => void;
 }) {
   const { t } = useTranslation("settings");
+  const modelName = useDefaultModelLabel();
   // A profile from a server before these fields lacks them: the defaults.
   const [saved, setSaved] = useState(() => agentDefaults(initial));
-  const [model, setModel] = useState(saved.defaultModel);
-  const [language, setLanguage] = useState(saved.agentLanguage);
-  const [text, setText] = useState(saved.agentInstructions);
-  const [attribution, setAttribution] = useState(saved.claudeAttribution);
-  const [repo, setRepo] = useState(saved.configRepo);
-  const [busy, setBusy] = useState(false);
-  // Only a refusal of the instructions or the config repository, shown at
-  // its field: any other failure goes to the notices.
-  const [failure, setFailure] = useState<Failure>();
   const [syncBusy, setSyncBusy] = useState(false);
+  // Claude's attribution while its save is in flight: the switch holds,
+  // and another row's answer does not set it back.
+  const attributing = useRef(false);
+  const [attrBusy, setAttrBusy] = useState(false);
+  const stored = (p: Profile) => {
+    const a = agentDefaults(p);
+    setSaved((s) =>
+      attributing.current
+        ? { ...a, claudeAttribution: s.claudeAttribution }
+        : a,
+    );
+    notify({ title: t("saved"), body: "", icon: "check" });
+  };
 
-  const bytes = instructionBytes(text);
-  const over = bytes > MAX_INSTRUCTIONS;
-  const repoDirty = repo.trim() !== saved.configRepo;
-  const dirty =
-    model !== saved.defaultModel ||
-    language !== saved.agentLanguage ||
-    normaliseInstructions(text) !== saved.agentInstructions ||
-    attribution !== saved.claudeAttribution ||
-    repoDirty;
+  // Claude's attribution saves on change; a refused save puts it back.
+  const attribute = (on: boolean) => {
+    if (attributing.current) return;
+    const slot = "settings-agent-claudeAttribution-save";
+    clear(slot);
+    attributing.current = true;
+    setAttrBusy(true);
+    setSaved((s) => ({ ...s, claudeAttribution: on }));
+    const done = () => {
+      attributing.current = false;
+      setAttrBusy(false);
+    };
+    updateProfile({ claudeAttribution: on }).then(
+      (p) => {
+        done();
+        setSaved(agentDefaults(p));
+      },
+      (err: unknown) => {
+        done();
+        setSaved((s) => ({ ...s, claudeAttribution: !on }));
+        show(slot, {
+          title: t("actionFailed", { ns: "notify" }),
+          body: t(errorCode(err), { ns: "errors" }),
+          icon: "alert",
+          error: true,
+        });
+      },
+    );
+  };
+
   const syncNow = () => {
     clear("settings-sync");
     setSyncBusy(true);
@@ -577,189 +616,203 @@ function AgentForm({
       },
     );
   };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    // Enter in a text field submits even when Save is disabled.
-    if (!dirty || busy || over) return;
-    clear("settings-agent-save");
-    setBusy(true);
-    setFailure(undefined);
-    // The default model only when changed here: the page read it once, and
-    // a save of another field must not overwrite one set elsewhere since.
-    // The config repository likewise.
-    updateProfile({
-      ...(model !== saved.defaultModel && { defaultModel: model }),
-      agentLanguage: language,
-      agentInstructions: text,
-      claudeAttribution: attribution,
-      ...(repoDirty && { configRepo: repo.trim() }),
-    }).then(
-      (p) => {
-        const a = agentDefaults(p);
-        setSaved(a);
-        setModel(a.defaultModel);
-        setLanguage(a.agentLanguage);
-        setText(a.agentInstructions);
-        setAttribution(a.claudeAttribution);
-        setRepo(a.configRepo);
-        if (p.configSync) onSaved(p.configSync, repoDirty);
-        setBusy(false);
-        notify({ title: t("saved"), body: "", icon: "check" });
-      },
-      (err: unknown) => {
-        // A field with an error of its own keeps it there; any other
-        // failure goes to the notices.
-        const f = failureOf(err);
-        if (f.field === "agentInstructions" || f.field === "configRepo") {
-          setFailure(f);
-        } else {
-          show("settings-agent-save", {
-            title: t("actionFailed", { ns: "notify" }),
-            body: t(f.code, { ns: "errors" }),
-            icon: "alert",
-            error: true,
-          });
-        }
-        setBusy(false);
-      },
-    );
-  };
+  const repo = saved.configRepo;
   return (
-    <form onSubmit={submit} aria-label={t("agent")}>
-      <DefaultModelField
-        id="agent-default-model"
+    <div className="conn">
+      <SettingRow
         label={t("defaultModel")}
+        value={modelName(saved.defaultModel, t("defaultModelNone"))}
+        tone={saved.defaultModel === "" ? "muted" : undefined}
         hint={t("defaultModelHint")}
-        noneLabel={t("defaultModelNone")}
-        value={model}
-        onChange={setModel}
-      />
-      <div className="field">
-        <label htmlFor="agent-language">{t("agentLanguage")}</label>
-        <select
-          id="agent-language"
-          className="input select"
-          value={language}
-          aria-describedby="agent-language-hint"
-          onChange={(e) => setLanguage(e.target.value as AgentLanguage)}
-        >
-          {AGENT_LANGUAGE_VALUES.map((l) => (
-            <option key={l} value={l}>
-              {t(languageKeys[l])}
-            </option>
-          ))}
-        </select>
-        <span className="hint" id="agent-language-hint">
-          {t("agentLanguageHint")}
-        </span>
-      </div>
-      <div className="field">
-        <label htmlFor="agent-instructions">{t("instructions")}</label>
-        <textarea
-          id="agent-instructions"
-          className="input prose"
-          rows={6}
-          spellCheck
-          placeholder={t("instructionsPlaceholder")}
-          value={text}
-          aria-describedby="agent-instructions-hint agent-instructions-count"
-          aria-invalid={
-            over || failure?.field === "agentInstructions" || undefined
-          }
-          onChange={(e) => {
-            setText(e.target.value);
-            if (failure?.field === "agentInstructions") setFailure(undefined);
-          }}
-        />
-        <div className="field-foot">
-          <span className="hint" id="agent-instructions-hint">
-            {t("instructionsHint")}
-          </span>
-          <span
-            className={`count${over ? " over" : ""}`}
-            id="agent-instructions-count"
+        saved={saved.defaultModel}
+        save={(d) => updateProfile({ defaultModel: d }).then(stored)}
+        slot="settings-agent-defaultModel-save"
+      >
+        {({ draft, set, inputId, hintId }) => (
+          <>
+            <DefaultModelSelect
+              id={inputId}
+              noneLabel={t("defaultModelNone")}
+              value={draft}
+              aria-describedby={hintId}
+              onChange={set}
+            />
+            <CompositionList value={draft} />
+          </>
+        )}
+      </SettingRow>
+      <SettingRow<AgentLanguage>
+        label={t("agentLanguage")}
+        value={t(languageKeys[saved.agentLanguage])}
+        tone={saved.agentLanguage === "auto" ? "muted" : undefined}
+        hint={t("agentLanguageHint")}
+        saved={saved.agentLanguage}
+        save={(d) => updateProfile({ agentLanguage: d }).then(stored)}
+        slot="settings-agent-agentLanguage-save"
+      >
+        {({ draft, set, inputId, hintId }) => (
+          <select
+            id={inputId}
+            className="input select"
+            value={draft}
+            aria-describedby={hintId}
+            onChange={(e) => set(e.target.value as AgentLanguage)}
           >
-            {t("instructionsCount", {
-              used: formatNumber(bytes),
-              max: formatNumber(MAX_INSTRUCTIONS),
-            })}
-          </span>
-        </div>
-        {over && (
-          <span className="err" role="alert">
-            {t("instructionsTooLong", {
-              max: formatNumber(MAX_INSTRUCTIONS),
-              over: formatNumber(bytes - MAX_INSTRUCTIONS),
-            })}
-          </span>
+            {AGENT_LANGUAGE_VALUES.map((l) => (
+              <option key={l} value={l}>
+                {t(languageKeys[l])}
+              </option>
+            ))}
+          </select>
         )}
-        {!over && failure?.field === "agentInstructions" && (
-          <span className="err" role="alert">
-            {t("invalidInstructions", { max: formatNumber(MAX_INSTRUCTIONS) })}
-          </span>
+      </SettingRow>
+      <SettingRow
+        label={t("instructions")}
+        value={
+          saved.agentInstructions === ""
+            ? t("instructionsNone")
+            : firstLine(saved.agentInstructions)
+        }
+        tone={saved.agentInstructions === "" ? "muted" : undefined}
+        hint={t("instructionsHint")}
+        saved={saved.agentInstructions}
+        dirty={(d) => normaliseInstructions(d) !== saved.agentInstructions}
+        blocked={(d) => instructionBytes(d) > MAX_INSTRUCTIONS}
+        save={(d) => updateProfile({ agentInstructions: d }).then(stored)}
+        slot="settings-agent-agentInstructions-save"
+        fieldError={(f) =>
+          f.field === "agentInstructions"
+            ? t("invalidInstructions", { max: formatNumber(MAX_INSTRUCTIONS) })
+            : undefined
+        }
+      >
+        {({ draft, set, invalid, inputId, hintId }) => {
+          const bytes = instructionBytes(draft);
+          const over = bytes > MAX_INSTRUCTIONS;
+          return (
+            <>
+              <textarea
+                id={inputId}
+                className="input prose"
+                rows={6}
+                spellCheck
+                autoFocus
+                placeholder={t("instructionsPlaceholder")}
+                value={draft}
+                aria-describedby={`${hintId} ${inputId}-count`}
+                aria-invalid={
+                  over || invalid === "agentInstructions" || undefined
+                }
+                onChange={(e) => set(e.target.value)}
+              />
+              <div className="field-foot">
+                {over ? (
+                  <span className="err" role="alert">
+                    {t("instructionsTooLong", {
+                      max: formatNumber(MAX_INSTRUCTIONS),
+                      over: formatNumber(bytes - MAX_INSTRUCTIONS),
+                    })}
+                  </span>
+                ) : (
+                  <span />
+                )}
+                <span
+                  className={`count${over ? " over" : ""}`}
+                  id={`${inputId}-count`}
+                >
+                  {t("instructionsCount", {
+                    used: formatNumber(bytes),
+                    max: formatNumber(MAX_INSTRUCTIONS),
+                  })}
+                </span>
+              </div>
+            </>
+          );
+        }}
+      </SettingRow>
+      <SettingRow
+        label={t("configRepo")}
+        value={
+          repo === "" ? (
+            t("notSet")
+          ) : (
+            <>
+              <span className="mono">{repo}</span>{" "}
+              <span className={`sync${sync.state === "failed" ? " err" : ""}`}>
+                {t(syncShortKeys[sync.state], {
+                  commit: sync.commit?.slice(0, 7) ?? "",
+                })}
+              </span>
+            </>
+          )
+        }
+        tone={repo === "" ? "muted" : undefined}
+        hint={t("configRepoHint")}
+        saved={repo}
+        dirty={(d) => d.trim() !== repo}
+        save={(d) =>
+          updateProfile({ configRepo: d.trim() }).then((p) => {
+            stored(p);
+            if (p.configSync) onSaved(p.configSync, true);
+          })
+        }
+        slot="settings-agent-configRepo-save"
+        fieldError={(f) =>
+          f.field === "configRepo" ? t("invalidConfigRepo") : undefined
+        }
+      >
+        {({ draft, set, invalid, inputId, hintId }) => (
+          <>
+            <input
+              id={inputId}
+              className="input mono"
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              autoFocus
+              placeholder={t("configRepoPlaceholder")}
+              value={draft}
+              aria-describedby={hintId}
+              aria-invalid={invalid === "configRepo" || undefined}
+              onChange={(e) => set(e.target.value)}
+            />
+            {repo !== "" && draft.trim() === repo && (
+              <div className="row-inline">
+                <ConfigSyncLine sync={sync} />
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={syncBusy || sync.state === "syncing"}
+                  onClick={syncNow}
+                >
+                  {t("configSyncNow")}
+                </button>
+              </div>
+            )}
+          </>
         )}
-      </div>
-      <div className="field">
-        <label htmlFor="agent-config-repo">{t("configRepo")}</label>
-        <input
-          id="agent-config-repo"
-          className="input mono"
-          type="text"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={t("configRepoPlaceholder")}
-          value={repo}
-          aria-describedby="agent-config-repo-hint"
-          aria-invalid={failure?.field === "configRepo" || undefined}
-          onChange={(e) => {
-            setRepo(e.target.value);
-            if (failure?.field === "configRepo") setFailure(undefined);
-          }}
-        />
-        <span className="hint" id="agent-config-repo-hint">
-          {t("configRepoHint")}
-        </span>
-        {failure?.field === "configRepo" && (
-          <span className="err" role="alert">
-            {t("invalidConfigRepo")}
-          </span>
-        )}
-        {saved.configRepo !== "" && !repoDirty && (
-          <div className="row-inline">
-            <ConfigSyncLine sync={sync} />
-            <button
-              type="button"
-              className="btn sm"
-              disabled={syncBusy || sync.state === "syncing" || repoDirty}
-              onClick={syncNow}
-            >
-              {t("configSyncNow")}
-            </button>
-          </div>
-        )}
-      </div>
-      <div className="field">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={attribution}
-            onChange={(e) => setAttribution(e.target.checked)}
-          />
-          <span className="box" aria-hidden="true">
-            <Icon name="check" />
-          </span>
-          <span className="grow">
-            <span className="t">{t("attribution")}</span>
-            <span className="d">{t("attributionHint")}</span>
-          </span>
-        </label>
-      </div>
-      <div className="row-inline">
-        <button type="submit" className="btn" disabled={busy || !dirty || over}>
-          {busy ? t("saving") : t("save")}
-        </button>
-      </div>
-    </form>
+      </SettingRow>
+      <SettingLine
+        label={t("attributionLabel")}
+        value={
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={saved.claudeAttribution}
+              disabled={attrBusy}
+              onChange={(e) => attribute(e.target.checked)}
+            />
+            <span className="box" aria-hidden="true">
+              <Icon name="check" />
+            </span>
+            <span className="grow">
+              <span className="t">{t("attribution")}</span>
+              <span className="d">{t("attributionHint")}</span>
+            </span>
+          </label>
+        }
+      />
+    </div>
   );
 }
 
