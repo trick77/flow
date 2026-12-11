@@ -2557,6 +2557,24 @@ describe("NewSession", () => {
       expect(startButton()).toBeInTheDocument();
     });
 
+    it("offers /idea for a lone slash; Enter puts it into the box and starts nothing", async () => {
+      serveIdeas();
+      const props = view();
+      const input = await box();
+      fireEvent.change(input, { target: { value: "/" } });
+      const list = screen.getByRole("listbox", { name: c.slashLabel });
+      expect(
+        within(list).getByRole("option", { selected: true }),
+      ).toHaveTextContent(`/idea${c.slashIdea}`);
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(input).toHaveValue("/idea ");
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(input.closest("form")).toHaveClass("idea");
+      expect(changes()).toEqual([]);
+      expect(posted()).toBeUndefined();
+      expect(props.onCreated).not.toHaveBeenCalled();
+    });
+
     it("keeps an idea before the agents have answered", async () => {
       serveIdeas();
       profileHold = new Promise(() => {});

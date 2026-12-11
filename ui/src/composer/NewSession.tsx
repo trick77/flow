@@ -56,6 +56,7 @@ import { ComposerActions } from "./ComposerActions";
 import { ideaText, isIdeaDraft } from "./idea";
 import { IdeaList, useIdeas } from "./IdeaList";
 import { IdeaSaved, IdeaTag } from "./IdeaNote";
+import { useSlashMenu } from "./SlashMenu";
 import { authKeys, effortKeys, modeHintKey, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
 import { useStartProfile } from "./identity";
@@ -521,7 +522,21 @@ export function NewSession({
   };
   useShiftTabMode(textarea, toggleMode);
 
+  const edit = (value: string) => {
+    draftId.current = null;
+    setLost(false);
+    setSavedIdea(null);
+    // A draft keeps its project: opening a session of another project
+    // meanwhile must not move it there.
+    if (projectId === undefined && project) setProjectId(project.id);
+    setText(value);
+  };
+  // Flow's own commands, offered while the box holds a lone "/token"; none
+  // while a start or an idea holds the box.
+  const slash = useSlashMenu(text, edit, busy || keeping);
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slash.onKeyDown(e)) return;
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       start();
@@ -704,18 +719,12 @@ export function NewSession({
             readOnly={busy || keeping}
             aria-busy={busy || keeping}
             autoFocus
-            onChange={(e) => {
-              draftId.current = null;
-              setLost(false);
-              setSavedIdea(null);
-              // A draft keeps its project: opening a session of another
-              // project meanwhile must not move it there.
-              if (projectId === undefined) setProjectId(project.id);
-              setText(e.target.value);
-            }}
+            onChange={(e) => edit(e.target.value)}
             onKeyDown={onKeyDown}
             onPaste={drop.onPaste}
+            {...slash.inputProps}
           />
+          {slash.menu}
           {/* While pending the images ride with the echo; a failure
               brings them back here. */}
           {attach.items.length > 0 && !pending && (

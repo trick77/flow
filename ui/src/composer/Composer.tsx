@@ -44,6 +44,7 @@ import { ContextButton } from "./ContextButton";
 import { QueueBar, type Queued } from "./QueueBar";
 import { capabilitiesOf, toggledMode } from "./catalog";
 import { ideaText, isIdeaDraft } from "./idea";
+import { useSlashMenu } from "./SlashMenu";
 import { IdeaSaved, IdeaTag } from "./IdeaNote";
 import { modeKeys } from "./modes";
 import {
@@ -532,8 +533,14 @@ export function Composer({
   };
   useShiftTabMode(dockRef, toggleMode);
 
+  // Flow's own commands, offered while the box holds a lone "/token". None
+  // in bash mode (the text is a shell command), while a send holds the box,
+  // or without a project (an idea has nowhere to go).
+  const slash = useSlashMenu(text, edit, bash || busy || !project);
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
+    if (slash.onKeyDown(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       send(e.altKey);
@@ -607,7 +614,9 @@ export function Composer({
           onChange={(e) => edit(e.target.value)}
           onKeyDown={onKeyDown}
           onPaste={drop.onPaste}
+          {...slash.inputProps}
         />
+        {slash.menu}
         {attach.items.length > 0 && (
           <AttachmentStrip
             items={attach.items}
