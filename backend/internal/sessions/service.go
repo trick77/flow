@@ -122,7 +122,7 @@ type Service struct {
 	// 0 turns the rule off. SettleTick is how often RunSettle looks (0: DefaultSettleTick).
 	SettleAfter, SettleTick time.Duration
 	// IdleStopAfter is how long a running host goes without activity before RunIdle stops it
-	// (BACKEND_SESSION_IDLE_STOP); 0 turns the rule off. IdleTick is how often RunIdle looks (0: DefaultIdleTick).
+	// (BACKEND_SESSION_IDLE_STOP); 0 turns the rule off, not the upgrade stop (upgradeStopOne). IdleTick is how often RunIdle looks (0: DefaultIdleTick).
 	IdleStopAfter, IdleTick time.Duration
 	// Recaps, when set, writes the recap entries of sessions whose finished turns no entry covers (RunRecap,
 	// internal/helper); nil: no recaps.
@@ -183,6 +183,9 @@ type Service struct {
 	// stoppedSeq is, per session, the log's last seq when Flow last stopped its host: a snapshot at or before it came
 	// from a host that is gone, however late the mirror reads it.
 	stoppedSeq map[string]int64
+	// releaseChecked is, per session, the flowd release its host was last found not outdated against (current, or
+	// not running): a running host never changes its release, so it is not asked again until it starts or stops.
+	releaseChecked map[string]string
 	// recoverRetry is, per session, the backoff of a recovery read that failed; recoverBusy the reads under way.
 	recoverRetry map[string]*recoverBackoff
 	recoverBusy  map[string]bool
@@ -965,6 +968,30 @@ func (s *Service) dropClock(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.lastActive, id)
+	delete(s.releaseChecked, id)
+}
+
+// checkedAgainst reports whether the session's host was found not outdated against flowd release rel.
+func (s *Service) checkedAgainst(id, rel string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.releaseChecked[id]
+	return ok && r == rel
+}
+
+func (s *Service) setChecked(id, rel string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.releaseChecked == nil {
+		s.releaseChecked = map[string]string{}
+	}
+	s.releaseChecked[id] = rel
+}
+
+func (s *Service) dropChecked(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.releaseChecked, id)
 }
 
 // noActivity are the event kinds that do not refresh the idle clock: a session waiting for the owner is idle, and
@@ -978,12 +1005,9 @@ var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQues
 // sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy), and so does work
 // the agent scheduled (schedule): a wake-up or cron dies with the host. Running background tasks keep it too, for up
 // to backgroundKeep. A sandbox that does not run is never started for it.
-// The count of hosts stopped; a session that failed is logged and tried again by the next pass. A no-op while
-// IdleStopAfter is 0.
+// A host an older flowd release started stops sooner, after upgradeStopAfter, and also while IdleStopAfter is 0
+// (upgradeStopOne). The count of hosts stopped; a session that failed is logged and tried again by the next pass.
 func (s *Service) IdleStop(ctx context.Context) (int, error) {
-	if s.IdleStopAfter <= 0 {
-		return 0, nil
-	}
 	list, err := s.Store.List(ctx, ListFilter{})
 	if err != nil || len(list) == 0 {
 		return 0, err
@@ -998,6 +1022,18 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	n := 0
+	// flowd's release, asked once per pass and only when a host may be outdated; "" turns the upgrade rule off.
+	var release *string
+	flowdRelease := func() string {
+		if release == nil {
+			h, err := api.Hello(ctx)
+			if err != nil {
+				s.Log.Warn("flowd's release for the upgrade stop", "err", err)
+			}
+			release = &h.Release
+		}
+		return *release
+	}
 	for _, se := range list {
 		if ctx.Err() != nil {
 			return n, ctx.Err()
@@ -1009,18 +1045,95 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 		if se.BackgroundTasks > 0 && idle < backgroundKeep {
 			continue // kept without asking flowd; idleStopOne asks again under the lock
 		}
-		if idle >= s.IdleStopAfter {
-			stopped, err := s.idleStopOne(ctx, api, se.ID)
-			if err != nil {
-				s.Log.Warn("stopping an idle session host", "session", se.ID, "err", err)
+		var stopped bool
+		switch {
+		case s.IdleStopAfter > 0 && idle >= s.IdleStopAfter:
+			stopped, err = s.idleStopOne(ctx, api, se.ID)
+		case se.TurnStartedAt == nil && idle >= upgradeStopAfter && !s.scheduleKeeps(se.ID):
+			rel := flowdRelease()
+			if rel == "" || s.checkedAgainst(se.ID, rel) {
 				continue
 			}
-			if stopped {
-				n++
-			}
+			stopped, err = s.upgradeStopOne(ctx, api, se.ID, rel)
+		default:
+			continue
+		}
+		if err != nil {
+			s.Log.Warn("stopping an idle session host", "session", se.ID, "err", err)
+			continue
+		}
+		if stopped {
+			n++
 		}
 	}
 	return n, nil
+}
+
+// upgradeStopAfter is how long a host an older flowd release started (its host code and sidecar are the old
+// release's) may stay quiet before upgradeStopOne stops it, so the next message runs the new release.
+const upgradeStopAfter = 10 * time.Minute
+
+// upgradeStopOne stops one quiet host that runs an older release than flowd's (rel), under the session's lock, asking
+// the row and the clock again. Stricter than the idle stop: no open turn at all, so a pending approval, question or
+// plan is never expired for an upgrade. Scheduled work and background tasks keep the host as there. Only the host
+// stops; the session's terminals run on, on their own units. A host found current or not running is remembered
+// against rel (releaseChecked) and not asked again until it starts or stops.
+func (s *Service) upgradeStopOne(ctx context.Context, api flowdproto.API, id, rel string) (bool, error) {
+	if _, known := s.schedule(id); !known {
+		s.goRecover(ctx, api, id)
+		return false, nil
+	}
+	defer s.Lock(id)()
+	se, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if se.ArchivedAt != nil || se.TurnStartedAt != nil {
+		return false, nil
+	}
+	idle := s.now().Sub(s.idleClock(id))
+	if idle < upgradeStopAfter || se.BackgroundTasks > 0 && idle < backgroundKeep || s.scheduleKeeps(id) {
+		return false, nil
+	}
+	st, err := api.Session(ctx, id)
+	if errors.Is(err, flowdproto.ErrNotFound) {
+		s.setChecked(id, rel)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if st.Unit != flowdproto.UnitActive {
+		s.dropClock(id)
+		s.clearScheduled(ctx, id)
+		s.setChecked(id, rel)
+		return false, nil
+	}
+	if st.Release == rel {
+		s.setChecked(id, rel)
+		return false, nil
+	}
+	if st.Release == "" {
+		return false, nil // flowd could not tell this time (a slow hello, systemctl failed): asked again next pass
+	}
+	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		return false, err
+	}
+	s.hostStopped(ctx, api, id)
+	s.dropClock(id)
+	s.Log.Info("outdated session host stopped", "session", id, "release", st.Release, "current", rel,
+		"idle", idle.Round(time.Second))
+	return true, nil
+}
+
+// scheduleKeeps reports whether the session's scheduled work keeps its host: a snapshot with items, younger than
+// scheduleExpiry.
+func (s *Service) scheduleKeeps(id string) bool {
+	sched, _ := s.schedule(id)
+	return sched.pending && s.now().Sub(sched.at) < scheduleExpiry
 }
 
 // busy: the session's turn is open and not waiting on the owner. A long tool call (a test suite without output) logs
@@ -1074,11 +1187,10 @@ func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string
 		s.clearScheduled(ctx, id)
 		return false, nil
 	}
-	sched, known := s.schedule(id)
-	if !known {
+	if _, known := s.schedule(id); !known {
 		return false, nil // dropped meanwhile (the follower ended)
 	}
-	if sched.pending && s.now().Sub(sched.at) < scheduleExpiry {
+	if s.scheduleKeeps(id) {
 		return false, nil
 	}
 	// Background tasks (a dev server, a watcher) run in the provider process and die with the host, for up to
@@ -1175,6 +1287,7 @@ func (s *Service) hostStopped(ctx context.Context, api flowdproto.API, id string
 		s.Log.Warn("reading the log's end after a host stop", "session", id, "err", err)
 	}
 	s.clearScheduled(ctx, id) // the schedules died with the agent process
+	s.dropChecked(id)
 }
 
 // knownNew records that a host just started for a new session has nothing scheduled, unless the mirror said
@@ -1343,8 +1456,8 @@ func scheduleChange(e event.Event) (pending, ok bool) {
 // while the sandbox is warm: a container an archive could not remove would otherwise run until the next bring-up.
 const SweepEvery = 10 * time.Minute
 
-// RunIdle applies the idle stop (a no-op while IdleStopAfter is 0) at once and then every IdleTick until ctx ends,
-// and retries pending cleanups and due log drops at most every SweepEvery (sweepPending).
+// RunIdle applies the idle stop (only its upgrade rule while IdleStopAfter is 0) at once and then every IdleTick
+// until ctx ends, and retries pending cleanups and due log drops at most every SweepEvery (sweepPending).
 func (s *Service) RunIdle(ctx context.Context) {
 	t := time.NewTicker(cmp.Or(s.IdleTick, DefaultIdleTick))
 	defer t.Stop()
@@ -1909,6 +2022,7 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 		s.setWorktreesUnsure(se.ID, false) // flowd made sure they exist
 		s.sendHeldSettings(ctx, api, se.ID, spec.Settings)
 		if st.Started {
+			s.dropChecked(se.ID) // a new host: its release is asked again
 			s.Log.Info("host started", "session", se.ID, "reason", spec.ResumeReason,
 				"sandbox_ms", sandboxD.Milliseconds(), "spec_ms", specD.Milliseconds(),
 				"project_ms", projectD.Milliseconds(), "config_ms", configD.Milliseconds(),
