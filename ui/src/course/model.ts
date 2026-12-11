@@ -42,6 +42,90 @@ export function stepOf(c: Course, id: CourseStepId): CourseStep | undefined {
   return c.steps.find((s) => s.id === id);
 }
 
+// WAYS: every way back the course is drawn with before it took any. The
+// server counts the ones taken (docs/events.md "Course") and may name others
+// (a new plan from any later step): those appear once taken.
+const WAYS: readonly (readonly [CourseStepId, CourseStepId])[] = [
+  ["mock", "plan"],
+  ["plan_check", "plan"],
+  ["units", "plan"],
+  ["fixes", "code_review"],
+  ["gate", "fixes"],
+  ["merge", "code_review"],
+  ["merge", "gate"],
+  ["release", "plan"],
+];
+
+// A way back as drawn: possible, taken (count times), or open: a refused
+// merge still points down it.
+export interface Way {
+  from: CourseStepId;
+  to: CourseStepId;
+  count: number;
+  state: "possible" | "taken" | "open";
+}
+
+// WayKind is why a way is taken, by its ends.
+export type WayKind =
+  | "objections"
+  | "mock"
+  | "rereview"
+  | "pushFailed"
+  | "noReview"
+  | "noGate"
+  | "newPlan";
+
+export function wayKind(w: Pick<Way, "from" | "to">): WayKind {
+  if (w.to === "plan")
+    return w.from === "plan_check"
+      ? "objections"
+      : w.from === "mock"
+        ? "mock"
+        : "newPlan";
+  if (w.from === "merge") return w.to === "gate" ? "noGate" : "noReview";
+  return w.from === "gate" ? "pushFailed" : "rereview";
+}
+
+// ways is the course's ways back between the steps it shows: the known ones,
+// with the server's counts, and any other the server saw taken. A step that
+// does not apply (no gate) has none.
+export function ways(c: Course): Way[] {
+  const at = new Map(c.steps.map((s, i) => [s.id, i]));
+  const off = (id: CourseStepId) => stepOf(c, id)?.state === "off";
+  const out = new Map<string, Way>();
+  for (const [from, to] of WAYS)
+    if (at.has(from) && at.has(to) && !off(from) && !off(to))
+      out.set(`${from}>${to}`, { from, to, count: 0, state: "possible" });
+  for (const b of c.backs ?? []) {
+    const from = at.get(b.from);
+    const to = at.get(b.to);
+    if (from === undefined || to === undefined || to >= from) continue;
+    out.set(`${b.from}>${b.to}`, {
+      from: b.from,
+      to: b.to,
+      count: b.count,
+      state: b.open ? "open" : "taken",
+    });
+  }
+  return [...out.values()];
+}
+
+// current is the step the course stands at: the furthest one running, else
+// the refused merge, else the first that wants a look, else the first still
+// to come after the last one reached. None once all are through.
+export function current(c: Course): CourseStep | undefined {
+  const back = [...c.steps].reverse();
+  const last = c.steps.indexOf(
+    back.find((s) => s.state !== "pending" && s.state !== "off") ?? c.steps[0],
+  );
+  return (
+    back.find((s) => s.state === "running") ??
+    c.steps.find((s) => s.state === "refused") ??
+    c.steps.find(needsLook) ??
+    c.steps.find((s, i) => s.state === "pending" && i >= last)
+  );
+}
+
 type T = TFunction<"course">;
 
 // at is the step's time of day, with the date when it is not today: a stamp

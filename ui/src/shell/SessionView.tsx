@@ -78,7 +78,7 @@ import { ChildRequests } from "./ChildRequests";
 import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
-import { CourseStrip } from "../course/CourseStrip";
+import { CourseLoops } from "../course/CourseLoops";
 import { RefusalCard } from "../course/RefusalCard";
 import { RecapBar } from "./Recap";
 import { useSessionTitle } from "./sessionTitle";
@@ -1220,7 +1220,7 @@ function MainView({
             pinned={Boolean(downState)}
           />
           {session.course && (
-            <CourseStrip key={`course-${session.id}`} course={session.course} />
+            <CourseLoops key={`course-${session.id}`} course={session.course} />
           )}
           {asking && onConfirmArchive && onCancelArchive && (
             <ArchiveConfirm

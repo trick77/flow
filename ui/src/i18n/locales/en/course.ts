@@ -6,7 +6,39 @@ export const course = {
   guardOff: "Merge guard off",
   guardOffTitle:
     "The merge guard is off for this project: merges run without the stamps.",
-  round: "round {{n}}",
+  roundRow: "Round",
+  // The course's three parts, over the steps.
+  phase: { plan: "Plan", build: "Build", ship: "Ship" },
+  pass: "pass {{n}}",
+  // The ways back between the steps.
+  ways: "Ways back",
+  times: "×{{n}}",
+  wayOpen: "open",
+  wayState: {
+    possible: "not taken",
+    taken: "taken ×{{n}}",
+    open: "open now",
+  },
+  wayShort: {
+    objections: "objections",
+    mock: "your look",
+    rereview: "re-review",
+    pushFailed: "push failed",
+    noReview: "no review",
+    noGate: "gate not on HEAD",
+    newPlan: "new plan",
+  },
+  wayWhy: {
+    objections: "the plan check objects and the plan is checked again",
+    mock: "your look at the mock sends the plan back",
+    rereview: "the fixes get a review of their own",
+    pushFailed: "the push fails and a unit mends it",
+    noReview: "the merge guard finds no review after the last unit",
+    noGate: "the merge guard finds the gate not passed on HEAD",
+    newPlan: "you approve a new plan: a new cycle",
+  },
+  wayTitle: "{{from}} → {{to}}: when {{why}}",
+  wayFrom: "Back to {{to}} when {{why}}",
   step: {
     plan: "Plan",
     mock: "Mock",

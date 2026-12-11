@@ -1,7 +1,7 @@
-/* An orchestrator session's course (CourseStrip.tsx): the stamps under the
-   recap line, the sidebar's bars (CourseLine.tsx) and the refusal card
-   (RefusalCard.tsx). Colours: done green, stale and overridden sun, missing
-   and refused red, running rain. */
+/* An orchestrator session's course (CourseLoops.tsx): the steps and the ways
+   back between them under the recap line, the sidebar's bars (CourseLine.tsx)
+   and the refusal card (RefusalCard.tsx). Colours: done green, stale and
+   overridden sun, missing and refused red, running rain. */
 .course-bar {
   position: relative;
   flex: 0 0 auto;
@@ -9,113 +9,234 @@
   border-bottom: 1px solid var(--color-border-faint);
   background: var(--color-panel);
 }
-.course {
-  display: flex;
-  align-items: stretch;
-  /* Nine steps with their lines ("9 findings · 13:53") uncut. */
-  max-width: 900px;
-  margin: 0 auto;
-  padding: 9px 0;
+/* Narrow, the drawing keeps its size and scrolls: scaled down further its
+   reasons would not be readable. */
+.cl-scroll {
   overflow-x: auto;
   scrollbar-width: none;
+}
+.cl {
+  position: relative;
+  min-width: 860px;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 8px 0 4px;
+}
+.cl-phases,
+.cl-steps {
+  display: grid;
+}
+/* A part of the course: its name between two rules that turn down at the
+   part's ends. */
+.cl-phases span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 12px;
+  color: var(--color-muted);
+  font-size: 0.625rem;
+  font-weight: 650;
+  line-height: 0.875rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.cl-phases span::before,
+.cl-phases span::after {
+  content: "";
+  flex: 1 1 0;
+  height: 5px;
+  margin-top: 5px;
+  border-top: 1px solid var(--color-border-strong);
+}
+.cl-phases span::before {
+  border-left: 1px solid var(--color-border-strong);
+}
+.cl-phases span::after {
+  border-right: 1px solid var(--color-border-strong);
+}
+.cl-steps {
+  margin-top: 9px;
+}
+.cl-st > button {
+  display: block;
+  width: 100%;
+  padding: 0 4px 3px;
+  border-radius: 6px;
+  text-align: center;
+}
+.cl-st > button:hover .cl-lb,
+.cl-st > button[aria-expanded="true"] .cl-lb {
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-strong);
+  text-underline-offset: 3px;
+}
+.cl-lb,
+.cl-sm {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cl-lb {
+  color: var(--color-ink-bright);
+  font-size: 0.8125rem;
+  font-weight: 560;
+  line-height: 1.1rem;
+}
+.cl-sm {
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  line-height: 0.95rem;
+}
+.cl-st.pending .cl-lb,
+.cl-st.off .cl-lb {
+  color: var(--color-muted);
+  font-weight: 450;
+}
+.cl-st.pending .cl-sm,
+.cl-st.off .cl-sm {
+  color: var(--color-faint);
+}
+.cl-st.stale .cl-sm,
+.cl-st.overridden .cl-sm {
+  color: var(--color-sun);
+}
+.cl-st.missing .cl-sm,
+.cl-st.refused .cl-sm {
+  color: var(--color-danger);
+}
+.cl-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.cl-svg text {
+  font-family: var(--font-sans);
+}
+.cl-track {
+  fill: none;
+  stroke: var(--color-track);
+  stroke-width: 2;
+}
+.cl-track.on {
+  stroke: rgba(95, 169, 122, 0.6);
+}
+/* A step's mark. */
+.cl-nd {
+  --c: var(--color-border-strong);
+}
+.cl-nd.done {
+  --c: var(--color-success);
+}
+.cl-nd.running {
+  --c: var(--color-rain);
+}
+.cl-nd.stale,
+.cl-nd.overridden {
+  --c: var(--color-sun);
+}
+.cl-nd.missing,
+.cl-nd.refused {
+  --c: var(--color-danger);
+}
+.cl-fill {
+  fill: var(--c);
+}
+.cl-tick {
+  fill: none;
+  stroke: var(--color-panel);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cl-ring {
+  fill: var(--color-panel);
+  stroke: var(--c);
+  stroke-width: 2;
+}
+.cl-nd.pending .cl-ring,
+.cl-nd.off .cl-ring {
+  stroke-width: 1.5;
+}
+.cl-nd.stale .cl-ring,
+.cl-nd.missing .cl-ring,
+.cl-nd.refused .cl-ring,
+.cl-nd.off .cl-ring {
+  stroke-dasharray: 3 3;
+}
+.cl-sign {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.cl-pulse {
+  fill: var(--c);
+  animation: cs-breathe 1.4s ease-in-out infinite;
+}
+.cl-halo {
+  fill: none;
+  stroke: var(--color-ink-dim);
+  stroke-width: 1.25;
+}
+/* A way back: possible, taken, open now. */
+.cl-way {
+  --w: var(--color-faint);
+  transition: opacity 0.12s;
+}
+.cl-way.taken {
+  --w: var(--color-ink-dim);
+}
+.cl-way.open {
+  --w: var(--color-sun);
+}
+.cl-way.dim {
+  opacity: 0.15;
+}
+.cl-ln {
+  fill: none;
+  stroke: var(--w);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.cl-way.possible .cl-ln {
+  stroke-dasharray: 1.5 5;
+}
+.cl-way.open .cl-ln {
+  stroke-width: 2;
+  stroke-dasharray: 7 4;
+}
+.cl-head {
+  fill: var(--w);
+}
+.cl-chip rect {
+  fill: var(--color-panel);
+  stroke: var(--w);
+}
+.cl-chip text {
+  fill: var(--w);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.cl-why {
+  fill: var(--w);
+  font-size: 10.5px;
 }
 .cs-sha {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   color: var(--color-ink-bright);
 }
-.cs-cnt {
-  display: none;
-  flex: 0 0 auto;
-  align-self: center;
-  margin-right: 12px;
-  color: var(--color-success);
-  font-size: 0.6875rem;
-  white-space: nowrap;
-}
 .cs-off {
-  flex: 0 0 auto;
-  align-self: center;
-  margin-right: 12px;
+  width: fit-content;
+  margin: 0 12px 5px auto;
   padding: 1px 7px;
   border-radius: 6px;
   background: var(--color-sun-tint);
   color: var(--color-sun);
   font-size: 0.6875rem;
   white-space: nowrap;
-}
-.cs-st {
-  flex: 1 1 0;
-  min-width: 72px;
-}
-.cs-st > button {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  grid-template-rows: 16px auto auto;
-  width: 100%;
-  padding: 0 6px 0 0;
-  border-radius: 6px;
-  text-align: left;
-}
-.cs-st > button:hover .cs-lb,
-.cs-st > button[aria-expanded="true"] .cs-lb {
-  text-decoration: underline;
-  text-decoration-color: var(--color-border-strong);
-  text-underline-offset: 3px;
-}
-.cs-ln {
-  align-self: center;
-  height: 2px;
-  margin: 0 5px;
-  border-radius: 1px;
-  background: var(--color-track);
-}
-.cs-st:last-child .cs-ln {
-  visibility: hidden;
-}
-.cs-st.done .cs-ln,
-.cs-st.overridden .cs-ln {
-  background: rgba(95, 169, 122, 0.45);
-}
-.cs-lb {
-  grid-column: 1 / 3;
-  margin-top: 5px;
-  overflow: hidden;
-  color: var(--color-ink-dim);
-  font-size: 0.75rem;
-  line-height: 1rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cs-round {
-  color: var(--color-faint);
-}
-.cs-sm {
-  grid-column: 1 / 3;
-  overflow: hidden;
-  color: var(--color-muted);
-  font-size: 0.6875rem;
-  line-height: 0.95rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cs-st.pending .cs-lb,
-.cs-st.pending .cs-sm,
-.cs-st.off .cs-sm {
-  color: var(--color-faint);
-}
-.cs-st.stale .cs-sm,
-.cs-st.overridden .cs-sm {
-  color: var(--color-sun);
-}
-.cs-st.missing .cs-sm,
-.cs-st.refused .cs-sm {
-  color: var(--color-danger);
-}
-.cs-st.missing .cs-lb,
-.cs-st.stale .cs-lb,
-.cs-st.refused .cs-lb {
-  color: var(--color-ink-bright);
 }
 .cs-dot {
   display: grid;
@@ -181,7 +302,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .running > button > .cs-dot::after,
-  .running > .cs-dot::after {
+  .running > .cs-dot::after,
+  .cl-pulse {
     animation: none;
   }
 }
@@ -231,6 +353,29 @@
   margin: 8px 0 0;
   color: var(--color-ink-dim);
   line-height: 1.25rem;
+}
+.cs-ways {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-ink-dim);
+  line-height: 1.25rem;
+}
+.cs-ways li {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+}
+.cs-ways li span {
+  flex: 0 0 auto;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+}
+.cs-ways li.taken span {
+  color: var(--color-ink-dim);
+}
+.cs-ways li.open span {
+  color: var(--color-sun);
 }
 .cs-src {
   margin: 10px 0 0;
@@ -387,21 +532,6 @@
 }
 
 @media (max-width: 900px) {
-  .course {
-    overflow: hidden;
-  }
-  .cs-st {
-    min-width: 0;
-  }
-  .cs-st:not(.keep) {
-    display: none;
-  }
-  .cs-st .cs-ln {
-    visibility: hidden;
-  }
-  .cs-cnt {
-    display: block;
-  }
   .cs-card p,
   .cs-card ul,
   .cs-acts {
