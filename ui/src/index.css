@@ -1296,18 +1296,64 @@ svg.i {
   background: transparent;
   font-size: inherit;
 }
-.code-lang {
+/* The language and the copy button, on their own line above the code. */
+.code-bar {
   position: absolute;
-  top: 6px;
-  right: 10px;
+  top: 5px;
+  right: 5px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.code-lang {
+  padding-right: 4px;
   color: var(--color-faint);
   font-family: var(--font-sans);
   font-size: 0.6875rem;
   line-height: 1rem;
 }
-/* The label's own line above the code. */
-.answer .code-lang + pre {
-  padding-top: 1.625rem;
+.code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-ink-icon);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+.code-copy svg {
+  width: 15px;
+  height: 15px;
+}
+.code-copy:hover,
+.code-copy:focus-visible {
+  background: var(--color-raised);
+  color: var(--color-ink-btn);
+}
+.code-copy:focus-visible {
+  outline: 2px solid var(--color-select);
+  outline-offset: 1px;
+}
+.code-copy.copied {
+  color: var(--color-success);
+}
+.code-copy.failed {
+  color: var(--color-danger);
+}
+@media (max-width: 480px) {
+  .code-copy-text {
+    display: none;
+  }
+}
+.answer .code-wrap pre {
+  padding-top: 2.375rem;
 }
 .tbl {
   overflow-x: auto;

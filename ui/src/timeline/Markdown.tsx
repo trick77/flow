@@ -2,7 +2,9 @@ import {
   createContext,
   memo,
   useContext,
+  useEffect,
   useId,
+  useState,
   type MouseEvent,
   type ReactNode,
 } from "react";
@@ -11,10 +13,12 @@ import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { clear, show } from "../notify";
+import { copyText } from "../pages/clipboard";
 import { openPreview } from "../preview/openPreview";
 import { SessionByShort, usePreviewSession } from "../preview/PreviewContext";
 import { BARE_URL, parsePreviewUrl, trimUrl } from "../preview/previewLink";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
+import { Icon } from "../shell/Icon";
 
 // Link opens an address in a new tab. A preview host of the session, or of
 // another listed one (a started session's report names its own), opens through openPreview instead, on a click and a middle click: signed
@@ -122,6 +126,56 @@ function Checkbox({ checked }: { checked?: boolean }) {
   );
 }
 
+// CodeBlock is a fenced block with its language and a copy button. The
+// button copies the block's text alone, without the fence, and stays visible:
+// a touch screen has no hover to reveal it.
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const { t } = useTranslation("timeline");
+  // A copy's outcome, shown for a moment (as the other copy buttons).
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (copy === "idle") return;
+    const id = setTimeout(() => setCopy("idle"), 1500);
+    return () => clearTimeout(id);
+  }, [copy]);
+  const label =
+    copy === "copied"
+      ? t("codeCopied")
+      : copy === "failed"
+        ? t("codeCopyFailed")
+        : t("codeCopy");
+  return (
+    <div className="code-wrap">
+      <div className="code-bar">
+        {lang !== "" && <span className="code-lang">{lang}</span>}
+        <button
+          type="button"
+          className={`code-copy ${copy}`}
+          aria-label={copy === "idle" ? t("codeCopyLabel") : label}
+          title={t("codeCopyLabel")}
+          onClick={() =>
+            void copyText(code).then((ok) => setCopy(ok ? "copied" : "failed"))
+          }
+        >
+          <Icon
+            key={copy}
+            className={copy !== "idle" ? "swap" : undefined}
+            name={
+              copy === "copied" ? "check" : copy === "failed" ? "x" : "copy"
+            }
+          />
+          <span className="code-copy-text" aria-hidden="true">
+            {label}
+          </span>
+        </button>
+      </div>
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
 const H5: Components["h3"] = ({ children }) => <h5>{children}</h5>;
 
 const components: Components = {
@@ -142,14 +196,7 @@ const components: Components = {
     const lang = Array.isArray(names)
       ? String(names[0]).replace(/^language-/, "")
       : "";
-    return (
-      <div className="code-wrap">
-        {lang !== "" && <span className="code-lang">{lang}</span>}
-        <pre>
-          <code>{text.replace(/\n$/, "")}</code>
-        </pre>
-      </div>
-    );
+    return <CodeBlock lang={lang} code={text.replace(/\n$/, "")} />;
   },
   table: ({ children }) => (
     <div className="tbl">
