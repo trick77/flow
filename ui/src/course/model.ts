@@ -48,7 +48,6 @@ const at = (s: CourseStep) => (s.at ? formatTime(new Date(s.at)) : "");
 
 // summary is the step's short line under its label.
 export function summary(t: T, s: CourseStep): string {
-  const commit = short(s.commit);
   const count = s.count ?? 0;
   switch (`${s.id}:${s.state}`) {
     case "plan:done":
@@ -67,8 +66,8 @@ export function summary(t: T, s: CourseStep): string {
       return t("sm.unitsDone", { count });
     case "code_review:done":
       return s.cut
-        ? t("sm.reviewDoneNoCount", { commit })
-        : t("sm.reviewDone", { count, commit });
+        ? t("sm.reviewDoneNoCount", { at: at(s) })
+        : t("sm.reviewDone", { count, at: at(s) });
     case "code_review:missing":
       return t("sm.reviewMissing");
     case "code_review:overridden":
@@ -77,9 +76,11 @@ export function summary(t: T, s: CourseStep): string {
     case "fixes:done":
       return t("sm.fixes", { count });
     case "gate:done":
-      return t("sm.gateDone", { commit });
+      return s.at ? t("sm.gateDone", { at: at(s) }) : t("sm.gateDoneNoTime");
+    case "gate:running":
+      return t("sm.gateRunning", { at: at(s) });
     case "gate:stale":
-      return t("sm.gateStale", { commit });
+      return t("sm.gateStale");
     case "gate:pending":
       return t("sm.gatePending");
     case "gate:off":

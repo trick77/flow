@@ -18,25 +18,10 @@
   overflow-x: auto;
   scrollbar-width: none;
 }
-.cs-head {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  margin-right: 14px;
-  padding-right: 14px;
-  border-right: 1px solid var(--color-border);
-  color: var(--color-faint);
-  font-size: 0.6875rem;
-  white-space: nowrap;
-}
 .cs-sha {
   font-family: var(--font-mono);
   font-size: 0.75rem;
   color: var(--color-ink-bright);
-}
-.cs-head .cs-sha {
-  font-size: 0.8125rem;
 }
 .cs-cnt {
   display: none;
@@ -415,10 +400,6 @@
   }
   .cs-cnt {
     display: block;
-  }
-  .cs-head {
-    margin-right: 10px;
-    padding-right: 10px;
   }
   .cs-card p,
   .cs-card ul,

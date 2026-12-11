@@ -63,12 +63,6 @@ export function CourseStrip({ course }: { course: Course }) {
   return (
     <div className="course-bar" ref={wrap}>
       <div className="course" role="list" aria-label={t("label")}>
-        {course.head && (
-          <div className="cs-head">
-            <span>{t("head")}</span>
-            <span className="cs-sha">{short(course.head)}</span>
-          </div>
-        )}
         <div className="cs-cnt">
           ✓ {t("stamped", { done: doneCount(course), total: steps.length })}
         </div>
