@@ -31,12 +31,26 @@ const (
 )
 
 // Git is what the host read from one worktree's git when it asked: HEAD, the commit its branch's remote-tracking
-// ref points at (empty: never pushed), and whether a pre-push hook is installed (the gate).
+// ref points at (empty: never pushed), whether a pre-push hook is installed (the gate), and the commits on HEAD its
+// base does not have. Only a worktree with commits of its own is merged, so only those count for the gate; read at
+// check time, so a turn's commits count before its commits.added (logged at the turn's end).
 type Git struct {
 	Repo   string
 	Head   string
 	Pushed string
 	Hook   bool
+	Ahead  int
+}
+
+// ahead is the worktrees with commits of their own.
+func ahead(git []Git) []Git {
+	var out []Git
+	for _, g := range git {
+		if g.Ahead > 0 && g.Head != "" {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // step is one step's fold state.
@@ -68,16 +82,43 @@ type Fold struct {
 	bash       map[string]string
 	heads      map[string]string // HEAD by repo from commits.added
 	overrides  map[string]bool   // heads the owner let through
-	gitMoved   bool              // a shell command that may have moved a ref finished (GitMoved)
+	gitMoved   bool              // git may have moved, or a stamp waits for its commit (GitMoved)
 }
 
-// GitMoved reports, once, whether a shell command that may have pushed or merged finished since the last call: the
-// host reads git again then.
+// GitMoved reports, once, whether git may have moved since the last call (a shell command that may have pushed or
+// merged, a unit's end) or the review stamp waits for its commit: the host reads git again then (SawGit).
 func (f *Fold) GitMoved() bool {
 	m := f.gitMoved
 	f.gitMoved = false
 	return m
 }
+
+// SawGit takes what the host read from git: a finished review without its commit gets HEAD as it is now.
+func (f *Fold) SawGit(git []Git) {
+	for _, id := range []event.CourseStepId{event.CourseStepIdCodeReview, event.CourseStepIdMerge} {
+		if s := f.steps[id]; s.state == event.CourseStateDone && s.commit == "" {
+			s.commit = headOf(git, f.head())
+		}
+	}
+}
+
+// headOf is the HEAD a merge would take: the first worktree with commits of its own, else the first one, else
+// fallback.
+func headOf(git []Git, fallback string) string {
+	if a := ahead(git); len(a) > 0 {
+		return a[0].Head
+	}
+	if len(git) > 0 && git[0].Head != "" {
+		return git[0].Head
+	}
+	return fallback
+}
+
+// Head is the HEAD the course is about: the one a merge would take (headOf), else the log's.
+func (f *Fold) Head(git []Git) string { return headOf(git, f.head()) }
+
+// work: there is something to merge, by git (a worktree with commits of its own) or by the log.
+func (f *Fold) work(git []Git) bool { return f.committed || len(ahead(git)) > 0 }
 
 // New is an empty course.
 func New() *Fold {
@@ -253,6 +294,7 @@ func (f *Fold) unitEnded(at time.Time) {
 	if len(f.unitsOpen) > 0 || f.childOpen > 0 {
 		return
 	}
+	f.gitMoved = true // the unit's commits and pushes are its own, in no event of this log
 	for _, id := range []event.CourseStepId{event.CourseStepIdFixes, event.CourseStepIdUnits} {
 		if s := f.steps[id]; s.state == event.CourseStateRunning {
 			s.state, s.at = event.CourseStateDone, at
@@ -276,7 +318,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			break
 		}
 		f.finish(event.CourseStepIdCodeReview, at)
-		s.commit = f.head()
+		s.commit, f.gitMoved = "", true // HEAD from git (SawGit): the log's lags a turn behind
 		if !p.OutputTruncated {
 			s.count = findings(p.Output)
 		}
@@ -291,7 +333,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		if m, found := Merging(cmd, f.Defaults); found && (m.PRMerge || m.DefaultPush) {
 			s := f.finish(event.CourseStepIdMerge, at)
-			s.pr, s.commit = m.PR, f.head()
+			s.pr, s.commit = m.PR, "" // from git (SawGit)
 		}
 	}
 }
@@ -326,11 +368,8 @@ func findings(out string) int {
 // Steps is the course to show, given what git says now (nil: not read, the gate stays as the log left it) and
 // whether the guard is on. A step the course never reached in a way the owner would look for stays out: the mock
 // unless one was written, the fixes unless any ran.
-func (f *Fold) Steps(git []Git, guard bool) []event.CourseStep {
-	head := f.head()
-	if len(git) > 0 && git[0].Head != "" {
-		head = git[0].Head
-	}
+func (f *Fold) Steps(git []Git) []event.CourseStep {
+	head := headOf(git, f.head())
 	out := make([]event.CourseStep, 0, len(event.CourseStepIdValues))
 	for _, id := range event.CourseStepIdValues {
 		s := *f.steps[id]
@@ -347,7 +386,7 @@ func (f *Fold) Steps(git []Git, guard bool) []event.CourseStep {
 		case event.CourseStepIdGate:
 			cs = gateStep(cs, git)
 		case event.CourseStepIdCodeReview:
-			if s.state != event.CourseStateDone && s.state != event.CourseStateRunning && f.committed {
+			if s.state != event.CourseStateDone && s.state != event.CourseStateRunning && f.work(git) {
 				merge := f.steps[event.CourseStepIdMerge]
 				switch {
 				case f.overrides[head] && merge.state == event.CourseStateDone:
@@ -362,17 +401,16 @@ func (f *Fold) Steps(git []Git, guard bool) []event.CourseStep {
 	return out
 }
 
-// gateStep reads the gate from git: off without a pre-push hook in any worktree that has commits, done when every
-// such worktree's remote-tracking ref is HEAD, stale when one was pushed at another commit, pending before any push.
+// gateStep reads the gate from git, over the worktrees with commits of their own (none: as the log left it): off
+// without a pre-push hook in any of them, done when every one's remote-tracking ref is HEAD, stale when one was
+// pushed at another commit, pending before its first push.
 func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
+	git = ahead(git)
 	if len(git) == 0 {
 		return cs
 	}
 	hook, stale, pending := false, "", false
 	for _, g := range git {
-		if g.Head == "" {
-			continue
-		}
 		hook = hook || g.Hook
 		switch {
 		case g.Pushed == "":
@@ -402,18 +440,15 @@ func (f *Fold) Check(command string, git []Git) (missing []event.CourseStepId, h
 	if !ok {
 		return nil, "", false
 	}
-	head = f.head()
-	if len(git) > 0 && git[0].Head != "" {
-		head = git[0].Head
-	}
+	head = headOf(git, f.head())
 	if f.overrides[head] {
 		return nil, head, true
 	}
-	if f.committed && f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone {
+	if f.work(git) && f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone {
 		missing = append(missing, event.CourseStepIdCodeReview)
 	}
 	gate := gateStep(event.CourseStep{}, git)
-	if m.NoVerify || (gate.State != event.CourseStateDone && gate.State != event.CourseStateOff && len(git) > 0) {
+	if m.NoVerify || (len(ahead(git)) > 0 && gate.State != event.CourseStateDone && gate.State != event.CourseStateOff) {
 		missing = append(missing, event.CourseStepIdGate)
 	}
 	return missing, head, true
