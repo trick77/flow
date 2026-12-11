@@ -34,7 +34,9 @@ type fakeSessions struct {
 	stateErrs  int
 	stateFails int
 	// archiveErr, when set, is ArchiveUnlessLoss's answer, archiveErrOf that for one session; archiveCalls counts its
-	// calls.
+	// calls. archiving runs as an archive waits for the session's lock: what happens to the session between the
+	// worker's read and the archive.
+	archiving    func(id string)
 	archiveErr   error
 	archiveErrOf map[string]error
 	archiveCalls int
@@ -112,10 +114,20 @@ func (f *fakeSessions) MarkAllSeen(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeSessions) ArchiveUnlessLoss(_ context.Context, id string) error {
+func (f *fakeSessions) ArchiveUnlessLoss(ctx context.Context, id string) error {
+	return f.ArchiveUnlessLossIf(ctx, id, nil)
+}
+
+func (f *fakeSessions) ArchiveUnlessLossIf(_ context.Context, id string, may func(sessions.RunState) bool) error {
+	if f.archiving != nil {
+		f.archiving(id)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.archiveCalls++
+	if may != nil && !may(*f.states[id]) {
+		return sessions.ErrKept
+	}
 	if f.archiveErr != nil {
 		return f.archiveErr
 	}

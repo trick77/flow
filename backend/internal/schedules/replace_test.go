@@ -172,6 +172,40 @@ func TestReplace_theOwnersSessionStays(t *testing.T) {
 	}
 }
 
+// The worker's read of a session and its archive are apart: the archive waits for the session's lock, which a host
+// start for the owner's message holds. What the session has become by then decides, so a message sent or a pin set
+// just as the next run ends keeps the session.
+func TestReplace_decidedAsTheArchiveHasTheLock(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*sessions.RunState)
+		want string
+	}{
+		{"the owner wrote", func(st *sessions.RunState) { st.OwnerWrote = true }, ReplaceDone},
+		{"pinned", func(st *sessions.RunState) { st.Pinned = true }, ReplaceDone},
+		{"timers not known any more", func(st *sessions.RunState) { st.ScheduledKnown = false }, ReplacePending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newWorkerRig(t)
+			addSchedule(t, r.st, "sc1", "p1")
+			one := r.first("sc1")
+			r.fs.archiving = func(id string) {
+				if id == *one.SessionID {
+					r.fs.set(id, tc.set)
+				}
+			}
+			r.finish(r.of(r.again("sc1"), "p1"), OutcomeChanged)
+			if got := r.archivedSessions(); len(got) != 0 || len(r.fs.seen) != 0 {
+				t.Errorf("archived %v, seen %v, want the session kept", got, r.fs.seen)
+			}
+			if got := target(t, r.st, one.ID); got.Replacement != tc.want || got.ArchiveTries != 0 || r.archiveCalls() != 1 {
+				t.Errorf("target %+v after %d archive calls, want replacement %q and no try counted", got,
+					r.archiveCalls(), tc.want)
+			}
+		})
+	}
+}
+
 // After a start of Flow the agent's timers are not known until they were read back: the session is not archived
 // while one may be pending, the read is asked for, and the pass after it decides.
 func TestReplace_waitsForTheTimersToBeKnown(t *testing.T) {

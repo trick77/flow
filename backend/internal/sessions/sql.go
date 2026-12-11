@@ -326,6 +326,13 @@ func (s SQL) ScheduleTitle(ctx context.Context, scheduleID, title string) ([]str
 	return ids, rows.Err()
 }
 
+// OwnerWrote implements Store. updated_at stays: nothing a browser shows changes.
+func (s SQL) OwnerWrote(ctx context.Context, id, messageID string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sessions SET owner_wrote = 1
+		WHERE id = ? AND owner_wrote = 0 AND (client_id IS NULL OR client_id <> ?)`, id, messageID)
+	return err
+}
+
 // EndTitlePending implements Store.
 func (s SQL) EndTitlePending(ctx context.Context, id string) (bool, error) {
 	q, args := `UPDATE sessions SET title_pending = 0, updated_at = ? WHERE title_pending = 1`,

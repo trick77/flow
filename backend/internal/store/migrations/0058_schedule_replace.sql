@@ -8,8 +8,8 @@ ALTER TABLE schedule_run_targets ADD COLUMN replacement TEXT NOT NULL DEFAULT ''
     CHECK (replacement IN ('', 'pending', 'done'));
 CREATE INDEX schedule_run_targets_replacement ON schedule_run_targets (id) WHERE replacement = 'pending';
 
--- owner_wrote: the owner sent the session a message other than the one it was created with, as the follower
--- mirrored it (a message.user of origin user). Such a session is the owner's to put away. Nothing stored tells it of
+-- owner_wrote: the owner sent the session a message other than the one it was created with (origin user), written
+-- as the message is sent and as the follower mirrors it. Such a session is the owner's to put away. Nothing stored tells it of
 -- a schedule's session from before the column, so those count as written in: none of them is archived unasked.
 ALTER TABLE sessions ADD COLUMN owner_wrote INTEGER NOT NULL DEFAULT 0 CHECK (owner_wrote IN (0, 1));
 UPDATE sessions SET owner_wrote = 1 WHERE schedule_target_id IS NOT NULL;

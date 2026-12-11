@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
@@ -373,5 +374,144 @@ func TestRunState_ownerWroteAndPinned(t *testing.T) {
 	}
 	if st, _ := r.svc.RunState(t.Context(), id); !st.Pinned {
 		t.Error("a pinned session reads as not pinned")
+	}
+}
+
+// wroteAtCommand is a flowd that notes, for every command it is sent, whether the session's row says by then that
+// the owner wrote.
+type wroteAtCommand struct {
+	*flowdfake.Fake
+	store Store
+
+	mu    sync.Mutex
+	wrote map[string]bool
+}
+
+func (f *wroteAtCommand) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
+	se, err := f.store.Get(ctx, c.Session)
+	if err != nil {
+		return flowdproto.CommandResult{}, err
+	}
+	f.mu.Lock()
+	f.wrote[c.ID] = se.OwnerWrote
+	f.mu.Unlock()
+	return f.Fake.Command(ctx, c)
+}
+
+func (f *wroteAtCommand) at(cmd string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.wrote[cmd]
+}
+
+// The owner's message is on the row before the host has it, not only once the follower mirrored it: an archive that
+// takes the session's lock after the send sees it (ArchiveUnlessLossIf). The message the session was created with
+// and another session's are none.
+func TestCommand_ownerWroteBeforeTheHostHasTheMessage(t *testing.T) {
+	r := newRig(t)
+	api := &wroteAtCommand{Fake: r.sb.api, store: r.svc.Store, wrote: map[string]bool{}}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: api}
+	id, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(cmd string, origin event.MessageOrigin, from string) {
+		t.Helper()
+		if _, err := r.svc.Command(t.Context(), id, cmd, event.CmdMessageSend, event.MessageSend{MessageID: cmd,
+			Text: "go on", Origin: origin, FromSession: from}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("peer-1", event.MessageOriginPeerSession, "other")
+	if api.at(ScheduleClientID("t1")) || api.at("peer-1") || row(t, r, id).OwnerWrote {
+		t.Fatalf("the schedule's prompt or another session's message counts as the owner's: %+v", api.wrote)
+	}
+	send("m2", event.MessageOriginUser, "")
+	if !api.at("m2") {
+		t.Error("the host had the owner's message before the row said that the owner wrote")
+	}
+}
+
+// doneScheduleSession is a schedule's session whose first turn ended.
+func doneScheduleSession(t *testing.T, r *rig) string {
+	t.Helper()
+	if err := r.svc.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitRow(t, r, id, func(se Session) bool {
+		return se.TurnStartedAt == nil && se.Status == string(event.SessionStatusDone)
+	})
+	return id
+}
+
+// lockWaited waits until someone waits for the session's lock, which the test holds.
+func lockWaited(t *testing.T, r *rig, id string) {
+	t.Helper()
+	waittest.For(t, "the session's lock is waited for", func() bool {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		return r.svc.locks[id].users == 2
+	})
+}
+
+// ArchiveUnlessLossIf asks its caller with the session's lock held, of the session as it is then: what happened
+// while the archive waited for the lock (a host start for the owner's message holds it) decides. A no leaves the
+// session as it is, its host running; a yes archives it.
+func TestArchiveUnlessLossIf_asksUnderTheLock(t *testing.T) {
+	r := newRig(t)
+	id := doneScheduleSession(t, r)
+	unpinned := func(st RunState) bool { return !st.Pinned && !st.OwnerWrote }
+	unlock := r.svc.Lock(id)
+	done := make(chan error, 1)
+	go func() { done <- r.svc.ArchiveUnlessLossIf(t.Context(), id, unpinned) }()
+	lockWaited(t, r, id)
+	pinned := true
+	if err := r.svc.Store.Update(t.Context(), id, Patch{Pinned: &pinned}); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err := waittest.Recv(t, "the archive's answer", done); !errors.Is(err, ErrKept) {
+		t.Fatalf("archive of a session pinned while it waited: %v, want ErrKept", err)
+	}
+	if row(t, r, id).ArchivedAt != nil || hostUnit(t, r, id) != flowdproto.UnitActive {
+		t.Errorf("a kept session: archived %v, host %s", row(t, r, id).ArchivedAt, hostUnit(t, r, id))
+	}
+	pinned = false
+	if err := r.svc.Store.Update(t.Context(), id, Patch{Pinned: &pinned}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.ArchiveUnlessLossIf(t.Context(), id, unpinned); err != nil || row(t, r, id).ArchivedAt == nil {
+		t.Errorf("archive of a session nothing keeps: %v, archived %v", err, row(t, r, id).ArchivedAt)
+	}
+	if err := r.svc.ArchiveUnlessLossIf(t.Context(), id, func(RunState) bool { return false }); err != nil {
+		t.Errorf("archive of an archived session: %v", err)
+	}
+	failsWith(t, "no session", r.svc.ArchiveUnlessLossIf(t.Context(), "nope", unpinned), apitypes.ErrorCodeNotFound)
+}
+
+// The pin of a schedule's session waits for an archive under way, and then answers that the session is archived:
+// a pin never lands on a session a later run is putting away.
+func TestUpdate_pinOfAScheduleSessionWaitsForItsLock(t *testing.T) {
+	r := newRig(t)
+	id := doneScheduleSession(t, r)
+	unlock := r.svc.Lock(id)
+	done := make(chan error, 1)
+	go func() {
+		pinned := true
+		_, err := r.svc.Update(t.Context(), id, apitypes.SessionUpdate{}, Flags{Pinned: &pinned})
+		done <- err
+	}()
+	lockWaited(t, r, id)
+	if err := r.svc.Store.Archive(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	failsWith(t, "pin", waittest.Recv(t, "the pin's answer", done), apitypes.ErrorCodeSessionArchived)
+	if row(t, r, id).Pinned {
+		t.Error("an archived session was pinned")
 	}
 }
