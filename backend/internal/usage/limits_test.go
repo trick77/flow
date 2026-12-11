@@ -1,0 +1,88 @@
+package usage
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/store"
+)
+
+// limitRow inserts a metering_limits row; nil utilization or resets is NULL.
+func (r *rig) limitRow(t *testing.T, id, provider, limitType string, util *float64, resets *time.Time, status string,
+	at time.Time) {
+	t.Helper()
+	r.exec(t, `INSERT INTO metering_limits (id, provider, limit_type, utilization, resets_at, status, at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, id, provider, limitType, util, store.Null(resets), status, store.Format(at))
+}
+
+func serveLimits(t *testing.T, api *API, token bool) apitypes.UsageLimits {
+	t.Helper()
+	ctx := t.Context()
+	if token {
+		ctx = httpapi.WithToken(ctx)
+	}
+	w := httptest.NewRecorder()
+	api.GetUsageLimits(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/usage/limits", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	var out apitypes.UsageLimits
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func ptime(t time.Time) *time.Time { return &t }
+
+// The latest row per series whose reset is not past, by provider and limit type; the history holds the last 7 days'
+// rows with a utilization, oldest first.
+func TestGetUsageLimits(t *testing.T) {
+	r := newRig(t)
+	now := t0
+	r.api.Now = func() time.Time { return now }
+	day := 24 * time.Hour
+	future := ptime(now.Add(3 * time.Hour))
+	// claude seven_day: one row before the history window, one at its start, one without a utilization, the latest.
+	r.limitRow(t, "a1", "claude", "seven_day", usd(0.2), ptime(now.Add(2*day)), "allowed", now.Add(-8*day))
+	r.limitRow(t, "a2", "claude", "seven_day", usd(0.3), ptime(now.Add(2*day)), "allowed", now.Add(-7*day))
+	r.limitRow(t, "a3", "claude", "seven_day", nil, ptime(now.Add(2*day)), "allowed", now.Add(-2*day))
+	r.limitRow(t, "a4", "claude", "seven_day", usd(0.5), ptime(now.Add(2*day)), "allowed_warning", now.Add(-time.Hour))
+	r.limitRow(t, "b1", "claude", "five_hour", usd(0.9), future, "allowed", now.Add(-4*time.Hour))
+	r.limitRow(t, "b2", "claude", "five_hour", usd(0.1), future, "allowed", now.Add(-2*time.Hour))
+	// Expired: its window reset at now.
+	r.limitRow(t, "c1", "claude", "opus", usd(0.7), ptime(now), "rejected", now.Add(-3*time.Hour))
+	// No reset reported: kept.
+	r.limitRow(t, "d1", "anthropic", "tokens", nil, nil, "allowed", now.Add(-30*time.Minute))
+
+	got := serveLimits(t, r.api, false)
+	same(t, "limits", got.Limits, []apitypes.UsageLimit{
+		{Provider: "anthropic", LimitType: "tokens", Status: "allowed", ReportedAt: now.Add(-30 * time.Minute)},
+		{Provider: "claude", LimitType: "five_hour", Status: "allowed", ReportedAt: now.Add(-2 * time.Hour),
+			Utilization: usd(0.1), ResetsAt: future},
+		{Provider: "claude", LimitType: "seven_day", Status: "allowed_warning", ReportedAt: now.Add(-time.Hour),
+			Utilization: usd(0.5), ResetsAt: ptime(now.Add(2 * day))},
+	})
+	same(t, "history", got.History, []apitypes.UsageLimitPoint{
+		{Provider: "claude", LimitType: "seven_day", At: now.Add(-7 * day), Utilization: 0.3},
+		{Provider: "claude", LimitType: "five_hour", At: now.Add(-4 * time.Hour), Utilization: 0.9},
+		{Provider: "claude", LimitType: "opus", At: now.Add(-3 * time.Hour), Utilization: 0.7},
+		{Provider: "claude", LimitType: "five_hour", At: now.Add(-2 * time.Hour), Utilization: 0.1},
+		{Provider: "claude", LimitType: "seven_day", At: now.Add(-time.Hour), Utilization: 0.5},
+	})
+	same(t, "with a token", serveLimits(t, r.api, true), got)
+}
+
+// An empty ledger answers empty lists, not null.
+func TestGetUsageLimits_empty(t *testing.T) {
+	r := newRig(t)
+	got := serveLimits(t, r.api, false)
+	if got.Limits == nil || got.History == nil || len(got.Limits)+len(got.History) != 0 {
+		t.Errorf("limits = %+v, want empty lists", got)
+	}
+}

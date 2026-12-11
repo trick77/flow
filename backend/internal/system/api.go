@@ -1,0 +1,327 @@
+package system
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"log/slog"
+	"math"
+	"net/http"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/flowdclient"
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/metering"
+	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/sandboxes"
+	"github.com/trick77/flow/internal/sessions"
+	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/ship/kit/logging"
+)
+
+// liveTimeout bounds the live read: a hanging flowd or Incus must not hold the request.
+const liveTimeout = 5 * time.Second
+
+// Host reads the host's memory.
+type Host interface {
+	HostMemory(ctx context.Context) (int64, error)
+}
+
+// Projects lists the projects, to name the measured project directories.
+type Projects interface {
+	List(ctx context.Context) ([]projects.Project, error)
+}
+
+// Sessions lists the sessions, to count them by status.
+type Sessions interface {
+	List(ctx context.Context, f sessions.ListFilter) ([]sessions.Session, error)
+}
+
+// API implements httpapi.System. It never starts the sandbox and writes nothing.
+type API struct {
+	Version  string
+	Started  time.Time
+	DBPath   string // its size is databaseBytes; unreadable: 0
+	Sandbox  Sandbox
+	States   States
+	Instance string // "" is sandboxes.InstanceName
+	Host     Host
+	Projects Projects
+	Sessions Sessions
+	Store    Store
+	Ops      Ops
+	Now      func() time.Time // nil is time.Now
+	Log      *slog.Logger     // nil is slog.Default()
+
+	// The host's RAM does not change: asked until known, then remembered.
+	mu      sync.Mutex
+	hostMem int64
+}
+
+var _ httpapi.System = (*API)(nil)
+
+// GetSystem implements httpapi.System.
+func (a *API) GetSystem(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	out := apitypes.SystemStatus{Version: a.Version, StartedAt: a.Started.UTC()}
+	if fi, err := os.Stat(a.DBPath); err == nil {
+		out.DatabaseBytes = fi.Size()
+	}
+	out.HostMemoryBytes = a.hostMemory(ctx)
+	out.Live = a.live(ctx)
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// hostMemory is the host's RAM, 0 while unknown.
+func (a *API) hostMemory(ctx context.Context) int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.hostMem > 0 || a.Host == nil {
+		return a.hostMem
+	}
+	ctx, cancel := context.WithTimeout(ctx, liveTimeout)
+	defer cancel()
+	n, err := a.Host.HostMemory(ctx)
+	if err != nil {
+		a.log().Debug("system host memory", logging.Err(err))
+		return 0
+	}
+	a.hostMem = n
+	return n
+}
+
+// live is the warm sandbox's load, nil when it is not warm or its flowd cannot say.
+func (a *API) live(ctx context.Context) *apitypes.SystemLive {
+	ctx, cancel := context.WithTimeout(ctx, liveTimeout)
+	defer cancel()
+	api, err := a.Sandbox.Warm(ctx)
+	if err != nil {
+		if !errors.Is(err, sandboxes.ErrNotWarm) && !errors.Is(err, sandboxes.ErrMayRun) &&
+			!errors.Is(err, sandboxes.ErrNotFound) {
+			a.log().Debug("system live: warm", logging.Err(err))
+		}
+		return nil
+	}
+	st, err := api.Stats(ctx, true)
+	if err != nil {
+		if !errors.Is(err, flowdclient.ErrUnsupported) {
+			a.log().Debug("system live: stats", logging.Err(err))
+		}
+		return nil
+	}
+	out := &apitypes.SystemLive{CPUSomeAvg10: st.CPUSomeAvg10, CPUFullAvg10: st.CPUFullAvg10,
+		MemCurrent: st.MemCurrent, MemMax: st.MemMax, Disks: []apitypes.SystemDisk{}, Sizes: a.sizes(ctx, st.Sizes),
+		SizedAt: st.SizedAt}
+	if is, err := a.States.State(ctx, a.instance()); err == nil {
+		out.Processes, out.ProcessLimit = is.Processes, is.ProcessLimit
+	}
+	for _, d := range st.Disks {
+		out.Disks = append(out.Disks, apitypes.SystemDisk{Mount: d.Mount, Total: d.Total, Used: d.Used})
+	}
+	return out
+}
+
+// sizes names the project entries by their project; a directory no project has keeps its name.
+func (a *API) sizes(ctx context.Context, in []flowdproto.DirSize) []apitypes.SystemSize {
+	names := map[string]string{}
+	if slices.ContainsFunc(in, func(d flowdproto.DirSize) bool { return d.Kind == flowdproto.SizeProject }) {
+		list, err := a.Projects.List(ctx)
+		if err != nil {
+			a.log().Debug("system live: projects", logging.Err(err))
+		}
+		for _, p := range list {
+			names[p.Dir] = p.Name
+		}
+	}
+	out := []apitypes.SystemSize{}
+	for _, d := range in {
+		name := d.Name
+		if n, ok := names[d.Name]; ok && d.Kind == flowdproto.SizeProject {
+			name = n
+		}
+		out = append(out, apitypes.SystemSize{Kind: apitypes.SystemSizeKind(d.Kind), Name: name, Bytes: d.Bytes})
+	}
+	return out
+}
+
+// historyRanges are the windows GetSystemHistory takes.
+var historyRanges = map[string]time.Duration{"1h": time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour,
+	"14d": 14 * 24 * time.Hour}
+
+// historyBuckets is how many buckets a window has at most; a bucket is never shorter than the sampling interval.
+const historyBuckets = 240
+
+// GetSystemHistory implements httpapi.System.
+func (a *API) GetSystemHistory(w http.ResponseWriter, r *http.Request) {
+	rng, ok := rangeOf(r, historyRanges, "24h")
+	if !ok {
+		httpapi.WriteError(w, apitypes.Invalid("range"))
+		return
+	}
+	to := a.now().UTC()
+	from := to.Add(-rng)
+	step := max(DefaultEvery, rng/historyBuckets)
+	samples, err := a.Store.Window(r.Context(), from, to)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, apitypes.SystemHistory{From: from, To: to,
+		StepSeconds: int(step / time.Second), Points: buckets(samples, step)})
+}
+
+// buckets aggregates samples, oldest first, into buckets of step aligned to the Unix epoch; empty ones are left out.
+func buckets(samples []Sample, step time.Duration) []apitypes.SystemPoint {
+	out := []apitypes.SystemPoint{}
+	sec := int64(step / time.Second)
+	var cpuSum, memSum, procSum float64
+	n := 0
+	flush := func() {
+		if n == 0 {
+			return
+		}
+		p := &out[len(out)-1]
+		p.CPUAvg = cpuSum / float64(n)
+		p.MemAvg = int64(math.Round(memSum / float64(n)))
+		p.ProcessesAvg = int(math.Round(procSum / float64(n)))
+		cpuSum, memSum, procSum, n = 0, 0, 0, 0
+	}
+	for _, s := range samples {
+		start := time.Unix(s.At.Unix()-mod(s.At.Unix(), sec), 0).UTC()
+		if len(out) == 0 || !out[len(out)-1].At.Equal(start) {
+			flush()
+			out = append(out, apitypes.SystemPoint{At: start, CPUMax: s.CPUSomeAvg10, MemMax: s.MemCurrent,
+				ProcessesMax: s.Processes})
+		}
+		p := &out[len(out)-1]
+		p.CPUMax = max(p.CPUMax, s.CPUSomeAvg10)
+		p.MemMax = max(p.MemMax, s.MemCurrent)
+		p.ProcessesMax = max(p.ProcessesMax, s.Processes)
+		p.MemLimit, p.ProcessLimit = s.MemMax, s.ProcessLimit
+		cpuSum += s.CPUSomeAvg10
+		memSum += float64(s.MemCurrent)
+		procSum += float64(s.Processes)
+		n++
+	}
+	flush()
+	return out
+}
+
+// mod is x modulo m, never negative.
+func mod(x, m int64) int64 {
+	return ((x % m) + m) % m
+}
+
+// operationsRanges are the windows GetSystemOperations takes.
+var operationsRanges = map[string]time.Duration{"24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour,
+	"30d": 30 * 24 * time.Hour}
+
+// operationsCounters are the counters always listed, in this order.
+var operationsCounters = []string{metering.CounterTurnError, metering.CounterTurnLost, metering.CounterProviderError,
+	metering.CounterFlowRestart}
+
+// operationsWaits are the wait reasons always listed.
+var operationsWaits = []string{metering.WaitOwnerApproval, metering.WaitOwnerQuestion, metering.WaitOwnerPlan,
+	metering.WaitCheckQueue}
+
+// GetSystemOperations implements httpapi.System.
+func (a *API) GetSystemOperations(w http.ResponseWriter, r *http.Request) {
+	rng, ok := rangeOf(r, operationsRanges, "24h")
+	if !ok {
+		httpapi.WriteError(w, apitypes.Invalid("range"))
+		return
+	}
+	out, err := a.operations(r.Context(), rng)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+func (a *API) operations(ctx context.Context, rng time.Duration) (apitypes.SystemOperations, error) {
+	var none apitypes.SystemOperations
+	to := a.now().UTC()
+	from := to.Add(-rng)
+	out := apitypes.SystemOperations{From: from, To: to}
+	list, err := a.Sessions.List(ctx, sessions.ListFilter{})
+	if err != nil {
+		return none, err
+	}
+	for _, s := range list {
+		switch s.Status {
+		case "working", "queued":
+			out.SessionsRunning++
+		case "approval", "plan", "question":
+			out.SessionsWaiting++
+		default:
+			out.SessionsIdle++
+		}
+	}
+	fromS, toS := store.Format(from), store.Format(to)
+	if out.Turns, out.TurnErrors, err = a.Ops.TurnCounts(ctx, fromS, toS); err != nil {
+		return none, err
+	}
+	counts, err := a.Ops.Counters(ctx, fromS, toS)
+	if err != nil {
+		return none, err
+	}
+	out.Counters = []apitypes.SystemCounter{}
+	for _, c := range operationsCounters {
+		out.Counters = append(out.Counters, apitypes.SystemCounter{Counter: c, Count: counts[c]})
+	}
+	waits, err := a.Ops.Waits(ctx, fromS, toS)
+	if err != nil {
+		return none, err
+	}
+	out.Waits = []apitypes.SystemWait{}
+	for _, x := range waits {
+		out.Waits = append(out.Waits, apitypes.SystemWait{Reason: x.Reason, TotalMs: x.TotalMs, Count: x.Count})
+	}
+	for _, reason := range operationsWaits {
+		if !slices.ContainsFunc(out.Waits, func(x apitypes.SystemWait) bool { return x.Reason == reason }) {
+			out.Waits = append(out.Waits, apitypes.SystemWait{Reason: reason})
+		}
+	}
+	slices.SortFunc(out.Waits, func(x, y apitypes.SystemWait) int {
+		return cmp.Or(cmp.Compare(y.TotalMs, x.TotalMs), cmp.Compare(x.Reason, y.Reason))
+	})
+	return out, nil
+}
+
+// rangeOf reads the range parameter: def when absent, false when not one of ranges.
+func rangeOf(r *http.Request, ranges map[string]time.Duration, def string) (time.Duration, bool) {
+	q := r.URL.Query()
+	name := def
+	if q.Has("range") {
+		name = q.Get("range")
+	}
+	d, ok := ranges[name]
+	return d, ok
+}
+
+func (a *API) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+func (a *API) log() *slog.Logger {
+	if a.Log != nil {
+		return a.Log
+	}
+	return slog.Default()
+}
+
+func (a *API) instance() string {
+	if a.Instance == "" {
+		return sandboxes.InstanceName
+	}
+	return a.Instance
+}

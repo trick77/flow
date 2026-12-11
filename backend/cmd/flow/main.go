@@ -52,6 +52,7 @@ import (
 	"github.com/trick77/flow/internal/schedules"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/system"
 	"github.com/trick77/flow/internal/terminals"
 	"github.com/trick77/flow/internal/timeline"
 	"github.com/trick77/flow/internal/usage"
@@ -198,11 +199,18 @@ func serve(logs *logstore.Store) (err error) {
 		} else {
 			close(backedUp)
 		}
+		sampled := make(chan struct{})
+		go func() {
+			defer close(sampled)
+			(&system.Sampler{Sandbox: manager, States: manager.Runtime, Store: system.SQL{DB: db},
+				Log: areaLog("system")}).Run(base)
+		}()
 		// Runs before db.Close (defers run last first): background title calls, the idle rule, the recap pass, the
-		// schedules' worker, the janitor, the preview log push and the database copy end with base and are waited for, so none touches the database after it
-		// closed. A recap call cut off by base stores nothing and is redone after the restart, so it needs no flush
-		// like the titles. Push deliveries have their own timeouts and are waited for too. The schedules' worker goes
-		// first: its pass starts sessions (title calls) and sends notes, which the waits after it cover.
+		// schedules' worker, the janitor, the preview log push, the resource sampler and the database copy end with base
+		// and are waited for, so none touches the database after it closed. A recap call cut off by base stores nothing
+		// and is redone after the restart, so it needs no flush like the titles. Push deliveries have their own timeouts
+		// and are waited for too. The schedules' worker goes first: its pass starts sessions (title calls) and sends
+		// notes, which the waits after it cover.
 		defer func() {
 			cancel()
 			sched.WaitSchedules()
@@ -214,6 +222,7 @@ func serve(logs *logstore.Store) (err error) {
 			manager.WaitJanitor()
 			<-previewPushed
 			<-backedUp
+			<-sampled
 			if !svc.FlushTitles(titleFlushTimeout) {
 				slog.Warn("helper title calls still running at shutdown")
 			}
@@ -384,6 +393,9 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	gh := githubService(cfg, creds, hub)
 	creds.GitHub = gh
 	meter := &metering.Recorder{Store: metering.SQL{DB: db}}
+	if err := meter.RecordCounter(ctx, metering.Counter{Counter: metering.CounterFlowRestart}); err != nil {
+		slog.Warn("metering the start", logging.Err(err))
+	}
 	gh.RenewalFailed = func(class string) {
 		if err := meter.RecordCounter(context.WithoutCancel(ctx), metering.Counter{
 			Counter: metering.CounterRenewalFailure, Class: class, At: time.Now()}); err != nil {
@@ -508,6 +520,9 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Sessions = &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
 	areas.Usage = &usage.API{Sessions: svc, Ledger: usage.SQL{DB: db}, Zone: profileZone{store: profile.SQL{DB: db}}}
+	areas.System = &system.API{Version: version.String(), Started: time.Now(), DBPath: cfg.DBPath, Sandbox: manager,
+		States: manager.Runtime, Host: manager.Runtime, Projects: projectStore, Sessions: svc.Store,
+		Store: system.SQL{DB: db}, Ops: system.SQL{DB: db}, Log: areaLog("system")}
 	areas.Review = &review.API{Sessions: svc}
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock,
 		Touch: svc.Touch}
