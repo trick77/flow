@@ -1096,13 +1096,13 @@ button.set-row-head:focus-visible {
 .conn-device .form-status {
   margin-bottom: 8px;
 }
-/* API tokens: the create form in one line, the new secret shown once. */
+/* API tokens: the create form's fields in one line, the new secret shown
+   once. */
 .tok-form {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px 10px;
-  margin-bottom: 12px;
 }
 .tok-form .field {
   margin: 0;

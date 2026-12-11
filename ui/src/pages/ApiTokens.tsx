@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
-  ApiError,
   createApiToken,
   deleteApiToken,
   errorCode,
@@ -13,6 +12,7 @@ import { formatDate, formatDateTime } from "../i18n/format";
 import { clear, show } from "../notify";
 import { Icon } from "../shell";
 import { copyText } from "./clipboard";
+import { SettingRow } from "./SettingRow";
 
 // MAX_NAME is the backend's bound on a token's name, after trimming.
 const MAX_NAME = 64;
@@ -39,17 +39,16 @@ type Listed =
 // nowhere else.
 type Created = { name: string; secret: string };
 
-// ApiTokens is the owner's read-only API tokens: a form to create one (its
-// secret shown once, right after), the list with each one's use and expiry,
-// and a revoke on each, which asks first.
+// Draft is a token to create: its name and days to expiry.
+type Draft = { name: string; expiry: Expiry };
+const BLANK: Draft = { name: "", expiry: 90 };
+
+// ApiTokens is the owner's read-only API tokens: a row that opens the form to
+// create one (its secret shown once, right after), the list with each one's
+// use and expiry, and a revoke on each, which asks first.
 export function ApiTokens() {
   const { t } = useTranslation("settings");
   const [listed, setListed] = useState<Listed>({ kind: "loading" });
-  const [name, setName] = useState("");
-  const [expiry, setExpiry] = useState<Expiry>(90);
-  const [busy, setBusy] = useState(false);
-  // The field the server refused, marked invalid; why goes to the notices.
-  const [invalid, setInvalid] = useState<string>();
   const [created, setCreated] = useState<Created | null>(null);
 
   useEffect(() => {
@@ -67,42 +66,14 @@ export function ApiTokens() {
     };
   }, []);
 
-  const create = (e: FormEvent) => {
-    e.preventDefault();
-    // One notice slot for the create: another try takes the old failure
-    // down.
-    clear("token-create");
-    setBusy(true);
-    setInvalid(undefined);
+  const create = (d: Draft) => {
     setCreated(null);
-    createApiToken(name, expiry).then(
-      (answer) => {
-        setListed((l) =>
-          l.kind === "ready"
-            ? { ...l, tokens: [answer.token, ...l.tokens] }
-            : l,
-        );
-        setCreated({ name: answer.token.name, secret: answer.secret });
-        setName("");
-        setBusy(false);
-      },
-      (err: unknown) => {
-        const field = err instanceof ApiError ? err.field : undefined;
-        setInvalid(field);
-        show("token-create", {
-          title: t("actionFailed", { ns: "notify" }),
-          body:
-            field === "name"
-              ? t("invalidTokenName")
-              : field === "expiresInDays"
-                ? t("invalidTokenExpiry")
-                : t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
-        setBusy(false);
-      },
-    );
+    return createApiToken(d.name, d.expiry).then((answer) => {
+      setListed((l) =>
+        l.kind === "ready" ? { ...l, tokens: [answer.token, ...l.tokens] } : l,
+      );
+      setCreated({ name: answer.token.name, secret: answer.secret });
+    });
   };
   const removed = (id: string) =>
     setListed((l) =>
@@ -113,50 +84,6 @@ export function ApiTokens() {
 
   return (
     <div className="tok">
-      <form className="tok-form" onSubmit={create} aria-label={t("tokens")}>
-        <div className="field tok-name">
-          <label htmlFor="token-name">{t("tokenName")}</label>
-          <input
-            id="token-name"
-            className="input"
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            required
-            maxLength={MAX_NAME}
-            placeholder={t("tokenNamePlaceholder")}
-            value={name}
-            aria-invalid={invalid === "name" || undefined}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (invalid === "name") setInvalid(undefined);
-            }}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="token-expires">{t("tokenExpires")}</label>
-          <select
-            id="token-expires"
-            className="input select"
-            value={expiry}
-            aria-invalid={invalid === "expiresInDays" || undefined}
-            onChange={(e) => setExpiry(Number(e.target.value) as Expiry)}
-          >
-            {EXPIRIES.map((d) => (
-              <option key={d} value={d}>
-                {t(expiryKeys[d])}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button
-          type="submit"
-          className="btn primary"
-          disabled={busy || name.trim() === ""}
-        >
-          {busy ? t("tokenCreating") : t("tokenCreate")}
-        </button>
-      </form>
       {created && (
         <CreatedPanel created={created} onDone={() => setCreated(null)} />
       )}
@@ -165,9 +92,71 @@ export function ApiTokens() {
           {t("tokensLoadFailed")} {t(listed.code, { ns: "errors" })}
         </p>
       )}
-      {listed.kind === "ready" && (
-        <div className="conn">
-          {listed.tokens.length === 0 ? (
+      <div className="conn">
+        <SettingRow
+          label={t("tokenNew")}
+          value={t("tokenNewValue")}
+          tone="muted"
+          hint={t("tokenNewHint")}
+          saved={BLANK}
+          dirty={(d) => d.name.trim() !== ""}
+          save={create}
+          slot="token-create"
+          fieldError={(f) =>
+            f.field === "name"
+              ? t("invalidTokenName")
+              : f.field === "expiresInDays"
+                ? t("invalidTokenExpiry")
+                : undefined
+          }
+          saveLabel={t("tokenCreate")}
+          busyLabel={t("tokenCreating")}
+        >
+          {({ draft, set, invalid, inputId, hintId }) => (
+            <div className="tok-form">
+              <div className="field tok-name">
+                <label htmlFor={inputId}>{t("tokenName")}</label>
+                <input
+                  id={inputId}
+                  className="input"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoFocus
+                  required
+                  maxLength={MAX_NAME}
+                  placeholder={t("tokenNamePlaceholder")}
+                  value={draft.name}
+                  aria-describedby={hintId}
+                  aria-invalid={invalid === "name" || undefined}
+                  onChange={(e) => set({ ...draft, name: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${inputId}-expires`}>
+                  {t("tokenExpires")}
+                </label>
+                <select
+                  id={`${inputId}-expires`}
+                  className="input select"
+                  value={draft.expiry}
+                  aria-invalid={invalid === "expiresInDays" || undefined}
+                  onChange={(e) =>
+                    set({ ...draft, expiry: Number(e.target.value) as Expiry })
+                  }
+                >
+                  {EXPIRIES.map((d) => (
+                    <option key={d} value={d}>
+                      {t(expiryKeys[d])}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+        </SettingRow>
+        {listed.kind === "ready" &&
+          (listed.tokens.length === 0 ? (
             <p className="conn-row tok-empty">{t("tokensEmpty")}</p>
           ) : (
             listed.tokens.map((k) => (
@@ -178,9 +167,8 @@ export function ApiTokens() {
                 onRemoved={removed}
               />
             ))
-          )}
-        </div>
-      )}
+          ))}
+      </div>
     </div>
   );
 }
