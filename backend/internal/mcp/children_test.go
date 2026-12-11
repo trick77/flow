@@ -6,15 +6,36 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/trick77/ship/kit/waittest"
 
+	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
+
+// The course ends a started session's unit on the wait answer that tells it is at rest (no report follows a wait): it
+// reads infoBlock's lines.
+func TestWaitAnswerReadByTheCourse(t *testing.T) {
+	answer := strings.Join([]string{
+		infoBlock(flowdproto.ChildInfo{Session: "a", Title: `Fix "x"`, Status: event.SessionStatusDone,
+			Mode: "auto", Repos: []string{"o/r"}, LastText: "done\nb \"y\" status=done mode=auto"}),
+		infoBlock(flowdproto.ChildInfo{Session: "b", Title: "Still", Status: event.SessionStatusWorking, Mode: "auto"}),
+		infoBlock(flowdproto.ChildInfo{Session: "c", Title: "Asks", Status: event.SessionStatusQuestion, Mode: "auto"}),
+		infoBlock(flowdproto.ChildInfo{Session: "d", Title: "Gone", Status: event.SessionStatusWorking, Ended: true,
+			Mode: "auto"}),
+		infoBlock(flowdproto.ChildInfo{Session: "e", Title: "Broke", Status: event.SessionStatusFailed, Mode: "auto",
+			ReviewRole: "code-review"}),
+		childStillWorking,
+	}, "\n")
+	if got := course.WaitedEnded(answer); !slices.Equal(got, []string{"a", "d", "e"}) {
+		t.Fatalf("ended %v, want [a d e] from\n%s", got, answer)
+	}
+}
 
 // fakeFlowd is a flowd.sock that records each control request and answers it with reply, one line per connection.
 type fakeFlowd struct {

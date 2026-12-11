@@ -589,21 +589,56 @@ func TestMessageRunsAnImplementerAgain(t *testing.T) {
 	l.add(event.KindChildReported, event.ChildReported{Session: "a", Outcome: event.ReportOutcomeDone})
 	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 2)
 
-	// A message that was not delivered runs nothing: units end again with the call.
+	// A message that was not delivered runs nothing and counts nothing.
 	send(l, "m2", "a", event.ToolStatusError)
-	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 0)
+	if s := want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 2); s.Count != 2 {
+		t.Fatalf("units count %d after a failed message, want 2", s.Count)
+	}
 
-	// After the review a message is a fix.
+	// After the review a message is a fix; one not delivered leaves no fix behind.
 	l.review("rv", twoFindings)
+	send(l, "m6", "a", event.ToolStatusError)
+	if _, ok := stepOf(l.f.Steps(nil), event.CourseStepIdFixes); ok {
+		t.Fatalf("a fix shown for a message not delivered: %+v", l.f.Steps(nil))
+	}
+	want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateDone, 1)
 	send(l, "m4", "a", event.ToolStatusOk)
 	want(t, l.f.Steps(nil), event.CourseStepIdFixes, event.CourseStateRunning, 1)
 	l.add(event.KindChildReported, event.ChildReported{Session: "a", Outcome: event.ReportOutcomeDone})
 	want(t, l.f.Steps(nil), event.CourseStepIdFixes, event.CourseStateDone, 1)
 
-	// A new plan opens a new cycle: the old cycle's session runs no unit of it.
-	l.proposed()
+	// A new plan opens a new cycle; the implementer takes its units by message too.
+	l.proposed().approved()
 	send(l, "m5", "a", event.ToolStatusOk)
-	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStatePending, 0)
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 0)
+}
+
+// A wait's answer withdraws the sessions' reports: the answer itself ends the unit of one at rest, not of one that
+// waits for the owner or still works.
+func TestWaitAnswerEndsAUnit(t *testing.T) {
+	wait := func(l *log, tool, out string) {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__wait_for_sessions",
+			Kind: event.ToolKindMCP, Input: raw(map[string]any{"sessions": []string{"a"}})})
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusOk, Output: out})
+	}
+	l := newLog(t).proposed().approved()
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "unit"})})
+	l.add(event.KindChildStarted, event.ChildStarted{Session: "a"})
+	wait(l, "w1", `a "Unit" status=working mode=auto`+"\nThe sessions are still working.")
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 1)
+	wait(l, "w2", `a "Unit" status=question mode=auto`)
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 1)
+	wait(l, "w3", `a "Unit \"x\"" status=done mode=auto repos=o/r`+"\n  all done")
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 1)
+
+	// The next unit by message, then its wait: the session is at rest again, the unit ends.
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "m1", Name: "mcp__flow__send_message",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"session": "a", "text": "next"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "m1", Status: event.ToolStatusOk})
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 2)
+	wait(l, "w4", `a "Unit" status=failed mode=auto`)
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 2)
 }
 
 // Without git the head is the first worktree's last commit, the same on every call.
