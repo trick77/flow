@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sessions"
+	"github.com/trick77/flow/internal/store"
 )
 
 // fakeSessions stands in for the sessions area: a session is a row (the targets' foreign key) and a RunState the
@@ -41,8 +43,12 @@ type fakeSessions struct {
 	archiveErrOf map[string]error
 	archiveCalls int
 	archived     []string
-	seen         []string
-	settled      []string
+	// settleErr, when set, is SettleIf's answer instead of the settle; seenErr is MarkAllSeen's, which records the
+	// session all the same.
+	settleErr error
+	seenErr   error
+	seen      []string
+	settled   []string
 	// recovered are the sessions RecoverScheduled was asked for.
 	recovered []string
 	// settling runs as a settle reaches a session: what happens to it between the worker's read and the settle.
@@ -114,7 +120,7 @@ func (f *fakeSessions) MarkAllSeen(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seen = append(f.seen, id)
-	return nil
+	return f.seenErr
 }
 
 func (f *fakeSessions) SettleIf(_ context.Context, id string, may func(sessions.RunState) bool) error {
@@ -123,6 +129,9 @@ func (f *fakeSessions) SettleIf(_ context.Context, id string, may func(sessions.
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.settleErr != nil {
+		return f.settleErr
+	}
 	st, ok := f.states[id]
 	if !ok {
 		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
@@ -725,6 +734,103 @@ func TestPass_changedRunWhoseSessionIsGone(t *testing.T) {
 	}
 	if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || v.Unacknowledged != 0 {
 		t.Errorf("unacknowledged %d, %v; want none for a session gone before the settle", v.Unacknowledged, err)
+	}
+}
+
+// A changed run whose session's timers Flow has not read since it started again is set aside all the same: a timer
+// that wakes the session brings it back. The target counts until the schedule's page was opened.
+func TestPass_changedRunWithUnreadTimers(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	r.pass()
+	p1 := r.of(r.runs("sc1")[0], "p1")
+	r.report(p1, OutcomeChanged, "Opened a PR.")
+	// Flow started again between the row's read and the settle: the timers are unknown when the session is asked.
+	r.fs.settling = func(id string) {
+		r.fs.set(id, func(st *sessions.RunState) { st.ScheduledKnown, st.Scheduled = false, false })
+	}
+	r.endQuiet(p1, "done")
+	r.pass()
+	if got := r.of(r.runs("sc1")[0], "p1"); got.Status != StatusChanged {
+		t.Fatalf("target %+v", got)
+	}
+	if !slices.Equal(r.fs.settled, []string{*p1.SessionID}) || !slices.Equal(r.fs.seen, []string{*p1.SessionID}) {
+		t.Errorf("settled %v, seen %v; want the changed run's session set aside and seen", r.fs.settled, r.fs.seen)
+	}
+	if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || v.Unacknowledged != 1 {
+		t.Errorf("unacknowledged %d, %v; want the set-aside run counted", v.Unacknowledged, err)
+	}
+}
+
+// A settle that fails with an error the code does not expect leaves the session where it is: nothing is seen, the
+// target stays changed and counts nothing, the note is the schedule's all the same, and the pass ends the run.
+func TestPass_changedRunWhoseSettleFails(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	r.pass()
+	p1 := r.of(r.runs("sc1")[0], "p1")
+	r.report(p1, OutcomeChanged, "Opened a PR.")
+	r.fs.settleErr = errors.New("database is locked")
+	r.endQuiet(p1, "done")
+	r.pass()
+	if got := r.of(r.runs("sc1")[0], "p1"); got.Status != StatusChanged {
+		t.Fatalf("target %+v", got)
+	}
+	if len(r.fs.settled) != 0 || len(r.fs.seen) != 0 {
+		t.Errorf("settled %v, seen %v; want the session as the failed settle left it", r.fs.settled, r.fs.seen)
+	}
+	if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || v.Unacknowledged != 0 {
+		t.Errorf("unacknowledged %d, %v; want none for a session not set aside", v.Unacknowledged, err)
+	}
+	if n := r.sent(); len(n) != 1 || n[0].Body != "Opened a PR." {
+		t.Errorf("notes %+v; want the changed run's note all the same", n)
+	}
+	if run := r.runs("sc1")[0]; run.FinishedAt == nil {
+		t.Errorf("the run did not finish: %s", r.statuses(run))
+	}
+}
+
+// A settle stands when marking the session seen fails: the target counts until the schedule's page was opened.
+func TestPass_changedRunWhoseSeenFails(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	r.pass()
+	p1 := r.of(r.runs("sc1")[0], "p1")
+	r.report(p1, OutcomeChanged, "Opened a PR.")
+	r.fs.seenErr = errors.New("database is locked")
+	r.endQuiet(p1, "done")
+	r.pass()
+	if got := r.of(r.runs("sc1")[0], "p1"); got.Status != StatusChanged {
+		t.Fatalf("target %+v", got)
+	}
+	if !slices.Equal(r.fs.settled, []string{*p1.SessionID}) || !slices.Equal(r.fs.seen, []string{*p1.SessionID}) {
+		t.Errorf("settled %v, seen %v; want the session set aside and seen all the same", r.fs.settled, r.fs.seen)
+	}
+	if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || v.Unacknowledged != 1 {
+		t.Errorf("unacknowledged %d, %v; want the set-aside run counted", v.Unacknowledged, err)
+	}
+}
+
+// A target the store cannot count leaves the session set aside and seen all the same: the count is what the
+// schedule's page does without, not what the sidebar shows.
+func TestSettle_markSetAsideFails(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	r.pass()
+	p1 := r.of(r.runs("sc1")[0], "p1")
+	r.fs.set(*p1.SessionID, func(st *sessions.RunState) { st.Status, st.TurnOpen = "done", false })
+	closed, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "closed.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Store = SQL{DB: closed}
+	r.svc.settle(t.Context(), p1)
+	if !slices.Equal(r.fs.settled, []string{*p1.SessionID}) || !slices.Equal(r.fs.seen, []string{*p1.SessionID}) {
+		t.Errorf("settled %v, seen %v; want the session set aside and seen despite the failed count", r.fs.settled,
+			r.fs.seen)
 	}
 }
 
