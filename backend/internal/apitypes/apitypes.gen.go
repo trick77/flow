@@ -1724,6 +1724,186 @@ type UsageSessionRow struct {
 	CostUSD *float64 `json:"costUsd,omitempty"`
 }
 
+// UsageLimits: The providers' subscription limits from the usage ledger.
+type UsageLimits struct {
+	// The last report per provider and limit type whose reset is not past, by provider, then limit type.
+	Limits []UsageLimit `json:"limits"`
+	// The reports with a utilization in the last 7 days, oldest first.
+	History []UsageLimitPoint `json:"history"`
+}
+
+// UsageLimit: One subscription limit as the provider last reported it.
+type UsageLimit struct {
+	// The provider.
+	Provider string `json:"provider"`
+	// The provider's name for the limit, e.g. five_hour.
+	LimitType string `json:"limitType"`
+	// The provider's status for the limit, e.g. allowed.
+	Status string `json:"status"`
+	// When the provider reported it.
+	ReportedAt time.Time `json:"reportedAt"`
+	// The share used, 0 to 1. Absent: not reported.
+	Utilization *float64 `json:"utilization,omitempty"`
+	// When the limit resets. Absent: not reported.
+	ResetsAt *time.Time `json:"resetsAt,omitempty"`
+}
+
+// UsageLimitPoint: One reported utilization of a limit.
+type UsageLimitPoint struct {
+	// The provider.
+	Provider string `json:"provider"`
+	// The provider's name for the limit.
+	LimitType string `json:"limitType"`
+	// When the provider reported it.
+	At time.Time `json:"at"`
+	// The share used, 0 to 1.
+	Utilization float64 `json:"utilization"`
+}
+
+// SystemStatus: The server and the sandbox now.
+type SystemStatus struct {
+	// The server's build.
+	Version string `json:"version"`
+	// When the server started.
+	StartedAt time.Time `json:"startedAt"`
+	// The database file's size; 0 when unreadable.
+	DatabaseBytes int64 `json:"databaseBytes"`
+	// The host's memory. Absent: unknown.
+	HostMemoryBytes int64 `json:"hostMemoryBytes,omitempty"`
+	// The sandbox's load. Absent: the sandbox is not warm or its flowd cannot say.
+	Live *SystemLive `json:"live,omitempty"`
+}
+
+// SystemLive: The warm sandbox's load now.
+type SystemLive struct {
+	// CPU pressure, some, avg10, percent.
+	CPUSomeAvg10 float64 `json:"cpuSomeAvg10"`
+	// CPU pressure, full, avg10, percent.
+	CPUFullAvg10 float64 `json:"cpuFullAvg10"`
+	// Memory in use, bytes.
+	MemCurrent int64 `json:"memCurrent"`
+	// The memory limit, bytes; 0: no limit.
+	MemMax int64 `json:"memMax"`
+	// Processes in the instance; 0: unknown.
+	Processes int `json:"processes"`
+	// The instance's process limit; 0: unknown.
+	ProcessLimit int `json:"processLimit"`
+	// The sandbox's file systems.
+	Disks []SystemDisk `json:"disks"`
+	// The directory sizes last measured; empty: not measured yet.
+	Sizes []SystemSize `json:"sizes"`
+	// When sizes were measured. Absent: not measured yet.
+	SizedAt *time.Time `json:"sizedAt,omitempty"`
+}
+
+// SystemDisk: One file system in the sandbox.
+type SystemDisk struct {
+	// The mount point.
+	Mount string `json:"mount"`
+	// Its size, bytes.
+	Total int64 `json:"total"`
+	// Its used bytes.
+	Used int64 `json:"used"`
+}
+
+// SystemSizeKind: What a measured directory holds.
+type SystemSizeKind string
+
+// SystemSizeKind values.
+const (
+	SystemSizeKindCache   SystemSizeKind = "cache"
+	SystemSizeKindDocker  SystemSizeKind = "docker"
+	SystemSizeKindLogs    SystemSizeKind = "logs"
+	SystemSizeKindProject SystemSizeKind = "project"
+)
+
+// SystemSizeKindValues lists every SystemSizeKind.
+var SystemSizeKindValues = []SystemSizeKind{SystemSizeKindCache, SystemSizeKindDocker, SystemSizeKindLogs, SystemSizeKindProject}
+
+// SystemSize: One measured directory in the sandbox.
+type SystemSize struct {
+	Kind SystemSizeKind `json:"kind"`
+	// Its name; a project's name, or its directory's when no project has it.
+	Name string `json:"name"`
+	// Its size, bytes.
+	Bytes int64 `json:"bytes"`
+}
+
+// SystemHistory: The sandbox's load over a window.
+type SystemHistory struct {
+	// The window's first instant.
+	From time.Time `json:"from"`
+	// The window's end, exclusive: now.
+	To time.Time `json:"to"`
+	// A bucket's length.
+	StepSeconds int `json:"stepSeconds"`
+	// The buckets holding samples, oldest first; a missing bucket is a gap.
+	Points []SystemPoint `json:"points"`
+}
+
+// SystemPoint: One bucket's samples.
+type SystemPoint struct {
+	// The bucket's start.
+	At time.Time `json:"at"`
+	// Mean CPU pressure (some, avg10), percent.
+	CPUAvg float64 `json:"cpuAvg"`
+	// Highest CPU pressure (some, avg10), percent.
+	CPUMax float64 `json:"cpuMax"`
+	// Mean memory in use, bytes.
+	MemAvg int64 `json:"memAvg"`
+	// Highest memory in use, bytes.
+	MemMax int64 `json:"memMax"`
+	// The memory limit at the bucket's last sample, bytes; 0: no limit.
+	MemLimit int64 `json:"memLimit"`
+	// Mean processes; 0: unknown.
+	ProcessesAvg int `json:"processesAvg"`
+	// Most processes; 0: unknown.
+	ProcessesMax int `json:"processesMax"`
+	// The process limit at the bucket's last sample; 0: unknown.
+	ProcessLimit int `json:"processLimit"`
+}
+
+// SystemOperations: Operations figures.
+type SystemOperations struct {
+	// The window's first instant.
+	From time.Time `json:"from"`
+	// The window's end, exclusive: now.
+	To time.Time `json:"to"`
+	// Non-archived sessions working or queued now.
+	SessionsRunning int `json:"sessionsRunning"`
+	// Non-archived sessions waiting on the owner now: approval, plan or question.
+	SessionsWaiting int `json:"sessionsWaiting"`
+	// The other non-archived sessions now.
+	SessionsIdle int `json:"sessionsIdle"`
+	// Turns that ended in the window.
+	Turns int `json:"turns"`
+	// Of those, the ones that ended in an error or were lost.
+	TurnErrors int `json:"turnErrors"`
+	// turn_error, turn_lost, provider_error, flow_restart, in this order, 0 when none.
+	Counters []SystemCounter `json:"counters"`
+	// Waits started in the window per reason, longest total first; owner_approval, owner_question, owner_plan and
+	// check_queue always listed.
+	Waits []SystemWait `json:"waits"`
+}
+
+// SystemCounter: One counter's sum in the window.
+type SystemCounter struct {
+	// The counter.
+	Counter string `json:"counter"`
+	// Its sum.
+	Count int64 `json:"count"`
+}
+
+// SystemWait: The waits of one reason in the window.
+type SystemWait struct {
+	// What was waited on.
+	Reason string `json:"reason"`
+	// Their durations added up, milliseconds.
+	TotalMs int64 `json:"totalMs"`
+	// How many.
+	Count int `json:"count"`
+}
+
 // WhenBusy: What a message does while a turn runs. queue: it waits until after the turn. interrupt: the turn
 // ends, then this message. steer: it is handed into the running turn, the agent reads it after its running step.
 type WhenBusy string

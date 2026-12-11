@@ -259,6 +259,39 @@ func (s SQL) ProjectNames(ctx context.Context, from, to string) (map[string]stri
 	return out, rows.Err()
 }
 
+// LatestLimits implements Ledger. A series never holds two rows at the same at (metering.SQL.RecordLimit).
+func (s SQL) LatestLimits(ctx context.Context) ([]metering.Limit, error) {
+	return s.limits(ctx, `at = (SELECT MAX(m.at) FROM metering_limits m
+		WHERE m.provider = l.provider AND m.limit_type = l.limit_type) ORDER BY provider, limit_type`)
+}
+
+// LimitHistory implements Ledger.
+func (s SQL) LimitHistory(ctx context.Context, from string) ([]metering.Limit, error) {
+	return s.limits(ctx, `at >= ? AND utilization IS NOT NULL ORDER BY at, provider, limit_type`, from)
+}
+
+func (s SQL) limits(ctx context.Context, where string, args ...any) ([]metering.Limit, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT provider, limit_type, utilization, resets_at, status, at
+		FROM metering_limits l WHERE `+where, args...) //nolint:gosec // constant fragments
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []metering.Limit
+	for rows.Next() {
+		var l metering.Limit
+		var util sql.NullFloat64
+		var resets sql.NullString
+		var at string
+		if err := rows.Scan(&l.Provider, &l.LimitType, &util, &resets, &l.Status, &at); err != nil {
+			return nil, err
+		}
+		l.Utilization, l.ResetsAt, l.At = floatPtr(util), store.ParseNull(resets), store.Parse(at)
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
 func intPtr(n sql.NullInt64) *int64 {
 	if !n.Valid {
 		return nil

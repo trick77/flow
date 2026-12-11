@@ -106,6 +106,7 @@ type Schedules interface {
 type Usage interface {
 	GetSessionUsage(w http.ResponseWriter, r *http.Request)
 	GetUsage(w http.ResponseWriter, r *http.Request)
+	GetUsageLimits(w http.ResponseWriter, r *http.Request)
 }
 
 // Review is the review area: diffs and pull requests.
@@ -133,6 +134,13 @@ type Previews interface {
 // Harnesses is the harnesses area: the agent CLIs' pinned and upstream versions.
 type Harnesses interface {
 	ListHarnesses(w http.ResponseWriter, r *http.Request)
+}
+
+// System is the system area: what the server and the sandbox use, now and over time, and operations figures.
+type System interface {
+	GetSystem(w http.ResponseWriter, r *http.Request)
+	GetSystemHistory(w http.ResponseWriter, r *http.Request)
+	GetSystemOperations(w http.ResponseWriter, r *http.Request)
 }
 
 // Logs is the logs area: the server's own stored log and its raw stderr lines.
@@ -180,6 +188,7 @@ type Areas struct {
 	Terminals     Terminals
 	Previews      Previews
 	Harnesses     Harnesses
+	System        System
 	Logs          Logs
 	Tokens        Tokens
 	Ideas         Ideas
@@ -399,6 +408,9 @@ func (n NotImplemented) GetSessionUsage(w http.ResponseWriter, _ *http.Request) 
 // GetUsage answers not_implemented.
 func (n NotImplemented) GetUsage(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
+// GetUsageLimits answers not_implemented.
+func (n NotImplemented) GetUsageLimits(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
 // GetSessionDiff answers not_implemented.
 func (n NotImplemented) GetSessionDiff(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
@@ -431,6 +443,15 @@ func (n NotImplemented) ReadPreviewLog(w http.ResponseWriter, _ *http.Request) {
 
 // ListHarnesses answers not_implemented.
 func (n NotImplemented) ListHarnesses(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetSystem answers not_implemented.
+func (n NotImplemented) GetSystem(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetSystemHistory answers not_implemented.
+func (n NotImplemented) GetSystemHistory(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetSystemOperations answers not_implemented.
+func (n NotImplemented) GetSystemOperations(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListLogs answers not_implemented.
 func (n NotImplemented) ListLogs(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

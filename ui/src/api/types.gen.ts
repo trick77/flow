@@ -1469,6 +1469,178 @@ export interface UsageSessionRow {
   costUsd?: number;
 }
 
+/** The providers' subscription limits from the usage ledger. */
+export interface UsageLimits {
+  /** The last report per provider and limit type whose reset is not past, by provider, then limit type. */
+  limits: UsageLimit[];
+  /** The reports with a utilization in the last 7 days, oldest first. */
+  history: UsageLimitPoint[];
+}
+
+/** One subscription limit as the provider last reported it. */
+export interface UsageLimit {
+  /** The provider. */
+  provider: string;
+  /** The provider's name for the limit, e.g. five_hour. */
+  limitType: string;
+  /** The provider's status for the limit, e.g. allowed. */
+  status: string;
+  /** When the provider reported it. */
+  reportedAt: string;
+  /** The share used, 0 to 1. Absent: not reported. */
+  utilization?: number;
+  /** When the limit resets. Absent: not reported. */
+  resetsAt?: string;
+}
+
+/** One reported utilization of a limit. */
+export interface UsageLimitPoint {
+  /** The provider. */
+  provider: string;
+  /** The provider's name for the limit. */
+  limitType: string;
+  /** When the provider reported it. */
+  at: string;
+  /** The share used, 0 to 1. */
+  utilization: number;
+}
+
+/** The server and the sandbox now. */
+export interface SystemStatus {
+  /** The server's build. */
+  version: string;
+  /** When the server started. */
+  startedAt: string;
+  /** The database file's size; 0 when unreadable. */
+  databaseBytes: number;
+  /** The host's memory. Absent: unknown. */
+  hostMemoryBytes?: number;
+  /** The sandbox's load. Absent: the sandbox is not warm or its flowd cannot say. */
+  live?: SystemLive;
+}
+
+/** The warm sandbox's load now. */
+export interface SystemLive {
+  /** CPU pressure, some, avg10, percent. */
+  cpuSomeAvg10: number;
+  /** CPU pressure, full, avg10, percent. */
+  cpuFullAvg10: number;
+  /** Memory in use, bytes. */
+  memCurrent: number;
+  /** The memory limit, bytes; 0: no limit. */
+  memMax: number;
+  /** Processes in the instance; 0: unknown. */
+  processes: number;
+  /** The instance's process limit; 0: unknown. */
+  processLimit: number;
+  /** The sandbox's file systems. */
+  disks: SystemDisk[];
+  /** The directory sizes last measured; empty: not measured yet. */
+  sizes: SystemSize[];
+  /** When sizes were measured. Absent: not measured yet. */
+  sizedAt?: string;
+}
+
+/** One file system in the sandbox. */
+export interface SystemDisk {
+  /** The mount point. */
+  mount: string;
+  /** Its size, bytes. */
+  total: number;
+  /** Its used bytes. */
+  used: number;
+}
+
+/** What a measured directory holds. */
+export type SystemSizeKind = "cache" | "docker" | "logs" | "project";
+export const SYSTEM_SIZE_KIND_VALUES: readonly SystemSizeKind[] = ["cache", "docker", "logs", "project"];
+
+/** One measured directory in the sandbox. */
+export interface SystemSize {
+  kind: SystemSizeKind;
+  /** Its name; a project's name, or its directory's when no project has it. */
+  name: string;
+  /** Its size, bytes. */
+  bytes: number;
+}
+
+/** The sandbox's load over a window. */
+export interface SystemHistory {
+  /** The window's first instant. */
+  from: string;
+  /** The window's end, exclusive: now. */
+  to: string;
+  /** A bucket's length. */
+  stepSeconds: number;
+  /** The buckets holding samples, oldest first; a missing bucket is a gap. */
+  points: SystemPoint[];
+}
+
+/** One bucket's samples. */
+export interface SystemPoint {
+  /** The bucket's start. */
+  at: string;
+  /** Mean CPU pressure (some, avg10), percent. */
+  cpuAvg: number;
+  /** Highest CPU pressure (some, avg10), percent. */
+  cpuMax: number;
+  /** Mean memory in use, bytes. */
+  memAvg: number;
+  /** Highest memory in use, bytes. */
+  memMax: number;
+  /** The memory limit at the bucket's last sample, bytes; 0: no limit. */
+  memLimit: number;
+  /** Mean processes; 0: unknown. */
+  processesAvg: number;
+  /** Most processes; 0: unknown. */
+  processesMax: number;
+  /** The process limit at the bucket's last sample; 0: unknown. */
+  processLimit: number;
+}
+
+/** Operations figures. */
+export interface SystemOperations {
+  /** The window's first instant. */
+  from: string;
+  /** The window's end, exclusive: now. */
+  to: string;
+  /** Non-archived sessions working or queued now. */
+  sessionsRunning: number;
+  /** Non-archived sessions waiting on the owner now: approval, plan or question. */
+  sessionsWaiting: number;
+  /** The other non-archived sessions now. */
+  sessionsIdle: number;
+  /** Turns that ended in the window. */
+  turns: number;
+  /** Of those, the ones that ended in an error or were lost. */
+  turnErrors: number;
+  /** turn_error, turn_lost, provider_error, flow_restart, in this order, 0 when none. */
+  counters: SystemCounter[];
+  /**
+   * Waits started in the window per reason, longest total first; owner_approval, owner_question,
+   * owner_plan and check_queue always listed.
+   */
+  waits: SystemWait[];
+}
+
+/** One counter's sum in the window. */
+export interface SystemCounter {
+  /** The counter. */
+  counter: string;
+  /** Its sum. */
+  count: number;
+}
+
+/** The waits of one reason in the window. */
+export interface SystemWait {
+  /** What was waited on. */
+  reason: string;
+  /** Their durations added up, milliseconds. */
+  totalMs: number;
+  /** How many. */
+  count: number;
+}
+
 /**
  * What a message does while a turn runs. queue: it waits until after the turn. interrupt: the turn
  * ends, then this message. steer: it is handed into the running turn, the agent reads it after its

@@ -21,6 +21,7 @@
     { "name": "terminals", "description": "Terminals in a sandbox, over WebSocket." },
     { "name": "previews", "description": "Preview hosts for dev servers in a sandbox." },
     { "name": "harnesses", "description": "The agent CLIs the sandbox image carries: pinned and upstream versions." },
+    { "name": "system", "description": "What the server and the sandbox use: now, over time, and the operations behind it." },
     { "name": "logs", "description": "The server's own log: stored records and the raw stderr lines." },
     { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
     { "name": "ideas", "description": "Thoughts the owner keeps for a project, never sent to an agent." },
@@ -426,6 +427,13 @@
         "responses": { "200": { "description": "The usage.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UsageReport" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/usage/limits": {
+      "get": {
+        "tags": ["usage"], "operationId": "getUsageLimits", "x-flow-area": "usage", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Read subscription limits", "description": "The providers' subscription limits as the ledger last recorded them, and their utilization over the last 7 days.",
+        "responses": { "200": { "description": "The limits.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UsageLimits" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/sessions/{sessionId}/usage": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "get": {
@@ -631,6 +639,29 @@
         "tags": ["harnesses"], "operationId": "listHarnesses", "x-flow-area": "harnesses", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Agent CLIs", "description": "Each agent CLI the sandbox image carries, in display order: the version this release pins, the newest upstream one (checked on request, cached), and whether the sandbox reports an older version than the pin.",
         "responses": { "200": { "description": "The agent CLIs.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Harness" } } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/system": {
+      "get": {
+        "tags": ["system"], "operationId": "getSystem", "x-flow-area": "system", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Read the system's state", "description": "The server's build, start and database size, the host's memory, and the sandbox's load now. Never starts the sandbox.",
+        "responses": { "200": { "description": "The state.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SystemStatus" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/system/history": {
+      "get": {
+        "tags": ["system"], "operationId": "getSystemHistory", "x-flow-area": "system", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Read the sandbox's load over time", "description": "The samples taken while the sandbox was warm, in buckets of stepSeconds aligned to the Unix epoch. Only buckets holding samples are listed: a missing bucket is a gap.",
+        "parameters": [{ "name": "range", "in": "query", "required": false, "description": "The window ending now: 1h, 24h, 7d or 14d, default 24h; anything else is invalid_request.", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "The history.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SystemHistory" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/system/operations": {
+      "get": {
+        "tags": ["system"], "operationId": "getSystemOperations", "x-flow-area": "system", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Read operations figures", "description": "The sessions by status now, and from the usage ledger the turns, failure counters and waits in the window.",
+        "parameters": [{ "name": "range", "in": "query", "required": false, "description": "The window ending now: 24h, 7d or 30d, default 24h; anything else is invalid_request.", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "The figures.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SystemOperations" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/logs": {
@@ -1814,6 +1845,126 @@
           "archived": { "type": "boolean", "description": "It is archived; false for a deleted one." },
           "deleted": { "type": "boolean", "description": "Its session row is gone; the ledger's rows stay." },
           "costUsd": { "type": "number", "description": "The sum of the reported costs. Absent: none reported, not zero." }
+        }
+      },
+      "UsageLimits": {
+        "type": "object", "description": "The providers' subscription limits from the usage ledger.", "required": ["limits", "history"],
+        "properties": {
+          "limits": { "type": "array", "items": { "$ref": "#/components/schemas/UsageLimit" }, "description": "The last report per provider and limit type whose reset is not past, by provider, then limit type." },
+          "history": { "type": "array", "items": { "$ref": "#/components/schemas/UsageLimitPoint" }, "description": "The reports with a utilization in the last 7 days, oldest first." }
+        }
+      },
+      "UsageLimit": {
+        "type": "object", "description": "One subscription limit as the provider last reported it.", "required": ["provider", "limitType", "status", "reportedAt"],
+        "properties": {
+          "provider": { "type": "string", "description": "The provider." },
+          "limitType": { "type": "string", "description": "The provider's name for the limit, e.g. five_hour." },
+          "status": { "type": "string", "description": "The provider's status for the limit, e.g. allowed." },
+          "reportedAt": { "type": "string", "format": "date-time", "description": "When the provider reported it." },
+          "utilization": { "type": "number", "description": "The share used, 0 to 1. Absent: not reported." },
+          "resetsAt": { "type": "string", "format": "date-time", "description": "When the limit resets. Absent: not reported." }
+        }
+      },
+      "UsageLimitPoint": {
+        "type": "object", "description": "One reported utilization of a limit.", "required": ["provider", "limitType", "at", "utilization"],
+        "properties": {
+          "provider": { "type": "string", "description": "The provider." },
+          "limitType": { "type": "string", "description": "The provider's name for the limit." },
+          "at": { "type": "string", "format": "date-time", "description": "When the provider reported it." },
+          "utilization": { "type": "number", "description": "The share used, 0 to 1." }
+        }
+      },
+      "SystemStatus": {
+        "type": "object", "description": "The server and the sandbox now.", "required": ["version", "startedAt", "databaseBytes"],
+        "properties": {
+          "version": { "type": "string", "description": "The server's build." },
+          "startedAt": { "type": "string", "format": "date-time", "description": "When the server started." },
+          "databaseBytes": { "type": "integer", "format": "int64", "description": "The database file's size; 0 when unreadable." },
+          "hostMemoryBytes": { "type": "integer", "format": "int64", "description": "The host's memory. Absent: unknown." },
+          "live": { "$ref": "#/components/schemas/SystemLive", "description": "The sandbox's load. Absent: the sandbox is not warm or its flowd cannot say." }
+        }
+      },
+      "SystemLive": {
+        "type": "object", "description": "The warm sandbox's load now.", "required": ["cpuSomeAvg10", "cpuFullAvg10", "memCurrent", "memMax", "processes", "processLimit", "disks", "sizes"],
+        "properties": {
+          "cpuSomeAvg10": { "type": "number", "description": "CPU pressure, some, avg10, percent." },
+          "cpuFullAvg10": { "type": "number", "description": "CPU pressure, full, avg10, percent." },
+          "memCurrent": { "type": "integer", "format": "int64", "description": "Memory in use, bytes." },
+          "memMax": { "type": "integer", "format": "int64", "description": "The memory limit, bytes; 0: no limit." },
+          "processes": { "type": "integer", "description": "Processes in the instance; 0: unknown." },
+          "processLimit": { "type": "integer", "description": "The instance's process limit; 0: unknown." },
+          "disks": { "type": "array", "items": { "$ref": "#/components/schemas/SystemDisk" }, "description": "The sandbox's file systems." },
+          "sizes": { "type": "array", "items": { "$ref": "#/components/schemas/SystemSize" }, "description": "The directory sizes last measured; empty: not measured yet." },
+          "sizedAt": { "type": "string", "format": "date-time", "description": "When sizes were measured. Absent: not measured yet." }
+        }
+      },
+      "SystemDisk": {
+        "type": "object", "description": "One file system in the sandbox.", "required": ["mount", "total", "used"],
+        "properties": {
+          "mount": { "type": "string", "description": "The mount point." },
+          "total": { "type": "integer", "format": "int64", "description": "Its size, bytes." },
+          "used": { "type": "integer", "format": "int64", "description": "Its used bytes." }
+        }
+      },
+      "SystemSizeKind": { "type": "string", "description": "What a measured directory holds.", "enum": ["cache", "docker", "logs", "project"] },
+      "SystemSize": {
+        "type": "object", "description": "One measured directory in the sandbox.", "required": ["kind", "name", "bytes"],
+        "properties": {
+          "kind": { "$ref": "#/components/schemas/SystemSizeKind" },
+          "name": { "type": "string", "description": "Its name; a project's name, or its directory's when no project has it." },
+          "bytes": { "type": "integer", "format": "int64", "description": "Its size, bytes." }
+        }
+      },
+      "SystemHistory": {
+        "type": "object", "description": "The sandbox's load over a window.", "required": ["from", "to", "stepSeconds", "points"],
+        "properties": {
+          "from": { "type": "string", "format": "date-time", "description": "The window's first instant." },
+          "to": { "type": "string", "format": "date-time", "description": "The window's end, exclusive: now." },
+          "stepSeconds": { "type": "integer", "description": "A bucket's length." },
+          "points": { "type": "array", "items": { "$ref": "#/components/schemas/SystemPoint" }, "description": "The buckets holding samples, oldest first; a missing bucket is a gap." }
+        }
+      },
+      "SystemPoint": {
+        "type": "object", "description": "One bucket's samples.", "required": ["at", "cpuAvg", "cpuMax", "memAvg", "memMax", "memLimit", "processesAvg", "processesMax", "processLimit"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time", "description": "The bucket's start." },
+          "cpuAvg": { "type": "number", "description": "Mean CPU pressure (some, avg10), percent." },
+          "cpuMax": { "type": "number", "description": "Highest CPU pressure (some, avg10), percent." },
+          "memAvg": { "type": "integer", "format": "int64", "description": "Mean memory in use, bytes." },
+          "memMax": { "type": "integer", "format": "int64", "description": "Highest memory in use, bytes." },
+          "memLimit": { "type": "integer", "format": "int64", "description": "The memory limit at the bucket's last sample, bytes; 0: no limit." },
+          "processesAvg": { "type": "integer", "description": "Mean processes; 0: unknown." },
+          "processesMax": { "type": "integer", "description": "Most processes; 0: unknown." },
+          "processLimit": { "type": "integer", "description": "The process limit at the bucket's last sample; 0: unknown." }
+        }
+      },
+      "SystemOperations": {
+        "type": "object", "description": "Operations figures.", "required": ["from", "to", "sessionsRunning", "sessionsWaiting", "sessionsIdle", "turns", "turnErrors", "counters", "waits"],
+        "properties": {
+          "from": { "type": "string", "format": "date-time", "description": "The window's first instant." },
+          "to": { "type": "string", "format": "date-time", "description": "The window's end, exclusive: now." },
+          "sessionsRunning": { "type": "integer", "description": "Non-archived sessions working or queued now." },
+          "sessionsWaiting": { "type": "integer", "description": "Non-archived sessions waiting on the owner now: approval, plan or question." },
+          "sessionsIdle": { "type": "integer", "description": "The other non-archived sessions now." },
+          "turns": { "type": "integer", "description": "Turns that ended in the window." },
+          "turnErrors": { "type": "integer", "description": "Of those, the ones that ended in an error or were lost." },
+          "counters": { "type": "array", "items": { "$ref": "#/components/schemas/SystemCounter" }, "description": "turn_error, turn_lost, provider_error, flow_restart, in this order, 0 when none." },
+          "waits": { "type": "array", "items": { "$ref": "#/components/schemas/SystemWait" }, "description": "Waits started in the window per reason, longest total first; owner_approval, owner_question, owner_plan and check_queue always listed." }
+        }
+      },
+      "SystemCounter": {
+        "type": "object", "description": "One counter's sum in the window.", "required": ["counter", "count"],
+        "properties": {
+          "counter": { "type": "string", "description": "The counter." },
+          "count": { "type": "integer", "format": "int64", "description": "Its sum." }
+        }
+      },
+      "SystemWait": {
+        "type": "object", "description": "The waits of one reason in the window.", "required": ["reason", "totalMs", "count"],
+        "properties": {
+          "reason": { "type": "string", "description": "What was waited on." },
+          "totalMs": { "type": "integer", "format": "int64", "description": "Their durations added up, milliseconds." },
+          "count": { "type": "integer", "description": "How many." }
         }
       },
       "WhenBusy": {

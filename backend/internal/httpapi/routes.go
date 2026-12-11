@@ -77,6 +77,7 @@ var Routes = []Route{
 	{"POST", "/api/schedules/{scheduleId}/acknowledge", "acknowledgeSchedule", "schedules", false, false, func(a *Areas) http.HandlerFunc { return a.Schedules.AcknowledgeSchedule }},
 
 	{"GET", "/api/usage", "getUsage", "usage", false, true, func(a *Areas) http.HandlerFunc { return a.Usage.GetUsage }},
+	{"GET", "/api/usage/limits", "getUsageLimits", "usage", false, true, func(a *Areas) http.HandlerFunc { return a.Usage.GetUsageLimits }},
 	{"GET", "/api/sessions/{sessionId}/usage", "getSessionUsage", "usage", false, true, func(a *Areas) http.HandlerFunc { return a.Usage.GetSessionUsage }},
 	{"POST", "/api/sessions/{sessionId}/messages", "sendMessage", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.SendMessage }},
 	{"PUT", "/api/sessions/{sessionId}/attachments/{attachmentId}", "uploadAttachment", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.UploadAttachment }},
@@ -105,6 +106,10 @@ var Routes = []Route{
 	{"POST", "/api/sessions/{sessionId}/previews/{port}/ticket", "createPreviewTicket", "previews", false, false, func(a *Areas) http.HandlerFunc { return a.Previews.CreatePreviewTicket }},
 
 	{"GET", "/api/harnesses", "listHarnesses", "harnesses", false, true, func(a *Areas) http.HandlerFunc { return a.Harnesses.ListHarnesses }},
+
+	{"GET", "/api/system", "getSystem", "system", false, true, func(a *Areas) http.HandlerFunc { return a.System.GetSystem }},
+	{"GET", "/api/system/history", "getSystemHistory", "system", false, true, func(a *Areas) http.HandlerFunc { return a.System.GetSystemHistory }},
+	{"GET", "/api/system/operations", "getSystemOperations", "system", false, true, func(a *Areas) http.HandlerFunc { return a.System.GetSystemOperations }},
 
 	{"GET", "/api/logs", "listLogs", "logs", false, true, func(a *Areas) http.HandlerFunc { return a.Logs.ListLogs }},
 	{"GET", "/api/logs/raw", "readRawLog", "logs", false, true, func(a *Areas) http.HandlerFunc { return a.Logs.ReadRawLog }},
@@ -166,6 +171,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Harnesses == nil {
 		a.Harnesses = n
+	}
+	if a.System == nil {
+		a.System = n
 	}
 	if a.Logs == nil {
 		a.Logs = n

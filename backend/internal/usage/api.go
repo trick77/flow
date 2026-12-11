@@ -46,6 +46,10 @@ type Ledger interface {
 	SessionFacts(ctx context.Context, from, to string) (map[string]SessionFact, error)
 	// ProjectNames are the names of the window's projects; a missing one was deleted.
 	ProjectNames(ctx context.Context, from, to string) (map[string]string, error)
+	// LatestLimits are the last row of each subscription limit series (provider and limit type).
+	LatestLimits(ctx context.Context) ([]metering.Limit, error)
+	// LimitHistory are the limit rows at or after from that carry a utilization, by at.
+	LimitHistory(ctx context.Context, from string) ([]metering.Limit, error)
 }
 
 // API implements httpapi.Usage.
