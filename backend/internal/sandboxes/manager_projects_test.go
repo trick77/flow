@@ -146,6 +146,15 @@ func TestPushProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	step("colour change", false)
+	// The merge guard reaches the hosts through the list.
+	off := false
+	if err := r.ps.Update(ctx, pid, projects.Patch{MergeGuard: &off}); err != nil {
+		t.Fatal(err)
+	}
+	step("merge guard off", true)
+	if got := r.d.fake.Env().Projects; len(got) != 1 || !got[0].MergeGuardOff {
+		t.Errorf("pushed projects %+v", got)
+	}
 	// A new project changes the list.
 	r.secondProject(t)
 	step("new project", true)

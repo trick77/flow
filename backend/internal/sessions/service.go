@@ -999,7 +999,7 @@ func (s *Service) dropChecked(id string) {
 // context window value (an adapter may report a limit it learned between turns).
 var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
 	event.KindPermissionResolved, event.KindQuestionResolved, event.KindPlanResolved, event.KindSessionStatus,
-	event.KindScheduleUpdated, event.KindContextUpdated}
+	event.KindScheduleUpdated, event.KindContextUpdated, event.KindCourseUpdated}
 
 // IdleStop stops the host of every session without activity for IdleStopAfter (Touch, mirrored events); the
 // sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy), and so does work
