@@ -18,6 +18,7 @@ import type {
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
+import { CourseLine } from "../course/CourseLine";
 import { formatNumber } from "../i18n/format";
 import { Roll } from "../Roll";
 import { AgentPill } from "../shell/AgentPill";
@@ -568,7 +569,7 @@ function SessionRow({
         <span
           className={"s-branch" + (session.branch === "" ? " nobranch" : "")}
         >
-          {lead}
+          {session.course ? <CourseLine course={session.course} /> : lead}
           {meta}
         </span>
         <span className="s-right">

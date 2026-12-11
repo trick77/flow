@@ -228,6 +228,7 @@ function ProjectCard({
   sandbox?: Sandbox;
 }) {
   const { t } = useTranslation("projects");
+  const { t: tc } = useTranslation("course");
   const stepOf = useSandboxStep();
   // sending: this card's own request is under way.
   const [sending, setSending] = useState(false);
@@ -352,6 +353,30 @@ function ProjectCard({
   // at a time and the latest choice sent after it, never the same value
   // twice in a row. A refused request with a newer choice waiting sends that
   // one; with none, the stored colour shows again and a notice says why.
+  // The merge guard: one change at a time, the box held while it is sent.
+  const [wantedGuard, setWantedGuard] = useState<boolean | null>(null);
+  const guardSlot = `project-guard-${project.id}`;
+  const chooseGuard = (on: boolean) => {
+    clear(guardSlot);
+    setWantedGuard(on);
+    const was = project.mergeGuard;
+    updateProject(project.id, { mergeGuard: on }).then(
+      (p) => {
+        setWantedGuard(null);
+        onEvent({
+          kind: "project.updated",
+          project: p,
+          projectId: p.id,
+          set: ["mergeGuard"],
+          was: { mergeGuard: was },
+        });
+      },
+      (err: unknown) => {
+        setWantedGuard(null);
+        failed(guardSlot, t(errorCode(err), { ns: "errors" }));
+      },
+    );
+  };
   const storedColorOf = (p: Project): ProjectColor => p.color ?? "auto";
   const [wantedColor, setWantedColor] = useState<ProjectColor | null>(null);
   const wantedC = useRef<ProjectColor | null>(null);
@@ -518,6 +543,21 @@ function ProjectCard({
             value={shownColor}
             onChange={chooseColor}
           />
+        </dd>
+        <dt>{tc("projectGuard")}</dt>
+        <dd className="pcard-guard">
+          <label className="check" title={tc("projectGuardHint")}>
+            <input
+              type="checkbox"
+              aria-label={tc("projectGuardLabel", { name: project.name })}
+              checked={wantedGuard ?? project.mergeGuard}
+              disabled={wantedGuard !== null}
+              onChange={(e) => chooseGuard(e.target.checked)}
+            />
+            <span className="box" aria-hidden="true">
+              <Icon name="check" />
+            </span>
+          </label>
         </dd>
       </dl>
       {setupFailed && (

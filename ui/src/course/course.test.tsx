@@ -1,0 +1,152 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+import type { Course, CourseStep } from "../api/types.gen";
+import { json, routeFetch } from "../test/routeFetch";
+import { CourseLine } from "./CourseLine";
+import { CourseStrip } from "./CourseStrip";
+import { RefusalCard } from "./RefusalCard";
+
+const HEAD = "4f2a9c1d0e";
+
+const step = (
+  id: CourseStep["id"],
+  state: CourseStep["state"],
+  more: Partial<CourseStep> = {},
+): CourseStep => ({ id, state, round: 1, ...more });
+
+const refusedCourse: Course = {
+  guard: true,
+  head: HEAD,
+  steps: [
+    step("plan", "done", { at: "2026-12-11T09:00:00Z" }),
+    step("units", "done", { count: 3 }),
+    step("code_review", "missing"),
+    step("gate", "done", { commit: HEAD }),
+    step("merge", "refused"),
+  ],
+};
+
+describe("CourseStrip", () => {
+  it("shows a stamp per step and opens what Flow saw", () => {
+    render(<CourseStrip course={refusedCourse} />);
+    expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    expect(screen.getByText("4f2a9c1")).toBeInTheDocument();
+    expect(screen.getByText("no review after the last unit")).toBeVisible();
+    expect(screen.getByText("✓ 3 of 5 stamped")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Gate/ }));
+    const pop = screen.getByRole("region", { name: "Gate" });
+    expect(pop).toHaveTextContent("passed on 4f2a9c1");
+    expect(pop).toHaveTextContent("pre-push hook installed");
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Gate" })).toBeNull();
+  });
+
+  it("marks a project whose guard is off", () => {
+    render(<CourseStrip course={{ ...refusedCourse, guard: false }} />);
+    expect(screen.getByText("Merge guard off")).toBeInTheDocument();
+  });
+
+  it("names the round a step is in after a jump back", () => {
+    render(
+      <CourseStrip
+        course={{
+          guard: true,
+          steps: [
+            step("plan", "running", { round: 2 }),
+            step("merge", "pending"),
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTitle("round 2")).toHaveTextContent("↺2");
+  });
+});
+
+describe("CourseLine", () => {
+  it("names the first step that wants a look before the merge", () => {
+    render(<CourseLine course={refusedCourse} />);
+    expect(screen.getByText("Code review: missing")).toBeInTheDocument();
+  });
+
+  it("counts the stamps when nothing wants a look", () => {
+    render(
+      <CourseLine
+        course={{
+          guard: true,
+          steps: [step("plan", "done"), step("units", "running")],
+        }}
+      />,
+    );
+    expect(screen.getByText("1 of 2 stamped")).toBeInTheDocument();
+  });
+});
+
+describe("RefusalCard", () => {
+  it("is not there while the merge is not refused", () => {
+    const { container } = render(
+      <RefusalCard
+        sessionId="s1"
+        course={{ ...refusedCourse, steps: refusedCourse.steps.slice(0, 4) }}
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("lists what is missing and asks the orchestrator for it", async () => {
+    const calls = routeFetch({
+      "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+    });
+    render(<RefusalCard sessionId="s1" course={refusedCourse} />);
+    expect(
+      screen.getByText("Merge refused: 1 stamp missing for 4f2a9c1"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Code review: none ran after the last unit"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Gate passed on 4f2a9c1")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Ask for the code review" }),
+    );
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toMatchObject({
+      text: expect.stringContaining("Run the code review"),
+    });
+  });
+
+  it("lets the head through once and tells the orchestrator", async () => {
+    const calls = routeFetch({
+      "POST /api/sessions/s1/course/override": new Response(null, {
+        status: 204,
+      }),
+      "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+    });
+    render(<RefusalCard sessionId="s1" course={refusedCourse} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Merge anyway, once for 4f2a9c1" }),
+    );
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[0].body).toEqual({ head: HEAD });
+    expect(calls[1].body).toMatchObject({
+      text: "I let 4f2a9c1 through Flow's merge guard. Run the merge again.",
+    });
+  });
+
+  it("says so when the pass does not reach the session", async () => {
+    routeFetch({
+      "POST /api/sessions/s1/course/override": json(409, {
+        code: "conflict",
+        message: "not running",
+      }),
+    });
+    render(<RefusalCard sessionId="s1" course={refusedCourse} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Merge anyway, once for 4f2a9c1" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The pass did not reach the session.",
+    );
+  });
+});

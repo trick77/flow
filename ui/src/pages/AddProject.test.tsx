@@ -25,6 +25,7 @@ const created: Project = {
   setup: { state: "running", repos: [] },
   createdAt: "2026-11-28T10:00:00Z",
   defaultModel: "",
+  mergeGuard: true,
 };
 
 const flush = () => act(async () => {});

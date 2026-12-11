@@ -1,0 +1,104 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { overrideCourse, sendMessage } from "../api";
+import type { Course } from "../api/types.gen";
+import { Dot } from "./CourseStrip";
+import { refused, short, stepOf } from "./model";
+import "./course.css";
+
+// RefusalCard is the one place Flow stops the agent: shown while its merge
+// waits for a stamp. Either button also tells the orchestrator: ask for what
+// is missing, or let this commit through once.
+export function RefusalCard({
+  sessionId,
+  course,
+}: {
+  sessionId: string;
+  course: Course;
+}) {
+  const { t } = useTranslation("course");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!refused(course) || !course.head) return null;
+  const head = short(course.head);
+  const review = stepOf(course, "code_review");
+  const gate = stepOf(course, "gate");
+  const reviewMissing = review !== undefined && review.state !== "done";
+  const gateMissing =
+    gate !== undefined && gate.state !== "done" && gate.state !== "off";
+  const missing = [
+    ...(reviewMissing ? [t("missingReview")] : []),
+    ...(gateMissing ? [t("missingGate", { head })] : []),
+  ];
+  const have = [
+    ...(review?.state === "done"
+      ? [t("haveReview", { commit: short(review.commit) })]
+      : []),
+    ...(gate?.state === "done"
+      ? [t("haveGate", { commit: short(gate.commit) })]
+      : []),
+  ];
+
+  const say = (text: string) =>
+    sendMessage(sessionId, { clientId: crypto.randomUUID(), text });
+  const run = (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setFailed(false);
+    f()
+      .catch(() => setFailed(true))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="cs-card" role="region" aria-label={t("step.merge")}>
+      <h5>
+        <span className="refused">
+          <Dot state="refused" />
+        </span>
+        {t("cardTitle", { count: Math.max(missing.length, 1), head })}
+      </h5>
+      <p>{t("cardBody")}</p>
+      <ul>
+        {missing.map((m) => (
+          <li key={m}>{m}</li>
+        ))}
+        {have.map((m) => (
+          <li key={m} className="ok">
+            {m}
+          </li>
+        ))}
+      </ul>
+      <div className="cs-acts">
+        <button
+          type="button"
+          className="cs-btn pri"
+          disabled={busy}
+          onClick={() =>
+            run(() =>
+              say(reviewMissing ? t("askReviewText") : t("askPushText")),
+            )
+          }
+        >
+          {reviewMissing ? t("askReview") : t("askPush")}
+        </button>
+        <button
+          type="button"
+          className="cs-btn"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              await overrideCourse(sessionId, course.head ?? "");
+              await say(t("overrideText", { head }));
+            })
+          }
+        >
+          {t("override", { head })}
+        </button>
+      </div>
+      <p className="cs-fine" role={failed ? "alert" : undefined}>
+        {failed ? t("overrideFailed") : t("overrideFine", { head })}
+      </p>
+    </div>
+  );
+}

@@ -162,6 +162,7 @@ describe("agent catalog", () => {
       setup: { state: "none" as const, repos: [] },
       createdAt: "",
       defaultModel: "",
+      mergeGuard: true,
     });
     const list = [p("a"), p("b"), p("c")];
     // The session on screen first, the remembered one only without it.

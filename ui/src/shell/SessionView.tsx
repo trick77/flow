@@ -78,6 +78,8 @@ import { ChildRequests } from "./ChildRequests";
 import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
+import { CourseStrip } from "../course/CourseStrip";
+import { RefusalCard } from "../course/RefusalCard";
 import { RecapBar } from "./Recap";
 import { useSessionTitle } from "./sessionTitle";
 import { useMarkSeen } from "./useMarkSeen";
@@ -1217,6 +1219,9 @@ function MainView({
             session={session}
             pinned={Boolean(downState)}
           />
+          {session.course && (
+            <CourseStrip key={`course-${session.id}`} course={session.course} />
+          )}
           {asking && onConfirmArchive && onCancelArchive && (
             <ArchiveConfirm
               title={titleOf(session)}
@@ -1273,6 +1278,14 @@ function MainView({
                 }
                 dock={
                   <>
+                    {session.course && (
+                      <div className="dock-in">
+                        <RefusalCard
+                          sessionId={session.id}
+                          course={session.course}
+                        />
+                      </div>
+                    )}
                     {schedule && (
                       <div className="dock-in">
                         <ScheduleBar items={schedule} />

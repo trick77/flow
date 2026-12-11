@@ -52,6 +52,7 @@ const projects: Project[] = [
     setup: { state: "none", repos: [] },
     createdAt: "2026-11-01T00:00:00Z",
     defaultModel: "",
+    mergeGuard: true,
   },
   {
     id: "p2",
@@ -60,6 +61,7 @@ const projects: Project[] = [
     setup: { state: "none", repos: [] },
     createdAt: "2026-11-01T00:00:00Z",
     defaultModel: "",
+    mergeGuard: true,
   },
 ];
 
@@ -1917,6 +1919,7 @@ describe("NewSession", () => {
     setup: { state: "none", repos: [] },
     createdAt: "2026-11-01T00:00:00Z",
     defaultModel: "",
+    mergeGuard: true,
   });
 
   it("names a single repository instead of offering a checkbox", async () => {

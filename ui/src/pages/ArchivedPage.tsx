@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, listArchivedSessions } from "../api";
 import type { ErrorCode, Project, SessionSummary } from "../api/types.gen";
+import { CourseLine } from "../course/CourseLine";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { shortBranch } from "../shell/branch";
 import { Icon } from "../shell/Icon";
@@ -245,6 +246,11 @@ export function ArchivedPage({
                         </>
                       )}
                     </span>
+                    {s.course && (
+                      <span className="arch-course">
+                        <CourseLine course={s.course} />
+                      </span>
+                    )}
                     <span className="arch-at">
                       {s.archivedAt
                         ? t("archivedAt", {
