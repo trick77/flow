@@ -3852,8 +3852,11 @@ func TestSettingsSetMode(t *testing.T) {
 			r.send("m1", "one")
 			r.waitKind(event.KindTurnEnded, 1)
 			r.settings("s1", event.SettingsSet{Mode: tc.mode})
-			waitFor(t, "the mode's rules", func() bool { return len(f.ruleLists()) == 2 })
-			if got := f.ruleLists()[1]; !slices.Equal(got, tc.rules) {
+			// Leaving plan the rules come before the agent (TestSettingsModeCallOrder): wait for both calls.
+			waitFor(t, "the mode's rules and agent", func() bool {
+				return len(f.ruleLists()) >= 2 && len(f.agentCalls()) >= 2
+			})
+			if got := f.ruleLists(); len(got) != 2 || !slices.Equal(got[1], tc.rules) {
 				t.Errorf("rules %+v, want %v", got, tc.rules)
 			}
 			if agents := f.agentCalls(); len(agents) != 2 || agents[1] != tc.agent {
