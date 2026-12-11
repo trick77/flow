@@ -9,6 +9,22 @@ import (
 	"testing"
 )
 
+func TestAccessLevel(t *testing.T) {
+	for status, want := range map[int]slog.Level{
+		http.StatusOK:                  slog.LevelInfo,
+		http.StatusNotFound:            slog.LevelInfo,
+		http.StatusConflict:            slog.LevelInfo,
+		http.StatusServiceUnavailable:  slog.LevelInfo,
+		http.StatusBadRequest:          slog.LevelWarn,
+		http.StatusInternalServerError: slog.LevelError,
+		http.StatusBadGateway:          slog.LevelError,
+	} {
+		if got := accessLevel(status); got != want {
+			t.Errorf("accessLevel(%d) = %v, want %v", status, got, want)
+		}
+	}
+}
+
 func TestPreviewHostsAreNotAccessLogged(t *testing.T) {
 	var buf bytes.Buffer
 	prev := slog.Default()
