@@ -850,7 +850,9 @@ describe("UsagePage", () => {
     });
     render(<UsagePage />);
     const panel = screen.getByRole("tabpanel");
-    expect(within(panel).getByText(en.loading)).toBeInTheDocument();
+    // The note waits out the reveal grace: a quick answer never flashes it.
+    expect(within(panel).queryByText(en.loading)).toBeNull();
+    expect(await within(panel).findByText(en.loading)).toBeInTheDocument();
     expect(screen.getByRole("tablist", { name: en.tabs })).toBeInTheDocument();
     expect(
       screen.getByRole("radiogroup", { name: en.range }),

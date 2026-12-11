@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -99,12 +93,16 @@ export function UsageChart({
   const [tipAt, setTipAt] = useState({ left: 0, top: 0 });
   const shownSeries = single ? series.filter((s) => s.key === single) : series;
 
-  useEffect(() => {
+  // Measured before the first paint: a chart drawn at the default width and
+  // redrawn a frame later flickers.
+  useLayoutEffect(() => {
     const el = host.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
+    if (!el) return;
+    const measure = () =>
       setWidth(Math.max(280, Math.round(el.clientWidth || 600)));
-    });
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
   }, []);

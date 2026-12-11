@@ -1,5 +1,4 @@
 import {
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -109,12 +108,16 @@ export function LineChart({
   const statusId = useId();
   const h = height ?? (axis ? 200 : 56);
 
-  useEffect(() => {
+  // Measured before the first paint: a chart drawn at the default width and
+  // redrawn a frame later flickers.
+  useLayoutEffect(() => {
     const el = host.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
+    if (!el) return;
+    const measure = () =>
       setWidth(Math.max(120, Math.round(el.clientWidth || 600)));
-    });
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
   }, []);

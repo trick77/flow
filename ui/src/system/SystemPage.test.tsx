@@ -114,6 +114,23 @@ function operations(over: Partial<SystemOperations> = {}): SystemOperations {
   };
 }
 
+// held answers with body once released.
+function held(body: unknown) {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  return {
+    response: new Response(stream, { status: 200 }),
+    release() {
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+      controller.close();
+    },
+  };
+}
+
 function routes(over: Record<string, Answer | Answer[]> = {}) {
   return routeFetch({
     "GET /api/system": json(200, status()),
@@ -329,6 +346,34 @@ describe("SystemPage", () => {
     expect(within(section(en.versions)).queryByRole("alert")).toBeNull();
     expect(screen.getByText("flow 0.1.152")).toBeInTheDocument();
     expect(screen.getAllByRole("meter").length).toBeGreaterThan(0);
+  });
+
+  it("opens in one step once every first read is in", async () => {
+    const list = held(harnesses);
+    routes({ "GET /api/harnesses": list.response });
+    await show();
+    expect(screen.queryByRole("heading", { name: en.versions })).toBeNull();
+    expect(screen.queryByText(en.loading)).toBeNull();
+    await act(async () => list.release());
+    expect(
+      await screen.findByRole("heading", { name: en.versions }),
+    ).toBeInTheDocument();
+    // Everything came with it: no section still loading.
+    expect(screen.getByText("Claude Code")).toBeInTheDocument();
+    expect(screen.getByText("flow 0.1.152")).toBeInTheDocument();
+    expect(screen.getAllByRole("meter").length).toBeGreaterThan(0);
+    expect(screen.queryByText(en.loading)).toBeNull();
+  });
+
+  it("shows what it has once a read keeps it waiting past the grace", async () => {
+    const list = held(harnesses);
+    routes({ "GET /api/harnesses": list.response });
+    await show();
+    // The grace is the least it waits; the hang guard is the test timeout.
+    expect(await screen.findByText("flow 0.1.152")).toBeInTheDocument();
+    expect(screen.queryByText("Claude Code")).toBeNull();
+    await act(async () => list.release());
+    expect(await screen.findByText("Claude Code")).toBeInTheDocument();
   });
 
   it("reads the history again for a new range and keeps it", async () => {
