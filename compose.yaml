@@ -48,6 +48,10 @@ services:
       # Whatever certificate Traefik serves for the name (its own wildcard, say) covers it: no certresolver.
       traefik.http.routers.flow.tls: "true"
       traefik.http.routers.flow.service: flow
+      # Flow sends everything uncompressed (the UI bundle 1.3 MB, 370 KB gzipped). Traefik does not exclude
+      # text/event-stream on its own; compressed, the encoder may hold events back.
+      traefik.http.routers.flow.middlewares: flow-compress
+      traefik.http.middlewares.flow-compress.compress.excludedContentTypes: text/event-stream
       # Preview hosts, preview-<session short id>-<port>.<BACKEND_PREVIEW_DOMAIN>, to the same service (Traefik v3
       # HostRegexp). Any domain: Flow checks the exact host name itself, so compose needs no variable for it.
       traefik.http.routers.flow-preview.rule: HostRegexp(`^preview-[0-9a-f]{12}-[0-9]{1,5}\.`)
