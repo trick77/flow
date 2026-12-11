@@ -13,13 +13,6 @@ type Ops interface {
 	Waits(ctx context.Context, from, to string) ([]WaitTotal, error)
 }
 
-// WaitTotal is the waits of one reason added up.
-type WaitTotal struct {
-	Reason  string
-	TotalMs int64
-	Count   int
-}
-
 var _ Ops = SQL{}
 
 // TurnCounts implements Ops.
