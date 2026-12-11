@@ -402,6 +402,30 @@ func (f *Fold) Steps(git []Git) []event.CourseStep {
 		}
 		out = append(out, cs)
 	}
+	return settled(out)
+}
+
+// settled takes a refusal back once the stamps it missed are there: the merge waits for the agent's next try, no
+// longer for the owner.
+func settled(out []event.CourseStep) []event.CourseStep {
+	var review, gate, merge *event.CourseStep
+	for i := range out {
+		switch out[i].ID {
+		case event.CourseStepIdCodeReview:
+			review = &out[i]
+		case event.CourseStepIdGate:
+			gate = &out[i]
+		case event.CourseStepIdMerge:
+			merge = &out[i]
+		}
+	}
+	if merge == nil || merge.State != event.CourseStateRefused || review == nil || gate == nil {
+		return out
+	}
+	if review.State == event.CourseStateDone &&
+		(gate.State == event.CourseStateDone || gate.State == event.CourseStateOff) {
+		merge.State = event.CourseStatePending
+	}
 	return out
 }
 
