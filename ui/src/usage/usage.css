@@ -768,6 +768,78 @@
   margin-bottom: 10px;
 }
 
+/* Limits: one row per limit window, name left, meter and reset line in the
+   middle, percent right; then the utilisation chart. */
+.up-lim {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 30px;
+}
+.up-lim-row {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr) 3.5rem;
+  grid-template-areas: "nm bar pc" "nm sub sub";
+  gap: 6px 18px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border-faint);
+}
+.up-lim-row:first-child {
+  border-top: 0;
+}
+.up-lim-row .nm {
+  grid-area: nm;
+  align-self: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  line-height: 1.2rem;
+}
+.up-lim-row .mt {
+  grid-area: bar;
+}
+.up-lim-row .pc {
+  grid-area: pc;
+  text-align: right;
+  color: var(--color-ink-bright);
+  font-size: 1.0625rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2rem;
+}
+.up-lim-row .sub {
+  grid-area: sub;
+  min-width: 0;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.up-lim-hit {
+  color: var(--color-danger);
+}
+.up-lim-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0 0 10px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.up-lim-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.up-lim-legend svg {
+  display: block;
+  overflow: visible;
+}
+.up-lim-note {
+  margin: 14px 0 0;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+
 /* Narrow: hero and lists stack, the totals wrap 3 + 2, the table drops its
    rank and share columns. */
 @media (max-width: 1100px) {
@@ -807,5 +879,9 @@
   }
   .up-figs {
     margin-top: 16px;
+  }
+  .up-lim-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "nm pc" "bar bar" "sub sub";
   }
 }

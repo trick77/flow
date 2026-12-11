@@ -66,6 +66,7 @@ import {
   type SystemOperations,
   type SystemStatus,
   type TaskOutput,
+  type UsageLimits,
   type UsageReport,
 } from "./types.gen";
 
@@ -564,6 +565,12 @@ export function getSessionUsage(
 // calendar days, from the server's ledger.
 export function getUsage(days: 7 | 30 | 90): Promise<UsageReport> {
   return request<UsageReport>("GET", `/api/usage?days=${days}`);
+}
+
+// getUsageLimits reads the subscription limits as last reported and their
+// reports over the last 7 days.
+export function getUsageLimits(): Promise<UsageLimits> {
+  return request<UsageLimits>("GET", "/api/usage/limits");
 }
 
 // getSystem reads the server's build and uptime, the database's size and,

@@ -41,12 +41,35 @@ function path(
     .join("");
 }
 
+// heldPath is a step line: each value holds until the next point, the last
+// one up to end; a point before start enters at start.
+function heldPath(
+  points: Point[],
+  start: number,
+  end: number,
+  x: (t: number) => number,
+  y: (v: number) => number,
+) {
+  const at = (t: number) => x(Math.min(end, Math.max(start, t))).toFixed(1);
+  return (
+    points
+      .map((p, i) =>
+        i === 0
+          ? `M${at(p.t)} ${y(p.v).toFixed(1)}`
+          : `H${at(p.t)}V${y(p.v).toFixed(1)}`,
+      )
+      .join("") + `H${at(end)}`
+  );
+}
+
 // LineChart draws series over a time window as lines, hand-built in SVG. A
 // line breaks where a sample is missing (consecutive points more than 1.5
 // steps apart); a single series gets a faint area under it. Hover and focus
 // (the arrow keys step) show the nearest time's values; a visually hidden
 // table repeats them. axis adds y ticks and day labels; without it the chart
-// is the compact form beside a figure.
+// is the compact form beside a figure. hold draws each series as a step line
+// whose value holds until its next point and its last up to `to`, without
+// gaps; step then plays no part.
 export function LineChart({
   series,
   from,
@@ -60,6 +83,7 @@ export function LineChart({
   title,
   limit,
   axis = false,
+  hold = false,
 }: {
   series: LineSeries[];
   from: number;
@@ -74,6 +98,7 @@ export function LineChart({
   title: string;
   limit?: { value: number; label: string };
   axis?: boolean;
+  hold?: boolean;
 }) {
   const { t } = useTranslation("system");
   const host = useRef<HTMLDivElement>(null);
@@ -117,13 +142,22 @@ export function LineChart({
   const plotH = Math.max(1, h - top - bottom);
   const baseY = h - bottom;
   // Points are buckets' starts: the last one sits one step before the end.
-  const end = Math.max(from + 1, to - step);
+  // Held values are reports: the last one holds up to the window's end.
+  const end = Math.max(from + 1, hold ? to : to - step);
   const xOf = (time: number) => left + ((time - from) / (end - from)) * plotW;
   const yOf = (v: number) =>
     top + (1 - (v - lo) / Math.max(hi - lo, 1e-9)) * plotH;
 
-  const valueAt = (s: LineSeries, time: number) =>
-    s.points.find((p) => p.t === time);
+  // A held series' value at a time is its last point up to it.
+  const valueAt = (s: LineSeries, time: number): Point | undefined => {
+    if (!hold) return s.points.find((p) => p.t === time);
+    let v: number | undefined;
+    for (const p of s.points) {
+      if (p.t > time) break;
+      v = p.v;
+    }
+    return v === undefined ? undefined : { t: time, v };
+  };
 
   const shownTime = shown !== null ? times[shown] : undefined;
   const tipX = shownTime !== undefined ? xOf(shownTime) : null;
@@ -164,7 +198,7 @@ export function LineChart({
   const lastPoint = firstPoints[firstPoints.length - 1];
   // The data ends before the window does: mark where.
   const endMark =
-    lastPoint !== undefined && end - lastPoint.t > step * 1.5
+    !hold && lastPoint !== undefined && end - lastPoint.t > step * 1.5
       ? xOf(lastPoint.t)
       : null;
   const days: number[] = [];
@@ -254,8 +288,21 @@ export function LineChart({
             </g>
           )}
           {series.map((s, i) => {
-            const runs = segments(s.points, step);
             const cls = `sys-line${i > 0 ? " dim" : ""}${s.dashed ? " dashed" : ""}`;
+            if (hold) {
+              if (s.points.length === 0) return null;
+              const d = heldPath(s.points, from, end, xOf, yOf);
+              const x0 = xOf(Math.max(from, s.points[0].t)).toFixed(1);
+              return (
+                <g key={s.key} data-series={s.key}>
+                  {single && (
+                    <path className="sys-area" d={`${d}V${baseY}H${x0}Z`} />
+                  )}
+                  <path className={cls} data-run="" d={d} />
+                </g>
+              );
+            }
+            const runs = segments(s.points, step);
             return (
               <g key={s.key} data-series={s.key}>
                 {single &&

@@ -7,7 +7,12 @@ import {
   within,
 } from "@testing-library/react";
 
-import type { AgentCatalog, TokenUsage, UsageReport } from "../api/types.gen";
+import type {
+  AgentCatalog,
+  TokenUsage,
+  UsageLimits,
+  UsageReport,
+} from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
 import { formatCompact, formatUsd } from "../i18n/format";
 import { resources } from "../i18n/resources";
@@ -162,16 +167,33 @@ function routes(report: UsageReport) {
   return {
     "GET /api/agents": json(200, catalog),
     "GET /api/usage": json(200, report),
+    "GET /api/usage/limits": json(200, limits),
   };
 }
+
+const limits: UsageLimits = {
+  limits: [
+    {
+      provider: "claude",
+      limitType: "five_hour",
+      status: "allowed",
+      reportedAt: "2026-12-10T11:00:00Z",
+      utilization: 0.34,
+    },
+  ],
+  history: [],
+};
 
 // showTab selects a tab by its label.
 function showTab(name: string) {
   fireEvent.click(screen.getByRole("tab", { name }));
 }
 
+// usageCalls counts the report's reads; limitCalls the limits'.
 const usageCalls = (calls: { url: string }[]) =>
-  calls.filter((c) => c.url.includes("/api/usage")).length;
+  calls.filter((c) => c.url.startsWith("/api/usage?")).length;
+const limitCalls = (calls: { url: string }[]) =>
+  calls.filter((c) => c.url === "/api/usage/limits").length;
 
 function deferred(body: unknown) {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -701,13 +723,75 @@ describe("UsagePage", () => {
     expectOn(en.tabModels);
     expect(screen.getByRole("heading", { name: en.breakdown })).toBeTruthy();
     fireEvent.keyDown(tab(en.tabModels), { key: "End" });
-    expectOn(en.tabSessions);
-    fireEvent.keyDown(tab(en.tabSessions), { key: "Home" });
+    expectOn(en.tabLimits);
+    fireEvent.keyDown(tab(en.tabLimits), { key: "Home" });
     expectOn(en.tabOverview);
     fireEvent.keyDown(tab(en.tabOverview), { key: "ArrowLeft" });
-    expectOn(en.tabSessions);
-    fireEvent.keyDown(tab(en.tabSessions), { key: "ArrowRight" });
+    expectOn(en.tabLimits);
+    fireEvent.keyDown(tab(en.tabLimits), { key: "ArrowRight" });
     expectOn(en.tabOverview);
+    await screen.findByText(en.heroTokens);
+  });
+
+  it("has four tabs, Limits last", async () => {
+    routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      en.tabOverview,
+      en.tabModels,
+      en.tabSessions,
+      en.tabLimits,
+    ]);
+  });
+
+  it("shows Limits without range and measure, with its own read", async () => {
+    const calls = routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+    expect(usageCalls(calls)).toBe(1);
+    expect(limitCalls(calls)).toBe(0);
+    showTab(en.tabLimits);
+    await screen.findByText(en.limitFiveHour);
+    expect(screen.queryByRole("radiogroup", { name: en.range })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: en.measure })).toBeNull();
+    expect(screen.queryByText(en.heroTokens)).toBeNull();
+    expect(limitCalls(calls)).toBe(1);
+    showTab(en.tabOverview);
+    await screen.findByText(en.heroTokens);
+    expect(
+      screen.getByRole("radiogroup", { name: en.range }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radiogroup", { name: en.measure }),
+    ).toBeInTheDocument();
+    expect(usageCalls(calls)).toBe(1);
+    expect(limitCalls(calls)).toBe(1);
+  });
+
+  it("keeps the report's failure off the Limits tab", async () => {
+    routeFetch({
+      ...routes(base()),
+      "GET /api/usage": json(500, { code: "internal" }),
+    });
+    render(<UsagePage />);
+    await screen.findByRole("alert");
+    showTab(en.tabLimits);
+    await screen.findByText(en.limitFiveHour);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("restores a stored Limits tab", async () => {
+    localStorage.setItem(STORAGE, JSON.stringify({ tab: "limits" }));
+    const calls = routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.limitFiveHour);
+    expect(screen.getByRole("tab", { name: en.tabLimits })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByRole("radiogroup", { name: en.range })).toBeNull();
+    expect(limitCalls(calls)).toBe(1);
   });
 
   it("restores the stored tab on remount", async () => {

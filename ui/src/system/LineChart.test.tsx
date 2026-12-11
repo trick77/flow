@@ -76,6 +76,51 @@ describe("LineChart", () => {
     expect(status).toHaveTextContent("Peak" + en.none);
   });
 
+  it("holds each value until the next point and the last up to the end", () => {
+    const { container } = render(
+      <LineChart
+        series={[
+          {
+            key: "w",
+            label: "Weekly",
+            points: [
+              { t: 1 * MIN, v: 0.2 },
+              { t: 3 * MIN, v: 0.5 },
+            ],
+          },
+          { key: "o", label: "Opus", points: [{ t: 2 * MIN, v: 0.4 }] },
+        ]}
+        from={0}
+        to={8 * MIN}
+        step={MIN}
+        yMax={1}
+        hold
+        formatValue={(v) => `${v * 100}%`}
+        formatTime={(t) => `m${t / MIN}`}
+        title="Utilisation"
+      />,
+    );
+    const run = (key: string) =>
+      container
+        .querySelector(`[data-series="${key}"] [data-run]`)
+        ?.getAttribute("d") ?? "";
+    const weekly = run("w");
+    expect(weekly.match(/[MLHV]/g)).toEqual(["M", "H", "V", "H"]);
+    // The last segment reaches the window's end: the plot's right edge.
+    const ends = (d: string) => Number(d.slice(d.lastIndexOf("H") + 1));
+    expect(ends(weekly)).toBe(600);
+    // One point still draws a line, from it to the end.
+    expect(run("o").match(/[MLHV]/g)).toEqual(["M", "H"]);
+    expect(ends(run("o"))).toBe(600);
+    expect(container.querySelector(".sys-gapmark")).toBeNull();
+    // The table holds each series' value at every report time.
+    const rows = within(screen.getByRole("table", { name: "Utilisation" }))
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => r.textContent);
+    expect(rows).toEqual(["m120%" + en.none, "m220%40%", "m350%40%"]);
+  });
+
   it("says so without samples", () => {
     chart([{ key: "cpu", label: "CPU", points: [] }]);
     expect(screen.getByText(en.noSamples)).toBeInTheDocument();

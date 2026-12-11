@@ -34,6 +34,7 @@ import {
   type Breakdown,
   type Measure,
 } from "./report";
+import { LimitsTab } from "./LimitsTab";
 import { panelId, tabId, Tabs } from "./Tabs";
 import { UsageChart, type Series } from "./UsageChart";
 import {
@@ -50,6 +51,7 @@ const TABS = [
   ["overview", "tabOverview"],
   ["models", "tabModels"],
   ["sessions", "tabSessions"],
+  ["limits", "tabLimits"],
 ] as const;
 
 type Tab = (typeof TABS)[number][0];
@@ -176,7 +178,8 @@ const ROLE_KEYS = {
 // UsagePage is the usage page: the range and measure over three tabs.
 // Overview holds the hero's figures and chart, totals and tokens by type;
 // Models the model or day breakdown; Sessions projects, roles and the most
-// expensive sessions. One report serves all tabs.
+// expensive sessions. One report serves these tabs. A fourth, Limits, shows
+// the subscription's limits with its own read, without range and measure.
 export function UsagePage({ onBack }: { onBack?: () => void }) {
   const { t } = useTranslation("usage");
   const catalog = useKnownCatalog();
@@ -330,35 +333,37 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
 
   return (
     <Page title={t("title")} lead={t("lead")} onBack={onBack}>
-      <div className="up-controls">
-        <Segment
-          label={t("range")}
-          options={[
-            [7, t("range7")],
-            [30, t("range30")],
-            [90, t("range90")],
-          ]}
-          value={days}
-          onChange={chooseDays}
-        />
-        <Segment
-          label={t("measure")}
-          options={[
-            ["cost", t("measureCost")],
-            ["tokens", t("measureTokens")],
-          ]}
-          value={measure}
-          onChange={setMeasure}
-        />
-        {report && all.length > 0 && (
-          <span className="up-range">
-            {t("window", {
-              first: formatDay(all[0]),
-              last: formatDay(all[all.length - 1]),
-            })}
-          </span>
-        )}
-      </div>
+      {tab !== "limits" && (
+        <div className="up-controls">
+          <Segment
+            label={t("range")}
+            options={[
+              [7, t("range7")],
+              [30, t("range30")],
+              [90, t("range90")],
+            ]}
+            value={days}
+            onChange={chooseDays}
+          />
+          <Segment
+            label={t("measure")}
+            options={[
+              ["cost", t("measureCost")],
+              ["tokens", t("measureTokens")],
+            ]}
+            value={measure}
+            onChange={setMeasure}
+          />
+          {report && all.length > 0 && (
+            <span className="up-range">
+              {t("window", {
+                first: formatDay(all[0]),
+                last: formatDay(all[all.length - 1]),
+              })}
+            </span>
+          )}
+        </div>
+      )}
       <Tabs
         label={t("tabs")}
         idBase={tabsId}
@@ -373,12 +378,14 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
         aria-labelledby={tabId(tabsId, tab)}
         tabIndex={0}
       >
-        {failed && (
+        {tab !== "limits" && failed && (
           <p className="page-error" role="alert">
             {t(failed, { ns: "errors" })}
           </p>
         )}
-        {!report ? (
+        {tab === "limits" ? (
+          <LimitsTab />
+        ) : !report ? (
           !failed && <p className="page-note">{t("loading")}</p>
         ) : empty ? (
           <p className="page-note">{t("empty")}</p>
