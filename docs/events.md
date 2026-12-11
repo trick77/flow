@@ -320,8 +320,10 @@ re-review keeps the earlier stamp); fixes = implementer runs after that review (
 build); merge = a `gh pr merge` (not `--auto`) or a push to the default branch that ended ok; a refusal shows what it
 found missing, and the card lists only that; gate =
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
-an executable `pre-push` hook (`off` without one: only the review counts). A new plan approval after units opens a
-new round: later steps go back to pending.
+an executable `pre-push` hook (`off` without one: only the review counts); shown `running` while a `git push` call
+runs (the hook runs inside it), its time the end of the push that passed it; git is read again after every shell
+command naming git. A new plan proposed after an approval opens a new round: later steps go back to pending, a plan
+check or mock since that approval stays (it was made for the new plan).
 
 ## Mock elements
 
