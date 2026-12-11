@@ -1046,6 +1046,7 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 			continue // kept without asking flowd; idleStopOne asks again under the lock
 		}
 		var stopped bool
+		failure := "stopping an idle session host"
 		switch {
 		case s.IdleStopAfter > 0 && idle >= s.IdleStopAfter:
 			stopped, err = s.idleStopOne(ctx, api, se.ID)
@@ -1054,12 +1055,13 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 			if rel == "" || s.checkedAgainst(se.ID, rel) {
 				continue
 			}
+			failure = "stopping an outdated session host"
 			stopped, err = s.upgradeStopOne(ctx, api, se.ID, rel)
 		default:
 			continue
 		}
 		if err != nil {
-			s.Log.Warn("stopping an idle session host", "session", se.ID, "err", err)
+			s.Log.Warn(failure, "session", se.ID, "err", err)
 			continue
 		}
 		if stopped {
@@ -1075,7 +1077,8 @@ const upgradeStopAfter = 10 * time.Minute
 
 // upgradeStopOne stops one quiet host that runs an older release than flowd's (rel), under the session's lock, asking
 // the row and the clock again. Stricter than the idle stop: no open turn at all, so a pending approval, question or
-// plan is never expired for an upgrade. Scheduled work and background tasks keep the host as there. Only the host
+// plan is never expired for an upgrade. Scheduled work and background tasks keep the host as there, and so do the
+// owner's open bash-mode runs (flowd's UserRuns), which the idle stop does not look at. Only the host
 // stops; the session's terminals run on, on their own units. A host found current or not running is remembered
 // against rel (releaseChecked) and not asked again until it starts or stops.
 func (s *Service) upgradeStopOne(ctx context.Context, api flowdproto.API, id, rel string) (bool, error) {
@@ -1095,8 +1098,11 @@ func (s *Service) upgradeStopOne(ctx context.Context, api flowdproto.API, id, re
 		return false, nil
 	}
 	idle := s.now().Sub(s.idleClock(id))
-	if idle < upgradeStopAfter || se.BackgroundTasks > 0 && idle < backgroundKeep || s.scheduleKeeps(id) {
+	if idle < upgradeStopAfter || se.BackgroundTasks > 0 && idle < backgroundKeep {
 		return false, nil
+	}
+	if _, known := s.schedule(id); !known || s.scheduleKeeps(id) {
+		return false, nil // unknown: dropped meanwhile (the follower ended)
 	}
 	st, err := api.Session(ctx, id)
 	if errors.Is(err, flowdproto.ErrNotFound) {
@@ -1118,6 +1124,11 @@ func (s *Service) upgradeStopOne(ctx context.Context, api flowdproto.API, id, re
 	}
 	if st.Release == "" {
 		return false, nil // flowd could not tell this time (a slow hello, systemctl failed): asked again next pass
+	}
+	// The owner's bash-mode runs (a command still running, a dev server started with &) die with the host as
+	// background tasks do, and keep it as long. Not remembered: asked again next pass.
+	if st.UserRuns > 0 && idle < backgroundKeep {
+		return false, nil
 	}
 	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
 		return false, err
