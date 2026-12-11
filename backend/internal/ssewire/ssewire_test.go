@@ -54,6 +54,20 @@ func TestParse_stopsWhenAsked(t *testing.T) {
 	}
 }
 
+// A compressing proxy passes headers on only with body bytes: Open sends a comment with them, before any event.
+func TestOpen_sendsBodyAtOnce(t *testing.T) {
+	rec := httptest.NewRecorder()
+	if _, err := Open(rec); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.Flushed || rec.Body.String() != ": open\n\n" {
+		t.Errorf("flushed %v, body %q", rec.Flushed, rec.Body.String())
+	}
+	if _, err := Open(failing{httptest.NewRecorder()}); err == nil {
+		t.Error("Open on a failing writer succeeded")
+	}
+}
+
 type failing struct{ http.ResponseWriter }
 
 func (failing) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
