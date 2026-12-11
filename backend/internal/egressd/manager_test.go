@@ -245,25 +245,22 @@ func TestManager_olderPushChangesNothing(t *testing.T) {
 	}
 }
 
-// Stopping the DNS servers right after starting them frees their sockets: the next engage binds the same port.
+// Stopping the DNS servers right after starting them closes their sockets: the next engage can bind port 53 again.
+// Checked on the sockets themselves, not by rebinding a port: a freed ephemeral port is fair game for any process.
 func TestManager_listenersStopRightAfterStart(t *testing.T) {
-	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hp := pc.LocalAddr().String()
-	_ = pc.Close()
+	var pc net.PacketConn
+	var l net.Listener
 	m := NewManager(Options{Log: slog.New(slog.DiscardHandler),
 		ListenDNS: func(string) (net.PacketConn, net.Listener, error) {
-			pc, err := net.ListenPacket("udp4", hp)
-			if err != nil {
+			var err error
+			if pc, err = net.ListenPacket("udp4", "127.0.0.1:0"); err != nil {
 				return nil, nil, err
 			}
-			l, err := net.Listen("tcp4", hp)
-			if err != nil {
+			if l, err = net.Listen("tcp4", "127.0.0.1:0"); err != nil {
 				_ = pc.Close()
+				return nil, nil, err
 			}
-			return pc, l, err
+			return pc, l, nil
 		},
 		ListenIntercept: func() (net.Listener, error) { return net.Listen("tcp4", "127.0.0.1:0") }})
 	m.ctx = t.Context()
@@ -273,6 +270,12 @@ func TestManager_listenersStopRightAfterStart(t *testing.T) {
 			t.Fatalf("start %d: %v", i, err)
 		}
 		m.stopListeners()
+		if err := pc.SetReadDeadline(time.Time{}); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("round %d: udp socket open after stop: %v", i, err)
+		}
+		if err := l.(*net.TCPListener).SetDeadline(time.Time{}); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("round %d: tcp listener open after stop: %v", i, err)
+		}
 	}
 }
 
