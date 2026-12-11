@@ -15,6 +15,9 @@ import (
 // TaskTitle is the metering task name of a session title.
 const TaskTitle = "title"
 
+// TaskScheduleName is the metering task name of a schedule's name.
+const TaskScheduleName = "schedule_name"
+
 const (
 	// titleInputRunes is how much of the first message the model gets: enough to name the request, and nothing
 	// else of the session leaves the server.
@@ -32,8 +35,19 @@ const titlePrompt = "Name a coding session after the request that follows. Reply
 // derived title). Every call is metered but one whose ctx ended (shutdown, record); failures are logged at debug
 // level (llmwire logs its own warning per failed call).
 func (s *Service) Title(ctx context.Context, sessionID, projectID, text string) (string, bool) {
+	return s.title(ctx, TaskTitle, sessionID, projectID, text, "session", sessionID)
+}
+
+// ScheduleName asks the model for a schedule's name from its prompt, which is the first message of the sessions the
+// schedule starts: Title's request and answer, metered as its own task with neither session nor project.
+func (s *Service) ScheduleName(ctx context.Context, scheduleID, text string) (string, bool) {
+	return s.title(ctx, TaskScheduleName, "", "", text, "schedule", scheduleID)
+}
+
+// title is the call behind Title and ScheduleName; what and id name the thing titled in the log.
+func (s *Service) title(ctx context.Context, task, sessionID, projectID, text, what, id string) (string, bool) {
 	n := titleAnswerTokens
-	answer, row, err := s.call(ctx, TaskTitle, sessionID, projectID, llmwire.ChatRequest{
+	answer, row, err := s.call(ctx, task, sessionID, projectID, llmwire.ChatRequest{
 		Messages:        []llmwire.Message{llmwire.System(titlePrompt), llmwire.User(firstRunes(strings.TrimSpace(text), titleInputRunes))},
 		Reasoning:       llmwire.ReasoningMinimal(),
 		MaxAnswerTokens: &n,
@@ -50,7 +64,7 @@ func (s *Service) Title(ctx context.Context, sessionID, projectID, text string) 
 	}
 	s.record(ctx, row)
 	if !ok {
-		s.logger().Debug("helper title not used", "session", sessionID, "class", row.ErrorClass)
+		s.logger().Debug("helper title not used", what, id, "class", row.ErrorClass)
 	}
 	return title, ok
 }

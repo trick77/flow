@@ -258,7 +258,7 @@ func logHelperOff(log *slog.Logger) {
 }
 
 // attachHelper builds the helper service for h and hands it the session titles and recaps, and to sched (when not
-// nil) the reading of interval text; without a model it does nothing.
+// nil) the reading of interval text and the naming of a schedule from its prompt; without a model it does nothing.
 // llmwire reads its variables through lookup: nil is the process environment, tests pass a map. The "on" line comes
 // once the helper is attached, so it never shows for one that failed to build or is not used.
 func attachHelper(svc *sessions.Service, sched *schedules.Service, h config.Helper, lookup func(string) (string, bool),
@@ -274,6 +274,7 @@ func attachHelper(svc *sessions.Service, sched *schedules.Service, h config.Help
 	svc.Recaps = titles
 	if sched != nil {
 		sched.Gate = titles.ParseSchedule
+		sched.Namer = titles.ScheduleName
 	}
 	logHelperOn(log, titles)
 	return nil
@@ -281,14 +282,14 @@ func attachHelper(svc *sessions.Service, sched *schedules.Service, h config.Help
 
 // scheduleService is the schedules area's service on svc's sessions: the worker that starts them and the owner's
 // operations, with its API, which turns the service's changes into app events through publish. Its interval gate
-// comes with the helper model (attachHelper).
+// and its namer come with the helper model (attachHelper); base ends the namer's calls at shutdown.
 //
 // The service comes back with every hook set: the sessions call into it (a session's end, an agent's report) as soon
 // as their own hooks name it, long before its worker starts, and a hook set after that would be written under a
 // running reader and miss what those calls changed.
-func scheduleService(cfg config.Config, db *sql.DB, svc *sessions.Service, ps projects.Store, notes *notify.Service,
-	publish func(apitypes.AppEvent)) (*schedules.Service, *schedules.API) {
-	sched := &schedules.Service{Store: schedules.SQL{DB: db}, Sessions: svc, Projects: ps,
+func scheduleService(base context.Context, cfg config.Config, db *sql.DB, svc *sessions.Service, ps projects.Store,
+	notes *notify.Service, publish func(apitypes.AppEvent)) (*schedules.Service, *schedules.API) {
+	sched := &schedules.Service{Base: base, Store: schedules.SQL{DB: db}, Sessions: svc, Projects: ps,
 		Zone: profileZone{store: profile.SQL{DB: db}}.TimeZone, Cost: usage.SQL{DB: db}.SessionCost,
 		Notify: notes.Notify, Log: areaLog("schedules"), Parallel: cfg.ScheduleParallel, RunMax: cfg.ScheduleRunMax}
 	api := &schedules.API{Service: sched, Publish: publish}
@@ -410,7 +411,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	notes := notifyService(cfg, db, areaLog("notifications"))
 	publish := func(e apitypes.AppEvent) { hub.Publish(e) }
-	sched, schedulesAPI := scheduleService(cfg, db, svc, projectStore, notes, publish)
+	sched, schedulesAPI := scheduleService(ctx, cfg, db, svc, projectStore, notes, publish)
 	// A schedule's session that ends is told by its schedule, with what the agent reported, not as a turn that is done.
 	attachNotes(ctx, notes, svc, manager, gh, projectStore, sched.SessionEnded)
 	svc.ReportRun = reportRun(sched)

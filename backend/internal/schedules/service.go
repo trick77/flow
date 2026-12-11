@@ -82,6 +82,11 @@ type Service struct {
 	// Gate reads interval text (helper.Service.ParseSchedule); nil: no helper model, text is refused with ErrNoGate
 	// and only a template and cron handed back from an earlier preview can be saved.
 	Gate Gate
+	// Namer writes a schedule's name from its prompt (helper.Service.ScheduleName), ok false for none; nil: no helper
+	// model, a name the owner did not type stays the prompt's first line.
+	Namer func(ctx context.Context, scheduleID, prompt string) (name string, ok bool)
+	// Base ends at shutdown, before the database closes: the Namer's calls run on it. nil: context.Background.
+	Base context.Context
 	// Cost is what a session cost so far (usage.SQL.SessionCost), nil when not known; nil: no cost is stored.
 	Cost func(ctx context.Context, sessionID string) (*float64, error)
 	// Notify sends the note of a finished target (notify.Service.Notify). Must not block. nil: nobody.
@@ -104,14 +109,16 @@ type Service struct {
 	// counts as failed (BACKEND_SCHEDULE_RUN_MAX; 0: DefaultRunMax).
 	RunMax time.Duration
 
-	// working holds RunSchedules started by GoSchedules (WaitSchedules waits for it).
+	// working holds RunSchedules started by GoSchedules and the Namer's calls (WaitSchedules waits for them).
 	working sync.WaitGroup
+	// closing: WaitSchedules began, no Namer call is started any more. Under mu.
+	closing bool
 	// kick wakes RunSchedules before its tick (a run the owner asked for); made on first use, under mu.
 	kick chan struct{}
 	// prunedAt is the last prune (zero: none yet), owned by the pass.
 	prunedAt time.Time
 
-	// mu guards Rand and kick.
+	// mu guards Rand, kick and closing.
 	mu sync.Mutex
 	// passing lets one pass run at a time; ending one run's end at a time (the failures count is read, then written).
 	passing, ending sync.Mutex
@@ -145,7 +152,7 @@ type View struct {
 	Unacknowledged int
 }
 
-// Input is a new schedule. Name "" takes the prompt's first line; Mode "" is auto. Template and Cron are both empty
+// Input is a new schedule. Name "" takes the prompt's first line, then the Namer's name; Mode "" is auto. Template and Cron are both empty
 // (Interval is read, Gate) or both those of a preview of Interval (checked, CheckDrawn).
 type Input struct {
 	Name, Prompt                              string
@@ -156,7 +163,7 @@ type Input struct {
 
 // Patch changes the fields that are set; ProjectIDs nil keeps the projects. Interval, Template and Cron go together
 // as in Input: Interval alone is read anew, all three are a preview's. Enabled is the owner's switch, written only
-// when set.
+// when set. Name "" hands the name back to Flow (Update).
 type Patch struct {
 	Name, Prompt                              *string
 	ProjectIDs                                []string
@@ -295,8 +302,51 @@ func derivedName(prompt string) string {
 	return ""
 }
 
+// nameTimeout bounds a Namer call with what it stores after it: the helper bounds its own call well below it.
+const nameTimeout = time.Minute
+
+// askName asks the Namer for a better name than the prompt's first line, in the background: no save waits for it or
+// fails with it. The answer is cleaned and cut as a derived name is, and lands only while the row still waits for it
+// (Store.HelperName): an owner's name or an edited prompt meanwhile wins. No Namer, no answer or an unusable one:
+// the derived name stays. The call ends with Base and stores nothing after it.
+func (s *Service) askName(id, prompt string) {
+	if s.Namer == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return
+	}
+	base := s.Base
+	if base == nil {
+		base = context.Background()
+	}
+	s.working.Go(func() {
+		ctx, cancel := context.WithTimeout(base, nameTimeout)
+		defer cancel()
+		name, ok := s.Namer(ctx, id, prompt)
+		if ctx.Err() != nil || !ok {
+			return
+		}
+		if name = derivedName(name); name == "" {
+			return
+		}
+		applied, err := s.Store.HelperName(ctx, id, name, prompt, s.now())
+		if err != nil {
+			if ctx.Err() == nil {
+				s.log().Warn("schedules: storing the helper's name", "schedule", id, "err", err)
+			}
+			return
+		}
+		if applied {
+			s.publish(id)
+		}
+	})
+}
+
 // check validates what the owner set on a schedule, the interval aside, and writes back what is stored in its
-// place: the name trimmed or derived, the mode's default, the effort its sessions run at, no Claude credential mode
+// place: the name trimmed, or derived for an empty one (NameSource then SourcePrompt), the mode's default, the effort its sessions run at, no Claude credential mode
 // for another provider. The error names the field (apitypes.Invalid).
 func (s *Service) check(ctx context.Context, sch *Schedule) error {
 	sch.Prompt = strings.TrimSpace(sch.Prompt)
@@ -305,7 +355,7 @@ func (s *Service) check(ctx context.Context, sch *Schedule) error {
 		return apitypes.Invalid("prompt")
 	}
 	if sch.Name = strings.TrimSpace(sch.Name); sch.Name == "" {
-		sch.Name = derivedName(sch.Prompt)
+		sch.Name, sch.NameSource = derivedName(sch.Prompt), SourcePrompt
 	}
 	// A session's title: one line of clean text.
 	if sch.Name == "" || len([]rune(sch.Name)) > MaxNameLength || !apitypes.Clean(sch.Name) {
@@ -357,7 +407,7 @@ func (s *Service) Create(ctx context.Context, in Input) (View, error) {
 	if in.ProjectIDs == nil {
 		in.ProjectIDs = []string{}
 	}
-	sch := Schedule{ID: store.NewID(), Name: in.Name, Prompt: in.Prompt, ProjectIDs: in.ProjectIDs,
+	sch := Schedule{ID: store.NewID(), Name: in.Name, NameSource: SourceOwner, Prompt: in.Prompt, ProjectIDs: in.ProjectIDs,
 		Provider: in.Provider, Model: in.Model, Effort: in.Effort, ClaudeAuth: in.ClaudeAuth, Mode: in.Mode,
 		Enabled: true}
 	if err := s.check(ctx, &sch); err != nil {
@@ -375,7 +425,22 @@ func (s *Service) Create(ctx context.Context, in Input) (View, error) {
 		return View{}, err
 	}
 	s.publish(sch.ID)
+	if sch.NameSource == SourcePrompt {
+		s.askName(sch.ID, sch.Prompt)
+	}
 	return s.Get(ctx, sch.ID)
+}
+
+// nameSource is who wrote the name of a stored schedule. One from before the source was recorded tells by its name:
+// the prompt's first line was derived, anything else the owner typed.
+func nameSource(sch Schedule) string {
+	switch {
+	case sch.NameSource != "":
+		return sch.NameSource
+	case sch.Name == derivedName(sch.Prompt):
+		return SourcePrompt
+	}
+	return SourceOwner
 }
 
 func set(dst *string, v *string) {
@@ -388,12 +453,32 @@ func set(dst *string, v *string) {
 // Enabled is written only when set, and as its own statement: an edit made from a copy older than a disable by the
 // worker leaves the schedule disabled. Switching it on clears the reason and the failures of that disable and takes
 // the next slot. Its errors: ErrNotFound, and Create's.
+//
+// The name: one given is the owner's, an empty one hands it back to Flow. A name that is not the owner's is written
+// again with every update, the prompt's first line at once and the Namer's after it, except the helper's own while
+// the prompt stands: a pause asks for nothing and renames nothing.
 func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) {
 	sch, err := s.Store.Get(ctx, id)
 	if err != nil {
 		return View{}, err
 	}
-	set(&sch.Name, p.Name)
+	source := nameSource(sch)
+	if p.Name != nil {
+		source = SourcePrompt
+		if strings.TrimSpace(*p.Name) != "" {
+			source = SourceOwner
+		} else if sch.NameSource == SourceHelper {
+			source = SourceHelper // already Flow's
+		}
+	}
+	switch {
+	case source == SourceOwner:
+		set(&sch.Name, p.Name)
+	case source == SourceHelper && (p.Prompt == nil || strings.TrimSpace(*p.Prompt) == sch.Prompt):
+	default:
+		sch.Name = "" // check derives it
+	}
+	sch.NameSource = source
 	set(&sch.Prompt, p.Prompt)
 	set(&sch.Provider, p.Provider)
 	set(&sch.Model, p.Model)
@@ -438,6 +523,9 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 		}
 	}
 	s.publish(id)
+	if sch.NameSource == SourcePrompt {
+		s.askName(id, sch.Prompt)
+	}
 	return s.Get(ctx, id)
 }
 

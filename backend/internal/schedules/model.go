@@ -6,9 +6,11 @@ import "time"
 //
 // Table: schedules
 type Schedule struct {
-	ID     string
-	Name   string
-	Prompt string
+	ID   string
+	Name string
+	// NameSource is who wrote Name: one of the Source* constants, "" for a schedule from before it was recorded.
+	NameSource string
+	Prompt     string
 	// ProjectIDs are the projects it runs in, in the owner's order (schedule_projects).
 	ProjectIDs []string
 	// Provider, Model, Effort, ClaudeAuth and Mode are those of the sessions it starts.

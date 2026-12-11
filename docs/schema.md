@@ -815,6 +815,7 @@ Go types:
 | `failures` | INTEGER | no | `0` |  |
 | `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+| `name_source` | TEXT | no | `''` |  |
 
 Indexes:
 
@@ -824,6 +825,7 @@ Checks:
 
 - `CHECK (enabled IN (0, 1))`
 - `CHECK (disabled_reason IN ('', 'failures', 'no_projects'))`
+- `CHECK (name_source IN ('', 'owner', 'prompt', 'helper'))`
 
 ## session_pending_settings
 
@@ -1437,6 +1439,7 @@ erDiagram
         INTEGER failures
         TEXT created_at
         TEXT updated_at
+        TEXT name_source
     }
     session_pending_settings {
         INTEGER seq PK

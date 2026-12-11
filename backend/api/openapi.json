@@ -1468,6 +1468,10 @@
       },
       "SeenMark": { "type": "object", "required": ["seq"], "properties": { "seq": { "type": "integer", "format": "int64" } } },
       "SessionRepoAdd": { "type": "object", "required": ["repoId"], "properties": { "repoId": { "type": "string" } } },
+      "ScheduleNameSource": {
+        "type": "string", "enum": ["owner", "prompt", "helper"],
+        "description": "Who wrote a schedule's name. owner: the owner typed it. prompt: the prompt's first line. helper: the helper model, from the prompt."
+      },
       "ScheduleDisabledReason": {
         "type": "string", "enum": ["failures", "no_projects"],
         "description": "Why Flow switched a schedule off. failures: three runs in a row failed in every project. no_projects: its last project was deleted."
@@ -1515,6 +1519,7 @@
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string", "description": "Also the title of the sessions it starts." },
+          "nameSource": { "$ref": "#/components/schemas/ScheduleNameSource", "description": "Absent: a schedule from before the source was recorded. prompt: the helper model's name may still follow (schedule.updated)." },
           "prompt": { "type": "string", "description": "The first message of each session; Flow appends the instruction to report the run." },
           "projectIds": { "type": "array", "items": { "type": "string" }, "description": "The projects it runs in, in the owner's order. A deleted project leaves the list." },
           "provider": { "$ref": "#/components/schemas/Provider" },
@@ -1541,7 +1546,7 @@
       "ScheduleCreate": {
         "type": "object", "required": ["prompt", "projectIds", "provider", "model", "interval"],
         "properties": {
-          "name": { "type": "string", "description": "Absent or empty: the prompt's first line." },
+          "name": { "type": "string", "description": "Absent or empty: the prompt's first line, then the name the helper model writes from the prompt (when one is configured)." },
           "prompt": { "type": "string" },
           "projectIds": { "type": "array", "items": { "type": "string" } },
           "provider": { "$ref": "#/components/schemas/Provider" },
@@ -1557,7 +1562,7 @@
       "ScheduleUpdate": {
         "type": "object",
         "properties": {
-          "name": { "type": "string", "description": "Empty: the prompt's first line." },
+          "name": { "type": "string", "description": "Empty: Flow names it again, as a create without a name does. Absent: an owner's name stays; any other is written again from the prompt, the helper model's only when the prompt changes." },
           "prompt": { "type": "string" },
           "projectIds": { "type": "array", "items": { "type": "string" } },
           "provider": { "$ref": "#/components/schemas/Provider" },

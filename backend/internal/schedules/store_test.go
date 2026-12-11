@@ -418,6 +418,54 @@ func TestFlowsOwnChangesMoveUpdatedAt(t *testing.T) {
 	moved("a disable behind an edit", "ahead", edit.UpdatedAt.Add(2*time.Millisecond))
 }
 
+// The helper's name lands only on a row that still waits for it: its name the prompt's first line, its prompt the
+// one the name was written for. It moves updated_at on as Flow's other changes do.
+func TestHelperName(t *testing.T) {
+	s := newStore(t)
+	at := t0.Add(time.Minute)
+	for id, source := range map[string]string{"waiting": SourcePrompt, "edited": SourcePrompt, "owner": SourceOwner,
+		"helper": SourceHelper, "old": ""} {
+		sch := addSchedule(t, s, id, "p1")
+		sch.NameSource = source
+		if err := s.SaveEdit(t.Context(), sch, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		id, prompt string
+		want       bool
+	}{
+		{"waiting", "check the deps", true},
+		{"waiting", "check the deps", false}, // named already: a second answer for the same prompt renames nothing
+		{"edited", "another prompt", false},
+		{"owner", "check the deps", false},
+		{"helper", "check the deps", false},
+		{"old", "check the deps", false},
+		{"nope", "check the deps", false},
+	} {
+		before := Schedule{}
+		if tc.id != "nope" {
+			before = get(t, s, tc.id)
+		}
+		ok, err := s.HelperName(t.Context(), tc.id, "Bump deps", tc.prompt, at)
+		if err != nil || ok != tc.want {
+			t.Errorf("%s for %q: %v, %v, want %v", tc.id, tc.prompt, ok, err, tc.want)
+		}
+		if tc.id == "nope" {
+			continue
+		}
+		got := get(t, s, tc.id)
+		if tc.want {
+			if got.Name != "Bump deps" || got.NameSource != SourceHelper || !got.UpdatedAt.After(before.UpdatedAt) ||
+				got.Prompt != before.Prompt || !got.Enabled || got.NextRunAt == nil || !got.NextRunAt.Equal(t0) {
+				t.Errorf("%s: %+v", tc.id, got)
+			}
+		} else if got.Name != before.Name || got.NameSource != before.NameSource || !got.UpdatedAt.Equal(before.UpdatedAt) {
+			t.Errorf("%s: a refused rename changed %+v", tc.id, got)
+		}
+	}
+}
+
 // An edit that read the schedule before the worker claimed its slot writes the edit and not the slot it read: the
 // claimed slot would come due again.
 func TestSaveEdit_keepsAClaimedSlot(t *testing.T) {

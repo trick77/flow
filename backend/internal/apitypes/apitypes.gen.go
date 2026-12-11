@@ -1122,6 +1122,20 @@ type SessionRepoAdd struct {
 	RepoID string `json:"repoId"`
 }
 
+// ScheduleNameSource: Who wrote a schedule's name. owner: the owner typed it. prompt: the prompt's first line.
+// helper: the helper model, from the prompt.
+type ScheduleNameSource string
+
+// ScheduleNameSource values.
+const (
+	ScheduleNameSourceOwner  ScheduleNameSource = "owner"
+	ScheduleNameSourcePrompt ScheduleNameSource = "prompt"
+	ScheduleNameSourceHelper ScheduleNameSource = "helper"
+)
+
+// ScheduleNameSourceValues lists every ScheduleNameSource.
+var ScheduleNameSourceValues = []ScheduleNameSource{ScheduleNameSourceOwner, ScheduleNameSourcePrompt, ScheduleNameSourceHelper}
+
 // ScheduleDisabledReason: Why Flow switched a schedule off. failures: three runs in a row failed in every
 // project. no_projects: its last project was deleted.
 type ScheduleDisabledReason string
@@ -1207,6 +1221,9 @@ type Schedule struct {
 	ID string `json:"id"`
 	// Also the title of the sessions it starts.
 	Name string `json:"name"`
+	// Absent: a schedule from before the source was recorded. prompt: the helper model's name may still follow
+	// (schedule.updated).
+	NameSource ScheduleNameSource `json:"nameSource,omitempty"`
 	// The first message of each session; Flow appends the instruction to report the run.
 	Prompt string `json:"prompt"`
 	// The projects it runs in, in the owner's order. A deleted project leaves the list.
@@ -1251,7 +1268,8 @@ type ScheduleList struct {
 
 // ScheduleCreate is part of the contract.
 type ScheduleCreate struct {
-	// Absent or empty: the prompt's first line.
+	// Absent or empty: the prompt's first line, then the name the helper model writes from the prompt (when one is
+	// configured).
 	Name       string   `json:"name,omitempty"`
 	Prompt     string   `json:"prompt"`
 	ProjectIds []string `json:"projectIds"`
@@ -1272,7 +1290,8 @@ type ScheduleCreate struct {
 
 // ScheduleUpdate is part of the contract.
 type ScheduleUpdate struct {
-	// Empty: the prompt's first line.
+	// Empty: Flow names it again, as a create without a name does. Absent: an owner's name stays; any other is
+	// written again from the prompt, the helper model's only when the prompt changes.
 	Name       string         `json:"name,omitempty"`
 	Prompt     string         `json:"prompt,omitempty"`
 	ProjectIds []string       `json:"projectIds,omitempty"`
