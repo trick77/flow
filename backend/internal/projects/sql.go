@@ -28,15 +28,15 @@ func notFound(err error, what string) error {
 func scanProject(sc interface{ Scan(...any) error }) (Project, error) {
 	var p Project
 	var created, updated string
-	err := sc.Scan(&p.ID, &p.Name, &p.Dir, &p.DefaultModel, &p.Color, &p.Kind, &created, &updated)
+	err := sc.Scan(&p.ID, &p.Name, &p.Dir, &p.DefaultModel, &p.Color, &p.Kind, &p.MergeGuard, &created, &updated)
 	p.CreatedAt, p.UpdatedAt = store.Parse(created), store.Parse(updated)
 	return p, err
 }
 
 // List implements Store, oldest first.
 func (s SQL) List(ctx context.Context) ([]Project, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, dir, default_model, color, kind, created_at, updated_at
-		FROM projects ORDER BY created_at, id`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, dir, default_model, color, kind, merge_guard, created_at,
+		updated_at FROM projects ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -54,8 +54,8 @@ func (s SQL) List(ctx context.Context) ([]Project, error) {
 
 // Get implements Store.
 func (s SQL) Get(ctx context.Context, id string) (Project, error) {
-	p, err := scanProject(s.DB.QueryRowContext(ctx, `SELECT id, name, dir, default_model, color, kind, created_at,
-		updated_at FROM projects WHERE id = ?`, id))
+	p, err := scanProject(s.DB.QueryRowContext(ctx, `SELECT id, name, dir, default_model, color, kind, merge_guard,
+		created_at, updated_at FROM projects WHERE id = ?`, id))
 	return p, notFound(err, "project "+id)
 }
 
@@ -122,6 +122,9 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 		if f.v != nil {
 			sets, args = append(sets, f.col+" = ?"), append(args, *f.v)
 		}
+	}
+	if p.MergeGuard != nil {
+		sets, args = append(sets, "merge_guard = ?"), append(args, *p.MergeGuard)
 	}
 	if len(sets) == 0 {
 		return nil

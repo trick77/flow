@@ -500,6 +500,11 @@ export interface Project {
   color?: ProjectColor;
   /** Absent reads as standard; the server always sends it. */
   kind?: ProjectKind;
+  /**
+   * Orchestrator sessions of this project may merge only with the code review and the gate stamped for
+   * HEAD. On by default.
+   */
+  mergeGuard: boolean;
 }
 
 /**
@@ -556,6 +561,8 @@ export interface ProjectUpdate {
    */
   defaultModel?: string;
   color?: ProjectColor;
+  /** Takes effect at the next merge check of the project's running sessions. */
+  mergeGuard?: boolean;
 }
 
 export interface ProjectRepoAdd {
@@ -764,6 +771,41 @@ export interface SessionSummary {
   recap?: string;
   /** When recap was last written. */
   recapAt?: string;
+  /**
+   * An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent:
+   * no course logged.
+   */
+  course?: Course;
+}
+
+export type CourseStepId = "plan" | "mock" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge";
+export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["plan", "mock", "plan_check", "units", "code_review", "fixes", "gate", "merge"];
+
+export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off";
+export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off"];
+
+/** One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep). */
+export interface CourseStep {
+  id: CourseStepId;
+  state: CourseState;
+  round: number;
+  at?: string;
+  commit?: string;
+  count?: number;
+  level?: string;
+  pr?: number;
+}
+
+export interface Course {
+  steps: CourseStep[];
+  /** The merge guard is on for the session's project. */
+  guard: boolean;
+  head?: string;
+}
+
+export interface CourseOverride {
+  /** The commit the merge guard lets through; 7 to 64 hex characters. */
+  head: string;
 }
 
 export interface SessionList {

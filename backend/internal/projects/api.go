@@ -241,7 +241,7 @@ func (a *API) project(ctx context.Context, p Project) (apitypes.Project, error) 
 	}
 	out := apitypes.Project{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt, Repos: []apitypes.ProjectRepo{},
 		Setup: projectSetup(repos), DefaultModel: p.DefaultModel,
-		Color: apitypes.ProjectColor(p.Color), Kind: apitypes.ProjectKind(p.Kind)}
+		Color: apitypes.ProjectColor(p.Color), Kind: apitypes.ProjectKind(p.Kind), MergeGuard: p.MergeGuard}
 	for _, r := range repos {
 		out.Repos = append(out.Repos, apitypes.ProjectRepo{ID: r.ID, FullName: r.FullName, DefaultBranch: r.DefaultBranch,
 			ArchivedSessions: archived[r.ID]})
@@ -477,18 +477,19 @@ func (a *API) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		Name         *string `json:"name"`
 		DefaultModel *string `json:"defaultModel"`
 		Color        *string `json:"color"`
+		MergeGuard   *bool   `json:"mergeGuard"`
 	}
 	if err := httpapi.Decode(r, &in); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
 	id := r.PathValue("projectId")
-	changed := in.Name != nil || in.DefaultModel != nil || in.Color != nil
+	changed := in.Name != nil || in.DefaultModel != nil || in.Color != nil || in.MergeGuard != nil
 	defer a.lock(id)()
 	ctx := r.Context()
 	p, err := a.Store.Get(ctx, id)
 	if err == nil && changed {
-		patch := Patch{DefaultModel: in.DefaultModel, Color: in.Color}
+		patch := Patch{DefaultModel: in.DefaultModel, Color: in.Color, MergeGuard: in.MergeGuard}
 		if in.Name != nil {
 			name, ok := validName(*in.Name)
 			if !ok {

@@ -1184,7 +1184,8 @@ func (m *Manager) projectRefs(ctx context.Context) ([]flowdproto.ProjectRef, err
 		if err != nil {
 			return nil, fmt.Errorf("repos of project %s: %w", p.ID, err)
 		}
-		ref := flowdproto.ProjectRef{ID: p.ID, Name: p.Name, Repos: make([]flowdproto.RepoRef, 0, len(repos))}
+		ref := flowdproto.ProjectRef{ID: p.ID, Name: p.Name, Repos: make([]flowdproto.RepoRef, 0, len(repos)),
+			MergeGuardOff: !p.MergeGuard}
 		for _, r := range repos {
 			ref.Repos = append(ref.Repos, flowdproto.RepoRef{FullName: r.FullName, DefaultBranch: r.DefaultBranch})
 		}

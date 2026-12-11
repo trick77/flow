@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -795,6 +796,33 @@ func TestAPI_UpdateProject_color(t *testing.T) {
 	}
 	if got, _ := s.Get(ctx, "p1"); got.Color != "auto" || got.Name != "demo" {
 		t.Errorf("after refusals: %+v", got)
+	}
+}
+
+// The merge guard: on for a new project, off and on again by the owner, each change published.
+func TestAPI_UpdateProject_mergeGuard(t *testing.T) {
+	s := open(t)
+	ctx := t.Context()
+	if err := s.Create(ctx, Project{ID: "p1", Name: "demo"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var events []apitypes.AppEvent
+	a := &API{Store: s, Sandboxes: &fakeSandboxes{}, Publish: func(e apitypes.AppEvent) { events = append(events, e) }}
+	w := call(t, a.GetProject, "GET", "/", "", map[string]string{"projectId": "p1"})
+	if got, _ := s.Get(ctx, "p1"); !got.MergeGuard || !strings.Contains(w.Body.String(), `"mergeGuard":true`) {
+		t.Fatalf("new project: %s, stored %v", w.Body, got.MergeGuard)
+	}
+	for _, on := range []bool{false, true} {
+		events = nil
+		body := `{"mergeGuard":` + strconv.FormatBool(on) + `}`
+		w := call(t, a.UpdateProject, "PATCH", "/", body, map[string]string{"projectId": "p1"})
+		got, _ := s.Get(ctx, "p1")
+		if w.Code != http.StatusOK || got.MergeGuard != on || !strings.Contains(w.Body.String(), `"mergeGuard":`+strconv.FormatBool(on)) {
+			t.Errorf("%s: %d %s, stored %v", body, w.Code, w.Body, got.MergeGuard)
+		}
+		if len(events) != 1 || events[0].Project == nil || events[0].Project.MergeGuard != on {
+			t.Errorf("%s: events %+v", body, events)
+		}
 	}
 }
 

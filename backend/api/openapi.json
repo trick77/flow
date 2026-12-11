@@ -487,6 +487,16 @@
         "responses": { "200": { "$ref": "#/components/responses/PullRequestSet" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/sessions/{sessionId}/course/override": {
+      "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
+      "post": {
+        "tags": ["timeline"], "operationId": "overrideCourse", "x-flow-area": "timeline",
+        "summary": "Let one commit through the merge guard",
+        "description": "The owner's pass for the merge guard: a merge at head runs without the missing stamps, as often as the agent tries, until HEAD moves. Logged as course.overridden. A head that is no commit id is invalid_request; a session without a course is conflict; a stopped sandbox is sandbox_unavailable.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CourseOverride" } } } },
+        "responses": { "204": { "description": "Delivered." }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/terminals": {
       "post": {
         "tags": ["terminals"], "operationId": "createTerminal", "x-flow-area": "terminals",
@@ -1080,7 +1090,7 @@
         }
       },
       "Project": {
-        "type": "object", "required": ["id", "name", "repos", "setup", "createdAt", "defaultModel"],
+        "type": "object", "required": ["id", "name", "repos", "setup", "createdAt", "defaultModel", "mergeGuard"],
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
@@ -1089,7 +1099,8 @@
           "createdAt": { "type": "string", "format": "date-time" },
           "defaultModel": { "type": "string", "description": "This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty for the owner's default." },
           "color": { "$ref": "#/components/schemas/ProjectColor", "description": "Absent reads as auto; the server always sends it." },
-          "kind": { "$ref": "#/components/schemas/ProjectKind", "description": "Absent reads as standard; the server always sends it." }
+          "kind": { "$ref": "#/components/schemas/ProjectKind", "description": "Absent reads as standard; the server always sends it." },
+          "mergeGuard": { "type": "boolean", "description": "Orchestrator sessions of this project may merge only with the code review and the gate stamped for HEAD. On by default." }
         }
       },
       "SetupState": {
@@ -1136,7 +1147,8 @@
         "properties": {
           "name": { "type": "string" },
           "defaultModel": { "type": "string", "description": "A model id of the agent catalog or orchestrated; white space, control characters and more than 200 bytes refused. Empty string clears it." },
-          "color": { "$ref": "#/components/schemas/ProjectColor" }
+          "color": { "$ref": "#/components/schemas/ProjectColor" },
+          "mergeGuard": { "type": "boolean", "description": "Takes effect at the next merge check of the project's running sessions." }
         }
       },
       "ProjectRepoAdd": { "type": "object", "required": ["fullName"], "properties": { "fullName": { "type": "string" } } },
@@ -1259,8 +1271,37 @@
           "scheduled": { "type": "boolean", "description": "The session's host has prompts scheduled to run later: its last schedule.updated had items." },
           "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." },
           "recap": { "type": "string", "description": "What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one." },
-          "recapAt": { "type": "string", "format": "date-time", "description": "When recap was last written." }
+          "recapAt": { "type": "string", "format": "date-time", "description": "When recap was last written." },
+          "course": { "$ref": "#/components/schemas/Course", "description": "An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent: no course logged." }
         }
+      },
+      "CourseStepId": { "type": "string", "enum": ["plan", "mock", "plan_check", "units", "code_review", "fixes", "gate", "merge"] },
+      "CourseState": { "type": "string", "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off"] },
+      "CourseStep": {
+        "type": "object", "required": ["id", "state", "round"],
+        "description": "One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep).",
+        "properties": {
+          "id": { "$ref": "#/components/schemas/CourseStepId" },
+          "state": { "$ref": "#/components/schemas/CourseState" },
+          "round": { "type": "integer" },
+          "at": { "type": "string", "format": "date-time" },
+          "commit": { "type": "string" },
+          "count": { "type": "integer" },
+          "level": { "type": "string" },
+          "pr": { "type": "integer" }
+        }
+      },
+      "Course": {
+        "type": "object", "required": ["steps", "guard"],
+        "properties": {
+          "steps": { "type": "array", "items": { "$ref": "#/components/schemas/CourseStep" } },
+          "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." },
+          "head": { "type": "string" }
+        }
+      },
+      "CourseOverride": {
+        "type": "object", "required": ["head"],
+        "properties": { "head": { "type": "string", "description": "The commit the merge guard lets through; 7 to 64 hex characters." } }
       },
       "SessionList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/SessionSummary" } } } },
       "PullRequestState": { "type": "string", "enum": ["not_opened", "draft", "open", "merged", "closed"] },

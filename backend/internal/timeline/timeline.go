@@ -787,6 +787,42 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 		Decision: event.PlanReplyDecision(in.Decision), Feedback: in.Feedback, Mode: mode})
 }
 
+// commitID is a commit id as git prints it, short or whole.
+var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// OverrideCourse implements httpapi.Timeline: the owner lets one commit through the merge guard (course.override).
+// Only an orchestrator session keeps a course; the host refuses the command for every other (invalid → conflict
+// here). Never starts a stopped sandbox: the guard asks only while the agent runs.
+func (a *API) OverrideCourse(w http.ResponseWriter, r *http.Request) {
+	se, ok := a.Sessions.FromRequest(w, r)
+	if !ok {
+		return
+	}
+	var in apitypes.CourseOverride
+	if err := httpapi.Decode(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	if !commitID.MatchString(in.Head) {
+		httpapi.WriteError(w, apitypes.Invalid("head"))
+		return
+	}
+	if se.Role != string(apitypes.SessionRoleOrchestrator) {
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeConflict, "no course"))
+		return
+	}
+	_, ran, err := a.Sessions.CommandIfRunning(r.Context(), se.ID, "override-"+in.Head, event.CmdCourseOverride,
+		event.CourseOverride{Head: in.Head})
+	if err == nil && !ran {
+		err = apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "sandbox not running")
+	}
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // SendQueuedNow implements httpapi.Timeline: the queued message moves to the head and the running turn is
 // interrupted (or, between turns, it starts at once). Like sending a message, it starts a stopped sandbox. A message
 // no longer queued (sent or removed already) is not_found. The command id is the message's, so a retry or second

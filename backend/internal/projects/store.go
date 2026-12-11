@@ -21,6 +21,8 @@ type Patch struct {
 	Name, DefaultModel, Color *string
 	// Kind is set by the API only, when a rename makes a scratch project standard; it is no request field.
 	Kind *string
+	// MergeGuard turns the project's merge guard on or off.
+	MergeGuard *bool
 }
 
 // Store keeps projects and their repositories.

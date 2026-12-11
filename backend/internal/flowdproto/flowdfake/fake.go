@@ -804,6 +804,8 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 		f.append(h, event.KindWorktreeAdded, cmd, event.WorktreeAdded(*p))
 	case *event.PullRequestsSet:
 		f.append(h, event.KindPullRequestsUpdated, cmd, event.PullRequestsUpdated(*p))
+	case *event.CourseOverride:
+		f.append(h, event.KindCourseOverridden, cmd, event.CourseOverridden(*p))
 	case *event.HostShutdown:
 		if h.turn != "" {
 			f.endTurn(h, event.TurnOutcomeInterrupted, cmd)

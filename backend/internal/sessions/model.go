@@ -56,6 +56,9 @@ type Session struct {
 	LogDropped bool
 	// BackgroundTasks is the last session.background count: the background tasks that run now, 0 when none or unknown.
 	BackgroundTasks int
+	// Course is the data of the last course.updated (an orchestrator's stamps), "" before any: kept for the sidebar
+	// and for after archive, when the log is dropped.
+	Course string
 	// Pinned: the owner put the session at the top of the sidebar.
 	Pinned bool
 	// SettledAt is when the session was set aside (nil: it is not): out of the sidebar's main list, not archived.

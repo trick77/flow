@@ -222,6 +222,7 @@ func newRig(t *testing.T) *rig {
 	mux.HandleFunc("POST /s/{sessionId}/permissions/{requestId}", a.ReplyPermission)
 	mux.HandleFunc("POST /s/{sessionId}/questions/{requestId}", a.ReplyQuestion)
 	mux.HandleFunc("POST /s/{sessionId}/plans/{requestId}", a.ReplyPlan)
+	mux.HandleFunc("POST /s/{sessionId}/course/override", a.OverrideCourse)
 	mux.HandleFunc("POST /s/{sessionId}/secrets/{requestId}", a.ProvideSecret)
 	mux.HandleFunc("POST /s/{sessionId}/queue/{messageId}/send-now", a.SendQueuedNow)
 	mux.HandleFunc("DELETE /s/{sessionId}/queue/{messageId}", a.RemoveQueued)
@@ -478,6 +479,40 @@ func TestInterruptTurn_taskID(t *testing.T) {
 			t.Errorf("interrupt %s: %d %+v, want invalid_request on taskId", body, resp.StatusCode, e)
 		}
 	}
+}
+
+// The owner's pass for one commit reaches the orchestrator's host as course.override; a session without a course and
+// a head that is no commit id are refused before anything is sent.
+func TestOverrideCourse(t *testing.T) {
+	r := newRig(t)
+	r.api.Sessions.Store = orchestratorStore{r.api.Sessions.Store.(sessions.SQL)}
+	for body, code := range map[string]int{`{"head":"5c1e0b"}`: http.StatusBadRequest,
+		`{"head":"5C1E0B2"}`: http.StatusBadRequest, `{"head":"5c1e0b2; rm"}`: http.StatusBadRequest} {
+		if c := r.post(t, "/s/"+r.id+"/course/override", body); c != code {
+			t.Errorf("%s: %d, want %d", body, c, code)
+		}
+	}
+	if c := r.post(t, "/s/"+r.id+"/course/override", `{"head":"5c1e0b2"}`); c != http.StatusNoContent {
+		t.Fatalf("override: %d", c)
+	}
+	var p event.CourseOverride
+	if c := r.fake.last(); c.Kind != event.CmdCourseOverride || json.Unmarshal(c.Data, &p) != nil || p.Head != "5c1e0b2" {
+		t.Errorf("override sent %s %s", c.Kind, c.Data)
+	}
+
+	std := newRig(t)
+	if c := std.post(t, "/s/"+std.id+"/course/override", `{"head":"5c1e0b2"}`); c != http.StatusConflict {
+		t.Errorf("standard session: %d, want conflict", c)
+	}
+}
+
+// orchestratorStore reads every session as an orchestrator's.
+type orchestratorStore struct{ sessions.SQL }
+
+func (s orchestratorStore) Get(ctx context.Context, id string) (sessions.Session, error) {
+	se, err := s.SQL.Get(ctx, id)
+	se.Role = string(apitypes.SessionRoleOrchestrator)
+	return se, err
 }
 
 // A stream of a session whose sandbox is stopped asks for the sandbox ever more rarely (each look takes the

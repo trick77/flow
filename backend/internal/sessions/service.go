@@ -3023,6 +3023,12 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 	for _, w := range wts {
 		sum.Repos = append(sum.Repos, path.Base(w.Path))
 	}
+	if se.Course != "" {
+		var c apitypes.Course
+		if json.Unmarshal([]byte(se.Course), &c) == nil && c.Steps != nil {
+			sum.Course = &c
+		}
+	}
 	return sum
 }
 
@@ -3406,6 +3412,10 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 				m.Model, m.Effort, m.Mode, m.ModeCap = st.Model, string(st.Effort), string(st.Mode), string(st.ModeCap)
 				publish = true
 				s.keepHeld(ctx, se.ID, &m)
+			}
+		case event.KindCourseUpdated:
+			if _, err := e.Payload(); err == nil {
+				m.Course, publish = string(e.Data), true
 			}
 		case event.KindPlanResolved:
 			if p, err := e.Payload(); err == nil {

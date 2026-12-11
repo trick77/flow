@@ -22,6 +22,7 @@ const (
 	RecapAgent       = "agent"        // the agent's last reply of a turn
 	RecapCommit      = "commit"       // commits added
 	RecapPullRequest = "pull_request" // a pull request opened or changed
+	RecapMergeGuard  = "merge_guard"  // Flow refused a merge, or the person let a commit through
 )
 
 const (
@@ -68,7 +69,8 @@ type RecapResult struct {
 
 const recapPrompt = "You keep the log of a coding session between a person and a coding agent. You get the " +
 	"session's title, the log entries written so far, and what happened since the last entry: the person's " +
-	"messages, the agent's final reply of each turn, commits and pull requests. Answer in plain text without " +
+	"messages, the agent's final reply of each turn, commits, pull requests, and merges Flow's merge guard " +
+	"refused or the person let through. Answer in plain text without " +
 	"Markdown, in two parts, each starting on its own line with its label. ENTRY: one to three sentences on what " +
 	"happened since the last entry: what was asked, decided, built, rejected or left open. RECAP: at most three " +
 	"short sentences, under 400 characters, that sum up the whole session from all entries and the new one: what " +
