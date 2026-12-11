@@ -1718,7 +1718,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	// agent.
 	rowChange := title != "" || f.Pinned != nil || f.Settled != nil
 	if rowChange {
-		err := s.Store.Update(ctx, id, Patch{Title: title, Pinned: f.Pinned, Settled: f.Settled})
+		err := s.writeRow(ctx, se, Patch{Title: title, Pinned: f.Pinned, Settled: f.Settled})
 		if errors.Is(err, ErrBusy) {
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
 		}
@@ -1761,6 +1761,27 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		out.Summary.Mode = apitypes.PermissionMode(set.Mode)
 	}
 	return out, nil
+}
+
+// writeRow is Store.Update for Update. The pin of a schedule's session is written with the session's lock held: a
+// later run of the schedule archives the session unless it is pinned, which it reads under that lock
+// (ArchiveUnlessLossIf). So the pin either keeps the session or finds it archived (session_archived), never lands on
+// one being archived. Only that pin: the lock is held across a host's start, and no other session is archived unasked.
+func (s *Service) writeRow(ctx context.Context, se Session, p Patch) error {
+	if p.Pinned != nil && *p.Pinned && se.ScheduleTargetID != nil {
+		defer s.Lock(se.ID)()
+		cur, err := s.Store.Get(ctx, se.ID)
+		if errors.Is(err, ErrNotFound) {
+			return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+		}
+		if err != nil {
+			return err
+		}
+		if cur.ArchivedAt != nil {
+			return apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
+		}
+	}
+	return s.Store.Update(ctx, se.ID, p)
 }
 
 // changeSettings sends set to a running host as settings.set. A host that is down (or a sandbox that is) is not
@@ -2314,7 +2335,7 @@ func cleanupIncomplete(err error) bool {
 // the one that started it is live: it goes with that one, or that one ends it. Archiving an archived session again
 // changes nothing.
 func (s *Service) Archive(ctx context.Context, id string) error {
-	return s.archive(ctx, id, true)
+	return s.archive(ctx, id, true, nil)
 }
 
 // ArchiveUnlessLoss is Archive for an owner who has not confirmed a loss. Under the locks it stops the hosts and closes
@@ -2323,15 +2344,28 @@ func (s *Service) Archive(ctx context.Context, id string) error {
 // archived (the next message to one starts its host again with resume). A stopped sandbox cannot be checked and is
 // refused the same way (reachable false); a failing check is sandbox_unavailable.
 func (s *Service) ArchiveUnlessLoss(ctx context.Context, id string) error {
-	return s.archive(ctx, id, false)
+	return s.archive(ctx, id, false, nil)
 }
 
-// archive is Archive (drop) or ArchiveUnlessLoss. The sessions this one started are locked with it, and no new one
-// starts meanwhile (childCreate holds the same lock and looks again after it): it waits for a create_session under way.
+// ErrKept means ArchiveUnlessLossIf's caller kept the session: may answered false.
+var ErrKept = errors.New("sessions: session kept")
+
+// ArchiveUnlessLossIf is ArchiveUnlessLoss for a caller that archives unasked (a schedule's later run): may is asked
+// with the locks held, of the session as it is then (RunState), before anything is stopped, and false leaves the
+// session untouched with ErrKept. The locks are waited for, as long as a host start for the owner's message takes;
+// what the caller read before them is old by then. Whatever takes the session over for the owner holds its lock while
+// it writes that on the row: a message's send (ownerWrites), a pin (Update).
+func (s *Service) ArchiveUnlessLossIf(ctx context.Context, id string, may func(RunState) bool) error {
+	return s.archive(ctx, id, false, may)
+}
+
+// archive is Archive (drop) or ArchiveUnlessLoss, with may ArchiveUnlessLossIf. The sessions this one started are
+// locked with it, and no new one starts meanwhile (childCreate holds the same lock and looks again after it): it waits
+// for a create_session under way.
 // Locks are always taken in this order: children-<id>, its sessions, the session. The started sessions' reports are held
 // meanwhile; refused or failed, the turns its stops cut off count as told (cutOff): a report would start this session's
 // host again.
-func (s *Service) archive(ctx context.Context, id string, drop bool) error {
+func (s *Service) archive(ctx context.Context, id string, drop bool, may func(RunState) bool) error {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
@@ -2356,6 +2390,18 @@ func (s *Service) archive(ctx context.Context, id string, drop bool) error {
 		ids = append(ids, c.ID)
 	}
 	defer s.Lock(id)()
+	if may != nil {
+		st, err := s.RunState(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+		}
+		if err != nil {
+			return err
+		}
+		if !st.Archived && !may(st) {
+			return ErrKept
+		}
+	}
 	var told map[string]int64
 	s.holdReports(ids)
 	defer func() { s.releaseReports(ctx, ids, told) }()
@@ -2920,14 +2966,34 @@ func sessionBranch(b string) bool {
 }
 
 // hostForCommand is Host that marks the session active before it lets the lock go: after a slow start, archiveFinished
-// waiting for the lock still sees the command that is about to be sent.
-func (s *Service) hostForCommand(ctx context.Context, id string) (flowdproto.API, error) {
+// waiting for the lock still sees the command that is about to be sent. A message of the owner's is written on the
+// row there too (ownerWrites), for the archive that asks before it stops the host (ArchiveUnlessLossIf).
+func (s *Service) hostForCommand(ctx context.Context, id string, c event.Command) (flowdproto.API, error) {
 	defer s.Lock(id)()
 	api, _, err := s.ensureHost(ctx, id, "", true)
 	if err == nil {
 		s.Touch(id)
+		err = s.ownerWrites(ctx, id, c)
 	}
 	return api, err
+}
+
+// ownerWrites records, with the session's lock held and before the host has the command, that the owner wrote: c is
+// a message of the owner's other than the one the session was created with. The follower mirrors the message only
+// once the host logged it, seconds later when the host had to start; until then nothing else on the row tells an
+// archive waiting for the lock that a message is on its way. Before the send, so a send that then fails leaves the
+// mark: the session counts as the owner's, which keeps it.
+func (s *Service) ownerWrites(ctx context.Context, id string, c event.Command) error {
+	if c.Kind != event.CmdMessageSend {
+		return nil
+	}
+	// A payload that does not read is the host's to refuse: it names no origin, so it is not the owner's here.
+	var m event.MessageSend
+	_ = json.Unmarshal(c.Data, &m)
+	if m.Origin != event.MessageOriginUser {
+		return nil
+	}
+	return s.Store.OwnerWrote(ctx, id, m.MessageID)
 }
 
 // Command sends one command to the session's host; a host that is not running is started first (with resume).
@@ -2937,7 +3003,7 @@ func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.Comm
 		return flowdproto.CommandResult{}, err
 	}
 	s.Touch(id) // before Host's lock: an idle stop waiting for it then sees the command
-	api, err := s.hostForCommand(ctx, id)
+	api, err := s.hostForCommand(ctx, id, c)
 	if err != nil {
 		return flowdproto.CommandResult{}, err
 	}

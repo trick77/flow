@@ -62,6 +62,9 @@ type Sessions interface {
 	MarkAllSeen(ctx context.Context, id string) error
 	// ArchiveUnlessLoss archives a session unless work would be lost (work_would_be_lost with its check).
 	ArchiveUnlessLoss(ctx context.Context, id string) error
+	// ArchiveUnlessLossIf is ArchiveUnlessLoss once may, asked of the session with its lock held, says yes;
+	// sessions.ErrKept for a no, the session untouched.
+	ArchiveUnlessLossIf(ctx context.Context, id string, may func(sessions.RunState) bool) error
 	// RetitleForSchedule gives name to the schedule's live sessions whose title is still the schedule's.
 	RetitleForSchedule(ctx context.Context, scheduleID, name string) error
 }

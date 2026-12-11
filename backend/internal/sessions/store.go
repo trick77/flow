@@ -95,6 +95,9 @@ type Store interface {
 	// EndTitlePending clears title_pending, the derived title then stands; id "" clears every session's (a server
 	// start: a call the last shutdown cut off answers nobody). ended false: nothing was pending.
 	EndTitlePending(ctx context.Context, id string) (ended bool, err error)
+	// OwnerWrote sets owner_wrote for a message of the owner's on its way to the session, unless messageID is the one
+	// the session was created with. The mirror sets it again once the message is logged (Mirror.OwnerWrote).
+	OwnerWrote(ctx context.Context, id, messageID string) error
 	// ApplyMirror records progress through the log; it never moves LastSeq backwards.
 	ApplyMirror(ctx context.Context, id string, m Mirror) error
 	// Unreported lists the sessions not archived, started by another session, whose status is done, failed or
