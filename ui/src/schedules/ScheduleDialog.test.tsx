@@ -603,6 +603,72 @@ describe("ScheduleDialog", () => {
     );
     await ready();
     expect(box(/scratch/)).toBeChecked();
+    // Taken out it is gone: Select all cannot bring it back.
+    fireEvent.click(box(/scratch/));
+    expect(screen.queryByRole("checkbox", { name: /scratch/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: en.selectAll }));
+    expect(screen.queryByRole("checkbox", { name: /scratch/ })).toBeNull();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(projects.length);
+  });
+
+  it("says why the list is empty when every project is a scratch one", async () => {
+    routeFetch({ "GET /api/agents": json(200, catalog) });
+    render(
+      <ScheduleDialog
+        projects={[{ ...project("ps", "scratch"), kind: "scratch" }]}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText(en.onlyScratch)).toBeInTheDocument();
+  });
+
+  it("edits: a rename elsewhere while open does not clear the name on save", async () => {
+    const edited = schedule({ name: "Bump deps", nameSource: "helper" });
+    const calls = routeFetch({
+      "GET /api/agents": json(200, catalog),
+      "PATCH /api/schedules/sc1": json(200, edited),
+    });
+    const props = { projects, onSaved: vi.fn(), onClose: vi.fn() };
+    const { rerender } = render(
+      <ScheduleDialog schedule={edited} {...props} />,
+    );
+    await ready();
+    rerender(
+      <ScheduleDialog
+        schedule={{ ...edited, name: "Mine", nameSource: "owner" }}
+        {...props}
+      />,
+    );
+    fireEvent.change(field(en.prompt), { target: { value: "Another prompt" } });
+    fireEvent.click(save(en.save));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(1),
+    );
+    const sentBody = calls.find((c) => c.method === "PATCH")?.body as
+      Record<string, unknown> | undefined;
+    expect(sentBody).toBeDefined();
+    expect(sentBody).not.toHaveProperty("name");
+  });
+
+  it("a refused name's error goes once the name is typed again", async () => {
+    renderDialog({
+      [PARSE]: json(200, preview()),
+      "POST /api/schedules": json(400, {
+        code: "invalid_request",
+        field: "name",
+      }),
+    });
+    await ready();
+    fireEvent.click(box(/^flow/));
+    type(en.prompt, "Do it.");
+    when("once a day, early");
+    await screen.findByText(/Daily at 06:12/);
+    fireEvent.click(save());
+    expect(await screen.findByText(en.invalidName)).toBeInTheDocument();
+    fireEvent.change(field(en.name), { target: { value: "Clean" } });
+    expect(screen.queryByText(en.invalidName)).toBeNull();
+    expect(field(en.name)).toHaveAccessibleDescription(en.nameHint);
   });
 
   it.each(["prompt", "helper"] as const)(

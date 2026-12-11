@@ -370,6 +370,11 @@ svg.i.sch-chev {
 .sch-dlg .field {
   margin-bottom: 12px;
 }
+/* A hint can carry a name without a space to break at (a prompt's first line
+   that is one long token). */
+.sch-dlg .field .hint {
+  overflow-wrap: anywhere;
+}
 .sch-label {
   display: flex;
   align-items: baseline;

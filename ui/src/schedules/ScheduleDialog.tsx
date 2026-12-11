@@ -155,24 +155,25 @@ export function ScheduleDialog({
   // A name Flow wrote (the prompt's first line, the helper model's) is not
   // the owner's to keep: the field is empty and says so, and only a typed
   // name is sent. A schedule that does not say who wrote its name shows it.
-  const flowNamed =
-    schedule?.nameSource === "prompt" || schedule?.nameSource === "helper";
+  // As the dialog opened: the schedule prop follows the event stream, and a
+  // rename elsewhere must not turn the emptied field into a cleared name.
+  const [flowNamed] = useState(
+    () =>
+      schedule?.nameSource === "prompt" || schedule?.nameSource === "helper",
+  );
   const [name, setName] = useState(flowNamed ? "" : (schedule?.name ?? ""));
   const [projectIds, setProjectIds] = useState<string[]>(
     () =>
       schedule?.projectIds.filter((id) => projects.some((p) => p.id === id)) ??
       [],
   );
-  // A scratch project is no place for a schedule: it is offered only where
-  // the edited schedule already runs in it, so it can be taken out.
+  // The dialog offers no scratch project (the API takes one). One the edited
+  // schedule runs in is listed while it is selected, so it can be taken out:
+  // unchecked it is gone, and Select all cannot bring it back.
   const offered = useMemo(
     () =>
-      projects.filter(
-        (p) =>
-          p.kind !== "scratch" ||
-          (schedule?.projectIds.includes(p.id) ?? false),
-      ),
-    [projects, schedule],
+      projects.filter((p) => p.kind !== "scratch" || projectIds.includes(p.id)),
+    [projects, projectIds],
   );
   const [picked, setPicked] = useState<
     { provider: Provider; model: string } | undefined
@@ -450,7 +451,10 @@ export function ScheduleDialog({
             aria-invalid={refused.name || undefined}
             aria-describedby={refused.name ? undefined : nameHintId}
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              setRefused((r) => ({ ...r, name: undefined }));
+            }}
           />
           {refusal("name") ?? (
             <span id={nameHintId} className="hint">
@@ -462,6 +466,7 @@ export function ScheduleDialog({
         </div>
         <ProjectPicker
           projects={offered}
+          hidden={projects.length - offered.length}
           value={projectIds}
           onChange={setProjectIds}
           error={refused.projects ? t("invalidProjects") : undefined}
