@@ -89,6 +89,14 @@ export interface RequestContext {
   modeCap?: PermissionMode;
 }
 
+// ruleSuggestions are the request's suggestions "allow always" may keep:
+// every one but a setMode. Only the owner changes the mode (the picker, a plan
+// approval), never a tool's approval; a setMode of a mode Flow has none for
+// would leave the session in it.
+function ruleSuggestions(req: ToolRequest): PermissionUpdate[] {
+  return (req.suggestions ?? []).filter((s) => s.type !== "setMode");
+}
+
 export function requestKind(toolName: string): RequestKind {
   if (toolName === "AskUserQuestion") return "question";
   if (toolName === "ExitPlanMode") return "plan";
@@ -179,7 +187,7 @@ export function requestDraft(
     mode: ctx.mode,
     canAlwaysAllow:
       !secret &&
-      (req.suggestions?.length ?? 0) > 0 &&
+      ruleSuggestions(req).length > 0 &&
       req.suppressAlwaysAllowRule !== true,
   };
   if (fields.command !== undefined) data.command = fields.command;
@@ -217,25 +225,26 @@ export function permissionResult(
   switch (reply.decision) {
     case "allow_once":
       return { behavior: "allow", updatedInput: req.input };
-    case "allow_always":
+    case "allow_always": {
       // A secret request takes no rule: allowed this once only.
       if (isSecretRequest(req))
         return { behavior: "allow", updatedInput: req.input };
-      // "Allow for this session": the provider's suggestions, kept for the
-      // session's agent only. Their own destination (often localSettings)
-      // would write a settings file into the session's worktree and outlive
-      // the session.
+      // "Allow for this session": the provider's suggestions but setMode
+      // (ruleSuggestions), kept for the session's agent only. Their own
+      // destination (often localSettings) would write a settings file into
+      // the session's worktree and outlive the session.
+      const rules = ruleSuggestions(req);
       return {
         behavior: "allow",
         updatedInput: req.input,
-        ...(req.suggestions !== undefined &&
-          req.suggestions.length > 0 && {
-            updatedPermissions: req.suggestions.map((s) => ({
-              ...s,
-              destination: "session" as const,
-            })),
-          }),
+        ...(rules.length > 0 && {
+          updatedPermissions: rules.map((s) => ({
+            ...s,
+            destination: "session" as const,
+          })),
+        }),
       };
+    }
     default:
       return {
         behavior: "deny",

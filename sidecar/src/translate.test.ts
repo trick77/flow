@@ -2618,7 +2618,12 @@ describe("permission callback", () => {
         { file_path: `${CWD}/x.go` },
         {
           suggestions: [
-            { type: "setMode", mode: "acceptEdits", destination: "session" },
+            {
+              type: "addRules",
+              rules: [{ toolName: "Edit" }],
+              behavior: "allow",
+              destination: "session",
+            },
           ],
           suppressAlwaysAllowRule: true,
         },
@@ -2631,6 +2636,57 @@ describe("permission callback", () => {
       canAlwaysAllow: false,
       modeCap: "plan",
     });
+  });
+
+  // Only the owner changes the mode: "allow always" never passes a setMode
+  // on, whichever mode it names, and a request whose only suggestion is one
+  // offers no "always".
+  it("drops setMode from what allow always keeps", () => {
+    const rule = {
+      type: "addRules" as const,
+      rules: [{ toolName: "Edit" }],
+      behavior: "allow" as const,
+      destination: "localSettings" as const,
+    };
+    const r = req(
+      "Edit",
+      { file_path: `${CWD}/x.go` },
+      {
+        suggestions: [
+          { type: "setMode", mode: "acceptEdits", destination: "session" },
+          rule,
+          { type: "setMode", mode: "auto", destination: "session" },
+        ],
+      },
+    );
+    expect(
+      valid([requestDraft(r, { cwd: CWD, mode: "auto" })])[0].data,
+    ).toMatchObject({ canAlwaysAllow: true });
+    expect(
+      permissionResult(r, { requestId: "req_9", decision: "allow_always" }),
+    ).toEqual({
+      behavior: "allow",
+      updatedInput: r.input,
+      updatedPermissions: [{ ...rule, destination: "session" }],
+    });
+  });
+
+  it("offers no always-allow when setMode is the only suggestion", () => {
+    const r = req(
+      "Edit",
+      { file_path: `${CWD}/x.go` },
+      {
+        suggestions: [
+          { type: "setMode", mode: "acceptEdits", destination: "session" },
+        ],
+      },
+    );
+    expect(
+      valid([requestDraft(r, { cwd: CWD, mode: "auto" })])[0].data,
+    ).toMatchObject({ canAlwaysAllow: false });
+    expect(
+      permissionResult(r, { requestId: "req_9", decision: "allow_always" }),
+    ).toEqual({ behavior: "allow", updatedInput: r.input });
   });
 
   it("[docs only] question answers keyed by question text, labels joined, free text", () => {
