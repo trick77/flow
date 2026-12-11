@@ -1225,10 +1225,11 @@ const (
 	CourseStepIdFixes      CourseStepId = "fixes"
 	CourseStepIdGate       CourseStepId = "gate"
 	CourseStepIdMerge      CourseStepId = "merge"
+	CourseStepIdRelease    CourseStepId = "release"
 )
 
 // CourseStepIdValues lists every CourseStepId.
-var CourseStepIdValues = []CourseStepId{CourseStepIdPlan, CourseStepIdMock, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge}
+var CourseStepIdValues = []CourseStepId{CourseStepIdPlan, CourseStepIdMock, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease}
 
 // CourseState: A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs
 // it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through

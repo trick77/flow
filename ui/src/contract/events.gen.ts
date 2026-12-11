@@ -954,8 +954,8 @@ export interface PullRequestsSet {
 }
 
 /** A step of an orchestrated session's course. mock appears only once the orchestrator wrote a mock. */
-export type CourseStepId = "plan" | "mock" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge";
-export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["plan", "mock", "plan_check", "units", "code_review", "fixes", "gate", "merge"];
+export type CourseStepId = "plan" | "mock" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release";
+export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["plan", "mock", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release"];
 
 /**
  * A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it

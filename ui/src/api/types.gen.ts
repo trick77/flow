@@ -780,8 +780,8 @@ export interface SessionSummary {
   course?: Course;
 }
 
-export type CourseStepId = "plan" | "mock" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge";
-export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["plan", "mock", "plan_check", "units", "code_review", "fixes", "gate", "merge"];
+export type CourseStepId = "plan" | "mock" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release";
+export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["plan", "mock", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release"];
 
 export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off";
 export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off"];
