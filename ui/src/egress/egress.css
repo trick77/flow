@@ -208,10 +208,11 @@
   margin: 8px 0 0;
 }
 
-/* The ask banner: across the top of the centre column, above the page. */
+/* The ask banner: at the top, under the page header (its way back stays
+   reachable), above the page. */
 .eg-banner {
   position: fixed;
-  top: 12px;
+  top: 56px;
   left: 50%;
   z-index: 57;
   display: flex;
