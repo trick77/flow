@@ -113,6 +113,9 @@ type Supervisor struct {
 	// logs holds one reader per session whose log was read (guarded by mu), so its seq index and the status read
 	// last are kept: a stream open or a status read seeks instead of parsing the log from its start.
 	logs map[string]*sessionLog
+	// releases holds, per session, the release its host's unit runs from and the host process it was read for
+	// (guarded by mu): a unit's ExecStart cannot change while it runs, so Session reads it once per host process.
+	releases map[string]hostRelease
 	// ctl holds the control requests raised on flowd.sock until Flow answers them (control.go).
 	ctl *controlQueue
 	// gate admits the agents' shell commands by the sandbox's load (admit.go); peerCgroup is the /proc/<pid>/cgroup
@@ -203,6 +206,35 @@ func (s *Supervisor) forgetLog(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.logs, id)
+	delete(s.releases, id)
+}
+
+// hostRelease is the release a host process (pid) runs from.
+type hostRelease struct {
+	pid     int
+	release string
+}
+
+// hostReleaseOf is the release session id's running host (pid, from its hello) runs from: read from its unit once
+// per host process, as a new start is a new process. A release that cannot be read is not kept, so the next call
+// reads again; nor is one of an unknown pid.
+func (s *Supervisor) hostReleaseOf(ctx context.Context, id string, pid int) string {
+	s.mu.Lock()
+	r, ok := s.releases[id]
+	s.mu.Unlock()
+	if ok && pid > 0 && r.pid == pid {
+		return r.release
+	}
+	rel := s.unitRelease(ctx, layout.HostUnit(id))
+	if rel != "" && pid > 0 {
+		s.mu.Lock()
+		if s.releases == nil {
+			s.releases = map[string]hostRelease{}
+		}
+		s.releases[id] = hostRelease{pid: pid, release: rel}
+		s.mu.Unlock()
+	}
+	return rel
 }
 
 // New returns a Supervisor.
@@ -1262,7 +1294,7 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 	}
 	if h, err := s.hostHello(ctx, id); err == nil {
 		st.Hello, st.LastSeq, st.Status, st.PeerMessages = true, h.LastSeq, h.Status, h.PeerMessages
-		st.Release = s.unitRelease(ctx, layout.HostUnit(id))
+		st.Release = s.hostReleaseOf(ctx, id, h.PID)
 		if h.UserRuns != nil {
 			st.UserRuns = *h.UserRuns
 			return st, nil
