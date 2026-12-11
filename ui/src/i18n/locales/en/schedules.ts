@@ -101,6 +101,8 @@ export const schedules = {
   clearShown: "Clear shown",
   noMatch: "No project matches.",
   noProjectsYet: "No projects yet. Add one under Projects.",
+  onlyScratch:
+    "A schedule cannot run in a scratch project. Add a project under Projects.",
   pickOne: "Pick at least one project.",
   noRepo: "no repository",
   projectsHint:
@@ -132,7 +134,8 @@ export const schedules = {
   save: "Save",
   saving: "Saving…",
   // A field the server refused (invalid_request with that field).
-  invalidName: "The name is too long: 80 characters at most.",
+  invalidName:
+    "The name cannot be used: 80 characters at most, no invisible characters.",
   invalidPrompt: "The prompt needs 1 to 4000 characters.",
   invalidProjects: "Pick 1 to 100 projects that still exist.",
   invalidModel: "This model cannot run a schedule.",

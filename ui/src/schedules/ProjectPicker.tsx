@@ -17,8 +17,11 @@ export function ProjectPicker({
   value,
   onChange,
   error,
+  hidden = 0,
 }: {
   projects: readonly Project[];
+  // How many projects are not offered (scratch ones): an empty list says so.
+  hidden?: number;
   value: readonly string[];
   onChange: (ids: string[]) => void;
   // The server refused the selection: said under the list.
@@ -109,7 +112,13 @@ export function ProjectPicker({
         <div className="sch-picker-list">
           {rows.length === 0 && (
             <p className="sch-picker-empty" role="status">
-              {t(projects.length === 0 ? "noProjectsYet" : "noMatch")}
+              {t(
+                projects.length > 0
+                  ? "noMatch"
+                  : hidden > 0
+                    ? "onlyScratch"
+                    : "noProjectsYet",
+              )}
             </p>
           )}
           {rows.map((p) => (
