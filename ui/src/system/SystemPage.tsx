@@ -32,6 +32,7 @@ import {
   formatTime,
 } from "../i18n/format";
 import { Page } from "../pages/Page";
+import { useReveal } from "../pages/useReveal";
 import { Segment } from "../shell";
 import { extremes, uptime, type Point } from "./history";
 import { LineChart } from "./LineChart";
@@ -234,10 +235,17 @@ export function SystemPage({ onBack }: { onBack?: () => void }) {
     initial.history,
   );
   const [opsRange, setOpsRange] = useState<OpsRange>(initial.operations);
-  const [harnesses, setHarnesses] = useState<Harness[]>([]);
+  // null until the list answers; a failed read lists none.
+  const [harnesses, setHarnesses] = useState<Harness[] | null>(null);
   const { status, sandbox, failed, now } = useStatus();
   const history = useRanged(historyRange, getSystemHistory, HISTORY_POLL);
   const ops = useRanged(opsRange, getSystemOperations, HISTORY_POLL);
+  const revealed = useReveal(
+    (status !== null || failed !== null) &&
+      history !== null &&
+      ops !== null &&
+      harnesses !== null,
+  );
 
   useEffect(() => {
     let alive = true;
@@ -245,7 +253,9 @@ export function SystemPage({ onBack }: { onBack?: () => void }) {
       (list) => {
         if (alive) setHarnesses(list);
       },
-      () => {},
+      () => {
+        if (alive) setHarnesses([]);
+      },
     );
     return () => {
       alive = false;
@@ -275,6 +285,14 @@ export function SystemPage({ onBack }: { onBack?: () => void }) {
   // unknown one) means the figures did not come.
   const down = sandbox !== null && DOWN_STATES.includes(sandbox.state);
 
+  if (!revealed) {
+    return (
+      <Page title={t("title")} lead={t("lead")} onBack={onBack}>
+        {null}
+      </Page>
+    );
+  }
+
   return (
     <Page title={t("title")} lead={t("lead")} onBack={onBack}>
       <section className="sys-sec" aria-labelledby="sys-versions">
@@ -293,7 +311,7 @@ export function SystemPage({ onBack }: { onBack?: () => void }) {
           <Versions
             status={status}
             sandbox={sandbox}
-            harnesses={harnesses}
+            harnesses={harnesses ?? []}
             now={now}
             dateTime={dateTime}
             ago={ago}

@@ -11,6 +11,7 @@ import {
   formatShare,
   formatTime,
 } from "../i18n/format";
+import { useReveal } from "../pages/useReveal";
 import { LineChart, type LineSeries } from "../system/LineChart";
 import { Meter } from "../system/Meter";
 
@@ -123,6 +124,7 @@ function useLimits(fixedNow?: number) {
 export function LimitsTab({ now: fixedNow }: { now?: number }) {
   const { t } = useTranslation("usage");
   const { data, failed, now } = useLimits(fixedNow);
+  const revealed = useReveal(data !== null || failed !== null);
   const id = useId();
   const headingId = `${id}-h`;
   const chartId = `${id}-chart`;
@@ -136,7 +138,7 @@ export function LimitsTab({ now: fixedNow }: { now?: number }) {
         {t(failed, { ns: "errors" })}
       </p>
     ) : (
-      <p className="page-note">{t("loading")}</p>
+      revealed && <p className="page-note">{t("loading")}</p>
     );
   }
 

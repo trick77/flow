@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,6 +21,7 @@ import {
   formatUsd,
 } from "../i18n/format";
 import { Page } from "../pages/Page";
+import { useReveal } from "../pages/useReveal";
 import { Segment, useMediaQuery } from "../shell";
 import { seriesColors, stackOrder } from "./colors";
 import {
@@ -235,11 +237,15 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
   }, [days, measure, tab]);
 
   // The figures exist only on the Overview tab: observe them anew whenever
-  // they mount.
-  useEffect(() => {
+  // they mount, measured before the first paint so the chart beside them
+  // does not grow a frame later.
+  useLayoutEffect(() => {
     const el = figures.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => setFiguresH(el.clientHeight));
+    if (!el) return;
+    const measure = () => setFiguresH(el.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
   }, [shown, tab]);
@@ -291,6 +297,7 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
   const chartHeight = wideChart
     ? Math.max(264, figuresH > 0 ? Math.round(figuresH - 32) : 0)
     : 264;
+  const revealed = useReveal(report !== undefined || failed !== null);
   const empty =
     report !== undefined &&
     report.totals.turns === 0 &&
@@ -386,7 +393,7 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
         {tab === "limits" ? (
           <LimitsTab />
         ) : !report ? (
-          !failed && <p className="page-note">{t("loading")}</p>
+          !failed && revealed && <p className="page-note">{t("loading")}</p>
         ) : empty ? (
           <p className="page-note">{t("empty")}</p>
         ) : (
