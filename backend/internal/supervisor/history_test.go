@@ -6,9 +6,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -74,7 +76,10 @@ func TestDropSessionLog_writesHistory(t *testing.T) {
 		ev(t, event.KindQuestionResolved, event.QuestionResolved{RequestID: "q1", Outcome: event.QuestionOutcomeAnswered,
 			Answers: []event.Answer{{QuestionID: "a", OptionIds: []string{"o2"}}}}, ""),
 		ev(t, event.KindPlanProposed, event.PlanProposed{RequestID: "p1", Plan: "Set the TTL to one day."}, ""),
-		ev(t, event.KindMessageUser, event.UserMessage{Text: "Done: tests green.", Origin: event.MessageOriginChildReport}, ""),
+		ev(t, event.KindPlanResolved, event.PlanResolved{RequestID: "p1", Decision: event.PlanDecisionRejected,
+			Feedback: "Keep one hour, fix the refresh."}, ""),
+		ev(t, event.KindMessageUser, event.UserMessage{Text: "Done: tests green.", Origin: event.MessageOriginChildReport,
+			FromSession: "c1"}, ""),
 	)
 	h := flowdproto.SessionHistory{Title: "Fix the login loop", Project: "web", Branch: "flow/fix-login",
 		Recap: "The cookie TTL was zero; set to one day.", ArchivedAt: time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)}
@@ -97,7 +102,8 @@ func TestDropSessionLog_writesHistory(t *testing.T) {
 		"### Agent, 2026-12-11 14:05 UTC\n\nThe session cookie expires at once.\n",
 		"Which TTL?\n- One hour\n- One day\n", "### Answer, 2026-12-11 14:05 UTC\n\n- One day\n",
 		"### Plan, 2026-12-11 14:05 UTC\n\nSet the TTL to one day.\n",
-		"### Report of a started session, 2026-12-11 14:05 UTC\n\nDone: tests green.\n",
+		"### Plan rejected, 2026-12-11 14:05 UTC\n\nKeep one hour, fix the refresh.\n",
+		"### Report of a started session c1, 2026-12-11 14:05 UTC\n\nDone: tests green.\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("history lacks %q:\n%s", want, got)
@@ -164,11 +170,64 @@ func TestReadThread_limit(t *testing.T) {
 	}
 }
 
+// One entry over half the limit is cut to its start and end, not lost whole, and the cut keeps runes whole.
+func TestReadThread_hugeEntry(t *testing.T) {
+	t.Parallel()
+	text := "START" + strings.Repeat("ä", 500) + "END"
+	line, err := event.Event{V: event.Version, Seq: 1, Session: "s1", Kind: event.KindAssistantText,
+		Data: json.RawMessage(`{"blockId":"b","text":"` + text + `"}`)}.Line()
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, err := readThread(strings.NewReader(string(line)), 400)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	th.write(&out)
+	got := out.String()
+	if !strings.Contains(got, "START") || !strings.Contains(got, "END") || !strings.Contains(got, "cut") ||
+		len(got) > 200 || !utf8.ValidString(got) || th.left != 0 {
+		t.Errorf("left %d, %d bytes:\n%s", th.left, len(got), got)
+	}
+}
+
+// A drop retried after its history was written, named anew (another day, another title), leaves one file.
+func TestDropSessionLog_historyRenamedOnRetry(t *testing.T) {
+	r := archivedForHistory(t)
+	historyLog(t, r, "s1", ev(t, event.KindMessageUser, event.UserMessage{Text: "hello", Origin: event.MessageOriginUser}, ""))
+	dir := filepath.Join(r.root, layout.HistoryDir(testPD))
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, "2026-12-10-old-title-s1.md")
+	other := filepath.Join(dir, "2026-12-10-old-title-s10.md")
+	for _, f := range []string{old, other} {
+		if err := os.WriteFile(f, []byte("x"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := flowdproto.SessionHistory{Title: "New title", ArchivedAt: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)}
+	if err := r.api.DropSessionLog(context.Background(), "s1", h); err != nil {
+		t.Fatal(err)
+	}
+	names, _ := os.ReadDir(dir)
+	var got []string
+	for _, n := range names {
+		got = append(got, n.Name())
+	}
+	if want := []string{"2026-12-10-old-title-s10.md", "2026-12-11-new-title-s1.md"}; !slices.Equal(got, want) {
+		t.Errorf("history files %v, want %v", got, want)
+	}
+}
+
 func TestHistorySlug(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
 		"Fix the login loop!":     "fix-the-login-loop",
-		"  Über Grösse  ":         "ber-gr-sse",
+		"  Über Grösse  ":         "ueber-groesse",
+		"Löschen wir bei Archive": "loeschen-wir-bei-archive",
+		"Café à la carte":         "cafe-a-la-carte",
 		"???":                     "",
 		strings.Repeat("ab ", 40): strings.TrimSuffix(strings.Repeat("ab-", 16), "-"),
 	} {
