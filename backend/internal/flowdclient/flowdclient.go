@@ -704,3 +704,22 @@ func (c *Client) Ports(ctx context.Context) ([]flowdproto.Listener, error) {
 	}
 	return out, nil
 }
+
+// Stats implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+func (c *Client) Stats(ctx context.Context, sizes bool) (flowdproto.Stats, error) {
+	p := "/v1/stats"
+	if sizes {
+		p += "?sizes=1"
+	}
+	var st flowdproto.Stats
+	if err := c.call(ctx, http.MethodGet, p, nil, &st); err != nil {
+		if fe := (*Error)(nil); errors.As(err, &fe) && fe.Status == http.StatusNotFound {
+			return flowdproto.Stats{}, fmt.Errorf("%w: flowd has no %s", ErrUnsupported, flowdproto.RouteStats)
+		}
+		return flowdproto.Stats{}, err
+	}
+	if st.Disks == nil {
+		st.Disks = []flowdproto.Disk{}
+	}
+	return st, nil
+}

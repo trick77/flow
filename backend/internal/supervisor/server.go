@@ -129,6 +129,7 @@ func (s *Supervisor) Handler(token string) http.Handler {
 	mux.HandleFunc(flowdproto.RouteJournal, s.journalRoute)
 	ports := &portCache{scan: s.Ports, now: time.Now, log: s.o.Log}
 	mux.HandleFunc(flowdproto.RoutePorts, ports.route)
+	mux.HandleFunc(flowdproto.RouteStats, s.statsRoute)
 	mux.HandleFunc(flowdproto.RouteEvents, s.events)
 	mux.HandleFunc(flowdproto.RouteControl, s.controlRoute)
 	mux.HandleFunc(flowdproto.RouteControlReply, s.controlReplyRoute)

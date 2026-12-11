@@ -43,7 +43,7 @@ func TestRoutesAreServeMuxPatterns(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, r := range []string{RouteHello, RouteEnv, RouteRepos, RouteSessionPut, RouteSessionGet,
 		RouteSessionDelete, RouteCommands, RouteEvents, RouteDiff, RouteControl, RouteControlReply,
-		RouteTerminalPut, RouteTerminalAttach, RouteTerminalDelete, RoutePort, RoutePorts, RouteJobPut, RouteJobGet,
+		RouteTerminalPut, RouteTerminalAttach, RouteTerminalDelete, RoutePort, RoutePorts, RouteStats, RouteJobPut, RouteJobGet,
 		RouteJobLog, RouteJournal, RouteSecretPut, RouteSecretDelete,
 		RoutePreviewLogPut, RoutePreviewLogDrop} {
 		if !strings.Contains(r, "/v1/") {
