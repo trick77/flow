@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PermissionMode } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import type { PlanItem } from "./fold";
-import { continueModes, defaultContinueMode, PlanCard } from "./PlanCard";
+import { continueMode, PlanCard } from "./PlanCard";
 
 const en = resources.en;
 
@@ -36,7 +36,7 @@ describe("PlanCard", () => {
 
   it("renders the plan as Markdown and approves in the catalog's mode", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(<PlanCard item={item()} sessionId="s1" mode="plan" modes={ALL} />);
+    render(<PlanCard item={item()} sessionId="s1" modes={ALL} />);
     expect(screen.getByText(en.timeline.awaitingApproval)).toHaveClass(
       "pill-sun",
     );
@@ -45,8 +45,11 @@ describe("PlanCard", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByText("0044_pg_jobs.sql").tagName).toBe("CODE");
-    // One mode to continue in: nothing to pick.
-    expect(screen.queryByRole("button", { name: /^Continue in/ })).toBeNull();
+    // Approve and keep planning: no mode to pick.
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      en.timeline.approvePlan,
+      en.timeline.keepPlanning,
+    ]);
     const approve = screen.getByRole("button", {
       name: en.timeline.approvePlan,
     });
@@ -56,83 +59,27 @@ describe("PlanCard", () => {
     await waitFor(() => expect(approve).toBeDisabled());
   });
 
-  it("offers no picker with the default modes and approves in auto", () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(<PlanCard item={item()} sessionId="s1" mode="plan" />);
-    expect(screen.queryByRole("button", { name: /^Continue in/ })).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: en.timeline.approvePlan }),
-    );
-    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
-  });
-
-  it("approves without a mode under a cap of plan", () => {
+  // auto within the cap, else no mode: a cap of plan keeps the session
+  // planning, and a cap of a removed mode holds nothing back.
+  it.each([
+    ["no cap", undefined, { decision: "approved", mode: "auto" }],
+    ["a cap of auto", "auto", { decision: "approved", mode: "auto" }],
+    ["a cap of plan", "plan", { decision: "approved" }],
+    ["a removed cap", "full_access", { decision: "approved", mode: "auto" }],
+  ])("approves under %s", (_, cap, body) => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(
       <PlanCard
         item={item()}
         sessionId="s1"
-        mode="plan"
-        modes={ALL}
-        modeCap="plan"
+        modeCap={cap as PermissionMode | undefined}
       />,
     );
+    expect(screen.getAllByRole("button")).toHaveLength(2);
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
     );
-    expect(posted(fetchMock)).toEqual({ decision: "approved" });
-  });
-
-  it("approves an orchestrator session in auto by default", () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(
-      <PlanCard
-        item={item()}
-        sessionId="s1"
-        mode="plan"
-        modes={ALL}
-        role="orchestrator"
-      />,
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: en.timeline.approvePlan }),
-    );
-    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
-  });
-
-  it("holds an orchestrator session's default to the cap", () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(
-      <PlanCard
-        item={item()}
-        sessionId="s1"
-        mode="plan"
-        modes={ALL}
-        modeCap="plan"
-        role="orchestrator"
-      />,
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: en.timeline.approvePlan }),
-    );
-    expect(posted(fetchMock)).toEqual({ decision: "approved" });
-  });
-
-  it("approves in auto under a cap of a removed mode", () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(
-      <PlanCard
-        item={item()}
-        sessionId="s1"
-        mode={"accept_edits" as PermissionMode}
-        modes={ALL}
-        modeCap={"full_access" as PermissionMode}
-      />,
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: en.timeline.approvePlan }),
-    );
-    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
+    expect(posted(fetchMock)).toEqual(body);
   });
 
   it("keeps planning with feedback", () => {
@@ -249,7 +196,6 @@ describe("PlanCard", () => {
   it("approves without a mode when none can be offered", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(<PlanCard item={item()} sessionId="s1" modes={["plan"]} />);
-    expect(screen.queryByRole("button", { name: /^Continue in/ })).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
     );
@@ -335,25 +281,12 @@ describe("PlanCard", () => {
     },
   );
 
-  it("offers the modes after plan, within the cap", () => {
-    expect(continueModes(ALL)).toEqual(["auto"]);
-    expect(continueModes(ALL, "auto")).toEqual(["auto"]);
-    expect(continueModes(ALL, "plan")).toEqual([]);
+  it("continues in auto within the cap", () => {
+    expect(continueMode(ALL)).toBe("auto");
+    expect(continueMode(ALL, "auto")).toBe("auto");
+    expect(continueMode(ALL, "plan")).toBeUndefined();
     // A cap of a removed mode, as an old log holds it, holds nothing back.
-    expect(continueModes(ALL, "accept_edits" as PermissionMode)).toEqual([
-      "auto",
-    ]);
-    // A removed mode a catalog would still list is not offered.
-    expect(
-      continueModes(["plan", "accept_edits" as PermissionMode, "auto"]),
-    ).toEqual(["auto"]);
-    expect(defaultContinueMode(["auto"], "auto")).toBe("auto");
-    expect(defaultContinueMode(["auto"], "plan")).toBe("auto");
-    expect(defaultContinueMode([])).toBeUndefined();
-    expect(defaultContinueMode(["auto"], "plan", "standard")).toBe("auto");
-    expect(defaultContinueMode(["auto"], "plan", "orchestrator")).toBe("auto");
-    expect(
-      defaultContinueMode(["auto"], "accept_edits" as PermissionMode),
-    ).toBe("auto");
+    expect(continueMode(ALL, "accept_edits" as PermissionMode)).toBe("auto");
+    expect(continueMode(["plan"])).toBeUndefined();
   });
 });

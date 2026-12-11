@@ -240,7 +240,6 @@ describe("Timeline", () => {
         working={false}
         modes={["plan", "auto"]}
         modeCap="plan"
-        mode="plan"
         onAnswerInComposer={onAnswerInComposer}
       />,
     );

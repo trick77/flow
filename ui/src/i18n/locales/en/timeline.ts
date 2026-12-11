@@ -314,8 +314,6 @@ export const timeline = {
   awaitingApproval: "Awaiting approval",
   approvePlan: "Approve plan",
   keepPlanning: "Keep planning",
-  continueIn: "Continue in: {{mode}}",
-  continueInLabel: "Mode after approval",
   planFeedback: "What should the agent change?",
   sendFeedback: "Send feedback",
   cancel: "Cancel",

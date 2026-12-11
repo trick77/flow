@@ -1197,8 +1197,6 @@ function MainView({
                 sandboxWarm={warm}
                 modes={catalog?.modes}
                 modeCap={session.modeCap}
-                mode={session.mode}
-                role={session.role}
                 pinAt={sent}
                 onAnswerInComposer={(requestId) => {
                   // The box takes the focus; text already typed in it is
