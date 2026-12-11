@@ -105,9 +105,4 @@ export const course = {
     "Flow's merge guard refused the merge: the gate has not passed on HEAD. Push the branch so the pre-push gate runs, then merge.",
   overrideText:
     "I let {{head}} through Flow's merge guard. Run the merge again.",
-  // The project setting.
-  projectGuard: "Merge guard",
-  projectGuardLabel: "Merge guard of {{name}}",
-  projectGuardHint:
-    "Orchestrated sessions merge only after a code review and a gate on HEAD. You can let a single commit through.",
 } as const;

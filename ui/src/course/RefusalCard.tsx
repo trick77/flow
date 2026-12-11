@@ -25,9 +25,10 @@ export function RefusalCard({
   const head = short(course.head);
   const review = stepOf(course, "code_review");
   const gate = stepOf(course, "gate");
-  const reviewMissing = review !== undefined && review.state !== "done";
-  const gateMissing =
-    gate !== undefined && gate.state !== "done" && gate.state !== "off";
+  // The host marks what the refusal missed (missing; a gate pushed before
+  // HEAD moved stays stale): a step it did not miss is no part of it.
+  const reviewMissing = review?.state === "missing";
+  const gateMissing = gate?.state === "missing" || gate?.state === "stale";
   const missing = [
     ...(reviewMissing ? [t("missingReview")] : []),
     ...(gateMissing ? [t("missingGate", { head })] : []),

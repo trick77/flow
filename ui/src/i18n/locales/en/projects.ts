@@ -92,6 +92,10 @@ export const projects = {
   defaultModelNone: "Your default",
   // The project badge's colour; automatic derives one from the project.
   colorLabel: "Badge colour",
+  mergeGuard: "Merge guard",
+  mergeGuardLabel: "Merge guard of {{name}}",
+  mergeGuardHint:
+    "Orchestrated sessions merge only after a code review and a gate on HEAD. You can let a single commit through.",
   colorAuto: "Automatic",
   colorClay: "Clay",
   colorAmber: "Amber",
