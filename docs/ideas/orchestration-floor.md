@@ -58,6 +58,13 @@ The stamps without the floor are built (`docs/architecture.md` "Course and merge
 Stamps come from the orchestrator's own log (the `code-review` Skill call, plan approval, implementer runs) and from
 git at check time for the gate; no agent declaration, no MCP budget. Mock accepted = a later plan approval.
 
+The strip has since become "Loops" (mock `mocks/course-views.html`, which also keeps the forms that lost: return
+arcs, network, passes, time lanes, ring). A course is a line with ways back, not a pipeline: two neighbouring
+steps that send work back and forth form an eye, a way back that skips a step runs as a line below, dotted while
+only possible, solid with a count once taken, amber while open. The ring showed the iteration well but had no
+place for a way back that lands in the middle. A line in the session head and a card under the drawing say where
+the course stands and on whom it waits: the owner, the gate, or agents at work.
+
 ## Open before a plan
 
 - **Counts** such as "7 of 12 fixed" still need a declaration by the agent, which costs MCP budget.
