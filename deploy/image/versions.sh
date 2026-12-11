@@ -13,9 +13,9 @@ GO_SHA256_amd64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 GO_SHA256_arm64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
 
 # Node: nodejs.org/dist/v<version>/SHASUMS256.txt (Node calls amd64 x64).
-NODE_VERSION=26.13.1
-NODE_SHA256_amd64=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864
-NODE_SHA256_arm64=89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd
+NODE_VERSION=26.15.0
+NODE_SHA256_amd64=8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6
+NODE_SHA256_arm64=9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af
 
 # npm, its own pin, installed over the one Node bundles. SHA-256 of registry.npmjs.org/npm/-/npm-<version>.tgz,
 # computed from the download: the registry publishes only sha512 (dist.integrity). A Node whose bundled npm is
@@ -45,7 +45,7 @@ SHELLCHECK_MIN=0.11.0
 
 # Playwright, installed globally from npm (npm checks the registry's integrity), with its Chromium and WebKit
 # builds and their system dependencies (playwright install --with-deps).
-PLAYWRIGHT_VERSION=1.65.1
+PLAYWRIGHT_VERSION=1.66.0
 
 # Docker Engine from Docker's apt repository for trixie. The repository's signing key, checked by its SHA-256
 # (fingerprint 9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88, checked once with gpg; Docker publishes the
