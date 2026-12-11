@@ -15,6 +15,10 @@ export const usage = {
   measure: "Measure",
   measureCost: "Cost",
   measureTokens: "Tokens",
+  tabs: "Usage sections",
+  tabOverview: "Overview",
+  tabModels: "Models",
+  tabSessions: "Sessions",
   // The window's first and last local day, and a chart bucket's first and last.
   window: "{{first}} to {{last}}",
   daySpan: "{{first}} – {{last}}",

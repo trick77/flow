@@ -35,6 +35,7 @@ import {
   type Breakdown,
   type Measure,
 } from "./report";
+import { panelId, tabId, Tabs } from "./Tabs";
 import { UsageChart, type Series } from "./UsageChart";
 import {
   providerLabel,
@@ -45,11 +46,28 @@ import "./usage.css";
 
 type Days = 7 | 30 | 90;
 
+// The page's tabs in bar order, each with its label key.
+const TABS = [
+  ["overview", "tabOverview"],
+  ["models", "tabModels"],
+  ["sessions", "tabSessions"],
+] as const;
+
+type Tab = (typeof TABS)[number][0];
+
+const isTab = (value: unknown): value is Tab =>
+  TABS.some(([tab]) => tab === value);
+
 const STORAGE_KEY = "flow:usage-page:v1";
 
-// readPrefs restores the range and measure; anything else is the defaults.
-function readPrefs(): { days: Days; measure: Measure } {
-  const fallback = { days: 30 as Days, measure: "tokens" as Measure };
+// readPrefs restores the range, measure and tab; anything else is the
+// defaults.
+function readPrefs(): { days: Days; measure: Measure; tab: Tab } {
+  const fallback = {
+    days: 30 as Days,
+    measure: "tokens" as Measure,
+    tab: "overview" as Tab,
+  };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
@@ -61,7 +79,7 @@ function readPrefs(): { days: Days; measure: Measure } {
     }
     const value =
       typeof stored === "object" && stored !== null
-        ? (stored as { days?: unknown; measure?: unknown })
+        ? (stored as { days?: unknown; measure?: unknown; tab?: unknown })
         : {};
     const dayRaw = value.days ?? stored;
     const measureRaw = value.measure ?? stored;
@@ -70,6 +88,7 @@ function readPrefs(): { days: Days; measure: Measure } {
     return {
       days: days ? (dayRaw as Days) : fallback.days,
       measure: measure ? (measureRaw as Measure) : fallback.measure,
+      tab: isTab(value.tab) ? value.tab : fallback.tab,
     };
   } catch {
     return fallback;
@@ -207,15 +226,17 @@ const ROLE_KEYS = {
   deleted: "roleDeleted",
 } as const;
 
-// UsagePage is the usage page: the range and measure, the hero's figures and
-// chart, totals, tokens by type, the model or day breakdown, projects, roles
-// and the most expensive sessions.
+// UsagePage is the usage page: the range and measure over three tabs.
+// Overview holds the hero's figures and chart, totals and tokens by type;
+// Models the model or day breakdown; Sessions projects, roles and the most
+// expensive sessions. One report serves all tabs.
 export function UsagePage({ onBack }: { onBack?: () => void }) {
   const { t } = useTranslation("usage");
   const catalog = useKnownCatalog();
   const initial = useMemo(() => readPrefs(), []);
   const [days, setDays] = useState<Days>(initial.days);
   const [measure, setMeasure] = useState<Measure>(initial.measure);
+  const [tab, setTab] = useState<Tab>(initial.tab);
   const [breakdown, setBreakdown] = useState<Breakdown>("model");
   const [shown, setShown] = useState<{
     days: number;
@@ -228,7 +249,9 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
   const [figuresH, setFiguresH] = useState(0);
   const wideChart = useMediaQuery("(min-width: 1101px)");
   const figures = useRef<HTMLDivElement>(null);
-  const chartTitle = `${useId()}-chart`;
+  const pageId = useId();
+  const chartTitle = `${pageId}-chart`;
+  const tabsId = `${pageId}-tabs`;
 
   useEffect(() => {
     let live = true;
@@ -255,19 +278,21 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ days, measure }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ days, measure, tab }));
     } catch {
       // Storage may be unavailable; the page works without it.
     }
-  }, [days, measure]);
+  }, [days, measure, tab]);
 
+  // The figures exist only on the Overview tab: observe them anew whenever
+  // they mount.
   useEffect(() => {
     const el = figures.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => setFiguresH(el.clientHeight));
     observer.observe(el);
     return () => observer.disconnect();
-  }, [shown]);
+  }, [shown, tab]);
 
   const report = shown?.report;
   const stale = report !== undefined && shown !== null && shown.days !== days;
@@ -387,301 +412,340 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
           </span>
         )}
       </div>
-      {failed && (
-        <p className="page-error" role="alert">
-          {t(failed, { ns: "errors" })}
-        </p>
-      )}
-      {!report ? (
-        !failed && <p className="page-note">{t("loading")}</p>
-      ) : empty ? (
-        <p className="page-note">{t("empty")}</p>
-      ) : (
-        <div className={stale ? "up-body stale" : "up-body"} aria-busy={busy}>
-          <div className="up-hero">
-            <div className="up-figures" ref={figures}>
-              <div className="up-hero-l">
-                {measure === "cost" ? t("heroCost") : t("heroTokens")}
-              </div>
-              <div className="up-hero-n">
-                {measure === "cost"
-                  ? report.totals.costUsd === undefined
-                    ? t("none")
-                    : formatUsd(report.totals.costUsd)
-                  : formatCompact(total(report.totals.usage))}
-              </div>
-              <p className="up-hero-s">
-                {measure === "cost"
-                  ? t("heroSubCost", {
-                      count: report.totals.sessions,
-                      n: formatNumber(report.totals.sessions),
-                    })
-                  : t("heroSub", {
-                      count: report.totals.sessions,
-                      n: formatNumber(report.totals.sessions),
-                    })}
-              </p>
-              <div className="up-figs">
-                {models.map((m) => {
-                  const key = modelKey(m);
-                  return (
-                    <div
-                      className="up-fig"
-                      key={key}
-                      style={
-                        {
-                          "--dot": colors.get(key),
-                        } as CSSProperties
-                      }
-                    >
-                      <span className="up-dot" />
-                      <span className="nm">{labels.get(key) ?? key}</span>
-                      <span className="v">
-                        {measure === "cost"
-                          ? m.costUsd === undefined
-                            ? t("none")
-                            : formatUsd(m.costUsd)
-                          : formatCompact(total(m.usage))}
-                      </span>
-                      <span className="sub">
-                        {measure === "cost"
-                          ? t("figCost", {
-                              share: formatShare(
-                                share(m.costUsd ?? 0, totalsValue),
-                              ),
-                              tokens: formatCompact(total(m.usage)),
-                            })
-                          : t("figTokens", {
-                              share: formatShare(
-                                share(total(m.usage), totalsValue),
-                              ),
-                              cost:
-                                m.costUsd === undefined
-                                  ? t("none")
-                                  : formatUsd(m.costUsd),
-                            })}
-                      </span>
+      <Tabs
+        label={t("tabs")}
+        idBase={tabsId}
+        tabs={TABS.map(([id, key]) => [id, t(key)] as const)}
+        value={tab}
+        onChange={setTab}
+      />
+      <div
+        className="up-panel"
+        role="tabpanel"
+        id={panelId(tabsId)}
+        aria-labelledby={tabId(tabsId, tab)}
+        tabIndex={0}
+      >
+        {failed && (
+          <p className="page-error" role="alert">
+            {t(failed, { ns: "errors" })}
+          </p>
+        )}
+        {!report ? (
+          !failed && <p className="page-note">{t("loading")}</p>
+        ) : empty ? (
+          <p className="page-note">{t("empty")}</p>
+        ) : (
+          <div className={stale ? "up-body stale" : "up-body"} aria-busy={busy}>
+            {tab === "overview" && (
+              <>
+                <div className="up-hero">
+                  <div className="up-figures" ref={figures}>
+                    <div className="up-hero-l">
+                      {measure === "cost" ? t("heroCost") : t("heroTokens")}
                     </div>
-                  );
-                })}
-              </div>
-            </div>
-            <section className="up-chart-sec" aria-labelledby={chartTitle}>
-              <div className="up-sec-h">
-                <h2 className="up-h2" id={chartTitle}>
-                  {t(
-                    report.days === 90
-                      ? measure === "cost"
-                        ? "weeklyCost"
-                        : "weeklyTokens"
-                      : measure === "cost"
-                        ? "dailyCost"
-                        : "dailyTokens",
-                  )}
-                </h2>
-              </div>
-              <UsageChart
-                buckets={buckets(report, measure)}
-                series={series}
-                measure={measure}
-                titleId={chartTitle}
-                height={chartHeight}
-              />
-            </section>
-          </div>
-
-          <section className="up-sec" aria-labelledby="up-totals">
-            <div className="up-sec-h">
-              <h2 className="up-h2" id="up-totals">
-                {t("totals")}
-              </h2>
-            </div>
-            <div className="up-totals">
-              {[
-                [t("totProcessed"), formatCompact(total(report.totals.usage))],
-                [
-                  t("totCached"),
-                  formatCompact(report.totals.usage.cacheReadTokens),
-                ],
-                [
-                  t("totUncached"),
-                  formatCompact(report.totals.usage.inputTokens),
-                ],
-                [
-                  t("totOutput"),
-                  formatCompact(report.totals.usage.outputTokens),
-                ],
-                [t("totTurns"), formatNumber(report.totals.turns)],
-              ].map(([label, value]) => (
-                <div className="up-tot" key={label}>
-                  <div className="l">{label}</div>
-                  <div className="v">{value}</div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="up-sec" aria-labelledby="up-kinds">
-            <div className="up-sec-h">
-              <h3 className="up-h3" id="up-kinds">
-                {t("tokensByType")}
-              </h3>
-              <span className="up-aside">
-                {t("cacheShare", {
-                  value: formatShare(cacheShare(report.totals.usage)),
-                })}
-              </span>
-            </div>
-            <TokenKinds usage={report.totals.usage} />
-          </section>
-
-          <section className="up-sec" aria-labelledby="up-breakdown">
-            <div className="up-sec-h">
-              <h2 className="up-h2" id="up-breakdown">
-                {t("breakdown")}
-              </h2>
-              <Segment
-                label={t("breakdown")}
-                options={[
-                  ["model", t("breakdownModel")],
-                  ["day", t("breakdownDay")],
-                ]}
-                value={breakdown}
-                onChange={setBreakdown}
-              />
-            </div>
-            {breakdown === "model" ? (
-              <ModelTable
-                models={models}
-                colors={colors}
-                labels={labels}
-                measure={measure}
-                total={totalsValue}
-                onOpen={setSelected}
-              />
-            ) : (
-              <DayTable report={report} labels={labels} />
-            )}
-          </section>
-
-          <div className="up-lists">
-            <section className="up-list" aria-labelledby="up-project">
-              <div className="up-sec-h">
-                <h2 className="up-h2" id="up-project">
-                  {t("byProject")}
-                </h2>
-              </div>
-              <RankRows
-                entries={projects}
-                totals={totalsValue}
-                measure={measure}
-              />
-            </section>
-            <section className="up-list" aria-labelledby="up-role">
-              <div className="up-sec-h">
-                <h2 className="up-h2" id="up-role">
-                  {t("byRole")}
-                </h2>
-              </div>
-              <RankRows
-                entries={roleValues}
-                totals={totalsValue}
-                measure={measure}
-                peak={rolePeak}
-              />
-              {report.helpers.calls > 0 && (
-                <div className="up-outside">
-                  <p className="up-caption">{t("outsideTurns")}</p>
-                  <div className="up-rank">
-                    <div className="up-rank-row">
-                      <span className="up-rank-nm">{t("helperCalls")}</span>
-                      <span className="up-rank-v">
-                        {helperValue === undefined
+                    <div className="up-hero-n">
+                      {measure === "cost"
+                        ? report.totals.costUsd === undefined
                           ? t("none")
-                          : measure === "cost"
-                            ? formatUsd(helperValue)
-                            : formatCompact(helperValue)}
-                      </span>
-                      <div className="up-rank-track">
-                        <span
-                          style={{
-                            width: `${
-                              helperValue !== undefined && rolePeak > 0
-                                ? Math.max(
-                                    1,
-                                    Math.round((helperValue / rolePeak) * 100),
-                                  )
-                                : 0
-                            }%`,
-                          }}
-                        />
-                      </div>
-                      <span className="up-rank-sub">
-                        {helperValue === undefined
-                          ? ""
-                          : formatShare(share(helperValue, totalsValue))}
-                      </span>
+                          : formatUsd(report.totals.costUsd)
+                        : formatCompact(total(report.totals.usage))}
                     </div>
-                  </div>
-                </div>
-              )}
-            </section>
-          </div>
-
-          <section className="up-sec" aria-labelledby="up-sessions">
-            <div className="up-sec-h">
-              <h2 className="up-h2" id="up-sessions">
-                {t("expensiveSessions")}
-              </h2>
-            </div>
-            <div className="up-sess conn">
-              {report.sessions.map((s) => {
-                const key = modelKey({ provider: s.provider, model: s.model });
-                const color = colors.get(key) ?? "var(--color-series-other)";
-                return (
-                  <div className="up-sess-row conn-row" key={s.sessionId}>
-                    <div className="up-sess-main">
-                      <div className="up-sess-title">
-                        {s.deleted
-                          ? t("deletedSession")
-                          : s.title || t("untitledSession")}
-                      </div>
-                      <div className="up-sess-proj">
-                        {s.projectId === ""
-                          ? t("noProject")
-                          : (s.projectName ?? t("deletedProject"))}
-                      </div>
-                    </div>
-                    <div className="up-sess-model">
-                      <span
-                        className="up-dot"
-                        style={{ "--dot": color } as CSSProperties}
-                      />
-                      <span className="nm">
-                        {labels.get(modelKey(s)) ?? labelOf(s.model)}
-                      </span>
-                    </div>
-                    <div className="up-sess-num mut">
-                      {t("sessionTurns", {
-                        count: s.turns,
-                        n: formatNumber(s.turns),
+                    <p className="up-hero-s">
+                      {measure === "cost"
+                        ? t("heroSubCost", {
+                            count: report.totals.sessions,
+                            n: formatNumber(report.totals.sessions),
+                          })
+                        : t("heroSub", {
+                            count: report.totals.sessions,
+                            n: formatNumber(report.totals.sessions),
+                          })}
+                    </p>
+                    <div className="up-figs">
+                      {models.map((m) => {
+                        const key = modelKey(m);
+                        return (
+                          <div
+                            className="up-fig"
+                            key={key}
+                            style={
+                              {
+                                "--dot": colors.get(key),
+                              } as CSSProperties
+                            }
+                          >
+                            <span className="up-dot" />
+                            <span className="nm">{labels.get(key) ?? key}</span>
+                            <span className="v">
+                              {measure === "cost"
+                                ? m.costUsd === undefined
+                                  ? t("none")
+                                  : formatUsd(m.costUsd)
+                                : formatCompact(total(m.usage))}
+                            </span>
+                            <span className="sub">
+                              {measure === "cost"
+                                ? t("figCost", {
+                                    share: formatShare(
+                                      share(m.costUsd ?? 0, totalsValue),
+                                    ),
+                                    tokens: formatCompact(total(m.usage)),
+                                  })
+                                : t("figTokens", {
+                                    share: formatShare(
+                                      share(total(m.usage), totalsValue),
+                                    ),
+                                    cost:
+                                      m.costUsd === undefined
+                                        ? t("none")
+                                        : formatUsd(m.costUsd),
+                                  })}
+                            </span>
+                          </div>
+                        );
                       })}
                     </div>
-                    <div className="up-sess-num mut">
-                      {formatCompact(total(s.usage))}
-                    </div>
-                    <div className="up-sess-num">
-                      {s.costUsd === undefined
-                        ? t("none")
-                        : formatUsd(s.costUsd)}
-                    </div>
                   </div>
-                );
-              })}
-            </div>
-          </section>
-        </div>
-      )}
+                  <section
+                    className="up-chart-sec"
+                    aria-labelledby={chartTitle}
+                  >
+                    <div className="up-sec-h">
+                      <h2 className="up-h2" id={chartTitle}>
+                        {t(
+                          report.days === 90
+                            ? measure === "cost"
+                              ? "weeklyCost"
+                              : "weeklyTokens"
+                            : measure === "cost"
+                              ? "dailyCost"
+                              : "dailyTokens",
+                        )}
+                      </h2>
+                    </div>
+                    <UsageChart
+                      buckets={buckets(report, measure)}
+                      series={series}
+                      measure={measure}
+                      titleId={chartTitle}
+                      height={chartHeight}
+                    />
+                  </section>
+                </div>
+
+                <section className="up-sec" aria-labelledby="up-totals">
+                  <div className="up-sec-h">
+                    <h2 className="up-h2" id="up-totals">
+                      {t("totals")}
+                    </h2>
+                  </div>
+                  <div className="up-totals">
+                    {[
+                      [
+                        t("totProcessed"),
+                        formatCompact(total(report.totals.usage)),
+                      ],
+                      [
+                        t("totCached"),
+                        formatCompact(report.totals.usage.cacheReadTokens),
+                      ],
+                      [
+                        t("totUncached"),
+                        formatCompact(report.totals.usage.inputTokens),
+                      ],
+                      [
+                        t("totOutput"),
+                        formatCompact(report.totals.usage.outputTokens),
+                      ],
+                      [t("totTurns"), formatNumber(report.totals.turns)],
+                    ].map(([label, value]) => (
+                      <div className="up-tot" key={label}>
+                        <div className="l">{label}</div>
+                        <div className="v">{value}</div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="up-sec" aria-labelledby="up-kinds">
+                  <div className="up-sec-h">
+                    <h3 className="up-h3" id="up-kinds">
+                      {t("tokensByType")}
+                    </h3>
+                    <span className="up-aside">
+                      {t("cacheShare", {
+                        value: formatShare(cacheShare(report.totals.usage)),
+                      })}
+                    </span>
+                  </div>
+                  <TokenKinds usage={report.totals.usage} />
+                </section>
+              </>
+            )}
+
+            {tab === "models" && (
+              <section className="up-sec" aria-labelledby="up-breakdown">
+                <div className="up-sec-h">
+                  <h2 className="up-h2" id="up-breakdown">
+                    {t("breakdown")}
+                  </h2>
+                  <Segment
+                    label={t("breakdown")}
+                    options={[
+                      ["model", t("breakdownModel")],
+                      ["day", t("breakdownDay")],
+                    ]}
+                    value={breakdown}
+                    onChange={setBreakdown}
+                  />
+                </div>
+                {breakdown === "model" ? (
+                  <ModelTable
+                    models={models}
+                    colors={colors}
+                    labels={labels}
+                    measure={measure}
+                    total={totalsValue}
+                    onOpen={setSelected}
+                  />
+                ) : (
+                  <DayTable report={report} labels={labels} />
+                )}
+              </section>
+            )}
+
+            {tab === "sessions" && (
+              <>
+                <div className="up-lists">
+                  <section className="up-list" aria-labelledby="up-project">
+                    <div className="up-sec-h">
+                      <h2 className="up-h2" id="up-project">
+                        {t("byProject")}
+                      </h2>
+                    </div>
+                    <RankRows
+                      entries={projects}
+                      totals={totalsValue}
+                      measure={measure}
+                    />
+                  </section>
+                  <section className="up-list" aria-labelledby="up-role">
+                    <div className="up-sec-h">
+                      <h2 className="up-h2" id="up-role">
+                        {t("byRole")}
+                      </h2>
+                    </div>
+                    <RankRows
+                      entries={roleValues}
+                      totals={totalsValue}
+                      measure={measure}
+                      peak={rolePeak}
+                    />
+                    {report.helpers.calls > 0 && (
+                      <div className="up-outside">
+                        <p className="up-caption">{t("outsideTurns")}</p>
+                        <div className="up-rank">
+                          <div className="up-rank-row">
+                            <span className="up-rank-nm">
+                              {t("helperCalls")}
+                            </span>
+                            <span className="up-rank-v">
+                              {helperValue === undefined
+                                ? t("none")
+                                : measure === "cost"
+                                  ? formatUsd(helperValue)
+                                  : formatCompact(helperValue)}
+                            </span>
+                            <div className="up-rank-track">
+                              <span
+                                style={{
+                                  width: `${
+                                    helperValue !== undefined && rolePeak > 0
+                                      ? Math.max(
+                                          1,
+                                          Math.round(
+                                            (helperValue / rolePeak) * 100,
+                                          ),
+                                        )
+                                      : 0
+                                  }%`,
+                                }}
+                              />
+                            </div>
+                            <span className="up-rank-sub">
+                              {helperValue === undefined
+                                ? ""
+                                : formatShare(share(helperValue, totalsValue))}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                </div>
+
+                <section className="up-sec" aria-labelledby="up-sessions">
+                  <div className="up-sec-h">
+                    <h2 className="up-h2" id="up-sessions">
+                      {t("expensiveSessions")}
+                    </h2>
+                  </div>
+                  <div className="up-sess conn">
+                    {report.sessions.map((s) => {
+                      const key = modelKey({
+                        provider: s.provider,
+                        model: s.model,
+                      });
+                      const color =
+                        colors.get(key) ?? "var(--color-series-other)";
+                      return (
+                        <div className="up-sess-row conn-row" key={s.sessionId}>
+                          <div className="up-sess-main">
+                            <div className="up-sess-title">
+                              {s.deleted
+                                ? t("deletedSession")
+                                : s.title || t("untitledSession")}
+                            </div>
+                            <div className="up-sess-proj">
+                              {s.projectId === ""
+                                ? t("noProject")
+                                : (s.projectName ?? t("deletedProject"))}
+                            </div>
+                          </div>
+                          <div className="up-sess-model">
+                            <span
+                              className="up-dot"
+                              style={{ "--dot": color } as CSSProperties}
+                            />
+                            <span className="nm">
+                              {labels.get(modelKey(s)) ?? labelOf(s.model)}
+                            </span>
+                          </div>
+                          <div className="up-sess-num mut">
+                            {t("sessionTurns", {
+                              count: s.turns,
+                              n: formatNumber(s.turns),
+                            })}
+                          </div>
+                          <div className="up-sess-num mut">
+                            {formatCompact(total(s.usage))}
+                          </div>
+                          <div className="up-sess-num">
+                            {s.costUsd === undefined
+                              ? t("none")
+                              : formatUsd(s.costUsd)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              </>
+            )}
+          </div>
+        )}
+      </div>
       {selected && report && (
         <UsageModelDialog
           report={report}
