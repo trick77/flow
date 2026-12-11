@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { overrideCourse, sendMessage } from "../api";
 import type { Course } from "../api/types.gen";
-import { Dot } from "./CourseStrip";
+import { Dot } from "./CourseLoops";
 import { refused, short, stepOf } from "./model";
 import "./course.css";
 
