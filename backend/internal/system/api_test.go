@@ -202,6 +202,25 @@ func TestGetSystem_noLive(t *testing.T) {
 	}
 }
 
+// The database's size counts its write-ahead log; a wal without the main file is 0.
+func TestGetSystem_databaseWAL(t *testing.T) {
+	r := newAPIRig(t)
+	if err := os.WriteFile(r.api.DBPath+"-wal", make([]byte, 566), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := decode[apitypes.SystemStatus](t, serve(t, r.api.GetSystem, "/api/system", false))
+	if got.DatabaseBytes != 1234+566 {
+		t.Errorf("databaseBytes = %d, want 1234 + 566", got.DatabaseBytes)
+	}
+
+	if err := os.Remove(r.api.DBPath); err != nil {
+		t.Fatal(err)
+	}
+	if got := decode[apitypes.SystemStatus](t, serve(t, r.api.GetSystem, "/api/system", false)); got.DatabaseBytes != 0 {
+		t.Errorf("databaseBytes without the main file = %d, want 0", got.DatabaseBytes)
+	}
+}
+
 // stuckSandbox is a Warm that ignores its context and answers api once gate closes.
 type stuckSandbox struct {
 	gate  chan struct{}

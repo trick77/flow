@@ -46,7 +46,7 @@ type Sessions interface {
 type API struct {
 	Version  string
 	Started  time.Time
-	DBPath   string // its size is databaseBytes; unreadable: 0
+	DBPath   string // its size plus its -wal's is databaseBytes; unreadable: 0
 	Sandbox  Sandbox
 	States   States
 	Instance string // "" is sandboxes.InstanceName
@@ -80,12 +80,24 @@ var _ httpapi.System = (*API)(nil)
 func (a *API) GetSystem(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	out := apitypes.SystemStatus{Version: a.Version, StartedAt: a.Started.UTC()}
-	if fi, err := os.Stat(a.DBPath); err == nil {
-		out.DatabaseBytes = fi.Size()
-	}
+	out.DatabaseBytes = a.databaseBytes()
 	out.HostMemoryBytes = a.hostMemory(ctx)
 	out.Live = a.live(ctx)
 	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// databaseBytes is the main file plus its write-ahead log, 0 when the main file is unreadable. The -shm file is left
+// out: an index of a few KiB.
+func (a *API) databaseBytes() int64 {
+	fi, err := os.Stat(a.DBPath)
+	if err != nil {
+		return 0
+	}
+	n := fi.Size()
+	if wal, err := os.Stat(a.DBPath + "-wal"); err == nil {
+		n += wal.Size()
+	}
+	return n
 }
 
 // hostMemory is the host's RAM, 0 while unknown.

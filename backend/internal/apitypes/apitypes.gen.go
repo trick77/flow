@@ -1768,7 +1768,7 @@ type SystemStatus struct {
 	Version string `json:"version"`
 	// When the server started.
 	StartedAt time.Time `json:"startedAt"`
-	// The database file's size; 0 when unreadable.
+	// The database's size on disk, its write-ahead log included; 0 when unreadable.
 	DatabaseBytes int64 `json:"databaseBytes"`
 	// The host's memory. Absent: unknown.
 	HostMemoryBytes int64 `json:"hostMemoryBytes,omitempty"`

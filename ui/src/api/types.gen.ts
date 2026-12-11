@@ -1513,7 +1513,7 @@ export interface SystemStatus {
   version: string;
   /** When the server started. */
   startedAt: string;
-  /** The database file's size; 0 when unreadable. */
+  /** The database's size on disk, its write-ahead log included; 0 when unreadable. */
   databaseBytes: number;
   /** The host's memory. Absent: unknown. */
   hostMemoryBytes?: number;
