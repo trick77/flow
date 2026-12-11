@@ -4,7 +4,8 @@
 //
 // Two ways in. Recorder.Observe takes every event the session follower reads and writes turn starts and turns,
 // status transitions, owner waits, permission requests and decisions, file-change counts, subagent calls, the
-// commits a turn added, the pull requests a tool's result names and the counters below.
+// commits a turn added, the pull requests a tool's result names, the subscription limit windows a Claude
+// rate_limit_event reports (when they changed) and the counters below.
 // The Record* methods take what the stream does not carry (helper-model calls, pull requests,
 // rate-limit and other waits, restart and renewal counters); their owners call them. The package imports no area:
 // every area can call it (sessions does, for its follower).
@@ -24,8 +25,11 @@ package metering
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -199,7 +203,10 @@ func (r *Recorder) Observe(ctx context.Context, se Session, e event.Event) error
 		}
 		return r.Store.RecordFileChange(ctx, c)
 	case *event.ProviderPassthrough:
-		return r.counter(ctx, se, e, CounterPassthrough, p.Name)
+		if err := r.counter(ctx, se, e, CounterPassthrough, p.Name); err != nil {
+			return err
+		}
+		return r.limits(ctx, se, e, p)
 	case *event.GateStarted:
 		// A shell call flowd's load admission held: the wait ends with its start.
 		if p.WaitedMs <= 0 {
@@ -302,6 +309,91 @@ func (r *Recorder) counter(ctx context.Context, se Session, e event.Event, count
 	seq := e.Seq
 	return r.Store.RecordCounter(ctx, Counter{ID: store.NewID(), Counter: counter, Class: class(cls), SessionID: &se.ID,
 		ProjectID: se.ProjectID, Seq: &seq, At: e.TS, Count: 1})
+}
+
+// limits records the subscription limit windows a Claude rate_limit_event reports. The ledger keeps a row only
+// when a window changed (RecordLimit).
+func (r *Recorder) limits(ctx context.Context, se Session, e event.Event, p *event.ProviderPassthrough) error {
+	if p.Provider != event.ProviderClaude || p.Name != "rate_limit_event" || p.RawTruncated {
+		return nil
+	}
+	seq := e.Seq
+	for _, w := range claudeLimits(p.Raw) {
+		if err := r.Store.RecordLimit(ctx, Limit{ID: store.NewID(), Provider: string(event.ProviderClaude),
+			LimitType: w.limitType, Utilization: w.utilization, ResetsAt: w.resetsAt, Status: w.status,
+			SessionID: &se.ID, Seq: &seq, At: e.TS}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// limitWindow is one limit window's state as a provider reported it.
+type limitWindow struct {
+	limitType   string
+	utilization *float64
+	resetsAt    *time.Time
+	status      string
+}
+
+// maxUtilization bounds a believable utilization: a window can run past its limit, not by orders of magnitude.
+const maxUtilization = 10
+
+// maxEpoch is the first second of year 10000: a later reset time would not store as a sortable time.
+const maxEpoch = 253402300800
+
+// claudeLimits reads the limit windows out of a Claude SDK rate_limit_event, in limit type order. It reads the
+// provider's raw message because the adapter passes the check through for every status and turns only refusals and
+// warnings into notices; the passthrough is the one place that carries the utilization. unifiedWindows is not in
+// the SDK's types and may be absent: then the top-level window, when it names one and says something. Anything
+// unreadable yields nothing.
+func claudeLimits(raw json.RawMessage) []limitWindow {
+	type window struct {
+		Status      string   `json:"status"`
+		ResetsAt    *float64 `json:"resetsAt"`
+		Utilization *float64 `json:"utilization"`
+	}
+	var msg struct {
+		Info *struct {
+			window
+			RateLimitType  string            `json:"rateLimitType"`
+			UnifiedWindows map[string]window `json:"unifiedWindows"`
+		} `json:"rate_limit_info"`
+	}
+	if err := json.Unmarshal(raw, &msg); err != nil || msg.Info == nil {
+		return nil
+	}
+	read := func(limitType string, w window) (limitWindow, bool) {
+		if limitType == "" {
+			return limitWindow{}, false
+		}
+		if u := w.Utilization; u != nil && (math.IsNaN(*u) || *u < 0 || *u > maxUtilization) {
+			return limitWindow{}, false
+		}
+		l := limitWindow{limitType: class(limitType), utilization: w.Utilization, status: class(w.Status)}
+		if s := w.ResetsAt; s != nil && *s > 0 && *s < maxEpoch {
+			at := time.Unix(int64(*s), 0).UTC()
+			l.resetsAt = &at
+		}
+		return l, true
+	}
+	info := msg.Info
+	if len(info.UnifiedWindows) == 0 {
+		if info.Utilization == nil && info.Status == "allowed" {
+			return nil
+		}
+		if l, ok := read(info.RateLimitType, info.window); ok {
+			return []limitWindow{l}
+		}
+		return nil
+	}
+	var out []limitWindow
+	for _, k := range slices.Sorted(maps.Keys(info.UnifiedWindows)) {
+		if l, ok := read(k, info.UnifiedWindows[k]); ok {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // status records a transition, and the owner wait it ends. The previous status comes from the ledger, not from

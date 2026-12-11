@@ -34,4 +34,7 @@ type Store interface {
 	RecordSubagent(ctx context.Context, s Subagent) error
 	RecordCommits(ctx context.Context, c Commits) error
 	RecordCounter(ctx context.Context, c Counter) error
+	// RecordLimit inserts the row unless the series (provider, limit_type) already holds a row at or after l.At, or
+	// its latest row before l.At has the same utilization, resets_at and status: a change, not every report.
+	RecordLimit(ctx context.Context, l Limit) error
 }
