@@ -516,6 +516,50 @@ func TestUpdate_pinOfAScheduleSessionWaitsForItsLock(t *testing.T) {
 	}
 }
 
+// errStoreDown is a store error that is none of the store's own answers.
+var errStoreDown = errors.New("store down")
+
+// faultStore is the store with a chosen call failing or the row changing under the caller, as a busy database or an
+// earlier write of another request does between a read and the write that follows it.
+type faultStore struct {
+	Store
+	// getErr fails the Get with that number of the wrapper's calls (0: every one).
+	getErr error
+	getAt  int
+	// updateErr is Update's answer instead of the row's write.
+	updateErr error
+	// onGet runs before the Get with that number of the wrapper's calls.
+	onGet func(call int)
+
+	mu    sync.Mutex
+	gets  int
+	wrote int
+}
+
+func (f *faultStore) Get(ctx context.Context, id string) (Session, error) {
+	f.mu.Lock()
+	f.gets++
+	call := f.gets
+	f.mu.Unlock()
+	if f.onGet != nil {
+		f.onGet(call)
+	}
+	if f.getErr != nil && (f.getAt == 0 || f.getAt == call) {
+		return Session{}, f.getErr
+	}
+	return f.Store.Get(ctx, id)
+}
+
+func (f *faultStore) Update(ctx context.Context, id string, p Patch) error {
+	f.mu.Lock()
+	f.wrote++
+	f.mu.Unlock()
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	return f.Store.Update(ctx, id, p)
+}
+
 // SettleIf asks may with the session's lock held: a yes sets it aside and announces it, a no keeps it as it is. A
 // busy session is refused as Update refuses it, whatever may says; a pinned one may says no to stays pinned.
 func TestSettleIf(t *testing.T) {
@@ -574,6 +618,144 @@ func TestSettleIf(t *testing.T) {
 		}
 		if se := row(t, r, id); !se.Pinned || se.SettledAt != nil {
 			t.Errorf("pinned session %+v, want it pinned and not set aside", se)
+		}
+	})
+	t.Run("unknown", func(t *testing.T) {
+		asked := false
+		err := r.svc.SettleIf(t.Context(), "nope", func(RunState) bool { asked = true; return true })
+		failsWith(t, "no session", err, apitypes.ErrorCodeNotFound)
+		if asked {
+			t.Error("may was asked about a session that is not there")
+		}
+	})
+	t.Run("archived", func(t *testing.T) {
+		id := newSession(t, r)
+		if err := r.svc.Store.Archive(t.Context(), id, false); err != nil {
+			t.Fatal(err)
+		}
+		asked := false
+		err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { asked = true; return true })
+		failsWith(t, "archived session", err, apitypes.ErrorCodeSessionArchived)
+		if asked || settledRow(t, r, id) {
+			t.Errorf("may asked %v, settled %v; want an archived session left as it is", asked, settledRow(t, r, id))
+		}
+	})
+	t.Run("child", func(t *testing.T) {
+		parent := newSession(t, r)
+		child := parent + "-child"
+		if err := r.svc.Store.Create(t.Context(), Session{ID: child, ProjectID: "p1", ParentID: &parent, Name: child,
+			Provider: "claude", Model: "m", Mode: "auto", Branch: "b-" + child}, nil); err != nil {
+			t.Fatal(err)
+		}
+		asked := false
+		err := r.svc.SettleIf(t.Context(), child, func(RunState) bool { asked = true; return true })
+		var ae *apitypes.Error
+		if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeConflict || ae.Field != "settled" {
+			t.Errorf("a started session: %v, want conflict (field settled)", err)
+		}
+		if asked || settledRow(t, r, child) {
+			t.Errorf("may asked %v, settled %v; want a started session left as it is", asked, settledRow(t, r, child))
+		}
+	})
+	t.Run("read fails", func(t *testing.T) {
+		id := newSession(t, r)
+		store := &faultStore{Store: r.svc.Store, getErr: errStoreDown, getAt: 1}
+		r.svc.Store = store
+		defer func() { r.svc.Store = store.Store }()
+		asked := false
+		err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { asked = true; return true })
+		if !errors.Is(err, errStoreDown) || asked {
+			t.Errorf("a failed read: %v, may asked %v; want the store's error and no question", err, asked)
+		}
+		if settledRow(t, r, id) {
+			t.Error("a session whose read failed was set aside")
+		}
+	})
+	t.Run("write fails", func(t *testing.T) {
+		id := newSession(t, r)
+		store := &faultStore{Store: r.svc.Store, updateErr: errStoreDown}
+		r.svc.Store = store
+		defer func() { r.svc.Store = store.Store }()
+		asked := false
+		err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { asked = true; return true })
+		if !errors.Is(err, errStoreDown) || !asked || store.wrote != 1 {
+			t.Errorf("a failed write: %v, may asked %v, %d writes; want the store's error", err, asked, store.wrote)
+		}
+		if settledRow(t, r, id) {
+			t.Error("a session whose write failed was set aside")
+		}
+	})
+	// A settle looks at the session twice: once for the owner's reading, once under the lock. A row that is gone or
+	// archived in between is answered as the first read would have answered it.
+	t.Run("gone before the lock", func(t *testing.T) {
+		id := newSession(t, r)
+		store := &faultStore{Store: r.svc.Store}
+		store.onGet = func(call int) {
+			if call == 2 {
+				if err := store.Delete(t.Context(), id); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		r.svc.Store = store
+		defer func() { r.svc.Store = store.Store }()
+		asked := false
+		err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { asked = true; return true })
+		failsWith(t, "gone before the lock", err, apitypes.ErrorCodeNotFound)
+		if asked {
+			t.Error("may was asked about a session gone before the lock")
+		}
+	})
+	t.Run("archived before the lock", func(t *testing.T) {
+		id := newSession(t, r)
+		store := &faultStore{Store: r.svc.Store}
+		store.onGet = func(call int) {
+			if call == 2 {
+				if err := store.Archive(t.Context(), id, false); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		r.svc.Store = store
+		defer func() { r.svc.Store = store.Store }()
+		asked := false
+		err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { asked = true; return true })
+		failsWith(t, "archived before the lock", err, apitypes.ErrorCodeSessionArchived)
+		if asked || settledRow(t, r, id) {
+			t.Errorf("may asked %v, settled %v; want an archived session left as it is", asked, settledRow(t, r, id))
+		}
+	})
+	t.Run("read under the lock fails", func(t *testing.T) {
+		id := newSession(t, r)
+		store := &faultStore{Store: r.svc.Store, getErr: errStoreDown, getAt: 2}
+		r.svc.Store = store
+		defer func() { r.svc.Store = store.Store }()
+		asked := false
+		err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { asked = true; return true })
+		if !errors.Is(err, errStoreDown) || asked {
+			t.Errorf("a failed read under the lock: %v, may asked %v", err, asked)
+		}
+		if settledRow(t, r, id) {
+			t.Error("a session whose second read failed was set aside")
+		}
+	})
+	t.Run("gone at the write", func(t *testing.T) {
+		id := newSession(t, r)
+		store := r.svc.Store
+		asked := false
+		err := r.svc.SettleIf(t.Context(), id, func(RunState) bool {
+			asked = true
+			if err := store.Delete(t.Context(), id); err != nil {
+				t.Error(err)
+			}
+			return true
+		})
+		failsWith(t, "gone at the write", err, apitypes.ErrorCodeNotFound)
+		if !asked {
+			t.Error("may was not asked")
+		}
+		if _, err := store.Get(t.Context(), id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("the session gone at the write is there: %v", err)
 		}
 	})
 }
