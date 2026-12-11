@@ -48,10 +48,13 @@ services:
       # Whatever certificate Traefik serves for the name (its own wildcard, say) covers it: no certresolver.
       traefik.http.routers.flow.tls: "true"
       traefik.http.routers.flow.service: flow
-      # Flow sends everything uncompressed (the UI bundle 1.3 MB, 370 KB gzipped). Traefik does not exclude
-      # text/event-stream on its own; compressed, the encoder may hold events back.
+      # Flow sends everything uncompressed (the UI bundle 1.3 MB, 370 KB gzipped). The event streams too: a session's
+      # open replays its whole log (28 MB, 5 MB gzipped, for 40k events, one flush each). Measured on traefik:v3
+      # (2026-12): a flush after body bytes passes at once, a single small live event too; headers flushed with no
+      # body are held, so ssewire.Open sends a comment with them. gzip only: each open stream keeps an encoder for
+      # its lifetime, br/zstd hold larger windows.
       traefik.http.routers.flow.middlewares: flow-compress
-      traefik.http.middlewares.flow-compress.compress.excludedContentTypes: text/event-stream
+      traefik.http.middlewares.flow-compress.compress.encodings: gzip
       # Preview hosts, preview-<session short id>-<port>.<BACKEND_PREVIEW_DOMAIN>, to the same service (Traefik v3
       # HostRegexp). Any domain: Flow checks the exact host name itself, so compose needs no variable for it.
       traefik.http.routers.flow-preview.rule: HostRegexp(`^preview-[0-9a-f]{12}-[0-9]{1,5}\.`)

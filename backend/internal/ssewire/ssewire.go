@@ -35,7 +35,11 @@ type Writer struct {
 	closed bool
 }
 
-// Open sends the event-stream headers and the 200 and flushes them.
+// openComment is written with the headers: a compressing proxy (Traefik's compress) holds back headers flushed with
+// no body, and the client's open would wait for the first event or keepalive (up to Heartbeat).
+const openComment = ": open\n\n"
+
+// Open sends the event-stream headers, the 200 and a comment line, and flushes them.
 func Open(w http.ResponseWriter) (*Writer, error) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
@@ -43,16 +47,10 @@ func Open(w http.ResponseWriter) (*Writer, error) {
 	h.Set("X-Accel-Buffering", "no")
 	s := &Writer{w: w, rc: http.NewResponseController(w)}
 	w.WriteHeader(http.StatusOK)
-	if err := s.flush(); err != nil {
+	if err := s.write(openComment); err != nil {
 		return nil, err
 	}
 	return s, nil
-}
-
-func (s *Writer) flush() error {
-	_ = s.rc.SetWriteDeadline(time.Now().Add(WriteTimeout))
-	defer func() { _ = s.rc.SetWriteDeadline(time.Time{}) }()
-	return s.rc.Flush()
 }
 
 // Encode is the wire form of frames.
