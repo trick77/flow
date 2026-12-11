@@ -40,6 +40,9 @@ CONTAINER_ADDRESS="${CONTAINER_ADDRESS:-$(awk -v r="$DOCKER_RANGE" '
 	function ip(s,  a) { split(s, a, "."); return ((a[1]*256 + a[2])*256 + a[3])*256 + a[4] }
 	BEGIN { split(r, p, "/"); n = int(ip(p[1]) / 2^(32 - p[2])) * 2^(32 - p[2]) + 2^(32 - p[2]) + 2
 		printf "%d.%d.%d.%d\n", int(n / 16777216) % 256, int(n / 65536) % 256, int(n / 256) % 256, n % 256 }')}"
+# The port of Flow's egress proxy on CONTAINER_ADDRESS (Flow's BACKEND_EGRESS_LISTEN): flow-sb-lan lets the sandbox
+# range reach it there, ahead of its 172.16/12 reject.
+EGRESS_PORT="${EGRESS_PORT:-3128}"
 INCUS_DIR="${INCUS_DIR:-/var/lib/incus}" # Incus' own variable: where its server.crt lies
 CERT_DIR="${CERT_DIR:-/etc/flow-host/incus}"
 # Owner of CERT_DIR and its files: the uid:gid Flow's container runs as (compose.yaml `user`), never 1000.
@@ -153,6 +156,10 @@ policy_rules() {
 	"$POLICY_HOST") printf 'rule family="ipv4" source address="%s" reject\n' "$RANGE" ;;
 	"$POLICY_DOCKER") printf 'rule family="ipv4" source address="%s" reject\n' "$RANGE" ;;
 	"$POLICY_LAN")
+		# Flow's egress proxy: bridged traffic to Flow's container meets this policy first (measured), and the
+		# 172.16/12 reject below covers CONTAINER_ADDRESS; the priority puts the accept ahead of it.
+		printf 'rule priority="-100" family="ipv4" source address="%s" destination address="%s" port port="%s" protocol="tcp" accept\n' \
+			"$RANGE" "$CONTAINER_ADDRESS" "$EGRESS_PORT"
 		for d in $LAN_DESTINATIONS; do
 			printf 'rule family="ipv4" source address="%s" destination address="%s" reject\n' "$RANGE" "$d"
 		done
@@ -172,9 +179,14 @@ policy_rules() {
 
 # own_stale POLICY RULE: a rule of Flow's that an earlier run made and these settings no longer want; policy()
 # replaces or removes it instead of refusing it as someone else's. flow-sb-incus: rules for another
-# CONTAINER_ADDRESS or INCUS_LISTEN. flow-sb-host: the zone-wide IPv6 reject of setups before IPV6_NFT.
+# CONTAINER_ADDRESS or INCUS_LISTEN. flow-sb-host: the zone-wide IPv6 reject of setups before IPV6_NFT. flow-sb-lan:
+# the egress proxy's accept for another range, CONTAINER_ADDRESS or EGRESS_PORT.
 own_stale() {
 	case "$1" in
+	"$POLICY_LAN")
+		printf '%s\n' "$2" | grep -Eqx \
+			'rule priority="-100" family="ipv4" source address="[0-9./]+" destination address="[0-9.]+" port port="[0-9]+" protocol="tcp" accept'
+		;;
 	"$POLICY_INCUS")
 		printf '%s\n' "$2" | grep -Eqx \
 			'rule family="ipv4" source NOT address="[0-9.]+"( destination address="[0-9.]+")? port port="[0-9]+" protocol="tcp" reject|rule family="ipv6" port port="[0-9]+" protocol="tcp" reject'
@@ -288,6 +300,8 @@ check_settings() {
 	printf '%s\n' "$INCUS_LISTEN" | grep -Eq '^((([0-9]{1,3}\.){3}[0-9]{1,3})|\[::\])?:[0-9]{1,5}$' ||
 		die "INCUS_LISTEN $INCUS_LISTEN is not <IPv4 address>:<port> (or a wildcard: 0.0.0.0:<port>, [::]:<port>, :<port>)"
 	cidr_valid "$CONTAINER_ADDRESS/32" || die "CONTAINER_ADDRESS $CONTAINER_ADDRESS is not an IPv4 address"
+	printf '%s\n' "$EGRESS_PORT" | grep -Eqx '[1-9][0-9]{0,4}' && [ "$EGRESS_PORT" -le 65535 ] ||
+		die "EGRESS_PORT $EGRESS_PORT is not a port"
 	ip_in "$CONTAINER_ADDRESS" "$SUBNET" || die "CONTAINER_ADDRESS $CONTAINER_ADDRESS is not in $SUBNET"
 	! ip_in "$CONTAINER_ADDRESS" "$RANGE" || die "CONTAINER_ADDRESS $CONTAINER_ADDRESS lies in the sandbox range $RANGE"
 	! ip_in "$CONTAINER_ADDRESS" "$DOCKER_RANGE" ||

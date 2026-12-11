@@ -283,6 +283,18 @@ with Traefik v3's `HostRegexp` and sends it to the same service; Flow checks the
 other. Other names under the domain stay with whatever serves them. Port 0 (`preview-<12 hex>-0.`, the files of a
 session's directory) matches the same `[0-9]{1,5}`: no new router, no new certificate, `compose.yaml` stays as it is.
 
+## Sandbox egress
+
+`BACKEND_EGRESS_PROXY=1` sends the sandbox's internet traffic through Flow's proxy (docs/architecture.md, "Sandbox
+egress"). Run this release's `deploy/host-setup.sh` first: it adds the accept in `flow-sb-lan` that lets the
+sandbox reach the proxy on `CONTAINER_ADDRESS:EGRESS_PORT` (3128); without it flowd's probe fails and the sandbox
+stays as it was. Then set `BACKEND_EGRESS_LISTEN=<CONTAINER_ADDRESS>:3128` and `BACKEND_EGRESS_DENY` (the host's
+public addresses) in `.env` and restart Flow. The proxy dials from Flow's container, which host-setup's
+`flow-sb-lan` does not cover: Flow refuses private, link-local and shared ranges itself (every default of
+`LAN_DESTINATIONS`), but a public network you added to `LAN_DESTINATIONS` must be repeated in
+`BACKEND_EGRESS_DENY`, or the sandbox reaches it through the proxy. Switching off is `BACKEND_EGRESS_PROXY=0` with the listen address kept:
+sessions started while it was on keep using the proxy until they end.
+
 ## Backup
 
 Flow brings no backup of its own; the host's file backup reads its data, made consistent first:
