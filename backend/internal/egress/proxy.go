@@ -1,0 +1,393 @@
+package egress
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ProbeHost is the host of flowd's probe, GET http://<ProbeHost>/ through the proxy: answered 204 by the proxy itself,
+// never decided or logged (.invalid never resolves anywhere).
+const ProbeHost = "probe.flow.invalid"
+
+// Proxy is the sandbox's way out: an explicit HTTP proxy (CONNECT and plain http) that takes connections only from
+// the sandbox's address, decides each target (Decide), checks where it resolves (Targets), dials exactly the checked
+// address and records the outcome. A client names its session in Proxy-Authorization's user, s-<session id> with an
+// empty password; no or an unknown one is an unknown origin, never a 407 (no client must be asked for a password).
+type Proxy struct {
+	// Sandbox is the only source address served; any other connection is closed unanswered.
+	Sandbox netip.Addr
+	Targets Targets
+	// Policy is read per connection; nil: no rules, ModeOff.
+	Policy func() Policy
+	// Project names a session's project; ok false for a session Flow does not know.
+	Project func(ctx context.Context, sessionID string) (projectID string, ok bool)
+	// Recorder gets every decision; nil records none.
+	Recorder interface{ Record(Entry) }
+	// Dial connects to a checked address (tests); nil: a net.Dialer with a 10 s timeout.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+	Log  *slog.Logger
+
+	mu        sync.Mutex
+	projects  map[string]string
+	listening bool
+	listenErr error
+}
+
+// Status reports whether the proxy listens, and the last listen error while it does not.
+func (p *Proxy) Status() (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.listening, p.listenErr
+}
+
+// Run listens on addr until ctx ends. A listen that fails (the bridge not there yet) is retried every 5 s and
+// logged once per distinct error: the sandbox has no way out meanwhile, the rest of Flow runs on.
+func (p *Proxy) Run(ctx context.Context, addr string) {
+	var lastErr string
+	for {
+		l, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", addr)
+		if err == nil {
+			p.setStatus(true, nil)
+			p.Log.Info("egress proxy listening", "addr", addr, "sandbox", p.Sandbox)
+			if err := p.Serve(ctx, l); err != nil {
+				p.Log.Error("egress proxy stopped", "addr", addr, "err", err)
+			}
+			p.setStatus(false, err)
+			if ctx.Err() != nil {
+				return
+			}
+		} else {
+			p.setStatus(false, err)
+			if err.Error() != lastErr {
+				lastErr = err.Error()
+				p.Log.Error("egress proxy not listening, retrying every 5 s", "addr", addr, "err", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+func (p *Proxy) setStatus(on bool, err error) {
+	p.mu.Lock()
+	p.listening, p.listenErr = on, err
+	p.mu.Unlock()
+}
+
+// Serve serves l until ctx ends; tunnels still open then are closed.
+func (p *Proxy) Serve(ctx context.Context, l net.Listener) error {
+	srv := &http.Server{Handler: p, ReadHeaderTimeout: 30 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
+	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
+	defer stop()
+	err := srv.Serve(sourceFilter{Listener: l, allow: p.Sandbox, log: p.Log})
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+// sourceFilter drops every connection not from the sandbox's address before a byte is read.
+type sourceFilter struct {
+	net.Listener
+	allow netip.Addr
+	log   *slog.Logger
+}
+
+func (f sourceFilter) Accept() (net.Conn, error) {
+	for {
+		c, err := f.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if fromAddr(c.RemoteAddr().String()) == f.allow {
+			return c, nil
+		}
+		f.log.Warn("egress proxy: connection from a foreign address refused", "from", c.RemoteAddr().String())
+		_ = c.Close()
+	}
+}
+
+func fromAddr(hostport string) netip.Addr {
+	ap, err := netip.ParseAddrPort(hostport)
+	if err != nil {
+		return netip.Addr{}
+	}
+	return ap.Addr().Unmap()
+}
+
+// ServeHTTP implements http.Handler.
+func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if fromAddr(r.RemoteAddr) != p.Sandbox {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Host == ProbeHost {
+		w.WriteHeader(http.StatusNoContent) // flowd's probe: the proxy is reachable from the sandbox
+		return
+	}
+	var host, port string
+	if r.Method == http.MethodConnect {
+		var err error
+		if host, port, err = net.SplitHostPort(r.Host); err != nil {
+			refuse(w, ErrBadRequest)
+			return
+		}
+	} else {
+		if r.URL.Scheme != "http" || r.URL.Host == "" {
+			refuse(w, ErrBadRequest)
+			return
+		}
+		host, port = r.URL.Hostname(), r.URL.Port()
+		if port == "" {
+			port = "80"
+		}
+	}
+	host = NormalizeHost(host)
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 || !validHost(host) {
+		refuse(w, ErrBadRequest)
+		return
+	}
+	origin := p.origin(r)
+	addrs, err := p.check(r.Context(), host, n, origin)
+	if err != nil {
+		p.Log.Info("egress refused", "host", host, "port", n, "project", origin.ProjectID, "reason", err.Error())
+		refuse(w, err)
+		return
+	}
+	if r.Method == http.MethodConnect {
+		p.tunnel(w, r, addrs, port)
+		return
+	}
+	p.forward(w, r, addrs, port)
+}
+
+// check decides host:port and resolves it, recording the outcome; a refusal is the error, its text the 403's.
+func (p *Proxy) check(ctx context.Context, host string, port int, o Origin) ([]netip.Addr, error) {
+	var policy Policy
+	if p.Policy != nil {
+		policy = p.Policy()
+	}
+	v := Decide(host, port, o, policy)
+	var addrs []netip.Addr
+	var err error
+	if !v.Allowed() {
+		err = ErrDenied
+	} else if addrs, err = p.Targets.Resolve(ctx, host); err != nil {
+		v = Deny
+	}
+	if p.Recorder != nil {
+		p.Recorder.Record(Entry{Host: host, Port: port, Verdict: v, ProjectID: o.ProjectID, At: time.Now()})
+	}
+	return addrs, err
+}
+
+// tunnel dials before it answers: a client that goes away meanwhile cancels the dial (the request's context ends
+// with the connection).
+func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, addrs []netip.Addr, port string) {
+	up, err := p.dialAny(r.Context(), addrs, port)
+	if err != nil {
+		if r.Context().Err() == nil {
+			http.Error(w, "Bad Gateway: "+err.Error(), http.StatusBadGateway)
+		}
+		return
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		_ = up.Close()
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	conn, brw, err := hj.Hijack()
+	if err != nil {
+		_ = up.Close()
+		return
+	}
+	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
+		_ = conn.Close()
+		_ = up.Close()
+		return
+	}
+	// Bytes the client sent after its request (a TLS hello) may sit in the server's buffer.
+	var client io.Reader = conn
+	if n := brw.Reader.Buffered(); n > 0 {
+		client = io.MultiReader(io.LimitReader(brw.Reader, int64(n)), conn)
+	}
+	Splice(r.Context(), conn, client, up)
+}
+
+// forward relays one plain http request to the checked address.
+func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, addrs []netip.Addr, port string) {
+	tr := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return p.dialAny(ctx, addrs, port)
+		},
+		DisableKeepAlives: true,
+	}
+	defer tr.CloseIdleConnections()
+	rp := &httputil.ReverseProxy{
+		// The request's absolute URL and Host stay; ReverseProxy drops the hop-by-hop headers,
+		// Proxy-Authorization among them.
+		Rewrite:       func(*httputil.ProxyRequest) {},
+		Transport:     tr,
+		FlushInterval: -1,
+		ErrorLog:      slog.NewLogLogger(p.Log.Handler(), slog.LevelDebug),
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
+			if r.Context().Err() == nil {
+				http.Error(w, "Bad Gateway", http.StatusBadGateway)
+			}
+		},
+	}
+	rp.ServeHTTP(w, r)
+}
+
+func (p *Proxy) dialAny(ctx context.Context, addrs []netip.Addr, port string) (net.Conn, error) {
+	dial := p.Dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+	}
+	var last error
+	for _, a := range addrs {
+		if !p.Targets.Allowed(a) {
+			continue // Resolve checked them; never dial one that is not
+		}
+		c, err := dial(ctx, "tcp4", net.JoinHostPort(a.String(), port))
+		if err == nil {
+			return c, nil
+		}
+		last = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if last == nil {
+		last = ErrRefusedIP
+	}
+	return nil, last
+}
+
+// origin reads the session from Proxy-Authorization (Basic, user s-<id>) and looks its project up, cached.
+func (p *Proxy) origin(r *http.Request) Origin {
+	id := sessionOf(r.Header.Get("Proxy-Authorization"))
+	if id == "" || p.Project == nil {
+		return Origin{}
+	}
+	p.mu.Lock()
+	project, ok := p.projects[id]
+	p.mu.Unlock()
+	if ok {
+		return Origin{SessionID: id, ProjectID: project}
+	}
+	project, known := p.Project(r.Context(), id)
+	if !known {
+		return Origin{}
+	}
+	p.mu.Lock()
+	if p.projects == nil || len(p.projects) >= 4096 {
+		p.projects = map[string]string{}
+	}
+	p.projects[id] = project
+	p.mu.Unlock()
+	return Origin{SessionID: id, ProjectID: project}
+}
+
+// sessionOf is the session id in a Basic proxy credential "s-<id>:" (password ignored), "" for anything else.
+func sessionOf(h string) string {
+	enc, ok := strings.CutPrefix(h, "Basic ")
+	if !ok {
+		return ""
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(enc))
+	if err != nil {
+		return ""
+	}
+	user, _, _ := strings.Cut(string(raw), ":")
+	id, ok := strings.CutPrefix(user, "s-")
+	if !ok || id == "" || len(id) > 64 {
+		return ""
+	}
+	for _, c := range id {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return ""
+		}
+	}
+	return id
+}
+
+// validHost reports whether h can be a DNS name or an IPv4 literal: letters, digits, '-', '_' and dots.
+func validHost(h string) bool {
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	for _, c := range h {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+func refuse(w http.ResponseWriter, err error) {
+	status := http.StatusForbidden
+	if errors.Is(err, ErrBadRequest) {
+		status = http.StatusBadRequest
+	}
+	text := "Forbidden by Flow: "
+	if status == http.StatusBadRequest {
+		text = "Bad Request: "
+	}
+	http.Error(w, text+refusalText(err), status)
+}
+
+// refusalText is the refusal without the resolver's own words.
+func refusalText(err error) string {
+	for _, e := range []error{ErrIPLiteral, ErrRefusedIP, ErrNoAddress, ErrDenied, ErrBadRequest} {
+		if errors.Is(err, e) {
+			return e.Error()
+		}
+	}
+	return err.Error()
+}
+
+// Splice copies both ways between a client and an upstream connection until both directions ended or ctx ends;
+// client reads from in (the client connection, maybe behind bytes already buffered). A direction that ends half-
+// closes its writer, so a client's EOF reaches the upstream. Both connections are closed on return.
+func Splice(ctx context.Context, client net.Conn, in io.Reader, up net.Conn) {
+	stop := context.AfterFunc(ctx, func() {
+		_ = client.Close()
+		_ = up.Close()
+	})
+	defer stop()
+	done := make(chan struct{}, 2)
+	half := func(dst net.Conn, src io.Reader) {
+		_, _ = io.Copy(dst, src)
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		} else {
+			_ = dst.Close()
+		}
+		done <- struct{}{}
+	}
+	go half(up, in)
+	go half(client, up)
+	<-done
+	<-done
+	_ = client.Close()
+	_ = up.Close()
+}

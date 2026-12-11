@@ -1,0 +1,238 @@
+package egress
+
+import (
+	"context"
+	"database/sql"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/trick77/flow/internal/store"
+)
+
+// LogKeep is how long the target log keeps a day.
+const LogKeep = 30 * 24 * time.Hour
+
+// maxPending bounds the rows the recorder holds between flushes: a loop over random names makes one per name. Beyond
+// it new rows are counted as dropped until the next flush.
+const maxPending = 10_000
+
+// LogStore keeps the target log.
+type LogStore interface {
+	// Add adds each row's count to the stored row of its key (day, host, port, verdict, project), widening its first
+	// and last seen, or stores it as new; all or none.
+	Add(ctx context.Context, rows []LogRow) error
+	// Prune removes the days before day (YYYY-MM-DD).
+	Prune(ctx context.Context, day string) (int64, error)
+}
+
+// Entry is one connection's decision.
+type Entry struct {
+	Host      string
+	Port      int
+	Verdict   Verdict
+	ProjectID string
+	At        time.Time
+}
+
+type logKey struct {
+	day, host string
+	port      int
+	verdict   Verdict
+	project   string
+}
+
+// Recorder aggregates entries in memory and writes them in batches: SQLite sees one transaction per flush, not one
+// write per connection.
+type Recorder struct {
+	Store LogStore
+	Log   *slog.Logger
+	// Every is the flush interval (0: 30 s).
+	Every time.Duration
+
+	mu      sync.Mutex
+	pending map[logKey]*LogRow
+	dropped int
+}
+
+// Record counts e.
+func (r *Recorder) Record(e Entry) {
+	at := e.At.UTC()
+	k := logKey{day: at.Format(time.DateOnly), host: e.Host, port: e.Port, verdict: e.Verdict, project: e.ProjectID}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pending == nil {
+		r.pending = map[logKey]*LogRow{}
+	}
+	if row, ok := r.pending[k]; ok {
+		row.Count++
+		row.FirstSeen, row.LastSeen = minTime(row.FirstSeen, at), maxTime(row.LastSeen, at)
+		return
+	}
+	if len(r.pending) >= maxPending {
+		r.dropped++
+		return
+	}
+	r.pending[k] = &LogRow{Day: k.day, Host: e.Host, Port: e.Port, Verdict: e.Verdict, ProjectID: e.ProjectID,
+		Count: 1, FirstSeen: at, LastSeen: at}
+}
+
+// Flush writes what was recorded since the last flush. Rows a failed write held are kept for the next one.
+func (r *Recorder) Flush(ctx context.Context) error {
+	r.mu.Lock()
+	batch, dropped := r.pending, r.dropped
+	r.pending, r.dropped = nil, 0
+	r.mu.Unlock()
+	if dropped > 0 {
+		r.Log.Warn("egress log: rows dropped, too many distinct targets between two writes", "dropped", dropped)
+	}
+	if len(batch) == 0 {
+		return nil
+	}
+	rows := make([]LogRow, 0, len(batch))
+	for _, row := range batch {
+		rows = append(rows, *row)
+	}
+	if err := r.Store.Add(ctx, rows); err != nil {
+		r.mu.Lock()
+		for _, row := range rows {
+			r.mergeLocked(row)
+		}
+		r.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+func (r *Recorder) mergeLocked(row LogRow) {
+	if r.pending == nil {
+		r.pending = map[logKey]*LogRow{}
+	}
+	k := logKey{day: row.Day, host: row.Host, port: row.Port, verdict: row.Verdict, project: row.ProjectID}
+	if p, ok := r.pending[k]; ok {
+		p.Count += row.Count
+		p.FirstSeen, p.LastSeen = minTime(p.FirstSeen, row.FirstSeen), maxTime(p.LastSeen, row.LastSeen)
+		return
+	}
+	if len(r.pending) >= maxPending {
+		r.dropped++
+		return
+	}
+	r.pending[k] = &row
+}
+
+// Run flushes every Every and prunes days older than LogKeep once a day, until ctx ends; then it flushes once more,
+// bounded, so a shutdown keeps what was recorded.
+func (r *Recorder) Run(ctx context.Context) {
+	every := r.Every
+	if every <= 0 {
+		every = 30 * time.Second
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	var pruned string
+	for {
+		select {
+		case <-ctx.Done():
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if err := r.Flush(fctx); err != nil {
+				r.Log.Warn("egress log: final write", "err", err)
+			}
+			return
+		case <-t.C:
+		}
+		if err := r.Flush(ctx); err != nil {
+			r.Log.Warn("egress log: write", "err", err)
+		}
+		if today := time.Now().UTC().Format(time.DateOnly); today != pruned {
+			cut := time.Now().UTC().Add(-LogKeep).Format(time.DateOnly)
+			if n, err := r.Store.Prune(ctx, cut); err != nil {
+				r.Log.Warn("egress log: prune", "err", err)
+			} else {
+				pruned = today
+				if n > 0 {
+					r.Log.Info("egress log pruned", "rows", n, "before", cut)
+				}
+			}
+		}
+	}
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// SQL is the LogStore on Flow's database.
+type SQL struct{ DB *sql.DB }
+
+var _ LogStore = SQL{}
+
+// Add implements LogStore. A project deleted since the entry was recorded stores as none.
+func (s SQL) Add(ctx context.Context, rows []LogRow) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, row := range rows {
+		project := sql.NullString{String: row.ProjectID, Valid: row.ProjectID != ""}
+		if project.Valid {
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM projects WHERE id = ?`, row.ProjectID).
+				Scan(&n); err != nil {
+				return err
+			}
+			project.Valid = n > 0
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO egress_log (day, host, port, verdict, project_id, count,
+			first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (day, host, port, verdict, coalesce(project_id, '')) DO UPDATE SET
+			count = count + excluded.count, first_seen = min(first_seen, excluded.first_seen),
+			last_seen = max(last_seen, excluded.last_seen)`, row.Day, row.Host, row.Port, string(row.Verdict),
+			project, row.Count, store.Format(row.FirstSeen), store.Format(row.LastSeen)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Prune implements LogStore.
+func (s SQL) Prune(ctx context.Context, day string) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM egress_log WHERE day < ?`, day)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// Rows reads the log, newest day first (tests, and the settings page later).
+func (s SQL) Rows(ctx context.Context) ([]LogRow, error) {
+	q, err := s.DB.QueryContext(ctx, `SELECT day, host, port, verdict, coalesce(project_id, ''), count, first_seen,
+		last_seen FROM egress_log ORDER BY day DESC, host, port, verdict, project_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = q.Close() }()
+	var out []LogRow
+	for q.Next() {
+		var r LogRow
+		var verdict, first, last string
+		if err := q.Scan(&r.Day, &r.Host, &r.Port, &verdict, &r.ProjectID, &r.Count, &first, &last); err != nil {
+			return nil, err
+		}
+		r.Verdict, r.FirstSeen, r.LastSeen = Verdict(verdict), store.Parse(first), store.Parse(last)
+		out = append(out, r)
+	}
+	return out, q.Err()
+}

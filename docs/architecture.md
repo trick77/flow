@@ -1320,6 +1320,27 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   `Host: localhost:<port>` (Vite refuses unknown hosts); `Authorization` and `Flow-Protocol` never do. No timeout,
   streams flush at once (SSE, HMR). The client's `Port(port)` is the matching reverse proxy, flowd's answers as
   they are.
+- **Sandbox egress** (`BACKEND_EGRESS_PROXY`, default off). On, the sandbox reaches the internet through Flow
+  (`internal/egress`), no TLS interception. The proxy listens whenever `BACKEND_EGRESS_LISTEN` is set, switch on or
+  off: hosts started while it was on keep the proxy in their environment until they end, so switching off must not
+  cut them; the switch only tells flowd what to do (below). `BACKEND_EGRESS_DENY` is required with a listen address
+  (`none` where the host has nothing to keep out, flow-dev). One decision per target
+  (`egress.Decide`: host, port, origin): denying rules, the built-in list (agents' APIs, GitHub, the registries),
+  allowing rules, then the mode; only mode `off` exists yet (allow, log as `unlisted`). A rule without a port is 443
+  and 80. Whatever the decision, the target check holds: Flow resolves the name itself (IPv4 only) and dials exactly
+  the address it checked; IP literals are refused (the interception pool `198.18.0.0/15` with them), and so is a
+  name with any address that is private, shared, loopback, link-local (metadata), multicast, reserved, on the
+  sandbox subnet or in `BACKEND_EGRESS_DENY` (the host's public addresses), so rebinding onto the bridge fails.
+  The proxy listens on `BACKEND_EGRESS_LISTEN` (production `CONTAINER_ADDRESS:3128`; flow-dev, Flow on the host,
+  the bridge's gateway), the address the sandbox dials too, and serves only the sandbox's address; anything else is
+  closed unanswered. CONNECT and plain http; a refusal is a 403 with a short reason (clients show "Forbidden" or
+  "tunnel failed", measured). A CONNECT is dialed before the 200: a client that leaves cancels the dial. Origin:
+  `Proxy-Authorization` Basic user `s-<session id>` with an empty password (git, wget and pip need the empty
+  password; git also `GIT_HTTP_PROXY_AUTHMETHOD=basic`), looked up to its project; none or an unknown one is an
+  unknown origin, never a 407. The session id is no secret, only a label. Every decision goes to `egress_log`,
+  aggregated in memory per UTC day, host, port, verdict and project and written in one transaction every 30 s
+  (at most 10'000 distinct rows between writes), 30 days kept; a deleted project's rows keep their counts without
+  it.
 - **Missing bridge.** `docker network rm` deletes `flowbr0` even with the sandbox attached; it runs on, cut off,
   and Incus never re-attaches it. Flow checks the bridge's ports before every bring-up: bridge missing → the
   sandbox is `failed` (`sandbox_network_missing`), nothing is created, started or delivered and nothing retries by

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -31,6 +32,7 @@ import (
 	"github.com/trick77/flow/internal/configsync"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/dbbackup"
+	"github.com/trick77/flow/internal/egress"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -205,6 +207,7 @@ func serve(logs *logstore.Store) (err error) {
 			(&system.Sampler{Sandbox: manager, States: manager.Runtime, Store: system.SQL{DB: db},
 				Log: areaLog("system")}).Run(base)
 		}()
+		egressDone := runEgress(base, cfg, db)
 		// Runs before db.Close (defers run last first): background title calls, the idle rule, the recap pass, the
 		// schedules' worker, the janitor, the preview log push, the resource sampler and the database copy end with base
 		// and are waited for, so none touches the database after it closed. A recap call cut off by base stores nothing
@@ -223,6 +226,7 @@ func serve(logs *logstore.Store) (err error) {
 			<-previewPushed
 			<-backedUp
 			<-sampled
+			<-egressDone
 			if !svc.FlushTitles(titleFlushTimeout) {
 				slog.Warn("helper title calls still running at shutdown")
 			}
@@ -250,6 +254,35 @@ func serve(logs *logstore.Store) (err error) {
 	slog.Info("listening", "addr", cfg.Addr)
 	// Serve stops on SIGINT/SIGTERM (kit's run.Context) and drains.
 	return httpx.Serve(context.Background(), srv, shutdownTimeout)
+}
+
+// runEgress starts the sandbox's egress proxy and its target log whenever BACKEND_EGRESS_LISTEN is set, the switch
+// on or off: hosts started while it was on keep the proxy in their environment. The channel closes once both ended
+// with ctx (the log's last write done), at once without a listen address.
+func runEgress(ctx context.Context, cfg config.Config, db *sql.DB) <-chan struct{} {
+	done := make(chan struct{})
+	if !cfg.Egress.Listen.IsValid() {
+		close(done)
+		return done
+	}
+	log := areaLog("egress")
+	rec := &egress.Recorder{Store: egress.SQL{DB: db}, Log: log}
+	sessionStore := sessions.SQL{DB: db}
+	deny := append([]netip.Prefix{cfg.SandboxNetwork.Subnet}, cfg.Egress.Deny...)
+	p := &egress.Proxy{Sandbox: cfg.SandboxAddress, Targets: egress.Targets{Resolver: net.DefaultResolver, Deny: deny},
+		Recorder: rec, Log: log,
+		Project: func(ctx context.Context, id string) (string, bool) {
+			s, err := sessionStore.Get(ctx, id)
+			return s.ProjectID, err == nil
+		}}
+	var wg sync.WaitGroup
+	wg.Go(func() { rec.Run(ctx) })
+	wg.Go(func() { p.Run(ctx, cfg.Egress.Listen.String()) })
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	return done
 }
 
 // logHelperOff says at start that no helper model is configured; logged with or without Incus.
