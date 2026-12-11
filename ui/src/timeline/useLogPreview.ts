@@ -20,9 +20,10 @@ export const previewLimit = 500;
 // once the stream's fold holds all of it: the read-back ended, or reached the
 // page's last seq (readSeq). Not on the timeline's reveal: its timers may show
 // the read-back while it still stands at the log's start. A failed read
-// leaves no preview: the view waits as without one. Only a look: what the
-// view derives from the whole log (requests that wait, the queue, tasks,
-// context) comes with the read-back.
+// leaves no preview: the view waits as without one. Read once: it never
+// hears a request settle, so its waiting cards answer only while the
+// session's live status waits (SessionView). The rest the view derives from
+// the whole log (the queue, tasks, context) comes with the read-back.
 export function useLogPreview(
   sessionId: string,
   lastSeq: number | undefined,

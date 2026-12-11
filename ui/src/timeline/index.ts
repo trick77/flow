@@ -10,5 +10,5 @@ export {
 } from "./fold";
 export { ScheduleBar } from "./ScheduleBar";
 export { emptyStream, reduceStream, type StreamState } from "./state";
-export { Timeline } from "./Timeline";
+export { Timeline, waits } from "./Timeline";
 export { useSessionStream } from "./useSessionStream";

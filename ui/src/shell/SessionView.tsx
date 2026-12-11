@@ -59,6 +59,7 @@ import {
   hostGone,
   ScheduleBar,
   Timeline,
+  waits,
   useSessionStream,
 } from "../timeline";
 import {
@@ -650,6 +651,20 @@ export function withSent(
   return { folded: { ...base, turnStartedAt: last.ts }, working: true };
 }
 
+// shownPreview is a preview as shown with the session's live status: its
+// waiting cards stay only while that status waits on the owner, the page
+// being read once (it never hears a request settle).
+export function shownPreview(preview: Folded, status: SessionStatus): Folded {
+  if (status === "approval" || status === "question" || status === "plan")
+    return preview;
+  return {
+    ...preview,
+    items: preview.items.filter((item) => !waits(item)),
+    status,
+    pendingQuestion: undefined,
+  };
+}
+
 // shownTimeline is the session's timeline as shown, and whether the working
 // row shows for a send (withSent). Down, the agent process went with the
 // sandbox: its tasks run no more (hostGone). The agent's preview addresses
@@ -967,22 +982,39 @@ function MainView({
   );
   const shown = sentView.folded;
   // The preview as the timeline would show it: the owner's sends, the
-  // preview cards, a sandbox gone down.
+  // preview cards, a sandbox gone down. The page is read once and never
+  // hears a request settle: its waiting cards stay only while the session's
+  // live status waits on the owner. An answer (here or elsewhere) moves that
+  // status on and takes them out, the composer's question with them.
   const previewShown = useMemo(
     () =>
-      preview && shownTimeline(preview, { down, short, sends, echo }).folded,
-    [down, preview, echo, short, sends],
+      preview &&
+      shownPreview(
+        shownTimeline(preview, { down, short, sends, echo }).folded,
+        session.status,
+      ),
+    [down, preview, echo, short, sends, session.status],
   );
+  // The timeline shows the preview (its rule): the composer answers and
+  // waits as the preview does then.
+  const previewing = previewShown !== undefined && !shown.ended;
+  const pendingQuestion = previewing
+    ? previewShown.pendingQuestion
+    : folded.pendingQuestion;
   // The files of the session's preview cards, in the header's list.
   const files = useMemo(() => previewFiles(shown.items), [shown.items]);
   // The bar follows the sidebar's clock: one truth for both.
   const schedule = shownSchedule(shown, session.scheduled);
-  const status = down ? session.status : (folded.status ?? session.status);
+  // While the preview shows, the read-back's status is the log's past: the
+  // session's own is the present.
+  const status =
+    down || previewing ? session.status : (folded.status ?? session.status);
   // A turn runs: a message sent now queues. Stop and queueing follow the
   // events only, never an echo: no turn exists to stop before they say so.
-  const running = down
-    ? status === "working"
-    : folded.turnOpen || status === "working";
+  const running =
+    down || previewing
+      ? status === "working"
+      : folded.turnOpen || status === "working";
   const send = (e: Echo, outcome: Promise<SendOutcome>) =>
     trackSend(session.id, e, outcome, running);
   // A send that failed while its composer was gone, for this one to take.
@@ -1226,7 +1258,7 @@ function MainView({
                   if (
                     box &&
                     box.value.trim() !== "" &&
-                    requestId === folded.pendingQuestion?.request.requestId
+                    requestId === pendingQuestion?.request.requestId
                   )
                     box.form?.requestSubmit();
                 }}
@@ -1259,7 +1291,7 @@ function MainView({
                       catalog={catalog}
                       queue={folded.queue}
                       toolSince={oldestCommandStart(folded.runningTools)}
-                      questionId={folded.pendingQuestion?.request.requestId}
+                      questionId={pendingQuestion?.request.requestId}
                       waiting={
                         status === "approval" ||
                         status === "question" ||
