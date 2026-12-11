@@ -304,8 +304,11 @@ plan, mock, plan check, units, code review, fixes, gate, merge, each with a stat
 
 Facts, never claims: plan = the owner's approval; mock = an `*.html` the orchestrator wrote before it; plan check =
 a `plan-reviewer` run (Claude composition) or the review session's report (Mixed); units = implementer runs after
-the approval; code review = the orchestrator's own `code-review` Skill call that ended `ok` after the latest approval
-and after a unit; fixes = implementer runs after that review (shown, never blocking: one review per build); gate =
+the approval, a started session's ending only on its done or failed report; code review = the orchestrator's own
+`code-review` Skill call that ended `ok` after the latest approval (a unit started after it takes it back; a failed
+re-review keeps the earlier stamp); fixes = implementer runs after that review (shown, never blocking: one review per
+build); merge = a `gh pr merge` (not `--auto`) or a push to the default branch that ended ok; a refusal shows what it
+found missing, and the card lists only that; gate =
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
 an executable `pre-push` hook (`off` without one: only the review counts). A new plan approval after units opens a
 new round: later steps go back to pending.
