@@ -1796,6 +1796,47 @@ model call. Without a helper model no text is read and nothing previews (`provid
 no schedule gets a new interval, existing ones run and every other field can be edited. One call per reading, the
 first 200 characters, metered as task `schedule`; a helper that does not answer is `upstream`.
 
+**System stats.** flowd's `GET /v1/stats` reports CPU pressure (PSI `some`/`full` avg10) and memory (current, max;
+0 no limit) of the sandbox's root cgroup, and the usage of its three filesystems (root, home volume, work volume; one
+that cannot be read is left out). With `?sizes=1` it adds directory sizes: the home volume's build caches, the
+agent's Docker data, the session logs, each project's work directory. Walking them costs minutes of disk reads on a
+full volume, so they are measured in the background, held 10 min and never waited for: the answer carries the last
+measurement and when it was taken, none on the first ask. Only `GET /api/system` asks for sizes; the sampler never
+does, so the walk costs I/O only while someone looks. An older flowd answers 404 (`ErrUnsupported`): no live figures,
+no sample. The process count and limit come from Incus' instance state, the host's RAM from `/1.0/resources` (asked
+until known, then kept).
+The sampler (in the server) writes one `system_samples` row a minute, only against a sandbox already warm (`Warm`
+never starts one); stopped, not warm or unreachable writes nothing, so the history shows a gap. Rows older than 14
+days are pruned (hourly), unlike the usage ledger, which is never pruned. An earlier `metering_sandbox_samples` was
+dropped because nothing ever wrote it; this table has its writer. A failure logs once until it changes, so a broken
+sandbox does not log every minute.
+API, read-only and readable with an API token: `GET /api/system` (version, start, database size, host RAM, the live
+figures with sizes; no live part while the sandbox is not warm), `GET /api/system/history?range=1h|24h|7d|14d`
+(default 24h; buckets aligned to the epoch, at most 240 per range and never shorter than a minute, each with mean and
+max of CPU `some`, memory and processes; empty buckets left out) and `GET /api/system/operations?range=24h|7d|30d`
+(sessions by status now; turns and their errors, counters and waits from the ledger in the rolling window). The
+operations list the counters `turn_error`, `turn_lost`, `provider_error`, `flow_restart` always, and the waits
+`owner_approval`, `owner_question`, `owner_plan`, `check_queue` always, any other reason only when it has rows. Not
+counted yet: the counters `flowd_restart` and `reconnect` and the waits `sandbox_start`, `sandbox_resume`,
+`rate_limit`, `provider_retry`, `credential_renewal` have no writer, so the System page does not list them.
+
+**Subscription limits.** The sidecar passes Claude's `rate_limit_event` through (hidden, no row) for every status but
+a refusal (`rejected`) or a warning (`allowed_warning`), which become notices instead and are not passed through. The
+ledger's `Observe` reads both and keeps a row per change in `metering_limits`. From the passthrough's
+`rate_limit_info`: per window in `unifiedWindows`, else the top-level window when it names a type and reports
+something beyond a bare `allowed`; a utilization out of range (negative, above 10) or an unreadable message yields
+nothing. From a Claude session's `rate_limit_warning` / `rate_limited` notice (status `allowed_warning` /
+`rejected`): the window its `rateLimitType` names, none without one (`rate_limited` for a failed message carries
+`error` instead); `utilization`, for a warning without one `surpassedThreshold`, and `resetsAt` (epoch seconds) under
+the same bounds, an unreadable or out-of-range value left out (NULL), the row kept. Why the raw
+message and not a new event kind: no contract change and no second durable event per API response (one comes with
+each). The cost: the server depends on the SDK's raw shape; `unifiedWindows` is not in the SDK's types, the typed
+top-level fields are the fallback. The limit belongs to the account, not the session: all sessions' reports form one
+series per provider and limit type, ordered by event time; a report not newer than the series' newest row, or equal
+to the row before it, is dropped, in one statement so two sessions' followers cannot both write. `GET
+/api/usage/limits` answers the latest row per limit (a window whose reset time passed is left out) and 7 days of
+utilization history. OpenCode reports none.
+
 ## Owner operations on projects and the profile
 
 - **Project delete** (`DELETE /api/projects/{id}`). Refused with `project_has_sessions` while a session of the project

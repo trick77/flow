@@ -104,7 +104,8 @@ name instead is listed under "Pass-through".
   Claude sign-in choice and what an unavailable model lacks (Claude a sign-in, OpenCode a key).
 - Exceptions to the generic row: the adapter marks them with `display` (the events stay in the log and the metering).
   `hidden` gets no row: Claude's `command_lifecycle`, `rate_limit_event` (whatever its status; refusals and warnings are
-  notices instead) and the user message that is only the interrupt marker (`[Request interrupted by user…]`). `thinking`,
+  notices instead; the server's ledger reads the subscription limits from the passthrough's `rate_limit_info` and from
+  the `rate_limit_warning` / `rate_limited` notices' params, so both are load-bearing) and the user message that is only the interrupt marker (`[Request interrupted by user…]`). `thinking`,
   Claude's `system/thinking_tokens`, becomes one "Thinking" indicator, on its own, while it is the running turn's
   latest activity. Seen as rows in a real session they were noise, one per message. Claude Code sends several
   estimates a second: the sidecar passes on the first of a thinking phase and drops the rest until it writes a durable

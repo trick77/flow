@@ -46,7 +46,8 @@ is added before code imports it.
 | preview | `internal/preview` | `httpapi.Previews`, `Options.Preview`, `Options.IsPreviewHost` | flowdproto |
 | helper-model tasks | `internal/helper` | titles, branch names, summaries, PR text, a schedule's interval text as a cron template (`ParseSchedule`, task `schedule`; the draw and its limits are schedules') | toolkit/llmwire, toolkit/cron (`ValidTemplate`), metering |
 | metering | `internal/metering` | the usage ledger: `sessions.Meter` (fed by the follower), `metering.Store`, the `Record*` API | imports no area (every area may call it); reads `session_worktrees` + `project_repos` for a turn's repos |
-| usage | `internal/usage` | `httpapi.Usage` (one session's usage, usage across sessions) | sessions (the session lookup), metering (row types); reads the metering tables, `sessions`, `projects` and the profile's zone, read-only |
+| usage | `internal/usage` | `httpapi.Usage` (one session's usage, usage across sessions, subscription limits) | sessions (the session lookup), metering (row types); reads the metering tables (`metering_limits` included), `sessions`, `projects` and the profile's zone, read-only |
+| system | `internal/system`, `ui/src/system`, `locales/en/system.ts` | `httpapi.System` (load now, history, operations), the sampler; writes `system_samples` | flowdproto (`Stats`), sandboxes (`Warm`, never a bring-up), `sandbox.Runtime` (process count, host RAM), projects, sessions; reads the metering tables, `sessions` and `projects`, read-only |
 | flowd runtime | `cmd/flowd`, `internal/supervisor`, `internal/flowdclient`, `internal/eventlog`, `internal/mcp`, `internal/gitdiff` (the parsers of git's diff output, shared by flowd and the session host), `internal/turnfacts` (a turn's changed files and added commits, from two snapshots of a work tree), `internal/gate` (load admission) | flowdproto server and client, units, credentials delivery, MCP, load admission (`admit` on flowd.sock), terminals (`flowd term`) | layout, hostproto |
 | flowd Claude adapter host | `internal/host`, `internal/host/claude` (the sidecar child: start line, environment, supervision) | `flowd host`: log writer, queue, status, sidecar child | eventlog, hostproto, event, adapterkit |
 | adapter kit | `internal/adapterkit` | queue, drafts and codes every adapter shares | event |
@@ -85,7 +86,9 @@ the sessions service (one per server):
 | subagent calls: `metering_subagent_starts` (type and background from the `tool.started` fields) and `metering_subagents` (times, duration, status, background copied from the start) | the follower | a `tool.started` of kind `subagent`, and the `tool.finished` that closes it |
 | `metering_commits` (the commits the turn added, ahead of the base ref) | the follower | `commits.added`, written by the host at a turn's end |
 | `metering_turn_models` (one row per model that worked in the turn; the same model's entries summed into one) | the follower | a `turn.ended` with `models` |
-| `RecordCounter` `flowd_restart`, `flow_restart`, `reconnect` | sandboxes / `cmd/flow` / flowdclient | on each occurrence |
+| `RecordLimit` (`metering_limits`) | the follower (`Observe`), from Claude's `rate_limit_event` passthrough and its `rate_limit_warning` / `rate_limited` notices | a limit window changed |
+| `RecordCounter` `flow_restart` | `cmd/flow` | every server start |
+| `RecordCounter` `flowd_restart`, `reconnect` | sandboxes / flowdclient (no writer yet) | on each occurrence |
 
 Rules: an area that needs a new endpoint, event kind, column or dependency asks the coordinator; it never edits the
 shared file itself. An API area writes its handlers in its own package and is wired in `cmd/flow`. Tests live next to
