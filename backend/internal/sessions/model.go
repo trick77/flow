@@ -76,6 +76,9 @@ type Session struct {
 	// "" for a session no schedule started and once the target is gone. Read in the row's own statement, so a list
 	// of sessions costs no query per session for it.
 	ScheduleID string
+	// OwnerWrote: the owner sent it a message other than the one it was created with (ClientID), as mirrored. An
+	// answer to an approval or a question is none. A schedule's session then is no longer the schedule's to archive.
+	OwnerWrote bool
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }

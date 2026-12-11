@@ -33,8 +33,10 @@ type fakeSessions struct {
 	created    func(id string)
 	stateErrs  int
 	stateFails int
-	// archiveErr, when set, is ArchiveUnlessLoss's answer; archiveCalls counts its calls.
+	// archiveErr, when set, is ArchiveUnlessLoss's answer, archiveErrOf that for one session; archiveCalls counts its
+	// calls.
 	archiveErr   error
+	archiveErrOf map[string]error
 	archiveCalls int
 	archived     []string
 	seen         []string
@@ -112,6 +114,9 @@ func (f *fakeSessions) ArchiveUnlessLoss(_ context.Context, id string) error {
 	f.archiveCalls++
 	if f.archiveErr != nil {
 		return f.archiveErr
+	}
+	if err := f.archiveErrOf[id]; err != nil {
+		return err
 	}
 	f.states[id].Archived = true
 	f.archived = append(f.archived, id)

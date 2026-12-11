@@ -111,15 +111,16 @@ func (s *Service) wake() {
 // pass is one look of the worker. Each step runs whatever the one before it did: a failing step is reported with
 // the others' and tried again by the next pass.
 //
-// The archives left over come before the reconcile, whose targets get their first try as they end: one try a pass.
+// The archives left over (a nothing target's, a replaced one's) come before the reconcile, whose targets get their
+// first try as they end: one try a pass.
 // Running targets are ended before pending ones start, so a slot freed in this pass is taken in it; the runs are
 // ended last, after a start that failed ended its target.
 func (s *Service) pass(ctx context.Context) error {
 	s.passing.Lock()
 	defer s.passing.Unlock()
 	var errs []error
-	for _, step := range []func(context.Context) error{s.claimDue, s.archiveNothing, s.reconcile, s.startPending,
-		s.finishRuns, s.disableProjectless, s.prune} {
+	for _, step := range []func(context.Context) error{s.claimDue, s.archiveNothing, s.replaceLeft, s.reconcile,
+		s.startPending, s.finishRuns, s.disableProjectless, s.prune} {
 		if ctx.Err() != nil {
 			break
 		}
@@ -472,19 +473,118 @@ func (s *Service) finalize(ctx context.Context, t Target, e end) error {
 			s.log().Warn("schedules: reading a session's cost", "session", *t.SessionID, "err", err)
 		}
 	}
+	// A session the owner put away while it ran shows nothing: it replaces none, as a nothing target's.
+	f.Replaces = f.Status != StatusNothing && !e.removed
 	ok, err := s.Store.Finalize(ctx, t.ID, f)
 	if err != nil || !ok {
 		return err
 	}
 	t.Status, t.Error = f.Status, f.Error
-	if f.Status == StatusNothing {
+	switch {
+	case f.Status == StatusNothing:
 		// At once, so the session does not sit unseen in the sidebar until the next pass.
 		err = s.archive(ctx, sch, t)
-	} else if !e.removed {
+	case !e.removed:
 		s.tell(sch, t, f.Status)
+		// At once, too: the sidebar shows the new session in the old one's place, not beside it.
+		err = s.replaceFor(ctx, t)
 	}
 	s.publish(sch.ID)
 	return errors.Join(err, s.finishRun(ctx, sch.ID, t.RunID))
+}
+
+// replaceLeft archives the sessions a later run replaces that are still to be archived: the ones an earlier try could
+// not, and the ones marked just before Flow stopped.
+func (s *Service) replaceLeft(ctx context.Context) error { return s.replaceAll(ctx, "", "") }
+
+// replaceFor archives the sessions that t's, which the owner is shown, replaces: the first try of each.
+func (s *Service) replaceFor(ctx context.Context, t Target) error {
+	if t.ProjectID == nil {
+		return nil // its project is gone, and with it what tied it to the earlier targets
+	}
+	return s.replaceAll(ctx, t.ScheduleID, *t.ProjectID)
+}
+
+func (s *Service) replaceAll(ctx context.Context, scheduleID, projectID string) error {
+	// One at a time: the pass and a session's end (SessionEnded) both come here, and two tries at once would count
+	// one unreachable sandbox twice.
+	s.replacing.Lock()
+	defer s.replacing.Unlock()
+	list, err := s.Store.ToReplace(ctx, scheduleID, projectID)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, t := range list {
+		if ctx.Err() != nil {
+			break
+		}
+		errs = append(errs, s.replace(ctx, t))
+	}
+	return errors.Join(errs...)
+}
+
+// replace puts away the session of an earlier target for a later run's, which the owner is shown in its place: a
+// daily schedule leaves one session per project in the sidebar, not one per day. It is archived unless work would
+// be lost, then marked seen (after the archive, as for a nothing target's: one that stays keeps its unseen mark).
+// Nobody is told.
+//
+// The session stays, for good, when it is the owner's by now (keeps), when the archive's check finds work, and when
+// the archive could not be done in maxArchiveTries passes (the sandbox does not run or cannot be reached). A target
+// is looked at for one later run only (replaceEarlier), so a session that stays is not tried again by the runs
+// after.
+func (s *Service) replace(ctx context.Context, t Target) error {
+	if t.SessionID == nil {
+		return s.Store.ReplaceDone(ctx, t.ID)
+	}
+	st, err := s.Sessions.RunState(ctx, *t.SessionID)
+	switch {
+	case errors.Is(err, sessions.ErrNotFound):
+		return s.Store.ReplaceDone(ctx, t.ID)
+	case err != nil:
+		return err // not counted: the sandbox was not asked
+	case st.Archived || keeps(st):
+		return s.Store.ReplaceDone(ctx, t.ID)
+	}
+	err = s.Sessions.ArchiveUnlessLoss(ctx, *t.SessionID)
+	var ae *apitypes.Error
+	gone := errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeNotFound
+	switch {
+	case err == nil:
+		if err := s.Sessions.MarkAllSeen(ctx, *t.SessionID); err != nil && ctx.Err() == nil {
+			s.log().Warn("schedules: marking a replaced session seen", "session", *t.SessionID, "err", err)
+		}
+		s.log().Info("schedule session replaced by a later run's", "target", t.ID, "session", *t.SessionID)
+		defer s.publish(t.ScheduleID) // the run history shows it archived
+	case gone:
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case ae != nil && ae.Code == apitypes.ErrorCodeWorkWouldBeLost && ae.ArchiveCheck != nil && ae.ArchiveCheck.Reachable:
+		s.log().Info("schedule session not replaced, it holds work", "target", t.ID, "session", *t.SessionID)
+	default:
+		tries, terr := s.Store.IncArchiveTries(ctx, t.ID)
+		if terr != nil {
+			return terr
+		}
+		if tries < maxArchiveTries {
+			s.log().Info("schedule session not replaced yet", "target", t.ID, "session", *t.SessionID, "tries", tries,
+				"err", err)
+			return nil
+		}
+		s.log().Info("schedule session not replaced, its archive keeps failing", "target", t.ID, "session", *t.SessionID)
+	}
+	return s.Store.ReplaceDone(ctx, t.ID)
+}
+
+// keeps reports whether the session of an ended target is the owner's by now, and so not a later run's to replace:
+// the owner wrote in it or pinned it, it works or waits again (a message on its way, an answer owed), or sessions it
+// started are still at work. A decision alone (an approval, an answer to a question) is no writing.
+func keeps(st sessions.RunState) bool {
+	switch event.SessionStatus(st.Status) {
+	case event.SessionStatusWorking, event.SessionStatusQueued:
+		return true
+	}
+	return st.OwnerWrote || st.Pinned || st.TurnOpen || waits(st) || st.Children > 0
 }
 
 // archiveNothing archives the sessions of nothing targets that are still to be archived: the ones an earlier try
@@ -554,7 +654,7 @@ func (s *Service) archive(ctx context.Context, sch Schedule, t Target) error {
 		"work", lost)
 	s.tell(sch, t, StatusChanged)
 	s.publish(sch.ID)
-	return nil
+	return s.replaceFor(ctx, t) // its session stays after all
 }
 
 // tell sends the owner the note of a target that ended as status. Never for nothing.

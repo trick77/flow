@@ -20,7 +20,7 @@ var _ Store = SQL{}
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
 	effort, role, composition, works_in, review_role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
 	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, background_tasks, course, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
-	pinned, settled_at, unsettled_at, client_id, schedule_target_id, created_at, updated_at,
+	pinned, settled_at, unsettled_at, client_id, schedule_target_id, owner_wrote, created_at, updated_at,
 	(SELECT t.schedule_id FROM schedule_run_targets t WHERE t.id = sessions.schedule_target_id)`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
@@ -30,7 +30,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &worksIn, &s.ReviewRole, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &recapPending, &s.RecapClosed, &s.LastText,
-		&s.TurnPrompt, &s.BackgroundTasks, &s.Course, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &target, &created, &updated, &schedule)
+		&s.TurnPrompt, &s.BackgroundTasks, &s.Course, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &target, &s.OwnerWrote, &created, &updated, &schedule)
 	s.ScheduleID = schedule.String
 	if parent.Valid {
 		s.ParentID = &parent.String
@@ -419,6 +419,9 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	}
 	if m.Course != "" {
 		q, args = q+`, course = ?`, append(args, m.Course)
+	}
+	if m.OwnerWrote {
+		q += `, owner_wrote = 1`
 	}
 	res, err := s.DB.ExecContext(ctx, q+` WHERE id = ?`, append(args, id)...)
 	return affected(res, err, "session "+id)

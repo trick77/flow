@@ -59,6 +59,8 @@ type Mirror struct {
 	Background *int
 	// Course is written as course when not empty (a course.updated's data).
 	Course string
+	// OwnerWrote sets owner_wrote: the event is a message of the owner's other than the session's first.
+	OwnerWrote bool
 }
 
 // Patch is what the owner changes on a session row directly; "" keeps a field. A title is the owner's (title_source

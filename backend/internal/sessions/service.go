@@ -3381,10 +3381,13 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		case event.KindMessageUser:
 			// Logged right before its turn.started, which publishes the row. A started session's report is no task: the
 			// one before it stands. Nor is a message of a turn already open: it was steered into it.
-			if p, err := e.Payload(); err == nil && (!turnOpen || e.Turn == "") {
-				if um := p.(*event.UserMessage); um.Origin != event.MessageOriginChildReport {
+			if p, err := e.Payload(); err == nil {
+				um := p.(*event.UserMessage)
+				if um.Origin != event.MessageOriginChildReport && (!turnOpen || e.Turn == "") {
 					m.TurnPrompt, m.SetTurnPrompt = turnPrompt(um.Text), true
 				}
+				// Steered or not: any message of the owner's after the one the session was created with.
+				m.OwnerWrote = um.Origin == event.MessageOriginUser && um.MessageID != se.ClientID
 			}
 		case event.KindTurnStarted:
 			m.TurnStarted, publish, turnOpen = true, true, true

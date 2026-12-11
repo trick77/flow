@@ -1736,6 +1736,24 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
   (`archive_tries`), then flips the same way: a session that cannot be put away stays in the sidebar, so the owner
   hears of it. Seen is written after the archive, not before, so a flipped session is still unseen.
   `archive_pending` ends with the archive or the flip: a session the owner brings back is not archived again.
+- *Replace.* A target that ends with a session the owner is shown (`changed`, `unreported`, `failed`; a `nothing`
+  target that flips to `changed` too) replaces the sessions its schedule left in the same project before: a daily
+  schedule keeps one session per project in the sidebar, not one per day. The end's own transaction marks them
+  (`schedule_run_targets.replacement` `pending`): the targets of that schedule and project from earlier runs (by the
+  runs' start) that ended in one of those three statuses, still name a session and were not looked at yet. So an end
+  that is stored replaces, also when Flow stops right after: every pass goes through what is pending, the end itself
+  does the first try. `nothing` replaces nothing: it has nothing to show, and would clear a result that may be
+  unread. Nor does a target whose session the owner archived or deleted while it ran. An open target is never
+  replaced; the overlap guard gives its project no later run anyway. Each marked session is archived with
+  `ArchiveUnlessLoss` and then marked seen, without a note; the history keeps the target, its session archived. It
+  stays instead when it is the owner's by now: the owner wrote in it (`sessions.owner_wrote`: the follower mirrored
+  a `message.user` of origin `user` other than the one the session was created with, steered ones included; an
+  approval or an answer to a question is no message), pinned it, it works or waits for the owner again, or sessions
+  it started are unfinished. It stays as well when the archive check finds work, and when the archive could not be
+  decided in 5 passes (`archive_tries`, counted anew), quietly: the target keeps its status. Either way the target
+  is `done` and no later run looks at it again, so a session that stays is the owner's to put away. Seen comes
+  after the archive, as for *Nothing*: a session that stays keeps its unseen mark. A schedule's sessions from before
+  `owner_wrote` count as written in (nothing stored tells), so none of them is archived unasked.
 - *Stuck.* A target `running` longer than `BACKEND_SCHEDULE_RUN_MAX` (default 6 h) whose session does not wait for
   the owner ends `failed` with `timeout`. The session is left alone: it may still finish, and then tells its end as
   any session does. Waiting for the owner is not running: every pass that finds the session waiting writes the time

@@ -44,6 +44,12 @@ const (
 	ReasonNoProjects = "no_projects"
 )
 
+// Where a target stands whose session a later run replaces (Target.Replacement).
+const (
+	ReplacePending = "pending"
+	ReplaceDone    = "done"
+)
+
 // Who wrote a schedule's name.
 const (
 	// SourceOwner: the owner typed it.
@@ -120,7 +126,7 @@ func scanSchedule(sc interface{ Scan(...any) error }) (Schedule, error) {
 
 const targetCols = `t.id, t.run_id, t.schedule_id, t.project_id, t.project_name, t.session_id, t.status,
 	t.reported_outcome, t.summary, t.error, t.started_at, t.waited_at, t.finished_at, t.duration_ms, t.cost_usd,
-	t.archive_pending, t.archive_tries, t.acknowledged_at`
+	t.archive_pending, t.archive_tries, t.replacement, t.acknowledged_at`
 
 func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 	var t Target
@@ -128,7 +134,8 @@ func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 	var duration sql.NullInt64
 	var cost sql.NullFloat64
 	err := sc.Scan(&t.ID, &t.RunID, &t.ScheduleID, &project, &t.ProjectName, &session, &t.Status, &t.ReportedOutcome,
-		&t.Summary, &t.Error, &started, &waited, &finished, &duration, &cost, &t.ArchivePending, &t.ArchiveTries, &acked)
+		&t.Summary, &t.Error, &started, &waited, &finished, &duration, &cost, &t.ArchivePending, &t.ArchiveTries,
+		&t.Replacement, &acked)
 	t.WaitedAt = store.ParseNull(waited)
 	if project.Valid {
 		t.ProjectID = &project.String
@@ -538,32 +545,89 @@ type Final struct {
 	// SessionID is the session of a target that ends while still pending: its session ended before StartTarget wrote
 	// it. "" for a running one, which has its own.
 	SessionID string
+	// Replaces: the target ends with a session the owner is shown, which takes the place of the ones before it
+	// (replaceEarlier). Never with StatusNothing.
+	Replaces bool
 }
 
 // Finalize ends an open target, once: it reports whether it did, false for a target that already ended. A nothing
 // target's session is then to be archived (NothingToArchive). A pending target is one whose session (SessionID)
 // ended before StartTarget made it running: it gets that session, and At as its start, so it reads as a target that
-// had a session.
+// had a session. With Replaces the sessions before it are to be archived (ToReplace), marked in the same
+// transaction: an end that is stored replaces, whatever happens to Flow right after.
 func (s SQL) Finalize(ctx context.Context, id string, f Final) (bool, error) {
 	switch f.Status {
 	case StatusChanged, StatusNothing, StatusUnreported, StatusFailed:
 	default:
 		return false, fmt.Errorf("schedules: %q is no final status", f.Status)
 	}
+	if f.Replaces && f.Status == StatusNothing {
+		return false, errors.New("schedules: a nothing target replaces nothing")
+	}
 	var cost sql.NullFloat64
 	if f.CostUSD != nil {
 		cost = sql.NullFloat64{Float64: *f.CostUSD, Valid: true}
 	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var ok bool
 	if f.SessionID == "" {
-		return changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
+		ok, err = changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
 			duration_ms = ?, cost_usd = ?, archive_pending = ? WHERE id = ? AND status = 'running'`,
 			f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, id))
+	} else {
+		ok, err = changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
+			duration_ms = ?, cost_usd = ?, archive_pending = ?, session_id = coalesce(session_id, ?),
+			started_at = coalesce(started_at, ?) WHERE id = ? AND status IN ('pending', 'running')`,
+			f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, f.SessionID,
+			store.Format(f.At), id))
 	}
-	return changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
-		duration_ms = ?, cost_usd = ?, archive_pending = ?, session_id = coalesce(session_id, ?),
-		started_at = coalesce(started_at, ?) WHERE id = ? AND status IN ('pending', 'running')`,
-		f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, f.SessionID,
-		store.Format(f.At), id))
+	if err != nil || !ok {
+		return false, err
+	}
+	if f.Replaces {
+		if err := replaceEarlier(ctx, tx, id); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
+}
+
+// replaceEarlier marks the targets whose session the target's own replaces (replacement pending): those of its
+// schedule and project from earlier runs that ended with a session the owner was shown (any final status but
+// nothing) and that no run has looked at yet. Nothing for a target without a session. Earlier is by the runs' start,
+// then by insertion: a nothing target that becomes changed long after its end (FlipChanged) must not take the
+// session of a run that started after it. The tries of an archive counted on the row before start again.
+func replaceEarlier(ctx context.Context, q querier, id string) error {
+	_, err := q.ExecContext(ctx, `UPDATE schedule_run_targets SET replacement = 'pending', archive_tries = 0
+		WHERE replacement = '' AND session_id IS NOT NULL AND status IN ('changed', 'unreported', 'failed')
+			AND id IN (SELECT o.id FROM schedule_run_targets n
+				JOIN schedule_runs rn ON rn.id = n.run_id
+				JOIN schedule_run_targets o ON o.schedule_id = n.schedule_id AND o.project_id = n.project_id
+				JOIN schedule_runs ro ON ro.id = o.run_id
+				WHERE n.id = ? AND n.session_id IS NOT NULL
+					AND (ro.started_at, o.rowid) < (rn.started_at, n.rowid))`, id)
+	return err
+}
+
+// ToReplace lists the targets whose session is still to be archived for a later run's: all of them, or with a
+// schedule those of its project projectID. One leaves the list by ReplaceDone.
+func (s SQL) ToReplace(ctx context.Context, scheduleID, projectID string) ([]Target, error) {
+	if scheduleID == "" {
+		return s.targets(ctx, `WHERE t.replacement = 'pending'`)
+	}
+	return s.targets(ctx, `WHERE t.replacement = 'pending' AND t.schedule_id = ? AND t.project_id = ?`, scheduleID,
+		projectID)
+}
+
+// ReplaceDone settles a target's replacement: its session is archived, or stays for good.
+func (s SQL) ReplaceDone(ctx context.Context, id string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET replacement = 'done'
+		WHERE id = ? AND replacement = 'pending'`, id)
+	return err
 }
 
 // NothingToArchive lists the nothing targets whose session is still to be archived. One leaves the list by
@@ -578,7 +642,8 @@ func (s SQL) ArchiveDone(ctx context.Context, id string) error {
 	return err
 }
 
-// IncArchiveTries counts a failed attempt to archive a nothing target's session: the attempts so far.
+// IncArchiveTries counts a failed attempt to archive a target's session (a nothing target's, or one a later run
+// replaces): the attempts so far.
 func (s SQL) IncArchiveTries(ctx context.Context, id string) (int, error) {
 	var n int
 	err := s.DB.QueryRowContext(ctx, `UPDATE schedule_run_targets SET archive_tries = archive_tries + 1 WHERE id = ?
@@ -587,10 +652,23 @@ func (s SQL) IncArchiveTries(ctx context.Context, id string) (int, error) {
 }
 
 // FlipChanged makes a nothing target changed (its session held work after all, or could not be archived) and ends
-// the archiving; it reports whether it did.
+// the archiving; it reports whether it did. Its session stays, so it replaces the ones before it as a target that
+// ended changed does (replaceEarlier).
 func (s SQL) FlipChanged(ctx context.Context, id string) (bool, error) {
-	return changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'changed', archive_pending = 0
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	ok, err := changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'changed', archive_pending = 0
 		WHERE id = ? AND status = 'nothing'`, id))
+	if err != nil || !ok {
+		return false, err
+	}
+	if err := replaceEarlier(ctx, tx, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // unseenFailure selects what the owner cannot see anywhere else: a target that failed before it had a session.
