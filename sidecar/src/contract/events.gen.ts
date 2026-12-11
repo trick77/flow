@@ -991,11 +991,28 @@ export interface CourseStep {
 }
 
 /**
+ * A way back the course took: from a step to an earlier one. plan_check to plan: a further check of
+ * the same plan; mock to plan: a further mock in a later turn; fixes to code_review: a review after
+ * fixes; gate to fixes or units: a unit after a push that failed; merge to code_review or gate: a
+ * refused merge and what it missed; any step from units on to plan: a new plan after an approval.
+ */
+export interface CourseBack {
+  from: CourseStepId;
+  to: CourseStepId;
+  /** How often the course took it. */
+  count: number;
+  /** merge only: the refusal stands, the step it points at is still missing. */
+  open?: boolean;
+}
+
+/**
  * An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built
  * from the log and git only, never from what the agent says.
  */
 export interface CourseUpdated {
   steps: CourseStep[];
+  /** The ways back taken so far, in course order; absent while there is none. */
+  backs?: CourseBack[];
   /** HEAD of the session's first worktree when the course was last read. */
   head?: string;
   /** The merge guard is on for the session's project. */

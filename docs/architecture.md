@@ -2360,7 +2360,7 @@ says, and refuses the merge while a stamp is missing.
 
 - One source: the orchestrator's session host. Every fact is in its own log or its worktrees' git, so no Flow→flowd
   push and nothing waits on Flow being up. The host folds after each applied event, re-reads git (5 s bound) after
-  commits, worktrees and overrides, and logs `course.updated` when the steps change.
+  commits, worktrees and overrides, and logs `course.updated` when the steps or the ways back taken change.
 - The check: the sidecar's PreToolUse Bash hook matches merge-ish commands only (`gh pr merge`, `git push` to the
   default branch, `git push --no-verify`; fixture `contract/fixtures/merge.jsonl`, read by Go and Node) and asks the
   host over its socket (`course_check`). The host reads git at that moment, so a unit and a merge in the same turn

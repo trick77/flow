@@ -943,8 +943,17 @@ export interface CourseStep {
   pr?: number;
 }
 
+/** A way back the course took, as course.updated logs it (contract/events.schema.json, CourseBack). */
+export interface CourseBack {
+  from: CourseStepId;
+  to: CourseStepId;
+  count: number;
+  open?: boolean;
+}
+
 export interface Course {
   steps: CourseStep[];
+  backs?: CourseBack[];
   /** The merge guard is on for the session's project. */
   guard: boolean;
   head?: string;

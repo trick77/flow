@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/turnfacts"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // fakeGit is a worktree's push state the test sets; err fails every read.
@@ -76,6 +78,11 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 		t.Fatalf("verdict %+v", v)
 	}
 	evs := r.waitKind(event.KindCourseRefused, 1)
+	// The course logged after the refusal carries the way back it opened.
+	open := event.CourseBack{From: event.CourseStepIdMerge, To: event.CourseStepIdCodeReview, Count: 1, Open: true}
+	waittest.For(t, "the refusal's way back in course.updated", func() bool {
+		return slices.Contains(lastCourse(t, r.events()).Backs, open)
+	})
 	var ref event.CourseRefused
 	for _, e := range evs {
 		if e.Kind == event.KindCourseRefused {

@@ -67,7 +67,8 @@ func (h *Host) courseWrite() {
 	if now := time.Now(); now.Sub(h.guardReadAt) >= courseGuardEvery {
 		h.guardReadAt, h.guardOff = now, h.readGuardOff()
 	}
-	c := event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Guard: !h.guardOff, Head: h.course.Head(h.courseGit)}
+	c := event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Backs: h.course.Backs(h.courseGit), Guard: !h.guardOff,
+		Head: h.course.Head(h.courseGit)}
 	b, err := json.Marshal(c)
 	if err != nil || bytes.Equal(b, h.courseLast) {
 		return

@@ -9,6 +9,7 @@
 package course
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"regexp"
@@ -70,8 +71,10 @@ type step struct {
 
 // create is a create_session call whose child.started has not come yet.
 type create struct {
-	tool string
-	unit bool // an implementer, not a plan reviewer
+	tool   string
+	unit   bool // an implementer, not a plan reviewer
+	mended *way // the way back its start counted, taken back when no session came of it
+	fixed  bool // Fold.fixed before it
 }
 
 // send is a send_message call that started a unit: its session, and the steps it changed as they were before, put back
@@ -79,6 +82,8 @@ type create struct {
 type send struct {
 	session string
 	was     map[event.CourseStepId]step
+	mended  *way // the way back its start counted
+	fixed   bool // Fold.fixed before it
 }
 
 // Fold is one session's course, fed every logged event in order (Apply). Not safe for concurrent use: the host
@@ -114,6 +119,56 @@ type Fold struct {
 	pushRead   bool   // git not read since that push ended (SawGit): the gate shows running meanwhile
 	gateHead   string // the HEAD the gate was last seen passed on (SawGit), and when (zero: unknown)
 	gateAt     time.Time
+	backs      map[way]int // the ways back taken, each with how often
+	pushFailed bool        // the last push call failed: a unit that starts now goes back from the gate
+	refusedCmd string      // the command the guard refused last: its call's end is no failed gate
+	fixed      bool        // a fix started since the last review began: the next review reviews it
+	reviewBack bool        // the open review call reviews fixes: the way back from them counts when it ends ok
+	checkOK    bool        // a plan reviewer call on this plan ended ok, none started since
+	checkTurn  string      // the turn the last plan check started in
+}
+
+// way is a way back: from a step to an earlier one.
+type way struct{ from, to event.CourseStepId }
+
+// back counts a way back the course took.
+func (f *Fold) back(from, to event.CourseStepId) { f.backs[way{from, to}]++ }
+
+// unback takes a counted way back again: the call it was counted for came to nothing.
+func (f *Fold) unback(w way) {
+	if f.backs[w]--; f.backs[w] <= 0 {
+		delete(f.backs, w)
+	}
+}
+
+// Backs is the ways back taken so far, in course order, given what git says now. The way a refused merge points
+// down is open while the refusal stands and the step it missed is still not there.
+func (f *Fold) Backs(git []Git) []event.CourseBack {
+	if len(f.backs) == 0 {
+		return nil
+	}
+	steps := f.Steps(git)
+	state := func(id event.CourseStepId) event.CourseState {
+		i := slices.IndexFunc(steps, func(s event.CourseStep) bool { return s.ID == id })
+		if i < 0 {
+			return event.CourseStatePending
+		}
+		return steps[i].State
+	}
+	order := func(id event.CourseStepId) int { return slices.Index(event.CourseStepIdValues, id) }
+	ways := slices.SortedFunc(maps.Keys(f.backs), func(a, b way) int {
+		return cmp.Or(order(a.from)-order(b.from), order(a.to)-order(b.to))
+	})
+	refused := state(event.CourseStepIdMerge) == event.CourseStateRefused
+	out := make([]event.CourseBack, 0, len(ways))
+	for _, w := range ways {
+		b := event.CourseBack{From: w.from, To: w.to, Count: f.backs[w]}
+		if s := state(w.to); w.from == event.CourseStepIdMerge && refused && slices.Contains(f.refusedFor, w.to) {
+			b.Open = s != event.CourseStateDone && s != event.CourseStateOff
+		}
+		out = append(out, b)
+	}
+	return out
 }
 
 // GitMoved reports, once, whether git may have moved since the last call (a shell command that may have pushed or
@@ -178,7 +233,7 @@ func (f *Fold) work(git []Git) bool { return f.committed || len(ahead(git)) > 0 
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
 		implement: map[string]bool{}, sends: map[string]send{}, waits: map[string]bool{}, bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
-		pushing: map[string]time.Time{}}
+		pushing: map[string]time.Time{}, backs: map[way]int{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
 	}
@@ -226,8 +281,15 @@ func (f *Fold) Apply(e event.Event) {
 	switch p := p.(type) {
 	case *event.PlanProposed:
 		if f.approved {
-			// The course came back to the plan after an approval: a new cycle.
-			f.approved = false
+			// The course came back to the plan after an approval: a new cycle, from the furthest step it had reached.
+			f.approved, f.pushFailed, f.fixed = false, false, false
+			for _, id := range []event.CourseStepId{event.CourseStepIdRelease, event.CourseStepIdMerge,
+				event.CourseStepIdFixes, event.CourseStepIdCodeReview, event.CourseStepIdUnits} {
+				if f.steps[id].state != event.CourseStatePending {
+					f.back(id, event.CourseStepIdPlan)
+					break
+				}
+			}
 			// The new plan has its own mock and check, or none: the old cycle's stamps say nothing about it. A mock or
 			// check since the approval was made for this new plan (the orchestrator checks a plan before proposing it).
 			f.reset(event.CourseStepIdUnits, event.CourseStepIdCodeReview, event.CourseStepIdFixes,
@@ -236,7 +298,7 @@ func (f *Fold) Apply(e event.Event) {
 				if s := f.steps[id]; !s.at.After(f.approvedAt) {
 					f.reset(id)
 					if id == event.CourseStepIdPlanCheck {
-						f.checkTool, f.checkChild = "", false
+						f.checkTool, f.checkChild, f.checkOK = "", false, false
 					}
 				}
 			}
@@ -252,6 +314,7 @@ func (f *Fold) Apply(e event.Event) {
 			break
 		}
 		f.approved, f.approvedAt = true, at
+		f.pushFailed = false // a push before the plan is none of this cycle's
 		f.finish(event.CourseStepIdPlan, at)
 		if f.steps[event.CourseStepIdMock].state == event.CourseStateRunning {
 			f.finish(event.CourseStepIdMock, at) // the plan approved after the mock accepts it
@@ -268,6 +331,7 @@ func (f *Fold) Apply(e event.Event) {
 			f.gitMoved = true
 		}
 		clear(f.pushing)
+		f.refusedCmd = "" // the refused call ended with its turn
 	case *event.ToolStarted:
 		f.toolStarted(e, p)
 	case *event.ToolFinished:
@@ -295,6 +359,7 @@ func (f *Fold) Apply(e event.Event) {
 		f.heads[p.Repo] = p.Head
 		f.committed = true
 	case *event.CourseRefused:
+		f.refusedCmd = p.Command
 		// A push --no-verify to a feature branch is refused for its gate, but no merge was tried.
 		if m, ok := Merging(p.Command, f.Defaults); ok && !m.PRMerge && !m.DefaultPush {
 			break
@@ -305,6 +370,9 @@ func (f *Fold) Apply(e event.Event) {
 			s.rounds = 1
 		}
 		f.refusedFor = slices.Clone(p.Missing)
+		for _, id := range p.Missing {
+			f.back(event.CourseStepIdMerge, id)
+		}
 	case *event.CourseOverridden:
 		f.overrides[p.Head] = true
 	case *event.WorktreeAdded:
@@ -327,8 +395,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			f.unitsOpen[p.ToolID] = true
 			f.unitStarted(at)
 		case agentPlanReview:
-			f.checkTool = p.ToolID
-			f.checkStarted(at)
+			f.checkStarted(at, e.Turn)
+			// From here the calls tell how the check ends (checkOK): the session before it no longer stands for one.
+			f.checkTool, f.checkChild = p.ToolID, false
 		}
 	case toolCreate:
 		var in struct {
@@ -336,13 +405,14 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		}
 		_ = json.Unmarshal(p.Input, &in)
 		unit := in.Role != agentPlanReview
-		f.creates = append(f.creates, create{tool: p.ToolID, unit: unit})
 		if !unit {
+			f.creates = append(f.creates, create{tool: p.ToolID})
+			f.checkStarted(at, e.Turn)
 			f.checkChild = true
-			f.checkStarted(at)
 			break
 		}
-		f.unitStarted(at)
+		fixed := f.fixed
+		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, mended: f.unitStarted(at), fixed: fixed})
 	case toolSend:
 		// An orchestrator hands an implementer session that reported done its next unit by message, not a new
 		// session: it runs again until its next done or failed report. A message to one still running steers it.
@@ -359,8 +429,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			was[id] = *f.steps[id]
 		}
 		f.children[in.Session] = true
-		f.sends[p.ToolID] = send{session: in.Session, was: was}
-		f.unitStarted(at)
+		fixed := f.fixed
+		f.sends[p.ToolID] = send{session: in.Session, was: was, mended: f.unitStarted(at), fixed: fixed}
 	case toolWait:
 		f.waits[p.ToolID] = true
 	case toolSkill:
@@ -376,6 +446,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		}
 		f.reviewTool = p.ToolID
 		f.reviewWas = *f.steps[event.CourseStepIdCodeReview]
+		// The fixes are reviewed again: counted when this call ends ok.
+		f.reviewBack = f.fixed && f.reviewWas.state == event.CourseStateDone
 		s := f.begin(event.CourseStepIdCodeReview, at)
 		s.count, s.cut, s.level, s.commit = 0, false, firstWord(in.Args), ""
 	default:
@@ -386,6 +458,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			if strings.HasSuffix(strings.ToLower(p.Path), ".html") && !f.approved &&
 				(f.mockTurn != e.Turn || f.steps[event.CourseStepIdMock].state != event.CourseStateRunning) {
 				f.mockTurn = e.Turn
+				if f.steps[event.CourseStepIdMock].state == event.CourseStateRunning {
+					f.back(event.CourseStepIdMock, event.CourseStepIdPlan) // the owner's look sent it back
+				}
 				f.steps[event.CourseStepIdMock].state = event.CourseStateDone // begin counts a new round
 				f.begin(event.CourseStepIdMock, at)
 			}
@@ -393,7 +468,11 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			if p.Command != "" {
 				f.bash[p.ToolID] = p.Command
 			}
-			// A push in the background returns at once: its end is not the gate's (git tells, later).
+			// A push in the background returns at once: its end is not the gate's (git tells, later). It tries the
+			// failed push again: whether it passes is in no event, so no unit after it counts as mending.
+			if p.Background && pushes(p.Command) {
+				f.pushFailed = false
+			}
 			if !p.Background && pushes(p.Command) {
 				f.pushing[p.ToolID] = at
 			}
@@ -403,12 +482,20 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 
 // checkStarted counts a plan check. The first one after an approval checks the next plan: it counts from zero, the
 // approved plan's checks are no part of it.
-func (f *Fold) checkStarted(at time.Time) {
+//
+// The same plan checked again went back from the check before: a reviewer call that ended ok, or a review session
+// started in an earlier turn (its end is in no event). A retry of a failed call and reviewers side by side are one
+// check.
+func (f *Fold) checkStarted(at time.Time, turn string) {
 	s := f.steps[event.CourseStepIdPlanCheck]
 	if f.approved && !s.at.After(f.approvedAt) {
-		s.count = 0
+		s.count, f.checkOK = 0, false
 	}
-	f.begin(event.CourseStepIdPlanCheck, at).count++
+	if s = f.begin(event.CourseStepIdPlanCheck, at); s.count > 0 && (f.checkOK || (f.checkChild && f.checkTurn != turn)) {
+		f.back(event.CourseStepIdPlanCheck, event.CourseStepIdPlan)
+	}
+	f.checkOK, f.checkTurn = false, turn
+	s.count++
 }
 
 // built: units ran in this cycle (or a fix did), so a code review now reviews them.
@@ -417,18 +504,48 @@ func (f *Fold) built() bool {
 	return u.state != event.CourseStatePending
 }
 
-// unitStarted counts an implementer run: a unit before the cycle's review, a fix after it.
-func (f *Fold) unitStarted(at time.Time) {
+// unitStarted counts an implementer run: a unit before the cycle's review, a fix after it. It returns the way back
+// from the gate it counted, if any: taken back when the run never came about (unstarted).
+func (f *Fold) unitStarted(at time.Time) *way {
 	review := f.steps[event.CourseStepIdCodeReview]
-	if review.state == event.CourseStateDone {
-		if f.built() {
-			f.begin(event.CourseStepIdFixes, at).count++
-			return
-		}
+	id := event.CourseStepIdUnits
+	switch {
+	case review.state == event.CourseStateDone && f.built():
+		id = event.CourseStepIdFixes
+	case review.state == event.CourseStateDone:
 		// The review ran before any unit: it reviewed none of them.
 		f.reset(event.CourseStepIdCodeReview)
 	}
-	f.begin(event.CourseStepIdUnits, at).count++
+	if id == event.CourseStepIdFixes {
+		f.fixed = true
+	}
+	f.begin(id, at).count++
+	if !f.pushFailed {
+		return nil
+	}
+	f.pushFailed = false
+	f.back(event.CourseStepIdGate, id) // the push failed, a unit mends it
+	return &way{event.CourseStepIdGate, id}
+}
+
+// unitRuns: an implementer runs, or a session for one is being started.
+func (f *Fold) unitRuns() bool {
+	return len(f.unitsOpen) > 0 || len(f.children) > 0 ||
+		slices.ContainsFunc(f.creates, func(c create) bool { return c.unit })
+}
+
+// fixRuns: another fix still runs, so there is one to review though this one never started.
+func (f *Fold) fixRuns() bool {
+	return f.unitRuns() && f.steps[event.CourseStepIdFixes].state == event.CourseStateRunning
+}
+
+// unstarted takes back what a unit's start counted from the gate: no session ran for it, the push is still failed.
+// Not while another unit runs: that one mends the push, the way stays.
+func (f *Fold) unstarted(w *way) {
+	if w != nil && !f.unitRuns() {
+		f.unback(*w)
+		f.pushFailed = true
+	}
 }
 
 // waitLine is the head of one session in a wait_for_sessions answer, as mcp's infoLine writes it:
@@ -458,7 +575,7 @@ func WaitedEnded(output string) []string {
 
 // unitEnded marks units or fixes done once none runs.
 func (f *Fold) unitEnded(at time.Time) {
-	if len(f.unitsOpen) > 0 || len(f.children) > 0 || slices.ContainsFunc(f.creates, func(c create) bool { return c.unit }) {
+	if f.unitRuns() {
 		return
 	}
 	f.gitMoved = true // the unit's commits and pushes are its own, in no event of this log
@@ -475,7 +592,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		delete(f.unitsOpen, p.ToolID)
 		f.unitEnded(at)
 	case p.ToolID == f.checkTool:
-		f.checkTool = ""
+		f.checkTool, f.checkOK = "", p.Status == event.ToolStatusOk
 		f.finish(event.CourseStepIdPlanCheck, at)
 	case p.ToolID == f.reviewTool:
 		f.reviewTool = ""
@@ -489,6 +606,11 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 				s.state = event.CourseStatePending
 			}
 			break
+		}
+		if f.reviewBack {
+			// Once per round of fixes, however often the review runs.
+			f.fixed = false
+			f.back(event.CourseStepIdFixes, event.CourseStepIdCodeReview)
 		}
 		f.finish(event.CourseStepIdCodeReview, at)
 		s.commit, f.gitMoved = "", true // HEAD from git (SawGit): the log's lags a turn behind
@@ -506,6 +628,8 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			for id, was := range s.was {
 				*f.steps[id] = was
 			}
+			f.fixed = s.fixed || f.fixRuns()
+			f.unstarted(s.mended)
 			f.unitEnded(at)
 		}
 	case f.waits[p.ToolID]:
@@ -527,13 +651,25 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	case p.Status != event.ToolStatusOk && f.createWaiting(p.ToolID):
 		// A create_session call that failed before its child.started: no session ran. One that ended ok waits on: its
 		// child.started may come after the call's end.
-		f.creates = slices.DeleteFunc(f.creates, func(c create) bool { return c.tool == p.ToolID })
+		i := slices.IndexFunc(f.creates, func(c create) bool { return c.tool == p.ToolID })
+		c := f.creates[i]
+		f.creates = slices.Delete(f.creates, i, i+1)
+		if c.unit {
+			f.fixed = c.fixed || f.fixRuns()
+			f.unstarted(c.mended)
+		}
 		f.unitEnded(at)
 	default:
 		cmd, ok := f.bash[p.ToolID]
 		delete(f.bash, p.ToolID)
 		if start, pushing := f.pushing[p.ToolID]; pushing {
 			delete(f.pushing, p.ToolID)
+			// A push the guard refused or the owner stopped ran no gate to its end: only an error is a failed one.
+			refused := ok && cmd == f.refusedCmd
+			f.pushFailed = p.Status == event.ToolStatusError && !refused
+			if refused {
+				f.refusedCmd = ""
+			}
 			if p.Status == event.ToolStatusOk {
 				f.pushStart, f.pushEnd, f.pushRead = start, at, true
 			}
@@ -545,6 +681,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		if !ok || p.Status != event.ToolStatusOk {
 			break
+		}
+		if strings.Contains(cmd, "push") {
+			f.pushFailed = false // a push through a wrapper (make push, a script) passed
 		}
 		m, found := Merging(cmd, f.Defaults)
 		// --auto only turns auto-merge on: the merge has not happened.

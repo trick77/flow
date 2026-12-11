@@ -1220,9 +1220,18 @@ type CourseStep struct {
 	Pr     int          `json:"pr,omitempty"`
 }
 
+// CourseBack: A way back the course took, as course.updated logs it (contract/events.schema.json, CourseBack).
+type CourseBack struct {
+	From  CourseStepId `json:"from"`
+	To    CourseStepId `json:"to"`
+	Count int          `json:"count"`
+	Open  bool         `json:"open,omitempty"`
+}
+
 // Course is part of the contract.
 type Course struct {
 	Steps []CourseStep `json:"steps"`
+	Backs []CourseBack `json:"backs,omitempty"`
 	// The merge guard is on for the session's project.
 	Guard bool   `json:"guard"`
 	Head  string `json:"head,omitempty"`
