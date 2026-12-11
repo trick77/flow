@@ -79,6 +79,10 @@ async function renderTokens() {
 
 const settle = () => act(async () => {});
 
+// newToken is the header of the row that opens the create form.
+const newToken = () =>
+  screen.getByRole("button", { name: new RegExp(`^${en.tokenNew}`) });
+
 afterEach(() => {
   vi.unstubAllGlobals();
   act(() => resetNotices());
@@ -140,6 +144,11 @@ describe("ApiTokens", () => {
     const calls = serve([], [json(201, { token: made, secret })]);
     await renderTokens();
 
+    // The form waits behind its row.
+    expect(screen.queryByLabelText(en.tokenName)).toBeNull();
+    expect(newToken()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(newToken());
+    expect(screen.getByText(en.tokenNewHint)).toBeInTheDocument();
     const create = screen.getByRole("button", { name: en.tokenCreate });
     expect(create).toBeDisabled();
     const name = screen.getByLabelText(en.tokenName);
@@ -173,7 +182,11 @@ describe("ApiTokens", () => {
       screen.getByRole("group", { name: "playwright" }),
     ).toBeInTheDocument();
     expect(screen.queryByText(en.tokensEmpty)).not.toBeInTheDocument();
-    expect(name).toHaveValue("");
+    // The row closed; opened again, the form is blank.
+    expect(newToken()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(newToken());
+    expect(screen.getByLabelText(en.tokenName)).toHaveValue("");
+    expect(screen.getByLabelText(en.tokenExpires)).toHaveValue("90");
 
     fireEvent.click(within(panel).getByRole("button", { name: en.tokenDone }));
     expect(
@@ -187,6 +200,7 @@ describe("ApiTokens", () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     serve([], [json(201, { token: fresh, secret: "flow_secret" })]);
     await renderTokens();
+    fireEvent.click(newToken());
     fireEvent.change(screen.getByLabelText(en.tokenName), {
       target: { value: "ci" },
     });
@@ -200,18 +214,27 @@ describe("ApiTokens", () => {
     ).toBeInTheDocument();
   });
 
-  it("marks a refused name and says why in a notice", async () => {
+  it("marks a refused name and says why at the form, which stays open", async () => {
     serve([], [json(400, { code: "invalid_request", field: "name" })]);
     await renderTokens();
+    fireEvent.click(newToken());
     const name = screen.getByLabelText(en.tokenName);
     fireEvent.change(name, { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: en.tokenCreate }));
     await settle();
     expect(screen.getByRole("alert")).toHaveTextContent(en.invalidTokenName);
     expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveValue("x");
+    expect(newToken()).toHaveAttribute("aria-expanded", "true");
     expect(
       screen.queryByRole("region", { name: en.tokenSecret }),
     ).not.toBeInTheDocument();
+  });
+
+  it("offers a new token while the list fails", async () => {
+    serve(json(500, { code: "internal" }));
+    await renderTokens();
+    expect(newToken()).toBeInTheDocument();
   });
 
   it("revokes a token after confirming", async () => {

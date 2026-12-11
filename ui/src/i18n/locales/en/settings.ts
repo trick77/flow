@@ -166,6 +166,10 @@ export const settings = {
   tokens: "API tokens",
   tokensHint:
     "Read-only access for scripts and agents: logs, sessions, sandbox journals. A token cannot change anything.",
+  tokenNew: "New token",
+  tokenNewValue: "Read-only, shown once",
+  tokenNewHint:
+    "A token can read logs, sessions and sandbox journals, and change nothing. Flow shows it once, right after it is created.",
   tokenName: "Name",
   tokenNamePlaceholder: "e.g. log-reader",
   tokenExpires: "Expires",
