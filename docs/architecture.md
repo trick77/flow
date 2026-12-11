@@ -1748,8 +1748,11 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
   `ArchiveUnlessLoss` and then marked seen, without a note; the history keeps the target, its session archived. It
   stays instead when it is the owner's by now: the owner wrote in it (`sessions.owner_wrote`: the follower mirrored
   a `message.user` of origin `user` other than the one the session was created with, steered ones included; an
-  approval or an answer to a question is no message), pinned it, it works or waits for the owner again, or sessions
-  it started are unfinished. It stays as well when the archive check finds work, and when the archive could not be
+  approval or an answer to a question is no message), pinned it, it works or waits for the owner again, or it goes
+  on by itself, by the rule that keeps a run open (*End*: a background task, a timer of the agent's, an
+  unfinished session it started or one's report still to come): a run given up at `BACKEND_SCHEDULE_RUN_MAX` leaves
+  such a session, and the archive stops the host before it looks for work. Timers not read since Flow started are
+  read first, and the target stays `pending` until they are. It stays as well when the archive check finds work, and when the archive could not be
   decided in 5 passes (`archive_tries`, counted anew), quietly: the target keeps its status. Either way the target
   is `done` and no later run looks at it again, so a session that stays is the owner's to put away. Seen comes
   after the archive, as for *Nothing*: a session that stays keeps its unseen mark. A schedule's sessions from before

@@ -143,6 +143,9 @@ func TestReplace_theOwnersSessionStays(t *testing.T) {
 		{"a message waits for its turn", func(st *sessions.RunState) { st.Status = "queued" }},
 		{"waits for the owner", func(st *sessions.RunState) { st.Status, st.Waiting = "question", true }},
 		{"started sessions at work", func(st *sessions.RunState) { st.Children = 1 }},
+		{"a background task runs", func(st *sessions.RunState) { st.BackgroundTasks = 1 }},
+		{"a timer of the agent's is pending", func(st *sessions.RunState) { st.Scheduled = true }},
+		{"a started session's report is to come", func(st *sessions.RunState) { st.Reports = 1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newWorkerRig(t)
@@ -166,6 +169,28 @@ func TestReplace_theOwnersSessionStays(t *testing.T) {
 				t.Errorf("archived %v, want %s only", got, *two.SessionID)
 			}
 		})
+	}
+}
+
+// After a start of Flow the agent's timers are not known until they were read back: the session is not archived
+// while one may be pending, the read is asked for, and the pass after it decides.
+func TestReplace_waitsForTheTimersToBeKnown(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	one := r.first("sc1")
+	r.fs.set(*one.SessionID, func(st *sessions.RunState) { st.ScheduledKnown = false })
+	r.finish(r.of(r.again("sc1"), "p1"), OutcomeChanged)
+	r.pass()
+	if got := target(t, r.st, one.ID); got.Replacement != ReplacePending || got.ArchiveTries != 0 || r.archiveCalls() != 0 {
+		t.Fatalf("timers unknown: %+v, %d archive calls", got, r.archiveCalls())
+	}
+	if !slices.Contains(r.fs.recovered, *one.SessionID) {
+		t.Errorf("recovered %v, want the timers of %s read", r.fs.recovered, *one.SessionID)
+	}
+	r.fs.set(*one.SessionID, func(st *sessions.RunState) { st.ScheduledKnown = true })
+	r.pass()
+	if got := r.archivedSessions(); !slices.Equal(got, []string{*one.SessionID}) {
+		t.Errorf("archived %v, want %s once its timers are known", got, *one.SessionID)
 	}
 }
 

@@ -296,15 +296,21 @@ func ended(st sessions.RunState, now time.Time, told bool) (over, failed bool) {
 	case event.SessionStatusFailed:
 		return true, true
 	case event.SessionStatusDone:
-		if st.TurnOpen || st.BackgroundTasks > 0 || st.Scheduled || st.Children > 0 || st.Reports > 0 {
+		if goesOn(st) {
 			return false, false
-		}
-		if !st.ScheduledKnown {
-			return false, false // a timer may be pending: the reconcile has them read (RecoverScheduled)
 		}
 		return told || !now.Before(st.StatusAt.Add(doneQuiet)), false
 	}
 	return false, false
+}
+
+// goesOn reports whether a session whose turn ended starts another by itself: a turn is open, a background task
+// runs, a timer of the agent's is pending or may be (not known since Flow started: whoever asks has them read,
+// RecoverScheduled), a session it started is unfinished or one's report is still to come. The one rule for a run that
+// is not over (ended) and for a session a later run must not stop (keeps).
+func goesOn(st sessions.RunState) bool {
+	return st.TurnOpen || st.BackgroundTasks > 0 || st.Scheduled || !st.ScheduledKnown || st.Children > 0 ||
+		st.Reports > 0
 }
 
 // reconcile ends the running targets whose session is over by the database's state, which also covers the ends Flow
@@ -547,7 +553,13 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 		return s.Store.ReplaceDone(ctx, t.ID)
 	case err != nil:
 		return err // not counted: the sandbox was not asked
-	case st.Archived || keeps(st):
+	case st.Archived:
+		return s.Store.ReplaceDone(ctx, t.ID)
+	case !st.ScheduledKnown:
+		// Flow started again and has not read this session's timers yet: read beside the pass, decided by a later one.
+		s.Sessions.RecoverScheduled(ctx, *t.SessionID)
+		return nil
+	case keeps(st):
 		return s.Store.ReplaceDone(ctx, t.ID)
 	}
 	err = s.Sessions.ArchiveUnlessLoss(ctx, *t.SessionID)
@@ -581,14 +593,15 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 }
 
 // keeps reports whether the session of an ended target is the owner's by now, and so not a later run's to replace:
-// the owner wrote in it or pinned it, it works or waits again (a message on its way, an answer owed), or sessions it
-// started are still at work. A decision alone (an approval, an answer to a question) is no writing.
+// the owner wrote in it or pinned it, it works or waits again (a message on its way, an answer owed), or it goes on
+// by itself (goesOn: its run may have been given up at RunMax with the session left to finish, and the archive
+// stops the host before it looks for work). A decision alone (an approval, an answer to a question) is no writing.
 func keeps(st sessions.RunState) bool {
 	switch event.SessionStatus(st.Status) {
 	case event.SessionStatusWorking, event.SessionStatusQueued:
 		return true
 	}
-	return st.OwnerWrote || st.Pinned || st.TurnOpen || waits(st) || st.Children > 0
+	return st.OwnerWrote || st.Pinned || waits(st) || goesOn(st)
 }
 
 // archiveNothing archives the sessions of nothing targets that are still to be archived: the ones an earlier try
