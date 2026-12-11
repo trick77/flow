@@ -370,7 +370,8 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 	}
 	h.state.Unit = flowdproto.UnitActive
 	if started {
-		h.state.Hello, h.state.PeerMessages = true, true
+		// As flowd: a host starts from the release flowd runs.
+		h.state.Hello, h.state.PeerMessages, h.state.Release = true, true, f.hello.Release
 	}
 	h.released = false // the start claims the session directory again
 	f.notify()
@@ -407,6 +408,14 @@ func (f *Fake) SetHello(id string, hello, peerMessages bool) {
 	h.state.Hello, h.state.PeerMessages = hello, hello && peerMessages
 }
 
+// SetHostRelease puts a running session's host on release r, as one a flowd of another release started; its next
+// start takes flowd's release again.
+func (f *Fake) SetHostRelease(id, r string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions[id].state.Release = r
+}
+
 // Seed puts a stopped session with the log events as it is (gaps and all) and lastSeq as Session reports it, for a
 // log flowd wrote before.
 func (f *Fake) Seed(id string, events []event.Event, lastSeq int64) {
@@ -440,7 +449,7 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	if h.turn != "" {
 		f.endTurn(h, event.TurnOutcomeLost, "")
 	}
-	h.state.Unit, h.state.Hello, h.state.PeerMessages = flowdproto.UnitInactive, false, false
+	h.state.Unit, h.state.Hello, h.state.PeerMessages, h.state.Release = flowdproto.UnitInactive, false, false, ""
 	f.dropSecrets(id)
 	f.pruneAttachments(id)
 	if remove {

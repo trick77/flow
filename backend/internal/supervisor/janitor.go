@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"os"
 	"path"
 	"path/filepath"
@@ -513,37 +514,65 @@ func (s *Supervisor) unitReleases(ctx context.Context, keep map[string]bool) err
 	if err != nil || len(units) == 0 {
 		return err
 	}
-	if s.o.Run == nil {
-		return errors.New("no runner")
-	}
-	out, err := s.o.Run.Run(ctx, Cmd{Name: "systemctl", Args: append([]string{"show", "-p", "ExecStart", "--value"},
-		units...)})
+	out, err := s.execStarts(ctx, units...)
 	if err != nil {
 		return err
 	}
-	addReleases(keep, string(out))
+	addReleases(keep, out)
 	return nil
 }
 
-// addReleases adds every <v> of a layout.Releases/<v> path in text.
+// execStarts is the ExecStart of every unit named, as systemctl shows them.
+func (s *Supervisor) execStarts(ctx context.Context, units ...string) (string, error) {
+	if s.o.Run == nil {
+		return "", errors.New("no runner")
+	}
+	out, err := s.o.Run.Run(ctx, Cmd{Name: "systemctl", Args: append([]string{"show", "-p", "ExecStart", "--value"},
+		units...)})
+	return string(out), err
+}
+
+// unitRelease is the release a unit's ExecStart names, "" when it names none or cannot be read.
+func (s *Supervisor) unitRelease(ctx context.Context, unit string) string {
+	out, err := s.execStarts(ctx, unit)
+	if err != nil {
+		return ""
+	}
+	for v := range releasesIn(out) {
+		return v
+	}
+	return ""
+}
+
+// addReleases adds every release releasesIn finds in text.
 func addReleases(keep map[string]bool, text string) {
+	for v := range releasesIn(text) {
+		keep[v] = true
+	}
+}
+
+// releasesIn yields every <v> of a layout.Releases/<v> path in text, in order.
+func releasesIn(text string) iter.Seq[string] {
 	prefix := layout.Releases + "/"
-	for {
-		i := strings.Index(text, prefix)
-		if i < 0 {
-			return
+	return func(yield func(string) bool) {
+		text := text
+		for {
+			i := strings.Index(text, prefix)
+			if i < 0 {
+				return
+			}
+			text = text[i+len(prefix):]
+			end := strings.IndexFunc(text, func(r rune) bool {
+				return r == '/' || r == 0 || r == ' ' || r == '\t' || r == '\n' || r == ';' || r == '"' || r == '\''
+			})
+			if end < 0 {
+				end = len(text)
+			}
+			if v := text[:end]; v != "" && v != "." && v != ".." && !yield(v) {
+				return
+			}
+			text = text[end:]
 		}
-		text = text[i+len(prefix):]
-		end := strings.IndexFunc(text, func(r rune) bool {
-			return r == '/' || r == 0 || r == ' ' || r == '\t' || r == '\n' || r == ';' || r == '"' || r == '\''
-		})
-		if end < 0 {
-			end = len(text)
-		}
-		if v := text[:end]; v != "" && v != "." && v != ".." {
-			keep[v] = true
-		}
-		text = text[end:]
 	}
 }
 

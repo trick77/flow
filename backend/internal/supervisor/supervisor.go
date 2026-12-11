@@ -1227,6 +1227,7 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 	}
 	if h, err := s.hostHello(ctx, id); err == nil {
 		st.Hello, st.LastSeq, st.Status, st.PeerMessages = true, h.LastSeq, h.Status, h.PeerMessages
+		st.Release = s.unitRelease(ctx, layout.HostUnit(id))
 		return st, nil
 	}
 	// From the log, read on from where the last read ended.

@@ -224,6 +224,49 @@ func TestArchiveCleanupFails(t *testing.T) {
 	}
 }
 
+// A host names the release it started from: flowd's at its start, another one set for a host an earlier flowd
+// started, none once stopped, flowd's again after the next start.
+func TestHostRelease(t *testing.T) {
+	f := New()
+	f.SetRelease("r1")
+	ctx := context.Background()
+	spec := flowdproto.SessionSpec{ID: sid, Name: "flaky", Provider: event.ProviderClaude}
+	release := func() string {
+		t.Helper()
+		st, err := f.Session(ctx, sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Release
+	}
+	if _, err := f.EnsureSession(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if r := release(); r != "r1" {
+		t.Errorf("started: %q", r)
+	}
+	f.SetRelease("r2")
+	if r := release(); r != "r1" {
+		t.Errorf("running across an upgrade: %q", r)
+	}
+	f.SetHostRelease(sid, "r0")
+	if r := release(); r != "r0" {
+		t.Errorf("set: %q", r)
+	}
+	if err := f.StopSession(ctx, sid, false); err != nil {
+		t.Fatal(err)
+	}
+	if r := release(); r != "" {
+		t.Errorf("stopped: %q", r)
+	}
+	if _, err := f.EnsureSession(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if r := release(); r != "r2" {
+		t.Errorf("restarted: %q", r)
+	}
+}
+
 // DropSessionLog refuses while the host runs, after a stop without remove (the claim is still held) and while the
 // archive is left incomplete; after the archive it removes the session, which then answers ErrNotFound, as does a
 // repeat and a session never known. Every call is recorded.

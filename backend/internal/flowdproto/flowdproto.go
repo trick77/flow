@@ -427,6 +427,9 @@ type SessionState struct {
 	// PeerMessages: the running host takes messages of origin peer_session (hostproto.Hello). With Hello, false is a
 	// host started by a build from before.
 	PeerMessages bool `json:"peerMessages,omitempty"`
+	// Release is the release directory the running host's unit starts from (its ExecStart), with Hello; a host
+	// keeps the release it started from until it stops. Empty when flowd cannot tell.
+	Release string `json:"release,omitempty"`
 }
 
 // SessionHistory heads an archived session's history file: what Flow's database holds of it and flowd does not know.
