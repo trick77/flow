@@ -10,11 +10,13 @@ function html(text: string): HTMLElement {
   return render(<Markdown text={text} />).container;
 }
 
-// blocks lists the rendered top-level elements, "tag text" each.
+// blocks lists the rendered top-level elements, "tag text" each; a code
+// block's text is its code, without the bar above it.
 function blocks(el: HTMLElement): string[] {
-  return [...el.children].map(
-    (c) => `${c.className || c.tagName.toLowerCase()} ${c.textContent?.trim()}`,
-  );
+  return [...el.children].map((c) => {
+    const text = c.querySelector("pre")?.textContent ?? c.textContent;
+    return `${c.className || c.tagName.toLowerCase()} ${text?.trim()}`;
+  });
 }
 
 const texts = (el: Element, selector: string) =>
@@ -52,6 +54,66 @@ describe("Markdown", () => {
     const open = html("```\nhalf written");
     expect(open.querySelector("pre code")?.textContent).toBe("half written");
     expect(open.querySelector(".code-lang")).toBeNull();
+  });
+
+  describe("code copy", () => {
+    const tl = resources.en.timeline;
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("copies the block's text without the fence", async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+      html("Prompt:\n\n```text\nline one\n\nline two\n```\n\nDone.");
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: tl.codeCopyLabel }));
+      });
+      expect(writeText).toHaveBeenCalledWith("line one\n\nline two");
+      expect(
+        screen.getByRole("button", { name: tl.codeCopied }),
+      ).toBeInTheDocument();
+    });
+
+    it("gives each block its own button and outcome", async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+      html("```\nfirst\n```\n\n```go\nsecond\n```");
+      const buttons = screen.getAllByRole("button", { name: tl.codeCopyLabel });
+      expect(buttons).toHaveLength(2);
+      await act(async () => {
+        fireEvent.click(buttons[1]!);
+      });
+      expect(writeText).toHaveBeenCalledWith("second");
+      expect(
+        screen.getAllByRole("button", { name: tl.codeCopyLabel }),
+      ).toHaveLength(1);
+    });
+
+    it("says when the copy failed, then offers it again", async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("navigator", {
+        ...navigator,
+        clipboard: { writeText: () => Promise.reject(new Error("no")) },
+      });
+      try {
+        html("```\nx\n```");
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole("button", { name: tl.codeCopyLabel }),
+          );
+        });
+        expect(
+          screen.getByRole("button", { name: tl.codeCopyFailed }),
+        ).toBeInTheDocument();
+        act(() => vi.advanceTimersByTime(1500));
+        expect(
+          screen.getByRole("button", { name: tl.codeCopyLabel }),
+        ).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("renders lists, headings, bold, italics and links", () => {
