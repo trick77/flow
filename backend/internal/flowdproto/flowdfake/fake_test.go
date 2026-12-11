@@ -230,20 +230,20 @@ func TestArchiveCleanupFails(t *testing.T) {
 func TestDropSessionLog(t *testing.T) {
 	f := newSession(t)
 	ctx := context.Background()
-	if err := f.DropSessionLog(ctx, sid); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+	if err := f.DropSessionLog(ctx, sid, flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 		t.Fatalf("drop with the host running = %v, want ErrCleanupIncomplete", err)
 	}
 	if err := f.StopSession(ctx, sid, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.DropSessionLog(ctx, sid); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+	if err := f.DropSessionLog(ctx, sid, flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 		t.Fatalf("drop after a stop without remove = %v, want ErrCleanupIncomplete", err)
 	}
 	f.SetCleanupFails(sid, true)
 	if err := f.StopSession(ctx, sid, true); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 		t.Fatalf("archive = %v, want ErrCleanupIncomplete", err)
 	}
-	if err := f.DropSessionLog(ctx, sid); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+	if err := f.DropSessionLog(ctx, sid, flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 		t.Fatalf("drop after an incomplete archive = %v, want ErrCleanupIncomplete", err)
 	}
 	f.SetCleanupFails(sid, false)
@@ -253,16 +253,16 @@ func TestDropSessionLog(t *testing.T) {
 	if _, err := f.Session(ctx, sid); err != nil {
 		t.Fatalf("session after the archive: %v", err)
 	}
-	if err := f.DropSessionLog(ctx, sid); err != nil {
+	if err := f.DropSessionLog(ctx, sid, flowdproto.SessionHistory{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Session(ctx, sid); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("session after the drop = %v, want ErrNotFound", err)
 	}
-	if err := f.DropSessionLog(ctx, sid); !errors.Is(err, flowdproto.ErrNotFound) {
+	if err := f.DropSessionLog(ctx, sid, flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("repeat = %v, want ErrNotFound", err)
 	}
-	if err := f.DropSessionLog(ctx, "never-known"); !errors.Is(err, flowdproto.ErrNotFound) {
+	if err := f.DropSessionLog(ctx, "never-known", flowdproto.SessionHistory{}); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("unknown session = %v, want ErrNotFound", err)
 	}
 	if got := f.SessionLogDrops(); len(got) != 6 {

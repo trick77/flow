@@ -74,7 +74,11 @@ func (s *Supervisor) Handler(token string) http.Handler {
 		reply(w, struct{}{}, s.StopSession(r.Context(), r.PathValue("id"), r.URL.Query().Get("remove") == "true"))
 	})
 	mux.HandleFunc(flowdproto.RouteSessionLogDrop, func(w http.ResponseWriter, r *http.Request) {
-		reply(w, struct{}{}, s.DropSessionLog(r.Context(), r.PathValue("id")))
+		var h flowdproto.SessionHistory
+		if r.ContentLength != 0 && !decode(w, r, &h) {
+			return
+		}
+		reply(w, struct{}{}, s.DropSessionLog(r.Context(), r.PathValue("id"), h))
 	})
 	mux.HandleFunc(flowdproto.RouteCommands, func(w http.ResponseWriter, r *http.Request) {
 		var c event.Command

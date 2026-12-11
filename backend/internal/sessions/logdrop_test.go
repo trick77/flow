@@ -34,7 +34,7 @@ type dropAnswers struct {
 	calls *[]string
 }
 
-func (d dropAnswers) DropSessionLog(_ context.Context, id string) error {
+func (d dropAnswers) DropSessionLog(_ context.Context, id string, _ flowdproto.SessionHistory) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	*d.calls = append(*d.calls, id)
@@ -90,8 +90,20 @@ func TestLogDrop_afterTheFinalRecap(t *testing.T) {
 	if drops := r.sb.api.SessionLogDrops(); len(drops) != 1 {
 		t.Errorf("asked again: %v", drops)
 	}
-	if se := row(t, r, id); se.Recap == "" {
+	se := row(t, r, id)
+	if se.Recap == "" {
 		t.Error("recap gone with the log")
+	}
+	// The history file's head is what the row holds when the log goes, the final recap included.
+	p, err := r.svc.Projects.Get(ctx, se.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, ok := r.sb.api.DroppedHistory(id)
+	if !ok || h.Title != se.Title || h.Title == "" || h.Project != p.Name || h.Branch != se.Branch ||
+		h.Recap != se.Recap || se.ArchivedAt == nil || !h.ArchivedAt.Equal(*se.ArchivedAt) {
+		t.Errorf("history head %+v (%v), row %q %q %q %v, project %q", h, ok, se.Title, se.Branch, se.Recap,
+			se.ArchivedAt, p.Name)
 	}
 }
 

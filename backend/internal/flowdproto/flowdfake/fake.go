@@ -126,6 +126,8 @@ type Fake struct {
 	cleanupFails map[string]bool
 	// sessionLogDrops records every DropSessionLog call's session id, in order.
 	sessionLogDrops []string
+	// droppedHistory holds the history head of each session's last DropSessionLog call.
+	droppedHistory map[string]flowdproto.SessionHistory
 	// taskOutputs holds SetTaskOutput's outputs by session id and task id; TaskOutputErr fails TaskOutput.
 	taskOutputs   map[string][]byte
 	TaskOutputErr error
@@ -474,11 +476,15 @@ func (f *Fake) SetCleanupFails(sessionID string, fails bool) {
 // active or activating, and until a StopSession with remove completed for the session since its last start (the claim
 // still held; SetCleanupFails keeps it held), else the session goes with its log and attachments, and Session, Events
 // and Attachment answer ErrNotFound. An unknown session is ErrNotFound. Every call is recorded (SessionLogDrops),
-// refused ones included.
-func (f *Fake) DropSessionLog(_ context.Context, id string) error {
+// refused ones included, with the last history head each named (DroppedHistory).
+func (f *Fake) DropSessionLog(_ context.Context, id string, hist flowdproto.SessionHistory) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sessionLogDrops = append(f.sessionLogDrops, id)
+	if f.droppedHistory == nil {
+		f.droppedHistory = map[string]flowdproto.SessionHistory{}
+	}
+	f.droppedHistory[id] = hist
 	h, ok := f.sessions[id]
 	if !ok {
 		return fmt.Errorf("%w: session log of %s", flowdproto.ErrNotFound, id)
@@ -494,6 +500,14 @@ func (f *Fake) DropSessionLog(_ context.Context, id string) error {
 	}
 	f.notify()
 	return nil
+}
+
+// DroppedHistory returns the history head the last DropSessionLog call for id passed; ok false before any.
+func (f *Fake) DroppedHistory(id string) (flowdproto.SessionHistory, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.droppedHistory[id]
+	return h, ok
 }
 
 // SessionLogDrops returns the session ids of every DropSessionLog call so far, in order.

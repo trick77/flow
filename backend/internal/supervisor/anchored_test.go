@@ -609,7 +609,7 @@ func archivesAsNoSpec(t *testing.T, r *anchorRig) {
 	if reader || notice {
 		t.Errorf("after the archive: reader kept %v, notice time kept %v", reader, notice)
 	}
-	if err := s.DropSessionLog(ctx, "s1"); err != nil {
+	if err := s.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); err != nil {
 		t.Errorf("log drop = %v", err)
 	}
 	if _, err := os.Lstat(r.s.p(layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {

@@ -429,6 +429,17 @@ type SessionState struct {
 	PeerMessages bool `json:"peerMessages,omitempty"`
 }
 
+// SessionHistory heads an archived session's history file: what Flow's database holds of it and flowd does not know.
+// It carries what the archive list filters on (title, project, branch, recap), so a grep of the history files finds
+// every session that list finds. All may be empty: the file then names the session by id.
+type SessionHistory struct {
+	Title      string    `json:"title,omitempty"`
+	Project    string    `json:"project,omitempty"`
+	Branch     string    `json:"branch,omitempty"`
+	Recap      string    `json:"recap,omitempty"`
+	ArchivedAt time.Time `json:"archivedAt,omitzero"`
+}
+
 // ArchiveLoss is what removing a session would drop: per worktree with something to lose its changed files and its
 // own commits no remote holds, and the entries of the session directory that are no worktree.
 type ArchiveLoss struct {
@@ -970,9 +981,10 @@ type API interface {
 	// DropSessionLog removes the session's log directory whole (events.jsonl, spec.json, attachments), after its
 	// archive. ErrCleanupIncomplete, nothing removed, while the host unit is active or the session directory's claim
 	// still names id (the archive's cleanup is not finished: retry it, then this). ErrNotFound when there is no log
-	// directory, which counts as done. Under the same per-session lock as StopSession. On the wire: DELETE
-	// /v1/sessions/{id}/log.
-	DropSessionLog(ctx context.Context, id string) error
+	// directory, which counts as done. Before the removal the thread's texts, headed by h, go to the project's
+	// history file (layout.HistoryFile), best effort. Under the same per-session lock as StopSession. On the wire:
+	// DELETE /v1/sessions/{id}/log, h as the body.
+	DropSessionLog(ctx context.Context, id string, h SessionHistory) error
 	// ArchiveCheck reports what StopSession's remove would lose now; a session without a spec loses nothing.
 	ArchiveCheck(ctx context.Context, id string) (ArchiveLoss, error)
 	Command(ctx context.Context, c event.Command) (CommandResult, error)

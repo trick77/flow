@@ -1206,7 +1206,7 @@ func TestStream_droppedLogEnds(t *testing.T) {
 		if err := r.fake.StopSession(ctx, r.id, true); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.fake.DropSessionLog(ctx, r.id); err != nil {
+		if err := r.fake.DropSessionLog(ctx, r.id, flowdproto.SessionHistory{}); err != nil {
 			t.Fatal(err)
 		}
 		if archived {

@@ -2539,7 +2539,7 @@ func (s *Service) dropLogs(ctx context.Context, api flowdproto.API) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := s.dropLog(ctx, api, se.ID); err != nil {
+		if err := s.dropLog(ctx, api, se); err != nil {
 			if ctx.Err() == nil {
 				s.Log.Warn("dropping archived sessions' logs, the rest waits for the next sweep", "session", se.ID,
 					"left", len(list)-i, "err", err)
@@ -2572,7 +2572,7 @@ func (s *Service) dropLogOf(ctx context.Context, api flowdproto.API, id string) 
 	if !logDue(se, parentDropped) {
 		return
 	}
-	switch err := s.dropLog(ctx, api, id); {
+	switch err := s.dropLog(ctx, api, se); {
 	case err == nil || ctx.Err() != nil:
 	case errors.Is(err, flowdclient.ErrUnsupported):
 		s.Log.Debug("dropping an archived session's log", "session", id, "err", err)
@@ -2583,9 +2583,11 @@ func (s *Service) dropLogOf(ctx context.Context, api flowdproto.API, id string) 
 
 // dropLog asks flowd to remove the session's log directory and records the outcome: done (or nothing there) marks
 // the row; flowd finding the archive not finished sets its cleanup pending again (one Warn), so the next Sweep
-// retries the cleanup and then the log. Any other failure is returned unlogged and leaves the row due.
-func (s *Service) dropLog(ctx context.Context, api flowdproto.API, id string) error {
-	err := api.DropSessionLog(ctx, id)
+// retries the cleanup and then the log. Any other failure is returned unlogged and leaves the row due. flowd keeps the
+// thread's texts in the project's history file, headed by what the row holds (historyOf).
+func (s *Service) dropLog(ctx context.Context, api flowdproto.API, se Session) error {
+	id := se.ID
+	err := api.DropSessionLog(ctx, id, s.historyOf(ctx, se))
 	switch {
 	case err == nil || errors.Is(err, flowdproto.ErrNotFound):
 		if err := s.Store.LogDropped(ctx, id); err != nil {
@@ -2605,6 +2607,19 @@ func (s *Service) dropLog(ctx context.Context, api flowdproto.API, id string) er
 		return nil
 	}
 	return err
+}
+
+// historyOf is the head of se's history file: what the archive list filters on (title, project, branch, recap) and
+// when it was archived. A project that cannot be read leaves its name out.
+func (s *Service) historyOf(ctx context.Context, se Session) flowdproto.SessionHistory {
+	h := flowdproto.SessionHistory{Title: se.Title, Branch: se.Branch, Recap: se.Recap}
+	if se.ArchivedAt != nil {
+		h.ArchivedAt = *se.ArchivedAt
+	}
+	if p, err := s.Projects.Get(ctx, se.ProjectID); err == nil {
+		h.Project = p.Name
+	}
+	return h
 }
 
 // lostTurnHosts bounds the hosts CloseLostTurns starts at once, and lostTurnWait each start: a sandbox with many
