@@ -143,6 +143,64 @@ func TestMockSendsPlanBack(t *testing.T) {
 	want(t, steps, event.CourseStepIdPlan, event.CourseStateDone, 1)
 }
 
+// The orchestrator checks a reworked plan before it proposes it: that check belongs to the new cycle.
+func TestCheckBeforeANewProposalCounts(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	l.agent("pr1", "plan-reviewer").done("pr1").proposed()
+	s := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
+	if s.At == nil {
+		t.Fatal("check lost its time")
+	}
+	// One from before the approval does not, and keeps no time.
+	l2 := newLog(t).proposed().agent("pr1", "plan-reviewer").done("pr1").approved().
+		agent("u1", "implementer").done("u1").proposed()
+	if s := want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStatePending, 1); s.At != nil {
+		t.Fatalf("a reset check keeps its time %v", s.At)
+	}
+}
+
+// A push runs the gate: running while the call runs, then passed at the push's end; a commit or rebase reads git
+// again.
+func TestGateWhilePushing(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	l.f.GitMoved()
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "p", Name: "Bash", Kind: event.ToolKindBash,
+		Command: "git commit -qm x && git push origin flow/x"})
+	old := []Git{{Repo: "o/r", Head: "c3", Pushed: "c2", Hook: true, Ahead: 1}}
+	want(t, l.f.Steps(old), event.CourseStepIdGate, event.CourseStateRunning, 0)
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "p", Status: event.ToolStatusOk})
+	end := l.at
+	if !l.f.GitMoved() {
+		t.Fatal("a push did not ask for git")
+	}
+	l.f.SawGit(pushed)
+	s := want(t, l.f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0)
+	if s.At == nil || !s.At.Equal(end) {
+		t.Fatalf("gate at %v, want %v", s.At, end)
+	}
+	// A HEAD pushed outside the session's calls passes with no time.
+	l.f.SawGit([]Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}})
+	if s := want(t, l.f.Steps([]Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}}),
+		event.CourseStepIdGate, event.CourseStateDone, 0); s.At != nil {
+		t.Fatalf("gate at %v from an older push", s.At)
+	}
+	l.bash("r", "git rebase origin/master", event.ToolStatusOk)
+	if !l.f.GitMoved() {
+		t.Fatal("a rebase did not ask for git")
+	}
+	// Not a gate run: --no-verify, a dry run, a background push.
+	for _, cmd := range []string{"git push --no-verify origin x", "git push -n origin x", "echo push"} {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: cmd, Name: "Bash", Kind: event.ToolKindBash, Command: cmd})
+		if s := want(t, l.f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0); s.State != event.CourseStateDone {
+			t.Fatalf("%s: %s", cmd, s.State)
+		}
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: cmd, Status: event.ToolStatusOk})
+	}
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "bg", Name: "Bash", Kind: event.ToolKindBash,
+		Command: "git push origin x", Background: true})
+	want(t, l.f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0)
+}
+
 func TestNewPlanAfterUnitsOpensACycle(t *testing.T) {
 	l := newLog(t).proposed().agent("pr1", "plan-reviewer").done("pr1").approved().
 		agent("u1", "implementer").done("u1").commit("c1").review("r1", twoFindings)
