@@ -446,7 +446,7 @@ against targeted escapes.
   carries the branch); a stopped one gets it at its next start, which announces every spec worktree whose logged
   branch differs. The answer lists each worktree's branch, renamed or not. A flowd without the route is 404:
   `ErrUnsupported`, the branch stays.
-- **host.shutdown** without `whenIdle` during a turn: the host tells the agent to stop and writes the turn's end as
+- **host.shutdown** during a turn: the host tells the agent to stop and writes the turn's end as
   `interrupted` itself (with the shutdown's command id), then stops once the command's reply is written. flowd's
   session stop (`DELETE /v1/sessions/{id}`, reason `stop`, or `archive` with remove) sends it before stopping the
   unit (bounded, 5 s), so a stop or archive mid-turn leaves no open turn in the log; the agent's own `turn.ended`

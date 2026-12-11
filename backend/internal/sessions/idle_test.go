@@ -355,7 +355,7 @@ func TestIdleStop_scheduleRecoveredFromLog(t *testing.T) {
 	*now = now.Add(2 * time.Hour)
 	ctx := t.Context()
 	resumed, err := event.New(restarted, event.KindSessionResumed, *now,
-		event.SessionResumed{Reason: event.ResumeReasonHostRestart})
+		event.SessionResumed{Reason: event.ResumeReasonMessage})
 	if err != nil {
 		t.Fatal(err)
 	}

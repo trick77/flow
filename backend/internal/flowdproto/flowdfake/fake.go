@@ -791,7 +791,7 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 	case *event.PullRequestsSet:
 		f.append(h, event.KindPullRequestsUpdated, cmd, event.PullRequestsUpdated(*p))
 	case *event.HostShutdown:
-		if h.turn != "" && !p.WhenIdle {
+		if h.turn != "" {
 			f.endTurn(h, event.TurnOutcomeInterrupted, cmd)
 		}
 	}

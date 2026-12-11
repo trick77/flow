@@ -141,7 +141,7 @@ func TestQuestionPlanInterruptAndStop(t *testing.T) {
 	msg("f", "ask", "")
 	send(t, f, cmd(t, "now", event.CmdMessageSendNow, event.MessageSendNow{MessageID: "f"}))
 	send(t, f, cmd(t, "now2", event.CmdMessageSendNow, event.MessageSendNow{MessageID: "missing"}))
-	send(t, f, cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonUpgrade}))
+	send(t, f, cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop}))
 	msg("g", "x", "")
 	if err := f.StopSession(context.Background(), sid, true); err != nil {
 		t.Fatal(err)

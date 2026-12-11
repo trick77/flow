@@ -94,8 +94,8 @@ export interface SessionStarted {
   mcpServers?: string[];
 }
 
-export type ResumeReason = "message" | "sandbox_start" | "host_restart" | "upgrade" | "command";
-export const RESUME_REASON_VALUES: readonly ResumeReason[] = ["message", "sandbox_start", "host_restart", "upgrade", "command"];
+export type ResumeReason = "message" | "sandbox_start" | "command";
+export const RESUME_REASON_VALUES: readonly ResumeReason[] = ["message", "sandbox_start", "command"];
 
 export interface SessionResumed {
   reason: ResumeReason;
@@ -962,13 +962,11 @@ export interface ShellRun {
   command: string;
 }
 
-export type ShutdownReason = "upgrade" | "stop" | "archive";
-export const SHUTDOWN_REASON_VALUES: readonly ShutdownReason[] = ["upgrade", "stop", "archive"];
+export type ShutdownReason = "stop" | "archive";
+export const SHUTDOWN_REASON_VALUES: readonly ShutdownReason[] = ["stop", "archive"];
 
 export interface HostShutdown {
   reason: ShutdownReason;
-  /** Wait for the running turn to end. */
-  whenIdle?: boolean;
 }
 
 /** The payload type of each CommandKind. */

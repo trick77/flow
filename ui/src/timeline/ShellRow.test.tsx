@@ -252,7 +252,7 @@ describe("the owner's shell commands", () => {
 
       it("says killed without duration after a host restart", () => {
         const row = leftovers(
-          mk("session.resumed", { reason: "host_restart" }, { seq: 3 }),
+          mk("session.resumed", { reason: "message" }, { seq: 3 }),
         );
         expect(within(row).getByText(en.shellKilled)).toHaveClass("bad");
       });
@@ -352,7 +352,7 @@ describe("the owner's shell commands", () => {
       show([
         run("shell-5", 1, "npm run dev &", "run-5"),
         exited(true),
-        mk("session.resumed", { reason: "host_restart" }, { seq: 3 }),
+        mk("session.resumed", { reason: "message" }, { seq: 3 }),
       ]);
       const [row] = shellGroups();
       expect(within(row).queryByText(en.shellBackground)).toBeNull();

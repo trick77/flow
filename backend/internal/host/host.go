@@ -218,10 +218,9 @@ type Host struct {
 	blockOrder []string
 	// streams mask the open blocks' deltas as one text each (streamKey), so a secret split across deltas is masked
 	// too; shown is what the live frames of a main-conversation block carried so far, the snapshot's text.
-	streams      map[string]*redact.Stream
-	shown        map[string]string
-	subs         map[chan hostproto.Frame]struct{}
-	shutdownIdle bool
+	streams map[string]*redact.Stream
+	shown   map[string]string
+	subs    map[chan hostproto.Frame]struct{}
 	// gateWaits are the open turn's shell calls flowd's load admission holds now (gate.queued, not yet gate.started
 	// nor finished), by tool id: the status is queued while one waits and nothing else asks the owner.
 	gateWaits map[string]bool
@@ -799,10 +798,6 @@ func (h *Host) apply(c event.Command, p any) error {
 			p = &m
 		}
 		switch {
-		case h.turn == "" && h.shutdownIdle:
-			// Idle but for the user's shell commands a shutdown waits for: no turn starts on a host that is going;
-			// the message waits in the queue for the next start.
-			return h.enqueue(cmd, *p, false)
 		case h.turn == "" && len(h.queue) > 0:
 			// Idle with messages still queued (a host started held): the new one goes behind them, or ahead with
 			// interrupt as on a busy host, and the queue drains in that order.
@@ -909,10 +904,6 @@ func (h *Host) apply(c event.Command, p any) error {
 		if p.RunID == "" || strings.TrimSpace(p.Command) == "" {
 			return &CommandError{Code: hostproto.CodeInvalid, Detail: "shell run without runId or command"}
 		}
-		if h.shutdownIdle {
-			// A host waiting to stop takes no new work it would have to wait for.
-			return &CommandError{Code: hostproto.CodeShutdown, Detail: "host is stopping"}
-		}
 		h.shells[p.RunID] = true
 		h.send(c)
 	case *event.PermissionReply:
@@ -1000,7 +991,7 @@ func (h *Host) apply(c event.Command, p any) error {
 		m := event.MessageSend{MessageID: cmd, Text: r.Summary, Origin: event.MessageOriginChildReport,
 			FromSession: r.Session, Report: &r}
 		switch {
-		case h.turn != "" || h.shutdownIdle:
+		case h.turn != "":
 			// Never an interrupt and never ahead: the parent's turn, and a request it waits on, go on undisturbed.
 			return h.enqueue(cmd, m, false)
 		case len(h.queue) > 0:
@@ -1018,14 +1009,6 @@ func (h *Host) apply(c event.Command, p any) error {
 	case *event.GateUpdate:
 		h.gate(cmd, p)
 	case *event.HostShutdown:
-		// The adapter hears the shutdown in the host's own mode: when idle it lets the turn and the user's shell
-		// commands finish, else it stops now. Leftover processes of a finished command (detached) are never waited
-		// for, a dev server would hold the host forever: the adapter kills them when it stops.
-		if (h.turn != "" || len(h.shells) > 0 || len(h.handed) > 0) && p.WhenIdle {
-			h.shutdownIdle = true
-			h.send(c)
-			return nil
-		}
 		if h.turn != "" {
 			if e := h.ending; e != nil && e.turn == h.turn {
 				// The agent finished the turn and the host is reading its end facts: the adapter's own end is the
@@ -1577,7 +1560,7 @@ func queued(m event.MessageSend, front bool) event.MessageQueued {
 }
 
 // steers reports whether m is handed into the open turn rather than queued behind it; callers hold mu. Not while the
-// turn waits for the owner, has ended at the adapter (its end facts are being read) or the host stops when idle. Only
+// turn waits for the owner or has ended at the adapter (its end facts are being read). Only
 // into a turn the owner's own message started: what a turn of another session's message or report says last is that
 // session's answer, and an adapter hands a message back that meets a turn the provider started. The replay plays a
 // turn for every message.
@@ -1585,8 +1568,7 @@ func (h *Host) steers(m event.MessageSend) bool {
 	s := h.cfg.Spec.Session
 	return m.WhenBusy == event.WhenBusySteer && m.Origin == event.MessageOriginUser && len(m.Attachments) == 0 &&
 		(s.Provider == event.ProviderClaude || s.Provider == event.ProviderOpencode) && !s.Replay && h.turn != "" &&
-		!h.providerTurn && h.turnFrom == event.MessageOriginUser && h.ending == nil && h.pendingID == "" &&
-		!h.shutdownIdle
+		!h.providerTurn && h.turnFrom == event.MessageOriginUser && h.ending == nil && h.pendingID == ""
 }
 
 // steer queues m and hands it to the adapter for the open turn; callers hold mu. It stays in the queue until the
@@ -1627,7 +1609,7 @@ func (h *Host) sendNow(cmd, id string) error {
 	if h.turn != "" {
 		h.interrupt(cmd)
 	} else {
-		h.drain() // a no-op while a shutdown waits until idle: the message stays first in the queue
+		h.drain()
 	}
 	return nil
 }
@@ -1677,8 +1659,7 @@ func (h *Host) steeredRead(id string) {
 }
 
 // steeredStart: a handed message came too late for its turn, and the provider began one for it by itself; callers hold
-// mu. The adapter runs it already: nothing is sent. Also while a shutdown waits until idle: the turn runs, and left
-// queued the message would run again after the next start. With a turn open it is not taken, as in steeredRead.
+// mu. The adapter runs it already: nothing is sent. With a turn open it is not taken, as in steeredRead.
 func (h *Host) steeredStart(id string) {
 	if h.turn != "" || !h.handed[id] {
 		h.cfg.Log.Warn("turn of a steered message ignored", "message", id, "turn", h.turn, "handed", h.handed[id])
@@ -1687,27 +1668,17 @@ func (h *Host) steeredStart(id string) {
 	}
 	m, ok := h.takeHanded(id)
 	if !ok {
-		h.handedGone()
+		h.drain() // no turn opened for it: the queue behind it goes on
 		return
 	}
 	turn := "t-" + strconv.Itoa(h.turns+1)
 	if err := h.tryAppend(event.KindMessageUser, "", turn, loggedMessage(m)); err != nil {
 		h.cfg.Log.Error("starting a steered message", "message", id, "err", err)
-		h.handedGone()
+		h.drain()
 		return
 	}
 	h.openTurn(turn, "", m)
 	h.carrySnapshots()
-}
-
-// handedGone: a handed message left with no turn opened for it; callers hold mu. What waited for its word goes on: a
-// shutdown when idle, or the queue behind it.
-func (h *Host) handedGone() {
-	if h.shutdownIdle {
-		h.stopWhenIdle()
-		return
-	}
-	h.drain()
 }
 
 // steeredBack: the adapter gave a handed message back unread; callers hold mu. It is an ordinary queued message now,
@@ -1734,10 +1705,6 @@ func (h *Host) steeredBack(id string) {
 			q.Steer = h.handed[m.MessageID]
 			h.append(event.KindMessageQueued, "", q)
 		}
-	}
-	if h.shutdownIdle {
-		h.stopWhenIdle() // a shutdown when idle waited for the adapter's word about it
-		return
 	}
 	h.drain()
 }
@@ -1798,8 +1765,7 @@ func processGone(t event.TurnEnded) bool {
 // queued directly behind it. Nothing starts while the adapter holds a steered message: the provider may start that
 // one's turn by itself at any moment, and a message sent then would meet a busy sidecar.
 func (h *Host) drain() {
-	// A host waiting to stop when idle starts no turn: the queue waits for the next start.
-	if h.turn != "" || len(h.queue) == 0 || len(h.handed) > 0 || h.stopped || h.shutdownIdle {
+	if h.turn != "" || len(h.queue) == 0 || len(h.handed) > 0 || h.stopped {
 		return
 	}
 	m := h.queue[0]
@@ -1949,10 +1915,6 @@ func (h *Host) draft(d event.EventDraft) {
 			return
 		}
 		h.endTurn(turnEnded(d), h.interruptCmd)
-		if h.shutdownIdle {
-			h.stopWhenIdle()
-			return
-		}
 		h.drain()
 		return
 	case event.KindMessageUser:
@@ -1971,7 +1933,7 @@ func (h *Host) draft(d event.EventDraft) {
 		// The provider went on by itself. While a turn is open the work is that turn's; a stopping host starts none.
 		// The adapter's draft is never written: the host writes the turn's start with its own facts, taking only what
 		// fired it from the draft.
-		if h.turn != "" || h.stopped || h.shutdownIdle {
+		if h.turn != "" || h.stopped {
 			return
 		}
 		h.startProviderTurn(providerTrigger(d))
@@ -2002,9 +1964,6 @@ func (h *Host) draft(d event.EventDraft) {
 	}
 	h.write(event.Event{V: event.Version, TS: h.cfg.Now().UTC(), Session: h.cfg.Spec.Session.ID, Kind: d.Kind,
 		Turn: turn, ParentTool: d.ParentTool, Cmd: d.Cmd, Data: d.Data})
-	if user && d.Kind == event.KindToolFinished && h.shutdownIdle {
-		h.stopWhenIdle() // a shutdown when idle waited for this command too
-	}
 	if !user && (d.Kind == event.KindToolStarted || d.Kind == event.KindToolFinished) {
 		h.toolTracked(d)
 	}
@@ -2017,16 +1976,6 @@ func (h *Host) draft(d event.EventDraft) {
 	}
 	if _, ok := resolvedOf[d.Kind]; ok && h.turn != "" {
 		h.setStatus(h.goingOn()) // a withdrawn request: the turn goes on
-	}
-}
-
-// stopWhenIdle stops the host for a host.shutdown that waited until idle, once neither a turn nor a user shell
-// command runs any more and the adapter has said what became of every handed message; callers hold mu. Stopped
-// before that, a handed message Claude Code starts a turn for stays in the logged queue and runs again after the
-// next start.
-func (h *Host) stopWhenIdle() {
-	if h.turn == "" && len(h.shells) == 0 && len(h.handed) == 0 {
-		h.requestStop()
 	}
 }
 

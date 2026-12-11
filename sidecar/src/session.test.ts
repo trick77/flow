@@ -2194,7 +2194,7 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(logs.some((l) => l.includes("task bash_1 end not written"))).toBe(
       true,
     );
-    await s.shutdown(false);
+    await s.shutdown();
   });
 
   it("turn.interrupt before the first message does nothing", async () => {
@@ -2993,79 +2993,6 @@ describe("stdio loop against a stand-in SDK", () => {
     for (const d of h.drafts) expect(draftErrors(d), d.kind).toEqual([]);
   });
 
-  it("review 1: a when-idle shutdown lets the turn finish, still takes replies, and refuses new messages", async () => {
-    let answer: PermissionResult | undefined;
-    const sdk = fakeSDK([
-      async (ctx) => {
-        const u = await ctx.next();
-        ctx.emit(
-          assistant("msg_w", [
-            {
-              type: "tool_use",
-              id: "toolu_w",
-              name: "Bash",
-              input: { command: "make" },
-            },
-          ]),
-        );
-        answer = await ctx.ask(
-          "Bash",
-          { command: "make" },
-          { toolUseID: "toolu_w", requestId: "req_w" },
-        );
-        ctx.emit(result(u));
-        await ctx.next();
-      },
-    ]);
-    const h = harness(sdk.query);
-    h.start();
-    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
-    await h.kind("permission.requested");
-    h.send("host.shutdown", { reason: "upgrade", whenIdle: true });
-    h.send("message.send", { messageId: "m2", text: "more", origin: "user" });
-    expect((await h.kind("notice")).data).toMatchObject({
-      code: "sidecar_shutting_down",
-    });
-    h.send("permission.reply", { requestId: "req_w", decision: "allow_once" });
-    expect((await h.kind("turn.ended")).data).toMatchObject({
-      outcome: "completed",
-    });
-    await h.done;
-    expect(answer).toMatchObject({ behavior: "allow" });
-    expect(sdk.calls[0].closed).toBe(true);
-  });
-
-  it("review 1: an immediate stop cuts a pending when-idle shutdown short", async () => {
-    let running = false;
-    const sdk = fakeSDK([
-      async (ctx) => {
-        const u = await ctx.next();
-        running = true;
-        await ctx.interrupted();
-        ctx.emit(
-          result(u, {
-            subtype: "error_during_execution",
-            is_error: true,
-            errors: [],
-          }),
-        );
-        await ctx.next();
-      },
-    ]);
-    const h = harness(sdk.query);
-    h.start();
-    h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
-    await waitFor(() => running, "the turn running");
-    h.send("host.shutdown", { reason: "upgrade", whenIdle: true });
-    await h.taken();
-    h.raw("");
-    await h.close(); // stdin closes: the host is gone
-    expect(h.drafts.find((d) => d.kind === "turn.ended")?.data).toMatchObject({
-      outcome: "interrupted",
-    });
-    expect(sdk.calls[0].closed).toBe(true);
-  });
-
   it("review 6 and 7: a cap from settings.set reaches requests; a refused mode is undone, for a restarted query too", async () => {
     const sdk = fakeSDK([
       async (ctx) => {
@@ -3606,7 +3533,7 @@ describe("stdio loop against a stand-in SDK", () => {
     await waitFor(() => sdk.calls[0].efforts.length >= 1, "the effort set");
     expect(sdk.calls[0].efforts).toEqual(["max"]);
     expect(logs.some((l) => l.includes("settings change failed"))).toBe(true);
-    await s.shutdown(false);
+    await s.shutdown();
   });
 
   it("a refused model is undone on record and for the next query", async () => {
@@ -4305,30 +4232,20 @@ describe("turns Claude Code begins itself", () => {
     await h.close();
   });
 
-  it.each([
-    ["draining", true],
-    ["stopping", false],
-  ])("announces nothing while %s", async (_, whenIdle) => {
-    let release: () => void = () => {};
-    const gate = new Promise<void>((r) => (release = r));
+  it("announces nothing while stopping", async () => {
     const sdk = fakeSDK([
       async (ctx) => {
         const u = await ctx.next();
         ctx.emit(requesting(u));
         ctx.emit(assistant("msg_u", [{ type: "text", text: "on it" }]));
-        if (whenIdle) {
-          await gate;
-          ctx.emit(result(u));
-        } else {
-          await ctx.interrupted();
-          ctx.emit(
-            result(u, {
-              subtype: "error_during_execution",
-              is_error: true,
-              errors: [],
-            }),
-          );
-        }
+        await ctx.interrupted();
+        ctx.emit(
+          result(u, {
+            subtype: "error_during_execution",
+            is_error: true,
+            errors: [],
+          }),
+        );
         selfTurn(ctx, "late");
         ctx.emit(result(undefined, { total_cost_usd: 0.2 }));
         await ctx.next();
@@ -4338,12 +4255,10 @@ describe("turns Claude Code begins itself", () => {
     h.start();
     h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
     await h.kind("assistant.text");
-    h.send("host.shutdown", { reason: "upgrade", whenIdle });
-    // The shutdown taken before the turn ends. A stop interrupts at once
-    // and may end the reader, so no command goes after it.
-    if (whenIdle) await h.taken();
-    else await waitFor(() => sdk.calls[0].interrupts === 1, "the interrupt");
-    release();
+    // A stop interrupts at once and may end the reader, so no command goes
+    // after it.
+    h.send("host.shutdown", { reason: "stop" });
+    await waitFor(() => sdk.calls[0].interrupts === 1, "the interrupt");
     await h.done;
     expect(h.drafts.some((d) => d.kind === "turn.started")).toBe(false);
     expect(h.drafts.filter((d) => d.kind === "turn.ended")).toHaveLength(1);
@@ -5400,7 +5315,7 @@ describe("steered messages", () => {
       expect(has("message.queued")()).toBe(false);
       for (const fn of [...timers]) fn();
       await waitFor(has("message.queued"), "the message back");
-      await s.shutdown(false);
+      await s.shutdown();
       expect(drafts.filter((d) => d.kind === "message.queued")).toHaveLength(1);
     },
   );
@@ -5422,7 +5337,7 @@ describe("steered messages", () => {
     });
     steer(h, "m2");
     await h.kind("turn.ended");
-    h.send("host.shutdown", { reason: "stop", whenIdle: true });
+    h.send("host.shutdown", { reason: "stop" });
     await h.done;
     expect(sdk.calls[0].interrupts).toBe(1);
     expect(story(h)).toEqual([
@@ -5440,7 +5355,7 @@ describe("steered messages", () => {
       ctx.emit(result(u1));
       await ctx.next();
     });
-    h.send("host.shutdown", { reason: "stop", whenIdle: true });
+    h.send("host.shutdown", { reason: "stop" });
     steer(h, "m2");
     expect((await h.kind("message.queued")).data).toEqual({ messageId: "m2" });
     end.open();
@@ -5832,7 +5747,7 @@ describe("schedule triggers and held progress", () => {
       () => drafts.some((d) => d.kind === "turn.ended"),
       "the turn's end",
     );
-    await s.shutdown(false);
+    await s.shutdown();
   });
 });
 

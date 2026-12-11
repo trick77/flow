@@ -544,25 +544,23 @@ func TestSettings_writtenBeforeSent(t *testing.T) {
 	}
 }
 
-// host.shutdown reaches the adapter in the host's own mode.
+// host.shutdown reaches the adapter.
 func TestShutdown_isForwarded(t *testing.T) {
-	for _, whenIdle := range []bool{true, false} {
-		f := newFake()
-		r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
-		_, _ = r.h.Command(send(t, "m1", "go"))
-		<-f.got
-		_, _ = r.h.Command(cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: "stop", WhenIdle: whenIdle}))
-		// The host queues the command; it reaches the adapter after the interrupt, and nothing follows it.
-		var got []event.CommandKind
-		deadline := time.After(waittest.HangGuard)
-		for len(got) == 0 || got[len(got)-1] != event.CmdHostShutdown {
-			select {
-			case c := <-f.got:
-				got = append(got, c.Kind)
-			case <-deadline:
-				t.Fatalf("whenIdle=%v: adapter got %v", whenIdle, got)
-			}
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	_, _ = r.h.Command(send(t, "m1", "go"))
+	<-f.got
+	_, _ = r.h.Command(cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: "stop"}))
+	// The host queues the command; it reaches the adapter after the interrupt, and nothing follows it.
+	var got []event.CommandKind
+	deadline := time.After(waittest.HangGuard)
+	for len(got) == 0 || got[len(got)-1] != event.CmdHostShutdown {
+		select {
+		case c := <-f.got:
+			got = append(got, c.Kind)
+		case <-deadline:
+			t.Fatalf("adapter got %v", got)
 		}
-		r.stop()
 	}
+	r.stop()
 }
