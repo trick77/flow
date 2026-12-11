@@ -98,38 +98,57 @@ func launched(words []string) []string {
 	return words
 }
 
-// version is a tag that reads as a release: 1.2.3, v0.1.166.
-var version = regexp.MustCompile(`^v?\d+\.\d+(\.\d+)?([-+.].*)?$`)
+// version is a tag that reads as a release: 1.2.3, v0.1.166, v2.0.0-rc.1 (three parts: a branch v2.0-migration or
+// 1.4-hotfix is none).
+var version = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
 
-// Releasing reports whether a command line starts a release: gh workflow run of a release workflow, gh release create,
-// a push of tags (--tags, --follow-tags, refs/tags/…, a version tag), make release, goreleaser release. Seen as the
-// command, not what it led to: a dispatched workflow may still fail on GitHub.
+// Releasing reports whether a command line starts a release: gh workflow run of a release workflow, gh release create
+// (not a draft), a push of a named tag (refs/tags/…, a version tag; not --tags or --follow-tags, which send whatever
+// tags exist), make release, goreleaser release (not a snapshot). Seen as the command, not what it led to: a
+// dispatched workflow may still fail on GitHub.
 func Releasing(command string) bool {
 	for _, seg := range adapterkit.Segments(command) {
 		w := launched(strings.Fields(seg))
-		switch {
-		case len(w) >= 4 && w[0] == "gh" && w[1] == "workflow" && w[2] == "run":
-			if strings.Contains(strings.ToLower(w[3]), "release") {
+		if len(w) < 2 {
+			continue
+		}
+		switch w[0] {
+		case "gh":
+			plain := ghPlain(w[1:])
+			switch {
+			case len(plain) >= 3 && plain[0] == "workflow" && plain[1] == "run":
+				if name := strings.ToLower(plain[2]); strings.Contains(name, "release") &&
+					!strings.Contains(name, "draft") && !strings.Contains(name, "prerelease") {
+					return true
+				}
+			case len(plain) >= 2 && plain[0] == "release" && plain[1] == "create" && !slices.Contains(w, "--draft"):
 				return true
 			}
-		case len(w) >= 3 && w[0] == "gh" && w[1] == "release" && w[2] == "create":
-			return true
-		case len(w) >= 2 && w[0] == "make" && slices.Contains(w[1:], "release"):
-			return true
-		case len(w) >= 2 && w[0] == "goreleaser" && w[1] == "release":
-			return true
-		case len(w) >= 2 && w[0] == "git":
-			args, ok := pushArgs(w[1:])
-			if !ok || slices.ContainsFunc(args, skipsDry) {
-				continue
+		case "make":
+			if slices.Contains(w[1:], "release") {
+				return true
 			}
-			for i, a := range args {
-				_, dst, _ := strings.Cut(strings.TrimPrefix(a, "+"), ":")
-				if dst == "" {
-					dst = strings.TrimPrefix(a, "+")
+		case "goreleaser":
+			if w[1] == "release" && !slices.Contains(w, "--snapshot") {
+				return true
+			}
+		case "git":
+			args, ok := pushArgs(w[1:])
+			if !ok || slices.ContainsFunc(args, skipsGate) {
+				continue // a dry run or a delete sends no release
+			}
+			var refs []string
+			for _, a := range args {
+				if !strings.HasPrefix(a, "-") {
+					refs = append(refs, a)
 				}
-				if a == "--tags" || a == "--follow-tags" || strings.HasPrefix(dst, "refs/tags/") ||
-					(i > 0 && !strings.HasPrefix(a, "-") && version.MatchString(dst)) {
+			}
+			for _, r := range refs[min(1, len(refs)):] { // the first is the remote
+				_, dst, ok := strings.Cut(strings.TrimPrefix(r, "+"), ":")
+				if !ok {
+					dst = strings.TrimPrefix(r, "+")
+				}
+				if strings.HasPrefix(dst, "refs/tags/") || version.MatchString(dst) {
 					return true
 				}
 			}
@@ -138,10 +157,21 @@ func Releasing(command string) bool {
 	return false
 }
 
-// skipsDry: a push argument that sends nothing (a dry run) or deletes.
-func skipsDry(a string) bool {
-	return a == "--dry-run" || a == "--delete" ||
-		(strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], "nd"))
+// ghPlain are gh's words without its flags and their values (-R owner/repo, --ref master, -f k=v).
+func ghPlain(words []string) []string {
+	var out []string
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		switch {
+		case w == "-R" || w == "--repo" || w == "--ref" || w == "-r" || w == "-f" || w == "-F" ||
+			w == "--field" || w == "--raw-field" || w == "--json":
+			i++
+		case strings.HasPrefix(w, "-"):
+		default:
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // runsGit reports whether a command line runs a git command that can move HEAD or a ref in one of its segments: not

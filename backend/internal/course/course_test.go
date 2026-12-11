@@ -323,7 +323,6 @@ func TestNewPlanAfterUnitsOpensACycle(t *testing.T) {
 	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 2)
 }
 
-// gh pr merge --auto is guarded like a merge but merges nothing yet.
 // The release follows the merge: done by a release command that ended ok, back to pending with the next merge.
 func TestReleaseAfterMerge(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
@@ -337,26 +336,39 @@ func TestReleaseAfterMerge(t *testing.T) {
 	}
 	l.bash("m2", "gh pr merge 13 --rebase", event.ToolStatusOk)
 	want(t, l.f.Steps(pushed), event.CourseStepIdRelease, event.CourseStatePending, 0)
+	// An auto-merge will bring something the release before it lacks.
+	l.bash("y2", "gh release create v1.2.1", event.ToolStatusOk)
+	want(t, l.f.Steps(pushed), event.CourseStepIdRelease, event.CourseStateDone, 0)
+	l.bash("m3", "gh pr merge 14 --auto --rebase", event.ToolStatusOk)
+	want(t, l.f.Steps(pushed), event.CourseStepIdRelease, event.CourseStatePending, 0)
 	l.proposed()
 	want(t, l.f.Steps(pushed), event.CourseStepIdRelease, event.CourseStatePending, 0)
 }
 
 func TestReleasing(t *testing.T) {
 	for cmd, want := range map[string]bool{
-		"gh workflow run Release -f bump=patch":     true,
-		"gh workflow run release.yaml":              true,
-		"gh workflow run CI":                        false,
-		"gh release create v1.2.0 --generate-notes": true,
-		"gh release view v1.2.0":                    false,
-		"git tag v1.2.0 && git push origin v1.2.0":  true,
-		"git push origin refs/tags/v1.2.0":          true,
-		"git push --follow-tags origin master":      true,
-		"git push origin flow/x":                    false,
-		"git push --dry-run --tags":                 false,
-		"make release":                              true,
-		"make test":                                 false,
-		"cd w && goreleaser release --clean":        true,
-		"echo 'gh workflow run Release'":            false,
+		"gh workflow run Release -f bump=patch":        true,
+		"gh workflow run release.yaml":                 true,
+		"gh workflow run CI":                           false,
+		"gh release create v1.2.0 --generate-notes":    true,
+		"gh release view v1.2.0":                       false,
+		"git tag v1.2.0 && git push origin v1.2.0":     true,
+		"git push origin refs/tags/v1.2.0":             true,
+		"git push --follow-tags origin master":         false,
+		"git push origin :refs/tags/v1.2.0":            false,
+		"git push origin :v1.2.0":                      false,
+		"git push -u origin v2.0-migration":            false,
+		"git push origin HEAD:1.4-hotfix":              false,
+		"gh workflow run -R o/r Release -f bump=patch": true,
+		"gh workflow run release-drafter.yaml":         false,
+		"gh release create v1 --draft":                 false,
+		"goreleaser release --snapshot --clean":        false,
+		"git push origin flow/x":                       false,
+		"git push --dry-run --tags":                    false,
+		"make release":                                 true,
+		"make test":                                    false,
+		"cd w && goreleaser release --clean":           true,
+		"echo 'gh workflow run Release'":               false,
 	} {
 		if got := Releasing(cmd); got != want {
 			t.Errorf("Releasing(%q) = %v", cmd, got)
@@ -364,6 +376,7 @@ func TestReleasing(t *testing.T) {
 	}
 }
 
+// gh pr merge --auto is guarded like a merge but merges nothing yet.
 func TestAutoMergeIsNotDone(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
 	l.bash("m", "gh pr merge 12 --auto --rebase", event.ToolStatusOk)

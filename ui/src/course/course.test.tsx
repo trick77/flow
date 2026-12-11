@@ -247,6 +247,23 @@ describe("summary", () => {
     expect(screen.getByText(/^started \d\d:\d\d$/)).toBeInTheDocument();
   });
 
+  it("keeps the merge in the narrow strip while the release is to come", () => {
+    render(
+      <CourseStrip
+        course={{
+          guard: true,
+          steps: [
+            step("merge", "done", { pr: 12 }),
+            step("release", "pending"),
+          ],
+        }}
+      />,
+    );
+    const items = screen.getAllByRole("listitem");
+    expect(items[0]).toHaveClass("keep");
+    expect(items[1]).not.toHaveClass("keep");
+  });
+
   it("says when the gate passed, or that it runs", () => {
     const strip = (more: Partial<CourseStep>) => (
       <CourseStrip
