@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -157,6 +159,63 @@ func TestUpgradeStop_leavesTerminals(t *testing.T) {
 	*now = now.Add(upgradeStopAfter)
 	if n := idlePass(t, r); n != 1 || running(t, r, ids[0]) || closed != 0 {
 		t.Errorf("stopped %d, runs %v, terminals closed %d times", n, running(t, r, ids[0]), closed)
+	}
+}
+
+// The owner's open bash-mode runs (running, or detached with their leftovers) keep an outdated host, asked again
+// every pass, for up to backgroundKeep; once none is left the next pass stops it.
+func TestUpgradeStop_userRunsKeepHost(t *testing.T) {
+	r, now, api, ids := upgradeRig(t, 2)
+	kept, quiet := ids[0], ids[1]
+	r.sb.api.SetUserRuns(kept, 1)
+	*now = now.Add(upgradeStopAfter)
+	if n := idlePass(t, r); n != 1 || !running(t, r, kept) || running(t, r, quiet) || api.count(kept) != 1 {
+		t.Fatalf("stopped %d, kept runs %v, quiet runs %v, kept asked %d", n, running(t, r, kept),
+			running(t, r, quiet), api.count(kept))
+	}
+	*now = now.Add(time.Minute)
+	if n := idlePass(t, r); n != 0 || !running(t, r, kept) || api.count(kept) != 2 {
+		t.Fatalf("still running: stopped %d, asked %d", n, api.count(kept))
+	}
+	r.sb.api.SetUserRuns(kept, 0)
+	if n := idlePass(t, r); n != 1 || running(t, r, kept) {
+		t.Errorf("none left: stopped %d, runs %v", n, running(t, r, kept))
+	}
+
+	r, now, _, ids = upgradeRig(t, 1)
+	r.sb.api.SetUserRuns(ids[0], 1)
+	*now = now.Add(backgroundKeep)
+	if n := idlePass(t, r); n != 1 || running(t, r, ids[0]) {
+		t.Errorf("past backgroundKeep: stopped %d, runs %v", n, running(t, r, ids[0]))
+	}
+}
+
+// A schedule dropped between the pass's look and the session's lock (the follower ended) leaves the host alone:
+// upgradeStopOne asks again under the lock and never queries flowd.
+func TestUpgradeStop_scheduleDroppedUnderLock(t *testing.T) {
+	r, now, api, ids := upgradeRig(t, 1)
+	id := ids[0]
+	*now = now.Add(upgradeStopAfter)
+	unlock := r.svc.Lock(id)
+	type result struct {
+		stopped bool
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		stopped, err := r.svc.upgradeStopOne(t.Context(), api, id, "r2")
+		done <- result{stopped, err}
+	}()
+	waittest.For(t, "upgradeStopOne waiting for the session's lock", func() bool {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		return r.svc.locks[id] != nil && r.svc.locks[id].users == 2
+	})
+	r.svc.dropScheduled(id)
+	unlock()
+	res := waittest.Recv(t, "upgradeStopOne's answer", done)
+	if res.err != nil || res.stopped || !running(t, r, id) || api.count(id) != 0 {
+		t.Errorf("stopped %v, %v, runs %v, asked %d", res.stopped, res.err, running(t, r, id), api.count(id))
 	}
 }
 
