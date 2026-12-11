@@ -473,7 +473,29 @@ type EgressOverview struct {
 	// Denying rules.
 	Blocked int             `json:"blocked"`
 	Builtin []EgressBuiltin `json:"builtin"`
+	// Flow's own public IPv4 addresses, always refused.
+	Own []EgressOwnAddress `json:"own"`
 }
+
+// EgressOwnAddress is part of the contract.
+type EgressOwnAddress struct {
+	Address string `json:"address"`
+	// The name it resolved from: BACKEND_PUBLIC_FQDN or the preview domain.
+	Name string `json:"name"`
+}
+
+// EgressRuleKind: host: a host or *.domain. net: an IPv4 address or network, blocked after resolution in every
+// mode.
+type EgressRuleKind string
+
+// EgressRuleKind values.
+const (
+	EgressRuleKindHost EgressRuleKind = "host"
+	EgressRuleKindNet  EgressRuleKind = "net"
+)
+
+// EgressRuleKindValues lists every EgressRuleKind.
+var EgressRuleKindValues = []EgressRuleKind{EgressRuleKindHost, EgressRuleKindNet}
 
 // EgressModeUpdate is part of the contract.
 type EgressModeUpdate struct {
@@ -494,8 +516,9 @@ var EgressVerdictValues = []EgressVerdict{EgressVerdictAllow, EgressVerdictDeny}
 
 // EgressRule is part of the contract.
 type EgressRule struct {
-	ID string `json:"id"`
-	// A host, or *.domain for every name below domain.
+	ID   string         `json:"id"`
+	Kind EgressRuleKind `json:"kind"`
+	// A host, or *.domain for every name below domain; kind net: a.b.c.d/n.
 	Pattern string `json:"pattern"`
 	// Absent: 443 and 80.
 	Port    int           `json:"port,omitempty"`
@@ -503,7 +526,9 @@ type EgressRule struct {
 	// The project that asked first; absent: added by hand or asked from outside a session.
 	ProjectID string `json:"projectId,omitempty"`
 	// The session that asked.
-	SessionID string    `json:"sessionId,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+	// Seeded from the retired BACKEND_EGRESS_DENY.
+	FromEnv   bool      `json:"fromEnv,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	// The last connection it decided, from the target log (7 days).
 	LastUsed *time.Time `json:"lastUsed,omitempty"`
@@ -511,6 +536,7 @@ type EgressRule struct {
 
 // EgressRuleCreate is part of the contract.
 type EgressRuleCreate struct {
+	// A host, *.domain, or an IPv4 address or network (deny only, no port).
 	Pattern string        `json:"pattern"`
 	Port    int           `json:"port,omitempty"`
 	Verdict EgressVerdict `json:"verdict"`
@@ -538,9 +564,11 @@ var EgressResultValues = []EgressResult{EgressResultBuiltin, EgressResultAllowed
 
 // EgressLogEntry is part of the contract.
 type EgressLogEntry struct {
-	Host   string       `json:"host"`
-	Port   int          `json:"port"`
-	Result EgressResult `json:"result"`
+	Host string `json:"host"`
+	// A rule can name it; false for an address or a single-label name, which the proxy refuses anyway.
+	Ruleable bool         `json:"ruleable"`
+	Port     int          `json:"port"`
+	Result   EgressResult `json:"result"`
 	// Projects it was seen from, empty: origin unknown.
 	ProjectIds []string `json:"projectIds"`
 	// Connections in the 7 days.

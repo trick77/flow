@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/trick77/ship/kit/env"
@@ -20,13 +21,14 @@ type Egress struct {
 	// sides see alike, on the sandbox subnet outside the sandbox range (production: CONTAINER_ADDRESS:3128; flow-dev,
 	// Flow on the host: the bridge's gateway, BACKEND_SANDBOX_GATEWAY:3128).
 	Listen netip.AddrPort
-	// Deny are addresses the proxy never connects to besides the built-in classes (private, link-local, shared,
-	// loopback, multicast, the sandbox subnet): the host's own public addresses.
-	Deny []netip.Prefix
+	// LegacyDeny is the retired BACKEND_EGRESS_DENY ("none" empty): Flow seeds each network as a blocked address
+	// rule at start and asks for the line to go.
+	LegacyDeny []netip.Prefix
+	// LegacyDenySet: the line is still in the environment.
+	LegacyDenySet bool
 }
 
-// loadEgress reads BACKEND_EGRESS_PROXY, _LISTEN and _DENY, all of them always, so a fault shows before the switch
-// is turned on.
+// loadEgress reads BACKEND_EGRESS_PROXY and _LISTEN, both always, so a fault shows before the switch is turned on.
 func loadEgress(r *env.Reader, n sandbox.Network) Egress {
 	e := Egress{On: r.Bool("BACKEND_EGRESS_PROXY", false)}
 	if v := r.String("BACKEND_EGRESS_LISTEN", ""); v != "" {
@@ -41,31 +43,27 @@ func loadEgress(r *env.Reader, n sandbox.Network) Egress {
 			e.Listen = ap
 		}
 	}
-	deny := r.List("BACKEND_EGRESS_DENY", nil)
-	if len(deny) == 1 && deny[0] == "none" {
-		deny = nil
-	} else {
-		for _, s := range deny {
-			p, err := parseIPv4Prefix(s)
-			if err != nil {
-				r.Fail("BACKEND_EGRESS_DENY: %q is not an IPv4 address or network", s)
+	if v := r.String("BACKEND_EGRESS_DENY", ""); v != "" {
+		e.LegacyDenySet = true
+		for _, s := range r.List("BACKEND_EGRESS_DENY", nil) {
+			if s == "none" {
 				continue
 			}
-			e.Deny = append(e.Deny, p)
+			p, err := parseIPv4Prefix(s)
+			if err != nil {
+				r.Fail("BACKEND_EGRESS_DENY (retired, move it to Settings > Network > Blocked): %q is not an IPv4 "+
+					"address or network", s)
+				continue
+			}
+			e.LegacyDeny = append(e.LegacyDeny, p)
 		}
 	}
 	if e.On && !e.Listen.IsValid() {
 		r.Fail("BACKEND_EGRESS_PROXY needs BACKEND_EGRESS_LISTEN (address:port the sandbox reaches Flow's proxy at)")
 	}
-	// A listening proxy without the host's own addresses would reach the host's public services: saying so is the
-	// owner's, "none" where there is nothing to keep out (flow-dev).
-	if e.Listen.IsValid() && len(deny) == 0 && r.String("BACKEND_EGRESS_DENY", "") != "none" {
-		r.Fail("BACKEND_EGRESS_LISTEN needs BACKEND_EGRESS_DENY: the host's public addresses, comma-separated, or none")
-	}
 	return e
 }
 
-// parseIPv4Prefix reads an IPv4 address (a /32) or network.
 func parseIPv4Prefix(s string) (netip.Prefix, error) {
 	if !strings.Contains(s, "/") {
 		a, err := netip.ParseAddr(s)
@@ -82,3 +80,27 @@ func parseIPv4Prefix(s string) (netip.Prefix, error) {
 }
 
 var errNotIPv4 = errors.New("not IPv4")
+
+// PublicHost is BACKEND_PUBLIC_FQDN's host name, "" without one (dev).
+func (c Config) PublicHost() string { return strings.TrimPrefix(c.OIDC.PublicURL, "https://") }
+
+// OwnPreviewName is the name under the preview domain whose address Flow refuses as its own: previews live at
+// preview-<short>-<port>.<domain>, a wildcard record, so one such name stands for all of them.
+const OwnPreviewName = "preview-x-1."
+
+// OwnNames are the names whose addresses are Flow's own: the public host name, a preview name and the preview
+// domain's apex (the apex may not resolve). The proxy refuses their IPv4 addresses (it dials IPv4 only).
+func (c Config) OwnNames() []string {
+	var out []string
+	if h := c.PublicHost(); h != "" {
+		out = append(out, h)
+	}
+	if d := strings.ToLower(c.PreviewDomain); d != "" && d != "localhost" {
+		for _, n := range []string{OwnPreviewName + d, d} {
+			if !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}

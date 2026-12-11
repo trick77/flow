@@ -42,11 +42,14 @@ type Resolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
 
-// Targets checks where a connection may go: names only, resolved here, every address public IPv4 and none of Deny
-// (the sandbox subnet, the host's own addresses).
+// Targets checks where a connection may go: names only, resolved here, every address public IPv4, none of Deny (the
+// sandbox subnet) and none Refused (Flow's own public address, the owner's address rules). IPv4 only on purpose:
+// the host has public IPv6 too, and the proxy never dials it.
 type Targets struct {
 	Resolver Resolver
 	Deny     []netip.Prefix
+	// Refused are further checks that change while Flow runs; each reports true for an address to refuse.
+	Refused []func(netip.Addr) bool
 }
 
 // Resolve returns the addresses to dial for host, all checked: an IP literal is refused (the interception pool's
@@ -92,6 +95,11 @@ func (t Targets) Allowed(a netip.Addr) bool {
 	}
 	for _, p := range t.Deny {
 		if p.Contains(a) {
+			return false
+		}
+	}
+	for _, refused := range t.Refused {
+		if refused(a) {
 			return false
 		}
 	}

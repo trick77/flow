@@ -115,7 +115,8 @@ func TestAPI_rules(t *testing.T) {
 		t.Fatalf("create %d %s", rec.Code, rec.Body)
 	}
 	for body, field := range map[string]string{
-		`{"pattern":"1.2.3.4","verdict":"allow"}`:                    "pattern",
+		`{"pattern":"1.2.3.4","verdict":"allow"}`:                    "verdict",
+		`{"pattern":"2001:db8::1","verdict":"deny"}`:                 "pattern",
 		`{"pattern":"a.example","verdict":"allow","port":0x}`:        "",
 		`{"pattern":"a.example","verdict":"allow","projectId":"no"}`: "projectId",
 		`{"pattern":"a.example","verdict":"maybe"}`:                  "verdict",
@@ -179,7 +180,8 @@ func TestAPI_recentAndQuestions(t *testing.T) {
 	}
 	for i, w := range want {
 		e := entries[i]
-		if e.Host != w.host || e.Result != w.result || e.Count != w.count || strings.Join(e.ProjectIds, ",") != w.projects {
+		if e.Host != w.host || e.Result != w.result || e.Count != w.count || strings.Join(e.ProjectIds, ",") != w.projects ||
+			!e.Ruleable {
 			t.Errorf("entry %d %+v, want %+v", i, e, w)
 		}
 	}

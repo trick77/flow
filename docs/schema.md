@@ -90,11 +90,13 @@ Go types:
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
 | `id` | INTEGER | no |  | 1 |
+| `kind` | TEXT | no | `'host'` |  |
 | `pattern` | TEXT | no |  |  |
 | `port` | INTEGER | yes |  |  |
 | `verdict` | TEXT | no |  |  |
 | `project_id` | TEXT | yes |  |  |
 | `session_id` | TEXT | yes |  |  |
+| `from_env` | INTEGER | no | `0` |  |
 | `created_at` | TEXT | no |  |  |
 
 Foreign keys:
@@ -107,8 +109,11 @@ Indexes:
 
 Checks:
 
+- `CHECK (kind IN ('host', 'net'))`
 - `CHECK (port BETWEEN 1 AND 65535)`
 - `CHECK (verdict IN ('allow', 'deny'))`
+- `CHECK (from_env IN (0, 1))`
+- `CHECK (kind = 'host' OR (verdict = 'deny' AND port IS NULL))`
 
 ## log_records
 
@@ -1150,11 +1155,13 @@ erDiagram
     }
     egress_rules {
         INTEGER id PK
+        TEXT kind
         TEXT pattern
         INTEGER port
         TEXT verdict
         TEXT project_id FK
         TEXT session_id
+        INTEGER from_env
         TEXT created_at
     }
     log_records {

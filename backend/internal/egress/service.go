@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,9 +47,58 @@ type Ask struct {
 }
 
 // ErrInvalid is a request the service refuses; Field names what is wrong.
-type ErrInvalid struct{ Field string }
+type ErrInvalid struct{ Field, Why string }
 
-func (e ErrInvalid) Error() string { return "egress: invalid " + e.Field }
+func (e ErrInvalid) Error() string {
+	if e.Why != "" {
+		return "egress: invalid " + e.Field + ": " + e.Why
+	}
+	return "egress: invalid " + e.Field
+}
+
+// ParseNet reads an address rule's pattern: an IPv4 address or network, as its network (a.b.c.d/n, host bits
+// cleared). ok false and no error: not an address, a host pattern then. An IPv6 address or network is an error: the
+// proxy dials IPv4 only.
+func ParseNet(s string) (p netip.Prefix, ok bool, err error) {
+	if strings.Contains(s, ":") {
+		if _, e := netip.ParsePrefix(s); e == nil {
+			return p, false, ErrInvalid{Field: "pattern", Why: ipv6Why}
+		}
+		if _, e := netip.ParseAddr(s); e == nil {
+			return p, false, ErrInvalid{Field: "pattern", Why: ipv6Why}
+		}
+		return p, false, nil
+	}
+	if a, e := netip.ParseAddr(s); e == nil {
+		return netip.PrefixFrom(a, 32), true, nil
+	}
+	if !strings.Contains(s, "/") {
+		return p, false, nil
+	}
+	pp, e := netip.ParsePrefix(s)
+	if e != nil || !pp.Addr().Is4() {
+		return p, false, ErrInvalid{Field: "pattern", Why: "not an IPv4 network such as 203.0.113.0/24"}
+	}
+	return pp.Masked(), true, nil
+}
+
+const ipv6Why = "Flow's proxy dials IPv4 only"
+
+// Refuses reports whether an address rule covers a. Safe for concurrent use: the proxy asks per dialed address.
+func (s *Service) Refuses(a netip.Addr) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a = a.Unmap()
+	for _, r := range s.rules {
+		if r.Kind != KindNet {
+			continue
+		}
+		if p, err := netip.ParsePrefix(r.Pattern); err == nil && p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
 
 type hostPort struct {
 	host string
@@ -141,7 +192,9 @@ func (s *Service) policyLocked() Policy {
 		p.Mode = ModeOff
 	}
 	for _, r := range s.rules {
-		p.Rules = append(p.Rules, r.Rule())
+		if r.Kind != KindNet {
+			p.Rules = append(p.Rules, r.Rule())
+		}
 	}
 	now := s.now()
 	for k, until := range s.temp {
@@ -333,7 +386,20 @@ func (s *Service) Answer(ctx context.Context, id string, ans Answer) error {
 // Put stores a rule (Store.PutRule) and settles the questions it decides. ErrInvalid for a bad pattern, port or
 // verdict.
 func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
-	r.Pattern = NormalizeHost(r.Pattern)
+	r.Pattern = NormalizeHost(strings.TrimSpace(r.Pattern))
+	if p, ok, err := ParseNet(r.Pattern); ok || err != nil {
+		switch {
+		case err != nil:
+			return RuleRow{}, err
+		case r.Verdict != Deny:
+			return RuleRow{}, ErrInvalid{Field: "verdict", Why: "an address can only be blocked"}
+		case r.Port != 0:
+			return RuleRow{}, ErrInvalid{Field: "port", Why: "an address rule covers every port"}
+		}
+		r.Kind, r.Pattern = KindNet, p.String()
+		return s.store(ctx, r)
+	}
+	r.Kind = KindHost
 	switch {
 	case !ValidPattern(r.Pattern):
 		return RuleRow{}, ErrInvalid{Field: "pattern"}
@@ -343,6 +409,10 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 		return RuleRow{}, ErrInvalid{Field: "verdict"}
 	}
 	r.Port = RulePort(r.Port)
+	return s.store(ctx, r)
+}
+
+func (s *Service) store(ctx context.Context, r RuleRow) (RuleRow, error) {
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = s.now()
 	}
@@ -353,6 +423,23 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 	s.log().Info("egress rule stored", "pattern", out.Pattern, "port", out.Port, "verdict", out.Verdict,
 		"project", out.ProjectID)
 	return out, s.Reload(ctx)
+}
+
+// SeedEnv stores each network of the retired BACKEND_EGRESS_DENY as an address rule marked from .env, once: a
+// pattern a rule already names is left as it is. It returns how many it added.
+func (s *Service) SeedEnv(ctx context.Context, nets []netip.Prefix) (int, error) {
+	n := 0
+	for _, p := range nets {
+		pattern := p.Masked().String()
+		if slices.ContainsFunc(s.RuleList(), func(r RuleRow) bool { return r.Pattern == pattern }) {
+			continue
+		}
+		if _, err := s.Put(ctx, RuleRow{Pattern: pattern, Verdict: Deny, FromEnv: true}); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // Remove deletes rule id; ErrNotFound when there is none.
