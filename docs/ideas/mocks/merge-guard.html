@@ -40,7 +40,38 @@ body.marks [data-new]::after { content: attr(data-new); position: absolute; z-in
 .mocknote { flex: 1 0 100%; color: var(--sun); font-size: .75rem; }
 .mocknote:empty { display: none; }
 
-.main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.seg.big button { padding: 3px 14px; font-weight: 560; }
+.seg.big button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+body.today .legend, body.today #marks { display: none; }
+
+/* today's app frame: sidebar with session rows, as in the product */
+.app { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 320px minmax(0, 1fr); }
+.sidebar { border-right: 1px solid #343432; background: var(--panel); color: var(--ink-dim); font-size: .875rem; line-height: 1.25rem; overflow-y: auto; padding: 0 8px 30px; }
+.sb-top { height: 44px; padding: 0 8px; display: flex; align-items: center; }
+.wordmark { font-family: var(--serif); font-weight: 500; font-size: 1.3125rem; color: var(--ink-bright); }
+.phead { display: flex; align-items: center; gap: 8px; padding: 12px 8px 6px; color: #8f8b82; font-size: .8125rem; }
+.badge { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 4px; background: var(--accent-strong); color: #10100f; font: 700 .5625rem/1 var(--sans); }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; width: 100%; padding: 8px 8px 9px; border-radius: 8px; align-items: center; }
+.srow:hover { background: var(--raised); }
+.srow.cur { background: #10100f; }
+.s-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-dim); }
+.cur > .s-title { color: var(--ink); }
+.s-right { display: flex; justify-content: flex-end; font-size: .75rem; white-space: nowrap; }
+.s-branch { display: flex; align-items: center; gap: 6px; min-width: 0; color: #8f8b82; font: .6875rem/1rem var(--mono); white-space: nowrap; overflow: hidden; }
+.s-branch > span { overflow: hidden; text-overflow: ellipsis; }
+.s-branch.ck { font: .75rem/1rem var(--sans); }
+.stat { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; color: var(--ink-dim); }
+.stat::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.stat.q { color: var(--sun); } .stat.d { color: var(--ok); } .stat.w { color: var(--rain); }
+.time { color: var(--faint); }
+.pill.plain { box-shadow: none; background: var(--track); color: var(--ink-dim); }
+.minis { display: inline-flex; gap: 2px; flex: 0 0 auto; }
+.minis i { width: 8px; height: 4px; border-radius: 1px; background: var(--track); }
+.minis i.done { background: var(--ok); opacity: .75; } .minis i.stale, .minis i.unseen, .minis i.overridden { background: var(--sun); } .minis i.missing, .minis i.refused { background: var(--bad); }
+.callout { margin: 18px 8px 0; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 8px; color: var(--muted); font-size: .75rem; line-height: 1.1rem; }
+.callout b { color: var(--ink-dim); font-weight: 560; }
+.main { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+body.today .course, body.today .card, body.plain .course { display: none !important; }
 .top { flex: 0 0 auto; height: 44px; display: flex; align-items: center; gap: 9px; padding: 0 20px; border-bottom: 1px solid var(--border); font-size: .9375rem; color: var(--muted); white-space: nowrap; min-width: 0; }
 .top .ttl { color: var(--ink-bright); overflow: hidden; text-overflow: ellipsis; }
 .top .sep { color: var(--faint); }
@@ -126,6 +157,7 @@ body.marks [data-new]::after { content: attr(data-new); position: absolute; z-in
 .composer { max-width: 760px; margin: 0 auto; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--card); padding: 12px 14px; color: var(--faint); font-size: .9375rem; }
 
 @media (max-width: 900px) {
+  .app { grid-template-columns: minmax(0, 1fr); } .sidebar { display: none; }
   .top { padding: 0 12px; } .top .chipb, .top .proj, .top .proj + .sep { display: none; }
   .course { padding: 8px 12px; overflow: hidden; } .st { min-width: 0; }
   .st:not(.keep) { display: none; } .st .ln { visibility: hidden; }
@@ -139,17 +171,21 @@ body.marks [data-new]::after { content: attr(data-new); position: absolute; z-in
 <body class="marks">
 <div class="mockbar">
   <b>Mock</b>
+  <span class="seg big" id="mode"><button data-m="today" aria-pressed="false">Today</button><button data-m="new" aria-pressed="true">New</button></span>
   <span class="seg" id="scen"></span>
   <span class="seg" id="marks"><button aria-pressed="true">Mark what is new</button></span>
   <div class="legend"><span><b>1</b>A stamp per step, from what Flow saw, bound to a commit</span><span><b>2</b>A commit after a stamp makes it stale</span><span><b>3</b>Flow refuses the merge while a stamp is missing</span><span><b>4</b>Your override: once, for this commit</span><span><b>5</b>A step Flow cannot see is never stamped done</span></div>
   <div class="mocknote" id="mocknote"></div>
 </div>
+<div class="app">
+<aside class="sidebar" id="side"></aside>
 <main class="main">
-  <header class="top"><span class="proj">flow</span><span class="sep">/</span><span class="ttl">Phase display for orchestrated sessions</span><span class="chipb">phase-display</span><span class="pill">OR</span></header>
+  <header class="top" id="top"></header>
   <div class="course" id="course"></div>
   <div class="scroll" id="scroll"><div class="tl" id="tl"></div></div>
-  <div class="dock"><div class="composer">Message the orchestrator…</div></div>
+  <div class="dock"><div class="composer" id="composer">Message the orchestrator…</div></div>
 </main>
+</div>
 <script>
 const I = {
   shell: '<svg viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M13 17h6"/></svg>',
@@ -210,13 +246,42 @@ const S = [
 
 const $ = (x) => document.querySelector(x);
 const q = new URLSearchParams(location.search);
-let cur = Number(q.get("s")) || 0, marks = !q.get("nomarks"), openIdx = null;
+let cur = Number(q.get("s")) || 0, marks = !q.get("nomarks"), openIdx = null, mode = q.get("m") || "new", view = q.get("view") || "orch";
+const TITLE = "Phase display for orchestrated sessions";
+// what the orchestrated row says in the sidebar: status, and new the step that needs a look
+function rowState(sn) {
+  if (mode === "today") return sn.card ? ["Done", "d"] : sn.end && sn.end[0] === "run" ? ["Working", "w"] : ["Done", "d"];
+  return sn.card ? ["Needs you", "q"] : sn.end && sn.end[0] === "run" ? ["Working", "w"] : ["Done", "d"];
+}
+function sidebar(sn) {
+  const [txt, cls] = rowState(sn);
+  const bad = sn.steps.find((x) => ["missing", "stale", "refused", "unseen", "overridden"].includes(x.state) && x.l !== "Merge");
+  const line = mode === "new"
+    ? `<span class="s-branch ck" data-new="1"><span class="minis">${sn.steps.map((x) => `<i class="${x.state}"></i>`).join("")}</span><span class="${bad ? "c-" + bad.state : "c-done"}">${bad ? `${bad.l}: ${WORD[bad.state].toLowerCase()}` : `${sn.steps.filter((x) => x.state === "done").length} of ${sn.steps.length} stamped`}</span></span>`
+    : `<span class="s-branch"><span>phase-display</span></span>`;
+  $("#side").innerHTML = `<div class="sb-top"><span class="wordmark">Flow</span></div><div class="phead"><span class="badge">FL</span>flow<span>3</span></div>
+    <button class="srow ${view === "orch" ? "cur" : ""}" data-view="orch"><span class="s-title">${TITLE}</span><span class="s-right"><span class="stat ${cls}">${txt}</span></span>${line}<span class="s-right"><span class="pill">OR</span></span></button>
+    <button class="srow ${view === "plain" ? "cur" : ""}" data-view="plain"><span class="s-title">Why is the gate slow on arm64?</span><span class="s-right"><span class="time">2h</span></span><span class="s-branch"><span>gate-arm64</span></span><span class="s-right"><span class="pill plain">CC</span></span></button>
+    <button class="srow"><span class="s-title">Shift+Tab outside the composer</span><span class="s-right"><span class="stat d">Done</span></span><span class="s-branch"><span>shift-tab-outside</span></span><span class="s-right"><span class="pill plain">OC</span></span></button>
+    ${mode === "new" ? `<div class="callout"><b>Where it lives.</b> On by itself in every orchestrated session (pill OR): the strip under the header, the stamp line in its row, the refusal card in its timeline. Sessions you drive yourself (CC, OC) stay as today: no strip, no guard.</div>` : ""}`;
+}
 const trow = (e) => `<div class="trow ${e[4] || ""}"><span class="ticon">${I[e[0]]}</span><span class="ttext"><span class="verb">${e[1]}</span>${e[2]}${e[5] ? `<span class="md">·</span>${e[5]}` : ""}${e[6] ? `<span class="stamp ${e[6]}" ${e[6] === "stale" ? 'data-new="2"' : e[6] === "unseen" ? 'data-new="5"' : ""}>${e[6] === "done" ? "✓" : e[6] === "stale" ? "!" : "?"} ${e[7]}</span>` : ""}</span><span class="tsrc">${e[3] || ""}</span></div>`;
 
 function render() {
   const sn = S[cur];
-  document.body.className = marks ? "marks" : "";
+  document.body.className = [mode === "today" ? "today" : marks ? "marks" : "", view === "plain" ? "plain" : ""].join(" ");
   $("#marks button").setAttribute("aria-pressed", marks);
+  $("#mode").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.m === mode));
+  sidebar(sn);
+  if (view === "plain") {
+    // a session the owner drives: unchanged, the merge runs as today
+    $("#top").innerHTML = `<span class="proj">flow</span><span class="sep">/</span><span class="ttl">Why is the gate slow on arm64?</span><span class="chipb">gate-arm64</span><span class="pill plain">CC</span>`;
+    $("#composer").textContent = "Message Claude…";
+    $("#tl").innerHTML = `<div class="u-msg"><div class="bubble">Merge the arm64 cache fix.</div></div><div class="fold">${[["shell", "Shell", "git push origin gate-arm64", "15:50"], ["pr", "Shell", "gh pr merge 815 --rebase", "15:52"]].map(trow).join("")}</div><div class="idle ok"><i></i><span>Merged as #815</span></div>`;
+    closePop(); return;
+  }
+  $("#top").innerHTML = `<span class="proj">flow</span><span class="sep">/</span><span class="ttl">${TITLE}</span><span class="chipb">phase-display</span><span class="pill">OR</span>`;
+  $("#composer").textContent = "Message the orchestrator…";
   $("#scen").querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", i === cur));
   $("#mocknote").textContent = sn.note || "";
   // narrow: only the steps that need a look stay, the stamped ones collapse into a count
@@ -228,8 +293,11 @@ function render() {
     const nw = x.state === "stale" ? 'data-new="2"' : x.state === "overridden" ? 'data-new="4"' : x.state === "unseen" ? 'data-new="5"' : "";
     return `<button class="st ${x.state}${kp}" data-i="${i}" aria-expanded="false" ${nw}>${dot(x.state)}<span class="ln"></span><span class="lb">${x.l}</span><span class="sm">${x.sm || WORD[x.state]}</span></button>`;
   }).join("");
-  let h = `<div class="u-msg"><div class="bubble">${T.ask[2]}</div></div><div class="atext">Plan approved, four units built. Starting the code review, then the gate.</div><div class="fold">${sn.tl.map(trow).join("")}</div>`;
-  if (sn.card) {
+  // today: no stamps, nothing refused, the merge simply runs
+  const rows = mode === "today" ? sn.tl.filter((e) => e[1] !== "Override").map((e) => [e[0], e[1], e[2], e[3]]) : sn.tl;
+  let h = `<div class="u-msg"><div class="bubble">${T.ask[2]}</div></div><div class="atext">Plan approved, four units built. Starting the code review, then the gate.</div><div class="fold">${rows.map(trow).join("")}</div>`;
+  if (mode === "today") h += sn.end && sn.end[0] === "run" ? `<div class="working"><span>Working</span></div>` : `<div class="idle ok"><i></i><span>Merged as #812</span></div>`;
+  else if (sn.card) {
     const c = sn.card;
     h += `<div class="card" data-new="3"><h5><span class="refused">${dot("refused")}</span>${c.what || "Merge"} refused: ${c.missing.length} stamp missing for ${sha(c.head)}</h5>
       <p>The orchestrator tried <span class="sha">${c.what ? "git push origin phase-display:master" : "gh pr merge 812 --rebase"}</span>. Flow stopped the command and told the agent what is missing.</p>
@@ -259,7 +327,9 @@ function openPop(i) {
 }
 document.addEventListener("click", (e) => {
   const hit = (x) => e.target.closest(x); let b;
-  if ((b = hit("#scen button"))) { cur = Number(b.dataset.i); return render(); }
+  if ((b = hit("#scen button"))) { cur = Number(b.dataset.i); view = "orch"; return render(); }
+  if ((b = hit("#mode button"))) { mode = b.dataset.m; return render(); }
+  if ((b = hit("[data-view]"))) { view = b.dataset.view; return render(); }
   if (hit("#marks button")) { marks = !marks; return render(); }
   if ((b = hit(".st"))) return openPop(Number(b.dataset.i));
   if (!hit(".pop")) closePop();
