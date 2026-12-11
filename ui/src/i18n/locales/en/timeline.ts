@@ -6,6 +6,8 @@ const EN = String.fromCharCode(0x2002);
 
 export const timeline = {
   label: "Conversation",
+  // Above a long session's last turns, shown while the rest loads.
+  previewEarlier: "Loading earlier turns…",
   worked: "Worked for {{duration}}",
   working: "Working for {{duration}}",
   activity: "Activity",

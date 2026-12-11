@@ -15,7 +15,11 @@ export const VERSION = 1;
 // a kind this build does not know is skipped (null): the server may be newer
 // than the open tab.
 export function parseEvent(data: string): TypedEvent | null {
-  const value: unknown = JSON.parse(data);
+  return readEvent(JSON.parse(data));
+}
+
+// readEvent is parseEvent for a value already decoded (a log page's events).
+export function readEvent(value: unknown): TypedEvent | null {
   if (typeof value !== "object" || value === null) {
     return null;
   }

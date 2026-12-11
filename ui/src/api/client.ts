@@ -13,6 +13,7 @@ import {
   type Connections,
   type DeviceFlow,
   type Diff,
+  type EventPage,
   type ErrorCode,
   type GitHubConnection,
   type GitHubInstallations,
@@ -267,6 +268,23 @@ export function listArchivedSessions(): Promise<SessionList> {
 
 export function getSession(sessionId: string): Promise<Session> {
   return request<Session>("GET", `/api/sessions/${seg(sessionId)}`);
+}
+
+// readSessionLogBefore is the page of the log's durable events up to seq
+// before - 1, newest last, at most limit; sandbox_unavailable while the
+// sandbox does not run (never started for it).
+export function readSessionLogBefore(
+  sessionId: string,
+  before: number,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<EventPage> {
+  return request<EventPage>(
+    "GET",
+    `/api/sessions/${seg(sessionId)}/log?before=${before}&limit=${limit}`,
+    undefined,
+    signal,
+  );
 }
 
 // getSessionDiff is one worktree's diff against the commit it was cut from;

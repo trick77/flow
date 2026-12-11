@@ -28,6 +28,7 @@ export {
   getSandbox,
   getSession,
   getSessionDiff,
+  readSessionLogBefore,
   getSessionUsage,
   getUsage,
   getSetupLog,
