@@ -1290,8 +1290,10 @@ type ScheduleCreate struct {
 
 // ScheduleUpdate is part of the contract.
 type ScheduleUpdate struct {
-	// Empty: Flow names it again, as a create without a name does. Absent: an owner's name stays; any other is
-	// written again from the prompt, the helper model's only when the prompt changes.
+	// Empty: the name is Flow's to write. An owner's name gives way to the prompt's first line, then the helper
+	// model's, as in a create without a name; a name Flow wrote already is treated as with the field absent. Absent:
+	// an owner's name stays; the prompt's first line is written again, then the helper model's; a name the helper
+	// model wrote changes only when the prompt does.
 	Name       string         `json:"name,omitempty"`
 	Prompt     string         `json:"prompt,omitempty"`
 	ProjectIds []string       `json:"projectIds,omitempty"`
