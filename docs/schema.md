@@ -736,6 +736,7 @@ Go types:
 | `archive_tries` | INTEGER | no | `0` |  |
 | `acknowledged_at` | TEXT | yes |  |  |
 | `waited_at` | TEXT | yes |  |  |
+| `replacement` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -749,6 +750,7 @@ Indexes:
 - `schedule_run_targets_archive` (`id`) where `archive_pending = 1`
 - `schedule_run_targets_open` (`schedule_id`, `project_id`) unique where `status IN ('pending', 'running')`
 - `schedule_run_targets_project` (`project_id`)
+- `schedule_run_targets_replacement` (`id`) where `replacement = 'pending'`
 - `schedule_run_targets_run` (`run_id`)
 - `schedule_run_targets_schedule` (`schedule_id`, `status`)
 - `schedule_run_targets_session` (`session_id`) where `session_id IS NOT NULL`
@@ -759,6 +761,7 @@ Checks:
 - `CHECK (status IN ('pending', 'running', 'changed', 'nothing', 'unreported', 'failed'))`
 - `CHECK (reported_outcome IN ('', 'changed', 'nothing'))`
 - `CHECK (archive_pending IN (0, 1))`
+- `CHECK (replacement IN ('', 'pending', 'done'))`
 
 ## schedule_runs
 
@@ -997,6 +1000,7 @@ Go types:
 | `recap_pending_at` | TEXT | yes |  |  |
 | `course` | TEXT | no | `''` |  |
 | `schedule_target_id` | TEXT | yes |  |  |
+| `owner_wrote` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -1028,6 +1032,7 @@ Checks:
 - `CHECK (pinned IN (0, 1))`
 - `CHECK (title_pending IN (0, 1))`
 - `CHECK (review_role IN ('', 'plan-reviewer', 'reviewer'))`
+- `CHECK (owner_wrote IN (0, 1))`
 
 ## system_samples
 
@@ -1410,6 +1415,7 @@ erDiagram
         INTEGER archive_tries
         TEXT acknowledged_at
         TEXT waited_at
+        TEXT replacement
     }
     schedule_runs {
         TEXT id PK
@@ -1535,6 +1541,7 @@ erDiagram
         TEXT recap_pending_at
         TEXT course
         TEXT schedule_target_id
+        INTEGER owner_wrote
     }
     system_samples {
         TEXT at PK

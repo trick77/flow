@@ -316,3 +316,55 @@ func TestRunStateAndMarkAllSeen(t *testing.T) {
 		t.Errorf("no session: %v", err)
 	}
 }
+
+// A schedule's worker reads whether the session is the owner's by now: a message the owner sent after the schedule's
+// prompt, steered or not, or a pin. The prompt itself and another session's message are no writing of the owner's.
+func TestRunState_ownerWroteAndPinned(t *testing.T) {
+	r := newRig(t)
+	if err := r.svc.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	turnEnded := func(after int64) Session {
+		t.Helper()
+		waitRow(t, r, id, func(se Session) bool {
+			return se.TurnEndSeq > after && se.TurnStartedAt == nil && se.Status == string(event.SessionStatusDone)
+		})
+		se, err := r.svc.Store.Get(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return se
+	}
+	send := func(cmd string, origin event.MessageOrigin, from string) {
+		t.Helper()
+		if _, err := r.svc.Command(t.Context(), id, cmd, event.CmdMessageSend, event.MessageSend{MessageID: cmd,
+			Text: "go on", Origin: origin, FromSession: from}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	se := turnEnded(0)
+	if st, _ := r.svc.RunState(t.Context(), id); st.OwnerWrote || st.Pinned {
+		t.Fatalf("after the schedule's prompt alone: %+v", st)
+	}
+	send("peer-1", event.MessageOriginPeerSession, "other")
+	se = turnEnded(se.TurnEndSeq)
+	if st, _ := r.svc.RunState(t.Context(), id); st.OwnerWrote {
+		t.Fatal("another session's message counts as the owner's")
+	}
+	send("m2", event.MessageOriginUser, "")
+	turnEnded(se.TurnEndSeq)
+	if st, _ := r.svc.RunState(t.Context(), id); !st.OwnerWrote || st.Pinned {
+		t.Errorf("after the owner's message: %+v", st)
+	}
+	pinned := true
+	if _, err := r.svc.Update(t.Context(), id, apitypes.SessionUpdate{}, Flags{Pinned: &pinned}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := r.svc.RunState(t.Context(), id); !st.Pinned {
+		t.Error("a pinned session reads as not pinned")
+	}
+}

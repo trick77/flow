@@ -81,6 +81,9 @@ type Target struct {
 	// ArchivePending: a nothing target whose session is still to be archived; ArchiveTries the attempts so far.
 	ArchivePending bool
 	ArchiveTries   int
+	// Replacement is "" (no later run has looked at it), ReplacePending (its session is still to be archived for a
+	// later run's, ArchiveTries counting the attempts) or ReplaceDone (settled: archived, or it stays).
+	Replacement string
 	// AcknowledgedAt is when the owner saw a target that failed before it had a session.
 	AcknowledgedAt *time.Time
 }

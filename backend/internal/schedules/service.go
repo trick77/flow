@@ -120,8 +120,9 @@ type Service struct {
 
 	// mu guards Rand, kick and closing.
 	mu sync.Mutex
-	// passing lets one pass run at a time; ending one run's end at a time (the failures count is read, then written).
-	passing, ending sync.Mutex
+	// passing lets one pass run at a time; ending one run's end at a time (the failures count is read, then written);
+	// replacing one look at the sessions a later run replaces at a time.
+	passing, ending, replacing sync.Mutex
 }
 
 // TargetView is a target as the page shows it, with what its session says now.
