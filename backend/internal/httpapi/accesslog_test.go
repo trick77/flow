@@ -9,18 +9,25 @@ import (
 	"testing"
 )
 
-func TestAccessLevel(t *testing.T) {
-	for status, want := range map[int]slog.Level{
-		http.StatusOK:                  slog.LevelInfo,
-		http.StatusNotFound:            slog.LevelInfo,
-		http.StatusConflict:            slog.LevelInfo,
-		http.StatusServiceUnavailable:  slog.LevelInfo,
-		http.StatusBadRequest:          slog.LevelWarn,
-		http.StatusInternalServerError: slog.LevelError,
-		http.StatusBadGateway:          slog.LevelError,
-	} {
-		if got := accessLevel(status); got != want {
-			t.Errorf("accessLevel(%d) = %v, want %v", status, got, want)
+func TestRoutineAnswerLogsAtInfo(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	h := New(Options{Guard: passGuard{}, Static: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/routine" {
+			Routine(r.Context())
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})})
+	for path, want := range map[string]string{"/routine": "level=INFO", "/fault": "level=ERROR"} {
+		buf.Reset()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", path, nil))
+		line := buf.String()
+		if !strings.Contains(line, "http_request") || !strings.Contains(line, "status=503") ||
+			!strings.Contains(line, want) {
+			t.Errorf("%s: want %s, logged %q", path, want, line)
 		}
 	}
 }

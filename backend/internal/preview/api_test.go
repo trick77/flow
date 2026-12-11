@@ -1,8 +1,10 @@
 package preview
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
+	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sessions"
 )
@@ -480,6 +483,46 @@ func TestListPreviews_scanErrors(t *testing.T) {
 		r.sb.api = scanFails{r.fake, tc.err}
 		if w := r.call(api.ListPreviews, "GET", idA, "", ""); errCode(t, w) != tc.want {
 			t.Errorf("%s: %d %s, want %s", tc.name, w.Code, w.Body, tc.want)
+		}
+	}
+}
+
+// The poll meeting a sandbox that stops or comes up is routine, its access line at info (no log dot); a flowd that
+// answers an error, or a Warm that fails otherwise, stays at error.
+func TestListPreviews_routineAccessLevel(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	r := newRig(t)
+	api := r.s.API()
+	h := httpapi.New(httpapi.Options{Static: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		req.SetPathValue("sessionId", idA)
+		api.ListPreviews(w, req)
+	})})
+	for _, tc := range []struct {
+		name     string
+		api      flowdproto.API
+		warmErr  error
+		level    string
+		wantCode int
+	}{
+		{"not warm", nil, sandboxes.ErrNotWarm, "INFO", http.StatusServiceUnavailable},
+		{"being brought up", nil, fmt.Errorf("%w (being brought up)", sandboxes.ErrMayRun), "INFO", http.StatusServiceUnavailable},
+		{"no sandbox", nil, sandboxes.ErrNotFound, "INFO", http.StatusServiceUnavailable},
+		{"warm fails", nil, errors.New("incus: refused"), "ERROR", http.StatusServiceUnavailable},
+		{"flowd gone", scanFails{r.fake, fmt.Errorf("%w: dial tcp: refused", flowdproto.ErrUnavailable)}, nil, "INFO",
+			http.StatusServiceUnavailable},
+		{"flowd error answer", scanFails{r.fake, &flowdclient.Error{Status: 500,
+			Body: flowdproto.ErrorBody{Code: "internal"}}}, nil, "ERROR", http.StatusBadGateway},
+	} {
+		r.s.dropWarm(r.sb.api)
+		r.sb.api, r.sb.err = tc.api, tc.warmErr
+		buf.Reset()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/previews", nil))
+		if w.Code != tc.wantCode || !strings.Contains(buf.String(), "level="+tc.level+" msg=http_request") {
+			t.Errorf("%s: %d, logged %q, want %s", tc.name, w.Code, buf.String(), tc.level)
 		}
 	}
 }

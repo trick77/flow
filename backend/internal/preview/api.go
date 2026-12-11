@@ -16,6 +16,7 @@ import (
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sessions"
 )
 
@@ -302,7 +303,15 @@ var _ httpapi.Previews = (*API)(nil)
 func (a *API) ListPreviews(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sessionId")
 	// The list is polled: its flowd comes from the warmTTL cache the proxy uses, dropped when flowd cannot be reached.
-	api, err := a.s.ready(r.Context(), id, a.s.warm)
+	// The poll runs on while the sandbox stops or comes up: a sandbox not warm, or a flowd gone with it, is expected
+	// there (Routine); a flowd that answers an error is not.
+	api, err := a.s.ready(r.Context(), id, func(ctx context.Context) (flowdproto.API, error) {
+		api, err := a.s.warm(ctx)
+		if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrMayRun) || errors.Is(err, sandboxes.ErrNotFound) {
+			httpapi.Routine(r.Context())
+		}
+		return api, err
+	})
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
@@ -311,6 +320,7 @@ func (a *API) ListPreviews(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if ae := (*apitypes.Error)(nil); errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeSandboxUnavailable {
 			a.s.dropWarm(api)
+			httpapi.Routine(r.Context())
 		}
 		httpapi.WriteError(w, err)
 		return
