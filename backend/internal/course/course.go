@@ -219,7 +219,7 @@ func (f *Fold) Apply(e event.Event) {
 			// The new plan has its own mock and check, or none: the old cycle's stamps say nothing about it. A mock or
 			// check since the approval was made for this new plan (the orchestrator checks a plan before proposing it).
 			f.reset(event.CourseStepIdUnits, event.CourseStepIdCodeReview, event.CourseStepIdFixes,
-				event.CourseStepIdMerge)
+				event.CourseStepIdMerge, event.CourseStepIdRelease)
 			for _, id := range []event.CourseStepId{event.CourseStepIdMock, event.CourseStepIdPlanCheck} {
 				if s := f.steps[id]; !s.at.After(f.approvedAt) {
 					f.reset(id)
@@ -464,6 +464,13 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if m, found := Merging(cmd, f.Defaults); found && ((m.PRMerge && !m.Auto) || m.DefaultPush) {
 			s := f.finish(event.CourseStepIdMerge, at)
 			s.pr, s.commit = m.PR, "" // from git (SawGit)
+			// A new merge is not in the release made before it.
+			if r := f.steps[event.CourseStepIdRelease]; r.state == event.CourseStateDone && r.at.Before(at) {
+				f.reset(event.CourseStepIdRelease)
+			}
+		}
+		if Releasing(cmd) {
+			f.finish(event.CourseStepIdRelease, at)
 		}
 	}
 }

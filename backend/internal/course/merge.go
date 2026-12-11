@@ -1,6 +1,7 @@
 package course
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -95,6 +96,52 @@ func launched(words []string) []string {
 		}
 	}
 	return words
+}
+
+// version is a tag that reads as a release: 1.2.3, v0.1.166.
+var version = regexp.MustCompile(`^v?\d+\.\d+(\.\d+)?([-+.].*)?$`)
+
+// Releasing reports whether a command line starts a release: gh workflow run of a release workflow, gh release create,
+// a push of tags (--tags, --follow-tags, refs/tags/…, a version tag), make release, goreleaser release. Seen as the
+// command, not what it led to: a dispatched workflow may still fail on GitHub.
+func Releasing(command string) bool {
+	for _, seg := range adapterkit.Segments(command) {
+		w := launched(strings.Fields(seg))
+		switch {
+		case len(w) >= 4 && w[0] == "gh" && w[1] == "workflow" && w[2] == "run":
+			if strings.Contains(strings.ToLower(w[3]), "release") {
+				return true
+			}
+		case len(w) >= 3 && w[0] == "gh" && w[1] == "release" && w[2] == "create":
+			return true
+		case len(w) >= 2 && w[0] == "make" && slices.Contains(w[1:], "release"):
+			return true
+		case len(w) >= 2 && w[0] == "goreleaser" && w[1] == "release":
+			return true
+		case len(w) >= 2 && w[0] == "git":
+			args, ok := pushArgs(w[1:])
+			if !ok || slices.ContainsFunc(args, skipsDry) {
+				continue
+			}
+			for i, a := range args {
+				_, dst, _ := strings.Cut(strings.TrimPrefix(a, "+"), ":")
+				if dst == "" {
+					dst = strings.TrimPrefix(a, "+")
+				}
+				if a == "--tags" || a == "--follow-tags" || strings.HasPrefix(dst, "refs/tags/") ||
+					(i > 0 && !strings.HasPrefix(a, "-") && version.MatchString(dst)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// skipsDry: a push argument that sends nothing (a dry run) or deletes.
+func skipsDry(a string) bool {
+	return a == "--dry-run" || a == "--delete" ||
+		(strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], "nd"))
 }
 
 // runsGit reports whether a command line runs a git command that can move HEAD or a ref in one of its segments: not
