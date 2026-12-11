@@ -23,6 +23,8 @@ export const notifications = {
   testRefused: "The push service refused the message.",
   // What is sent.
   kinds: "Notify me when",
+  kindsAll: "All {{total}} events",
+  kindsSome: "{{n}} of {{total}} events",
   kindsHint: "These apply to every device.",
   needsYou: "A session needs me",
   needsYouHint: "An approval, a question or a plan waits.",

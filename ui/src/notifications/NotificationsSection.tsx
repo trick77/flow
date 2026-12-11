@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, getPushConfig, sendTestPush, updateProfile } from "../api";
 import type { ErrorCode, Profile, PushConfig } from "../api/types.gen";
+import { formatNumber } from "../i18n/format";
 import { clear, notify, show } from "../notify";
+import { DisclosureRow, SettingLine } from "../pages/SettingRow";
 import { Icon } from "../shell/Icon";
 import {
   currentEndpoint,
@@ -68,10 +70,12 @@ export function NotificationsSection({ initial }: { initial: Profile }) {
         <h2 id="set-notifications">{t("title")}</h2>
         <p className="sec-hint">{t("hint")}</p>
       </div>
-      <div className="notify">
-        <Device />
-        <KindSwitches initial={initial} />
-        <p className="notify-note">{t("note")}</p>
+      <div>
+        <div className="conn">
+          <Device />
+          <KindSwitches initial={initial} />
+        </div>
+        <p className="set-note">{t("note")}</p>
       </div>
     </section>
   );
@@ -117,20 +121,15 @@ function Device() {
 
   if (config.kind === "failed") {
     return (
-      <div className="field">
-        <span className="label">{t("device")}</span>
-        <p className="page-error" role="alert">
-          {t(config.code, { ns: "errors" })}
-        </p>
-      </div>
+      <SettingLine
+        label={t("device")}
+        tone="err"
+        value={<span role="alert">{t(config.code, { ns: "errors" })}</span>}
+      />
     );
   }
   if (config.kind === "loading" || endpoint === undefined) {
-    return (
-      <div className="field">
-        <span className="label">{t("device")}</span>
-      </div>
-    );
+    return <SettingLine label={t("device")} />;
   }
   const { available, publicKey } = config.config;
   const on = endpoint !== null;
@@ -207,14 +206,14 @@ function Device() {
           : null;
 
   return (
-    <div className="field">
-      <span className="label">{t("device")}</span>
-      <div className="row-inline notify-device">
-        <span className="notify-state">
-          {on ? t("deviceOn") : t("deviceOff")}
-        </span>
-        {on ? (
-          <span className="notify-acts">
+    <SettingLine
+      label={t("device")}
+      value={on ? t("deviceOn") : t("deviceOff")}
+      tone={on ? undefined : "muted"}
+      note={!on && blocked !== null ? blocked : undefined}
+      control={
+        on ? (
+          <>
             {available && (
               <button
                 type="button"
@@ -233,24 +232,21 @@ function Device() {
             >
               {t("turnOff")}
             </button>
-          </span>
+          </>
         ) : (
           blocked === null && (
-            <span className="notify-acts">
-              <button
-                type="button"
-                className="btn sm"
-                disabled={busy !== null}
-                onClick={turnOn}
-              >
-                {t("turnOn")}
-              </button>
-            </span>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={busy !== null}
+              onClick={turnOn}
+            >
+              {t("turnOn")}
+            </button>
           )
-        )}
-      </div>
-      {!on && blocked !== null && <span className="hint">{blocked}</span>}
-    </div>
+        )
+      }
+    />
   );
 }
 
@@ -275,26 +271,37 @@ function KindSwitches({ initial }: { initial: Profile }) {
     );
   };
 
+  const n = KINDS.filter(({ field }) => kinds[field]).length;
+  const total = formatNumber(KINDS.length);
   return (
-    <div className="field notify-kinds">
-      <span className="label">{t("kinds")}</span>
-      <span className="hint">{t("kindsHint")}</span>
-      {KINDS.map(({ field, label, hint }) => (
-        <label className="check" key={field}>
-          <input
-            type="checkbox"
-            checked={kinds[field]}
-            onChange={(e) => toggle(field, e.target.checked)}
-          />
-          <span className="box" aria-hidden="true">
-            <Icon name="check" />
-          </span>
-          <span className="grow">
-            <span className="t">{t(label)}</span>
-            {hint && <span className="d">{t(hint)}</span>}
-          </span>
-        </label>
-      ))}
-    </div>
+    <DisclosureRow
+      label={t("kinds")}
+      value={
+        n === KINDS.length
+          ? t("kindsAll", { total })
+          : t("kindsSome", { n: formatNumber(n), total })
+      }
+      tone={n === 0 ? "muted" : undefined}
+      hint={t("kindsHint")}
+    >
+      <div className="field notify-kinds">
+        {KINDS.map(({ field, label, hint }) => (
+          <label className="check" key={field}>
+            <input
+              type="checkbox"
+              checked={kinds[field]}
+              onChange={(e) => toggle(field, e.target.checked)}
+            />
+            <span className="box" aria-hidden="true">
+              <Icon name="check" />
+            </span>
+            <span className="grow">
+              <span className="t">{t(label)}</span>
+              {hint && <span className="d">{t(hint)}</span>}
+            </span>
+          </label>
+        ))}
+      </div>
+    </DisclosureRow>
   );
 }
