@@ -142,7 +142,7 @@ func TestRole_composition(t *testing.T) {
 			"A brief has: Goal", "YOUR worktree", "`provider`, `model` or `repos`", "`git rev-parse HEAD`",
 			"`wait_for_sessions`", "`end_session`", "no session you started is left open", "run the Check yourself", "disjoint files", "`send_message`", "provider_unavailable",
 			"`run_in_background`", "`role: plan-reviewer` (allowed in plan mode)", "in a message of its own",
-			"`timeout_seconds: 120`", "go on without it", "no second check", "`code-review` skill",
+			"`timeout_seconds: 600`", "No `ExitPlanMode` unchecked", "no second check", "`code-review` skill",
 			"Do not read the whole diff"} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("prompt without %q: %q", want, prompt)

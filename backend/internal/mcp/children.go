@@ -48,7 +48,8 @@ const (
 	childNoneAll      = "No sessions found."
 	childStillWorking = "Still working: wait again, or end your turn and the report arrives by itself."
 	// childReviewWorking is childStillWorking for review sessions.
-	childReviewWorking = "A review session sends no report: end it with `end_session` and go on without it."
+	childReviewWorking = "A review session reports only in this answer. Waited less than 600 s: wait again. Still " +
+		"working after a 600 s wait: it hangs, `end_session`, one retry, then ask the owner."
 )
 
 const (

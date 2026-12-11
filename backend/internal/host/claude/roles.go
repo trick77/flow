@@ -114,8 +114,9 @@ const (
 // starts, the implementers working in its own worktree.
 const orchestratorSessionsPrompt = orchestratorIntro +
 	"- Plan check: before a request's `ExitPlanMode`, in a message of its own, `create_session` with " +
-	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` with `timeout_seconds: 120` in the same " +
-	"turn, then `end_session`. Refused, failed or not done by then: `end_session` and go on without it. " +
+	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` (`timeout_seconds: 600`), then " +
+	"`end_session`. No `ExitPlanMode` unchecked: refused/failed/hung: `end_session`, one retry, then ask " +
+	"the owner. " +
 	planCheckRules +
 	"- Implementation: a session you start with `create_session` writes the code. It runs on another model, works in " +
 	"YOUR worktree (same files, your uncommitted changes too) and never commits. Its `prompt` is the brief, all it " +
