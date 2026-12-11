@@ -1,6 +1,7 @@
 import { common } from "./locales/en/common";
 import { composer } from "./locales/en/composer";
 import { course } from "./locales/en/course";
+import { egress } from "./locales/en/egress";
 import { errors } from "./locales/en/errors";
 import { logs } from "./locales/en/logs";
 import { notifications } from "./locales/en/notifications";
@@ -25,6 +26,7 @@ export const resources = {
     common,
     composer,
     course,
+    egress,
     errors,
     logs,
     notifications,
@@ -47,6 +49,7 @@ export const namespaces = [
   "common",
   "composer",
   "course",
+  "egress",
   "errors",
   "logs",
   "notifications",

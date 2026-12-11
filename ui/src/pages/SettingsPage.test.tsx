@@ -1,6 +1,11 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
-import type { AgentCatalog, ApiKey, Profile } from "../api/types.gen";
+import type {
+  AgentCatalog,
+  ApiKey,
+  EgressOverview,
+  Profile,
+} from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
@@ -106,6 +111,18 @@ interface Call {
 const json = (status: number, body?: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status });
 
+// The Network section's overview: the switch off.
+const egress: EgressOverview = {
+  enabled: false,
+  mode: "off",
+  state: "off",
+  today: { connections: 0, blocked: 0, waiting: 0 },
+  allowed: 0,
+  blocked: 0,
+  builtin: [],
+  own: [],
+};
+
 // serve answers the first load (profile, connections, agent catalog), then
 // each call with the next queued response. A profile given as a function is
 // asked at every read: what the server holds now.
@@ -127,6 +144,7 @@ function serve(
       if (method === "GET" && url === "/api/push") {
         return json(200, { available: false, publicKey: "" });
       }
+      if (method === "GET" && url === "/api/egress") return json(200, egress);
       calls.push({
         method,
         url,
@@ -206,7 +224,11 @@ describe("SettingsPage", () => {
     const headings = screen
       .getAllByRole("heading", { level: 2 })
       .map((h) => h.textContent);
+    // The network section sits between the sandbox and its harnesses.
     expect(headings.indexOf(en.sandbox)).toBe(
+      headings.indexOf(resources.en.egress.section) - 1,
+    );
+    expect(headings.indexOf(resources.en.egress.section)).toBe(
       headings.indexOf(en.harnesses) - 1,
     );
     expect(
@@ -1167,6 +1189,7 @@ describe("SettingsPage", () => {
           const url = String(input);
           if (url === "/api/profile") return json(200, current);
           if (url === "/api/agents") return json(200, catalog);
+          if (url === "/api/egress") return json(200, egress);
           if (url === "/api/tokens" || url === "/api/harnesses")
             return json(200, []);
           return json(200, {
@@ -1210,6 +1233,7 @@ describe("SettingsPage", () => {
             const url = String(input);
             const method = init?.method ?? "GET";
             if (url === "/api/agents") return json(200, catalog);
+            if (url === "/api/egress") return json(200, egress);
             if (url === "/api/tokens" || url === "/api/harnesses")
               return json(200, []);
             if (url === "/api/connections") {
@@ -1284,6 +1308,7 @@ describe("SettingsPage", () => {
         "fetch",
         vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
           const url = String(input);
+          if (url === "/api/egress") return json(200, egress);
           if (url === "/api/tokens" || url === "/api/harnesses")
             return json(200, []);
           calls.push(`${init?.method ?? "GET"} ${url}`);
@@ -1380,6 +1405,7 @@ describe("SettingsPage", () => {
         vi.fn(async (input: RequestInfo | URL) => {
           const url = String(input);
           if (url === "/api/agents") return json(200, catalog);
+          if (url === "/api/egress") return json(200, egress);
           if (url === "/api/tokens" || url === "/api/harnesses")
             return json(200, []);
           if (state.down) return json(502, { code: "internal" });
@@ -1421,6 +1447,7 @@ describe("SettingsPage", () => {
         vi.fn(async (input: RequestInfo | URL) => {
           const url = String(input);
           if (url === "/api/agents") return json(200, catalog);
+          if (url === "/api/egress") return json(200, egress);
           if (url === "/api/tokens" || url === "/api/harnesses")
             return json(200, []);
           if (url === "/api/profile") {
@@ -1461,6 +1488,7 @@ describe("SettingsPage", () => {
         "fetch",
         vi.fn(async (input: RequestInfo | URL) => {
           const url = String(input);
+          if (url === "/api/egress") return json(200, egress);
           if (url === "/api/tokens" || url === "/api/harnesses")
             return json(200, []);
           calls.push(url);

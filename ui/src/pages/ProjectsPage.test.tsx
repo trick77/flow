@@ -9,6 +9,7 @@ import {
 
 import type {
   AgentCatalog,
+  EgressRule,
   Project,
   ProjectSetup,
   Sandbox,
@@ -80,15 +81,19 @@ const catalog: AgentCatalog = {
   ],
 };
 
-// serve answers the agent catalog, then each other call with the next
-// queued response. The catalog's load is not counted among the calls.
-function serve(answers: Response[]) {
+// serve answers the agent catalog and the network rules (the delete
+// dialog's line), then each other call with the next queued response.
+// Neither load is counted among the calls.
+function serve(answers: Response[], egressRules: EgressRule[] = []) {
   const calls: Call[] = [];
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       if (method === "GET" && String(input) === "/api/agents") {
         return json(200, catalog);
+      }
+      if (method === "GET" && String(input) === "/api/egress/rules") {
+        return json(200, egressRules);
       }
       calls.push({
         method,
@@ -309,10 +314,28 @@ describe("ProjectsPage", () => {
   });
 
   it("deletes a project after confirmation", async () => {
-    const calls = serve([json(204)]);
+    const calls = serve(
+      [json(204)],
+      [
+        {
+          id: "r1",
+          kind: "host",
+          pattern: "api.stripe.com",
+          verdict: "allow",
+          projectId: "p1",
+          createdAt: "2026-12-10T10:00:00Z",
+        },
+      ],
+    );
     const { events } = renderPage([project()]);
     fireEvent.click(screen.getByRole("button", { name: en.delete }));
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete apps?");
+    // The network rule the project asked for first goes with it.
+    expect(
+      await screen.findByText(
+        /1 network rule apps asked for first goes with it: api.stripe.com \(allowed\)/,
+      ),
+    ).toBeInTheDocument();
     await act(async () => {
       fireEvent.click(
         screen.getByRole("button", { name: en.confirmDeleteAction }),

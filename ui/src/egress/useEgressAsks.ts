@@ -1,0 +1,91 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { listEgressAsks } from "../api";
+import type { AppEvent, EgressAsk } from "../api/types.gen";
+import type { StreamFollower } from "../sidebar/useSessions";
+
+export interface EgressAsks {
+  // asks are the open questions, oldest first.
+  asks: EgressAsk[];
+  // drop takes a question away at once (its answer was taken).
+  drop: (id: string) => void;
+  // follower goes to useSessions: the app stream's frames and (re)opens.
+  follower: StreamFollower;
+}
+
+const byAskedAt = (a: EgressAsk, b: EgressAsk) =>
+  a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : 0;
+
+// applyAskEvent is the list after one app event: egress.asked adds its
+// question (once), egress.settled takes it away; others change nothing.
+export function applyAskEvent(list: EgressAsk[], e: AppEvent): EgressAsk[] {
+  if (e.kind === "egress.asked" && e.egressAsk) {
+    const ask = e.egressAsk;
+    if (list.some((a) => a.id === ask.id)) return list;
+    return [...list, ask].sort(byAskedAt);
+  }
+  if (e.kind === "egress.settled" && e.egressAskId) {
+    const id = e.egressAskId;
+    return list.some((a) => a.id === id)
+      ? list.filter((a) => a.id !== id)
+      : list;
+  }
+  return list;
+}
+
+// useEgressAsks keeps the open network questions: read on mount and on every
+// (re)open of /api/events (it has no replay), changed by egress.asked and
+// egress.settled in between. Frames that arrive while a read is under way are
+// applied again on top of its answer; only the newest read counts. A failed
+// read keeps what is shown.
+export function useEgressAsks(): EgressAsks {
+  const [asks, setAsks] = useState<EgressAsk[]>([]);
+  const generation = useRef(0);
+  const during = useRef<AppEvent[] | null>(null);
+
+  const reload = useCallback(() => {
+    const gen = ++generation.current;
+    during.current = [];
+    listEgressAsks().then(
+      (list) => {
+        if (gen !== generation.current) return;
+        const frames = during.current ?? [];
+        during.current = null;
+        setAsks(frames.reduce(applyAskEvent, [...list].sort(byAskedAt)));
+      },
+      () => {
+        if (gen === generation.current) during.current = null;
+      },
+    );
+  }, []);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  const drop = useCallback((id: string) => {
+    setAsks((list) => list.filter((a) => a.id !== id));
+  }, []);
+
+  const follower = useMemo<StreamFollower>(
+    () => ({
+      onEvent: (e) => {
+        if (e.kind !== "egress.asked" && e.kind !== "egress.settled") return;
+        during.current?.push(e);
+        setAsks((list) => applyAskEvent(list, e));
+      },
+      onOpen: reload,
+    }),
+    [reload],
+  );
+
+  return { asks, drop, follower };
+}
+
+// joinFollowers hands each frame and (re)open to every follower in turn.
+export function joinFollowers(...fs: StreamFollower[]): StreamFollower {
+  return {
+    onEvent: (e) => fs.forEach((f) => f.onEvent(e)),
+    onOpen: () => fs.forEach((f) => f.onOpen()),
+  };
+}

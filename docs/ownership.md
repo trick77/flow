@@ -62,6 +62,7 @@ is added before code imports it.
 | UI terminal | `ui/src/terminal`, `locales/en/terminal.ts` | drawer over the WebSocket | API client |
 | UI pages | `ui/src/pages`, `locales/en/projects.ts`, `settings.ts` | Projects and Settings | API client |
 | UI schedules | `ui/src/schedules`, `locales/en/schedules.ts` | the Schedules list, a schedule's page with its run history, the edit dialog; the list kept from `schedule.updated` / `schedule.removed` | API client, UI pages (page frame, fields), UI composer (`sessionOptions.ts`: the pickers' options, shared with New session), the app stream UI shell and sidebar holds (`useSessions`' follower) |
+| UI egress | `ui/src/egress`, `locales/en/egress.ts` | Settings' Network section, the Network page (`/settings/network`), the ask banner, the open questions kept from `egress.asked` / `egress.settled`, the delete dialog's rule line | API client, UI pages (page frame), UI usage (`Tabs`), the app stream UI shell and sidebar holds (`useSessions`' follower) |
 | UI API client | `ui/src/api` (not `*.gen.ts`), `locales/en/errors.ts` | typed fetch, error codes, EventSource by seq | `ui/src/api/types.gen.ts` |
 
 Metering call sites (spec "Metering from day one"). The follower already feeds turn starts and turns, status

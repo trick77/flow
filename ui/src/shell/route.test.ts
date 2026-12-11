@@ -12,6 +12,7 @@ describe("route", () => {
       { view: "new" },
       { view: "projects" },
       { view: "settings" },
+      { view: "network" },
       { view: "archived" },
       { view: "logs" },
       { view: "usage" },
@@ -19,6 +20,9 @@ describe("route", () => {
     ];
     for (const r of routes) expect(routeFromPath(pathForRoute(r))).toEqual(r);
     expect(pathForRoute({ view: "settings" })).toBe("/settings");
+    expect(pathForRoute({ view: "network" })).toBe("/settings/network");
+    expect(routeFromPath("/settings/network/")).toEqual({ view: "network" });
+    expect(routeFromPath("/network")).toBeNull();
     expect(pathForRoute({ view: "usage" })).toBe("/usage");
     expect(routeFromPath("/usage")).toEqual({ view: "usage" });
     expect(pathForRoute({ view: "system" })).toBe("/system");

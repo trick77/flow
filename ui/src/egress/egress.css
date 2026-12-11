@@ -1,0 +1,258 @@
+/* The sandbox's way out: Settings' Network section, the Network page and the
+   ask banner. */
+.eg-sec {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.eg-status {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-bottom: 4px;
+}
+.eg-hint,
+.eg-today,
+.eg-note {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+.eg-today {
+  color: var(--color-ink-warm);
+}
+.eg-modes {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.eg-modes legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+}
+.eg-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.eg-mode input {
+  margin-top: 3px;
+}
+.eg-mode > span {
+  display: grid;
+  gap: 2px;
+}
+.eg-mode-name {
+  color: var(--color-ink);
+  font-size: 0.875rem;
+}
+.eg-mode-hint {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.eg-own {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.eg-own li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.eg-own code {
+  color: var(--color-ink-warm);
+}
+.eg-manage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-ui);
+  text-align: left;
+}
+.eg-manage:hover {
+  background: var(--color-raised);
+}
+.eg-manage-name {
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+}
+.eg-manage-counts {
+  flex: 1;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  text-align: right;
+}
+
+/* the page */
+.eg-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+.eg-up:hover {
+  color: var(--color-ink);
+}
+.eg-up svg.i {
+  width: 14px;
+  height: 14px;
+}
+.eg-panel {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.eg-filter {
+  max-width: 360px;
+}
+.eg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+.eg-table th {
+  padding: 6px 10px 6px 0;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+.eg-table td {
+  padding: 9px 10px 9px 0;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-ink-warm);
+  vertical-align: top;
+}
+.eg-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.eg-table .confirm {
+  margin-top: 8px;
+  max-width: 460px;
+}
+.eg-host {
+  color: var(--color-ink-bright);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.eg-kind {
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+.eg-sub {
+  display: block;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.eg-acts {
+  text-align: right;
+  white-space: nowrap;
+}
+.eg-acts .btn + .btn {
+  margin-left: 6px;
+}
+.eg-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.eg-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.eg-why {
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+.eg-add {
+  display: grid;
+  gap: 6px;
+}
+.eg-add-row {
+  display: flex;
+  gap: 8px;
+}
+.eg-add-row .input {
+  flex: 1;
+  min-width: 0;
+}
+.eg-add-row .eg-port {
+  flex: 0 0 90px;
+}
+
+/* a project's delete dialog */
+.eg-delete-note {
+  margin: 8px 0 0;
+}
+
+/* The ask banner: across the top of the centre column, above the page. */
+.eg-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 57;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  width: min(760px, calc(100vw - 24px));
+  padding: 12px 16px;
+  transform: translateX(-50%);
+  border: 1px solid var(--color-sun-line);
+  border-radius: 12px;
+  background: #363632;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+.eg-banner-main {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.eg-banner-line {
+  margin: 0;
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+}
+.eg-banner-detail {
+  margin: 4px 0 0;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.eg-banner-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.eg-left,
+.eg-more {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.eg-left {
+  margin-left: 4px;
+}

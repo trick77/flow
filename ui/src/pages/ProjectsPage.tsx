@@ -25,6 +25,7 @@ import type {
   ProjectRepo,
   Sandbox,
 } from "../api/types.gen";
+import { DeleteRulesNote } from "../egress/DeleteRulesNote";
 import { formatDate, formatNumber } from "../i18n/format";
 import { clear, show } from "../notify";
 import { BADGE_COLORS, badgeColor, Icon, projectBadge } from "../shell";
@@ -576,6 +577,7 @@ function ProjectCard({
       {confirm && (
         <div className="confirm" role="alertdialog" aria-label={project.name}>
           {t("confirmDelete", { name: project.name })}
+          <DeleteRulesNote projectId={project.id} name={project.name} />
           <div className="row-inline">
             <button type="button" className="btn sm danger" onClick={remove}>
               {t("confirmDeleteAction")}
