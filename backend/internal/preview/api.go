@@ -298,30 +298,42 @@ type API struct{ s *Service }
 
 var _ httpapi.Previews = (*API)(nil)
 
+// routineIfGone marks the answer Routine when the client left: a poll cut off mid-request is no fault.
+func routineIfGone(r *http.Request) {
+	if r.Context().Err() != nil {
+		httpapi.Routine(r.Context())
+	}
+}
+
 // ListPreviews answers the session's previews: its own listeners, unattributed ones (shared, or flagged a stray
 // until opened here) and the ports opened by hand, by port.
 func (a *API) ListPreviews(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sessionId")
 	// The list is polled: its flowd comes from the warmTTL cache the proxy uses, dropped when flowd cannot be reached.
-	// The poll runs on while the sandbox stops or comes up: a sandbox not warm, or a flowd gone with it, is expected
-	// there (Routine); a flowd that answers an error is not.
+	// The poll runs on while the sandbox stops or comes up: a sandbox not warm, a flowd gone with it, or a client that
+	// left is expected there (Routine); a flowd that answers an error or garbage, or a sandbox missing, is not.
 	api, err := a.s.ready(r.Context(), id, func(ctx context.Context) (flowdproto.API, error) {
 		api, err := a.s.warm(ctx)
-		if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrMayRun) || errors.Is(err, sandboxes.ErrNotFound) {
+		if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrMayRun) {
 			httpapi.Routine(r.Context())
 		}
 		return api, err
 	})
 	if err != nil {
+		routineIfGone(r)
 		httpapi.WriteError(w, err)
 		return
 	}
 	items, err := a.s.list(r.Context(), api, id)
 	if err != nil {
-		if ae := (*apitypes.Error)(nil); errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeSandboxUnavailable {
-			a.s.dropWarm(api)
+		if errors.Is(err, flowdproto.ErrUnavailable) {
 			httpapi.Routine(r.Context())
 		}
+		err = scanError(err)
+		if ae := (*apitypes.Error)(nil); errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeSandboxUnavailable {
+			a.s.dropWarm(api)
+		}
+		routineIfGone(r)
 		httpapi.WriteError(w, err)
 		return
 	}
@@ -361,7 +373,7 @@ func (a *API) OpenPreview(w http.ResponseWriter, r *http.Request) {
 	a.s.mu.Unlock()
 	items, err := a.s.list(r.Context(), api, id)
 	if err != nil {
-		httpapi.WriteError(w, err)
+		httpapi.WriteError(w, scanError(err))
 		return
 	}
 	for _, p := range items {
@@ -521,7 +533,8 @@ func (s *Service) ready(ctx context.Context, id string, warm func(context.Contex
 // list merges flowd's port scan with the session's opened ports: its own listeners, unattributed ones (shared, or a
 // stray, flagged until opened), and ports opened by hand (listening false while nothing listens). A flowd without the
 // scan lists the latter alone. An opened stray the scan no longer holds is dropped: the next one on its port starts
-// unopened.
+// unopened. A failed scan is returned as it came, for the caller to tell a flowd gone from one at fault (scanError
+// maps it).
 func (s *Service) list(ctx context.Context, api flowdproto.API, id string) ([]apitypes.Preview, error) {
 	// Only a stray opened before the scan is dropped for missing in it: one opened meanwhile may be newer.
 	s.mu.Lock()
@@ -532,7 +545,7 @@ func (s *Service) list(ctx context.Context, api flowdproto.API, id string) ([]ap
 		ls, err, known = nil, nil, nil
 	}
 	if err != nil {
-		return nil, scanError(err)
+		return nil, err
 	}
 	for _, l := range ls {
 		if l.Stray {
