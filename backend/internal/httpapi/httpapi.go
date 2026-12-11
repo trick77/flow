@@ -71,8 +71,18 @@ func New(o Options) http.Handler {
 		mux.ServeHTTP(w, r)
 	})
 	return httpx.Chain(root,
-		httpx.AccessLog(nil, httpx.AccessLogOptions{RoutineLevel: slog.LevelInfo,
+		httpx.AccessLog(nil, httpx.AccessLogOptions{Level: accessLevel,
 			Skip: func(r *http.Request, _ int) bool { return isPreview(hostname(r.Host)) }}),
 		httpx.Recover(nil),
 	)
+}
+
+// accessLevel is the access log's level for a status: kit's rule at info, but a state refusal (409, and 503
+// sandbox_unavailable while the sandbox stops or comes up) is routine. Polls hit those on their own (the previews
+// list during a bring-up); at warn or error each lit the log page's dot. A sandbox that fails logs that itself.
+func accessLevel(status int) slog.Level {
+	if status == http.StatusConflict || status == http.StatusServiceUnavailable {
+		return slog.LevelInfo
+	}
+	return httpx.StatusLevel(status, slog.LevelInfo)
 }
