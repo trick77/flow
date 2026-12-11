@@ -218,7 +218,7 @@ describe("summary", () => {
           steps: [
             step("code_review", "done", {
               commit: HEAD,
-              at: "2026-12-11T13:05:00Z",
+              at: new Date().toISOString(),
               ...more,
             }),
           ],
@@ -240,9 +240,15 @@ describe("summary", () => {
         }}
       />
     );
-    const { rerender } = render(strip({ at: "2026-12-11T14:05:28Z" }));
+    const now = new Date().toISOString();
+    const { rerender } = render(strip({ at: now }));
     expect(screen.getByText(/^passed \d\d:\d\d$/)).toBeInTheDocument();
-    rerender(strip({ state: "running", at: "2026-12-11T13:58:22Z" }));
+    rerender(strip({ state: "running", at: now }));
     expect(screen.getByText(/^running since \d\d:\d\d$/)).toBeInTheDocument();
+    // Not today: with the date.
+    rerender(strip({ at: "2026-01-05T14:05:28Z" }));
+    expect(
+      screen.getByText(/^passed 05\.01\.2026, \d\d:\d\d$/),
+    ).toBeInTheDocument();
   });
 });

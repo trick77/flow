@@ -6,7 +6,7 @@ import type {
   CourseStep,
   CourseStepId,
 } from "../api/types.gen";
-import { formatTime } from "../i18n/format";
+import { formatDateTime, formatTime } from "../i18n/format";
 
 // short is a commit id as git shows it short.
 export function short(sha: string | undefined): string {
@@ -44,7 +44,15 @@ export function stepOf(c: Course, id: CourseStepId): CourseStep | undefined {
 
 type T = TFunction<"course">;
 
-const at = (s: CourseStep) => (s.at ? formatTime(new Date(s.at)) : "");
+// at is the step's time of day, with the date when it is not today: a stamp
+// from yesterday must not read as today's.
+const at = (s: CourseStep) => {
+  if (!s.at) return "";
+  const d = new Date(s.at);
+  return d.toDateString() === new Date().toDateString()
+    ? formatTime(d)
+    : formatDateTime(d);
+};
 
 // summary is the step's short line under its label.
 export function summary(t: T, s: CourseStep): string {
