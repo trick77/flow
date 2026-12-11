@@ -527,6 +527,33 @@ func helloHost(t *testing.T, r *rig, id, field string) {
 	}()
 }
 
+// The release is read from the unit once per host process: a second Session of the same process asks systemctl no
+// more, a new process (another pid) asks again.
+func TestSession_releaseReadOncePerHost(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	helloHost(t, r, "a", `,"pid":42`)
+	run := &janitorRunner{execStart: "{ path=" + layout.Release("r1") + "/flowd ; ignore_errors=no }\n"}
+	s := New(Options{Root: r.root, Units: r.units, Run: run, Log: slog.New(slog.DiscardHandler)})
+	for range 2 {
+		if st, err := s.Session(t.Context(), "a"); err != nil || st.Release != "r1" {
+			t.Fatalf("%+v %v", st, err)
+		}
+	}
+	if n := len(run.commands("systemctl")); n != 1 {
+		t.Errorf("systemctl ran %d times for one host process", n)
+	}
+	s.mu.Lock()
+	s.releases["a"] = hostRelease{pid: 41, release: "r0"} // as read for the process before
+	s.mu.Unlock()
+	if st, err := s.Session(t.Context(), "a"); err != nil || st.Release != "r1" {
+		t.Errorf("new process: %+v %v", st, err)
+	}
+	if n := len(run.commands("systemctl")); n != 2 {
+		t.Errorf("systemctl ran %d times for two host processes", n)
+	}
+}
+
 // Session counts the owner's open bash-mode runs: as the host says, or for a host from before that does not, from
 // its log since its last start (running or detached, not the agent's tools, not runs of a host before).
 func TestSession_userRuns(t *testing.T) {
