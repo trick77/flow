@@ -19,6 +19,23 @@ const CLOSED = 2;
 
 const gaveUpListeners = new Set<() => void>();
 
+// The streams waiting out a backoff, each by its redial. One stream that opens
+// proves the server back (after a restart, a deploy): the others redial at
+// once instead of sitting out a wait that has doubled while it was down. Once
+// per outage only: a stream that fails on its own (a deleted session's 404)
+// keeps its backoff, whatever other streams open in the meantime.
+const backingOff = new Set<() => void>();
+
+// backoffsPending is how many streams wait to be redialled by another's open;
+// forgetBackoffs drops them all (tests).
+export function backoffsPending(): number {
+  return backingOff.size;
+}
+
+export function forgetBackoffs(): void {
+  backingOff.clear();
+}
+
 // onStreamGaveUp calls fn whenever the browser gives up on a stream. An
 // EventSource never shows the status that ended it, so a 401 (an expired
 // session) looks like any other failure: the shell asks the session endpoint.
@@ -68,6 +85,33 @@ function openStream<T>(o: GenericStream<T>): () => void {
   let closed = false;
   let source: EventSourceLike | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // Redialled by another stream's open since this one last opened: its next
+  // failure waits out the full backoff.
+  let nudged = false;
+
+  const backOff = () => {
+    timer = setTimeout(redial, wait);
+    if (!nudged) backingOff.add(nudge);
+    wait = Math.min(wait * 2, max);
+  };
+
+  // redial runs from its timer or, through nudge, from another stream's open;
+  // a constructor that throws backs off again instead of leaving the stream
+  // dead.
+  const redial = () => {
+    backingOff.delete(nudge);
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    try {
+      connect();
+    } catch {
+      if (!closed) backOff();
+    }
+  };
+  const nudge = () => {
+    nudged = true;
+    redial();
+  };
 
   const connect = () => {
     if (closed || !Ctor) return;
@@ -76,7 +120,9 @@ function openStream<T>(o: GenericStream<T>): () => void {
     es.addEventListener("open", () => {
       if (closed || source !== es) return;
       wait = base;
+      nudged = false;
       o.onOpen?.();
+      for (const other of [...backingOff]) other();
     });
     es.addEventListener(o.eventName, (ev) => {
       if (closed || source !== es) return;
@@ -98,17 +144,14 @@ function openStream<T>(o: GenericStream<T>): () => void {
       if (closed || source !== es || es.readyState !== CLOSED) return;
       es.close();
       gaveUpListeners.forEach((fn) => fn());
-      timer = setTimeout(() => {
-        timer = undefined;
-        connect();
-      }, wait);
-      wait = Math.min(wait * 2, max);
+      backOff();
     });
   };
 
   connect();
   return () => {
     closed = true;
+    backingOff.delete(nudge);
     if (timer !== undefined) clearTimeout(timer);
     source?.close();
   };
