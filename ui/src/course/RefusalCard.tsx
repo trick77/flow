@@ -19,7 +19,8 @@ export function RefusalCard({
 }) {
   const { t } = useTranslation("course");
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  // What failed: the pass itself, or only the message telling the agent.
+  const [failed, setFailed] = useState<"override" | "message" | null>(null);
   if (!refused(course) || !course.head) return null;
   const head = short(course.head);
   const review = stepOf(course, "code_review");
@@ -46,10 +47,19 @@ export function RefusalCard({
     sendMessage(sessionId, { clientId: crypto.randomUUID(), text });
   const run = (f: () => Promise<unknown>) => {
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     f()
-      .catch(() => setFailed(true))
+      .catch(() => setFailed("message"))
       .finally(() => setBusy(false));
+  };
+  const pass = async () => {
+    try {
+      await overrideCourse(sessionId, course.head ?? "");
+    } catch {
+      setFailed("override");
+      return;
+    }
+    await say(t("overrideText", { head }));
   };
 
   return (
@@ -88,18 +98,17 @@ export function RefusalCard({
           type="button"
           className="cs-btn"
           disabled={busy}
-          onClick={() =>
-            run(async () => {
-              await overrideCourse(sessionId, course.head ?? "");
-              await say(t("overrideText", { head }));
-            })
-          }
+          onClick={() => run(pass)}
         >
           {t("override", { head })}
         </button>
       </div>
       <p className="cs-fine" role={failed ? "alert" : undefined}>
-        {failed ? t("overrideFailed") : t("overrideFine", { head })}
+        {failed === "override"
+          ? t("overrideFailed")
+          : failed === "message"
+            ? t("messageFailed")
+            : t("overrideFine", { head })}
       </p>
     </div>
   );

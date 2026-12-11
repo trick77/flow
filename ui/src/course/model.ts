@@ -66,7 +66,7 @@ export function summary(t: T, s: CourseStep): string {
     case "units:done":
       return t("sm.unitsDone", { count });
     case "code_review:done":
-      return s.count === undefined && commit !== ""
+      return s.cut
         ? t("sm.reviewDoneNoCount", { commit })
         : t("sm.reviewDone", { count, commit });
     case "code_review:missing":
