@@ -2,7 +2,7 @@
 // Owned by the notifications area.
 export const notifications = {
   title: "Notifications",
-  hint: "Push notifications from Flow on the devices you turn them on for.",
+  hint: "Push notifications on the devices you turn them on for.",
   // This device.
   device: "This device",
   deviceOn: "On for this device.",

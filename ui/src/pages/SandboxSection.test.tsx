@@ -147,7 +147,9 @@ describe("SandboxSection", () => {
     expect(within(row()).getByRole("status")).toHaveTextContent(
       en.sandboxStopped,
     );
+    expect(within(row()).getByText(en.sandboxStoppedNote)).toBeInTheDocument();
     rerender(<SandboxSection sandbox={{ state: "warm" }} />);
+    expect(within(row()).queryByText(en.sandboxStoppedNote)).toBeNull();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: en.sandboxStop }));
     });

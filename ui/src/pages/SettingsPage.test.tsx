@@ -780,6 +780,7 @@ describe("SettingsPage", () => {
     await renderPage();
     const claude = row(en.claudeToken);
     fireEvent.click(within(claude).getByRole("button", { name: en.add }));
+    expect(within(claude).getByText(en.secretHint)).toBeInTheDocument();
     const field = within(claude).getByLabelText(en.claudeToken);
     expect(field).toHaveAttribute("type", "password");
     expect(field).toHaveAttribute("autocomplete", "off");

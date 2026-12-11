@@ -1004,6 +1004,7 @@ function SecretRow({
               {t("cancel")}
             </button>
           </div>
+          <span className="hint">{t("secretHint")}</span>
         </form>
       )}
       {confirming && stored && (
