@@ -44,7 +44,7 @@ import {
 } from "./schedule";
 import { useFormatDuration, useNow } from "./time";
 import { shortId } from "../preview/previewLink";
-import { statusClass, statusKey } from "../sidebar/status";
+import { shownStatus, statusClass, statusKey } from "../sidebar/status";
 import { ListedSession, SessionLink } from "./SessionLink";
 import {
   type FlowTool,
@@ -254,8 +254,8 @@ function FlowSessions({
             {live && s !== undefined && (
               <>
                 {t("separator")}
-                <span className={`status ${statusClass(s.status)}`}>
-                  {ts(statusKey(s.status))}
+                <span className={`status ${statusClass(shownStatus(s))}`}>
+                  {ts(statusKey(shownStatus(s)))}
                 </span>
               </>
             )}

@@ -3,6 +3,7 @@ import type {
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
+import { shownStatus, type Shown } from "./status";
 
 export type SectionId = "needs" | "working" | "done" | "idle";
 
@@ -14,13 +15,13 @@ export const SECTION_ORDER: readonly SectionId[] = [
 ];
 
 // sectionOf follows docs/events.md: Needs you = approval, question, plan;
-// Working = working, queued; Unseen (id done) = done, failed while unseen;
-// Seen (id idle) = the rest (a done or failed session the owner has seen
-// among them).
+// Working = working, queued, or background tasks running (shownStatus);
+// Unseen (id done) = done, failed while unseen; Seen (id idle) = the rest (a
+// done or failed session the owner has seen among them).
 export function sectionOf(
-  s: Pick<SessionSummary, "status" | "unseen">,
+  s: Shown & Pick<SessionSummary, "unseen">,
 ): SectionId {
-  switch (s.status) {
+  switch (shownStatus(s)) {
     case "approval":
     case "question":
     case "plan":
@@ -51,10 +52,15 @@ export const isChild = (s: Pick<SessionSummary, "parentId">) =>
   s.parentId !== undefined && s.parentId !== "";
 
 // isBusy: it waits for the owner or works.
-export const isBusy = (s: Pick<SessionSummary, "status" | "unseen">) => {
+export const isBusy = (s: Shown & Pick<SessionSummary, "unseen">) => {
   const id = sectionOf(s);
   return id === "needs" || id === "working";
 };
+
+// turnOpen: its turn runs or waits for the owner; background tasks left by
+// an ended turn do not count (no turn to interrupt).
+export const turnOpen = (s: Pick<SessionSummary, "status" | "unseen">) =>
+  isBusy({ status: s.status, unseen: s.unseen });
 
 export const isSettled = (s: Pick<SessionSummary, "settled">) =>
   s.settled === true;
@@ -107,13 +113,13 @@ export function busyChild(
 // urgent. Open, a working child says so on its own line; one that waits for
 // the owner shows on the main row all the same: the main session asks.
 export function rowStatus(row: Row, open = false): SessionSummary["status"] {
-  const own = row.session.status;
+  const own = shownStatus(row.session);
   const busy = busyChild(row)?.child;
   if (busy === undefined) return own;
   const mine = sectionOf(row.session);
   if (mine === "needs") return own;
   if (sectionOf(busy) === "needs") return busy.status;
-  return open || mine === "working" ? own : busy.status;
+  return open || mine === "working" ? own : shownStatus(busy);
 }
 
 // rowShelved: the row stands on the Done shelf, its main session settled and

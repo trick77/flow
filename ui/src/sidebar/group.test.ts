@@ -309,6 +309,31 @@ describe("a row and its children", () => {
     expect(both(row("question", "plan"))).toEqual(["question", "question"]);
     expect(both(row("idle", "failed"))).toEqual(["idle", "idle"]);
   });
+
+  it("works while background tasks run, whatever its turn said; asking wins", () => {
+    const bg = (st: SessionStatus, unseen = false) => ({
+      status: st,
+      unseen,
+      backgroundTasks: 1,
+    });
+    expect(sectionOf(bg("done", true))).toBe("working");
+    expect(sectionOf(bg("failed", true))).toBe("done");
+    expect(sectionOf(bg("failed"))).toBe("idle");
+    expect(sectionOf(bg("idle"))).toBe("working");
+    expect(sectionOf(bg("approval"))).toBe("needs");
+    expect(sectionOf({ ...bg("done", true), backgroundTasks: 0 })).toBe("done");
+
+    const own = row("done");
+    own.session.backgroundTasks = 2;
+    expect(rowSection(own)).toBe("working");
+    expect(rowStatus(own)).toBe("working");
+
+    const kid = row("idle", "done");
+    kid.children[0].backgroundTasks = 1;
+    expect(rowSection(kid)).toBe("working");
+    expect(busyChild(kid)?.child.id).toBe("c0");
+    expect([rowStatus(kid), rowStatus(kid, true)]).toEqual(["working", "idle"]);
+  });
 });
 
 describe("shelved", () => {

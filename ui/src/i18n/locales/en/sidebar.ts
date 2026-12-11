@@ -112,10 +112,6 @@ export const sidebar = {
   unseen: "New activity",
   // A session that has prompts scheduled to run later (wake-ups, crons).
   scheduled: "Has scheduled prompts",
-  // A session whose background tasks still run (its status says nothing of
-  // them).
-  backgroundTasks_one: "{{n}} background task runs",
-  backgroundTasks_other: "{{n}} background tasks run",
   // A row's actions menu (its button on hover or focus; always on touch).
   pin: "Pin",
   unpin: "Unpin",

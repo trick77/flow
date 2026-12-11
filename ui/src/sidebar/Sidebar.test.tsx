@@ -181,8 +181,8 @@ describe("Sidebar", () => {
     );
   });
 
-  it("shows a ring on sessions whose background tasks run, status untouched", () => {
-    renderSidebar({
+  it("shows a session whose background tasks run as working, no ring", () => {
+    const { container } = renderSidebar({
       sessions: sessions.map((x) =>
         x.id === "seen"
           ? { ...x, backgroundTasks: 2 }
@@ -191,18 +191,15 @@ describe("Sidebar", () => {
             : x,
       ),
     });
-    const two = screen.getByRole("img", { name: "2 background tasks run" });
-    expect(two).toHaveAttribute("title", "2 background tasks run");
-    expect(two).toHaveTextContent("");
-    const row = two.closest("[data-session]") as HTMLElement;
-    expect(row).toHaveAttribute("data-session", "seen");
-    expect(row).not.toHaveTextContent(en.statusWorking);
-    expect(
-      screen.getByRole("img", { name: "1 background task runs" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getAllByRole("img", { name: /background task/ }),
-    ).toHaveLength(2);
+    const working = screen.getByRole("region", { name: en.sectionWorking });
+    for (const title of [/Tidy seen/, /Done unseen/]) {
+      const row = within(working).getByRole("button", { name: title });
+      expect(row.querySelector(".status.st-working")).toHaveTextContent(
+        en.statusWorking,
+      );
+    }
+    expect(container.querySelector(".s-bg")).toBeNull();
+    expect(container.querySelector(".srow svg.i.bg-spin")).toBeNull();
   });
 
   it("keeps a seen failed session's status word and colour; only the bold title goes", () => {
@@ -1385,7 +1382,6 @@ describe("Sidebar", () => {
         branch: "flow/set-branch",
         repos: ["a", "b"],
         scheduled: true,
-        backgroundTasks: 2,
       }),
     ];
     for (const grouping of ["status", "project"] as const) {
@@ -1398,7 +1394,6 @@ describe("Sidebar", () => {
       expect(
         within(line).getByRole("img", { name: en.scheduled }),
       ).toBeTruthy();
-      expect(line.querySelector(".s-bg")).not.toBeNull();
       expect(row.querySelector(".prov")).not.toBeNull();
       cleanup();
       window.localStorage.clear();

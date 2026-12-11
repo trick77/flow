@@ -8,7 +8,8 @@ import { isChild, sectionOf } from "../sidebar/group";
 export const ICON = "/icon.svg";
 const SIZE = 64;
 
-type Session = Pick<SessionSummary, "id" | "parentId" | "status" | "unseen">;
+type Session = Pick<SessionSummary, "id" | "parentId" | "status" | "unseen"> &
+  Partial<Pick<SessionSummary, "backgroundTasks">>;
 
 // attentionCount: main sessions waiting for the owner (Needs you), themselves
 // or through a child, and those that finished or failed unseen.
