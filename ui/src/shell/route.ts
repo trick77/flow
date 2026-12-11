@@ -5,11 +5,15 @@ export type View =
   | "new"
   | "projects"
   | "settings"
+  | "network"
   | "archived"
   | "schedules"
   | "logs"
   | "usage"
   | "system";
+
+// NETWORK_PATH is the network page's address, a page under Settings.
+const NETWORK_PATH = "/settings/network";
 
 // Route is what the address names: a session, or a page. The schedules page
 // with an id is that schedule's own page.
@@ -18,7 +22,7 @@ export type Route =
   | { view: "schedules"; id?: string }
   | { view: Exclude<View, "session" | "schedules"> };
 
-const pages: readonly Exclude<View, "session">[] = [
+const pages: readonly Exclude<View, "session" | "network">[] = [
   "new",
   "projects",
   "settings",
@@ -40,13 +44,15 @@ function decoded(segment: string): string | null {
 }
 
 // routeFromPath reads a canonical path ("/session/<id>", "/new",
-// "/projects", "/settings", "/archived", "/schedules", "/schedules/<id>",
-// "/logs", "/usage", "/system"), one trailing slash tolerated; anything else is null.
+// "/projects", "/settings", "/settings/network", "/archived", "/schedules",
+// "/schedules/<id>", "/logs", "/usage", "/system"), one trailing slash
+// tolerated; anything else is null.
 export function routeFromPath(pathname: string): Route | null {
   const path =
     pathname.length > 1 && pathname.endsWith("/")
       ? pathname.slice(0, -1)
       : pathname;
+  if (path === NETWORK_PATH) return { view: "network" };
   const session = /^\/session\/([^/]+)$/.exec(path);
   if (session) {
     const id = decoded(session[1]);
@@ -87,5 +93,6 @@ export function pathForRoute(route: Route): string {
   if (route.view === "schedules" && route.id !== undefined) {
     return `/schedules/${encodeURIComponent(route.id)}`;
   }
+  if (route.view === "network") return NETWORK_PATH;
   return `/${route.view}`;
 }

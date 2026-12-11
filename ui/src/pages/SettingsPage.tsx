@@ -41,6 +41,7 @@ import {
 import { GitHubRow } from "./GitHubRow";
 import { Harnesses } from "./Harnesses";
 import { Page } from "./Page";
+import { NetworkSection } from "../egress/NetworkSection";
 import { SandboxSection } from "./SandboxSection";
 import { SettingLine, SettingRow } from "./SettingRow";
 
@@ -71,12 +72,18 @@ export function SettingsPage({
   onBack,
   connectionsRev = 0,
   profileRev = 0,
+  egressWaiting = 0,
+  onOpenNetwork,
 }: {
   // sandbox: the one sandbox, as the app stream keeps it.
   sandbox?: Sandbox;
   onBack?: () => void;
   connectionsRev?: number;
   profileRev?: number;
+  // egressWaiting: the open network questions; a change reads the Network
+  // section again. onOpenNetwork opens the host lists.
+  egressWaiting?: number;
+  onOpenNetwork?: () => void;
 }) {
   const { t } = useTranslation("settings");
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
@@ -262,6 +269,16 @@ export function SettingsPage({
               <p className="sec-hint">{t("sandboxHint")}</p>
             </div>
             <SandboxSection sandbox={sandbox} />
+          </section>
+          <section className="set-sec" aria-labelledby="set-network">
+            <div>
+              <h2 id="set-network">{t("section", { ns: "egress" })}</h2>
+              <p className="sec-hint">{t("sectionHint", { ns: "egress" })}</p>
+            </div>
+            <NetworkSection
+              waiting={egressWaiting}
+              onManage={onOpenNetwork ?? (() => {})}
+            />
           </section>
           <section className="set-sec" aria-labelledby="set-harnesses">
             <div>

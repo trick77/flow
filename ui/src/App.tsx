@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { errorCode, sendMessage, type EventSourceCtor } from "./api";
 import type { Session, SessionStatus } from "./api/types.gen";
 import { NewSession, useKnownCatalog } from "./composer";
+import { AskBanner, joinFollowers, NetworkPage, useEgressAsks } from "./egress";
 import {
   uploadAll,
   type Draft,
@@ -71,6 +72,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const titleOf = useSessionTitle();
   // The schedules follow the stream useSessions holds.
   const sched = useSchedules();
+  // The open network questions follow the same stream.
+  const egressAsks = useEgressAsks();
+  const follower = useMemo(
+    () => joinFollowers(sched.follower, egressAsks.follower),
+    [sched.follower, egressAsks.follower],
+  );
   const {
     sessions,
     projects,
@@ -93,7 +100,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     logAlertId,
     reload,
     reads,
-  } = useSessions(EventSource, sched.follower);
+  } = useSessions(EventSource, follower);
   // First messages with images whose upload or send failed, by session:
   // the session's composer loads each into its box, whenever it shows.
   const [drafts, setDrafts] = useState<Readonly<Record<string, FailedDraft>>>(
@@ -770,7 +777,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onOpenUsage={() => navigate("usage")}
             onOpenSystem={() => navigate("system")}
             projectsOpen={view === "projects"}
-            settingsOpen={view === "settings"}
+            settingsOpen={view === "settings" || view === "network"}
             usageOpen={view === "usage"}
             systemOpen={view === "system"}
             logsOpen={view === "logs"}
@@ -792,6 +799,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onDismiss: actions.dismiss,
           }}
         />
+        <AskBanner asks={egressAsks.asks} onAnswered={egressAsks.drop} />
         {narrow && drawerOpen && (
           <div className="scrim" aria-hidden="true" onClick={closeDrawer} />
         )}
@@ -838,6 +846,18 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 onBack={back}
                 connectionsRev={connectionsRev}
                 profileRev={profileRev}
+                egressWaiting={egressAsks.asks.length}
+                onOpenNetwork={() => navigate("network")}
+              />
+            </ViewBoundary>
+          )}
+          {view === "network" && (
+            <ViewBoundary>
+              <NetworkPage
+                projects={projects}
+                rev={egressAsks.asks.length}
+                onSettings={() => navigate("settings")}
+                onBack={back}
               />
             </ViewBoundary>
           )}

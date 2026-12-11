@@ -14,6 +14,15 @@ import {
   type CourseOverride,
   type DeviceFlow,
   type Diff,
+  type EgressAnswer,
+  type EgressAnswerKind,
+  type EgressAsk,
+  type EgressLogEntry,
+  type EgressMode,
+  type EgressModeUpdate,
+  type EgressOverview,
+  type EgressRule,
+  type EgressRuleCreate,
   type EventPage,
   type ErrorCode,
   type GitHubConnection,
@@ -727,6 +736,50 @@ export function updateIdea(ideaId: string, update: IdeaUpdate): Promise<Idea> {
 
 export function deleteIdea(ideaId: string): Promise<void> {
   return request<void>("DELETE", `/api/ideas/${seg(ideaId)}`);
+}
+
+// getEgress is the sandbox's way out: the switch, the mode, the lock's state,
+// today's counts, the rule counts and the built-in list.
+export function getEgress(): Promise<EgressOverview> {
+  return request<EgressOverview>("GET", "/api/egress");
+}
+
+// setEgressMode sets what happens to a host no rule names.
+export function setEgressMode(mode: EgressMode): Promise<EgressOverview> {
+  const body: EgressModeUpdate = { mode };
+  return request<EgressOverview>("PUT", "/api/egress/mode", body);
+}
+
+export function listEgressRules(): Promise<EgressRule[]> {
+  return request<EgressRule[]>("GET", "/api/egress/rules");
+}
+
+// createEgressRule allows or blocks a host (or *.domain) for the whole
+// sandbox; a rule for the same pattern and port is replaced.
+export function createEgressRule(rule: EgressRuleCreate): Promise<EgressRule> {
+  return request<EgressRule>("POST", "/api/egress/rules", rule);
+}
+
+export function deleteEgressRule(ruleId: string): Promise<void> {
+  return request<void>("DELETE", `/api/egress/rules/${seg(ruleId)}`);
+}
+
+// listEgressLog is the hosts of the last 7 days, open questions first.
+export function listEgressLog(): Promise<EgressLogEntry[]> {
+  return request<EgressLogEntry[]>("GET", "/api/egress/log");
+}
+
+export function listEgressAsks(): Promise<EgressAsk[]> {
+  return request<EgressAsk[]>("GET", "/api/egress/asks");
+}
+
+// answerEgressAsk answers an open question: always, hour or block.
+export function answerEgressAsk(
+  askId: string,
+  answer: EgressAnswerKind,
+): Promise<void> {
+  const body: EgressAnswer = { answer };
+  return request<void>("POST", `/api/egress/asks/${seg(askId)}`, body);
 }
 
 // startGitHubDeviceFlow asks GitHub for a device code: the owner enters the
