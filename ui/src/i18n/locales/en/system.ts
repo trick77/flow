@@ -52,6 +52,8 @@ export const system = {
   noLimit: "no limit",
   limit: "Limit {{value}}",
   notRunning: "not running",
+  // A row's figure while the sandbox is not stopped but gave none.
+  unavailable: "unavailable",
   chartTitle: "{{name}}, last {{range}}",
   chartTime: "Time",
   chartMax: "max",
@@ -59,6 +61,9 @@ export const system = {
   noSamples: "No samples in this range",
   stoppedAt: "Sandbox is stopped. Showing history up to {{at}}.",
   stopped: "Sandbox is stopped.",
+  // No live figures although the sandbox is not stopped: starting, stopping,
+  // or its flowd did not answer in time.
+  unavailableNote: "Sandbox figures are unavailable right now.",
   hostMemory: "Host memory",
   sandboxLimit: "sandbox limit {{size}}",
 
@@ -82,6 +87,7 @@ export const system = {
   database: "Database",
   databaseWhere: "server",
   storageStopped: "Storage is shown while the sandbox runs.",
+  storageUnavailable: "Storage figures are unavailable right now.",
 
   operations: "Operations",
   sessionsRunning: "Sessions running",

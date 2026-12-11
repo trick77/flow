@@ -59,21 +59,28 @@ func TestGetUsageLimits(t *testing.T) {
 	r.limitRow(t, "c1", "claude", "opus", usd(0.7), ptime(now), "rejected", now.Add(-3*time.Hour))
 	// No reset reported: kept.
 	r.limitRow(t, "d1", "anthropic", "tokens", nil, nil, "allowed", now.Add(-30*time.Minute))
+	// A history point without a reset, the series' latest.
+	r.limitRow(t, "d2", "anthropic", "tokens", usd(0.4), nil, "allowed", now.Add(-20*time.Minute))
 
 	got := serveLimits(t, r.api, false)
 	same(t, "limits", got.Limits, []apitypes.UsageLimit{
-		{Provider: "anthropic", LimitType: "tokens", Status: "allowed", ReportedAt: now.Add(-30 * time.Minute)},
-		{Provider: "claude", LimitType: "five_hour", Status: "allowed", ReportedAt: now.Add(-2 * time.Hour),
+		{Provider: "anthropic", LimitType: "tokens", Status: "allowed", ChangedAt: now.Add(-20 * time.Minute),
+			Utilization: usd(0.4)},
+		{Provider: "claude", LimitType: "five_hour", Status: "allowed", ChangedAt: now.Add(-2 * time.Hour),
 			Utilization: usd(0.1), ResetsAt: future},
-		{Provider: "claude", LimitType: "seven_day", Status: "allowed_warning", ReportedAt: now.Add(-time.Hour),
+		{Provider: "claude", LimitType: "seven_day", Status: "allowed_warning", ChangedAt: now.Add(-time.Hour),
 			Utilization: usd(0.5), ResetsAt: ptime(now.Add(2 * day))},
 	})
+	// Each point carries its row's reset, the expired one's too: the chart ends a held value there.
 	same(t, "history", got.History, []apitypes.UsageLimitPoint{
-		{Provider: "claude", LimitType: "seven_day", At: now.Add(-7 * day), Utilization: 0.3},
-		{Provider: "claude", LimitType: "five_hour", At: now.Add(-4 * time.Hour), Utilization: 0.9},
-		{Provider: "claude", LimitType: "opus", At: now.Add(-3 * time.Hour), Utilization: 0.7},
-		{Provider: "claude", LimitType: "five_hour", At: now.Add(-2 * time.Hour), Utilization: 0.1},
-		{Provider: "claude", LimitType: "seven_day", At: now.Add(-time.Hour), Utilization: 0.5},
+		{Provider: "claude", LimitType: "seven_day", At: now.Add(-7 * day), Utilization: 0.3,
+			ResetsAt: ptime(now.Add(2 * day))},
+		{Provider: "claude", LimitType: "five_hour", At: now.Add(-4 * time.Hour), Utilization: 0.9, ResetsAt: future},
+		{Provider: "claude", LimitType: "opus", At: now.Add(-3 * time.Hour), Utilization: 0.7, ResetsAt: ptime(now)},
+		{Provider: "claude", LimitType: "five_hour", At: now.Add(-2 * time.Hour), Utilization: 0.1, ResetsAt: future},
+		{Provider: "claude", LimitType: "seven_day", At: now.Add(-time.Hour), Utilization: 0.5,
+			ResetsAt: ptime(now.Add(2 * day))},
+		{Provider: "anthropic", LimitType: "tokens", At: now.Add(-20 * time.Minute), Utilization: 0.4},
 	})
 	same(t, "with a token", serveLimits(t, r.api, true), got)
 }

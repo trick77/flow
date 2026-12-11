@@ -61,6 +61,17 @@ type API struct {
 	// The host's RAM does not change: asked until known, then remembered.
 	mu      sync.Mutex
 	hostMem int64
+
+	// liveCall is the live read under way, nil when none: Warm can outlast the caller's deadline (a bring-up holds
+	// the manager), so a stuck read is waited for by no request longer than liveTimeout and never started twice.
+	liveMu   sync.Mutex
+	liveCall *liveRead
+}
+
+// liveRead is one live read; out is set before done closes.
+type liveRead struct {
+	done chan struct{}
+	out  *apitypes.SystemLive
 }
 
 var _ httpapi.System = (*API)(nil)
@@ -95,10 +106,39 @@ func (a *API) hostMemory(ctx context.Context) int64 {
 	return n
 }
 
-// live is the warm sandbox's load, nil when it is not warm or its flowd cannot say.
+// live is the warm sandbox's load, nil when it is not warm, its flowd cannot say or the read under way does not
+// answer within liveTimeout. A read is shared by the requests that come while it runs; its result is not kept.
 func (a *API) live(ctx context.Context) *apitypes.SystemLive {
 	ctx, cancel := context.WithTimeout(ctx, liveTimeout)
 	defer cancel()
+	a.liveMu.Lock()
+	call := a.liveCall
+	if call == nil {
+		call = &liveRead{done: make(chan struct{})}
+		a.liveCall = call
+		// The read outlives this request when it is stuck; it gets its own bound, not the request's.
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), liveTimeout)
+		go func() {
+			defer rcancel()
+			call.out = a.readLive(rctx)
+			a.liveMu.Lock()
+			a.liveCall = nil
+			a.liveMu.Unlock()
+			close(call.done)
+		}()
+	}
+	a.liveMu.Unlock()
+	select {
+	case <-call.done:
+		return call.out
+	case <-ctx.Done():
+		a.log().Debug("system live: no answer in time", logging.Err(ctx.Err()))
+		return nil
+	}
+}
+
+// readLive asks the sandbox for its load.
+func (a *API) readLive(ctx context.Context) *apitypes.SystemLive {
 	api, err := a.Sandbox.Warm(ctx)
 	if err != nil {
 		if !errors.Is(err, sandboxes.ErrNotWarm) && !errors.Is(err, sandboxes.ErrMayRun) &&
@@ -163,9 +203,12 @@ func (a *API) GetSystemHistory(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Invalid("range"))
 		return
 	}
-	to := a.now().UTC()
-	from := to.Add(-rng)
 	step := max(DefaultEvery, rng/historyBuckets)
+	// The window ends with the bucket holding now, so every bucket start lies in [from, to-step].
+	sec := int64(step / time.Second)
+	now := a.now().Unix()
+	to := time.Unix(now-mod(now, sec)+sec, 0).UTC()
+	from := to.Add(-rng)
 	samples, err := a.Store.Window(r.Context(), from, to)
 	if err != nil {
 		httpapi.WriteError(w, err)

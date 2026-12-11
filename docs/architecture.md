@@ -1799,7 +1799,8 @@ first 200 characters, metered as task `schedule`; a helper that does not answer 
 **System stats.** flowd's `GET /v1/stats` reports CPU pressure (PSI `some`/`full` avg10) and memory (current, max;
 0 no limit) of the sandbox's root cgroup, and the usage of its three filesystems (root, home volume, work volume; one
 that cannot be read is left out). With `?sizes=1` it adds directory sizes: the home volume's build caches, the
-agent's Docker data, the session logs, each project's work directory. Walking them costs minutes of disk reads on a
+Docker daemon's data root (rootless `~/.local/share/docker` or rootful `/var/lib/docker`, by the user unit as
+everywhere else), the session logs, each project's work directory. Walking them costs minutes of disk reads on a
 full volume, so they are measured in the background, held 10 min and never waited for: the answer carries the last
 measurement and when it was taken, none on the first ask. Only `GET /api/system` asks for sizes; the sampler never
 does, so the walk costs I/O only while someone looks. An older flowd answers 404 (`ErrUnsupported`): no live figures,
@@ -1809,11 +1810,18 @@ The sampler (in the server) writes one `system_samples` row a minute, only again
 never starts one); stopped, not warm or unreachable writes nothing, so the history shows a gap. Rows older than 14
 days are pruned (hourly), unlike the usage ledger, which is never pruned. An earlier `metering_sandbox_samples` was
 dropped because nothing ever wrote it; this table has its writer. A failure logs once until it changes, so a broken
-sandbox does not log every minute.
+sandbox does not log every minute. A row is stamped with its tick truncated to the minute, not when the calls
+answered: at the 1h range a bucket is one minute, and a late stamp would leave an empty bucket, a gap the sandbox
+never had.
+`Warm` can outlast its caller's deadline: while a bring-up holds the manager's lock, `ensure` runs on detached from
+the caller (up to 15 min). So both live reads run beside their caller, and one still running is never started
+again: `GET /api/system` answers without the live part after 5 s and later requests share the read under way; the
+sampler skips the ticks while a sample runs, drops an answer that came after its 10 s, and stops without waiting.
 API, read-only and readable with an API token: `GET /api/system` (version, start, database size, host RAM, the live
-figures with sizes; no live part while the sandbox is not warm), `GET /api/system/history?range=1h|24h|7d|14d`
-(default 24h; buckets aligned to the epoch, at most 240 per range and never shorter than a minute, each with mean and
-max of CPU `some`, memory and processes; empty buckets left out) and `GET /api/system/operations?range=24h|7d|30d`
+figures with sizes; no live part while the sandbox is not warm or did not answer in time),
+`GET /api/system/history?range=1h|24h|7d|14d` (default 24h; buckets aligned to the epoch, at most 240 per range and
+never shorter than a minute, each with mean and max of CPU `some`, memory and processes; empty buckets left out; the
+window ends with the bucket holding now, so the newest point lies one step before `to`, never past the plot) and `GET /api/system/operations?range=24h|7d|30d`
 (sessions by status now; turns and their errors, counters and waits from the ledger in the rolling window). The
 operations list the counters `turn_error`, `turn_lost`, `provider_error`, `flow_restart` always, and the waits
 `owner_approval`, `owner_question`, `owner_plan`, `check_queue` always, any other reason only when it has rows. Not
@@ -1835,7 +1843,10 @@ top-level fields are the fallback. The limit belongs to the account, not the ses
 series per provider and limit type, ordered by event time; a report not newer than the series' newest row, or equal
 to the row before it, is dropped, in one statement so two sessions' followers cannot both write. `GET
 /api/usage/limits` answers the latest row per limit (a window whose reset time passed is left out) and 7 days of
-utilization history. OpenCode reports none.
+utilization history, each point with its window's reset. The latest row's time is `changedAt`: since an unchanged
+report writes no row, it is when the state last changed, not when it was last reported. The chart holds a value
+until the next point but ends it at its reset: from there it is 0 until the next report.
+OpenCode reports none.
 
 ## Owner operations on projects and the profile
 

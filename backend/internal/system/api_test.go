@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -201,6 +202,63 @@ func TestGetSystem_noLive(t *testing.T) {
 	}
 }
 
+// stuckSandbox is a Warm that ignores its context and answers api once gate closes.
+type stuckSandbox struct {
+	gate  chan struct{}
+	api   flowdproto.API
+	mu    sync.Mutex
+	calls int
+}
+
+func (f *stuckSandbox) Warm(context.Context) (flowdproto.API, error) {
+	f.mu.Lock()
+	f.calls++
+	f.mu.Unlock()
+	<-f.gate
+	return f.api, nil
+}
+
+func (f *stuckSandbox) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+// A Warm stuck past the caller's deadline (a bring-up holding the manager): the request answers without live after
+// liveTimeout, a request during the stuck read does not start another, and once it ends the next read has live.
+func TestGetSystem_stuckWarm(t *testing.T) {
+	r := newAPIRig(t)
+	synctest.Test(t, func(t *testing.T) {
+		sb := &stuckSandbox{gate: make(chan struct{}), api: r.flowd}
+		r.api.Sandbox = sb
+		noLive := func(what string) {
+			t.Helper()
+			start := time.Now()
+			w := serve(t, r.api.GetSystem, "/api/system", false)
+			if got := decode[apitypes.SystemStatus](t, w); got.Live != nil || got.Version != "1.2.3" {
+				t.Errorf("%s: status %s, want 200 without live", what, w.Body)
+			}
+			if d := time.Since(start); d != liveTimeout {
+				t.Errorf("%s: answered after %v, want %v", what, d, liveTimeout)
+			}
+		}
+		noLive("first")
+		noLive("during the stuck read")
+		if n := sb.count(); n != 1 {
+			t.Errorf("Warm called %d times during the stuck read, want 1", n)
+		}
+		close(sb.gate)
+		synctest.Wait()
+		got := decode[apitypes.SystemStatus](t, serve(t, r.api.GetSystem, "/api/system", false))
+		if got.Live == nil {
+			t.Error("live missing after the read ended")
+		}
+		if n := sb.count(); n != 2 {
+			t.Errorf("Warm called %d times, want 2", n)
+		}
+	})
+}
+
 // The host's memory is asked once and remembered; a failure leaves it out and is asked again.
 func TestGetSystem_hostMemory(t *testing.T) {
 	r := newAPIRig(t)
@@ -227,26 +285,32 @@ func TestGetSystem_hostMemory(t *testing.T) {
 	}
 }
 
-// Each range has its step and window; anything else is invalid; none is 24h.
+// Each range has its step and window; anything else is invalid; none is 24h. The window ends with the epoch-aligned
+// bucket holding now, also when now is not on a boundary.
 func TestGetSystemHistory_ranges(t *testing.T) {
 	r := newAPIRig(t)
+	now := apiNow.Add(17*time.Minute + 30*time.Second + 500*time.Millisecond)
+	r.api.Now = func() time.Time { return now }
 	invalidRange(t, serve(t, r.api.GetSystemHistory, "/api/system/history?range=2h", false))
 	for _, c := range []struct {
 		query string
 		rng   time.Duration
 		step  int
+		to    time.Time
 	}{
-		{"?range=1h", time.Hour, 60},
-		{"?range=24h", 24 * time.Hour, 360},
-		{"", 24 * time.Hour, 360},
-		{"?range=7d", 7 * 24 * time.Hour, 2520},
-		{"?range=14d", 14 * 24 * time.Hour, 5040},
+		{"?range=1h", time.Hour, 60, apiNow.Add(18 * time.Minute)},
+		{"?range=24h", 24 * time.Hour, 360, apiNow.Add(18 * time.Minute)},
+		{"", 24 * time.Hour, 360, apiNow.Add(18 * time.Minute)},
+		// 2026-12-01 12:00 UTC is 1796126400 s: whole 2520 s steps and 1440 s more; that bucket ends at 12:18.
+		{"?range=7d", 7 * 24 * time.Hour, 2520, apiNow.Add(18 * time.Minute)},
+		// Whole 5040 s steps and 1440 s more; that bucket ends at 13:00.
+		{"?range=14d", 14 * 24 * time.Hour, 5040, apiNow.Add(time.Hour)},
 	} {
 		got := decode[apitypes.SystemHistory](t, serve(t, r.api.GetSystemHistory, "/api/system/history"+c.query,
 			false))
-		if got.StepSeconds != c.step || !got.From.Equal(apiNow.Add(-c.rng)) || !got.To.Equal(apiNow) {
+		if got.StepSeconds != c.step || !got.From.Equal(c.to.Add(-c.rng)) || !got.To.Equal(c.to) {
 			t.Errorf("%q: step %d, [%v, %v); want %d, [%v, %v)", c.query, got.StepSeconds, got.From, got.To,
-				c.step, apiNow.Add(-c.rng), apiNow)
+				c.step, c.to.Add(-c.rng), c.to)
 		}
 		if got.Points == nil {
 			t.Errorf("%q: points null", c.query)
@@ -254,10 +318,11 @@ func TestGetSystemHistory_ranges(t *testing.T) {
 	}
 }
 
-// Samples in two buckets with a gap between make two points; samples outside the window are left out.
+// Samples in buckets with gaps between make one point each; samples outside the window are left out; the newest
+// bucket, the one holding now, is the window's last.
 func TestGetSystemHistory_buckets(t *testing.T) {
 	r := newAPIRig(t)
-	// 24h: 6-minute buckets; apiNow is on a bucket boundary.
+	// 24h: 6-minute buckets; apiNow is on a bucket boundary, the window is [apiNow+6m-24h, apiNow+6m).
 	for _, x := range []Sample{
 		{At: apiNow.Add(-24*time.Hour - time.Minute), CPUSomeAvg10: 99, MemCurrent: 99},
 		{At: apiNow.Add(-60 * time.Minute), CPUSomeAvg10: 1, MemCurrent: 100, MemMax: 1000, Processes: 3,
@@ -266,7 +331,8 @@ func TestGetSystemHistory_buckets(t *testing.T) {
 			ProcessLimit: 60},
 		{At: apiNow.Add(-30 * time.Minute), CPUSomeAvg10: 2, MemCurrent: 50, MemMax: 3000, Processes: 9,
 			ProcessLimit: 70},
-		{At: apiNow, CPUSomeAvg10: 99, MemCurrent: 99},
+		{At: apiNow, CPUSomeAvg10: 3, MemCurrent: 7},
+		{At: apiNow.Add(6 * time.Minute), CPUSomeAvg10: 99, MemCurrent: 99},
 	} {
 		insert(t, r.api.Store, x)
 	}
@@ -276,7 +342,14 @@ func TestGetSystemHistory_buckets(t *testing.T) {
 			ProcessesAvg: 4, ProcessesMax: 4, ProcessLimit: 60},
 		{At: apiNow.Add(-30 * time.Minute), CPUAvg: 2, CPUMax: 2, MemAvg: 50, MemMax: 50, MemLimit: 3000,
 			ProcessesAvg: 9, ProcessesMax: 9, ProcessLimit: 70},
+		{At: apiNow, CPUAvg: 3, CPUMax: 3, MemAvg: 7, MemMax: 7},
 	})
+	step := time.Duration(got.StepSeconds) * time.Second
+	for _, p := range got.Points {
+		if p.At.Before(got.From) || p.At.After(got.To.Add(-step)) {
+			t.Errorf("point at %v outside [%v, %v]", p.At, got.From, got.To.Add(-step))
+		}
+	}
 }
 
 func (r *apiRig) exec(t *testing.T, q string, args ...any) {

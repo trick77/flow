@@ -50,7 +50,9 @@ type Sampler struct {
 	sampleFail, pruneFail string
 }
 
-// Run prunes and samples at once, then samples every interval and prunes once an hour, until ctx ends.
+// Run prunes and samples at once, then samples every interval and prunes once an hour, until ctx ends. A sample runs
+// beside the loop: Warm can outlast its deadline (a bring-up holds the manager), so a tick that finds the last one
+// still running skips, and Run returns on ctx without waiting for it.
 func (s *Sampler) Run(ctx context.Context) {
 	every := s.Every
 	if every <= 0 {
@@ -58,29 +60,50 @@ func (s *Sampler) Run(ctx context.Context) {
 	}
 	s.prune(ctx)
 	pruned := time.Now()
-	s.sample(ctx)
+	var running chan struct{} // closes when the sample under way ends; nil: none
+	launch := func(at time.Time) {
+		if running != nil {
+			select {
+			case <-running:
+			default:
+				return
+			}
+		}
+		done := make(chan struct{})
+		running = done
+		go func() {
+			defer close(done)
+			s.sample(ctx, at.Truncate(every).UTC())
+		}()
+	}
+	launch(time.Now())
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case at := <-t.C:
 			if time.Since(pruned) >= pruneEvery {
 				s.prune(ctx)
 				pruned = time.Now()
 			}
-			s.sample(ctx)
+			launch(at)
 		}
 	}
 }
 
-// sample writes one Sample, or nothing when the sandbox is not warm or its flowd cannot report.
-func (s *Sampler) sample(ctx context.Context) {
+// sample writes one Sample stamped at, or nothing when the sandbox is not warm or its flowd cannot report. The stamp
+// is the tick's, not the answer's: one row per interval, whatever the calls cost.
+func (s *Sampler) sample(ctx context.Context, at time.Time) {
 	// fail sees ctx, not sctx: a sample that ran out of time is a failure, a stopping Run is not.
 	sctx, cancel := context.WithTimeout(ctx, sampleTimeout)
 	defer cancel()
 	api, err := s.Sandbox.Warm(sctx)
+	if err == nil && sctx.Err() != nil {
+		// Warm answered after the deadline it ignored: the figures would be late.
+		err = sctx.Err()
+	}
 	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrMayRun) || errors.Is(err, sandboxes.ErrNotFound) {
 		return
 	}
@@ -102,7 +125,7 @@ func (s *Sampler) sample(ctx context.Context) {
 	if is, err := s.States.State(sctx, s.instance()); err == nil {
 		x.Processes, x.ProcessLimit = is.Processes, is.ProcessLimit
 	}
-	x.At = time.Now().UTC()
+	x.At = at
 	if err := s.Store.Insert(sctx, x); err != nil {
 		s.fail(ctx, &s.sampleFail, "system sample failed", fmt.Errorf("insert: %w", err))
 		return
