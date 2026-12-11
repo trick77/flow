@@ -504,23 +504,34 @@ func TestListPreviews_routineAccessLevel(t *testing.T) {
 		name     string
 		api      flowdproto.API
 		warmErr  error
+		gone     bool
 		level    string
 		wantCode int
 	}{
-		{"not warm", nil, sandboxes.ErrNotWarm, "INFO", http.StatusServiceUnavailable},
-		{"being brought up", nil, fmt.Errorf("%w (being brought up)", sandboxes.ErrMayRun), "INFO", http.StatusServiceUnavailable},
-		{"no sandbox", nil, sandboxes.ErrNotFound, "INFO", http.StatusServiceUnavailable},
-		{"warm fails", nil, errors.New("incus: refused"), "ERROR", http.StatusServiceUnavailable},
-		{"flowd gone", scanFails{r.fake, fmt.Errorf("%w: dial tcp: refused", flowdproto.ErrUnavailable)}, nil, "INFO",
+		{"not warm", nil, sandboxes.ErrNotWarm, false, "INFO", http.StatusServiceUnavailable},
+		{"being brought up", nil, fmt.Errorf("%w (being brought up)", sandboxes.ErrMayRun), false, "INFO",
+			http.StatusServiceUnavailable},
+		{"client left", nil, context.Canceled, true, "INFO", http.StatusServiceUnavailable},
+		{"no sandbox", nil, sandboxes.ErrNotFound, false, "ERROR", http.StatusServiceUnavailable},
+		{"warm fails", nil, errors.New("incus: refused"), false, "ERROR", http.StatusServiceUnavailable},
+		{"flowd gone", scanFails{r.fake, fmt.Errorf("%w: dial tcp: refused", flowdproto.ErrUnavailable)}, nil, false,
+			"INFO", http.StatusServiceUnavailable},
+		{"flowd garbled answer", scanFails{r.fake, errors.New("decode ports: unexpected EOF")}, nil, false, "ERROR",
 			http.StatusServiceUnavailable},
 		{"flowd error answer", scanFails{r.fake, &flowdclient.Error{Status: 500,
-			Body: flowdproto.ErrorBody{Code: "internal"}}}, nil, "ERROR", http.StatusBadGateway},
+			Body: flowdproto.ErrorBody{Code: "internal"}}}, nil, false, "ERROR", http.StatusBadGateway},
 	} {
 		r.s.dropWarm(r.sb.api)
 		r.sb.api, r.sb.err = tc.api, tc.warmErr
 		buf.Reset()
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("GET", "/previews", nil))
+		req := httptest.NewRequest("GET", "/previews", nil)
+		if tc.gone {
+			ctx, cancel := context.WithCancel(req.Context())
+			cancel()
+			req = req.WithContext(ctx)
+		}
+		h.ServeHTTP(w, req)
 		if w.Code != tc.wantCode || !strings.Contains(buf.String(), "level="+tc.level+" msg=http_request") {
 			t.Errorf("%s: %d, logged %q, want %s", tc.name, w.Code, buf.String(), tc.level)
 		}
