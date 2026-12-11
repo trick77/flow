@@ -385,6 +385,10 @@ func (f *Fold) Steps(git []Git) []event.CourseStep {
 		switch id {
 		case event.CourseStepIdGate:
 			cs = gateStep(cs, git)
+		case event.CourseStepIdMerge:
+			if s.state == event.CourseStateRefused && f.overrides[head] {
+				cs.State = event.CourseStateOverridden // the owner's pass, the agent's next try still to come
+			}
 		case event.CourseStepIdCodeReview:
 			if s.state != event.CourseStateDone && s.state != event.CourseStateRunning && f.work(git) {
 				merge := f.steps[event.CourseStepIdMerge]
