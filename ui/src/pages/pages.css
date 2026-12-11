@@ -1008,6 +1008,7 @@ button.set-row-head:focus-visible {
 }
 /* A value that holds a control (a switch) wraps instead of cutting off. */
 .set-row-value:has(.check) {
+  overflow: visible;
   white-space: normal;
 }
 .set-row-value .check {

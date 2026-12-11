@@ -160,7 +160,23 @@ async function renderPage() {
 }
 
 const row = (name: string) => screen.getByRole("group", { name });
-const form = (name: string) => within(screen.getByRole("form", { name }));
+// toggle is a setting row's header: its label and value, open or not.
+const toggle = (name: string) =>
+  within(row(name)).getByRole("button", { name: new RegExp(`^${name}`) });
+// openRow opens a setting's row for editing: queries within it.
+const openRow = (name: string) => {
+  if (toggle(name).getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(toggle(name));
+  }
+  return within(row(name));
+};
+// saveRow presses Save in a setting's open row.
+const saveRow = (name: string) =>
+  act(async () => {
+    fireEvent.click(within(row(name)).getByRole("button", { name: en.save }));
+  });
+const isOpen = (name: string) =>
+  toggle(name).getAttribute("aria-expanded") === "true";
 
 // newestAlert is the failure told last.
 const newestAlert = () => {
@@ -218,8 +234,9 @@ describe("SettingsPage", () => {
   it("shows the profile and which secrets are stored, never a value", async () => {
     serve({ ...profile, gitName: "Jan", gitEmail: "jan@example.com" }, [token]);
     await renderPage();
-    expect(screen.getByLabelText(en.gitName)).toHaveValue("Jan");
-    expect(screen.getByLabelText(en.gitEmail)).toHaveValue("jan@example.com");
+    expect(toggle(en.gitName)).toHaveTextContent("Jan");
+    expect(toggle(en.gitEmail)).toHaveTextContent("jan@example.com");
+    expect(isOpen(en.gitName)).toBe(false);
     const claude = row(en.claudeToken);
     expect(within(claude).getByText(en.stored)).toBeInTheDocument();
     expect(
@@ -234,8 +251,9 @@ describe("SettingsPage", () => {
       within(key).getByRole("button", { name: en.add }),
     ).toBeInTheDocument();
     expect(screen.queryByText(en.identityHalf)).toBeNull();
+    expect(openRow(en.gitName).getByLabelText(en.gitName)).toHaveValue("Jan");
     expect(
-      form(en.profile).getByRole("button", { name: en.save }),
+      within(row(en.gitName)).getByRole("button", { name: en.save }),
     ).toBeDisabled();
   });
 
@@ -255,7 +273,7 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("saves the git identity and puts a refusal at its field", async () => {
+  it("saves each half of the git identity on its own and puts a refusal at its field", async () => {
     const calls = serve(
       profile,
       [],
@@ -263,6 +281,7 @@ describe("SettingsPage", () => {
         json(400, { code: "invalid_request", field: "gitEmail" }),
         json(400, { code: "invalid_request", field: "gitName" }),
         json(500, { code: "internal" }),
+        json(200, { ...profile, gitEmail: "jan@example.com" }),
         json(200, {
           ...profile,
           gitName: "Jan Muster",
@@ -271,51 +290,95 @@ describe("SettingsPage", () => {
         json(200, { ...profile, gitName: "Jan Muster" }),
       ],
     );
+    const lastPatch = () => calls.filter((c) => c.method === "PATCH").pop();
     await renderPage();
-    fireEvent.change(screen.getByLabelText(en.gitName), {
-      target: { value: "Jan Muster" },
-    });
-    fireEvent.change(screen.getByLabelText(en.gitEmail), {
-      target: { value: "nope" },
-    });
-    const save = () =>
-      act(async () => {
-        fireEvent.click(
-          form(en.profile).getByRole("button", { name: en.save }),
-        );
-      });
-    await save();
-    expect(calls[calls.length - 1]).toEqual({
+    // Both rows open at once, each with its own draft.
+    const name = openRow(en.gitName).getByLabelText(en.gitName);
+    const email = openRow(en.gitEmail).getByLabelText(en.gitEmail);
+    fireEvent.change(name, { target: { value: "Jan Muster" } });
+    fireEvent.change(email, { target: { value: "nope" } });
+    await saveRow(en.gitEmail);
+    expect(lastPatch()).toEqual({
       method: "PATCH",
       url: "/api/profile",
-      body: { gitName: "Jan Muster", gitEmail: "nope" },
+      body: { gitEmail: "nope" },
     });
-    expect(screen.getByRole("alert")).toHaveTextContent(en.invalidGitEmail);
-    expect(screen.getByLabelText(en.gitEmail)).toHaveAttribute(
-      "aria-invalid",
-      "true",
+    expect(within(row(en.gitEmail)).getByRole("alert")).toHaveTextContent(
+      en.invalidGitEmail,
     );
-    await save();
-    expect(screen.getByRole("alert")).toHaveTextContent(en.invalidGitName);
-    await save();
-    expect(screen.getByRole("alert")).toHaveTextContent(errors.internal);
-    fireEvent.change(screen.getByLabelText(en.gitEmail), {
-      target: { value: "jan@example.com" },
-    });
+    expect(email).toHaveAttribute("aria-invalid", "true");
+    expect(within(row(en.gitName)).queryByRole("alert")).toBeNull();
+    await saveRow(en.gitName);
+    expect(lastPatch()?.body).toEqual({ gitName: "Jan Muster" });
+    expect(within(row(en.gitName)).getByRole("alert")).toHaveTextContent(
+      en.invalidGitName,
+    );
+    await saveRow(en.gitName);
+    expect(newestAlert()).toHaveTextContent(errors.internal);
+    expect(isOpen(en.gitName)).toBe(true);
+    fireEvent.change(email, { target: { value: "jan@example.com" } });
     // An edit takes the save's failure down.
-    expect(screen.queryByRole("alert")).toBeNull();
-    await save();
+    expect(within(row(en.gitEmail)).queryByRole("alert")).toBeNull();
+    await saveRow(en.gitEmail);
+    expect(lastPatch()?.body).toEqual({ gitEmail: "jan@example.com" });
     expect(screen.getByText(en.saved)).toBeInTheDocument();
-    expect(form(en.profile).queryByRole("alert")).toBeNull();
-    expect(
-      form(en.profile).getByRole("button", { name: en.save }),
-    ).toBeDisabled();
-    // Half an identity: sessions get none, and the page says so.
-    fireEvent.change(screen.getByLabelText(en.gitEmail), {
+    expect(isOpen(en.gitEmail)).toBe(false);
+    expect(toggle(en.gitEmail)).toHaveTextContent("jan@example.com");
+    // Half an identity: sessions get none, and the empty half says so; the
+    // name's draft is still open.
+    expect(toggle(en.gitName)).toHaveTextContent(en.identityHalf);
+    expect(name).toHaveValue("Jan Muster");
+    await saveRow(en.gitName);
+    expect(lastPatch()?.body).toEqual({ gitName: "Jan Muster" });
+    expect(toggle(en.gitName)).toHaveTextContent("Jan Muster");
+    expect(screen.queryByText(en.identityHalf)).toBeNull();
+    fireEvent.change(openRow(en.gitEmail).getByLabelText(en.gitEmail), {
       target: { value: "" },
     });
-    await save();
-    expect(screen.getByText(en.identityHalf)).toBeInTheDocument();
+    await saveRow(en.gitEmail);
+    expect(lastPatch()?.body).toEqual({ gitEmail: "" });
+    expect(toggle(en.gitEmail)).toHaveTextContent(en.identityHalf);
+  });
+
+  it("holds Claude's attribution while its save runs, another row's answer aside", async () => {
+    let release: (r: Response) => void = () => {};
+    const held = new Promise<Response>((r) => {
+      release = r;
+    });
+    const calls = serve(
+      profile,
+      [],
+      [
+        held as unknown as Response,
+        // Another row's answer, read before the switch's save landed.
+        json(200, { ...profile, agentLanguage: "en" }),
+      ],
+    );
+    await renderPage();
+    const box = within(row(en.attributionLabel)).getByRole("checkbox", {
+      name: new RegExp(en.attribution),
+    });
+    await act(async () => {
+      fireEvent.click(box);
+    });
+    expect(box).toBeChecked();
+    expect(box).toBeDisabled();
+    // A second click while it runs sends nothing.
+    fireEvent.click(box);
+    fireEvent.change(
+      openRow(en.agentLanguage).getByLabelText(en.agentLanguage),
+      { target: { value: "en" } },
+    );
+    await saveRow(en.agentLanguage);
+    expect(box).toBeChecked();
+    await act(async () => {
+      release(json(200, { ...profile, claudeAttribution: true }));
+    });
+    expect(box).toBeChecked();
+    expect(box).toBeEnabled();
+    expect(
+      calls.filter((c) => c.method === "PATCH").map((c) => c.body),
+    ).toEqual([{ claudeAttribution: true }, { agentLanguage: "en" }]);
   });
 
   it("keeps Claude's attribution off until it is turned on, and saves only the switch", async () => {
@@ -325,28 +388,19 @@ describe("SettingsPage", () => {
       [json(200, { ...profile, claudeAttribution: true })],
     );
     await renderPage();
-    const agent = form(en.agent);
-    const box = agent.getByRole("checkbox", {
+    const box = within(row(en.attributionLabel)).getByRole("checkbox", {
       name: new RegExp(en.attribution),
     });
     expect(box).not.toBeChecked();
-    expect(agent.getByRole("button", { name: en.save })).toBeDisabled();
-    fireEvent.click(box);
     await act(async () => {
-      fireEvent.click(agent.getByRole("button", { name: en.save }));
+      fireEvent.click(box);
     });
     expect(calls[calls.length - 1]).toEqual({
       method: "PATCH",
       url: "/api/profile",
-      body: {
-        agentLanguage: "auto",
-        agentInstructions: "",
-        claudeAttribution: true,
-      },
+      body: { claudeAttribution: true },
     });
     expect(box).toBeChecked();
-    expect(screen.getByText(en.saved)).toBeInTheDocument();
-    expect(agent.getByRole("button", { name: en.save })).toBeDisabled();
   });
 
   it("offers the agent languages by their own names, no preference first, and saves the choice", async () => {
@@ -356,8 +410,8 @@ describe("SettingsPage", () => {
       [json(200, { ...profile, agentLanguage: "de-CH" })],
     );
     await renderPage();
-    const agent = form(en.agent);
-    const select = agent.getByLabelText(en.agentLanguage);
+    expect(toggle(en.agentLanguage)).toHaveTextContent(en.langAuto);
+    const select = openRow(en.agentLanguage).getByLabelText(en.agentLanguage);
     expect(select).toHaveValue("auto");
     expect(
       within(select)
@@ -365,15 +419,10 @@ describe("SettingsPage", () => {
         .map((o) => o.textContent),
     ).toEqual([en.langAuto, "English", "Deutsch", "Deutsch (Schweiz)"]);
     fireEvent.change(select, { target: { value: "de-CH" } });
-    await act(async () => {
-      fireEvent.click(agent.getByRole("button", { name: en.save }));
-    });
-    expect(calls[calls.length - 1].body).toEqual({
-      agentLanguage: "de-CH",
-      agentInstructions: "",
-      claudeAttribution: false,
-    });
-    expect(select).toHaveValue("de-CH");
+    await saveRow(en.agentLanguage);
+    expect(calls[calls.length - 1].body).toEqual({ agentLanguage: "de-CH" });
+    expect(isOpen(en.agentLanguage)).toBe(false);
+    expect(toggle(en.agentLanguage)).toHaveTextContent("Deutsch (Schweiz)");
     expect(screen.getByText(en.saved)).toBeInTheDocument();
   });
 
@@ -385,19 +434,27 @@ describe("SettingsPage", () => {
       [json(200, { ...profile, defaultModel: "sonnet", agentLanguage: "en" })],
     );
     await renderPage();
-    const agent = form(en.agent);
-    fireEvent.change(agent.getByLabelText(en.agentLanguage), {
-      target: { value: "en" },
-    });
-    await act(async () => {
-      fireEvent.click(agent.getByRole("button", { name: en.save }));
-    });
-    expect(calls[calls.length - 1].body).not.toHaveProperty("defaultModel");
-    expect(agent.getByLabelText(en.defaultModel)).toHaveValue("sonnet");
+    expect(toggle(en.defaultModel)).toHaveTextContent("Opus");
+    fireEvent.change(
+      openRow(en.agentLanguage).getByLabelText(en.agentLanguage),
+      { target: { value: "en" } },
+    );
+    await saveRow(en.agentLanguage);
+    expect(calls[calls.length - 1].body).toEqual({ agentLanguage: "en" });
+    // A closed row shows what the server answered.
+    expect(toggle(en.defaultModel)).toHaveTextContent("Sonnet");
     expect(screen.getByText(en.saved)).toBeInTheDocument();
   });
 
-  it("saves the default model, first field of the agent form", async () => {
+  it("names the default model as its option does", async () => {
+    serve({ ...profile, defaultModel: "deepseek-chat" }, []);
+    await renderPage();
+    expect(toggle(en.defaultModel)).toHaveTextContent(
+      "DeepSeek Chat (not available)",
+    );
+  });
+
+  it("saves the default model, first row of the agent", async () => {
     const calls = serve(
       profile,
       [],
@@ -407,49 +464,49 @@ describe("SettingsPage", () => {
       ],
     );
     await renderPage();
-    const agent = form(en.agent);
-    const select = agent.getByLabelText(en.defaultModel);
-    expect(agent.getAllByRole("combobox")[0]).toBe(select);
+    const agentRows = screen
+      .getByRole("region", { name: en.agent })
+      .querySelectorAll(".set-row");
+    expect(agentRows[0]).toBe(row(en.defaultModel));
+    expect(toggle(en.defaultModel)).toHaveTextContent(en.defaultModelNone);
+    const r = openRow(en.defaultModel);
+    const select = r.getByLabelText(en.defaultModel);
     expect(select).toHaveValue("");
+    expect(r.getByText(en.defaultModelHint)).toBeInTheDocument();
     expect(calls).toContainEqual({
       method: "GET",
       url: "/api/agents",
       body: undefined,
     });
-    const save = () =>
-      act(async () => {
-        fireEvent.click(agent.getByRole("button", { name: en.save }));
-      });
     fireEvent.change(select, { target: { value: "sonnet" } });
-    await save();
+    await saveRow(en.defaultModel);
     expect(calls[calls.length - 1]).toEqual({
       method: "PATCH",
       url: "/api/profile",
-      body: {
-        defaultModel: "sonnet",
-        agentLanguage: "auto",
-        agentInstructions: "",
-        claudeAttribution: false,
-      },
+      body: { defaultModel: "sonnet" },
     });
-    expect(select).toHaveValue("sonnet");
+    expect(isOpen(en.defaultModel)).toBe(false);
+    expect(toggle(en.defaultModel)).toHaveTextContent("Sonnet");
     expect(screen.getByText(en.saved)).toBeInTheDocument();
-    expect(agent.getByRole("button", { name: en.save })).toBeDisabled();
     // An orchestrated default shows what it is made of.
-    expect(agent.queryByLabelText(en.compositionLabel)).toBeNull();
-    fireEvent.change(select, { target: { value: "orchestrated" } });
-    const dl = agent.getByLabelText(en.compositionLabel);
+    const again = openRow(en.defaultModel);
+    expect(again.queryByLabelText(en.compositionLabel)).toBeNull();
+    fireEvent.change(again.getByLabelText(en.defaultModel), {
+      target: { value: "orchestrated" },
+    });
+    const dl = again.getByLabelText(en.compositionLabel);
     expect(
       within(dl)
         .getAllByRole("term")
         .map((x) => x.textContent),
     ).toEqual([en.roleOrchestrator, "explore", "implementation"]);
     // No preference clears it.
-    fireEvent.change(select, { target: { value: "" } });
-    await save();
-    expect(calls[calls.length - 1].body).toMatchObject({ defaultModel: "" });
-    expect(select).toHaveValue("");
-    expect(screen.getByText(en.saved)).toBeInTheDocument();
+    fireEvent.change(again.getByLabelText(en.defaultModel), {
+      target: { value: "" },
+    });
+    await saveRow(en.defaultModel);
+    expect(calls[calls.length - 1].body).toEqual({ defaultModel: "" });
+    expect(toggle(en.defaultModel)).toHaveTextContent(en.defaultModelNone);
   });
 
   it("says in a notice why a save of the language or the attribution was refused", async () => {
@@ -462,23 +519,22 @@ describe("SettingsPage", () => {
       ],
     );
     await renderPage();
-    const agent = form(en.agent);
-    const select = agent.getByLabelText(en.agentLanguage);
-    const box = agent.getByRole("checkbox", {
+    const select = openRow(en.agentLanguage).getByLabelText(en.agentLanguage);
+    fireEvent.change(select, { target: { value: "de" } });
+    await saveRow(en.agentLanguage);
+    expect(screen.getByRole("alert")).toHaveTextContent(errors.invalid_request);
+    expect(within(row(en.agentLanguage)).queryByRole("alert")).toBeNull();
+    // A refused save keeps the row open with the draft.
+    expect(select).toHaveValue("de");
+    const box = within(row(en.attributionLabel)).getByRole("checkbox", {
       name: new RegExp(en.attribution),
     });
-    const save = () =>
-      act(async () => {
-        fireEvent.click(agent.getByRole("button", { name: en.save }));
-      });
-    fireEvent.change(select, { target: { value: "de" } });
-    await save();
-    expect(screen.getByRole("alert")).toHaveTextContent(errors.invalid_request);
-    expect(agent.queryByRole("alert")).toBeNull();
-    fireEvent.click(box);
-    await save();
+    await act(async () => {
+      fireEvent.click(box);
+    });
     expect(newestAlert()).toHaveTextContent(errors.internal);
-    expect(agent.queryByRole("alert")).toBeNull();
+    // A refused switch goes back.
+    expect(box).not.toBeChecked();
   });
 
   it("takes a refused save's notice down when the next save goes through", async () => {
@@ -491,21 +547,108 @@ describe("SettingsPage", () => {
       ],
     );
     await renderPage();
-    const agent = form(en.agent);
-    const save = () =>
-      act(async () => {
-        fireEvent.click(agent.getByRole("button", { name: en.save }));
-      });
-    fireEvent.change(agent.getByLabelText(en.agentLanguage), {
-      target: { value: "de" },
-    });
-    await save();
+    fireEvent.change(
+      openRow(en.agentLanguage).getByLabelText(en.agentLanguage),
+      { target: { value: "de" } },
+    );
+    await saveRow(en.agentLanguage);
     expect(screen.getByRole("alert")).toHaveTextContent(errors.internal);
-    await save();
+    await saveRow(en.agentLanguage);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(
       screen.getByText(en.saved, { selector: ".sb-toast .tt" }),
     ).toBeInTheDocument();
+  });
+
+  it("drops a draft on Cancel and takes its refusal's notice down", async () => {
+    const calls = serve(profile, [], [json(500, { code: "internal" })]);
+    await renderPage();
+    const select = openRow(en.agentLanguage).getByLabelText(en.agentLanguage);
+    fireEvent.change(select, { target: { value: "de" } });
+    await saveRow(en.agentLanguage);
+    expect(screen.getByRole("alert")).toHaveTextContent(errors.internal);
+    fireEvent.click(
+      within(row(en.agentLanguage)).getByRole("button", { name: en.cancel }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(isOpen(en.agentLanguage)).toBe(false);
+    expect(
+      openRow(en.agentLanguage).getByLabelText(en.agentLanguage),
+    ).toHaveValue("auto");
+    expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(1);
+  });
+
+  it("saves two open rows one after the other, neither overwriting the other", async () => {
+    const calls = serve(
+      profile,
+      [],
+      [
+        json(200, { ...profile, agentInstructions: "Be brief." }),
+        json(200, {
+          ...profile,
+          agentInstructions: "Be brief.",
+          agentLanguage: "en",
+        }),
+      ],
+    );
+    await renderPage();
+    const select = openRow(en.agentLanguage).getByLabelText(en.agentLanguage);
+    const area = openRow(en.instructions).getByLabelText(en.instructions);
+    fireEvent.change(select, { target: { value: "en" } });
+    fireEvent.change(area, { target: { value: "Be brief." } });
+    await saveRow(en.instructions);
+    expect(calls[calls.length - 1].body).toEqual({
+      agentInstructions: "Be brief.",
+    });
+    // The other row's draft is still there, its row open.
+    expect(isOpen(en.agentLanguage)).toBe(true);
+    expect(select).toHaveValue("en");
+    await saveRow(en.agentLanguage);
+    expect(calls[calls.length - 1].body).toEqual({ agentLanguage: "en" });
+    expect(toggle(en.instructions)).toHaveTextContent("Be brief.");
+    expect(toggle(en.agentLanguage)).toHaveTextContent("English");
+  });
+
+  it("keeps open rows and their drafts through a connections and a profile read", async () => {
+    const keys: ApiKey[] = [];
+    const calls = serve(profile, keys);
+    const { rerender } = await act(async () =>
+      render(<SettingsPage connectionsRev={0} profileRev={0} />),
+    );
+    fireEvent.change(openRow(en.gitName).getByLabelText(en.gitName), {
+      target: { value: "Draft name" },
+    });
+    fireEvent.change(openRow(en.instructions).getByLabelText(en.instructions), {
+      target: { value: "Draft text" },
+    });
+    // The connections read lands: the token shows as stored.
+    keys.push(token);
+    await act(async () => {
+      rerender(<SettingsPage connectionsRev={1} profileRev={0} />);
+    });
+    expect(
+      within(row(en.claudeToken)).getByText(en.stored),
+    ).toBeInTheDocument();
+    expect(isOpen(en.gitName)).toBe(true);
+    expect(within(row(en.gitName)).getByLabelText(en.gitName)).toHaveValue(
+      "Draft name",
+    );
+    // The profile read lands too.
+    const profileReads = () =>
+      calls.filter((c) => c.method === "GET" && c.url === "/api/profile")
+        .length;
+    expect(profileReads()).toBe(1);
+    await act(async () => {
+      rerender(<SettingsPage connectionsRev={1} profileRev={1} />);
+    });
+    expect(profileReads()).toBe(2);
+    expect(isOpen(en.gitName)).toBe(true);
+    expect(within(row(en.gitName)).getByLabelText(en.gitName)).toHaveValue(
+      "Draft name",
+    );
+    expect(
+      within(row(en.instructions)).getByLabelText(en.instructions),
+    ).toHaveValue("Draft text");
   });
 
   it("counts like the backend: CRLF as LF, trimmed, bytes of UTF-8", () => {
@@ -551,18 +694,20 @@ describe("SettingsPage", () => {
       [json(200, { ...profile, agentInstructions: "Commit in small steps." })],
     );
     await renderPage();
-    const agent = form(en.agent);
-    const area = agent.getByLabelText(en.instructions);
-    const save = agent.getByRole("button", { name: en.save });
-    fireEvent.change(area, {
+    expect(toggle(en.instructions)).toHaveTextContent(en.instructionsNone);
+    const r = openRow(en.instructions);
+    fireEvent.change(r.getByLabelText(en.instructions), {
       target: { value: bom + "Commit in small steps." },
     });
-    expect(agent.getByText("22 / 4'000 bytes")).toBeInTheDocument();
-    await act(async () => {
-      fireEvent.click(save);
-    });
-    expect(area).toHaveValue("Commit in small steps.");
+    expect(r.getByText("22 / 4'000 bytes")).toBeInTheDocument();
+    await saveRow(en.instructions);
     expect(screen.getByText(en.saved)).toBeInTheDocument();
+    expect(isOpen(en.instructions)).toBe(false);
+    expect(toggle(en.instructions)).toHaveTextContent("Commit in small steps.");
+    const again = openRow(en.instructions);
+    const area = again.getByLabelText(en.instructions);
+    expect(area).toHaveValue("Commit in small steps.");
+    const save = again.getByRole("button", { name: en.save });
     expect(save).toBeDisabled();
     // Typed in front again, the mark alone does not make the text dirty.
     fireEvent.change(area, {
@@ -581,7 +726,7 @@ describe("SettingsPage", () => {
       ],
     );
     await renderPage();
-    const agent = form(en.agent);
+    const agent = openRow(en.instructions);
     const area = agent.getByLabelText(en.instructions);
     const save = agent.getByRole("button", { name: en.save });
     expect(agent.getByText("0 / 4'000 bytes")).toBeInTheDocument();
@@ -610,12 +755,16 @@ describe("SettingsPage", () => {
     await act(async () => {
       fireEvent.click(save);
     });
-    expect(calls[calls.length - 1].body).toMatchObject({
+    expect(calls[calls.length - 1].body).toEqual({
       agentInstructions: "Line one\nLine two\n",
     });
-    expect(area).toHaveValue("Line one\nLine two");
     expect(screen.getByText(en.saved)).toBeInTheDocument();
-    expect(save).toBeDisabled();
+    expect(isOpen(en.instructions)).toBe(false);
+    // The row shows the first line, more to come.
+    expect(toggle(en.instructions)).toHaveTextContent("Line one …");
+    expect(
+      openRow(en.instructions).getByLabelText(en.instructions),
+    ).toHaveValue("Line one\nLine two");
   });
 
   it("stores a token from a blank password field and clears it after", async () => {
@@ -824,14 +973,13 @@ describe("SettingsPage", () => {
   describe("config repository", () => {
     const withRepo: Profile = { ...profile, configRepo: "jan/agent-config" };
     const sha = "0123456789abcdef0123456789abcdef01234567";
+    // The repository's row, opened.
+    const repoRow = () => openRow(en.configRepo);
     const syncNow = () =>
-      form(en.agent).getByRole("button", { name: en.configSyncNow });
-    const statusLine = () =>
-      form(en.agent)
-        .getAllByRole("status")
-        .find((s) => s.closest(".field")?.querySelector("#agent-config-repo"));
+      repoRow().getByRole("button", { name: en.configSyncNow });
+    const statusLine = () => repoRow().queryByRole("status");
 
-    it("saves the repository with the agent form, and an empty one clears it", async () => {
+    it("saves the repository on its own, and an empty one clears it", async () => {
       // A changed repository reads the profile again after the save.
       let current = profile;
       const calls = serve(
@@ -844,7 +992,8 @@ describe("SettingsPage", () => {
       );
       const lastPatch = () => calls.filter((c) => c.method === "PATCH").pop();
       await renderPage();
-      const agent = form(en.agent);
+      expect(toggle(en.configRepo)).toHaveTextContent(en.notSet);
+      const agent = repoRow();
       const input = agent.getByLabelText(en.configRepo);
       expect(input).toHaveValue("");
       expect(input).toHaveAttribute("placeholder", en.configRepoPlaceholder);
@@ -853,33 +1002,33 @@ describe("SettingsPage", () => {
       expect(
         agent.queryByRole("button", { name: en.configSyncNow }),
       ).toBeNull();
-      const save = () =>
-        act(async () => {
-          fireEvent.click(agent.getByRole("button", { name: en.save }));
-        });
       fireEvent.change(input, { target: { value: " jan/agent-config " } });
       current = { ...withRepo, configSync: { state: "syncing" } };
-      await save();
+      await saveRow(en.configRepo);
       expect(lastPatch()).toEqual({
         method: "PATCH",
         url: "/api/profile",
-        body: {
-          agentLanguage: "auto",
-          agentInstructions: "",
-          claudeAttribution: false,
-          configRepo: "jan/agent-config",
-        },
+        body: { configRepo: "jan/agent-config" },
       });
-      expect(input).toHaveValue("jan/agent-config");
-      expect(agent.getByText(en.configSyncing)).toBeInTheDocument();
+      expect(isOpen(en.configRepo)).toBe(false);
+      expect(toggle(en.configRepo)).toHaveTextContent(
+        `jan/agent-config ${en.configShortSyncing}`,
+      );
       expect(screen.getByText(en.saved)).toBeInTheDocument();
-      fireEvent.change(input, { target: { value: "" } });
+      expect(repoRow().getByLabelText(en.configRepo)).toHaveValue(
+        "jan/agent-config",
+      );
+      expect(statusLine()).toHaveTextContent(en.configSyncing);
+      fireEvent.change(repoRow().getByLabelText(en.configRepo), {
+        target: { value: "" },
+      });
       current = profile;
-      await save();
-      expect(lastPatch()?.body).toMatchObject({ configRepo: "" });
-      expect(input).toHaveValue("");
+      await saveRow(en.configRepo);
+      expect(lastPatch()?.body).toEqual({ configRepo: "" });
+      expect(toggle(en.configRepo)).toHaveTextContent(en.notSet);
+      expect(repoRow().getByLabelText(en.configRepo)).toHaveValue("");
       expect(
-        agent.queryByRole("button", { name: en.configSyncNow }),
+        repoRow().queryByRole("button", { name: en.configSyncNow }),
       ).toBeNull();
     });
 
@@ -890,7 +1039,7 @@ describe("SettingsPage", () => {
         [json(400, { code: "invalid_request", field: "configRepo" })],
       );
       await renderPage();
-      const agent = form(en.agent);
+      const agent = repoRow();
       const input = agent.getByLabelText(en.configRepo);
       fireEvent.change(input, { target: { value: "not a repo" } });
       await act(async () => {
@@ -905,7 +1054,7 @@ describe("SettingsPage", () => {
     it("sends nothing on Enter in the repository field when nothing changed", async () => {
       const calls = serve(withRepo, []);
       await renderPage();
-      const agent = form(en.agent);
+      const agent = repoRow();
       const input = agent.getByLabelText(en.configRepo);
       // Enter in a text input submits its form, a disabled Save or not.
       await act(async () => {
@@ -989,22 +1138,23 @@ describe("SettingsPage", () => {
       serve(withRepo, []);
       await renderPage();
       expect(syncNow()).toBeEnabled();
-      fireEvent.change(form(en.agent).getByLabelText(en.configRepo), {
+      fireEvent.change(repoRow().getByLabelText(en.configRepo), {
         target: { value: "jan/other" },
       });
       expect(
-        form(en.agent).queryByRole("button", { name: en.configSyncNow }),
+        repoRow().queryByRole("button", { name: en.configSyncNow }),
       ).toBeNull();
     });
 
     it("says why Sync now was refused", async () => {
       serve(withRepo, [], [json(409, { code: "conflict" })]);
       await renderPage();
+      const button = syncNow();
       await act(async () => {
-        fireEvent.click(syncNow());
+        fireEvent.click(button);
       });
       expect(screen.getByRole("alert")).toHaveTextContent(errors.conflict);
-      expect(form(en.agent).queryByRole("alert")).toBeNull();
+      expect(repoRow().queryByRole("alert")).toBeNull();
       expect(syncNow()).toBeEnabled();
     });
 
@@ -1096,7 +1246,7 @@ describe("SettingsPage", () => {
         await act(async () => {
           rerender(<SettingsPage profileRev={1} />);
         });
-        const agent = form(en.agent);
+        const agent = repoRow();
         fireEvent.change(agent.getByLabelText(en.configRepo), {
           target: { value: "jan/agent-config" },
         });
