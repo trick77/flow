@@ -185,6 +185,19 @@ func TestRefusedThenOverridden(t *testing.T) {
 	}
 }
 
+// A refusal the agent then mends (it runs the review) no longer waits for the owner.
+func TestRefusalTakenBackOnceStamped(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
+	missing, head, _ := l.f.Check("gh pr merge 5", pushed)
+	l.add(event.KindCourseRefused, event.CourseRefused{Command: "gh pr merge 5", Missing: missing, Head: head})
+	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateRefused, 1)
+	l.review("r", twoFindings)
+	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStatePending, 1)
+	// Still refused while the gate has not seen HEAD.
+	want(t, l.f.Steps([]Git{{Repo: "o/r", Head: "c3", Pushed: "c1", Hook: true, Ahead: 1}}),
+		event.CourseStepIdMerge, event.CourseStateRefused, 1)
+}
+
 func TestGateFromGit(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c2").review("r", twoFindings)
 	cases := []struct {
