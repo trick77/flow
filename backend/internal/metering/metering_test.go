@@ -1416,3 +1416,86 @@ func TestObserve_rateLimits(t *testing.T) {
 		})
 	}
 }
+
+func limitNotice(t *testing.T, seq int64, at time.Time, code string, params map[string]string) event.Event {
+	t.Helper()
+	level := event.NoticeLevelWarning
+	if code == "rate_limited" {
+		level = event.NoticeLevelError
+	}
+	e := mustEvent(t, demoSession, seq, event.KindNotice, event.Notice{Code: code, Level: level, Params: params})
+	e.TS = at
+	return e
+}
+
+func TestObserve_rateLimitNotices(t *testing.T) {
+	t1, t2 := ts("2026-12-10T05:40:04Z"), ts("2026-12-10T06:00:00Z")
+	resets := "2026-12-11T11:00:00.000Z"
+	cases := []struct {
+		name     string
+		provider string
+		events   func() []event.Event
+		want     []string
+		counters int
+	}{
+		{"warning", "claude", func() []event.Event {
+			return []event.Event{limitNotice(t, 5, t1, "rate_limit_warning", map[string]string{"rateLimitType": "five_hour",
+				"utilization": "0.91", "resetsAt": "1796986800", "surpassedThreshold": "0.9"})}
+		}, []string{"claude d1 5 five_hour 0.91 " + resets + " allowed_warning"}, 0},
+		{"warning with only a threshold", "claude", func() []event.Event {
+			return []event.Event{limitNotice(t, 5, t1, "rate_limit_warning", map[string]string{"rateLimitType": "five_hour",
+				"resetsAt": "1796986800", "surpassedThreshold": "0.75"})}
+		}, []string{"claude d1 5 five_hour 0.75 " + resets + " allowed_warning"}, 0},
+		{"refusal", "claude", func() []event.Event {
+			return []event.Event{limitNotice(t, 5, t1, "rate_limited", map[string]string{"rateLimitType": "seven_day",
+				"resetsAt": "1796986800"})}
+		}, []string{"claude d1 5 seven_day - " + resets + " rejected"}, 0},
+		{"refusal of a message, no window", "claude", func() []event.Event {
+			return []event.Event{limitNotice(t, 5, t1, "rate_limited", map[string]string{"error": "rate_limit"})}
+		}, nil, 0},
+		{"garbage", "claude", func() []event.Event {
+			return []event.Event{
+				limitNotice(t, 5, t1, "rate_limit_warning", map[string]string{"rateLimitType": "five_hour",
+					"utilization": "high", "resetsAt": "soon"}),
+				limitNotice(t, 6, t1, "rate_limit_warning", map[string]string{"rateLimitType": "seven_day",
+					"utilization": "NaN", "resetsAt": "1e30", "surpassedThreshold": "0.9"}),
+				limitNotice(t, 7, t1, "rate_limited", map[string]string{"rateLimitType": "seven_day_opus",
+					"utilization": "1e9", "resetsAt": "-5"}),
+				limitNotice(t, 8, t1, "rate_limit_warning", map[string]string{"rateLimitType": "seven_day_sonnet",
+					"utilization": "-1", "surpassedThreshold": "x"}),
+			}
+		}, []string{"claude d1 5 five_hour - - allowed_warning", "claude d1 6 seven_day 0.9 - allowed_warning",
+			"claude d1 7 seven_day_opus - - rejected", "claude d1 8 seven_day_sonnet - - allowed_warning"}, 0},
+		{"re-read", "claude", func() []event.Event {
+			e := limitNotice(t, 5, t1, "rate_limit_warning", map[string]string{"rateLimitType": "five_hour",
+				"utilization": "0.91", "resetsAt": "1796986800"})
+			return []event.Event{e, e}
+		}, []string{"claude d1 5 five_hour 0.91 " + resets + " allowed_warning"}, 0},
+		{"passthrough, then warning", "claude", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 5, t1, event.ProviderClaude, realRateLimit, false),
+				limitNotice(t, 6, t2, "rate_limit_warning", map[string]string{"rateLimitType": "seven_day",
+					"utilization": "0.8", "resetsAt": "1796986800"})}
+		}, []string{"claude d1 5 seven_day 0.58 " + resets + " allowed",
+			"claude d1 6 seven_day 0.8 " + resets + " allowed_warning"}, 1},
+		{"another notice", "claude", func() []event.Event {
+			return []event.Event{limitNotice(t, 5, t1, "auth_required", map[string]string{"rateLimitType": "five_hour",
+				"utilization": "0.91"})}
+		}, nil, 0},
+		{"opencode", "opencode", func() []event.Event {
+			return []event.Event{limitNotice(t, 5, t1, "rate_limit_warning", map[string]string{"rateLimitType": "five_hour",
+				"utilization": "0.91", "resetsAt": "1796986800"})}
+		}, nil, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, demoSession, c.provider, "subscription_token")
+			r.feed(t, r.rec(), c.events())
+			if got := r.limitRows(t); !slices.Equal(got, c.want) {
+				t.Errorf("limits %q, want %q", got, c.want)
+			}
+			if n := r.count(t, "metering_counters"); n != c.counters {
+				t.Errorf("%d counters, want %d", n, c.counters)
+			}
+		})
+	}
+}

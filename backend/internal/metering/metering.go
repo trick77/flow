@@ -5,7 +5,7 @@
 // Two ways in. Recorder.Observe takes every event the session follower reads and writes turn starts and turns,
 // status transitions, owner waits, permission requests and decisions, file-change counts, subagent calls, the
 // commits a turn added, the pull requests a tool's result names, the subscription limit windows a Claude
-// rate_limit_event reports (when they changed) and the counters below.
+// rate_limit_event or rate-limit notice reports (when they changed) and the counters below.
 // The Record* methods take what the stream does not carry (helper-model calls, pull requests,
 // rate-limit and other waits, restart and renewal counters); their owners call them. The package imports no area:
 // every area can call it (sessions does, for its follower).
@@ -31,6 +31,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -207,6 +208,8 @@ func (r *Recorder) Observe(ctx context.Context, se Session, e event.Event) error
 			return err
 		}
 		return r.limits(ctx, se, e, p)
+	case *event.Notice:
+		return r.limitNotice(ctx, se, e, p)
 	case *event.GateStarted:
 		// A shell call flowd's load admission held: the wait ends with its start.
 		if p.WaitedMs <= 0 {
@@ -317,15 +320,53 @@ func (r *Recorder) limits(ctx context.Context, se Session, e event.Event, p *eve
 	if p.Provider != event.ProviderClaude || p.Name != "rate_limit_event" || p.RawTruncated {
 		return nil
 	}
-	seq := e.Seq
 	for _, w := range claudeLimits(p.Raw) {
-		if err := r.Store.RecordLimit(ctx, Limit{ID: store.NewID(), Provider: string(event.ProviderClaude),
-			LimitType: w.limitType, Utilization: w.utilization, ResetsAt: w.resetsAt, Status: w.status,
-			SessionID: &se.ID, Seq: &seq, At: e.TS}); err != nil {
+		if err := r.recordLimit(ctx, se, e, w); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// limitNotice records the limit window a Claude rate-limit notice reports: the adapter turns a check that warns or
+// refuses into a notice instead of a passthrough. rate_limited without a rateLimitType is an assistant message that
+// failed on a rate limit, no window. Params it cannot read are left out, never an error.
+func (r *Recorder) limitNotice(ctx context.Context, se Session, e event.Event, p *event.Notice) error {
+	if se.Provider != string(event.ProviderClaude) {
+		return nil
+	}
+	status, ok := noticeStatus[p.Code]
+	if !ok || p.Params["rateLimitType"] == "" {
+		return nil
+	}
+	num := func(k string) *float64 {
+		f, err := strconv.ParseFloat(p.Params[k], 64)
+		if err != nil {
+			return nil
+		}
+		return &f
+	}
+	util := num("utilization")
+	if !usableUtilization(util) {
+		util = nil
+	}
+	if util == nil && status == "allowed_warning" {
+		// The warning names the threshold it passed when it carries no utilization (as the timeline reads it).
+		if t := num("surpassedThreshold"); usableUtilization(t) {
+			util = t
+		}
+	}
+	return r.recordLimit(ctx, se, e, newLimit(p.Params["rateLimitType"], status, util, num("resetsAt")))
+}
+
+// noticeStatus is the check's status behind each rate-limit notice code.
+var noticeStatus = map[string]string{"rate_limit_warning": "allowed_warning", "rate_limited": "rejected"}
+
+func (r *Recorder) recordLimit(ctx context.Context, se Session, e event.Event, w limitWindow) error {
+	seq := e.Seq
+	return r.Store.RecordLimit(ctx, Limit{ID: store.NewID(), Provider: string(event.ProviderClaude),
+		LimitType: w.limitType, Utilization: w.utilization, ResetsAt: w.resetsAt, Status: w.status,
+		SessionID: &se.ID, Seq: &seq, At: e.TS})
 }
 
 // limitWindow is one limit window's state as a provider reported it.
@@ -342,11 +383,26 @@ const maxUtilization = 10
 // maxEpoch is the first second of year 10000: a later reset time would not store as a sortable time.
 const maxEpoch = 253402300800
 
-// claudeLimits reads the limit windows out of a Claude SDK rate_limit_event, in limit type order. It reads the
-// provider's raw message because the adapter passes the check through for every status and turns only refusals and
-// warnings into notices; the passthrough is the one place that carries the utilization. unifiedWindows is not in
-// the SDK's types and may be absent: then the top-level window, when it names one and says something. Anything
-// unreadable yields nothing.
+// usableUtilization reports whether u is there and believable.
+func usableUtilization(u *float64) bool {
+	return u != nil && !math.IsNaN(*u) && *u >= 0 && *u <= maxUtilization
+}
+
+// newLimit is a window with its type and status cut to a class and a reset time (epoch seconds) kept only when it
+// is a believable one; utilization is taken as given.
+func newLimit(limitType, status string, utilization, resetsAt *float64) limitWindow {
+	l := limitWindow{limitType: class(limitType), utilization: utilization, status: class(status)}
+	if s := resetsAt; s != nil && *s > 0 && *s < maxEpoch {
+		at := time.Unix(int64(*s), 0).UTC()
+		l.resetsAt = &at
+	}
+	return l
+}
+
+// claudeLimits reads the limit windows out of a Claude SDK rate_limit_event, in limit type order. The adapter
+// passes the check through unless it warns or refuses; those arrive as notices (limitNotice), and the ledger reads
+// both. unifiedWindows is not in the SDK's types and may be absent: then the top-level window, when it names one
+// and says something. Anything unreadable yields nothing.
 func claudeLimits(raw json.RawMessage) []limitWindow {
 	type window struct {
 		Status      string   `json:"status"`
@@ -364,18 +420,10 @@ func claudeLimits(raw json.RawMessage) []limitWindow {
 		return nil
 	}
 	read := func(limitType string, w window) (limitWindow, bool) {
-		if limitType == "" {
+		if limitType == "" || (w.Utilization != nil && !usableUtilization(w.Utilization)) {
 			return limitWindow{}, false
 		}
-		if u := w.Utilization; u != nil && (math.IsNaN(*u) || *u < 0 || *u > maxUtilization) {
-			return limitWindow{}, false
-		}
-		l := limitWindow{limitType: class(limitType), utilization: w.Utilization, status: class(w.Status)}
-		if s := w.ResetsAt; s != nil && *s > 0 && *s < maxEpoch {
-			at := time.Unix(int64(*s), 0).UTC()
-			l.resetsAt = &at
-		}
-		return l, true
+		return newLimit(limitType, w.Status, w.Utilization, w.ResetsAt), true
 	}
 	info := msg.Info
 	if len(info.UnifiedWindows) == 0 {
