@@ -285,7 +285,8 @@ against targeted escapes.
   layout values fill in what the unit lacks), Flow's own locations set always (`CLAUDE_CONFIG_DIR`,
   `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`; `GOFLAGS` = `layout.GoFlags`, SQLite's generated Go out of
   `-race` in every agent run, as ship.yaml does for the gate), `XDG_RUNTIME_DIR` and `DOCKER_HOST` (set by flowd only on a
-  rootless image: the agent's Docker socket), and the one credential variable of the session's mode.
+  rootless image: the agent's Docker socket), the egress proxy's variables (set by flowd only while egress is on,
+  "Sandbox egress"), and the one credential variable of the session's mode.
   Nothing else passes: no other credential, no cloud-provider switch, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
   `GH_TOKEN` or MCP token. The sidecar spreads this environment into the SDK's `env`, which replaces Claude Code's,
   so it is also what every agent command sees; the host masks that value in the session's events (session secrets,
@@ -1341,6 +1342,30 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   aggregated in memory per UTC day, host, port, verdict and project and written in one transaction every 30 s
   (at most 10'000 distinct rows between writes), 30 days kept; a deleted project's rows keep their counts without
   it.
+  Two ways in, one decision. Way 1, the explicit proxy: with the switch on, Flow's push carries `Env.Egress` (proxy,
+  sandbox address); session, terminal and job units get `HTTP(S)_PROXY`/`http(s)_proxy` (`s-<session>:@` for a
+  session's or terminal's, none for a job), `GIT_HTTP_PROXY_AUTHMETHOD=basic`, `NODE_USE_ENV_PROXY=1`,
+  `NO_PROXY` with loopback, the private ranges, `.local`/`.internal`/`.localhost` and the sandbox address (the proxy
+  would refuse them; Node honours no CIDR there); `flow-opencode.service` the same without userinfo (in its
+  `opencode.env`; the restart a change owes waits for every running OpenCode turn, unbounded, since either way
+  works meanwhile), flowd's own git calls too. Docker gets none: Way 2 carries it. Way 2, everything else
+  (`internal/egressd`, flowd as root in the sandbox's netns): flowd's DNS on `<sandbox address>:53` answers A for a
+  name under an ICANN TLD with a fake address from `198.18.0.0/15`, stable per name (map on `/run/flow`, so a flowd
+  restart keeps it; an address a connection used is held 24 h, one never used is free again 5 min after it was
+  last handed out), AAAA and every other type empty, anything else NXDOMAIN (compose service names leak to it:
+  measured); an nftables table `flow_egress` (google/nftables, replaced whole, so restarts are idempotent) redirects
+  TCP to the pool to flowd's listener on 7435 (nat output and prerouting) and rejects UDP to it (QUIC falls back);
+  the listener reads `SO_ORIGINAL_DST`, maps the address back to its name and opens `CONNECT name:port` at Flow
+  (unknown origin), a refusal is a TCP reset. flowd engages only after a probe through the proxy got its 204
+  (`egress.ProbeHost`): DNS and listener, then the rules, then eth0's resolvers through a networkd drop-in on `/run`
+  (`networkctl reload`, running downloads survive: measured); off in reverse. A failed probe leaves the sandbox as
+  it was and retries every 30 s, so a wrong address or a missing firewall hole never cuts running work off. The
+  base network file keeps the real resolvers; the setting is kept on `/run`, so a restarted flowd re-engages before Flow
+  pushes; it first takes the earlier flowd's rules and drop-in away (nobody listens behind them) and engages again
+  only after its probe passed. Units read the proxy at their start: those
+  started while on keep it after the switch goes off, which is why the proxy listens as long as the address is set.
+  `GET /v1/egress` reports engaged, DNS, listener and whether a direct connection to `1.1.1.1:443` gets out (no host
+  lock yet); Flow asks 20 s after each bring-up and every 10 min, and logs it.
 - **Missing bridge.** `docker network rm` deletes `flowbr0` even with the sandbox attached; it runs on, cut off,
   and Incus never re-attaches it. Flow checks the bridge's ports before every bring-up: bridge missing → the
   sandbox is `failed` (`sandbox_network_missing`), nothing is created, started or delivered and nothing retries by

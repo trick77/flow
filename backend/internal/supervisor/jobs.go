@@ -239,7 +239,7 @@ func (s *Supervisor) startJobUnit(ctx context.Context, j flowdproto.JobSpec,
 		return flowdproto.JobState{}, err
 	}
 	envFile, err := s.writeSessionEnv(layout.JobEnvFile(j.ID), flowdproto.SessionSpec{ID: "job-" + j.ID, Provider: event.ProviderClaude,
-		ClaudeAuth: event.ClaudeAuthSubscriptionLogin})
+		ClaudeAuth: event.ClaudeAuthSubscriptionLogin}, "")
 	if err != nil {
 		return flowdproto.JobState{}, err
 	}

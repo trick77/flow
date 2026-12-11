@@ -85,6 +85,10 @@ type Manager struct {
 	// Preview is where the owner reaches previews, added to every push for the flow tool server's preview tool;
 	// nil while previews are off, which makes flowd remove its file.
 	Preview *flowdproto.Preview
+	// Egress, when set (BACKEND_EGRESS_PROXY), goes with every push: flowd routes the sandbox through Flow's proxy
+	// once its probe got through. The guest network file keeps the real resolvers: flowd switches them to its own DNS
+	// at runtime (a /run drop-in), only after the probe, so a sandbox whose way to the proxy is broken keeps its DNS.
+	Egress *flowdproto.Egress
 	// Flowd returns the flowd binary for a Go architecture.
 	Flowd func(arch string) ([]byte, error)
 	// Version is this build's; the release flowd must report (Release) carries it.
@@ -1166,6 +1170,10 @@ func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API) error {
 	if m.Preview != nil {
 		p := *m.Preview
 		e.Preview = &p
+	}
+	if m.Egress != nil {
+		g := *m.Egress
+		e.Egress = &g
 	}
 	return api.PutEnv(ctx, e)
 }

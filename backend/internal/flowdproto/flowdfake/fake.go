@@ -137,6 +137,38 @@ type Fake struct {
 	RenameErr    error
 	KeepBranches map[string]bool
 	renames      []flowdproto.BranchRename
+	// Egress answers EgressStatus (Wanted and Engaged follow the last Env's Egress unless EgressFixed); EgressErr
+	// fails it; egressChecks counts calls.
+	Egress       flowdproto.EgressStatus
+	EgressFixed  bool
+	EgressErr    error
+	egressChecks int
+}
+
+// EgressStatus implements flowdproto.API.
+func (f *Fake) EgressStatus(context.Context) (flowdproto.EgressStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.egressChecks++
+	if f.EgressErr != nil {
+		return flowdproto.EgressStatus{}, f.EgressErr
+	}
+	st := f.Egress
+	if !f.EgressFixed {
+		on := f.env.Egress != nil
+		st.Wanted, st.Engaged, st.DNS, st.Interceptor = on, on, on, on
+		if on {
+			st.Proxy = f.env.Egress.Proxy
+		}
+	}
+	return st, nil
+}
+
+// EgressChecks is the number of EgressStatus calls so far.
+func (f *Fake) EgressChecks() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.egressChecks
 }
 
 var _ flowdproto.API = (*Fake)(nil)

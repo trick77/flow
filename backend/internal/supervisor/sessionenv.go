@@ -29,8 +29,10 @@ func checkProvider(sp flowdproto.SessionSpec) error {
 // returns its path: the one Claude credential of the session's mode (never another: Claude Code prefers an API key
 // over a token over a stored login, so a second one would switch who pays), the sandbox's OpenCode password for an
 // OpenCode session, and a fresh MCP token (the git identity is in the system config: writeGitIdentity). Written on
-// every host start, so a replaced credential reaches the session then. Never in spec.json, which is on disk.
-func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec) (string, error) {
+// every host start, so a replaced credential reaches the session then. Never in spec.json, which is on disk. While
+// egress runs through Flow it also names Flow's proxy (proxyEnv), with session as its origin ("" for a unit of no
+// session: a job).
+func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec, session string) (string, error) {
 	s.mu.Lock()
 	e := s.envSet
 	s.mu.Unlock()
@@ -64,6 +66,7 @@ func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec) (str
 		k, v, _ := strings.Cut(kv, "=")
 		vars = append(vars, [2]string{k, v})
 	}
+	vars = append(vars, proxyEnv(s.egressSetting(), session)...)
 	var b strings.Builder
 	for _, v := range vars {
 		b.WriteString(v[0] + "=" + envQuote(v[1]) + "\n")

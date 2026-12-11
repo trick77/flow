@@ -92,6 +92,14 @@ var passwordLineRE = regexp.MustCompile(`^OPENCODE_PASSWORD=([0-9a-f]{64})$`) //
 type openCodeEnv struct {
 	content, password string
 	fresh, differs    bool
+	// proxyOnly: the file differs in its egress proxy lines alone (the switch went on or off).
+	proxyOnly bool
+}
+
+// proxyLines are opencode.env's lines after the password: the egress proxy's, nothing else is written there.
+func proxyLines(content string) string {
+	_, rest, _ := strings.Cut(content, "\n")
+	return rest
 }
 
 // readOpenCodePassword is the password in the first line of the opencode.env at path, "" when the file is missing or
@@ -134,10 +142,22 @@ func (s *Supervisor) openCodeEnvPlan(path string) (openCodeEnv, error) {
 	}
 	var b strings.Builder
 	b.WriteString("OPENCODE_PASSWORD=" + plan.password + "\n")
+	// While egress runs through Flow, the one opencode serve (every OpenCode session's) reaches it by the proxy, no
+	// origin: a change owes the unit a restart, which waits for running turns (syncOpenCode). Until a restarted
+	// flowd's egress settled (its probe), the lines stay as they are: Engaged says off meanwhile, and the unit would
+	// restart twice, off and on again.
+	if s.o.Egress != nil && !s.o.Egress.Settled() && old != nil && !plan.fresh {
+		b.WriteString(proxyLines(string(old)))
+	} else {
+		for _, kv := range proxyEnv(s.egressSetting(), "") {
+			b.WriteString(kv[0] + "=" + kv[1] + "\n")
+		}
+	}
 	// A file that is not there (old is nil) is the one case a read error means nothing: its absence is why flowd writes
 	// a password.
 	plan.content = b.String()
 	plan.differs = old == nil || string(old) != plan.content
+	plan.proxyOnly = plan.differs && !plan.fresh && old != nil && proxyLines(string(old)) != proxyLines(plan.content)
 	return plan, nil
 }
 
@@ -325,6 +345,20 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 	// The marker comes before the files: systemd reads them at a start, so a flowd that dies between the two leaves a
 	// restart owed, never a unit started on content flowd already replaced.
 	owed, newHold := s.restartOwed(), false
+	// The egress switch alone waits for every running turn, unbounded (no ocHold): units started while on keep
+	// working after it goes off (the proxy listens on), and one started while off reaches out through the
+	// interception. Nothing is written meanwhile; the worker retries.
+	s.ocProxyWait = false
+	if env.proxyOnly && !providersDiffer && !owed && has {
+		state, err := s.o.Units.State(ctx, layout.OpenCodeUnit)
+		if err != nil {
+			return err
+		}
+		if (state == flowdproto.UnitActive || state == flowdproto.UnitActivating) && s.ocBusy(ctx) {
+			s.ocProxyWait = true
+			return nil
+		}
+	}
 	if providersDiffer || env.differs {
 		if newHold, err = s.oweRestart(); err != nil {
 			return err
@@ -448,7 +482,7 @@ func (s *Supervisor) openCodeWorker() {
 			lastErr = ""
 		}
 		s.ocMu.Lock()
-		owed := s.restartOwed()
+		owed := s.restartOwed() || s.ocProxyWait
 		s.ocMu.Unlock()
 		if err == nil && !owed {
 			wait = 0 // nothing to retry: asleep until the next kick

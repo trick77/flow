@@ -145,7 +145,7 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 		{"s-claude-again", event.ProviderClaude, false},
 	} {
 		path, err := s.writeSessionEnv(layout.SessionEnvFile(tc.id), flowdproto.SessionSpec{ID: tc.id, Name: tc.id, Provider: tc.provider,
-			ClaudeAuth: event.ClaudeAuthSubscriptionToken, Replay: tc.replay})
+			ClaudeAuth: event.ClaudeAuthSubscriptionToken, Replay: tc.replay}, tc.id)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.id, err)
 		}
@@ -182,7 +182,7 @@ func TestSessionEnv_rootlessDocker(t *testing.T) {
 	read := func(id string) []string {
 		t.Helper()
 		path, err := s.writeSessionEnv(layout.SessionEnvFile(id), flowdproto.SessionSpec{ID: id,
-			Provider: event.ProviderClaude, ClaudeAuth: event.ClaudeAuthSubscriptionLogin})
+			Provider: event.ProviderClaude, ClaudeAuth: event.ClaudeAuthSubscriptionLogin}, id)
 		if err != nil {
 			t.Fatal(err)
 		}

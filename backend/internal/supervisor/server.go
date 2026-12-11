@@ -42,6 +42,10 @@ func (s *Supervisor) Handler(token string) http.Handler {
 		h, err := s.Hello(r.Context())
 		reply(w, h, err)
 	})
+	mux.HandleFunc(flowdproto.RouteEgress, func(w http.ResponseWriter, r *http.Request) {
+		st, err := s.EgressStatus(r.Context())
+		reply(w, st, err)
+	})
 	mux.HandleFunc(flowdproto.RouteEnv, func(w http.ResponseWriter, r *http.Request) {
 		var e flowdproto.Env
 		if decode(w, r, &e) {
@@ -408,6 +412,7 @@ func run(ctx context.Context, log *slog.Logger, version, configPath string, o *O
 	if cfg.Listen == "" {
 		cfg.Listen = ":" + strconv.Itoa(flowdproto.Port)
 	}
+	sandboxed := o == nil // the real sandbox, not a test's options
 	if o == nil {
 		exe, err := os.Executable()
 		if err != nil {
@@ -422,6 +427,13 @@ func run(ctx context.Context, log *slog.Logger, version, configPath string, o *O
 	s := New(*o)
 	if err := s.prepare(configPath); err != nil {
 		return err
+	}
+	// Early, before Flow's first push: a restart re-engages the setting /run kept, so the sandbox's DNS, which still
+	// points here, answers again at once.
+	if sandboxed {
+		s.o.Egress = s.newEgress()
+		s.o.Egress.Start(ctx)
+		defer s.o.Egress.Close()
 	}
 	if err := s.writeGitConfig(ctx); err != nil {
 		log.ErrorContext(ctx, "writing git's system config", "path", layout.SystemGitConfig, "err", err)

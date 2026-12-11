@@ -31,7 +31,10 @@ var passed = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGU
 	"GOMODCACHE", "GOPATH", "GOCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "PLAYWRIGHT_BROWSERS_PATH", "DISABLE_AUTOUPDATER",
 	"OPENCODE_DISABLE_AUTOUPDATE",
 	// The agent's rootless Docker daemon: flowd sets both only when the image runs one.
-	"XDG_RUNTIME_DIR", "DOCKER_HOST"}
+	"XDG_RUNTIME_DIR", "DOCKER_HOST",
+	// Flow's egress proxy, the session's origin in its userinfo: flowd sets them only while egress is on.
+	"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy", "GIT_HTTP_PROXY_AUTHMETHOD",
+	"NODE_USE_ENV_PROXY"}
 
 // defaultPath is systemd's PATH, for a host started without one.
 const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"

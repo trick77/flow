@@ -207,7 +207,7 @@ func serve(logs *logstore.Store) (err error) {
 			(&system.Sampler{Sandbox: manager, States: manager.Runtime, Store: system.SQL{DB: db},
 				Log: areaLog("system")}).Run(base)
 		}()
-		egressDone := runEgress(base, cfg, db)
+		egressDone := runEgress(base, cfg, db, manager)
 		// Runs before db.Close (defers run last first): background title calls, the idle rule, the recap pass, the
 		// schedules' worker, the janitor, the preview log push, the resource sampler and the database copy end with base
 		// and are waited for, so none touches the database after it closed. A recap call cut off by base stores nothing
@@ -258,8 +258,9 @@ func serve(logs *logstore.Store) (err error) {
 
 // runEgress starts the sandbox's egress proxy and its target log whenever BACKEND_EGRESS_LISTEN is set, the switch
 // on or off: hosts started while it was on keep the proxy in their environment. The channel closes once both ended
-// with ctx (the log's last write done), at once without a listen address.
-func runEgress(ctx context.Context, cfg config.Config, db *sql.DB) <-chan struct{} {
+// with ctx (the log's last write done), at once without a listen address. With the switch on, flowd's side is checked
+// every egressCheckEvery while the sandbox is warm (and at each bring-up: the manager's Warmed).
+func runEgress(ctx context.Context, cfg config.Config, db *sql.DB, manager *sandboxes.Manager) <-chan struct{} {
 	done := make(chan struct{})
 	if !cfg.Egress.Listen.IsValid() {
 		close(done)
@@ -278,11 +279,52 @@ func runEgress(ctx context.Context, cfg config.Config, db *sql.DB) <-chan struct
 	var wg sync.WaitGroup
 	wg.Go(func() { rec.Run(ctx) })
 	wg.Go(func() { p.Run(ctx, cfg.Egress.Listen.String()) })
+	if cfg.Egress.On {
+		wg.Go(func() {
+			t := time.NewTicker(egressCheckEvery)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
+				if api, err := manager.Warm(ctx); err == nil {
+					checkEgress(ctx, api)
+				}
+			}
+		})
+	}
 	go func() {
 		wg.Wait()
 		close(done)
 	}()
 	return done
+}
+
+// egressCheckEvery is the interval of flowd's egress status check while the switch is on.
+const egressCheckEvery = 10 * time.Minute
+
+// checkEgress asks flowd how the sandbox's way out stands and logs it (the settings page shows it later): not
+// engaged or a part not running is an error; the sandbox reaching DirectTarget past the proxy means the host's lock
+// is not in place.
+func checkEgress(ctx context.Context, api flowdproto.API) {
+	log := areaLog("egress")
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	st, err := api.EgressStatus(ctx)
+	switch {
+	case err != nil:
+		log.Warn("egress status unknown", "err", err)
+	case !st.Engaged || !st.DNS || !st.Interceptor:
+		log.Error("egress not engaged in the sandbox", "wanted", st.Wanted, "dns", st.DNS,
+			"interceptor", st.Interceptor, "err", st.Error)
+	case st.Direct == flowdproto.DirectReached:
+		log.Info("egress engaged, not locked: the sandbox reaches "+st.DirectTarget+" past Flow's proxy",
+			"proxy", st.Proxy, "names", st.Names)
+	default:
+		log.Info("egress engaged and locked", "proxy", st.Proxy, "names", st.Names)
+	}
 }
 
 // logHelperOff says at start that no helper model is configured; logged with or without Incus.
@@ -495,6 +537,16 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		// The sandbox keeps a copy of each preview request log; a bring-up's /run is fresh, so all go again.
 		if p != nil {
 			p.RepushAll()
+		}
+		if cfg.Egress.On {
+			// flowd engages after the push, once its probe through the proxy got through: ask a little later.
+			go func() {
+				select {
+				case <-ctx.Done():
+				case <-time.After(20 * time.Second):
+					checkEgress(ctx, api)
+				}
+			}()
 		}
 		svc.Sweep(context.WithoutCancel(ctx), api)
 		svc.CloseLostTurns(context.WithoutCancel(ctx), api)
@@ -759,6 +811,9 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		}}
 	// A setup script runs with a session's limits.
 	m.SetupLimits = m.SessionLimits
+	if cfg.Egress.On {
+		m.Egress = &flowdproto.Egress{Proxy: cfg.Egress.Listen.String(), Address: cfg.SandboxAddress.String()}
+	}
 	m.Changed = serialChanges(m.Lookup, hub.Publish)
 	return m
 }

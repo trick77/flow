@@ -34,7 +34,7 @@ func controlSetup(t *testing.T) (*Supervisor, string, flowdproto.API) {
 func sessionToken(t *testing.T, s *Supervisor, id string) string {
 	t.Helper()
 	path, err := s.writeSessionEnv(layout.SessionEnvFile(id), flowdproto.SessionSpec{ID: id,
-		Provider: event.ProviderClaude})
+		Provider: event.ProviderClaude}, id)
 	if err != nil {
 		t.Fatal(err)
 	}
