@@ -107,12 +107,17 @@ func (h *Host) courseReadGit() {
 	wts := append([]event.WorktreeAdded(nil), h.worktrees...)
 	go func() {
 		for {
+			began := time.Now()
 			git := h.readGit(wts)
 			h.mu.Lock()
 			h.guardOff = h.readGuardOff()
-			if git != nil && h.course != nil {
+			switch {
+			case h.course == nil:
+			case git != nil:
 				h.courseGit = git
-				h.course.SawGit(git)
+				h.course.SawGit(git, began)
+			case len(wts) > 0:
+				h.course.GitUnread()
 			}
 			h.courseWrite()
 			again := h.courseAgain && !h.stopped
@@ -190,6 +195,7 @@ func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 	h.mu.Unlock()
 
 	off := h.readGuardOff()
+	began := time.Now()
 	git := h.readGit(wts)
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -208,7 +214,7 @@ func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 	}
 	if git != nil {
 		h.courseGit = git
-		h.course.SawGit(git)
+		h.course.SawGit(git, began)
 	}
 	missing, head, _ := h.course.Check(command, h.courseGit)
 	if len(missing) == 0 {

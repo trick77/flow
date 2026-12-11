@@ -59,11 +59,29 @@ func Merging(command string, defaults []string) (Merge, bool) {
 }
 
 // launched drops what runs a command without being it: env with its assignments and options, command, exec,
-// nohup, nice, sudo and its options (sudo -u x: the -u value too).
+// nohup, nice, time, sudo and its options (sudo -u x: the -u value too), timeout with its options and duration.
 func launched(words []string) []string {
+	// A subshell's parentheses: (cd w && git push origin HEAD:master).
+	if len(words) > 0 {
+		words[0] = strings.TrimLeft(words[0], "(")
+		last := len(words) - 1
+		words[last] = strings.TrimRight(words[last], ")")
+		words = slices.DeleteFunc(words, func(w string) bool { return w == "" })
+	}
 	for len(words) > 0 {
 		switch words[0] {
-		case "env", "command", "exec", "nohup", "nice", "sudo":
+		case "timeout":
+			words = words[1:]
+			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+				if (words[0] == "-s" || words[0] == "-k") && len(words) > 1 {
+					words = words[1:]
+				}
+				words = words[1:]
+			}
+			if len(words) > 0 {
+				words = words[1:] // the duration
+			}
+		case "env", "command", "exec", "nohup", "nice", "time", "sudo":
 			sudo := words[0] == "sudo"
 			words = words[1:]
 			for len(words) > 0 && (strings.HasPrefix(words[0], "-") || strings.Contains(words[0], "=")) {
@@ -79,15 +97,39 @@ func launched(words []string) []string {
 	return words
 }
 
-// runsGit reports whether a command line runs git itself in one of its segments (not a word that only contains
-// "git": .gitignore, github.com).
+// runsGit reports whether a command line runs a git command that can move HEAD or a ref in one of its segments: not
+// a reading one (status, log, diff), not a word that only contains "git" (.gitignore, github.com).
 func runsGit(command string) bool {
 	for _, seg := range adapterkit.Segments(command) {
-		if w := launched(strings.Fields(seg)); len(w) > 0 && w[0] == "git" {
+		w := launched(strings.Fields(seg))
+		if len(w) < 2 || w[0] != "git" {
+			continue
+		}
+		if sub := gitSubcommand(w[1:]); moving[sub] {
 			return true
 		}
 	}
 	return false
+}
+
+// moving are the git subcommands that may move HEAD or a remote-tracking ref.
+var moving = map[string]bool{"commit": true, "rebase": true, "reset": true, "merge": true, "pull": true,
+	"fetch": true, "checkout": true, "switch": true, "cherry-pick": true, "am": true, "revert": true, "push": true,
+	"branch": true, "update-ref": true, "worktree": true, "stash": true}
+
+// gitSubcommand is the first word after git's own options.
+func gitSubcommand(words []string) string {
+	for i := 0; i < len(words); i++ {
+		switch w := words[i]; {
+		case w == "-C" || w == "-c" || w == "--git-dir" || w == "--work-tree" || w == "--namespace" ||
+			w == "--super-prefix" || w == "--config-env":
+			i++
+		case strings.HasPrefix(w, "-"):
+		default:
+			return w
+		}
+	}
+	return ""
 }
 
 // pushes reports whether a command line runs a git push that the pre-push gate runs in: not --no-verify, not with

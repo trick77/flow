@@ -112,15 +112,17 @@ func (f *Fold) GitMoved() bool {
 	return m
 }
 
-// SawGit takes what the host read from git: a finished review without its commit gets HEAD as it is now.
-func (f *Fold) SawGit(git []Git) {
+// SawGit takes what the host read from git, in a read that began at began: a finished review without its commit gets
+// HEAD as it is now, the gate its time.
+func (f *Fold) SawGit(git []Git, began time.Time) {
 	for _, id := range []event.CourseStepId{event.CourseStepIdCodeReview, event.CourseStepIdMerge} {
 		if s := f.steps[id]; s.state == event.CourseStateDone && s.commit == "" {
 			s.commit = headOf(git, f.head())
 		}
 	}
-	if len(f.pushing) > 0 {
-		return // a push runs: the read after its end says what it did
+	// A push runs, or ended after this read began: the read after its end says what it did.
+	if len(f.pushing) > 0 || (f.pushRead && began.Before(f.pushEnd)) {
+		return
 	}
 	// The gate passed on a new HEAD: at the end of the push call just read after, when one was; otherwise it was
 	// pushed outside this session's own calls (before the course, a unit, by hand) and has no time.
@@ -132,6 +134,14 @@ func (f *Fold) SawGit(git []Git) {
 	}
 	f.pushRead = false
 }
+
+// GitUnread tells the fold the host's read of git failed. A push's read still due is given up rather than show the
+// gate running on: the strip falls back to what git said before, the next read corrects it.
+func (f *Fold) GitUnread() { f.pushRead = false }
+
+// Recovered tells the fold the log is replayed. A push in it was read long ago, or never will be: none of it is due
+// any more (the gate's time does not survive a restart).
+func (f *Fold) Recovered() { f.pushRead = false }
 
 // headOf is the HEAD a merge would take: the first worktree with commits of its own, else the first one, else
 // fallback.
@@ -304,7 +314,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			f.unitStarted(at)
 		case agentPlanReview:
 			f.checkTool = p.ToolID
-			f.begin(event.CourseStepIdPlanCheck, at).count++
+			f.checkStarted(at)
 		}
 	case toolCreate:
 		var in struct {
@@ -315,7 +325,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		f.creates = append(f.creates, create{tool: p.ToolID, unit: unit})
 		if !unit {
 			f.checkChild = true
-			f.begin(event.CourseStepIdPlanCheck, at).count++
+			f.checkStarted(at)
 			break
 		}
 		f.unitStarted(at)
@@ -355,6 +365,16 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			}
 		}
 	}
+}
+
+// checkStarted counts a plan check. The first one after an approval checks the next plan: it counts from zero, the
+// approved plan's checks are no part of it.
+func (f *Fold) checkStarted(at time.Time) {
+	s := f.steps[event.CourseStepIdPlanCheck]
+	if f.approved && !s.at.After(f.approvedAt) {
+		s.count = 0
+	}
+	f.begin(event.CourseStepIdPlanCheck, at).count++
 }
 
 // built: units ran in this cycle (or a fix did), so a code review now reviews them.

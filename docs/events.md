@@ -322,7 +322,7 @@ found missing, and the card lists only that; gate =
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
 an executable `pre-push` hook (`off` without one: only the review counts); shown `running` while a `git push` call
 runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no hook) and until git is read after it,
-its time the end of the push that passed it (none for a HEAD pushed outside the orchestrator's own calls); a turn's
+its time the end of the push that passed it (none for a HEAD pushed outside the orchestrator's own calls, nor after a host restart); a turn's
 end ends a push whose call never finished; git is read again after every shell command that runs git or names a push. A new plan proposed after an approval opens a new round: later steps go back to pending, a plan
 check or mock since that approval stays (it was made for the new plan).
 

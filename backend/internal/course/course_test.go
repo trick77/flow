@@ -58,6 +58,10 @@ func (l *log) review(id, out string) *log {
 		Input: raw(map[string]string{"skill": "code-review", "args": "high origin/master...HEAD"})})
 	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk, Output: out})
 }
+
+// saw is a git read that began after the last event.
+func (l *log) saw(git []Git) { l.f.SawGit(git, l.at.Add(time.Millisecond)) }
+
 func (l *log) bash(id, cmd string, st event.ToolStatus) *log {
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash", Kind: event.ToolKindBash, Command: cmd})
 	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: st})
@@ -99,7 +103,7 @@ func TestFullCourse(t *testing.T) {
 		t.Fatal("mock shown without a mock")
 	}
 	l.done("u2").commit("c1").review("r1", twoFindings)
-	l.f.SawGit(nil) // no git read: the log's HEAD
+	l.saw(nil) // no git read: the log's HEAD
 	r := want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateDone, 1)
 	if r.Count != 2 || r.Level != "high" || r.Commit != "c1" {
 		t.Fatalf("review %+v", r)
@@ -173,13 +177,13 @@ func TestGateWhilePushing(t *testing.T) {
 	if !l.f.GitMoved() {
 		t.Fatal("a push did not ask for git")
 	}
-	l.f.SawGit(pushed)
+	l.saw(pushed)
 	s := want(t, l.f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0)
 	if s.At == nil || !s.At.Equal(end) {
 		t.Fatalf("gate at %v, want %v", s.At, end)
 	}
 	// A HEAD pushed outside the session's calls passes with no time.
-	l.f.SawGit([]Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}})
+	l.saw([]Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}})
 	if s := want(t, l.f.Steps([]Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}}),
 		event.CourseStepIdGate, event.CourseStateDone, 0); s.At != nil {
 		t.Fatalf("gate at %v from an older push", s.At)
@@ -209,23 +213,33 @@ func pushStart(l *log, id, cmd string) {
 func TestGateTimeFromThePushRead(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
 	pushStart(l, "p", "git push origin x && gh pr create")
-	l.f.SawGit(pushed) // the ref moved, the call still runs
+	l.saw(pushed) // the ref moved, the call still runs
+	early := l.at.Add(time.Millisecond)
 	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "p", Status: event.ToolStatusOk})
 	end := l.at
 	old := []Git{{Repo: "o/r", Head: "c3", Pushed: "c2", Hook: true, Ahead: 1}}
 	want(t, l.f.Steps(old), event.CourseStepIdGate, event.CourseStateRunning, 0) // read still due
-	l.f.SawGit(pushed)
+	l.f.SawGit(old, early)                                                       // a read begun before the push ended uses up nothing
+	want(t, l.f.Steps(old), event.CourseStepIdGate, event.CourseStateRunning, 0)
+	l.saw(pushed)
 	if s := want(t, l.f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0); s.At == nil || !s.At.Equal(end) {
 		t.Fatalf("gate at %v, want %v", s.At, end)
 	}
 	// A push that changes nothing lends its time to no later HEAD.
 	pushStart(l, "q", "git push")
 	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "q", Status: event.ToolStatusOk})
-	l.f.SawGit(pushed)
+	l.saw(pushed)
 	later := []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}}
-	l.f.SawGit(later)
+	l.saw(later)
 	if s := want(t, l.f.Steps(later), event.CourseStepIdGate, event.CourseStateDone, 0); s.At != nil {
 		t.Fatalf("gate at %v from a no-op push", s.At)
+	}
+	// A failed read gives the push's read up; so does a restart (the replayed push was read long ago).
+	for _, give := range []func(){l.f.GitUnread, l.f.Recovered} {
+		pushStart(l, "r", "git push")
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "r", Status: event.ToolStatusOk})
+		give()
+		want(t, l.f.Steps(later), event.CourseStepIdGate, event.CourseStateDone, 0)
 	}
 }
 
@@ -264,6 +278,10 @@ func TestPushesAndRunsGit(t *testing.T) {
 		"git rebase origin/master": true,
 		"env X=1 git commit -m x":  true,
 		"cat .gitignore":           false,
+		"git status --short":       false,
+		"git -C w log --oneline":   false,
+		"(git rebase --continue)":  true,
+		"timeout 900 git push":     true,
 		"go run github.com/a/b@v1": false,
 	} {
 		if got := runsGit(cmd); got != want {
@@ -274,11 +292,13 @@ func TestPushesAndRunsGit(t *testing.T) {
 
 // A plan check still running when the reworked plan comes keeps its call; one open at the approval ends there.
 func TestPlanCheckAcrossCycles(t *testing.T) {
-	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	l := newLog(t).proposed().agent("pr0", "plan-reviewer").done("pr0").approved().agent("u1", "implementer").done("u1")
 	l.agent("pr1", "plan-reviewer").proposed()
 	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 0)
 	l.done("pr1")
-	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 0)
+	if s := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 0); s.Count != 1 {
+		t.Fatalf("new plan's checks %d, want 1", s.Count)
+	}
 
 	l2 := newLog(t).proposed().agent("pr1", "plan-reviewer").approved()
 	l2.done("pr1").agent("u1", "implementer").done("u1").proposed()
@@ -414,7 +434,7 @@ func TestReviewRequiredWithinTheTurn(t *testing.T) {
 	}
 	// The review's commit comes from git once it is read.
 	l.review("r1", twoFindings)
-	l.f.SawGit(git)
+	l.saw(git)
 	if r := want(t, l.f.Steps(git), event.CourseStepIdCodeReview, event.CourseStateDone, 1); r.Commit != "c1" {
 		t.Fatalf("review commit %q", r.Commit)
 	}
