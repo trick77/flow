@@ -14,6 +14,8 @@ import (
 	kitmigrate "github.com/trick77/ship/kit/migrate"
 	"github.com/trick77/ship/kit/schemadoc"
 	"github.com/trick77/ship/kit/sqlitex"
+
+	"github.com/trick77/flow/internal/apitypes"
 )
 
 func open(t *testing.T) string {
@@ -341,6 +343,63 @@ func TestMigration0038_backfillsComposition(t *testing.T) {
 		if err := db.QueryRowContext(t.Context(), `SELECT composition, works_in FROM sessions WHERE id = ?`, id).
 			Scan(&got, &worksIn); err != nil || got != want || worksIn.Valid {
 			t.Errorf("session %s: composition %q, works in %v, %v; want %q", id, got, worksIn, err, want)
+		}
+	}
+}
+
+// 0059 hands the title of a schedule's session to the schedule where it is still the schedule's name: equal to it,
+// or the name cut as a title is (80 bytes, on a rune, no space left at the cut) for a name longer than that. A title
+// the owner gave stays the owner's, also one that begins as the name does.
+func TestMigration0059_movesScheduleTitlesToParent(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0059")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cut := func(name string) string {
+		return strings.TrimSpace(apitypes.CutBytes(name, apitypes.TitleMaxBytes))
+	}
+	umlauts := strings.Repeat("ä", 80)                               // 160 bytes, cut to 40 runes
+	spaced := strings.Repeat("a", 79) + " " + strings.Repeat("ä", 9) // cut behind the space, which goes
+	euros := strings.Repeat("a", 78) + "€€"                          // the cut falls into a rune of 3 bytes
+	exec(`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`)
+	want := map[string]string{}
+	for id, c := range map[string]struct{ name, title, want string }{
+		"equal":   {"Nightly deps", "Nightly deps", "parent"},
+		"renamed": {"Nightly deps", "Mine", "owner"},
+		"umlauts": {umlauts, cut(umlauts), "parent"},
+		"spaced":  {spaced, cut(spaced), "parent"},
+		"euros":   {euros, cut(euros), "parent"},
+		"prefix":  {umlauts, "ää", "owner"},
+		"other":   {umlauts, strings.Repeat("ö", 40), "owner"},
+	} {
+		exec(`INSERT INTO schedules (id, name, prompt, provider, model, interval_text, cron_template, cron, time_zone)
+			VALUES (?, ?, 'p', 'claude', 'm', 'daily', '0 9 * * *', '0 9 * * *', 'UTC')`, "sc-"+id, c.name)
+		exec(`INSERT INTO schedule_runs (id, schedule_id, slot_at, started_at)
+			VALUES (?, ?, '2026-12-10T08:00:00.000Z', '2026-12-10T08:00:00.000Z')`, "run-"+id, "sc-"+id)
+		exec(`INSERT INTO schedule_run_targets (id, run_id, schedule_id, project_id, project_name, status)
+			VALUES (?, ?, ?, 'p1', 'demo', 'changed')`, "t-"+id, "run-"+id, "sc-"+id)
+		exec(`INSERT INTO sessions (id, project_id, name, title, title_source, provider, model, mode, branch,
+			schedule_target_id) VALUES (?, 'p1', ?, ?, 'owner', 'claude', 'm', 'auto', 'b', ?)`, id, id, c.title, "t-"+id)
+		want[id] = c.want
+	}
+	exec(`INSERT INTO sessions (id, project_id, name, title, title_source, provider, model, mode, branch)
+		VALUES ('plain', 'p1', 'plain', 'Nightly deps', 'owner', 'claude', 'm', 'auto', 'b')`)
+	want["plain"] = "owner"
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for id, w := range want {
+		var got string
+		if err := db.QueryRowContext(t.Context(), `SELECT title_source FROM sessions WHERE id = ?`, id).
+			Scan(&got); err != nil || got != w {
+			t.Errorf("session %s: title_source %q, %v; want %q", id, got, err, w)
 		}
 	}
 }

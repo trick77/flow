@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -131,5 +132,35 @@ func TestRetitleForSchedule(t *testing.T) {
 	}
 	if got := row(t, r, other).Title; got != "Nightly deps" {
 		t.Errorf("after an empty name: %q", got)
+	}
+}
+
+// A name longer than a title (80 characters against 80 bytes) is cut the same way at the session's creation and at
+// every sync: the name the session was created with changes no title, another one gives its own cut.
+func TestRetitleForSchedule_nameLongerThanATitle(t *testing.T) {
+	r := newRig(t)
+	scheduleRows(t, r, "sc1", "t1")
+	name := strings.Repeat("ä", 79) + " b"
+	in := scheduleStart("t1")
+	in.Title = name
+	id, err := r.svc.CreateForSchedule(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, r, id); got.Title != strings.Repeat("ä", 40) || got.TitleSource != "parent" {
+		t.Fatalf("created as %q by %q", got.Title, got.TitleSource)
+	}
+	before := row(t, r, id).UpdatedAt
+	if err := r.svc.RetitleForSchedule(t.Context(), "sc1", name); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, r, id); got.Title != strings.Repeat("ä", 40) || !got.UpdatedAt.Equal(before) {
+		t.Errorf("the same name again: %q, row written %v", got.Title, !got.UpdatedAt.Equal(before))
+	}
+	if err := r.svc.RetitleForSchedule(t.Context(), "sc1", strings.Repeat("a", 79)+" "+strings.Repeat("ö", 9)); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, r, id).Title; got != strings.Repeat("a", 79) {
+		t.Errorf("another long name: %q", got)
 	}
 }
