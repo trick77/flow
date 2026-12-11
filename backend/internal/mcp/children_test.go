@@ -282,7 +282,8 @@ func TestWaitForSessions(t *testing.T) {
 	const other, review = `{"session":"c1","title":"A","mode":"plan","status":"working"}`,
 		`{"session":"c2","title":"B","mode":"plan","status":"working","reviewRole":"plan-reviewer"}`
 	const otherLine, reviewLine = `c1 "A" status=working mode=plan`, `c2 "B" status=working mode=plan review=plan-reviewer`
-	const noReport = "A review session sends no report: end it with `end_session` and go on without it."
+	const noReport = "A review session reports only in this answer. Waited less than 600 s: wait again. Still " +
+		"working after a 600 s wait: it hangs, `end_session`, one retry, then ask the owner."
 	for data, want := range map[string]string{
 		review:               reviewLine + "\n" + noReport,
 		other + "," + review: otherLine + "\n" + reviewLine + "\n" + childStillWorking + "\n" + noReport,
