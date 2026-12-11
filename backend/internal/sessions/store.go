@@ -88,6 +88,10 @@ type Store interface {
 	// in the statement's own guard: a title the owner gave or changed meanwhile, or an archived session, stays as it
 	// is (applied false). A derived title not pending (no helper at its creation) is replaced as well.
 	HelperTitle(ctx context.Context, id, title string) (applied bool, err error)
+	// ScheduleTitle gives title to the sessions a schedule started (those of its targets) that are not archived and
+	// whose title is still the schedule's (title_source parent: an owner's rename made it the owner's): the ids of
+	// the sessions it changed, none for those that had it.
+	ScheduleTitle(ctx context.Context, scheduleID, title string) (ids []string, err error)
 	// EndTitlePending clears title_pending, the derived title then stands; id "" clears every session's (a server
 	// start: a call the last shutdown cut off answers nobody). ended false: nothing was pending.
 	EndTitlePending(ctx context.Context, id string) (ended bool, err error)

@@ -63,6 +63,24 @@ func (s *Service) CreateForSchedule(ctx context.Context, in ScheduleStart) (stri
 	return created.Summary.ID, nil
 }
 
+// RetitleForSchedule gives the schedule's name, as it is now, to the sessions the schedule started: a run's session
+// is created with the name and keeps equal to it. Only a title that is still the schedule's follows: one the owner
+// renamed is the owner's (title_source owner), and an archived session keeps what it had. Open browsers learn each
+// change as they learn a rename (session.updated). As a rename, it moves the title alone: the session's name, its
+// worktree directories and its branch stay those made at creation (only the helper's title, seconds after a
+// session's start, renames a branch).
+func (s *Service) RetitleForSchedule(ctx context.Context, scheduleID, name string) error {
+	title, ok := ownerTitle(name)
+	if !ok {
+		return apitypes.Invalid("title")
+	}
+	ids, err := s.Store.ScheduleTitle(ctx, scheduleID, title)
+	for _, id := range ids {
+		s.Publish(ctx, id)
+	}
+	return err
+}
+
 // RunState is what a schedule's worker reads of a session it started, as the mirror last wrote it.
 type RunState struct {
 	Status   string

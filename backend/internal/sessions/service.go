@@ -512,10 +512,12 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	if parent != nil && parent.WorksIn && len(chosen) > 0 {
 		return apitypes.Session{}, apitypes.Invalid("repoIds")
 	}
-	// Only a derived title may be replaced by the helper model's (HelperTitle).
+	// Only a derived title may be replaced by the helper model's (HelperTitle). A schedule's session has its
+	// starter's title as a started session has: the schedule's name, which it follows while the owner has not
+	// renamed it (RetitleForSchedule), so never the owner's and never the helper's to write.
 	source := "derived"
 	switch {
-	case title != "" && parent != nil:
+	case targetID != "", title != "" && parent != nil:
 		source = "parent"
 	case title != "":
 		source = "owner"

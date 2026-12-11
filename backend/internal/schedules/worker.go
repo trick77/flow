@@ -249,6 +249,10 @@ func (s *Service) start(ctx context.Context, t Target) error {
 		s.log().Warn("schedule session not created", "schedule", sch.ID, "target", t.ID, "err", err)
 		return fail(errorCode(err))
 	}
+	// The name may have changed since it was read above, with the session's row not there yet for that change's own
+	// sync (the helper's answer comes seconds after a save, a create takes that long), or before a restart that cut
+	// that sync off. Whatever the target has become meanwhile: the session is the schedule's.
+	s.syncTitles(ctx, sch.ID)
 	// Not pending any more: the session's first turn ended before the create answered, and its note ended the target
 	// (SessionEnded), or the schedule was deleted meanwhile. The session stays, as its sessions do.
 	if ok, err := s.Store.StartTarget(ctx, t.ID, sessionID, s.now()); err != nil || !ok {
