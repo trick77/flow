@@ -352,25 +352,24 @@ against targeted escapes.
 - **SDK reporting.** `result.total_cost_usd` and `modelUsage` are cumulative over the SDK process; the sidecar
   emits per-turn differences (after a resume from the session's earlier cost, which the host passes as
   `priorCostUsd`), so `turn.ended.costUsd` is one turn's (`docs/events.md`, "Model per turn"). A Bash tool error carries an exit code only through its first line, `Exit code N`.
-- **Mode mapping.** The catalog offers `plan` and `auto` only; accept_edits and full_access stay in the enum and
-  are mapped as below, nothing offers them. plan→`plan`, accept_edits→`acceptEdits`, auto→`auto`,
-  full_access→`bypassPermissions`; the SDK's `default` and `dontAsk` map to no Flow mode: a report of either
-  (init, status, a `setPermissionMode` answer) puts Flow's mode back once, a re-assert answered with such a mode
-  again raises the notice `mode_unmapped`; a mode Flow has ends the drift. A host replaying a log takes the session row's mode or cap for one outside the enum ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)); the SDK
-  refuses `bypassPermissions`, also as a later `setPermissionMode`, unless the query started with
-  `allowDangerouslySkipPermissions`, which the sidecar sets exactly when the session's mode cap allows full access.
+- **Mode mapping.** Flow has two modes, `plan` and `auto` (the owner's decision). plan→`plan`, auto→`auto`; the SDK's
+  `default`, `acceptEdits`, `bypassPermissions` and `dontAsk`
+  ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)) map to no Flow mode: a report of one (init, status, a
+  `setPermissionMode` answer) puts Flow's mode back once, a re-assert answered with such a mode again raises the
+  notice `mode_unmapped`; a mode Flow has ends the drift. Only the owner changes the mode (the picker, a plan
+  approval): "allow always" drops the `setMode` suggestions of a tool request. A host replaying a log takes the
+  session row's mode or cap for one outside the enum.
   OpenCode:
   plan→agent `plan` without ask rules (the agent decides) and one deny, `edit` on `*`, which takes `edit` and `write`
   from the plan agent and from its subagents (measured, opencode serve 2.4.2; the shell stays, so plan is not
   read-only for a subagent's shell, `docs/events.md`, "Plan mode"), its plan card from the flow tool `propose_plan`,
-  which asks in plan mode and is denied in every other, every other mode the session's agent (`build` when none)
-  with rules per mode on session create and on every change: accept_edits→`shell` ask,
-  full_access→no ask rules, auto→no rules either: OpenCode's default policy allows everything, so auto is OpenCode's
-  `build` agent as shipped; no classifier, nothing but a secret asks, the sandbox is the boundary. Claude's auto keeps its
-  classifier, so the same label asks for risky actions on Claude and never on OpenCode. OpenCode's subagent tool is not
-  denied in any mode, plan included: a child session inherits the parent's rules, and the adapter carries a subagent's
-  background run in a turn the provider starts (`docs/events.md`, "Subagents"). OpenCode's default policy allows
-  everything, so Flow must send the ask rules for accept_edits. An OpenCode model takes the
+  which asks in plan mode and is denied in every other; auto→the session's agent (`build` when none) with no ask
+  rules of its own, sent on session create and on every change: OpenCode's default policy allows everything, so auto
+  is OpenCode's `build` agent as shipped; no classifier, nothing but a secret asks, the sandbox is the boundary.
+  Claude's auto keeps its classifier, so the same label asks for risky actions on Claude and never on OpenCode.
+  OpenCode's subagent tool is not denied in any mode, plan included: a child session inherits the parent's rules,
+  and the adapter carries a subagent's background run in a turn the provider starts (`docs/events.md`,
+  "Subagents"). An OpenCode model takes the
   efforts the catalog names for it; Flow drops another effort on create and refuses it on a change. After a model
   change the adapter takes an effort the new model has no variant for back to default and logs it
   (`session.settings`). A model runs at the variant its effort names when Flow knows the model's variants
@@ -938,8 +937,7 @@ against targeted escapes.
   of the sandbox runs as the same user, so nothing separates one session's secrets from another's.
   The owner's answer never offers "always": every secret is asked for. Claude: `_meta`
   `anthropic/requiresUserInteraction: true`, no `readOnlyHint`; measured on Claude Code 2.1.336 / SDK 0.3.336, the
-  permission callback then fires in every mode Flow maps, `bypassPermissions` (full access) included, although the
-  SDK warns there that `canUseTool` is not invoked for ordinary calls. OpenCode: a permission rule the adapter sets.
+  permission callback then fires in every mode Flow maps. OpenCode: a permission rule the adapter sets.
   A call without a valid name or with a purpose that is empty or over 1000 characters is refused at once. Both agents'
   notes tell the model never to ask for a secret in chat.
 - **`propose_plan`** (`plan`; OpenCode only, Claude has `ExitPlanMode`): the tool asks nobody. The adapter's rule makes
