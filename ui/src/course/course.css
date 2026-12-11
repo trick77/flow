@@ -1,0 +1,428 @@
+/* An orchestrator session's course (CourseStrip.tsx): the stamps under the
+   recap line, the sidebar's bars (CourseLine.tsx) and the refusal card
+   (RefusalCard.tsx). Colours: done green, stale and overridden sun, missing
+   and refused red, running rain. */
+.course-bar {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--color-border-faint);
+  background: var(--color-panel);
+}
+.course {
+  display: flex;
+  align-items: stretch;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 9px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cs-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin-right: 14px;
+  padding-right: 14px;
+  border-right: 1px solid var(--color-border);
+  color: var(--color-faint);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+}
+.cs-sha {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-ink-bright);
+}
+.cs-head .cs-sha {
+  font-size: 0.8125rem;
+}
+.cs-cnt {
+  display: none;
+  flex: 0 0 auto;
+  align-self: center;
+  margin-right: 12px;
+  color: var(--color-success);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+}
+.cs-off {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-right: 12px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--color-sun-tint);
+  color: var(--color-sun);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+}
+.cs-st {
+  flex: 1 1 0;
+  min-width: 72px;
+}
+.cs-st > button {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  grid-template-rows: 16px auto auto;
+  width: 100%;
+  padding: 0 6px 0 0;
+  border-radius: 6px;
+  text-align: left;
+}
+.cs-st > button:hover .cs-lb,
+.cs-st > button[aria-expanded="true"] .cs-lb {
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-strong);
+  text-underline-offset: 3px;
+}
+.cs-ln {
+  align-self: center;
+  height: 2px;
+  margin: 0 5px;
+  border-radius: 1px;
+  background: var(--color-track);
+}
+.cs-st:last-child .cs-ln {
+  visibility: hidden;
+}
+.cs-st.done .cs-ln,
+.cs-st.overridden .cs-ln {
+  background: rgba(95, 169, 122, 0.45);
+}
+.cs-lb {
+  grid-column: 1 / 3;
+  margin-top: 5px;
+  overflow: hidden;
+  color: var(--color-ink-dim);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-round {
+  color: var(--color-faint);
+}
+.cs-sm {
+  grid-column: 1 / 3;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  line-height: 0.95rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-st.pending .cs-lb,
+.cs-st.pending .cs-sm,
+.cs-st.off .cs-sm {
+  color: var(--color-faint);
+}
+.cs-st.stale .cs-sm,
+.cs-st.overridden .cs-sm {
+  color: var(--color-sun);
+}
+.cs-st.missing .cs-sm,
+.cs-st.refused .cs-sm {
+  color: var(--color-danger);
+}
+.cs-st.missing .cs-lb,
+.cs-st.stale .cs-lb,
+.cs-st.refused .cs-lb {
+  color: var(--color-ink-bright);
+}
+.cs-dot {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--color-track);
+  border-radius: 50%;
+  color: transparent;
+  font: 700 0.625rem/1 var(--font-sans);
+}
+.cs-dot svg {
+  width: 9px;
+  height: 9px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.done > .cs-dot,
+.done > button > .cs-dot {
+  border-color: transparent;
+  background: var(--color-success-tint);
+  color: var(--color-success);
+}
+.running > button > .cs-dot,
+.running > .cs-dot {
+  border-color: var(--color-rain);
+}
+.running > button > .cs-dot::after,
+.running > .cs-dot::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-rain);
+  animation: cs-breathe 1.4s ease-in-out infinite;
+}
+.stale > button > .cs-dot,
+.stale > .cs-dot {
+  border: 1.5px dashed var(--color-sun);
+  color: var(--color-sun);
+}
+.overridden > button > .cs-dot,
+.overridden > .cs-dot {
+  border-color: var(--color-sun);
+  background: var(--color-sun-tint);
+  color: var(--color-sun);
+}
+.missing > button > .cs-dot,
+.missing > .cs-dot,
+.refused > button > .cs-dot,
+.refused > .cs-dot {
+  border: 1.5px dashed var(--color-danger);
+  background: var(--color-danger-tint);
+  color: var(--color-danger);
+}
+@keyframes cs-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .running > button > .cs-dot::after,
+  .running > .cs-dot::after {
+    animation: none;
+  }
+}
+
+/* The step's popover: what Flow saw for it. */
+.cs-pop {
+  position: absolute;
+  top: calc(100% - 2px);
+  left: 50%;
+  z-index: 30;
+  width: min(420px, calc(100vw - 24px));
+  transform: translateX(-50%);
+  padding: 12px 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-popover);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+  font-size: 0.8125rem;
+}
+.cs-pop h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  color: var(--color-ink-bright);
+  font: 560 0.875rem/1.3 var(--font-sans);
+}
+.cs-pop h4 .w {
+  margin-left: auto;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.cs-pop dl {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 0;
+}
+.cs-pop dt {
+  color: var(--color-faint);
+}
+.cs-pop dd {
+  margin: 0;
+  color: var(--color-ink-dim);
+}
+.cs-why {
+  margin: 8px 0 0;
+  color: var(--color-ink-dim);
+  line-height: 1.25rem;
+}
+.cs-src {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border-strong);
+  color: var(--color-faint);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+}
+.c-done {
+  color: var(--color-success);
+}
+.c-stale,
+.c-overridden {
+  color: var(--color-sun);
+}
+.c-missing,
+.c-refused {
+  color: var(--color-danger);
+}
+.c-running {
+  color: var(--color-rain);
+}
+.c-pending,
+.c-off {
+  color: var(--color-faint);
+}
+
+/* The sidebar row's line. */
+.cs-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.cs-line > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cs-minis {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+.cs-minis i {
+  width: 8px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--color-track);
+}
+.cs-minis i.done {
+  background: var(--color-success);
+  opacity: 0.75;
+}
+.cs-minis i.running {
+  background: var(--color-rain);
+}
+.cs-minis i.stale,
+.cs-minis i.overridden {
+  background: var(--color-sun);
+}
+.cs-minis i.missing,
+.cs-minis i.refused {
+  background: var(--color-danger);
+}
+
+/* The refusal card, above the composer. */
+.cs-card {
+  max-width: 760px;
+  margin: 0 auto 12px;
+  padding: 14px 16px;
+  border: 1px solid rgba(217, 83, 79, 0.45);
+  border-radius: 12px;
+  background: var(--color-card);
+}
+.cs-card h5 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 4px;
+  color: var(--color-ink-bright);
+  font: 560 0.9375rem/1.3 var(--font-sans);
+}
+.cs-card h5 .cs-dot {
+  width: 18px;
+  height: 18px;
+}
+.cs-card p,
+.cs-card ul,
+.cs-acts {
+  margin: 4px 0 0 27px;
+}
+.cs-card p {
+  color: var(--color-ink-dim);
+  font-size: 0.875rem;
+  line-height: 1.35rem;
+}
+.cs-card ul {
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+}
+.cs-card li {
+  display: flex;
+  gap: 8px;
+  color: var(--color-ink-dim);
+}
+.cs-card li::before {
+  content: "×";
+  color: var(--color-danger);
+  font-weight: 700;
+}
+.cs-card li.ok::before {
+  content: "✓";
+  color: var(--color-success);
+}
+.cs-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.cs-btn {
+  padding: 5px 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+.cs-btn:hover:not(:disabled) {
+  background: var(--color-track);
+  color: var(--color-ink);
+}
+.cs-btn.pri {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: #fff;
+}
+.cs-btn.pri:hover:not(:disabled) {
+  background: var(--color-accent-strong);
+}
+.cs-btn:disabled {
+  opacity: 0.6;
+}
+.cs-card .cs-fine {
+  margin-top: 8px;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  line-height: 1.1rem;
+}
+
+@media (max-width: 900px) {
+  .course {
+    overflow: hidden;
+  }
+  .cs-st {
+    min-width: 0;
+  }
+  .cs-st:not(.keep) {
+    display: none;
+  }
+  .cs-st .cs-ln {
+    visibility: hidden;
+  }
+  .cs-cnt {
+    display: block;
+  }
+  .cs-head {
+    margin-right: 10px;
+    padding-right: 10px;
+  }
+  .cs-card p,
+  .cs-card ul,
+  .cs-acts {
+    margin-left: 0;
+  }
+}

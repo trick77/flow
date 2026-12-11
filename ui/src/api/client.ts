@@ -11,6 +11,7 @@ import {
   type AuthSession,
   type ConfigSync,
   type Connections,
+  type CourseOverride,
   type DeviceFlow,
   type Diff,
   type EventPage,
@@ -430,6 +431,17 @@ export function replyPlan(
     "POST",
     `/api/sessions/${seg(sessionId)}/plans/${seg(requestId)}`,
     answer,
+  );
+}
+
+// overrideCourse lets one commit through the merge guard of an orchestrator
+// session: the agent's next merge at head runs without the missing stamps.
+export function overrideCourse(sessionId: string, head: string): Promise<void> {
+  const body: CourseOverride = { head };
+  return request<void>(
+    "POST",
+    `/api/sessions/${seg(sessionId)}/course/override`,
+    body,
   );
 }
 

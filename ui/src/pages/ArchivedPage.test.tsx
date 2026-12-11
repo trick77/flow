@@ -26,6 +26,7 @@ const proj = (id: string, name: string): Project => ({
   setup: { state: "none", repos: [] },
   createdAt: "2026-11-20T10:00:00Z",
   defaultModel: "",
+  mergeGuard: true,
   color: "teal",
 });
 

@@ -260,8 +260,15 @@
   align-items: center;
 }
 .pcard dd.pcard-model,
-.pcard dd.pcard-color {
+.pcard dd.pcard-color,
+.pcard dd.pcard-guard {
   overflow: visible;
+}
+/* The merge guard: a box right-aligned like the other values; what it does
+   is in its title. */
+.pcard dd.pcard-guard {
+  display: flex;
+  justify-content: flex-end;
 }
 /* The badge colour: nine swatches in the facts' row, right-aligned like
    the other values; auto shows the derived colour, outlined dashed. */
@@ -1141,6 +1148,12 @@ textarea.input.prose {
 }
 .arch-branch .mono {
   font-size: 0.6875rem;
+}
+/* An orchestrated session's stamps as they stood at archive. */
+.arch-course {
+  grid-column: 1 / -1;
+  display: flex;
+  min-width: 0;
 }
 
 /* Above the archived list: a filter over title, project, branch and recap,

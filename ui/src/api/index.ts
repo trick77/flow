@@ -49,6 +49,7 @@ export {
   markSessionSeen,
   onUnauthenticated,
   openPreview,
+  overrideCourse,
   pollGitHubDeviceFlow,
   postPresence,
   provideSecret,

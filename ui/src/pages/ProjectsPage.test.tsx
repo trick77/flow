@@ -47,6 +47,7 @@ function project(over: Partial<Project> = {}, setup?: ProjectSetup): Project {
     },
     createdAt: "2026-11-26T10:00:00Z",
     defaultModel: "",
+    mergeGuard: true,
     ...over,
   };
 }
@@ -962,6 +963,41 @@ describe("ProjectsPage", () => {
         "alert",
       ).textContent,
     ).toBe(en.invalidName);
+  });
+
+  describe("merge guard", () => {
+    const box = () =>
+      screen.getByRole("checkbox", { name: "Merge guard of apps" });
+
+    it("turns the guard off at once and names the field set", async () => {
+      const saved = project({ mergeGuard: false });
+      const calls = serve([json(200, saved)]);
+      let events: Answer[] = [];
+      await act(async () => {
+        events = renderPage([project()]).events;
+      });
+      expect(box()).toBeChecked();
+      await act(async () => {
+        fireEvent.click(box());
+      });
+      expect(calls).toEqual([
+        {
+          method: "PATCH",
+          url: "/api/projects/p1",
+          body: { mergeGuard: false },
+        },
+      ]);
+      expect(events).toEqual([
+        {
+          kind: "project.updated",
+          project: saved,
+          projectId: "p1",
+          set: ["mergeGuard"],
+          was: { mergeGuard: true },
+        },
+      ]);
+      expect(box()).toBeEnabled();
+    });
   });
 
   describe("default model", () => {

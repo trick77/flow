@@ -29,6 +29,7 @@ const proj = (id: string, name: string): Project => ({
   setup: { state: "none", repos: [] },
   createdAt: ago(9000),
   defaultModel: "",
+  mergeGuard: true,
 });
 
 const s = (over: Partial<SessionSummary>): SessionSummary => ({

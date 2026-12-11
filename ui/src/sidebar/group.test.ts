@@ -111,6 +111,7 @@ describe("sidebar grouping", () => {
       setup: { state: "done", repos: [] },
       createdAt: "2026-11-26T10:00:00Z",
       defaultModel: "",
+      mergeGuard: true,
     });
     const at = (id: string, projectId: string, t: string) => ({
       ...s(id, "idle", t),
@@ -165,6 +166,7 @@ describe("sidebar grouping", () => {
       setup: { state: "none", repos: [] },
       createdAt,
       defaultModel: "",
+      mergeGuard: true,
     });
     const used = new Map([
       ["old", Date.parse("2026-11-20T10:00:00Z")],
@@ -353,6 +355,7 @@ describe("layouts", () => {
     setup: { state: "none", repos: [] },
     createdAt: "2026-11-26T10:00:00Z",
     defaultModel: "",
+    mergeGuard: true,
   });
   const list = [
     s("pin", "approval", "2026-11-26T08:00:00Z", { pinned: true }),
@@ -544,6 +547,7 @@ describe("applyAnswer", () => {
     },
     createdAt: "2026-11-26T10:00:00Z",
     defaultModel: "",
+    mergeGuard: true,
   });
 
   it("never sets a project or the sandbox back to an answer's older state", () => {
