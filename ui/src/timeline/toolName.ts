@@ -78,6 +78,27 @@ export function flowToolTarget(
   return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
 }
 
+// flowToolSessions is the sessions a Flow tool call is about, by id: the one
+// it messages, checks or ends, the ones it waits for.
+export function flowToolSessions(tool: FlowTool, input: unknown): string[] {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    return [];
+  }
+  const rec = input as Record<string, unknown>;
+  const ids =
+    tool === "wait_for_sessions"
+      ? rec.sessions
+      : tool === "send_message" ||
+          tool === "get_status" ||
+          tool === "end_session"
+        ? [rec.session]
+        : [];
+  if (!Array.isArray(ids)) return [];
+  return ids.filter(
+    (id): id is string => typeof id === "string" && id.trim() !== "",
+  );
+}
+
 // useToolName names a tool where only its name is shown (a permission
 // request, a background task's latest step, a call that did not work): a
 // Flow tool by its own name, another server's by its words and the server;

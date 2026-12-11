@@ -106,6 +106,7 @@ export const timeline = {
   // Between a running subagent and its latest step on the live line.
   stepIn: `${EN}›${EN}`,
   separator: " · ",
+  listSeparator: ", ",
   sessionResumed: "Session resumed",
   resumedAt: "Session resumed · {{when}}",
   fromParent: "From parent session",

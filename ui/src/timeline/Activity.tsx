@@ -1,5 +1,6 @@
 import {
   memo,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -42,8 +43,12 @@ import {
   type ScheduleTool,
 } from "./schedule";
 import { useFormatDuration, useNow } from "./time";
+import { shortId } from "../preview/previewLink";
+import { statusClass, statusKey } from "../sidebar/status";
+import { ListedSession, SessionLink } from "./SessionLink";
 import {
   type FlowTool,
+  flowToolSessions,
   flowToolTarget,
   mcpName,
   useToolName,
@@ -207,9 +212,58 @@ function flowVerb(row: ToolRow, running: boolean): FlowTool | undefined {
 export function toolHasTarget(row: ToolRow, running: boolean): boolean {
   const flow = flowVerb(row, running);
   if (flow !== undefined) {
-    return flowToolTarget(flow, row.input) !== undefined;
+    return (
+      flowToolTarget(flow, row.input) !== undefined ||
+      flowToolSessions(flow, row.input).length > 0
+    );
   }
   return knownKind(row.kind) !== "todo";
+}
+
+// FlowSessions names the sessions a Flow call is about, each a link by its
+// title (its short id while the list does not know it). While a wait runs,
+// each says its status: the row alone tells whether the waited-for work
+// moves. plain: no links (inside a button).
+function FlowSessions({
+  ids,
+  live,
+  plain,
+}: {
+  ids: string[];
+  live: boolean;
+  plain: boolean;
+}) {
+  const { t } = useTranslation("timeline");
+  const { t: ts } = useTranslation("sidebar");
+  const listed = useContext(ListedSession);
+  return (
+    <>
+      {ids.map((id, i) => {
+        const s = listed?.(id);
+        const name = s?.title || shortId(id) || id;
+        return (
+          <span key={id}>
+            {i > 0 && t("listSeparator")}
+            {plain ? (
+              name
+            ) : (
+              <SessionLink id={id} listedOnly>
+                {name}
+              </SessionLink>
+            )}
+            {live && s !== undefined && (
+              <>
+                {t("separator")}
+                <span className={`status ${statusClass(s.status)}`}>
+                  {ts(statusKey(s.status))}
+                </span>
+              </>
+            )}
+          </span>
+        );
+      })}
+    </>
+  );
 }
 
 // ToolTarget is what the tool works on: the path, command, pattern, URL, or
@@ -218,16 +272,27 @@ export function toolHasTarget(row: ToolRow, running: boolean): boolean {
 export function ToolTarget({
   row,
   running,
+  plain = false,
 }: {
   row: ToolRow;
   running: boolean;
+  // plain: inside a button (the fold's live line), so no links.
+  plain?: boolean;
 }) {
   const { t } = useTranslation("timeline");
   const toolName = useToolName();
   if (!toolHasTarget(row, running)) return null;
   const flow = flowVerb(row, running);
   if (flow !== undefined) {
-    return <span>{flowToolTarget(flow, row.input)}</span>;
+    const target = flowToolTarget(flow, row.input);
+    if (target !== undefined) return <span>{target}</span>;
+    return (
+      <FlowSessions
+        ids={flowToolSessions(flow, row.input)}
+        live={running && flow === "wait_for_sessions"}
+        plain={plain}
+      />
+    );
   }
   if (
     mcpName(row.name) !== undefined &&
@@ -398,7 +463,15 @@ function Verb({ text, followed }: { text: string; followed: boolean }) {
 
 // ToolHead is a call's verb, running or done, and its target. A workflow
 // and the schedule tools say what they are in their own words.
-function ToolHead({ row, running }: { row: ToolRow; running: boolean }) {
+function ToolHead({
+  row,
+  running,
+  plain = false,
+}: {
+  row: ToolRow;
+  running: boolean;
+  plain?: boolean;
+}) {
   const { t } = useTranslation("timeline");
   const verb = useToolVerb();
   if (running && row.held !== undefined) {
@@ -408,7 +481,7 @@ function ToolHead({ row, running }: { row: ToolRow; running: boolean }) {
           text={t("toolHeld", { n: formatNumber(row.held) })}
           followed={toolHasTarget(row, running)}
         />
-        <ToolTarget row={row} running={running} />
+        <ToolTarget row={row} running={running} plain={plain} />
       </>
     );
   }
@@ -422,7 +495,7 @@ function ToolHead({ row, running }: { row: ToolRow; running: boolean }) {
   return (
     <>
       <Verb text={verb(row, running)} followed={toolHasTarget(row, running)} />
-      <ToolTarget row={row} running={running} />
+      <ToolTarget row={row} running={running} plain={plain} />
     </>
   );
 }
@@ -1389,7 +1462,7 @@ function rowFailed(row: ActivityRow): boolean {
 function StepHead({ row }: { row: ActivityRow }) {
   switch (row.type) {
     case "tool":
-      return <ToolHead row={row} running={!row.finished} />;
+      return <ToolHead row={row} running={!row.finished} plain />;
     case "raw":
       return <RawHead row={row} />;
     case "task":
