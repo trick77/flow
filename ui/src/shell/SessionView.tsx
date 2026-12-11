@@ -72,6 +72,7 @@ import {
 } from "../timeline/fold";
 import { OpenDiff } from "../timeline/OpenDiff";
 import { OpenSession } from "../timeline/SessionLink";
+import { useLogPreview } from "../timeline/useLogPreview";
 import { ChildRequests } from "./ChildRequests";
 import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
@@ -925,6 +926,15 @@ function MainView({
     sinceSeq: session.lastSeq,
   });
   const folded = useMemo(() => foldEvents(stream), [stream]);
+  // A long log's end shows while the stream reads it all back; not over a
+  // stream remembered read back, nor with the sandbox down (no log to read).
+  const preview = useLogPreview(
+    session.id,
+    session.lastSeq,
+    !down && !stream.restored,
+    folded.ended,
+    folded.readSeq,
+  );
   // The same list until one of its parts changes; every event makes a new
   // folded.
   const backgroundTasks = useMemo(
@@ -956,6 +966,13 @@ function MainView({
     [down, folded, echo, short, sends],
   );
   const shown = sentView.folded;
+  // The preview as the timeline would show it: the owner's sends, the
+  // preview cards, a sandbox gone down.
+  const previewShown = useMemo(
+    () =>
+      preview && shownTimeline(preview, { down, short, sends, echo }).folded,
+    [down, preview, echo, short, sends],
+  );
   // The files of the session's preview cards, in the header's list.
   const files = useMemo(() => previewFiles(shown.items), [shown.items]);
   // The bar follows the sidebar's clock: one truth for both.
@@ -1198,6 +1215,7 @@ function MainView({
                 modes={catalog?.modes}
                 modeCap={session.modeCap}
                 pinAt={sent}
+                preview={previewShown}
                 onAnswerInComposer={(requestId) => {
                   // The box takes the focus; text already typed in it is
                   // the answer, sent as the composer would send it. Only

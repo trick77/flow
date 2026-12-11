@@ -696,6 +696,12 @@ svg.i {
 .tl-pending {
   visibility: hidden;
 }
+.tl-preview {
+  margin-bottom: 24px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--color-muted);
+}
 
 /* user bubble */
 .u-msg {

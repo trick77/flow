@@ -524,12 +524,21 @@ function useFollow(
     [leave, touch],
   );
 
+  // keepFromEnd puts the view this far above the content's end, following
+  // nothing: an owner's place kept across a swap of what the view shows.
+  const keepFromEnd = useCallback((fromEnd: number) => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight - fromEnd;
+    lastTop.current = el.scrollTop;
+  }, []);
   return {
     scroller,
     content,
     dock,
     pin,
     rest,
+    keepFromEnd,
     following,
     heldCard,
     untouchedSinceRest,
@@ -581,10 +590,14 @@ export function Timeline({
   after,
   dock,
   pinAt,
+  preview,
   ...ctx
 }: {
   sessionId: string;
   folded: Folded;
+  // The end of a long log, folded on its own (useLogPreview): shown only to
+  // look at, at the bottom, while the read-back keeps the timeline hidden.
+  preview?: Folded;
   working: boolean;
   provider?: Provider;
   // The turn as the composer's background chip sees it (a sandbox that does
@@ -616,15 +629,28 @@ export function Timeline({
     dock: dockRef,
     pin,
     rest,
+    keepFromEnd,
     following,
     heldCard,
     untouchedSinceRest,
     handlers,
   } = useFollow(dock != null, waitingRef, evaluateRef);
   const shown = useReveal(folded);
-  const items = readOnly
-    ? folded.items.filter((item) => !waits(item))
-    : folded.items;
+  // The preview shows until the read-back holds all of it (useLogPreview
+  // drops it then), whatever the reveal's timers say: they may show the
+  // read-back while it still stands at the log's start. Once shown, the view
+  // stays: the read-back that replaces it holds its end.
+  const previewing = preview !== undefined && !folded.ended;
+  const [previewed, setPreviewed] = useState(false);
+  if (previewing && !previewed) setPreviewed(true);
+  const visible = shown || previewing || previewed;
+  // What the items and the working row show.
+  const view = previewing ? preview : folded;
+  const items = previewing
+    ? view.items.filter((item) => !waits(item))
+    : readOnly
+      ? folded.items.filter((item) => !waits(item))
+      : folded.items;
   // The first request of the turn that waits now: its card opens at the view's
   // top; a second card arriving moves nothing while the first holds. A request
   // from a turn that went on (an undecided permission) is no wait of ours.
@@ -655,7 +681,7 @@ export function Timeline({
   // component. Both the layout effect below and the ResizeObserver call it.
   const evaluateWaiting = useCallback(
     (reveal: boolean) => {
-      if (!shown) return;
+      if (!visible) return;
       const box = content.current;
       const own = waitingSig === "" ? [] : waitingSig.split("\n");
       const groups = box
@@ -709,7 +735,7 @@ export function Timeline({
       }
     },
     [
-      shown,
+      visible,
       waitingSig,
       content,
       scroller,
@@ -730,11 +756,41 @@ export function Timeline({
   // while hidden. A card that arrives while the view follows rests the first
   // card again; a card that holds keeps the view where it is until it is
   // answered. An owner who scrolled up stays.
+  // A preview shows at the bottom, no card waits in it. Its swap for the
+  // read-back is the reveal: a view that follows goes to the end or its first
+  // waiting card; an owner who scrolled up in the preview keeps the distance
+  // from the end, the read-back's end being the preview's.
+  const previewingBefore = useRef(false);
+  const previewHeight = useRef(0);
   useLayoutEffect(() => {
     const reveal = !shownBefore.current;
-    shownBefore.current = shown;
-    evaluateWaiting(reveal);
-  }, [shown, evaluateWaiting]);
+    shownBefore.current = visible;
+    const swapped = previewingBefore.current && !previewing;
+    previewingBefore.current = previewing;
+    const top = scroller.current?.scrollTop;
+    if (swapped && top !== undefined && !following()) {
+      keepFromEnd(previewHeight.current - top);
+      return;
+    }
+    if (previewing) {
+      if (reveal) pin();
+      return;
+    }
+    evaluateWaiting(reveal || swapped);
+  }, [
+    visible,
+    previewing,
+    evaluateWaiting,
+    scroller,
+    following,
+    pin,
+    keepFromEnd,
+  ]);
+  // The preview's height at its last layout, for the swap above.
+  useLayoutEffect(() => {
+    if (previewing && scroller.current)
+      previewHeight.current = scroller.current.scrollHeight;
+  });
   const pinBefore = useRef(pinAt);
   useLayoutEffect(() => {
     if (pinAt === pinBefore.current) return;
@@ -748,7 +804,7 @@ export function Timeline({
   // the working indicator, with the clock and the step or "Thinking…".
   // Anything below it (the agent's text, a card) hands that to the
   // indicator at the bottom: one live indication, always the lowest.
-  const last = folded.items[folded.items.length - 1];
+  const last = view.items[view.items.length - 1];
   const tail =
     last?.type === "fold" && last.running && last.latest ? last : undefined;
   // The callback by reference: a new function each render of the parent
@@ -789,7 +845,7 @@ export function Timeline({
   }
   if (next !== heard) setHeard(next);
   // No turn runs and work of an earlier one does: the indicator says so.
-  const late = !working && folded.lateWork;
+  const late = !working && view.lateWork;
   // One background task stops by its id now: the agent's capabilities and
   // the open turn, the same rule and turn state as the composer's background
   // chip. The app shell loads the catalog; until it has, the stop stays
@@ -804,17 +860,18 @@ export function Timeline({
     );
   return (
     <div
-      className={shown ? "timeline" : "timeline timeline-pending"}
+      className={visible ? "timeline" : "timeline timeline-pending"}
       ref={scroller}
       {...handlers}
     >
       <div
-        className={shown ? "tl" : "tl tl-pending"}
+        className={visible ? "tl" : "tl tl-pending"}
         role="log"
         aria-label={t("label")}
-        aria-busy={shown ? undefined : true}
+        aria-busy={shown && !previewing ? undefined : true}
         ref={content}
       >
+        {previewing && <div className="tl-preview">{t("previewEarlier")}</div>}
         <SandboxWarm.Provider value={sandboxWarm}>
           {items.map((item) => (
             <Item
@@ -824,10 +881,10 @@ export function Timeline({
               provider={provider ?? folded.provider}
               // Only a group shows a stop: a turn's start or end leaves the
               // other memoised items alone.
-              taskStop={item.type === "fold" && taskStop}
-              readOnly={readOnly}
+              taskStop={!previewing && item.type === "fold" && taskStop}
+              readOnly={readOnly || previewing}
               live={item === tail}
-              thinking={item === tail ? folded.thinking : undefined}
+              thinking={item === tail ? view.thinking : undefined}
               modes={ctx.modes}
               modeCap={ctx.modeCap}
               onAnswerInComposer={onAnswerInComposer}
@@ -836,14 +893,14 @@ export function Timeline({
         </SandboxWarm.Provider>
         {(working || late) && !tail && (
           <WorkingIndicator
-            tool={folded.openTool}
-            thinking={folded.thinking}
-            startedAt={folded.turnStartedAt}
+            tool={view.openTool}
+            thinking={view.thinking}
+            startedAt={view.turnStartedAt}
             late={late}
-            lateCount={folded.backgroundTasks.length}
+            lateCount={view.backgroundTasks.length}
           />
         )}
-        {after}
+        {!previewing && after}
       </div>
       {/* The state of work for screen readers, once per change: the steps
           stay in the log, read on demand. */}

@@ -4120,3 +4120,111 @@ describe("Timeline of a log with a removed mode", () => {
     expect(row("perm:r").querySelector(".cwd")).toBeNull();
   });
 });
+
+describe("Timeline with a preview of the log's end", () => {
+  const turn = (seq: number, text: string, turnId: string) => [
+    mk("turn.started", {}, { seq, turn: turnId }),
+    mk(
+      "assistant.text",
+      { blockId: `b${seq}`, text },
+      { seq: seq + 1, turn: turnId },
+    ),
+  ];
+  const tailEvents = turn(5000, "the last answer", "t-9");
+  const preview = foldEvents({ ...stateOf(tailEvents), lastSeq: 5001 });
+
+  it("shows the preview while the read-back hides the timeline, then the timeline", () => {
+    const reading = foldEvents({
+      ...emptyStream,
+      replayTo: 5001,
+      reading: true,
+    });
+    const { rerender } = render(
+      <Timeline
+        sessionId="s1"
+        folded={reading}
+        working={false}
+        preview={preview}
+      />,
+    );
+    expect(screen.getByText("the last answer")).toBeInTheDocument();
+    expect(screen.getByRole("log")).not.toHaveClass("tl-pending");
+    expect(screen.getByText(en.timeline.previewEarlier)).toBeInTheDocument();
+    expect(screen.getByRole("log")).toHaveAttribute("aria-busy", "true");
+    const all = foldEvents({
+      ...stateOf([...turn(1, "the first answer", "t-1"), ...tailEvents]),
+      caughtUp: true,
+    });
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={all}
+        working={false}
+        preview={preview}
+      />,
+    );
+    expect(screen.getByText("the first answer")).toBeInTheDocument();
+    expect(screen.queryByText(en.timeline.previewEarlier)).toBeNull();
+    expect(screen.getByRole("log")).not.toHaveAttribute("aria-busy");
+  });
+
+  it("keeps the preview over a read-back at the log's start, then shows the read-back", () => {
+    vi.useFakeTimers();
+    try {
+      const start = foldEvents({
+        ...stateOf(turn(1, "the first answer", "t-1")),
+        replayTo: 5001,
+      });
+      const { rerender } = render(
+        <Timeline
+          sessionId="s1"
+          folded={start}
+          working={false}
+          preview={preview}
+        />,
+      );
+      // The reveal's longest wait passes: the read-back is still at its start.
+      act(() => vi.advanceTimersByTime(10_000));
+      expect(screen.getByText("the last answer")).toBeInTheDocument();
+      expect(screen.queryByText("the first answer")).toBeNull();
+      // The read-back holds the page's end (the hook drops the preview): the
+      // view stays shown, no hidden gap until the stream's caught_up.
+      const all = foldEvents({
+        ...stateOf([...turn(1, "the first answer", "t-1"), ...tailEvents]),
+        replayTo: 5001,
+      });
+      rerender(<Timeline sessionId="s1" folded={all} working={false} />);
+      expect(screen.getByText("the first answer")).toBeInTheDocument();
+      expect(screen.getByRole("log")).not.toHaveClass("tl-pending");
+      expect(screen.queryByText(en.timeline.previewEarlier)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the working row of the preview's open turn", () => {
+    const open = foldEvents({
+      ...stateOf([mk("turn.started", {}, { seq: 5000, turn: "t-9" })]),
+      lastSeq: 5000,
+    });
+    const reading = foldEvents({
+      ...emptyStream,
+      replayTo: 5001,
+      reading: true,
+    });
+    render(<Timeline sessionId="s1" folded={reading} working preview={open} />);
+    expect(document.querySelector(".tl-pending")).toBeNull();
+    expect(screen.getByRole("log").textContent).toMatch(/Working|Thinking/);
+  });
+
+  it("shows nothing of the read-back without a preview, as before", () => {
+    const reading = foldEvents({
+      ...emptyStream,
+      replayTo: 5001,
+      reading: true,
+    });
+    render(<Timeline sessionId="s1" folded={reading} working={false} />);
+    expect(screen.getByRole("log")).toHaveClass("tl-pending");
+    expect(screen.queryByText(en.timeline.previewEarlier)).toBeNull();
+  });
+});
