@@ -1675,7 +1675,8 @@ are, and the dialog shows no mode while one is all it could offer. A slot's work
 kept on the target while it is open, the last of several. Not to be confused with the agent's own timers
 (`schedule.updated` in the session log, `SessionSummary.scheduled`, "Session idle" above): those live in the agent
 process, a schedule in Flow's database. Limits: 50 schedules, 1 to 100 projects each, a name of 80 characters (empty:
-the prompt's first line, without the tabs, control and invisible characters a name is refused for), a prompt of 4000 that with the suffix still fits one log line, interval text of 200.
+the prompt's first line, without the tabs, control and invisible characters a name is refused for, then the helper
+model's, see "Schedule name" below), a prompt of 4000 that with the suffix still fits one log line, interval text of 200.
 
 **Schedule worker.** One loop (`RunSchedules`), a pass at start, then every 30 s and at once after a run the owner
 asked for; one pass at a time, a failing step is logged and tried by the next pass. In order:
@@ -1795,6 +1796,21 @@ of it field by field, it runs and keeps the 1 h floor. So the slot saved is the 
 model call. Without a helper model no text is read and nothing previews (`provider_unavailable`, field `interval`):
 no schedule gets a new interval, existing ones run and every other field can be edited. One call per reading, the
 first 200 characters, metered as task `schedule`; a helper that does not answer is `upstream`.
+
+**Schedule name (helper model).** `schedules.name_source` says who wrote the name: `owner` (typed), `prompt` (the
+prompt's first line), `helper`, or '' for a schedule from before the column, which no migration renames. A save
+without a name stores the prompt's first line at once and never waits; with a helper model Flow then asks it once
+in the background, as for a session title (the same instruction, the prompt's first 2000 characters, 20 s, no
+retry; task `schedule_name`, no session and no project on the row). The answer is cleaned and cut as a derived name
+and lands in an UPDATE guarded by `name_source = 'prompt'` and the prompt it was written for: an owner's name or an
+edited prompt in the meantime wins, and of two answers for one prompt the first stands. It is published as
+`schedule.updated`; the pages show the first line until then, no placeholder. No model, a failure or an unusable
+answer: the first line stays. An update writes a name that is not the owner's again (first line, then the helper),
+except the helper's own while the prompt stands, so a pause asks for nothing and renames nothing. A name in the
+update is the owner's; an empty one hands it back to Flow. For '' the update decides: a name equal to the prompt's
+first line was derived, any other is the owner's. The dialog shows a name Flow wrote as an empty field and sends a
+name only when one was typed. A run's sessions take the name the schedule has when the run starts. The calls end
+with the base context and are waited for with the worker (`WaitSchedules`), before the database closes.
 
 **System stats.** flowd's `GET /v1/stats` reports CPU pressure (PSI `some`/`full` avg10) and memory (current, max;
 0 no limit) of the sandbox's root cgroup, and the usage of its three filesystems (root, home volume, work volume; one
