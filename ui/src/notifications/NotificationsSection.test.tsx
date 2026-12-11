@@ -57,6 +57,9 @@ const lastAlert = () => {
 
 const button = (name: string) => screen.getByRole("button", { name });
 const noButton = (name: string) => screen.queryByRole("button", { name });
+// kinds is the header of the row of what is sent.
+const kinds = () =>
+  screen.getByRole("button", { name: new RegExp(`^${en.kinds}`) });
 
 describe("NotificationsSection", () => {
   it("turns push on for this device", async () => {
@@ -69,6 +72,8 @@ describe("NotificationsSection", () => {
       screen.getByRole("heading", { level: 2, name: en.title }),
     ).toBeInTheDocument();
     expect(screen.getByText(en.deviceOff)).toBeInTheDocument();
+    // What is never sent shows with every row closed.
+    expect(kinds()).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText(en.note)).toBeInTheDocument();
     expect(noButton(en.sendTest)).toBeNull();
     await act(async () => {
@@ -263,6 +268,12 @@ describe("NotificationsSection", () => {
         return json(200, held);
       },
     });
+    // Closed, the row says how many are on.
+    expect(kinds()).toHaveTextContent("All 4 events");
+    expect(kinds()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fireEvent.click(kinds());
+    expect(kinds()).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(en.needsYouHint)).toBeInTheDocument();
     expect(screen.getByText(en.systemHint)).toBeInTheDocument();
     expect(screen.getByText(en.kindsHint)).toBeInTheDocument();
@@ -277,6 +288,10 @@ describe("NotificationsSection", () => {
         body: { [field]: false },
       });
     }
+    expect(kinds()).toHaveTextContent("0 of 4 events");
+    fireEvent.click(button(resources.en.settings.close));
+    expect(kinds()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
   it("puts a switch back when the save fails, and follows the answer", async () => {
@@ -290,6 +305,8 @@ describe("NotificationsSection", () => {
       },
       { ...profile, notifyTurnDone: false },
     );
+    expect(kinds()).toHaveTextContent("3 of 4 events");
+    fireEvent.click(kinds());
     const done = screen.getByRole("checkbox", { name: en.turnDone });
     expect(done).not.toBeChecked();
     fireEvent.click(done);
