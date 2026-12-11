@@ -235,6 +235,9 @@ type ProjectRef struct {
 	// Current marks the calling session's project: Flow never sets it, flowd mcp does when it serves the list.
 	Current bool      `json:"current,omitempty"`
 	Repos   []RepoRef `json:"repos"`
+	// MergeGuardOff: the owner turned the merge guard off for this project. Read by the orchestrator's session host
+	// at each check (live, no restart); list_projects leaves it out. Absent from an older Flow: the guard is on.
+	MergeGuardOff bool `json:"mergeGuardOff,omitempty"`
 }
 
 // RepoRef is one repository of a ProjectRef.

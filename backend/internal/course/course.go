@@ -11,6 +11,7 @@ package course
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,6 +68,15 @@ type Fold struct {
 	bash       map[string]string
 	heads      map[string]string // HEAD by repo from commits.added
 	overrides  map[string]bool   // heads the owner let through
+	gitMoved   bool              // a shell command that may have moved a ref finished (GitMoved)
+}
+
+// GitMoved reports, once, whether a shell command that may have pushed or merged finished since the last call: the
+// host reads git again then.
+func (f *Fold) GitMoved() bool {
+	m := f.gitMoved
+	f.gitMoved = false
+	return m
 }
 
 // New is an empty course.
@@ -160,6 +170,11 @@ func (f *Fold) Apply(e event.Event) {
 		}
 	case *event.CourseOverridden:
 		f.overrides[p.Head] = true
+	case *event.WorktreeAdded:
+		// A worktree is cut from origin/<default>: that branch is what a push must not land on unguarded.
+		if b, ok := strings.CutPrefix(p.BaseRef, "origin/"); ok && b != "" && !slices.Contains(f.Defaults, b) {
+			f.Defaults = append(f.Defaults, b)
+		}
 	}
 }
 
@@ -268,6 +283,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	default:
 		cmd, ok := f.bash[p.ToolID]
 		delete(f.bash, p.ToolID)
+		if ok && (strings.Contains(cmd, "push") || strings.Contains(cmd, "merge")) {
+			f.gitMoved = true
+		}
 		if !ok || p.Status != event.ToolStatusOk {
 			break
 		}

@@ -16,3 +16,4 @@
 {"v":1,"id":"prs-0193a8f2-3","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"pull_requests.set","data":{"items":[{"repo":"dev/toolkit","order":1,"number":212,"url":"https://github.com/dev/toolkit/pull/212","state":"open"}]}}
 {"v":1,"id":"0193a8f2-6000-7000-8000-000000000013","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"shell.run","data":{"runId":"0193a8f2-6000-7000-8000-000000000013","command":"ls -la"}}
 {"v":1,"id":"shutdown-stop-7","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"host.shutdown","data":{"reason":"stop"}}
+{"v":1,"id":"ovr-0193a8f2-1","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"course.override","data":{"head":"5c1e0b2"}}

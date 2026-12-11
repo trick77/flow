@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/adapterkit"
+	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -124,6 +125,9 @@ type Config struct {
 	Root string
 	// Secrets are the secret values this process holds (its credentials), masked in content events.
 	Secrets [][]byte
+	// Push reads a worktree's push state for an orchestrator session's course and merge guard (course.go); nil reads
+	// no git: the gate stays as the log left it.
+	Push PushReader
 }
 
 // Host is one session's host.
@@ -250,6 +254,16 @@ type Host struct {
 	// stops, so a step never outlives the host it works for.
 	jobsCtx    context.Context
 	jobsCancel context.CancelFunc
+
+	// course is an orchestrator session's course (course.go), nil for every other session. courseGit is what git
+	// said last about the worktrees, courseLast the last course.updated logged (its data); courseReading: a git read
+	// runs, courseAgain: another was asked for meanwhile. guardOff is the project's merge guard switch as last read.
+	course        *course.Fold
+	courseGit     []course.Git
+	courseLast    []byte
+	courseReading bool
+	courseAgain   bool
+	guardOff      bool
 }
 
 // beginReply marks a command reply as in flight; call the result once it is written.
@@ -295,9 +309,14 @@ func New(cfg Config) (*Host, error) {
 		h.effort = event.EffortDefault // a spec from a Flow before efforts
 	}
 	h.loadSecrets()
+	if courseOn(cfg.Spec) {
+		h.course = course.New() // default branches from the logged worktree.added events
+		h.guardOff = h.readGuardOff()
+	}
 	h.recover(events)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	defer h.courseReadGit() // the course as git has it now, once the host's own start is logged
 	// The provider process that ran the logged tasks is gone: the new one reports its own, never the old count.
 	h.setBackground(0)
 	if h.turn != "" {
@@ -404,6 +423,7 @@ func (h *Host) recover(events []event.Event) {
 			h.seen[e.Cmd] = true
 			delete(h.reported, e.Cmd)
 		}
+		h.courseApply(e)
 		p, err := e.Payload()
 		if err != nil {
 			continue
@@ -468,6 +488,7 @@ func (h *Host) Close() error {
 	h.endForward()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.course = nil // a git read still running finds no course to log
 	for c := range h.subs {
 		close(c)
 		delete(h.subs, c)
@@ -535,7 +556,9 @@ func (h *Host) tryWrite(e event.Event) error {
 	if p, err := o.Payload(); err == nil {
 		h.observe(e.Turn, p)
 	}
+	h.courseApply(o)
 	h.broadcast(hostproto.Frame{Appended: e.Seq})
+	h.courseAfter(o) // after the broadcast: a course.updated it logs comes after the event it follows
 	return nil
 }
 
@@ -982,6 +1005,11 @@ func (h *Host) apply(c event.Command, p any) error {
 		h.append(event.KindWorktreeAdded, cmd, event.WorktreeAdded(*p))
 	case *event.PullRequestsSet:
 		h.append(event.KindPullRequestsUpdated, cmd, event.PullRequestsUpdated(*p))
+	case *event.CourseOverride:
+		if h.course == nil || p.Head == "" {
+			return &CommandError{Code: hostproto.CodeInvalid, Detail: "no course or no commit"}
+		}
+		h.append(event.KindCourseOverridden, cmd, event.CourseOverridden(*p))
 	case *event.ChildStart:
 		h.append(event.KindChildStarted, cmd, event.ChildStarted(*p))
 	case *event.ChildReport:

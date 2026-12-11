@@ -66,6 +66,9 @@ type StartSpec struct {
 	AttachmentsDir string `json:"attachmentsDir,omitempty"`
 	// AdmitSocket is flowd's socket the Bash hook asks before a shell command runs (op admit); absent: no hook.
 	AdmitSocket string `json:"admitSocket,omitempty"`
+	// GuardSocket is the session host's own socket the Bash hook asks before a merge (op course_check); set for an
+	// orchestrator session only, absent: no merge guard.
+	GuardSocket string `json:"guardSocket,omitempty"`
 }
 
 // MCPServer is one stdio MCP server (the SDK's McpStdioServerConfig).
@@ -108,6 +111,8 @@ type Session struct {
 	// HistoryDir is the project's archived sessions' threads (layout.HistoryDir), "" while it does not exist: an
 	// additional directory, so the grep the flow note suggests reads it without a permission request.
 	HistoryDir string
+	// GuardSocket is the host's own socket for the merge guard (StartSpec.GuardSocket); empty: none.
+	GuardSocket string
 }
 
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
@@ -178,7 +183,7 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	spec := StartSpec{SessionID: s.ID, Resume: st.Resume, Cwd: s.Cwd, Mode: mode, ModeCap: st.ModeCap, Model: st.Model,
 		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,
 		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version, AttachmentsDir: s.AttachmentsDir,
-		AdmitSocket: s.AdmitSocket}
+		AdmitSocket: s.AdmitSocket, GuardSocket: s.GuardSocket}
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
 	if s.HistoryDir != "" {
 		spec.AdditionalDirectories = append(spec.AdditionalDirectories, s.HistoryDir)

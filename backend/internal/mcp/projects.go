@@ -52,6 +52,7 @@ func (s *server) listProjectsTool() tool {
 				if p.Repos == nil {
 					p.Repos = []flowdproto.RepoRef{}
 				}
+				p.MergeGuardOff = false // the host's, not the agent's
 			}
 			out, err := json.Marshal(doc)
 			if err != nil {

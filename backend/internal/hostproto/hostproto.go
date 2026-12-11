@@ -30,6 +30,10 @@ const (
 	// OpTaskOutput asks the session's adapter for a background task's output (Request.Task, Response.Task).
 	// Additive within protocol 1: a host from before answers invalid.
 	OpTaskOutput Op = "task_output"
+	// OpCourseCheck asks the merge guard whether a shell command may run (Request.Check, Response.Check). Sent by the
+	// Claude sidecar's Bash hook of the same host's session, never by flowd; the host hands the sidecar this socket
+	// only when it answers the op.
+	OpCourseCheck Op = "course_check"
 )
 
 // Request is one line from flowd.
@@ -39,6 +43,18 @@ type Request struct {
 	Command *event.Command `json:"command,omitempty"`
 	Notice  *event.Notice  `json:"notice,omitempty"`
 	Task    *TaskRead      `json:"task,omitempty"`
+	Check   *CourseCheck   `json:"check,omitempty"`
+}
+
+// CourseCheck is a shell command the agent is about to run.
+type CourseCheck struct {
+	Command string `json:"command"`
+}
+
+// CourseVerdict is the merge guard's answer: Deny with Reason, the sentence the agent gets, or let it run.
+type CourseVerdict struct {
+	Deny   bool   `json:"deny,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // Response is the host's answer to the request with the same ID.
@@ -51,8 +67,9 @@ type Response struct {
 	// Queued: the command was a message.send that waits in the queue behind the running turn.
 	Queued bool `json:"queued,omitempty"`
 	// Steered: the command was a message.send handed into the running turn; the agent has not read it yet.
-	Steered bool        `json:"steered,omitempty"`
-	Task    *TaskOutput `json:"task,omitempty"`
+	Steered bool           `json:"steered,omitempty"`
+	Task    *TaskOutput    `json:"task,omitempty"`
+	Check   *CourseVerdict `json:"check,omitempty"`
 }
 
 // TaskRead names a read of a background task's output: at most Limit bytes from Offset; a negative Offset is the
