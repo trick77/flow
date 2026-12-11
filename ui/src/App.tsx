@@ -54,7 +54,11 @@ import {
 } from "./sidebar";
 import { byActivity, isChild, isSettled, shelved } from "./sidebar/group";
 import { createScratch, isScratch, unusedScratch } from "./sidebar/scratch";
-import { MainSession, OpenSession } from "./timeline/SessionLink";
+import {
+  ListedSession,
+  MainSession,
+  OpenSession,
+} from "./timeline/SessionLink";
 
 // The notice slot of a scratch project that could not be made.
 const SCRATCH_SLOT = "scratch-create";
@@ -545,6 +549,17 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     [sessionIds],
   );
   const mainOf = useCallback((id: string) => mains.get(id), [mains]);
+  const listed = useMemo(
+    () => new Map([...sessions, ...hidden].map((s) => [s.id, s])),
+    [sessions, hidden],
+  );
+  const listedSession = useCallback(
+    (id: string) => {
+      const s = listed.get(id);
+      return s && { title: s.title, status: s.status };
+    },
+    [listed],
+  );
   // redirected counts the targets that named a child: its main session opens,
   // and the address is corrected even when that showed already.
   const [redirected, setRedirected] = useState(0);
@@ -917,44 +932,46 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               <OpenSession.Provider value={onSelect}>
                 <MainSession.Provider value={mainOf}>
                   <SessionByShort.Provider value={byShort}>
-                    <SessionView
-                      key={selected.id}
-                      session={selected}
-                      main={isChild(selected) ? main : undefined}
-                      started={started}
-                      sandbox={sandbox}
-                      projectName={project?.name}
-                      projectScratch={
-                        project !== undefined && isScratch(project)
-                      }
-                      catalog={catalog}
-                      EventSource={EventSource}
-                      onStatus={onStatus}
-                      onSeen={onSeen}
-                      onUpdated={onUpdated}
-                      archiveAsk={
-                        actions.asking?.sessionId === selected.id
-                          ? actions.asking.check
-                          : undefined
-                      }
-                      onConfirmArchive={actions.confirmArchive}
-                      onCancelArchive={actions.cancelArchive}
-                      hidden={view !== "session"}
-                      echo={
-                        echoFor?.sessionId === selected.id
-                          ? echoFor.echo
-                          : undefined
-                      }
-                      draft={drafts[selected.id]}
-                      onDraftTaken={() => dropDraft(selected.id)}
-                      firstPending={firstPending.has(selected.id)}
-                      previewAsk={
-                        previewAsk?.sessionId === selected.id
-                          ? previewAsk.ask
-                          : undefined
-                      }
-                      onPreviewAskDone={onPreviewAskDone}
-                    />
+                    <ListedSession.Provider value={listedSession}>
+                      <SessionView
+                        key={selected.id}
+                        session={selected}
+                        main={isChild(selected) ? main : undefined}
+                        started={started}
+                        sandbox={sandbox}
+                        projectName={project?.name}
+                        projectScratch={
+                          project !== undefined && isScratch(project)
+                        }
+                        catalog={catalog}
+                        EventSource={EventSource}
+                        onStatus={onStatus}
+                        onSeen={onSeen}
+                        onUpdated={onUpdated}
+                        archiveAsk={
+                          actions.asking?.sessionId === selected.id
+                            ? actions.asking.check
+                            : undefined
+                        }
+                        onConfirmArchive={actions.confirmArchive}
+                        onCancelArchive={actions.cancelArchive}
+                        hidden={view !== "session"}
+                        echo={
+                          echoFor?.sessionId === selected.id
+                            ? echoFor.echo
+                            : undefined
+                        }
+                        draft={drafts[selected.id]}
+                        onDraftTaken={() => dropDraft(selected.id)}
+                        firstPending={firstPending.has(selected.id)}
+                        previewAsk={
+                          previewAsk?.sessionId === selected.id
+                            ? previewAsk.ask
+                            : undefined
+                        }
+                        onPreviewAskDone={onPreviewAskDone}
+                      />
+                    </ListedSession.Provider>
                   </SessionByShort.Provider>
                 </MainSession.Provider>
               </OpenSession.Provider>

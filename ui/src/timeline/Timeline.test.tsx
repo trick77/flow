@@ -18,6 +18,7 @@ import { FakeEventSource } from "../test/fakeEventSource";
 import { fixtureEvents, fixtureLines, mk } from "../test/flowEvents";
 import { THOUGHT_CAP_PX } from "./Activity";
 import { foldEvents, type Folded, withPreviews } from "./fold";
+import { ListedSession } from "./SessionLink";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
 import { clearSessionStreamCache, useSessionStream } from "./useSessionStream";
@@ -823,7 +824,7 @@ describe("Timeline", () => {
     );
     const fold = screen.getByRole("button", { name: /^Working for / });
     expect(fold).toHaveTextContent(
-      /^Working for [^·]+ · Waiting for sessions$/,
+      /^Working for [^·]+ · Waiting for sessions s1$/,
     );
     fireEvent.click(fold);
     expect(row("tool:a")).toHaveTextContent(/^Started a session Fix login$/);
@@ -834,6 +835,58 @@ describe("Timeline", () => {
     // A denied call claims nothing: the kind's verb and the tool's name.
     expect(row("tool:d")).toHaveTextContent(/^Called Start sessiondenied$/);
     expect(container.textContent).not.toContain("mcp__flow__");
+  });
+
+  it("names the sessions a Flow call is about, and while it waits their status", () => {
+    const t = "x";
+    const child = "01a2662b-deea-72d7-a22a-8d6b791349e1";
+    const folded = foldEvents(
+      stateOf([
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
+        mk(
+          "tool.started",
+          {
+            toolId: "a",
+            name: "mcp__flow__send_message",
+            kind: "mcp",
+            input: { session: child, text: "next unit" },
+          },
+          { seq: 2, turn: t },
+        ),
+        mk("tool.finished", { toolId: "a", status: "ok" }, { seq: 3, turn: t }),
+        mk(
+          "tool.started",
+          {
+            toolId: "b",
+            name: "mcp__flow__wait_for_sessions",
+            kind: "mcp",
+            input: { sessions: [child, "gone"] },
+          },
+          { seq: 4, turn: t },
+        ),
+      ]),
+    );
+    render(
+      <ListedSession.Provider
+        value={(id) =>
+          id === child
+            ? { title: "Implement canton AR", status: "working" }
+            : undefined
+        }
+      >
+        <Timeline sessionId="s1" folded={folded} working />
+      </ListedSession.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
+    expect(row("tool:a")).toHaveTextContent(
+      /^Messaged a session Implement canton AR$/,
+    );
+    expect(row("tool:b").querySelector(".ttext")?.textContent).toMatch(
+      line("Waiting for sessions Implement canton AR", "Working, gone"),
+    );
+    expect(
+      within(row("tool:b")).getByRole("link", { name: "Implement canton AR" }),
+    ).toBeInTheDocument();
   });
 
   it("summarizes tool results and outcomes", () => {
