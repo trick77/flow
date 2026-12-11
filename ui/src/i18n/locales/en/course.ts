@@ -16,6 +16,7 @@ export const course = {
     fixes: "Fixes",
     gate: "Gate",
     merge: "Merge",
+    release: "Release",
   },
   state: {
     pending: "Not yet",
@@ -55,6 +56,7 @@ export const course = {
     mergeDoneNoPr: "merged {{at}}",
     mergeRefused: "refused",
     mergeOverridden: "your pass, merge next",
+    releaseDone: "started {{at}}",
   },
   // The popover's rows.
   fact: "Fact",
@@ -72,6 +74,8 @@ export const course = {
     fixes: "Implementer runs after the review",
     gate: "git: the branch's remote ref at HEAD, with a pre-push hook installed",
     merge: "The merge command and its exit",
+    release:
+      "The release command and its exit (a workflow run, a release or tag push); not the run on GitHub",
   },
   why: {
     fixes:

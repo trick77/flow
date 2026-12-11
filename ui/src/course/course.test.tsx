@@ -231,6 +231,22 @@ describe("summary", () => {
     expect(screen.getByText(/^ran \d\d:\d\d$/)).toBeInTheDocument();
   });
 
+  it("shows the release after the merge", () => {
+    render(
+      <CourseStrip
+        course={{
+          guard: true,
+          steps: [
+            step("merge", "done", { pr: 12 }),
+            step("release", "done", { at: new Date().toISOString() }),
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText("Release")).toBeInTheDocument();
+    expect(screen.getByText(/^started \d\d:\d\d$/)).toBeInTheDocument();
+  });
+
   it("says when the gate passed, or that it runs", () => {
     const strip = (more: Partial<CourseStep>) => (
       <CourseStrip
