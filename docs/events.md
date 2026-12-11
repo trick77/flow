@@ -318,7 +318,9 @@ the approval, a started session's ending only on its done or failed report; code
 `code-review` Skill call that ended `ok` after the latest approval (a unit started after it takes it back; a failed
 re-review keeps the earlier stamp); fixes = implementer runs after that review (shown, never blocking: one review per
 build); merge = a `gh pr merge` (not `--auto`) or a push to the default branch that ended ok; a refusal shows what it
-found missing, and the card lists only that; gate =
+found missing, and the card lists only that; release = a release command of the orchestrator that ended ok (`gh
+workflow run` of a release workflow, `gh release create`, a tag push, `make release`, `goreleaser release`; the
+command, not the run it started), back to pending with the next merge, never guarded; gate =
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
 an executable `pre-push` hook (`off` without one: only the review counts); shown `running` while a `git push` call
 runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no hook) and until git is read after it,
