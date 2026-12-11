@@ -1211,6 +1211,92 @@ type PullRequestsSet struct {
 	Items []PullRequestItem `json:"items"`
 }
 
+// CourseStepId: A step of an orchestrated session's course. mock appears only once the orchestrator wrote a
+// mock.
+type CourseStepId string
+
+// CourseStepId values.
+const (
+	CourseStepIdPlan       CourseStepId = "plan"
+	CourseStepIdMock       CourseStepId = "mock"
+	CourseStepIdPlanCheck  CourseStepId = "plan_check"
+	CourseStepIdUnits      CourseStepId = "units"
+	CourseStepIdCodeReview CourseStepId = "code_review"
+	CourseStepIdFixes      CourseStepId = "fixes"
+	CourseStepIdGate       CourseStepId = "gate"
+	CourseStepIdMerge      CourseStepId = "merge"
+)
+
+// CourseStepIdValues lists every CourseStepId.
+var CourseStepIdValues = []CourseStepId{CourseStepIdPlan, CourseStepIdMock, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge}
+
+// CourseState: A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs
+// it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through
+// without it. off: the step does not apply (no pre-push hook, so no gate).
+type CourseState string
+
+// CourseState values.
+const (
+	CourseStatePending    CourseState = "pending"
+	CourseStateRunning    CourseState = "running"
+	CourseStateDone       CourseState = "done"
+	CourseStateStale      CourseState = "stale"
+	CourseStateMissing    CourseState = "missing"
+	CourseStateRefused    CourseState = "refused"
+	CourseStateOverridden CourseState = "overridden"
+	CourseStateOff        CourseState = "off"
+)
+
+// CourseStateValues lists every CourseState.
+var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff}
+
+// CourseStep is part of the contract.
+type CourseStep struct {
+	ID    CourseStepId `json:"id"`
+	State CourseState  `json:"state"`
+	// How often the step began, from 1: a step the course came back to runs again in a new round.
+	Round int `json:"round"`
+	// When the stamp was set (the step's last change).
+	At *time.Time `json:"at,omitempty"`
+	// The commit the stamp holds for (gate, code_review: HEAD when it ran; merge refused or overridden: HEAD then).
+	Commit string `json:"commit,omitempty"`
+	// units: implementer runs; code_review: findings (absent when its output was cut); fixes: implementer runs after
+	// the review; plan_check: review runs.
+	Count int `json:"count,omitempty"`
+	// code_review: the level it ran at (high, medium, ...).
+	Level string `json:"level,omitempty"`
+	// merge: the pull request merged.
+	Pr int `json:"pr,omitempty"`
+}
+
+// CourseUpdated: An orchestrated session's course as the host sees it now, whole: written when a stamp changes.
+// Built from the log and git only, never from what the agent says.
+type CourseUpdated struct {
+	Steps []CourseStep `json:"steps"`
+	// HEAD of the session's first worktree when the course was last read.
+	Head string `json:"head,omitempty"`
+	// The merge guard is on for the session's project.
+	Guard bool `json:"guard"`
+}
+
+// CourseRefused: The merge guard stopped a command: the steps it lacked for head.
+type CourseRefused struct {
+	Command string         `json:"command"`
+	Missing []CourseStepId `json:"missing"`
+	Head    string         `json:"head,omitempty"`
+}
+
+// CourseOverridden: The owner let a merge of head through without the missing stamps; holds for that commit
+// only.
+type CourseOverridden struct {
+	Head string `json:"head"`
+}
+
+// CourseOverride: To the host: the owner lets a merge of head through without the missing stamps.
+type CourseOverride struct {
+	Head string `json:"head"`
+}
+
 // ShellRun: To the host: run command as a shell command in the session (bash mode), outside any turn. runId is
 // the browser's clientId.
 type ShellRun struct {
@@ -1255,6 +1341,7 @@ const (
 	CmdReportWithdraw  CommandKind = "report.withdraw"
 	CmdWorktreeAdd     CommandKind = "worktree.add"
 	CmdPullRequestsSet CommandKind = "pull_requests.set"
+	CmdCourseOverride  CommandKind = "course.override"
 	CmdShellRun        CommandKind = "shell.run"
 	CmdHostShutdown    CommandKind = "host.shutdown"
 )
@@ -1287,6 +1374,7 @@ var CommandKindInfos = []CommandKindInfo{
 	{Kind: CmdReportWithdraw, Ephemeral: false, Sidecar: false, New: func() any { return new(ReportWithdraw) }},
 	{Kind: CmdWorktreeAdd, Ephemeral: false, Sidecar: false, New: func() any { return new(WorktreeAdd) }},
 	{Kind: CmdPullRequestsSet, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsSet) }},
+	{Kind: CmdCourseOverride, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseOverride) }},
 	{Kind: CmdShellRun, Ephemeral: false, Sidecar: false, New: func() any { return new(ShellRun) }},
 	{Kind: CmdHostShutdown, Ephemeral: false, Sidecar: true, New: func() any { return new(HostShutdown) }},
 }
@@ -1333,6 +1421,9 @@ const (
 	KindPullRequestsUpdated EventKind = "pull_requests.updated"
 	KindGateQueued          EventKind = "gate.queued"
 	KindGateStarted         EventKind = "gate.started"
+	KindCourseUpdated       EventKind = "course.updated"
+	KindCourseRefused       EventKind = "course.refused"
+	KindCourseOverridden    EventKind = "course.overridden"
 	KindNotice              EventKind = "notice"
 	KindLiveSnapshot        EventKind = "live.snapshot"
 	KindStreamCaughtUp      EventKind = "stream.caught_up"
@@ -1389,6 +1480,9 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindPullRequestsUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsUpdated) }},
 	{Kind: KindGateQueued, Ephemeral: false, Sidecar: false, New: func() any { return new(GateQueued) }},
 	{Kind: KindGateStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(GateStarted) }},
+	{Kind: KindCourseUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseUpdated) }},
+	{Kind: KindCourseRefused, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseRefused) }},
+	{Kind: KindCourseOverridden, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseOverridden) }},
 	{Kind: KindNotice, Ephemeral: false, Sidecar: false, New: func() any { return new(Notice) }},
 	{Kind: KindLiveSnapshot, Ephemeral: true, Sidecar: false, New: func() any { return new(LiveSnapshot) }},
 	{Kind: KindStreamCaughtUp, Ephemeral: true, Sidecar: false, New: func() any { return new(StreamCaughtUp) }},

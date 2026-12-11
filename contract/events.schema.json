@@ -47,6 +47,9 @@
         { "kind": "pull_requests.updated", "payload": "PullRequestsUpdated" },
         { "kind": "gate.queued", "payload": "GateQueued" },
         { "kind": "gate.started", "payload": "GateStarted" },
+        { "kind": "course.updated", "payload": "CourseUpdated" },
+        { "kind": "course.refused", "payload": "CourseRefused" },
+        { "kind": "course.overridden", "payload": "CourseOverridden" },
         { "kind": "notice", "payload": "Notice" },
         { "kind": "live.snapshot", "payload": "LiveSnapshot", "ephemeral": true },
         { "kind": "stream.caught_up", "payload": "StreamCaughtUp", "ephemeral": true },
@@ -73,6 +76,7 @@
         { "kind": "report.withdraw", "payload": "ReportWithdraw" },
         { "kind": "worktree.add", "payload": "WorktreeAdd" },
         { "kind": "pull_requests.set", "payload": "PullRequestsSet" },
+        { "kind": "course.override", "payload": "CourseOverride" },
         { "kind": "shell.run", "payload": "ShellRun" },
         { "kind": "host.shutdown", "payload": "HostShutdown", "sidecar": true }
       ]
@@ -918,6 +922,62 @@
       "type": "object",
       "required": ["items"],
       "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/PullRequestItem" } } }
+    },
+    "CourseStepId": {
+      "type": "string",
+      "description": "A step of an orchestrated session's course. mock appears only once the orchestrator wrote a mock.",
+      "enum": ["plan", "mock", "plan_check", "units", "code_review", "fixes", "gate", "merge"]
+    },
+    "CourseState": {
+      "type": "string",
+      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate).",
+      "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off"]
+    },
+    "CourseStep": {
+      "type": "object",
+      "required": ["id", "state", "round"],
+      "properties": {
+        "id": { "$ref": "#/$defs/CourseStepId" },
+        "state": { "$ref": "#/$defs/CourseState" },
+        "round": { "type": "integer", "description": "How often the step began, from 1: a step the course came back to runs again in a new round." },
+        "at": { "type": "string", "format": "date-time", "description": "When the stamp was set (the step's last change)." },
+        "commit": { "type": "string", "description": "The commit the stamp holds for (gate, code_review: HEAD when it ran; merge refused or overridden: HEAD then)." },
+        "count": { "type": "integer", "description": "units: implementer runs; code_review: findings (absent when its output was cut); fixes: implementer runs after the review; plan_check: review runs." },
+        "level": { "type": "string", "description": "code_review: the level it ran at (high, medium, ...)." },
+        "pr": { "type": "integer", "description": "merge: the pull request merged." }
+      }
+    },
+    "CourseUpdated": {
+      "type": "object",
+      "description": "An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built from the log and git only, never from what the agent says.",
+      "required": ["steps", "guard"],
+      "properties": {
+        "steps": { "type": "array", "items": { "$ref": "#/$defs/CourseStep" } },
+        "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
+        "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." }
+      }
+    },
+    "CourseRefused": {
+      "type": "object",
+      "description": "The merge guard stopped a command: the steps it lacked for head.",
+      "required": ["command", "missing"],
+      "properties": {
+        "command": { "type": "string" },
+        "missing": { "type": "array", "items": { "$ref": "#/$defs/CourseStepId" } },
+        "head": { "type": "string" }
+      }
+    },
+    "CourseOverridden": {
+      "type": "object",
+      "description": "The owner let a merge of head through without the missing stamps; holds for that commit only.",
+      "required": ["head"],
+      "properties": { "head": { "type": "string" } }
+    },
+    "CourseOverride": {
+      "type": "object",
+      "description": "To the host: the owner lets a merge of head through without the missing stamps.",
+      "required": ["head"],
+      "properties": { "head": { "type": "string" } }
     },
     "ShellRun": {
       "type": "object",

@@ -953,6 +953,70 @@ export interface PullRequestsSet {
   items: PullRequestItem[];
 }
 
+/** A step of an orchestrated session's course. mock appears only once the orchestrator wrote a mock. */
+export type CourseStepId = "plan" | "mock" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge";
+export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["plan", "mock", "plan_check", "units", "code_review", "fixes", "gate", "merge"];
+
+/**
+ * A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it
+ * and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge
+ * through without it. off: the step does not apply (no pre-push hook, so no gate).
+ */
+export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off";
+export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off"];
+
+export interface CourseStep {
+  id: CourseStepId;
+  state: CourseState;
+  /** How often the step began, from 1: a step the course came back to runs again in a new round. */
+  round: number;
+  /** When the stamp was set (the step's last change). */
+  at?: string;
+  /**
+   * The commit the stamp holds for (gate, code_review: HEAD when it ran; merge refused or overridden:
+   * HEAD then).
+   */
+  commit?: string;
+  /**
+   * units: implementer runs; code_review: findings (absent when its output was cut); fixes: implementer
+   * runs after the review; plan_check: review runs.
+   */
+  count?: number;
+  /** code_review: the level it ran at (high, medium, ...). */
+  level?: string;
+  /** merge: the pull request merged. */
+  pr?: number;
+}
+
+/**
+ * An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built
+ * from the log and git only, never from what the agent says.
+ */
+export interface CourseUpdated {
+  steps: CourseStep[];
+  /** HEAD of the session's first worktree when the course was last read. */
+  head?: string;
+  /** The merge guard is on for the session's project. */
+  guard: boolean;
+}
+
+/** The merge guard stopped a command: the steps it lacked for head. */
+export interface CourseRefused {
+  command: string;
+  missing: CourseStepId[];
+  head?: string;
+}
+
+/** The owner let a merge of head through without the missing stamps; holds for that commit only. */
+export interface CourseOverridden {
+  head: string;
+}
+
+/** To the host: the owner lets a merge of head through without the missing stamps. */
+export interface CourseOverride {
+  head: string;
+}
+
 /**
  * To the host: run command as a shell command in the session (bash mode), outside any turn. runId is
  * the browser's clientId.
@@ -986,6 +1050,7 @@ export interface CommandPayloads {
   "report.withdraw": ReportWithdraw;
   "worktree.add": WorktreeAdd;
   "pull_requests.set": PullRequestsSet;
+  "course.override": CourseOverride;
   "shell.run": ShellRun;
   "host.shutdown": HostShutdown;
 }
@@ -1016,6 +1081,7 @@ export const COMMAND_KINDS: readonly CommandKind[] = [
   "report.withdraw",
   "worktree.add",
   "pull_requests.set",
+  "course.override",
   "shell.run",
   "host.shutdown",
 ];
@@ -1072,6 +1138,9 @@ export interface EventPayloads {
   "pull_requests.updated": PullRequestsUpdated;
   "gate.queued": GateQueued;
   "gate.started": GateStarted;
+  "course.updated": CourseUpdated;
+  "course.refused": CourseRefused;
+  "course.overridden": CourseOverridden;
   "notice": Notice;
   "live.snapshot": LiveSnapshot;
   "stream.caught_up": StreamCaughtUp;
@@ -1126,6 +1195,9 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "pull_requests.updated",
   "gate.queued",
   "gate.started",
+  "course.updated",
+  "course.refused",
+  "course.overridden",
   "notice",
   "live.snapshot",
   "stream.caught_up",
