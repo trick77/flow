@@ -471,9 +471,13 @@ func nextRetry(last, base, max time.Duration) time.Duration {
 }
 
 // openCodeArgv is the command line of the sandbox's opencode serve: on localhost only, at the port the sandbox's
-// clients expect it (layout.OpenCodePort).
+// clients expect it (layout.OpenCodePort). Its log goes to stderr, so the unit's journal holds it (the API's
+// unit=opencode): without, it stays in a file in the home volume no API reaches, and a turn that hangs in the server
+// (a plan reviewer silent for 2 min, 2026-12-11) shows nothing. Measured, opencode 2.5.1: --print-logs on serve
+// prints the server's own lines (one per HTTP response at info).
 func openCodeArgv() []string {
-	return []string{layout.OpenCodeCLI, "serve", "--hostname", "127.0.0.1", "--port", strconv.Itoa(layout.OpenCodePort)}
+	return []string{layout.OpenCodeCLI, "--print-logs", "--log-level", "info", "serve", "--hostname", "127.0.0.1",
+		"--port", strconv.Itoa(layout.OpenCodePort)}
 }
 
 // openCodeProps are the systemd properties of that unit: the key files, Flow's OpenCode config (OpenCodeConfig), the
