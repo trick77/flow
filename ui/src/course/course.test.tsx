@@ -287,7 +287,7 @@ describe("CourseLine", () => {
         }}
       />,
     );
-    expect(screen.getByText("1 of 2 stamped")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
   });
 });
 
