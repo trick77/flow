@@ -4202,6 +4202,40 @@ describe("Timeline with a preview of the log's end", () => {
     }
   });
 
+  it("shows the preview's waiting card, open to answer", () => {
+    const asking = foldEvents({
+      ...stateOf([
+        mk("turn.started", {}, { seq: 5000, turn: "t-9" }),
+        mk(
+          "plan.proposed",
+          { requestId: "p", plan: "1. Release" },
+          { seq: 5001, turn: "t-9" },
+        ),
+        mk("session.status", { status: "plan" }, { seq: 5002, turn: "t-9" }),
+      ]),
+    });
+    const reading = foldEvents({
+      ...emptyStream,
+      replayTo: 5002,
+      reading: true,
+    });
+    render(
+      <Timeline
+        sessionId="s1"
+        folded={reading}
+        working={false}
+        preview={asking}
+        modes={["plan", "auto"]}
+        modeCap="plan"
+      />,
+    );
+    const card = row("plan:p");
+    expect(card).toHaveTextContent("Release");
+    const buttons = within(card).getAllByRole("button");
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const b of buttons) expect(b).toBeEnabled();
+  });
+
   it("shows the working row of the preview's open turn", () => {
     const open = foldEvents({
       ...stateOf([mk("turn.started", {}, { seq: 5000, turn: "t-9" })]),

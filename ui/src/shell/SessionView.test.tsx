@@ -26,6 +26,7 @@ import {
   clearSends,
   forgetSends,
   SessionView,
+  shownPreview,
   shownTimeline,
   takeFailed,
   trackSend,
@@ -117,6 +118,53 @@ const turnOf = (seq: number): TypedEvent[] => [
     { seq: seq + 2, turn: "t2", ts: turnAt },
   ),
 ];
+
+describe("shownPreview", () => {
+  // A preview page ending in a plan and a question that wait.
+  const asking = fold([
+    mk("turn.started", {}, { seq: 1, turn: "t" }),
+    mk(
+      "plan.proposed",
+      { requestId: "p", plan: "1. Release" },
+      { seq: 2, turn: "t" },
+    ),
+    mk(
+      "question.asked",
+      {
+        requestId: "q",
+        questions: [
+          {
+            id: "k",
+            text: "Which key?",
+            header: "Key",
+            multiSelect: false,
+            options: [
+              { id: "a", label: "A", description: "" },
+              { id: "b", label: "B", description: "" },
+            ],
+          },
+        ],
+      },
+      { seq: 3, turn: "t" },
+    ),
+    mk("session.status", { status: "question" }, { seq: 4, turn: "t" }),
+  ]);
+
+  it("keeps the waiting cards while the session waits on the owner", () => {
+    expect(asking.pendingQuestion?.request.requestId).toBe("q");
+    expect(shownPreview(asking, "question")).toBe(asking);
+    expect(shownPreview(asking, "plan")).toBe(asking);
+  });
+
+  // Answered here or elsewhere: the page never hears it, the live status does.
+  it("drops them, and the composer's question, once the session moved on", () => {
+    const shown = shownPreview(asking, "working");
+    expect(shown.items.map((i) => i.type)).not.toContain("plan");
+    expect(shown.items.map((i) => i.type)).not.toContain("question");
+    expect(shown.pendingQuestion).toBeUndefined();
+    expect(shown.status).toBe("working");
+  });
+});
 
 describe("shownTimeline", () => {
   it("shows a send at once at the end, with the working row under it", () => {

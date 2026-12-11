@@ -595,8 +595,9 @@ export function Timeline({
 }: {
   sessionId: string;
   folded: Folded;
-  // The end of a long log, folded on its own (useLogPreview): shown only to
-  // look at, at the bottom, while the read-back keeps the timeline hidden.
+  // The end of a long log, folded on its own (useLogPreview): shown at the
+  // bottom while the read-back is short of it. Its waiting cards answer; the
+  // rest is only looked at (no stops).
   preview?: Folded;
   working: boolean;
   provider?: Provider;
@@ -646,18 +647,18 @@ export function Timeline({
   const visible = shown || previewing || previewed;
   // What the items and the working row show.
   const view = previewing ? preview : folded;
-  const items = previewing
+  // A preview's waiting cards are answered there: the owner's gates
+  // (a plan, a permission, a question) are what a long session opens for.
+  const items = readOnly
     ? view.items.filter((item) => !waits(item))
-    : readOnly
-      ? folded.items.filter((item) => !waits(item))
-      : folded.items;
+    : view.items;
   // The first request of the turn that waits now: its card opens at the view's
   // top; a second card arriving moves nothing while the first holds. A request
   // from a turn that went on (an undecided permission) is no wait of ours.
   const ownerWaits =
-    folded.status === "approval" ||
-    folded.status === "question" ||
-    folded.status === "plan";
+    view.status === "approval" ||
+    view.status === "question" ||
+    view.status === "plan";
   const waitingKeys: string[] = [];
   if (ownerWaits) {
     // A user message or a turn the agent began opens the current turn; only
@@ -756,10 +757,11 @@ export function Timeline({
   // while hidden. A card that arrives while the view follows rests the first
   // card again; a card that holds keeps the view where it is until it is
   // answered. An owner who scrolled up stays.
-  // A preview shows at the bottom, no card waits in it. Its swap for the
-  // read-back is the reveal: a view that follows goes to the end or its first
-  // waiting card; an owner who scrolled up in the preview keeps the distance
-  // from the end, the read-back's end being the preview's.
+  // A preview shows as the read-back would: at its end or its first waiting
+  // card. Its swap for the read-back is a reveal again for a view that
+  // follows; an owner who scrolled up in the preview, or a card holding the
+  // view, keeps the distance from the end, the read-back's end being the
+  // preview's.
   const previewingBefore = useRef(false);
   const previewHeight = useRef(0);
   useLayoutEffect(() => {
@@ -772,20 +774,8 @@ export function Timeline({
       keepFromEnd(previewHeight.current - top);
       return;
     }
-    if (previewing) {
-      if (reveal) pin();
-      return;
-    }
     evaluateWaiting(reveal || swapped);
-  }, [
-    visible,
-    previewing,
-    evaluateWaiting,
-    scroller,
-    following,
-    pin,
-    keepFromEnd,
-  ]);
+  }, [visible, previewing, evaluateWaiting, scroller, following, keepFromEnd]);
   // The preview's height at its last layout, for the swap above.
   useLayoutEffect(() => {
     if (previewing && scroller.current)
