@@ -24,6 +24,7 @@ import {
   type PermissionMode,
 } from "./contract/events.gen.js";
 import type { Admission } from "./admit.js";
+import { guardMatcher } from "./guard.js";
 import { toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
 
@@ -92,6 +93,9 @@ export interface StartSpec {
   // admitSocket: flowd's socket the Bash hook asks before a shell command
   // runs (admit.ts). Absent: no hook.
   admitSocket?: string;
+  // guardSocket: the session host's socket the merge guard asks before a
+  // command that may merge (guard.ts). Absent: no guard.
+  guardSocket?: string;
 }
 
 // StartAgent is one subagent definition; effort is never default (the SDK
@@ -279,6 +283,8 @@ export function parseStartSpec(v: unknown): StartSpec | string {
   }
   if (s.admitSocket !== undefined && typeof s.admitSocket !== "string")
     return "admitSocket";
+  if (s.guardSocket !== undefined && typeof s.guardSocket !== "string")
+    return "guardSocket";
   return s as unknown as StartSpec;
 }
 
@@ -493,9 +499,16 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     canUseTool: st.canUseTool,
     // Both names of the subagent tool: Agent, and Task from older Claude
     // Code versions (subagentHook above says why).
+    // The merge guard before the admission: a refused merge never waits
+    // for a slot.
     hooks: admitHooks(
       {
-        PreToolUse: [subagentMatcher(spec, st.lostAgents)],
+        PreToolUse: [
+          ...(spec.guardSocket !== undefined
+            ? [guardMatcher(spec.guardSocket)]
+            : []),
+          subagentMatcher(spec, st.lostAgents),
+        ],
         Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
       },
       st.admission,
