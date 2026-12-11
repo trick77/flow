@@ -1400,8 +1400,9 @@ After an upgrade, a host an older release started (flowd's session state names i
 own) stops sooner: after 10 min without activity (`upgradeStopAfter`, owner's number), also with
 `BACKEND_SESSION_IDLE_STOP=0`, since the rule serves the upgrade, not memory. Stricter than the idle stop: no open turn
 at all, so a pending approval, question or plan is never expired for it; scheduled work and background tasks keep the
-host as above, so a host with a dev server stays on the old release until it stops otherwise (accepted: the dev
-server would die). Only the host stops: the session's terminals run on, on their own units. The next message starts
+host as above, and so do the owner's bash-mode runs still running or detached (flowd's session state counts them:
+the host's hello, or for a host from before its log since its start), up to the same 24 h. A host with a dev server
+stays on the old release until it stops otherwise (accepted: the dev server would die). Only the host stops: the session's terminals run on, on their own units. The next message starts
 the new release with resume. Flow asks flowd only for a session quiet that long and otherwise stoppable, and
 remembers a host found current (or not running) against flowd's release until the host starts or stops: a running
 host never changes its release.
