@@ -311,8 +311,9 @@ against targeted escapes.
   each socket, sends `hello` (`hostproto`). A host started from an older release keeps running it (versioned
   release dirs, `layout.Release`; hosts start from the release's own binary, not the symlink) until it stops; its
   `hello` reports its `hostproto` version, no range is checked. A running host is left alone (EnsureSession returns
-  it as is); the next start after it stopped runs the new release with resume. Designed, not built: flowd asking old
-  hosts to `host.shutdown {whenIdle}` for an upgrade; the host handles `whenIdle`, nothing sends it.
+  it as is); the next start after it stopped runs the new release with resume. flowd's session state names the
+  release a running host's unit starts from (its `ExecStart`), so Flow stops an old host once it is quiet ("Session
+  idle"): Flow decides, not flowd, since only Flow knows what keeps a host (scheduled work, background tasks).
 - **Commands** travel Flow → flowd (`POST /v1/sessions/{id}/commands`) → host socket → (sidecar stdin). Each carries
   an id chosen by the sender (browser `clientId` for messages, deterministic ids for Flow's own: `child-<sid>`,
   `report-<child>-<statusSeq>`, `sent-<child>-<statusSeq>`; flowd's own `gate-<time>-<n>` for a held call's notes; a `child.send`'s
@@ -1395,6 +1396,15 @@ The sandbox stays up; a sandbox that does not run is never started for the rule.
 shutdown: an open request ends `expired`, a running turn `interrupted`; a later answer is refused
 `request_not_pending`. The clock lives in Flow's memory: a Flow restart restarts every clock, so a running host gets
 a full period from the first look after the start. The session resumes on the next message.
+After an upgrade, a host an older release started (flowd's session state names its unit's release, flowd's hello its
+own) stops sooner: after 10 min without activity (`upgradeStopAfter`, owner's number), also with
+`BACKEND_SESSION_IDLE_STOP=0`, since the rule serves the upgrade, not memory. Stricter than the idle stop: no open turn
+at all, so a pending approval, question or plan is never expired for it; scheduled work and background tasks keep the
+host as above, so a host with a dev server stays on the old release until it stops otherwise (accepted: the dev
+server would die). Only the host stops: the session's terminals run on, on their own units. The next message starts
+the new release with resume. Flow asks flowd only for a session quiet that long and otherwise stoppable, and
+remembers a host found current (or not running) against flowd's release until the host starts or stops: a running
+host never changes its release.
 
 **Janitor.** The sandbox is long-lived and fills its disk unseen (measured: 6.0 GB in 51 flowd releases of ~480 MB
 in one dev sandbox). flowd's `POST /v1/janitor` removes every release under `/opt/flow/releases/` that nothing
