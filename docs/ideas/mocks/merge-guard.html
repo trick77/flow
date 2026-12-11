@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: stamps and the merge guard</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 300 700; }
+:root {
+  --bg: #1f1f1e; --panel: #1b1b1a; --border: #323230; --border-strong: #4b4a46; --track: #3a3a37; --raised: #2a2a28;
+  --ink: #faf9f5; --ink-bright: #f3f0e8; --ink-dim: #c7c5bd; --muted: #9c9a92; --faint: #6f6d66; --card: #242422;
+  --accent: #c6613f; --accent-strong: #d97757; --ok: #5fa97a; --bad: #d9534f; --sun: #e0b46a; --rain: #7fb0de;
+  --ok-tint: rgba(95,169,122,.14); --bad-tint: rgba(217,83,79,.12); --sun-tint: rgba(224,180,106,.12);
+  --trace: #858178; --trace-line: #4a4741; --trace-icon: #88857d; --trace-title: #d6d3ca; --bubble: #111110; --popover: #2f2f2c;
+  --sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --serif: "Flow Serif", Georgia, serif; --mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #383837 transparent; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; overflow: hidden; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+button:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 1px; }
+.md { margin: 0 .45em; }
+.sha { font: .75em var(--mono); color: var(--ink-dim); }
+
+/* mock controls: not part of the product */
+.mockbar { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px; background: #141413; border-bottom: 1px dashed var(--border-strong); color: var(--muted); font-size: .8125rem; }
+.mockbar b { color: var(--ink-dim); font-weight: 560; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; }
+.seg button { padding: 3px 9px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--track); color: var(--ink-bright); }
+.seg button.bad { color: var(--sun); }
+.legend { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink-dim); font-size: .75rem; }
+.legend b, body.marks [data-new]::after { display: inline-grid; place-items: center; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--accent-strong); color: #1b1b1a; font: 700 .625rem/1 var(--sans); }
+.legend b { margin-right: 6px; }
+body.marks [data-new] { position: relative; outline: 1px dashed var(--accent-strong); outline-offset: 2px; border-radius: 4px; }
+body.marks [data-new]::after { content: attr(data-new); position: absolute; z-index: 3; top: -9px; right: -4px; }
+.mocknote { flex: 1 0 100%; color: var(--sun); font-size: .75rem; }
+.mocknote:empty { display: none; }
+
+.main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.top { flex: 0 0 auto; height: 44px; display: flex; align-items: center; gap: 9px; padding: 0 20px; border-bottom: 1px solid var(--border); font-size: .9375rem; color: var(--muted); white-space: nowrap; min-width: 0; }
+.top .ttl { color: var(--ink-bright); overflow: hidden; text-overflow: ellipsis; }
+.top .sep { color: var(--faint); }
+.chipb { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 7px; color: var(--ink-dim); font: .75rem var(--mono); }
+.pill { font: 560 .5625rem/1 var(--mono); padding: 3px 4px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent-strong); }
+
+/* the course: one stamp per step, the strip under the header */
+.course { flex: 0 0 auto; display: flex; align-items: stretch; gap: 0; padding: 10px 20px 10px; border-bottom: 1px solid var(--border); background: var(--panel); overflow-x: auto; }
+.head { flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; margin-right: 16px; padding-right: 16px; border-right: 1px solid var(--border); font-size: .6875rem; color: var(--faint); white-space: nowrap; }
+.head .sha { font-size: .8125rem; color: var(--ink-bright); }
+.cnt { display: none; flex: 0 0 auto; flex-direction: column; justify-content: center; margin-right: 12px; color: var(--ok); font-size: .6875rem; line-height: 1rem; white-space: nowrap; }
+.cnt span { color: var(--faint); }
+.st { flex: 1 1 0; min-width: 112px; display: grid; grid-template-columns: 16px minmax(0, 1fr); grid-template-rows: 16px auto auto; padding: 0 6px 0 0; border-radius: 6px; }
+.st:hover .lb, .st[aria-expanded="true"] .lb { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+.st .ln { align-self: center; height: 2px; margin: 0 5px; border-radius: 1px; background: var(--track); }
+.st:last-child .ln { visibility: hidden; }
+.st.done .ln, .st.overridden .ln { background: rgba(95,169,122,.45); }
+.st .lb { grid-column: 1 / 3; margin-top: 5px; color: var(--ink-dim); font-size: .75rem; line-height: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st .sm { grid-column: 1 / 3; color: var(--muted); font-size: .6875rem; line-height: .95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st.pending .lb, .st.pending .sm { color: var(--faint); }
+.st.stale .sm, .st.unseen .sm, .st.overridden .sm { color: var(--sun); } .st.missing .sm, .st.refused .sm { color: var(--bad); }
+.st.missing .lb, .st.stale .lb, .st.refused .lb { color: var(--ink-bright); }
+.dot { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font: 700 .625rem/1 var(--sans); border: 1.5px solid var(--track); color: transparent; }
+.dot svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.done > .dot { border-color: transparent; background: var(--ok-tint); color: var(--ok); }
+.now > .dot { border-color: var(--rain); }
+.now > .dot::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--rain); animation: breathe 1.4s ease-in-out infinite; }
+.stale > .dot { border: 1.5px dashed var(--sun); color: var(--sun); }
+.unseen > .dot { border: 1.5px dashed var(--sun); color: var(--sun); }
+.overridden > .dot { border-color: var(--sun); background: var(--sun-tint); color: var(--sun); }
+.missing > .dot, .refused > .dot { border: 1.5px dashed var(--bad); background: var(--bad-tint); color: var(--bad); }
+@keyframes breathe { 50% { opacity: .35; } }
+
+/* stamp detail popover */
+.wrapc { position: relative; flex: 0 0 auto; }
+.pop { position: absolute; z-index: 6; top: calc(100% - 4px); width: 400px; max-width: calc(100vw - 24px); padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--popover); box-shadow: 0 14px 34px #0009; }
+.pop h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font: 560 .875rem/1.3 var(--sans); color: var(--ink-bright); }
+.pop h4 .w { margin-left: auto; font-size: .75rem; font-weight: 500; }
+.pop dl { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 3px 10px; margin: 0; font-size: .8125rem; }
+.pop dt { color: var(--faint); } .pop dd { margin: 0; color: var(--ink-dim); }
+.pop .why { margin-top: 8px; font-size: .8125rem; line-height: 1.25rem; color: var(--ink-dim); }
+.src { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-strong); color: var(--faint); font-size: .6875rem; line-height: 1rem; }
+.c-done { color: var(--ok); } .c-stale, .c-unseen, .c-overridden { color: var(--sun); } .c-missing, .c-refused { color: var(--bad); } .c-now { color: var(--rain); } .c-pending { color: var(--faint); }
+
+/* timeline */
+.scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.tl { max-width: 760px; margin: 0 auto; padding: 22px 20px 26px; display: flex; flex-direction: column; gap: 12px; }
+.u-msg { display: flex; justify-content: flex-end; }
+.bubble { max-width: min(85%, 600px); padding: 12px 16px; border-radius: 12px; background: var(--bubble); color: var(--ink-bright); line-height: 1.4; }
+.atext { color: var(--ink); line-height: 1.55; }
+.fold { color: var(--trace); font-size: .8125rem; line-height: 1.45rem; }
+.trow { position: relative; display: flex; align-items: flex-start; gap: 14px; padding: 2px 6px 8px; margin: 0 -6px; border-radius: 6px; min-width: 0; }
+.trow:not(:last-child)::before { content: ""; position: absolute; left: calc(.5rem + 5.5px); top: 1.35rem; bottom: -.15rem; width: 1px; background: var(--trace-line); }
+.ticon { display: grid; place-items: center; width: 1rem; height: 1.45rem; flex: 0 0 auto; color: var(--trace-icon); }
+.ticon svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ttext { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--trace-title); }
+.ttext .verb { color: var(--trace); margin-right: 6px; }
+.trow.bad .ttext { color: #e99591; } .trow.bad .ticon { color: var(--bad); }
+.tsrc { flex: 0 0 auto; color: var(--faint); font: .6875rem/1.45rem var(--mono); }
+.stamp { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; padding: 0 7px; border-radius: 6px; font: .6875rem/1.15rem var(--sans); white-space: nowrap; }
+.stamp.done { background: var(--ok-tint); color: var(--ok); } .stamp.stale { background: var(--sun-tint); color: var(--sun); } .stamp.unseen { background: var(--sun-tint); color: var(--sun); }
+
+/* the refusal card: the one place Flow stops the agent */
+.card { border: 1px solid rgba(217,83,79,.45); border-radius: 12px; background: var(--card); padding: 14px 16px; }
+.card.ok { border-color: rgba(224,180,106,.45); }
+.card h5 { display: flex; align-items: center; gap: 9px; margin: 0 0 4px; font: 560 .9375rem/1.3 var(--sans); color: var(--ink-bright); }
+.card h5 .dot { width: 18px; height: 18px; }
+.card p { margin: 4px 0 0 27px; font-size: .875rem; line-height: 1.35rem; color: var(--ink-dim); }
+.card ul { margin: 6px 0 0 27px; padding: 0; list-style: none; font-size: .875rem; line-height: 1.5rem; }
+.card li { display: flex; gap: 8px; color: var(--ink-dim); } .card li::before { content: "×"; color: var(--bad); font-weight: 700; }
+.card li.okk::before { content: "✓"; color: var(--ok); }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0 27px; }
+.btn { padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border-strong); color: var(--ink-dim); font-size: .8125rem; }
+.btn:hover { background: var(--track); color: var(--ink); }
+.btn.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.pri:hover { background: var(--accent-strong); }
+.fine { margin: 8px 0 0 27px; color: var(--faint); font-size: .75rem; line-height: 1.1rem; }
+.working { display: flex; align-items: center; gap: 12px; color: var(--trace-title); font-size: .8125rem; }
+.idle { display: flex; align-items: center; gap: 10px; color: var(--sun); font-size: .8125rem; }
+.idle i { width: 7px; height: 7px; border-radius: 50%; background: var(--sun); }
+.idle.ok { color: var(--ok); } .idle.ok i { background: var(--ok); }
+.dock { flex: 0 0 auto; padding: 0 16px 16px; }
+.composer { max-width: 760px; margin: 0 auto; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--card); padding: 12px 14px; color: var(--faint); font-size: .9375rem; }
+
+@media (max-width: 900px) {
+  .top { padding: 0 12px; } .top .chipb, .top .proj, .top .proj + .sep { display: none; }
+  .course { padding: 8px 12px; overflow: hidden; } .st { min-width: 0; }
+  .st:not(.keep) { display: none; } .st .ln { visibility: hidden; }
+  .cnt { display: flex !important; }
+  .head { margin-right: 10px; padding-right: 10px; }
+  .card p, .card ul, .acts, .fine { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .now > .dot::after { animation: none; } }
+</style>
+</head>
+<body class="marks">
+<div class="mockbar">
+  <b>Mock</b>
+  <span class="seg" id="scen"></span>
+  <span class="seg" id="marks"><button aria-pressed="true">Mark what is new</button></span>
+  <div class="legend"><span><b>1</b>A stamp per step, from what Flow saw, bound to a commit</span><span><b>2</b>A commit after a stamp makes it stale</span><span><b>3</b>Flow refuses the merge while a stamp is missing</span><span><b>4</b>Your override: once, for this commit</span><span><b>5</b>A step Flow cannot see is never stamped done</span></div>
+  <div class="mocknote" id="mocknote"></div>
+</div>
+<main class="main">
+  <header class="top"><span class="proj">flow</span><span class="sep">/</span><span class="ttl">Phase display for orchestrated sessions</span><span class="chipb">phase-display</span><span class="pill">OR</span></header>
+  <div class="course" id="course"></div>
+  <div class="scroll" id="scroll"><div class="tl" id="tl"></div></div>
+  <div class="dock"><div class="composer">Message the orchestrator…</div></div>
+</main>
+<script>
+const I = {
+  shell: '<svg viewBox="0 0 24 24"><path d="M5 7l5 5-5 5M13 17h6"/></svg>',
+  session: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 10h8M8 14h5"/></svg>',
+  commit: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/></svg>',
+  pr: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V10a4 4 0 0 0-4-4h-2"/></svg>',
+  user: '<svg viewBox="0 0 24 24"><path d="M4 12l16-7-7 16-2-7z"/></svg>',
+  stop: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16h.01"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+};
+const GLYPH = { done: I.check, stale: "!", unseen: "?", overridden: "!", missing: "×", refused: "×" };
+const WORD = { done: "Stamped", now: "Running", pending: "Not yet", stale: "Stale", unseen: "Not visible to Flow", overridden: "Overridden by you", missing: "Missing", refused: "Refused" };
+const dot = (st) => `<span class="dot">${GLYPH[st] || ""}</span>`;
+const sha = (x) => `<span class="sha">${x}</span>`;
+
+// step: [label, state, summary, detail{fact, source, commit, time, why}]
+const st = (l, state, sm, d) => ({ l, state, sm, d: d || {} });
+const plan = st("Plan", "done", "v2 approved 14:05", { fact: "You approved plan v2", source: "plan approval event", time: "14:05" });
+const check = st("Plan check", "done", "2 objections", { fact: "Review session ended with a report", source: "started session, role plan-reviewer", time: "13:49" });
+const units = st("Units", "done", "4 of 4, last e93b7d0", { fact: "4 implementer sessions ended, 4 commits", source: "started sessions + commits seen at turn end", commit: "e93b7d0", time: "14:51" });
+const review = st("Code review", "done", "for e93b7d0 · 12 findings", { fact: "Review session ended: 12 findings", source: "started session, role code-reviewer", commit: "e93b7d0", time: "15:02" });
+const fixes = st("Fixes", "done", "2 commits after review", { fact: "1d70c55, f02a9b1 committed after the review", source: "commits seen at turn end", commit: "f02a9b1", time: "15:41", why: "Fixes after the review are shown, not re-reviewed: one review per build, the follow-up review stays the orchestrator's call." });
+const gate = st("Gate", "done", "passed on f02a9b1 · 3m53s", { fact: "git push exited 0 after the pre-push gate", source: "tool call git push, exit code", commit: "f02a9b1", time: "15:45" });
+
+const T = {
+  ask: ["user", "", "Show me in the UI which phase an orchestrated session is in, and whether the review really ran."],
+  rev: ["session", "Started session", "Code review (role code-reviewer)", "14:52"],
+  revEnd: ["session", "Report", "12 findings", "15:02"],
+  c1: ["commit", "Commit", "1d70c55 fixes 1-10", "15:26"],
+  c2: ["commit", "Commit", "f02a9b1 fixes 11-12", "15:41"],
+  push: ["shell", "Shell", "git push origin phase-display", "15:45"],
+  merge: ["pr", "Shell", "gh pr merge 812 --rebase", "15:48"],
+};
+// a timeline row with the stamp it earned: [icon, verb, text, time, class, suffix, stamp state, stamp label]
+const stamped = (e, state, label, t) => [e[0], e[1], e[2], t || e[3], "", "", state, label];
+const S = [
+  { name: "Ready to merge", head: "f02a9b1", steps: [plan, check, units, review, fixes, gate, st("Merge", "done", "#812 15:48", { fact: "gh pr merge exited 0, PR #812 merged", source: "tool call + GitHub", time: "15:48" })],
+    tl: [T.rev, T.revEnd, T.c1, T.c2, stamped(T.push, "done", "Gate · f02a9b1"), stamped(T.merge, "done", "Merge · #812")], end: ["ok", "Merged as #812. Release waits for your word."] },
+  { name: "Review missing", bad: 1, head: "e93b7d0",
+    steps: [plan, check, units, st("Code review", "missing", "no review after e93b7d0", { fact: "No code-reviewer session ended after the last unit", source: "started sessions", commit: "e93b7d0" }), st("Fixes", "pending", ""), st("Gate", "done", "passed on e93b7d0", { ...gate.d, commit: "e93b7d0", time: "14:55" }), st("Merge", "refused", "refused 14:57", { fact: "gh pr merge refused by Flow", source: "PreToolUse hook" })],
+    tl: [["commit", "Commit", "e93b7d0 unit 4", "14:51"], stamped(T.push, "done", "Gate · e93b7d0", "14:55"), ["pr", "Shell", "gh pr merge 812 --rebase", "14:57", "bad", "refused by Flow"]],
+    card: { missing: ["Code review: no review session ended after e93b7d0"], have: ["Gate passed on e93b7d0"], head: "e93b7d0" } },
+  { name: "Gate stale", bad: 1, head: "f02a9b1",
+    steps: [plan, check, units, review, fixes, st("Gate", "stale", "passed on 1d70c55, HEAD moved", { ...gate.d, commit: "1d70c55", time: "15:30", why: "f02a9b1 was committed after this push. The gate never saw it." }), st("Merge", "refused", "refused 15:43", { fact: "gh pr merge refused by Flow", source: "PreToolUse hook" })],
+    tl: [T.rev, T.revEnd, T.c1, ["shell", "Shell", "git push origin phase-display", "15:30", "", "", "stale", "Gate · 1d70c55"], T.c2, ["pr", "Shell", "gh pr merge 812 --rebase", "15:43", "bad", "refused by Flow"]],
+    card: { missing: ["Gate: last green push was 1d70c55, HEAD is f02a9b1"], have: ["Code review for e93b7d0, 2 fix commits after it"], head: "f02a9b1" } },
+  { name: "Stack to master", bad: 1, head: "f02a9b1", note: "Flow refuses the fast-forward push to master the same way as gh pr merge.",
+    steps: [plan, check, units, st("Code review", "missing", "no review after e93b7d0", { fact: "No code-reviewer session ended after the last unit", source: "started sessions", commit: "e93b7d0" }), st("Fixes", "pending", ""), gate, st("Merge", "refused", "refused 15:47", { fact: "git push origin top:master refused by Flow", source: "PreToolUse hook" })],
+    tl: [T.c2, stamped(T.push, "done", "Gate · f02a9b1"), ["shell", "Shell", "git push origin phase-display:master", "15:47", "bad", "refused by Flow"]],
+    card: { missing: ["Code review: no review session ended after e93b7d0"], have: ["Gate passed on f02a9b1"], head: "f02a9b1", what: "Push to master" } },
+  { name: "Overridden", head: "f02a9b1",
+    steps: [plan, check, units, st("Code review", "overridden", "skipped, your override", { fact: "You let the merge through without a review", source: "your override at 15:48, for f02a9b1 only", commit: "f02a9b1", time: "15:48" }), st("Fixes", "pending", ""), gate, st("Merge", "done", "#812 15:49", { fact: "gh pr merge exited 0", source: "tool call + GitHub", time: "15:49" })],
+    tl: [T.c2, stamped(T.push, "done", "Gate · f02a9b1"), ["pr", "Shell", "gh pr merge 812 --rebase", "15:47", "bad", "refused by Flow"], ["user", "Override", "merge f02a9b1 without code review", "15:48"], stamped(T.merge, "done", "Merge · #812", "15:49")], end: ["ok", "Merged as #812 with your override. The stamp stays marked."] },
+  { name: "OpenCode: gate unseen", bad: 1, head: "f02a9b1", note: "Open point: under OpenCode a shell call carries no exit code in Flow's events. Shown as unseen, never as passed. Does the guard refuse or let through then? To decide.",
+    steps: [plan, check, units, review, fixes, st("Gate", "unseen", "push ran, result not visible", { fact: "git push ran on f02a9b1", source: "tool call without exit code (OpenCode)", commit: "f02a9b1", time: "15:45", why: "OpenCode reports the call but not its result. Flow cannot tell a green gate from a red one here." }), st("Merge", "pending", "")],
+    tl: [T.rev, T.revEnd, T.c1, T.c2, ["shell", "Shell", "git push origin phase-display", "15:45", "", "", "unseen", "Gate · result unseen"]], end: ["run", "Working: next the orchestrator merges"] },
+];
+
+const $ = (x) => document.querySelector(x);
+const q = new URLSearchParams(location.search);
+let cur = Number(q.get("s")) || 0, marks = !q.get("nomarks"), openIdx = null;
+const trow = (e) => `<div class="trow ${e[4] || ""}"><span class="ticon">${I[e[0]]}</span><span class="ttext"><span class="verb">${e[1]}</span>${e[2]}${e[5] ? `<span class="md">·</span>${e[5]}` : ""}${e[6] ? `<span class="stamp ${e[6]}" ${e[6] === "stale" ? 'data-new="2"' : e[6] === "unseen" ? 'data-new="5"' : ""}>${e[6] === "done" ? "✓" : e[6] === "stale" ? "!" : "?"} ${e[7]}</span>` : ""}</span><span class="tsrc">${e[3] || ""}</span></div>`;
+
+function render() {
+  const sn = S[cur];
+  document.body.className = marks ? "marks" : "";
+  $("#marks button").setAttribute("aria-pressed", marks);
+  $("#scen").querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", i === cur));
+  $("#mocknote").textContent = sn.note || "";
+  // narrow: only the steps that need a look stay, the stamped ones collapse into a count
+  const look = (x) => !["done", "pending"].includes(x.state);
+  const keep = sn.steps.some(look) ? look : (x, i) => i === sn.steps.length - 1;
+  const ndone = sn.steps.filter((x) => x.state === "done").length;
+  $("#course").innerHTML = `<div class="head" data-new="1"><span>HEAD</span>${sha(sn.head)}</div><div class="cnt">✓ ${ndone} of ${sn.steps.length}<span>stamped</span></div>` + sn.steps.map((x, i) => {
+    const kp = keep(x, i) ? " keep" : "";
+    const nw = x.state === "stale" ? 'data-new="2"' : x.state === "overridden" ? 'data-new="4"' : x.state === "unseen" ? 'data-new="5"' : "";
+    return `<button class="st ${x.state}${kp}" data-i="${i}" aria-expanded="false" ${nw}>${dot(x.state)}<span class="ln"></span><span class="lb">${x.l}</span><span class="sm">${x.sm || WORD[x.state]}</span></button>`;
+  }).join("");
+  let h = `<div class="u-msg"><div class="bubble">${T.ask[2]}</div></div><div class="atext">Plan approved, four units built. Starting the code review, then the gate.</div><div class="fold">${sn.tl.map(trow).join("")}</div>`;
+  if (sn.card) {
+    const c = sn.card;
+    h += `<div class="card" data-new="3"><h5><span class="refused">${dot("refused")}</span>${c.what || "Merge"} refused: ${c.missing.length} stamp missing for ${sha(c.head)}</h5>
+      <p>The orchestrator tried <span class="sha">${c.what ? "git push origin phase-display:master" : "gh pr merge 812 --rebase"}</span>. Flow stopped the command and told the agent what is missing.</p>
+      <ul>${c.missing.map((m) => `<li>${m}</li>`).join("")}${c.have.map((m) => `<li class="okk">${m}</li>`).join("")}</ul>
+      <div class="acts"><button class="btn pri">${c.missing[0].startsWith("Gate") ? "Ask for a new push" : "Ask for the code review"}</button><button class="btn" data-new="4">Merge anyway, once for ${c.head}</button></div>
+      <div class="fine">Your override holds for ${c.head} only and stays on the stamp. A new commit needs the stamps again.</div></div>`;
+    h += `<div class="idle"><i></i><span>Merge<span class="md">·</span>waits for a stamp or your override</span></div>`;
+  } else if (sn.end && sn.end[0] === "run") h += `<div class="working"><span>${sn.end[1]}</span></div>`;
+  else if (sn.end) h += `<div class="idle ${sn.end[0] === "ok" ? "ok" : ""}"><i></i><span>${sn.end[1]}</span></div>`;
+  $("#tl").innerHTML = h;
+  $("#scroll").scrollTop = $("#scroll").scrollHeight;
+  closePop();
+  if (q.get("open")) openPop(Number(q.get("open")));
+}
+function closePop() { const p = $(".pop"); if (p) p.remove(); openIdx = null; document.querySelectorAll(".st").forEach((b) => b.setAttribute("aria-expanded", "false")); }
+function openPop(i) {
+  const was = openIdx; closePop(); if (was === i) return;
+  const x = S[cur].steps[i], btn = $(`.st[data-i="${i}"]`), course = $("#course"); if (!btn) return;
+  const d = x.d, rows = [["Fact", d.fact], ["Source", d.source], ["Commit", d.commit && sha(d.commit)], ["Time", d.time]].filter((r) => r[1]);
+  const pop = document.createElement("div"); pop.className = "pop";
+  pop.innerHTML = `<h4><span class="${x.state}">${dot(x.state)}</span>${x.l}<span class="w c-${x.state}">${WORD[x.state]}</span></h4>${rows.length ? `<dl>${rows.map((r) => `<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join("")}</dl>` : `<div class="why">Nothing seen yet.</div>`}${d.why ? `<div class="why">${d.why}</div>` : ""}<div class="src">A stamp is what Flow saw: started sessions, tool calls with their exit code, commits, your approvals. Never what the agent says it did.</div>`;
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect();
+  pop.style.position = "fixed"; pop.style.top = (course.getBoundingClientRect().bottom - 4) + "px";
+  pop.style.left = Math.max(12, Math.min(r.left - 10, innerWidth - pop.offsetWidth - 12)) + "px";
+  btn.setAttribute("aria-expanded", "true"); openIdx = i;
+}
+document.addEventListener("click", (e) => {
+  const hit = (x) => e.target.closest(x); let b;
+  if ((b = hit("#scen button"))) { cur = Number(b.dataset.i); return render(); }
+  if (hit("#marks button")) { marks = !marks; return render(); }
+  if ((b = hit(".st"))) return openPop(Number(b.dataset.i));
+  if (!hit(".pop")) closePop();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop(); });
+$("#scen").innerHTML = S.map((x, i) => `<button data-i="${i}" class="${x.bad ? "bad" : ""}">${x.name}</button>`).join("");
+render();
+</script>
+</body>
+</html>
