@@ -246,9 +246,6 @@ const S = [
   { name: "Overridden", head: "f02a9b1", recap: "Built the phase display in four units; merged as #812 with your override, without a code review.",
     steps: [plan, check, units, st("Code review", "overridden", "skipped, your override", { fact: "You let the merge through without a review", source: "your override at 15:48, for f02a9b1 only", commit: "f02a9b1", time: "15:48" }), st("Fixes", "pending", ""), gate, st("Merge", "done", "#812 15:49", { fact: "gh pr merge exited 0", source: "tool call + GitHub", time: "15:49" })],
     tl: [T.c2, stamped(T.push, "done", "Gate · f02a9b1"), ["pr", "Shell", "gh pr merge 812 --rebase", "15:47", "bad", "refused by Flow"], ["user", "Override", "merge f02a9b1 without code review", "15:48"], stamped(T.merge, "done", "Merge · #812", "15:49")], end: ["ok", "Merged as #812 with your override. The stamp stays marked."] },
-  { name: "OpenCode: gate unseen", bad: 1, head: "f02a9b1", note: "Open point: under OpenCode a shell call carries no exit code in Flow's events. Shown as unseen, never as passed. Does the guard refuse or let through then? To decide.",
-    steps: [plan, check, units, review, fixes, st("Gate", "unseen", "push ran, result not visible", { fact: "git push ran on f02a9b1", source: "tool call without exit code (OpenCode)", commit: "f02a9b1", time: "15:45", why: "OpenCode reports the call but not its result. Flow cannot tell a green gate from a red one here." }), st("Merge", "pending", "")],
-    tl: [T.rev, T.revEnd, T.c1, T.c2, ["shell", "Shell", "git push origin phase-display", "15:45", "", "", "unseen", "Gate · result unseen"]], end: ["run", "Working: next the orchestrator merges"] },
 ];
 
 const $ = (x) => document.querySelector(x);

@@ -1999,6 +1999,30 @@ nothing (owner decision).
 | bridge made again under the running sandbox | it runs on, cut off (Incus never re-attaches a NIC) | the next bring-up restarts it onto the bridge |
 | host boot | Incus waits for Docker's bridge (drop-in, at most 120 s), else autostart fails and leaves the sandbox stopped; an API address still missing then is retried once after 30 s, then never | `flow-incus-listen.service` sets the listener again once Docker has made the bridge; the sandbox starts on demand |
 
+## Course and merge guard
+
+An orchestrated task has a fixed course: plan (with a mock when UI is involved), plan check, units, code review,
+fixes, gate, merge. Flow stamps each step from what it saw (`docs/events.md` "Course"), never from what the agent
+says, and refuses the merge while a stamp is missing.
+
+- One source: the orchestrator's session host. Every fact is in its own log or its worktrees' git, so no Flow→flowd
+  push and nothing waits on Flow being up. The host folds after each applied event, re-reads git (5 s bound) after
+  commits, worktrees and overrides, and logs `course.updated` when the steps change.
+- The check: the sidecar's PreToolUse Bash hook matches merge-ish commands only (`gh pr merge`, `git push` to the
+  default branch, `git push --no-verify`; fixture `contract/fixtures/merge.jsonl`, read by Go and Node) and asks the
+  host over its socket (`course_check`). The host reads git at that moment, so a unit and a merge in the same turn
+  are judged on the commits as they are. Claude Code runs matching PreToolUse hooks side by side, so the check runs
+  beside load admission, not before it.
+- Fail closed: an unreachable host, a hook past 30 s or a git read that fails denies the merge. Only sessions started
+  with a guard socket (orchestrators) carry the hook; every other command never asks.
+- The owner's pass: `course.override {head}` holds for that commit; a new commit needs the stamps again. With several
+  repos ahead it is keyed on the first one's HEAD.
+- Project switch `mergeGuard` (default on), pushed to flowd in the project list; off → the host allows everything,
+  the strip shows "guard off".
+- Not a security boundary. The host and the agent run as the same uid, so the agent can reach the host socket, and
+  the guard is a lock on the standard paths only: a merge through the terminal, `gh api` or a renamed binary passes.
+  It catches the agent forgetting a step, not an agent working around it.
+
 ## Where state lives
 
 | State | Place |

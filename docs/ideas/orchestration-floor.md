@@ -51,11 +51,16 @@ Both mocks load the fonts from `ui/src/fonts` by relative path: open them from t
 A stamp is what Flow saw (started sessions, messages between them, tool calls, commits, approvals), never the
 agent's own word. A step the agent only claims gets no stamp.
 
+## Built: course stamps and merge guard
+
+The stamps without the floor are built (`docs/architecture.md` "Course and merge guard", mock
+`mocks/merge-guard.html`): a strip under the recap line, the sidebar's bars, a refusal card, a per-project switch.
+Stamps come from the orchestrator's own log (the `code-review` Skill call, plan approval, implementer runs) and from
+git at check time for the gate; no agent declaration, no MCP budget. Mock accepted = a later plan approval.
+
 ## Open before a plan
 
-- **Where stamps come from.** The code review runs through a skill call that neither hook nor policy sees
-  today. Counts such as "7 of 12 fixed" or "mock accepted" need a declaration by the agent, which costs MCP
-  budget.
+- **Counts** such as "7 of 12 fixed" still need a declaration by the agent, which costs MCP budget.
 - **Composition without sessions.** Where the orchestrator works with subagents, the figures have no session
   to open.
 - **Floor as start view or second view** of an orchestrated session.
