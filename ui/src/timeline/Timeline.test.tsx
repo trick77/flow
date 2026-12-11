@@ -864,6 +864,18 @@ describe("Timeline", () => {
           },
           { seq: 4, turn: t },
         ),
+        // OpenCode's form: kind other with an input, so the head opens the row.
+        mk(
+          "tool.started",
+          {
+            toolId: "c",
+            name: "flow_send_message",
+            kind: "other",
+            input: { session: child, text: "next unit" },
+          },
+          { seq: 5, turn: t },
+        ),
+        mk("tool.finished", { toolId: "c", status: "ok" }, { seq: 6, turn: t }),
       ]),
     );
     render(
@@ -887,6 +899,11 @@ describe("Timeline", () => {
     expect(
       within(row("tool:b")).getByRole("link", { name: "Implement canton AR" }),
     ).toBeInTheDocument();
+    // Inside the row's toggle button the title is plain text.
+    expect(row("tool:c")).toHaveTextContent(
+      /^Messaged a session Implement canton AR/,
+    );
+    expect(within(row("tool:c")).queryByRole("link")).toBeNull();
   });
 
   it("summarizes tool results and outcomes", () => {

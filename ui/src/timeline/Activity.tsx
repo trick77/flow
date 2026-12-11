@@ -973,7 +973,14 @@ function CallRowView({
   // failure; the code alone makes a row open.
   const exitCode = fin?.result?.exitCode;
   const exited = exitCode !== undefined && exitCode !== 0;
-  const head = <ToolHead row={row} running={running} />;
+  // A head that opens the row sits in its toggle button: no links in it.
+  const head = (
+    <ToolHead
+      row={row}
+      running={running}
+      plain={generic || command || exited}
+    />
+  );
   return (
     <div
       className={row.nested ? "trow nested" : "trow"}
