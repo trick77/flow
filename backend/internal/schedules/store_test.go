@@ -684,6 +684,34 @@ func TestAcknowledge(t *testing.T) {
 	if tg := target(t, s, run.Targets[1].ID); tg.AcknowledgedAt != nil {
 		t.Errorf("a target that had a session was acknowledged: %+v", tg)
 	}
+	// A changed target whose session Flow set aside counts as unacknowledged until the owner acknowledges it; one
+	// whose session stayed in the main list does not.
+	next := t0.Add(24 * time.Hour)
+	run2 := claim(t, s, "a", next)
+	for _, tg := range run2.Targets {
+		start(t, s, tg, next)
+		if _, err := s.Finalize(t.Context(), tg.ID, Final{Status: StatusChanged, At: next}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MarkSetAside(t.Context(), run2.Targets[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Unacknowledged(t.Context(), "a"); err != nil || n != 1 {
+		t.Fatalf("Unacknowledged with a set-aside changed target = %d, %v; want 1", n, err)
+	}
+	if err := s.Acknowledge(t.Context(), "a", next.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.Unacknowledged(t.Context(), "a"); n != 0 {
+		t.Errorf("Unacknowledged after the set-aside target was acknowledged = %d", n)
+	}
+	if tg := target(t, s, run2.Targets[0].ID); tg.AcknowledgedAt == nil || !tg.SetAside {
+		t.Errorf("set-aside target not acknowledged: %+v", tg)
+	}
+	if tg := target(t, s, run2.Targets[1].ID); tg.AcknowledgedAt != nil || tg.SetAside {
+		t.Errorf("a changed target that was not set aside was counted: %+v", tg)
+	}
 }
 
 func TestFinishRun(t *testing.T) {

@@ -22,7 +22,7 @@ const (
 	// MaxFailures is how many runs in a row may fail in every project before Flow disables the schedule.
 	MaxFailures = 3
 	// maxArchiveTries is how often the archive of a nothing target's session is tried before the target counts as
-	// changed: a session that cannot be archived stays in the sidebar, so the owner hears of it.
+	// changed: its session then follows the changed rule, set aside and counted on Schedules.
 	maxArchiveTries = 5
 	// doneQuiet is how long a session stays done before the reconcile takes its run as over. The host writes done at
 	// every turn's end, also right before it starts a queued message: the sessions' own done note waits the same way
@@ -619,16 +619,27 @@ func keeps(st sessions.RunState) bool {
 }
 
 // settle sets the session of a changed run aside (the sidebar's Done shelf) and marks it seen, unless the owner took
-// it over (keeps). Seen comes after the settle: the status mirror brings a set-aside session with an unseen turn end
-// back into the main list. The note (tell) is what tells the owner of the run; the session itself need not stay in
-// the main list. A kept, gone or archived session is no failure of the schedule's, and neither is a shutdown.
+// it over (keeps), and counts the target until the schedule's page was opened. Seen comes after the settle: the
+// status mirror brings a set-aside session with an unseen turn end back into the main list. The note is what tells
+// the owner of the run; the session itself need not stay in the main list. Timers not read yet (Flow started again)
+// are no reason to keep it: a timer that wakes the session brings it back. A kept, gone or archived session is no
+// failure of the schedule's, and neither is a shutdown. It is tried once: a settle that fails leaves the session
+// unseen in the main list, where the owner sees it; there is no retry.
 func (s *Service) settle(ctx context.Context, t Target) {
 	if t.SessionID == nil {
 		return
 	}
 	id := *t.SessionID
-	err := s.Sessions.SettleIf(ctx, id, func(st sessions.RunState) bool { return !keeps(st) })
+	err := s.Sessions.SettleIf(ctx, id, func(st sessions.RunState) bool {
+		if !st.ScheduledKnown {
+			st.ScheduledKnown, st.Scheduled = true, false
+		}
+		return !keeps(st)
+	})
 	if err == nil {
+		if err := s.Store.MarkSetAside(ctx, t.ID); err != nil && ctx.Err() == nil {
+			s.log().Warn("schedules: counting a set-aside session", "target", t.ID, "err", err)
+		}
 		if err := s.Sessions.MarkAllSeen(ctx, id); err != nil && ctx.Err() == nil {
 			s.log().Warn("schedules: marking a settled session seen", "session", id, "err", err)
 		}
@@ -670,9 +681,10 @@ func (s *Service) archiveNothing(ctx context.Context) error {
 
 // archive puts away the session of a nothing target: archived unless work would be lost, then marked seen, so it
 // shows in the run history only. An archive whose check finds work proves the report wrong: the target becomes
-// changed and the owner is told, the session unseen as its turn's end left it (which is why seen comes after the
-// archive, not before). An archive that cannot be done now (the sandbox does not run or cannot be reached, so
-// nothing could be checked) is tried again by later passes, maxArchiveTries times in all, and then counts the same.
+// changed, the owner is told, and it follows the changed rule: its session is set aside and marked seen, and the
+// target counts on Schedules until its page was opened. An archive that cannot be done now (the sandbox does not run
+// or cannot be reached, so nothing could be checked) is tried again by later passes, maxArchiveTries times in all,
+// and then counts the same.
 func (s *Service) archive(ctx context.Context, sch Schedule, t Target) error {
 	if t.SessionID == nil {
 		return s.Store.ArchiveDone(ctx, t.ID)

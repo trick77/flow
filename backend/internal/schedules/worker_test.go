@@ -45,6 +45,8 @@ type fakeSessions struct {
 	settled      []string
 	// recovered are the sessions RecoverScheduled was asked for.
 	recovered []string
+	// settling runs as a settle reaches a session: what happens to it between the worker's read and the settle.
+	settling func(id string)
 	// retitled are the title changes of RetitleForSchedule, "session=title", under tmu.
 	tmu      sync.Mutex
 	retitled []string
@@ -116,11 +118,14 @@ func (f *fakeSessions) MarkAllSeen(_ context.Context, id string) error {
 }
 
 func (f *fakeSessions) SettleIf(_ context.Context, id string, may func(sessions.RunState) bool) error {
+	if f.settling != nil {
+		f.settling(id)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st, ok := f.states[id]
 	if !ok {
-		return sessions.ErrNotFound
+		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 	}
 	if !may(*st) {
 		return sessions.ErrKept
@@ -495,6 +500,9 @@ func TestPass_outcomes(t *testing.T) {
 		t.Errorf("archived %v, settled %v, seen %v; want %s settled and seen, %s archived and seen", r.fs.archived,
 			r.fs.settled, r.fs.seen, *p1.SessionID, *p2.SessionID)
 	}
+	if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || v.Unacknowledged != 1 {
+		t.Errorf("unacknowledged %d, %v; want the changed run's set-aside session counted", v.Unacknowledged, err)
+	}
 	got := r.of(run, "p1")
 	if got.DurationMs == nil || *got.DurationMs != (10*time.Minute+doneQuiet).Milliseconds() || got.CostUSD == nil ||
 		*got.CostUSD != 0.25 || got.FinishedAt == nil {
@@ -629,7 +637,7 @@ func lost(reachable bool) error {
 }
 
 // A nothing target whose session holds work after all was reported wrong: it becomes changed and the owner is told;
-// the session is neither archived nor marked seen.
+// its session is set aside and seen, and the target counts on Schedules.
 func TestPass_nothingWithWorkBecomesChanged(t *testing.T) {
 	r := newWorkerRig(t)
 	addSchedule(t, r.st, "sc1", "p1")
@@ -651,14 +659,17 @@ func TestPass_nothingWithWorkBecomesChanged(t *testing.T) {
 		len(r.fs.archived) != 0 {
 		t.Errorf("settled %v, seen %v, archived %v", r.fs.settled, r.fs.seen, r.fs.archived)
 	}
+	if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || v.Unacknowledged != 1 {
+		t.Errorf("unacknowledged %d, %v; want the flipped run counted", v.Unacknowledged, err)
+	}
 	r.pass()
 	if n := r.sent(); len(n) != 0 || r.fs.archiveCalls != 1 {
 		t.Errorf("a later pass: %d notes, %d archive calls", len(n), r.fs.archiveCalls)
 	}
 }
 
-// A changed run whose session the owner took over is neither set aside nor marked seen: the target stays changed
-// and the owner is still told of it.
+// A changed run whose session the owner took over is neither set aside nor marked seen, nor counted on Schedules: the
+// target stays changed and the owner is still told of it.
 func TestPass_changedRunOfATakenOverSessionStays(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -685,10 +696,40 @@ func TestPass_changedRunOfATakenOverSessionStays(t *testing.T) {
 			if len(r.fs.settled) != 0 || len(r.fs.seen) != 0 {
 				t.Errorf("settled %v, seen %v; want the owner's session as it is", r.fs.settled, r.fs.seen)
 			}
+			if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || v.Unacknowledged != 0 {
+				t.Errorf("unacknowledged %d, %v; want the owner's session not counted", v.Unacknowledged, err)
+			}
 		})
 	}
 }
 
+// A changed run whose session is gone before the settle stays changed: nothing is set aside, seen or counted.
+func TestPass_changedRunWhoseSessionIsGone(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	r.pass()
+	p1 := r.of(r.runs("sc1")[0], "p1")
+	r.report(p1, OutcomeChanged, "Opened a PR.")
+	r.fs.settling = func(id string) {
+		r.fs.mu.Lock()
+		delete(r.fs.states, id)
+		r.fs.mu.Unlock()
+	}
+	r.endQuiet(p1, "done")
+	r.pass()
+	if got := r.of(r.runs("sc1")[0], "p1"); got.Status != StatusChanged {
+		t.Fatalf("target %+v", got)
+	}
+	if len(r.fs.settled) != 0 || len(r.fs.seen) != 0 {
+		t.Errorf("settled %v, seen %v; want neither for a session gone before the settle", r.fs.settled, r.fs.seen)
+	}
+	if v, err := r.svc.Get(t.Context(), "sc1"); err != nil || v.Unacknowledged != 0 {
+		t.Errorf("unacknowledged %d, %v; want none for a session gone before the settle", v.Unacknowledged, err)
+	}
+}
+
+// An archive that cannot be done now is tried again pass by pass, with no note; once it works the session is
+// archived. After five tries the target becomes changed and the owner is told once.
 func TestPass_archiveRetries(t *testing.T) {
 	for _, tc := range []struct {
 		name string

@@ -217,6 +217,9 @@ func (s *Service) SettleIf(ctx context.Context, id string, may func(RunState) bo
 	}
 	settled := true
 	if err := s.writeRow(ctx, se, Patch{Settled: &settled}); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+		}
 		if errors.Is(err, ErrBusy) {
 			return &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
 		}

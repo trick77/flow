@@ -141,7 +141,8 @@ export const sidebar = {
   // strings: projects namespace).
   archived: "Archived sessions",
   // The entry above it, opening the schedules page, and what its number
-  // counts: unseen sessions a schedule started and failed runs without one.
+  // counts: unseen sessions a schedule started, changed runs whose session
+  // Flow set aside, and failed runs without one.
   schedules: "Schedules",
   schedulesAttention_one: "{{n}} schedule run to look at",
   schedulesAttention_other: "{{n}} schedule runs to look at",

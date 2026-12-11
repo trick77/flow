@@ -1016,8 +1016,8 @@ export interface Schedule {
   /** Its newest run. Absent: it never ran. */
   lastRun?: ScheduleRun;
   /**
-   * Targets that failed before they had a session and that the owner has not marked seen
-   * (acknowledgeSchedule).
+   * Targets the owner has not marked seen (acknowledgeSchedule): the ones that failed before they had a
+   * session, and changed runs whose session Flow set aside.
    */
   unacknowledged: number;
   createdAt: string;

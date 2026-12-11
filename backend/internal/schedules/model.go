@@ -84,6 +84,8 @@ type Target struct {
 	// Replacement is "" (no later run has looked at it), ReplacePending (its session is still to be archived for a
 	// later run's, ArchiveTries counting the attempts) or ReplaceDone (settled: archived, or it stays).
 	Replacement string
-	// AcknowledgedAt is when the owner saw a target that failed before it had a session.
+	// SetAside: Flow set the changed run's session aside; counted in unacknowledged until the owner acknowledges it.
+	SetAside bool
+	// AcknowledgedAt is when the owner saw a target that needs it (failed before it had a session, or set aside).
 	AcknowledgedAt *time.Time
 }

@@ -569,11 +569,38 @@ func TestSettleIf(t *testing.T) {
 		if err := r.svc.Store.Update(t.Context(), id, Patch{Pinned: &pinned}); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { return false }); !errors.Is(err, ErrKept) {
+		if err := r.svc.SettleIf(t.Context(), id, func(st RunState) bool { return !st.Pinned }); !errors.Is(err, ErrKept) {
 			t.Errorf("pinned session: %v, want ErrKept", err)
 		}
 		if se := row(t, r, id); !se.Pinned || se.SettledAt != nil {
 			t.Errorf("pinned session %+v, want it pinned and not set aside", se)
 		}
 	})
+}
+
+// A schedule's session set aside at its turn's end stays set aside once that end is marked seen: the mirror brings a
+// set-aside session back only for an unseen turn end the owner has not seen.
+func TestSettleIf_seenTurnEndKeepsItSetAside(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: 5, Status: "done", TurnEnded: true,
+		Unseen: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.SettleIf(t.Context(), id, func(RunState) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if !settledRow(t, r, id) {
+		t.Fatal("not set aside")
+	}
+	if err := r.svc.MarkAllSeen(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	// The same turn end mirrored again, as a follower reads the log again: seen already, it leaves the session aside.
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: 5, TurnEnded: true, Unseen: true}); err != nil {
+		t.Fatal(err)
+	}
+	if se := row(t, r, id); se.SettledAt == nil || se.Unseen {
+		t.Errorf("after the seen turn end mirrored again: settled %v, unseen %v", se.SettledAt, se.Unseen)
+	}
 }
