@@ -2,7 +2,7 @@
 
 # Database schema
 
-32 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+36 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -693,6 +693,138 @@ Checks:
 
 - `CHECK (state IN ('none', 'setup', 'warm', 'stopping', 'stopped', 'failed'))`
 
+## schedule_projects
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `schedule_id` | TEXT | no |  | 1 |
+| `project_id` | TEXT | no |  | 2 |
+| `position` | INTEGER | no | `0` |  |
+
+Foreign keys:
+
+- `project_id` → `projects` (`id`), on delete CASCADE
+- `schedule_id` → `schedules` (`id`), on delete CASCADE
+
+Indexes:
+
+- `schedule_projects_project` (`project_id`)
+
+## schedule_run_targets
+
+Go types:
+
+- `schedules.Target` (internal/schedules): Target is one project of a run, and the session started for it.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `run_id` | TEXT | no |  |  |
+| `schedule_id` | TEXT | no |  |  |
+| `project_id` | TEXT | yes |  |  |
+| `project_name` | TEXT | no |  |  |
+| `session_id` | TEXT | yes |  |  |
+| `status` | TEXT | no | `'pending'` |  |
+| `reported_outcome` | TEXT | no | `''` |  |
+| `summary` | TEXT | no | `''` |  |
+| `error` | TEXT | no | `''` |  |
+| `started_at` | TEXT | yes |  |  |
+| `finished_at` | TEXT | yes |  |  |
+| `duration_ms` | INTEGER | yes |  |  |
+| `cost_usd` | REAL | yes |  |  |
+| `archive_pending` | INTEGER | no | `0` |  |
+| `archive_tries` | INTEGER | no | `0` |  |
+| `acknowledged_at` | TEXT | yes |  |  |
+| `waited_at` | TEXT | yes |  |  |
+
+Foreign keys:
+
+- `session_id` → `sessions` (`id`), on delete SET NULL
+- `project_id` → `projects` (`id`), on delete SET NULL
+- `schedule_id` → `schedules` (`id`), on delete CASCADE
+- `run_id` → `schedule_runs` (`id`), on delete CASCADE
+
+Indexes:
+
+- `schedule_run_targets_archive` (`id`) where `archive_pending = 1`
+- `schedule_run_targets_open` (`schedule_id`, `project_id`) unique where `status IN ('pending', 'running')`
+- `schedule_run_targets_project` (`project_id`)
+- `schedule_run_targets_run` (`run_id`)
+- `schedule_run_targets_schedule` (`schedule_id`, `status`)
+- `schedule_run_targets_session` (`session_id`) where `session_id IS NOT NULL`
+- `schedule_run_targets_status` (`status`) where `status IN ('pending', 'running')`
+
+Checks:
+
+- `CHECK (status IN ('pending', 'running', 'changed', 'nothing', 'unreported', 'failed'))`
+- `CHECK (reported_outcome IN ('', 'changed', 'nothing'))`
+- `CHECK (archive_pending IN (0, 1))`
+
+## schedule_runs
+
+Go types:
+
+- `schedules.Run` (internal/schedules): Run is one slot of a schedule that started anything, or a run the owner asked for.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `schedule_id` | TEXT | no |  |  |
+| `slot_at` | TEXT | no |  |  |
+| `manual` | INTEGER | no | `0` |  |
+| `started_at` | TEXT | no |  |  |
+| `finished_at` | TEXT | yes |  |  |
+
+Foreign keys:
+
+- `schedule_id` → `schedules` (`id`), on delete CASCADE
+
+Indexes:
+
+- `schedule_runs_schedule` (`schedule_id`, `started_at`)
+- `schedule_runs_unfinished` (`started_at`) where `finished_at IS NULL`
+
+Checks:
+
+- `CHECK (manual IN (0, 1))`
+
+## schedules
+
+Go types:
+
+- `schedules.Schedule` (internal/schedules): Schedule makes the server start sessions unattended: at each slot one per project, with its prompt.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `name` | TEXT | no |  |  |
+| `prompt` | TEXT | no |  |  |
+| `provider` | TEXT | no |  |  |
+| `model` | TEXT | no |  |  |
+| `effort` | TEXT | no | `'default'` |  |
+| `claude_auth` | TEXT | no | `''` |  |
+| `mode` | TEXT | no | `'auto'` |  |
+| `interval_text` | TEXT | no |  |  |
+| `cron_template` | TEXT | no |  |  |
+| `cron` | TEXT | no |  |  |
+| `time_zone` | TEXT | no |  |  |
+| `enabled` | INTEGER | no | `1` |  |
+| `disabled_reason` | TEXT | no | `''` |  |
+| `disabled_at` | TEXT | yes |  |  |
+| `next_run_at` | TEXT | yes |  |  |
+| `failures` | INTEGER | no | `0` |  |
+| `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+| `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+Indexes:
+
+- `schedules_due` (`next_run_at`) where `enabled = 1`
+
+Checks:
+
+- `CHECK (enabled IN (0, 1))`
+- `CHECK (disabled_reason IN ('', 'failures', 'no_projects'))`
+
 ## session_pending_settings
 
 Go types:
@@ -862,6 +994,7 @@ Go types:
 | `review_role` | TEXT | no | `''` |  |
 | `recap_pending_at` | TEXT | yes |  |  |
 | `course` | TEXT | no | `''` |  |
+| `schedule_target_id` | TEXT | yes |  |  |
 
 Foreign keys:
 
@@ -873,6 +1006,7 @@ Indexes:
 
 - `sessions_client_id` (`client_id`) unique where `client_id IS NOT NULL`
 - `sessions_parent` (`parent_id`)
+- `sessions_schedule_target` (`schedule_target_id`) where `schedule_target_id IS NOT NULL`
 - `sessions_sidebar` (`archived_at`, `last_activity_at`)
 - `sessions_works_in` (`works_in`)
 - `sqlite_autoindex_sessions_2` (`project_id`, `name`) unique
@@ -1250,6 +1384,60 @@ erDiagram
         TEXT created_at
         TEXT updated_at
     }
+    schedule_projects {
+        TEXT schedule_id PK, FK
+        TEXT project_id PK, FK
+        INTEGER position
+    }
+    schedule_run_targets {
+        TEXT id PK
+        TEXT run_id FK
+        TEXT schedule_id FK
+        TEXT project_id FK
+        TEXT project_name
+        TEXT session_id FK
+        TEXT status
+        TEXT reported_outcome
+        TEXT summary
+        TEXT error
+        TEXT started_at
+        TEXT finished_at
+        INTEGER duration_ms
+        REAL cost_usd
+        INTEGER archive_pending
+        INTEGER archive_tries
+        TEXT acknowledged_at
+        TEXT waited_at
+    }
+    schedule_runs {
+        TEXT id PK
+        TEXT schedule_id FK
+        TEXT slot_at
+        INTEGER manual
+        TEXT started_at
+        TEXT finished_at
+    }
+    schedules {
+        TEXT id PK
+        TEXT name
+        TEXT prompt
+        TEXT provider
+        TEXT model
+        TEXT effort
+        TEXT claude_auth
+        TEXT mode
+        TEXT interval_text
+        TEXT cron_template
+        TEXT cron
+        TEXT time_zone
+        INTEGER enabled
+        TEXT disabled_reason
+        TEXT disabled_at
+        TEXT next_run_at
+        INTEGER failures
+        TEXT created_at
+        TEXT updated_at
+    }
     session_pending_settings {
         INTEGER seq PK
         TEXT session_id FK
@@ -1343,6 +1531,7 @@ erDiagram
         TEXT review_role
         TEXT recap_pending_at
         TEXT course
+        TEXT schedule_target_id
     }
     system_samples {
         TEXT at PK
@@ -1355,6 +1544,13 @@ erDiagram
     }
     project_ideas }o--|| projects : "project_id"
     project_repos }o--|| projects : "project_id"
+    schedule_projects }o--|| projects : "project_id"
+    schedule_projects }o--|| schedules : "schedule_id"
+    schedule_run_targets }o--o| sessions : "session_id"
+    schedule_run_targets }o--o| projects : "project_id"
+    schedule_run_targets }o--|| schedules : "schedule_id"
+    schedule_run_targets }o--|| schedule_runs : "run_id"
+    schedule_runs }o--|| schedules : "schedule_id"
     session_pending_settings }o--|| sessions : "session_id"
     session_recap_entries }o--|| sessions : "session_id"
     session_requests }o--|| sessions : "from_session"
