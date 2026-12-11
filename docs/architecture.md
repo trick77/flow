@@ -1833,15 +1833,17 @@ and lands in an UPDATE guarded by `name_source = 'prompt'` and the prompt it was
 edited prompt in the meantime wins, and of two answers for one prompt the first stands. It is published as
 `schedule.updated`; the pages show the first line until then, no placeholder. No model, a failure or an unusable
 answer: the first line stays. An update writes a name that is not the owner's again (first line, then the helper),
-except the helper's own while the prompt stands, so a pause asks for nothing and renames nothing. A name in the
+except the helper's own while the prompt stands, so a pause asks for nothing and renames nothing. The update
+writes the name only when it changes the name, who wrote it or the prompt: one that changes none of them leaves the
+row's, which the helper may have written since the update read the schedule. A name in the
 update is the owner's; an empty one hands it back to Flow. For '' the update decides: a name equal to the prompt's
 first line was derived, any other is the owner's. The dialog shows a name Flow wrote as an empty field and sends a
 name only when one was typed. The calls end with the base context and are waited for with the worker
 (`WaitSchedules`), before the database closes.
 
 **Schedule session titles.** A run's session is created with the schedule's name as its title, and the title equals
-the name from then on: every change of the name (the helper's answer seconds after a save, the owner's edit, the
-first line an update derives again) is followed by one statement that gives it to the schedule's sessions, found by
+the name from then on: the helper's answer and every stored update, whether it changed the name or not and
+whatever fails after the save, are followed by one statement that gives it to the schedule's sessions, found by
 `schedule_target_id` → target → schedule, and a `session.updated` per session it changed (`RetitleForSchedule`).
 It takes the sessions that are not archived and whose title is still the schedule's: such a title is stored with
 `title_source` `parent`, the title given by what started the session (a session's, or here the schedule's; no value

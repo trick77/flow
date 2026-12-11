@@ -269,22 +269,27 @@ func (s SQL) Count(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// SaveEdit writes what the owner edits: name and who wrote it, prompt, the session settings, the interval with its template, cron and
+// SaveEdit writes what the owner edits: prompt, the session settings, the interval with its template, cron and
 // time zone, and, when ProjectIDs is not nil, the projects. UpdatedAt (zero: now) is the edit's time. Never enabled,
-// its reason or failures: the copy the edit started from may be older than a disable by the worker. The slot is
+// its reason or failures: the copy the edit started from may be older than a disable by the worker. The name and who
+// wrote it are written only for an edit that changes them (named): the copy's may be the prompt's first line the
+// helper has replaced meanwhile (HelperName), and written back that name would be lost. The slot is
 // written only with a new interval (newSlot): NextRunAt is then the next slot of the cron being saved, taken only
 // while the row is enabled, as the row says and not the copy. Any other edit leaves next_run_at to the row: the
 // copy's may be the slot the worker claimed meanwhile, and written back that slot would run twice.
-func (s SQL) SaveEdit(ctx context.Context, sch Schedule, newSlot bool) error {
+func (s SQL) SaveEdit(ctx context.Context, sch Schedule, named, newSlot bool) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := `UPDATE schedules SET name = ?, name_source = ?, prompt = ?, provider = ?, model = ?, effort = ?,
+	q := `UPDATE schedules SET prompt = ?, provider = ?, model = ?, effort = ?,
 		claude_auth = ?, mode = ?, interval_text = ?, cron_template = ?, cron = ?, time_zone = ?, updated_at = ?`
-	args := []any{sch.Name, sch.NameSource, sch.Prompt, sch.Provider, sch.Model, sch.Effort, sch.ClaudeAuth, sch.Mode, sch.IntervalText,
+	args := []any{sch.Prompt, sch.Provider, sch.Model, sch.Effort, sch.ClaudeAuth, sch.Mode, sch.IntervalText,
 		sch.CronTemplate, sch.Cron, sch.TimeZone, store.Format(orNow(sch.UpdatedAt))}
+	if named {
+		q, args = q+`, name = ?, name_source = ?`, append(args, sch.Name, sch.NameSource)
+	}
 	if newSlot {
 		q, args = q+`, next_run_at = CASE WHEN enabled = 1 THEN ? ELSE NULL END`, append(args, store.Null(sch.NextRunAt))
 	}

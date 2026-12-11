@@ -482,13 +482,15 @@ func set(dst *string, v *string) {
 //
 // The name: one given is the owner's, an empty one hands it back to Flow. A name that is not the owner's is written
 // again with every update, the prompt's first line at once and the Namer's after it, except the helper's own while
-// the prompt stands: a pause asks for nothing and renames nothing.
+// the prompt stands: a pause asks for nothing and renames nothing. An update that changes neither name nor prompt
+// writes no name at all, so the helper's answer that lands while it runs stands. Once the edit is stored its name
+// reaches the sessions and the Namer, also when the switch after it fails.
 func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) {
 	sch, err := s.Store.Get(ctx, id)
 	if err != nil {
 		return View{}, err
 	}
-	source, was := nameSource(sch), sch.Name
+	source, read := nameSource(sch), sch
 	if p.Name != nil {
 		source = SourcePrompt
 		if strings.TrimSpace(*p.Name) != "" {
@@ -533,27 +535,28 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 		sch.NextRunAt = next(sch, now)
 	}
 	sch.UpdatedAt = now
-	if err := s.Store.SaveEdit(ctx, sch, newSlot); err != nil {
+	// The name is written only when this update changes it, who wrote it, or the prompt it stands for. Otherwise the
+	// row's own stands: the helper may have named the schedule since the read above, for this very prompt, and the
+	// first line read then must not go back over it.
+	named := sch.Name != read.Name || sch.NameSource != read.NameSource || sch.Prompt != read.Prompt
+	if err := s.Store.SaveEdit(ctx, sch, named, newSlot); err != nil {
 		return View{}, err
 	}
-	if p.Enabled != nil {
-		// Only a change of the switch: an edit that repeats enabled must not clear the failures counted so far.
-		cur, err := s.Store.Get(ctx, id)
-		if err != nil {
-			return View{}, err
-		}
-		if cur.Enabled != *p.Enabled {
-			if err := s.Store.SetEnabled(ctx, id, *p.Enabled, next(sch, now), now); err != nil {
-				return View{}, err
-			}
-		}
+	// The edit is stored, whatever the switch below does: its name goes to the sessions (which changes nothing
+	// where they have it) and to the Namer. Who wrote the name is the row's to say, as the name is; a row that
+	// cannot be read is asked for by the copy, and an answer nobody waits for is dropped (HelperName).
+	s.syncTitles(ctx, id)
+	cur, err := s.Store.Get(ctx, id)
+	if err == nil && cur.NameSource == SourcePrompt || err != nil && sch.NameSource == SourcePrompt {
+		s.askName(id, sch.Prompt)
+	}
+	// Only a change of the switch: an edit that repeats enabled must not clear the failures counted so far.
+	if err == nil && p.Enabled != nil && cur.Enabled != *p.Enabled {
+		err = s.Store.SetEnabled(ctx, id, *p.Enabled, next(sch, now), now)
 	}
 	s.publish(id)
-	if sch.Name != was {
-		s.syncTitles(ctx, id)
-	}
-	if sch.NameSource == SourcePrompt {
-		s.askName(id, sch.Prompt)
+	if err != nil {
+		return View{}, err
 	}
 	return s.Get(ctx, id)
 }
