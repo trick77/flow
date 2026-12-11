@@ -98,7 +98,7 @@ func runAPI(r RunView) apitypes.ScheduleRun {
 
 func scheduleAPI(v View) apitypes.Schedule {
 	s := v.Schedule
-	out := apitypes.Schedule{ID: s.ID, Name: s.Name, Prompt: s.Prompt, ProjectIds: s.ProjectIDs,
+	out := apitypes.Schedule{ID: s.ID, Name: s.Name, NameSource: apitypes.ScheduleNameSource(s.NameSource), Prompt: s.Prompt, ProjectIds: s.ProjectIDs,
 		Provider: apitypes.Provider(s.Provider), ClaudeAuth: apitypes.ClaudeAuth(s.ClaudeAuth), Model: s.Model,
 		Effort: apitypes.Effort(s.Effort), Mode: apitypes.PermissionMode(s.Mode), Interval: s.IntervalText,
 		Template: s.CronTemplate, Cron: s.Cron, TimeZone: s.TimeZone, Summary: v.Summary, Enabled: s.Enabled,

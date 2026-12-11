@@ -81,9 +81,15 @@ func (s *Service) RunSchedules(ctx context.Context) {
 // GoSchedules runs RunSchedules in the background, held for WaitSchedules.
 func (s *Service) GoSchedules(ctx context.Context) { s.working.Go(func() { s.RunSchedules(ctx) }) }
 
-// WaitSchedules waits for the RunSchedules that GoSchedules started to return (after its ctx ended): no write of it
-// lands after the database closed.
-func (s *Service) WaitSchedules() { s.working.Wait() }
+// WaitSchedules waits for the RunSchedules that GoSchedules started to return (after its ctx ended) and for the
+// Namer's calls under way (after Base ended): no write of them lands after the database closed. No Namer call is
+// started from here on.
+func (s *Service) WaitSchedules() {
+	s.mu.Lock()
+	s.closing = true
+	s.mu.Unlock()
+	s.working.Wait()
+}
 
 func (s *Service) kicks() chan struct{} {
 	s.mu.Lock()

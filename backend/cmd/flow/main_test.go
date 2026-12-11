@@ -69,8 +69,9 @@ func TestAttachHelper(t *testing.T) {
 	on := config.Helper{Model: "glm-5.3-flash"}
 	sched := &schedules.Service{}
 	if err := attachHelper(svc, sched, on, envMap(map[string]string{"LLMWIRE_ZAI_API_KEY": secret}), nil, log); err != nil ||
-		svc.Titles == nil || svc.Recaps == nil || sched.Gate == nil {
-		t.Fatalf("on: %v, titles %v, recaps %v, gate set %v", err, svc.Titles, svc.Recaps, sched.Gate != nil)
+		svc.Titles == nil || svc.Recaps == nil || sched.Gate == nil || sched.Namer == nil {
+		t.Fatalf("on: %v, titles %v, recaps %v, gate set %v, namer set %v", err, svc.Titles, svc.Recaps, sched.Gate != nil,
+			sched.Namer != nil)
 	}
 	out := buf.String()
 	for _, want := range []string{`msg="helper model on"`, "model=glm-5.3-flash", "provider=zai",
@@ -89,7 +90,7 @@ func TestAttachHelper(t *testing.T) {
 		buf.Reset()
 		svc, sched := &sessions.Service{}, &schedules.Service{}
 		err := attachHelper(svc, sched, h, envMap(nil), nil, log)
-		if svc.Titles != nil || svc.Recaps != nil || sched.Gate != nil || (err == nil) != (h.Model == "") || buf.Len() != 0 ||
+		if svc.Titles != nil || svc.Recaps != nil || sched.Gate != nil || sched.Namer != nil || (err == nil) != (h.Model == "") || buf.Len() != 0 ||
 			(err != nil && !strings.Contains(err.Error(), "LLMWIRE_ZAI_API_KEY")) {
 			t.Errorf("%s: %v, titles %v, recaps %v, logged %q", name, err, svc.Titles, svc.Recaps, buf.String())
 		}
@@ -535,7 +536,7 @@ func TestScheduleService_publishesFromTheStart(t *testing.T) {
 	db := testDB(t)
 	var events []apitypes.AppEvent
 	svc := sessionService(db, projects.SQL{DB: db}, nil, nil)
-	sched, api := scheduleService(testConfig(), db, svc, projects.SQL{DB: db},
+	sched, api := scheduleService(t.Context(), testConfig(), db, svc, projects.SQL{DB: db},
 		notifyService(testConfig(), db, slog.New(slog.DiscardHandler)),
 		func(e apitypes.AppEvent) { events = append(events, e) })
 	if api.Service != sched || sched.Publish == nil || sched.Removed == nil {

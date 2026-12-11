@@ -113,6 +113,9 @@ func TestAPI_createWithPreview(t *testing.T) {
 		events[0].Schedule == nil || events[0].Schedule.Name != "Nightly deps" || events[0].Schedule.NextRunAt == nil {
 		t.Errorf("events %+v", events)
 	}
+	if sch.NameSource != apitypes.ScheduleNameSourceOwner || events[0].Schedule.NameSource != sch.NameSource {
+		t.Errorf("a typed name's source %q, in the event %q", sch.NameSource, events[0].Schedule.NameSource)
+	}
 	list := into[apitypes.ScheduleList](t, r.do("GET", "/api/schedules", ""), http.StatusOK)
 	if len(list.Items) != 1 || list.Items[0].ID != sch.ID {
 		t.Errorf("list %+v", list)
@@ -126,6 +129,37 @@ func TestAPI_createWithPreview(t *testing.T) {
 	// No schedules: the list is an empty array, never null.
 	if w := newAPIRig(t).do("GET", "/api/schedules", ""); strings.TrimSpace(w.Body.String()) != `{"items":[]}` {
 		t.Errorf("empty list %s", w.Body)
+	}
+}
+
+// The answer says who wrote the name; a schedule from before that was recorded says nothing. An empty name in a
+// patch hands the name back to Flow.
+func TestAPI_nameSource(t *testing.T) {
+	r := newAPIRig(t)
+	body := strings.Replace(createBody, `"name":"Nightly deps",`, ``, 1)
+	sch := into[apitypes.Schedule](t, r.do("POST", "/api/schedules", body), http.StatusCreated)
+	if sch.Name != "Check the deps" || sch.NameSource != apitypes.ScheduleNameSourcePrompt {
+		t.Errorf("created without a name: %q by %q", sch.Name, sch.NameSource)
+	}
+	path := "/api/schedules/" + sch.ID
+	got := into[apitypes.Schedule](t, r.do("PATCH", path, `{"name":"Deps"}`), http.StatusOK)
+	if got.Name != "Deps" || got.NameSource != apitypes.ScheduleNameSourceOwner {
+		t.Errorf("named: %q by %q", got.Name, got.NameSource)
+	}
+	got = into[apitypes.Schedule](t, r.do("PATCH", path, `{"name":""}`), http.StatusOK)
+	if got.Name != "Check the deps" || got.NameSource != apitypes.ScheduleNameSourcePrompt {
+		t.Errorf("handed back: %q by %q", got.Name, got.NameSource)
+	}
+	if ok, err := r.st.HelperName(t.Context(), sch.ID, "Bump deps", "Check the deps", t0); err != nil || !ok {
+		t.Fatalf("HelperName = %v, %v", ok, err)
+	}
+	got = into[apitypes.Schedule](t, r.do("GET", path, ""), http.StatusOK)
+	if got.Name != "Bump deps" || got.NameSource != apitypes.ScheduleNameSourceHelper {
+		t.Errorf("named by the helper: %q by %q", got.Name, got.NameSource)
+	}
+	addSchedule(t, r.st, "old", "p1")
+	if w := r.do("GET", "/api/schedules/old", ""); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "nameSource") {
+		t.Errorf("a schedule of unknown source: %d %s", w.Code, w.Body)
 	}
 }
 

@@ -901,6 +901,13 @@ export interface SessionRepoAdd {
 }
 
 /**
+ * Who wrote a schedule's name. owner: the owner typed it. prompt: the prompt's first line. helper: the
+ * helper model, from the prompt.
+ */
+export type ScheduleNameSource = "owner" | "prompt" | "helper";
+export const SCHEDULE_NAME_SOURCE_VALUES: readonly ScheduleNameSource[] = ["owner", "prompt", "helper"];
+
+/**
  * Why Flow switched a schedule off. failures: three runs in a row failed in every project.
  * no_projects: its last project was deleted.
  */
@@ -972,6 +979,11 @@ export interface Schedule {
   id: string;
   /** Also the title of the sessions it starts. */
   name: string;
+  /**
+   * Absent: a schedule from before the source was recorded. prompt: the helper model's name may still
+   * follow (schedule.updated).
+   */
+  nameSource?: ScheduleNameSource;
   /** The first message of each session; Flow appends the instruction to report the run. */
   prompt: string;
   /** The projects it runs in, in the owner's order. A deleted project leaves the list. */
@@ -1017,7 +1029,10 @@ export interface ScheduleList {
 }
 
 export interface ScheduleCreate {
-  /** Absent or empty: the prompt's first line. */
+  /**
+   * Absent or empty: the prompt's first line, then the name the helper model writes from the prompt
+   * (when one is configured).
+   */
   name?: string;
   prompt: string;
   projectIds: string[];
@@ -1037,7 +1052,10 @@ export interface ScheduleCreate {
 }
 
 export interface ScheduleUpdate {
-  /** Empty: the prompt's first line. */
+  /**
+   * Empty: Flow names it again, as a create without a name does. Absent: an owner's name stays; any
+   * other is written again from the prompt, the helper model's only when the prompt changes.
+   */
   name?: string;
   prompt?: string;
   projectIds?: string[];

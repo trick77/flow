@@ -44,6 +44,16 @@ const (
 	ReasonNoProjects = "no_projects"
 )
 
+// Who wrote a schedule's name.
+const (
+	// SourceOwner: the owner typed it.
+	SourceOwner = "owner"
+	// SourcePrompt: the prompt's first line (derivedName).
+	SourcePrompt = "prompt"
+	// SourceHelper: the helper model wrote it from the prompt.
+	SourceHelper = "helper"
+)
+
 const (
 	// KeepRuns is how many runs of a schedule Prune keeps, the newest.
 	KeepRuns = 100
@@ -93,16 +103,16 @@ func collect[T any](rows *sql.Rows, err error, scan func(interface{ Scan(...any)
 	return out, rows.Err()
 }
 
-const scheduleCols = `id, name, prompt, provider, model, effort, claude_auth, mode, interval_text, cron_template, cron,
-	time_zone, enabled, disabled_reason, disabled_at, next_run_at, failures, created_at, updated_at`
+const scheduleCols = `id, name, name_source, prompt, provider, model, effort, claude_auth, mode, interval_text,
+	cron_template, cron, time_zone, enabled, disabled_reason, disabled_at, next_run_at, failures, created_at, updated_at`
 
 func scanSchedule(sc interface{ Scan(...any) error }) (Schedule, error) {
 	var s Schedule
 	var disabled, next sql.NullString
 	var created, updated string
-	err := sc.Scan(&s.ID, &s.Name, &s.Prompt, &s.Provider, &s.Model, &s.Effort, &s.ClaudeAuth, &s.Mode, &s.IntervalText,
-		&s.CronTemplate, &s.Cron, &s.TimeZone, &s.Enabled, &s.DisabledReason, &disabled, &next, &s.Failures, &created,
-		&updated)
+	err := sc.Scan(&s.ID, &s.Name, &s.NameSource, &s.Prompt, &s.Provider, &s.Model, &s.Effort, &s.ClaudeAuth, &s.Mode,
+		&s.IntervalText, &s.CronTemplate, &s.Cron, &s.TimeZone, &s.Enabled, &s.DisabledReason, &disabled, &next,
+		&s.Failures, &created, &updated)
 	s.DisabledAt, s.NextRunAt = store.ParseNull(disabled), store.ParseNull(next)
 	s.CreatedAt, s.UpdatedAt = store.Parse(created), store.Parse(updated)
 	return s, err
@@ -208,10 +218,10 @@ func (s SQL) Create(ctx context.Context, sch Schedule) error {
 	if sch.Effort == "" {
 		sch.Effort = "default"
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO schedules (id, name, prompt, provider, model, effort, claude_auth,
-		mode, interval_text, cron_template, cron, time_zone, enabled, disabled_reason, disabled_at, next_run_at,
-		created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		sch.ID, sch.Name, sch.Prompt, sch.Provider, sch.Model, sch.Effort, sch.ClaudeAuth, sch.Mode, sch.IntervalText,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schedules (id, name, name_source, prompt, provider, model, effort,
+		claude_auth, mode, interval_text, cron_template, cron, time_zone, enabled, disabled_reason, disabled_at,
+		next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sch.ID, sch.Name, sch.NameSource, sch.Prompt, sch.Provider, sch.Model, sch.Effort, sch.ClaudeAuth, sch.Mode, sch.IntervalText,
 		sch.CronTemplate, sch.Cron, sch.TimeZone, sch.Enabled, sch.DisabledReason, store.Null(sch.DisabledAt),
 		store.Null(sch.NextRunAt), at, at); err != nil {
 		return err
@@ -252,7 +262,7 @@ func (s SQL) Count(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// SaveEdit writes what the owner edits: name, prompt, the session settings, the interval with its template, cron and
+// SaveEdit writes what the owner edits: name and who wrote it, prompt, the session settings, the interval with its template, cron and
 // time zone, and, when ProjectIDs is not nil, the projects. UpdatedAt (zero: now) is the edit's time. Never enabled,
 // its reason or failures: the copy the edit started from may be older than a disable by the worker. The slot is
 // written only with a new interval (newSlot): NextRunAt is then the next slot of the cron being saved, taken only
@@ -264,9 +274,9 @@ func (s SQL) SaveEdit(ctx context.Context, sch Schedule, newSlot bool) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := `UPDATE schedules SET name = ?, prompt = ?, provider = ?, model = ?, effort = ?, claude_auth = ?, mode = ?,
-		interval_text = ?, cron_template = ?, cron = ?, time_zone = ?, updated_at = ?`
-	args := []any{sch.Name, sch.Prompt, sch.Provider, sch.Model, sch.Effort, sch.ClaudeAuth, sch.Mode, sch.IntervalText,
+	q := `UPDATE schedules SET name = ?, name_source = ?, prompt = ?, provider = ?, model = ?, effort = ?,
+		claude_auth = ?, mode = ?, interval_text = ?, cron_template = ?, cron = ?, time_zone = ?, updated_at = ?`
+	args := []any{sch.Name, sch.NameSource, sch.Prompt, sch.Provider, sch.Model, sch.Effort, sch.ClaudeAuth, sch.Mode, sch.IntervalText,
 		sch.CronTemplate, sch.Cron, sch.TimeZone, store.Format(orNow(sch.UpdatedAt))}
 	if newSlot {
 		q, args = q+`, next_run_at = CASE WHEN enabled = 1 THEN ? ELSE NULL END`, append(args, store.Null(sch.NextRunAt))
@@ -318,6 +328,14 @@ func (s SQL) SetEnabled(ctx context.Context, id string, enabled bool, next *time
 // after that answer was read must be newer than it, whatever the two clocks read: an edit under way may have taken
 // its time after this statement's caller took its own.
 const bumped = `updated_at = max(?, strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds'))`
+
+// HelperName stores the name the helper model wrote for prompt, only while the row still waits for it: its name is
+// the prompt's first line (SourcePrompt) and its prompt the one the name was written for. An owner's name, an edited
+// prompt or a helper's name that landed first keeps what it has. It reports whether it did.
+func (s SQL) HelperName(ctx context.Context, id, name, prompt string, at time.Time) (bool, error) {
+	return changed(s.DB.ExecContext(ctx, `UPDATE schedules SET name = ?, name_source = ?, `+bumped+`
+		WHERE id = ? AND name_source = ? AND prompt = ?`, name, SourceHelper, store.Format(at), id, SourcePrompt, prompt))
+}
 
 // Disable is Flow switching a schedule off for reason (a Reason* constant), only while it is enabled: a statement of
 // its own, so no edit under way can write over it. It reports whether it did.

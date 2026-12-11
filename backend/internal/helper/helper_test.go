@@ -394,6 +394,49 @@ func TestTitle_meteredInTheLedger(t *testing.T) {
 	}
 }
 
+// A schedule's name is a title of its prompt: Title's request and answer, metered as its own task with neither
+// session nor project, in a row the ledger takes.
+func TestScheduleName(t *testing.T) {
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	chat := &fakeChat{content: "**Title:** \"Abhängigkeiten prüfen.\"\n"}
+	s := &Service{Client: chat, Provider: "zai", Model: "glm-5.3-flash",
+		Meter: &metering.Recorder{Store: metering.SQL{DB: db}}, Log: discard()}
+	name, ok := s.ScheduleName(t.Context(), "sc1", "  "+strings.Repeat("ä", 3000))
+	if !ok || name != "Abhängigkeiten prüfen" {
+		t.Fatalf("name %q, %v", name, ok)
+	}
+	req := chat.reqs[0]
+	if len(req.Messages) != 2 || req.Messages[0].Text != titlePrompt || req.Messages[1].Text != strings.Repeat("ä", 2000) ||
+		req.MaxAnswerTokens == nil || *req.MaxAnswerTokens != titleAnswerTokens {
+		t.Errorf("request %+v", req)
+	}
+	s.Client = &fakeChat{content: "---"}
+	if name, ok := s.ScheduleName(t.Context(), "sc1", "check the deps"); ok {
+		t.Errorf("name %q from an answer that is none", name)
+	}
+	rows, err := db.QueryContext(t.Context(), `SELECT task || ' ' || (session_id IS NULL) || ' ' || project_id || '|' ||
+		outcome || ' ' || error_class FROM metering_helper_calls ORDER BY outcome DESC`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var row string
+		if err := rows.Scan(&row); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, row)
+	}
+	if want := []string{"schedule_name 1 |ok ", "schedule_name 1 |error unusable_answer"}; !slices.Equal(got, want) {
+		t.Errorf("rows %q, want %q", got, want)
+	}
+}
+
 // envMap is a lookup over vars only: no test reads the machine's LLMWIRE_* variables.
 func envMap(vars map[string]string) func(string) (string, bool) {
 	return func(name string) (string, bool) { v, ok := vars[name]; return v, ok }
