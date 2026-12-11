@@ -322,6 +322,8 @@ func TestTerminalLifecycle(t *testing.T) {
 	if err := a.Resize(120, 40); err != nil {
 		t.Fatal(err)
 	}
+	// Applied before a goes: a resize still in flight could land after the next attach's size.
+	waitSize(t, r, "t1", term.Size{Cols: 120, Rows: 40})
 	b, err := r.api.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{})
 	if err != nil {
 		t.Fatal(err)
@@ -342,9 +344,7 @@ func TestTerminalLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	readUntil(t, c, "marker-1")
-	if info, err := term.Query(ctx, r.sv.termSocket("t1")); err != nil || info.Size != (term.Size{Cols: 90, Rows: 20}) {
-		t.Fatalf("size after attach = %+v %v", info.Size, err)
-	}
+	waitSize(t, r, "t1", term.Size{Cols: 90, Rows: 20}) // the terminal applies an attach's size after the ring
 
 	// The shell exits: the client reads the status; later ones get it from the file the terminal left.
 	if _, err := c.Write([]byte("exit 3\r")); err != nil {
@@ -395,6 +395,15 @@ func waitUnit(t *testing.T, u *termUnits, unit string, running bool) {
 	waittest.For(t, fmt.Sprintf("unit %s running=%v", unit, running), func() bool {
 		st, _ := u.State(context.Background(), unit)
 		return (st == flowdproto.UnitActive) == running
+	})
+}
+
+// waitSize waits until the terminal reports size.
+func waitSize(t *testing.T, r *termRig, id string, size term.Size) {
+	t.Helper()
+	waittest.For(t, fmt.Sprintf("terminal %s size %+v", id, size), func() bool {
+		info, err := term.Query(context.Background(), r.sv.termSocket(id))
+		return err == nil && info.Size == size
 	})
 }
 
