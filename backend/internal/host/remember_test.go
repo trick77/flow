@@ -129,6 +129,45 @@ func TestPermission_sessionAllowWithoutProviderRule(t *testing.T) {
 	gapless(t, r2.events())
 }
 
+// A request whose only suggestion was a mode change reaches the host with no rule to keep (the sidecar drops setMode,
+// canAlwaysAllow false): allow always from the owner is still honoured, the host remembers the edit and answers the
+// identical one itself.
+func TestPermission_allowAlwaysWithOnlyAModeSuggestionIsRemembered(t *testing.T) {
+	edit := func(id string) event.EventDraft {
+		return draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: id, Tool: "Edit",
+			Kind: event.PermissionKindEdit, Input: json.RawMessage(`{"file_path":"/work/x.go","old_string":"a",` +
+				`"new_string":"b"}`), Mode: event.PermissionModeAuto, CanAlwaysAllow: false})
+	}
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	f := newFake()
+	r := start(t, path, f)
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	f.out <- edit("p1")
+	r.waitKind(event.KindPermissionRequested, 1)
+	if _, err := r.h.Command(cmd(t, "reply-p1", event.CmdPermissionReply, event.PermissionReply{RequestID: "p1",
+		Decision: event.ReplyDecisionAllowAlways})); err != nil {
+		t.Fatal(err)
+	}
+	if id, p := nextReply(t, f); id != "reply-p1" || p.Decision != event.ReplyDecisionAllowOnce {
+		t.Errorf("adapter got %s %+v", id, p)
+	}
+	f.out <- edit("p2")
+	if id, p := nextReply(t, f); id != "remembered-p2" || p.RequestID != "p2" || p.Decision != event.ReplyDecisionAllowOnce {
+		t.Errorf("adapter got %s %+v", id, p)
+	}
+	evs := r.waitKind(event.KindPermissionResolved, 2)
+	res := resolutions(t, evs)
+	if got := res["p1"]; got.Decision != event.PermissionDecisionAllowAlways || got.Remembered {
+		t.Errorf("owner's choice logged %+v", got)
+	}
+	if got := res["p2"]; got.Decision != event.PermissionDecisionAllowAlways || !got.Remembered {
+		t.Errorf("remembered answer logged %+v", got)
+	}
+}
+
 // A rule the provider offers stays the provider's: the reply goes to the agent as allow_always, the host remembers
 // nothing, and the next request is the agent's to ask or not.
 func TestPermission_providerRuleUnchanged(t *testing.T) {
