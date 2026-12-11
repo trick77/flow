@@ -37,6 +37,42 @@ export const course = {
     noGate: "the merge guard finds the gate not passed on HEAD",
     newPlan: "you approve a new plan: a new cycle",
   },
+  // Where the course stands: the line in the session's head and the card.
+  mode: {
+    you: "Waits for you",
+    machine: "Waits for the gate",
+    work: "Working",
+  },
+  modeShort: {
+    you: "You",
+    machine: "Gate",
+    work: "Working",
+  },
+  since: "for {{d}}",
+  showCourse: "Show the course",
+  hideCourse: "Fold the course away",
+  nowWhy: {
+    approval: "A tool call waits for your approval.",
+    plan: "The plan waits for your approval.",
+    question: "A question waits for your answer.",
+    child: "A session the orchestrator started waits for you.",
+    refused:
+      "Flow refused the merge: a stamp is missing. It waits for the stamp or your pass.",
+    stopped:
+      "The orchestrator stopped here. The course goes on with your next message.",
+    gate: "A git push runs, and the pre-push gate inside it.",
+    working: "The orchestrator works.",
+    children:
+      "The sessions it started work. The orchestrator goes on with their reports.",
+  },
+  actor: {
+    push: "git push",
+    pushWhat: "pre-push gate",
+    session: "session",
+  },
+  perBrief: "per brief",
+  perBriefFine:
+    "«per brief» is the orchestrator's wording of the task, not something Flow saw.",
   wayTitle: "{{from}} → {{to}}: when {{why}}",
   wayFrom: "Back to {{to}} when {{why}}",
   step: {

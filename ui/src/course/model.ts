@@ -5,6 +5,7 @@ import type {
   CourseState,
   CourseStep,
   CourseStepId,
+  SessionSummary,
 } from "../api/types.gen";
 import { formatDateTime, formatTime } from "../i18n/format";
 
@@ -110,20 +111,122 @@ export function ways(c: Course): Way[] {
   return [...out.values()];
 }
 
+// reach is how far the course got: the index of the furthest step no longer
+// to come. The gate's state is git's, and an earlier push leaves it done or
+// stale while steps before it are still to come: it counts only once they
+// are not.
+export function reach(c: Course): number {
+  let last = 0;
+  c.steps.forEach((s, i) => {
+    if (s.state === "pending" || s.state === "off") return;
+    const open = c.steps.slice(last + 1, i).some((p) => p.state === "pending");
+    if (s.id !== "gate" || !open) last = i;
+  });
+  return last;
+}
+
 // current is the step the course stands at: the furthest one running, else
-// the refused merge, else the first that wants a look, else the first still
-// to come after the last one reached. None once all are through.
+// the refused merge, else the first that wants a look (none once merged: a
+// stamp gone stale behind a merge waits for nobody), else the first still to
+// come after the last one reached. None once all are through.
 export function current(c: Course): CourseStep | undefined {
-  const back = [...c.steps].reverse();
-  const last = c.steps.indexOf(
-    back.find((s) => s.state !== "pending" && s.state !== "off") ?? c.steps[0],
+  const last = reach(c);
+  const merged = c.steps.some(
+    (s) => (s.id === "merge" || s.id === "release") && s.state === "done",
   );
+  // The gate's look is an earlier push's while a step before it is still to
+  // come (reach): that step is next, not the gate.
+  const early = (s: CourseStep, i: number) =>
+    s.id === "gate" && c.steps.slice(0, i).some((p) => p.state === "pending");
   return (
-    back.find((s) => s.state === "running") ??
+    [...c.steps].reverse().find((s) => s.state === "running") ??
     c.steps.find((s) => s.state === "refused") ??
-    c.steps.find(needsLook) ??
+    (merged
+      ? undefined
+      : c.steps.find((s, i) => needsLook(s) && !early(s, i))) ??
     c.steps.find((s, i) => s.state === "pending" && i >= last)
   );
+}
+
+// Mode is on whom the course waits: the owner, a machine (the gate inside a
+// push), or nobody while agents work.
+export type Mode = "you" | "machine" | "work";
+
+// NowWhy is what makes it so.
+export type NowWhy =
+  | "approval"
+  | "plan"
+  | "question"
+  | "child"
+  | "refused"
+  | "stopped"
+  | "gate"
+  | "working"
+  | "children";
+
+// Now is where the course stands: the step, on whom it waits, why, and since
+// when (an ISO time; for a wait on the owner the session's last activity,
+// which is the nearest Flow has).
+export interface Now {
+  mode: Mode;
+  why: NowWhy;
+  step?: CourseStep;
+  since?: string;
+}
+
+const needs = (status: SessionSummary["status"]) =>
+  status === "approval" || status === "plan" || status === "question";
+const works = (status: SessionSummary["status"]) =>
+  status === "working" || status === "queued";
+
+// now reads where an orchestrator session's course stands from what Flow
+// already holds: the session's status, its course, the sessions it started.
+// Undefined without a course, and once nothing is left to wait for.
+export function now(
+  session: Pick<
+    SessionSummary,
+    "status" | "turnStartedAt" | "lastActivityAt" | "course"
+  >,
+  started: readonly Pick<SessionSummary, "status" | "turnStartedAt">[],
+): Now | undefined {
+  const c = session.course;
+  if (!c) return undefined;
+  const step = current(c);
+  const idle = session.lastActivityAt;
+  if (needs(session.status))
+    return {
+      mode: "you",
+      why: session.status as NowWhy,
+      step,
+      since: idle,
+    };
+  if (started.some((s) => needs(s.status)))
+    return { mode: "you", why: "child", step, since: idle };
+  if (works(session.status)) {
+    const gate = stepOf(c, "gate");
+    return gate?.state === "running"
+      ? { mode: "machine", why: "gate", step: gate, since: gate.at }
+      : { mode: "work", why: "working", step, since: session.turnStartedAt };
+  }
+  if (refused(c))
+    return {
+      mode: "you",
+      why: "refused",
+      step,
+      since: stepOf(c, "merge")?.at,
+    };
+  const busy = started.filter((s) => works(s.status));
+  if (busy.length > 0)
+    return {
+      mode: "work",
+      why: "children",
+      step,
+      since: busy
+        .map((s) => s.turnStartedAt)
+        .filter((at): at is string => at !== undefined)
+        .sort()[0],
+    };
+  return step && { mode: "you", why: "stopped", step, since: idle };
 }
 
 type T = TFunction<"course">;
