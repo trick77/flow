@@ -33,7 +33,8 @@ func TestCourse_mirrored(t *testing.T) {
 		{ID: event.CourseStepIdPlan, State: event.CourseStateDone, Round: 1}}}
 	last := event.CourseUpdated{Guard: true, Head: "5c1e0b2", Steps: []event.CourseStep{
 		{ID: event.CourseStepIdPlan, State: event.CourseStateDone, Round: 1},
-		{ID: event.CourseStepIdCodeReview, State: event.CourseStateMissing, Round: 0}}}
+		{ID: event.CourseStepIdCodeReview, State: event.CourseStateMissing, Round: 0}},
+		Backs: []event.CourseBack{{From: event.CourseStepIdMerge, To: event.CourseStepIdCodeReview, Count: 1, Open: true}}}
 	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{courseEvent(t, 1, first), courseEvent(t, 2, last),
 		backgroundEvent(t, 3, 0)}}, se, map[string]bool{}, map[string]toolInfo{})
 	if se, err = r.svc.Store.Get(ctx, id); err != nil {
@@ -45,7 +46,8 @@ func TestCourse_mirrored(t *testing.T) {
 	}
 	want := apitypes.Course{Guard: true, Head: "5c1e0b2", Steps: []apitypes.CourseStep{
 		{ID: apitypes.CourseStepIdPlan, State: apitypes.CourseStateDone, Round: 1},
-		{ID: apitypes.CourseStepIdCodeReview, State: apitypes.CourseStateMissing}}}
+		{ID: apitypes.CourseStepIdCodeReview, State: apitypes.CourseStateMissing}},
+		Backs: []apitypes.CourseBack{{From: apitypes.CourseStepIdMerge, To: apitypes.CourseStepIdCodeReview, Count: 1, Open: true}}}
 	if sum.Course == nil {
 		t.Fatal("no course in the summary")
 	}

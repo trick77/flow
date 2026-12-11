@@ -1272,10 +1272,25 @@ type CourseStep struct {
 	Pr int `json:"pr,omitempty"`
 }
 
+// CourseBack: A way back the course took: from a step to an earlier one. plan_check to plan: a further check of
+// the same plan; mock to plan: a further mock in a later turn; fixes to code_review: a review after fixes; gate
+// to fixes or units: a unit after a push that failed; merge to code_review or gate: a refused merge and what it
+// missed; any step from units on to plan: a new plan after an approval.
+type CourseBack struct {
+	From CourseStepId `json:"from"`
+	To   CourseStepId `json:"to"`
+	// How often the course took it.
+	Count int `json:"count"`
+	// merge only: the refusal stands, the step it points at is still missing.
+	Open bool `json:"open,omitempty"`
+}
+
 // CourseUpdated: An orchestrated session's course as the host sees it now, whole: written when a stamp changes.
 // Built from the log and git only, never from what the agent says.
 type CourseUpdated struct {
 	Steps []CourseStep `json:"steps"`
+	// The ways back taken so far, in course order; absent while there is none.
+	Backs []CourseBack `json:"backs,omitempty"`
 	// HEAD of the session's first worktree when the course was last read.
 	Head string `json:"head,omitempty"`
 	// The merge guard is on for the session's project.

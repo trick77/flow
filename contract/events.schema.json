@@ -948,12 +948,24 @@
         "pr": { "type": "integer", "description": "merge: the pull request merged." }
       }
     },
+    "CourseBack": {
+      "type": "object",
+      "description": "A way back the course took: from a step to an earlier one. plan_check to plan: a further check of the same plan; mock to plan: a further mock in a later turn; fixes to code_review: a review after fixes; gate to fixes or units: a unit after a push that failed; merge to code_review or gate: a refused merge and what it missed; any step from units on to plan: a new plan after an approval.",
+      "required": ["from", "to", "count"],
+      "properties": {
+        "from": { "$ref": "#/$defs/CourseStepId" },
+        "to": { "$ref": "#/$defs/CourseStepId" },
+        "count": { "type": "integer", "description": "How often the course took it." },
+        "open": { "type": "boolean", "description": "merge only: the refusal stands, the step it points at is still missing." }
+      }
+    },
     "CourseUpdated": {
       "type": "object",
       "description": "An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built from the log and git only, never from what the agent says.",
       "required": ["steps", "guard"],
       "properties": {
         "steps": { "type": "array", "items": { "$ref": "#/$defs/CourseStep" } },
+        "backs": { "type": "array", "items": { "$ref": "#/$defs/CourseBack" }, "description": "The ways back taken so far, in course order; absent while there is none." },
         "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
         "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." }
       }

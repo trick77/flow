@@ -312,7 +312,7 @@ plan, mock, plan check, units, code review, fixes, gate, merge, release, each wi
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`; a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 
@@ -334,6 +334,18 @@ runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no h
 its time the end of the push that passed it (none for a HEAD pushed outside the orchestrator's own calls, nor after a host restart); a turn's
 end ends a push whose call never finished; git is read again after every shell command that runs git or names a push. A new plan proposed after an approval opens a new round: later steps go back to pending, a plan
 check or mock since that approval stays (it was made for the new plan).
+
+Ways back (`backs`), each counted where the fold already sees the case, never from a declared reason: plan check →
+plan = a further check before the approval, after a reviewer call that ended ok or a review session of an earlier
+turn (a retry of a failed call and reviewers side by side are one check; the first one after an approval checks the
+next plan); mock → plan = a mock written again in a later turn; fixes → code review = the first review that ends ok
+after a round of fixes; gate → fixes or units = an implementer run started after the orchestrator's last `git push`
+call of the cycle ended in an error, with no push in the background or through a wrapper after it (a push that
+fails for another reason than the gate counts too; one the guard refused or the owner stopped does not, nor does a
+run that never started; a fix the orchestrator commits itself counts for nothing; from the log alone, never from a
+git read, so a replay counts the same); merge → code review, gate = a refusal, once per step it missed, `open` while the refusal stands and that step is
+still missing; units, code review, fixes, merge or release → plan = a new plan after an approval, from the furthest
+of them the cycle had reached. Which ways exist at all is the UI's list (`ui/src/course/model.ts`), held to these.
 
 ## Mock elements
 
