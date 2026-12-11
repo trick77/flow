@@ -473,36 +473,7 @@ func TestSession_peerMessagesAndRelease(t *testing.T) {
 		{"unread", "", false, nil, ""},
 	} {
 		r := newRig(t)
-		ctx, cancel := context.WithCancel(context.Background())
-		unit, done := layout.HostUnit(c.id), make(chan struct{})
-		go func() { <-ctx.Done(); close(done) }()
-		r.units.mu.Lock()
-		r.units.running[unit], r.units.done[unit] = cancel, done
-		r.units.mu.Unlock()
-		writeSpecFile(t, r.root, c.id)
-		sock := filepath.Join(r.root, layout.HostSocket(c.id))
-		if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		ln, err := net.Listen("unix", sock)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = ln.Close() })
-		go func() {
-			for {
-				conn, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				var req json.RawMessage
-				if json.NewDecoder(conn).Decode(&req) == nil {
-					_, _ = conn.Write([]byte(`{"id":"h","hello":{"protocol":1,"lastSeq":7,"status":"idle","busy":false` +
-						c.field + "}}\n"))
-				}
-				_ = conn.Close()
-			}
-		}()
+		helloHost(t, r, c.id, c.field)
 		o := Options{Root: r.root, Units: r.units, Log: slog.New(slog.DiscardHandler)}
 		if c.run != nil {
 			o.Run = c.run
@@ -518,6 +489,87 @@ func TestSession_peerMessagesAndRelease(t *testing.T) {
 				t.Errorf("%s: systemctl %v", c.id, got)
 			}
 		}
+	}
+}
+
+// helloHost runs session id's host unit with a socket that answers every hello with field added to it.
+func helloHost(t *testing.T, r *rig, id, field string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	unit, done := layout.HostUnit(id), make(chan struct{})
+	go func() { <-ctx.Done(); close(done) }()
+	r.units.mu.Lock()
+	r.units.running[unit], r.units.done[unit] = cancel, done
+	r.units.mu.Unlock()
+	writeSpecFile(t, r.root, id)
+	sock := filepath.Join(r.root, layout.HostSocket(id))
+	if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var req json.RawMessage
+			if json.NewDecoder(conn).Decode(&req) == nil {
+				_, _ = conn.Write([]byte(`{"id":"h","hello":{"protocol":1,"lastSeq":7,"status":"idle","busy":false` +
+					field + "}}\n"))
+			}
+			_ = conn.Close()
+		}
+	}()
+}
+
+// Session counts the owner's open bash-mode runs: as the host says, or for a host from before that does not, from
+// its log since its last start (running or detached, not the agent's tools, not runs of a host before).
+func TestSession_userRuns(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	helloHost(t, r, "new", `,"userRuns":3`)
+	helloHost(t, r, "old", "")
+	w, _, err := eventlog.Open(filepath.Join(r.root, layout.EventLog("old")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = w.Close() }()
+	log := func(kind event.EventKind, payload any) {
+		t.Helper()
+		e, err := event.New("old", kind, time.Unix(0, 0), payload)
+		if err == nil {
+			_, err = w.Append(e)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	user := func(id string) event.ToolStarted {
+		return event.ToolStarted{ToolID: id, Name: "Bash", Kind: event.ToolKindBash, Origin: event.ToolOriginUser}
+	}
+	log(event.KindToolStarted, user("before"))
+	log(event.KindSessionResumed, event.SessionResumed{Reason: event.ResumeReasonMessage})
+	log(event.KindToolStarted, user("running"))
+	log(event.KindToolStarted, user("ended"))
+	log(event.KindToolFinished, event.ToolFinished{ToolID: "ended", Status: event.ToolStatusOk})
+	log(event.KindToolStarted, user("detached"))
+	log(event.KindToolFinished, event.ToolFinished{ToolID: "detached", Status: event.ToolStatusOk, Detached: true})
+	log(event.KindToolStarted, event.ToolStarted{ToolID: "agent", Name: "Bash", Kind: event.ToolKindBash})
+	s := New(Options{Root: r.root, Units: r.units, Log: slog.New(slog.DiscardHandler)})
+	for id, want := range map[string]int{"new": 3, "old": 2} {
+		if st, err := s.Session(t.Context(), id); err != nil || st.UserRuns != want {
+			t.Errorf("%s: %d runs, %v; want %d", id, st.UserRuns, err, want)
+		}
+	}
+	// Read on: the detached run's leftovers ended.
+	log(event.KindToolFinished, event.ToolFinished{ToolID: "detached", Status: event.ToolStatusInterrupted})
+	if st, err := s.Session(t.Context(), "old"); err != nil || st.UserRuns != 1 {
+		t.Errorf("after the detached run ended: %d runs, %v", st.UserRuns, err)
 	}
 }
 

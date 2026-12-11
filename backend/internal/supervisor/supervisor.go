@@ -128,6 +128,41 @@ type sessionLog struct {
 	mu      sync.Mutex
 	lastSeq int64
 	status  event.SessionStatus
+	// userRuns are the toolIds of the owner's bash-mode runs since the last host start that have no final
+	// tool.finished yet (still running, or detached); made on first use.
+	userRuns map[string]bool
+}
+
+// advance reads the log on from where the last read ended; callers hold l.mu. A host start (session.started,
+// session.resumed) ends every run of the host before.
+func (l *sessionLog) advance() error {
+	evs, err := l.r.Read(l.lastSeq, 0)
+	for _, e := range evs {
+		l.lastSeq = e.Seq
+		switch e.Kind {
+		case event.KindSessionStatus:
+			var p event.SessionStatusChanged
+			if json.Unmarshal(e.Data, &p) == nil {
+				l.status = p.Status
+			}
+		case event.KindSessionStarted, event.KindSessionResumed:
+			clear(l.userRuns)
+		case event.KindToolStarted:
+			var p event.ToolStarted
+			if json.Unmarshal(e.Data, &p) == nil && p.Origin == event.ToolOriginUser {
+				if l.userRuns == nil {
+					l.userRuns = map[string]bool{}
+				}
+				l.userRuns[p.ToolID] = true
+			}
+		case event.KindToolFinished:
+			var p event.ToolFinished
+			if json.Unmarshal(e.Data, &p) == nil && !p.Detached {
+				delete(l.userRuns, p.ToolID)
+			}
+		}
+	}
+	return err
 }
 
 // log is logReader for the events stream, which has answered already: a session whose log directory is gone gets a
@@ -1228,6 +1263,20 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 	if h, err := s.hostHello(ctx, id); err == nil {
 		st.Hello, st.LastSeq, st.Status, st.PeerMessages = true, h.LastSeq, h.Status, h.PeerMessages
 		st.Release = s.unitRelease(ctx, layout.HostUnit(id))
+		if h.UserRuns != nil {
+			st.UserRuns = *h.UserRuns
+			return st, nil
+		}
+		// A host from before does not count its runs: its log does, read on as below. Best effort: the host runs, so
+		// the state stands whatever the read says.
+		if l, err := s.logReader(id); err == nil {
+			l.mu.Lock()
+			if err := l.advance(); err != nil {
+				s.o.Log.Warn("counting a host's shell runs from its log", "session", id, "err", err)
+			}
+			st.UserRuns = len(l.userRuns)
+			l.mu.Unlock()
+		}
 		return st, nil
 	}
 	// From the log, read on from where the last read ended.
@@ -1237,16 +1286,7 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	evs, err := l.r.Read(l.lastSeq, 0)
-	for _, e := range evs {
-		l.lastSeq = e.Seq
-		if e.Kind == event.KindSessionStatus {
-			var p event.SessionStatusChanged
-			if json.Unmarshal(e.Data, &p) == nil {
-				l.status = p.Status
-			}
-		}
-	}
+	err = l.advance()
 	st.LastSeq, st.Status = l.lastSeq, l.status
 	return st, err
 }

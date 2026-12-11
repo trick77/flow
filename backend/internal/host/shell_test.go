@@ -225,6 +225,17 @@ func TestShellRun_detached(t *testing.T) {
 	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "shell-sh1", Status: event.ToolStatusOk,
 		Detached: true})
 	r.waitKind(event.KindToolFinished, 1)
+	userRuns := func() int {
+		t.Helper()
+		h := r.h.Hello(0)
+		if h.UserRuns == nil {
+			t.Fatal("hello without userRuns")
+		}
+		return *h.UserRuns
+	}
+	if n := userRuns(); n != 2 {
+		t.Errorf("hello counts %d runs with one detached and one running, want 2", n)
+	}
 
 	// sh1 is detached, sh2 still runs: a stop of either reaches the adapter, of an unknown run not.
 	for _, run := range []string{"sh1", "sh2", ""} {
@@ -251,6 +262,9 @@ func TestShellRun_detached(t *testing.T) {
 	evs := r.waitKind(event.KindToolFinished, 3)
 	_, _ = r.h.Command(cmd(t, "i-end", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
 	f.none(t)
+	if n := userRuns(); n != 0 {
+		t.Errorf("hello counts %d runs after all ended", n)
+	}
 	for _, e := range evs {
 		if (e.Kind == event.KindToolFinished || e.Kind == event.KindToolStarted) && e.Turn != "" {
 			t.Errorf("%s in turn %q", e.Kind, e.Turn)

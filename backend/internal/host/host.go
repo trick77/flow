@@ -491,8 +491,9 @@ func (h *Host) requestStop() {
 func (h *Host) Hello(pid int) hostproto.Hello {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	runs := len(h.shells) + len(h.detached)
 	return hostproto.Hello{Protocol: hostproto.Protocol, Version: h.cfg.Version, Session: h.cfg.Spec.Session.ID,
-		PID: pid, LastSeq: h.w.LastSeq(), Status: h.status, Busy: h.turn != "", PeerMessages: true}
+		PID: pid, LastSeq: h.w.LastSeq(), Status: h.status, Busy: h.turn != "", PeerMessages: true, UserRuns: &runs}
 }
 
 // append numbers and logs one durable event and announces it; callers hold mu. A failure is logged: callers whose
