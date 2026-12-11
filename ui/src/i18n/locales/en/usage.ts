@@ -19,6 +19,7 @@ export const usage = {
   tabOverview: "Overview",
   tabModels: "Models",
   tabSessions: "Sessions",
+  tabLimits: "Limits",
   // The window's first and last local day, and a chart bucket's first and last.
   window: "{{first}} to {{last}}",
   daySpan: "{{first}} – {{last}}",
@@ -93,4 +94,26 @@ export const usage = {
   chartTable: "Chart figures",
   chartSingle: "{{model}} by day",
   chartPeriod: "Day or week",
+  // The Limits tab: the subscription's limit windows as Claude Code reports
+  // them.
+  limitsEmpty:
+    "No limits reported yet. Claude Code reports them while a session runs.",
+  limitsHeading: "Claude subscription",
+  limitFiveHour: "5-hour window",
+  limitSevenDay: "Weekly",
+  limitSevenDayOpus: "Weekly, Opus",
+  limitSevenDaySonnet: "Weekly, Sonnet",
+  limitSevenDayOverage: "Weekly, incl. overage",
+  limitOverage: "Overage",
+  limitResets: "Resets {{time}}",
+  limitReported: "reported {{ago}} ago",
+  limitReportedNow: "reported just now",
+  // Between the parts of a limit's sub line.
+  limitSep: SEP,
+  limitReached: "limit reached",
+  limitsChart: "Utilisation",
+  limitsChartTitle: "Utilisation of the subscription's limits, last 7 days",
+  limitLine: "Limit",
+  limitsNote:
+    "Reported by Claude Code while a session runs. OpenCode reports no limits.",
 };

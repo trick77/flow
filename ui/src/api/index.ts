@@ -38,6 +38,7 @@ export {
   getSystemHistory,
   getSystemOperations,
   getUsage,
+  getUsageLimits,
   getSetupLog,
   interruptTurn,
   listAgents,
