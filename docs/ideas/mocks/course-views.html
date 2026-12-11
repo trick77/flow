@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: ways to draw a course and its ways back</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 300 700; }
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-ink: #faf9f5; --color-muted: #9c9a92; --color-accent: #c6613f; --color-accent-strong: #d97757;
+  --color-success: #5fa97a; --color-danger: #d9534f; --color-card: #242422; --color-raised: #2a2a28;
+  --color-border-strong: #4b4a46; --color-track: #3a3a37; --color-ink-bright: #f3f0e8; --color-ink-dim: #c7c5bd;
+  --color-sun: #e0b46a; --color-rain: #7fb0de; --color-iris: #a99bd6; --color-faint: #6f6d66; --color-sel: #10100f;
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #383837 transparent; }
+body { margin: 0; min-height: 100vh; background: var(--color-bg); color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--color-accent-strong); outline-offset: 2px; }
+
+/* mock controls: not part of the product */
+.mockbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px; background: #141413; border-bottom: 1px dashed var(--color-border-strong); color: var(--color-muted); font-size: .8125rem; }
+.mockbar b { color: var(--color-ink-dim); font-weight: 560; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--color-border-strong); border-radius: 8px; overflow: hidden; }
+.seg button { padding: 3px 11px; color: var(--color-muted); }
+.seg button[aria-pressed="true"] { background: var(--color-active); color: var(--color-ink-bright); }
+.seg.big button { font-weight: 560; }
+.seg.big button[aria-pressed="true"] { background: var(--color-accent); color: #fff; }
+.note { flex: 1 0 100%; color: var(--color-ink-dim); font-size: .8125rem; max-width: 1100px; }
+.note i { color: var(--color-muted); font-style: normal; }
+
+/* the session's head, as today */
+.head { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 22px; border-bottom: 1px solid var(--color-border); font-size: .9375rem; }
+.head .proj { color: var(--color-muted); }
+.head .title { font-weight: 620; color: var(--color-ink-bright); }
+.head .branch { font: .75rem var(--font-mono); color: var(--color-ink-dim); border: 1px solid var(--color-border); border-radius: 6px; padding: 2px 8px; }
+.stage { border-bottom: 1px solid var(--color-border); overflow-x: auto; }
+.stage > .in { min-width: 900px; max-width: 1240px; margin: 0 auto; padding: 6px 20px 14px; }
+.stage svg { display: block; width: 100%; height: auto; }
+.chat { max-width: 760px; margin: 0 auto; padding: 28px 20px 60px; color: var(--color-ink-dim); font-family: var(--font-serif); }
+.chat .tr { font: .8125rem var(--font-sans); color: var(--color-muted); margin-bottom: 14px; }
+
+/* shared drawing */
+svg text { font-family: var(--font-sans); fill: var(--color-ink-dim); }
+.lb { font-size: 13.5px; font-weight: 560; fill: var(--color-ink-bright); }
+.lb.off { fill: var(--color-muted); font-weight: 450; }
+.sb { font-size: 11.5px; fill: var(--color-muted); }
+.sb.look { fill: var(--color-sun); }
+.rd { font-size: 10.5px; fill: var(--color-faint); }
+.tiny { font-size: 10.5px; fill: var(--color-muted); }
+.track { stroke: var(--color-track); stroke-width: 2; fill: none; }
+.track.on { stroke: var(--color-success); opacity: .75; }
+.track.dash { stroke-dasharray: 2 5; }
+.s-done { --c: var(--color-success); } .s-running { --c: var(--color-accent-strong); }
+.s-failed, .s-refused, .s-missing { --c: var(--color-danger); } .s-stale, .s-ghost { --c: var(--color-sun); }
+.nd { cursor: default; }
+.nd .fillc { fill: var(--c); }
+.nd .mark { stroke: #1b1b1a; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.nd .ringc { fill: var(--color-bg); stroke: var(--c); stroke-width: 2; }
+.nd .ringc.dash { stroke-dasharray: 3 3; }
+.nd .ringp { fill: var(--color-bg); stroke: var(--color-border-strong); stroke-width: 1.5; }
+.nd .markc { stroke: var(--c); stroke-width: 2; fill: none; stroke-linecap: round; }
+.nd .dotc { fill: var(--c); }
+.nd .here { fill: none; stroke: var(--color-ink-dim); stroke-width: 1.25; }
+@media (prefers-reduced-motion: no-preference) {
+  .pulse { animation: pulse 1.8s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+}
+/* a way back: possible, taken, open now */
+.e { transition: opacity .12s; }
+.e path { fill: none; stroke-linecap: round; }
+.e.poss { --ec: var(--color-faint); } .e.taken { --ec: var(--color-ink-dim); } .e.open { --ec: var(--color-sun); }
+.e .ln { stroke: var(--ec); stroke-width: 1.5; }
+.e.poss .ln { stroke-dasharray: 1.5 5; stroke-width: 1.5; }
+.e.open .ln { stroke-width: 2; stroke-dasharray: 7 4; }
+.e .ah { fill: var(--ec); }
+.e .chip rect { fill: var(--color-bg); stroke: var(--ec); }
+.e .chip text { font-size: 10.5px; fill: var(--ec); font-weight: 600; }
+.e .why { font-size: 10.5px; fill: var(--ec); }
+.hov .e:not(.hot) { opacity: .12; }
+.hov .e.hot.poss { --ec: var(--color-ink-dim); }
+.cap { min-height: 2.6em; margin: 2px 0 0; font-size: .8125rem; color: var(--color-muted); text-align: center; }
+.cap b { color: var(--color-ink-bright); font-weight: 560; }
+.cap .to { color: var(--color-ink-dim); }
+.key { display: flex; gap: 18px; justify-content: center; font-size: .75rem; color: var(--color-muted); margin-top: 4px; }
+.key svg { display: inline-block; width: 34px; height: 10px; vertical-align: middle; margin-right: 6px; }
+
+/* network */
+.ln-P { --lc: var(--color-rain); } .ln-R { --lc: var(--color-sun); } .ln-G { --lc: var(--color-accent-strong); } .ln-N { --lc: var(--color-iris); }
+.net .e .case { stroke: var(--color-bg); stroke-width: 9; stroke-linecap: butt; }
+.net .e .col { stroke: var(--lc); stroke-width: 4; stroke-linejoin: round; }
+.net .e .ah { fill: var(--lc); }
+.net .e.poss .col, .net .e.poss .ah { opacity: .3; }
+.net .e.open .col { stroke-dasharray: 9 5; }
+.net .main { stroke: var(--color-track); stroke-width: 6; stroke-linecap: round; }
+.net .main.on { stroke: var(--color-ink-dim); }
+.bdg rect { fill: var(--lc); } .bdg text { fill: #1b1b1a; font-size: 10.5px; font-weight: 700; }
+.lname { font-size: 11.5px; fill: var(--lc); font-weight: 560; }
+.lname.dim { opacity: .45; }
+.lines { display: grid; grid-template-columns: auto auto 1fr auto; gap: 5px 14px; align-items: baseline; max-width: 900px; margin: 4px auto 0; font-size: .8125rem; color: var(--color-muted); }
+.lines .b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; background: var(--lc); color: #1b1b1a; font-weight: 700; font-size: .6875rem; }
+.lines .n { color: var(--lc); font-weight: 560; }
+.lines .st { font-size: .75rem; color: var(--color-faint); white-space: nowrap; }
+.lines .st.taken { color: var(--color-ink-dim); } .lines .st.open { color: var(--color-sun); }
+.lines b { color: var(--color-ink-dim); font-weight: 500; }
+
+/* passes */
+.pass { font-size: 11.5px; fill: var(--color-faint); }
+.colh { font-size: 12px; fill: var(--color-muted); font-weight: 560; }
+.gdot { fill: var(--color-track); }
+
+/* time lanes */
+.bar { fill: var(--c); opacity: .7; }
+.bar.s-running { opacity: 1; }
+.conn { stroke: var(--color-track); stroke-width: 1.25; fill: none; }
+.conn.back { stroke: var(--color-sun); stroke-width: 1.5; }
+.backlbl { font-size: 10.5px; fill: var(--color-sun); }
+.grid { stroke: var(--color-border); stroke-width: 1; }
+.nowl { stroke: var(--color-accent-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+.wait { fill: url(#hatch); stroke: var(--color-muted); stroke-width: 1; }
+.wait.look { fill: url(#hatchsun); stroke: var(--color-sun); }
+.lane { fill: var(--color-panel); opacity: .55; }
+
+/* ring */
+.ringwrap { display: grid; grid-template-columns: minmax(0, 620px) minmax(0, 1fr); gap: 10px 34px; align-items: center; }
+.ring .seg { stroke: var(--color-track); stroke-width: 3; fill: none; }
+.ring .seg.on { stroke: var(--color-success); opacity: .75; }
+.ctr-n { font-family: var(--font-serif); font-size: 34px; fill: var(--color-ink-bright); }
+.ctr-s { font-size: 11.5px; fill: var(--color-muted); }
+.ways { font-size: .8125rem; color: var(--color-muted); }
+.ways h4 { margin: 0 0 8px; font-size: .75rem; font-weight: 560; color: var(--color-muted); text-transform: uppercase; letter-spacing: .05em; }
+.way { display: grid; grid-template-columns: 170px 1fr auto; gap: 10px; padding: 5px 8px; margin: 0 -8px; border-radius: 6px; align-items: baseline; }
+.way:hover { background: var(--color-raised); }
+.way .ft { color: var(--color-ink-dim); white-space: nowrap; }
+.way .st { font-size: .75rem; color: var(--color-faint); white-space: nowrap; }
+.way.taken .st { color: var(--color-ink-dim); } .way.open .st, .way.open .ft { color: var(--color-sun); }
+.rows { margin-top: 20px; border-top: 1px solid var(--color-border); padding-top: 14px; }
+.srow { display: flex; align-items: center; gap: 10px; padding: 6px 8px; margin: 0 -8px; border-radius: 8px; color: var(--color-ink-dim); font-size: .875rem; }
+.srow.cur { background: var(--color-sel); color: var(--color-ink-bright); }
+.srow svg { width: 22px; height: 22px; flex: 0 0 auto; }
+.srow .m { margin-left: auto; font-size: .75rem; color: var(--color-muted); }
+.mini path { fill: none; stroke: var(--color-track); stroke-width: 3; }
+.mini path.s-done, .mini path.s-running, .mini path.s-failed, .mini path.s-refused, .mini path.s-missing { stroke: var(--c); }
+.mini circle { fill: var(--mc); }
+/* where the course stands now: working, waiting for the owner, waiting for a machine */
+.m-work { --mc: var(--color-accent-strong); } .m-you { --mc: var(--color-sun); } .m-machine { --mc: var(--color-rain); }
+.halo { fill: none; stroke: var(--mc); stroke-width: 2; }
+.halo.out { stroke-width: 1; opacity: .4; }
+.m-work .halo, .m-machine .halo { stroke-dasharray: 4.2 4.2; transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .m-work .halo { animation: spin 7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+}
+.ctr text { paint-order: stroke; stroke: var(--color-bg); stroke-width: 7px; stroke-linejoin: round; }
+.ctr-m { font-size: 10.5px; font-weight: 650; letter-spacing: .09em; fill: var(--mc); }
+.ctr .ctr-n { font-size: 30px; }
+.now { border: 1px solid var(--color-border); border-left: 3px solid var(--mc); border-radius: 8px; background: var(--color-card); padding: 11px 14px 12px; margin-bottom: 18px; }
+.now .nm { display: flex; align-items: baseline; gap: 8px; color: var(--mc); font-weight: 620; font-size: .8125rem; }
+.now .nm .since { margin-left: auto; color: var(--color-muted); font-weight: 400; font-size: .75rem; }
+.now .nl { color: var(--color-ink-bright); font-size: .9375rem; margin-top: 3px; }
+.now .actor { display: grid; grid-template-columns: 14px 92px 1fr auto; gap: 8px; align-items: baseline; margin-top: 6px; color: var(--color-ink-dim); }
+.now .actor i { width: 7px; height: 7px; border-radius: 50%; background: var(--mc); align-self: center; justify-self: center; }
+.now .actor .r { font: .75rem var(--font-mono); color: var(--color-muted); }
+.now .actor .t { font-size: .75rem; color: var(--color-muted); }
+.now .acts { display: flex; gap: 8px; margin-top: 11px; }
+.btn { border: 1px solid var(--color-border-strong); border-radius: 7px; padding: 3px 11px; color: var(--color-ink-dim); font-size: .8125rem; }
+.btn.pri { background: var(--color-sun); border-color: var(--color-sun); color: #1b1b1a; font-weight: 560; }
+.hnow { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: .8125rem; color: var(--mc); }
+.hnow svg { width: 22px; height: 22px; }
+.hnow span { color: var(--color-muted); }
+.hnow { padding: 4px 10px 4px 6px; border-radius: 8px; border: 1px solid transparent; }
+.hnow:hover, .hnow[aria-expanded="true"] { background: var(--color-raised); border-color: var(--color-border); }
+.hnow .chev { width: 7px; height: 7px; border: solid var(--color-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-2px, -2px); margin-left: 4px; }
+.hnow[aria-expanded="true"] .chev { transform: rotate(-135deg) translate(-2px, -2px); }
+#hnow:empty { display: none; }
+.nd .ringm { fill: var(--color-bg); stroke: var(--mc); stroke-width: 2; }
+.nd .dotm { fill: var(--mc); }
+.now .src { font-style: normal; font-size: .6875rem; color: var(--color-faint); border: 1px solid var(--color-border); border-radius: 4px; padding: 0 5px; margin-left: 7px; white-space: nowrap; }
+.now .foot { margin-top: 9px; font-size: .6875rem; color: var(--color-faint); }
+.srow .m.m-you { color: var(--color-sun); }
+/* loops */
+.phase { fill: none; stroke: var(--color-border-strong); stroke-width: 1; }
+.phl { font-size: 10.5px; font-weight: 650; letter-spacing: .09em; fill: var(--color-muted); }
+.below { max-width: 760px; margin: 0 auto; font-size: .8125rem; color: var(--color-muted); }
+.below .now { margin: 10px 0 4px; }
+@media (max-width: 1000px) { .ringwrap { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="mockbar">
+  <b>Idea</b><span class="seg big" id="ideas"></span>
+  <b>Scenario</b><span class="seg" id="scens"></span>
+  <div class="note" id="note"></div>
+</div>
+<div class="head">
+  <span class="proj">flow /</span><span class="title">Finished sessions sort under Done</span>
+  <span class="branch">scheduled-sessions-die-auffaelligkeiten</span>
+  <button id="hnow"></button>
+</div>
+<div class="stage"><div class="in" id="stage"></div></div>
+<div class="chat"><div class="tr">4 steps ›</div>The plan stands, I am having it checked now.</div>
+
+<script>
+const STEPS = [
+  { id: "plan", label: "Plan" }, { id: "plan_check", label: "Plan check" }, { id: "units", label: "Units" },
+  { id: "code_review", label: "Code review" }, { id: "fixes", label: "Fixes" }, { id: "gate", label: "Gate" },
+  { id: "merge", label: "Merge" }, { id: "release", label: "Release" },
+];
+const IX = Object.fromEntries(STEPS.map((s, i) => [s.id, i]));
+const L = id => STEPS[IX[id]].label;
+
+// every way back the course knows: where it leaves, where it lands, when
+const BACK = [
+  { from: "plan_check", to: "plan", line: "P", short: "objections", why: "the plan check objects" },
+  { from: "units", to: "plan", line: "N", short: "new plan", why: "you approve a new plan: a new cycle" },
+  { from: "fixes", to: "code_review", line: "R", short: "re-review", why: "10 or more findings: one more review of the whole diff" },
+  { from: "gate", to: "fixes", line: "R", short: "gate red", why: "the gate fails on the push" },
+  { from: "merge", to: "code_review", line: "G", short: "no review", why: "the merge guard finds no review after the last unit" },
+  { from: "merge", to: "gate", line: "G", short: "gate not on HEAD", why: "the merge guard finds the gate not passed on HEAD" },
+  { from: "release", to: "plan", line: "N", short: "open points", why: "open points become the next order" },
+];
+const LINES = {
+  P: { name: "Plan loop", lane: 0, dx: 6 }, R: { name: "Rework", lane: 0, dx: 6 },
+  G: { name: "Merge guard", lane: 1, dx: -6 }, N: { name: "Next order", lane: 2, dx: -6 },
+};
+
+const tm = m => { const t = 20 * 60 + m; return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); };
+// a visit: [step, state, from minute, to minute, short line]
+const SCEN = {
+  question: { name: "Question open", now: 4, waits: [[2, 4, "question", 1]],
+    at: { mode: "you", word: "Waits for you", step: "plan", since: 2, line: "1 question: do changed runs stay under Done?", acts: ["Answer"],
+      actors: [["orchestrator", "drafting the plan, stopped at its question", "2 min"]] },
+    visits: [["plan", "running", 0, 4, "being drafted"]] },
+  straight: { name: "Straight run", now: 52, done: true, waits: [[4, 6, "plan approval"], [49, 52, "release is your word", 1]],
+    at: { mode: "you", word: "Waits for you", step: "release", since: 3, line: "Merged as #231. A release starts on your word only.", acts: ["Start the release", "Not now"] },
+    visits: [
+    ["plan", "done", 0, 6, "approved 20:06"], ["plan_check", "done", 6, 9, "reviewed 20:09"],
+    ["units", "done", 9, 31, "3 units done"], ["code_review", "done", 31, 38, "4 findings · 20:38"],
+    ["fixes", "done", 38, 44, "1 run after the review"], ["gate", "done", 44, 48, "passed 20:48"],
+    ["merge", "done", 48, 49, "#231"]] },
+  planback: { name: "Plan sent back", now: 34, waits: [[5, 7, "plan approval"], [14, 18, "question, approval"]],
+    at: { mode: "work", word: "Working", step: "units", since: 13, line: "2 implementers build their units",
+      actors: [["implementer", "unit 1: sort key in the list query", "13 min", 1], ["implementer", "unit 2: Done group in the sidebar", "6 min", 1],
+        ["orchestrator", "waits for both reports", ""]] },
+    visits: [
+    ["plan", "done", 0, 7, "approved 20:07"], ["plan_check", "done", 7, 10, "3 objections"],
+    ["plan", "done", 10, 18, "approved 20:18"], ["plan_check", "done", 18, 21, "reviewed 20:21"],
+    ["units", "running", 21, 34, "2 units started"]] },
+  rework: { name: "Rework, second review", now: 82, waits: [[4, 6, "plan approval"]],
+    at: { mode: "machine", word: "Waits for the gate", step: "gate", since: 3, line: "git push: the pre-push gate runs, about 4 min",
+      actors: [["git push", "pre-push gate on 3f9c2ab", "3 min"], ["orchestrator", "blocked in the push", ""]] },
+    visits: [
+    ["plan", "done", 0, 6, "approved 20:06"], ["plan_check", "done", 6, 9, "reviewed 20:09"],
+    ["units", "done", 9, 36, "4 units done"], ["code_review", "done", 36, 45, "12 findings · 20:45"],
+    ["fixes", "done", 45, 58, "2 runs"], ["code_review", "done", 58, 64, "2 findings · 21:04"],
+    ["fixes", "done", 64, 69, "1 run"], ["gate", "failed", 69, 73, "failed on the push"],
+    ["fixes", "done", 73, 79, "1 run"], ["gate", "running", 79, 82, "running since 21:19"]] },
+  refused: { name: "Merge refused", now: 52, waits: [[3, 5, "plan approval"], [41, 52, "merge waits for you", 1]],
+    open: { from: "merge", to: "code_review" },
+    at: { mode: "you", word: "Waits for you", step: "merge", since: 11, line: "Merge refused: no code review ran after the last unit.",
+      acts: ["Ask for the code review", "Merge anyway, once"], actors: [["orchestrator", "stopped by the merge guard", "11 min"]] },
+    states: { code_review: { state: "missing", sub: "no review ran" } }, visits: [
+    ["plan", "done", 0, 5, "approved 20:05"], ["plan_check", "done", 5, 8, "reviewed 20:08"],
+    ["units", "done", 8, 36, "3 units done"], ["gate", "done", 36, 40, "passed 20:40"],
+    ["merge", "refused", 40, 41, "refused"]] },
+};
+const IDEAS = {
+  today: ["Today", "A line. A step that began again says «round n»; where the course came back from, or could go back to, is not shown."],
+  arcs: ["Return arcs", "Today's strip, plus every way back as an arc that lands on its destination. Dotted: possible. Solid: taken, with its count. Amber: open now. Hover a step to see its exits. <i>Weak: costs about 110 px of height; a collapsed state would be needed.</i>"],
+  net: ["Network", "Each kind of return is a line of its own under the main line; a step is a station, a way back is where you change. The arrow marks where a line lets you off. <i>Weak: the lines have to be learnt once; the widest footprint.</i>"],
+  pass: ["Passes", "History instead of possibility: every return starts a new row, right under its destination. <i>Weak: shows no way back that was not taken; grows by a row per return.</i>"],
+  time: ["Time lanes", "One lane per step, time runs right. A return is a jump up into an earlier lane; the top lane shows where the course waited for you. <i>Weak: says when, not what could happen; long units squeeze the short steps.</i>"],
+  loops: ["Loops", "The loops the course really has are small: two neighbours that send work back and forth. Each such pair is an eye, forward over the top, back along the bottom, with its count inside. Only the three returns that skip a step run as lines below. Flat enough to sit above the chat. <i>Weak: the way from release back to the plan is one line among others, no longer the shape itself.</i>"],
+  ring: ["Ring", "The course is a cycle: release leads back to the plan. Ways back are chords across the ring. The centre and the card say where the course stands and on whom it waits: amber waits for you, blue for a machine, a turning ring is work. Small, the ring replaces the bars in the sidebar and sits in the head: click it there to fold the course away. <i>Weak: labels around a circle read slower than a line; needs a square of room.</i>"],
+};
+
+function derive(key) {
+  const sc = SCEN[key], last = {}, rounds = {}, taken = {};
+  const visits = sc.visits.map(([id, state, t0, t1, sub]) => ({ id, state, t0, t1, sub }));
+  visits.forEach((v, i) => {
+    last[v.id] = v; rounds[v.id] = (rounds[v.id] || 0) + 1;
+    const n = visits[i + 1];
+    if (n && IX[n.id] < IX[v.id]) taken[v.id + ">" + n.id] = (taken[v.id + ">" + n.id] || 0) + 1;
+  });
+  const steps = STEPS.map(s => {
+    const v = last[s.id], o = sc.states && sc.states[s.id];
+    return { ...s, state: (o || v || {}).state || "pending", sub: (o || v || {}).sub || "Not yet", rounds: rounds[s.id] || 0 };
+  });
+  const edges = BACK.map(e => {
+    const k = e.from + ">" + e.to, open = !!sc.open && sc.open.from === e.from && sc.open.to === e.to;
+    return { ...e, k, n: taken[k] || 0, cls: open ? "open" : taken[k] ? "taken" : "poss" };
+  });
+  const cur = sc.at.step;
+  return { sc, visits, steps, edges, cur, stamped: steps.filter(s => s.state === "done").length };
+}
+const LOOK = ["failed", "refused", "missing", "stale"];
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+function node(x, y, st, id, here) {
+  let g;
+  if (st === "done") g = `<circle r="9" class="fillc"/><path d="M-4 .5l2.8 2.8L4.4-3" class="mark"/>`;
+  else if (st === "running") g = `<circle r="9" class="ringc"/><circle r="3.5" class="dotc pulse"/>`;
+  else if (st === "pending") g = `<circle r="8" class="ringp"/>`;
+  else if (st === "missing") g = `<circle r="9" class="ringc dash"/><path d="M0-4.2v4.6M0 3.8v.3" class="markc"/>`;
+  else if (st === "ghost") g = `<circle r="9" class="ringc dash"/>`;
+  else g = `<circle r="9" class="ringc"/><path d="M-3.2-3.2l6.4 6.4M3.2-3.2l-6.4 6.4" class="markc"/>`;
+  if (here) g = `<circle r="14.5" class="here"/>` + g;
+  return `<g class="nd s-${st}" data-n="${id}" tabindex="0" transform="translate(${x} ${y})">${g}</g>`;
+}
+// an arrowhead with its tip at x,y; deg 0 points down
+const ah = (x, y, deg) => `<path class="ah" d="M-4.5-8.5L4.5-8.5L0 0Z" transform="translate(${x} ${y}) rotate(${deg})"/>`;
+const chip = (x, y, n) => `<g class="chip" transform="translate(${x} ${y})"><rect x="-13" y="-8" width="26" height="16" rx="8"/><text y="3.8" text-anchor="middle">×${n}</text></g>`;
+function labels(d, x, y, anchor, i, noRound) {
+  const s = d.steps[i], off = s.state === "pending";
+  let t = `<text class="lb${off ? " off" : ""}" x="${x}" y="${y}" text-anchor="${anchor}">${s.label}</text>` +
+    `<text class="sb${LOOK.includes(s.state) ? " look" : ""}" x="${x}" y="${y + 16}" text-anchor="${anchor}">${esc(s.sub)}</text>`;
+  if (s.rounds > 1 && !noRound) t += `<text class="rd" x="${x}" y="${y + 30}" text-anchor="${anchor}">round ${s.rounds}</text>`;
+  return t;
+}
+const reached = (d, i) => d.steps[i].state !== "pending" || d.steps.slice(i + 1).some(s => s.state !== "pending");
+
+// today's strip, with or without the ways back
+function viewLine(d, arcs) {
+  const W = 1200, y = arcs ? 150 : 34, X = i => 110 + i * 140;
+  let s = "";
+  for (let i = 0; i < 7; i++) s += `<path class="track${reached(d, i + 1) ? " on" : ""}" d="M${X(i) + 13} ${y}H${X(i + 1) - 13}"/>`;
+  if (arcs) {
+    const rank = { poss: 0, taken: 1, open: 2 };
+    [...d.edges].sort((a, b) => rank[a.cls] - rank[b.cls]).forEach(e => {
+      const span = IX[e.from] - IX[e.to];
+      const x1 = X(IX[e.from]) - 5, x2 = X(IX[e.to]) + 6, a = y - 17, c = y - 34 - span * 17;
+      s += `<g class="e ${e.cls}" data-e="${e.k}"><path class="ln" d="M${x1} ${a}C${x1} ${c} ${x2} ${c} ${x2} ${a - 6}"/>${ah(x2, a + 3, 0)}` +
+        (e.n ? chip((x1 + x2) / 2, a * .25 + c * .75 - 1, e.n) : "") + `<title>${L(e.from)} → ${L(e.to)}: when ${e.why}</title></g>`;
+    });
+  }
+  d.steps.forEach((st, i) => { s += node(X(i), y, st.state, st.id, st.id === d.cur && !d.sc.done) + labels(d, X(i), y + 34, "middle", i); });
+  let html = `<svg viewBox="0 0 ${W} ${y + 76}" class="line">${s}</svg>`;
+  if (arcs) html += `<p class="cap" id="cap"></p><div class="key">
+    <span><svg viewBox="0 0 34 10" class="e poss"><path class="ln" d="M2 5H32"/></svg>possible</span>
+    <span><svg viewBox="0 0 34 10" class="e taken"><path class="ln" d="M2 5H32"/></svg>taken</span>
+    <span><svg viewBox="0 0 34 10" class="e open"><path class="ln" d="M2 5H32"/></svg>open now</span></div>`;
+  return html;
+}
+function caption(d, id) {
+  const out = d.edges.filter(e => e.from === id), into = d.edges.filter(e => e.to === id);
+  let t = out.length ? `From <b>${L(id)}</b> the course can go back ` +
+    out.map(e => `to <b class="to">${L(e.to)}</b> when ${e.why}` + (e.cls === "open" ? " <b>(open now)</b>" : e.n ? ` (taken ×${e.n})` : "")).join("; or ") + "."
+    : `No way back leaves <b>${L(id)}</b>.`;
+  if (into.length) t += `<br>Lands here: ` + into.map(e => `from ${L(e.from)}`).join(", ") + ".";
+  return t;
+}
+
+// each kind of return as a line of its own
+function viewNet(d) {
+  const W = 1200, y = 92, X = i => 80 + i * 140, laneY = l => 150 + l * 40;
+  let s = "";
+  for (let i = 0; i < 7; i++) s += `<path class="main${reached(d, i + 1) ? " on" : ""}" d="M${X(i)} ${y}H${X(i + 1)}"/>`;
+  const order = { poss: 0, taken: 1, open: 2 };
+  [...d.edges].sort((a, b) => LINES[a.line].lane - LINES[b.line].lane || order[a.cls] - order[b.cls]).forEach(e => {
+    const ln = LINES[e.line], ly = laneY(ln.lane), x1 = X(IX[e.from]) + ln.dx, x2 = X(IX[e.to]) + ln.dx, r = 12;
+    const p = `M${x1} ${y + 10}V${ly - r}Q${x1} ${ly} ${x1 - r} ${ly}H${x2 + r}Q${x2} ${ly} ${x2} ${ly - r}V${y + 22}`;
+    s += `<g class="e ${e.cls} ln-${e.line}" data-e="${e.k}"><path class="case" d="${p}"/><path class="col" d="${p}"/>${ah(x2, y + 13, 180)}` +
+      `<title>${ln.name}: ${L(e.from)} → ${L(e.to)}, when ${e.why}</title></g>`;
+  });
+  Object.entries(LINES).forEach(([k, ln]) => {
+    const es = d.edges.filter(e => e.line === k), n = es.reduce((a, e) => a + e.n, 0), open = es.some(e => e.cls === "open");
+    const x = Math.max(...es.map(e => X(IX[e.from]))) + ln.dx + 14, ly = laneY(ln.lane);
+    s += `<g class="ln-${k}"><g class="bdg" transform="translate(${x} ${ly - 8})"><rect width="16" height="16" rx="4.5"/><text x="8" y="11.8" text-anchor="middle">${k}</text></g>` +
+      `<text class="lname${n || open ? "" : " dim"}" x="${x + 22}" y="${ly + 4}">${ln.name}${open ? " · open now" : n ? " · ×" + n : ""}</text></g>`;
+  });
+  d.steps.forEach((st, i) => { s += node(X(i), y, st.state, st.id, st.id === d.cur && !d.sc.done) + labels(d, X(i), y - 60, "middle", i); });
+  let rows = "";
+  Object.entries(LINES).forEach(([k, ln]) => d.edges.filter(e => e.line === k).forEach((e, j) => {
+    rows += `<span class="ln-${k}">${j ? "" : `<span class="b">${k}</span>`}</span><span class="n ln-${k}">${j ? "" : ln.name}</span>` +
+      `<span><b>${L(e.from)} → ${L(e.to)}</b> when ${e.why}</span><span class="st ${e.cls}">${e.cls === "open" ? "open now" : e.n ? "taken ×" + e.n : "not taken"}</span>`;
+  }));
+  return `<svg viewBox="0 0 ${W} 262" class="net">${s}</svg><div class="lines">${rows}</div>`;
+}
+
+// history: every return starts a new row under its destination
+function viewPass(d) {
+  const W = 1200, X = i => 170 + i * 135, RH = 86, Y = r => 76 + r * RH;
+  const rows = [[]];
+  d.visits.forEach((v, i) => { if (i && IX[v.id] < IX[d.visits[i - 1].id]) rows.push([]); rows[rows.length - 1].push(v); });
+  let s = STEPS.map((st, i) => `<text class="colh" x="${X(i)}" y="26" text-anchor="middle">${st.label}</text>`).join("");
+  const hook = (xa, ya, xb, yb, cls, k, txt) => {
+    const hy = ya + 52, r = 10;
+    return `<g class="e ${cls}" data-e="${k}"><path class="ln" d="M${xa} ${ya + 35}V${hy - r}Q${xa} ${hy} ${xa - r} ${hy}H${xb + r}Q${xb} ${hy} ${xb} ${hy + r}V${yb - 20}"/>` +
+      ah(xb, yb - 12, 0) + `<text class="why" x="${xa - 16}" y="${hy - 6}" text-anchor="end">${txt}</text></g>`;
+  };
+  rows.forEach((row, r) => {
+    const y = Y(r), lastRow = r === rows.length - 1, first = IX[row[0].id], lastIx = IX[row[row.length - 1].id];
+    s += `<text class="pass" x="24" y="${y + 4}">Pass ${r + 1}</text>`;
+    const end = lastRow && !d.sc.open ? 7 : lastIx;
+    for (let i = first; i < end; i++) s += `<path class="track${i < lastIx ? " on" : " dash"}" d="M${X(i) + 13} ${y}H${X(i + 1) - 13}"/>`;
+    for (let i = first; i <= end; i++) {
+      const v = row.find(v => IX[v.id] === i), o = lastRow && d.sc.states && d.sc.states[STEPS[i].id];
+      if (v) s += node(X(i), y, v.state, v.id, lastRow && v.id === d.cur && !d.sc.done) +
+        `<text class="sb${LOOK.includes(v.state) ? " look" : ""}" x="${X(i)}" y="${y + 27}" text-anchor="middle">${esc(v.sub)}</text>`;
+      else if (o) s += node(X(i), y, o.state, STEPS[i].id) + `<text class="sb look" x="${X(i)}" y="${y + 27}" text-anchor="middle">${esc(o.sub)}</text>`;
+      else if (i > lastIx) s += node(X(i), y, "pending", STEPS[i].id);
+      else s += `<circle class="gdot" cx="${X(i)}" cy="${y}" r="3"/>`;
+    }
+    if (!lastRow) {
+      const a = row[row.length - 1], b = rows[r + 1][0], e = d.edges.find(e => e.from === a.id && e.to === b.id);
+      s += hook(X(IX[a.id]), y, X(IX[b.id]), Y(r + 1), "taken", a.id + ">" + b.id, e ? e.short : "");
+    }
+  });
+  let n = rows.length;
+  if (d.sc.open) {
+    const e = d.edges.find(e => e.cls === "open"), y = Y(n - 1), xb = X(IX[e.to]);
+    s += hook(X(IX[e.from]), y, xb, Y(n), "open", e.k, e.short) + `<text class="pass" x="24" y="${Y(n) + 4}">Waits</text>` +
+      node(xb, Y(n), "ghost", e.to) + `<text class="sb look" x="${xb}" y="${Y(n) + 27}" text-anchor="middle">the review, or your pass</text>`;
+    n++;
+  }
+  return `<svg viewBox="0 0 ${W} ${Y(n - 1) + 48}">${s}</svg>`;
+}
+
+// one lane per step, time runs right
+function viewTime(d) {
+  const W = 1200, x0 = 150, x1 = 960, top = 22, RH = 31, end = d.sc.now + 2;
+  const TX = t => x0 + (x1 - x0) * t / end, LY = i => top + RH * (i + 1) + RH / 2, bottom = top + RH * 9;
+  let s = `<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V6" stroke="#9c9a92" stroke-width="2"/></pattern>` +
+    `<pattern id="hatchsun" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V6" stroke="#e0b46a" stroke-width="2"/></pattern></defs>`;
+  for (let i = -1; i < 8; i += 2) s += `<rect class="lane" x="16" y="${LY(i) - RH / 2}" width="${W - 32}" height="${RH}" rx="5"/>`;
+  for (let t = 0; t <= end; t += 10) s += `<path class="grid" d="M${TX(t)} ${top + 4}V${bottom + 4}"/><text class="tiny" x="${TX(t)}" y="${bottom + 20}" text-anchor="middle">${tm(t)}</text>`;
+  s += `<text class="lb" x="28" y="${LY(-1) + 4}">You</text>`;
+  d.sc.waits.forEach(([a, b, txt, look]) => {
+    s += `<rect class="wait${look ? " look" : ""}" x="${TX(a)}" y="${LY(-1) - 6}" width="${TX(b) - TX(a)}" height="12" rx="3"/>` +
+      `<text class="${look ? "backlbl" : "tiny"}" x="${look ? TX(a) - 7 : TX(b) + 7}" y="${LY(-1) + 4}" text-anchor="${look ? "end" : "start"}">${txt}</text>`;
+  });
+  d.steps.forEach((st, i) => {
+    s += `<text class="lb${st.state === "pending" ? " off" : ""}" x="28" y="${LY(i) + 4}">${st.label}</text>` +
+      `<text class="sb${LOOK.includes(st.state) ? " look" : ""}" x="${x1 + 26}" y="${LY(i) + 4}">${esc(st.sub)}${st.rounds > 1 ? " · round " + st.rounds : ""}</text>`;
+  });
+  d.visits.forEach((v, i) => {
+    const n = d.visits[i + 1];
+    if (!n) return;
+    const x = TX(n.t0), ya = LY(IX[v.id]), yb = LY(IX[n.id]), back = yb < ya;
+    if (back) {
+      const e = d.edges.find(e => e.from === v.id && e.to === n.id);
+      s += `<g class="e taken" data-e="${v.id}>${n.id}"><path class="conn back" d="M${x} ${ya - 7}V${yb + 16}"/><path class="ah" style="fill:var(--color-sun)" d="M-4-7.5L4-7.5L0 0Z" transform="translate(${x} ${yb + 8.5}) rotate(180)"/>` +
+        `<text class="backlbl" x="${x + 8}" y="${yb + 20}">${e ? e.short : ""}</text></g>`;
+    } else s += `<path class="conn" d="M${x} ${ya + 7}V${yb - 7}"/>`;
+  });
+  d.visits.forEach(v => {
+    s += `<rect class="bar s-${v.state}" x="${TX(v.t0)}" y="${LY(IX[v.id]) - 7}" width="${Math.max(5, TX(v.t1) - TX(v.t0))}" height="14" rx="4"><title>${L(v.id)}: ${esc(v.sub)} (${tm(v.t0)} to ${tm(v.t1)})</title></rect>`;
+  });
+  if (d.sc.states) Object.entries(d.sc.states).forEach(([id, o]) => { s += node(TX(d.sc.now) - 12, LY(IX[id]), o.state, id); });
+  if (!d.sc.done) s += `<path class="nowl" d="M${TX(d.sc.now)} ${top}V${bottom + 4}"/><text class="tiny" x="${TX(d.sc.now)}" y="${top - 6}" text-anchor="middle" style="fill:var(--color-accent-strong)">now ${tm(d.sc.now)}</text>`;
+  return `<svg viewBox="0 0 ${W} ${bottom + 30}">${s}</svg>`;
+}
+
+// the course as a cycle, ways back as chords
+function viewRing(d, key) {
+  const cx = 310, cy = 232, R = 140, rad = g => g * Math.PI / 180;
+  const P = (deg, r) => [cx + r * Math.cos(rad(deg)), cy + r * Math.sin(rad(deg))], A = i => -90 + i * 45;
+  const f = p => p.map(n => n.toFixed(1)).join(" ");
+  let s = "";
+  for (let i = 0; i < 7; i++) s += `<path class="seg${reached(d, i + 1) ? " on" : ""}" d="M${f(P(A(i), R))}A${R} ${R} 0 0 1 ${f(P(A(i + 1), R))}"/>`;
+  d.edges.forEach(e => {
+    const a = IX[e.from], b = IX[e.to];
+    if (e.from === "release") {
+      const tip = P(-90 - 7.5, R), t = rad(-97.5);
+      s += `<g class="e ${e.cls}" data-e="${e.k}"><path class="ln" d="M${f(P(A(7) + 7, R))}A${R} ${R} 0 0 1 ${f(P(-90 - 9, R))}"/>` +
+        ah(tip[0].toFixed(1), tip[1].toFixed(1), (Math.atan2(Math.cos(t), -Math.sin(t)) * 180 / Math.PI - 90).toFixed(1)) + `<title>${L(e.from)} → ${L(e.to)}: when ${e.why}</title></g>`;
+      return;
+    }
+    const p0 = P(A(a) - 5, R - 15), p2 = P(A(b) + 5, R - 17), mid = [(p0[0] + p2[0]) / 2, (p0[1] + p2[1]) / 2];
+    const k = a - b > 2 ? .12 : .6, c = [mid[0] + (cx - mid[0]) * k, mid[1] + (cy - mid[1]) * k];
+    const deg = Math.atan2(p2[1] - c[1], p2[0] - c[0]) * 180 / Math.PI - 90, tip = P(A(b) + 5, R - 12);
+    s += `<g class="e ${e.cls}" data-e="${e.k}"><path class="ln" d="M${f(p0)}Q${f(c)} ${f(p2)}"/>${ah(tip[0].toFixed(1), tip[1].toFixed(1), deg.toFixed(1))}` +
+      (e.n ? chip((.25 * p0[0] + .5 * c[0] + .25 * p2[0]).toFixed(1), (.25 * p0[1] + .5 * c[1] + .25 * p2[1]).toFixed(1), e.n) : "") +
+      `<title>${L(e.from)} → ${L(e.to)}: when ${e.why}</title></g>`;
+  });
+  d.steps.forEach((st, i) => {
+    const [x, y] = P(A(i), R), co = Math.cos(rad(A(i))), si = Math.sin(rad(A(i)));
+    const [lx, ly] = P(A(i), R + 26), anchor = co > .3 ? "start" : co < -.3 ? "end" : "middle";
+    if (st.id === d.cur) s += `<g class="m-${d.sc.at.mode}"><circle class="halo" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="15"/>` +
+      (d.sc.at.mode === "you" ? `<circle class="halo out" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="21"/>` : "") + `</g>`;
+    // the current step carries one signal: its glyph takes the colour of what the course waits on
+    s += (st.id === d.cur && st.state === "running"
+      ? `<g class="nd m-${d.sc.at.mode}" data-n="${st.id}" tabindex="0" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><circle r="9" class="ringm"/><circle r="3.5" class="dotm${d.sc.at.mode === "work" ? " pulse" : ""}"/></g>`
+      : node(x.toFixed(1), y.toFixed(1), st.state, st.id, false)) +
+      labels(d, Math.round(lx), Math.round(ly + (si < -.9 ? -16 - (st.rounds > 1 ? 14 : 0) : si > .9 ? 12 : -2)), anchor, i);
+  });
+  const cs = d.steps[IX[d.cur]], at = d.sc.at;
+  s += `<g class="ctr m-${at.mode}"><text class="ctr-m" x="${cx}" y="${cy - 30}" text-anchor="middle">${at.word.toUpperCase()}</text>` +
+    `<text class="ctr-n" x="${cx}" y="${cy + 6}" text-anchor="middle">${cs.label}</text>` +
+    `<text class="ctr-s" x="${cx}" y="${cy + 27}" text-anchor="middle" style="fill:var(--color-ink-dim)">for ${at.since} min${cs.rounds > 1 ? " · round " + cs.rounds : ""}</text>` +
+    `<text class="ctr-s" x="${cx}" y="${cy + 45}" text-anchor="middle">${d.stamped} of 8 stamped</text></g>`;
+  const now = nowCard(d);
+  const ways = d.edges.map(e => `<div class="way ${e.cls}" data-w="${e.k}"><span class="ft">${L(e.from)} → ${L(e.to)}</span><span>when ${e.why}</span>` +
+    `<span class="st">${e.cls === "open" ? "open now" : e.n ? "taken ×" + e.n : "not taken"}</span></div>`).join("");
+  const rows = Object.keys(SCEN).map(k => { const x = derive(k); return `<div class="srow${k === key ? " cur" : ""}">${mini(x)}<span>${x.sc.name}</span>` +
+    `<span class="m m-${x.sc.at.mode}">${x.sc.at.word} · ${L(x.cur)}</span></div>`; }).join("");
+  return `<div class="ringwrap"><svg viewBox="0 0 620 470" class="ring">${s}</svg><div class="ways">${now}<h4>Ways back</h4>${ways}` +
+    `<div class="rows"><h4>In the sidebar, instead of the bars</h4>${rows}</div></div></div>`;
+}
+// what the course does right now, on whom it waits, and what the owner can do about it
+function nowCard(d) {
+  const at = d.sc.at;
+  return `<div class="now m-${at.mode}"><div class="nm">${at.word} · ${L(d.cur)}<span class="since">for ${at.since} min</span></div><div class="nl">${esc(at.line)}</div>` +
+    (at.actors || []).map(([r, w, t, brief]) => `<div class="actor"><i${at.mode === "work" && t ? ' class="pulse"' : ""}></i><span class="r">${r}</span><span>${esc(w)}${brief ? '<em class="src">per brief</em>' : ""}</span><span class="t">${t}</span></div>`).join("") +
+    ((at.actors || []).some(a => a[3]) ? `<div class="foot">«per brief» is the orchestrator's wording of the unit, not something Flow saw.</div>` : "") +
+    (at.acts ? `<div class="acts">` + at.acts.map((a, i) => `<button class="btn${i ? "" : " pri"}">${a}</button>`).join("") + `</div>` : "") + `</div>`;
+}
+
+// neighbours that send work back and forth form an eye: forward over the top, back along the bottom.
+// Only the three returns that skip a step run as lines below.
+function viewLoops(d) {
+  const W = 1200, y = 112, X = i => 110 + i * 140, rx = 70, ry = 26, mode = d.sc.at.mode;
+  const eye = e => IX[e.from] - IX[e.to] === 1, eyes = {};
+  d.edges.filter(eye).forEach(e => { eyes[IX[e.to]] = e; });
+  const tag = (x, ty, txt) => { const w = txt.length * 6.2 + 13; return `<g class="chip" transform="translate(${x} ${ty})"><rect x="${-w / 2}" y="-8" width="${w}" height="16" rx="8"/><text y="3.8" text-anchor="middle">${txt}</text></g>`; };
+  const title = e => `<title>${L(e.from)} → ${L(e.to)}: when ${e.why}</title>`;
+  let s = "";
+  [["Plan", 0, 1], ["Build", 2, 5], ["Ship", 6, 7]].forEach(([name, a, b]) => {
+    const n = Math.max(...d.steps.slice(a, b + 1).map(st => st.rounds));
+    s += `<path class="phase" d="M${X(a) - 46} 31v-6H${X(b) + 46}v6"/><text class="phl" x="${(X(a) + X(b)) / 2}" y="16" text-anchor="middle">${name.toUpperCase()}${n > 1 ? " · PASS " + n : ""}</text>`;
+  });
+  for (let i = 0; i < 7; i++) {
+    const on = reached(d, i + 1) ? " on" : "", e = eyes[i], m = X(i) + rx;
+    if (!e) { s += `<path class="track${on}" d="M${X(i) + 13} ${y}H${X(i + 1) - 13}"/>`; continue; }
+    s += `<path class="track${on}" d="M${X(i)} ${y}A${rx} ${ry} 0 0 1 ${X(i + 1)} ${y}"/>` +
+      `<g class="e ${e.cls}" data-e="${e.k}"><path class="ln" d="M${X(i + 1)} ${y}A${rx} ${ry} 0 0 1 ${X(i)} ${y}"/>` +
+      `<path class="ah" d="M-4.5-8.5L4.5-8.5L0 0Z" transform="translate(${m - 5} ${y + ry}) rotate(90)"/>` +
+      (e.cls === "poss" ? "" : tag(m, y, e.cls === "open" ? "open" : "×" + e.n)) +
+      `<text class="why" x="${m}" y="${y + ry + 16}" text-anchor="middle">${e.short}</text>${title(e)}</g>`;
+  }
+  const lane = { "units>plan": [0, 6], "merge>code_review": [0, -6], "release>plan": [1, -6] };
+  d.edges.filter(e => !eye(e)).forEach(e => {
+    const [l, dx] = lane[e.k], ly = y + 68 + l * 24, x1 = X(IX[e.from]), x2 = X(IX[e.to]) + dx, r = 10;
+    s += `<g class="e ${e.cls}" data-e="${e.k}"><path class="ln" d="M${x1} ${y + 14}V${ly - r}Q${x1} ${ly} ${x1 - r} ${ly}H${x2 + r}Q${x2} ${ly} ${x2} ${ly - r}V${y + 22}"/>${ah(x2, y + 13, 180)}` +
+      `<text class="why" x="${x1 - 15}" y="${ly - 6}" text-anchor="end">${e.short}${e.cls === "open" ? " · open now" : e.n ? " ×" + e.n : ""}</text>${title(e)}</g>`;
+  });
+  d.steps.forEach((st, i) => {
+    const x = X(i), here = st.id === d.cur;
+    if (here) s += `<g class="m-${mode}"><circle class="halo" cx="${x}" cy="${y}" r="15"/>${mode === "you" ? `<circle class="halo out" cx="${x}" cy="${y}" r="21"/>` : ""}</g>`;
+    s += (here && st.state === "running"
+      ? `<g class="nd m-${mode}" data-n="${st.id}" tabindex="0" transform="translate(${x} ${y})"><circle r="9" class="ringm"/><circle r="3.5" class="dotm${mode === "work" ? " pulse" : ""}"/></g>`
+      : node(x, y, st.state, st.id, false)) + labels(d, x, y - 54, "middle", i, true);
+  });
+  return `<svg viewBox="0 0 ${W} ${y + 104}" class="loops">${s}</svg><div class="below"><p class="cap" id="cap"></p>${nowCard(d)}</div>`;
+}
+
+function mini(d) {
+  const r = 8, pt = g => [(11 + r * Math.cos(g * Math.PI / 180)).toFixed(2), (11 + r * Math.sin(g * Math.PI / 180)).toFixed(2)].join(" ");
+  return `<svg viewBox="0 0 22 22" class="mini">` + d.steps.map((s, i) =>
+    `<path class="s-${s.state}" d="M${pt(-90 + i * 45 - 16)}A${r} ${r} 0 0 1 ${pt(-90 + i * 45 + 16)}"/>`).join("") +
+    `<circle class="m-${d.sc.at.mode}${d.sc.at.mode === "work" ? " pulse" : ""}" cx="11" cy="11" r="${d.sc.at.mode === "you" ? 3.4 : 2.4}"/></svg>`;
+}
+
+let idea = "loops", scen = "rework", ringOpen = true;
+const stage = document.getElementById("stage");
+function render() {
+  const d = derive(scen);
+  stage.className = "in";
+  stage.innerHTML = { today: () => viewLine(d, false), arcs: () => viewLine(d, true), net: () => viewNet(d), pass: () => viewPass(d),
+    time: () => viewTime(d), loops: () => viewLoops(d), ring: () => viewRing(d, scen) }[idea]();
+  const folds = idea === "ring" || idea === "loops";
+  document.getElementById("note").innerHTML = IDEAS[idea][1];
+  const hn = document.getElementById("hnow");
+  hn.className = folds ? "hnow m-" + d.sc.at.mode : "";
+  hn.setAttribute("aria-expanded", ringOpen);
+  hn.innerHTML = folds ? `${mini(d)}${d.sc.at.word}<span>${L(d.cur)}, for ${d.sc.at.since} min</span><i class="chev"></i>` : "";
+  stage.parentElement.hidden = folds && !ringOpen;
+  const cap = document.getElementById("cap");
+  if (cap) cap.innerHTML = caption(d, d.sc.open ? d.sc.open.from : d.cur);
+  const hot = pick => { stage.classList.add("hov"); stage.querySelectorAll("[data-e]").forEach(g => g.classList.toggle("hot", pick(g.dataset.e))); };
+  const cool = () => { stage.classList.remove("hov"); if (cap) cap.innerHTML = caption(d, d.sc.open ? d.sc.open.from : d.cur); };
+  stage.querySelectorAll("[data-n]").forEach(n => {
+    const on = () => { const id = n.dataset.n; hot(k => k.startsWith(id + ">") || k.endsWith(">" + id)); if (cap) cap.innerHTML = caption(d, id); };
+    n.addEventListener("mouseenter", on); n.addEventListener("focus", on);
+    n.addEventListener("mouseleave", cool); n.addEventListener("blur", cool);
+  });
+  stage.querySelectorAll("[data-w]").forEach(w => { w.addEventListener("mouseenter", () => hot(k => k === w.dataset.w)); w.addEventListener("mouseleave", cool); });
+}
+function seg(el, items, get, set) {
+  el.innerHTML = Object.entries(items).map(([k, v]) => `<button data-k="${k}">${Array.isArray(v) ? v[0] : v.name}</button>`).join("");
+  const sync = () => el.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === get()));
+  el.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; set(b.dataset.k); sync(); render(); history.replaceState(null, "", "#" + idea + "/" + scen); });
+  sync();
+}
+const [hi, hs, hc] = location.hash.slice(1).split("/");
+ringOpen = hc !== "closed";
+document.getElementById("hnow").addEventListener("click", () => { ringOpen = !ringOpen; render(); });
+if (IDEAS[hi]) idea = hi;
+if (SCEN[hs]) scen = hs;
+seg(document.getElementById("ideas"), IDEAS, () => idea, k => { idea = k; });
+seg(document.getElementById("scens"), SCEN, () => scen, k => { scen = k; });
+render();
+</script>
+</body>
+</html>
