@@ -591,6 +591,7 @@ Go types:
 | `color` | TEXT | no | `'auto'` |  |
 | `dir` | TEXT | no | `''` |  |
 | `kind` | TEXT | no | `'standard'` |  |
+| `merge_guard` | INTEGER | no | `1` |  |
 
 Indexes:
 
@@ -835,6 +836,7 @@ Go types:
 | `turn_prompt` | TEXT | no | `''` |  |
 | `review_role` | TEXT | no | `''` |  |
 | `recap_pending_at` | TEXT | yes |  |  |
+| `course` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -1162,6 +1164,7 @@ erDiagram
         TEXT color
         TEXT dir
         TEXT kind
+        INTEGER merge_guard
     }
     push_subscriptions {
         TEXT id PK
@@ -1286,6 +1289,7 @@ erDiagram
         TEXT turn_prompt
         TEXT review_role
         TEXT recap_pending_at
+        TEXT course
     }
     project_ideas }o--|| projects : "project_id"
     project_repos }o--|| projects : "project_id"

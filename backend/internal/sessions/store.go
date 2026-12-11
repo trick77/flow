@@ -57,6 +57,8 @@ type Mirror struct {
 	SetTurnPrompt bool
 	// Background is written as background_tasks when set (session.background's count); nil keeps.
 	Background *int
+	// Course is written as course when not empty (a course.updated's data).
+	Course string
 }
 
 // Patch is what the owner changes on a session row directly; "" keeps a field. A title is the owner's (title_source

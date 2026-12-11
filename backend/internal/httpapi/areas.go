@@ -86,6 +86,7 @@ type Timeline interface {
 	ProvideSecret(w http.ResponseWriter, r *http.Request)
 	ReplyQuestion(w http.ResponseWriter, r *http.Request)
 	ReplyPlan(w http.ResponseWriter, r *http.Request)
+	OverrideCourse(w http.ResponseWriter, r *http.Request)
 }
 
 // Usage is the usage area: what a session used, from the usage ledger.
@@ -347,6 +348,9 @@ func (n NotImplemented) ReplyQuestion(w http.ResponseWriter, _ *http.Request) { 
 
 // ReplyPlan answers not_implemented.
 func (n NotImplemented) ReplyPlan(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// OverrideCourse answers not_implemented.
+func (n NotImplemented) OverrideCourse(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // GetSessionUsage answers not_implemented.
 func (n NotImplemented) GetSessionUsage(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

@@ -18,9 +18,12 @@ type Project struct {
 	Color string
 	// Kind is one of apitypes.ProjectKind, set at create; adding a repository or renaming it makes a scratch
 	// project standard.
-	Kind      string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Kind string
+	// MergeGuard: the project's orchestrator sessions merge only with the code review and the gate stamped for
+	// HEAD (internal/course); on unless the owner turned it off.
+	MergeGuard bool
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // Repo is one repository of a project.

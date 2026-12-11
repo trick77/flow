@@ -562,7 +562,8 @@ func (f *recapFolder) add(e event.Event) {
 		if e.ParentTool != "" {
 			return
 		}
-	case event.KindMessageUser, event.KindCommitsAdded, event.KindPullRequestsUpdated:
+	case event.KindMessageUser, event.KindCommitsAdded, event.KindPullRequestsUpdated, event.KindCourseRefused,
+		event.KindCourseOverridden:
 	default:
 		return
 	}
@@ -582,8 +583,20 @@ func (f *recapFolder) add(e event.Event) {
 		f.cur = append(f.cur, recapItem(helper.RecapCommit, fmt.Sprintf("%d commit(s) in %s", p.Count, p.Repo)))
 	case *event.PullRequestsUpdated:
 		f.prs = p
+	case *event.CourseRefused:
+		missing := make([]string, 0, len(p.Missing))
+		for _, m := range p.Missing {
+			missing = append(missing, strings.ReplaceAll(string(m), "_", " "))
+		}
+		f.cur = append(f.cur, recapItem(helper.RecapMergeGuard,
+			"merge refused, missing: "+strings.Join(missing, ", ")))
+	case *event.CourseOverridden:
+		f.cur = append(f.cur, recapItem(helper.RecapMergeGuard, "the person let commit "+short(p.Head)+" merge anyway"))
 	}
 }
+
+// short is a commit id cut to git's short form.
+func short(sha string) string { return sha[:min(len(sha), 7)] }
 
 // items is the current turn's items as its end closes them.
 func (f *recapFolder) items() []helper.RecapItem {

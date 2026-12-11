@@ -605,6 +605,9 @@ type Project struct {
 	Color ProjectColor `json:"color,omitempty"`
 	// Absent reads as standard; the server always sends it.
 	Kind ProjectKind `json:"kind,omitempty"`
+	// Orchestrator sessions of this project may merge only with the code review and the gate stamped for HEAD. On by
+	// default.
+	MergeGuard bool `json:"mergeGuard"`
 }
 
 // SetupState: none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every
@@ -690,6 +693,8 @@ type ProjectUpdate struct {
 	// refused. Empty string clears it.
 	DefaultModel string       `json:"defaultModel,omitempty"`
 	Color        ProjectColor `json:"color,omitempty"`
+	// Takes effect at the next merge check of the project's running sessions.
+	MergeGuard bool `json:"mergeGuard,omitempty"`
 }
 
 // ProjectRepoAdd is part of the contract.
@@ -939,6 +944,71 @@ type SessionSummary struct {
 	Recap string `json:"recap,omitempty"`
 	// When recap was last written.
 	RecapAt *time.Time `json:"recapAt,omitempty"`
+	// An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent: no course
+	// logged.
+	Course *Course `json:"course,omitempty"`
+}
+
+// CourseStepId is part of the contract.
+type CourseStepId string
+
+// CourseStepId values.
+const (
+	CourseStepIdPlan       CourseStepId = "plan"
+	CourseStepIdMock       CourseStepId = "mock"
+	CourseStepIdPlanCheck  CourseStepId = "plan_check"
+	CourseStepIdUnits      CourseStepId = "units"
+	CourseStepIdCodeReview CourseStepId = "code_review"
+	CourseStepIdFixes      CourseStepId = "fixes"
+	CourseStepIdGate       CourseStepId = "gate"
+	CourseStepIdMerge      CourseStepId = "merge"
+)
+
+// CourseStepIdValues lists every CourseStepId.
+var CourseStepIdValues = []CourseStepId{CourseStepIdPlan, CourseStepIdMock, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge}
+
+// CourseState is part of the contract.
+type CourseState string
+
+// CourseState values.
+const (
+	CourseStatePending    CourseState = "pending"
+	CourseStateRunning    CourseState = "running"
+	CourseStateDone       CourseState = "done"
+	CourseStateStale      CourseState = "stale"
+	CourseStateMissing    CourseState = "missing"
+	CourseStateRefused    CourseState = "refused"
+	CourseStateOverridden CourseState = "overridden"
+	CourseStateOff        CourseState = "off"
+)
+
+// CourseStateValues lists every CourseState.
+var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff}
+
+// CourseStep: One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep).
+type CourseStep struct {
+	ID     CourseStepId `json:"id"`
+	State  CourseState  `json:"state"`
+	Round  int          `json:"round"`
+	At     *time.Time   `json:"at,omitempty"`
+	Commit string       `json:"commit,omitempty"`
+	Count  int          `json:"count,omitempty"`
+	Level  string       `json:"level,omitempty"`
+	Pr     int          `json:"pr,omitempty"`
+}
+
+// Course is part of the contract.
+type Course struct {
+	Steps []CourseStep `json:"steps"`
+	// The merge guard is on for the session's project.
+	Guard bool   `json:"guard"`
+	Head  string `json:"head,omitempty"`
+}
+
+// CourseOverride is part of the contract.
+type CourseOverride struct {
+	// The commit the merge guard lets through; 7 to 64 hex characters.
+	Head string `json:"head"`
 }
 
 // SessionList is part of the contract.
