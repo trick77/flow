@@ -105,7 +105,7 @@ func (r *rig) count(t *testing.T, table string) int {
 var ledgerTables = []string{"metering_turn_starts", "metering_turns", "metering_turn_models", "metering_status_changes",
 	"metering_waits", "metering_helper_calls", "metering_permission_requests",
 	"metering_permission_decisions", "metering_pull_requests", "metering_file_changes", "metering_subagent_starts",
-	"metering_subagents", "metering_commits", "metering_counters"}
+	"metering_subagents", "metering_commits", "metering_counters", "metering_limits"}
 
 func (r *rig) counts(t *testing.T) map[string]int {
 	t.Helper()
@@ -1280,5 +1280,139 @@ func TestRecordAPI(t *testing.T) {
 	}
 	if !store.Parse(at).Equal(now) || len(class) > maxClass || !strings.HasPrefix(class, "é") || n != 1 {
 		t.Errorf("counter at %s class %q (%d bytes) count %d", at, class, len(class), n)
+	}
+}
+
+// A rate_limit_event as the sidecar logs it, taken from a real session's log.
+const realRateLimit = `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796986800,` +
+	`"rateLimitType":"seven_day","overageStatus":"rejected","overageDisabledReason":"org_level_disabled",` +
+	`"isUsingOverage":false,"unifiedWindows":{"seven_day":{"utilization":0.58,"resetsAt":1796986800,` +
+	`"status":"allowed"}}},"uuid":"70fded84-4f97-4209-8d57-a647317e75fe",` +
+	`"session_id":"01a25e70-48f2-766d-890b-188fe2b3babe","written_at":"2026-12-10T05:40:04.661Z"}`
+
+func rateLimit(t *testing.T, session string, seq int64, at time.Time, provider event.Provider, raw string, truncated bool) event.Event {
+	t.Helper()
+	e := mustEvent(t, session, seq, event.KindProviderPassthrough, event.ProviderPassthrough{Provider: provider,
+		Name: "rate_limit_event", Raw: json.RawMessage(raw), RawTruncated: truncated})
+	e.TS = at
+	return e
+}
+
+// limitRows is the ledger's limit series, oldest first: "session seq type util resets status".
+func (r *rig) limitRows(t *testing.T) []string {
+	t.Helper()
+	rows, err := r.db.QueryContext(t.Context(), `SELECT provider, limit_type, utilization, resets_at, status,
+		session_id, seq FROM metering_limits ORDER BY limit_type, at`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var provider, typ, status, session string
+		var util sql.NullFloat64
+		var resets sql.NullString
+		var seq int64
+		if err := rows.Scan(&provider, &typ, &util, &resets, &status, &session, &seq); err != nil {
+			t.Fatal(err)
+		}
+		u := "-"
+		if util.Valid {
+			u = strconv.FormatFloat(util.Float64, 'f', -1, 64)
+		}
+		res := "-"
+		if resets.Valid {
+			res = resets.String
+		}
+		out = append(out, fmt.Sprintf("%s %s %d %s %s %s %s", provider, session[len(session)-2:], seq, typ, u, res, status))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestObserve_rateLimits(t *testing.T) {
+	const other = "0193a8f2-9000-7000-8000-0000000000d2"
+	t1, t2 := ts("2026-12-10T05:40:04Z"), ts("2026-12-10T06:00:00Z")
+	resets := "2026-12-11T11:00:00.000Z"
+	real059 := strings.Replace(realRateLimit, `"utilization":0.58`, `"utilization":0.59`, 1)
+	top := func(info string) string { return `{"type":"rate_limit_event","rate_limit_info":` + info + `}` }
+	cases := []struct {
+		name   string
+		events func() []event.Event
+		want   []string
+	}{
+		{"real", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 5, t1, event.ProviderClaude, realRateLimit, false)}
+		}, []string{"claude d1 5 seven_day 0.58 " + resets + " allowed"}},
+		{"re-read", func() []event.Event {
+			e := rateLimit(t, demoSession, 5, t1, event.ProviderClaude, realRateLimit, false)
+			return []event.Event{e, e}
+		}, []string{"claude d1 5 seven_day 0.58 " + resets + " allowed"}},
+		{"unchanged, then changed", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 5, t1, event.ProviderClaude, realRateLimit, false),
+				rateLimit(t, demoSession, 6, t1.Add(time.Minute), event.ProviderClaude, realRateLimit, false),
+				rateLimit(t, demoSession, 7, t2, event.ProviderClaude, real059, false)}
+		}, []string{"claude d1 5 seven_day 0.58 " + resets + " allowed", "claude d1 7 seven_day 0.59 " + resets + " allowed"}},
+		{"older report of another session", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 9, t2, event.ProviderClaude, real059, false),
+				rateLimit(t, other, 3, t1, event.ProviderClaude, realRateLimit, false)}
+		}, []string{"claude d1 9 seven_day 0.59 " + resets + " allowed"}},
+		{"top level warning", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 5, t1, event.ProviderClaude,
+				top(`{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.9,"resetsAt":1796986800}`), false)}
+		}, []string{"claude d1 5 five_hour 0.9 " + resets + " allowed_warning"}},
+		{"top level, nothing to say", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 5, t1, event.ProviderClaude,
+				top(`{"status":"allowed","rateLimitType":"five_hour"}`), false)}
+		}, nil},
+		{"top level rejected", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 5, t1, event.ProviderClaude,
+				top(`{"status":"rejected","rateLimitType":"five_hour","resetsAt":1796986800}`), false)}
+		}, []string{"claude d1 5 five_hour - " + resets + " rejected"}},
+		{"top level without a type", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 5, t1, event.ProviderClaude,
+				top(`{"status":"rejected","utilization":1}`), false)}
+		}, nil},
+		{"two windows", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 5, t1, event.ProviderClaude, top(`{"status":"allowed",`+
+				`"unifiedWindows":{"seven_day":{"utilization":0.58,"resetsAt":1796986800,"status":"allowed"},`+
+				`"five_hour":{"utilization":0.2,"resetsAt":0,"status":"allowed"},`+
+				`"seven_day_opus":{"utilization":1e9,"status":"allowed"}}}`), false)}
+		}, []string{"claude d1 5 five_hour 0.2 - allowed", "claude d1 5 seven_day 0.58 " + resets + " allowed"}},
+		{"broken", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 5, t1, event.ProviderClaude, `"{\"type\":\"rate_li"`, true),
+				rateLimit(t, demoSession, 6, t1, event.ProviderClaude, `"{\"type\":\"rate_limit_event\"}"`, false),
+				rateLimit(t, demoSession, 7, t1, event.ProviderClaude, `{"type":"rate_limit_event"}`, false),
+				rateLimit(t, demoSession, 8, t1, event.ProviderClaude, `{"rate_limit_info":{"utilization":"high"}}`, false)}
+		}, nil},
+		{"not claude", func() []event.Event {
+			return []event.Event{rateLimit(t, demoSession, 5, t1, event.ProviderOpencode, realRateLimit, false)}
+		}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, demoSession, "claude", "subscription_token")
+			rec := r.rec()
+			evs := c.events()
+			for _, e := range evs {
+				se := r.se
+				se.ID = e.Session
+				if err := rec.Observe(t.Context(), se, e); err != nil {
+					t.Fatalf("seq %d: %v", e.Seq, err)
+				}
+			}
+			if got := r.limitRows(t); !slices.Equal(got, c.want) {
+				t.Errorf("limits %q, want %q", got, c.want)
+			}
+			seqs := map[string]bool{}
+			for _, e := range evs {
+				seqs[e.Session+strconv.FormatInt(e.Seq, 10)] = true
+			}
+			if n := r.count(t, "metering_counters"); n != len(seqs) {
+				t.Errorf("%d passthrough counters, want %d", n, len(seqs))
+			}
+		})
 	}
 }

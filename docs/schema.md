@@ -190,6 +190,30 @@ Checks:
 
 - `CHECK (outcome IN ('ok', 'error'))`
 
+## metering_limits
+
+Go types:
+
+- `metering.Limit` (internal/metering): Limit is a subscription limit window's state as the provider reported it, recorded when it changed. The limit is the account's: rows of all sessions form one series per Provider and LimitType.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `provider` | TEXT | no |  |  |
+| `limit_type` | TEXT | no |  |  |
+| `utilization` | REAL | yes |  |  |
+| `resets_at` | TEXT | yes |  |  |
+| `status` | TEXT | no | `''` |  |
+| `session_id` | TEXT | yes |  |  |
+| `seq` | INTEGER | yes |  |  |
+| `at` | TEXT | no |  |  |
+| `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+Indexes:
+
+- `metering_limits_time` (`provider`, `limit_type`, `at`)
+- `sqlite_autoindex_metering_limits_2` (`session_id`, `seq`, `limit_type`) unique
+
 ## metering_permission_decisions
 
 Go types:
@@ -1095,6 +1119,18 @@ erDiagram
         INTEGER cache_read_tokens
         INTEGER cache_write_tokens
         INTEGER reasoning_tokens
+    }
+    metering_limits {
+        TEXT id PK
+        TEXT provider
+        TEXT limit_type
+        REAL utilization
+        TEXT resets_at
+        TEXT status
+        TEXT session_id
+        INTEGER seq
+        TEXT at
+        TEXT recorded_at
     }
     metering_permission_decisions {
         TEXT id PK

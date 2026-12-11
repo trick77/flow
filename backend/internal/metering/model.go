@@ -283,6 +283,26 @@ type Commits struct {
 	RecordedAt time.Time
 }
 
+// Limit is a subscription limit window's state as the provider reported it, recorded when it changed. The limit is
+// the account's: rows of all sessions form one series per Provider and LimitType.
+//
+// Table: metering_limits
+type Limit struct {
+	ID        string
+	Provider  string
+	LimitType string
+	// Utilization is the window's use as a fraction (0..1), nil when the provider reported none.
+	Utilization *float64
+	// ResetsAt is when the window resets, nil when the provider reported none.
+	ResetsAt *time.Time
+	Status   string
+	// SessionID and Seq are the event that carried the report.
+	SessionID  *string
+	Seq        *int64
+	At         time.Time
+	RecordedAt time.Time
+}
+
 // Counter is one occurrence of a reliability event (Count > 1 only for a batch).
 //
 // Table: metering_counters

@@ -264,3 +264,18 @@ func (s SQL) RecordCounter(ctx context.Context, c Counter) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.Counter, c.Class, c.SessionID, c.ProjectID, c.Seq, store.Format(c.At),
 		c.Count)
 }
+
+// RecordLimit implements Store in one statement, so two sessions' followers cannot both read the series' latest row
+// and then both write. Times are stored with store.Format and compare as text.
+func (s SQL) RecordLimit(ctx context.Context, l Limit) error {
+	at, resets := store.Format(l.At), store.Null(l.ResetsAt)
+	return s.insert(ctx, `INSERT INTO metering_limits (id, provider, limit_type, utilization, resets_at, status,
+		session_id, seq, at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM metering_limits WHERE provider = ? AND limit_type = ? AND at >= ?)
+		AND NOT EXISTS (SELECT 1 FROM (SELECT utilization, resets_at, status FROM metering_limits
+			WHERE provider = ? AND limit_type = ? AND at < ? ORDER BY at DESC LIMIT 1) p
+			WHERE p.utilization IS ? AND p.resets_at IS ? AND p.status = ?)`,
+		l.ID, l.Provider, l.LimitType, l.Utilization, resets, l.Status, l.SessionID, l.Seq, at,
+		l.Provider, l.LimitType, at,
+		l.Provider, l.LimitType, at, l.Utilization, resets, l.Status)
+}
