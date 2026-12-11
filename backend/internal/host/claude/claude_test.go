@@ -1096,6 +1096,22 @@ func TestStartSpec_worktreeLayout(t *testing.T) {
 
 // A session with the flow MCP server is told it exists (Claude Code defers MCP tools until the model searches for
 // them), after the layout note; one without the server is not.
+// The project's history directory is an additional directory, after the worktrees outside cwd, so the grep the flow
+// note suggests asks for no permission; without one nothing is added.
+func TestStartSpec_historyDir(t *testing.T) {
+	t.Parallel()
+	const dir = "/home/flow/work/.sessions/fix"
+	wts := []event.WorktreeAdded{{Repo: "acme/api", Path: dir + "/api"}, {Repo: "acme/web", Path: "/elsewhere/web"}}
+	s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir + "/api", HistoryDir: "/home/flow/work/.history"},
+		adapterkit.AgentState{Worktrees: wts})
+	if want := []string{"/elsewhere/web", "/home/flow/work/.history"}; !slices.Equal(s.AdditionalDirectories, want) {
+		t.Errorf("additional directories %v, want %v", s.AdditionalDirectories, want)
+	}
+	if s := claude.NewStartSpec(claude.Session{ID: sid, Cwd: dir}, adapterkit.AgentState{}); s.AdditionalDirectories != nil {
+		t.Errorf("without a history directory: %v", s.AdditionalDirectories)
+	}
+}
+
 func TestStartSpec_mcpNote(t *testing.T) {
 	t.Parallel()
 	const dir = "/home/flow/work/.sessions/fix"

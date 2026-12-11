@@ -105,6 +105,9 @@ type Session struct {
 	AttachmentsDir string
 	// AdmitSocket is layout.FlowdSocket, where the sidecar's Bash hook asks for the sandbox's load admission.
 	AdmitSocket string
+	// HistoryDir is the project's archived sessions' threads (layout.HistoryDir), "" while it does not exist: an
+	// additional directory, so the grep the flow note suggests reads it without a permission request.
+	HistoryDir string
 }
 
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
@@ -177,6 +180,9 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version, AttachmentsDir: s.AttachmentsDir,
 		AdmitSocket: s.AdmitSocket}
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
+	if s.HistoryDir != "" {
+		spec.AdditionalDirectories = append(spec.AdditionalDirectories, s.HistoryDir)
+	}
 	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Composition, s.Agents)
 	if s.MCPCommand != "" {
 		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"},

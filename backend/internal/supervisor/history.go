@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -78,8 +79,27 @@ func (s *Supervisor) writeHistory(id string, sp host.Spec, h flowdproto.SessionH
 	}
 	if err != nil {
 		_ = root.Remove(tmp)
+		return err
 	}
-	return err
+	dropOtherHistory(root, dir, path.Base(file), id)
+	return nil
+}
+
+// dropOtherHistory removes the session's history files other than keep: a drop retried after a written history (the
+// log's removal failed) may name it anew, on another day or after a title change, and a grep must not find the
+// thread twice. Best effort; root.Remove never follows a link.
+func dropOtherHistory(root *os.Root, dir, keep, id string) {
+	d, err := root.Open(dir)
+	if err != nil {
+		return
+	}
+	names, _ := d.Readdirnames(-1)
+	_ = d.Close()
+	for _, n := range names {
+		if n != keep && strings.HasSuffix(n, "-"+id+".md") && !strings.HasPrefix(n, ".") {
+			_ = root.Remove(dir + "/" + n)
+		}
+	}
 }
 
 // writeHistoryHead writes the file's head: the title (the id without one) and every field the archive list filters
@@ -120,6 +140,7 @@ type thread struct {
 
 func (t *thread) add(entry string) {
 	half := t.limit / 2
+	entry = clipEntry(entry, half)
 	if t.left == 0 && len(t.tail) == 0 && t.headBytes+len(entry) <= half {
 		t.head = append(t.head, entry)
 		t.headBytes += len(entry)
@@ -132,6 +153,24 @@ func (t *thread) add(entry string) {
 		t.tail = t.tail[1:]
 		t.left++
 	}
+}
+
+// clipEntry keeps an entry over limit bytes by its start and its end, so one huge text is cut instead of lost whole;
+// the cut falls on rune boundaries.
+func clipEntry(entry string, limit int) string {
+	const mark = "\n\n_… cut …_\n\n"
+	if len(entry) <= limit || limit <= 2*len(mark) {
+		return entry
+	}
+	keep := (limit - len(mark)) / 2
+	head, tail := keep, len(entry)-keep
+	for head > 0 && !utf8.RuneStart(entry[head]) {
+		head--
+	}
+	for tail < len(entry) && !utf8.RuneStart(entry[tail]) {
+		tail++
+	}
+	return entry[:head] + mark + entry[tail:]
 }
 
 func (t *thread) write(w io.Writer) {
@@ -181,6 +220,16 @@ func readThread(r io.Reader, limit int) (*thread, error) {
 			if json.Unmarshal(e.Data, &d) == nil && strings.TrimSpace(d.Plan) != "" {
 				t.add(fmt.Sprintf("\n### Plan, %s UTC\n\n%s\n", at, strings.TrimSpace(d.Plan)))
 			}
+		case event.KindPlanResolved:
+			var d event.PlanResolved
+			if json.Unmarshal(e.Data, &d) != nil || d.Decision == event.PlanDecisionExpired || d.Decision == "" {
+				continue
+			}
+			entry := fmt.Sprintf("\n### Plan %s, %s UTC\n", d.Decision, at)
+			if fb := strings.TrimSpace(d.Feedback); fb != "" {
+				entry += "\n" + fb + "\n"
+			}
+			t.add(entry)
 		case event.KindQuestionAsked:
 			var d event.QuestionAsked
 			if json.Unmarshal(e.Data, &d) != nil {
@@ -212,17 +261,23 @@ func readThread(r io.Reader, limit int) (*thread, error) {
 	}
 }
 
-// messageFrom names who sent a message.user.
+// messageFrom names who sent a message.user; another session by its id too, which ends its own history file's name.
 func messageFrom(d event.UserMessage) string {
+	from := "Owner"
 	switch d.Origin {
 	case event.MessageOriginParentSession:
-		return "From the session that started this one"
+		from = "From the session that started this one"
 	case event.MessageOriginChildReport:
-		return "Report of a started session"
+		from = "Report of a started session"
 	case event.MessageOriginPeerSession:
-		return "From another session"
+		from = "From another session"
+	default:
+		return from
 	}
-	return "Owner"
+	if s := oneLine(d.FromSession); s != "" {
+		from += " " + s
+	}
+	return from
 }
 
 // answerText is an answered question's reply as text: per question the chosen options' labels and any free text,

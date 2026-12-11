@@ -65,7 +65,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 			SettingsPath: paths.Settings, Version: version, MCPCommand: exe, MCPToken: lookup(environ, claude.MCPTokenVar),
 			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role,
 			Composition: s.Composition, Agents: s.Agents, AttachmentsDir: attachmentsDir(logPath),
-			AdmitSocket: layout.FlowdSocket},
+			AdmitSocket: layout.FlowdSocket, HistoryDir: historyDir(s.ProjectDir)},
 		State: state,
 		Log:   log,
 	}
@@ -116,6 +116,20 @@ func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func(
 // root), derived from the log so a host on another root finds its own.
 func attachmentsDir(logPath string) string {
 	return filepath.Join(filepath.Dir(logPath), filepath.Base(layout.AttachmentsDir("")))
+}
+
+// historyDir is the project's history directory (layout.HistoryDir) when it is a directory now, else "": Claude Code
+// is not handed a directory that is not there. The first archive makes it; a host started later gets it. OpenCode
+// needs none: Flow's rules leave reads outside the working directory allowed.
+func historyDir(projectDir string) string {
+	if !layout.ValidProjectDir(projectDir) {
+		return ""
+	}
+	d := layout.HistoryDir(projectDir)
+	if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+		return ""
+	}
+	return d
 }
 
 // mcpEnv names the session and, when it has one, its project to the flow tool server (mcp.SessionIDVar,
