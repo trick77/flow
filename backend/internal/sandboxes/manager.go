@@ -1215,7 +1215,7 @@ func (m *Manager) PushProjects(ctx context.Context) {
 }
 
 func sameProjectRef(a, b flowdproto.ProjectRef) bool {
-	return a.ID == b.ID && a.Name == b.Name && slices.Equal(a.Repos, b.Repos)
+	return a.ID == b.ID && a.Name == b.Name && slices.Equal(a.Repos, b.Repos) && a.MergeGuardOff == b.MergeGuardOff
 }
 
 // PushEnv pushes the current set to the sandbox when it is warm, never starting it (a stopped sandbox gets it at its
