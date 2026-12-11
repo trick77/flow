@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -455,13 +456,22 @@ func TestSession_stalledHost(t *testing.T) {
 	}
 }
 
-// Session passes on whether the running host takes messages of other sessions: a host from before says nothing.
-func TestSession_peerMessages(t *testing.T) {
+// Session passes on whether the running host takes messages of other sessions (a host from before says nothing) and
+// the release its unit's ExecStart names, "" when that cannot be read.
+func TestSession_peerMessagesAndRelease(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		id, field string
 		want      bool
-	}{{"new", `,"peerMessages":true`, true}, {"old", "", false}} {
+		run       *janitorRunner
+		release   string
+	}{
+		{"new", `,"peerMessages":true`, true, &janitorRunner{execStart: "{ path=" + layout.Release("r2") +
+			"/flowd ; argv[]=" + layout.Release("r2") + "/flowd host --session new ; ignore_errors=no }\n"}, "r2"},
+		{"old", "", false, &janitorRunner{execStart: "{ path=" + layout.Release("r1") + "/flowd ; argv[]=" +
+			layout.Release("r1") + "/flowd host --session old ; ignore_errors=no }\n"}, "r1"},
+		{"unread", "", false, nil, ""},
+	} {
 		r := newRig(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		unit, done := layout.HostUnit(c.id), make(chan struct{})
@@ -493,10 +503,20 @@ func TestSession_peerMessages(t *testing.T) {
 				_ = conn.Close()
 			}
 		}()
-		s := New(Options{Root: r.root, Units: r.units, Log: slog.New(slog.DiscardHandler)})
-		st, err := s.Session(t.Context(), c.id)
-		if err != nil || st.Unit != flowdproto.UnitActive || !st.Hello || st.LastSeq != 7 || st.PeerMessages != c.want {
+		o := Options{Root: r.root, Units: r.units, Log: slog.New(slog.DiscardHandler)}
+		if c.run != nil {
+			o.Run = c.run
+		}
+		st, err := New(o).Session(t.Context(), c.id)
+		if err != nil || st.Unit != flowdproto.UnitActive || !st.Hello || st.LastSeq != 7 || st.PeerMessages != c.want ||
+			st.Release != c.release {
 			t.Errorf("%s: %+v %v", c.id, st, err)
+		}
+		if c.run != nil {
+			if got := c.run.commands("systemctl"); !slices.Equal(got,
+				[]string{"show -p ExecStart --value " + layout.HostUnit(c.id)}) {
+				t.Errorf("%s: systemctl %v", c.id, got)
+			}
 		}
 	}
 }
