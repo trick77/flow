@@ -67,12 +67,13 @@ func Run(ctx context.Context, args []string, version string, log *slog.Logger) e
 	}
 	var h *Host
 	environ := os.Environ()
+	paths.GuardSocket = *socket
 	adapter, err := newAdapter(spec, p, paths, *logPath, version, environ, func() AgentState { return h.AgentState() }, log)
 	if err != nil {
 		return err
 	}
 	h, err = New(Config{Spec: spec, LogPath: *logPath, Adapter: adapter, Version: version, Facts: factsFor(spec),
-		ResumeReason: event.ResumeReason(*resume), Log: log, Secrets: knownSecrets(environ)})
+		ResumeReason: event.ResumeReason(*resume), Log: log, Secrets: knownSecrets(environ), Push: pushFor(spec)})
 	if err != nil {
 		return err
 	}

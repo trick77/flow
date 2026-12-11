@@ -16,8 +16,9 @@ import (
 )
 
 // Paths are the files the Claude adapter needs; empty Sidecar means the release's bundle beside this binary.
+// GuardSocket is this host's own socket, which an orchestrator session's sidecar asks before a merge (course.go).
 type Paths struct {
-	Node, Sidecar, Claude, Settings string
+	Node, Sidecar, Claude, Settings, GuardSocket string
 }
 
 // newAdapter picks the session's adapter: the replay when the spec asks for it, else by provider.
@@ -71,6 +72,9 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 	}
 	if s.Record {
 		cfg.RecordPath = filepath.Join(filepath.Dir(logPath), layout.SDKRecording)
+	}
+	if courseOn(spec) && !s.Replay {
+		cfg.Session.GuardSocket = paths.GuardSocket
 	}
 	return claude.New(cfg), nil
 }

@@ -96,6 +96,13 @@ func (h *Host) serveConn(ctx context.Context, conn net.Conn) {
 			if !h.Notice(*req.Notice) {
 				resp.Error = hostproto.CodeShutdown
 			}
+		case hostproto.OpCourseCheck:
+			if req.Check == nil {
+				resp.Error = hostproto.CodeInvalid
+				break
+			}
+			v := h.CourseCheck(req.Check.Command)
+			resp.Check = &v
 		case hostproto.OpTaskOutput:
 			if req.Task == nil || req.Task.ID == "" || req.Task.Limit <= 0 {
 				resp.Error = hostproto.CodeInvalid
