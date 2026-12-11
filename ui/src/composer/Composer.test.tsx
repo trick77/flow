@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 import type { AgentCatalog } from "../api/types.gen";
@@ -2129,6 +2130,108 @@ describe("Composer ideas", () => {
     fireEvent.keyDown(box(), { key: "Enter" });
     expect(calls).toEqual([]);
     expect(box()).toHaveValue("/idea ");
+  });
+
+  it("offers /idea for a lone slash and puts it into the box on Enter", () => {
+    const calls = routeFetch({});
+    const onSend = sending(true);
+    render(
+      <Composer
+        sessionId="s1"
+        project={project}
+        running={false}
+        onSend={onSend}
+      />,
+    );
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(box()).not.toHaveAttribute("aria-controls");
+    type("/i");
+    const list = screen.getByRole("listbox", { name: c.slashLabel });
+    const option = within(list).getByRole("option", { selected: true });
+    expect(option).toHaveTextContent(`/idea${c.slashIdea}`);
+    expect(box()).toHaveAttribute("aria-controls", list.id);
+    expect(box()).toHaveAttribute("aria-activedescendant", option.id);
+
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(box()).toHaveValue("/idea ");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(box()).not.toHaveAttribute("aria-activedescendant");
+    expect(calls).toEqual([]);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("completes with Tab and a click, and closes on Escape until the text changes", () => {
+    routeFetch({});
+    render(<Composer sessionId="s1" project={project} running={false} />);
+    type("/");
+    fireEvent.keyDown(box(), { key: "Tab" });
+    expect(box()).toHaveValue("/idea ");
+
+    type("/ID");
+    fireEvent.click(screen.getByRole("option", { name: /\/idea/ }));
+    expect(box()).toHaveValue("/idea ");
+
+    type("/");
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    type("/i");
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    // The text Escape was pressed on, back later, opens the list again.
+    type("");
+    type("/");
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+  });
+
+  it("offers no command while a send holds the box, or without a project", () => {
+    routeFetch({});
+    const { rerender } = render(
+      <Composer
+        sessionId="s1"
+        project={project}
+        running={false}
+        firstPending
+      />,
+    );
+    type("/");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.keyDown(box(), { key: "Tab" });
+    expect(box()).toHaveValue("/");
+
+    rerender(<Composer sessionId="s1" running={false} />);
+    type("/i");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("offers nothing once the text is no lone /token, and sends it as typed", () => {
+    routeFetch({});
+    const onSend = sending(true);
+    render(
+      <Composer
+        sessionId="s1"
+        project={project}
+        running={false}
+        onSend={onSend}
+      />,
+    );
+    for (const text of ["/x", "/i x", " /i", "a/i"]) {
+      type(text);
+      expect(screen.queryByRole("listbox")).toBeNull();
+    }
+    type("/tmp is full");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalled();
+  });
+
+  it("offers no command in bash mode", () => {
+    routeFetch({});
+    render(<Composer sessionId="s1" project={project} running={false} />);
+    type("!");
+    const bashBox = screen.getByLabelText(
+      c.bashPlaceholder.replace(/\s+/g, " "),
+    );
+    fireEvent.change(bashBox, { target: { value: "/" } });
+    expect(bashBox).toHaveValue("/");
+    expect(screen.queryByRole("listbox")).toBeNull();
   });
 
   it("never sends an idea draft as a message when it has no project", () => {

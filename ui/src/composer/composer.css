@@ -669,6 +669,26 @@ button.picker[aria-disabled="true"]:hover .prov-cc {
   background: color-mix(in srgb, var(--color-bash) 85%, white);
 }
 
+/* Flow's commands, over the box while it holds a lone "/…". */
+.pop.slash-menu {
+  left: 12px;
+  width: 460px;
+  max-width: calc(100% - 24px);
+  padding: 4px 0;
+}
+.slash-menu .opt {
+  align-items: baseline;
+}
+.slash-menu .slash-name {
+  flex: 0 0 auto;
+  color: var(--color-ink-bright);
+}
+.slash-menu .opt .d {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* An idea draft ("/idea …"): the highlight colour on the frame and the send
    button, and a line in the bar saying where the text goes. */
 .composer.idea {

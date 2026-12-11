@@ -57,6 +57,9 @@ export const composer = {
   attachTotalTooLarge: "Images of one message may total 20 MB at most.",
   // The session's first message and its images are still being sent.
   firstSending: "Sending the first message…",
+  // The list of Flow's commands, open while the box holds a lone "/…".
+  slashLabel: "Commands",
+  slashIdea: "Keep a thought for the project, the agent never sees it",
   // "/idea …" typed into the box: kept for the project, not sent. In the
   // box's bar while typing, on the send button, under the box once kept.
   ideaFor: "Idea for {{project}}",
