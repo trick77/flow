@@ -8,9 +8,9 @@
 SOURCE_IMAGE=images:debian/13
 
 # Go: go.dev/dl/?mode=json.
-GO_VERSION=1.27.4
-GO_SHA256_amd64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
-GO_SHA256_arm64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+GO_VERSION=1.27.5
+GO_SHA256_amd64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+GO_SHA256_arm64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
 
 # Node: nodejs.org/dist/v<version>/SHASUMS256.txt (Node calls amd64 x64).
 NODE_VERSION=26.13.1
