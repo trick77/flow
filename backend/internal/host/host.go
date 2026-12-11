@@ -316,6 +316,9 @@ func New(cfg Config) (*Host, error) {
 		h.guardOff = h.readGuardOff()
 	}
 	h.recover(events)
+	if h.course != nil {
+		h.course.Recovered()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	defer h.courseReadGit() // the course as git has it now, once the host's own start is logged

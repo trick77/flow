@@ -26,3 +26,5 @@
 {"case":"behind sudo -u","command":"sudo -u flow gh pr merge 7 --rebase","defaults":["master"],"out":{"prMerge":true,"pr":7}}
 {"case":"auto-merge","command":"gh pr merge 12 --auto --rebase","defaults":["master"],"out":{"prMerge":true,"pr":12,"auto":true}}
 {"case":"env alone","command":"env | grep merge","defaults":["master"],"out":null}
+{"case":"behind timeout","command":"timeout 60 gh pr merge 5 --rebase","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"in a subshell","command":"(cd w && git push origin HEAD:master)","defaults":["master"],"out":{"defaultPush":true}}
