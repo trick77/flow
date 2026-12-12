@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"sync"
 
 	"github.com/trick77/flow/internal/event"
@@ -20,6 +21,10 @@ type TurnFacts interface {
 	Take(ctx context.Context, dir string) (turnfacts.Snapshot, error)
 	Facts(ctx context.Context, dir, repo string, start turnfacts.Snapshot,
 		base turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, *turnfacts.Snapshot, error)
+	// CheckRuns reads the gate runs ship recorded in the worktree since the last were taken; RemoveCheckRuns deletes
+	// them once their check.ran events are written.
+	CheckRuns(ctx context.Context, dir, repo string) ([]turnfacts.CheckRun, error)
+	RemoveCheckRuns(runs []turnfacts.CheckRun) error
 }
 
 // factsTimeout bounds one start snapshot and one end's facts, both ends alike (turnfacts.Timeout). A variable, so a
@@ -36,6 +41,14 @@ func (gitFacts) Take(ctx context.Context, dir string) (turnfacts.Snapshot, error
 func (gitFacts) Facts(ctx context.Context, dir, repo string, start turnfacts.Snapshot,
 	base turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, *turnfacts.Snapshot, error) {
 	return turnfacts.Facts(ctx, dir, repo, start, base)
+}
+
+func (gitFacts) CheckRuns(ctx context.Context, dir, repo string) ([]turnfacts.CheckRun, error) {
+	return turnfacts.CheckRuns(ctx, dir, repo)
+}
+
+func (gitFacts) RemoveCheckRuns(runs []turnfacts.CheckRun) error {
+	return turnfacts.RemoveCheckRuns(runs)
 }
 
 // factsFor is the host's git source for a session: nil for a replay session, whose adapter plays files.changed from
@@ -146,7 +159,12 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 		h.mu.Unlock()
 		return
 	}
-	turn, wts := h.turn, h.factWorktrees()
+	// Gate runs are read in every worktree, the facts only where they are still on (factWorktrees).
+	turn, wts := h.turn, slices.Clone(h.worktrees)
+	on := map[string]bool{}
+	for _, wt := range h.factWorktrees() {
+		on[wt.Repo] = true
+	}
 	// A copy: a provider turn's late snapshots merge into h.snaps while git runs below without the lock.
 	snaps := maps.Clone(h.snaps)
 	if h.snapTurn != turn {
@@ -161,33 +179,52 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 		files   *event.FilesChanged
 		commits *event.CommitsAdded
 		end     *turnfacts.Snapshot
+		runs    []turnfacts.CheckRun
 	}
 	var got []facts
-	if turn != "" && len(snaps) > 0 {
+	if turn != "" {
 		endCtx, cancel := context.WithTimeout(ctx, factsTimeout)
 		defer cancel()
 		got = make([]facts, len(wts))
 		var wg sync.WaitGroup
 		for i, wt := range wts {
-			start, ok := snaps[wt.Repo]
-			if !ok {
-				continue // a worktree added during the turn: no start snapshot, so nothing to compare
-			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				// Gate runs are not the turn's change: read with or without a start snapshot.
+				runs, err := h.cfg.Facts.CheckRuns(endCtx, wt.Path, wt.Repo)
+				if err != nil {
+					h.cfg.Log.Warn("check runs", "repo", wt.Repo, "err", err)
+				}
+				got[i].runs = runs
+				start, ok := snaps[wt.Repo]
+				if !ok || !on[wt.Repo] {
+					// A worktree added during the turn (no start snapshot, so nothing to compare), or one whose
+					// snapshot ran into the deadline once.
+					return
+				}
 				base := turnfacts.Base{Ref: wt.BaseRef, SHA: wt.BaseSHA}
 				f, c, end, err := h.cfg.Facts.Facts(endCtx, wt.Path, wt.Repo, start, base)
 				if err != nil {
 					// What the failed part left out is missing; a partial result still says what it found.
 					h.cfg.Log.Warn("turn facts", "repo", wt.Repo, "err", err)
 				}
-				got[i] = facts{files: f, commits: c, end: end}
+				got[i].files, got[i].commits, got[i].end = f, c, end
 			}()
 		}
 		wg.Wait()
 	}
 
+	// Deleted once written, after the lock: a turn the host ended meanwhile writes none, and its records wait for the
+	// next turn's end.
+	var written []turnfacts.CheckRun
+	defer func() {
+		if len(written) > 0 {
+			if err := h.cfg.Facts.RemoveCheckRuns(written); err != nil {
+				h.cfg.Log.Warn("check runs: remove", "err", err)
+			}
+		}
+	}()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	// The turn is checked again: the host may have ended it itself while git ran (a host.shutdown, with this very
@@ -202,6 +239,17 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 			}
 			if f.commits != nil {
 				h.append(event.KindCommitsAdded, "", *f.commits)
+			}
+			for _, run := range f.runs {
+				// Repo empty: a record that did not read, deleted unwritten. One whose event did not go into the log
+				// (a full disk) stays for the next turn's end.
+				if run.Event.Repo != "" {
+					if err := h.tryAppend(event.KindCheckRan, "", h.turn, run.Event); err != nil {
+						h.cfg.Log.Error("append", "kind", event.KindCheckRan, "err", err)
+						continue
+					}
+				}
+				written = append(written, run)
 			}
 			if f.end != nil {
 				if ends == nil {

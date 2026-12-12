@@ -735,6 +735,50 @@ export interface CommitsAdded {
   head: string;
 }
 
+export type CheckStatus = "pass" | "fail" | "skipped";
+export const CHECK_STATUS_VALUES: readonly CheckStatus[] = ["pass", "fail", "skipped"];
+
+export type CheckResult = "pass" | "fail";
+export const CHECK_RESULT_VALUES: readonly CheckResult[] = ["pass", "fail"];
+
+export interface CheckStep {
+  /** ship's step name (go test, ui test), a ship.yaml step by its own. */
+  name: string;
+  status: CheckStatus;
+}
+
+export interface CheckFailure {
+  /** The step that ran the test. */
+  step: string;
+  /** Go package or test file. */
+  scope: string;
+  /**
+   * The test (a Go subtest with its parent's path, a vitest test with its suites, " > " between).
+   * Absent: the package or file failed without a test named (a panic or timeout outside one, a file that
+   * did not load).
+   */
+  name?: string;
+}
+
+/**
+ * One run of ship's gate (pre-push hook or check) in one worktree, from the record ship leaves in the
+ * git dir; written by the host at a turn's end for every run since the last.
+ */
+export interface CheckRan {
+  /** owner/name, as in worktree.added. */
+  repo: string;
+  /** The commit the run checked. */
+  head: string;
+  /** The work tree differed from head when the run began: it checked more than head. */
+  dirty?: boolean;
+  started: string;
+  ended: string;
+  result: CheckResult;
+  /** The steps reached, in order: one after the failing step is not there. */
+  steps: CheckStep[];
+  failed?: CheckFailure[];
+}
+
 export type PullRequestState = "not_opened" | "draft" | "open" | "merged" | "closed";
 export const PULL_REQUEST_STATE_VALUES: readonly PullRequestState[] = ["not_opened", "draft", "open", "merged", "closed"];
 
@@ -1174,6 +1218,7 @@ export interface EventPayloads {
   "worktree.added": WorktreeAdded;
   "files.changed": FilesChanged;
   "commits.added": CommitsAdded;
+  "check.ran": CheckRan;
   "pull_requests.updated": PullRequestsUpdated;
   "gate.queued": GateQueued;
   "gate.started": GateStarted;
@@ -1231,6 +1276,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "worktree.added",
   "files.changed",
   "commits.added",
+  "check.ran",
   "pull_requests.updated",
   "gate.queued",
   "gate.started",
