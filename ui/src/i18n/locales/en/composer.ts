@@ -284,7 +284,15 @@ export const composer = {
   // No turn's cost was reported: there is no total.
   usageUnreportedAll_one: "{{n}} turn ended without a reported cost.",
   usageUnreportedAll_other: "{{n}} turns ended without a reported cost.",
-  usageRunningTurn: "The running turn counts once it ends.",
+  // The open turn: one message's whole answer, every step and subagent of it.
+  usageRunningTitle: "Running turn",
+  usageRunningFor: "{{duration}} so far",
+  usageRunningTools_one: "{{n}} tool call",
+  usageRunningTools_other: "{{n}} tool calls",
+  // Only the subagents report tokens while the turn runs.
+  usageRunningTokens: "≥ {{n}} tokens in subagents",
+  usageRunningTurn:
+    "Its cost comes when it ends. The main agent's own tokens are not in it yet.",
   // A turn ended and no read brought it, here and in the context popover.
   usageStale: "The last turn may still be missing here.",
   usageByModel: "By model",

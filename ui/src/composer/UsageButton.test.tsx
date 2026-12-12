@@ -9,6 +9,7 @@ import type {
 import { resources } from "../i18n/resources";
 import { json, routeFetch, type Answer } from "../test/routeFetch";
 import { UsageButton } from "./UsageButton";
+import type { UsageTurn } from "./usagePopup";
 
 const en = resources.en.composer;
 const USAGE = "GET /api/sessions/s1/usage";
@@ -87,12 +88,37 @@ const later: SessionUsage = {
 
 const T1 = "2026-12-01T10:00:00Z";
 
-function show(answer: Answer | Answer[], turnOpen = false) {
+// No turn has ended.
+const none: SessionUsage = {
+  ...standard,
+  totals: {
+    turns: 0,
+    unreportedTurns: 0,
+    durationMs: 0,
+    usage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+  },
+  models: [],
+};
+
+function show(
+  answer: Answer | Answer[],
+  turnOpen = false,
+  work?: UsageTurn["work"],
+) {
   const calls = routeFetch({ [USAGE]: answer });
   const ui = (open: boolean) => (
     <UsageButton
       sessionId="s1"
-      turn={{ open, startedAt: open ? T1 : undefined }}
+      turn={{
+        open,
+        startedAt: open ? T1 : undefined,
+        work: open ? work : undefined,
+      }}
       catalog={catalog}
     />
   );
@@ -156,6 +182,34 @@ describe("UsageButton", () => {
     expect(await screen.findByText("$20.00")).toBeInTheDocument();
     expect(calls).toHaveLength(2);
     expect(screen.queryByText(en.usageRunningTurn)).toBeNull();
+  });
+
+  it("shows the running turn's work while no turn has ended", async () => {
+    show(json(200, none), true, { tools: 268, tokens: 104_112 });
+    const dialog = open();
+    expect(
+      await within(dialog).findByText(en.usageRunningTitle),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("268 tool calls")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("≥ 104.1K tokens in subagents"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(en.usageRunningTurn)).toBeInTheDocument();
+    expect(within(dialog).queryByText(en.usageEmpty)).toBeNull();
+  });
+
+  it("leaves the tokens out when no subagent reported any", async () => {
+    show(json(200, none), true, { tools: 1 });
+    const dialog = open();
+    expect(await within(dialog).findByText("1 tool call")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/tokens in subagents/)).toBeNull();
+  });
+
+  it("says no turn has ended while none runs", async () => {
+    show(json(200, none));
+    const dialog = open();
+    expect(await within(dialog).findByText(en.usageEmpty)).toBeInTheDocument();
+    expect(within(dialog).queryByText(en.usageRunningTitle)).toBeNull();
   });
 
   describe("after a turn's end", () => {
