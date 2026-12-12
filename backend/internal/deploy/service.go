@@ -51,7 +51,7 @@ const (
 	ReasonNameFormat = "name_format" // name: not 1-64 of a-z, 0-9 and -, starting with no -
 	ReasonURLFormat  = "url_format"  // url: not a URL
 	ReasonURLHTTPS   = "url_https"   // url: not https
-	ReasonURLHost    = "url_host"    // url: not absolute with a host
+	ReasonURLHost    = "url_host"    // url: no host name
 	ReasonURLPlain   = "url_plain"   // url: carries user info, a query or a fragment
 	ReasonTokenLen   = "token_length"
 	ReasonTokenChars = "token_chars" // token: whitespace, control or non-ASCII characters
@@ -170,14 +170,18 @@ func (s *Service) Add(ctx context.Context, name, rawURL, token string) (ServerIn
 	return info(sv), nil
 }
 
-// DefaultPath is the path the agent's documented Traefik labels route.
+// DefaultPath is where a server typed without a scheme is asked: the path the agent's example compose file routes.
 const DefaultPath = "/ship-agent"
 
-// cleanURL takes a bare host as https and a URL without a path as one at DefaultPath.
+// schemeRE tells a typed URL from a bare host. It needs ":/", so host:port is no scheme and the typo https:/x is one.
+var schemeRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:/`)
+
+// cleanURL takes input without a scheme as an https host, at DefaultPath when it has no path; a URL stays as typed.
 func cleanURL(raw string) (string, error) {
 	bad := func(reason string) error { return &InvalidError{Field: "url", Reason: reason} }
 	raw = strings.TrimSpace(raw)
-	if !strings.Contains(raw, "://") {
+	bare := !schemeRE.MatchString(raw)
+	if bare {
 		raw = "https://" + raw
 	}
 	u, err := url.Parse(raw)
@@ -192,7 +196,7 @@ func cleanURL(raw string) (string, error) {
 	case u.User != nil, u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "":
 		return "", bad(ReasonURLPlain)
 	}
-	if strings.Trim(u.Path, "/") == "" {
+	if bare && strings.Trim(u.Path, "/") == "" {
 		u.Path, u.RawPath = DefaultPath, ""
 	}
 	return strings.TrimRight(u.String(), "/"), nil

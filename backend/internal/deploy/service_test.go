@@ -43,6 +43,14 @@ type agent struct {
 	known  []string
 	runs   map[string]Run // by request id
 	starts atomic.Int32   // new runs (202)
+	paths  []string       // every authorized request's path, as asked
+}
+
+// asked is every path the agent was asked at so far.
+func (a *agent) asked() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.paths)
 }
 
 // setTargets is what the inventory lists from now on.
@@ -62,8 +70,7 @@ func newAgent(t *testing.T, targets ...Target) *agent {
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		// Added by host alone, the agent sits at DefaultPath; a row stored directly has none.
-		r.URL.Path = strings.TrimPrefix(r.URL.Path, DefaultPath)
+		a.paths = append(a.paths, r.URL.Path)
 		switch {
 		case r.URL.Path == "/v1/inventory":
 			_ = json.NewEncoder(w).Encode(Inventory{Host: "h", Targets: a.targets})
@@ -178,11 +185,13 @@ func TestCleanURL(t *testing.T) {
 	for raw, want := range map[string]string{
 		"flow.example.org":                  "https://flow.example.org/ship-agent",
 		" flow.example.org ":                "https://flow.example.org/ship-agent",
+		"flow.example.org/":                 "https://flow.example.org/ship-agent",
 		"flow.example.org/x":                "https://flow.example.org/x",
+		"flow.example.org/agent/":           "https://flow.example.org/agent",
 		"flow.example.org:8443":             "https://flow.example.org:8443/ship-agent",
-		"https://flow.example.org":          "https://flow.example.org/ship-agent",
-		"https://flow.example.org/":         "https://flow.example.org/ship-agent",
-		"https://flow.example.org//":        "https://flow.example.org/ship-agent",
+		"https://deploy.example.org":        "https://deploy.example.org",
+		"https://deploy.example.org/":       "https://deploy.example.org",
+		"https://deploy.example.org//":      "https://deploy.example.org",
 		"https://deploy.example.org/agent/": "https://deploy.example.org/agent",
 		"https://h/ship-agent":              "https://h/ship-agent",
 	} {
@@ -191,18 +200,43 @@ func TestCleanURL(t *testing.T) {
 		}
 	}
 	for raw, reason := range map[string]string{
-		"http://x":       ReasonURLHTTPS,
-		"ftp://x":        ReasonURLHTTPS,
-		"https://user@x": ReasonURLPlain,
-		"https://x?y":    ReasonURLPlain,
-		"https://":       ReasonURLHost,
-		"":               ReasonURLHost,
+		"http://x":                      ReasonURLHTTPS,
+		"http:/h":                       ReasonURLHTTPS,
+		"ftp://x":                       ReasonURLHTTPS,
+		"https:/flow.example.org":       ReasonURLHost,
+		"https://user@x":                ReasonURLPlain,
+		"https://x?y":                   ReasonURLPlain,
+		"flow.example.org/x?u=http://a": ReasonURLPlain,
+		"https://":                      ReasonURLHost,
+		"":                              ReasonURLHost,
 	} {
 		_, err := cleanURL(raw)
 		var ie *InvalidError
 		if !errors.As(err, &ie) || ie.Reason != reason {
 			t.Errorf("cleanURL(%q) = %v, want %s", raw, err, reason)
 		}
+	}
+}
+
+// A server added by host alone is asked at DefaultPath; one added as a full URL at the path it was typed with.
+func TestAdd_askedPath(t *testing.T) {
+	s, _ := newTestService(t)
+	ctx := t.Context()
+	bare, full := newAgent(t), newAgent(t)
+	if _, err := s.Add(ctx, "bare", strings.TrimPrefix(bare.srv.URL, "https://"), testToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(ctx, "full", full.srv.URL, testToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Overview(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := bare.asked(), []string{DefaultPath + "/v1/inventory"}; !slices.Equal(got, want) {
+		t.Errorf("bare host asked at %q, want %q", got, want)
+	}
+	if got, want := full.asked(), []string{"/v1/inventory"}; !slices.Equal(got, want) {
+		t.Errorf("full URL asked at %q, want %q", got, want)
 	}
 }
 
