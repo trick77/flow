@@ -353,11 +353,8 @@
   }
 }
 
-/* The station list: the session's content, wider than a plain timeline. A
-   part's name over a panel of rows; a row opens to the station's thread. */
-.tl:has(> .st) {
-  max-width: 940px;
-}
+/* The station list: the session's content. A part's name over a panel of
+   rows; a row opens to the station's thread. */
 .st {
   display: flex;
   flex-direction: column;
