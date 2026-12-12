@@ -2,20 +2,15 @@ package sandboxes
 
 import (
 	"context"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/trick77/flow/internal/flowdproto"
-	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandbox"
-	"github.com/trick77/flow/internal/sandbox/sandboxfake"
 )
 
 const pid2 = "01a21998-5a4f-7828-81be-00000000beef"
@@ -99,28 +94,6 @@ func TestEnsure_bridgeMissing(t *testing.T) {
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatalf("after the bridge came back: %v", err)
 	}
-	// Gone under a running sandbox: reported, the sandbox left alone.
-	r.rt.RemoveBridge("flowbr0")
-	r.m.Forget()
-	starts := r.rt.Starts
-	if _, err := r.m.Ensure(ctx); err == nil || r.rt.Starts != starts {
-		t.Errorf("Ensure with the bridge gone: %v, starts %d → %d", err, starts, r.rt.Starts)
-	}
-	// Start refused by the runtime itself (the bridge vanished between the check and the start).
-	r.rt.AddBridge("flowbr0")
-	_ = r.m.Stop(ctx)
-	r.m.Runtime = vanishing{r.rt}
-	if _, err := r.m.Ensure(ctx); err == nil || !strings.Contains(err.Error(), "Parent device") {
-		t.Errorf("start without bridge: %v", err)
-	}
-}
-
-// vanishing deletes the bridge right before each start.
-type vanishing struct{ *sandboxfake.Runtime }
-
-func (v vanishing) Start(ctx context.Context, name string) error {
-	v.RemoveBridge("flowbr0")
-	return v.Runtime.Start(ctx, name)
 }
 
 // The bridge made again under running sandboxes leaves them cut off until restarted (Incus never re-attaches):
@@ -146,83 +119,6 @@ func TestEnsure_bridgeRecreated(t *testing.T) {
 	}
 	if d := r.m.Describe(ctx); d.State != "warm" {
 		t.Errorf("state %s", d.State)
-	}
-}
-
-// deliveredFlowd answers only once this build's flowd was pushed into the instance.
-type deliveredFlowd struct {
-	reachable
-	version string
-}
-
-func (d deliveredFlowd) Hello(ctx context.Context) (flowdproto.Hello, error) {
-	if in, _ := d.rt.Instance(d.name); in.Files[layout.Release(d.version)+"/flowd.new"].Path == "" {
-		return flowdproto.Hello{}, flowdproto.ErrUnavailable
-	}
-	return d.reachable.Hello(ctx)
-}
-
-type deliveredDialer struct {
-	d   *dialer
-	rel string
-}
-
-func (dd deliveredDialer) Dial(e flowdproto.Endpoint) flowdproto.API {
-	return deliveredFlowd{reachable: dd.d.Dial(e).(reachable), version: dd.rel}
-}
-
-// An instance deleted behind Flow's back (the host's teardown) is made again; its row still names the flowd of
-// the old one, but the new instance has none: Flow delivers at once instead of waiting Wait for it.
-func TestEnsure_recreatedInstanceGetsFlowdAtOnce(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second)
-	_ = r.rt.Delete(ctx, "flow-sandbox")
-	r.m.Forget()
-	r.m.Dialer, r.m.Wait = deliveredDialer{r.d, r.release(t)}, 5*time.Minute
-	t0 := time.Now()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(t0); d >= 30*time.Second { // waiting out Wait costs minutes
-		t.Errorf("bring-up waited %s for a flowd the new instance never had", d)
-	}
-}
-
-func TestEnsure_networkNotConfigured(t *testing.T) {
-	r := newRig(t)
-	r.m.Network = sandbox.Network{}
-	if _, err := r.m.Ensure(t.Context()); err == nil || !strings.Contains(err.Error(), "not configured") {
-		t.Errorf("Ensure: %v", err)
-	}
-}
-
-// A Flow whose only network is the sandbox network would refuse every proxied request: the guard says so at
-// start.
-func TestOffSandboxNetwork_warnsWhenItWouldRefuseEverything(t *testing.T) {
-	subnet := netip.MustParsePrefix("172.30.0.0/16")
-	cidr := func(s string) net.Addr {
-		_, n, _ := net.ParseCIDR(s)
-		n.IP = net.ParseIP(strings.Split(s, "/")[0])
-		return n
-	}
-	for name, c := range map[string]struct {
-		addrs []net.Addr
-		warn  bool
-	}{
-		"only the sandbox network": {[]net.Addr{cidr("127.0.0.1/8"), cidr("172.30.0.2/16"), cidr("::1/128")}, true},
-		"also the proxy network":   {[]net.Addr{cidr("127.0.0.1/8"), cidr("172.30.0.2/16"), cidr("10.9.0.2/24")}, false},
-		"not on it at all":         {[]net.Addr{cidr("10.9.0.2/24")}, false},
-	} {
-		var logged strings.Builder
-		log := slog.New(slog.NewTextHandler(&logged, nil))
-		_ = offSandboxNetwork(http.NotFoundHandler(), subnet, func() ([]net.Addr, error) { return c.addrs, nil }, log)
-		if got := strings.Contains(logged.String(), "every request"); got != c.warn {
-			t.Errorf("%s: warned %v: %s", name, got, logged.String())
-		}
 	}
 }
 

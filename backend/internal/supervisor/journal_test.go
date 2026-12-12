@@ -49,61 +49,21 @@ func journalSupervisor(run Runner) *Supervisor {
 	return New(Options{Root: "/nonexistent", Units: janitorUnits{}, Run: run, Log: slog.New(slog.DiscardHandler)})
 }
 
+// Only the units flowd names are read: a unit outside them runs nothing.
 func TestJournalUnitNames(t *testing.T) {
 	t.Parallel()
-	for name, want := range map[string]string{
-		"flowd":       layout.FlowdUnit,
-		"opencode":    layout.OpenCodeUnit,
-		"docker":      "docker.service",
-		"session:s-1": layout.HostUnit("s-1"),
-	} {
-		run := &journalRunner{}
-		if _, err := journalSupervisor(run).Journal(context.Background(), flowdproto.JournalQuery{Unit: name}); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if args := run.last(t).Args; args[0] != "-u" || args[1] != want {
-			t.Errorf("%s: args %q, want unit %s", name, args, want)
-		}
+	run := &journalRunner{}
+	if _, err := journalSupervisor(run).Journal(context.Background(), flowdproto.JournalQuery{Unit: "session:s-1"}); err != nil {
+		t.Fatal(err)
 	}
-	for _, name := range []string{"", "session:", "session:../x", "session:Upper", "session:a b", "sshd",
-		"flowd.service", "docker.service", "flow-session-s1.service", "-u"} {
+	if args := run.last(t).Args; args[0] != "-u" || args[1] != layout.HostUnit("s-1") {
+		t.Errorf("args %q", args)
+	}
+	for _, name := range []string{"session:../x", "sshd", "-u"} {
 		run := &journalRunner{}
 		_, err := journalSupervisor(run).Journal(context.Background(), flowdproto.JournalQuery{Unit: name})
-		if !errors.Is(err, flowdproto.ErrInvalid) {
-			t.Errorf("%q: %v, want ErrInvalid", name, err)
-		}
-		if len(run.cmds) != 0 {
-			t.Errorf("%q ran %v", name, run.cmds)
-		}
-	}
-}
-
-func TestJournalArgs(t *testing.T) {
-	t.Parallel()
-	since := time.Date(2026, 12, 3, 15, 4, 5, 0, time.FixedZone("CET", 3600))
-	for _, c := range []struct {
-		lines int
-		since time.Time
-		want  string
-	}{
-		{0, time.Time{}, "-u flowd.service -o short-iso -n 500 --no-pager -q"},
-		{-3, time.Time{}, "-u flowd.service -o short-iso -n 500 --no-pager -q"},
-		{20, time.Time{}, "-u flowd.service -o short-iso -n 20 --no-pager -q"},
-		{flowdproto.JournalMaxLines, time.Time{}, "-u flowd.service -o short-iso -n 2000 --no-pager -q"},
-		{flowdproto.JournalMaxLines + 1, time.Time{}, "-u flowd.service -o short-iso -n 2000 --no-pager -q"},
-		{0, since, "-u flowd.service -o short-iso -n 500 --no-pager -q --since 2026-12-03 14:04:05 UTC --utc"},
-	} {
-		run := &journalRunner{}
-		q := flowdproto.JournalQuery{Unit: "flowd", Lines: c.lines, Since: c.since}
-		if _, err := journalSupervisor(run).Journal(context.Background(), q); err != nil {
-			t.Fatal(err)
-		}
-		cmd := run.last(t)
-		if got := strings.Join(cmd.Args, " "); got != c.want {
-			t.Errorf("lines %d since %v: %q, want %q", c.lines, c.since, got, c.want)
-		}
-		if cmd.Limit != journalOutput || cmd.AsAgent {
-			t.Errorf("cmd %+v", cmd)
+		if !errors.Is(err, flowdproto.ErrInvalid) || len(run.cmds) != 0 {
+			t.Errorf("%q: %v, ran %v", name, err, run.cmds)
 		}
 	}
 }

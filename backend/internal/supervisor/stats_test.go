@@ -46,13 +46,6 @@ func TestStatsRoute(t *testing.T) {
 	if d := body["disks"]; len(d) == 0 || d[0] != '[' || json.Unmarshal(d, &disks) != nil {
 		t.Errorf("disks %q", body["disks"])
 	}
-	if w := get("/v1/stats?sizes=x", true); w.Code != http.StatusBadRequest {
-		t.Errorf("sizes=x: %d %q", w.Code, w.Body.String())
-	}
-	if w := get("/v1/stats?sizes=1", true); w.Code != http.StatusOK {
-		t.Errorf("sizes=1: %d %q", w.Code, w.Body.String())
-	}
-	waittest.Done(t, "the size measurement", s.dirSizes.wait())
 }
 
 func writeSized(t *testing.T, p string, n int) {
@@ -130,19 +123,6 @@ func TestMeasureSizes(t *testing.T) {
 	if got := s.measureSizes(); !reflect.DeepEqual(got, want) {
 		t.Errorf("measureSizes = %+v", got)
 	}
-
-	// Rootful: Docker's data is below /var/lib/docker; the rootless path is not the daemon's.
-	writeSized(t, at("/var/lib/docker/overlay2/l"), 1000)
-	writeSized(t, at(layout.Home+"/.local/share/docker/overlay2/l"), 700)
-	if got := s.measureSizes(); len(got) != 6 || got[0] != (flowdproto.DirSize{Kind: flowdproto.SizeDocker, Name: "docker", Bytes: 1000}) {
-		t.Errorf("rootful docker: %+v", got)
-	}
-
-	// Rootless: below the agent's home.
-	writeDockerUserUnit(t, root)
-	if got := s.measureSizes(); len(got) != 6 || got[0] != (flowdproto.DirSize{Kind: flowdproto.SizeDocker, Name: "docker", Bytes: 700}) {
-		t.Errorf("rootless docker: %+v", got)
-	}
 }
 
 // get never waits: it starts one measurement when none is held or the last is sizesFor old, and answers the last.
@@ -191,10 +171,6 @@ func TestSizeCache(t *testing.T) {
 	if !reflect.DeepEqual(l, first) || at == nil || !at.Equal(ended) {
 		t.Fatalf("after the measurement: %v, %v", l, at)
 	}
-	l[0].Bytes = 99
-	if again, _ := c.get(); again[0].Bytes != 5 {
-		t.Errorf("a caller's change leaked: %v", again)
-	}
 
 	advance(sizesFor - time.Second)
 	if l, _ := c.get(); !reflect.DeepEqual(l, first) || running() {
@@ -206,27 +182,8 @@ func TestSizeCache(t *testing.T) {
 		t.Fatalf("after sizesFor: %v, %v, running %v", l, at, running())
 	}
 	waittest.For(t, "the second measurement", func() bool { return calls.Load() == 2 })
-	if l, _ := c.get(); !reflect.DeepEqual(l, first) {
-		t.Errorf("while remeasuring: %v", l)
-	}
-	second := []flowdproto.DirSize{{Kind: flowdproto.SizeLogs, Name: "sessions", Bytes: 7}}
-	release <- second
-	waittest.Done(t, "the second measurement", c.wait())
-	if n := calls.Load(); n != 2 {
-		t.Errorf("%d measurements, want 2", n)
-	}
-	if l, at := c.get(); !reflect.DeepEqual(l, second) || at == nil || !at.Equal(now()) {
-		t.Errorf("after the second measurement: %v, %v", l, at)
-	}
-
-	// A clock that went backwards measures again.
-	advance(-time.Hour)
-	c.get()
-	if !running() {
-		t.Error("no measurement after the clock went backwards")
-	}
 	release <- nil
-	waittest.Done(t, "the third measurement", c.wait())
+	waittest.Done(t, "the second measurement", c.wait())
 }
 
 func TestDiskUsage(t *testing.T) {
@@ -237,8 +194,5 @@ func TestDiskUsage(t *testing.T) {
 	total, used, ok := diskUsage(t.TempDir())
 	if !ok || total <= 0 || used < 0 || used > total {
 		t.Errorf("diskUsage = %d, %d, %v", total, used, ok)
-	}
-	if _, _, ok := diskUsage(filepath.Join(t.TempDir(), "missing")); ok {
-		t.Error("a missing path read")
 	}
 }

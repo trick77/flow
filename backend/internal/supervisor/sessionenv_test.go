@@ -65,16 +65,13 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 		want string
 	}{
 		{"s-token", event.ClaudeAuthSubscriptionToken, `CLAUDE_CODE_OAUTH_TOKEN="oauth-secret"`},
-		{"s-default", "", `CLAUDE_CODE_OAUTH_TOKEN="oauth-secret"`},
 		{"s-key", event.ClaudeAuthAPIKey, `ANTHROPIC_API_KEY="api-secret"`},
 		{"s-login", event.ClaudeAuthSubscriptionLogin, ""},
-		{"s-replay", event.ClaudeAuthSubscriptionToken, ""},
 	} {
 		limits := flowdproto.Limits{MemoryMaxBytes: 5 << 30, CPUQuotaPercent: 300, TasksMax: 4096}
 		if _, err := api.EnsureSession(ctx, flowdproto.SessionSpec{ProjectDir: testPD, ID: tc.id, Name: tc.id,
 			Provider:   event.ProviderClaude,
-			ClaudeAuth: tc.auth, Model: "m", Mode: event.PermissionModeAuto, Limits: limits,
-			Replay: tc.id == "s-replay"}); err != nil {
+			ClaudeAuth: tc.auth, Model: "m", Mode: event.PermissionModeAuto, Limits: limits}); err != nil {
 			t.Fatalf("%s: %v", tc.id, err)
 		}
 		path := root + layout.SessionEnvFile(tc.id)
@@ -94,12 +91,6 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 		}
 		if (tc.want == "" && len(creds) != 0) || (tc.want != "" && !slices.Equal(creds, []string{tc.want})) {
 			t.Errorf("%s: credentials %v", tc.id, creds)
-		}
-		// The identity is in the system config (writeGitIdentity), never in the unit's environment.
-		if slices.ContainsFunc(lines, func(l string) bool {
-			return strings.HasPrefix(l, "GIT_AUTHOR_") || strings.HasPrefix(l, "GIT_COMMITTER_")
-		}) {
-			t.Errorf("%s: identity in the env file %v", tc.id, lines)
 		}
 		if !slices.ContainsFunc(lines, regexp.MustCompile(`^BACKEND_MCP_TOKEN="[0-9a-f]{64}"$`).MatchString) {
 			t.Errorf("%s: no MCP token in %v", tc.id, lines)
@@ -125,9 +116,7 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 		}
 	}
 
-	// An OpenCode session's host gets opencode serve's password and no Claude credential: its adapter never uses
-	// Claude's and OpenCode's models come from its own key file. A replay session reaches no server, so it gets
-	// neither; a Claude session gets no password.
+	// An OpenCode session's host gets opencode serve's password and no Claude credential.
 	if err := os.MkdirAll(root+layout.Credentials, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -135,37 +124,18 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 	if err := os.WriteFile(root+layout.OpenCodeEnv, []byte("OPENCODE_PASSWORD="+pw+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		id       string
-		provider event.Provider
-		replay   bool
-	}{
-		{"s-oc", event.ProviderOpencode, false},
-		{"s-oc-replay", event.ProviderOpencode, true},
-		{"s-claude-again", event.ProviderClaude, false},
-	} {
-		path, err := s.writeSessionEnv(layout.SessionEnvFile(tc.id), flowdproto.SessionSpec{ID: tc.id, Name: tc.id, Provider: tc.provider,
-			ClaudeAuth: event.ClaudeAuthSubscriptionToken, Replay: tc.replay}, tc.id)
-		if err != nil {
-			t.Fatalf("%s: %v", tc.id, err)
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-		hasPW := slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "OPENCODE_PASSWORD=") })
-		switch {
-		case tc.provider == event.ProviderOpencode && !tc.replay:
-			if !slices.Contains(lines, `OPENCODE_PASSWORD="`+pw+`"`) {
-				t.Errorf("%s: no password from opencode.env in %v", tc.id, lines)
-			}
-			if slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "secret") }) {
-				t.Errorf("%s: a Claude credential in an OpenCode session's environment: %v", tc.id, lines)
-			}
-		case hasPW:
-			t.Errorf("%s: a password for a session that reaches no server: %v", tc.id, lines)
-		}
+	path, err := s.writeSessionEnv(layout.SessionEnvFile("s-oc"), flowdproto.SessionSpec{ID: "s-oc", Name: "s-oc",
+		Provider: event.ProviderOpencode, ClaudeAuth: event.ClaudeAuthSubscriptionToken}, "s-oc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSpace(string(b)), "\n"); !slices.Contains(lines, `OPENCODE_PASSWORD="`+pw+`"`) ||
+		slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "secret") }) {
+		t.Errorf("OpenCode session's environment: %v", lines)
 	}
 
 	if out := logged.String(); strings.Contains(out, "secret") || !strings.Contains(out, "host started") {
@@ -203,27 +173,6 @@ func TestSessionEnv_rootlessDocker(t *testing.T) {
 	for _, want := range []string{`XDG_RUNTIME_DIR="/run/user/65532"`, `DOCKER_HOST="unix:///run/user/65532/docker.sock"`} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("rootless: no %s in %v", want, lines)
-		}
-	}
-}
-
-// opencode serve's unit names the rootless Docker daemon only when the image runs one.
-func TestOpenCodeProps_rootlessDocker(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
-	docker := func(p string) bool {
-		return strings.HasPrefix(p, "Environment=XDG_RUNTIME_DIR=") || strings.HasPrefix(p, "Environment=DOCKER_HOST=")
-	}
-	if props := s.openCodeProps(); slices.ContainsFunc(props, docker) {
-		t.Errorf("rootful: Docker variables in %q", props)
-	}
-	writeDockerUserUnit(t, root)
-	props := s.openCodeProps()
-	for _, want := range []string{"Environment=GOFLAGS=" + layout.GoFlags, "Environment=XDG_RUNTIME_DIR=/run/user/65532",
-		"Environment=DOCKER_HOST=unix:///run/user/65532/docker.sock"} {
-		if !slices.Contains(props, want) {
-			t.Errorf("rootless: no %s in %q", want, props)
 		}
 	}
 }

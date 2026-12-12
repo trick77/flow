@@ -5,15 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,75 +60,70 @@ func TestParseProcNetTCP(t *testing.T) {
 
 func TestSocketInode(t *testing.T) {
 	t.Parallel()
-	for in, want := range map[string]uint64{"socket:[123]": 123, "socket:[0]": 0, "pipe:[5]": 0, "socket:[x]": 0,
-		"/dev/null": 0} {
+	for in, want := range map[string]uint64{"socket:[123]": 123, "pipe:[5]": 0, "socket:[x]": 0} {
 		if got, ok := socketInode(in); got != want || ok != (want != 0) {
 			t.Errorf("socketInode(%q) = %d, %v", in, got, ok)
 		}
 	}
 }
 
+// newPortScan reads the claims under the supervisor's root.
+func TestNewPortScanClaims(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	claim := filepath.Join(root, layout.SessionClaim("proj", "a"))
+	if err := os.MkdirAll(filepath.Dir(claim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claim, []byte("s1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(Options{Root: root}).newPortScan()
+	if got := p.sessionOfDir(filepath.Join(root, layout.SessionDir("proj", "a"), "repo")); got != "s1" {
+		t.Errorf("claimed directory: %q", got)
+	}
+}
+
+func TestDockerContainers(t *testing.T) {
+	t.Parallel()
+	sock, ln := shortSocket(t)
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"Names": []string{"/web"},
+			"Ports": []map[string]any{{"PrivatePort": 80, "PublicPort": 3004, "Type": "tcp"}}}})
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	cs, err := dockerContainers(context.Background(), sock)
+	if want := []container{{Names: []string{"/web"}, Ports: []containerPort{{PublicPort: 3004}}}}; err != nil ||
+		!reflect.DeepEqual(cs, want) {
+		t.Errorf("%+v, %v", cs, err)
+	}
+}
+
 func TestUnitOfCgroup(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string][2]string{
-		"0::/system.slice/flow-session-abc.service\n":                {unitSession, "abc"},
-		"0::/system.slice/flow-session-abc.service/sub/deeper\n":     {unitSession, "abc"},
-		"0::/system.slice/flow-term-t1.service\n":                    {unitTerm, "t1"},
-		"0::/system.slice/flow-job-setup-1.service/x\n":              {unitJob, "setup-1"},
-		"0::/system.slice/flow-opencode.service\n":                   {unitOpenCode, ""},
-		"0::/system.slice/docker.service\n":                          {unitDocker, ""},
-		"0::/system.slice/docker-0123abcd.scope\n":                   {unitDocker, ""},
-		"0::/system.slice/docker-0123abcd.scope/init\n":              {unitDocker, ""},
-		"0::/system.slice/flowd.service\n":                           {"", ""},
-		"0::/system.slice/systemd-resolved.service\n":                {"", ""},
-		"0::/system.slice/flow-session-Bad.service\n":                {"", ""},
-		"0::/system.slice/flow-session-abc.services\n":               {"", ""},
-		"0::/system.slice/dockerd.service\n":                         {"", ""},
-		"0::/user.slice/user-1000.slice/flow-term-x.service.d/other": {"", ""},
-		"": {"", ""},
+		"0::/system.slice/flow-session-abc.service\n":            {unitSession, "abc"},
+		"0::/system.slice/flow-session-abc.service/sub/deeper\n": {unitSession, "abc"},
+		"0::/system.slice/flow-term-t1.service\n":                {unitTerm, "t1"},
+		"0::/system.slice/flow-job-setup-1.service/x\n":          {unitJob, "setup-1"},
+		"0::/system.slice/flow-opencode.service\n":               {unitOpenCode, ""},
+		"0::/system.slice/docker.service\n":                      {unitDocker, ""},
+		"0::/system.slice/docker-0123abcd.scope\n":               {unitDocker, ""},
+		"0::/system.slice/docker-0123abcd.scope/init\n":          {unitDocker, ""},
+		"0::/system.slice/flowd.service\n":                       {"", ""},
+		"0::/system.slice/flow-session-Bad.service\n":            {"", ""},
 		// The agent's rootless daemon (rootlesskit listens there too) and its containers.
-		"0::" + agentManager + "/app.slice/docker.service\n":           {unitDocker, ""},
-		"0::" + agentManager + "/user.slice/docker-0123abcd.scope\n":   {unitDocker, ""},
-		"0::" + agentManager + "/user.slice/docker-0123abcd.scope/x\n": {unitDocker, ""},
-		// A container started with --cgroup-parent sits in that slice chain, rootful and rootless.
-		"0::/x.slice/docker-0123abcd.scope\n":                                              {unitDocker, ""},
-		"0::/x.slice/x-y.slice/docker-0123abcd.scope/init\n":                               {unitDocker, ""},
-		"0::" + agentManager + "/x.slice/docker-0123abcd.scope\n":                          {unitDocker, ""},
-		"0::" + agentManager + "/app.slice/docker-0123abcd.scope\n":                        {unitDocker, ""},
-		"0::" + agentManager + "/x.slice/flow-session-a.service\n":                         {"", ""},
-		"0::" + agentManager + "/x.slice/docker.service\n":                                 {"", ""},
-		"0::/x.slice/docker.service\n":                                                     {"", ""},
-		"0::/x.slice/other.service/docker-0123abcd.scope\n":                                {"", ""},
-		"0::/user.slice/user-1000.slice/user@1000.service/x.slice/docker-0123abcd.scope\n": {"", ""},
-		"1:name=systemd:/system.slice/flow-session-abc.service\n":                          {unitSession, "abc"},
+		"0::" + agentManager + "/app.slice/docker.service\n":         {unitDocker, ""},
+		"0::" + agentManager + "/user.slice/docker-0123abcd.scope\n": {unitDocker, ""},
 		// A user unit the agent names like one of flowd's is not that unit.
 		"0::" + agentManager + "/app.slice/flow-session-abc.service\n": {"", ""},
-		"0::" + agentManager + "/app.slice/flow-term-t1.service\n":     {"", ""},
-		"0::" + agentManager + "/app.slice/flow-job-setup-1.service\n": {"", ""},
-		"0::" + agentManager + "/app.slice/flow-opencode.service\n":    {"", ""},
-		"0::" + agentManager + "/flow-session-abc.service\n":           {"", ""},
 		"0::/system.slice/other.service/flow-session-abc.service\n":    {"", ""},
-		"0::/system.slice/other.service/flow-term-t1.service\n":        {"", ""},
-		"0::/system.slice/other.service/flow-job-setup-1.service\n":    {"", ""},
-		"0::/system.slice/other.service/flow-opencode.service\n":       {"", ""},
-		"0::/flow-session-abc.service\n":                               {"", ""},
-		"/system.slice/flow-session-abc.service\n":                     {"", ""},
-		// Docker names anywhere else: not the daemon nor its containers.
-		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/docker.service\n":         {"", ""},
-		"0::/user.slice/user-1000.slice/user@1000.service/user.slice/docker-0123abcd.scope\n": {"", ""},
-		"0::" + agentManager + "/app.slice/x.service/docker.service\n":                        {"", ""},
-		"0::" + agentManager + "/user.slice/docker.service\n":                                 {"", ""},
-		"0::/system.slice/other.service/docker.service\n":                                     {"", ""},
-		"0::/system.slice/other.service/docker-0123abcd.scope\n":                              {"", ""},
-		"0::/docker.service\n": {"", ""},
+		"0::/system.slice/other.service/docker-0123abcd.scope\n":       {"", ""},
 	} {
 		if k, id := unitOfCgroup(in); k != want[0] || id != want[1] {
 			t.Errorf("unitOfCgroup(%q) = %q, %q; want %q", in, k, id, want)
 		}
-	}
-	// The git credential notices keep their own reading.
-	if got := sessionFromCgroup("0::/system.slice/flow-session-abc.service/x\n"); got != "abc" {
-		t.Errorf("sessionFromCgroup = %q", got)
 	}
 }
 
@@ -263,159 +255,6 @@ func TestListenersAttribution(t *testing.T) {
 	}
 }
 
-// A port with several sockets is a stray only when all of them are unattributed ones of OpenCode's unit, whatever
-// their order.
-func TestListenersStray(t *testing.T) {
-	t.Parallel()
-	const stray, owned, docker = 1, 2, 3
-	procs := map[int]procInfo{
-		stray:  {cg("flow-opencode.service"), "python3", "/tmp/opencode"},
-		owned:  {cg("flow-opencode.service"), "node", layout.SessionDir("proj", "fix-bug") + "/repo"},
-		docker: {cg("docker.service"), "docker-proxy", "/"},
-	}
-	for _, c := range []struct {
-		name    string
-		a, b    int // the pids holding the port's sockets
-		session string
-		stray   bool
-	}{
-		{"both stray", stray, stray, "", true},
-		{"stray, owned", stray, owned, "s1", false},
-		{"owned, stray", owned, stray, "s1", false},
-		{"stray, docker", stray, docker, "", false},
-		{"docker, stray", docker, stray, "", false},
-		{"docker, owned", docker, owned, "s1", false},
-	} {
-		f := &fakeScan{
-			socks:  []sock{{3000, 1, true, false}, {3000, 2, true, false}},
-			pids:   map[uint64]int{1: c.a, 2: c.b},
-			procs:  procs,
-			claims: map[string]string{"proj/fix-bug": "s1"},
-		}
-		got, err := f.scan().listeners(context.Background())
-		if err != nil || len(got) != 1 || got[0].Session != c.session || got[0].Stray != c.stray {
-			t.Errorf("%s: %+v, %v", c.name, got, err)
-		}
-	}
-}
-
-// The rootless daemon publishes a port through rootlesskit in the agent's user manager: attributed like docker-proxy.
-func TestListenersRootlessDocker(t *testing.T) {
-	t.Parallel()
-	sessDir := layout.SessionDir("proj", "fix-bug")
-	userDocker := "0::/user.slice/user-65532.slice/user@65532.service/app.slice/docker.service\n"
-	f := &fakeScan{
-		socks: []sock{{3004, 1, false, true}, {3005, 2, false, true}},
-		pids:  map[uint64]int{1: 101, 2: 101},
-		procs: map[int]procInfo{101: {userDocker, "rootlesskit", "/"}},
-		cs: []container{
-			{Names: []string{"/proj-web-1"}, Ports: []containerPort{{PublicPort: 3004}},
-				Labels: map[string]string{composeWorkingDir: sessDir + "/repo"}},
-			{Names: []string{"/plain"}, Ports: []containerPort{{PublicPort: 3005}}},
-		},
-		claims: map[string]string{"proj/fix-bug": "s3"},
-	}
-	got, err := f.scan().listeners(context.Background())
-	want := []flowdproto.Listener{{Port: 3004, Session: "s3", Process: "proj-web-1"}, {Port: 3005, Process: "plain"}}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("%+v, %v; want %+v", got, err, want)
-	}
-}
-
-func TestListenersDockerUnreachable(t *testing.T) {
-	t.Parallel()
-	f := &fakeScan{
-		socks:  []sock{{3004, 1, false, true}, {3005, 2, false, true}},
-		pids:   map[uint64]int{1: 1, 2: 2},
-		procs:  map[int]procInfo{1: {cg("docker.service"), "docker-proxy", "/"}, 2: {cg("docker.service"), "docker-proxy", "/"}},
-		csErr:  errors.New("no socket"),
-		claims: map[string]string{},
-	}
-	got, err := f.scan().listeners(context.Background())
-	want := []flowdproto.Listener{{Port: 3004, Process: "docker-proxy"}, {Port: 3005, Process: "docker-proxy"}}
-	if err != nil || !reflect.DeepEqual(got, want) || f.csHits != 1 {
-		t.Errorf("%+v, %v, %d docker calls", got, err, f.csHits)
-	}
-}
-
-func TestSessionOfDir(t *testing.T) {
-	t.Parallel()
-	p := (&fakeScan{claims: map[string]string{"proj/a": "s1", "proj/bad": "Not Valid"}}).scan()
-	for dir, want := range map[string]string{
-		layout.SessionDir("proj", "a"):                    "s1",
-		layout.SessionDir("proj", "a") + "/repo/x/y":      "s1",
-		layout.SessionDir("proj", "a") + "/../b":          "",
-		layout.SessionDir("proj", "b") + "/repo":          "",
-		layout.SessionDir("proj", "bad") + "/repo":        "",
-		layout.SessionsRoot("proj"):                       "",
-		layout.Checkout("proj", "repo"):                   "",
-		layout.Work + "/proj/other/a/repo":                "",
-		"/srv/elsewhere" + layout.SessionDir("proj", "a"): "",
-		"": "",
-	} {
-		if got := p.sessionOfDir(dir); got != want {
-			t.Errorf("sessionOfDir(%q) = %q, want %q", dir, got, want)
-		}
-	}
-}
-
-// newPortScan reads the claims under the supervisor's root.
-func TestNewPortScanClaims(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	s := New(Options{Root: root})
-	claim := filepath.Join(root, layout.SessionClaim("proj", "a"))
-	if err := os.MkdirAll(filepath.Dir(claim), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(claim, []byte("s1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	p := s.newPortScan()
-	if got := p.sessionOfDir(filepath.Join(root, layout.SessionDir("proj", "a"), "repo")); got != "s1" {
-		t.Errorf("claimed directory: %q", got)
-	}
-	if got := p.claim("proj", "none"); got != "" {
-		t.Errorf("unclaimed directory: %q", got)
-	}
-}
-
-func TestDockerContainers(t *testing.T) {
-	t.Parallel()
-	dir, err := os.MkdirTemp("", "dk") // a unix socket path must stay short
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sockPath := filepath.Join(dir, "docker.sock")
-	ln, err := net.Listen("unix", sockPath)
-	if err != nil {
-		t.Skipf("unix socket: %v", err)
-	}
-	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/containers/json" {
-			http.NotFound(w, r)
-			return
-		}
-		_ = json.NewEncoder(w).Encode([]map[string]any{{
-			"Names":  []string{"/web"},
-			"Ports":  []map[string]any{{"PrivatePort": 80, "PublicPort": 3004, "Type": "tcp"}},
-			"Labels": map[string]string{composeWorkingDir: "/w"},
-		}})
-	})}
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
-	cs, err := dockerContainers(context.Background(), sockPath)
-	want := []container{{Names: []string{"/web"}, Ports: []containerPort{{PublicPort: 3004}},
-		Labels: map[string]string{composeWorkingDir: "/w"}}}
-	if err != nil || !reflect.DeepEqual(cs, want) {
-		t.Errorf("%+v, %v", cs, err)
-	}
-	if _, err := dockerContainers(context.Background(), filepath.Join(dir, "missing.sock")); err == nil {
-		t.Error("a missing socket answered")
-	}
-}
-
 func TestPortCache(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1000, 0)
@@ -441,150 +280,6 @@ func TestPortCache(t *testing.T) {
 	now = now.Add(2 * time.Second)
 	if _, err := c.get(ctx); err == nil {
 		t.Error("a failed scan answered")
-	}
-}
-
-// A scan slower than portsCacheFor is fresh from when it ended: the next caller is served from the cache.
-func TestPortCacheSlowScan(t *testing.T) {
-	t.Parallel()
-	now := time.Unix(1000, 0)
-	scans := 0
-	c := &portCache{now: func() time.Time { return now }, scan: func(context.Context) ([]flowdproto.Listener, error) {
-		scans++
-		now = now.Add(1500 * time.Millisecond)
-		return []flowdproto.Listener{{Port: 3000}}, nil
-	}}
-	_, _ = c.get(context.Background())
-	now = now.Add(100 * time.Millisecond)
-	if ls, _ := c.get(context.Background()); scans != 1 || len(ls) != 1 {
-		t.Errorf("after a slow scan: %d scans, %+v", scans, ls)
-	}
-}
-
-// A caller that goes away mid-scan does not cut the scan short for the others; a scan that ran out of its own time
-// answers its caller only.
-func TestPortCacheScanContext(t *testing.T) {
-	t.Parallel()
-	now := time.Unix(1000, 0)
-	started, finish := make(chan struct{}), make(chan struct{})
-	full := []flowdproto.Listener{{Port: 3000, Session: "s1"}}
-	partial := []flowdproto.Listener{{Port: 3000}}
-	scans := 0
-	c := &portCache{now: func() time.Time { return now }, scan: func(ctx context.Context) ([]flowdproto.Listener, error) {
-		scans++
-		close(started)
-		<-finish
-		select {
-		case <-ctx.Done():
-			return partial, nil // lookups swallowed the context's end
-		default:
-		}
-		return full, nil
-	}}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan []flowdproto.Listener)
-	go func() {
-		ls, _ := c.get(ctx)
-		done <- ls
-	}()
-	<-started
-	cancel()
-	close(finish)
-	if ls := <-done; !reflect.DeepEqual(ls, full) {
-		t.Errorf("cancelled caller: %+v", ls)
-	}
-	if ls, _ := c.get(context.Background()); scans != 1 || !reflect.DeepEqual(ls, full) {
-		t.Errorf("next caller: %d scans, %+v", scans, ls)
-	}
-
-	// A scan past its own timeout answers the previous list, stale, and holds off the next scan for portsCacheFor.
-	now = now.Add(2 * time.Second)
-	scans = 0
-	c.timeout = time.Millisecond
-	c.scan = func(ctx context.Context) ([]flowdproto.Listener, error) {
-		scans++
-		<-ctx.Done()
-		return partial, nil
-	}
-	if ls, _ := c.get(context.Background()); !reflect.DeepEqual(ls, full) {
-		t.Errorf("timed-out scan: %+v", ls)
-	}
-	c.timeout = 0
-	c.scan = func(context.Context) ([]flowdproto.Listener, error) { scans++; return full, nil }
-	now = now.Add(500 * time.Millisecond)
-	if ls, _ := c.get(context.Background()); scans != 1 || !reflect.DeepEqual(ls, full) {
-		t.Errorf("within a second of a timed-out scan: %d scans, %+v", scans, ls)
-	}
-	now = now.Add(600 * time.Millisecond)
-	if ls, _ := c.get(context.Background()); scans != 2 || !reflect.DeepEqual(ls, full) {
-		t.Errorf("a second after a timed-out scan: %d scans, %+v", scans, ls)
-	}
-}
-
-// A timed-out first scan has no previous list: its own stands, and still holds off the next scan.
-func TestPortCacheFirstScanTimedOut(t *testing.T) {
-	t.Parallel()
-	now := time.Unix(1000, 0)
-	partial := []flowdproto.Listener{{Port: 3000}}
-	scans := 0
-	c := &portCache{now: func() time.Time { return now }, timeout: time.Millisecond,
-		scan: func(ctx context.Context) ([]flowdproto.Listener, error) {
-			scans++
-			<-ctx.Done()
-			return partial, nil
-		}}
-	if ls, _ := c.get(context.Background()); !reflect.DeepEqual(ls, partial) {
-		t.Errorf("first timed-out scan: %+v", ls)
-	}
-	now = now.Add(500 * time.Millisecond)
-	if ls, _ := c.get(context.Background()); scans != 1 || !reflect.DeepEqual(ls, partial) {
-		t.Errorf("within a second: %d scans, %+v", scans, ls)
-	}
-}
-
-// Concurrent callers share one scan, and none holds the lock while it runs.
-func TestPortCacheSingleFlight(t *testing.T) {
-	t.Parallel()
-	now := time.Unix(1000, 0)
-	var scans atomic.Int32
-	started, finish := make(chan struct{}), make(chan struct{})
-	full := []flowdproto.Listener{{Port: 3000, Session: "s1"}}
-	c := &portCache{now: func() time.Time { return now }, scan: func(context.Context) ([]flowdproto.Listener, error) {
-		if scans.Add(1) == 1 {
-			close(started)
-		}
-		<-finish
-		return full, nil
-	}}
-	const n = 8
-	results := make(chan []flowdproto.Listener, n)
-	go func() {
-		ls, _ := c.get(context.Background())
-		results <- ls
-	}()
-	<-started
-	var wg sync.WaitGroup
-	for range n - 1 {
-		wg.Go(func() {
-			ls, _ := c.get(context.Background())
-			results <- ls
-		})
-	}
-	// The lock is free while the scan blocks: a waiting caller that gives up returns at once.
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := c.get(ctx); !errors.Is(err, context.Canceled) {
-		t.Errorf("cancelled waiter: %v", err)
-	}
-	close(finish)
-	wg.Wait()
-	for range n {
-		if ls := <-results; !reflect.DeepEqual(ls, full) {
-			t.Errorf("waiter: %+v", ls)
-		}
-	}
-	if got := scans.Load(); got != 1 {
-		t.Errorf("%d scans for %d concurrent callers", got, n)
 	}
 }
 

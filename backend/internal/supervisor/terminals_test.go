@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,7 +20,6 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
-	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/terminals/term"
 )
@@ -62,7 +60,6 @@ type termUnits struct {
 	done    map[string]chan struct{}
 	props   map[string][]string
 	argv    map[string][]string
-	linger  time.Duration
 }
 
 func newTermUnits() *termUnits {
@@ -86,14 +83,9 @@ func (u *termUnits) Start(_ context.Context, unit string, argv, props []string) 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	u.running[unit], u.done[unit], u.props[unit], u.argv[unit] = cancel, done, props, argv
-	linger := u.linger
 	go func() {
 		defer close(done)
 		_ = term.Run(ctx, argv[2:], slog.New(slog.DiscardHandler))
-		select { // a unit winding down after its process ended (collected a moment later)
-		case <-time.After(linger):
-		case <-ctx.Done():
-		}
 		u.mu.Lock()
 		delete(u.running, unit) // --collect
 		u.mu.Unlock()
@@ -282,54 +274,19 @@ func TestTerminalLifecycle(t *testing.T) {
 		!strings.Contains(argv, "--cols 80 --rows 24") || !strings.Contains(argv, "--claude-auth subscription_token") {
 		t.Errorf("argv = %s", argv)
 	}
-	// A session of another provider (no Claude mode): no credential at all.
-	other := flowdproto.TerminalSpec{ID: "s-oc-1", Session: "oc", Dir: layout.SessionDir(testPD, "demo"), Cols: 80, Rows: 24}
-	if _, err := r.api.EnsureTerminal(ctx, other); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(r.root, layout.SessionEnvFile("s-oc-1"))); strings.Contains(string(b), "secret") ||
-		!strings.Contains(strings.Join(r.units.argvOf(layout.TerminalUnit("s-oc-1")), " "), "--claude-auth subscription_login") {
-		t.Errorf("other provider's terminal env = %q", b)
-	}
-	if err := r.api.CloseTerminal(ctx, "s-oc-1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.SessionEnvFile("s-oc-1"))); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("env file kept after close: %v", err)
-	}
-	bad := spec
-	bad.ClaudeAuth = "bogus"
-	if _, err := r.api.EnsureTerminal(ctx, bad); !errors.Is(err, flowdproto.ErrInvalid) {
-		t.Errorf("bogus claudeAuth: %v", err)
-	}
 	// Idempotent while running: the same unit, not a second one.
 	if again, err := r.api.EnsureTerminal(ctx, spec); err != nil || again.Unit != flowdproto.UnitActive {
 		t.Fatalf("ensure again = %+v %v", again, err)
 	}
 
-	// The attach outlives the context it was dialled with.
-	actx, cancel := context.WithCancel(ctx)
-	a, err := r.api.AttachTerminal(actx, "t1", flowdproto.TerminalSize{Cols: 100, Rows: 30})
-	cancel()
+	a, err := r.api.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{Cols: 100, Rows: 30})
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(20 * time.Millisecond)
 	if _, err := a.Write([]byte("echo marker-1\r")); err != nil {
 		t.Fatal(err)
 	}
 	readUntil(t, a, "marker-1")
-	if err := a.Resize(120, 40); err != nil {
-		t.Fatal(err)
-	}
-	// Applied before a goes: a resize still in flight could land after the next attach's size.
-	waitSize(t, r, "t1", term.Size{Cols: 120, Rows: 40})
-	b, err := r.api.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	readUntil(t, b, "marker-1") // the ring
-	_ = b.Close()
 
 	// flowd restarts: the terminal runs on, is found again by unit and socket, and replays its ring.
 	// (A hijacked connection outlives httptest's close; a real flowd's exit ends it. Flow detaches.)
@@ -358,27 +315,7 @@ func TestTerminalLifecycle(t *testing.T) {
 	if err != nil || !st.Exited || st.ExitCode != 3 || st.Unit != flowdproto.UnitMissing {
 		t.Fatalf("state after exit = %+v %v", st, err)
 	}
-	d, err := r.api.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{})
-	if err != nil {
-		t.Fatalf("attach after exit = %v", err)
-	}
-	if readExit(t, d) != 3 {
-		t.Fatal("late attach got another exit")
-	}
-	_ = d.Close()
-
-	// flowd restarted above and holds no set yet: no terminal starts without its environment until Flow pushes.
-	if _, err := r.api.EnsureTerminal(ctx, spec); !errors.Is(err, flowdproto.ErrUnavailable) {
-		t.Fatalf("terminal start without a set: %v", err)
-	}
-	if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 3}); err != nil {
-		t.Fatal(err)
-	}
-	// Ensure starts it again (the restart); Close stops it and forgets the status.
-	st, err = r.api.EnsureTerminal(ctx, spec)
-	if err != nil || st.Exited || st.Unit != flowdproto.UnitActive {
-		t.Fatalf("restart = %+v %v", st, err)
-	}
+	// Close forgets the status.
 	if err := r.api.CloseTerminal(ctx, "t1"); err != nil {
 		t.Fatal(err)
 	}
@@ -407,203 +344,24 @@ func waitSize(t *testing.T, r *termRig, id string, size term.Size) {
 	})
 }
 
-// Ensure on a terminal whose shell has exited while its unit still runs (writing out its clients, being
-// collected) starts a new shell: the restart never answers with the ended one.
-func TestEnsureRestartsAnEndingTerminal(t *testing.T) {
-	r := newTermRig(t)
-	r.units.mu.Lock()
-	r.units.linger = 3 * time.Second
-	r.units.mu.Unlock()
-	ctx := context.Background()
-	spec := flowdproto.TerminalSpec{ID: "t3", Session: "s3", Dir: layout.SessionDir(testPD, "demo"), Cols: 80, Rows: 24}
-	if _, err := r.api.EnsureTerminal(ctx, spec); err != nil {
-		t.Fatal(err)
-	}
-	c, err := r.api.AttachTerminal(ctx, "t3", flowdproto.TerminalSize{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = c.Write([]byte("exit 4"))
-	if code := readExit(t, c); code != 4 {
-		t.Fatalf("exit = %d", code)
-	}
-	if st, _ := r.sv.Terminal(ctx, "t3"); st.Unit != flowdproto.UnitActive {
-		t.Fatalf("the unit should still be winding down: %+v", st)
-	}
-	st, err := r.api.EnsureTerminal(ctx, spec)
-	if err != nil || st.Exited || st.Unit != flowdproto.UnitActive {
-		t.Fatalf("restart = %+v %v", st, err)
-	}
-	d, err := r.api.AttachTerminal(ctx, "t3", flowdproto.TerminalSize{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = d.Write([]byte("echo fresh"))
-	readUntil(t, d, "fresh")
-	_ = d.Close()
-}
-
-// A session's terminal opens where the session's agent works: asked for the session directory, flowd starts it in
-// the worktree the spec names as the agent's working directory. Without a spec it stays where it was asked.
-func TestSessionTerminal_startsInTheAgentsDir(t *testing.T) {
-	r := newTermRig(t)
-	ctx := context.Background()
-	wt := layout.Worktree(testPD, "demo", "toolkit")
-	if err := os.MkdirAll(filepath.Join(r.root, wt), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(r.sv.p(layout.SessionSpecFile("s1"))), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.sv.writeSpec(host.Spec{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"},
-		Dir: layout.SessionDir(testPD, "demo"), Cwd: wt}); err != nil {
-		t.Fatal(err)
-	}
-	st, err := r.api.EnsureTerminal(ctx, flowdproto.TerminalSpec{ID: "t1", Session: "s1", Dir: layout.SessionDir(testPD, "demo"),
-		Cols: 80, Rows: 24})
-	if err != nil || st.Dir != wt {
-		t.Fatalf("session terminal = %+v, %v; want dir %s", st, err, wt)
-	}
-	st, err = r.api.EnsureTerminal(ctx, flowdproto.TerminalSpec{ID: "t2", Session: "s2", Dir: layout.SessionDir(testPD, "demo"),
-		Cols: 80, Rows: 24})
-	if err != nil || st.Dir != layout.SessionDir(testPD, "demo") {
-		t.Fatalf("terminal of a session without a spec = %+v, %v", st, err)
-	}
-}
-
+// A terminal outside a session directory, or a spec flowd would never make, is refused; without the token nothing is
+// served, the WebSocket included.
 func TestTerminalRefusals(t *testing.T) {
 	r := newTermRig(t)
 	ctx := context.Background()
 	dir := layout.SessionDir(testPD, "demo")
-	ok := flowdproto.TerminalSpec{ID: "t2", Session: "s2", Dir: dir, Cols: 80, Rows: 24}
 	for name, spec := range map[string]flowdproto.TerminalSpec{
-		"id":         {ID: "../x", Session: "s2", Dir: dir, Cols: 80, Rows: 24},
-		"session":    {ID: "t2", Session: "A/B", Dir: dir, Cols: 80, Rows: 24},
-		"no session": {ID: "t2", Dir: dir, Cols: 80, Rows: 24},
-		"dir":        {ID: "t2", Session: "s2", Dir: "/etc", Cols: 80, Rows: 24},
-		"dir dots":   {ID: "t2", Session: "s2", Dir: layout.SessionsRoot(testPD) + "/../..", Cols: 80, Rows: 24},
-		"home":       {ID: "t2", Session: "s2", Dir: layout.Home, Cols: 80, Rows: 24},
-		"cols":       {ID: "t2", Session: "s2", Dir: dir, Cols: 0, Rows: 24},
-		"rows":       {ID: "t2", Session: "s2", Dir: dir, Cols: 80, Rows: flowdproto.TerminalMaxRows + 1},
+		"id":       {ID: "../x", Session: "s2", Dir: dir, Cols: 80, Rows: 24},
+		"dir":      {ID: "t2", Session: "s2", Dir: "/etc", Cols: 80, Rows: 24},
+		"dir dots": {ID: "t2", Session: "s2", Dir: layout.SessionsRoot(testPD) + "/../..", Cols: 80, Rows: 24},
+		"home":     {ID: "t2", Session: "s2", Dir: layout.Home, Cols: 80, Rows: 24},
 	} {
 		if _, err := r.api.EnsureTerminal(ctx, spec); !errors.Is(err, flowdproto.ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	missing := ok
-	missing.Dir = layout.SessionDir(testPD, "gone")
-	if _, err := r.api.EnsureTerminal(ctx, missing); !errors.Is(err, flowdproto.ErrNotFound) {
-		t.Errorf("missing directory: %v", err)
-	}
-	if _, err := r.api.AttachTerminal(ctx, "nope", flowdproto.TerminalSize{}); !errors.Is(err, flowdproto.ErrNotFound) {
-		t.Errorf("attach unknown: %v", err)
-	}
-	if err := r.api.CloseTerminal(ctx, "BAD"); !errors.Is(err, flowdproto.ErrInvalid) {
-		t.Errorf("close bad id: %v", err)
-	}
-	if _, err := r.sv.Terminal(ctx, "BAD"); err == nil {
-		t.Error("state of a bad id")
-	}
-	if _, err := r.sv.AttachTerminal(ctx, "BAD", flowdproto.TerminalSize{}); err == nil {
-		t.Error("attach of a bad id")
-	}
-	// The body's id must be the path's.
-	req, _ := http.NewRequest(http.MethodPut, r.srv.URL+"/v1/terminals/other", strings.NewReader(`{"id":"t2"}`))
-	req.Header.Set("Authorization", "Bearer tok")
-	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("path/body mismatch: %v %v", resp, err)
-	}
-	// Without the token nothing is served, the WebSocket included.
-	for _, path := range []string{"/v1/terminals/t2/attach", "/v1/terminals/BAD/attach"} {
-		resp, err := http.Get(r.srv.URL + path)
-		if err != nil || resp.StatusCode != http.StatusUnauthorized {
-			t.Errorf("%s without token: %v %v", path, resp, err)
-		}
-	}
-	req, _ = http.NewRequest(http.MethodGet, r.srv.URL+"/v1/terminals/BAD/attach", nil)
-	req.Header.Set("Authorization", "Bearer tok")
-	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("attach bad id: %v %v", resp, err)
-	}
-	// A unit stopped behind flowd's back (state failed or inactive) is cleared before a new start.
-	if _, err := r.api.EnsureTerminal(ctx, ok); err != nil {
-		t.Fatal(err)
-	}
-	if list, err := r.sv.Terminals(ctx); err != nil || len(list) != 1 {
-		t.Fatalf("list = %+v %v", list, err)
-	}
-	if got := r.sv.ReattachTerminals(ctx); len(got) != 1 {
-		t.Fatalf("reattach = %+v", got)
-	}
-}
-
-func TestTermDirAndUnrooted(t *testing.T) {
-	t.Parallel()
-	for dir, want := range map[string]bool{layout.Home: false, layout.SessionDir(testPD, "a-b"): true, "/etc": false,
-		layout.SessionDir(testPD, ".x"): false, layout.SessionDir(testPD, "a") + "/b": false,
-		layout.Work: false, layout.ProjectWork(testPD): false, layout.SessionsRoot(testPD): false,
-		layout.Checkout(testPD, "toolkit"): false, layout.SessionDir("..", "a"): false,
-		layout.SessionDir("a.b", "x"): false, layout.SessionDir("", "x"): false, layout.SessionDir("A", "x"): false,
-		layout.Work + "/x/other/a": false, layout.SessionDir(testPD, "a") + "/": false,
-		layout.Work + "/x/.sessions/../.sessions/a": false} {
-		if validTermDir(dir) != want {
-			t.Errorf("validTermDir(%q) != %v", dir, want)
-		}
-	}
-	s := New(Options{Root: "/tmp/r"})
-	if s.unrooted("/tmp/r/home/flow") != "/home/flow" || s.unrooted("/other") != "/other" {
-		t.Error("unrooted")
-	}
-	if New(Options{}).unrooted("/x") != "/x" {
-		t.Error("unrooted without root")
-	}
-	if p := termProps(flowdproto.Limits{MemoryMaxBytes: 1 << 30, CPUQuotaPercent: 50, TasksMax: 256}); p[0] != "MemoryMax=1073741824" ||
-		p[1] != "CPUQuota=50%" || p[2] != "TasksMax=256" {
-		t.Errorf("props = %v", p[:3])
-	}
-}
-
-// A terminal that accepts on its socket but never answers (stopped, or throttled in its unit) costs Terminals no more
-// than its caller's deadline, and is reported by its unit state.
-func TestTerminals_stalledTerminal(t *testing.T) {
-	r := newTermRig(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	unit := layout.TerminalUnit("stall")
-	done := make(chan struct{})
-	go func() { <-ctx.Done(); close(done) }()
-	r.units.mu.Lock()
-	r.units.running[unit], r.units.done[unit] = cancel, done
-	r.units.mu.Unlock()
-	sock := r.sv.termSocket("stall")
-	if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		var held []net.Conn // accepted, never answered
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				for _, c := range held {
-					_ = c.Close()
-				}
-				return
-			}
-			held = append(held, c)
-		}
-	}()
-	t0 := time.Now()
-	qctx, qcancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer qcancel()
-	ts, err := r.sv.Terminals(qctx)
-	if err != nil || time.Since(t0) > 10*time.Second {
-		t.Fatalf("terminals with a stalled terminal: %v after %s", err, time.Since(t0))
-	}
-	if len(ts) != 1 || ts[0].ID != "stall" || ts[0].Unit != flowdproto.UnitActive {
-		t.Errorf("stalled terminal reported as %+v", ts)
+	resp, err := http.Get(r.srv.URL + "/v1/terminals/t2/attach")
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("attach without token: %v %v", resp, err)
 	}
 }

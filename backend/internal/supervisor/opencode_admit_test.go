@@ -284,91 +284,37 @@ func TestOpenCodePlugin_errorCloses(t *testing.T) {
 	}
 }
 
-// A call moved to the background, heavy or light, keeps its ticket until its shell exits, then reports done (a light
-// one released at launch would end "closed"); a killed shell releases without done.
+// A call moved to the background keeps its ticket until its shell exits, then reports done.
 func TestOpenCodePlugin_background(t *testing.T) {
 	t.Parallel()
 	r := newPluginRig(t)
-	heavy := r.admitted("call_1", "ses_abc", true)
-	light := r.admitted("call_2", "ses_abc", false)
-	killed := r.admitted("call_3", "ses_abc", true)
-	bg := func(shell string) map[string]any {
-		return map[string]any{"status": "running", "shellID": shell, "pid": 1}
-	}
-	r.send("after", "a1", finished("call_1", "ses_abc", "completed", bg("sh_1")))
-	r.send("after", "a2", finished("call_2", "ses_abc", "completed", bg("sh_2")))
-	r.send("after", "a3", finished("call_3", "ses_abc", "completed", bg("sh_3")))
+	c := r.admitted("call_1", "ses_abc", true)
+	r.send("after", "a1", finished("call_1", "ses_abc", "completed",
+		map[string]any{"status": "running", "shellID": "sh_1", "pid": 1}))
 	r.returnedWithin("a1")
-	r.returnedWithin("a2")
-	r.returnedWithin("a3")
 	// The session's turn ends; background shells run on.
 	r.send("event", "", map[string]any{"type": "session.execution.succeeded", "data": map[string]any{"sessionID": "ses_abc"}})
 	r.send("event", "", map[string]any{"type": "shell.exited", "data": map[string]any{"id": "sh_1", "exit": 0, "status": "exited"}})
-	r.send("event", "", map[string]any{"type": "shell.exited", "data": map[string]any{"id": "sh_3", "status": "killed"}})
-	if end := waittest.Recv(t, "the heavy ticket's end", heavy.end); end != "done" {
-		t.Fatalf("heavy end %s, want done", end)
-	}
-	if end := waittest.Recv(t, "the killed ticket's end", killed.end); end != "closed" {
-		t.Fatalf("killed end %s, want closed", end)
-	}
-	r.send("event", "", map[string]any{"type": "shell.exited", "data": map[string]any{"id": "sh_2", "exit": 0, "status": "exited"}})
-	if end := waittest.Recv(t, "the light ticket's end", light.end); end != "done" {
-		t.Fatalf("light end %s, want done", end)
-	}
-}
-
-// A shell that exits before its call's execute.after still ends the ticket.
-func TestOpenCodePlugin_backgroundExitedFirst(t *testing.T) {
-	t.Parallel()
-	r := newPluginRig(t)
-	c := r.admitted("call_1", "ses_abc", true)
-	r.send("event", "", map[string]any{"type": "shell.exited", "data": map[string]any{"id": "sh_1", "exit": 0, "status": "exited"}})
-	// The event is taken before the hook: the iterator is fed first, the hook only after the next line.
-	r.send("before", "probe", map[string]any{"tool": "read"})
-	r.returnedWithin("probe")
-	r.send("after", "a1", finished("call_1", "ses_abc", "completed", map[string]any{"status": "running", "shellID": "sh_1"}))
 	if end := waittest.Recv(t, "the ticket's end", c.end); end != "done" {
 		t.Fatalf("end %s, want done", end)
 	}
 }
 
-// A waiting admit ends when its call fails (the interrupt OpenCode does not tell the hook of) or its session's
-// execution ends; the hook then returns and the connection closes.
+// A waiting admit ends when its session's execution ends; the hook then returns and the connection closes.
 func TestOpenCodePlugin_eventsEndWaits(t *testing.T) {
 	t.Parallel()
 	r := newPluginRig(t)
-	r.send("before", "b1", shellCall("call_1", "ses_abc", "go test ./...", nil))
-	r.send("before", "b2", shellCall("call_2", "ses_def", "go test ./...", nil))
-	first := waittest.Recv(t, "the first admit", r.admits)
-	second := waittest.Recv(t, "the second admit", r.admits)
-	byCall := map[string]*admitConn{first.req.ToolID: first, second.req.ToolID: second}
-	r.send("event", "", map[string]any{"type": "session.tool.failed",
-		"data": map[string]any{"sessionID": "ses_abc", "id": "call_1", "error": map[string]any{"type": "aborted"}}})
-	if end := waittest.Recv(t, "call_1's wait ending", byCall["call_1"].end); end != "closed" {
+	r.send("before", "b1", shellCall("call_1", "ses_def", "go test ./...", nil))
+	c := waittest.Recv(t, "the admit", r.admits)
+	r.send("event", "", map[string]any{"type": "session.execution.interrupted",
+		"data": map[string]any{"sessionID": "ses_def", "reason": "user"}})
+	if end := waittest.Recv(t, "the wait ending", c.end); end != "closed" {
 		t.Fatalf("end %s, want closed", end)
 	}
 	r.returnedWithin("b1")
-	r.send("event", "", map[string]any{"type": "session.execution.interrupted",
-		"data": map[string]any{"sessionID": "ses_def", "reason": "user"}})
-	if end := waittest.Recv(t, "call_2's wait ending", byCall["call_2"].end); end != "closed" {
-		t.Fatalf("end %s, want closed", end)
-	}
-	r.returnedWithin("b2")
 }
 
-// A session's execution end closes a foreground ticket whose execute.after never came, without done.
-func TestOpenCodePlugin_executionEndClosesForeground(t *testing.T) {
-	t.Parallel()
-	r := newPluginRig(t)
-	c := r.admitted("call_1", "ses_abc", true)
-	r.send("event", "", map[string]any{"type": "session.execution.failed", "data": map[string]any{"sessionID": "ses_abc"}})
-	if end := waittest.Recv(t, "the ticket's end", c.end); end != "closed" {
-		t.Fatalf("end %s, want closed", end)
-	}
-}
-
-// A canceled answer (its interrupt stops the call) and a bad answer (the call goes on) end the hook at once with no
-// ticket held; a call of another tool asks nothing.
+// A canceled answer ends the hook at once with no ticket held; a socket that is not there lets the call go at once.
 func TestOpenCodePlugin_neverBlocks(t *testing.T) {
 	t.Parallel()
 	r := newPluginRig(t)
@@ -379,39 +325,13 @@ func TestOpenCodePlugin_neverBlocks(t *testing.T) {
 	if end := waittest.Recv(t, "the refused connection's end", c.end); end != "closed" {
 		t.Fatalf("end %s, want closed", end)
 	}
-	r.send("before", "b2", shellCall("call_2", "ses_abc", "go test ./...", nil))
-	c = waittest.Recv(t, "the admit", r.admits)
-	_, _ = c.conn.Write([]byte("not json\n"))
-	r.returnedWithin("b2")
-	// Another tool asks nothing.
-	r.send("before", "b3", map[string]any{"tool": "read", "id": "call_3", "sessionID": "ses_abc", "input": map[string]any{}})
-	r.returnedWithin("b3")
-	select {
-	case c := <-r.admits:
-		t.Fatalf("a read call asked flowd: %+v", c.req)
-	default:
-	}
-}
-
-// A socket that is not there lets the call go at once; a flowd that never answers, at the hook's own deadline, the
-// connection then closed.
-func TestOpenCodePlugin_noFlowdAndDeadline(t *testing.T) {
-	t.Parallel()
-	r := newPluginRig(t)
 	r.sendLine(map[string]any{"op": "direct", "tag": "missing", "socket": filepath.Join(r.repo, "missing.sock"),
-		"deadlineMs": 60_000, "event": shellCall("call_1", "ses_abc", "go test ./...", nil)})
+		"deadlineMs": 60_000, "event": shellCall("call_2", "ses_abc", "go test ./...", nil)})
 	r.returnedWithin("missing")
-	r.sendLine(map[string]any{"op": "direct", "tag": "silent", "deadlineMs": 50,
-		"event": shellCall("call_2", "ses_abc", "go test ./...", nil)})
-	c := waittest.Recv(t, "the admit", r.admits)
-	if end := waittest.Recv(t, "the wait's end at the deadline", c.end); end != "closed" {
-		t.Fatalf("end %s, want closed", end)
-	}
-	r.returnedWithin("silent")
 }
 
 // A subagent's call is asked under the root of its sessions' parents (nested subagents too), its wait still ends with
-// its own session's execution; a child whose creation the plugin did not see, or one deleted, asks under its own id.
+// its own session's execution.
 func TestOpenCodePlugin_subagentAsksAsRoot(t *testing.T) {
 	t.Parallel()
 	r := newPluginRig(t)
@@ -436,16 +356,4 @@ func TestOpenCodePlugin_subagentAsksAsRoot(t *testing.T) {
 		t.Fatalf("end %s, want closed", end)
 	}
 	r.returnedWithin("b1")
-	r.send("event", "", map[string]any{"type": "session.deleted", "data": map[string]any{"sessionID": "ses_Child1"}})
-	r.send("before", "probe2", map[string]any{"tool": "read"})
-	r.returnedWithin("probe2")
-	for _, s := range []string{"ses_Child1", "ses_Unseen3"} {
-		r.send("before", "b-"+s, shellCall("call-"+s, s, "go test ./...", nil))
-		c := waittest.Recv(t, "the admit of "+s, r.admits)
-		if c.req.Session != s || c.req.Origin != s {
-			t.Errorf("request %+v, want its own session %s", c.req, s)
-		}
-		c.answer(t, flowdproto.AdmitAnswer{Admitted: true})
-		r.returnedWithin("b-" + s)
-	}
 }

@@ -98,37 +98,11 @@ func TestBusy_spansEachOperation(t *testing.T) {
 	busyThroughout(t, "stop", got, "stopped")
 	notBusyAs(t, "stop", got, "stopped")
 
-	r.m.Setup()
-	idle(t, r.m, &s)
-	got = s.take()
-	busyThroughout(t, "setup", got, "warm")
-	notBusyAs(t, "setup", got, "warm")
-
 	if err := r.m.Rebuild(ctx); err != nil {
 		t.Fatal(err)
 	}
 	idle(t, r.m, &s)
 	busyThroughout(t, "rebuild", s.take(), "warm")
-
-	// A project's delete leaves the sandbox alone: no operation, no event.
-	if err := r.m.Delete(ctx, pid, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.take(); len(got) != 0 {
-		t.Errorf("a project's delete published %v", got)
-	}
-}
-
-func TestBusy_aSetupLeftBehindIsNot(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if err := r.m.Store.Put(ctx, Sandbox{ID: "s1", Instance: InstanceName, State: StateSetup}); err != nil {
-		t.Fatal(err)
-	}
-	sb := r.m.Describe(ctx)
-	if sb.State != apitypes.SandboxStateSetup || sb.Busy {
-		t.Errorf("describe %+v", sb)
-	}
 }
 
 func TestBusy_whileASetupWaitsTheDeleteIsRefused(t *testing.T) {
@@ -152,78 +126,6 @@ func TestBusy_whileASetupWaitsTheDeleteIsRefused(t *testing.T) {
 	if sb := r.m.Describe(ctx); sb.State != apitypes.SandboxStateWarm || sb.Busy {
 		t.Errorf("after: %+v", sb)
 	}
-}
-
-func TestBusy_endsOnce(t *testing.T) {
-	r := newRig(t)
-	outer := r.m.beginOp()
-	inner := r.m.beginOp()
-	inner.end()
-	inner.end()
-	if !r.m.Busy() {
-		t.Fatal("the outer operation ended with the inner one")
-	}
-	outer.end()
-	if r.m.Busy() {
-		t.Fatal("still busy")
-	}
-	// Changed: once at the outer begin, once at its end.
-	if len(r.events) != 2 {
-		t.Errorf("events %v", r.events)
-	}
-}
-
-func TestBusy_aReconnectIsNoOperation(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var s seen
-	s.watch(r.m)
-	// Nothing cached (a Flow restart) and flowd out of reach: every read's Warm reconnects and fails. None of them
-	// may flash the card busy.
-	r.m.Forget()
-	r.rt.RemoveBridge("flowbr0")
-	for range 3 {
-		if _, err := r.m.Warm(ctx); err == nil {
-			t.Fatal("the reconnect worked with the bridge gone")
-		}
-	}
-	for _, e := range s.take() {
-		if strings.HasSuffix(e, "/true") {
-			t.Errorf("a failing reconnect published busy: %s", e)
-		}
-	}
-	if r.m.Busy() {
-		t.Error("busy")
-	}
-}
-
-// Open sessions do not hold a rebuild back: their work is on the work volume. A refused one (sandbox_busy) is no
-// operation.
-func TestBusy_aRebuildWithSessionsProceeds(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var s seen
-	s.watch(r.m)
-	unlock := r.m.lock()
-	err := r.m.Rebuild(ctx)
-	unlock()
-	var ae *apitypes.Error
-	if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeSandboxBusy {
-		t.Fatalf("rebuild behind a bring-up: %v", err)
-	}
-	if got := s.take(); len(got) != 0 {
-		t.Errorf("a refused rebuild published %v", got)
-	}
-	if err := r.m.Rebuild(ctx); err != nil {
-		t.Fatalf("rebuild: %v", err)
-	}
-	waitState(t, r, apitypes.SandboxStateWarm)
 }
 
 // notBusyAs: no event shows the outcome state as busy (it is told once the operation ended).

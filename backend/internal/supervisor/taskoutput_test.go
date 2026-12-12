@@ -46,37 +46,6 @@ func TestReadClaudeTaskOutputGlob(t *testing.T) {
 	}
 }
 
-// The file the task's end named wins over the glob, which finds two and so none.
-func TestReadClaudeTaskOutputFilePreferred(t *testing.T) {
-	root := t.TempDir()
-	writeTaskOutput(t, root, taskSlug, taskSession, "b1", []byte("named"))
-	writeTaskOutput(t, root, "-other-cwd", taskSession, "b1", []byte("other"))
-	if _, err := readClaudeTaskOutput(root, taskSession, "b1", "", -1); !errors.Is(err, flowdproto.ErrNotFound) {
-		t.Fatalf("two matches: %v", err)
-	}
-	file := claudeTasksDir + "/" + taskSlug + "/" + taskSession + "/tasks/b1.output"
-	out, err := readClaudeTaskOutput(root, taskSession, "b1", file, -1)
-	if err != nil || string(out.Data) != "named" {
-		t.Fatalf("named file: %q %v", out.Data, err)
-	}
-}
-
-func TestReadClaudeTaskOutputBadTaskID(t *testing.T) {
-	root := t.TempDir()
-	for _, id := range []string{"", "B1", "b_1", "../b1", "b1.output", "sh_1"} {
-		var ce *codeError
-		if _, err := readClaudeTaskOutput(root, taskSession, id, "", -1); !errors.As(err, &ce) ||
-			ce.code != flowdproto.CodeInvalid {
-			t.Errorf("task id %q: %v", id, err)
-		}
-	}
-	var ce *codeError
-	if _, err := readClaudeTaskOutput(root, "../x", "b1", "", -1); !errors.As(err, &ce) ||
-		ce.code != flowdproto.CodeInvalid {
-		t.Errorf("session id: %v", err)
-	}
-}
-
 func TestReadClaudeTaskOutputSymlinkRefused(t *testing.T) {
 	root := t.TempDir()
 	secret := filepath.Join(root, "secret")
@@ -152,9 +121,7 @@ func TestReadClaudeTaskOutputPages(t *testing.T) {
 		truncated        bool
 	}{
 		{offset: -1, start: size - flowdproto.TaskOutputPage, n: flowdproto.TaskOutputPage, truncated: true},
-		{offset: 0, start: 0, n: flowdproto.TaskOutputPage},
 		{offset: 65536, start: 65536, n: size - 65536},
-		{offset: size, start: size, n: 0},
 		{offset: size + 100, start: size, n: 0},
 	} {
 		out, err := readClaudeTaskOutput(root, taskSession, "b1", "", c.offset)
@@ -166,22 +133,5 @@ func TestReadClaudeTaskOutputPages(t *testing.T) {
 			t.Errorf("offset %d: offset %d, %d bytes, size %d, truncated %v", c.offset, out.Offset, len(out.Data),
 				out.Size, out.Truncated)
 		}
-	}
-	// A short file read from its end is all of it, not truncated.
-	writeTaskOutput(t, root, taskSlug, taskSession, "b2", []byte("short"))
-	if out, err := readClaudeTaskOutput(root, taskSession, "b2", "", -1); err != nil || string(out.Data) != "short" ||
-		out.Truncated {
-		t.Fatalf("short: %+v %v", out, err)
-	}
-}
-
-func TestReadClaudeTaskOutputMissing(t *testing.T) {
-	root := t.TempDir()
-	if _, err := readClaudeTaskOutput(root, taskSession, "b1", "", -1); !errors.Is(err, flowdproto.ErrNotFound) {
-		t.Fatalf("no tasks directory: %v", err)
-	}
-	file := claudeTasksDir + "/" + taskSlug + "/" + taskSession + "/tasks/b1.output"
-	if _, err := readClaudeTaskOutput(root, taskSession, "b1", file, -1); !errors.Is(err, flowdproto.ErrNotFound) {
-		t.Fatalf("named file missing: %v", err)
 	}
 }

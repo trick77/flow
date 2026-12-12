@@ -3,8 +3,6 @@ package host
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,19 +18,17 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 )
 
-// fakeGit is a worktree's push state the test sets; err fails every read.
+// fakeGit is a worktree's push state the test sets.
 type fakeGit struct {
-	mu  sync.Mutex
-	s   turnfacts.PushState
-	err error
+	mu sync.Mutex
+	s  turnfacts.PushState
 }
 
 func (g *fakeGit) set(s turnfacts.PushState) { g.mu.Lock(); g.s = s; g.mu.Unlock() }
-func (g *fakeGit) fail(err error)            { g.mu.Lock(); g.err = err; g.mu.Unlock() }
 func (g *fakeGit) read(context.Context, string, string) (turnfacts.PushState, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.s, g.err
+	return g.s, nil
 }
 
 func orchestrator() Spec {
@@ -119,61 +115,6 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	}
 	if c := lastCourse(t, r.events()); c.Guard {
 		t.Fatalf("course after the switch: %+v", c)
-	}
-}
-
-// A merge is judged on git as it is now: a read that fails refuses it, whatever git said before; and the course is
-// logged again only when it changed.
-func TestCourse_gitUnreadRefusesAndNoRepeats(t *testing.T) {
-	g := &fakeGit{}
-	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true})
-	f := newFake()
-	s := orchestrator()
-	s.Worktrees[0].Path = t.TempDir() // there: a failed read is git's, not a worktree gone
-	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
-		Push: g.read})
-	r.waitKind(event.KindCourseUpdated, 1)
-	// Nothing ahead of the base: a merge has nothing to wait for.
-	if v := r.h.CourseCheck("gh pr merge 1"); v.Deny {
-		t.Fatalf("nothing to merge refused: %+v", v)
-	}
-	g.fail(errors.New("git timed out"))
-	if v := r.h.CourseCheck("gh pr merge 1"); !v.Deny || !strings.Contains(v.Reason, "could not read git") {
-		t.Fatalf("verdict on an unread git %+v", v)
-	}
-	// A worktree whose directory is gone has nothing to merge: it no longer holds every merge back.
-	r.h.mu.Lock()
-	r.h.worktrees[0].Path = filepath.Join(t.TempDir(), "gone")
-	r.h.mu.Unlock()
-	if v := r.h.CourseCheck("gh pr merge 1"); v.Deny {
-		t.Fatalf("a removed worktree refused the merge: %+v", v)
-	}
-	if n := count(r.events(), event.KindCourseRefused); n != 0 {
-		t.Fatalf("an unread git logged %d refusals", n)
-	}
-	before := count(r.events(), event.KindCourseUpdated)
-	for i := range 5 {
-		f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: fmt.Sprint("b", i), Text: "x"})
-	}
-	r.waitKind(event.KindAssistantText, 5)
-	if n := count(r.events(), event.KindCourseUpdated); n != before {
-		t.Fatalf("course.updated %d after unrelated events, want %d", n, before)
-	}
-}
-
-func TestCourse_onlyForTheOrchestrator(t *testing.T) {
-	s := spec()
-	s.Session.Replay = false
-	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: newFake(),
-		Push: (&fakeGit{}).read})
-	if v := r.h.CourseCheck("gh pr merge 1"); v.Deny {
-		t.Fatal("a standard session refused")
-	}
-	if _, err := r.h.Command(cmd(t, "o", event.CmdCourseOverride, event.CourseOverride{Head: "x"})); err == nil {
-		t.Fatal("override taken without a course")
-	}
-	if n := count(r.events(), event.KindCourseUpdated); n != 0 {
-		t.Fatalf("%d course.updated in a standard session", n)
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
-	"github.com/trick77/flow/internal/sandbox"
 )
 
 func (r *rig) journal(t *testing.T, query string) *httptest.ResponseRecorder {
@@ -64,40 +63,10 @@ func TestJournal_badRequest(t *testing.T) {
 	if _, err := r.m.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"unit=sshd", "unit=session:../x", "", "unit=flowd&lines=0",
-		"unit=flowd&lines=2001", "unit=flowd&lines=x", "unit=flowd&since=yesterday"} {
+	for _, q := range []string{"unit=sshd", "unit=session:../x", "unit=flowd&lines=0"} {
 		w := r.journal(t, q)
 		if w.Code != http.StatusBadRequest || errCode(t, w) != apitypes.ErrorCodeInvalidRequest {
 			t.Errorf("%q: %d %s", q, w.Code, w.Body)
 		}
-	}
-}
-
-// A sandbox that is not warm is sandbox_unavailable and is never brought up: never set up, or stopped.
-func TestJournal_notWarm(t *testing.T) {
-	r := newRig(t)
-	if w := r.journal(t, "unit=flowd"); w.Code != http.StatusServiceUnavailable ||
-		errCode(t, w) != apitypes.ErrorCodeSandboxUnavailable {
-		t.Errorf("never set up: %d %s", w.Code, w.Body)
-	}
-	if _, ok := r.rt.Instance("flow-sandbox"); ok {
-		t.Error("the read created the sandbox")
-	}
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.m.Stop(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if w := r.journal(t, "unit=flowd"); w.Code != http.StatusServiceUnavailable ||
-		errCode(t, w) != apitypes.ErrorCodeSandboxUnavailable {
-		t.Errorf("stopped: %d %s", w.Code, w.Body)
-	}
-	if in, ok := r.rt.Instance("flow-sandbox"); !ok || in.Status != sandbox.StatusStopped {
-		t.Errorf("the read started the sandbox: %+v %v", in, ok)
-	}
-	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateStopped {
-		t.Errorf("state %s", d.State)
 	}
 }

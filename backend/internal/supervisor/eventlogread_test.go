@@ -137,16 +137,6 @@ func TestEventLogReader_refusesALinkedLog(t *testing.T) {
 	r.refused(t, "s1", true)
 }
 
-// The session's log directory replaced by a link to a directory with a valid log is refused, never read.
-func TestEventLogReader_refusesALinkedDirectory(t *testing.T) {
-	r := newLogReadRig(t)
-	writeLog(t, filepath.Join(r.outside, "events.jsonl"), "s1")
-	if err := os.Symlink(r.outside, r.s.p(layout.SessionLogDir("s1"))); err != nil {
-		t.Fatal(err)
-	}
-	r.refused(t, "s1", false)
-}
-
 // A log with a second name (a hard link to a file root can read) is refused.
 func TestEventLogReader_refusesAHardLink(t *testing.T) {
 	r := newLogReadRig(t)

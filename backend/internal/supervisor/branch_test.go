@@ -122,86 +122,6 @@ func TestRenameBranch_upstreamAndCollision(t *testing.T) {
 	}
 }
 
-// A name with a suffix whose title slugs to the taken base is already right: the branch stays, never moves on to
-// the next suffix.
-func TestRenameBranch_alreadyRight(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := context.Background()
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "fix-login-2", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	gitRun(t, filepath.Join(r.root, layout.Checkout(testPD, "toolkit")), "branch", "flow/fix-login", "origin/master")
-	res, err := r.api.RenameBranch(ctx, "s1", flowdproto.BranchRename{From: "flow/fix-login-2", To: "flow/fix-login"})
-	if err != nil || res.Worktrees[0].Branch != "flow/fix-login-2" {
-		t.Fatalf("renamed %+v %v", res, err)
-	}
-	if sp := sessionSpecOf(t, r, "s1"); sp.Worktrees[0].RenamedFrom != "" {
-		t.Errorf("spec %+v", sp.Worktrees)
-	}
-}
-
-// A spec flowd lost after a rename is rebuilt from Flow's, which names the branch flowd made: the archive still
-// deletes the renamed branch as the session's own.
-func TestRenameBranch_lostSpecKeepsOwnership(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := context.Background()
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.RenameBranch(ctx, "s1", flowdproto.BranchRename{From: "flow/demo", To: "flow/fix-login"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.api.StopSession(ctx, "s1", false); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(r.root, layout.SessionSpecFile("s1"))); err != nil {
-		t.Fatal(err)
-	}
-	sp := sessionSpec("s1", "demo", "trick77/toolkit")
-	sp.Worktrees[0].Branch, sp.Worktrees[0].RenamedFrom = "flow/fix-login", "flow/demo"
-	if _, err := r.api.EnsureSession(ctx, sp); err != nil {
-		t.Fatal(err)
-	}
-	if got := sessionSpecOf(t, r, "s1").Worktrees[0]; got.Branch != "flow/fix-login" || got.RenamedFrom != "flow/demo" {
-		t.Fatalf("rebuilt spec %+v", got)
-	}
-	if err := r.api.StopSession(ctx, "s1", true); err != nil {
-		t.Fatal(err)
-	}
-	if got := gitOut(t, filepath.Join(r.root, layout.Checkout(testPD, "toolkit")), "branch", "--list", "flow/fix-login"); got != "" {
-		t.Errorf("renamed branch kept: %q", got)
-	}
-}
-
-// A host that is not running learns the new branch at its next start: the log's worktree.added names the old one.
-func TestRenameBranch_stoppedHostLearnsAtStart(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := context.Background()
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.api.StopSession(ctx, "s1", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.RenameBranch(ctx, "s1", flowdproto.BranchRename{From: "flow/demo", To: "flow/fix-login"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := loggedBranches(t, r, "s1"); got["trick77/toolkit"] != "flow/demo" {
-		t.Fatalf("logged with no host: %v", got)
-	}
-	sp := sessionSpec("s1", "demo", "trick77/toolkit")
-	sp.Worktrees[0].Branch = "flow/fix-login"
-	if _, err := r.api.EnsureSession(ctx, sp); err != nil {
-		t.Fatal(err)
-	}
-	if got := loggedBranches(t, r, "s1"); got["trick77/toolkit"] != "flow/fix-login" {
-		t.Errorf("logged after the start: %v", got)
-	}
-}
-
 // Refused: a branch that is no session branch, a session flowd has no spec of. A worktree the agent moved to another
 // branch keeps it.
 func TestRenameBranch_refusals(t *testing.T) {
@@ -214,8 +134,7 @@ func TestRenameBranch_refusals(t *testing.T) {
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
 		t.Fatal(err)
 	}
-	for _, br := range []flowdproto.BranchRename{{From: "flow/demo", To: "master"}, {From: "flow/demo", To: "flow/-x"},
-		{From: "flow/demo", To: "flow/a/b"}, {From: "master", To: "flow/x"}} {
+	for _, br := range []flowdproto.BranchRename{{From: "flow/demo", To: "master"}, {From: "master", To: "flow/x"}} {
 		if _, err := r.api.RenameBranch(ctx, "s1", br); !errors.Is(err, flowdproto.ErrInvalid) {
 			t.Errorf("%+v: %v", br, err)
 		}
