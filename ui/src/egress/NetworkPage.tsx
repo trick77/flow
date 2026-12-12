@@ -357,10 +357,10 @@ function RuleTable({
                     {t("address")}
                   </span>
                 )}
-                <span className="eg-sub">{portText(t, r)}</span>
                 {r.description && (
                   <span className="eg-sub eg-what">{r.description}</span>
                 )}
+                <span className="eg-sub">{portText(t, r)}</span>
                 {confirming && (
                   <div
                     className="confirm"
@@ -550,12 +550,13 @@ function Recent({
               return (
                 <tr key={`${e.host}:${e.port}`}>
                   <td>
-                    <code className="eg-host">
-                      {e.host}:{e.port}
-                    </code>
+                    <code className="eg-host">{e.host}</code>
                     {e.description && (
                       <span className="eg-sub eg-what">{e.description}</span>
                     )}
+                    <span className="eg-sub">
+                      {t("port", { port: e.port })}
+                    </span>
                   </td>
                   <td>
                     <span className={`label-pill ${resultPill[e.result]}`}>
