@@ -2400,8 +2400,21 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   beside load admission, not before it.
 - Fail closed: an unreachable host, a hook past 30 s or a git read that fails denies the merge. Only sessions started
   with a guard socket (orchestrators) carry the hook; every other command never asks.
-- The owner's pass: `course.override {head}` holds for that commit; a new commit needs the stamps again. With several
-  repos ahead it is keyed on the first one's HEAD.
+- Per repository: gate, merge and release are kept per repository, every other step once for the session. Sessions
+  routinely work in more than one (a flow session also changing trick77/ship, the base all projects build on); with
+  all of it on the first repository, another repository's merge reopened a done release and the guard refused a merge
+  against the wrong repository's gate. A command counts for the repository it runs in: `tool.finished.cwd` through
+  the command's `cd <dir>`, `git -C <dir>`, `gh … -R owner/name`; a directory is a worktree's, a clone below the
+  session directory the host found (its own clone), or else the first repository's (`docs/events.md` "Repositories").
+- The guard checks the code review for the session and the gate only for the repository the command merges in; where
+  that is unknown, every repository's with commits of its own. A clone without a pre-push hook reads gate `off`: the
+  guard then checks only the review.
+- A repository whose own CI releases on a push to its default branch (its workflows: such a trigger plus a release
+  job) shows release `ci` once merged, no release button: no command of the agent's releases it. A version tag on
+  origin that holds the merged commit stamps it `done`; the host reads tags right after the merge, at turn end and
+  every 60 s while one waits, up to 30 min per merge.
+- The owner's pass: `course.override {head}` holds for that commit; a new commit needs the stamps again. It is keyed
+  on the HEAD of the repository the command merges in (unknown: the first with commits of its own).
 - Project switch `mergeGuard` (default on), pushed to flowd in the project list; off → the host allows everything.
 - The session page shows the course as its content: a row per station, grouped Plan, Build, Ship, each holding the
   timeline items logged since its span began (`course.spans`); a status box above the composer says on whom it waits and sends the next step (merge, release)
