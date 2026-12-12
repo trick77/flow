@@ -43,19 +43,22 @@ type Resolver interface {
 }
 
 // Targets checks where a connection may go: names only, resolved here, every address public IPv4, none of Deny (the
-// sandbox subnet) and none Refused (Flow's own public address, the owner's address rules). IPv4 only on purpose:
-// the host has public IPv6 too, and the proxy never dials it.
+// sandbox subnet), not Own (Flow's own public address, unless the host is a preview host) and none Refused (the
+// owner's address rules). IPv4 only on purpose: the host has public IPv6 too, and the proxy never dials it.
 type Targets struct {
 	Resolver Resolver
 	Deny     []netip.Prefix
+	// Own reports Flow's own public addresses; nil: none.
+	Own func(netip.Addr) bool
 	// Refused are further checks that change while Flow runs; each reports true for an address to refuse.
 	Refused []func(netip.Addr) bool
 }
 
 // Resolve returns the addresses to dial for host, all checked: an IP literal is refused (the interception pool's
 // addresses among them, which only the sandbox's flowd can map to a name), and so is a name with any address the
-// sandbox may not reach, so a name pointing inside (rebinding) is refused whole.
-func (t Targets) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
+// sandbox may not reach, so a name pointing inside (rebinding) is refused whole. own lets Flow's own address
+// through (a preview host).
+func (t Targets) Resolve(ctx context.Context, host string, own bool) ([]netip.Addr, error) {
 	if _, err := netip.ParseAddr(host); err == nil {
 		return nil, ErrIPLiteral
 	}
@@ -69,7 +72,7 @@ func (t Targets) Resolve(ctx context.Context, host string) ([]netip.Addr, error)
 		if !a.Is4() {
 			continue
 		}
-		if !t.Allowed(a) {
+		if !t.Allowed(a, own) {
 			return nil, ErrRefusedIP
 		}
 		if !slices.Contains(out, a) {
@@ -82,8 +85,8 @@ func (t Targets) Resolve(ctx context.Context, host string) ([]netip.Addr, error)
 	return out, nil
 }
 
-// Allowed reports whether a may be dialed.
-func (t Targets) Allowed(a netip.Addr) bool {
+// Allowed reports whether a may be dialed; own lets Flow's own address through.
+func (t Targets) Allowed(a netip.Addr, own bool) bool {
 	a = a.Unmap()
 	if !a.Is4() {
 		return false
@@ -97,6 +100,9 @@ func (t Targets) Allowed(a netip.Addr) bool {
 		if p.Contains(a) {
 			return false
 		}
+	}
+	if !own && t.Own != nil && t.Own(a) {
+		return false
 	}
 	for _, refused := range t.Refused {
 		if refused(a) {

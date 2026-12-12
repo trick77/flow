@@ -19,7 +19,8 @@ type OwnAddr struct {
 }
 
 // Own keeps Flow's own public IPv4 addresses, the A records of its public host name and preview domain: the proxy
-// refuses them, so the sandbox never reaches Flow's front door from outside (its sign-in, its previews). A name that
+// refuses them, so the sandbox never reaches Flow's front door from outside (its sign-in); only a preview host goes
+// through (Proxy.Preview). A name that
 // fails to resolve keeps its last known addresses. IPv4 only: the proxy dials nothing else.
 type Own struct {
 	Names []string
