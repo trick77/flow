@@ -327,7 +327,9 @@ as its `agent/README.md` says) behind Traefik, with a bearer token. The agent li
 there and updates one to the image its compose file names (`compose pull`, then `up -d --wait`). It writes nothing
 on the host. Only services labelled `ship.deploy=true` take part.
 
-Settings › Deploy servers registers one: a name, its `https` URL, the token. Flow stores only that (table
+Settings › Deploy servers registers one: a name, its `https` URL, the token. A host name alone is enough: Flow
+stores `https://<host>/ship-agent`, the path the agent's Traefik labels route; a URL with its own path is kept as
+typed. Flow stores only that (table
 `deploy_servers`, the token sealed with `BACKEND_SEAL_KEY` like the other secrets) and asks each server live what
 runs there: no static map of images to servers. A running image belongs to a project when its repository is
 `ghcr.io/<owner>/<repo>` or `ghcr.io/<owner>/<repo>-<suffix>` for one of the project's GitHub repos and no other

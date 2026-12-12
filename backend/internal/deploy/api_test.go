@@ -80,7 +80,7 @@ func TestAPI_list(t *testing.T) {
 		byName[v.Server.Name] = v
 	}
 	al, be := byName["alpha"], byName["beta"]
-	if al.Error != "" || al.Host != "h" || al.Server.URL != ag.srv.URL || al.Server.ID == "" || len(al.Targets) != 1 {
+	if al.Error != "" || al.Host != "h" || al.Server.URL != ag.srv.URL+DefaultPath || al.Server.ID == "" || len(al.Targets) != 1 {
 		t.Fatalf("alpha %+v", al)
 	}
 	want := apitypes.DeployTarget{Project: "web", Service: "app", Image: "ghcr.io/trick77/flow:1.2.3", State: "running",
@@ -117,7 +117,7 @@ func TestAPI_create(t *testing.T) {
 		t.Errorf("create answered a token field: %s", rec.Body)
 	}
 	got := decodeAs[apitypes.DeployServer](t, rec)
-	if got.Name != "box" || got.URL != ok || got.ID == "" || got.CreatedAt.IsZero() {
+	if got.Name != "box" || got.URL != ok+DefaultPath || got.ID == "" || got.CreatedAt.IsZero() {
 		t.Errorf("created %+v", got)
 	}
 
