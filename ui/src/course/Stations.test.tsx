@@ -574,6 +574,28 @@ describe("Stations", () => {
     expect(station("Units")).toBeDisabled();
   });
 
+  it("shows the working row at the followed station's end, above the marker", () => {
+    const { container } = render(
+      <Stations
+        course={fresh}
+        items={[user("go", 1)]}
+        renderItem={renderItem}
+        working={<div data-testid="working" />}
+      />,
+    );
+    const working = screen.getByTestId("working");
+    const body = rowOf("Plan").querySelector(".st-b") as HTMLElement;
+    expect(body).toContainElement(working);
+    expect(working.nextElementSibling).toHaveAttribute("data-follow-end");
+    expect(container.querySelectorAll("[data-testid=working]")).toHaveLength(1);
+    // Closed by the owner: after its header, with the marker.
+    fireEvent.click(station("Plan"));
+    const closed = screen.getByTestId("working");
+    expect(closed.parentElement).toBe(rowOf("Plan"));
+    expect(closed.previousElementSibling).toBe(station("Plan"));
+    expect(closed.nextElementSibling).toHaveAttribute("data-follow-end");
+  });
+
   it("hands a split group's pieces to renderItem as they are", () => {
     const c: Course = {
       guard: true,

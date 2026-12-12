@@ -1065,8 +1065,6 @@ describe("Timeline with items its parent lays out", () => {
     mark?: number;
     dock?: number;
     cards?: Record<string, number>;
-    // The working row's bottom edge.
-    working?: number;
   }
   function place(geo: Geo) {
     const original = HTMLElement.prototype.getBoundingClientRect;
@@ -1083,13 +1081,6 @@ describe("Timeline with items its parent lays out", () => {
         }
         if (this.classList.contains("dock")) {
           return { ...rect, height: geo.dock ?? 0 } as DOMRect;
-        }
-        if (this.classList.contains("working") && geo.working !== undefined) {
-          return {
-            ...rect,
-            top: geo.working - 40 - scrolled,
-            bottom: geo.working - scrolled,
-          } as DOMRect;
         }
         const card =
           this.dataset.testid !== undefined
@@ -1297,11 +1288,11 @@ describe("Timeline with items its parent lays out", () => {
     expect(el.scrollTop).toBe(1500);
   });
 
-  it("keeps the working row below the parent's layout in view with the marker", () => {
-    const geo: Geo = { mark: 1200, dock: 100, working: 1500 };
+  it("hands the working row to the parent's layout and shows it only there", () => {
+    const geo: Geo = { mark: 1200, dock: 100 };
     place(geo);
-    // The turn runs, its last item is text: the working row shows at the
-    // bottom, below the stations.
+    // The turn runs, its last item is text: the working row shows, placed
+    // by the parent inside its station.
     const text = (n: number) =>
       running(2, [
         mk(
@@ -1310,23 +1301,56 @@ describe("Timeline with items its parent lays out", () => {
           { seq: 100 + n, turn: "t" },
         ),
       ]);
+    const handed: ReactNode[] = [];
+    const placed = (
+      items: TimelineItem[],
+      renderItem: (item: TimelineItem) => ReactNode,
+      _waiting: ReadonlySet<string>,
+      working: ReactNode,
+    ): ReactNode => {
+      handed.push(working);
+      return (
+        <>
+          <section className="station">
+            {items.map(renderItem)}
+            {working}
+            <i data-follow-end="" />
+          </section>
+          <section className="later">Later station</section>
+        </>
+      );
+    };
     const view = (n: number) => (
       <Timeline
         sessionId="s1"
         folded={text(n)}
         working
         dock={composer}
-        renderItems={stations()}
+        renderItems={placed}
       />
     );
     const { container, rerender } = render(view(1));
     const el = container.querySelector(".timeline") as HTMLElement;
-    expect(el.querySelector(":scope > .tl > .working")).not.toBeNull();
+    expect(handed[handed.length - 1]).not.toBeNull();
+    expect(el.querySelectorAll(".working")).toHaveLength(1);
+    expect(el.querySelector(".station > .working")).not.toBeNull();
     const height = { scroll: 2400 };
     layout(el, height);
     rerender(view(2));
-    // The row's bottom (1500) at the dock's top, not the marker's (1200).
-    expect(el.scrollTop).toBe(1100);
+    // Following keeps the marker's bottom (1200) at the dock's top.
+    expect(el.scrollTop).toBe(800);
+    // Not working: the parent gets none.
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={text(3)}
+        working={false}
+        dock={composer}
+        renderItems={placed}
+      />,
+    );
+    expect(handed[handed.length - 1]).toBeNull();
+    expect(el.querySelector(".working")).toBeNull();
   });
 
   it("rests at a waiting card the after slot shows below the marker", () => {
