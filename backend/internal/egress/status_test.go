@@ -235,3 +235,125 @@ func TestWatch_runChecksWhileWarm(t *testing.T) {
 		t.Error("checked after ctx ended")
 	}
 }
+
+func TestWatch_checkNowOneAtATime(t *testing.T) {
+	api := &fakeStatus{st: withDirect(flowdproto.DirectReached)}
+	entered, gate := make(chan struct{}, 4), make(chan struct{})
+	var warmErr error
+	w := &Watch{On: true, Log: slog.New(slog.DiscardHandler),
+		Warm: func(context.Context) (StatusAPI, error) {
+			entered <- struct{}{}
+			<-gate
+			return api, warmErr
+		}}
+	notWarm := errors.New("not warm")
+	w.NotWarm = func(err error) bool { return errors.Is(err, notWarm) }
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- w.CheckNow(t.Context()) }()
+	}
+	waittest.Recv(t, "warm asked", entered)
+	callers := func() int {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.probe == nil {
+			return 0
+		}
+		return w.probe.callers
+	}
+	// Both wait on the one check; a third that gives up leaves it running.
+	waittest.For(t, "both callers on the check", func() bool { return callers() >= 2 })
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := w.CheckNow(gone); !errors.Is(err, context.Canceled) {
+		t.Errorf("gave up: %v", err)
+	}
+	if n := callers(); n != 3 {
+		t.Fatalf("%d callers on the check, want 3", n)
+	}
+	select {
+	case err := <-results:
+		t.Fatalf("a caller returned before the check ended: %v", err)
+	default:
+	}
+	close(gate)
+	for i := range 2 {
+		if err := waittest.Recv(t, "caller returned", results); err != nil {
+			t.Errorf("caller %d: %v", i, err)
+		}
+	}
+	if s, _, _ := w.Status(); s != apitypes.EgressStateNotLocked {
+		t.Errorf("after the check: %s", s)
+	}
+	if len(entered) != 0 {
+		t.Errorf("warm asked %d more times", len(entered))
+	}
+
+	// Warm failing otherwise (a bring-up, the manager busy): the error, the last answer stands.
+	warmErr = errors.New("being brought up")
+	if err := w.CheckNow(t.Context()); !errors.Is(err, warmErr) {
+		t.Errorf("busy: %v", err)
+	}
+	waittest.Recv(t, "warm asked again", entered)
+	if s, _, _ := w.Status(); s != apitypes.EgressStateNotLocked {
+		t.Errorf("busy: %s", s)
+	}
+
+	// Not running: no error, the state is unknown.
+	warmErr = notWarm
+	if err := w.CheckNow(t.Context()); err != nil {
+		t.Errorf("not warm: %v", err)
+	}
+	waittest.Recv(t, "warm asked a third time", entered)
+	if s, _, _ := w.Status(); s != apitypes.EgressStateUnknown {
+		t.Errorf("not warm: %s", s)
+	}
+
+	// Off: nothing is asked.
+	off := &Watch{Warm: w.Warm}
+	if err := off.CheckNow(t.Context()); err != nil || len(entered) != 0 {
+		t.Errorf("off: %v, %d asked", err, len(entered))
+	}
+}
+
+// blockingStatus answers only when ctx ends, with its error.
+type blockingStatus struct{ asked chan struct{} }
+
+func (b blockingStatus) EgressStatus(ctx context.Context, _ string) (flowdproto.EgressStatus, error) {
+	b.asked <- struct{}{}
+	<-ctx.Done()
+	return flowdproto.EgressStatus{}, ctx.Err()
+}
+
+func TestWatch_checkKeepsNothingForItsOwnContext(t *testing.T) {
+	w := &Watch{On: true, Log: slog.New(slog.DiscardHandler)}
+	w.Check(t.Context(), &fakeStatus{st: withDirect(flowdproto.DirectRefused)})
+
+	// Queued behind another check while its ctx ended: flowd is not asked, nothing kept.
+	api := &fakeStatus{st: withDirect(flowdproto.DirectReached), calls: make(chan struct{}, 1)}
+	w.asking.Lock()
+	queued, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- w.check(queued, api) }()
+	cancel()
+	w.asking.Unlock()
+	if err := waittest.Recv(t, "queued check", done); !errors.Is(err, context.Canceled) {
+		t.Errorf("queued: %v", err)
+	}
+	if len(api.calls) != 0 {
+		t.Error("flowd asked with an ended context")
+	}
+
+	// The caller's ctx ends while flowd answers: not kept as "flowd did not answer".
+	b := blockingStatus{asked: make(chan struct{}, 1)}
+	cut, cancelCut := context.WithCancel(t.Context())
+	go func() { done <- w.check(cut, b) }()
+	waittest.Recv(t, "flowd asked", b.asked)
+	cancelCut()
+	if err := waittest.Recv(t, "cut check", done); !errors.Is(err, context.Canceled) {
+		t.Errorf("cut: %v", err)
+	}
+	if s, _, _ := w.Status(); s != apitypes.EgressStateLocked {
+		t.Errorf("after cut checks: %s", s)
+	}
+}

@@ -130,6 +130,7 @@ var Routes = []Route{
 	{"POST", "/api/presence", "markPresence", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.MarkPresence }},
 
 	{"GET", "/api/egress", "getEgress", "egress", false, true, func(a *Areas) http.HandlerFunc { return a.Egress.GetEgress }},
+	{"POST", "/api/egress/check", "checkEgress", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.CheckEgress }},
 	{"PUT", "/api/egress/mode", "setEgressMode", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.SetEgressMode }},
 	{"GET", "/api/egress/rules", "listEgressRules", "egress", false, true, func(a *Areas) http.HandlerFunc { return a.Egress.ListEgressRules }},
 	{"POST", "/api/egress/rules", "createEgressRule", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.CreateEgressRule }},

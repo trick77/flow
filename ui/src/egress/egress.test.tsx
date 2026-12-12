@@ -285,6 +285,49 @@ describe("NetworkSection", () => {
     expect(manage).toHaveBeenCalled();
   });
 
+  it("checks the lock now: busy, then the fresh state and time", async () => {
+    const calls = routeFetch({
+      "GET /api/egress": json(200, overview()),
+      "POST /api/egress/check": [
+        json(
+          200,
+          overview({ state: "not_locked", checkedAt: "2026-12-11T10:30:00Z" }),
+        ),
+        json(503, { code: "sandbox_unavailable" }),
+      ],
+    });
+    render(<NetworkSection waiting={0} onManage={() => {}} />);
+    const button = await screen.findByRole("button", { name: en.checkNow });
+    fireEvent.click(button);
+    expect(screen.getByRole("button", { name: en.checking })).toBeDisabled();
+    expect(await screen.findByText(/not locked/)).toHaveClass("pill-sun");
+    expect(
+      screen.getByText(
+        `Checked ${formatDateTime(new Date("2026-12-11T10:30:00Z"))}.`,
+        { exact: false },
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: en.checkNow }));
+    await screen.findByText(
+      "Could not check now: The sandbox is not reachable right now.",
+    );
+    // The last state stands.
+    expect(screen.getByText(/not locked/)).toHaveClass("pill-sun");
+    expect(screen.getByRole("button", { name: en.checkNow })).toBeEnabled();
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(2);
+  });
+
+  it("offers no check while the switch is off", async () => {
+    routeFetch({
+      "GET /api/egress": json(200, overview({ enabled: false, state: "off" })),
+    });
+    render(<NetworkSection waiting={0} onManage={() => {}} />);
+    await screen.findByText(/Today:/);
+    expect(
+      screen.queryByRole("button", { name: en.checkNow }),
+    ).not.toBeInTheDocument();
+  });
+
   it("offers a retry when the overview fails", async () => {
     routeFetch({
       "GET /api/egress": [
@@ -310,6 +353,20 @@ describe("NetworkPage", () => {
           ? json(400, { code: "invalid_request", field: "pattern" })
           : json(201, rules[0]),
     });
+
+  it("checks the lock now in its header, the lists kept", async () => {
+    routeFetch({
+      "GET /api/egress": json(200, overview()),
+      "GET /api/egress/rules": json(200, rules),
+      "GET /api/egress/log": json(200, log),
+      "POST /api/egress/check": json(200, overview({ state: "proxy_down" })),
+    });
+    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    await screen.findByText("api.stripe.com");
+    fireEvent.click(screen.getByRole("button", { name: en.checkNow }));
+    expect(await screen.findByText(/no way out/)).toBeInTheDocument();
+    expect(screen.getByText("api.stripe.com")).toBeInTheDocument();
+  });
 
   it("lists, removes behind a confirm and adds by hand", async () => {
     const calls = routes();

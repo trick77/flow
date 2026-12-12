@@ -182,7 +182,10 @@ export function NetworkPage({
 
   return (
     <Page title={t("title")} lead={t("lead")} above={up} onBack={onBack}>
-      <EgressStatus o={data.overview} />
+      <EgressStatus
+        o={data.overview}
+        onChecked={(overview) => setData((d) => (d ? { ...d, overview } : d))}
+      />
       <Tabs
         label={t("tabs")}
         idBase="eg"

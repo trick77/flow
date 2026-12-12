@@ -20,6 +20,11 @@ export const egress = {
   hintOff:
     "The sandbox reaches the internet directly. Set BACKEND_EGRESS_PROXY=1 to send it through Flow.",
   checked: "Checked {{time}}.",
+  // Beside the lock's state: asks the sandbox at once.
+  checkNow: "Check now",
+  checking: "Checking…",
+  // The last state stays shown above it.
+  checkFailed: "Could not check now: {{reason}}",
   today:
     "Today: {{connections}} connections, {{blocked}} blocked, {{waiting}} waiting for you.",
   unknownHosts: "Unknown hosts",

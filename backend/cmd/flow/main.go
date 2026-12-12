@@ -345,6 +345,11 @@ func (eg *egressParts) attach(ctx context.Context, notes *notify.Service, manage
 		sb, err := manager.Lookup(ctx)
 		return err == nil && sb.State == apitypes.SandboxStateWarm
 	}
+	eg.watch.Life = ctx.Done()
+	eg.watch.NotWarm = func(err error) bool { return errors.Is(err, sandboxes.ErrNotWarm) }
+	eg.watch.Warm = func(ctx context.Context) (egress.StatusAPI, error) {
+		return manager.Warm(ctx)
+	}
 }
 
 // run starts the proxy and the target log (with a listen address) and, with the switch on, flowd's check every

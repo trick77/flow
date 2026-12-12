@@ -176,6 +176,7 @@ type Notifications interface {
 // Egress is the egress area: the sandbox's way out through Flow (mode, host rules, target log, open questions).
 type Egress interface {
 	GetEgress(w http.ResponseWriter, r *http.Request)
+	CheckEgress(w http.ResponseWriter, r *http.Request)
 	SetEgressMode(w http.ResponseWriter, r *http.Request)
 	ListEgressRules(w http.ResponseWriter, r *http.Request)
 	CreateEgressRule(w http.ResponseWriter, r *http.Request)
@@ -510,6 +511,9 @@ func (n NotImplemented) MarkPresence(w http.ResponseWriter, _ *http.Request) { n
 
 // GetEgress answers not_implemented.
 func (n NotImplemented) GetEgress(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// CheckEgress answers not_implemented.
+func (n NotImplemented) CheckEgress(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // SetEgressMode answers not_implemented.
 func (n NotImplemented) SetEgressMode(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
