@@ -357,10 +357,10 @@ func (s *Server) resize(sz Size) {
 	if !flowdproto.ValidTerminalSize(sz.Cols, sz.Rows) {
 		return
 	}
+	// The info is set under sizeMu too: two resizes record their sizes in the order the PTY took them.
 	s.sizeMu.Lock()
-	err := s.shell.Resize(sz.Cols, sz.Rows)
-	s.sizeMu.Unlock()
-	if err == nil {
+	defer s.sizeMu.Unlock()
+	if s.shell.Resize(sz.Cols, sz.Rows) == nil {
 		s.mu.Lock()
 		s.info.Size = sz
 		s.mu.Unlock()
