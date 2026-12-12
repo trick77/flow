@@ -73,6 +73,7 @@ const (
 	RouteSecretDelete   = "DELETE /v1/sessions/{id}/secrets/{key}" //nolint:gosec // a route, not a credential
 	RoutePreviewLogPut  = "PUT /v1/sessions/{id}/preview-log"
 	RoutePreviewLogDrop = "DELETE /v1/sessions/{id}/preview-log"
+	RouteFlakyTestsPut  = "PUT /v1/projects/{dir}/flaky-tests"
 	RouteAttachmentPut  = "PUT /v1/sessions/{id}/attachments/{attachment}"
 	RouteAttachmentGet  = "GET /v1/sessions/{id}/attachments/{attachment}"
 	RouteSessionLogDrop = "DELETE /v1/sessions/{id}/log"
@@ -1067,6 +1068,9 @@ func TaskOutputSpan(size, offset int64) (start, n int64, truncated bool) {
 // MaxPreviewLog bounds one preview log's JSON body (PutPreviewLog).
 const MaxPreviewLog = 256 << 10
 
+// MaxFlakyTests bounds the flaky tests file's text (PutFlakyTests).
+const MaxFlakyTests = 256 << 10
+
 // PreviewLog is a session's preview request log as Flow pushes it into the
 // sandbox: the newest Items and, apart, the newest Errors (status >= 400).
 // Log is the log's id: a new one means Flow restarted or forgot the log.
@@ -1161,6 +1165,9 @@ type API interface {
 	PutPreviewLog(ctx context.Context, sessionID string, log PreviewLog) error
 	// DropPreviewLog removes it; a missing one is no error.
 	DropPreviewLog(ctx context.Context, sessionID string) error
+	// PutFlakyTests replaces the project's layout.FlakyTestsFile with text (at most MaxFlakyTests), agent-readable. A
+	// project directory not there (yet) is ErrNotFound: flowd never creates it.
+	PutFlakyTests(ctx context.Context, projectDir string, text []byte) error
 	// PutAttachment stores an image (AttachmentType decides; at most MaxAttachment bytes) for a session flowd knows,
 	// pending until a message.send references its id: that command commits it (layout.AttachmentFile) before it
 	// reaches the host, and refuses an id never uploaded. A repeat replaces a pending one; a committed one is never

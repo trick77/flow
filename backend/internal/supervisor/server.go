@@ -121,6 +121,7 @@ func (s *Supervisor) Handler(token string) http.Handler {
 	mux.HandleFunc(flowdproto.RoutePreviewLogDrop, func(w http.ResponseWriter, r *http.Request) {
 		reply(w, struct{}{}, s.DropPreviewLog(r.Context(), r.PathValue("id")))
 	})
+	mux.HandleFunc(flowdproto.RouteFlakyTestsPut, s.putFlakyTestsRoute)
 	mux.HandleFunc(flowdproto.RouteTaskOutput, s.taskOutputRoute)
 	mux.HandleFunc(flowdproto.RouteBranchRename, func(w http.ResponseWriter, r *http.Request) {
 		var in flowdproto.BranchRename
@@ -283,6 +284,21 @@ func (s *Supervisor) putSecretRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, struct{}{}, s.PutSecret(r.Context(), r.PathValue("id"), r.PathValue("key"), value))
+}
+
+// putFlakyTestsRoute takes the file's text as the raw body.
+func (s *Supervisor) putFlakyTestsRoute(w http.ResponseWriter, r *http.Request) {
+	text, err := io.ReadAll(http.MaxBytesReader(w, r.Body, flowdproto.MaxFlakyTests+1))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, flowdproto.CodeInvalid, "flaky tests too large")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, flowdproto.CodeInvalid, "flaky tests body unreadable")
+		return
+	}
+	reply(w, struct{}{}, s.PutFlakyTests(r.Context(), r.PathValue("dir"), text))
 }
 
 // taskOutputRoute reads a task's output from ?offset=, the output's end without one.
