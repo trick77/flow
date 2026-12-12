@@ -262,7 +262,6 @@ export function StatusBox({
                 <span className="sb-what" title={a.what}>
                   {a.what}
                 </span>
-                {a.brief && <em>{t("perBrief")}</em>}
                 {!Number.isNaN(start) && (
                   <span className="sb-time">
                     {duration(Math.max(0, clock - start))}
@@ -272,9 +271,6 @@ export function StatusBox({
             );
           })}
         </ul>
-      )}
-      {actors.some((a) => a.brief) && (
-        <p className="sb-fine">{t("perBriefFine")}</p>
       )}
       <div className="sb-tail">
         <button

@@ -115,7 +115,7 @@ describe("StatusBox", () => {
     expect(screen.getByRole("status")).not.toHaveTextContent(/for \d/);
   });
 
-  it("names the push the gate runs in, and no brief where none is", () => {
+  it("names the push the gate runs in", () => {
     const pushing = course([
       step("units", "done"),
       step("gate", "running", { at: IDLE }),
@@ -129,10 +129,9 @@ describe("StatusBox", () => {
     expect(region()).toHaveTextContent("A git push runs");
     const actors = region().querySelector(".sb-actors");
     expect(actors).toHaveTextContent("git pushpre-push gate");
-    expect(region()).not.toHaveTextContent("per brief");
   });
 
-  it("lists who works, and marks an agent's task as the orchestrator's wording", () => {
+  it("lists who works", () => {
     const task = (more: Partial<BackgroundTask>): BackgroundTask => ({
       taskId: "t1",
       rowKey: "r1",
@@ -160,10 +159,8 @@ describe("StatusBox", () => {
     expect(region()).toHaveTextContent("The orchestrator works.");
     const rows = region().querySelectorAll(".sb-actors li");
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("implementerunit 1: sort keyper brief");
+    expect(rows[0]).toHaveTextContent("implementerunit 1: sort key");
     expect(rows[1]).toHaveTextContent("sessionUnit 2: sidebar");
-    expect(rows[1]).not.toHaveTextContent("per brief");
-    expect(region()).toHaveTextContent("not something Flow saw");
     // No button while the turn runs.
     expect(
       screen.queryByRole("button", { name: /merge|release|plan/i }),

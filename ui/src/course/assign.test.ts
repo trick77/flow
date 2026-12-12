@@ -365,8 +365,47 @@ describe("assign", () => {
     expect(third.stations[2].items[0]).toBe(second.stations[2].items[0]);
   });
 
-  it("leaves everything earlier without spans", () => {
-    const items = [text("a", 1)];
-    expect(by(items, course(build, []))).toMatchObject({ earlier: ["a"] });
+  it("gives everything to the first station without spans, a group whole", () => {
+    const fresh = build.map((s) => step(s.id, "pending"));
+    const g = fold("g", [row("a", 2), row("b", 3)], { running: true });
+    const items = [user("go", 1), g];
+    const out = assign(items, course(fresh, []));
+    expect(out.earlier).toEqual([]);
+    expect(out.stations[0].items).toEqual(items);
+    expect(out.stations[0].items[1]).toBe(g);
+    expect(out.stations[0].passes).toEqual([]);
+    expect(out.stations.slice(1).every((s) => s.items.length === 0)).toBe(true);
+    // No step at all: nothing to hold them but earlier.
+    expect(by([text("a", 1)], course([], []))).toEqual({ earlier: ["a"] });
+  });
+
+  it("hands the first station's items over to the rules once its span begins", () => {
+    const fresh = build.map((s) => step(s.id, "pending"));
+    const pieces: Pieces = new Map();
+    const old = user("old", 1);
+    const a = text("a", 2);
+    const go = user("go", 5);
+    const b = text("b", 6);
+    const g = fold("g", [row("r", 7), row("s", 21)], { running: true });
+    const items = [old, a, go, b, g];
+    expect(by(items, course(fresh, []), pieces)).toEqual({
+      earlier: [],
+      plan: ["old", "a", "go", "b", "g"],
+      units: [],
+      code_review: [],
+      gate: [],
+    });
+    const begun = course(
+      [step("plan", "done"), step("units", "running"), ...fresh.slice(2)],
+      [span("plan", 10), span("units", 20)],
+    );
+    const out = assign(items, begun, pieces);
+    expect(keys(out.earlier)).toEqual(["old", "a"]);
+    expect(keys(out.stations[0].items)).toEqual(["go", "b", "g"]);
+    expect(keys(out.stations[1].items)).toEqual(["g@20"]);
+    expect(out.earlier[0]).toBe(old);
+    expect(out.earlier[1]).toBe(a);
+    expect(out.stations[0].items[0]).toBe(go);
+    expect(out.stations[0].items[1]).toBe(b);
   });
 });

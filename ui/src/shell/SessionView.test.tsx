@@ -4,10 +4,11 @@ import {
   render,
   renderHook,
   screen,
+  within,
 } from "@testing-library/react";
 
 import * as api from "../api";
-import type { SessionSummary } from "../api/types.gen";
+import type { Course, CourseStep, SessionSummary } from "../api/types.gen";
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
@@ -225,6 +226,82 @@ describe("SessionView", () => {
     expect(openSession).toHaveBeenCalledWith("s1");
     expect(reads()).toEqual(["/api/sessions/kid"]);
     expect(api.listPreviews).not.toHaveBeenCalled();
+  });
+
+  describe("an orchestrator's course", () => {
+    const pending = (id: CourseStep["id"]): CourseStep => ({
+      id,
+      state: "pending",
+      round: 1,
+    });
+    const steps = [pending("plan"), pending("units"), pending("merge")];
+    const lead = (course: Course) =>
+      ({ ...session, id: "lead", status: "working", course }) as SessionSummary;
+    const run = (s: SessionSummary) => {
+      const { container } = render(
+        <SessionView
+          session={s}
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+        />,
+      );
+      const es = FakeEventSource.forUrl("/api/sessions/lead/events")[0];
+      act(() => {
+        es.open();
+        es.emit(
+          "flow",
+          mk(
+            "message.user",
+            { messageId: "m1", text: "Build it", origin: "user" },
+            { seq: 1, ts: "2026-12-12T08:00:00Z" },
+          ),
+        );
+        es.emit(
+          "flow",
+          mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t1" }),
+        );
+        es.emit(
+          "flow",
+          mk(
+            "tool.started",
+            { toolId: "x1", name: "Read", kind: "read", path: "a/b.go" },
+            { seq: 3, turn: "t1" },
+          ),
+        );
+        es.caughtUp();
+      });
+      return container;
+    };
+
+    it("files a fresh course's conversation in its first station", async () => {
+      const container = run(lead({ guard: true, steps }));
+      const plan = await screen.findByRole("button", {
+        name: "Plan: Not yet",
+      });
+      expect(plan).toHaveAttribute("aria-expanded", "true");
+      expect(
+        screen.getByRole("button", { name: "Units: Not yet" }),
+      ).toBeDisabled();
+      const body = plan.closest("li")?.querySelector(".st-b") as HTMLElement;
+      expect(within(body).getByText("Build it")).toBeInTheDocument();
+      // The running group's live line, inside the station.
+      expect(within(body).getByText(/b\.go/)).toBeInTheDocument();
+      expect(container.querySelector(".st")).not.toBeNull();
+    });
+
+    it("keeps the flat timeline for a begun course without spans", async () => {
+      const container = run(
+        lead({
+          guard: true,
+          steps: [{ ...steps[0], state: "done" }, ...steps.slice(1)],
+        }),
+      );
+      expect(await screen.findByText("Build it")).toBeInTheDocument();
+      expect(container.querySelector(".st")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /^Plan: / }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it("shows the lead's worktrees in a child working in them", async () => {
