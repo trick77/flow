@@ -333,8 +333,21 @@ describe("NetworkPage", () => {
     const what = (text: string) =>
       screen.getByText(text).closest("tr, li")!.querySelector(".eg-what");
 
+    const before = (a: Element, b: Element) =>
+      expect(
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
     const stripe = (await screen.findByText("api.stripe.com")).closest("tr")!;
-    expect(stripe.querySelector(".eg-what")).toHaveTextContent("Payments API");
+    const stripeWhat = stripe.querySelector(".eg-what")!;
+    expect(stripeWhat).toHaveTextContent("Payments API");
+    // Host, then what the host is, then the port line.
+    const port = [...stripe.cells[0].querySelectorAll(".eg-sub")].find(
+      (el) => !el.classList.contains("eg-what"),
+    )!;
+    expect(port).toHaveTextContent(en.anyPort);
+    before(stripe.querySelector("code.eg-host")!, stripeWhat);
+    before(stripeWhat, port);
     expect(what("plain.example")).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: /Recent 2/ }));
@@ -342,8 +355,14 @@ describe("NetworkPage", () => {
     expect(what("quiet.example:443")).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: /Built-in 2/ }));
-    expect(what("github.com")).toHaveTextContent("Code hosting");
-    expect(screen.getByText("git, gh")).toBeInTheDocument();
+    const github = what("github.com")!;
+    expect(github).toHaveTextContent("Code hosting");
+    // What the host is sits in the host column, ahead of why it is built in.
+    expect(github.closest(".eg-row-host")).not.toBeNull();
+    const why = screen.getByText("git, gh");
+    expect(why).toHaveClass("eg-why");
+    expect(github.closest("li")).toContainElement(why);
+    before(github, why);
     expect(what("pypi.org")).toBeNull();
 
     const reads = () =>

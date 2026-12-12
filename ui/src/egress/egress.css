@@ -204,13 +204,20 @@
   margin-top: 2px;
   max-width: 60ch;
 }
-/* Built-in: the hand-written why first, the model's line under it. */
-.eg-row-text {
-  display: grid;
-  gap: 2px;
-  justify-items: end;
+/* Column flex: the host stays a flex item as it was without the model's
+   line, no line box adding height above it. */
+.eg-row-host {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
   min-width: 0;
-  max-width: 420px;
+}
+/* Shrinks past its content so a sentence-long reason cannot squeeze the host. */
+.eg-row .eg-why {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(420px, 50%);
   text-align: right;
 }
 @media (max-width: 560px) {
@@ -218,8 +225,8 @@
     flex-direction: column;
     gap: 4px;
   }
-  .eg-row-text {
-    justify-items: start;
+  .eg-row .eg-why {
+    max-width: none;
     text-align: left;
   }
 }
