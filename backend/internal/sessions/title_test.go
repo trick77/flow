@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/flowdproto"
 )
 
 // fakeTitler answers title with ok; gate, when set, holds each call until it is closed.
@@ -147,6 +149,76 @@ func TestOwnerTitle(t *testing.T) {
 	} {
 		if _, ok := ownerTitle(in); ok != want {
 			t.Errorf("ownerTitle(%q) ok %v, want %v", in, ok, want)
+		}
+	}
+}
+
+// A rename flowd made that the rows missed (the store failed after it) is taken from flowd's answer at the next
+// host start.
+func TestHostStart_takesTheBranchFlowdRenamed(t *testing.T) {
+	r := newRig(t)
+	s := createWithMessage(t, r, "rename the project")
+	id := s.Summary.ID
+	if _, err := r.sb.api.RenameBranch(t.Context(), id, flowdproto.BranchRename{From: s.Summary.Branch,
+		To: "flow/helper-title"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Host(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	se, _ := r.svc.Store.Get(t.Context(), id)
+	wts, _ := r.svc.Store.Worktrees(t.Context(), id)
+	if se.Branch != "flow/helper-title" || len(wts) != 1 || wts[0].Branch != "flow/helper-title" {
+		t.Errorf("row %q, worktrees %+v", se.Branch, wts)
+	}
+}
+
+// titlerFunc is a Titler from a function.
+type titlerFunc func(ctx context.Context, sessionID, projectID, text string) (string, bool)
+
+func (f titlerFunc) Title(ctx context.Context, sessionID, projectID, text string) (string, bool) {
+	return f(ctx, sessionID, projectID, text)
+}
+
+// At shutdown the base context ends and FlushTitles waits for the call in flight: an answer that comes only then is
+// not stored, and a creation after the flush asks for no title. The next start ends the cut-off calls' pending state.
+func TestHelperTitle_flushAtShutdown(t *testing.T) {
+	r := newRig(t)
+	base, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := r.svc.Start(base); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	started := make(chan struct{}, 2)
+	r.svc.Titles = titlerFunc(func(ctx context.Context, _, _, _ string) (string, bool) {
+		calls.Add(1)
+		started <- struct{}{}
+		<-ctx.Done()
+		return "Late title", true
+	})
+	s := createWithMessage(t, r, "rename the project")
+	<-started
+	cancel()
+	if !r.svc.FlushTitles(waittest.HangGuard) {
+		t.Fatal("title call outlived the flush")
+	}
+	other := createWithMessage(t, r, "another one")
+	r.svc.titling.Wait()
+	if n := calls.Load(); n != 1 {
+		t.Errorf("%d title calls, want 1", n)
+	}
+	next := &Service{Store: r.svc.Store, Projects: r.svc.Projects, Sandboxes: r.svc.Sandboxes, Hub: r.hub, Log: r.svc.Log,
+		Retry: r.svc.Retry}
+	base2, cancel2 := context.WithCancel(t.Context())
+	defer cancel2()
+	if err := next.Start(base2); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{s.Summary.ID, other.Summary.ID} {
+		if se, _ := r.svc.Store.Get(t.Context(), id); se.Title == "Late title" || se.TitlePending ||
+			se.TitleSource != "derived" {
+			t.Errorf("after the next start %+v", se)
 		}
 	}
 }
