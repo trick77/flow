@@ -1719,7 +1719,8 @@
           "file": { "type": "string" },
           "to": { "type": "string" },
           "added": { "type": "integer" },
-          "removed": { "type": "integer" }
+          "removed": { "type": "integer" },
+          "open": { "type": "boolean" }
         }
       },
       "CourseObjection": {

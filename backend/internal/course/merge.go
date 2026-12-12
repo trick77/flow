@@ -28,6 +28,24 @@ type Merge struct {
 var mergeMethods = map[string]string{"--merge": "merge", "-m": "merge", "--squash": "squash", "-s": "squash",
 	"--rebase": "rebase", "-r": "rebase"}
 
+// shortMethod is the method a word of combined short flags names (-rd, -sd: "rebase", "squash"; "": none). Its letters
+// are read up to one that takes a value (-t, -b, -F, -A, -R, -H): what follows it is that value.
+func shortMethod(w string) string {
+	if len(w) < 2 || w[0] != '-' || w[1] == '-' {
+		return ""
+	}
+	method := ""
+	for _, c := range w[1:] {
+		if strings.ContainsRune("tbFARH", c) {
+			break
+		}
+		if m, ok := mergeMethods["-"+string(c)]; ok {
+			method = m
+		}
+	}
+	return method
+}
+
 // Merging reads a command line for the commands the guard stops: gh pr merge, a git push whose refspec names one of
 // defaults as its target (git push origin top:master, HEAD:main), and a git push --no-verify. Not a shell parser:
 // the words of each segment (adapterkit.Segments) are read, so a command only mentioned in a string (echo "gh pr
@@ -46,6 +64,8 @@ func Merging(command string, defaults []string) (Merge, bool) {
 					m.Auto = true
 				}
 				if method, ok := mergeMethods[w]; ok {
+					m.Method = method
+				} else if method := shortMethod(w); method != "" {
 					m.Method = method
 				}
 				if n, err := strconv.Atoi(strings.TrimPrefix(w, "#")); err == nil && n > 0 && m.PR == 0 {

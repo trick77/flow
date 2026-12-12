@@ -63,6 +63,29 @@ func TestGateLine(t *testing.T) {
 	}
 }
 
+func TestGateLine_gitReport(t *testing.T) {
+	hook := "ship: gate\n\x1b[32mship: check passed in 3m53s\x1b[0m\n"
+	for name, c := range map[string]struct{ out, want string }{
+		"ref update": {hook + "To github.com:o/r.git\n   49fb359..59f6b5a  master -> master\n",
+			"ship: check passed in 3m53s"},
+		"-u": {hook + "To github.com:o/r.git\n * [new branch]      flow/a -> flow/a\n" +
+			"branch 'flow/a' set up to track 'origin/flow/a'.\n", "ship: check passed in 3m53s"},
+		"progress": {hook + "Enumerating objects: 5, done.\nCounting objects: 100% (5/5), done.\n" +
+			"Delta compression using up to 8 threads\nCompressing objects:  50% (1/2)\rCompressing objects: 100% (2/2), done.\n" +
+			"Writing objects: 100% (3/3), 300 bytes | 300.00 KiB/s, done.\n" +
+			"Total 3 (delta 2), reused 0 (delta 0), pack-reused 0\nremote: Resolving deltas: 100% (2/2)\n" +
+			"To github.com:o/r.git\n + 1234567...89abcde flow/a -> flow/a (forced update)\n",
+			"ship: check passed in 3m53s"},
+		"git only": {"Enumerating objects: 5, done.\nTotal 3 (delta 2)\nTo github.com:o/r.git\n" +
+			"   49fb359..59f6b5a  master -> master\n", ""},
+		"up to date": {"Everything up-to-date\n", ""},
+	} {
+		if got := gateLine(c.out); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 func TestPull_created(t *testing.T) {
 	for cmd, title := range map[string]string{
 		`gh pr create --title "ui: the list" --body "x"`:   "ui: the list",

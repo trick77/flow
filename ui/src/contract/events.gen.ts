@@ -1087,7 +1087,10 @@ export interface CourseUnit {
   state: CourseUnitState;
   /** A started session: its files and lines are not seen by this host. */
   session?: boolean;
-  /** Distinct paths its Edit/Write calls touched; absent while it runs and for a started session. */
+  /**
+   * Distinct paths its Edit/Write calls wrote, each with at least one call that ended ok; absent while
+   * it runs and for a started session.
+   */
   files?: number;
   /** Lines its Edit/Write calls added; absent while it runs and for a started session. */
   added?: number;
@@ -1118,14 +1121,16 @@ export interface CourseMockFile {
   to?: string;
   /**
    * Lines added by the writes of this round; absent while a run or write call that writes it has not
-   * ended.
+   * ended, and when they added none.
    */
   added?: number;
   /**
    * Lines removed by the writes of this round; absent while a run or write call that writes it has not
-   * ended.
+   * ended, and when they removed none.
    */
   removed?: number;
+  /** True while the run or call writing it has not ended; absent otherwise. */
+  open?: boolean;
 }
 
 /**
@@ -1278,9 +1283,10 @@ export interface CourseUpdated {
    */
   passes?: CoursePass[];
   /**
-   * The last non-empty line the push that passed the gate printed, ANSI escapes stripped, cut to 200
-   * bytes; absent when that push ran in the background, printed nothing, ran other commands after it, or
-   * the gate is not done on the current HEAD.
+   * The last non-empty line the pre-push hook of the push that passed the gate printed (the output
+   * before git's own report from its To <url> line on, git's progress lines skipped), ANSI escapes
+   * stripped, cut to 200 bytes; absent when that push ran in the background, its hook printed nothing,
+   * ran other commands after it, or the gate is not done on the current HEAD.
    */
   gateLine?: string;
   /** The cycle's pull request; absent while there is none. */
