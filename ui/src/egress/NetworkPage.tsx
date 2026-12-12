@@ -59,8 +59,9 @@ const matches = (q: string, ...texts: (string | undefined)[]) =>
 // it may not (Blocked, hosts and IPv4 networks, with Flow's own address),
 // what it reached or tried in the last 7 days (Recent, with Allow and Block)
 // and what Flow allows without a rule (Built-in). One list for the whole
-// sandbox: a project is only the one that asked first. rev is bumped by the
-// app stream's network questions: each change reads the lists again.
+// sandbox: a project is only the one that asked first. rev changes with the
+// app stream's network questions and descriptions: each change reads the
+// lists again.
 export function NetworkPage({
   projects,
   rev = 0,
@@ -68,7 +69,7 @@ export function NetworkPage({
   onBack,
 }: {
   projects: Project[];
-  rev?: number;
+  rev?: string | number;
   onSettings: () => void;
   onBack?: () => void;
 }) {
@@ -259,7 +260,12 @@ export function NetworkPage({
               {data.overview.builtin.map((b) => (
                 <li key={b.pattern} className="eg-row">
                   <code className="eg-host">{b.pattern}</code>
-                  <span className="eg-why">{b.why}</span>
+                  <span className="eg-row-text">
+                    <span className="eg-why">{b.why}</span>
+                    {b.description && (
+                      <span className="eg-what">{b.description}</span>
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -339,6 +345,9 @@ function RuleTable({
                   </span>
                 )}
                 <span className="eg-sub">{portText(t, r)}</span>
+                {r.description && (
+                  <span className="eg-sub eg-what">{r.description}</span>
+                )}
                 {confirming && (
                   <div
                     className="confirm"
@@ -531,6 +540,9 @@ function Recent({
                     <code className="eg-host">
                       {e.host}:{e.port}
                     </code>
+                    {e.description && (
+                      <span className="eg-sub eg-what">{e.description}</span>
+                    )}
                   </td>
                   <td>
                     <span className={`label-pill ${resultPill[e.result]}`}>

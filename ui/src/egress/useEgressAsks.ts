@@ -9,6 +9,9 @@ export interface EgressAsks {
   asks: EgressAsk[];
   // drop takes a question away at once (its answer was taken).
   drop: (id: string) => void;
+  // described counts the egress.described frames: hosts got descriptions,
+  // whoever shows egress lists reads them again when it changes.
+  described: number;
   // follower goes to useSessions: the app stream's frames and (re)opens.
   follower: StreamFollower;
 }
@@ -34,12 +37,13 @@ export function applyAskEvent(list: EgressAsk[], e: AppEvent): EgressAsk[] {
 }
 
 // useEgressAsks keeps the open network questions: read on mount and on every
-// (re)open of /api/events (it has no replay), changed by egress.asked and
-// egress.settled in between. Frames that arrive while a read is under way are
+// (re)open of /api/events (it has no replay) and on egress.described, changed
+// by egress.asked and egress.settled in between. Frames that arrive while a read is under way are
 // applied again on top of its answer; only the newest read counts. A failed
 // read keeps what is shown.
 export function useEgressAsks(): EgressAsks {
   const [asks, setAsks] = useState<EgressAsk[]>([]);
+  const [described, setDescribed] = useState(0);
   const generation = useRef(0);
   const during = useRef<AppEvent[] | null>(null);
 
@@ -70,6 +74,11 @@ export function useEgressAsks(): EgressAsks {
   const follower = useMemo<StreamFollower>(
     () => ({
       onEvent: (e) => {
+        if (e.kind === "egress.described") {
+          setDescribed((n) => n + 1);
+          reload();
+          return;
+        }
         if (e.kind !== "egress.asked" && e.kind !== "egress.settled") return;
         during.current?.push(e);
         setAsks((list) => applyAskEvent(list, e));
@@ -79,7 +88,7 @@ export function useEgressAsks(): EgressAsks {
     [reload],
   );
 
-  return { asks, drop, follower };
+  return { asks, drop, described, follower };
 }
 
 // joinFollowers hands each frame and (re)open to every follower in turn.

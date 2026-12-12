@@ -89,6 +89,7 @@ export function AskBanner({
             {ask.host}:{ask.port}
           </code>
         </p>
+        {ask.description && <p className="eg-banner-what">{ask.description}</p>}
         <p className="eg-banner-detail">
           {named
             ? t("askDetailSession", {
