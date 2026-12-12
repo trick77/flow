@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -501,5 +502,52 @@ func TestModelLimits(t *testing.T) {
 		"deepseek/deepseek-pro": 64000, "other/m": 2000}
 	if !reflect.DeepEqual(limits, want) {
 		t.Errorf("limits %v, want %v", limits, want)
+	}
+}
+
+// modelLimitsOf runs ModelLimits against a server that answers body.
+func modelLimitsOf(t *testing.T, body string) (map[string]int64, error) {
+	t.Helper()
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, body)
+	})
+	return c.ModelLimits(t.Context(), "")
+}
+
+// A body with no model list is an error naming its key names, sorted and capped, and none of its values.
+func TestModelLimits_diagnostic(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, body, want string
+	}{
+		{"wrapped object without a list", `{"data":{"cursor":"secret-cursor","providers":[]},"location":"/secret"}`,
+			"opencode: model list not understood: top {data, location}, data {cursor, providers}"},
+		{"no data", `{"result":{"secret-model":{"context":7777}}}`,
+			"opencode: model list not understood: top {result}"},
+		{"scalar", `"secret-string"`, "opencode: model list not understood: top string"},
+		{"null", `null`, "opencode: model list not understood: top null"},
+	} {
+		_, err := modelLimitsOf(t, c.body)
+		if err == nil {
+			t.Errorf("%s: no error", c.name)
+			continue
+		}
+		if err.Error() != c.want {
+			t.Errorf("%s: %q\nwant %q", c.name, err, c.want)
+		}
+		for _, secret := range []string{"secret", "Secret", "7777"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("%s: the error carries a value: %q", c.name, err)
+			}
+		}
+	}
+	// More than 20 keys: the first 20 sorted names, then the mark.
+	var keys []string
+	for i := range 25 {
+		keys = append(keys, fmt.Sprintf(`"k%02d":1`, i))
+	}
+	_, err := modelLimitsOf(t, "{"+strings.Join(keys, ",")+"}")
+	if err == nil || !strings.Contains(err.Error(), "k19, …}") || strings.Contains(err.Error(), "k20") {
+		t.Errorf("capped keys: %v", err)
 	}
 }
