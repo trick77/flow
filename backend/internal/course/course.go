@@ -115,6 +115,15 @@ type mark struct {
 // maxSpans bounds Fold.spans: beyond it the oldest go.
 const maxSpans = 64
 
+// maxStarts bounds Fold.starts: beyond it the oldest call's start goes (a call that never ended).
+const maxStarts = 64
+
+// started is where a main-thread tool call began.
+type started struct {
+	tool string
+	at   mark
+}
+
 // Fold is one session's course, fed every logged event in order (Apply). Not safe for concurrent use: the host
 // holds its lock.
 type Fold struct {
@@ -159,8 +168,44 @@ type Fold struct {
 	checkOK    bool        // a plan reviewer call on this plan ended ok, none started since
 	checkTurn  string      // the turn the last plan check started in
 
-	spans []event.CourseSpan // where each pass of a step in this cycle began, by seq
-	seq   int                // the seq of the last event applied
+	spans  []event.CourseSpan // where each pass of a step in this cycle began, by seq
+	seq    int                // the seq of the last event applied
+	starts []started          // main-thread tool calls not yet ended, oldest first: a pass a call makes begins there
+}
+
+// startOf is where the tool call began; the current event when the fold never saw its start.
+func (f *Fold) startOf(tool string, at time.Time) mark {
+	if i := slices.IndexFunc(f.starts, func(s started) bool { return s.tool == tool }); tool != "" && i >= 0 {
+		return f.starts[i].at
+	}
+	return mark{f.seq, at}
+}
+
+// remember keeps where a tool call began, the oldest forgotten beyond maxStarts.
+func (f *Fold) remember(tool string, m mark) {
+	if tool == "" {
+		return
+	}
+	f.starts = append(f.starts, started{tool, m})
+	if n := len(f.starts) - maxStarts; n > 0 {
+		f.starts = slices.Delete(f.starts, 0, n)
+	}
+}
+
+// refusedStart is where the latest running shell call of the refused command began; the current event when none
+// was logged before the refusal.
+func (f *Fold) refusedStart(cmd string, at time.Time) mark {
+	for i := len(f.starts) - 1; i >= 0; i-- {
+		if c, ok := f.bash[f.starts[i].tool]; ok && c == cmd {
+			return f.starts[i].at
+		}
+	}
+	return mark{f.seq, at}
+}
+
+// ended forgets a tool call's start.
+func (f *Fold) ended(tool string) {
+	f.starts = slices.DeleteFunc(f.starts, func(s started) bool { return s.tool == tool })
 }
 
 // way is a way back: from a step to an earlier one.
@@ -313,12 +358,17 @@ func (f *Fold) beginAt(id event.CourseStepId, m mark, at time.Time) *step {
 // finish marks a step done, ending its pass; a step that ends with no pass open was a pass of its own, begun and
 // ended at once.
 func (f *Fold) finish(id event.CourseStepId, at time.Time) *step {
+	return f.finishFrom(id, mark{f.seq, at}, at)
+}
+
+// finishFrom is finish with a pass of its own beginning at m: where the call that made it began.
+func (f *Fold) finishFrom(id event.CourseStepId, m mark, at time.Time) *step {
 	s := f.steps[id]
 	if s.rounds == 0 {
 		s.rounds = 1
 	}
 	if !f.closeSpan(id, at) && s.state != event.CourseStateRunning {
-		f.addSpan(id, mark{f.seq, at})
+		f.addSpan(id, m)
 		f.closeSpan(id, at)
 	}
 	s.state, s.at = event.CourseStateDone, at
@@ -444,7 +494,8 @@ func (f *Fold) Apply(e event.Event) {
 			f.refusedFor = nil
 			f.spans = nil // the spans are the cycle's
 		}
-		f.begin(event.CourseStepIdPlan, at)
+		// The plan's pass begins with the call that proposed it.
+		f.beginAt(event.CourseStepIdPlan, f.startOf(p.ToolID, at), at)
 	case *event.PlanResolved:
 		if p.Decision != event.PlanDecisionApproved {
 			break
@@ -516,8 +567,8 @@ func (f *Fold) Apply(e event.Event) {
 		if s.rounds == 0 {
 			s.rounds = 1
 		}
-		// The merge tried and stopped: a pass of its own.
-		f.addSpan(event.CourseStepIdMerge, mark{f.seq, at})
+		// The merge tried and stopped: a pass of its own, from the refused call's start when it was logged first.
+		f.addSpan(event.CourseStepIdMerge, f.refusedStart(p.Command, at))
 		f.closeSpan(event.CourseStepIdMerge, at)
 		f.refusedFor = slices.Clone(p.Missing)
 		for _, id := range p.Missing {
@@ -539,6 +590,7 @@ func (f *Fold) Apply(e event.Event) {
 func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 	at := e.TS
 	here := mark{int(e.Seq), at}
+	f.remember(p.ToolID, here)
 	switch p.Name {
 	case toolAgent, toolTask:
 		switch p.AgentType {
@@ -896,6 +948,7 @@ func (f *Fold) unitEnded(at time.Time) {
 }
 
 func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
+	defer f.ended(p.ToolID)
 	switch {
 	case slices.ContainsFunc(f.runs, func(r *run) bool { return r.tool == p.ToolID }):
 		f.runEnded(at, p.ToolID)
@@ -1001,8 +1054,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		m, found := Merging(cmd, f.Defaults)
 		// --auto only turns auto-merge on: the merge has not happened.
+		// A merge or release is a pass of its own, from its command's start to its end.
 		if found && ((m.PRMerge && !m.Auto) || m.DefaultPush) {
-			s := f.finish(event.CourseStepIdMerge, at)
+			s := f.finishFrom(event.CourseStepIdMerge, f.startOf(p.ToolID, at), at)
 			s.pr, s.commit = m.PR, "" // from git (SawGit)
 		}
 		// A new merge, now or by auto-merge later, is not in the release made before it.
@@ -1011,7 +1065,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			f.reset(event.CourseStepIdRelease)
 		}
 		if Releasing(cmd) {
-			f.finish(event.CourseStepIdRelease, at)
+			f.finishFrom(event.CourseStepIdRelease, f.startOf(p.ToolID, at), at)
 		}
 	}
 }
