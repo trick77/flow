@@ -124,6 +124,41 @@ function defined(f: FoldItem): FoldItem {
   return f;
 }
 
+// piecesOf splits a work group into pieces of its rows, each with its key:
+// the turn's start stays on the first piece, its clock and outcome on the
+// last; a piece's seq is its first row's (the first keeps the group's).
+function piecesOf(
+  item: FoldItem,
+  parts: readonly { key: string; rows: ActivityRow[] }[],
+): FoldItem[] {
+  const {
+    selfStarted,
+    trigger,
+    scheduledFor,
+    key: _key,
+    rows: _rows,
+    seq: _seq,
+    ...tail
+  } = item;
+  return parts.map(({ key, rows }, n) => {
+    const seq = n === 0 ? item.seq : rows[0].seq;
+    const start = n === 0 ? { selfStarted, trigger, scheduledFor } : {};
+    return defined(
+      n === parts.length - 1
+        ? { ...tail, ...start, type: "fold", key, rows, seq }
+        : {
+            ...start,
+            type: "fold",
+            key,
+            running: false,
+            latest: false,
+            rows,
+            seq,
+          },
+    );
+  });
+}
+
 // cutOf is where the current cycle begins in the log (rule 4): the seq the
 // newest earlier cycle ended at, or the owner's message before it that
 // opened the new one.
@@ -278,7 +313,8 @@ function leadsInto(
 //    The owner's message that opened the new cycle, with what followed it up
 //    to the cut, is the new cycle's: the cut moves back to it when no span
 //    of the earlier cycle began after it and no work of a turn before it
-//    runs on past it.
+//    runs on past it. A work group whose rows cross the cut is split there
+//    as by rule 2.
 // 5. Once the last span ended and the course stands at a later station that
 //    began no span yet (the merge waiting on the owner), what came after
 //    that end is that station's, without a pass.
@@ -308,14 +344,45 @@ export function assign(
   // Each item's place in the log, an item without a seq at the one before.
   const at: (number | undefined)[] = [];
   all.forEach((it, i) => at.push(it.seq ?? (i > 0 ? at[i - 1] : undefined)));
-  // Rule 4: the newest earlier cycle's end cuts the log.
+  const next: Pieces = new Map();
+  const keep = (p: FoldItem): FoldItem => {
+    const before = pieces.get(p.key);
+    const out = before !== undefined && same(before, p) ? before : p;
+    next.set(out.key, out);
+    return out;
+  };
+  // Rule 4: the newest earlier cycle's end cuts the log. A work group whose
+  // rows cross it is split there as at a span's beginning (rule 2): the later
+  // piece, keyed by the cut, is the current cycle's. Its own splits key by
+  // the group's key.
   const cut = cutOf(all, course.earlier);
-  const earlier: TimelineItem[] =
-    cut === undefined ? [] : all.filter((_, i) => (at[i] ?? -Infinity) < cut);
-  const items =
-    cut === undefined ? all : all.filter((_, i) => (at[i] ?? -Infinity) >= cut);
-  const pos =
-    cut === undefined ? at : at.filter((s) => (s ?? -Infinity) >= cut);
+  const cutFrom = new Map<TimelineItem, string>();
+  const earlier: TimelineItem[] = [];
+  const items: TimelineItem[] = [];
+  const pos: (number | undefined)[] = [];
+  all.forEach((it, i) => {
+    if (cut === undefined || (at[i] ?? -Infinity) >= cut) {
+      items.push(it);
+      pos.push(at[i]);
+      return;
+    }
+    const k =
+      it.type === "fold"
+        ? it.rows.findIndex((r) => r.seq !== undefined && r.seq >= cut)
+        : -1;
+    if (it.type !== "fold" || k <= 0) {
+      earlier.push(it);
+      return;
+    }
+    const [before, after] = piecesOf(it, [
+      { key: it.key, rows: it.rows.slice(0, k) },
+      { key: `${it.key}@${cut}`, rows: it.rows.slice(k) },
+    ]).map(keep);
+    earlier.push(before);
+    items.push(after);
+    pos.push(after.seq);
+    cutFrom.set(after, it.key);
+  });
   // Rule 5: a span without a pass for the station the course stands at.
   const spans = [...(course.spans ?? [])];
   const standing = standingFrom(items, course);
@@ -380,14 +447,6 @@ export function assign(
     return Math.max(k >= 0 ? k : i >= from ? 0 : -1, lead);
   };
 
-  const next: Pieces = new Map();
-  const keep = (p: FoldItem): FoldItem => {
-    const before = pieces.get(p.key);
-    const out = before !== undefined && same(before, p) ? before : p;
-    next.set(out.key, out);
-    return out;
-  };
-
   // Rule 6: the agent's texts right before the span of the station the
   // course stands at lead into it.
   const into = leadsInto(items, pos, spans, course);
@@ -442,39 +501,17 @@ export function assign(
       put(last, item);
       return;
     }
-    const {
-      selfStarted,
-      trigger,
-      scheduledFor,
-      key: _key,
-      rows: _rows,
-      seq: _seq,
-      ...tail
-    } = item;
-    runs.forEach((run, n) => {
-      // A later piece's key is its group's and the slot's span: the timeline
-      // knows the running group's last piece by that prefix.
-      const key = n === 0 ? item.key : `${item.key}@${spans[run.slot].seq}`;
-      const seq = n === 0 ? item.seq : run.rows[0].seq;
-      // The turn's start stays on the first piece, its clock on the last.
-      const start = n === 0 ? { selfStarted, trigger, scheduledFor } : {};
-      const piece = keep(
-        defined(
-          n === runs.length - 1
-            ? { ...tail, ...start, type: "fold", key, rows: run.rows, seq }
-            : {
-                ...start,
-                type: "fold",
-                key,
-                running: false,
-                latest: false,
-                rows: run.rows,
-                seq,
-              },
-        ),
-      );
-      put(run.slot, piece);
-    });
+    // A later piece's key is its group's and the slot's span: the timeline
+    // knows the running group's last piece by that prefix.
+    const base = cutFrom.get(item) ?? item.key;
+    const split = piecesOf(
+      item,
+      runs.map((run, n) => ({
+        key: n === 0 ? item.key : `${base}@${spans[run.slot].seq}`,
+        rows: run.rows,
+      })),
+    );
+    runs.forEach((run, n) => put(run.slot, keep(split[n])));
     last = runs[runs.length - 1].slot;
   });
   pieces.clear();

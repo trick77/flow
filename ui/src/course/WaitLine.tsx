@@ -9,7 +9,7 @@ import type { PlanItem } from "../timeline/fold";
 import { continueMode, DEFAULT_MODES } from "../timeline/PlanCard";
 import type { Station } from "./assign";
 import { Mark } from "./Dot";
-import { current, refused, stepOf, type Now } from "./model";
+import { refused, shownCurrent, stepOf, type Now } from "./model";
 import "./course.css";
 
 // WaitKind is what the owner is asked at a station: look at the mock,
@@ -83,7 +83,7 @@ export function useSay(
     outcome: Promise<SendOutcome>,
   ) => void,
 ): Say {
-  const cur = course ? current(course) : undefined;
+  const cur = course ? shownCurrent(course) : undefined;
   const at = cur ? `${cur.id}:${cur.state}` : "";
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);

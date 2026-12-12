@@ -193,8 +193,30 @@ describe("summary", () => {
         course: { ...course, release: { at } },
       }),
     ).toBe("release command ok");
+    // A host that sends no release: the step's own fact, with its time.
+    expect(
+      summary(t, step("release", "done", { at }), {
+        course: { ...course, release: undefined },
+      }),
+    ).toMatch(/^started .*\d\d:\d\d$/);
     // The merge is where the course stands: the release follows it.
     expect(summary(t, step("release", "pending"), o)).toBe("after the merge");
+    // A fixes step hidden in this cycle (its round count kept from an
+    // earlier one) is not where the course stands: the merge is.
+    const kept: Course = {
+      ...course,
+      units: [],
+      steps: [
+        step("code_review", "done"),
+        step("fixes", "pending", { round: 1 }),
+        step("gate", "done"),
+        step("merge", "pending"),
+        step("release", "pending"),
+      ],
+    };
+    expect(summary(t, step("release", "pending"), { course: kept })).toBe(
+      "after the merge",
+    );
   });
 
   it("says what the owner is waited on for", () => {
