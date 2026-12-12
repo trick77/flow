@@ -1074,6 +1074,8 @@ function createFolder(): Folder {
   let turnTools = 0;
   const turnCalls = new Set<string>();
   const turnTasks = new Set<string>();
+  // The tokens of a turn's task's earlier runs in that turn, by task.
+  const turnTaskPast = new Map<string, number>();
   // The open turn while no group of it follows a message read inside it.
   let bubbleTurn: string | undefined;
   // The group a turn without a turn id started; its end ends that group,
@@ -1341,6 +1343,11 @@ function createFolder(): Folder {
     if (m.runId !== undefined) rec.runId = m.runId;
     // A new run counts from its own start.
     if (rerun || name === TASK_STARTED) {
+      // The turn's figure never shrinks: an earlier run's tokens stay in it.
+      const past = rec.usage?.tokens;
+      if (past !== undefined && turnTasks.has(m.taskId)) {
+        turnTaskPast.set(m.taskId, (turnTaskPast.get(m.taskId) ?? 0) + past);
+      }
       rec.usage = undefined;
       rec.startedAt = undefined;
       rec.activity = undefined;
@@ -1350,7 +1357,11 @@ function createFolder(): Folder {
     if (m.jobKind !== undefined) rec.jobKind = m.jobKind;
     if (name === TASK_STARTED) {
       rec.startedAt = e.ts;
-      if (turnOpen) turnTasks.add(m.taskId);
+      // The open turn's task: its call is one of the turn's, or unknown.
+      const call = m.toolUseId ?? e.parentTool;
+      if (turnOpen && (call === undefined || turnCalls.has(call))) {
+        turnTasks.add(m.taskId);
+      }
       if (m.taskType !== undefined) rec.taskType = m.taskType;
       if (m.workflowName !== undefined) rec.workflowName = m.workflowName;
       if (m.kind !== undefined) {
@@ -1544,6 +1555,8 @@ function createFolder(): Folder {
         }
         break;
       case "turn.started": {
+        const sameTurn =
+          turnOpen && e.turn !== undefined && e.turn === openTurn;
         // A delivery's cards come before its turn.started.
         reportBubble = undefined;
         reportCards = 0;
@@ -1580,10 +1593,14 @@ function createFolder(): Folder {
           dirty.add(f);
           turnlessFold = f;
         }
+        // The open turn's start written again keeps its work so far.
+        if (!sameTurn) {
+          turnTools = 0;
+          turnCalls.clear();
+          turnTasks.clear();
+          turnTaskPast.clear();
+        }
         turnOpen = true;
-        turnTools = 0;
-        turnCalls.clear();
-        turnTasks.clear();
         turnOrigin = e.data.origin ?? "user";
         if (self) turnFrom = undefined;
         break;
@@ -1705,7 +1722,9 @@ function createFolder(): Folder {
         if (
           turnOpen &&
           d.origin !== "user" &&
-          (e.parentTool === undefined || turnCalls.has(e.parentTool))
+          (e.parentTool === undefined
+            ? e.turn === undefined || e.turn === openTurn
+            : turnCalls.has(e.parentTool))
         ) {
           turnCalls.add(d.toolId);
           turnTools++;
@@ -2163,8 +2182,13 @@ function createFolder(): Folder {
     if (turnOpen) {
       const work: TurnWork = { tools: turnTools };
       for (const id of turnTasks) {
-        const n = tasks.get(id)?.usage?.tokens;
-        if (n !== undefined) work.tokens = (work.tokens ?? 0) + n;
+        const rec = tasks.get(id);
+        // Housekeeping is no subagent: not counted.
+        if (rec === undefined || rec.ambient || rec.skip) continue;
+        const past = turnTaskPast.get(id);
+        const now = rec.usage?.tokens;
+        if (past === undefined && now === undefined) continue;
+        work.tokens = (work.tokens ?? 0) + (past ?? 0) + (now ?? 0);
       }
       out.turnWork = work;
     }
