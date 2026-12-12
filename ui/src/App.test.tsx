@@ -1321,8 +1321,14 @@ describe("App", () => {
     expect(
       screen.queryByRole("button", { name: en.shell.startSandbox }),
     ).toBeNull();
-    // The sandbox notice in the stack says the same, as a status.
-    expect(notice(en.shell.sandboxChipSetup)).toHaveAttribute("role", "status");
+    // The sandbox notice in the stack says the same, as a status. Its effect
+    // may run a tick after the header's text (findByText leaves act).
+    await waitFor(() =>
+      expect(notice(en.shell.sandboxChipSetup)).toHaveAttribute(
+        "role",
+        "status",
+      ),
+    );
     const app = FakeEventSource.forUrl("/api/events")[0];
     act(() => {
       app.emit("app", {
