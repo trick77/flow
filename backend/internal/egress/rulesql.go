@@ -123,6 +123,45 @@ func (s SQL) SetMode(ctx context.Context, m Mode) error {
 	return err
 }
 
+var _ HostStore = SQL{}
+
+// Hosts implements HostStore.
+func (s SQL) Hosts(ctx context.Context) ([]HostRow, error) {
+	q, err := s.DB.QueryContext(ctx, `SELECT host, description, asked_at FROM egress_hosts`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = q.Close() }()
+	var out []HostRow
+	for q.Next() {
+		var r HostRow
+		var asked string
+		if err := q.Scan(&r.Host, &r.Description, &asked); err != nil {
+			return nil, err
+		}
+		r.AskedAt = store.Parse(asked)
+		out = append(out, r)
+	}
+	return out, q.Err()
+}
+
+// PutHosts implements HostStore: one transaction, a host stored again replaces its description.
+func (s SQL) PutHosts(ctx context.Context, rows []HostRow) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, r := range rows {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO egress_hosts (host, description, asked_at) VALUES (?, ?, ?)
+			ON CONFLICT (host) DO UPDATE SET description = excluded.description, asked_at = excluded.asked_at`,
+			r.Host, r.Description, store.Format(r.AskedAt)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // LogSince implements RuleStore, newest first.
 func (s SQL) LogSince(ctx context.Context, day string) ([]LogRow, error) {
 	return s.rows(ctx, day)

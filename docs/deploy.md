@@ -257,9 +257,11 @@ What leaves the server, always with Flow's fixed instruction, to that provider (
   a pause) and on "Another slot". Never the schedule's name or projects.
 - Schedule name: the first 2000 characters of a schedule's prompt, when it is saved without a name of the owner's:
   once per create, and per update unless the helper named it already and the prompt did not change.
+- Egress hosts: the hostnames and `*.domain` patterns of the sandbox's egress (questions, rules, the recent log,
+  the built-in list), 20 per call, once per host; never ports, projects or sessions.
 
 No repository content, no credential, nothing else of the session. One attempt per call, 20 s. Every call is a row in
-`metering_helper_calls` with its task (`title`, `recap`, `schedule`, `schedule_name`; tokens; cost at llmwire's list rate where it has one),
+`metering_helper_calls` with its task (`title`, `recap`, `schedule`, `schedule_name`, `egress_hosts`; tokens; cost at llmwire's list rate where it has one),
 except one still running when the server shuts down: Flow ends it, waits up to 5 s, and writes no row for it.
 
 Push notifications: with push on (`BACKEND_SEAL_KEY` set), the server posts to the push service of each subscribed

@@ -357,6 +357,11 @@ export interface EgressBuiltin {
   pattern: string;
   /** Who needs it, a few words. */
   why: string;
+  /**
+   * What runs over the host, a few words written by the helper model; absent when the model does not
+   * know the host or was not asked yet.
+   */
+  description?: string;
 }
 
 export interface EgressOverview {
@@ -417,6 +422,11 @@ export interface EgressRule {
   createdAt: string;
   /** The last connection it decided, from the target log (7 days). */
   lastUsed?: string;
+  /**
+   * What runs over the host, a few words written by the helper model; kind host only; absent when the
+   * model does not know the host or was not asked yet.
+   */
+  description?: string;
 }
 
 export interface EgressRuleCreate {
@@ -447,6 +457,11 @@ export interface EgressLogEntry {
   /** Connections in the 7 days. */
   count: number;
   lastSeen: string;
+  /**
+   * What runs over the host, a few words written by the helper model; absent when the model does not
+   * know the host or was not asked yet.
+   */
+  description?: string;
 }
 
 export interface EgressAsk {
@@ -461,6 +476,11 @@ export interface EgressAsk {
   askedAt: string;
   /** When the question closes unanswered. */
   expiresAt: string;
+  /**
+   * What runs over the host, a few words written by the helper model; absent when the model does not
+   * know the host or was not asked yet.
+   */
+  description?: string;
 }
 
 export type EgressAnswerKind = "always" | "hour" | "block";
@@ -1282,10 +1302,13 @@ export interface SchedulePreview {
   nextRuns: string[];
 }
 
-export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed" | "egress.asked" | "egress.settled";
-export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled"];
+export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed" | "egress.asked" | "egress.settled" | "egress.described";
+export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described"];
 
-/** One frame of /api/events; the field named by kind is set. */
+/**
+ * One frame of /api/events; the field named by kind is set. egress.described carries none: hosts got
+ * descriptions, re-read the egress lists.
+ */
 export interface AppEvent {
   kind: AppEventKind;
   session?: SessionSummary;

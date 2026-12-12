@@ -100,9 +100,14 @@ func (a *API) overview(ctx context.Context) (apitypes.EgressOverview, error) {
 			o.Blocked++
 		}
 	}
+	hosts := a.Service.Hosts
+	patterns := make([]string, 0, len(Builtin))
 	for _, r := range Builtin {
-		o.Builtin = append(o.Builtin, apitypes.EgressBuiltin{Pattern: r.Pattern, Why: r.Why})
+		o.Builtin = append(o.Builtin, apitypes.EgressBuiltin{Pattern: r.Pattern, Why: r.Why,
+			Description: hosts.Description(r.Pattern)})
+		patterns = append(patterns, r.Pattern)
 	}
+	hosts.Want(patterns...)
 	today := a.now().UTC().Format(time.DateOnly)
 	rows, err := a.log(ctx, today)
 	if err != nil {
@@ -174,6 +179,8 @@ func (a *API) ListEgressRules(w http.ResponseWriter, r *http.Request) {
 	}
 	rules := a.Service.RuleList()
 	out := make([]apitypes.EgressRule, 0, len(rules))
+	hosts := a.Service.Hosts
+	var patterns []string
 	for _, rule := range rules {
 		var used time.Time
 		rr := rule.Rule()
@@ -183,8 +190,14 @@ func (a *API) ListEgressRules(w http.ResponseWriter, r *http.Request) {
 				used = row.LastSeen
 			}
 		}
-		out = append(out, ruleView(rule, used))
+		v := ruleView(rule, used)
+		if rule.Kind != KindNet {
+			v.Description = hosts.Description(rule.Pattern)
+			patterns = append(patterns, rule.Pattern)
+		}
+		out = append(out, v)
 	}
+	hosts.Want(patterns...)
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -286,6 +299,13 @@ func (a *API) ListEgressLog(w http.ResponseWriter, r *http.Request) {
 	if len(out) > maxRecent {
 		out = out[:maxRecent]
 	}
+	hosts := a.Service.Hosts
+	want := make([]string, 0, len(out))
+	for i := range out {
+		out[i].Description = hosts.Description(out[i].Host)
+		want = append(want, out[i].Host)
+	}
+	hosts.Want(want...)
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -316,9 +336,13 @@ func result(k hostPort, last Verdict, waiting bool, p Policy) apitypes.EgressRes
 func (a *API) ListEgressAsks(w http.ResponseWriter, _ *http.Request) {
 	asks := a.Service.Asks()
 	out := make([]apitypes.EgressAsk, 0, len(asks))
+	hosts := a.Service.Hosts
+	want := make([]string, 0, len(asks))
 	for _, q := range asks {
-		out = append(out, *askView(q))
+		out = append(out, *askView(q, hosts.Description(q.Host)))
+		want = append(want, q.Host)
 	}
+	hosts.Want(want...)
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 

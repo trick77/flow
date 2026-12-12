@@ -1350,7 +1350,13 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   Always and Block store a rule, Allow for 1 h is an allowance in memory only (a restart forgets it, nothing
   saved). Every change (answer, rule by hand, removal, mode) settles the open questions it now decides. Questions
   block no turn and do not count as busy. Rules and mode are read from memory per connection, written through to
-  the database first. Whatever the decision, the target check holds: Flow resolves the name itself (IPv4 only) and
+  the database first.
+  Descriptions: each host or pattern gets a few words on what runs over it, from the helper model (task
+  `egress_hosts`, 20 hosts a call) in the background, never on the hold; wanted on a question, a host rule put and
+  every read of the lists (rules, recent log, built-ins, questions: the backfill). Kept in `egress_hosts` and
+  memory; an empty answer (the model does not know it) is kept and never asked again, a host left out or a failed
+  call is asked again after 10 min. `egress.described` (no payload) tells clients to re-read the lists. Hostnames go
+  to the helper's provider; without `BACKEND_HELPER_MODEL` nothing is asked, stored texts are still served. Whatever the decision, the target check holds: Flow resolves the name itself (IPv4 only) and
   dials exactly the address it checked, over IPv4 only; IP literals are refused (the interception pool
   `198.18.0.0/15` with them), and so is a name with any address that is private, shared, loopback, link-local
   (metadata), multicast, reserved, on the sandbox subnet, Flow's own public address (the A records of
