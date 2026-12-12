@@ -1,4 +1,5 @@
 import {
+  createContext,
   memo,
   useContext,
   useEffect,
@@ -1681,6 +1682,11 @@ export function TurnCause({
   );
 }
 
+// HeadlessFolds: the groups below show their rows directly, without their own
+// line and toggle; a layout that already says how much work there was and
+// opened it (a station's work line) sets it.
+export const HeadlessFolds = createContext(false);
+
 // ActivityFold is a group of a turn's activity: folded on one line while the
 // turn runs and after it ended, opened only by the owner. Their choice holds
 // as steps arrive.
@@ -1703,6 +1709,7 @@ export function ActivityFold({
   thinking?: Thinking;
 }) {
   const [open, setOpen] = useState(false);
+  const headless = useContext(HeadlessFolds);
   const stopIn = taskStop ? sessionId : undefined;
   // The owner's own command: on the user's side, never folded away.
   const shell = fold.rows.length === 1 ? fold.rows[0] : undefined;
@@ -1730,6 +1737,21 @@ export function ActivityFold({
     return (
       <div className="fold" data-testid={fold.key}>
         {note}
+      </div>
+    );
+  }
+  if (headless) {
+    return (
+      <div className="fold headless" data-testid={fold.key}>
+        {note}
+        {fold.rows.map((row) => (
+          <Row
+            key={row.key}
+            row={row}
+            live={late ? late.has(row) : fold.running}
+            sessionId={stopIn}
+          />
+        ))}
       </div>
     );
   }

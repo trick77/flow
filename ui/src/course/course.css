@@ -353,22 +353,13 @@
   }
 }
 
-/* The station list: the session's content. A part's name over a panel of
-   rows; a row opens to the station's thread. */
+/* The station list: the session's content. One panel of rows; a row opens to
+   the station's result, its wait, its conversation and its work line. */
 .st {
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
-}
-.st-ph {
-  margin: 0 0 8px 16px;
-  color: var(--color-muted);
-  font-size: 0.6875rem;
-  font-weight: 650;
-  line-height: 1rem;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
 }
 .st-acc {
   margin: 0;
@@ -399,33 +390,86 @@
   border-bottom-left-radius: 11px;
   border-bottom-right-radius: 11px;
 }
+/* A row's header: mark, name, fact, duration, time, chevron. */
 .st-h {
   display: grid;
-  grid-template-columns:
-    16px 112px minmax(0, 1fr) 64px minmax(44px, max-content)
-    10px;
-  gap: 12px;
+  grid-template-columns: 16px 104px minmax(0, 1fr) 64px 44px 10px;
+  grid-template-areas: "mk nm sm du tm ch";
+  column-gap: 12px;
   align-items: center;
   width: 100%;
+  min-height: 48px;
   padding: 12px 16px;
   text-align: left;
 }
+.st-h > .st-mk,
+.st-h > .cs-dot {
+  grid-area: mk;
+}
+.st-h > .st-nm {
+  grid-area: nm;
+}
+.st-h > .st-sm {
+  grid-area: sm;
+}
+.st-h > .st-du {
+  grid-area: du;
+}
+.st-h > .st-tm {
+  grid-area: tm;
+}
+.st-h > .st-chev,
+.st-h > .st-nochev {
+  grid-area: ch;
+}
 .st-h:hover:not(:disabled) {
-  background: var(--color-bg);
+  background: rgba(255, 255, 255, 0.018);
 }
 .st-h:disabled {
   cursor: default;
 }
-/* Wide, the name and the fact are columns of the row. */
-.st-txt {
-  display: contents;
+.st-mk {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+/* Running: a ring whose dot breathes. */
+.st-mk.st-run {
+  position: relative;
+  border: 1.5px solid var(--color-ink-warm);
+  border-radius: 50%;
+}
+.st-mk.st-run::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 46%;
+  height: 46%;
+  margin: auto;
+  border-radius: 50%;
+  background: var(--color-ink-warm);
+  animation: st-pulse 1.4s ease-in-out infinite;
+}
+@keyframes st-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-mk.st-run::after {
+    animation: none;
+  }
 }
 .st-nm {
-  overflow: hidden;
   color: var(--color-ink-bright);
   font-size: 0.875rem;
   font-weight: 600;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .st-sm {
@@ -433,20 +477,24 @@
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+  color: var(--color-muted);
   font-size: 0.8125rem;
+  white-space: nowrap;
 }
 .st-fact {
   min-width: 0;
   overflow: hidden;
-  color: var(--color-muted);
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.st-pass {
+/* The pass count: a quiet pill after the fact. */
+.st-note {
   flex: 0 0 auto;
-  color: var(--color-faint);
-  font-size: 0.75rem;
-  white-space: nowrap;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--color-active);
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  line-height: 1.125rem;
 }
 .st-du,
 .st-tm {
@@ -456,101 +504,152 @@
   text-align: right;
   white-space: nowrap;
 }
+/* Points right when closed, down when open. */
 .st-chev {
-  justify-self: end;
-  width: 6px;
-  height: 6px;
-  margin-bottom: 3px;
-  border: solid var(--color-faint);
+  display: inline-block;
+  flex: 0 0 auto;
+  justify-self: center;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
   border-width: 0 1.5px 1.5px 0;
+  color: var(--color-faint);
+  transform: rotate(-45deg);
+  transition: transform 0.16s ease;
+}
+[aria-expanded="true"] > .st-chev {
   transform: rotate(45deg);
 }
-.st-h[aria-expanded="true"] .st-chev {
-  margin: 3px 0 0;
-  transform: rotate(-135deg);
+.st-row.running .st-fact {
+  color: var(--color-ink-warm);
 }
 .st-wait .st-fact {
   color: var(--color-sun);
 }
 .st-row.pending .st-nm,
-.st-row.off .st-nm {
+.st-row.off .st-nm,
+.st-row.none .st-nm {
   color: var(--color-muted);
   font-weight: 450;
 }
 .st-row.pending .st-fact,
-.st-row.off .st-fact {
+.st-row.off .st-fact,
+.st-row.none .st-fact {
   color: var(--color-faint);
+}
+/* The earlier block open: its cycle's rows below a firmer line. */
+.st-row.st-erl.open {
+  border-bottom: 1px solid var(--color-border);
+}
+.st-row.st-erl.open + .st-row {
+  border-top: 0;
 }
 .st-b {
   padding: 4px 16px 24px 44px;
 }
+.st-b > :first-child {
+  margin-top: 0;
+}
+.st-b > :last-child {
+  margin-bottom: 0;
+}
+.st-part + .st-part {
+  margin-top: 16px;
+}
 .st-thr {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding-left: 16px;
-  border-left: 2px solid var(--color-border);
+  gap: 12px;
+  margin-top: 24px;
 }
 .st-thr > * {
   min-width: 0;
 }
+.st-sub {
+  margin: 0;
+  color: var(--color-faint);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
 .st-end {
   display: block;
 }
-/* A later pass of the station: a quiet rule with its number and time. */
+/* A later pass of the station: its number and time before a quiet rule. */
 .st-div {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0;
+  gap: 12px;
+  margin: 12px 0 0;
   color: var(--color-faint);
   font-size: 0.75rem;
-  line-height: 1rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .st-div::after {
   content: "";
   flex: 1 1 auto;
-  order: 1;
   height: 1px;
-  background: var(--color-border-faint);
+  background: var(--color-border);
 }
-.st-div-tm {
-  order: 2;
-  font-variant-numeric: tabular-nums;
+/* The work line: the station's tool rows behind one quiet line. */
+.st-work {
+  margin-top: 16px;
+  color: var(--color-trace);
+  font-size: 0.8125rem;
+  line-height: 1.45rem;
 }
-/* Narrow: no duration, the fact under the name. */
-@media (max-width: 900px) {
+.st-thr + .st-work {
+  margin-top: 24px;
+}
+.st-work-h {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  color: var(--color-trace);
+}
+.st-work-h:hover {
+  color: var(--color-trace-hover);
+}
+.st-work-h > .st-chev {
+  color: inherit;
+}
+.st-work-live {
+  margin-top: 2px;
+}
+.st-work-b {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0 2px;
+}
+.st-work-b > .fold.headless:not(:last-child) > .trow:last-child {
+  padding-bottom: 10px;
+}
+/* Narrow: the fact on its own line under the name, no duration. */
+@media (max-width: 700px) {
   .st-h {
-    grid-template-columns: 16px minmax(0, 1fr) minmax(44px, max-content) 10px;
-    align-items: start;
-  }
-  .st-h > .cs-dot,
-  .st-h > .st-none {
-    margin-top: 2px;
-  }
-  .st-txt {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .st-fact {
-    white-space: normal;
+    grid-template-columns: 16px minmax(0, 1fr) auto 10px;
+    grid-template-areas:
+      "mk nm tm ch"
+      ". sm sm sm";
+    row-gap: 2px;
+    padding: 12px;
   }
   .st-du {
     display: none;
   }
-  .st-tm {
-    padding-top: 2px;
+  .st-sm {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    white-space: normal;
   }
-  .st-chev {
-    margin-top: 6px;
+  .st-fact {
+    overflow: visible;
   }
   .st-b {
-    padding: 4px 12px 20px;
-  }
-  .st-thr {
-    padding-left: 12px;
+    padding: 4px 12px 24px 40px;
   }
 }
 

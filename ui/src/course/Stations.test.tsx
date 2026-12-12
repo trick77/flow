@@ -1,15 +1,18 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 
 import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
+import { ActivityFold } from "../timeline/Activity";
 import type {
   ActivityRow,
   FoldItem,
-  PermissionItem,
   QuestionItem,
   TextItem,
   TimelineItem,
+  ToolRow,
   UserItem,
 } from "../timeline/fold";
+import type { Station } from "./assign";
 import type { Now } from "./model";
 import { Stations } from "./Stations";
 
@@ -51,46 +54,73 @@ const question = (key: string, seq: number): QuestionItem => ({
   seq,
 });
 
-const row = (key: string, seq: number): ActivityRow => ({
+const notice = (key: string, seq: number) =>
+  ({ type: "notice", key, seq }) as unknown as TimelineItem;
+
+const thought = (key: string, seq: number): ActivityRow => ({
   type: "thought",
   key,
   text: key,
   seq,
 });
 
-// The items as the test renders them: a key and what object it got.
-const seen: TimelineItem[] = [];
-// What the list was asked to render.
-const asked: TimelineItem[] = [];
-function Shown({ item }: { item: TimelineItem }) {
-  seen.push(item);
-  return <div data-testid={item.key}>{item.key}</div>;
-}
-const renderItem = (item: TimelineItem) => {
-  asked.push(item);
-  return <Shown key={item.key} item={item} />;
-};
-
-const permission = (key: string, seq: number): PermissionItem => ({
-  type: "permission",
+const tool = (key: string, seq: number, path = `${key}.go`): ToolRow => ({
+  type: "tool",
   key,
-  request: {} as PermissionItem["request"],
+  toolId: key,
+  name: "Read",
+  kind: "read",
+  path,
+  nested: false,
   seq,
 });
+
+const fold = (
+  key: string,
+  rows: ActivityRow[],
+  more: Partial<FoldItem> = {},
+): FoldItem => ({
+  type: "fold",
+  key,
+  running: false,
+  latest: false,
+  rows,
+  seq: rows[0]?.seq,
+  ...more,
+});
+
+// What the list was asked to render.
+const asked: TimelineItem[] = [];
+// Each item as a plain element with its key; a group as the timeline shows
+// it, so the work line's rows are real.
+const renderItem = (item: TimelineItem) => {
+  asked.push(item);
+  return item.type === "fold" ? (
+    <ActivityFold key={item.key} fold={item} sessionId="s1" />
+  ) : (
+    <div key={item.key} data-testid={item.key}>
+      {item.key}
+    </div>
+  );
+};
 
 function show(
   course: Course,
   items: TimelineItem[],
-  now?: Now,
-  waiting: ReadonlySet<string> = new Set(),
+  more: {
+    now?: Now;
+    waiting?: ReadonlySet<string>;
+    working?: ReactNode;
+    result?: (st: Station) => ReactNode;
+    wait?: (st: Station) => ReactNode;
+  } = {},
 ) {
   return render(
     <Stations
       course={course}
       items={items}
       renderItem={renderItem}
-      now={now}
-      waiting={waiting}
+      {...more}
     />,
   );
 }
@@ -98,6 +128,10 @@ function show(
 const station = (name: string) =>
   screen.getByRole("button", { name: new RegExp(`^${name}: `) });
 const rowOf = (name: string) => station(name).closest("li") as HTMLElement;
+const bodyOf = (name: string) =>
+  rowOf(name).querySelector(":scope > .st-b") as HTMLElement | null;
+const workLine = (name: string) =>
+  within(rowOf(name)).getByRole("button", { name: /^Work/ });
 
 // The mock loop: built twice, the second waits for the owner's look.
 const mockLoop: Course = {
@@ -129,245 +163,148 @@ const mockItems = [
   text("r2", 41),
 ];
 
-// Built, reviewed, pushed: the merge waits.
-const underWay: Course = {
+// Planned and building: the units run.
+const building: Course = {
   guard: true,
   steps: [
     step("plan", "done"),
     step("plan_check", "done"),
-    step("units", "done", { count: 2 }),
-    step("code_review", "done", { count: 0 }),
-    step("gate", "done"),
+    step("units", "running", { count: 2 }),
+    step("code_review", "pending"),
     step("merge", "pending"),
-    step("release", "pending"),
+  ],
+  spans: [span("plan", 10), span("plan_check", 20), span("units", 30)],
+};
+const buildingItems = [
+  user("go", 5),
+  text("p", 11),
+  fold("fp", [tool("a", 12), tool("b", 13), thought("t", 14)]),
+  text("c", 21),
+  text("u", 31),
+  notice("n", 32),
+  fold("fu", [tool("c", 33)]),
+];
+
+// Through: merged and released.
+const through: Course = {
+  guard: true,
+  steps: [
+    step("plan", "done"),
+    step("units", "done"),
+    step("merge", "done", { pr: 20 }),
+    step("release", "done"),
   ],
   spans: [
     span("plan", 10),
-    span("plan_check", 20),
-    span("units", 30),
-    span("code_review", 40),
-    span("gate", 50),
+    span("units", 20),
+    span("merge", 30),
+    span("release", 40),
   ],
 };
-const underWayItems = [
+const throughItems = [
   user("go", 5),
   text("p", 11),
-  text("c", 21),
-  text("u", 31),
-  text("r", 41),
-  text("g", 51),
+  text("u", 21),
+  text("m", 31),
+  text("rel", 41),
 ];
 
 describe("Stations", () => {
   beforeEach(() => {
-    seen.length = 0;
     asked.length = 0;
   });
 
-  it("shows the mock loop in the plan part, its round, and the look it waits for", () => {
-    show(mockLoop, mockItems, {
-      mode: "you",
-      why: "stopped",
-      step: mockLoop.steps[1],
-    });
-    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual([
-      "Plan",
-      "Build",
-      "Ship",
-    ]);
-    const plan = screen.getByRole("region", { name: "Plan" });
+  it("lists the stations as one block in course order, no phase headings", () => {
+    const { container } = show(mockLoop, mockItems);
+    expect(screen.queryAllByRole("heading")).toHaveLength(0);
+    expect(container.querySelectorAll(".st-acc")).toHaveLength(1);
     expect(
-      within(plan)
-        .getAllByRole("listitem")
-        .map((li) => li.querySelector(".st-nm")?.textContent),
-    ).toEqual(["Mock", "Mock review", "Plan", "Plan check"]);
-    expect(rowOf("Mock")).toHaveTextContent("round 2");
-    expect(rowOf("Mock review")).toHaveTextContent("round 2");
-    // The two finished mock passes: 5 and 2 minutes.
+      [...container.querySelectorAll(".st-row .st-nm")].map(
+        (n) => n.textContent,
+      ),
+    ).toEqual([
+      "Mock",
+      "Mock review",
+      "Plan",
+      "Plan check",
+      "Units",
+      "Code review",
+      "Gate",
+      "Merge",
+      "Release",
+    ]);
+    // The rounds as a note, the finished passes' time.
+    expect(rowOf("Mock").querySelector(".st-note")).toHaveTextContent(
+      "round 2",
+    );
     expect(rowOf("Mock").querySelector(".st-du")).toHaveTextContent("7m 00s");
+  });
+
+  it("opens only the station the course stands at", () => {
+    show(mockLoop, mockItems, {
+      now: { mode: "you", why: "stopped", step: mockLoop.steps[1] },
+    });
+    expect(station("Mock review")).toHaveAttribute("aria-expanded", "true");
+    expect(rowOf("Mock review")).toHaveAttribute("aria-current", "step");
     expect(rowOf("Mock review")).toHaveClass("st-wait");
     expect(station("Mock review")).toHaveAccessibleName(
       "Mock review: awaiting your look",
     );
-    // The current station is open with both passes; the mock is closed.
-    expect(station("Mock review")).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByTestId("r1")).toBeInTheDocument();
     expect(screen.getByTestId("r2")).toBeInTheDocument();
     expect(station("Mock")).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("m1")).toBeNull();
   });
 
-  it("leaves pending stations and those without items closed for good", () => {
-    show(mockLoop, mockItems);
-    const units = station("Units");
-    expect(units).toBeDisabled();
-    expect(units).not.toHaveAttribute("aria-expanded");
-    expect(rowOf("Units")).toHaveClass("pending");
-    expect(rowOf("Units").querySelector(".st-chev")).toBeNull();
-  });
-
-  it("names the passes of a station that is not the mock's", () => {
-    show(
-      {
-        guard: true,
-        steps: [step("units", "done"), step("code_review", "running")],
-        spans: [
-          span("units", 10),
-          span("code_review", 20),
-          span("units", 30),
-          span("code_review", 40),
-        ],
-      },
-      [user("go", 5), text("a", 11)],
-    );
-    expect(rowOf("Units")).toHaveTextContent("2 passes");
-    expect(rowOf("Code review")).toHaveTextContent("2 passes");
-  });
-
-  it("opens the last station with items before an empty current one, the follow marker at its end", () => {
-    const { container } = show(underWay, underWayItems, {
-      mode: "you",
-      why: "stopped",
-      step: underWay.steps[5],
-    });
-    const merge = rowOf("Merge");
-    expect(merge).toHaveAttribute("aria-current", "step");
-    expect(merge).toHaveClass("st-wait");
-    expect(station("Gate")).toHaveAttribute("aria-expanded", "true");
-    expect(station("Code review")).toHaveAttribute("aria-expanded", "false");
-    expect(container.querySelectorAll("[data-follow-end]")).toHaveLength(1);
+  it("opens the last station with items once the course is through", () => {
+    const { container } = show(through, throughItems);
+    expect(station("Release")).toHaveAttribute("aria-expanded", "true");
+    for (const name of ["Plan", "Units", "Merge"])
+      expect(station(name)).toHaveAttribute("aria-expanded", "false");
     const mark = container.querySelector("[data-follow-end]");
-    expect(mark?.closest(".st-b")).toBe(rowOf("Gate").querySelector(".st-b"));
-    expect(mark?.previousElementSibling).toContainElement(
-      screen.getByTestId("g"),
-    );
-    // Closed by the owner: the marker stays with the station, after its
-    // header.
-    fireEvent.click(station("Gate"));
-    expect(
-      rowOf("Gate").querySelector(":scope > [data-follow-end]"),
-    ).not.toBeNull();
+    expect(mark?.parentElement).toBe(bodyOf("Release"));
   });
 
-  it("puts the follow marker after the current station's header when nothing before it has items", () => {
+  it("keeps a station with a waiting card open, closing it does nothing", () => {
     const c: Course = {
       guard: true,
-      steps: [step("plan", "running"), step("units", "pending")],
-      spans: [span("plan", 10)],
-    };
-    const { container } = show(c, [text("before", 2)]);
-    expect(station("Plan")).toBeDisabled();
-    expect(container.querySelectorAll("[data-follow-end]")).toHaveLength(1);
-    expect(
-      rowOf("Plan").querySelector(":scope > [data-follow-end]"),
-    ).not.toBeNull();
-  });
-
-  it("puts the follow marker after a later station holding a waiting card", () => {
-    const c: Course = {
-      guard: true,
-      steps: [step("plan", "running"), step("units", "pending")],
+      steps: [step("plan", "done"), step("units", "running")],
       spans: [span("plan", 10), span("units", 20)],
     };
-    const { container } = show(
-      c,
-      [user("go", 5), text("p", 11), question("q", 21)],
-      undefined,
-      new Set(["q"]),
-    );
-    // The newest item is the card: its station is the open one, the current
-    // station's older items stay folded.
-    expect(station("Plan")).toHaveAttribute("aria-expanded", "false");
-    expect(station("Units")).toHaveAttribute("aria-expanded", "true");
-    const mark = container.querySelector("[data-follow-end]");
-    expect(mark?.closest(".st-b")).toBe(rowOf("Units").querySelector(".st-b"));
-  });
-
-  it("sets a station's later passes apart, each with its number and time", () => {
-    show(mockLoop, mockItems, {
-      mode: "you",
-      why: "stopped",
-      step: mockLoop.steps[1],
+    show(c, [user("go", 5), question("q", 12), text("u", 21)], {
+      waiting: new Set(["q"]),
     });
-    const review = rowOf("Mock review");
-    const dividers = review.querySelectorAll(".st-div");
-    expect(dividers).toHaveLength(1);
-    expect(dividers[0].firstElementChild).toHaveTextContent(/^Round 2$/);
-    // Its time: today's as hh:mm, another day's with the date.
-    expect(dividers[0].querySelector(".st-div-tm")).toHaveTextContent(/09:12$/);
-    // Between the first round's items and the second's.
-    const thread = [...(review.querySelector(".st-thr")?.children ?? [])];
-    expect(thread.map((c) => c.textContent)).toEqual([
-      "r1",
-      "again",
-      expect.stringMatching(/^Round 2/),
-      "r2",
-    ]);
+    const plan = station("Plan");
+    expect(plan).toHaveAttribute("aria-expanded", "true");
+    expect(plan).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(plan);
+    expect(plan).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("q")).toBeInTheDocument();
+    // The current one is open too.
+    expect(station("Units")).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("numbers the later passes of a station that is not the mock's", () => {
-    show(
-      {
-        guard: true,
-        steps: [step("units", "done"), step("code_review", "running")],
-        spans: [
-          span("units", 10),
-          span("code_review", 20),
-          span("units", 30, "2026-12-12T08:30:00Z"),
-          span("code_review", 40),
-        ],
-      },
-      [user("go", 5), text("a", 11), text("b", 31)],
-    );
-    // The current station has no items: the units are open.
-    const div = rowOf("Units").querySelector(".st-div");
-    expect(div?.firstElementChild).toHaveTextContent(/^Pass 2$/);
-    expect(div?.querySelector(".st-div-tm")).toHaveTextContent(/09:30$/);
-  });
-
-  it("opens the last station with items once the course is through", () => {
-    const done: Course = {
-      ...underWay,
-      steps: underWay.steps.map((s) => ({ ...s, state: "done" })),
-      spans: [
-        ...(underWay.spans ?? []),
-        span("merge", 60),
-        span("release", 70),
-      ],
-    };
-    const { container } = show(done, [...underWayItems, text("rel", 71)]);
-    expect(station("Release")).toHaveAttribute("aria-expanded", "true");
-    expect(station("Merge")).toBeDisabled();
-    const mark = container.querySelector("[data-follow-end]");
-    expect(mark?.closest(".st-b")).toBe(
-      rowOf("Release").querySelector(".st-b"),
-    );
-    expect(mark?.previousElementSibling).toContainElement(
-      screen.getByTestId("rel"),
-    );
-  });
-
-  it("holds the owner's toggles until the course moves on", () => {
-    const at = (current: "units" | "code_review"): Course => ({
+  it("opens a finished station on click until the course moves on", () => {
+    const at = (here: "units" | "code_review"): Course => ({
       guard: true,
       steps: [
         step("plan", "done"),
-        step("units", current === "units" ? "running" : "done"),
-        step("code_review", current === "code_review" ? "running" : "pending"),
+        step("units", here === "units" ? "running" : "done"),
+        step("code_review", here === "code_review" ? "running" : "pending"),
       ],
       spans: [
         span("plan", 10),
         span("units", 20),
-        ...(current === "code_review" ? [span("code_review", 30)] : []),
+        ...(here === "code_review" ? [span("code_review", 30)] : []),
       ],
     });
     const items = [user("go", 5), text("p", 11), text("u", 21), text("r", 31)];
     const { rerender } = show(at("units"), items);
-    expect(station("Units")).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(station("Units"));
+    expect(station("Plan")).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(station("Plan"));
-    expect(station("Units")).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(station("Units"));
     expect(station("Plan")).toHaveAttribute("aria-expanded", "true");
+    expect(station("Units")).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByTestId("p")).toBeInTheDocument();
 
     rerender(
@@ -382,65 +319,181 @@ describe("Stations", () => {
     expect(station("Units")).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("keeps a station with a waiting card open", () => {
-    const c: Course = {
-      guard: true,
-      steps: [step("plan", "running"), step("units", "pending")],
-      spans: [span("plan", 10)],
-    };
-    show(c, [user("go", 5), question("q", 12)], undefined, new Set(["q"]));
-    const plan = station("Plan");
-    expect(plan).toHaveAttribute("aria-expanded", "true");
-    expect(plan).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(plan);
-    expect(plan).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("q")).toBeInTheDocument();
+  it("dims pending stations without items and keeps them shut", () => {
+    show(mockLoop, mockItems);
+    const units = station("Units");
+    expect(units).toBeDisabled();
+    expect(units).not.toHaveAttribute("aria-expanded");
+    expect(rowOf("Units")).toHaveClass("pending");
+    expect(rowOf("Units").querySelector(".st-chev")).toBeNull();
+    expect(rowOf("Units").querySelector(".st-nochev")).not.toBeNull();
   });
 
-  it("opens a station that is not current for its waiting card", () => {
+  it("shows a step without a plan this round as a dim row", () => {
     const c: Course = {
       guard: true,
-      steps: [step("plan", "done"), step("units", "running")],
-      spans: [span("plan", 10), span("units", 20)],
+      steps: [
+        step("plan", "none"),
+        step("plan_check", "none"),
+        step("units", "running"),
+      ],
+      spans: [span("units", 10)],
     };
-    show(
-      c,
-      [user("go", 5), question("q", 12), text("u", 21)],
-      undefined,
-      new Set(["q"]),
-    );
-    expect(station("Plan")).toHaveAttribute("aria-expanded", "true");
+    show(c, [user("fix", 5), text("u", 11)]);
+    expect(station("Plan")).toHaveAccessibleName("Plan: no plan this round");
+    expect(station("Plan")).toBeDisabled();
+    expect(rowOf("Plan")).toHaveClass("none");
     expect(station("Units")).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("holds open only for cards the timeline counts as waiting", () => {
-    // An undecided permission of a turn that went on: no wait of the
-    // owner's, so no pinned station and no follow marker there.
-    const c: Course = {
-      guard: true,
-      steps: [step("plan", "done"), step("units", "running")],
-      spans: [span("plan", 10), span("units", 20)],
-    };
-    const { container } = show(c, [
-      user("go", 5),
-      permission("perm", 12),
-      text("u", 21),
-    ]);
-    const plan = station("Plan");
-    expect(plan).toHaveAttribute("aria-expanded", "false");
-    expect(plan).not.toHaveAttribute("aria-disabled");
-    fireEvent.click(plan);
-    expect(plan).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(plan);
-    expect(plan).toHaveAttribute("aria-expanded", "false");
-    const mark = container.querySelector("[data-follow-end]");
-    expect(mark?.closest(".st-b")).toBe(rowOf("Units").querySelector(".st-b"));
+  it("orders a body: result, wait, conversation, work", () => {
+    const { container } = show(building, buildingItems, {
+      result: (st) =>
+        st.step.id === "units" ? <div data-testid="result" /> : null,
+      wait: (st) =>
+        st.step.id === "units" ? <div data-testid="wait" /> : undefined,
+    });
+    const body = bodyOf("Units") as HTMLElement;
+    expect(
+      [...body.children].map((c) =>
+        c.querySelector("[data-testid=result]")
+          ? "result"
+          : c.querySelector("[data-testid=wait]")
+            ? "wait"
+            : c.className,
+      ),
+    ).toEqual(["result", "wait", "st-thr", "st-work", "st-end"]);
+    // Nothing given: no slot.
+    fireEvent.click(station("Plan"));
+    expect(
+      [...(bodyOf("Plan") as HTMLElement).children].map((c) => c.className),
+    ).toEqual(["st-thr", "st-work"]);
+    expect(container.querySelectorAll(".st-part")).toHaveLength(2);
   });
 
-  it("opens and follows the station holding the newest item, not a later one in course order", () => {
-    // Pushed before the review, the review ended: the gate's span began
-    // first, the review's items and the owner's next message are the
-    // newest; the merge waits, empty.
+  it("opens an empty station a render prop gives something to", () => {
+    show(building, buildingItems, {
+      wait: (st) =>
+        st.step.id === "code_review" ? <div data-testid="wait" /> : null,
+    });
+    expect(station("Code review")).toBeEnabled();
+    fireEvent.click(station("Code review"));
+    expect(screen.getByTestId("wait")).toBeInTheDocument();
+  });
+
+  it("puts the owner's messages, the texts and the cards in the conversation, the rest in the work line", () => {
+    show(building, buildingItems);
+    const body = bodyOf("Units") as HTMLElement;
+    const talk = body.querySelector(".st-thr") as HTMLElement;
+    expect(talk.firstElementChild).toHaveTextContent(/^Conversation$/);
+    expect(within(talk).getByTestId("u")).toBeInTheDocument();
+    // The work is folded behind its line.
+    expect(screen.queryByTestId("n")).toBeNull();
+    expect(screen.queryByTestId("fu")).toBeNull();
+  });
+
+  it("counts the work's steps and opens it to the rows without the group's line", () => {
+    show(building, buildingItems);
+    fireEvent.click(station("Plan"));
+    // Two tool calls; a thought is no step.
+    const line = workLine("Plan");
+    expect(line).toHaveTextContent(/^Work\s·\s2 steps$/);
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    // Units: a notice and one call.
+    expect(workLine("Units")).toHaveTextContent(/^Work\s·\s2 steps$/);
+    fireEvent.click(line);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    const group = screen.getByTestId("fp");
+    expect(group.querySelector(".fold-head")).toBeNull();
+    expect(within(group).getByText("a.go")).toBeInTheDocument();
+    expect(within(group).getByText("b.go")).toBeInTheDocument();
+  });
+
+  it("says one step in the singular", () => {
+    const c: Course = {
+      guard: true,
+      steps: [step("plan", "running")],
+      spans: [span("plan", 10)],
+    };
+    show(c, [user("go", 5), notice("n", 11)]);
+    expect(workLine("Plan")).toHaveTextContent(/^Work\s·\s1 step$/);
+  });
+
+  it("shows the running group's live line under the folded work line", () => {
+    const live = fold("live", [tool("x", 33, "x/y.go")], {
+      running: true,
+      latest: true,
+    });
+    show(building, [...buildingItems.slice(0, -1), live]);
+    const body = bodyOf("Units") as HTMLElement;
+    const work = body.querySelector(".st-work") as HTMLElement;
+    expect(within(work).getByTestId("live")).toBeInTheDocument();
+    expect(
+      within(work).getByTestId("live").querySelector(".fold-head"),
+    ).not.toBeNull();
+    // Opened, the rows stand in its place.
+    fireEvent.click(workLine("Units"));
+    expect(
+      within(work).getByTestId("live").querySelector(".fold-head"),
+    ).toBeNull();
+  });
+
+  it("sets a station's later passes apart, each with its number and time", () => {
+    show(mockLoop, mockItems);
+    const talk = bodyOf("Mock review")?.querySelector(".st-thr");
+    const dividers = talk?.querySelectorAll(".st-div") ?? [];
+    expect(dividers).toHaveLength(1);
+    expect(dividers[0]).toHaveTextContent(/^Round 2\s·\s(.* )?09:12$/);
+    expect([...(talk?.children ?? [])].map((c) => c.textContent)).toEqual([
+      "Conversation",
+      "r1",
+      "again",
+      expect.stringMatching(/^Round 2/),
+      "r2",
+    ]);
+  });
+
+  it("numbers the later passes of a station that is not the mock's", () => {
+    show(
+      {
+        guard: true,
+        steps: [step("units", "running"), step("code_review", "pending")],
+        spans: [
+          span("units", 10),
+          span("code_review", 20),
+          span("units", 30, "2026-12-12T08:30:00Z"),
+        ],
+      },
+      [user("go", 5), text("a", 11), notice("b", 31)],
+    );
+    expect(rowOf("Units").querySelector(".st-note")).toHaveTextContent(
+      "2 passes",
+    );
+    // A later pass with work only still gets its divider.
+    const div = rowOf("Units").querySelector(".st-div");
+    expect(div).toHaveTextContent(/^Pass 2\s·\s(.* )?09:30$/);
+  });
+
+  it("ends the followed station in the working row and the marker, after the work line", () => {
+    const { container } = show(building, buildingItems, {
+      working: <div data-testid="working" />,
+    });
+    const body = bodyOf("Units") as HTMLElement;
+    const working = screen.getByTestId("working");
+    expect(working.parentElement).toBe(body);
+    expect(working.previousElementSibling).toHaveClass("st-work");
+    expect(workLine("Units")).toHaveAttribute("aria-expanded", "false");
+    expect(working.nextElementSibling).toHaveAttribute("data-follow-end");
+    expect(container.querySelectorAll("[data-follow-end]")).toHaveLength(1);
+    // Closed by the owner: right after its header.
+    fireEvent.click(station("Units"));
+    const closed = screen.getByTestId("working");
+    expect(closed.parentElement).toBe(rowOf("Units"));
+    expect(closed.previousElementSibling).toBe(station("Units"));
+    expect(closed.nextElementSibling).toHaveAttribute("data-follow-end");
+  });
+
+  it("follows the station holding the newest item when the current one is empty", () => {
     const c: Course = {
       guard: true,
       steps: [
@@ -466,134 +519,31 @@ describe("Stations", () => {
       user("next", 50),
       text("live", 51),
     ]);
+    expect(station("Merge")).toBeDisabled();
     expect(station("Code review")).toHaveAttribute("aria-expanded", "true");
     expect(station("Gate")).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByTestId("live")).toBeInTheDocument();
-    expect(container.querySelectorAll("[data-follow-end]")).toHaveLength(1);
     const mark = container.querySelector("[data-follow-end]");
-    expect(mark?.closest(".st-b")).toBe(
-      rowOf("Code review").querySelector(".st-b"),
-    );
+    expect(mark?.parentElement).toBe(bodyOf("Code review"));
   });
 
-  it("follows a split group's last piece to its station", () => {
-    const c: Course = {
+  it("holds a fresh course's conversation in its first station, the marker after the header when empty", () => {
+    const fresh: Course = {
       guard: true,
-      steps: [
-        step("units", "done"),
-        step("code_review", "running"),
-        step("gate", "running"),
-      ],
-      spans: [span("units", 10), span("gate", 20), span("code_review", 30)],
+      steps: [step("plan", "pending"), step("units", "pending")],
     };
-    const group: FoldItem = {
-      type: "fold",
-      key: "g",
-      running: true,
-      latest: true,
-      rows: [row("a", 11), row("b", 21), row("c", 31)],
-      seq: 11,
-    };
-    const { container } = show(c, [user("go", 5), group]);
-    const mark = container.querySelector("[data-follow-end]");
-    expect(mark?.closest(".st-b")).toBe(
-      rowOf("Code review").querySelector(".st-b"),
-    );
-  });
-
-  it("folds what came before the cycle into an Earlier row", () => {
-    show(underWay, [user("old", 1), text("before", 2), ...underWayItems]);
-    const earlier = station("Earlier");
-    expect(earlier).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByTestId("before")).toBeNull();
-    fireEvent.click(earlier);
-    expect(earlier).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("old")).toBeInTheDocument();
-    expect(screen.getByTestId("before")).toBeInTheDocument();
-  });
-
-  it("shows no Earlier row when the cycle holds everything", () => {
-    show(underWay, underWayItems);
-    expect(
-      screen.queryByRole("button", { name: /^Earlier: / }),
-    ).not.toBeInTheDocument();
-  });
-
-  // Just started: no step begun, no span.
-  const fresh: Course = {
-    guard: true,
-    steps: [
-      step("plan", "pending"),
-      step("plan_check", "pending"),
-      step("units", "pending"),
-      step("merge", "pending"),
-    ],
-  };
-
-  it("lists a fresh course's stations, none open, the marker after the first header", () => {
-    const { container } = show(fresh, []);
-    for (const name of ["Plan", "Plan check", "Units", "Merge"]) {
-      expect(station(name)).toBeDisabled();
-      expect(station(name)).toHaveAccessibleName(`${name}: Not yet`);
-      expect(rowOf(name)).toHaveClass("pending");
-    }
-    expect(container.querySelectorAll("[data-follow-end]")).toHaveLength(1);
+    const empty = show(fresh, []);
+    expect(station("Plan")).toBeDisabled();
     expect(
       rowOf("Plan").querySelector(":scope > [data-follow-end]"),
     ).not.toBeNull();
+    empty.unmount();
+
+    show(fresh, [user("go", 1), fold("g", [tool("r", 2)], { running: true })]);
+    expect(station("Plan")).toHaveAttribute("aria-expanded", "true");
     expect(
-      screen.queryByRole("button", { name: /^Earlier: / }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("holds a fresh course's conversation in its first station, open and followed", () => {
-    const group: FoldItem = {
-      type: "fold",
-      key: "g",
-      running: true,
-      latest: true,
-      rows: [row("read", 2), row("think", 3)],
-      seq: 2,
-    };
-    const { container } = show(fresh, [user("go", 1), group], {
-      mode: "work",
-      why: "working",
-      step: fresh.steps[0],
-    });
-    const plan = station("Plan");
-    expect(plan).toBeEnabled();
-    expect(plan).toHaveAttribute("aria-expanded", "true");
-    expect(plan).toHaveAccessibleName("Plan: Not yet");
-    expect(rowOf("Plan")).toHaveClass("pending");
-    const body = rowOf("Plan").querySelector(".st-b") as HTMLElement;
-    expect(within(body).getByTestId("go")).toBeInTheDocument();
-    expect(within(body).getByTestId("g")).toBeInTheDocument();
-    expect(asked).toContain(group);
-    const mark = container.querySelector("[data-follow-end]");
-    expect(mark?.closest(".st-b")).toBe(body);
+      within(bodyOf("Plan") as HTMLElement).getByTestId("go"),
+    ).toBeInTheDocument();
     expect(station("Units")).toBeDisabled();
-  });
-
-  it("shows the working row at the followed station's end, above the marker", () => {
-    const { container } = render(
-      <Stations
-        course={fresh}
-        items={[user("go", 1)]}
-        renderItem={renderItem}
-        working={<div data-testid="working" />}
-      />,
-    );
-    const working = screen.getByTestId("working");
-    const body = rowOf("Plan").querySelector(".st-b") as HTMLElement;
-    expect(body).toContainElement(working);
-    expect(working.nextElementSibling).toHaveAttribute("data-follow-end");
-    expect(container.querySelectorAll("[data-testid=working]")).toHaveLength(1);
-    // Closed by the owner: after its header, with the marker.
-    fireEvent.click(station("Plan"));
-    const closed = screen.getByTestId("working");
-    expect(closed.parentElement).toBe(rowOf("Plan"));
-    expect(closed.previousElementSibling).toBe(station("Plan"));
-    expect(closed.nextElementSibling).toHaveAttribute("data-follow-end");
   });
 
   it("hands a split group's pieces to renderItem as they are", () => {
@@ -602,21 +552,136 @@ describe("Stations", () => {
       steps: [step("units", "done"), step("code_review", "running")],
       spans: [span("units", 10), span("code_review", 20)],
     };
-    const group: FoldItem = {
-      type: "fold",
-      key: "g",
+    const group = fold("g", [thought("a", 11), tool("b", 21)], {
       running: true,
       latest: true,
-      rows: [row("a", 11), row("b", 21)],
-      seq: 11,
-    };
+    });
     show(c, [user("go", 5), group]);
-    const last = seen.find((i) => i.key === "g@20") as FoldItem;
+    fireEvent.click(workLine("Code review"));
+    const last = asked.find((i) => i.key === "g@20") as FoldItem;
     expect(last.rows.map((r) => r.key)).toEqual(["b"]);
-    expect(last).not.toBe(group);
-    // The piece itself: the timeline knows the live one by its key.
-    expect(asked).toContain(last);
     expect(asked).not.toContain(group);
     expect(screen.getByTestId("g@20")).toBeInTheDocument();
+  });
+
+  describe("earlier", () => {
+    const next: Course = {
+      guard: true,
+      steps: [
+        step("plan", "none"),
+        step("units", "running"),
+        step("merge", "pending"),
+      ],
+      spans: [span("units", 60)],
+      earlier: [
+        { seq: 30, pr: 19 },
+        {
+          seq: 50,
+          pr: 20,
+          version: "0.0.9",
+          mergedAt: "2026-12-12T09:10:00Z",
+          releasedAt: "2026-12-12T09:12:00Z",
+          steps: [
+            step("plan", "done"),
+            step("units", "done"),
+            step("merge", "done"),
+          ],
+          spans: [span("plan", 32), span("units", 40), span("merge", 45)],
+        },
+      ],
+    };
+    const items = [
+      user("old", 1),
+      text("o", 2),
+      user("go", 31),
+      text("p", 33),
+      text("u", 41),
+      text("m", 46),
+      user("fix", 55),
+      text("now", 61),
+    ];
+
+    it("folds the earlier cycles into one block above, its stations inside", () => {
+      const { container } = show(next, items);
+      const blocks = container.querySelectorAll(".st-acc");
+      expect(blocks).toHaveLength(2);
+      const earlier = station("Earlier");
+      expect(blocks[0]).toContainElement(earlier);
+      expect(earlier).toHaveAccessibleName(
+        "Earlier: merged #20 · released 0.0.9",
+      );
+      expect(earlier).toHaveAttribute("aria-expanded", "false");
+      expect(rowOf("Earlier").querySelector(".st-tm")).toHaveTextContent(
+        /10:12$/,
+      );
+      // The current cycle holds only its own.
+      expect(station("Units")).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByTestId("fix")).toBeInTheDocument();
+      expect(screen.queryByTestId("u")).toBeNull();
+
+      fireEvent.click(earlier);
+      expect(earlier).toHaveAttribute("aria-expanded", "true");
+      const rows = within(blocks[0] as HTMLElement).getAllByRole("listitem");
+      expect(rows.map((r) => r.querySelector(".st-nm")?.textContent)).toEqual([
+        "Earlier",
+        "Plan",
+        "Units",
+        "Merge",
+      ]);
+      // Before its spans: in the Earlier row's own body.
+      expect(
+        within(bodyOf("Earlier") as HTMLElement).getByTestId("old"),
+      ).toBeInTheDocument();
+      // Its stations closed, opened by click.
+      const units = within(rows[2]).getByRole("button", { name: /^Units: / });
+      expect(units).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(units);
+      expect(units).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByTestId("u")).toBeInTheDocument();
+    });
+
+    it("shows all of it as one thread when the newest entry kept no steps", () => {
+      const bare: Course = {
+        ...next,
+        earlier: [{ seq: 50, pr: 20 }],
+      };
+      show(bare, items);
+      const earlier = station("Earlier");
+      expect(earlier).toHaveAccessibleName("Earlier: merged #20");
+      fireEvent.click(earlier);
+      const body = bodyOf("Earlier") as HTMLElement;
+      for (const k of ["old", "o", "go", "p", "u", "m"])
+        expect(within(body).getByTestId(k)).toBeInTheDocument();
+      expect(rowOf("Earlier").parentElement?.children).toHaveLength(1);
+    });
+
+    it("says before this cycle without a merge or a release, and falls back to the last owner message without entries", () => {
+      const { unmount } = show({ ...next, earlier: [{ seq: 50 }] }, items);
+      expect(station("Earlier")).toHaveAccessibleName(
+        "Earlier: Before this cycle",
+      );
+      unmount();
+      const plain: Course = {
+        guard: true,
+        steps: [step("plan", "done"), step("units", "running")],
+        spans: [span("plan", 10), span("units", 20)],
+      };
+      show(plain, [
+        user("old", 1),
+        text("before", 2),
+        user("go", 5),
+        text("p", 11),
+      ]);
+      fireEvent.click(station("Earlier"));
+      expect(screen.getByTestId("before")).toBeInTheDocument();
+      expect(within(rowOf("Plan")).queryByTestId("before")).toBeNull();
+    });
+
+    it("shows no Earlier row when the cycle holds everything", () => {
+      show(through, throughItems);
+      expect(
+        screen.queryByRole("button", { name: /^Earlier: / }),
+      ).not.toBeInTheDocument();
+    });
   });
 });
