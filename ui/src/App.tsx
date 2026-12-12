@@ -864,7 +864,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             <ViewBoundary>
               <NetworkPage
                 projects={projects}
-                rev={egressAsks.asks.length}
+                rev={`${egressAsks.asks.length}:${egressAsks.described}`}
                 onSettings={() => navigate("settings")}
                 onBack={back}
               />

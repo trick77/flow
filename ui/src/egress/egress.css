@@ -193,6 +193,36 @@
   color: var(--color-muted);
   font-size: 0.8125rem;
 }
+/* The helper model's line about a host: under the host, quieter than it. */
+.eg-what {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.eg-sub.eg-what {
+  margin-top: 2px;
+  max-width: 60ch;
+}
+/* Built-in: the hand-written why first, the model's line under it. */
+.eg-row-text {
+  display: grid;
+  gap: 2px;
+  justify-items: end;
+  min-width: 0;
+  max-width: 420px;
+  text-align: right;
+}
+@media (max-width: 560px) {
+  .eg-row {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .eg-row-text {
+    justify-items: start;
+    text-align: left;
+  }
+}
 .eg-add {
   display: grid;
   gap: 6px;
@@ -252,6 +282,13 @@
   margin: 0;
   color: var(--color-ink-bright);
   font-size: 0.875rem;
+}
+.eg-banner-what {
+  margin: 4px 0 0;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .eg-banner-detail {
   margin: 4px 0 0;

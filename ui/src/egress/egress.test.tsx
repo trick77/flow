@@ -118,6 +118,24 @@ describe("useEgressAsks", () => {
       expect(result.current.asks.map((a) => a.id)).toEqual(["b", "c"]),
     );
   });
+
+  it("reads again on egress.described and counts it", async () => {
+    const calls = routeFetch({
+      "GET /api/egress/asks": [
+        json(200, [ask("a")]),
+        json(200, [ask("a", { description: "Payments API" })]),
+      ],
+    });
+    const { result } = renderHook(() => useEgressAsks());
+    await waitFor(() => expect(result.current.asks).toHaveLength(1));
+    expect(result.current.described).toBe(0);
+    act(() => result.current.follower.onEvent({ kind: "egress.described" }));
+    await waitFor(() =>
+      expect(result.current.asks[0].description).toBe("Payments API"),
+    );
+    expect(result.current.described).toBe(1);
+    expect(calls).toHaveLength(2);
+  });
 });
 
 describe("AskBanner", () => {
@@ -145,6 +163,21 @@ describe("AskBanner", () => {
       { answer: "always" },
       { answer: "hour" },
     ]);
+  });
+
+  it("shows the description of the ask shown, none without one", () => {
+    const { rerender } = render(
+      <AskBanner
+        asks={[ask("a", { description: "Payments API" }), ask("b")]}
+        onAnswered={() => {}}
+      />,
+    );
+    const banner = screen.getByRole("alert", { name: en.asks });
+    expect(banner.querySelector(".eg-banner-what")).toHaveTextContent(
+      "Payments API",
+    );
+    rerender(<AskBanner asks={[ask("b")]} onAnswered={() => {}} />);
+    expect(banner.querySelector(".eg-banner-what")).toBeNull();
   });
 });
 
@@ -261,5 +294,54 @@ describe("NetworkPage", () => {
       verdict: "allow",
       projectId: "p1",
     });
+  });
+
+  it("shows the descriptions there are and reads again when rev changes", async () => {
+    const said = (s: string) => ({ description: s });
+    const calls = routeFetch({
+      "GET /api/egress": json(
+        200,
+        overview({
+          builtin: [
+            { pattern: "github.com", why: "git, gh", ...said("Code hosting") },
+            { pattern: "pypi.org", why: "pip" },
+          ],
+        }),
+      ),
+      "GET /api/egress/rules": json(200, [
+        { ...rules[0], ...said("Payments API") },
+        { ...rules[0], id: "4", pattern: "plain.example" },
+      ]),
+      "GET /api/egress/log": json(200, [
+        { ...log[0], ...said("Waiting host") },
+        { ...log[0], host: "quiet.example" },
+      ]),
+    });
+    const { rerender } = render(
+      <NetworkPage projects={projects} rev="0:0" onSettings={() => {}} />,
+    );
+    const what = (text: string) =>
+      screen.getByText(text).closest("tr, li")!.querySelector(".eg-what");
+
+    const stripe = (await screen.findByText("api.stripe.com")).closest("tr")!;
+    expect(stripe.querySelector(".eg-what")).toHaveTextContent("Payments API");
+    expect(what("plain.example")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Recent 2/ }));
+    expect(what("w.example:443")).toHaveTextContent("Waiting host");
+    expect(what("quiet.example:443")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Built-in 2/ }));
+    expect(what("github.com")).toHaveTextContent("Code hosting");
+    expect(screen.getByText("git, gh")).toBeInTheDocument();
+    expect(what("pypi.org")).toBeNull();
+
+    const reads = () =>
+      calls.filter((c) => c.url.split("?")[0] === "/api/egress/rules").length;
+    expect(reads()).toBe(1);
+    rerender(
+      <NetworkPage projects={projects} rev="0:1" onSettings={() => {}} />,
+    );
+    await waitFor(() => expect(reads()).toBe(2));
   });
 });
