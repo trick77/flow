@@ -350,8 +350,12 @@ its own project; subagents cannot call the tool. "Release and deploy" to an orch
 waits for the run, then calls `deploy` with the released version; once a session called `deploy`, its course shows
 `deploy` after `release`.
 
-Flow itself: run an agent on Flow's host and label Flow's own compose service `ship.deploy=true`. Flow restarts in
-the middle of the run; the session reads the result afterwards with `server` + `id`.
+Flow itself: `compose.yaml` labels Flow's service `ship.deploy=true`, so an agent on Flow's host is all it takes. Flow
+restarts in the middle of the run; the session reads the result afterwards with `server` + `id`.
+
+Settings › Deploy servers lists only services with that label; the others on a host are only counted. The agent checks
+whether a service runs before its label, so a stopped one is listed only once it was deployed (a failed deploy stays
+in sight).
 
 Limits: no rollback (compose keeps naming `:latest`, the agent writes no files), public images only, the agent does
 not update itself.
