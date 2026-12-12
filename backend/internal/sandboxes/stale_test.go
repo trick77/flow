@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/sandbox"
 )
@@ -40,7 +42,7 @@ func TestRebuild_timeoutRecordsFailed(t *testing.T) {
 func TestTryLock_waitsForShortHolders(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
-	r.m.LockWait = time.Second
+	r.m.LockWait = waittest.HangGuard // must not run out behind a 50 ms holder, however busy the machine
 	hold := func(d time.Duration) {
 		unlock := r.m.lock()
 		go func() {
