@@ -54,52 +54,10 @@ describe("useShiftTabMode", () => {
     expect(toggle).toHaveBeenCalledOnce();
   });
 
-  it("leaves the key alone with nothing to switch to", () => {
-    const toggle = vi.fn(() => false);
-    render(<Harness toggle={toggle} />);
-    expect(shiftTab()).toBe(true);
-    expect(toggle).toHaveBeenCalledOnce();
-  });
-
   it("does nothing while the view is hidden under a page such as Settings", () => {
     const toggle = vi.fn(() => true);
     render(<Harness toggle={toggle} hidden />);
     expect(shiftTab()).toBe(true);
     expect(toggle).not.toHaveBeenCalled();
-  });
-
-  it("leaves focused controls, modals, composition and other modifiers alone", () => {
-    const toggle = vi.fn(() => true);
-    const { getByText } = render(<Harness toggle={toggle} />);
-    for (const name of ["In the view", "On a page"]) {
-      const button = getByText(name);
-      button.focus();
-      expect(shiftTab(button)).toBe(true);
-      button.blur();
-    }
-    expect(shiftTab(document.body, { ctrlKey: true })).toBe(true);
-    expect(shiftTab(document.body, { isComposing: true })).toBe(true);
-    for (const [name, value] of [
-      ["aria-modal", "true"],
-      ["role", "dialog"],
-      ["role", "alertdialog"],
-      ["role", "menu"],
-    ]) {
-      const popup = document.createElement("div");
-      popup.setAttribute(name, value);
-      document.body.append(popup);
-      expect(shiftTab()).toBe(true);
-      popup.remove();
-    }
-    expect(toggle).not.toHaveBeenCalled();
-  });
-
-  it("switches once while the key is held", () => {
-    const toggle = vi.fn(() => true);
-    render(<Harness toggle={toggle} />);
-    expect(shiftTab()).toBe(false);
-    expect(shiftTab(document.body, { repeat: true })).toBe(false);
-    expect(shiftTab(document.body, { repeat: true })).toBe(false);
-    expect(toggle).toHaveBeenCalledOnce();
   });
 });

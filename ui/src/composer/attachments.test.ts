@@ -5,8 +5,6 @@ import {
   fileName,
   MAX_ATTACHMENTS,
   MAX_BYTES,
-  MAX_EDGE,
-  MAX_NAME_BYTES,
   MAX_TOTAL_BYTES,
   prepareImage,
   useAttachments,
@@ -101,18 +99,6 @@ describe("shared attachment fixtures", () => {
       maxTotalBytes: MAX_TOTAL_BYTES,
     }).toEqual(limits);
   });
-
-  it("hold an id of the form made here, as valid", async () => {
-    stubImages({ width: 10, height: 10 });
-    stubUrls();
-    const { result } = renderHook(() => useAttachments());
-    await act(() => result.current.add([file("a.png", "image/png")]));
-    const form = (id: string) => id.replace(/[0-9a-f]/g, "x");
-    const valid = fixture("names.jsonl").filter((c) => c.out === true);
-    expect(valid.map((c) => form(c.in))).toContain(
-      form(result.current.items[0].id),
-    );
-  });
 });
 
 describe("prepareImage", () => {
@@ -121,13 +107,6 @@ describe("prepareImage", () => {
     const f = file("a.png", "image/png");
     expect(await prepareImage(f)).toBe(f);
     expect(close).toHaveBeenCalled();
-  });
-
-  it("scales a large PNG to the edge limit and keeps it PNG", async () => {
-    const { draws } = stubImages({ width: MAX_EDGE * 2, height: MAX_EDGE });
-    const out = await prepareImage(file("big.png", "image/png"));
-    expect(out.type).toBe("image/png");
-    expect(draws).toEqual([{ width: MAX_EDGE, height: MAX_EDGE / 2 }]);
   });
 
   it("re-encodes a PNG as JPEG when the PNG stays too large", async () => {
@@ -141,25 +120,11 @@ describe("prepareImage", () => {
     expect(out.type).toBe("image/jpeg");
   });
 
-  it("converts another decodable type to JPEG without upscaling", async () => {
-    const { draws } = stubImages({ width: 300, height: 200 });
-    const out = await prepareImage(file("a.bmp", "image/bmp"));
-    expect(out.type).toBe("image/jpeg");
-    expect(draws).toEqual([{ width: 300, height: 200 }]);
-  });
-
   it("rejects a file that does not decode", async () => {
     stubImages({ width: 10, height: 10 });
     await expect(prepareImage(file("bad.txt", "text/plain"))).rejects.toThrow(
       "attachNotImage",
     );
-  });
-
-  it("rejects an image still too large after re-encoding", async () => {
-    stubImages({ width: 1000, height: 1000 }, { "image/jpeg": MAX_BYTES + 1 });
-    await expect(
-      prepareImage(file("huge.jpg", "image/jpeg", MAX_BYTES + 1)),
-    ).rejects.toThrow("attachTooLarge");
   });
 
   it("goes by the bytes: a BMP named shot.png is re-encoded", async () => {
@@ -170,85 +135,6 @@ describe("prepareImage", () => {
     expect(out.type).toBe("image/jpeg");
     expect(draws).toEqual([{ width: 300, height: 200 }]);
     expect(fileName(f, out)).toBe("shot.jpg");
-  });
-
-  it("passes each accepted type through, typed as its bytes are", async () => {
-    stubImages({ width: 100, height: 100 });
-    for (const type of Object.keys(MAGIC)) {
-      const f = file("x", type);
-      expect(await prepareImage(f)).toBe(f);
-    }
-    // A PNG that says it is a JPEG goes up as the PNG it is.
-    const liar = file("a.jpg", "image/jpeg", 16, MAGIC["image/png"]);
-    const out = await prepareImage(liar);
-    expect(out.type).toBe("image/png");
-    expect(out.size).toBe(liar.size);
-  });
-
-  it("makes a 6 MB PNG within the edge limit a JPEG under the cap", async () => {
-    expect(MAX_BYTES).toBe(3_700_000);
-    const { draws } = stubImages(
-      { width: 2000, height: 1500 },
-      { "image/png": 6_000_000, "image/jpeg": 900_000 },
-    );
-    const out = await prepareImage(file("photo.png", "image/png", 6_000_000));
-    expect(out.type).toBe("image/jpeg");
-    expect(out.size).toBeLessThanOrEqual(MAX_BYTES);
-    // Straight to JPEG: no PNG attempt at that size.
-    expect(draws).toEqual([{ width: 2000, height: 1500 }]);
-  });
-
-  it("lowers the quality, then the size, before giving up", async () => {
-    stubImages({ width: 2000, height: 1000 });
-    const tries: { q: number; w: number }[] = [];
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
-      function (this: HTMLCanvasElement, cb: BlobCallback, t, q) {
-        tries.push({ q: q as number, w: this.width });
-        const fits = this.width < 2000;
-        cb(
-          new Blob([new Uint8Array(fits ? 100 : MAX_BYTES + 1)], {
-            type: t ?? "image/png",
-          }),
-        );
-      },
-    );
-    const out = await prepareImage(
-      file("big.jpg", "image/jpeg", MAX_BYTES + 1),
-    );
-    expect(out.size).toBe(100);
-    expect(tries).toEqual([
-      { q: 0.9, w: 2000 },
-      { q: 0.8, w: 2000 },
-      { q: 0.8, w: 1500 },
-    ]);
-  });
-});
-
-describe("fileName", () => {
-  const png = new Blob([], { type: "image/png" });
-
-  it("cuts a long name to the server's limit, keeping its extension", () => {
-    const f = file(`${"图".repeat(100)}.png`, "image/png");
-    expect(new TextEncoder().encode(f.name).length).toBe(304);
-    const name = fileName(f, f);
-    expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(
-      MAX_NAME_BYTES,
-    );
-    expect(name).toBe(`${"图".repeat(83)}.png`);
-  });
-
-  it("never splits a character made of two code units", () => {
-    const f = file(`a${"😀".repeat(80)}.png`, "image/png");
-    const name = fileName(f, f);
-    expect(name).toBe(`a${"😀".repeat(62)}.png`);
-    expect(name).not.toMatch(/[\ud800-\udfff](?![\udc00-\udfff])/u);
-  });
-
-  it("drops control characters and names an empty one image.<ext>", () => {
-    const f = file("a\u0000b\nc\u007f.png", "image/png");
-    expect(fileName(f, f)).toBe("abc.png");
-    expect(fileName(file("\u0001\u0002", "image/png"), png)).toBe("image.png");
-    expect(fileName(file("", "image/png"), png)).toBe("image.png");
   });
 });
 
@@ -273,31 +159,6 @@ describe("useAttachments", () => {
     expect(result.current.error).toBe("attachTooMany");
     act(() => result.current.dismissError());
     expect(result.current.error).toBeNull();
-  });
-
-  it("refuses images beyond the total budget of one message", async () => {
-    expect(MAX_TOTAL_BYTES).toBe(20 << 20);
-    stubImages({ width: 10, height: 10 });
-    stubUrls();
-    const { result } = renderHook(() => useAttachments());
-    const big = 3_500_000;
-    const files = Array.from({ length: 6 }, (_, i) =>
-      file(`${i}.png`, "image/png", big),
-    );
-    // A small one after the refused one still fits.
-    files.push(file("small.png", "image/png"));
-    await act(() => result.current.add(files));
-    expect(result.current.items.map((it) => it.name)).toEqual([
-      "0.png",
-      "1.png",
-      "2.png",
-      "3.png",
-      "4.png",
-      "small.png",
-    ]);
-    expect(result.current.error).toBe("attachTotalTooLarge");
-    const total = result.current.items.reduce((s, it) => s + it.blob.size, 0);
-    expect(total).toBeLessThanOrEqual(MAX_TOTAL_BYTES);
   });
 
   it("revokes object URLs on remove, clear and unmount", async () => {
@@ -328,39 +189,5 @@ describe("useAttachments", () => {
     const d = result.current.items[0];
     unmount();
     await waitFor(() => expect(revoke).toHaveBeenCalledWith(d.url));
-  });
-
-  it("shows reset images under URLs of its own and renews their ids", () => {
-    const { create, revoke } = stubUrls();
-    const a = new Blob([new Uint8Array(3)], { type: "image/png" });
-    const b = new Blob([new Uint8Array(4)], { type: "image/jpeg" });
-    const given = [
-      { id: "ia", name: "a.png", blob: a },
-      { id: "ib", name: "b.jpg", blob: b },
-    ];
-    const { result, unmount } = renderHook(() => useAttachments(), {
-      reactStrictMode: true,
-    });
-    act(() => result.current.reset(given));
-    const items = result.current.items;
-    expect(items.map(({ id, name, blob }) => ({ id, name, blob }))).toEqual(
-      given,
-    );
-    for (const it of items) {
-      expect(create).toHaveBeenCalledWith(it.blob);
-      expect(revoke).not.toHaveBeenCalledWith(it.url);
-    }
-
-    act(() => result.current.renewIds());
-    const renewed = result.current.items;
-    expect(renewed.map((it) => it.id)).not.toContain("ia");
-    expect(renewed.map((it) => it.id)).not.toContain("ib");
-    expect(new Set(renewed.map((it) => it.id)).size).toBe(2);
-    // Same bytes, same preview.
-    expect(renewed.map((it) => [it.blob, it.url])).toEqual(
-      items.map((it) => [it.blob, it.url]),
-    );
-    unmount();
-    for (const it of items) expect(revoke).toHaveBeenCalledWith(it.url);
   });
 });

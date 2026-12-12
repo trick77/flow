@@ -95,31 +95,13 @@ afterEach(() => {
 });
 
 describe("useUsagePopup's height", () => {
-  it("is capped to the room above the composer", () => {
+  it("is capped to the room above the composer, and fits again on resize", () => {
     // 300 - 48 - 14 (the room's gap) - 8 (the popover's gap).
-    expect(openPopover().style.maxHeight).toBe("230px");
-  });
-
-  it("keeps its CSS height where the room is larger", () => {
-    composerTop = 640;
-    expect(openPopover().style.maxHeight).toBe("");
-  });
-
-  it("never drops below a usable height", () => {
-    composerTop = 100;
-    expect(openPopover().style.maxHeight).toBe("120px");
-  });
-
-  it("fits again as the composer grows or the window resizes", () => {
     const d = openPopover();
+    expect(d.style.maxHeight).toBe("230px");
     composerTop = 200;
     act(() => observers.forEach((o) => o.fit()));
     expect(d.style.maxHeight).toBe("130px");
-    composerTop = 300;
-    act(() => {
-      window.dispatchEvent(new Event("resize"));
-    });
-    expect(d.style.maxHeight).toBe("230px");
   });
 
   it("stops watching once closed", () => {

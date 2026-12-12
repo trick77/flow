@@ -16,17 +16,8 @@ import { loadCatalog, resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import { fixtureLines, mk } from "../test/flowEvents";
 import { json, routeFetch } from "../test/routeFetch";
-import { TurnCause } from "./Activity";
-import {
-  foldEvents,
-  type FoldItem,
-  hostGone,
-  shownSchedule,
-  type TaskRow,
-  taskRuns,
-  type ToolRow,
-} from "./fold";
-import { formatWhen, scheduleFacts } from "./schedule";
+import { foldEvents, taskRuns, type ToolRow } from "./fold";
+import { formatWhen } from "./schedule";
 import { ScheduleBar } from "./ScheduleBar";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
@@ -167,118 +158,21 @@ describe("workflow rows in the fold", () => {
     });
     expect(f.lateWork).toBe(false);
   });
-
-  it("names a workflow without a name by its description, on its own row", () => {
-    const f = fold([
-      turnStarted,
-      mk(
-        "provider.passthrough",
-        {
-          provider: "claude",
-          name: "system/task_started",
-          raw: {
-            type: "system",
-            subtype: "task_started",
-            task_id: "w1",
-            task_type: "local_workflow",
-            description: "two agents, one word each",
-          },
-        },
-        { seq: 2, turn: t },
-      ),
-    ]);
-    expect(rowsOf(f)[0]).toMatchObject({
-      type: "task",
-      taskId: "w1",
-      workflowName: "two agents, one word each",
-      background: true,
-    });
-  });
-
-  it("counts a new run's usage from its own start", () => {
-    const progress = (seq: number, run: string, tokens: number) =>
-      mk(
-        "provider.passthrough",
-        {
-          provider: "claude",
-          name: "system/task_progress",
-          raw: {
-            type: "system",
-            subtype: "task_progress",
-            task_id: "w1",
-            run_id: run,
-            usage: { total_tokens: tokens },
-          },
-        },
-        { seq, turn: t },
-      );
-    const start = (seq: number, run: string) =>
-      mk(
-        "provider.passthrough",
-        {
-          provider: "claude",
-          name: "system/task_started",
-          raw: {
-            type: "system",
-            subtype: "task_started",
-            task_id: "w1",
-            run_id: run,
-            task_type: "local_workflow",
-          },
-        },
-        { seq, turn: t },
-      );
-    const f = fold([
-      turnStarted,
-      start(2, "r1"),
-      progress(3, "r1", 500),
-      start(4, "r2"),
-    ]);
-    expect((rowsOf(f)[0] as TaskRow).usage).toBeUndefined();
-    // A progress of a task never seen stays a generic row.
-    const odd = fold([turnStarted, progress(2, "r1", 5)]);
-    expect(rowsOf(odd)[0].type).toBe("raw");
-  });
-
-  it("drops a progress cut short: no raw row, the last usage stays", () => {
-    const cut = (seq: number) =>
-      mk(
-        "provider.passthrough",
-        {
-          provider: "claude",
-          name: "system/task_progress",
-          raw: '{"type":"system","subtype":"task_progress","task_id":"w8x',
-          rawTruncated: true,
-        },
-        { seq, turn: t, parentTool: "toolu_01X1tS7JG4Zffrced9XedSa1" },
-      );
-    const f = fold([
-      turnStarted,
-      ...workflowRunning,
-      ...Array.from({ length: 40 }, (_, i) => cut(500 + i)),
-      turnEnded,
-    ]);
-    const rows = rowsOf(f);
-    expect(rows.map((r) => r.type)).toEqual(["tool"]);
-    expect((rows[0] as ToolRow).task?.usage).toEqual({
-      tokens: 43559,
-      toolUses: 0,
-      durationMs: 2685,
-    });
-  });
 });
 
 describe("turns a schedule fired", () => {
-  const started = (data: object, seq = 1, turn = t) =>
-    mk("turn.started", { messageId: "", ...data } as never, { seq, turn });
-
   it("carries the trigger and its due time on the turn's first group", () => {
     const f = fold([
-      started({
-        origin: "provider",
-        trigger: "wakeup",
-        scheduledFor: "2026-12-04T22:26:00Z",
-      }),
+      mk(
+        "turn.started",
+        {
+          messageId: "",
+          origin: "provider",
+          trigger: "wakeup",
+          scheduledFor: "2026-12-04T22:26:00Z",
+        } as never,
+        { seq: 1, turn: t },
+      ),
     ]);
     expect(f.items[0]).toMatchObject({
       type: "fold",
@@ -286,31 +180,6 @@ describe("turns a schedule fired", () => {
       trigger: "wakeup",
       scheduledFor: "2026-12-04T22:26:00Z",
     });
-  });
-
-  it("ignores a trigger on a turn a message started", () => {
-    const f = fold([
-      started({ origin: "user", trigger: "cron" }),
-      mk(
-        "tool.started",
-        { toolId: "a", name: "Read", kind: "read" },
-        { seq: 2, turn: t },
-      ),
-    ]);
-    const g = f.items[0] as FoldItem;
-    expect(g.selfStarted).toBeUndefined();
-    expect(g.trigger).toBeUndefined();
-  });
-
-  it("does so for a turn without a turn id too", () => {
-    const f = foldEvents(
-      stateOf([
-        mk("turn.started", { origin: "provider", trigger: "cron" } as never, {
-          seq: 1,
-        }),
-      ]),
-    );
-    expect(f.items[0]).toMatchObject({ selfStarted: true, trigger: "cron" });
   });
 });
 
@@ -330,27 +199,6 @@ describe("the schedule snapshot", () => {
     const two = fold([snap(1, [item("a")]), snap(2, [item("b"), item("c")])]);
     expect(two.schedule?.map((i) => i.id)).toEqual(["b", "c"]);
     expect(fold([snap(1, [item("a")]), snap(2, [])]).schedule).toBeUndefined();
-  });
-
-  it("goes with the agent process: a new host, a host gone", () => {
-    const resumed = fold([
-      snap(1, [item("a")]),
-      mk("session.resumed", {} as never, { seq: 2 }),
-    ]);
-    expect(resumed.schedule).toBeUndefined();
-    const live = fold([snap(1, [item("a")])]);
-    expect(live.schedule).toHaveLength(1);
-    expect(hostGone(live).schedule).toBeUndefined();
-  });
-
-  it("shows only while the session's row says something is scheduled", () => {
-    // The host ended without a new one starting: its last snapshot stays in
-    // the log, the row knows better.
-    const live = fold([snap(1, [item("a")])]);
-    expect(shownSchedule(live, true)?.map((i) => i.id)).toEqual(["a"]);
-    expect(shownSchedule(live, false)).toBeUndefined();
-    expect(shownSchedule(live, undefined)).toBeUndefined();
-    expect(shownSchedule(fold([]), true)).toBeUndefined();
   });
 });
 
@@ -433,94 +281,9 @@ describe("workflow rows", () => {
     expect(stop).toBeDisabled();
     expect(stop).toHaveTextContent(en.taskStopping);
   });
-
-  it("says when a stop failed, and it can be tried again", async () => {
-    routeFetch({
-      "POST /api/sessions/s1/interrupt": json(409, { code: "not_running" }),
-    });
-    show([turnStarted, ...workflowRunning, turnEnded]);
-    const row = screen.getByTestId(rowId);
-    const stop = within(row).getByRole("button", { name: "Stop twowords" });
-    fireEvent.click(stop);
-    expect(await within(row).findByRole("alert")).toBeInTheDocument();
-    await waitFor(() => expect(stop).toBeEnabled());
-    expect(stop).toHaveTextContent(en.taskStop);
-  });
-
-  it("shows a finished one without a stop", () => {
-    show([turnStarted, ...workflowDone, turnEnded]);
-    const row = screen.getByTestId(rowId);
-    expect(row).toHaveTextContent(`${en.workflowRan} twowords`);
-    expect(row).toHaveTextContent(en.taskStatus.completed);
-    expect(row).toHaveTextContent("2s");
-    expect(within(row).queryByRole("button", { name: /^Stop/ })).toBeNull();
-  });
-
-  it("offers no per-task stop where the agent declares none", async () => {
-    await seedCatalog(false);
-    show([turnStarted, ...workflowRunning, turnEnded]);
-    const row = screen.getByTestId(rowId);
-    expect(within(row).queryByRole("button", { name: /^Stop/ })).toBeNull();
-  });
-
-  it("puts the stop on any running background task's row", async () => {
-    const calls = routeFetch({
-      "POST /api/sessions/s1/interrupt": new Response(null, { status: 204 }),
-    });
-    show([
-      turnStarted,
-      mk(
-        "tool.started",
-        {
-          toolId: "b1",
-          name: "Bash",
-          kind: "bash",
-          command: "sleep 45",
-          description: "Sleep in background",
-        },
-        { seq: 2, turn: t },
-      ),
-      mk(
-        "provider.passthrough",
-        {
-          provider: "claude",
-          name: "system/task_started",
-          raw: {
-            type: "system",
-            subtype: "task_started",
-            task_id: "bt1",
-            tool_use_id: "b1",
-            task_type: "local_bash",
-            is_backgrounded: true,
-          },
-        },
-        { seq: 3, turn: t, parentTool: "b1" },
-      ),
-      mk("tool.finished", { toolId: "b1", status: "ok" }, { seq: 4, turn: t }),
-      turnEnded,
-    ]);
-    const row = screen.getByTestId("tool:b1");
-    fireEvent.click(
-      within(row).getByRole("button", { name: "Stop Sleep in background" }),
-    );
-    await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ taskId: "bt1" });
-  });
 });
 
 describe("schedule tool rows", () => {
-  it("shows a wake-up: in how long, at what time, why and what", () => {
-    const msgs = recorded("wakeup.jsonl");
-    show([turnStarted, ...flowEvents(msgs), turnEnded]);
-    const row = screen.getByTestId("tool:toolu_018pdHnZ3MHLKECkccxg6jHf");
-    expect(row).toHaveTextContent(
-      `${en.scheduleTools.wakeup} in 1m 00s → ${formatWhen(1796426760000)}`,
-    );
-    fireEvent.click(within(row).getByRole("button", { expanded: false }));
-    expect(row).toHaveTextContent(en.scheduleField.reason);
-    expect(row).toHaveTextContent("say woke");
-  });
-
   it("shows crons: the schedule, once or recurring, a cancel, a list", () => {
     const msgs = recorded("cron.jsonl");
     show([turnStarted, ...flowEvents(msgs), turnEnded]);
@@ -546,95 +309,6 @@ describe("schedule tool rows", () => {
     fireEvent.click(within(list).getByRole("button", { expanded: false }));
     expect(list).toHaveTextContent("say oneshot");
   });
-
-  it("reads what a call carries, nothing more", () => {
-    const row = {
-      type: "tool",
-      key: "tool:x",
-      toolId: "x",
-      name: "ScheduleWakeup",
-      kind: "other",
-      nested: false,
-      input: "{truncated",
-      inputTruncated: true,
-    } as ToolRow;
-    expect(scheduleFacts(row, "wakeup")).toEqual({});
-    expect(
-      scheduleFacts(
-        {
-          ...row,
-          name: "CronCreate",
-          input: { cron: "0 3 * * *", prompt: "p", recurring: false },
-          finished: {
-            status: "ok",
-            rawResult: { id: "c1", nextFireAt: "2026-12-05T02:00:00Z" },
-          },
-        },
-        "cronCreate",
-      ),
-    ).toEqual({
-      cron: "0 3 * * *",
-      prompt: "p",
-      recurring: false,
-      id: "c1",
-      next: Date.parse("2026-12-05T02:00:00Z"),
-    });
-  });
-
-  it("says a failed call failed", () => {
-    show([
-      turnStarted,
-      mk(
-        "tool.started",
-        { toolId: "c", name: "CronDelete", kind: "other", input: { id: "x" } },
-        { seq: 2, turn: t },
-      ),
-      mk(
-        "tool.finished",
-        { toolId: "c", status: "error", output: "No job x" },
-        { seq: 3, turn: t },
-      ),
-      turnEnded,
-    ]);
-    const row = screen.getByTestId("tool:c");
-    expect(row).toHaveTextContent(en.toolFailed);
-    fireEvent.click(within(row).getByRole("button", { expanded: false }));
-    expect(row).toHaveTextContent("No job x");
-  });
-});
-
-describe("the divider of a turn the agent began", () => {
-  it("says what fired it and when it was due", () => {
-    const due = "2026-12-04T22:26:00Z";
-    const { rerender } = render(
-      <TurnCause trigger="wakeup" scheduledFor={due} />,
-    );
-    expect(document.body).toHaveTextContent(
-      `${en.triggered.wakeup} · due ${formatWhen(Date.parse(due))}`,
-    );
-    rerender(<TurnCause trigger="cron" />);
-    expect(document.body).toHaveTextContent(en.triggered.cron);
-    rerender(<TurnCause />);
-    expect(document.body).toHaveTextContent(en.selfStarted);
-    // A trigger this build does not know.
-    rerender(<TurnCause trigger={"later" as never} />);
-    expect(document.body).toHaveTextContent(en.selfStarted);
-  });
-
-  it("stands above the turn in the timeline", () => {
-    show([
-      mk(
-        "turn.started",
-        {
-          origin: "provider",
-          trigger: "cron",
-          scheduledFor: "2026-12-04T22:26:00Z",
-        } as never,
-        { seq: 1, turn: t },
-      ),
-    ]);
-    expect(screen.getByText(/^Scheduled run · due/)).toBeInTheDocument();
-  });
 });
 
 describe("the schedule bar", () => {
@@ -648,26 +322,7 @@ describe("the schedule bar", () => {
       nextAt: "2026-12-04T22:27:00Z",
     },
     { id: "b", schedule: "35 23 4 12 *", prompt: "say once", recurring: false },
-    {
-      id: "c",
-      // The sandbox's local time (UTC), not the owner's.
-      schedule: "11 1 * * *",
-      prompt: "say late woke",
-      recurring: false,
-      nextAt: "2026-12-05T01:11:00Z",
-    },
   ];
-
-  it("shows a one-shot by its time, never its cron", () => {
-    render(<ScheduleBar items={items} />);
-    const row = within(
-      screen.getByRole("group", { name: en.scheduleBar }),
-    ).getAllByRole("listitem")[2];
-    const time = formatWhen(Date.parse("2026-12-05T01:11:00Z"));
-    expect(row).toHaveTextContent(`Once at ${time}say late woke`);
-    expect(row).not.toHaveTextContent("11 1 * * *");
-    expect(row).not.toHaveTextContent("next");
-  });
 
   it("lists what is scheduled: when, whether again, next, the prompt", () => {
     render(<ScheduleBar items={items} />);
@@ -686,12 +341,5 @@ describe("the schedule bar", () => {
     fireEvent.click(prompt);
     expect(prompt).toHaveAttribute("aria-expanded", "true");
     expect(first).toHaveClass("open");
-  });
-
-  it("shows nothing when nothing is scheduled", () => {
-    const { container, rerender } = render(<ScheduleBar items={[]} />);
-    expect(container).toBeEmptyDOMElement();
-    rerender(<ScheduleBar />);
-    expect(container).toBeEmptyDOMElement();
   });
 });

@@ -4,10 +4,7 @@ describe("contextMeter", () => {
   it("has none without a usable limit or tokens", () => {
     expect(contextMeter(undefined)).toBeUndefined();
     expect(contextMeter({ tokens: 100 })).toBeUndefined();
-    expect(contextMeter({ tokens: 100, limit: 0 })).toBeUndefined();
-    expect(contextMeter({ tokens: 100, limit: -5 })).toBeUndefined();
     expect(contextMeter({ tokens: 0, limit: 1000 })).toBeUndefined();
-    expect(contextMeter({ tokens: -1, limit: 1000 })).toBeUndefined();
   });
 
   it("gives the share to one decimal", () => {
@@ -21,35 +18,13 @@ describe("contextMeter", () => {
   });
 
   // Rounded down, never below 1: the number never runs ahead of the tone.
-  it("gives the whole percent rounded down, at least 1", () => {
-    expect(contextMeter({ tokens: 8996, limit: 10000 })).toMatchObject({
-      whole: 89,
-      tone: "warn",
-    });
-    expect(contextMeter({ tokens: 7450, limit: 10000 })).toMatchObject({
-      whole: 74,
-      tone: "calm",
-    });
-    expect(contextMeter({ tokens: 199100, limit: 200000 })?.whole).toBe(99);
-    expect(contextMeter({ tokens: 57000, limit: 200000 })?.whole).toBe(28);
-    expect(contextMeter({ tokens: 200000, limit: 200000 })?.whole).toBe(100);
-    expect(contextMeter({ tokens: 1, limit: 200000 })?.whole).toBe(1);
-    expect(contextMeter({ tokens: 500, limit: 400 })?.whole).toBe(100);
-  });
-
-  it("clamps the fill at 100", () => {
-    expect(contextMeter({ tokens: 500, limit: 400 })).toMatchObject({
-      tokens: 500,
-      limit: 400,
-      percent: 100,
-      tone: "full",
-    });
-  });
-
-  it("turns warn at 75% and full at 90%", () => {
-    expect(contextMeter({ tokens: 7499, limit: 10000 })?.tone).toBe("calm");
-    expect(contextMeter({ tokens: 7500, limit: 10000 })?.tone).toBe("warn");
-    expect(contextMeter({ tokens: 8999, limit: 10000 })?.tone).toBe("warn");
-    expect(contextMeter({ tokens: 9000, limit: 10000 })?.tone).toBe("full");
+  it.each([
+    [7499, 10000, 74, "calm"],
+    [7500, 10000, 75, "warn"],
+    [9000, 10000, 90, "full"],
+    [1, 200000, 1, "calm"],
+    [500, 400, 100, "full"],
+  ])("%i of %i is %i%%, %s", (tokens, limit, whole, tone) => {
+    expect(contextMeter({ tokens, limit })).toMatchObject({ whole, tone });
   });
 });

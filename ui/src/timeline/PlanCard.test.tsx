@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PermissionMode } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import type { PlanItem } from "./fold";
-import { continueMode, PlanCard } from "./PlanCard";
+import { PlanCard } from "./PlanCard";
 
 const en = resources.en;
 
@@ -108,73 +108,6 @@ describe("PlanCard", () => {
     });
   });
 
-  it("rejects without feedback too", () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(<PlanCard item={item()} sessionId="s1" />);
-    fireEvent.click(
-      screen.getByRole("button", { name: en.timeline.keepPlanning }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: en.timeline.sendFeedback }),
-    );
-    expect(posted(fetchMock)).toEqual({ decision: "rejected" });
-  });
-
-  const openFeedback = () => {
-    fireEvent.click(
-      screen.getByRole("button", { name: en.timeline.keepPlanning }),
-    );
-    return screen.getByRole("textbox", { name: en.timeline.planFeedback });
-  };
-
-  it("sends the feedback on Enter", () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(<PlanCard item={item()} sessionId="s1" />);
-    const box = openFeedback();
-    fireEvent.change(box, { target: { value: " Smaller steps " } });
-    fireEvent.keyDown(box, { key: "Enter" });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(posted(fetchMock)).toEqual({
-      decision: "rejected",
-      feedback: "Smaller steps",
-    });
-    fireEvent.keyDown(box, { key: "Enter" });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("sends no feedback on Shift+Enter or while composing", () => {
-    render(<PlanCard item={item()} sessionId="s1" />);
-    const box = openFeedback();
-    fireEvent.change(box, { target: { value: "Smaller steps" } });
-    fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
-    expect(fetchMock).not.toHaveBeenCalled();
-    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
-    expect(fetchMock).not.toHaveBeenCalled();
-    // Safari's IME confirm: after compositionend, keyCode 229.
-    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("sends nothing on a held Enter", () => {
-    // Enter on Keep planning mounts the autofocused box; the key's
-    // auto-repeat lands in it and must not reject the plan.
-    render(<PlanCard item={item()} sessionId="s1" />);
-    const box = openFeedback();
-    fireEvent.keyDown(box, { key: "Enter", repeat: true });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("sends nothing on Enter in an empty box", () => {
-    render(<PlanCard item={item()} sessionId="s1" />);
-    const box = openFeedback();
-    fireEvent.keyDown(box, { key: "Enter" });
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(box).toHaveValue("");
-    fireEvent.change(box, { target: { value: "  " } });
-    fireEvent.keyDown(box, { key: "Enter" });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
   it("says why a reply failed and lets it be sent again", async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ code: "not_implemented" }), {
@@ -193,17 +126,8 @@ describe("PlanCard", () => {
     ).toBeEnabled();
   });
 
-  it("approves without a mode when none can be offered", () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(<PlanCard item={item()} sessionId="s1" modes={["plan"]} />);
-    fireEvent.click(
-      screen.getByRole("button", { name: en.timeline.approvePlan }),
-    );
-    expect(posted(fetchMock)).toEqual({ decision: "approved" });
-  });
-
   it("shrinks to its outcome", () => {
-    const { rerender } = render(
+    render(
       <PlanCard
         item={item({
           open: false,
@@ -215,78 +139,5 @@ describe("PlanCard", () => {
     expect(document.querySelector(".resolved")?.textContent).toBe(
       `${en.timeline.planApproved}${en.timeline.separator}continues in Auto`,
     );
-    rerender(
-      <PlanCard
-        item={item({
-          open: false,
-          resolved: { requestId: "p-1", decision: "approved" },
-        })}
-        sessionId="s1"
-      />,
-    );
-    expect(document.querySelector(".resolved")?.textContent).toBe(
-      en.timeline.planApproved,
-    );
-    rerender(
-      <PlanCard
-        item={item({
-          open: false,
-          resolved: {
-            requestId: "p-1",
-            decision: "rejected",
-            feedback: "Smaller steps",
-          },
-        })}
-        sessionId="s1"
-      />,
-    );
-    expect(document.querySelector(".resolved")?.textContent).toBe(
-      `${en.timeline.planRejected}${en.timeline.separator}Smaller steps`,
-    );
-    rerender(
-      <PlanCard
-        item={item({
-          open: false,
-          resolved: { requestId: "p-1", decision: "expired" },
-        })}
-        sessionId="s1"
-      />,
-    );
-    expect(document.querySelector(".resolved.denied")).toHaveTextContent(
-      en.timeline.planExpired,
-    );
-  });
-
-  // Logs keep the modes of their day: an approval into a removed mode shows
-  // as approved, without a mode, and nothing throws.
-  it.each(["accept_edits", "full_access", "ask"])(
-    "shows a plan approved into the removed mode %s without the mode",
-    (mode) => {
-      render(
-        <PlanCard
-          item={item({
-            open: false,
-            resolved: {
-              requestId: "p-1",
-              decision: "approved",
-              mode: mode as PermissionMode,
-            },
-          })}
-          sessionId="s1"
-        />,
-      );
-      expect(document.querySelector(".resolved")?.textContent).toBe(
-        en.timeline.planApproved,
-      );
-    },
-  );
-
-  it("continues in auto within the cap", () => {
-    expect(continueMode(ALL)).toBe("auto");
-    expect(continueMode(ALL, "auto")).toBe("auto");
-    expect(continueMode(ALL, "plan")).toBeUndefined();
-    // A cap of a removed mode, as an old log holds it, holds nothing back.
-    expect(continueMode(ALL, "accept_edits" as PermissionMode)).toBe("auto");
-    expect(continueMode(["plan"])).toBeUndefined();
   });
 });

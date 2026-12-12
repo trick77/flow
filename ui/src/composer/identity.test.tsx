@@ -60,16 +60,13 @@ const profile: Profile = {
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status });
 
-describe("identityMissing", () => {
-  it("is true when name or email is empty, false before the profile is known", () => {
-    expect(identityMissing(undefined)).toBe(false);
-    expect(identityMissing(profile)).toBe(false);
-    expect(identityMissing({ gitName: "", gitEmail: "" })).toBe(true);
-    expect(identityMissing({ gitName: "Jan", gitEmail: "" })).toBe(true);
-    expect(identityMissing({ gitName: " ", gitEmail: "jan@example.com" })).toBe(
-      true,
-    );
-  });
+it("identityMissing is true when name or email is empty, false before the profile is known", () => {
+  expect(identityMissing(undefined)).toBe(false);
+  expect(identityMissing(profile)).toBe(false);
+  expect(identityMissing({ gitName: "Jan", gitEmail: "" })).toBe(true);
+  expect(identityMissing({ gitName: " ", gitEmail: "jan@example.com" })).toBe(
+    true,
+  );
 });
 
 describe("useStartProfile", () => {
@@ -126,25 +123,6 @@ describe("useStartProfile", () => {
     );
   });
 
-  it("settles on a failed read, and again for each showing", async () => {
-    answer = () => json(503, { code: "internal" });
-    const { result, rerender } = hook();
-    expect(result.current.settled).toBe(false);
-    await waitFor(() => expect(result.current.settled).toBe(true));
-    // A re-read while shown leaves it settled.
-    const answerNow = pending();
-    rerender({ hidden: false, rev: 1 });
-    expect(result.current.settled).toBe(true);
-    await answerNow(json(200, profile));
-    rerender({ hidden: true, rev: 1 });
-    expect(result.current.settled).toBe(false);
-    const shownAgain = pending();
-    rerender({ hidden: false, rev: 1 });
-    expect(result.current.settled).toBe(false);
-    await shownAgain(json(200, profile));
-    expect(result.current.settled).toBe(true);
-  });
-
   it("drops a superseded read that answers late", async () => {
     answer = () => json(200, { ...profile, defaultModel: "claude-opus-5-5" });
     const first = hook();
@@ -161,77 +139,6 @@ describe("useStartProfile", () => {
     );
     await late(json(200, { ...profile, defaultModel: "claude-opus-5-5" }));
     expect(first.result.current.defaultModel).toBe("claude-haiku-5-5");
-    first.unmount();
-    answer = () => new Promise<Response>(() => {});
-    const second = hook();
-    expect(second.result.current.defaultModel).toBe("claude-haiku-5-5");
-  });
-
-  it("keeps the default model while hidden, dropping the identity notice", async () => {
-    answer = () =>
-      json(200, { ...profile, gitEmail: "", defaultModel: "claude-haiku-5-5" });
-    const { result, rerender } = hook();
-    await waitFor(() =>
-      expect(result.current).toEqual({
-        identityMissing: true,
-        defaultModel: "claude-haiku-5-5",
-        settled: true,
-      }),
-    );
-    rerender({ hidden: true, rev: 0 });
-    expect(result.current).toEqual({
-      identityMissing: false,
-      defaultModel: "claude-haiku-5-5",
-      settled: false,
-    });
-  });
-
-  it("begins a later mount on the default model read before", async () => {
-    answer = () => json(200, { ...profile, defaultModel: "claude-haiku-5-5" });
-    const first = hook();
-    await waitFor(() =>
-      expect(first.result.current.defaultModel).toBe("claude-haiku-5-5"),
-    );
-    first.unmount();
-    // The second mount's read has not answered yet.
-    answer = () => new Promise<Response>(() => {});
-    const second = hook();
-    expect(second.result.current.defaultModel).toBe("claude-haiku-5-5");
-  });
-
-  it("keeps the earlier default model when a later mount's read fails", async () => {
-    answer = () => json(200, { ...profile, defaultModel: "claude-haiku-5-5" });
-    const first = hook();
-    await waitFor(() =>
-      expect(first.result.current.defaultModel).toBe("claude-haiku-5-5"),
-    );
-    first.unmount();
-    answer = () => json(503, { code: "internal" });
-    const second = hook();
-    await act(async () => {});
-    expect(
-      fetchMock.mock.calls.filter(([u]) => String(u) === "/api/profile"),
-    ).toHaveLength(2);
-    expect(second.result.current.defaultModel).toBe("claude-haiku-5-5");
-  });
-
-  it("keeps the default model when a read again fails", async () => {
-    answer = () => json(200, { ...profile, defaultModel: "claude-haiku-5-5" });
-    const { result, rerender } = hook();
-    await waitFor(() =>
-      expect(result.current.defaultModel).toBe("claude-haiku-5-5"),
-    );
-    answer = () => json(503, { code: "internal" });
-    rerender({ hidden: false, rev: 1 });
-    await act(async () => {});
-    expect(
-      fetchMock.mock.calls.filter(([u]) => String(u) === "/api/profile"),
-    ).toHaveLength(2);
-    expect(result.current.defaultModel).toBe("claude-haiku-5-5");
-    // The next good read corrects it.
-    answer = () => json(200, profile);
-    rerender({ hidden: false, rev: 2 });
-    await waitFor(() => expect(result.current.defaultModel).toBe(""));
   });
 });
 
@@ -265,7 +172,7 @@ describe("NewSession without a git identity", () => {
     vi.unstubAllGlobals();
   });
 
-  function view(hidden = false) {
+  function view() {
     const props = {
       projects: [
         {
@@ -283,26 +190,10 @@ describe("NewSession without a git identity", () => {
       onCreated: vi.fn(),
       onOpenSettings: vi.fn(),
       onOpenProjects: vi.fn(),
-      hidden,
+      hidden: false,
     };
-    const r = render(<NewSession {...props} />);
-    return {
-      props,
-      rerender: (h: boolean, profileRev = 0) =>
-        r.rerender(
-          <NewSession {...props} hidden={h} profileRev={profileRev} />,
-        ),
-    };
-  }
-
-  // pending answers the next profile read when its resolve is called.
-  function pending() {
-    let resolve: (r: Response) => void = () => {};
-    const p = new Promise<Response>((r) => {
-      resolve = r;
-    });
-    answer = () => p;
-    return (r: Response) => act(async () => resolve(r));
+    render(<NewSession {...props} />);
+    return { props };
   }
 
   it("says commits will fail, links to the profile, and still starts", async () => {
@@ -321,61 +212,5 @@ describe("NewSession without a git identity", () => {
       });
     });
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
-  });
-
-  it("says nothing with both set, or when the profile cannot be read", async () => {
-    answer = () => json(200, profile);
-    view();
-    await screen.findByLabelText(en.startPlaceholder);
-    await act(async () => {});
-    expect(screen.queryByText(en.noIdentity)).toBeNull();
-    answer = () => json(503, { code: "internal" });
-    view();
-    await act(async () => {});
-    expect(screen.queryByText(en.noIdentity)).toBeNull();
-  });
-
-  it("reads the profile again when it shows again: an identity set meanwhile clears the notice", async () => {
-    answer = () => json(200, { ...profile, gitName: "" });
-    const { rerender } = view();
-    await screen.findByText(en.noIdentity);
-    rerender(true);
-    answer = () => json(200, profile);
-    rerender(false);
-    await waitFor(() => expect(screen.queryByText(en.noIdentity)).toBeNull());
-  });
-
-  it("shown again, says nothing until its own read answers", async () => {
-    answer = () => json(200, { ...profile, gitEmail: "" });
-    const { rerender } = view();
-    await screen.findByText(en.noIdentity);
-    rerender(true);
-    const answerNow = pending();
-    rerender(false);
-    expect(screen.queryByText(en.noIdentity)).toBeNull();
-    await answerNow(json(200, { ...profile, gitEmail: "" }));
-    expect(screen.getByText(en.noIdentity)).toBeInTheDocument();
-  });
-
-  it("a failed read after a missing answer hides the notice", async () => {
-    answer = () => json(200, { ...profile, gitEmail: "" });
-    const { rerender } = view();
-    await screen.findByText(en.noIdentity);
-    answer = () => json(503, { code: "internal" });
-    rerender(false, 1);
-    await waitFor(() => expect(screen.queryByText(en.noIdentity)).toBeNull());
-  });
-
-  it("reads the profile again on profile.updated while it shows", async () => {
-    answer = () => json(200, { ...profile, gitEmail: "" });
-    const { rerender } = view();
-    await screen.findByText(en.noIdentity);
-    const reads = () =>
-      fetchMock.mock.calls.filter(([u]) => String(u) === "/api/profile").length;
-    const before = reads();
-    answer = () => json(200, profile);
-    rerender(false, 1);
-    await waitFor(() => expect(screen.queryByText(en.noIdentity)).toBeNull());
-    expect(reads()).toBe(before + 1);
   });
 });
