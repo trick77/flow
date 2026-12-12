@@ -80,7 +80,7 @@ import { ChildRequests } from "./ChildRequests";
 import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
-import { now as nowOf } from "../course/model";
+import { now as nowOf, stationed } from "../course/model";
 import { RefusalCard } from "../course/RefusalCard";
 import { StatusBox } from "../course/StatusBox";
 import { Stations } from "../course/Stations";
@@ -1136,8 +1136,8 @@ function MainView({
       down,
     ],
   );
-  // A course with spans is the content: the items in their stations.
-  const course = session.course?.spans?.length ? session.course : undefined;
+  // A course that can file the items is the content: them in its stations.
+  const course = stationed(session.course) ? session.course : undefined;
   const renderStations = useMemo(
     () =>
       course &&

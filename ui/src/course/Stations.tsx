@@ -110,23 +110,26 @@ export function Stations({
   const followed =
     holder ?? [...stations].reverse().find(byDefault)?.step.id ?? here;
 
-  // A station's items by pass, a divider before every later one with items.
+  // A station's items by pass, a divider before every later one with items;
+  // the first station before any span began holds its items without one.
   const thread = (st: Station) =>
-    st.passes.map((p, n) => (
-      <Fragment key={`${p.span.seq}`}>
-        {n > 0 && p.items.length > 0 && (
-          <p className="st-div">
-            <span>
-              {st.step.id === "mock" || st.step.id === "mock_review"
-                ? t("st.roundN", { n: n + 1 })
-                : t("st.passN", { n: n + 1 })}
-            </span>
-            <span className="st-div-tm">{timeOf(p.span.at)}</span>
-          </p>
-        )}
-        {p.items.map(renderItem)}
-      </Fragment>
-    ));
+    st.passes.length === 0
+      ? st.items.map(renderItem)
+      : st.passes.map((p, n) => (
+          <Fragment key={`${p.span.seq}`}>
+            {n > 0 && p.items.length > 0 && (
+              <p className="st-div">
+                <span>
+                  {st.step.id === "mock" || st.step.id === "mock_review"
+                    ? t("st.roundN", { n: n + 1 })
+                    : t("st.passN", { n: n + 1 })}
+                </span>
+                <span className="st-div-tm">{timeOf(p.span.at)}</span>
+              </p>
+            )}
+            {p.items.map(renderItem)}
+          </Fragment>
+        ));
 
   const row = (st: Station) => {
     const step = st.step;

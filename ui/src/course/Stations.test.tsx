@@ -519,6 +519,61 @@ describe("Stations", () => {
     ).not.toBeInTheDocument();
   });
 
+  // Just started: no step begun, no span.
+  const fresh: Course = {
+    guard: true,
+    steps: [
+      step("plan", "pending"),
+      step("plan_check", "pending"),
+      step("units", "pending"),
+      step("merge", "pending"),
+    ],
+  };
+
+  it("lists a fresh course's stations, none open, the marker after the first header", () => {
+    const { container } = show(fresh, []);
+    for (const name of ["Plan", "Plan check", "Units", "Merge"]) {
+      expect(station(name)).toBeDisabled();
+      expect(station(name)).toHaveAccessibleName(`${name}: Not yet`);
+      expect(rowOf(name)).toHaveClass("pending");
+    }
+    expect(container.querySelectorAll("[data-follow-end]")).toHaveLength(1);
+    expect(
+      rowOf("Plan").querySelector(":scope > [data-follow-end]"),
+    ).not.toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Earlier: / }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("holds a fresh course's conversation in its first station, open and followed", () => {
+    const group: FoldItem = {
+      type: "fold",
+      key: "g",
+      running: true,
+      latest: true,
+      rows: [row("read", 2), row("think", 3)],
+      seq: 2,
+    };
+    const { container } = show(fresh, [user("go", 1), group], {
+      mode: "work",
+      why: "working",
+      step: fresh.steps[0],
+    });
+    const plan = station("Plan");
+    expect(plan).toBeEnabled();
+    expect(plan).toHaveAttribute("aria-expanded", "true");
+    expect(plan).toHaveAccessibleName("Plan: Not yet");
+    expect(rowOf("Plan")).toHaveClass("pending");
+    const body = rowOf("Plan").querySelector(".st-b") as HTMLElement;
+    expect(within(body).getByTestId("go")).toBeInTheDocument();
+    expect(within(body).getByTestId("g")).toBeInTheDocument();
+    expect(asked).toContain(group);
+    const mark = container.querySelector("[data-follow-end]");
+    expect(mark?.closest(".st-b")).toBe(body);
+    expect(station("Units")).toBeDisabled();
+  });
+
   it("hands a split group's pieces to renderItem as they are", () => {
     const c: Course = {
       guard: true,

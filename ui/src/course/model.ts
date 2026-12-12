@@ -44,6 +44,17 @@ export function stepOf(c: Course, id: CourseStepId): CourseStep | undefined {
   return c.steps.find((s) => s.id === id);
 }
 
+// stationed: the course's stations are the session's content. With spans the
+// items sort into them by where each station began. A fresh course, no step
+// begun yet, shows them from its first moment, the conversation in the first
+// station. A begun step without spans (a host on an older release, a course
+// known only from git) has nothing to sort the items by: the flat timeline.
+export function stationed(c: Course | undefined): c is Course {
+  if (!c) return false;
+  if (c.spans?.length) return true;
+  return c.steps.every((s) => s.state === "pending" || s.state === "off");
+}
+
 export type Phase = "plan" | "build" | "ship";
 
 // PHASES are the course's three parts and the steps each holds, in order.
@@ -185,9 +196,6 @@ export interface Actor {
   role: string;
   what: string;
   startedAt?: string;
-  // brief: what is the orchestrator's wording of the task, not something
-  // Flow saw.
-  brief?: boolean;
 }
 
 // actorsOf lists who works: the push the gate runs in, the subagents, the
@@ -213,7 +221,6 @@ export function actorsOf(
         role: t.agentType ?? t.kind,
         what: t.label,
         startedAt: t.startedAt,
-        brief: true,
       });
   for (const c of children)
     out.push({

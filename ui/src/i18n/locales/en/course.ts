@@ -64,9 +64,6 @@ export const course = {
     pushWhat: "pre-push gate",
     session: "session",
   },
-  perBrief: "per brief",
-  perBriefFine:
-    "«per brief» is the orchestrator's wording of the task, not something Flow saw.",
   step: {
     mock: "Mock",
     mock_review: "Mock review",

@@ -65,7 +65,8 @@ function defined(f: FoldItem): FoldItem {
 // 4. The first span claims everything from the last owner message before it;
 //    what came before that is earlier.
 // Each station's items are grouped by pass: the span of that station their
-// slot falls to.
+// slot falls to. Without any span every item is the first station's, with
+// no pass.
 export function assign(
   items: readonly TimelineItem[],
   course: Course,
@@ -84,8 +85,12 @@ export function assign(
   });
   const earlier: TimelineItem[] = [];
   if (spans.length === 0) {
+    // No station began yet: the whole conversation is the first one's, until
+    // its span begins and rule 4 takes over.
     pieces.clear();
-    return { earlier: [...items], stations };
+    if (stations.length === 0) return { earlier: [...items], stations };
+    stations[0].items.push(...items);
+    return { earlier, stations };
   }
   // The station of each span and its pass there; a step the course no longer
   // lists keeps the span's items with the span before it.
