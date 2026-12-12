@@ -101,6 +101,9 @@ export interface TranslatorConfig {
   // contextLimit is the size at which the conversation compacts now, or the
   // model's window; undefined while unknown.
   contextLimit?: () => number | undefined;
+  // bashCwd takes the directory a Bash call started in, as its PreToolUse
+  // hook saw it (cwds.ts); undefined when no hook saw it.
+  bashCwd?: (toolId: string) => string | undefined;
   now?: () => number;
 }
 
@@ -1244,6 +1247,13 @@ export class Translator {
     }
     if (open !== undefined)
       data.durationMs = Math.max(0, Math.round(this.now() - open.startedAt));
+    const cwd = this.cfg.bashCwd?.(id);
+    if (
+      cwd !== undefined &&
+      open !== undefined &&
+      toolKind(open.name) === "bash"
+    )
+      data.cwd = cwd;
     const out = [draft("tool.finished", data, parent ?? open?.parentTool)];
     if (
       open !== undefined &&
@@ -1271,6 +1281,7 @@ export class Translator {
   closeOpenTools(): EventDraft[] {
     const out: EventDraft[] = [];
     for (const [id, t] of this.openTools) {
+      this.cfg.bashCwd?.(id);
       out.push(
         draft(
           "tool.finished",

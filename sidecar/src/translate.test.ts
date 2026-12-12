@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type {
+  HookInput,
   SDKAssistantMessage,
   SDKMessage,
   SDKPartialAssistantMessage,
@@ -23,6 +24,7 @@ import type {
   PermissionMode,
   TurnEnded,
 } from "./contract/events.gen.js";
+import { BashCwds, MAX_CWDS } from "./cwds.js";
 import { CAP, LINE_BUDGET, byteLength, fitDraft, goSize } from "./limits.js";
 import {
   permissionResult,
@@ -402,6 +404,81 @@ describe("tools", () => {
     const read = err("toolu_E4", "Exit code 1\nno such file");
     expect(read.status).toBe("error");
     expect(read).not.toHaveProperty("result.exitCode");
+  });
+
+  it("a Bash call's tool.finished carries the cwd its hook saw", () => {
+    const cwds = new BashCwds();
+    const tr = new Translator({
+      cwd: CWD,
+      mode: () => "auto",
+      bashCwd: (id) => cwds.take(id),
+    });
+    const hook = (id: string, tool: string, cwd: string) =>
+      cwds.saw(
+        {
+          hook_event_name: "PreToolUse",
+          tool_name: tool,
+          tool_input: {},
+          tool_use_id: id,
+          session_id: "s",
+          transcript_path: "/t",
+          cwd,
+        } as HookInput,
+        id,
+      );
+    tr.translate(
+      assistant("msg_W", [
+        {
+          type: "tool_use",
+          id: "toolu_W1",
+          name: "Bash",
+          input: { command: "cd ../ship && git push" },
+        },
+        {
+          type: "tool_use",
+          id: "toolu_W2",
+          name: "Bash",
+          input: { command: "ls" },
+        },
+        {
+          type: "tool_use",
+          id: "toolu_W3",
+          name: "Read",
+          input: { file_path: "/x" },
+        },
+      ]),
+    );
+    hook("toolu_W1", "Bash", "/w/s/flow");
+    hook("toolu_W3", "Read", "/w/s/flow");
+    const fin = (id: string) =>
+      valid(tr.translate(toolResult(id, "ok"), turn()).drafts)[0]
+        .data as Record<string, unknown>;
+    expect(fin("toolu_W1")).toMatchObject({ cwd: "/w/s/flow" });
+    // No hook saw it, or no shell call: none.
+    expect(fin("toolu_W2")).not.toHaveProperty("cwd");
+    expect(fin("toolu_W3")).not.toHaveProperty("cwd");
+    // Taken with its end: none left over.
+    expect(cwds.take("toolu_W1")).toBeUndefined();
+  });
+
+  it("forgets the oldest cwd beyond its bound", () => {
+    const cwds = new BashCwds();
+    for (let i = 0; i <= MAX_CWDS; i++) {
+      cwds.saw(
+        {
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          tool_input: {},
+          tool_use_id: `t${i}`,
+          session_id: "s",
+          transcript_path: "/t",
+          cwd: `/d${i}`,
+        } as HookInput,
+        undefined,
+      );
+    }
+    expect(cwds.take("t0")).toBeUndefined();
+    expect(cwds.take(`t${MAX_CWDS}`)).toBe(`/d${MAX_CWDS}`);
   });
 
   it("[docs only] edit and search facts from the structured output", () => {

@@ -961,11 +961,13 @@ describe("stdio loop against a stand-in SDK", () => {
     });
     // Exactly this: SendMessage stays, it continues the session's subagents.
     expect(o.disallowedTools).toEqual(["ListAgents"]);
-    // One PreToolUse matcher for both names of the subagent tool.
+    // One PreToolUse matcher for both names of the subagent tool, and the
+    // one that notes where a Bash call runs, last.
     const pre = o.hooks?.PreToolUse;
-    expect(pre).toHaveLength(1);
+    expect(pre).toHaveLength(2);
     expect(pre?.[0].matcher).toBe("Agent|Task");
     expect(pre?.[0].hooks).toHaveLength(1);
+    expect(pre?.[1].matcher).toBe("Bash");
     // A failed hook blocks the call instead of letting it run as the model
     // wrote it.
     expect(pre?.[0].onFailure).toBe("block");
