@@ -179,14 +179,43 @@ func TestMockByTheOrchestrator(t *testing.T) {
 	want(t, l.f.Steps(nil), event.CourseStepIdPlan, event.CourseStateDone, 1)
 	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdMockReview, event.CourseStepIdMock, 1))
 
-	// A plan proposed in the turn that wrote the mock: the mock is built and looked at with the plan.
+	// A plan proposed in the turn that wrote the mock: the mock is built, the owner looks at it with the plan, and
+	// the approval ends that look.
 	l2 := newLog(t)
 	l2.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "Write", Kind: event.ToolKindEdit, Path: "m.html"})
 	l2.proposed()
 	steps = l2.f.Steps(nil)
 	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
-	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
 	want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 1)
+	l2.approved()
+	steps = l2.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdPlan, event.CourseStateDone, 1)
+	wantBacks(t, l2.f.Backs(nil))
+}
+
+// A mock and its plan proposed in one turn, the plan rejected: the owner's look stays open, the next round went back
+// from it.
+func TestMockWithThePlanRejected(t *testing.T) {
+	l := newLog(t)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "Write", Kind: event.ToolKindEdit, Path: "m.html"})
+	l.proposed()
+	l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "p", Decision: event.PlanDecisionRejected})
+	want(t, l.f.Steps(nil), event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	l.turnEnded()
+	want(t, l.f.Steps(nil), event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	l.turn = "t2"
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w2", Name: "Edit", Kind: event.ToolKindEdit, Path: "m.html"})
+	steps := l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateRunning, 2)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdMockReview, event.CourseStepIdMock, 1))
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdMock, 1, true},
+		sp{event.CourseStepIdMockReview, 2, true},
+		sp{event.CourseStepIdPlan, 2, false}, // a rejected plan is still to come
+		sp{event.CourseStepIdMock, l.seq(), false})
 }
 
 // A push runs the gate: running while the call runs, then passed at the push's end.

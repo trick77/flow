@@ -320,8 +320,13 @@ mock, mock review, plan, plan check, units, code review, fixes, gate, merge, rel
 Facts, never claims: mock = a mock round being built: an implementer Agent run of a cycle with no unit yet whose
 subagent writes (Edit/Write) only `*.html` paths, from its start to its end, or the orchestrator's own `*.html` write
 before the approval, until its turn ends; mock review = the owner's look at it, from the round's end to the next
-round (the way back), the next plan proposal or the approval. A short plan approved before such a run belongs to the
-mock: the approval is taken back, the plan is still to come, and the next proposal opens no new cycle. The price of
+round (the way back), the next plan proposal, the approval or the cycle's first unit (built without a new plan). A
+mock the orchestrator writes in the turn that proposes the plan is seen with the plan: its look runs until the plan's
+approval (a rejection leaves it open). Implementer runs of one turn are one round: a further run that writes a mock
+in the turn of the last round's run takes that round's build back (mock running again, its look begun anew when that
+run ends; no way back, no round); one in a later turn is the next round. A short plan approved before such a run belongs to the
+mock: the approval is taken back, the plan is still to come, and the next proposal opens no new cycle; so do the
+short plan's checks (the real plan's first check counts as its first). The price of
 reading writes, not declarations: until a cycle's first counted unit, an implementer run counts nothing until its
 first write (a non-HTML write makes it and every other such run a unit from its start, and puts back what a page it
 wrote changed; a run that wrote nothing is a unit at its end; a round whose own run ended is built when the runs that
@@ -349,7 +354,8 @@ check or mock round since that approval stays (it was made for the new plan).
 Ways back (`backs`), each counted where the fold already sees the case, never from a declared reason: plan check →
 plan = a further check before the approval, after a reviewer call that ended ok or a review session of an earlier
 turn (a retry of a failed call and reviewers side by side are one check; the first one after an approval checks the
-next plan); mock review → mock = a further mock round while the owner looks at the last one; fixes → code review = the first review that ends ok
+next plan); mock review → mock = a further mock round while the owner looks at the last one (a run in the turn that
+built it is that round, no way back); fixes → code review = the first review that ends ok
 after a round of fixes; gate → fixes or units = an implementer run started after the orchestrator's last `git push`
 call of the cycle ended in an error, with no push in the background or through a wrapper after it (a push that
 fails for another reason than the gate counts too; one the guard refused or the owner stopped does not, nor does a
@@ -367,8 +373,10 @@ that event, `at` = `end`. Sorted by `seq`; a
 new cycle clears them but those of a plan check or mock round it keeps (begun since the approval, an open one
 too); at most 64, the oldest dropped. A run counted later (as unit or mock round) spans from its
 Agent call; a mock round that takes back a short plan's approval turns that plan's span into its own (proposal and
-approval belong to the mock), and a run that turns out a unit puts the spans back as before. Gate: from the push
-call's event to its end (a background push: until git says passed); a gate git says passed with no push of the
+approval belong to the mock, the short plan's checks drop), and a run that turns out a unit puts the spans back as
+before. A unit's start taken back (a message not delivered, a session never started) drops the pass it opened. Gate:
+from the push call's event to its end (a background push: until its call's end is logged, a git read after it says
+passed, stale or pending, or its turn ends, whichever comes first; the next push begins its own); a gate git says passed with no push of the
 session's spans from the last event logged, unless the first git read after a host restart finds it (when it
 passed is in no event: no span, the station shows its fact alone).
 

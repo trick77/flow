@@ -72,25 +72,34 @@ type step struct {
 
 // create is a create_session call whose child.started has not come yet.
 type create struct {
-	tool   string
-	unit   bool // an implementer, not a plan reviewer
-	mended *way // the way back its start counted, taken back when no session came of it
-	fixed  bool // Fold.fixed before it
+	tool  string
+	unit  bool  // an implementer, not a plan reviewer
+	begun begun // what its start counted, taken back when no session came of it
+	fixed bool  // Fold.fixed before it
 }
 
 // send is a send_message call that started a unit: its session, and the steps it changed as they were before, put back
 // when the message was not delivered.
 type send struct {
-	session string
-	was     map[event.CourseStepId]step
-	mended  *way // the way back its start counted
-	fixed   bool // Fold.fixed before it
+	session  string
+	was      map[event.CourseStepId]step
+	mockTurn string // Fold.mockTurn before it
+	begun    begun  // what its start counted
+	fixed    bool   // Fold.fixed before it
+}
+
+// begun is what a unit's start counted beyond its step: the way back from the gate, and the pass it opened.
+type begun struct {
+	mended *way               // the way back it counted
+	pass   event.CourseStepId // the step whose pass it opened ("": one ran already)
+	seq    int                // that pass's seq
 }
 
 // run is an implementer Agent call of a cycle with no unit yet: what it writes tells whether it builds a unit or a
 // mock. Until its first write that is open.
 type run struct {
 	tool  string
+	turn  string   // the turn its Agent call ran in
 	start mark     // its Agent call's event
 	mock  bool     // it wrote an HTML page and nothing else so far: a mock round
 	was   *mockWas // what its mock round changed, put back when it turns out a unit (nil: it changed nothing)
@@ -103,6 +112,8 @@ type mockWas struct {
 	approved   bool
 	approvedAt time.Time
 	mockRan    bool
+	checkOK    bool
+	checkTurn  string
 	back       bool               // it counted the way mock review → mock
 	spans      []event.CourseSpan // the spans then: those of the steps above are put back
 }
@@ -156,6 +167,7 @@ type Fold struct {
 	gitMoved   bool                 // git may have moved, or a stamp waits for its commit (GitMoved)
 	approvedAt time.Time            // the latest plan approval
 	pushing    map[string]time.Time // git push calls running (the pre-push gate runs inside), by tool id: start
+	bgPushes   map[string]bool      // git push calls in the background whose end is not logged yet, by tool id
 	pushStart  time.Time            // the last push call that ended ok: its start and end
 	pushEnd    time.Time
 	pushRead   bool   // git not read since that push ended (SawGit): the gate shows running meanwhile
@@ -170,9 +182,13 @@ type Fold struct {
 	reviewBack bool        // the open review call reviews fixes: the way back from them counts when it ends ok
 	checkOK    bool        // a plan reviewer call on this plan ended ok, none started since
 	checkTurn  string      // the turn the last plan check started in
+	mockRunAt  string      // the turn of the last implementer run that built a mock round: a further one in it is that round
+	lookWas    step        // mock review before the last built round began its pass: back to it when that round runs on
+	bgGate     int         // the seq of the open gate pass a background push began (0: none)
 
 	spans  []event.CourseSpan // where each pass of a step in this cycle began, by seq
 	seq    int                // the seq of the last event applied
+	now    time.Time          // the time of the last event applied
 	starts []started          // main-thread tool calls not yet ended, oldest first: a pass a call makes begins there
 }
 
@@ -301,6 +317,12 @@ func (f *Fold) SawGit(git []Git, began time.Time) {
 	if g.State == event.CourseStateDone || g.State == event.CourseStateOff {
 		f.closeSpan(event.CourseStepIdGate, end)
 	}
+	// Git that says it is not passed ends that pass too, when no end of the push was logged before: the gate failed
+	// (or still runs, unseen); the next push begins a pass of its own.
+	if i := f.lastSpan(event.CourseStepIdGate); (g.State == event.CourseStateStale || g.State == event.CourseStatePending) &&
+		f.bgGateOpen() && began.After(f.spans[i].At) {
+		f.closeBgGate(began)
+	}
 	f.pushRead = false
 }
 
@@ -339,7 +361,7 @@ func (f *Fold) work(git []Git) bool {
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
 		implement: map[string]bool{}, sends: map[string]send{}, waits: map[string]bool{}, bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
-		pushing: map[string]time.Time{}, backs: map[way]int{}}
+		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
 	}
@@ -421,6 +443,34 @@ func (f *Fold) gateOpen() bool {
 	return i >= 0 && f.spans[i].End == nil
 }
 
+// bgGateOpen: the gate's open pass is one a background push began.
+func (f *Fold) bgGateOpen() bool {
+	i := f.lastSpan(event.CourseStepIdGate)
+	return f.bgGate != 0 && i >= 0 && f.spans[i].End == nil && f.spans[i].Seq == f.bgGate
+}
+
+// closeBgGate ends the gate's pass a background push began, if it is still open: a later push begins its own.
+func (f *Fold) closeBgGate(at time.Time) {
+	if f.bgGateOpen() && len(f.pushing) == 0 {
+		f.closeSpan(event.CourseStepIdGate, at)
+	}
+	if !f.bgGateOpen() {
+		f.bgGate = 0
+	}
+}
+
+// reopenSpan takes the end of a step's latest pass back: it runs on.
+func (f *Fold) reopenSpan(id event.CourseStepId) {
+	if i := f.lastSpan(id); i >= 0 {
+		f.spans[i].End = nil
+	}
+}
+
+// dropSpan forgets the pass of a step that began at seq: what began it came to nothing.
+func (f *Fold) dropSpan(id event.CourseStepId, seq int) {
+	f.spans = slices.DeleteFunc(f.spans, func(s event.CourseSpan) bool { return s.Step == id && s.Seq == seq })
+}
+
 // settleSpans ends the open pass of every step the event left not running (a unit's end, a call put back).
 func (f *Fold) settleSpans(at time.Time) {
 	for id, s := range f.steps {
@@ -449,7 +499,7 @@ func (f *Fold) reset(ids ...event.CourseStepId) {
 // Apply folds one logged event. Only the main thread's events count: a subagent's own calls (ParentTool) are its
 // work inside a step the fold already counts. Only the writes of a run not yet known as unit or mock tell which.
 func (f *Fold) Apply(e event.Event) {
-	f.seq = int(e.Seq)
+	f.seq, f.now = int(e.Seq), e.TS
 	defer f.settleSpans(e.TS)
 	if e.ParentTool != "" {
 		f.childEvent(e)
@@ -463,11 +513,13 @@ func (f *Fold) Apply(e event.Event) {
 	switch p := p.(type) {
 	case *event.PlanProposed:
 		// The plan after a mock: the owner's look is done, the final plan is on the table. A mock the orchestrator
-		// wrote itself in this turn is built first.
-		if f.mockTurn != "" {
+		// wrote itself in this turn is built first: the owner sees it only now, with the plan, and the plan's answer
+		// ends that look (PlanResolved; a rejection leaves it open, the next round went back from it).
+		withPlan := f.mockTurn != ""
+		if withPlan {
 			f.mockBuilt(at)
 		}
-		if f.steps[event.CourseStepIdMockReview].state == event.CourseStateRunning {
+		if !withPlan && f.steps[event.CourseStepIdMockReview].state == event.CourseStateRunning {
 			f.finish(event.CourseStepIdMockReview, at)
 		}
 		if f.approved {
@@ -541,6 +593,9 @@ func (f *Fold) Apply(e event.Event) {
 			f.closeSpan(event.CourseStepIdGate, at)
 		}
 		clear(f.pushing)
+		// A push in the background whose end no event told: its pass ends with the turn at the latest.
+		f.closeBgGate(at)
+		clear(f.bgPushes)
 		f.refusedCmd = "" // the refused call ended with its turn
 		// The orchestrator's own mock is built with the turn that wrote it: the owner looks at it now.
 		if f.mockTurn != "" {
@@ -613,7 +668,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		case agentImplementer:
 			if !f.unitSeen {
 				// The cycle's first runs may build a mock: their writes tell (childWrote, runEnded).
-				f.runs = append(f.runs, &run{tool: p.ToolID, start: here})
+				f.runs = append(f.runs, &run{tool: p.ToolID, turn: e.Turn, start: here})
 				break
 			}
 			f.unitsOpen[p.ToolID] = true
@@ -636,7 +691,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			break
 		}
 		fixed := f.fixed
-		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, mended: f.unitStarted(here), fixed: fixed})
+		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, begun: f.unitStarted(here), fixed: fixed})
 	case toolSend:
 		// An orchestrator hands an implementer session that reported done its next unit by message, not a new
 		// session: it runs again until its next done or failed report. A message to one still running steers it.
@@ -647,14 +702,18 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		if !f.implement[in.Session] || f.children[in.Session] {
 			break
 		}
+		// Runs not yet known are units from here, whether the message goes out or not: counted before the steps are
+		// kept, so a message not delivered does not take them back.
+		f.decide(at)
 		was := map[event.CourseStepId]step{}
 		for _, id := range []event.CourseStepId{event.CourseStepIdUnits, event.CourseStepIdFixes,
-			event.CourseStepIdCodeReview} {
+			event.CourseStepIdCodeReview, event.CourseStepIdMock, event.CourseStepIdMockReview} {
 			was[id] = *f.steps[id]
 		}
 		f.children[in.Session] = true
-		fixed := f.fixed
-		f.sends[p.ToolID] = send{session: in.Session, was: was, mended: f.unitStarted(here), fixed: fixed}
+		fixed, mockTurn := f.fixed, f.mockTurn
+		f.sends[p.ToolID] = send{session: in.Session, was: was, mockTurn: mockTurn, begun: f.unitStarted(here),
+			fixed: fixed}
 	case toolWait:
 		f.waits[p.ToolID] = true
 	case toolSkill:
@@ -691,6 +750,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			// failed push again: whether it passes is in no event, so no unit after it counts as mending.
 			if p.Background && pushes(p.Command) {
 				f.pushFailed = false
+				f.bgPushes[p.ToolID] = true
 			}
 			if !p.Background && pushes(p.Command) {
 				f.pushing[p.ToolID] = at
@@ -698,6 +758,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			// The push runs the pre-push gate: a pass of it, unless one runs already.
 			if pushes(p.Command) && !f.gateOpen() {
 				f.addSpan(event.CourseStepIdGate, here)
+				if p.Background {
+					f.bgGate = here.seq
+				}
 			}
 		}
 	}
@@ -748,7 +811,33 @@ func (f *Fold) mockBuilt(at time.Time) {
 		return
 	}
 	f.finish(event.CourseStepIdMock, at)
+	f.lookWas = *f.steps[event.CourseStepIdMockReview]
 	f.begin(event.CourseStepIdMockReview, at)
+}
+
+// mockRunsOn takes the build of the last round back: a further run of the turn that built it writes a mock too, the
+// same round before the owner has seen it. The mock runs again in its own pass; the owner's look, just begun, begins
+// when that run ends.
+func (f *Fold) mockRunsOn() {
+	r := f.steps[event.CourseStepIdMockReview]
+	if i := f.lastSpan(event.CourseStepIdMockReview); i >= 0 && f.spans[i].End == nil {
+		f.spans = slices.Delete(f.spans, i, i+1)
+	}
+	*r = f.lookWas
+	f.steps[event.CourseStepIdMock].state = event.CourseStateRunning
+	f.reopenSpan(event.CourseStepIdMock)
+}
+
+// overByUnits ends the mock and the owner's look at it once a unit counts: the course went on to build without a
+// new plan. Units run, the look is over.
+func (f *Fold) overByUnits() {
+	if f.steps[event.CourseStepIdMock].state == event.CourseStateRunning {
+		f.mockTurn = ""
+		f.finish(event.CourseStepIdMock, f.now)
+	}
+	if f.steps[event.CourseStepIdMockReview].state == event.CourseStateRunning {
+		f.finish(event.CourseStepIdMockReview, f.now)
+	}
 }
 
 // mockWrote takes the orchestrator's own write of an HTML page before the approval: a mock round from it, unless one
@@ -788,12 +877,21 @@ func (f *Fold) childEvent(e event.Event) {
 		return
 	}
 	r.mock = true
+	sameTurn := r.turn != "" && f.mockRunAt == r.turn
+	f.mockRunAt = r.turn
 	if f.steps[event.CourseStepIdMock].state == event.CourseStateRunning {
 		return // another round is being written: this run is part of it
 	}
+	if sameTurn && f.steps[event.CourseStepIdMockReview].state == event.CourseStateRunning {
+		// The round a run of this turn built, the owner has not seen it yet: this run is part of it too. A take-back
+		// of this run (a unit after all) leaves it built (decide).
+		f.mockRunsOn()
+		return
+	}
 	f.mockSeq++
 	was := &mockWas{seq: f.mockSeq, steps: map[event.CourseStepId]step{}, approved: f.approved,
-		approvedAt: f.approvedAt, mockRan: f.mockRan, spans: slices.Clone(f.spans)}
+		approvedAt: f.approvedAt, mockRan: f.mockRan, checkOK: f.checkOK, checkTurn: f.checkTurn,
+		spans: slices.Clone(f.spans)}
 	for _, id := range mockSteps {
 		was.steps[id] = *f.steps[id]
 	}
@@ -801,7 +899,8 @@ func (f *Fold) childEvent(e event.Event) {
 	m := r.start
 	if f.approved {
 		// The short plan approved before the mock belongs to the mock, not to the plan: the plan is still to come.
-		// Its span, from its proposal on, is this round's.
+		// Its span, from its proposal on, is this round's. So are its checks: the real plan's first check is no
+		// check again.
 		f.approved = false
 		pl := f.steps[event.CourseStepIdPlan]
 		pl.state, pl.at, pl.rounds = event.CourseStatePending, time.Time{}, max(pl.rounds-1, 0)
@@ -809,12 +908,21 @@ func (f *Fold) childEvent(e event.Event) {
 			m = mark{f.spans[i].Seq, f.spans[i].At}
 			f.spans = slices.Delete(f.spans, i, i+1)
 		}
+		if pc := f.steps[event.CourseStepIdPlanCheck]; !pc.at.After(f.approvedAt) && pc.state != event.CourseStateRunning {
+			f.reset(event.CourseStepIdPlanCheck)
+			pc.rounds, f.checkOK, f.checkTurn = 0, false, ""
+			approvedAt := f.approvedAt
+			f.spans = slices.DeleteFunc(f.spans, func(s event.CourseSpan) bool {
+				return s.Step == event.CourseStepIdPlanCheck && !s.At.After(approvedAt)
+			})
+		}
 	}
 	was.back = f.nextMock(m, r.start.at)
 }
 
 // mockSteps are the steps a run's mock round changes (mockWas).
-var mockSteps = []event.CourseStepId{event.CourseStepIdPlan, event.CourseStepIdMock, event.CourseStepIdMockReview}
+var mockSteps = []event.CourseStepId{event.CourseStepIdPlan, event.CourseStepIdPlanCheck, event.CourseStepIdMock,
+	event.CourseStepIdMockReview}
 
 // decide makes every run not yet known a unit, from its start: a mock round it began is taken back. From here every
 // run of the cycle is a unit. A round a run that already ended began stays a mock round: it waited only for these
@@ -835,6 +943,7 @@ func (f *Fold) decide(at time.Time) {
 			*f.steps[id] = s
 		}
 		f.approved, f.approvedAt, f.mockRan = w.approved, w.approvedAt, w.mockRan
+		f.checkOK, f.checkTurn = w.checkOK, w.checkTurn
 		if w.back {
 			f.unback(way{event.CourseStepIdMockReview, event.CourseStepIdMock})
 		}
@@ -884,10 +993,12 @@ func (f *Fold) built() bool {
 }
 
 // unitStarted counts an implementer run: a unit before the cycle's review, a fix after it. It returns the way back
-// from the gate it counted, if any: taken back when the run never came about (unstarted). Runs not yet known as unit
-// or mock are units from here, counted first.
-func (f *Fold) unitStarted(m mark) *way {
+// from the gate it counted, if any, and the pass it opened: taken back when the run never came about (unstarted).
+// Runs not yet known as unit or mock are units from here, counted first. A mock round and the owner's look at it end
+// here: the course builds.
+func (f *Fold) unitStarted(m mark) begun {
 	f.decide(m.at)
+	f.overByUnits()
 	at := m.at
 	review := f.steps[event.CourseStepIdCodeReview]
 	id := event.CourseStepIdUnits
@@ -902,13 +1013,18 @@ func (f *Fold) unitStarted(m mark) *way {
 	if id == event.CourseStepIdFixes {
 		f.fixed = true
 	}
+	var b begun
+	if f.steps[id].state != event.CourseStateRunning {
+		b.pass, b.seq = id, m.seq
+	}
 	f.beginAt(id, m, at).count++
 	if !f.pushFailed {
-		return nil
+		return b
 	}
 	f.pushFailed = false
 	f.back(event.CourseStepIdGate, id) // the push failed, a unit mends it
-	return &way{event.CourseStepIdGate, id}
+	b.mended = &way{event.CourseStepIdGate, id}
+	return b
 }
 
 // unitRuns: an implementer runs, or a session for one is being started.
@@ -1012,10 +1128,17 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			// Not delivered: the session does not run for it, and no unit or fix was handed out.
 			delete(f.children, s.session)
 			for id, was := range s.was {
+				if was.state == event.CourseStateRunning && f.steps[id].state != event.CourseStateRunning {
+					f.reopenSpan(id) // a look its start ended runs on
+				}
 				*f.steps[id] = was
 			}
+			f.mockTurn = s.mockTurn
+			if s.begun.pass != "" {
+				f.dropSpan(s.begun.pass, s.begun.seq)
+			}
 			f.fixed = s.fixed || f.fixRuns()
-			f.unstarted(s.mended)
+			f.unstarted(s.begun.mended)
 			f.unitEnded(at)
 		}
 	case f.waits[p.ToolID]:
@@ -1042,12 +1165,21 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		f.creates = slices.Delete(f.creates, i, i+1)
 		if c.unit {
 			f.fixed = c.fixed || f.fixRuns()
-			f.unstarted(c.mended)
+			f.unstarted(c.begun.mended)
+			// The pass its start opened, unless another unit runs in it.
+			if c.begun.pass != "" && !f.unitRuns() {
+				f.dropSpan(c.begun.pass, c.begun.seq)
+			}
 		}
 		f.unitEnded(at)
 	default:
 		cmd, ok := f.bash[p.ToolID]
 		delete(f.bash, p.ToolID)
+		if f.bgPushes[p.ToolID] {
+			// A push in the background whose end is logged: its pass ends there, passed or not.
+			delete(f.bgPushes, p.ToolID)
+			f.closeBgGate(at)
+		}
 		if start, pushing := f.pushing[p.ToolID]; pushing {
 			delete(f.pushing, p.ToolID)
 			// A push the guard refused or the owner stopped ran no gate to its end: only an error is a failed one.
