@@ -1,0 +1,358 @@
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/trick77/flow/internal/credentials"
+	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/store"
+)
+
+type fakeRepos map[string][]string
+
+func (f fakeRepos) ProjectRepos(_ context.Context, id string) ([]string, error) {
+	if id == "broken" {
+		return nil, errors.New("repos down")
+	}
+	return f[id], nil
+}
+
+// agent plays one deploy agent: its inventory, and the starts it was asked for.
+type agent struct {
+	srv     *httptest.Server
+	targets []Target
+	starts  atomic.Int32
+}
+
+func newAgent(t *testing.T, targets ...Target) *agent {
+	t.Helper()
+	a := &agent{targets: targets}
+	a.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.URL.Path == "/v1/inventory":
+			_ = json.NewEncoder(w).Encode(Inventory{Host: "h", Targets: a.targets})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/deploys":
+			a.starts.Add(1)
+			var b struct{ Project, Service string }
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(Run{ID: "run-1", Project: b.Project, Service: b.Service, State: StateQueued})
+		case r.URL.Path == "/v1/deploys/run-1":
+			_ = json.NewEncoder(w).Encode(Run{ID: "run-1", State: StateDone})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(a.srv.Close)
+	return a
+}
+
+func newTestService(t *testing.T) (*Service, SQL) {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	sealer, err := credentials.NewAESSealer(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every httptest TLS server carries the same certificate: one server's client trusts them all.
+	tls := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(tls.Close)
+	st := SQL{DB: db}
+	return &Service{Store: st, Sealer: sealer, Client: Client{HTTP: tls.Client()},
+		Repos: fakeRepos{"p1": {"trick77/flow"}, "p2": {"trick77/other"}}}, st
+}
+
+func target(project, service, image string) Target {
+	return Target{Project: project, Service: service, Image: image, State: "running", Deployable: true}
+}
+
+func TestAdd_validation(t *testing.T) {
+	s, _ := newTestService(t)
+	ok := "https://deploy.example.com"
+	for _, c := range []struct{ name, url, token, field string }{
+		{"", ok, testToken, "name"},
+		{"-box", ok, testToken, "name"},
+		{"box_1", ok, testToken, "name"},
+		{strings.Repeat("a", 65), ok, testToken, "name"},
+		{"box", "http://deploy.example.com", testToken, "url"},
+		{"box", "deploy.example.com", testToken, "url"},
+		{"box", "https://", testToken, "url"},
+		{"box", "https://u:p@deploy.example.com", testToken, "url"},
+		{"box", "https://deploy.example.com/?a=1", testToken, "url"},
+		{"box", "https://deploy.example.com/?", testToken, "url"},
+		{"box", "https://deploy.example.com/#x", testToken, "url"},
+		{"box", "https://exa mple.com/%zz", testToken, "url"},
+		{"box", ok, "short", "token"},
+		{"box", ok, strings.Repeat("a", 4097), "token"},
+		{"box", ok, testToken[:20] + " " + testToken[20:], "token"},
+		{"box", ok, testToken + "\x01", "token"},
+		{"box", ok, testToken + "é", "token"},
+	} {
+		_, err := s.Add(t.Context(), c.name, c.url, c.token)
+		var ie *InvalidError
+		if !errors.As(err, &ie) || ie.Field != c.field {
+			t.Errorf("Add(%q, %q, …) = %v, want invalid %s", c.name, c.url, err, c.field)
+		}
+		if err != nil && len(c.token) > 10 && strings.Contains(err.Error(), c.token) {
+			t.Errorf("token in error %q", err)
+		}
+	}
+	got, err := s.Add(t.Context(), "  Box-1 ", " https://Deploy.example.com:8443/agent/ ", "  "+testToken+"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "box-1" || got.URL != "https://Deploy.example.com:8443/agent" || got.ID == "" || got.CreatedAt.IsZero() {
+		t.Errorf("added %+v", got)
+	}
+	row, found, err := s.Store.Get(t.Context(), got.ID)
+	if err != nil || !found || bytes.Contains(row.Token, []byte(testToken)) {
+		t.Fatalf("stored %+v %v %v: token must be sealed", row, found, err)
+	}
+	if plain, err := s.Sealer.Open(row.Token); err != nil || string(plain) != testToken {
+		t.Errorf("sealed token opens to %q %v", plain, err)
+	}
+	if _, err := s.Add(t.Context(), "box-1", ok, testToken); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("name taken: %v", err)
+	}
+}
+
+func TestOverview_serverDownAndTokenUnreadable(t *testing.T) {
+	s, st := newTestService(t)
+	ctx := t.Context()
+	if any, err := s.Any(ctx); err != nil || any {
+		t.Errorf("Any on none: %v %v", any, err)
+	}
+	up := newAgent(t, target("flow", "flow", "ghcr.io/trick77/flow:latest"))
+	down := httptest.NewTLSServer(http.NotFoundHandler())
+	downURL := down.URL
+	down.Close()
+	if _, err := s.Add(ctx, "a-up", up.srv.URL, testToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(ctx, "b-down", downURL, testToken); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Create(ctx, Server{ID: "x", Name: "c-sealed", URL: up.srv.URL, Token: []byte("garbage")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(ctx, "d-refused", up.srv.URL, strings.Repeat("z", 40)); err != nil {
+		t.Fatal(err)
+	}
+	if any, err := s.Any(ctx); err != nil || !any {
+		t.Errorf("Any: %v %v", any, err)
+	}
+	views, err := s.Overview(ctx)
+	if err != nil || len(views) != 4 {
+		t.Fatalf("overview %+v %v", views, err)
+	}
+	if views[0].Server.Name != "a-up" || views[0].Inventory == nil || len(views[0].Inventory.Targets) != 1 || views[0].Error != "" {
+		t.Errorf("up: %+v", views[0])
+	}
+	for i, want := range map[int]string{1: "unreachable", 2: "token unreadable", 3: "token refused"} {
+		if views[i].Inventory != nil || views[i].Error != want {
+			t.Errorf("view %d: %+v, want error %q", i, views[i], want)
+		}
+	}
+}
+
+func TestShort(t *testing.T) {
+	for err, want := range map[error]string{
+		ErrNotFound:                      "no deploy agent API at this URL",
+		context.DeadlineExceeded:         "timed out",
+		&StatusError{Code: 500}:          "answered 500",
+		errors.New("deploy: unreadable"): "unreadable answer",
+	} {
+		if got := short(err); got != want {
+			t.Errorf("short(%v) = %q, want %q", err, got, want)
+		}
+	}
+}
+
+func TestTargets_filterAndOrder(t *testing.T) {
+	s, _ := newTestService(t)
+	ctx := t.Context()
+	b := newAgent(t,
+		target("flow", "web", "ghcr.io/trick77/flow:1"),
+		target("other", "x", "ghcr.io/trick77/other:1"),
+		target("flow", "agent", "ghcr.io/trick77/flow-agent:1"))
+	a := newAgent(t, target("zeta", "flow", "ghcr.io/Trick77/Flow@sha256:1"), target("alpha", "flow", "ghcr.io/trick77/flow"))
+	down := httptest.NewTLSServer(http.NotFoundHandler())
+	downURL := down.URL
+	down.Close()
+	for name, u := range map[string]string{"b": b.srv.URL, "a": a.srv.URL, "c": downURL} {
+		if _, err := s.Add(ctx, name, u, testToken); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, failed, err := s.Targets(ctx, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, pt := range got {
+		keys = append(keys, pt.Server.Name+"/"+pt.Target.Project+"/"+pt.Target.Service)
+	}
+	if want := "a/alpha/flow a/zeta/flow b/flow/agent b/flow/web"; strings.Join(keys, " ") != want {
+		t.Errorf("targets %v, want %s", keys, want)
+	}
+	if len(failed) != 1 || failed[0].Server.Name != "c" || failed[0].Error == "" {
+		t.Errorf("failed %+v", failed)
+	}
+	if _, _, err := s.Targets(ctx, "broken"); err == nil {
+		t.Error("repos failing must fail Targets")
+	}
+}
+
+func TestDeployAndStatus(t *testing.T) {
+	s, _ := newTestService(t)
+	ctx := t.Context()
+	a := newAgent(t, target("flow", "flow", "ghcr.io/trick77/flow:latest"), target("other", "web", "ghcr.io/trick77/other:1"))
+	srv, err := s.Add(ctx, "box", a.srv.URL, testToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := s.Deploy(ctx, "p2", "box", "flow", "flow", "1"); !errors.Is(err, ErrNotYours) {
+		t.Errorf("foreign image: %v", err)
+	}
+	if _, _, err := s.Deploy(ctx, "p1", "box", "other", "web", "1"); !errors.Is(err, ErrNotYours) {
+		t.Errorf("other project's target: %v", err)
+	}
+	if _, _, err := s.Deploy(ctx, "p1", "box", "flow", "nope", "1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown target: %v", err)
+	}
+	if _, _, err := s.Deploy(ctx, "broken", "box", "flow", "flow", "1"); err == nil {
+		t.Error("repos failing must fail Deploy")
+	}
+	if n := a.starts.Load(); n != 0 {
+		t.Fatalf("%d starts on refused deploys", n)
+	}
+	if _, _, err := s.Deploy(ctx, "p1", "nobox", "flow", "flow", "1"); !errors.Is(err, ErrNoServer) {
+		t.Errorf("unknown server: %v", err)
+	}
+
+	for _, ref := range []string{"BOX", srv.ID} {
+		info, run, err := s.Deploy(ctx, "p1", ref, "flow", "flow", "1")
+		if err != nil || info.ID != srv.ID || run.ID != "run-1" || run.Service != "flow" {
+			t.Errorf("deploy via %q: %+v %+v %v", ref, info, run, err)
+		}
+		info, run, err = s.Status(ctx, ref, "run-1")
+		if err != nil || info.Name != "box" || !run.Ended() {
+			t.Errorf("status via %q: %+v %+v %v", ref, info, run, err)
+		}
+	}
+	if n := a.starts.Load(); n != 2 {
+		t.Errorf("%d starts, want 2", n)
+	}
+	if _, _, err := s.Status(ctx, "box", "missing"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown run: %v", err)
+	}
+	if _, _, err := s.Status(ctx, "nobox", "run-1"); !errors.Is(err, ErrNoServer) {
+		t.Errorf("status, unknown server: %v", err)
+	}
+
+	if ok, err := s.Remove(ctx, srv.ID); err != nil || !ok {
+		t.Errorf("remove: %v %v", ok, err)
+	}
+	if ok, err := s.Remove(ctx, srv.ID); err != nil || ok {
+		t.Errorf("remove again: %v %v", ok, err)
+	}
+}
+
+func TestDeploy_unreadableAndUnreachable(t *testing.T) {
+	s, st := newTestService(t)
+	ctx := t.Context()
+	a := newAgent(t)
+	if err := st.Create(ctx, Server{ID: "x", Name: "sealed", URL: a.srv.URL, Token: []byte("garbage")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Deploy(ctx, "p1", "sealed", "flow", "flow", "1"); !errors.Is(err, ErrTokenUnreadable) {
+		t.Errorf("deploy: %v", err)
+	}
+	if _, _, err := s.Status(ctx, "x", "run-1"); !errors.Is(err, ErrTokenUnreadable) {
+		t.Errorf("status: %v", err)
+	}
+	if _, err := s.Add(ctx, "refused", a.srv.URL, strings.Repeat("z", 40)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Deploy(ctx, "p1", "refused", "flow", "flow", "1"); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("refused token: %v", err)
+	}
+}
+
+func TestSQL(t *testing.T) {
+	_, st := newTestService(t)
+	ctx := t.Context()
+	if _, found, err := st.Get(ctx, "none"); err != nil || found {
+		t.Errorf("get none: %v %v", found, err)
+	}
+	for _, n := range []string{"zz", "aa"} {
+		if err := st.Create(ctx, Server{ID: n, Name: n, URL: "https://" + n, Token: []byte{1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Create(ctx, Server{ID: "other", Name: "aa", URL: "https://x", Token: []byte{1}}); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("name taken: %v", err)
+	}
+	if err := st.Create(ctx, Server{ID: "aa", Name: "new", URL: "https://x", Token: []byte{1}}); err == nil {
+		t.Error("duplicate id must fail")
+	}
+	list, err := st.List(ctx)
+	if err != nil || len(list) != 2 || list[0].Name != "aa" || list[1].Name != "zz" {
+		t.Errorf("list by name: %+v %v", list, err)
+	}
+	if _, err := st.DB.ExecContext(ctx, `DROP TABLE deploy_servers`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.List(ctx); err == nil {
+		t.Error("list on a broken store must fail")
+	}
+	if _, err := st.Delete(ctx, "aa"); err == nil {
+		t.Error("delete on a broken store must fail")
+	}
+	s := &Service{Store: st}
+	if _, err := s.Overview(ctx); err == nil {
+		t.Error("overview on a broken store must fail")
+	}
+	if _, _, err := (&Service{Store: st, Repos: fakeRepos{}}).Targets(ctx, "p1"); err == nil {
+		t.Error("targets on a broken store must fail")
+	}
+}
+
+type fakeProjectStore struct{ repos []projects.Repo }
+
+func (f fakeProjectStore) Repos(_ context.Context, id string) ([]projects.Repo, error) {
+	if id == "broken" {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return f.repos, nil
+}
+
+func TestProjectRepos(t *testing.T) {
+	p := ProjectRepos{Store: fakeProjectStore{repos: []projects.Repo{{FullName: "trick77/flow"}, {FullName: "trick77/ship"}}}}
+	got, err := p.ProjectRepos(t.Context(), "p1")
+	if err != nil || strings.Join(got, ",") != "trick77/flow,trick77/ship" {
+		t.Errorf("repos %v %v", got, err)
+	}
+	if _, err := p.ProjectRepos(t.Context(), "broken"); err == nil {
+		t.Error("store failing must fail")
+	}
+}

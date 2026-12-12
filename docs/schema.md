@@ -2,7 +2,7 @@
 
 # Database schema
 
-41 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+42 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -102,6 +102,25 @@ Indexes:
 Checks:
 
 - `CHECK (kind IN ('github', 'claude_token', 'anthropic', 'opencode_provider'))`
+
+## deploy_servers
+
+Go types:
+
+- `deploy.Server` (internal/deploy): Server is a Docker host running the deploy agent. Token is the agent's bearer token, sealed.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | yes |  | 1 |
+| `name` | TEXT | no |  |  |
+| `url` | TEXT | no |  |  |
+| `token` | BLOB | no |  |  |
+| `created_at` | TEXT | no |  |  |
+| `updated_at` | TEXT | no |  |  |
+
+Indexes:
+
+- `sqlite_autoindex_deploy_servers_2` (`name`) unique
 
 ## egress_hosts
 
@@ -1224,6 +1243,14 @@ erDiagram
         TEXT login
         TEXT expires_at
         TEXT refresh_expires_at
+        TEXT created_at
+        TEXT updated_at
+    }
+    deploy_servers {
+        TEXT id PK
+        TEXT name
+        TEXT url
+        BLOB token
         TEXT created_at
         TEXT updated_at
     }
