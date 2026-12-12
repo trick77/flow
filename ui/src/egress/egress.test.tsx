@@ -19,7 +19,7 @@ import type {
 import { formatDateTime } from "../i18n/format";
 import { resources } from "../i18n/resources";
 import { json, routeFetch } from "../test/routeFetch";
-import { AskBanner, left } from "./AskBanner";
+import { AskBanner, focusAskBanner, left } from "./AskBanner";
 import { DeleteRulesNote } from "./DeleteRulesNote";
 import { NetworkPage } from "./NetworkPage";
 import { NetworkSection } from "./NetworkSection";
@@ -236,6 +236,17 @@ describe("AskBanner", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(en.askDetailSandbox);
     rerender(<AskBanner asks={[]} onAnswered={() => {}} />);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("takes the focus itself, not an answer, and without a banner nothing", () => {
+    focusAskBanner();
+    const { rerender } = render(
+      <AskBanner asks={[ask("a")]} onAnswered={() => {}} />,
+    );
+    focusAskBanner();
+    expect(screen.getByRole("alert")).toHaveFocus();
+    rerender(<AskBanner asks={[]} onAnswered={() => {}} />);
+    expect(() => focusAskBanner()).not.toThrow();
   });
 });
 

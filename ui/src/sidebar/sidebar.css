@@ -74,6 +74,17 @@
   background: var(--color-raised);
   color: var(--color-ink);
 }
+/* The open network questions at the top of Needs you: they wait for the
+   owner as an approval does, in its colour. */
+.nav-row.sb-asks {
+  color: var(--color-sun);
+  font-size: 0.8125rem;
+}
+.nav-row.sb-asks svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
 /* "Schedules" and "Archived sessions" at the end of the list (mock:
    .nav-row.foot), the first set off from the sessions. */
 .nav-row.foot {

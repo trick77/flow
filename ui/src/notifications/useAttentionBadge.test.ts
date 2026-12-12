@@ -155,6 +155,25 @@ describe("useAttentionBadge", () => {
     expect(link.getAttribute("href")).toBe(ICON);
   });
 
+  it("counts each open network question with the sessions", async () => {
+    const { rerender } = renderHook(
+      ({ list, asks }) => useAttentionBadge(list, asks),
+      { initialProps: { list: [s("done")], asks: 2 } },
+    );
+    expect(document.title).toBe("(2) Flow");
+    await act(async () => {});
+    expect(link.getAttribute("href")).toBe("data:image/png;base64,2");
+
+    rerender({ list: [s("approval"), s("done", true)], asks: 1 });
+    expect(document.title).toBe("(3) Flow");
+    await act(async () => {});
+    expect(link.getAttribute("href")).toBe("data:image/png;base64,3");
+
+    rerender({ list: [s("done")], asks: 0 });
+    expect(document.title).toBe("Flow");
+    expect(link.getAttribute("href")).toBe(ICON);
+  });
+
   it("does without an icon link", () => {
     link.remove();
     renderHook(() => useAttentionBadge([s("plan")]));

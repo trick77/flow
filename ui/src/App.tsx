@@ -4,7 +4,13 @@ import { useTranslation } from "react-i18next";
 import { errorCode, sendMessage, type EventSourceCtor } from "./api";
 import type { Session, SessionStatus } from "./api/types.gen";
 import { NewSession, useKnownCatalog } from "./composer";
-import { AskBanner, joinFollowers, NetworkPage, useEgressAsks } from "./egress";
+import {
+  AskBanner,
+  focusAskBanner,
+  joinFollowers,
+  NetworkPage,
+  useEgressAsks,
+} from "./egress";
 import {
   uploadAll,
   type Draft,
@@ -530,7 +536,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // The tab says when it is in front (no push then), shows how many sessions
   // want attention, and keeps this browser's push subscription fresh.
   usePresence();
-  useAttentionBadge(sessions);
+  useAttentionBadge(sessions, egressAsks.asks.length);
   usePushSync();
   // A target from Back and Forward, or a message from the service worker
   // when a notification is clicked; it opens as a click in the sidebar or
@@ -783,6 +789,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             logsOpen={view === "logs"}
             logUnseen={logDot.unseen}
             settingsAlert={sandbox?.outdated === true}
+            asks={egressAsks.asks.length}
+            // A frame later: after the closing drawer's own focus return.
+            onOpenAsks={() => requestAnimationFrame(focusAskBanner)}
             projectsError={projectsError ?? error}
             onPin={actions.pin}
             onSettle={actions.settle}

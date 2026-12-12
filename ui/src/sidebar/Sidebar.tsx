@@ -1090,6 +1090,8 @@ export function Sidebar({
   logUnseen = false,
   settingsAlert = false,
   projectsError = null,
+  asks = 0,
+  onOpenAsks,
   onPin,
   onSettle,
   onRename,
@@ -1152,6 +1154,10 @@ export function Sidebar({
   drawerOpen?: boolean;
   onCloseDrawer?: () => void;
   onOpenSettings?: () => void;
+  // asks: the open network questions. By status they count in Needs you and
+  // stand as one line at its top, which calls onOpenAsks (their banner).
+  asks?: number;
+  onOpenAsks?: () => void;
   // A row's actions (all four, or none).
   onPin?: (id: string, pinned: boolean) => void;
   onSettle?: (id: string, settled: boolean) => void;
@@ -1314,6 +1320,12 @@ export function Sidebar({
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
+  // The drawer closes first: its focus return must not take the focus back
+  // from the banner.
+  const openAsks = () => {
+    if (narrow) onCloseDrawer?.();
+    onOpenAsks?.();
+  };
   const attention = scheduleAttention(schedules, sessions);
   const openLogs = onOpenLogs
     ? () => {
@@ -1688,9 +1700,12 @@ export function Sidebar({
         {SECTION_ORDER.map((id) => {
           const key = `section:${id}`;
           const list = layout.sections[id];
+          // Open network questions count in Needs you, one each, as a line
+          // of their own above its rows.
+          const waiting = id === "needs" ? asks : 0;
           // Without rows the section shows folded and its heading folds
           // nothing; the owner's own fold is kept for when rows are back.
-          const empty = list.length === 0;
+          const empty = list.length === 0 && waiting === 0;
           const open = !empty && !folds.isFolded(key);
           return foldable(
             key,
@@ -1698,12 +1713,33 @@ export function Sidebar({
             t(sectionKeys[id]),
             <FoldHeading
               label={t(sectionKeys[id])}
-              count={list.length}
+              count={list.length + waiting}
               open={open}
               onToggle={() => folds.toggle(key)}
               disabled={empty}
             />,
-            <Roll open={open}>{() => rows(key, list)}</Roll>,
+            <Roll open={open}>
+              {() => (
+                <>
+                  {waiting > 0 && (
+                    <button
+                      type="button"
+                      className="nav-row sb-asks"
+                      onClick={openAsks}
+                    >
+                      <Icon name="shield" />
+                      <span>
+                        {t("asksWaiting", {
+                          count: waiting,
+                          n: formatNumber(waiting),
+                        })}
+                      </span>
+                    </button>
+                  )}
+                  {rows(key, list)}
+                </>
+              )}
+            </Roll>,
           );
         })}
         {settledSection(layout.settled)}
