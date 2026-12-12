@@ -121,11 +121,23 @@ func (s *Supervisor) prepare(configPath string) error {
 	if err := s.writeSettings(); err != nil {
 		s.o.Log.Error("writing the Claude settings layer", "path", layout.Settings, "err", err)
 	}
+	// opencode serve reads its config and plugin only at its start, and the unit outlives flowd: a release that
+	// changes either owes it a restart, which the worker carries out once no turn runs.
+	changed := s.differs(filepath.Join(openCodePluginDir, "server.js"), openCodePlugin) ||
+		s.differs(openCodeConfigPath, OpenCodeConfig)
 	if err := s.writeOpenCodePlugin(); err != nil {
 		s.o.Log.Error("writing the OpenCode admission plugin", "path", openCodePluginDir, "err", err)
 	}
 	if err := writeRootFile(s.p(openCodeConfigPath), OpenCodeConfig, 0o644); err != nil {
 		s.o.Log.Error("writing the OpenCode config", "path", openCodeConfigPath, "err", err)
+	}
+	if changed {
+		s.ocMu.Lock()
+		_, err := s.oweRestart()
+		s.ocMu.Unlock()
+		if err != nil {
+			s.o.Log.Error("owing opencode serve a restart for its changed config", "err", err)
+		}
 	}
 	if err := s.unpackSidecar(); err != nil {
 		s.o.Log.Error("unpacking the sidecar bundle", "release", filepath.Dir(s.o.Exe), "err", err)
@@ -133,6 +145,12 @@ func (s *Supervisor) prepare(configPath string) error {
 	s.homeDirs()
 	s.workDirs()
 	return nil
+}
+
+// differs reports whether the file at p (in the sandbox) does not hold content, a missing one included.
+func (s *Supervisor) differs(p, content string) bool {
+	b, err := os.ReadFile(s.p(p))
+	return err != nil || string(b) != content
 }
 
 // rootOnly makes the config 0600 (and root's, when flowd is root): it holds the token Flow authenticates with.

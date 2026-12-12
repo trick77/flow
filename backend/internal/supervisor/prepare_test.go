@@ -78,6 +78,52 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 	}
 }
 
+// A flowd start whose OpenCode config or plugin differs from the files there owes opencode serve a restart: the unit
+// outlives flowd and reads both only at its start. An unchanged start owes none.
+func TestPrepare_openCodeRestartOnChange(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	etc := filepath.Join(root, "etc", "flow")
+	if err := os.MkdirAll(etc, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(etc, "flowd.json")
+	if err := os.WriteFile(cfg, []byte(`{"token":"tok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Options{Root: root, Log: slog.New(slog.NewTextHandler(&lockedBuffer{}, nil))})
+	marker := root + layout.OpenCodeRestart
+	prepare := func() bool {
+		t.Helper()
+		if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if err := s.prepare(cfg); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Lstat(marker)
+		return err == nil
+	}
+	if !prepare() {
+		t.Error("first start: no restart owed, want one (no config there)")
+	}
+	if prepare() {
+		t.Error("unchanged start: restart owed, want none")
+	}
+	if err := os.WriteFile(root+openCodeConfigPath, []byte(`{"share": "disabled"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !prepare() {
+		t.Error("changed config: no restart owed")
+	}
+	if err := os.WriteFile(root+openCodePluginDir+"/server.js", []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !prepare() {
+		t.Error("changed plugin: no restart owed")
+	}
+}
+
 // The OpenCode config keeps share links and self-update off, loads the admission plugin, and prices the Xiaomi token
 // plan at the API price in every region: a flat-fee plan still shows what the turn would cost on the API.
 func TestOpenCodeConfig(t *testing.T) {
