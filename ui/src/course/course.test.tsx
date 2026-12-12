@@ -75,7 +75,7 @@ describe("current", () => {
 
 describe("summary", () => {
   it("says when the deploy ended done", () => {
-    const s = shipped("done").steps.at(-1)!;
+    const s = shipped("done").steps.slice(-1)[0]!;
     const t = i18n.getFixedT(null, "course");
     expect(summary(t, s)).toMatch(/^deployed \S/);
     expect(summary(t, { ...s, state: "pending" })).toBe("Not yet");
