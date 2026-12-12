@@ -293,7 +293,7 @@ describe("NetworkPage", () => {
     render(<NetworkPage projects={projects} onSettings={() => {}} />);
     await screen.findByText("api.stripe.com");
     fireEvent.click(screen.getByRole("tab", { name: /Recent 1/ }));
-    const waiting = screen.getByText("w.example:443").closest("tr")!;
+    const waiting = screen.getByText("w.example").closest("tr")!;
     fireEvent.click(within(waiting).getByRole("button", { name: en.allow }));
     await waitFor(() =>
       expect(calls.filter((c) => c.method === "POST")).toHaveLength(1),
@@ -338,8 +338,8 @@ describe("NetworkPage", () => {
     expect(what("plain.example")).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: /Recent 2/ }));
-    expect(what("w.example:443")).toHaveTextContent("Waiting host");
-    expect(what("quiet.example:443")).toBeNull();
+    expect(what("w.example")).toHaveTextContent("Waiting host");
+    expect(what("quiet.example")).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: /Built-in 2/ }));
     expect(what("github.com")).toHaveTextContent("Code hosting");
