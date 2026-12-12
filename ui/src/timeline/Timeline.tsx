@@ -372,24 +372,51 @@ function useFollow(
       sc.scrollTop
     );
   }, []);
+  // markCache is markTop's last answer and the scroller's sizes it was
+  // measured at. A render and a resize the observer sees drop it; a scroll
+  // moves none of what it measures (places in the content, the dock), so
+  // every scroll event between them reads it.
+  const markCache = useRef<
+    { top: number | undefined; client: number; scroll: number } | undefined
+  >(undefined);
+  const forgetMark = useCallback(() => {
+    markCache.current = undefined;
+  }, []);
   // markTop is the scroll position that puts the follow-end marker's bottom
   // edge just above the dock's fade, or the working row's when it shows below
   // the parent's layout and ends later; undefined without a marker (the
-  // content's end). Read once per event: it scans and measures.
+  // content's end). It scans and measures once per render or resize, not per
+  // scroll (markCache).
   const markTop = useCallback((): number | undefined => {
     const sc = scroller.current;
+    if (!sc || !markedRef.current) return undefined;
+    const c = markCache.current;
+    if (
+      c !== undefined &&
+      c.client === sc.clientHeight &&
+      c.scroll === sc.scrollHeight
+    )
+      return c.top;
     const mark = lastMark();
-    if (!sc || mark === undefined) return undefined;
-    let bottom = bottomOf(mark);
-    const working =
-      content.current?.querySelector<HTMLElement>(":scope > .working") ??
-      undefined;
-    if (working !== undefined) bottom = Math.max(bottom, bottomOf(working));
-    const dockHeight =
-      (dock.current?.getBoundingClientRect().height ?? 0) +
-      fadeOf(dock.current);
-    const max = sc.scrollHeight - sc.clientHeight;
-    return Math.max(0, Math.min(bottom + dockHeight - sc.clientHeight, max));
+    let top: number | undefined;
+    if (mark !== undefined) {
+      let bottom = bottomOf(mark);
+      const working =
+        content.current?.querySelector<HTMLElement>(":scope > .working") ??
+        undefined;
+      if (working !== undefined) bottom = Math.max(bottom, bottomOf(working));
+      const dockHeight =
+        (dock.current?.getBoundingClientRect().height ?? 0) +
+        fadeOf(dock.current);
+      const max = sc.scrollHeight - sc.clientHeight;
+      top = Math.max(0, Math.min(bottom + dockHeight - sc.clientHeight, max));
+    }
+    markCache.current = {
+      top,
+      client: sc.clientHeight,
+      scroll: sc.scrollHeight,
+    };
+    return top;
   }, [lastMark, bottomOf]);
   // atEnd: the view is where following keeps it, give or take rounding;
   // mark is markTop's answer for this event.
@@ -471,8 +498,12 @@ function useFollow(
   const heldCard = useCallback(() => heldCardRef.current, []);
   const untouchedSinceRest = useCallback(() => untouched.current, []);
 
-  // Every render: new events, live text.
-  useLayoutEffect(follow);
+  // Every render: new events, live text. What the render put in the content
+  // is measured anew.
+  useLayoutEffect(() => {
+    forgetMark();
+    follow();
+  });
   // Size changes no render of this component sees: a row's own state,
   // fonts. A group closed again at the bottom moves no scroll position, so
   // no scroll event says the owner is back there: the resize does.
@@ -487,6 +518,7 @@ function useFollow(
       if (!sc) return;
       // Hidden under a page: no sizes to measure. The show sees them again.
       if (sc.clientHeight === 0) return;
+      forgetMark();
       if (pending.current) restore();
       // Waiting groups in the after slot change without a render; a held,
       // untouched card re-aligns here too.
@@ -501,7 +533,7 @@ function useFollow(
     ro.observe(el);
     if (hasDock && dock.current) ro.observe(dock.current);
     return () => ro.disconnect();
-  }, [follow, hasDock, restore, evaluate, atEnd, markTop]);
+  }, [follow, hasDock, restore, evaluate, atEnd, markTop, forgetMark]);
 
   const onScroll = useCallback(
     (e: UIEvent<HTMLDivElement>) => {

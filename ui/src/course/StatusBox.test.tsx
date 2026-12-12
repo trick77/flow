@@ -246,6 +246,23 @@ describe("StatusBox", () => {
     expect(calls[0].body).toMatchObject({ text: "Merge the PR." });
   });
 
+  it("offers the merge in a repo without a pre-push hook (gate off)", () => {
+    box(
+      course([
+        step("plan", "done"),
+        step("units", "done", { count: 1 }),
+        step("code_review", "done", { count: 0, at: IDLE }),
+        step("gate", "off"),
+        step("merge", "pending"),
+        step("release", "pending"),
+      ]),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Waits for you · Merge",
+    );
+    expect(screen.getByRole("button", { name: "Merge" })).toBeInTheDocument();
+  });
+
   it("sends once for two quick clicks, the buttons off until the turn shows", async () => {
     const accepted = Promise.resolve<MessageAccepted>({
       messageId: "m1",

@@ -1380,10 +1380,13 @@ describe("Timeline with items its parent lays out", () => {
     expect(el.scrollTop).toBe(800);
   });
 
-  it("looks for the marker once per scroll, and not at all without a parent's layout", () => {
+  it("measures the marker once between two renders, however often the view scrolls, and not at all without a parent's layout", () => {
     const spy = vi.spyOn(Element.prototype, "querySelectorAll");
     const scans = () =>
       spy.mock.calls.filter(([sel]) => sel === "[data-follow-end]").length;
+    const style = vi.spyOn(window, "getComputedStyle");
+    const fades = () =>
+      style.mock.calls.filter(([, pseudo]) => pseudo === "::before").length;
     const plain = render(
       <Timeline sessionId="s1" folded={running(3)} working />,
     );
@@ -1394,19 +1397,37 @@ describe("Timeline with items its parent lays out", () => {
     expect(scans()).toBe(0);
     plain.unmount();
 
-    const laid = render(
+    const geo: Geo = { mark: 1200, dock: 100 };
+    place(geo);
+    const view = (n: number) => (
       <Timeline
         sessionId="s1"
-        folded={running(3)}
+        folded={running(n)}
         working
+        dock={composer}
         renderItems={stations()}
-      />,
+      />
     );
+    const laid = render(view(2));
     const el2 = laid.container.querySelector(".timeline") as HTMLElement;
     layout(el2, { scroll: 2000 });
+    laid.rerender(view(3));
+    expect(el2.scrollTop).toBe(800);
     spy.mockClear();
-    scrollTo(el2, 400);
+    style.mockClear();
+    // Scrolls, wheels and keys between two renders: the render's measure.
+    for (const top of [700, 600, 500, 600, 700, 900, 1000, 800]) {
+      fireEvent.wheel(el2, { deltaY: top > el2.scrollTop ? 100 : -100 });
+      scrollTo(el2, top);
+      if (top === 600) fireEvent.keyDown(el2, { key: "ArrowDown" });
+    }
+    expect(scans()).toBe(0);
+    expect(fades()).toBe(0);
+    // Back at the marker, following: the next render measures again, once.
+    laid.rerender(view(4));
+    expect(el2.scrollTop).toBe(800);
     expect(scans()).toBe(1);
+    expect(fades()).toBe(1);
   });
 
   it("keeps the marker's end clear of the dock's fade, its height read from the style", () => {
