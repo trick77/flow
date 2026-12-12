@@ -276,3 +276,34 @@ func TestBackgroundCount_rule(t *testing.T) {
 		})
 	}
 }
+
+// An optional field of an unexpected type is absent: it costs the message nothing, least of all an end. A fractional
+// usage number is rounded, a negative one is absent. The status stays strict.
+func TestTasks_lenientFields(t *testing.T) {
+	t.Parallel()
+	r, out := countRun(t)
+	step(t, r, out, pass(t, map[string]any{"type": "system", "subtype": "task_started", "task_id": "a",
+		"run_id": "r1", "is_backgrounded": true, "description": 7, "tool_use_id": false}))
+	all := step(t, r, out, pass(t, map[string]any{"type": "system", "subtype": "task_notification", "task_id": "a",
+		"run_id": "r1", "status": "completed", "summary": 42, "output_file": []any{},
+		"usage": map[string]any{"duration_ms": 1234.5, "total_tokens": -3, "tool_uses": "x"}}))
+	es := taskEvents(t, all)
+	if len(es) != 1 || es[0].kind != event.KindTaskEnded || es[0].ended.Status != event.TaskEndStatusCompleted ||
+		es[0].ended.Summary != "" || es[0].ended.Usage == nil ||
+		*es[0].ended.Usage != (event.TaskUsage{DurationMs: 1235}) {
+		t.Fatalf("notification %+v, want the end with usage {durationMs 1235}", es)
+	}
+	step(t, r, out, pass(t, map[string]any{"type": "system", "subtype": "task_started", "task_id": "b",
+		"run_id": "r1", "is_backgrounded": true}))
+	es = taskEvents(t, step(t, r, out, pass(t, map[string]any{"type": "system", "subtype": "task_progress",
+		"task_id": "b", "run_id": "r1", "usage": "lots", "last_tool_name": "Read"})))
+	if len(es) != 1 || es[0].updated.Usage != nil || es[0].updated.Activity == nil ||
+		es[0].updated.Activity.Tool != "Read" {
+		t.Errorf("progress %+v, want the activity alone", es)
+	}
+	d := pass(t, map[string]any{"type": "system", "subtype": "task_notification", "task_id": "b", "run_id": "r1",
+		"status": 1})
+	if got := step(t, r, out, d); len(got) != 1 || string(got[0].Data) != string(d.Data) {
+		t.Errorf("numeric status: %v, want the pass-through unchanged", got)
+	}
+}

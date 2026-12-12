@@ -10,6 +10,7 @@ import (
 
 	"github.com/trick77/ship/kit/waittest"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/projects"
@@ -229,9 +230,11 @@ func (d *orderedDialer) entries() []string {
 	return slices.Clone(d.log)
 }
 
-// A repository removed while the sandbox is stopped can be added again at once: the bring-up runs the pending
-// cleanup of its earlier removal first, then clones it.
-func TestRepoCleanup_reAddWhileStoppedClonesAfterCleanup(t *testing.T) {
+// A repository removed while the sandbox is stopped can be added again at once: the bring-up for its setup runs the
+// pending cleanup first and clones after it. A cleanup that fails holds the repository back as failed, not cloned,
+// with the reason in its setup log; a retry once the cleanup works clones it.
+func TestRepoCleanup_reAddWhileStopped(t *testing.T) {
+	fastSetupPoll(t)
 	r := newRepoRig(t)
 	ctx := t.Context()
 	od := &orderedDialer{inner: r.d}
@@ -246,6 +249,13 @@ func TestRepoCleanup_reAddWhileStoppedClonesAfterCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.m.cleaning.Wait()
+	code := 1
+	r.d.fake.JobScript = func(j flowdproto.JobSpec) ([]string, int) {
+		if j.Kind == flowdproto.JobRepoCleanup {
+			return nil, code
+		}
+		return nil, 0
+	}
 	if err := r.ps.AddRepo(ctx, projects.Repo{ID: "r3", ProjectID: pid, FullName: "trick77/ship",
 		DefaultBranch: "master"}); err != nil {
 		t.Fatal(err)
@@ -254,14 +264,83 @@ func TestRepoCleanup_reAddWhileStoppedClonesAfterCleanup(t *testing.T) {
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
+	r.m.cleaning.Wait()
+	if got := od.entries()[before:]; slices.Contains(got, "clone trick77/ship") ||
+		!slices.Contains(got, "cleanup trick77/ship") {
+		t.Errorf("with a failing cleanup: %v", got)
+	}
+	if repo, err := r.ps.Repo(ctx, "r3"); err != nil || repo.SetupStatus != projects.SetupFailed {
+		t.Errorf("repo %+v, %v", repo, err)
+	}
+	if e := r.m.repoErr("r3"); !strings.Contains(e, "earlier removal") {
+		t.Errorf("setup log text %q", e)
+	}
+	code = 0
+	before = len(od.entries())
+	if err := r.m.RetrySetup(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	if repo, err := r.ps.Repo(ctx, "r3"); err != nil || repo.SetupStatus == projects.SetupFailed {
+		t.Errorf("repo after the retry %+v, %v", repo, err)
+	}
 	got := od.entries()[before:]
 	if i, j := slices.Index(got, "cleanup trick77/ship"), slices.Index(got, "clone trick77/ship"); i < 0 || j < i {
-		t.Errorf("order %v", got)
+		t.Errorf("after the retry: %v", got)
 	}
 	if list, err := r.ps.RepoCleanups(ctx); err != nil || len(list) != 0 {
-		t.Errorf("records %+v, %v", list, err)
+		t.Errorf("records after the retry %+v, %v", list, err)
 	}
-	if repo, err := r.ps.Repo(ctx, "r3"); err != nil || repo.SetupStatus == projects.SetupFailed {
-		t.Errorf("repo %+v, %v", repo, err)
+}
+
+// A project's delete takes the project's lock: while a setup job of the project runs it answers sandbox_busy, and
+// a setup that comes after the rows went (a SetupProject, a retry, a session's start) makes no checkout again.
+func TestDelete_waitsForTheProjectsSetup(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	r.m.LockWait = 20 * time.Millisecond
+	repos := recordRepos(r)
+	api, err := r.m.Ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.twoRepoProject(t)
+	r.d.fake.HoldJobs = true
+	r.m.SetupProject(pidTwo)
+	waittest.For(t, "the job started", func() bool { return len(r.d.fake.JobSpecs()) > 0 })
+	rows := func(ctx context.Context) error { return r.ps.Delete(ctx, pidTwo) }
+	if err := r.m.Delete(ctx, pidTwo, rows); code(err) != apitypes.ErrorCodeSandboxBusy {
+		t.Errorf("delete during the project's setup: %v", err)
+	}
+	r.d.fake.HoldJobs = false
+	r.d.fake.FinishJob(setupID("two-000002", "dev/alpha", 0))
+	waitIdle(t, r.m)
+	p, err := r.ps.Get(ctx, pidTwo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Delete(ctx, pidTwo, rows); err != nil {
+		t.Fatal(err)
+	}
+	r.m.cleaning.Wait()
+	n := len(repos())
+	// A setup that read the project before the delete and took the lock after it.
+	if err := r.m.bringIn(ctx, api, p); err != nil {
+		t.Errorf("bringIn of a deleted project: %v", err)
+	}
+	r.m.SetupProject(pidTwo)
+	waitIdle(t, r.m)
+	if err := r.m.ProjectReady(ctx, api, pidTwo, false); code(err) != apitypes.ErrorCodeNotFound {
+		t.Errorf("ProjectReady of a deleted project: %v", err)
+	}
+	if err := r.m.RetrySetup(ctx, pidTwo); code(err) != apitypes.ErrorCodeNotFound {
+		t.Errorf("RetrySetup of a deleted project: %v", err)
+	}
+	waitIdle(t, r.m)
+	for _, s := range repos()[n:] {
+		if s.ProjectDir == "two-000002" {
+			t.Errorf("checkout after the delete: %+v", s)
+		}
 	}
 }

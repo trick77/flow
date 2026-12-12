@@ -458,3 +458,55 @@ func TestEnsureSessionOpenCode(t *testing.T) {
 		t.Errorf("host start %v, props %v", started, props)
 	}
 }
+
+// A host started only to close a turn a sandbox stop cut is not refused as provider-unavailable without a provider
+// key, starts no opencode serve, and its environment carries the password flowd makes itself.
+func TestEnsureSessionSandboxStart(t *testing.T) {
+	t.Parallel()
+	root, err := os.MkdirTemp("", "oc") // unix socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	units := newStartOnlyUnits()
+	t.Cleanup(units.stopAll)
+	s := New(Options{Version: "test", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
+		HostWait: 20 * time.Millisecond, Log: slog.New(slog.DiscardHandler)})
+	s.ocNoWorker = true
+	srv := httptest.NewServer(s.Handler("tok"))
+	t.Cleanup(srv.Close)
+	api := flowdclient.NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "tok"})
+	ctx := context.Background()
+	if err := api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = api.EnsureSession(ctx, flowdproto.SessionSpec{ProjectDir: testPD, ID: "s-lost", Name: "s-lost",
+		Provider: event.ProviderOpencode, Model: "m", Mode: event.PermissionModeAuto,
+		ResumeReason: event.ResumeReasonSandboxStart})
+	var fe *flowdclient.Error
+	if errors.As(err, &fe) && fe.Body.Code == flowdproto.CodeProviderUnavailable {
+		t.Errorf("a sandbox start refused as provider-unavailable: %v", err)
+	}
+	// startOnlyUnits runs no host, so the start gives up after HostWait; the unit and its environment are the point.
+	if err == nil || !strings.Contains(err.Error(), "did not come up") {
+		t.Fatalf("host start: %v", err)
+	}
+	if openCodeActive(units.procUnits) {
+		t.Error("opencode serve was started for a sandbox start")
+	}
+	ocEnv, err := os.ReadFile(s.p(layout.OpenCodeEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := strings.Cut(string(ocEnv), "\n")
+	m := passwordLineRE.FindStringSubmatch(first)
+	if m == nil {
+		t.Fatalf("no password line in opencode.env: %q", ocEnv)
+	}
+	envPath := s.p(layout.SessionEnvFile("s-lost"))
+	if b, err := os.ReadFile(envPath); err != nil {
+		t.Fatal(err)
+	} else if !strings.Contains(string(b), opencode.PasswordVar+`="`+m[1]+`"`) {
+		t.Errorf("no password of opencode serve in the host's environment: %q", b)
+	}
+}

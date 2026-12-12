@@ -238,3 +238,125 @@ func TestRepoCleanup_refusedWhileAWorktreeIsRegistered(t *testing.T) {
 		t.Errorf("checkout stayed: %v", err)
 	}
 }
+
+// runRepoCleanup starts spec and waits for its end.
+func (r *rig) runRepoCleanup(spec flowdproto.JobSpec) flowdproto.JobState {
+	r.t.Helper()
+	if _, err := r.api.StartJob(context.Background(), spec); err != nil {
+		r.t.Fatal(err)
+	}
+	return r.waitJob(spec.ID)
+}
+
+// A named archived session whose name a live session took since (its directory claimed by that session, or with no
+// claim its host working there) loses only what its id names: the live session's worktree, branch, claim, containers
+// and host stay, the archived one's log goes.
+func TestRepoCleanup_nameTakenByALiveSession(t *testing.T) {
+	t.Parallel()
+	for _, claimed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "claimed", false: "unclaimed"}[claimed], func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			ctx := context.Background()
+			if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.api.StopSession(ctx, "s1", true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.api.EnsureSession(ctx, sessionSpec("s2", "demo", "trick77/ship")); err != nil {
+				t.Fatal(err)
+			}
+			claim := filepath.Join(r.root, layout.SessionClaim(testPD, "demo"))
+			if !claimed {
+				if err := os.Remove(claim); err != nil {
+					t.Fatal(err)
+				}
+			}
+			live := layout.Worktree(testPD, "demo", "ship")
+			d := newFakeDocker(t, composeContainer("compose", live), mountContainer("bind", "bind", live))
+			r.flowdWith(ExecRunner{}, d.sock)
+			if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+				t.Fatal(err)
+			}
+			st := r.runRepoCleanup(repoCleanupSpec("trick77/toolkit", 1, "s1"))
+			if st.ExitCode != 0 {
+				t.Fatalf("cleanup %+v, log %q", st, r.jobLog(st.ID))
+			}
+			if got := d.removed(); len(got) != 0 {
+				t.Errorf("the live session's containers removed: %v", got)
+			}
+			if _, err := os.Stat(filepath.Join(r.root, live, "README")); err != nil {
+				t.Errorf("the live session's worktree went: %v", err)
+			}
+			if b, err := os.ReadFile(claim); claimed && (err != nil || strings.TrimSpace(string(b)) != "s2") {
+				t.Errorf("the live session's claim: %q, %v", b, err)
+			}
+			if st, _ := r.units.State(ctx, layout.HostUnit("s2")); st != flowdproto.UnitActive {
+				t.Errorf("the live session's host unit: %s", st)
+			}
+			for _, p := range []string{layout.SessionLogDir("s1"), layout.Checkout(testPD, "toolkit")} {
+				if _, err := os.Lstat(filepath.Join(r.root, p)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s stayed: %v", p, err)
+				}
+			}
+		})
+	}
+}
+
+// stuckSetupUnits never stops a setup job's unit: its stop succeeds and the unit runs on.
+type stuckSetupUnits struct{ *procUnits }
+
+func (u stuckSetupUnits) Stop(ctx context.Context, unit string) error {
+	if strings.HasPrefix(unit, "flow-job-"+layout.SetupJobPrefix) {
+		return nil
+	}
+	return u.procUnits.Stop(ctx, unit)
+}
+
+// A setup job of the repository that still runs is stopped before anything goes; one that will not stop fails the
+// cleanup's start with nothing removed.
+func TestRepoCleanup_stopsARunningSetupJob(t *testing.T) {
+	t.Parallel()
+	for _, stuck := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stops", true: "stuck"}[stuck], func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			ctx := context.Background()
+			if stuck {
+				r.over = stuckSetupUnits{r.units}
+				r.flowd()
+				if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setup := specOf(r.setupRepo("sleep 60\n"))
+			if st, err := r.api.StartJob(ctx, setup); err != nil || !st.Running() {
+				t.Fatalf("setup %+v, %v", st, err)
+			}
+			unit := layout.JobUnit(setup.ID)
+			checkout := filepath.Join(r.root, layout.Checkout(testPD, "setup"))
+			spec := repoCleanupSpec("trick77/setup", 1)
+			_, err := r.api.StartJob(ctx, spec)
+			st, _ := r.units.State(ctx, unit)
+			if stuck {
+				if err == nil || st != flowdproto.UnitActive {
+					t.Errorf("start with a setup job that runs on: %v, setup unit %s", err, st)
+				}
+				if _, err := os.Stat(filepath.Join(checkout, layout.SetupScript)); err != nil {
+					t.Errorf("checkout touched: %v", err)
+				}
+				return
+			}
+			if err != nil || st != flowdproto.UnitMissing {
+				t.Fatalf("start: %v, setup unit %s", err, st)
+			}
+			if done := r.waitJob(spec.ID); done.ExitCode != 0 {
+				t.Errorf("cleanup %+v, log %q", done, r.jobLog(spec.ID))
+			}
+			if _, err := os.Lstat(checkout); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("checkout stayed: %v", err)
+			}
+		})
+	}
+}

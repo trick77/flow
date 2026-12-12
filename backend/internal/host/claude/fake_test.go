@@ -96,6 +96,11 @@ func fakeMain(args []string) int {
 		return 3
 	}
 	f.record(map[string]any{"type": "start", "id": str(start, "id"), "data": start["data"]})
+	if slices.Contains(args[1:], "refuse-start") { // as the sidecar answers a start line it cannot read
+		b, _ := json.Marshal(event.EventDraft{Kind: event.KindNotice, Cmd: str(start, "id"),
+			Data: mustJSON(event.Notice{Code: "sidecar_bad_command", Level: "error"})})
+		f.raw(string(b))
+	}
 	for {
 		m, ok := f.next()
 		if !ok {
@@ -146,6 +151,20 @@ func (f *fake) turn(id, text string) (code int, stop bool) {
 		f.emit(event.KindAssistantText, event.AssistantText{BlockID: id + ":0", Text: "Hello"})
 		f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
 		return 0, text == "exit"
+	case "self", "self-interrupt": // the turn ends, Claude Code begins one by itself, then the sidecar dies in it
+		f.emit(event.KindAssistantText, event.AssistantText{BlockID: id + ":0", Text: "Hello"})
+		f.emit(event.KindTurnEnded, ended(event.TurnOutcomeCompleted, 0.5))
+		f.emit(event.KindTurnStarted, event.TurnStarted{Origin: event.TurnOriginProvider})
+		f.emit(event.KindAssistantText, event.AssistantText{BlockID: id + ":self", Text: "The build finished."})
+		if text == "self" {
+			return 3, true
+		}
+		for {
+			m, ok := f.next()
+			if !ok || str(m, "kind") == "turn.interrupt" {
+				return 3, true
+			}
+		}
 	case "steerable": // a turn that takes steered messages; one with the text "die" kills the sidecar
 		for {
 			m, ok := f.next()
@@ -157,6 +176,8 @@ func (f *fake) turn(id, text string) (code int, stop bool) {
 			switch k := str(m, "kind"); {
 			case k == "host.shutdown":
 				return 0, true
+			case k == "message.remove":
+				f.emit(event.KindMessageQueued, map[string]string{"messageId": p.MessageID})
 			case k == "message.send" && p.Text == "die":
 				return 3, true
 			}
