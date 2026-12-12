@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -25,6 +26,8 @@ func (f *failingStore) Add(_ context.Context, rows []LogRow) error {
 }
 
 func (f *failingStore) Prune(context.Context, string) (int64, error) { return 0, nil }
+
+func (f *failingStore) Forget(context.Context, Rules) (int64, error) { return 0, nil }
 
 // Entries add up per day, host, port, verdict and project; a failed flush keeps them for the next.
 func TestRecorder_aggregatesPerDayHostPortVerdictProject(t *testing.T) {
@@ -81,6 +84,48 @@ func (c *chanStore) Add(_ context.Context, rows []LogRow) error {
 }
 
 func (c *chanStore) Prune(context.Context, string) (int64, error) { return 0, nil }
+
+func (c *chanStore) Forget(context.Context, Rules) (int64, error) { return 0, nil }
+
+// Forget drops what a rule decides, pending and stored, as the rule matches: *.domain below it only, port 0 for 443
+// and 80. Other hosts and ports stay.
+func TestRecorder_forget(t *testing.T) {
+	db := openDB(t)
+	r := &Recorder{Store: SQL{DB: db}, Log: slog.New(slog.DiscardHandler)}
+	t0 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	for _, e := range []Entry{
+		{Host: "a.example", Port: 443, Verdict: Deny, At: t0},
+		{Host: "a.example", Port: 443, Verdict: Allow, ProjectID: "p1", At: t0.Add(-24 * time.Hour)},
+		{Host: "a.example", Port: 8443, Verdict: Deny, At: t0},
+		{Host: "x.b.example", Port: 80, Verdict: Deny, At: t0},
+		{Host: "b.example", Port: 443, Verdict: Deny, At: t0},
+	} {
+		r.Record(e)
+	}
+	if err := r.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.Record(Entry{Host: "a.example", Port: 80, Verdict: Deny, At: t0})
+	r.Record(Entry{Host: "c.example", Port: 443, Verdict: Deny, At: t0})
+	if err := r.Forget(t.Context(), Rules{{Pattern: "a.example"}, {Pattern: "*.b.example", Allow: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := SQL{DB: db}.Rows(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, row := range rows {
+		left = append(left, row.Host+":"+strconv.Itoa(row.Port))
+	}
+	slices.Sort(left)
+	if want := []string{"a.example:8443", "b.example:443", "c.example:443"}; !slices.Equal(left, want) {
+		t.Errorf("left %v, want %v", left, want)
+	}
+}
 
 // What is recorded when Run stops is flushed, not lost.
 func TestRecorder_runFlushesOnStop(t *testing.T) {

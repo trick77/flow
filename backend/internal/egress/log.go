@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"log/slog"
@@ -24,6 +25,8 @@ type LogStore interface {
 	Add(ctx context.Context, rows []LogRow) error
 	// Prune removes the days before day (YYYY-MM-DD).
 	Prune(ctx context.Context, day string) (int64, error)
+	// Forget removes every row of a host and port rules decides.
+	Forget(ctx context.Context, rules Rules) (int64, error)
 }
 
 // Entry is one connection's decision.
@@ -50,9 +53,30 @@ type Recorder struct {
 	// Every is the flush interval (0: 30 s).
 	Every time.Duration
 
+	// wmu orders the writes: a forget never runs while a flush holds rows outside mu, or those would land after it.
+	wmu     sync.Mutex
 	mu      sync.Mutex
 	pending map[logKey]*LogRow
 	dropped int
+}
+
+// Forget drops the log of every host and port a rule of gone decides, what is pending and what is stored: a removed
+// rule's verdicts are no history the host is judged by (a host unblocked is not shown refused).
+func (r *Recorder) Forget(ctx context.Context, gone Rules) error {
+	if len(gone) == 0 {
+		return nil
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	r.mu.Lock()
+	for k := range r.pending {
+		if gone.match(k.host, k.port) {
+			delete(r.pending, k)
+		}
+	}
+	r.mu.Unlock()
+	_, err := r.Store.Forget(ctx, gone)
+	return err
 }
 
 // Record counts e.
@@ -90,6 +114,8 @@ func (r *Recorder) Pending() []LogRow {
 
 // Flush writes what was recorded since the last flush. Rows a failed write held are kept for the next one.
 func (r *Recorder) Flush(ctx context.Context) error {
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
 	r.mu.Lock()
 	batch, dropped := r.pending, r.dropped
 	r.pending, r.dropped = nil, 0
@@ -225,6 +251,44 @@ func (s SQL) Prune(ctx context.Context, day string) (int64, error) {
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// Forget implements LogStore.
+func (s SQL) Forget(ctx context.Context, rules Rules) (int64, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q, err := tx.QueryContext(ctx, `SELECT DISTINCT host, port FROM egress_log`)
+	if err != nil {
+		return 0, err
+	}
+	var gone []hostPort
+	for q.Next() {
+		var host string
+		var port int
+		if err := q.Scan(&host, &port); err != nil {
+			_ = q.Close()
+			return 0, err
+		}
+		if rules.match(host, port) {
+			gone = append(gone, hostPort{host, port})
+		}
+	}
+	if err := cmp.Or(q.Err(), q.Close()); err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, k := range gone {
+		res, err := tx.ExecContext(ctx, `DELETE FROM egress_log WHERE host = ? AND port = ?`, k.host, k.port)
+		if err != nil {
+			return 0, err
+		}
+		m, _ := res.RowsAffected()
+		n += m
+	}
+	return n, tx.Commit()
 }
 
 // Rows reads the whole log, newest day first.
