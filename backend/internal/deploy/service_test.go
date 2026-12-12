@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -30,30 +31,64 @@ func (f fakeRepos) AllRepos(context.Context) (map[string][]string, error) {
 	return f, nil
 }
 
-// agent plays one deploy agent: its inventory, and the starts it was asked for.
+// agent plays one deploy agent: its inventory, and the starts it was asked for. Like the real one it answers a
+// known request id with the run it started for it (200), 404s an unknown service on a fresh one, else starts (202).
 type agent struct {
 	srv     *httptest.Server
+	mu      sync.Mutex
 	targets []Target
-	starts  atomic.Int32
+	// known is the agent's own list of services ("project/service"), nil: those of targets. A service it knows but
+	// leaves out of its inventory is one compose recreates.
+	known  []string
+	runs   map[string]Run // by request id
+	starts atomic.Int32   // new runs (202)
+}
+
+// setTargets is what the inventory lists from now on.
+func (a *agent) setTargets(ts ...Target) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.targets = ts
 }
 
 func newAgent(t *testing.T, targets ...Target) *agent {
 	t.Helper()
-	a := &agent{targets: targets}
+	a := &agent{targets: targets, runs: map[string]Run{}}
 	a.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
 		switch {
 		case r.URL.Path == "/v1/inventory":
 			_ = json.NewEncoder(w).Encode(Inventory{Host: "h", Targets: a.targets})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/deploys":
-			a.starts.Add(1)
-			var b struct{ Project, Service string }
+			var b struct {
+				Project, Service string
+				RequestID        string `json:"request_id"`
+			}
 			_ = json.NewDecoder(r.Body).Decode(&b)
+			if run, ok := a.runs[b.RequestID]; ok && b.RequestID != "" {
+				_ = json.NewEncoder(w).Encode(run)
+				return
+			}
+			known := a.known
+			if known == nil {
+				for _, t := range a.targets {
+					known = append(known, t.Project+"/"+t.Service)
+				}
+			}
+			if !slices.Contains(known, b.Project+"/"+b.Service) {
+				http.NotFound(w, r)
+				return
+			}
+			a.starts.Add(1)
+			run := Run{ID: "run-1", Project: b.Project, Service: b.Service, State: StateQueued}
+			a.runs[b.RequestID] = run
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.NewEncoder(w).Encode(Run{ID: "run-1", Project: b.Project, Service: b.Service, State: StateQueued})
+			_ = json.NewEncoder(w).Encode(run)
 		case r.URL.Path == "/v1/deploys/run-1":
 			_ = json.NewEncoder(w).Encode(Run{ID: "run-1", State: StateDone})
 		default:
@@ -349,6 +384,58 @@ func TestDeployAndStatus(t *testing.T) {
 	}
 	if ok, err := s.Remove(ctx, srv.ID); err != nil || ok {
 		t.Errorf("remove again: %v %v", ok, err)
+	}
+}
+
+// A request sent again while compose recreates its target (missing from the inventory) attaches to the run its first
+// send started; a fresh one there is refused, as is a new run the agent would start for it.
+func TestDeploy_replayWhileTargetMissing(t *testing.T) {
+	s, _ := newTestService(t)
+	ctx := t.Context()
+	a := newAgent(t, target("flow", "flow", "ghcr.io/trick77/flow:latest"))
+	if _, err := s.Add(ctx, "box", a.srv.URL, testToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, run, err := s.Deploy(ctx, "p1", "box", "flow", "flow", "1", "q1"); err != nil || run.ID != "run-1" {
+		t.Fatalf("first send: %+v %v", run, err)
+	}
+	a.setTargets()
+	if _, run, err := s.Deploy(ctx, "p1", "box", "flow", "flow", "1", "q1"); err != nil || run.ID != "run-1" {
+		t.Errorf("sent again: %+v %v", run, err)
+	}
+	if _, _, err := s.Deploy(ctx, "p1", "box", "flow", "flow", "1", "q2"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("fresh request, target missing: %v", err)
+	}
+	if _, _, err := s.Deploy(ctx, "p1", "box", "flow", "flow", "1", ""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no request id, target missing: %v", err)
+	}
+	if n := a.starts.Load(); n != 1 {
+		t.Errorf("%d new runs, want 1", n)
+	}
+	// An agent that starts a new run there anyway: not taken.
+	a.mu.Lock()
+	a.known = []string{"flow/flow"}
+	a.mu.Unlock()
+	if _, run, err := s.Deploy(ctx, "p1", "box", "flow", "flow", "1", "q3"); err == nil {
+		t.Errorf("a new run for a missing target taken: %+v", run)
+	}
+}
+
+// A URL with no agent behind it (404 on the inventory) is said as such, not as a missing target.
+func TestDeploy_notAgent(t *testing.T) {
+	s, _ := newTestService(t)
+	ctx := t.Context()
+	none := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(none.Close)
+	if _, err := s.Add(ctx, "wrong", none.URL, testToken); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := s.Deploy(ctx, "p1", "wrong", "flow", "flow", "1", "q")
+	if !errors.Is(err, ErrNotAgent) || errors.Is(err, ErrNotFound) {
+		t.Errorf("deploy: %v, want ErrNotAgent alone", err)
+	}
+	if got := short(err); got != ErrorNotAgent {
+		t.Errorf("short: %q", got)
 	}
 }
 

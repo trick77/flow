@@ -149,7 +149,7 @@ func (c Client) http() *http.Client {
 // Inventory asks the agent what runs on its host.
 func (c Client) Inventory(ctx context.Context, baseURL, token string) (Inventory, error) {
 	var inv Inventory
-	err := c.do(ctx, http.MethodGet, baseURL, token, nil, &inv, "v1", "inventory")
+	_, err := c.do(ctx, http.MethodGet, baseURL, token, nil, &inv, "v1", "inventory")
 	return inv, err
 }
 
@@ -167,24 +167,23 @@ func validRequestID(id string) bool {
 }
 
 // Start asks the agent to deploy a compose service. requestID, when not empty, makes the start idempotent: the agent
-// answers a repeat with the same id with the run it started for it (200, a new run 202), and refuses the id for
-// another target (ErrRequestIDTaken).
-func (c Client) Start(ctx context.Context, baseURL, token, project, service, expectVersion, requestID string) (Run,
-	error) {
+// answers a repeat with the same id with the run it started for it (200: replayed true; a new run 202), and refuses
+// the id for another target (ErrRequestIDTaken).
+func (c Client) Start(ctx context.Context, baseURL, token, project, service, expectVersion, requestID string) (
+	r Run, replayed bool, err error) {
 	in := map[string]string{"project": project, "service": service, "expect_version": expectVersion}
 	if requestID != "" {
 		if !validRequestID(requestID) {
-			return Run{}, errors.New("deploy: invalid request id")
+			return Run{}, false, errors.New("deploy: invalid request id")
 		}
 		in["request_id"] = requestID
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
-		return Run{}, err
+		return Run{}, false, err
 	}
-	var r Run
-	err = c.do(ctx, http.MethodPost, baseURL, token, body, &r, "v1", "deploys")
-	return r, err
+	code, err := c.do(ctx, http.MethodPost, baseURL, token, body, &r, "v1", "deploys")
+	return r, err == nil && code == http.StatusOK, err
 }
 
 // Status asks the agent for one run.
@@ -193,14 +192,16 @@ func (c Client) Status(ctx context.Context, baseURL, token, id string) (Run, err
 		return Run{}, ErrNotFound
 	}
 	var r Run
-	err := c.do(ctx, http.MethodGet, baseURL, token, nil, &r, "v1", "deploys", url.PathEscape(id))
+	_, err := c.do(ctx, http.MethodGet, baseURL, token, nil, &r, "v1", "deploys", url.PathEscape(id))
 	return r, err
 }
 
-func (c Client) do(ctx context.Context, method, baseURL, token string, body []byte, out any, path ...string) error {
+// do sends one request and reads its 2xx answer into out; the code is the answer's (0: none read).
+func (c Client) do(ctx context.Context, method, baseURL, token string, body []byte, out any, path ...string) (int,
+	error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Host == "" {
-		return errors.New("deploy: invalid server URL")
+		return 0, errors.New("deploy: invalid server URL")
 	}
 	u = u.JoinPath(path...)
 	var rd io.Reader
@@ -209,7 +210,7 @@ func (c Client) do(ctx context.Context, method, baseURL, token string, body []by
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), rd)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
@@ -218,23 +219,23 @@ func (c Client) do(ctx context.Context, method, baseURL, token string, body []by
 	}
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return err
+		return resp.StatusCode, err
 	}
 	if len(data) > maxBody {
-		return fmt.Errorf("deploy: %s: answer over %d bytes", u.Path, maxBody)
+		return resp.StatusCode, fmt.Errorf("deploy: %s: answer over %d bytes", u.Path, maxBody)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return statusErr(resp.StatusCode, data, token)
+		return resp.StatusCode, statusErr(resp.StatusCode, data, token)
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("deploy: %s: unreadable answer", u.Path)
+		return resp.StatusCode, fmt.Errorf("deploy: %s: unreadable answer", u.Path)
 	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 // statusErr maps a non-2xx answer. Text from the agent is redacted: an agent echoing the request must not put the

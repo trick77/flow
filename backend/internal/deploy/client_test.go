@@ -64,8 +64,8 @@ func TestClient_inventoryAndRuns(t *testing.T) {
 		inv.Targets[0].LastDeploy.EndedAt == nil || inv.Targets[0].StartedAt.IsZero() || !inv.Targets[0].Deployable {
 		t.Errorf("inventory %+v", inv)
 	}
-	r, err := c.Start(ctx, srv.URL, testToken, "flow", "flow", "0.2", "q-1")
-	if err != nil || r.ID != "r1" || r.State != StateQueued || r.Ended() || r.Before.ImageID != "sha256:1" {
+	r, replayed, err := c.Start(ctx, srv.URL, testToken, "flow", "flow", "0.2", "q-1")
+	if err != nil || replayed || r.ID != "r1" || r.State != StateQueued || r.Ended() || r.Before.ImageID != "sha256:1" {
 		t.Errorf("start %+v %v", r, err)
 	}
 	var body map[string]string
@@ -142,8 +142,8 @@ func TestClient_errors(t *testing.T) {
 	}
 }
 
-// A start with a request id is idempotent at the agent: a repeat answers 200 with the run the first started, which
-// is taken like a new run's 202; the id used for another target is its own 409.
+// A start with a request id is idempotent at the agent: a repeat answers 200 with the run the first started (replayed),
+// a new run 202; the id used for another target is its own 409.
 func TestClient_startRequestID(t *testing.T) {
 	var mu sync.Mutex
 	runs := map[string]string{} // request id → target
@@ -170,21 +170,22 @@ func TestClient_startRequestID(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	for _, want := range []string{StateQueued, StatePulling} {
-		r, err := c.Start(ctx, srv.URL, testToken, "app", "web", "1", "q-1")
-		if err != nil || r.ID != "r-q-1" || r.State != want {
-			t.Errorf("start: %+v %v, want state %s", r, err, want)
+	for i, want := range []string{StateQueued, StatePulling} {
+		r, replayed, err := c.Start(ctx, srv.URL, testToken, "app", "web", "1", "q-1")
+		if err != nil || r.ID != "r-q-1" || r.State != want || replayed != (i == 1) {
+			t.Errorf("start: %+v replayed %v %v, want state %s replayed %v", r, replayed, err, want, i == 1)
 		}
 	}
-	if _, err := c.Start(ctx, srv.URL, testToken, "app", "worker", "1", "q-1"); !errors.Is(err, ErrRequestIDTaken) {
-		t.Errorf("reused id: %v", err)
+	if _, replayed, err := c.Start(ctx, srv.URL, testToken, "app", "worker", "1", "q-1"); !errors.Is(err,
+		ErrRequestIDTaken) || replayed {
+		t.Errorf("reused id: %v, replayed %v", err, replayed)
 	}
 	for _, id := range []string{"a b", strings.Repeat("x", 129), "é", "a\x01"} {
-		if _, err := c.Start(ctx, srv.URL, testToken, "app", "web", "1", id); err == nil {
+		if _, _, err := c.Start(ctx, srv.URL, testToken, "app", "web", "1", id); err == nil {
 			t.Errorf("request id %q taken", id)
 		}
 	}
-	if _, err := c.Start(ctx, srv.URL, testToken, "app", "web", "1", strings.Repeat("x", 128)); err != nil {
+	if _, _, err := c.Start(ctx, srv.URL, testToken, "app", "web", "1", strings.Repeat("x", 128)); err != nil {
 		t.Errorf("128 bytes: %v", err)
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,9 +34,11 @@ type fakeDeployer struct {
 	// onDeploy runs inside Deploy (a test's cancel).
 	onDeploy func()
 	statuses []deploy.Run
-	// statusErr answers every Status from the statusErrAfter-th call on (counted from 1); 0: never.
+	// statusErr answers every Status from the statusErrAfter-th call on (counted from 1) up to the statusErrUntil-th
+	// (0: no end); statusErrAfter 0: never.
 	statusErr      error
 	statusErrAfter int
+	statusErrUntil int
 	// statusBlocks has Status wait for its ctx to end.
 	statusBlocks bool
 	calls        []string
@@ -86,7 +90,7 @@ func (f *fakeDeployer) Status(ctx context.Context, server, id string) (deploy.Se
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.statusErr != nil && n >= f.statusErrAfter {
+	if f.statusErr != nil && n >= f.statusErrAfter && (f.statusErrUntil == 0 || n <= f.statusErrUntil) {
 		return edge, deploy.Run{}, f.statusErr
 	}
 	if len(f.statuses) == 0 {
@@ -151,6 +155,12 @@ func TestDeploy_runText(t *testing.T) {
 				strings.TrimSuffix(strings.SplitN(failedLog, "\n", 6)[5], "\n")},
 		{"failed, short log", deploy.Run{ID: "d4", Project: "app", Service: "web", State: deploy.StateFailed,
 			Log: "pull failed\n"}, "deploy d4 failed edge app/web\npull failed"},
+		// The fields the course reads stay one word each.
+		{"spaced id and versions", deploy.Run{ID: "d 5", Project: "app", Service: "web", State: deploy.StateDone,
+			Before: deploy.Snapshot{Version: "1.2 beta"}, After: deploy.Snapshot{Version: " 2\t0 "}},
+			"deploy d_5 done edge app/web 1.2_beta -> 2_0"},
+		{"empty id", deploy.Run{Project: "app", Service: "web", State: deploy.StateDone},
+			"deploy ? done edge app/web"},
 	} {
 		if got := runText(edge, c.run, deployWeb); got != c.want {
 			t.Errorf("%s:\n%s\nwant\n%s", c.name, got, c.want)
@@ -195,6 +205,7 @@ func TestDeploy_errors(t *testing.T) {
 	}{
 		{deploy.ErrNotYours, apitypes.ErrorCodeForbidden, "that target's image does not belong to this project"},
 		{deploy.ErrNotFound, apitypes.ErrorCodeNotFound, "no such target or run"},
+		{deploy.ErrNotAgent, apitypes.ErrorCodeUpstream, "no deploy agent answers at that server's URL"},
 		{deploy.ErrBusy, apitypes.ErrorCodeConflict, "a deploy of that compose project is running"},
 		{&deploy.NotDeployableError{Reason: "no version label"}, apitypes.ErrorCodeConflict,
 			"not deployable: no version label"},
@@ -241,7 +252,6 @@ func TestDeploy_targets(t *testing.T) {
 	}{
 		{&fakeDeployer{registered: true}, deployNoTarget},
 		{&fakeDeployer{}, deployNoServer},
-		{&fakeDeployer{targetsErr: deploy.ErrNoServer}, deployNoServer},
 	} {
 		if got, err := deploySvc(c.f).deploy(t.Context(), "p1", flowdproto.Deploy{}); err != nil || got != c.want {
 			t.Errorf("%+v: %q, %v", c.f, got, err)
@@ -316,6 +326,48 @@ func TestDeploy_pollErrorKeepsTheID(t *testing.T) {
 		want := "deploy d1 running edge app/web\nstatus unreadable: token refused\n" + deployStillRuns
 		if err != nil || got != want {
 			t.Errorf("answer %q, %v; want %q", got, err, want)
+		}
+	})
+}
+
+// A status call failing for a passing reason (unreachable, timed out, a 5xx) is tried again at the next poll until
+// the run ended or the wait is over; one that cannot pass by trying again (no such run) ends the wait at once.
+func TestDeploy_pollRetriesTransientErrors(t *testing.T) {
+	done := deploy.Run{ID: "d1", Project: "app", Service: "web", State: deploy.StateDone}
+	for _, err := range []error{&deploy.StatusError{Code: 503}, &url.Error{Op: "Get", Err: io.EOF},
+		context.DeadlineExceeded} {
+		synctest.Test(t, func(t *testing.T) {
+			f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1",
+				deploy.StatePulling), done}, statusErr: err, statusErrAfter: 1, statusErrUntil: 2}
+			got, gotErr := deploySvc(f).deploy(t.Context(), "p1", deployWeb)
+			if gotErr != nil || got != "deploy d1 done edge app/web" {
+				t.Errorf("%v: answer %q, %v", err, got, gotErr)
+			}
+			if n := f.statusCalls(); n != 3 {
+				t.Errorf("%v: %d status calls, want 3", err, n)
+			}
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1",
+			deploy.StatePulling)}, statusErr: &deploy.StatusError{Code: 502}, statusErrAfter: 2}
+		start := time.Now()
+		got, err := deploySvc(f).deploy(t.Context(), "p1", deployWeb)
+		want := "deploy d1 running edge app/web\nstatus unreadable: answered 502\n" + deployStillRuns
+		if err != nil || got != want {
+			t.Errorf("failing to the end: %q, %v; want %q", got, err, want)
+		}
+		if d := time.Since(start); d != deployWait {
+			t.Errorf("failing to the end took %v, want %v", d, deployWait)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1",
+			deploy.StatePulling)}, statusErr: deploy.ErrNotFound, statusErrAfter: 1}
+		got, err := deploySvc(f).deploy(t.Context(), "p1", deployWeb)
+		want := "deploy d1 running edge app/web\nstatus unreadable: no such run\n" + deployStillRuns
+		if err != nil || got != want || f.statusCalls() != 1 {
+			t.Errorf("no such run: %q, %v after %d calls", got, err, f.statusCalls())
 		}
 	})
 }

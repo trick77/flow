@@ -164,6 +164,7 @@ type Fold struct {
 	deploys    map[string]deployCall // deploy calls running, by tool id
 	deployRuns map[string]time.Time  // runs a start call of this session answered first, by run id: the call's begin
 	deploySeen bool                  // the session called deploy: the step is shown from then on
+	unreleased bool                  // a merge put the done release back to pending: no deploy stamps until a new one
 	heads      map[string]string     // HEAD by repo from commits.added
 	repos      []string              // repos in the order their worktrees were added (head)
 	overrides  map[string]bool       // heads the owner let through
@@ -1241,6 +1242,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		// A new merge, now or by auto-merge later, is not in the release made before it, nor in its deploy.
 		if found && (m.PRMerge || m.DefaultPush) {
+			if r := f.steps[event.CourseStepIdRelease]; r.state == event.CourseStateDone && r.at.Before(at) {
+				f.unreleased = true
+			}
 			f.resetBefore(at, event.CourseStepIdRelease, event.CourseStepIdDeploy)
 			f.forgetDeploys()
 		}
@@ -1248,6 +1252,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			// A new release is not deployed yet.
 			f.resetBefore(at, event.CourseStepIdDeploy)
 			f.forgetDeploys()
+			f.unreleased = false
 			f.finishFrom(event.CourseStepIdRelease, f.startOf(p.ToolID, at), at)
 		}
 	}

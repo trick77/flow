@@ -345,8 +345,10 @@ workflow run` of a release workflow, `gh release create` (not a draft), a push o
 a version `1.2.3`; not `--tags`/`--follow-tags`), `make release`, `goreleaser release` (not a snapshot); the command,
 not the run it started), back to pending with the session's next merge (an `--auto` one too), never guarded; deploy
 = the session's `deploy` tool call (a deploy or a status query by id) that ended ok with a run ended `done`, only a run
-a deploy call of this session answered first, begun after the current release (a run of another session, or started
-before that release, counts for nothing; shown once the session called `deploy` at all), read from
+a start of this session (no `id`, a project or service named: the server's own split) answered first, begun after the
+current release and no merge since (a run of another session, or started before that release, counts for nothing; a
+call still out when a release, merge or new plan comes records nothing; after a merge put a done release back to
+pending, none stamps until the next release; shown once the session called `deploy` at all), read from
 the answer's first line `deploy <id> <state> …` (the agent's word, relayed by Flow; not what the orchestrator says; a
 `failed` or `running` run changes nothing), back to pending with the session's next release or merge, never guarded; gate =
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
