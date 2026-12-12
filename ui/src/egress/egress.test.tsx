@@ -136,6 +136,16 @@ describe("useEgressAsks", () => {
     expect(result.current.described).toBe(1);
     expect(calls).toHaveLength(2);
   });
+
+  it("counts a reopen as described, the first open not", async () => {
+    const calls = routeFetch({ "GET /api/egress/asks": json(200, []) });
+    const { result } = renderHook(() => useEgressAsks());
+    act(() => result.current.follower.onOpen());
+    expect(result.current.described).toBe(0);
+    act(() => result.current.follower.onOpen());
+    expect(result.current.described).toBe(1);
+    await waitFor(() => expect(calls).toHaveLength(3));
+  });
 });
 
 describe("AskBanner", () => {
@@ -343,5 +353,32 @@ describe("NetworkPage", () => {
       <NetworkPage projects={projects} rev="0:1" onSettings={() => {}} />,
     );
     await waitFor(() => expect(reads()).toBe(2));
+  });
+
+  it("never lets an older read overwrite a newer one", async () => {
+    const held: ((r: Response) => void)[] = [];
+    const hold = () =>
+      new Promise<Response>((r) => {
+        held.push(r);
+      }) as unknown as Response;
+    routeFetch({
+      "GET /api/egress": json(200, overview()),
+      "GET /api/egress/rules": [hold, hold],
+      "GET /api/egress/log": json(200, log),
+    });
+    const { rerender } = render(
+      <NetworkPage projects={projects} rev="0" onSettings={() => {}} />,
+    );
+    await waitFor(() => expect(held).toHaveLength(1));
+    rerender(<NetworkPage projects={projects} rev="1" onSettings={() => {}} />);
+    await waitFor(() => expect(held).toHaveLength(2));
+    // Both answers in one go, the older one last: through the same steps,
+    // its result lands after the newer one's, before the page renders.
+    act(() => {
+      held[1](json(200, [{ ...rules[0], pattern: "second.example" }]));
+      held[0](json(200, [{ ...rules[0], pattern: "first.example" }]));
+    });
+    await screen.findByText("second.example");
+    expect(screen.queryByText("first.example")).toBeNull();
   });
 });

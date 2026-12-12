@@ -301,7 +301,8 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 	if err := eg.svc.Load(ctx); err != nil {
 		return nil, err
 	}
-	eg.hosts = &egress.Describer{Store: egress.SQL{DB: db}, Publish: publish, Log: log, Batch: helper.HostsPerCall}
+	eg.hosts = &egress.Describer{Store: egress.SQL{DB: db}, Publish: publish, Log: log, Batch: helper.HostsPerCall,
+		MaxLen: helper.HostMaxLen}
 	if err := eg.hosts.Load(ctx); err != nil {
 		return nil, err
 	}
