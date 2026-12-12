@@ -261,6 +261,20 @@ export function SettingsPage({
                 )}
                 onChange={setKeys}
               />
+              <SecretRow
+                kind="opencode_provider"
+                provider="xiaomi"
+                icon="key"
+                texts={{
+                  name: "xiaomiKey",
+                  hint: "xiaomiKeyHint",
+                  placeholder: "xiaomiKeyPlaceholder",
+                }}
+                stored={loaded.keys.find((k) =>
+                  isSecret(k, "opencode_provider", "xiaomi"),
+                )}
+                onChange={setKeys}
+              />
             </div>
           </section>
           <section className="set-sec" aria-labelledby="set-sandbox">
@@ -844,12 +858,17 @@ function isSecret(key: ApiKey, kind: SecretKind, provider?: string): boolean {
 // A row's name, hint and placeholder: two providers of one kind must not
 // share them.
 type RowText = {
-  name: "claudeToken" | "anthropicKey" | "deepseekKey";
-  hint: "claudeTokenHint" | "anthropicKeyHint" | "deepseekKeyHint";
+  name: "claudeToken" | "anthropicKey" | "deepseekKey" | "xiaomiKey";
+  hint:
+    | "claudeTokenHint"
+    | "anthropicKeyHint"
+    | "deepseekKeyHint"
+    | "xiaomiKeyHint";
   placeholder:
     | "claudeTokenPlaceholder"
     | "anthropicKeyPlaceholder"
-    | "deepseekKeyPlaceholder";
+    | "deepseekKeyPlaceholder"
+    | "xiaomiKeyPlaceholder";
 };
 
 // SecretRow is one stored secret: whether it is stored and since when, a

@@ -14,6 +14,7 @@ const names = {
 // The compositions' ids in the agent catalog.
 export const ORCHESTRATED = "orchestrated";
 export const ORCHESTRATED_OPENCODE = "orchestrated-opencode";
+export const ORCHESTRATED_MIMO = "orchestrated-mimo";
 
 // agentName is the full name of a session's agent.
 export function useAgentName(): (provider: Provider) => string {
@@ -31,6 +32,8 @@ export function useCompositionName(): (id: string | undefined) => string {
         return t("agentOrchestratedClaude");
       case ORCHESTRATED_OPENCODE:
         return t("agentOrchestrated");
+      case ORCHESTRATED_MIMO:
+        return t("agentOrchestratedMimo");
       default:
         return t("agentOrchestratedOther", { id });
     }

@@ -96,6 +96,8 @@ export const settings = {
   anthropicKeyHint: "Used only by sessions in API key mode.",
   deepseekKey: "DeepSeek API key",
   deepseekKeyHint: "Used by OpenCode sessions.",
+  xiaomiKey: "Xiaomi MiMo API key",
+  xiaomiKeyHint: "Used by OpenCode sessions. Token Plan (Singapore).",
   stored: "Stored",
   notStored: "Not stored",
   storedSince: "Stored {{date}}",
@@ -109,6 +111,7 @@ export const settings = {
   claudeTokenPlaceholder: "Paste the token",
   anthropicKeyPlaceholder: "Paste the key",
   deepseekKeyPlaceholder: "Paste the key",
+  xiaomiKeyPlaceholder: "Paste the key",
   invalidSecret:
     "Paste the whole value on one line; at most {{max}} characters.",
   confirmRemove:

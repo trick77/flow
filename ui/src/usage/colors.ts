@@ -6,6 +6,7 @@ const SLOTS: readonly (readonly [string, number])[] = [
   ["claude-sonnet-5-5", 3],
   ["claude-haiku-5-5", 4],
   ["deepseek/deepseek-flash", 5],
+  ["xiaomi-token-plan-sgp/mimo-v2.6-pro", 6],
 ];
 
 const OTHER = "var(--color-series-other)";
@@ -60,13 +61,14 @@ export function seriesColors(
 }
 
 // stackOrder is the chart's fixed stack, bottom to top: Sonnet, Haiku, Fable,
-// Opus, DeepSeek, then the other models by model key.
+// Opus, DeepSeek, MiMo, then the other models by model key.
 const STACK = [
   "claude-sonnet-5-5",
   "claude-haiku-5-5",
   "claude-fable-5-2",
   "claude-opus-5-5",
   "deepseek/deepseek-flash",
+  "xiaomi-token-plan-sgp/mimo-v2.6-pro",
 ];
 
 // stackOrder lists every present model key in the chart's fixed order; the

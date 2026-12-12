@@ -11,9 +11,10 @@ export const common = {
   agentClaudeShort: "CC",
   agentOpencode: "OpenCode",
   agentOpencodeShort: "OC",
-  // An orchestrated session by its composition: OpenCode implements, Claude
-  // implements too, one this UI does not know.
-  agentOrchestrated: `Orchestrated${EN}·${EN}Mixed`,
+  // An orchestrated session by its composition: OpenCode implements on
+  // DeepSeek or on MiMo, Claude implements too, one this UI does not know.
+  agentOrchestrated: `Orchestrated${EN}·${EN}Mixed (DeepSeek)`,
+  agentOrchestratedMimo: `Orchestrated${EN}·${EN}Mixed (MiMo)`,
   agentOrchestratedClaude: `Orchestrated${EN}·${EN}Claude only`,
   agentOrchestratedOther: "Orchestrated {{id}}",
   agentOrchestratedShort: "OR",
