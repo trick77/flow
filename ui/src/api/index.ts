@@ -51,6 +51,7 @@ export {
   listEgressAsks,
   listEgressLog,
   listEgressRules,
+  listFlakyTests,
   listGitHubInstallations,
   listGitHubRepos,
   listHarnesses,

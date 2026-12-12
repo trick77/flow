@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type {
   AgentCatalog,
   EgressRule,
+  FlakyTest,
   Project,
   ProjectSetup,
   Sandbox,
@@ -68,10 +69,13 @@ const catalog: AgentCatalog = {
 const json = (status: number, body?: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status });
 
-// serve answers the agent catalog and the network rules (the delete
-// dialog's line), then each other call with the next queued response, or
-// holds it open until the test answers it when hold is given. Neither load
-// is counted among the calls.
+// flakyTests is every card's flaky-test answer; afterEach empties it.
+let flakyTests: FlakyTest[] = [];
+
+// serve answers the agent catalog, the network rules (the delete dialog's
+// line) and the flaky tests, then each other call with the next queued
+// response, or holds it open until the test answers it when hold is given.
+// None of these loads is counted among the calls.
 function serve(
   answers: Response[],
   egressRules: EgressRule[] = [],
@@ -86,6 +90,9 @@ function serve(
       }
       if (method === "GET" && String(input) === "/api/egress/rules") {
         return json(200, egressRules);
+      }
+      if (method === "GET" && String(input).endsWith("/flaky-tests")) {
+        return json(200, flakyTests);
       }
       calls.push({
         method,
@@ -144,10 +151,65 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  flakyTests = [];
   act(() => resetNotices());
 });
 
 describe("ProjectsPage", () => {
+  it("counts a project's flaky tests and lists them on demand", async () => {
+    flakyTests = [
+      {
+        repo: "trick77/toolkit",
+        step: "go test",
+        scope: "github.com/trick77/toolkit/mcpserver",
+        name: "TestServe/slow_client",
+        red: 3,
+        runs: 41,
+        lastRedAt: "2026-12-11T14:05:00Z",
+      },
+      {
+        repo: "trick77/ship",
+        step: "ui test",
+        scope: "src/a.test.ts",
+        red: 2,
+        runs: 9,
+        lastRedAt: "2026-12-10T09:00:00Z",
+      },
+    ];
+    renderPage([project()]);
+    const apps = screen.getByRole("article", { name: "apps" });
+    const toggle = await within(apps).findByRole("button", {
+      name: "Flaky tests of apps",
+    });
+    expect(toggle).toHaveTextContent("2 tests");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    const list = within(apps).getByRole("list", {
+      name: "Flaky tests of apps",
+    });
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("TestServe/slow_client");
+    expect(items[0]).toHaveTextContent("red in 3 of 41 runs");
+    expect(items[0]).toHaveTextContent("last red 11.12.2026");
+    // Two repositories: each test says which.
+    expect(items[0]).toHaveTextContent("trick77/toolkit · mcpserver · go test");
+    expect(items[1]).toHaveTextContent(en.flakyWhole);
+    fireEvent.click(toggle);
+    expect(
+      within(apps).queryByRole("list", { name: "Flaky tests of apps" }),
+    ).toBeNull();
+  });
+
+  it("says when a project has no flaky tests", async () => {
+    renderPage([project()]);
+    const apps = screen.getByRole("article", { name: "apps" });
+    expect(await within(apps).findByText(en.flakyNone)).toBeInTheDocument();
+    expect(
+      within(apps).queryByRole("button", { name: "Flaky tests of apps" }),
+    ).toBeNull();
+  });
+
   it("lists projects with their repositories", () => {
     const { onBack } = renderPage([project()]);
     expect(screen.getByRole("heading", { name: en.title })).toBeInTheDocument();

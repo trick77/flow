@@ -261,8 +261,62 @@
 }
 .pcard dd.pcard-model,
 .pcard dd.pcard-color,
-.pcard dd.pcard-guard {
+.pcard dd.pcard-guard,
+.pcard dd.pcard-flaky {
   overflow: visible;
+}
+/* The flaky tests' count opens their list under the facts. */
+.pcard dd.pcard-flaky .btn {
+  height: 22px;
+  margin-right: -8px;
+  font-size: inherit;
+}
+.flaky {
+  display: grid;
+  gap: 8px;
+  max-height: 320px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--color-code-border);
+  border-radius: 8px;
+  background: var(--color-code-bg);
+  list-style: none;
+  font-size: 0.75rem;
+}
+/* The test's name whole, wrapped anywhere (a Go subtest path has no spaces);
+   where it runs cut short; then how often red and when last. */
+.flaky li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1px 12px;
+  min-width: 0;
+}
+.flaky li > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flaky li > .flaky-name {
+  grid-column: 1 / -1;
+  color: var(--color-ink-bright);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.flaky-where {
+  grid-column: 1 / -1;
+}
+.flaky-red {
+  color: var(--color-danger);
+}
+.flaky-where,
+.flaky-last {
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+}
+.flaky-last {
+  text-align: right;
 }
 /* The merge guard: a box right-aligned like the other values; what it does
    is in its title. */

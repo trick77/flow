@@ -25,6 +25,7 @@ import {
   type EgressRuleCreate,
   type EventPage,
   type ErrorCode,
+  type FlakyTest,
   type GitHubConnection,
   type GitHubInstallations,
   type GitHubRepoList,
@@ -736,6 +737,15 @@ export function updateIdea(ideaId: string, update: IdeaUpdate): Promise<Idea> {
 
 export function deleteIdea(ideaId: string): Promise<void> {
   return request<void>("DELETE", `/api/ideas/${seg(ideaId)}`);
+}
+
+// listFlakyTests is the tests the project's gate runs saw red in one run and
+// green in another, most often red first.
+export function listFlakyTests(projectId: string): Promise<FlakyTest[]> {
+  return request<FlakyTest[]>(
+    "GET",
+    `/api/projects/${seg(projectId)}/flaky-tests`,
+  );
 }
 
 // getEgress is the sandbox's way out: the switch, the mode, the lock's state,

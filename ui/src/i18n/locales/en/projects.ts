@@ -96,6 +96,20 @@ export const projects = {
   mergeGuardLabel: "Merge guard of {{name}}",
   mergeGuardHint:
     "Orchestrated sessions merge only after a code review and a gate on HEAD. You can let a single commit through.",
+  // Tests ship's gate saw red in one run and green in another (listFlakyTests).
+  flaky: "Flaky tests",
+  flakyLoading: "…",
+  flakyFailed: "Not readable",
+  flakyNone: "None seen",
+  flakyCount_one: "{{n}} test",
+  flakyCount_other: "{{n}} tests",
+  flakyToggle: "Flaky tests of {{name}}",
+  flakyIn: "Flaky tests of {{name}}",
+  // A package or test file that failed without a test named (a panic, a
+  // timeout outside a test, a file that did not load).
+  flakyWhole: "(whole package)",
+  flakyRed: "red in {{red}} of {{runs}} runs",
+  flakyLast: "last red {{date}}",
   colorAuto: "Automatic",
   colorClay: "Clay",
   colorAmber: "Amber",
