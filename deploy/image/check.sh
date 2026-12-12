@@ -71,6 +71,8 @@ versions() {
 	for b in chromium chromium_headless_shell webkit; do
 		is "browser" "$b" "no $b build in $browsers" sh -c "ls -d '$browsers/$b'-* >/dev/null 2>&1"
 	done
+	# Found the way an agent looks for a browser: on PATH.
+	runs chromium chromium --version
 }
 # is NAME GOOD BAD TEST...: ok with GOOD when the test holds, else a failure with BAD.
 is() {
@@ -316,11 +318,14 @@ const fs = require("fs");
   await w.close();
 })().catch((e) => { console.error(e.message || e); process.exit(1); });
 EOF
-if out="$(cd "$WORK" && NODE_PATH="$(npm root -g)" node browsers.cjs "$WORK/shot.png" 2>&1)"; then
+# No NODE_PATH: /node_modules must make the global Playwright resolvable from anywhere, as it does for agents.
+if out="$(cd "$WORK" && node browsers.cjs "$WORK/shot.png" 2>&1)"; then
 	printf '%s\n' "$out" | while IFS= read -r l; do ok browsers "$l"; done
 else
 	bad browsers "$(printf '%s\n' "$out" | tail -n 5 | tr '\n' ' ')"
 fi
+# ESM too: import ignores NODE_PATH, only the node_modules walk reaches it.
+runs esm-import sh -c "cd '$WORK' && node --input-type=module -e 'import { chromium } from \"playwright\"; console.log(\"import playwright:\", typeof chromium.launch)'"
 # The renderer runs in Chromium's namespace sandbox, which needs unprivileged user namespaces.
 runs userns unshare --user --map-root-user true
 
