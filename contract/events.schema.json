@@ -965,8 +965,8 @@
     },
     "CourseState": {
       "type": "string",
-      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate).",
-      "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off"]
+      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing.",
+      "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none"]
     },
     "CourseStep": {
       "type": "object",
@@ -1102,6 +1102,18 @@
         "version": { "type": "string", "description": "The tag the command named (gh release create <tag>, a pushed tag); absent when it named none." }
       }
     },
+    "CourseEarlier": {
+      "type": "object",
+      "description": "A finished cycle before the current one: one whose merge was done when the next cycle began (a new plan, or a unit started after the merge).",
+      "required": ["seq"],
+      "properties": {
+        "seq": { "type": "integer", "description": "The log seq at which the cycle after it began: everything before it belongs to this or an older cycle." },
+        "pr": { "type": "integer", "description": "The merged pull request; absent when no number was seen." },
+        "version": { "type": "string", "description": "The released tag; absent when none was seen." },
+        "mergedAt": { "type": "string", "format": "date-time", "description": "When the merge command ended ok; absent when unknown." },
+        "releasedAt": { "type": "string", "format": "date-time", "description": "When the release command ran; absent when the cycle was not released." }
+      }
+    },
     "CourseUpdated": {
       "type": "object",
       "description": "An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built from the log and git only, never from what the agent says.",
@@ -1117,6 +1129,7 @@
         "gateLine": { "type": "string", "description": "The last non-empty line the push that passed the gate printed, ANSI escapes stripped, cut to 200 bytes; absent when that push ran in the background, printed nothing, ran other commands after it, or the gate is not done on the current HEAD." },
         "pull": { "$ref": "#/$defs/CoursePull", "description": "The cycle's pull request; absent while there is none." },
         "release": { "$ref": "#/$defs/CourseRelease", "description": "The cycle's release; absent while none ended ok." },
+        "earlier": { "type": "array", "items": { "$ref": "#/$defs/CourseEarlier" }, "description": "The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent while there is none." },
         "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
         "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." }
       }

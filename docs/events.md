@@ -313,7 +313,7 @@ round (mock and mock review shown once a mock round ran). Other roles log none.
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the last plan check's), `passes` (the code review passes and their findings), `gateLine` (the passing push's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the last plan check's), `passes` (the code review passes and their findings), `gateLine` (the passing push's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `earlier` (the finished cycles before it), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`; a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 
@@ -356,7 +356,20 @@ an executable `pre-push` hook (`off` without one: only the review counts); shown
 runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no hook) and until git is read after it,
 its time the end of the push that passed it (none for a HEAD pushed outside the orchestrator's own calls, nor after a host restart); a turn's
 end ends a push whose call never finished; git is read again after every shell command that runs git or names a push. A new plan proposed after an approval opens a new round: later steps go back to pending, a plan
-check or mock round since that approval stays (it was made for the new plan).
+check or mock round since that approval stays (it was made for the new plan). So does a unit that starts (an
+implementer Agent call, a unit session's `create_session`, a `send_message` running an implementer again) while the
+merge is `done` and no unit runs: a round of work without a plan. Plan and plan check are `none` in it (no time, no
+count; `none` blocks nothing, the guard judges such a merge like a planned one from units on: its review and gate),
+mock and mock review pending, the unit counts as the round's first unit (not a fix), everything after it pending, the
+approval stands, no way back is counted. A unit still running when the merge ran keeps its cycle. A plan proposed in
+such a round leaves `none` and runs as usual (the way back from the furthest step, as above).
+
+Earlier cycles (`earlier`): whenever a new cycle opens, either way, and the closing one's merge is `done`, that cycle is
+kept as one entry: `seq` the event that opened the next cycle (the plan's `plan.proposed`, the unit's `tool.started`),
+`pr` the merge step's pull request (else the cycle's `pull`), `version` the cycle's release tag, `mergedAt` the pull
+request's merge time (else the merge step's), `releasedAt` the release command's start when the release step is
+`done`; each absent when not seen. A cycle closed without a done merge leaves none. Oldest first, at most 8, the oldest
+dropped; never cleared.
 
 Ways back (`backs`), each counted where the fold already sees the case, never from a declared reason: plan check →
 plan = a further check before the approval, after a reviewer call that ended ok or a review session of an earlier

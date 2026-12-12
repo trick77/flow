@@ -1007,10 +1007,12 @@ export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["mock", "mock_rev
 /**
  * A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it
  * and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge
- * through without it. off: the step does not apply (no pre-push hook, so no gate).
+ * through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does
+ * not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks
+ * nothing.
  */
-export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off";
-export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off"];
+export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none";
+export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none"];
 
 export interface CourseStep {
   id: CourseStepId;
@@ -1219,6 +1221,26 @@ export interface CourseRelease {
 }
 
 /**
+ * A finished cycle before the current one: one whose merge was done when the next cycle began (a new
+ * plan, or a unit started after the merge).
+ */
+export interface CourseEarlier {
+  /**
+   * The log seq at which the cycle after it began: everything before it belongs to this or an older
+   * cycle.
+   */
+  seq: number;
+  /** The merged pull request; absent when no number was seen. */
+  pr?: number;
+  /** The released tag; absent when none was seen. */
+  version?: string;
+  /** When the merge command ended ok; absent when unknown. */
+  mergedAt?: string;
+  /** When the release command ran; absent when the cycle was not released. */
+  releasedAt?: string;
+}
+
+/**
  * An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built
  * from the log and git only, never from what the agent says.
  */
@@ -1261,6 +1283,11 @@ export interface CourseUpdated {
   pull?: CoursePull;
   /** The cycle's release; absent while none ended ok. */
   release?: CourseRelease;
+  /**
+   * The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent
+   * while there is none.
+   */
+  earlier?: CourseEarlier[];
   /** HEAD of the session's first worktree when the course was last read. */
   head?: string;
   /** The merge guard is on for the session's project. */
