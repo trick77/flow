@@ -1183,6 +1183,7 @@ function MainView({
                   kind={kind}
                   sessionId={sessionId}
                   course={course}
+                  repo={st.step.repo}
                   plan={kind === "plan" ? openPlanOf(st) : undefined}
                   modes={modes}
                   modeCap={modeCap}

@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { Course } from "../../api/types.gen";
+import type { Course, CourseStep } from "../../api/types.gen";
 import type { PlanItem, TimelineItem } from "../../timeline/fold";
 import type { Station } from "../assign";
-import { stepOf, took, unitsOf } from "../model";
+import { firstRepo, pullOf, releaseOf, stepOf, took, unitsOf } from "../model";
 import { CheckResult } from "./CheckResult";
 import { FixesResult } from "./FixesResult";
 import { GateResult } from "./GateResult";
@@ -36,6 +36,11 @@ function planShown(st: Station): PlanItem | undefined {
 function GuardOff() {
   const { t } = useTranslation("course");
   return <p className="rs-note rs-guard">{t("guardOffTitle")}</p>;
+}
+
+// first: the step is the first repository's, or the only one's.
+function first(c: Course, step: CourseStep): boolean {
+  return step.repo === undefined || step.repo === firstRepo(c);
 }
 
 // inResult: the item shows in the station's result, so its conversation
@@ -88,26 +93,38 @@ export function resultOf(st: Station, ctx: ResultCtx): ReactNode {
       const runs = unitsOf(c, "fixes");
       return runs.length ? <FixesResult runs={runs} /> : null;
     }
+    // With several repositories each gate, merge and release reads its own
+    // repository's results; the gate's line and the guard note are the
+    // course's, under the first repository's.
     case "gate":
       return step.state === "done" && step.commit ? (
-        <GateResult step={step} line={c.gateLine} ms={took(st.spans)} />
+        <GateResult
+          step={step}
+          line={first(c, step) ? c.gateLine : undefined}
+          ms={took(st.spans)}
+        />
       ) : null;
-    case "merge":
-      return c.pull || !c.guard ? (
+    case "merge": {
+      const pull = pullOf(c, step.repo);
+      const guardOff = !c.guard && first(c, step);
+      return pull || guardOff ? (
         <>
-          {c.pull && (
+          {pull && (
             <MergeResult
-              pull={c.pull}
-              gated={stepOf(c, "gate")?.state === "done"}
+              pull={pull}
+              gated={stepOf(c, "gate", step.repo)?.state === "done"}
             />
           )}
-          {!c.guard && <GuardOff />}
+          {guardOff && <GuardOff />}
         </>
       ) : null;
-    case "release":
-      return c.release && step.state === "done" ? (
-        <ReleaseResult release={c.release} />
+    }
+    case "release": {
+      const release = releaseOf(c, step.repo);
+      return release && step.state === "done" ? (
+        <ReleaseResult release={release} />
       ) : null;
+    }
   }
   return null;
 }

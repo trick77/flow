@@ -1,20 +1,17 @@
 import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import type {
-  Course,
-  CourseSpan,
-  CourseStep,
-  CourseStepId,
-} from "../api/types.gen";
+import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
 import type { PlanItem, TimelineItem, UserItem } from "../timeline/fold";
 import { useFormatDuration, useNow } from "../timeline/time";
 import { assign, cycleOf, type Pieces, type Station } from "./assign";
 import { Dot, Mark as Sign } from "./Dot";
 import {
   offState,
+  repoName,
   shownCurrent,
   shownSteps,
+  stepKey,
   summary,
   timeOf,
   took,
@@ -43,7 +40,7 @@ function Elapsed({ spans, since }: { spans: CourseSpan[]; since?: string }) {
 function holderOf(
   stations: Station[],
   items: readonly TimelineItem[],
-): CourseStepId | undefined {
+): string | undefined {
   const last = items[items.length - 1];
   if (last === undefined) return undefined;
   // A later piece's key is the group's and its span's seq after "@".
@@ -53,14 +50,33 @@ function holderOf(
       : key.startsWith(`${last.key}@`)
         ? Number(key.slice(last.key.length + 1))
         : undefined;
-  let best: { id: CourseStepId; rank: number } | undefined;
+  let best: { key: string; rank: number } | undefined;
   for (const st of stations)
     for (const it of st.items) {
       const r = rank(it.key);
       if (r !== undefined && (best === undefined || r >= best.rank))
-        best = { id: st.step.id, rank: r };
+        best = { key: stepKey(st.step), rank: r };
     }
-  return best?.id;
+  return best?.key;
+}
+
+// byRepo lays rows out under their repository: with more than one in the
+// cycle a head line before the first station of each repository's gate,
+// merge and release. Nothing changes with one.
+function byRepo(
+  stations: Station[],
+  row: (st: Station) => ReactNode,
+  head: (repo: string) => ReactNode,
+): ReactNode[] {
+  const out: ReactNode[] = [];
+  let prev: string | undefined;
+  for (const st of stations) {
+    const repo = st.step.repo;
+    if (repo !== undefined && repo !== prev) out.push(head(repo));
+    prev = repo;
+    out.push(row(st));
+  }
+  return out;
 }
 
 // Mark is a station's sign at the row's start: a filled check when done,
@@ -72,7 +88,9 @@ function Mark({ state, wait }: { state: CourseStep["state"]; wait: boolean }) {
   switch (state) {
     case "done":
       return <Sign kind="done" />;
+    // ci: the repository's CI cuts the release; it runs, not on the owner.
     case "running":
+    case "ci":
       return <Sign kind="run" />;
     case "off":
     case "none":
@@ -167,32 +185,37 @@ export function Stations({
         s.step.state === "pending" ||
         offState(s.step.state),
     )
-      ? stations[0]?.step.id
+      ? stations[0] && stepKey(stations[0].step)
       : undefined;
-  const here = useMemo(() => shownCurrent(course)?.id, [course]);
+  // Stations by key (stepKey): with several repositories a step id is no
+  // longer one station.
+  const here = useMemo(() => {
+    const s = shownCurrent(course);
+    return s && stepKey(s);
+  }, [course]);
   const [choice, setChoice] = useState<{
-    at?: CourseStepId;
-    open: Partial<Record<CourseStepId, boolean>>;
+    at?: string;
+    open: Partial<Record<string, boolean>>;
   }>({ at: here, open: {} });
   // The course moved on: the defaults apply again.
   if (choice.at !== here) setChoice({ at: here, open: {} });
   const chosen = choice.at === here ? choice.open : {};
   const [decisions] = useState(() => new Map<string, UserItem>());
   const [earlierOpen, setEarlierOpen] = useState(false);
-  const [olderOpen, setOlderOpen] = useState<
-    Partial<Record<CourseStepId, boolean>>
-  >({});
+  const [olderOpen, setOlderOpen] = useState<Partial<Record<string, boolean>>>(
+    {},
+  );
 
   // What each station's slots give, asked once per render.
   const slots = new Map(
     stations.map((st) => [
-      st.step.id,
+      stepKey(st.step),
       { result: result?.(st), wait: wait?.(st) },
     ]),
   );
   // A station opens when it has something to show.
   const openable = (st: Station) => {
-    const s = slots.get(st.step.id);
+    const s = slots.get(stepKey(st.step));
     return st.items.length > 0 || shows(s?.result) || shows(s?.wait);
   };
 
@@ -201,8 +224,11 @@ export function Stations({
   // the newest item, else the last with items before it. And those holding
   // a waiting card.
   const holder = holderOf(stations, items);
-  const upTo = stations.findIndex((s) => s.step.id === here);
-  const last = (list: Station[]) => [...list].reverse().find(openable)?.step.id;
+  const upTo = stations.findIndex((s) => stepKey(s.step) === here);
+  const last = (list: Station[]) => {
+    const st = [...list].reverse().find(openable);
+    return st && stepKey(st.step);
+  };
   const anchor =
     here === undefined
       ? last(stations)
@@ -210,11 +236,11 @@ export function Stations({
         ? here
         : (holder ?? last(stations.slice(0, upTo + 1)));
   const held = (st: Station) => st.items.some((it) => waiting.has(it.key));
-  const byDefault = (st: Station) => st.step.id === anchor || held(st);
+  const byDefault = (st: Station) => stepKey(st.step) === anchor || held(st);
   // The station following keeps in view: the one holding the newest item;
   // without one, the last open by default, else the current one's header.
-  const followed =
-    holder ?? [...stations].reverse().find(byDefault)?.step.id ?? here;
+  const opened = [...stations].reverse().find(byDefault);
+  const followed = holder ?? (opened && stepKey(opened.step)) ?? here;
 
   const divider = (st: Station, n: number, at: string) => (
     <p className="st-div">
@@ -311,6 +337,11 @@ export function Stations({
     const step = st.step;
     const sid = step.id;
     const name = t(`step.${sid}`);
+    // Its repository's name for the reader that hears no head line.
+    const heard =
+      step.repo !== undefined
+        ? t("st.inRepo", { name, repo: repoName(step.repo) })
+        : name;
     const fact = o.fresh
       ? t("st.working")
       : summary(t, step, { course: o.course, wait: o.wait });
@@ -377,7 +408,7 @@ export function Stations({
           aria-expanded={o.openable ? o.open : undefined}
           aria-controls={o.open ? body : undefined}
           aria-disabled={o.pinned || undefined}
-          aria-label={t("st.label", { name, fact })}
+          aria-label={t("st.label", { name: heard, fact })}
           onClick={() => {
             if (!o.pinned) o.toggle();
           }}
@@ -419,7 +450,7 @@ export function Stations({
   };
 
   const stationRow = (st: Station) => {
-    const sid = st.step.id;
+    const sid = stepKey(st.step);
     const can = openable(st);
     const pinned = held(st);
     const open = can && (pinned || (chosen[sid] ?? byDefault(st)));
@@ -440,7 +471,10 @@ export function Stations({
       openable: can,
       pinned,
       toggle: () => setChoice({ at: here, open: { ...chosen, [sid]: !open } }),
-      wait: now?.mode === "you" && now.step?.id === sid,
+      wait:
+        now?.mode === "you" &&
+        now.step !== undefined &&
+        stepKey(now.step) === sid,
       current: sid === here,
       // The followed station ends in the working row, then the marker.
       mark: followed === sid && (
@@ -456,7 +490,7 @@ export function Stations({
 
   // The earlier cycle's stations: closed until the owner opens one.
   const olderRow = (st: Station) => {
-    const sid = st.step.id;
+    const sid = stepKey(st.step);
     const can = st.items.length > 0;
     const open = can && olderOpen[sid] === true;
     return row(st, {
@@ -467,6 +501,18 @@ export function Stations({
       toggle: () => setOlderOpen((o) => ({ ...o, [sid]: !open })),
     });
   };
+
+  // The head line over one repository's gate, merge and release.
+  const repoHead = (cycle: string) => (repo: string) => (
+    <li
+      key={`repo-${cycle}-${repo}`}
+      className="st-repo"
+      aria-label={t("st.repo", { repo })}
+      title={repo}
+    >
+      {repoName(repo)}
+    </li>
+  );
 
   const earlierFact: string[] = [];
   if (newest?.pr !== undefined)
@@ -519,14 +565,16 @@ export function Stations({
               </div>
             )}
           </li>
-          {earlierOpen && cycle.stations.map(olderRow)}
+          {earlierOpen && byRepo(cycle.stations, olderRow, repoHead("earlier"))}
         </ul>
       )}
       {stations.length > 0 && (
-        <ul className="st-acc">{stations.map(stationRow)}</ul>
+        <ul className="st-acc">
+          {byRepo(stations, stationRow, repoHead("now"))}
+        </ul>
       )}
       {/* No station followed (none open, the course through): at the end. */}
-      {!stations.some((s) => s.step.id === followed) && working}
+      {!stations.some((s) => stepKey(s.step) === followed) && working}
     </div>
   );
 }
