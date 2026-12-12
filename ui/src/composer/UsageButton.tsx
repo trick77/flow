@@ -19,6 +19,7 @@ import {
 } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
 import { Icon } from "../shell/Icon";
+import type { TurnWork } from "../timeline/fold";
 import { useFormatDuration, useNow } from "../timeline/time";
 import { anyModelLabel, modelLabel } from "./catalog";
 import {
@@ -210,11 +211,15 @@ function UsageView({
       {t("usageStale")}
     </Hint>
   );
+  // The log's open turn, its work known: none while the host is gone.
+  const work = turn.open ? turn.work : undefined;
   if (usage.totals.turns === 0 && usage.started.length === 0) {
     return (
       <>
-        {turn.open ? (
-          <Running turn={turn}>{hints}</Running>
+        {work ? (
+          <Running work={work} startedAt={turn.startedAt}>
+            {hints}
+          </Running>
         ) : (
           <section className="usage-sec">
             <p className="usage-hero-s">{t("usageEmpty")}</p>
@@ -225,7 +230,7 @@ function UsageView({
       </>
     );
   }
-  const running = turn.open && <Running turn={turn} />;
+  const running = work && <Running work={work} startedAt={turn.startedAt} />;
 
   const rows = modelRows(usage);
   const row = rows.find((r) => rowKey(r) === picked);
@@ -284,19 +289,19 @@ export function Hint({
 // Running: the open turn's work so far. Its cost comes only with its end;
 // the tokens are its subagents' alone, a lower bound.
 function Running({
-  turn,
+  work,
+  startedAt,
   children,
 }: {
-  turn: UsageTurn;
+  work: TurnWork;
+  startedAt?: string;
   children?: ReactNode;
 }) {
   const { t } = useTranslation("composer");
   const duration = useFormatDuration();
   const now = useNow();
-  const started =
-    turn.startedAt === undefined ? NaN : Date.parse(turn.startedAt);
-  const tools = turn.work?.tools ?? 0;
-  const tokens = turn.work?.tokens;
+  const started = startedAt === undefined ? NaN : Date.parse(startedAt);
+  const { tools, tokens } = work;
   return (
     <section className="usage-sec">
       <div className="usage-hero-l">{t("usageRunningTitle")}</div>
