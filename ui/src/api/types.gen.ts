@@ -1690,7 +1690,7 @@ export interface UsageLimitPoint {
 export interface SystemStatus {
   /** The server's build. */
   version: string;
-  /** When the server started. */
+  /** When the flow process started. */
   startedAt: string;
   /** The database's size on disk, its write-ahead log included; 0 when unreadable. */
   databaseBytes: number;

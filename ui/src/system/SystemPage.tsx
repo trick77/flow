@@ -440,10 +440,8 @@ function Versions({
   return (
     <div className="sys-kv">
       <div className="sys-kv-row">
-        <span className="k">{t("server")}</span>
-        <span className="v">
-          {t("serverVersion", { version: status.version })}
-        </span>
+        <span className="k">{t("flow")}</span>
+        <span className="v">{status.version}</span>
       </div>
       {sandbox?.flowdVersion && (
         <div className="sys-kv-row">

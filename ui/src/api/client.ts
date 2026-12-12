@@ -582,7 +582,7 @@ export function getUsageLimits(): Promise<UsageLimits> {
   return request<UsageLimits>("GET", "/api/usage/limits");
 }
 
-// getSystem reads the server's build and uptime, the database's size and,
+// getSystem reads the flow process's build and uptime, the database's size and,
 // while the sandbox is warm, its load and storage now.
 export function getSystem(): Promise<SystemStatus> {
   return request<SystemStatus>("GET", "/api/system");

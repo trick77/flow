@@ -2020,7 +2020,7 @@ type UsageLimitPoint struct {
 type SystemStatus struct {
 	// The server's build.
 	Version string `json:"version"`
-	// When the server started.
+	// When the flow process started.
 	StartedAt time.Time `json:"startedAt"`
 	// The database's size on disk, its write-ahead log included; 0 when unreadable.
 	DatabaseBytes int64 `json:"databaseBytes"`
