@@ -49,6 +49,22 @@ describe("now", () => {
     ).toMatchObject({ mode: "you", why: "child" });
   });
 
+  it("waits for the owner's look at a built mock, though sessions work", () => {
+    const looking = course(
+      step("mock", "done"),
+      step("mock_review", "running"),
+      step("plan", "pending"),
+    );
+    expect(
+      now(session("idle", looking), [{ status: "working" }]),
+    ).toMatchObject({
+      mode: "you",
+      why: "stopped",
+      step: { id: "mock_review" },
+      since: IDLE,
+    });
+  });
+
   it("works while the turn runs", () => {
     expect(now(session("working", building), [])).toMatchObject({
       mode: "work",

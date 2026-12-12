@@ -10,9 +10,10 @@ in, and cannot tell whether a step such as the code review really ran. Most of t
 what the owner needs in this mode. The owner needs: where is the order, who talks to whom, who holds which task
 and for how long, what waits for me.
 
-Every coarse phase can loop in itself. Planning is draft, refine (with or without a mock), plan ready, plan
-check, clear open questions. The mock is its own step: plan mode cannot write files. Review loops through
-fixes and a second review.
+Every coarse phase can loop in itself. Planning is mock, mock review, plan, plan check, clear open questions. Mock
+and mock review are their own steps, looped in rounds until the owner accepts the mock with the final plan: plan
+mode cannot write files, so a mock is built by a subagent under a short plan of its own, or by the orchestrator
+itself. Review loops through fixes and a second review.
 
 ## Two proposals
 
@@ -56,7 +57,8 @@ agent's own word. A step the agent only claims gets no stamp.
 The stamps without the floor are built (`docs/architecture.md` "Course and merge guard", mock
 `mocks/merge-guard.html`): a strip under the recap line, the sidebar's bars, a refusal card, a per-project switch.
 Stamps come from the orchestrator's own log (the `code-review` Skill call, plan approval, implementer runs) and from
-git at check time for the gate; no agent declaration, no MCP budget. Mock accepted = a later plan approval.
+git at check time for the gate; no agent declaration, no MCP budget. Mock round = a cycle's first implementer runs
+that write only HTML; mock accepted = the next plan proposal or approval.
 
 The strip has since become "Loops" (mock `mocks/course-views.html`, which also keeps the forms that lost: return
 arcs, network, passes, time lanes, ring). A course is a line with ways back, not a pipeline: two neighbouring

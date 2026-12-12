@@ -52,7 +52,7 @@ const PHASES: readonly (readonly [
   "plan" | "build" | "ship",
   readonly CourseStepId[],
 ])[] = [
-  ["plan", ["plan", "mock", "plan_check"]],
+  ["plan", ["mock", "mock_review", "plan", "plan_check"]],
   ["build", ["units", "code_review", "fixes", "gate"]],
   ["ship", ["merge", "release"]],
 ];

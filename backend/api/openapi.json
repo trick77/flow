@@ -1548,7 +1548,7 @@
           "course": { "$ref": "#/components/schemas/Course", "description": "An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent: no course logged." }
         }
       },
-      "CourseStepId": { "type": "string", "enum": ["plan", "mock", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release"] },
+      "CourseStepId": { "type": "string", "enum": ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release"] },
       "CourseState": { "type": "string", "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off"] },
       "CourseStep": {
         "type": "object", "required": ["id", "state", "round"],

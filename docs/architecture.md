@@ -2354,7 +2354,7 @@ nothing (owner decision).
 
 ## Course and merge guard
 
-An orchestrated task has a fixed course: plan (with a mock when UI is involved), plan check, units, code review,
+An orchestrated task has a fixed course: mock and mock review (when UI is involved), plan, plan check, units, code review,
 fixes, gate, merge, release. Flow stamps each step from what it saw (`docs/events.md` "Course"), never from what the agent
 says, and refuses the merge while a stamp is missing.
 
