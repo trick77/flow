@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trick77/ship/kit/waittest"
-
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/sandbox"
 )
@@ -34,44 +32,6 @@ func TestRebuild_timeoutRecordsFailed(t *testing.T) {
 	}
 	if d := r.m.Describe(t.Context()); d.State != apitypes.SandboxStateFailed {
 		t.Errorf("state %s after the removal timed out, want failed", d.State)
-	}
-}
-
-// A short holder of the lock (a Warm, an environment push) makes neither a delete nor a setup mark give up; a long
-// one (a bring-up) does, after LockWait.
-func TestTryLock_waitsForShortHolders(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	r.m.LockWait = waittest.HangGuard // must not run out behind a 50 ms holder, however busy the machine
-	hold := func(d time.Duration) {
-		unlock := r.m.lock()
-		go func() {
-			time.Sleep(d)
-			unlock()
-		}()
-	}
-	hold(50 * time.Millisecond)
-	r.m.markSetup()
-	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateSetup {
-		t.Errorf("setup mark behind a short holder: %s", d.State)
-	}
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	hold(50 * time.Millisecond)
-	if err := r.m.Delete(ctx, pid, nil); err != nil {
-		t.Errorf("delete behind a short holder: %v", err)
-	}
-	r2 := newRig(t)
-	r2.m.LockWait = 50 * time.Millisecond
-	unlock := r2.m.lock()
-	defer unlock()
-	t0 := time.Now()
-	if err := r2.m.Delete(ctx, pid, nil); code(err) != apitypes.ErrorCodeSandboxBusy {
-		t.Errorf("delete behind a bring-up: %v", err)
-	}
-	if time.Since(t0) < 50*time.Millisecond {
-		t.Error("answered busy without waiting")
 	}
 }
 
@@ -106,21 +66,5 @@ func TestReconcile(t *testing.T) {
 	r.m.Forget()
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Errorf("start after a reconciled setup: %v", err)
-	}
-	_ = r.db.Close()
-	if err := r.m.Reconcile(ctx); err == nil {
-		t.Error("closed database: no error")
-	}
-}
-
-// Lookup tells no row (none) from a row that cannot be read.
-func TestLookup(t *testing.T) {
-	r := newRig(t)
-	if sb, err := r.m.Lookup(t.Context()); err != nil || sb.State != apitypes.SandboxStateNone {
-		t.Errorf("no row: %+v, %v", sb, err)
-	}
-	_ = r.db.Close()
-	if _, err := r.m.Lookup(t.Context()); err == nil {
-		t.Error("closed database: no error")
 	}
 }

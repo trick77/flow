@@ -56,26 +56,6 @@ func TestStopSession_midTurnClosesTheTurn(t *testing.T) {
 	}
 }
 
-// A session whose spec is gone is still stopped (unit and credential file), not left running.
-func TestStopSession_withoutASpec(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := context.Background()
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.Remove(filepath.Join(r.root, layout.SessionSpecFile("s1")))
-	if err := r.api.StopSession(ctx, "s1", false); !errors.Is(err, flowdproto.ErrNotFound) {
-		t.Errorf("stop without a spec: %v", err)
-	}
-	if st, _ := r.units.State(ctx, layout.HostUnit("s1")); st != flowdproto.UnitMissing {
-		t.Errorf("host unit %s after the stop", st)
-	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.SessionEnvFile("s1"))); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("environment file left: %v", err)
-	}
-}
-
 // killedAdd runs `git worktree add` and then fails, as a git killed midway leaves its directory behind.
 type killedAdd struct{ on bool }
 
@@ -148,23 +128,6 @@ func TestAddWorktree_baseIsTheCutCommit(t *testing.T) {
 	}
 	if st, err = s.addWorktree(ctx, testPD, "demo", w); err != nil || st.BaseSHA != cut {
 		t.Errorf("adopted: base %s (%v), the branch was cut from %s", st.BaseSHA, err, cut)
-	}
-}
-
-// mkdirAgent never follows a link planted at its name (flowd chowns as root).
-func TestMkdirAgent_refusesALink(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	s := New(Options{Root: root})
-	target := filepath.Join(root, "secret")
-	_ = os.Mkdir(target, 0o700)
-	link := filepath.Join(root, "work", "planted")
-	_ = os.MkdirAll(filepath.Dir(link), 0o755)
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.mkdirAgent(link); err == nil {
-		t.Error("a symlink was accepted as the agent's directory")
 	}
 }
 

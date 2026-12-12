@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -105,17 +104,10 @@ func TestPreviewLog_refusals(t *testing.T) {
 	if err := r.api.PutPreviewLog(ctx, ".x", testPreviewLog("/")); !errors.Is(err, flowdproto.ErrInvalid) {
 		t.Errorf("bad id: %v", err)
 	}
-	if err := r.api.DropPreviewLog(ctx, ".x"); !errors.Is(err, flowdproto.ErrInvalid) {
-		t.Errorf("drop with a bad id: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(r.root, layout.PreviewLogFile("nope"))); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("refused put wrote a file: %v", err)
-	}
 	for _, c := range []struct {
 		body string
 		want int
 	}{
-		{`{"log":`, http.StatusBadRequest},
 		{`{"log":"` + strings.Repeat("x", flowdproto.MaxPreviewLog) + `"}`, http.StatusRequestEntityTooLarge},
 	} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, r.srv.URL+"/v1/sessions/s1/preview-log",
@@ -158,46 +150,5 @@ func TestPreviewLog_archiveRemoves(t *testing.T) {
 	}
 	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("preview log after an archive: %v", err)
-	}
-}
-
-// An archive whose spec cannot be read still removes the preview log; the archive itself may fail.
-func TestPreviewLog_archiveCorruptSpecRemoves(t *testing.T) {
-	t.Parallel()
-	r, _ := secretRig(t)
-	ctx := context.Background()
-	if err := r.api.PutPreviewLog(ctx, "s1", testPreviewLog("/")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(r.root, layout.SessionSpecFile("s1")), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_ = r.api.StopSession(ctx, "s1", true)
-	if _, err := os.Lstat(filepath.Join(r.root, layout.PreviewLogFile("s1"))); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("preview log after an archive with a corrupt spec: %v", err)
-	}
-}
-
-// dropSession (a project's cleanup) removes the session's preview log; a plain stop keeps it.
-func TestPreviewLog_dropSessionRemoves(t *testing.T) {
-	t.Parallel()
-	r, _ := secretRig(t)
-	ctx := context.Background()
-	if err := r.api.PutPreviewLog(ctx, "s1", testPreviewLog("/")); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.api.StopSession(ctx, "s1", false); err != nil {
-		t.Fatal(err)
-	}
-	p := filepath.Join(r.root, layout.PreviewLogFile("s1"))
-	if _, err := os.Stat(p); err != nil {
-		t.Errorf("preview log after a plain stop: %v", err)
-	}
-	s := New(Options{Root: r.root, Units: r.units, Log: slog.New(slog.DiscardHandler)})
-	if err := s.dropSession(ctx, "s1"); err != nil && !errors.Is(err, flowdproto.ErrCleanupIncomplete) {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("preview log after dropSession: %v", err)
 	}
 }

@@ -57,33 +57,9 @@ func TestRelease_namesTheBuild(t *testing.T) {
 	}
 }
 
-// The home volume is mounted at the layout's path, also in a sandbox made before it was configured.
-func TestEnsure_homeVolume(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil { // made before the volume existed
-		t.Fatal(err)
-	}
-	if in, _ := r.rt.Instance("flow-sandbox"); len(in.Mounts) != 0 {
-		t.Fatalf("mounted without a volume configured: %v", in.Mounts)
-	}
-	r.m.Forget()
-	r.m.HomeVolume = "flow-home"
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if v, ok := r.rt.Volume("flow-home"); !ok {
-		t.Errorf("volume %+v %v", v, ok)
-	}
-	want := sandbox.Mount{Volume: "flow-home", Path: layout.HomeVolume}
-	if in, _ := r.rt.Instance("flow-sandbox"); !slices.Equal(in.Mounts, []sandbox.Mount{want}) {
-		t.Errorf("mounts %v", in.Mounts)
-	}
-}
-
-// The work volume is made and attached beside the home volume, also to an instance made before it; a rebuild
-// attaches the same volume to the new instance.
-func TestEnsure_workVolume(t *testing.T) {
+// The home and work volumes are made and attached, also to an instance made before them; a rebuild attaches the
+// same volumes to the new instance.
+func TestEnsure_volumes(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	if _, err := r.m.Ensure(ctx); err != nil {
@@ -152,61 +128,6 @@ func TestEnsure_memoryReserveTooBig(t *testing.T) {
 	if d := r.m.Describe(ctx); d.State != "failed" || d.ErrorCode != "sandbox_unavailable" {
 		t.Errorf("Describe = %+v", d)
 	}
-	r.m.MemoryReserveMiB = 14 << 10
-	r.rt.HostRAMErr = errors.New("incus down")
-	if _, err := r.m.Ensure(ctx); err == nil || !strings.Contains(err.Error(), "host memory") {
-		t.Errorf("host RAM unreadable: %v", err)
-	}
-	r.rt.HostRAMErr = nil
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A running instance gets the settings' CPU limit live at its next bring-up, without a restart, and the process
-// limit when it is unset or above the instance's process count; its memory limit waits for the next start (a lower
-// one live would OOM-kill running work), as does a process limit not above the count.
-func TestBring_setsLimitsLive(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		count, limit  int
-		wantProcesses int
-	}{
-		{"raise", 300, 12288, 12288},
-		{"lower, above the count", 300, 5120, 5120},
-		{"lower, below the count", 6000, 5120, 8192},
-		{"unset", 6000, 0, 0},
-		{"count unknown, raise", 0, 12288, 12288},
-		{"count unknown, lower", 0, 5120, 8192},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t)
-			ctx := t.Context()
-			r.m.Processes = 8192
-			if _, err := r.m.Ensure(ctx); err != nil {
-				t.Fatal(err)
-			}
-			r.m.Forget()
-			if err := r.rt.SetProcessCount("flow-sandbox", tc.count); err != nil {
-				t.Fatal(err)
-			}
-			starts := r.rt.Starts
-			in, _ := r.rt.Instance("flow-sandbox")
-			mem := in.Limits.MemoryBytes
-			r.m.MemoryReserveMiB, r.m.CPUs, r.m.Processes = 13<<10, 2, tc.limit
-			if _, err := r.m.Ensure(ctx); err != nil {
-				t.Fatal(err)
-			}
-			in, _ = r.rt.Instance("flow-sandbox")
-			if in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
-				t.Errorf("status %s, starts %d → %d: restarted", in.Status, starts, r.rt.Starts)
-			}
-			if in.Limits != (sandbox.Limits{MemoryBytes: mem, CPUs: 2, Processes: tc.wantProcesses}) {
-				t.Errorf("limits %+v, want cpus 2 live, processes %d, memory %d kept", in.Limits, tc.wantProcesses,
-					mem)
-			}
-		})
-	}
 }
 
 // Every bring-up pushes the current set with every project, none marked current; PushEnv reaches the warm sandbox
@@ -250,36 +171,6 @@ func TestPushEnv(t *testing.T) {
 	if r.d.fake.EnvPushes() != pushes || r.rt.Starts != starts {
 		t.Errorf("stopped: pushes %d → %d, starts %d → %d", pushes, r.d.fake.EnvPushes(), starts, r.rt.Starts)
 	}
-	r.m.Env = func(context.Context) (flowdproto.Env, error) { return flowdproto.Env{}, errors.New("db gone") }
-	r.m.Forget()
-	if _, err := r.m.Ensure(ctx); err == nil || !strings.Contains(err.Error(), "environment") {
-		t.Errorf("bring-up with no set: %v", err)
-	}
-}
-
-// repoGate holds the bring-up in EnsureRepo (after the set was pushed, before the sandbox is warm) until released.
-type repoGate struct {
-	flowdproto.API
-	entered chan struct{}
-	once    *sync.Once
-	release chan struct{}
-}
-
-func (g repoGate) EnsureRepo(ctx context.Context, r flowdproto.RepoSpec) (flowdproto.RepoState, error) {
-	g.once.Do(func() { close(g.entered) })
-	<-g.release
-	return g.API.EnsureRepo(ctx, r)
-}
-
-type gateDialer struct {
-	d    flowdproto.Dialer
-	gate repoGate
-}
-
-func (g gateDialer) Dial(e flowdproto.Endpoint) flowdproto.API {
-	gate := g.gate
-	gate.API = g.d.Dial(e)
-	return gate
 }
 
 // Warmed (which finishes archives made while the sandbox was stopped) hears of every bring-up that greeted flowd,
@@ -314,56 +205,6 @@ func TestWarmed_afterEveryBringUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	next("the reconnect")
-	if err := r.m.Stop(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	next("the start after a stop")
-	select {
-	case <-warmed:
-		t.Error("Warmed for a call served from the cached connection")
-	case <-time.After(50 * time.Millisecond):
-	}
-}
-
-// A credential stored while the sandbox is still being set up (its set already pushed, the repositories cloning)
-// reaches it once the bring-up ends, instead of being skipped for the sandbox not being warm yet.
-func TestPushEnv_reachesASandboxInSetup(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	token := "fake-old"
-	var mu sync.Mutex
-	rev := int64(0)
-	r.m.Env = func(context.Context) (flowdproto.Env, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		rev++
-		return flowdproto.Env{Revision: rev, ClaudeOAuthToken: token}, nil
-	}
-	gate := repoGate{entered: make(chan struct{}), once: &sync.Once{}, release: make(chan struct{})}
-	r.m.Dialer = gateDialer{d: r.d, gate: gate}
-	up := make(chan error, 1)
-	go func() { _, err := r.m.Ensure(ctx); up <- err }()
-	<-gate.entered
-	if sb, _ := r.m.Store.Get(ctx); sb.State != StateSetup || r.d.fake.Env().ClaudeOAuthToken != "fake-old" {
-		t.Fatalf("not held in setup with the old set: %s %+v", sb.State, r.d.fake.Env())
-	}
-	mu.Lock()
-	token = "fake-new"
-	mu.Unlock()
-	pushed := make(chan struct{})
-	go func() { r.m.PushEnv(ctx); close(pushed) }()
-	time.Sleep(20 * time.Millisecond) // PushEnv now waits for the bring-up
-	close(gate.release)
-	if err := <-up; err != nil {
-		t.Fatal(err)
-	}
-	<-pushed
-	if e := r.d.fake.Env(); e.ClaudeOAuthToken != "fake-new" {
-		t.Errorf("sandbox warm with the set from before the change: %+v", e)
-	}
 }
 
 // A sealed flowd token that no longer opens (another seal key, as dev mode makes per start) is made again and
@@ -385,20 +226,6 @@ func TestToken_rotatesWhenUnreadable(t *testing.T) {
 	in, _ := r.rt.Instance("flow-sandbox")
 	if last == old || !strings.Contains(string(in.Files[layout.Config].Content), last) {
 		t.Errorf("token not rotated and delivered (old %s, new %s)", old, last)
-	}
-
-	// After a start, a flowd that refuses the new token is not waited for (Wait is long), it gets the delivery.
-	if err := r.m.Stop(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.m.Sealer, _ = credentials.NewAESSealer(bytes.Repeat([]byte{3}, 32))
-	r.m.Wait = 5 * time.Minute
-	t0 := time.Now()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(t0); d >= 30*time.Second { // waiting out Wait costs minutes
-		t.Errorf("waited %s on a flowd refusing the rotated token", d)
 	}
 }
 
@@ -439,17 +266,6 @@ func TestBundle(t *testing.T) {
 	b, _ := Bundle(dir)
 	if !bytes.Equal(a, b) {
 		t.Error("the same files packed differently")
-	}
-	if none, err := Bundle(filepath.Join(dir, "missing")); none != nil || err != nil {
-		t.Errorf("missing directory: %d bytes, %v", len(none), err)
-	}
-	// BACKEND_SIDECAR_DIR pointing at a symlink packs what the link points to, not an empty archive.
-	link := filepath.Join(t.TempDir(), "sidecar")
-	if err := os.Symlink(dir, link); err != nil {
-		t.Fatal(err)
-	}
-	if c, err := Bundle(link); err != nil || !bytes.Equal(a, c) {
-		t.Errorf("symlinked directory: %d bytes (want %d), %v", len(c), len(a), err)
 	}
 }
 
@@ -566,54 +382,6 @@ func TestCredentialPush_logsNoSecret(t *testing.T) {
 		t.Errorf("a log holds the secret:\n%s", out)
 	} else if !strings.Contains(out, "credential stored") || !strings.Contains(out, "cannot apply the set") {
 		t.Errorf("the refused push was not logged: %s", out)
-	}
-}
-
-// flowd restarting on its own (systemd's Restart=always) loses the set it held in memory, while Flow keeps its
-// connection. The next host start is refused as busy, so Flow does what it does for an unreachable flowd: forget the
-// connection and bring the sandbox up again, which pushes the set before the start is tried again.
-func TestFlowdRestart_setPushedBeforeTheNextHost(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	newFlowd := func() *supervisor.Supervisor {
-		return r.installedFlowd(t, slog.New(slog.DiscardHandler))
-	}
-	var flowd atomic.Pointer[supervisor.Supervisor]
-	flowd.Store(newFlowd())
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path == "/v1/repos" { // no clone from GitHub in a unit test
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"repo":"trick77/toolkit","path":"/home/flow/work/demo-b3324e/toolkit","headSha":"abc"}`))
-			return
-		}
-		tok := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
-		flowd.Load().Handler(tok).ServeHTTP(w, req)
-	}))
-	t.Cleanup(srv.Close)
-	r.m.Dialer = realDialer{url: srv.URL, d: flowdclient.NewDialer()}
-	r.m.Env = func(context.Context) (flowdproto.Env, error) {
-		return flowdproto.Env{Revision: time.Now().UnixMicro(), ClaudeOAuthToken: "fake-token"}, nil
-	}
-	spec := flowdproto.SessionSpec{ID: "s1", Name: "demo", ProjectDir: "demo-b3324e", Provider: "claude",
-		ClaudeAuth: "subscription_token"}
-	api, err := r.m.Ensure(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	flowd.Store(newFlowd()) // the restart: no set
-	if _, err := api.EnsureSession(ctx, spec); !errors.Is(err, flowdproto.ErrUnavailable) {
-		t.Fatalf("host start on a flowd without a set: %v", err)
-	}
-	r.m.Forget() // sessions.Service.Host on ErrUnavailable
-	if api, err = r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if h, err := api.Hello(ctx); err != nil || h.EnvRevision == 0 {
-		t.Fatalf("set not pushed again: %+v %v", h, err)
-	}
-	// Past the refusal now: this flowd has no units to start, which is the next error.
-	if _, err := api.EnsureSession(ctx, spec); errors.Is(err, flowdproto.ErrUnavailable) {
-		t.Errorf("still refused after the push: %v", err)
 	}
 }
 

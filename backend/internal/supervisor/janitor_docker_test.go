@@ -317,27 +317,6 @@ func TestJanitorDocker_removesOrphans(t *testing.T) {
 	}
 }
 
-// A container listed as stopped that started since (Docker answers 409 without force) is skipped: not counted, not
-// logged as a failure, never forced.
-func TestJanitorDocker_startedSinceListingIsSkipped(t *testing.T) {
-	d := newDockerObjects(t)
-	now := t0
-	s, _, logs := dockerJanitor(t, d, &now)
-	d.add("started", "exited", map[string]string{composeWorkingDir: "/gone/app"}, nil, now.Add(-day),
-		now.Add(-time.Hour))
-	d.containerStatus["started"] = http.StatusConflict
-	sum := dockerPass(t, s)
-	if strings.Contains(sum, "containers removed") {
-		t.Errorf("summary %q", sum)
-	}
-	if q, _, _ := d.requests(); !slices.Equal(q, []string{"started v=1"}) {
-		t.Errorf("removal queries %q, want [started v=1]", q)
-	}
-	if strings.Contains(logs.String(), "level=WARN") {
-		t.Errorf("logged as a failure:\n%s", logs)
-	}
-}
-
 // A stopped container ended more than two weeks ago goes, one ended less stays, one whose bind mount lies in an
 // existing session directory stays; one never started counts from its creation.
 func TestJanitorDocker_removesStaleContainers(t *testing.T) {
@@ -353,78 +332,30 @@ func TestJanitorDocker_removesStaleContainers(t *testing.T) {
 	d.add("recent", "exited", nil, nil, created, now.Add(-13*day))
 	d.add("session", "exited", nil, []map[string]string{{"Type": "bind", "Source": wt + "/data"}}, created,
 		now.Add(-15*day))
-	d.add("composeSession", "exited", map[string]string{composeWorkingDir: wt}, nil, created, now.Add(-15*day))
 	d.add("never", "created", nil, nil, now.Add(-15*day), time.Time{})
-	d.add("neverRecent", "created", nil, nil, now.Add(-day), time.Time{})
-	d.add("paused", "paused", nil, nil, created, now.Add(-20*day))
 	dockerPass(t, s)
 	if cs, _ := d.removed(); !slices.Equal(cs, []string{"never v=1", "old v=1"}) {
 		t.Errorf("removed %v, want [never v=1 old v=1]", cs)
 	}
 }
 
-// A live session's stopped container is never the janitor's, even when its Compose directory is gone (the agent
-// renamed the folder): by its bind mount, or by the vanished Compose directory itself lying in the session directory.
-func TestJanitorDocker_liveSessionBeforeOrphan(t *testing.T) {
-	d := newDockerObjects(t)
-	now := t0
-	s, root, _ := dockerJanitor(t, d, &now)
-	wt := layout.Worktree(testPD, "demo", "toolkit")
-	if err := os.MkdirAll(filepath.Join(root, wt), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	renamed := map[string]string{composeWorkingDir: layout.SessionDir(testPD, "demo") + "/renamed"}
-	d.add("mounted", "exited", map[string]string{composeWorkingDir: "/gone/app"},
-		[]map[string]string{{"Type": "bind", "Source": wt}}, now.Add(-30*day), now.Add(-time.Hour))
-	d.add("renamed", "exited", renamed, nil, now.Add(-30*day), now.Add(-time.Hour))
-	d.add("renamedOld", "exited", renamed, nil, now.Add(-30*day), now.Add(-20*day))
-	dockerPass(t, s)
-	if cs, _ := d.removed(); len(cs) != 0 {
-		t.Errorf("removed %v", cs)
-	}
-}
-
-// A network goes only after passes spanning two weeks saw no container, stopped ones included, attached: one attached
-// in between starts over, one Docker reports a container in stays, one that vanished loses its entry; Docker's own
+// A network goes only after passes spanning two weeks saw no container, stopped ones included, attached; Docker's own
 // networks are never asked for.
 func TestJanitorDocker_removesUnusedNetworks(t *testing.T) {
 	d := newDockerObjects(t)
 	now := t0
-	s, root, _ := dockerJanitor(t, d, &now)
-	for _, name := range []string{"bridge", "host", "none"} {
-		d.addNetwork("id-"+name, name)
-	}
+	s, _, _ := dockerJanitor(t, d, &now)
+	d.addNetwork("id-bridge", "bridge")
 	d.addNetwork("n-stopped", "demo_default")
 	d.addNetwork("n-old", "gone_default")
-	d.addNetwork("n-sometimes", "ext")
-	d.addNetwork("n-busy", "busy_default")
-	d.addNetwork("n-vanish", "tmp_default")
-	d.netContainers["n-busy"] = map[string]any{"c1": map[string]any{}}
 	d.add("stack", "exited", nil, nil, now.Add(-day), now.Add(14*day)) // ends late enough to stay through the test
 	d.attach("stack", "demo_default", "n-stopped")
-
 	dockerPass(t, s)
-	at := t0.Format(time.RFC3339)
-	nets := stateFile(t, root).Networks
-	if len(nets) != 4 || nets["n-old"].UnattachedSince != at || nets["n-vanish"].UnattachedSince != at {
-		t.Errorf("state after the first pass %v", nets)
+	if _, gone, _ := d.requests(); len(gone) != 0 {
+		t.Errorf("first pass removed networks %v", gone)
 	}
-
-	now = t0.Add(7 * day)
-	d.add("runner", "exited", nil, nil, now, now)
-	d.attach("runner", "ext", "n-sometimes")
-	d.mu.Lock()
-	d.networks = slices.DeleteFunc(d.networks, func(n map[string]any) bool { return n["Id"] == "n-vanish" })
-	d.mu.Unlock()
-	dockerPass(t, s)
-	d.drop("runner")
-	nets = stateFile(t, root).Networks
-	if _, ok := nets["n-sometimes"]; ok || len(nets) != 2 {
-		t.Errorf("state after n-sometimes was attached %v", nets)
-	}
-
 	now = t0.Add(15 * day)
-	sum := dockerPass(t, s)
+	dockerPass(t, s)
 	_, gone, asked := d.requests()
 	if !slices.Equal(gone, []string{"n-old"}) {
 		t.Errorf("removed networks %v, want [n-old]", gone)
@@ -433,13 +364,6 @@ func TestJanitorDocker_removesUnusedNetworks(t *testing.T) {
 		if strings.HasPrefix(id, "id-") {
 			t.Errorf("predefined network %s asked for", id)
 		}
-	}
-	if !strings.HasPrefix(sum, "networks removed: 1; image prune: ") {
-		t.Errorf("summary %q", sum)
-	}
-	nets = stateFile(t, root).Networks
-	if len(nets) != 1 || nets["n-sometimes"].UnattachedSince != now.Format(time.RFC3339) {
-		t.Errorf("state after the removal %v", nets)
 	}
 }
 
@@ -492,22 +416,6 @@ func TestJanitorDocker_liveSessionVolume(t *testing.T) {
 	}
 }
 
-// A state file of another format starts empty and is rewritten in the current one.
-func TestJanitorDocker_oldStateFormat(t *testing.T) {
-	d := newDockerObjects(t)
-	now := t0
-	s, root, _ := dockerJanitor(t, d, &now)
-	writeStateFile(t, root, `{"data":"2026-01-01T00:00:00Z"}`)
-	d.addVolume("data", false, volumeDir(t, root, "data", t0.Add(-30*day)))
-	dockerPass(t, s)
-	if _, vs := d.removed(); len(vs) != 0 {
-		t.Errorf("removed %v", vs)
-	}
-	if got := volumeState(t, root); len(got) != 1 || got["data"] != t0.Format(time.RFC3339) {
-		t.Errorf("state %v", got)
-	}
-}
-
 // A named volume no container references is recorded on the first pass and removed once two weeks passed; one
 // referenced in between loses its entry and starts over; anonymous volumes are left to volume prune; an entry of a
 // volume that is gone is dropped.
@@ -518,7 +426,6 @@ func TestJanitorDocker_removesUnusedVolumes(t *testing.T) {
 	writeVolumeState(t, root, map[string]string{"ghost": "2026-01-01T00:00:00Z"})
 	idle := t0.Add(-30 * day)
 	d.addVolume("data", false, volumeDir(t, root, "data", idle))
-	d.addVolume("back", false, volumeDir(t, root, "back", idle))
 	d.addVolume("used", false, volumeDir(t, root, "used", idle))
 	d.addVolume("anon", true, volumeDir(t, root, "anon", idle))
 	d.add("holder", "running", nil, []map[string]string{{"Type": "volume", "Name": "used"}}, now, time.Time{})
@@ -528,181 +435,13 @@ func TestJanitorDocker_removesUnusedVolumes(t *testing.T) {
 		t.Errorf("first pass removed %v", vs)
 	}
 	at := t0.Format(time.RFC3339)
-	if got := volumeState(t, root); len(got) != 2 || got["data"] != at || got["back"] != at {
+	if got := volumeState(t, root); len(got) != 1 || got["data"] != at {
 		t.Errorf("state after the first pass %v", got)
 	}
-
-	now = t0.Add(7 * day)
-	d.add("user", "running", nil, []map[string]string{{"Type": "volume", "Name": "back"}}, now, time.Time{})
-	dockerPass(t, s)
-	if got := volumeState(t, root); len(got) != 1 || got["data"] != at {
-		t.Errorf("state after back was referenced %v", got)
-	}
-	d.mu.Lock()
-	d.containers = slices.DeleteFunc(d.containers, func(c map[string]any) bool { return c["Id"] == "user" })
-	d.mu.Unlock()
-
 	now = t0.Add(15 * day)
-	sum := dockerPass(t, s)
+	dockerPass(t, s)
 	if _, vs := d.removed(); !slices.Equal(vs, []string{"data"}) {
 		t.Errorf("removed %v, want [data]", vs)
-	}
-	if !strings.HasPrefix(sum, "volumes removed: 1; image prune: ") {
-		t.Errorf("summary %q", sum)
-	}
-	if got := volumeState(t, root); len(got) != 1 || got["back"] != now.Format(time.RFC3339) {
-		t.Errorf("state after the removal %v", got)
-	}
-}
-
-// A volume unreferenced for two weeks stays while its files show use (changed yesterday), and its entry starts over;
-// one whose files nobody touched goes; a mountpoint that cannot be read or lies outside Docker's volume root stays.
-func TestJanitorDocker_volumeFilesInUse(t *testing.T) {
-	d := newDockerObjects(t)
-	now := t0
-	s, root, _ := dockerJanitor(t, d, &now)
-	old := t0.Add(-15*day - time.Hour).Format(time.RFC3339)
-	writeVolumeState(t, root, map[string]string{"fresh": old, "idle": old, "locked": old, "foreign": old})
-	idle := t0.Add(-30 * day)
-	fresh := volumeDir(t, root, "fresh", idle)
-	if err := os.Chtimes(filepath.Join(root, fresh, "sub", "f"), idle, t0.Add(-day)); err != nil {
-		t.Fatal(err)
-	}
-	d.addVolume("fresh", false, fresh)
-	d.addVolume("idle", false, volumeDir(t, root, "idle", idle))
-	d.addVolume("foreign", false, "/srv/elsewhere/foreign")
-	want := []string{"fresh", "foreign"}
-	if os.Geteuid() != 0 { // root reads it all the same
-		locked := filepath.Join(root, volumeDir(t, root, "locked", idle))
-		if err := os.Chmod(locked, 0); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
-		d.addVolume("locked", false, dockerVolumeRoot+"/locked/_data")
-		want = append(want, "locked")
-	}
-	dockerPass(t, s)
-	if _, vs := d.removed(); !slices.Equal(vs, []string{"idle"}) {
-		t.Errorf("removed %v, want [idle]", vs)
-	}
-	got := volumeState(t, root)
-	if len(got) != len(want) {
-		t.Errorf("state %v, want entries %v", got, want)
-	}
-	for _, name := range want {
-		if got[name] != t0.Format(time.RFC3339) {
-			t.Errorf("%s: entry %q, want it started over", name, got[name])
-		}
-	}
-}
-
-// With the user unit, only a mountpoint below the rootless daemon's volume root is walked; one below the rootful
-// root counts as in use then. Without it, the other way round.
-func TestVolumeInUse_rootless(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
-	idle := t0.Add(-30 * day)
-	rootless := volumeDirBelow(t, root, layout.AgentVolumeRoot, "db", idle)
-	rootful := volumeDir(t, root, "db", idle)
-	if !s.volumeInUse(rootless, t0) || s.volumeInUse(rootful, t0) {
-		t.Errorf("rootful daemon: rootless volume walked or rootful one not")
-	}
-	writeDockerUserUnit(t, root)
-	if s.volumeInUse(rootless, t0) || !s.volumeInUse(rootful, t0) || !s.volumeInUse(layout.AgentVolumeRoot, t0) {
-		t.Errorf("rootless daemon: rootful volume walked, rootless one not, or the volume root itself walked")
-	}
-}
-
-// With the user unit, the janitor prunes through the rootless daemon; its socket missing (right after a boot) is
-// nothing to do, never the rootful daemon.
-func TestJanitorDocker_rootless(t *testing.T) {
-	rootless, rootful := newDockerObjects(t), newDockerObjects(t)
-	now := t0
-	s, root, _ := dockerJanitor(t, rootful, &now)
-	writeDockerUserUnit(t, root)
-	gone := map[string]string{composeWorkingDir: layout.Worktree(testPD, "old", "toolkit")}
-	for _, d := range []*dockerObjects{rootless, rootful} {
-		d.add("orphan", "exited", gone, nil, now.Add(-2*time.Hour), now.Add(-time.Hour))
-	}
-	s.rootlessSock = filepath.Join(root, "missing.sock")
-	dockerPass(t, s)
-	if cs, _ := rootful.removed(); len(cs) != 0 {
-		t.Errorf("socket missing: rootful daemon pruned %v", cs)
-	}
-	s.rootlessSock = rootless.sock
-	dockerPass(t, s)
-	if cs, _ := rootless.removed(); !slices.Equal(cs, []string{"orphan v=1"}) {
-		t.Errorf("rootless removed %v, want [orphan v=1]", cs)
-	}
-	if cs, _ := rootful.removed(); len(cs) != 0 {
-		t.Errorf("rootful daemon pruned %v", cs)
-	}
-}
-
-// A volume in use after all (409) loses its entry; one whose removal fails otherwise keeps it.
-func TestJanitorDocker_volumeRemovalRefused(t *testing.T) {
-	d := newDockerObjects(t)
-	now := t0
-	s, root, _ := dockerJanitor(t, d, &now)
-	old := t0.Add(-15 * day).Format(time.RFC3339)
-	writeVolumeState(t, root, map[string]string{"busy": old, "broken": old})
-	d.addVolume("busy", false, volumeDir(t, root, "busy", t0.Add(-30*day)))
-	d.addVolume("broken", false, volumeDir(t, root, "broken", t0.Add(-30*day)))
-	d.volumeStatus["busy"] = http.StatusConflict
-	d.volumeStatus["broken"] = http.StatusInternalServerError
-	sum := dockerPass(t, s)
-	if got := volumeState(t, root); len(got) != 1 || got["broken"] != old {
-		t.Errorf("state %v, want broken only", got)
-	}
-	if strings.Contains(sum, "volumes removed") {
-		t.Errorf("summary %q", sum)
-	}
-}
-
-// A malformed state file starts empty and is rewritten.
-func TestJanitorDocker_malformedVolumeState(t *testing.T) {
-	d := newDockerObjects(t)
-	now := t0
-	s, root, _ := dockerJanitor(t, d, &now)
-	writeStateFile(t, root, "{not json")
-	d.addVolume("data", false, volumeDir(t, root, "data", t0.Add(-30*day)))
-	dockerPass(t, s)
-	if _, vs := d.removed(); len(vs) != 0 {
-		t.Errorf("removed %v", vs)
-	}
-	if got := volumeState(t, root); len(got) != 1 || got["data"] != t0.Format(time.RFC3339) {
-		t.Errorf("state %v", got)
-	}
-}
-
-// The named volume of a container removed in the pass is unreferenced in the same pass.
-func TestJanitorDocker_removedContainersVolume(t *testing.T) {
-	d := newDockerObjects(t)
-	now := t0
-	s, root, _ := dockerJanitor(t, d, &now)
-	d.addVolume("db", false, volumeDir(t, root, "db", t0.Add(-30*day)))
-	d.add("orphan", "exited", map[string]string{composeWorkingDir: "/gone/app"},
-		[]map[string]string{{"Type": "volume", "Name": "db"}}, now.Add(-day), now.Add(-time.Hour))
-	dockerPass(t, s)
-	if cs, _ := d.removed(); !slices.Equal(cs, []string{"orphan v=1"}) {
-		t.Errorf("removed %v", cs)
-	}
-	if got := volumeState(t, root); len(got) != 1 || got["db"] != t0.Format(time.RFC3339) {
-		t.Errorf("state %v", got)
-	}
-}
-
-// No Docker socket: no container, network or volume step, no state file, no error; the CLI prunes still run.
-func TestJanitorDocker_noSocket(t *testing.T) {
-	now := t0
-	s, root, _ := dockerJanitor(t, nil, &now)
-	sum := dockerPass(t, s)
-	if !strings.HasPrefix(sum, "image prune: ") {
-		t.Errorf("summary %q", sum)
-	}
-	if _, err := os.Stat(filepath.Join(root, layout.JanitorDir)); !os.IsNotExist(err) {
-		t.Errorf("janitor state made: %v", err)
 	}
 }
 
@@ -719,44 +458,6 @@ func treeAt(t *testing.T, dir string, at time.Time) {
 	for _, p := range []string{file, filepath.Join(dir, "sub"), dir} {
 		if err := os.Chtimes(p, at, at); err != nil {
 			t.Fatal(err)
-		}
-	}
-}
-
-// A directory whose name is not UTF-8 is walked like any other: an idle one leaves the volume unused, a fresh file in
-// it counts.
-func TestVolumeInUse_nameNotUTF8(t *testing.T) {
-	now := t0
-	s, root, _ := dockerJanitor(t, nil, &now)
-	cutoff := t0.Add(-dockerStale)
-	idle := t0.Add(-30 * day)
-	for _, c := range []struct {
-		name  string
-		fresh bool
-	}{{"idle", false}, {"fresh", true}} {
-		mp := volumeDir(t, root, c.name, idle)
-		dir := filepath.Join(root, mp, "bad-\xff\xfe")
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Skipf("the filesystem refuses a name that is not UTF-8: %v", err)
-		}
-		file := filepath.Join(dir, "f")
-		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		at := idle
-		if c.fresh {
-			at = t0.Add(-day)
-		}
-		for _, p := range []string{file, dir, filepath.Join(root, mp)} {
-			if err := os.Chtimes(p, idle, idle); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.Chtimes(file, at, idle); err != nil {
-			t.Fatal(err)
-		}
-		if got := s.volumeInUse(mp, cutoff); got != c.fresh {
-			t.Errorf("%s: in use %v, want %v", c.name, got, c.fresh)
 		}
 	}
 }

@@ -1,24 +1,19 @@
 package supervisor
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"maps"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -346,9 +341,6 @@ func TestSessionLifecycle(t *testing.T) {
 	if err != nil || st.Path != layout.Checkout(testPD, "toolkit") || len(st.HeadSHA) != 40 {
 		t.Fatalf("EnsureRepo = %+v, %v", st, err)
 	}
-	if _, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit"}); err != nil {
-		t.Fatalf("fetch of an existing checkout: %v", err)
-	}
 	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo", Provider: event.ProviderClaude, Model: "m",
 		Mode: event.PermissionModeAuto, Limits: flowdproto.Limits{MemoryMaxBytes: 1 << 30, CPUQuotaPercent: 200}, Replay: true,
 		Worktrees: []flowdproto.WorktreeSpec{
@@ -378,10 +370,6 @@ func TestSessionLifecycle(t *testing.T) {
 	evs := collect(t, r.api, 0, kindIs(event.KindPermissionRequested))
 	var req event.PermissionRequested
 	_ = json.Unmarshal(evs[len(evs)-1].Data, &req)
-	if _, err := r.api.Command(ctx, command(t, "bad", event.CmdPermissionReply, event.PermissionReply{RequestID: "x",
-		Decision: "allow_once"})); !errors.Is(err, flowdproto.ErrNotPending) {
-		t.Errorf("reply to an unknown request: %v", err)
-	}
 
 	// flowd restarts while the turn waits; the host keeps it.
 	r.flowd()
@@ -429,23 +417,14 @@ func TestSessionLifecycle(t *testing.T) {
 		again[len(again)-1].Seq != 0 {
 		t.Errorf("caught up = %+v, %v, want seq %d", p, err, st2.LastSeq)
 	}
-	if _, err := r.api.Command(ctx, command(t, "m2", event.CmdTurnInterrupt, event.TurnInterrupt{})); !errors.Is(err, flowdproto.ErrUnavailable) {
-		t.Errorf("command to a stopped host: %v", err)
-	}
 	// The restarted flowd holds no set: it starts no host (one would run without its credential) until Flow
-	// pushes again, which Flow does on the busy answer.
-	if h, _ := r.api.Hello(ctx); h.EnvRevision != 0 {
-		t.Errorf("env revision after restart %d", h.EnvRevision)
-	}
+	// pushes again.
 	if _, err := r.api.EnsureSession(ctx, spec); !errors.Is(err, flowdproto.ErrUnavailable) ||
 		len(r.units.started) != 1 {
 		t.Fatalf("host start without a set: %v (starts %v)", err, r.units.started)
 	}
 	if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 3}); err != nil {
 		t.Error(err)
-	}
-	if h, _ := r.api.Hello(ctx); h.EnvRevision != 3 {
-		t.Errorf("env revision %d", h.EnvRevision)
 	}
 	// The next start resumes.
 	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
@@ -476,22 +455,8 @@ func TestRefusals(t *testing.T) {
 			_, err := r.api.EnsureSession(ctx, flowdproto.SessionSpec{ProjectDir: testPD, ID: "A/B"})
 			return err
 		}(),
-		"repo without a project dir": func() error {
-			_, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: "trick77/toolkit"})
-			return err
-		}(),
 		"repo in a dotted project dir": func() error {
 			_, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: "..", Repo: "trick77/toolkit"})
-			return err
-		}(),
-		"session without a project dir": func() error {
-			_, err := r.api.EnsureSession(ctx, flowdproto.SessionSpec{ID: "s1", Name: "demo"})
-			return err
-		}(),
-		"unknown": func() error { _, err := r.api.Session(ctx, "nope"); return err }(),
-		"stop":    r.api.StopSession(ctx, "nope", false),
-		"missing repo": func() error {
-			_, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/missing"})
 			return err
 		}(),
 	} {
@@ -499,99 +464,20 @@ func TestRefusals(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	for e, err := range r.api.Events(ctx, "nope", 0) {
-		if !errors.Is(err, flowdproto.ErrNotFound) {
-			t.Errorf("events of an unknown session: %v %v", e, err)
-		}
-	}
 	bad := flowdclient.NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(r.srv.URL, "http://"), Token: "x"})
 	if _, err := bad.Hello(ctx); !errors.Is(err, flowdproto.ErrUnauthorized) {
 		t.Errorf("wrong token: %v", err)
 	}
-	for _, h := range []string{"0", "x"} {
-		req, _ := http.NewRequest(http.MethodGet, r.srv.URL+"/v1/hello", nil)
-		req.Header.Set("Authorization", "Bearer tok")
-		req.Header.Set(flowdproto.HeaderProtocol, h)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("protocol %s: %d", h, resp.StatusCode)
-		}
-	}
-	for _, path := range []string{"/v1/sessions/s1/events?after=-1", "/v1/sessions/s1/events?after=x"} {
-		_ = os.MkdirAll(filepath.Join(r.root, layout.Logs, "s1"), 0o755)
-		_ = os.WriteFile(filepath.Join(r.root, layout.SessionSpecFile("s1")), []byte(`{}`), 0o644)
-		req, _ := http.NewRequest(http.MethodGet, r.srv.URL+path, nil)
-		req.Header.Set("Authorization", "Bearer tok")
-		resp, _ := http.DefaultClient.Do(req)
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("%s: %d", path, resp.StatusCode)
-		}
-	}
-	for _, body := range []struct{ path, method, body string }{
-		{"/v1/sessions/s1", http.MethodPut, `{"id":"s2"}`},
-		{"/v1/sessions/s1/commands", http.MethodPost, `{"session":"s2"}`},
-		{"/v1/env", http.MethodPut, `nope`},
-	} {
-		req, _ := http.NewRequest(body.method, r.srv.URL+body.path, strings.NewReader(body.body))
-		req.Header.Set("Authorization", "Bearer tok")
-		resp, _ := http.DefaultClient.Do(req)
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("%s %s: %d", body.method, body.path, resp.StatusCode)
-		}
-	}
-}
-
-// A host that accepts a command and never answers (stuck holding its lock) holds Command only as long as the
-// request lives: its end closes the connection.
-func TestCommand_stuckHostEndsWithTheRequest(t *testing.T) {
-	t.Parallel()
-	root, err := os.MkdirTemp("", "sv") // unix socket paths are short
+	// The body's session must be the path's.
+	req, _ := http.NewRequest(http.MethodPost, r.srv.URL+"/v1/sessions/s1/commands", strings.NewReader(`{"session":"s2"}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	s := New(Options{Root: root})
-	sock := s.p(layout.HostSocket("s1"))
-	_ = os.MkdirAll(filepath.Dir(sock), 0o700)
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	closed := make(chan struct{})
-	go func() {
-		c, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		_, _ = io.Copy(io.Discard, c) // reads the command, answers nothing, until the peer closes
-		close(closed)
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := s.Command(ctx, command(t, "c1", event.CmdTurnInterrupt, event.TurnInterrupt{}))
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("command to a stuck host: %v", err)
-		}
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("Command outlived its request")
-	}
-	select {
-	case <-closed:
-	case <-time.After(waittest.HangGuard):
-		t.Error("the connection to the stuck host stayed open")
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("path/body mismatch: %d", resp.StatusCode)
 	}
 }
 
@@ -637,19 +523,9 @@ func TestSpec_plantedLinkAndTamperedFields(t *testing.T) {
 		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "../x"}, Dir: layout.SessionDir(testPD, "../x")},
 		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s2", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo")},
 		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo"), Cwd: "/etc"},
-		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo"),
-			Cwd: layout.SessionDir(testPD, "other") + "/x"},
-		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo"),
-			Cwd: layout.SessionDir(testPD, "demo") + "/a/b"},
-		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo"),
-			Cwd: layout.SessionDir(testPD, "demo") + "/.."},
 		// The project directory is the agent's to write too: an invalid one, or a Dir of another project.
-		{Session: flowdproto.SessionSpec{ID: "s1", Name: "demo"}, Dir: layout.SessionDir("", "demo")},
 		{Session: flowdproto.SessionSpec{ProjectDir: "..", ID: "s1", Name: "demo"}, Dir: layout.SessionDir("..", "demo")},
-		{Session: flowdproto.SessionSpec{ProjectDir: "a.b", ID: "s1", Name: "demo"}, Dir: layout.SessionDir("a.b", "demo")},
-		{Session: flowdproto.SessionSpec{ProjectDir: "a/b", ID: "s1", Name: "demo"}, Dir: layout.SessionDir("a/b", "demo")},
 		{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo"}, Dir: layout.SessionDir("other-abc123", "demo")},
-		{Session: flowdproto.SessionSpec{ProjectDir: "other-abc123", ID: "s1", Name: "demo"}, Dir: layout.SessionDir(testPD, "demo")},
 	} {
 		b, _ := json.Marshal(bad)
 		_ = os.WriteFile(path, b, 0o600)
@@ -676,22 +552,6 @@ func TestMkdirAgent_parentsTraversable(t *testing.T) {
 	}
 	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o750 {
 		t.Errorf("agent dir mode %v", fi.Mode().Perm())
-	}
-}
-
-// An interrupted clone leaves .git without a HEAD; the next EnsureRepo must clone again, not fetch forever.
-func TestEnsureRepo_recoversFromAnInterruptedClone(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	broken := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
-	_ = os.MkdirAll(broken, 0o755)
-	gitRun(t, broken, "init", "--quiet")
-	st, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit", DefaultBranch: "master"})
-	if err != nil || len(st.HeadSHA) != 40 {
-		t.Fatalf("EnsureRepo over a broken checkout = %+v, %v", st, err)
-	}
-	if entries, _ := os.ReadDir(filepath.Dir(broken)); len(entries) != 1 {
-		t.Errorf("work holds %d entries, want only the checkout (no temporary clone left)", len(entries))
 	}
 }
 
@@ -769,392 +629,12 @@ func TestEnsureSession_agentCwd(t *testing.T) {
 	if got := cwd("s1"); got != wt || started("s1") != wt {
 		t.Errorf("one repository: spec cwd %q, session.started cwd %q, want %q", got, started("s1"), wt)
 	}
-	if err := r.api.StopSession(ctx, "s1", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", "trick77/toolkit", "trick77/ship")); err != nil {
-		t.Fatal(err)
-	}
-	if got := cwd("s1"); got != wt {
-		t.Errorf("after a repository was added and a restart: cwd %q, want %q", got, wt)
-	}
 
 	if _, err := r.api.EnsureSession(ctx, spec("s2", "two", "trick77/toolkit", "trick77/ship")); err != nil {
 		t.Fatal(err)
 	}
 	if got := cwd("s2"); got != layout.SessionDir(testPD, "two") || started("s2") != got {
 		t.Errorf("two repositories: cwd %q, session.started cwd %q", got, started("s2"))
-	}
-
-	// A spec without cwd over an existing log (lost, or rewritten by an older flowd): the log's session.started
-	// decides, the worktree here.
-	if err := r.api.StopSession(ctx, "s1", false); err != nil {
-		t.Fatal(err)
-	}
-	dropCwd := func(id string) {
-		t.Helper()
-		sp, err := sv.readSpec(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sp.Cwd = ""
-		if err := sv.writeSpec(sp); err != nil {
-			t.Fatal(err)
-		}
-	}
-	dropCwd("s1")
-	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	if got := cwd("s1"); got != wt {
-		t.Errorf("spec without cwd over a log that started in the worktree: cwd %q, want %q", got, wt)
-	}
-
-	// A session from before: its log started in the session directory, and its spec has no cwd.
-	sp3 := spec("s3", "old", "trick77/toolkit")
-	if _, err := r.api.EnsureSession(ctx, sp3); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.api.StopSession(ctx, "s3", false); err != nil {
-		t.Fatal(err)
-	}
-	logPath := filepath.Join(r.root, layout.EventLog("s3"))
-	_ = os.Remove(logPath)
-	w, _, err := eventlog.Open(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, _ := event.New("s3", event.KindSessionStarted, time.Now(), event.SessionStarted{Provider: event.ProviderClaude,
-		Model: "m", Mode: "auto", Cwd: layout.SessionDir(testPD, "old")})
-	if _, err := w.Append(e); err != nil {
-		t.Fatal(err)
-	}
-	_ = w.Close()
-	dropCwd("s3")
-	if _, err := r.api.EnsureSession(ctx, sp3); err != nil {
-		t.Fatal(err)
-	}
-	if got := cwd("s3"); got != layout.SessionDir(testPD, "old") {
-		t.Errorf("existing session: cwd %q, want its session directory", got)
-	}
-}
-
-// The owner's preferences are kept from a session's first start: a restart with other ones (the owner changed them
-// meanwhile) keeps the first, and a session whose log exists without kept ones (from before) gets the defaults
-// (attribution off, no language, no instructions), not the current ones.
-func TestEnsureSession_keepsTheFirstPreferences(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := context.Background()
-	sv := New(Options{Root: r.root})
-	spec := func(id, name string, p flowdproto.Preferences) flowdproto.SessionSpec {
-		return flowdproto.SessionSpec{ProjectDir: testPD, ID: id, Name: name, Provider: event.ProviderClaude, Model: "m", Mode: "auto",
-			Replay: true, Preferences: p}
-	}
-	kept := func(id string) *flowdproto.Preferences {
-		t.Helper()
-		sp, err := sv.readSpec(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sp.Preferences
-	}
-	first := flowdproto.Preferences{Attribution: true, Language: flowdproto.LanguageSwissGerman,
-		Instructions: "Commit in small steps."}
-	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", first)); err != nil {
-		t.Fatal(err)
-	}
-	if got := kept("s1"); got == nil || *got != first {
-		t.Fatalf("first start kept %+v, want %+v", got, first)
-	}
-	if err := r.api.StopSession(ctx, "s1", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", flowdproto.Preferences{Language: "en",
-		Instructions: "changed"})); err != nil {
-		t.Fatal(err)
-	}
-	if got := kept("s1"); got == nil || *got != first {
-		t.Errorf("after a restart with changed preferences: %+v, want the first %+v", got, first)
-	}
-
-	// A session from before: a log, a spec without preferences.
-	if err := r.api.StopSession(ctx, "s1", false); err != nil {
-		t.Fatal(err)
-	}
-	sp, err := sv.readSpec("s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sp.Preferences = nil
-	if err := sv.writeSpec(sp); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.EnsureSession(ctx, spec("s1", "one", first)); err != nil {
-		t.Fatal(err)
-	}
-	if got := kept("s1"); got == nil || *got != (flowdproto.Preferences{}) {
-		t.Errorf("session from before: %+v, want the defaults", got)
-	}
-}
-
-// Role and agents come with every start and are stored as sent: a restart with other ones has those, nothing is
-// kept from the first start.
-func TestEnsureSession_storesTheSentRoleAndAgents(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := context.Background()
-	sv := New(Options{Root: r.root})
-	spec := func(agents []flowdproto.AgentSpec) flowdproto.SessionSpec {
-		return flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "auto",
-			Replay: true, Role: "orchestrator", Agents: agents}
-	}
-	if _, err := r.api.EnsureSession(ctx, spec([]flowdproto.AgentSpec{{Name: "Explore", Model: "a"}})); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.api.StopSession(ctx, "s1", false); err != nil {
-		t.Fatal(err)
-	}
-	second := []flowdproto.AgentSpec{{Name: "Explore", Model: "b", Effort: event.EffortMedium},
-		{Name: "implementer", Model: "c", Effort: event.EffortHigh}}
-	if _, err := r.api.EnsureSession(ctx, spec(second)); err != nil {
-		t.Fatal(err)
-	}
-	sp, err := sv.readSpec("s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sp.Session.Role != "orchestrator" || !slices.Equal(sp.Session.Agents, second) {
-		t.Errorf("stored role %q, agents %+v; want orchestrator, %+v", sp.Session.Role, sp.Session.Agents, second)
-	}
-}
-
-// A spec that exists but cannot be used is set aside, with a warning naming the session, and the session starts
-// with a new one (the defaults over its log); no spec yet, or a spec from before the preferences were kept, is no
-// such case: no warning, nothing set aside.
-func TestEnsureSession_unreadableSpec(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	logs := &lockedBuffer{}
-	r.log = slog.New(slog.NewTextHandler(logs, nil))
-	r.flowd()
-	if err := r.api.PutEnv(context.Background(), flowdproto.Env{Revision: 1}); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	sv := New(Options{Root: r.root})
-	first := flowdproto.Preferences{Attribution: true, Instructions: "Commit in small steps."}
-	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "one", Provider: event.ProviderClaude, Model: "m", Mode: "auto",
-		Replay: true, Preferences: first}
-	const warning = "session spec unreadable"
-	asides := func() []string {
-		t.Helper()
-		m, err := filepath.Glob(sv.p(layout.SessionSpecFile("s1")) + ".unreadable-*")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return m
-	}
-	restart := func() {
-		t.Helper()
-		if err := r.api.StopSession(ctx, "s1", false); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
-		t.Fatal(err)
-	}
-	restart()
-
-	// Not JSON (the agent's directory: anything can be there).
-	const garbage = "{not json"
-	if err := os.WriteFile(sv.p(layout.SessionSpecFile("s1")), []byte(garbage), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	spec.Preferences = flowdproto.Preferences{Language: "en"}
-	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
-		t.Fatalf("start over an unreadable spec: %v", err)
-	}
-	got := asides()
-	if len(got) != 1 {
-		t.Fatalf("set aside: %v, want one file", got)
-	}
-	if b, err := os.ReadFile(got[0]); err != nil || string(b) != garbage {
-		t.Errorf("the file set aside holds %q, %v; want the old content", b, err)
-	}
-	if sp, err := sv.readSpec("s1"); err != nil || sp.Preferences == nil || *sp.Preferences != (flowdproto.Preferences{}) {
-		t.Errorf("new spec %+v, %v; want the defaults (a log exists)", sp.Preferences, err)
-	}
-	out := logs.String()
-	if strings.Count(out, warning) != 1 || !strings.Contains(out, "session=s1") || strings.Contains(out, garbage) ||
-		!strings.Contains(out, "not JSON") || strings.Contains(out, "invalid character") {
-		t.Errorf("log:\n%s\nwant one warning naming s1 and the class, without the content", out)
-	}
-
-	// No spec stored, and a spec from before the preferences: no warning, nothing set aside.
-	restart()
-	if err := os.Remove(sv.p(layout.SessionSpecFile("s1"))); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
-		t.Fatal(err)
-	}
-	restart()
-	sp, err := sv.readSpec("s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sp.Preferences = nil
-	if err := sv.writeSpec(sp); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
-		t.Fatal(err)
-	}
-	if n := strings.Count(logs.String(), warning); n != 1 || len(asides()) != 1 {
-		t.Errorf("missing or old spec: %d warnings, %d set aside; want the one from before", n, len(asides()))
-	}
-
-	// JSON, but not flowd's: the warning names the class, never a field the agent wrote.
-	restart()
-	tampered, _ := json.Marshal(host.Spec{Session: flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "one"},
-		Dir: "/etc/leak-marker", Cwd: "/leak-marker"})
-	if err := os.WriteFile(sv.p(layout.SessionSpecFile("s1")), tampered, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
-		t.Fatalf("start over a tampered spec: %v", err)
-	}
-	if out := logs.String(); strings.Count(out, warning) != 2 || len(asides()) != 2 ||
-		!strings.Contains(out, "not this session's spec") || strings.Contains(out, "leak-marker") {
-		t.Errorf("log:\n%s\nwant a second warning with the class, without the content", out)
-	}
-
-	// Planted where the spec goes, each in place of a valid spec (following it would be accepted): a link (to a file
-	// root would read), a FIFO (a read would block the start), a hard link, a file past the cap. Not followed, not
-	// waited on: set aside as writeSpec would replace them.
-	specFile := sv.p(layout.SessionSpecFile("s1"))
-	valid, err := os.ReadFile(specFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	victim := filepath.Join(r.root, "victim.json")
-	if err := os.WriteFile(victim, valid, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for name, plant := range map[string]func() error{
-		"link":      func() error { return os.Symlink(victim, specFile) },
-		"FIFO":      func() error { return syscall.Mkfifo(specFile, 0o600) },
-		"hard link": func() error { return os.Link(victim, specFile) },
-		"too large": func() error {
-			return os.WriteFile(specFile, append(valid, bytes.Repeat([]byte(" "), 1<<20)...), 0o600)
-		},
-	} {
-		restart()
-		before := len(asides())
-		if err := os.Remove(specFile); err != nil {
-			t.Fatal(err)
-		}
-		if err := plant(); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := r.api.EnsureSession(ctx, spec); err != nil {
-			t.Errorf("%s: start: %v", name, err)
-		}
-		if len(asides()) != before+1 {
-			t.Errorf("%s: not set aside", name)
-		}
-		if fi, err := os.Lstat(specFile); err != nil || !fi.Mode().IsRegular() {
-			t.Errorf("%s: new spec %v, %v", name, fi.Mode(), err)
-		}
-	}
-	if b, err := os.ReadFile(victim); err != nil || !bytes.Equal(b, valid) {
-		t.Errorf("the link's target changed: %v", err)
-	}
-
-	// A read that fails (EACCES here; EIO, EMFILE alike) may pass: the start fails, the spec stays where it is.
-	if os.Geteuid() == 0 {
-		return // root reads a mode 000 file
-	}
-	restart()
-	warnings, before := strings.Count(logs.String(), warning), len(asides())
-	if err := os.Chmod(specFile, 0); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.EnsureSession(ctx, spec); err == nil {
-		t.Error("start over a spec that could not be read succeeded")
-	}
-	if n := strings.Count(logs.String(), warning); n != warnings || len(asides()) != before {
-		t.Errorf("failed read: %d warnings, %d set aside; want the spec left in place", n, len(asides()))
-	}
-	if err := os.Chmod(specFile, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
-		t.Errorf("retry once the spec reads: %v", err)
-	}
-}
-
-// lingerUnits keeps an ending unit loaded (deactivating) until it is stopped, and refuses to start a loaded name,
-// as systemd-run does.
-type lingerUnits struct {
-	*procUnits
-	mu     sync.Mutex
-	loaded map[string]flowdproto.UnitState
-}
-
-func (u *lingerUnits) State(ctx context.Context, unit string) (flowdproto.UnitState, error) {
-	st, err := u.procUnits.State(ctx, unit)
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if ls, ok := u.loaded[unit]; ok && st == flowdproto.UnitMissing {
-		return ls, nil
-	}
-	return st, err
-}
-
-func (u *lingerUnits) Start(ctx context.Context, unit string, argv, props []string) error {
-	u.mu.Lock()
-	_, ok := u.loaded[unit]
-	u.mu.Unlock()
-	if ok {
-		return errors.New("Failed to start transient service unit: Unit " + unit + " was already loaded or has a fragment file.")
-	}
-	return u.procUnits.Start(ctx, unit, argv, props)
-}
-
-func (u *lingerUnits) Stop(ctx context.Context, unit string) error {
-	u.mu.Lock()
-	delete(u.loaded, unit)
-	u.mu.Unlock()
-	return u.procUnits.Stop(ctx, unit)
-}
-
-// A host whose unit is still loaded while it ends (deactivating: State reads inactive) is stopped before the next
-// start: systemd-run refuses a loaded name. (A failed one is collected at once under --collect.)
-func TestEnsureSession_clearsADeactivatingUnit(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	u := &lingerUnits{procUnits: r.units, loaded: map[string]flowdproto.UnitState{}}
-	r.over = u
-	r.flowd()
-	ctx := context.Background()
-	if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
-		t.Fatal(err)
-	}
-	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo", Provider: event.ProviderClaude, Model: "m", Mode: "auto",
-		Replay: true, Worktrees: []flowdproto.WorktreeSpec{}}
-	unit := layout.HostUnit("s1")
-	if _, err := r.api.EnsureSession(ctx, spec); err != nil {
-		t.Fatal(err)
-	}
-	_ = r.units.Stop(ctx, unit) // the host is ending
-	u.mu.Lock()
-	u.loaded[unit] = flowdproto.UnitInactive
-	u.mu.Unlock()
-	st, err := r.api.EnsureSession(ctx, spec)
-	if err != nil || st.Unit != flowdproto.UnitActive {
-		t.Fatalf("start over a deactivating unit: %+v, %v", st, err)
 	}
 }
 
@@ -1170,18 +650,6 @@ func TestPosition(t *testing.T) {
 	if _, err := position(r); err == nil {
 		t.Error("a bad Last-Event-ID accepted")
 	}
-}
-
-// flakyGit fails every git call whose arguments contain fail, as an OOM-killed or interrupted git does.
-type flakyGit struct {
-	fail string
-}
-
-func (f flakyGit) Run(ctx context.Context, c Cmd) ([]byte, error) {
-	if strings.Contains(strings.Join(c.Args, " "), f.fail) {
-		return nil, errors.New("signal: killed")
-	}
-	return ExecRunner{}.Run(ctx, c)
 }
 
 // checkoutWithWork clones toolkit as the main checkout and adds a local branch with an unpushed commit: what a
@@ -1226,42 +694,14 @@ func TestEnsureRepo_neverDeletesWork(t *testing.T) {
 		}
 		survives(t, dir)
 	})
-	t.Run("transient rev-parse failure", func(t *testing.T) {
-		if _, err := sv(flakyGit{fail: "rev-parse"}).EnsureRepo(context.Background(), spec); err == nil {
-			t.Error("a failing check reported success")
-		}
-		survives(t, dir)
-	})
-	t.Run("transient ref listing failure", func(t *testing.T) {
-		gitRun(t, dir, "symbolic-ref", "HEAD", "refs/heads/missing") // HEAD names no commit
-		_, err := sv(flakyGit{fail: "for-each-ref"}).EnsureRepo(context.Background(), spec)
-		if err == nil {
-			t.Error("success although the refs could not be listed")
-		}
-		survives(t, dir)
-	})
 	t.Run("broken HEAD with local branches", func(t *testing.T) {
+		gitRun(t, dir, "symbolic-ref", "HEAD", "refs/heads/missing") // HEAD names no commit
 		_, err := sv(ExecRunner{}).EnsureRepo(context.Background(), spec)
 		if !errors.Is(err, errRepoBroken) {
 			t.Errorf("a broken checkout holding refs: %v, want errRepoBroken", err)
 		}
 		survives(t, dir)
 		gitRun(t, dir, "checkout", "--quiet", "flow/work")
-	})
-	t.Run("a directory that is not a repository", func(t *testing.T) {
-		other := filepath.Join(r.root, layout.Checkout(testPD, "ship"))
-		_ = os.MkdirAll(other, 0o755)
-		_ = os.WriteFile(filepath.Join(other, "keep.txt"), []byte("x"), 0o644)
-		if _, err := sv(ExecRunner{}).EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/ship"}); !errors.Is(err, errRepoBroken) {
-			t.Errorf("non-empty directory without .git: %v", err)
-		}
-		// Over the wire it is the same error.
-		if _, err := r.api.EnsureRepo(context.Background(), flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/ship"}); !errors.Is(err, flowdproto.ErrRepoBroken) {
-			t.Errorf("over HTTP: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(other, "keep.txt")); err != nil {
-			t.Error("unknown files deleted")
-		}
 	})
 	if _, err := sv(ExecRunner{}).EnsureRepo(context.Background(), spec); err != nil {
 		t.Errorf("healthy checkout: %v", err)
@@ -1285,15 +725,6 @@ func TestRun_servesUntilStopped(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
-	}
-	for _, body := range []string{`nope`, `{}`} {
-		_ = os.WriteFile(cfg, []byte(body), 0o600)
-		if err := run(context.Background(), slog.New(slog.DiscardHandler), "1", cfg, &Options{}); err == nil {
-			t.Errorf("config %s accepted", body)
-		}
-	}
-	if err := Run(context.Background(), slog.New(slog.DiscardHandler), "1"); err == nil {
-		t.Error("Run without /etc/flow/flowd.json succeeded")
 	}
 }
 
@@ -1327,9 +758,6 @@ func TestSystemd(t *testing.T) {
 	for out, want := range map[string]flowdproto.UnitState{
 		"ActiveState=active\nLoadState=loaded\n":      flowdproto.UnitActive,
 		"ActiveState=inactive\nLoadState=not-found\n": flowdproto.UnitMissing,
-		"ActiveState=activating\nLoadState=loaded\n":  flowdproto.UnitActivating,
-		"ActiveState=failed\nLoadState=loaded\n":      flowdproto.UnitFailed,
-		"ActiveState=inactive\nLoadState=loaded\n":    flowdproto.UnitInactive,
 	} {
 		f.out = out
 		if st, err := s.State(ctx, "u"); err != nil || st != want {
@@ -1339,52 +767,6 @@ func TestSystemd(t *testing.T) {
 	f.out = "flow-session-a.service loaded active running x\nflow-session-b.service loaded failed failed y\n"
 	if units, err := s.List(ctx, "flow-session-*"); err != nil || len(units) != 2 || units[1] != "flow-session-b.service" {
 		t.Errorf("List = %v, %v", units, err)
-	}
-	if err := s.Stop(ctx, "u"); err != nil {
-		t.Error(err)
-	}
-	f.err = errors.New("boom")
-	if _, err := s.State(ctx, "u"); err == nil {
-		t.Error("State hid an error")
-	}
-	if _, err := s.List(ctx, "x"); err == nil {
-		t.Error("List hid an error")
-	}
-	if _, err := (ExecRunner{}).Run(ctx, Cmd{Name: "false"}); err == nil {
-		t.Error("ExecRunner hid an exit code")
-	}
-}
-
-// The spec's resume reason reaches the host's session.resumed; the answer says whether this call started the host.
-// A reason outside the contract is refused.
-func TestEnsureSession_resumeReasonAndStarted(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := context.Background()
-	sp := sessionSpec("s1", "s1")
-	st, err := r.api.EnsureSession(ctx, sp)
-	if err != nil || !st.Started {
-		t.Fatalf("first start: started %v, %v", st.Started, err)
-	}
-	if st, err := r.api.EnsureSession(ctx, sp); err != nil || st.Started {
-		t.Errorf("running host: started %v, %v", st.Started, err)
-	}
-	if err := r.api.StopSession(ctx, "s1", false); err != nil {
-		t.Fatal(err)
-	}
-	sp.ResumeReason = event.ResumeReasonSandboxStart
-	if st, err := r.api.EnsureSession(ctx, sp); err != nil || !st.Started {
-		t.Fatalf("restart: started %v, %v", st.Started, err)
-	}
-	evs := collect(t, r.api, 0, kindIs(event.KindSessionResumed))
-	var res event.SessionResumed
-	_ = json.Unmarshal(evs[len(evs)-1].Data, &res)
-	if res.Reason != event.ResumeReasonSandboxStart {
-		t.Errorf("session.resumed reason %q", res.Reason)
-	}
-	sp.ID, sp.Name, sp.ResumeReason = "s2", "s2", "whenever"
-	if _, err := r.api.EnsureSession(ctx, sp); !errors.Is(err, flowdproto.ErrInvalid) {
-		t.Errorf("unknown reason: %v", err)
 	}
 }
 

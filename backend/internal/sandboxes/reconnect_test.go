@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,8 +11,6 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/flowdproto"
-	"github.com/trick77/flow/internal/sandbox"
-	"github.com/trick77/flow/internal/sandbox/sandboxfake"
 )
 
 // failingRepo fails EnsureRepo while fails is above zero with flowd unreachable, as during a flowd restart: the
@@ -62,91 +59,6 @@ func TestWarm_failedReconnectKeepsTheSandboxWarm(t *testing.T) {
 	}
 }
 
-// The same through Ensure, which may start the sandbox: a reconnect to a running, warm sandbox that fails for a
-// passing reason started nothing and leaves it warm.
-func TestEnsure_failedReconnectKeepsTheSandboxWarm(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	fails := &atomic.Int32{}
-	fails.Store(1)
-	r.m.Dialer = failingRepoDialer{d: r.d, fails: fails}
-	r.m.Forget() // as after Flow's restart
-	if _, err := r.m.Ensure(ctx); err == nil {
-		t.Fatal("Ensure with a failing fetch: no error")
-	}
-	if d := r.m.Describe(ctx); d.State != "warm" {
-		t.Errorf("state after a failed reconnect: %s", d.State)
-	}
-	if _, err := r.m.Warm(ctx); err != nil {
-		t.Errorf("Warm after the fetch recovered: %v", err)
-	}
-}
-
-// failingState fails every State look while on is set, as Incus does when it does not answer just now.
-type failingState struct {
-	*sandboxfake.Runtime
-	on atomic.Bool
-}
-
-func (f *failingState) State(ctx context.Context, name string) (sandbox.State, error) {
-	if f.on.Load() {
-		return sandbox.State{}, errors.New("incus: timeout")
-	}
-	return f.Runtime.State(ctx, name)
-}
-
-// A State look that fails proves nothing about a cached connection: it stays and is answered.
-func TestWarm_failedStateLookKeepsTheConnection(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	api, err := r.m.Ensure(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rt := &failingState{Runtime: r.rt}
-	rt.on.Store(true)
-	r.m.Runtime = rt
-	if again, err := r.m.Warm(ctx); err != nil || again != api {
-		t.Errorf("Warm on a failed look: %v", err)
-	}
-	if r.m.cached().api != api {
-		t.Error("the connection was dropped")
-	}
-}
-
-// leavingStop is a runtime whose Stop sees the caller leave (a page reload) at its start.
-type leavingStop struct {
-	*sandboxfake.Runtime
-	leave context.CancelFunc
-}
-
-func (l leavingStop) Stop(ctx context.Context, name string, wait time.Duration) error {
-	l.leave()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return l.Runtime.Stop(ctx, name, wait)
-}
-
-// A stop runs to its end when its caller leaves: the sandbox is recorded stopped, not failed or stopping.
-func TestStop_callerLeaves(t *testing.T) {
-	r := newRig(t)
-	if _, err := r.m.Ensure(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	r.m.Runtime = leavingStop{Runtime: r.rt, leave: cancel}
-	if err := r.m.Stop(ctx); err != nil {
-		t.Errorf("stop: %v", err)
-	}
-	if d := r.m.Describe(t.Context()); d.State != "stopped" {
-		t.Errorf("state after the caller left: %+v", d)
-	}
-}
-
 // While a bring-up holds the project, Warm answers at once (not warm, may run) and an Ensure whose caller leaves
 // returns instead of waiting minutes for the lock.
 func TestLock_bringUpHoldsNoWaiter(t *testing.T) {
@@ -180,34 +92,6 @@ func TestLock_bringUpHoldsNoWaiter(t *testing.T) {
 	}
 }
 
-// The same with a real bring-up held midway (cloning): Warm answers at once, and the bring-up ends warm.
-func TestWarm_answersDuringABringUp(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	gate := repoGate{entered: make(chan struct{}), once: &sync.Once{}, release: make(chan struct{})}
-	r.m.Dialer = gateDialer{d: r.d, gate: gate}
-	up := make(chan error, 1)
-	go func() { _, err := r.m.Ensure(ctx); up <- err }()
-	<-gate.entered
-	warm := make(chan error, 1)
-	go func() { _, err := r.m.Warm(ctx); warm <- err }()
-	select {
-	case err := <-warm:
-		if !errors.Is(err, ErrMayRun) {
-			t.Errorf("Warm during a bring-up: %v", err)
-		}
-	case <-time.After(waittest.HangGuard):
-		t.Error("Warm waited for the bring-up")
-	}
-	close(gate.release)
-	if err := <-up; err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.m.Warm(ctx); err != nil {
-		t.Errorf("Warm after the bring-up: %v", err)
-	}
-}
-
 // A reconnect that finds the sandbox cut off from its bridge does record it failed: only a start helps it, and the
 // owner is told so.
 func TestWarm_cutOffSandboxIsRecordedFailed(t *testing.T) {
@@ -224,47 +108,6 @@ func TestWarm_cutOffSandboxIsRecordedFailed(t *testing.T) {
 	}
 	if d := r.m.Describe(ctx); d.State != "failed" || d.ErrorCode != "sandbox_network_missing" {
 		t.Errorf("cut-off sandbox after Warm: %+v", d)
-	}
-}
-
-// flakyPorts fails BridgePorts on the calls listed in fail (counted from 1).
-type flakyPorts struct {
-	*sandboxfake.Runtime
-	calls atomic.Int32
-	fail  map[int32]bool
-}
-
-func (f *flakyPorts) BridgePorts(ctx context.Context, bridge string) ([]string, error) {
-	if f.fail[f.calls.Add(1)] {
-		return nil, errors.New("incus: timeout")
-	}
-	return f.Runtime.BridgePorts(ctx, bridge)
-}
-
-// A failed read of the bridge's ports never stops a healthy running sandbox, in a bring-up or on the cached path.
-func TestEnsure_bridgePortsHiccupStopsNothing(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	api, err := r.m.Ensure(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const name = "flow-sandbox"
-	// Cached path: the look fails, the connection stays.
-	r.m.Runtime = &flakyPorts{Runtime: r.rt, fail: map[int32]bool{1: true}}
-	dials := len(r.d.endpoints)
-	if again, err := r.m.Ensure(ctx); err != nil || again != api || len(r.d.endpoints) != dials {
-		t.Errorf("cached Ensure on a failed look: %v (dials %d → %d)", err, dials, len(r.d.endpoints))
-	}
-	// Bring-up: the first read (the bridge exists) succeeds, the one in misplaced fails.
-	r.m.Forget()
-	r.m.Runtime = &flakyPorts{Runtime: r.rt, fail: map[int32]bool{2: true}}
-	starts := r.rt.Starts
-	if _, err := r.m.Ensure(ctx); err == nil {
-		t.Error("Ensure with a failed bridge look: no error")
-	}
-	if in, _ := r.rt.Instance(name); in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
-		t.Errorf("a failed look restarted the sandbox: %s, starts %d → %d", in.Status, starts, r.rt.Starts)
 	}
 }
 

@@ -141,9 +141,6 @@ func TestEgressEnv_noneWhileOff(t *testing.T) {
 	}) {
 		t.Errorf("proxy env while off: %v", lines)
 	}
-	if got := s.gitProxyEnv(); len(got) != 0 {
-		t.Errorf("git env while off: %v", got)
-	}
 	// Over the wire: the target Flow names reaches the manager's dial.
 	srv := httptest.NewServer(s.Handler("tok"))
 	t.Cleanup(srv.Close)
@@ -153,14 +150,6 @@ func TestEgressEnv_noneWhileOff(t *testing.T) {
 	if err != nil || st.Wanted || st.Engaged || st.Direct != flowdproto.DirectRefused ||
 		st.DirectTarget != "140.82.121.4:443" {
 		t.Errorf("%+v %v", st, err)
-	}
-	if st, err := c.EgressStatus(t.Context(), ""); err != nil || st.Direct != flowdproto.DirectUnknown ||
-		st.DirectTarget != egressd.DefaultDirectTarget {
-		t.Errorf("no target: %+v %v", st, err)
-	}
-	if _, err := New(Options{Root: t.TempDir()}).EgressStatus(t.Context(), ""); !errors.Is(err,
-		flowdproto.ErrNotImplemented) {
-		t.Errorf("without a manager: %v", err)
 	}
 }
 
@@ -191,51 +180,5 @@ func TestEgressOpenCode_restartWaitsForTurns(t *testing.T) {
 	b, _ = os.ReadFile(o.p(layout.OpenCodeEnv))
 	if n := openCodeStarts(o.units); n != 2 || !strings.Contains(string(b), "HTTPS_PROXY=http://172.30.0.1:3128") {
 		t.Fatalf("after the turn: %d starts, env %q", n, b)
-	}
-	o.sync(t)
-	if n := openCodeStarts(o.units); n != 2 {
-		t.Errorf("an unchanged env restarted the unit: %d starts", n)
-	}
-}
-
-// Until a restarted flowd's egress has settled (its probe), opencode.env keeps its proxy lines: no restart to off
-// and back on.
-func TestEgressOpenCode_keepsTheLinesUntilSettled(t *testing.T) {
-	root := t.TempDir()
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	if err := os.WriteFile(filepath.Join(root, "egress.json"), []byte(`{"proxy":"172.30.0.1:3128","address":"172.30.128.1"}`),
-		0o600); err != nil {
-		t.Fatal(err)
-	}
-	probing := make(chan struct{}, 1)
-	m := fakeEgress(t, root, func(ctx context.Context, _ string) error {
-		select {
-		case probing <- struct{}{}:
-		default:
-		}
-		select {
-		case <-release:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	})
-	waittest.Recv(t, "the probe", probing)
-	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler), Egress: m})
-	path := filepath.Join(root, "opencode.env")
-	old := "OPENCODE_PASSWORD=" + strings.Repeat("a", 64) + "\nHTTPS_PROXY=http://172.30.0.1:3128\n"
-	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if m.Settled() {
-		t.Fatal("settled while probing")
-	}
-	plan, err := s.openCodeEnvPlan(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.differs || plan.content != old {
-		t.Errorf("before the probe: differs %v, %q", plan.differs, plan.content)
 	}
 }

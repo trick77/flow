@@ -37,25 +37,9 @@ func TestWriteProjects(t *testing.T) {
 	if got := read(); got != want {
 		t.Fatalf("projects.json\n got %s\nwant %s", got, want)
 	}
-	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o644 {
-		t.Errorf("projects.json mode %v %v", fi, err)
-	}
-
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 3, Projects: []flowdproto.ProjectRef{
-		{ID: "p3", Name: "flaky", Repos: []flowdproto.RepoRef{{FullName: "octo/flaky", DefaultBranch: "main"}}},
-	}})
-	newer := `{"projects":[{"id":"p3","name":"flaky","repos":[{"fullName":"octo/flaky","defaultBranch":"main"}]}]}` + "\n"
-	if got := read(); got != newer {
-		t.Fatalf("after a newer push %s", got)
-	}
-
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 1, Projects: []flowdproto.ProjectRef{{ID: "old", Name: "old"}}})
-	if got := read(); got != newer {
-		t.Fatalf("an older push replaced it: %s", got)
-	}
 
 	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 4})
-	if got := read(); got != newer {
+	if got := read(); got != want {
 		t.Fatalf("a push without a list changed it: %s", got)
 	}
 

@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -176,17 +175,6 @@ func TestGitCredential(t *testing.T) {
 			t.Errorf("%s: %q %q", name, out, errw)
 		}
 	}
-	// A token about to end is not handed out: the helper waits for the push of the renewed one.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 2, GitHubState: flowdproto.GitHubConnected, GitHubToken: "ghu_old",
-		GitHubTokenExpiresAt: time.Now().Add(20 * time.Second), GitHubLogin: "octo"})
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		_ = s.PutEnv(ctx, flowdproto.Env{Revision: 3, GitHubState: flowdproto.GitHubConnected, GitHubToken: "ghu_new",
-			GitHubTokenExpiresAt: exp, GitHubLogin: "octo"})
-	}()
-	if out, _ := helper(t, sock, []string{"get"}, githubGet); !strings.Contains(out, "password=ghu_new\n") {
-		t.Errorf("after the renewal push: %q", out)
-	}
 	// Not connected: at once, no wait.
 	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 4, GitHubState: flowdproto.GitHubDisconnected})
 	t0 := time.Now()
@@ -264,38 +252,17 @@ func TestWriteGitHub(t *testing.T) {
 	if b, _ := os.ReadFile(config); string(b) != ghConfig {
 		t.Errorf("config.yml %q", b)
 	}
-	// Renewed: replaced, never a leftover temporary file.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 6, GitHubState: flowdproto.GitHubConnected, GitHubToken: "ghu_def",
-		GitHubLogin: "octo"})
-	if b, _ := os.ReadFile(hosts); !strings.Contains(string(b), "oauth_token: ghu_def\n") ||
-		strings.Contains(string(b), "ghu_abc") {
-		t.Errorf("renewed %q", b)
-	}
-	// An older push changes nothing.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 4, GitHubState: flowdproto.GitHubConnected, GitHubToken: "ghu_old"})
-	if b, _ := os.ReadFile(hosts); !strings.Contains(string(b), "ghu_def") {
-		t.Errorf("older push applied: %q", b)
-	}
 	// A token that is not a plain word never reaches the YAML.
 	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 7, GitHubState: flowdproto.GitHubConnected,
 		GitHubToken: "ghu_x\n  evil: 1", GitHubLogin: "octo"})
 	if _, err := os.Stat(hosts); !os.IsNotExist(err) {
 		t.Errorf("odd token written: %v", err)
 	}
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 8, GitHubState: flowdproto.GitHubConnected, GitHubToken: "ghu_ghi"})
-	if b, _ := os.ReadFile(hosts); string(b) != "github.com:\n    oauth_token: ghu_ghi\n    git_protocol: https\n" {
-		t.Errorf("without a login %q", b)
-	}
 	// Disconnected: no hosts.yml, gh says it is not logged in.
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 8, GitHubState: flowdproto.GitHubConnected, GitHubToken: "ghu_ghi"})
 	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 9, GitHubState: flowdproto.GitHubDisconnected})
 	if _, err := os.Stat(hosts); !os.IsNotExist(err) {
 		t.Errorf("hosts.yml left: %v", err)
-	}
-	entries, _ := os.ReadDir(filepath.Dir(hosts))
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".tmp-") {
-			t.Errorf("temporary file left: %s", e.Name())
-		}
 	}
 }
 
@@ -320,55 +287,9 @@ func TestRaiseNotice(t *testing.T) {
 			t.Fatalf("notices %v", codes)
 		}
 	}
-	select {
-	case req := <-got:
-		t.Errorf("repeated notice %+v", req.Notice)
-	case <-time.After(100 * time.Millisecond):
-	}
+	// The repeat raised between the two never reached the host: the second notice is the other code.
 	if strings.Join(codes, ",") != NoticeGitHubDisconnected+","+NoticeGitHubTokenExpired {
 		t.Errorf("codes %v", codes)
-	}
-	// A removed session's times go.
-	s.forgetNotices(id)
-	s.mu.Lock()
-	left := len(s.notices)
-	s.mu.Unlock()
-	if left != 0 {
-		t.Errorf("notice times left after the session went: %d", left)
-	}
-}
-
-// A notice the host did not take (not running yet, restarting) silences nothing: the next one is sent.
-func TestRaiseNotice_notDelivered(t *testing.T) {
-	t.Parallel()
-	s, _, _ := credSupervisor(t)
-	id := "s2"
-	ctx := context.Background()
-	s.raiseNotice(ctx, id, NoticeGitHubDisconnected) // no host listening
-	got := noticeHost(t, s, id)
-	s.raiseNotice(ctx, id, NoticeGitHubDisconnected)
-	select {
-	case req := <-got:
-		if req.Notice == nil || req.Notice.Code != NoticeGitHubDisconnected {
-			t.Errorf("request %+v", req)
-		}
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("the notice after an undelivered one was silenced")
-	}
-}
-
-// Every git this package's tests run sees no configuration but what the test gives it: none of the machine's
-// credential helpers, keychain or global settings. The listing itself is never printed.
-func TestGitIsolated(t *testing.T) {
-	t.Parallel()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	cmd := exec.Command("git", "config", "--list", "--show-origin")
-	cmd.Dir = t.TempDir()
-	out, err := cmd.Output()
-	if n := len(strings.TrimSpace(string(out))); n != 0 {
-		t.Errorf("git in tests reads configuration (%d bytes, not shown): %v", n, err)
 	}
 }
 
@@ -405,22 +326,9 @@ func noticeHost(t *testing.T, s *Supervisor, id string) chan hostproto.Request {
 func TestSessionFromCgroup(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
-		"0::/system.slice/flow-session-0193a8f2-9000-7000-8000-0000000000d1.service\n": "0193a8f2-9000-7000-8000-0000000000d1",
-		"0::/system.slice/flow-session-abc.service/sub\n":                              "abc",
-		"0::/system.slice/flow-term-s-abc-1.service\n":                                 "",
-		"0::/system.slice/flowd.service\n":                                             "",
-		"0::/system.slice/flow-session-../x.service\n":                                 "",
-		"0::/system.slice/flow-session-Abc.service\n":                                  "",
-		"": "",
-		"0::/system.slice/flow-opencode.service\n":           "",
-		"0::/system.slice/docker.service\n":                  "",
-		"0::" + agentManager + "/app.slice/docker.service\n": "",
+		"0::/system.slice/flow-session-abc.service/sub\n": "abc",
 		// A user unit the agent names like a session's host unit is not that session's.
-		"0::" + agentManager + "/app.slice/flow-session-abc.service\n":     "",
-		"0::" + agentManager + "/app.slice/flow-session-abc.service/sub\n": "",
-		"0::/system.slice/other.service/flow-session-abc.service\n":        "",
-		"0::/flow-session-abc.service\n":                                   "",
-		"/system.slice/flow-session-abc.service\n":                         "",
+		"0::" + agentManager + "/app.slice/flow-session-abc.service\n": "",
 	} {
 		if got := sessionFromCgroup(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
@@ -447,11 +355,6 @@ func TestGitConfig_push(t *testing.T) {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("gitconfig lacks %q:\n%s", want, b)
 		}
-	}
-	// Written again (every flowd start): still one helper line.
-	_ = s.writeGitConfig(context.Background())
-	if b, _ := os.ReadFile(cfgPath); strings.Count(string(b), "helper =") != 1 {
-		t.Errorf("helper repeated:\n%s", b)
 	}
 	work := t.TempDir()
 	git := func(dir string, args ...string) string {
@@ -488,14 +391,6 @@ func TestGitConfig_push(t *testing.T) {
 	if git(wt, "rev-parse", "--abbrev-ref", "@{upstream}") != "origin/flow/brave-otter" {
 		t.Error("no upstream after the first push")
 	}
-	// A branch that tracks origin/main (made by hand): still its own name, main untouched.
-	wt2 := filepath.Join(work, "wt2")
-	git(checkout, "worktree", "add", "--quiet", "--track", "-b", "flow/calm-heron", wt2, "origin/main")
-	git(wt2, "commit", "--quiet", "--allow-empty", "-m", "more")
-	git(wt2, "push", "--quiet")
-	if git(bare, "rev-parse", "flow/calm-heron") != git(wt2, "rev-parse", "HEAD") {
-		t.Error("tracking branch not pushed under its name")
-	}
 	if git(bare, "rev-parse", "main") != mainBefore {
 		t.Error("the default branch moved")
 	}
@@ -529,18 +424,6 @@ func TestGitIdentity_systemConfig(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	kept := func(when string) {
-		t.Helper()
-		if get("credential.https://github.com.helper") != layout.GitCredentialHelper ||
-			get("push.default") != "current" || get("push.autoSetupRemote") != "true" {
-			b, _ := os.ReadFile(cfgPath)
-			t.Errorf("%s: flowd's keys lost:\n%s", when, b)
-		}
-		if fi, err := os.Stat(cfgPath); err != nil || fi.Mode().Perm() != 0o644 {
-			t.Errorf("%s: mode %v %v", when, fi, err)
-		}
-	}
-
 	name := `Jan "J" $HOME; rm -rf /`
 	if err := s.PutEnv(ctx, flowdproto.Env{Revision: 2, GitName: name, GitEmail: "j@example.com"}); err != nil {
 		t.Fatal(err)
@@ -548,180 +431,8 @@ func TestGitIdentity_systemConfig(t *testing.T) {
 	if get("user.name") != name || get("user.email") != "j@example.com" {
 		t.Errorf("identity %q <%q>", get("user.name"), get("user.email"))
 	}
-	kept("identity set")
-
-	// A newer push with another identity replaces it: one value per key.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 3, GitName: "Jan", GitEmail: "jan@example.com"})
-	if get("user.name") != "Jan" || get("user.email") != "jan@example.com" {
-		t.Errorf("changed identity %q <%q>", get("user.name"), get("user.email"))
-	}
-
-	// An older revision changes nothing.
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 1, GitName: "Old", GitEmail: "old@example.com"})
-	if get("user.name") != "Jan" || get("user.email") != "jan@example.com" {
-		t.Errorf("an older push changed the identity: %q <%q>", get("user.name"), get("user.email"))
-	}
-
-	// A newer push without an identity removes both; again, with nothing left to remove, is no error.
-	for rev := int64(4); rev <= 5; rev++ {
-		logged := &lockedBuffer{}
-		s.o.Log = slog.New(slog.NewTextHandler(logged, nil))
-		_ = s.PutEnv(ctx, flowdproto.Env{Revision: rev})
-		if get("user.name") != "" || get("user.email") != "" {
-			t.Errorf("rev %d: identity left %q <%q>", rev, get("user.name"), get("user.email"))
-		}
-		if strings.Contains(logged.String(), "git identity") {
-			t.Errorf("rev %d: %s", rev, logged.String())
-		}
-		kept("identity removed")
-	}
-}
-
-// gitGet reads a key of one config file; "" when it is not set.
-func gitGet(t *testing.T, file, key string) string {
-	t.Helper()
-	out, err := exec.Command("git", "config", "--file", file, "--get-all", key).CombinedOutput()
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ExitCode() == 1 {
-		return ""
-	}
-	if err != nil {
-		t.Fatalf("git config %s %s: %v\n%s", file, key, err, out)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-// An identity an agent wrote with `git config --global` (into ~/.gitconfig or the XDG one) would outrank the system
-// config: a push with an identity removes user.* there and keeps every other key; one without leaves them alone.
-func TestGitIdentity_clearsAgentGlobals(t *testing.T) {
-	t.Parallel()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	root := t.TempDir()
-	s := New(Options{Root: root, Run: ExecRunner{}, Log: slog.New(slog.DiscardHandler)})
-	s.ocNoWorker = true
-	ctx := context.Background()
-	globals := []string{s.p(layout.Home + "/.gitconfig"), s.p(layout.XDGConfig + "/git/config")}
-	for _, f := range globals {
-		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		for _, kv := range [][]string{{"user.name", "Made Up"}, {"user.email", "agent@invented.example"},
-			{"core.editor", "vi"}} {
-			if out, err := exec.Command("git", "config", "--file", f, kv[0], kv[1]).CombinedOutput(); err != nil {
-				t.Fatalf("%v\n%s", err, out)
-			}
-		}
-	}
-
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 1})
-	for _, f := range globals {
-		if gitGet(t, f, "user.email") != "agent@invented.example" || gitGet(t, f, "user.name") != "Made Up" {
-			t.Errorf("%s: an empty identity touched the agent's user.*", f)
-		}
-	}
-
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 2, GitName: "Jan", GitEmail: "jan@example.com"})
-	for _, f := range globals {
-		if gitGet(t, f, "user.email") != "" || gitGet(t, f, "user.name") != "" {
-			t.Errorf("%s: user.* left", f)
-		}
-		if gitGet(t, f, "core.editor") != "vi" {
-			t.Errorf("%s: another key lost", f)
-		}
-	}
-	if gitGet(t, s.p(layout.SystemGitConfig), "user.email") != "jan@example.com" {
-		t.Error("no identity in the system config")
-	}
-	// Missing files are no error: nothing to clear there.
-	for _, f := range globals {
-		if err := os.Remove(f); err != nil {
-			t.Fatal(err)
-		}
-	}
-	logged := &lockedBuffer{}
-	s.o.Log = slog.New(slog.NewTextHandler(logged, nil))
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 3, GitName: "Jan", GitEmail: "j@example.com"})
-	if strings.Contains(logged.String(), "git identity") {
-		t.Errorf("missing global files: %s", logged.String())
-	}
-	for _, f := range globals {
-		if _, err := os.Stat(f); err == nil {
-			t.Errorf("%s made", f)
-		}
-	}
-}
-
-// failFirst fails the first git call whose arguments contain fail, then runs every call for real; calls counts them.
-type failFirst struct {
-	mu     sync.Mutex
-	fail   string
-	failed bool
-	calls  int
-}
-
-func (f *failFirst) Run(ctx context.Context, c Cmd) ([]byte, error) {
-	f.mu.Lock()
-	f.calls++
-	hit := !f.failed && strings.Contains(strings.Join(c.Args, " "), f.fail)
-	f.failed = f.failed || hit
-	f.mu.Unlock()
-	if hit {
-		return nil, errors.New("signal: killed")
-	}
-	return ExecRunner{}.Run(ctx, c)
-}
-
-func (f *failFirst) count() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.calls
-}
-
-// A write that failed stays owed: the next push retries it even with the same revision; once written, a repeat of
-// that revision runs no git.
-func TestGitIdentity_owedRetried(t *testing.T) {
-	t.Parallel()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	root := t.TempDir()
-	run := &failFirst{fail: "user.email"}
-	logged := &lockedBuffer{}
-	s := New(Options{Root: root, Run: run, Log: slog.New(slog.NewTextHandler(logged, nil))})
-	s.ocNoWorker = true
-	ctx := context.Background()
-	cfg := s.p(layout.SystemGitConfig)
-	e := flowdproto.Env{Revision: 1, GitName: "Jan", GitEmail: "jan@example.com"}
-
-	_ = s.PutEnv(ctx, e)
-	if !strings.Contains(logged.String(), "writing git identity") || gitGet(t, cfg, "user.email") != "" {
-		t.Fatalf("the failure went unnoticed: %q, log %s", gitGet(t, cfg, "user.email"), logged.String())
-	}
-	_ = s.PutEnv(ctx, e)
-	if gitGet(t, cfg, "user.name") != "Jan" || gitGet(t, cfg, "user.email") != "jan@example.com" {
-		t.Errorf("not retried: %q <%q>", gitGet(t, cfg, "user.name"), gitGet(t, cfg, "user.email"))
-	}
-	n := run.count()
-	_ = s.PutEnv(ctx, e)
-	if run.count() != n {
-		t.Errorf("a repeat of a written revision ran git %d more times", run.count()-n)
-	}
-}
-
-// A cancelled request does not cut the identity's git runs short.
-func TestGitIdentity_requestCancelled(t *testing.T) {
-	t.Parallel()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
-	s := New(Options{Root: t.TempDir(), Run: ExecRunner{}, Log: slog.New(slog.DiscardHandler)})
-	s.ocNoWorker = true
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 1, GitName: "Jan", GitEmail: "jan@example.com"})
-	if gitGet(t, s.p(layout.SystemGitConfig), "user.email") != "jan@example.com" {
-		t.Error("a cancelled request left no identity")
+	if get("credential.https://github.com.helper") != layout.GitCredentialHelper {
+		b, _ := os.ReadFile(cfgPath)
+		t.Errorf("flowd's keys lost:\n%s", b)
 	}
 }

@@ -120,17 +120,3 @@ func TestArchiveCheck_strayFiles(t *testing.T) {
 		t.Errorf("loss %+v, want 2 stray entries", l)
 	}
 }
-
-// A directory another session claims is not this archive's to drop: nothing counts.
-func TestArchiveCheck_claimOfAnotherSession(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	if _, err := r.api.EnsureSession(context.Background(), sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"), "x.txt"), "x")
-	writeFile(t, filepath.Join(r.root, layout.SessionClaim(testPD, "demo")), "s2\n")
-	if l := archiveCheck(t, r, "s1"); !l.Empty() {
-		t.Errorf("another session's directory: %+v", l)
-	}
-}

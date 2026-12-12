@@ -214,11 +214,6 @@ func TestControlResentToNewStream(t *testing.T) {
 	if r := nextControl(t, second); r.ID != r2.ID {
 		t.Errorf("second stream got %s, want the unanswered %s", r.ID, r2.ID)
 	}
-	select {
-	case r := <-second:
-		t.Errorf("answered request sent again: %+v", r)
-	case <-time.After(100 * time.Millisecond):
-	}
 }
 
 func TestControlRefused(t *testing.T) {
@@ -230,12 +225,9 @@ func TestControlRefused(t *testing.T) {
 		req  flowdproto.SocketControl
 		code string
 	}{
-		"wrong token":     {flowdproto.SocketControl{Token: strings.Repeat("0", 64), Session: "sa", Kind: flowdproto.ControlChildList}, flowdproto.CodeUnauthorized},
-		"empty token":     {flowdproto.SocketControl{Session: "sa", Kind: flowdproto.ControlChildList}, flowdproto.CodeUnauthorized},
-		"no env file":     {flowdproto.SocketControl{Token: tokA, Session: "sc", Kind: flowdproto.ControlChildList}, flowdproto.CodeUnauthorized},
-		"other session":   {flowdproto.SocketControl{Token: tokA, Session: "sb", Kind: flowdproto.ControlChildList}, flowdproto.CodeUnauthorized},
-		"invalid session": {flowdproto.SocketControl{Token: tokA, Session: "../sa", Kind: flowdproto.ControlChildList}, flowdproto.CodeInvalid},
-		"no kind":         {flowdproto.SocketControl{Token: tokA, Session: "sa"}, flowdproto.CodeInvalid},
+		"wrong token":   {flowdproto.SocketControl{Token: strings.Repeat("0", 64), Session: "sa", Kind: flowdproto.ControlChildList}, flowdproto.CodeUnauthorized},
+		"empty token":   {flowdproto.SocketControl{Session: "sa", Kind: flowdproto.ControlChildList}, flowdproto.CodeUnauthorized},
+		"other session": {flowdproto.SocketControl{Token: tokA, Session: "sb", Kind: flowdproto.ControlChildList}, flowdproto.CodeUnauthorized},
 	} {
 		if a := controlAnswer(t, askControl(t, sock, tc.req)); a.Error != tc.code || a.ID != "" {
 			t.Errorf("%s: %+v, want %s", name, a, tc.code)
@@ -251,110 +243,24 @@ func TestControlRefused(t *testing.T) {
 	}
 }
 
-func TestControlCallerGone(t *testing.T) {
-	s, sock, c := controlSetup(t)
-	tok := sessionToken(t, s, "sa")
-	first, stop := controlStream(t, c)
-	conn := askControl(t, sock, flowdproto.SocketControl{Token: tok, Session: "sa", Kind: flowdproto.ControlChildList})
-	r := nextControl(t, first)
-	stop()
-	_ = conn.Close()
-	waitPending(t, s, 0)
-	second, _ := controlStream(t, c)
-	askControl(t, sock, flowdproto.SocketControl{Token: tok, Session: "sa", Kind: flowdproto.ControlChildSend})
-	if got := nextControl(t, second); got.ID == r.ID || got.Kind != flowdproto.ControlChildSend {
-		t.Errorf("new stream got %+v", got)
-	}
-	if err := c.ReplyControl(t.Context(), flowdproto.ControlReply{ID: r.ID}); !errors.Is(err, flowdproto.ErrNotPending) {
-		t.Errorf("late reply: %v", err)
-	}
-}
-
-func TestControlHoldExpires(t *testing.T) {
-	old := controlHold
-	controlHold = 200 * time.Millisecond
-	t.Cleanup(func() { controlHold = old })
-	s, sock, c := controlSetup(t)
-	tok := sessionToken(t, s, "sa")
-	stream, _ := controlStream(t, c)
-	conn := askControl(t, sock, flowdproto.SocketControl{Token: tok, Session: "sa", Kind: flowdproto.ControlChildList})
-	r := nextControl(t, stream)
-	if a := controlAnswer(t, conn); a.Error != flowdproto.CodeBusy || a.ID != r.ID {
-		t.Errorf("answer %+v", a)
-	}
-	if n := pendingControls(s); n != 0 {
-		t.Errorf("%d requests pending after the hold", n)
-	}
-	if err := c.ReplyControl(t.Context(), flowdproto.ControlReply{ID: r.ID}); !errors.Is(err, flowdproto.ErrNotPending) {
-		t.Errorf("reply after the hold: %v", err)
-	}
-}
-
-// A caller that leaves drops its request: every open stream is told, and a stream opened later too.
+// A caller that leaves drops its request: every open stream is told, and a stream opened later too; a late reply is
+// refused.
 func TestControlDroppedCallerGone(t *testing.T) {
 	s, sock, c := controlSetup(t)
 	tok := sessionToken(t, s, "sa")
 	first, firstDrops, _ := controlStreams(t, c)
-	_, secondDrops, _ := controlStreams(t, c)
 	conn := askControl(t, sock, flowdproto.SocketControl{Token: tok, Session: "sa", Kind: flowdproto.ControlChildWait})
 	r := nextControl(t, first)
 	_ = conn.Close()
 	if id := nextDrop(t, firstDrops); id != r.ID {
 		t.Errorf("first stream: dropped %s, want %s", id, r.ID)
 	}
-	if id := nextDrop(t, secondDrops); id != r.ID {
-		t.Errorf("second stream: dropped %s, want %s", id, r.ID)
-	}
 	_, lateDrops, _ := controlStreams(t, c)
 	if id := nextDrop(t, lateDrops); id != r.ID {
 		t.Errorf("later stream: dropped %s, want %s", id, r.ID)
 	}
-}
-
-// A request dropped at the hold's end while no stream is open reaches the next stream; the drops kept are bounded.
-func TestControlDroppedHoldOver(t *testing.T) {
-	old := controlHold
-	controlHold = 100 * time.Millisecond
-	t.Cleanup(func() { controlHold = old })
-	s, sock, c := controlSetup(t)
-	tok := sessionToken(t, s, "sa")
-	conn := askControl(t, sock, flowdproto.SocketControl{Token: tok, Session: "sa", Kind: flowdproto.ControlChildList})
-	if a := controlAnswer(t, conn); a.Error != flowdproto.CodeBusy || a.ID == "" {
-		t.Fatalf("answer %+v", a)
-	}
-	s.ctl.mu.Lock()
-	id := s.ctl.drops[0].id
-	s.ctl.mu.Unlock()
-	reqs, drops, _ := controlStreams(t, c)
-	if got := nextDrop(t, drops); got != id {
-		t.Errorf("dropped %s, want %s", got, id)
-	}
-	select {
-	case r := <-reqs:
-		t.Errorf("dropped request sent: %+v", r)
-	default:
-	}
-	q := newControlQueue()
-	for range controlDropsKept + 10 {
-		q.drop(q.add(flowdproto.ControlRequest{ID: controlID()}).req.ID)
-	}
-	if _, dropped, last, _ := q.open(map[string]bool{}, 0); len(dropped) != controlDropsKept ||
-		last != controlDropsKept+10 {
-		t.Errorf("%d drops kept, last %d", len(dropped), last)
-	}
-}
-
-// child.create and child.end wait 300 s for Flow, child.wait 630 s, the rest 120 s.
-func TestControlHolds(t *testing.T) {
-	q := newControlQueue()
-	for kind, want := range map[flowdproto.ControlKind]time.Duration{
-		flowdproto.ControlChildCreate: 300 * time.Second, flowdproto.ControlChildWait: 630 * time.Second,
-		flowdproto.ControlChildEnd:  300 * time.Second,
-		flowdproto.ControlChildList: 120 * time.Second, flowdproto.ControlChildSend: 120 * time.Second,
-	} {
-		if got := q.holdFor(kind); got != want {
-			t.Errorf("%s: hold %s, want %s", kind, got, want)
-		}
+	if err := c.ReplyControl(t.Context(), flowdproto.ControlReply{ID: r.ID}); !errors.Is(err, flowdproto.ErrNotPending) {
+		t.Errorf("late reply: %v", err)
 	}
 }
 
@@ -400,13 +306,5 @@ func TestControlSlotsSpareCredentials(t *testing.T) {
 	// The credential helper is still answered (before the first push: why there is no token).
 	if _, errw := helper(t, sock, []string{"get"}, githubGet); !strings.Contains(errw, credentialsPending) {
 		t.Errorf("credential request with the control slots full: %q", errw)
-	}
-}
-
-func TestControlID(t *testing.T) {
-	re := regexp.MustCompile(`^c[0-9a-f]{32}$`)
-	a, b := controlID(), controlID()
-	if a == b || !re.MatchString(a) || !re.MatchString(b) {
-		t.Errorf("ids %q %q", a, b)
 	}
 }

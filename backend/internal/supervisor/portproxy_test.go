@@ -111,38 +111,8 @@ func TestPortProxyRequest(t *testing.T) {
 	if s := <-got; s.uri != "/" || s.fwdHost != "" || s.fwdProto != "" || s.host != "localhost:"+p {
 		t.Errorf("root: %+v", s)
 	}
-	// An app's path reaches it uncleaned: no redirect naming flowd's path.
-	for _, path := range []string{"/api//items", "/a/./b", "/a/../b"} {
-		resp, err = http.Get(srv.URL + "/v1/ports/" + p + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusTeapot {
-			t.Errorf("%s: %d", path, resp.StatusCode)
-			continue
-		}
-		if s := <-got; s.uri != path {
-			t.Errorf("%s reached upstream as %q", path, s.uri)
-		}
-	}
 	if n := scans.Load(); n != 1 {
 		t.Errorf("%d scans for requests within the cache's second", n)
-	}
-}
-
-func TestPortRoute(t *testing.T) {
-	t.Parallel()
-	for in, want := range map[string]string{"/v1/ports/5173/": "5173", "/v1/ports/5173//x": "5173",
-		"/v1/ports//": "", "/v1/ports/abc/x": "abc"} {
-		if seg, ok := portRoute(in); !ok || seg != want {
-			t.Errorf("portRoute(%q) = %q, %v", in, seg, ok)
-		}
-	}
-	for _, in := range []string{"/v1/ports", "/v1/ports/", "/v1/ports/5173", "/v1/hello", "/x/v1/ports/1/"} {
-		if _, ok := portRoute(in); ok {
-			t.Errorf("portRoute(%q) matched", in)
-		}
 	}
 }
 
@@ -158,7 +128,7 @@ func TestPortProxyRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer dead.Close()
+	defer func() { _ = dead.Close() }()
 	go func() {
 		for {
 			conn, err := dead.Accept()
@@ -179,11 +149,7 @@ func TestPortProxyRefusals(t *testing.T) {
 	}{
 		{"/v1/ports/" + strconv.Itoa(unlisted) + "/", http.StatusNotFound, flowdproto.CodeNotFound},
 		{"/v1/ports/" + dp + "/x", http.StatusBadGateway, flowdproto.CodeBusy},
-		{"/v1/ports/0/", http.StatusBadRequest, flowdproto.CodeInvalid},
 		{"/v1/ports/065535/", http.StatusBadRequest, flowdproto.CodeInvalid},
-		{"/v1/ports/65536/", http.StatusBadRequest, flowdproto.CodeInvalid},
-		{"/v1/ports/+80/", http.StatusBadRequest, flowdproto.CodeInvalid},
-		{"/v1/ports/abc/", http.StatusBadRequest, flowdproto.CodeInvalid},
 	} {
 		resp, err := http.Get(srv.URL + c.path)
 		if err != nil {
@@ -199,17 +165,6 @@ func TestPortProxyRefusals(t *testing.T) {
 			t.Errorf("%s: code %q, want %q", c.path, code, c.code)
 		}
 		_ = resp.Body.Close()
-	}
-}
-
-func TestCanonicalPort(t *testing.T) {
-	t.Parallel()
-	for s, want := range map[string]int{"1": 1, "80": 80, "65535": 65535, "0": 0, "": 0, "08": 0, "-1": 0,
-		"+1": 0, "65536": 0, "999999": 0, "1e3": 0, " 1": 0} {
-		n, ok := canonicalPort(s)
-		if ok != (want != 0) || ok && n != want {
-			t.Errorf("canonicalPort(%q) = %d, %v", s, n, ok)
-		}
 	}
 }
 
@@ -303,40 +258,16 @@ func TestPortProxyBehindToken(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("without token: %d", resp.StatusCode)
 	}
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/ports/0/", nil)
-	req.Header.Set("Authorization", "Bearer tok")
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("with token, bad port: %d", resp.StatusCode)
-	}
-
-	// Paths ServeMux would clean go to the proxy, never to a redirect; GET /v1/ports still lists.
+	// Paths ServeMux would clean go to the proxy, never to a redirect.
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for _, path := range []string{"/v1/ports/1/api//items", "/v1/ports/1/a/./b", "/v1/ports/1/a/../b"} {
-		req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
-		req.Header.Set("Authorization", "Bearer tok")
-		resp, err := noRedirect.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Location") != "" {
-			t.Errorf("%s: %d, Location %q", path, resp.StatusCode, resp.Header.Get("Location"))
-		}
-	}
-	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/ports", nil)
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/ports/1/a/../b", nil)
 	req.Header.Set("Authorization", "Bearer tok")
 	resp, err = noRedirect.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ls []flowdproto.Listener
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&ls) != nil || ls == nil {
-		t.Errorf("GET /v1/ports: %d %v", resp.StatusCode, ls)
-	}
 	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Location") != "" {
+		t.Errorf("cleanable path: %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
 }

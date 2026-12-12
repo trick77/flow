@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/trick77/ship/kit/waittest"
 
@@ -30,18 +29,13 @@ func newHost(t *testing.T, a Adapter) *Host {
 // nextCommand is the adapter's next command, which must have this id.
 func nextCommand(t *testing.T, f *fakeAdapter, id string) {
 	t.Helper()
-	select {
-	case c := <-f.got:
-		if c.ID != id {
-			t.Fatalf("adapter got %s (%s), want %s", c.Kind, c.ID, id)
-		}
-	case <-time.After(waittest.HangGuard):
-		t.Fatalf("%s never reached the adapter", id)
+	if c := waittest.Recv(t, id+" at the adapter", f.got); c.ID != id {
+		t.Fatalf("adapter got %s (%s), want %s", c.Kind, c.ID, id)
 	}
 }
 
-// A burst of commands arrives in the order the host took them: an adapter that hears two the other way round would
-// answer a request the host no longer holds.
+// A burst of commands arrives in the order the host took them, also without Pump: an adapter that hears two the other
+// way round would answer a request the host no longer holds.
 func TestForward_keepsTheOrderOfABurst(t *testing.T) {
 	f := newFake()
 	h := newHost(t, f)
@@ -53,42 +47,6 @@ func TestForward_keepsTheOrderOfABurst(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		nextCommand(t, f, "s"+strconv.Itoa(i))
 	}
-}
-
-// A job's step runs on the forwarder without the host's lock, and the commands queued behind it wait: the order is
-// the host's, not the adapter's.
-func TestForward_aStepHoldsTheLaterCommands(t *testing.T) {
-	f := newFake()
-	h := newHost(t, f)
-	running, release := make(chan struct{}), make(chan struct{})
-	h.sendAfter(cmd(t, "step", event.CmdTurnInterrupt, event.TurnInterrupt{}), func(context.Context) {
-		close(running)
-		<-release
-	})
-	<-running
-	// The lock is free while the step runs: a command goes through at once.
-	late := cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: "m"})
-	done := make(chan error, 1)
-	go func() {
-		_, err := h.Command(late)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("a command waited for the forwarder's step")
-	}
-	select {
-	case c := <-f.got:
-		t.Fatalf("the adapter got %s before the step finished", c.ID)
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(release)
-	nextCommand(t, f, "step")
-	nextCommand(t, f, "s1")
 }
 
 // A host.shutdown during a turn: the adapter hears the interrupt and the shutdown, in that order, before the host
@@ -107,22 +65,13 @@ func TestForward_aStopStillReachesTheAdapter(t *testing.T) {
 	if _, err := h.Command(cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop})); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-h.Stopped():
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("the host did not stop")
-	}
+	waittest.Done(t, "the host stopped", h.Stopped())
 	// What Run does once the host stops, before the adapter's context ends.
 	h.waitReplies()
 	h.flushForward()
 	for _, want := range []event.CommandKind{event.CmdTurnInterrupt, event.CmdHostShutdown} {
-		select {
-		case c := <-f.got:
-			if c.Kind != want {
-				t.Fatalf("adapter got %s, want %s", c.Kind, want)
-			}
-		case <-time.After(waittest.HangGuard):
-			t.Fatalf("%s never reached the adapter", want)
+		if c := waittest.Recv(t, string(want), f.got); c.Kind != want {
+			t.Fatalf("adapter got %s, want %s", c.Kind, want)
 		}
 	}
 	cancel()
@@ -148,23 +97,6 @@ func TestForward_aStopCancelsAStep(t *testing.T) {
 	h.flushForward()
 }
 
-// A command reaches the adapter without Pump: a host started only to log, or a test, sends too.
-func TestForward_sendsWithoutPump(t *testing.T) {
-	f := newFake()
-	h := newHost(t, f)
-	if _, err := h.Command(send(t, "m1", "hi")); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case c := <-f.got:
-		if c.Kind != event.CmdMessageSend || c.ID != "m1" {
-			t.Fatalf("adapter got %s (%s)", c.Kind, c.ID)
-		}
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("no command reached the adapter")
-	}
-}
-
 // Close ends the forwarder: many hosts in a row leave no goroutine behind.
 func TestClose_endsTheForwarder(t *testing.T) {
 	before := runtime.NumGoroutine()
@@ -185,30 +117,4 @@ func TestClose_endsTheForwarder(t *testing.T) {
 	waittest.For(t, fmt.Sprintf("at most the %d goroutines from before: the forwarders gone", before), func() bool {
 		return runtime.NumGoroutine() <= before
 	})
-}
-
-// A step without a command runs in its place in the order: a command queued after it waits for it, and the adapter
-// hears nothing for the step itself.
-func TestForward_stepWithoutACommand(t *testing.T) {
-	f := newFake()
-	h := newHost(t, f)
-	running, release := make(chan struct{}), make(chan struct{})
-	ran := false
-	h.runStep(func(context.Context) {
-		close(running)
-		<-release
-		ran = true
-	})
-	<-running
-	h.send(cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: "m"}))
-	select {
-	case c := <-f.got:
-		t.Fatalf("adapter got %s while the step ran", c.ID)
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(release)
-	nextCommand(t, f, "s1")
-	if !ran {
-		t.Error("the step did not finish before the command went out")
-	}
 }

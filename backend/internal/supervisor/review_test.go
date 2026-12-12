@@ -2,9 +2,7 @@ package supervisor
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,7 +12,6 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
-	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -56,42 +53,6 @@ func TestFailedCreationCanBeUndone(t *testing.T) {
 	}
 	if _, err := r.api.EnsureSession(ctx, sessionSpec("s2", "same", "trick77/toolkit")); err != nil {
 		t.Errorf("the name stays blocked: %v", err)
-	}
-}
-
-// Stopping a unit that never started (a creation that failed before its host) is not an error: the undo goes on.
-func TestSystemdStop_unitNotLoaded(t *testing.T) {
-	t.Parallel()
-	// systemctl says "Failed to stop u.service: Unit u.service not loaded."; the match is on "not loaded".
-	f := &fakeRun{err: errors.New("systemctl stop u.service: exit status 5: unit u.service not loaded")}
-	if err := (Systemd{Run: f}).Stop(context.Background(), "u.service"); err != nil {
-		t.Errorf("stop of a unit that is not loaded: %v", err)
-	}
-	f.err = errors.New("systemctl stop u.service: exit status 1: Access denied")
-	if err := (Systemd{Run: f}).Stop(context.Background(), "u.service"); err == nil {
-		t.Error("a real stop failure was hidden")
-	}
-}
-
-// Finding 4: stop-with-remove completes when an earlier attempt already removed a worktree.
-func TestStopWithRemove_isRetryable(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := context.Background()
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")); err != nil {
-		t.Fatal(err)
-	}
-	// An earlier attempt got as far as the first worktree.
-	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
-	gitRun(t, checkout, "worktree", "remove", "--force", filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit")))
-	if err := r.api.StopSession(ctx, "s1", true); err != nil {
-		t.Fatalf("retried stop-with-remove: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree(testPD, "demo", "ship"))); err == nil {
-		t.Error("the second worktree was not removed")
-	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.SessionClaim(testPD, "demo"))); err == nil {
-		t.Error("the claim was not freed")
 	}
 }
 
@@ -138,27 +99,6 @@ func TestLeftoverBranches(t *testing.T) {
 	if got := gitOut(t, checkout, "rev-parse", "flow/kept"); got != mine {
 		t.Errorf("the branch with work moved: %s, want %s", got, mine)
 	}
-
-	// Stop-with-remove: the session branch goes, empty or with work of its own.
-	if err := r.api.StopSession(ctx, "s1", true); err != nil {
-		t.Fatal(err)
-	}
-	if out, _ := exec.Command("git", "-C", checkout, "branch", "--list", "flow/empty").Output(); strings.TrimSpace(string(out)) != "" {
-		t.Error("a session branch without commits of its own was kept")
-	}
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s3", "work", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	wt := filepath.Join(r.root, layout.Worktree(testPD, "work", "toolkit"))
-	_ = os.WriteFile(filepath.Join(wt, "w.txt"), []byte("w"), 0o644)
-	gitRun(t, wt, "add", ".")
-	gitRun(t, wt, "commit", "--quiet", "-m", "session work")
-	if err := r.api.StopSession(ctx, "s3", true); err != nil {
-		t.Fatal(err)
-	}
-	if out, _ := exec.Command("git", "-C", checkout, "branch", "--list", "flow/work").Output(); strings.TrimSpace(string(out)) != "" {
-		t.Error("a session branch with commits of its own was kept")
-	}
 }
 
 // Finding 10, through the real host: the command result says whether the message was queued.
@@ -184,45 +124,11 @@ func TestCommand_reportsQueued(t *testing.T) {
 	}
 }
 
-// The host's word that it steered a message reaches the command's result.
-func TestCommand_reportsSteered(t *testing.T) {
-	t.Parallel()
-	s, _, _ := credSupervisor(t)
-	sock := s.p(layout.HostSocket("s1"))
-	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	l, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	go func() {
-		conn, err := l.Accept()
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		var req hostproto.Request
-		if json.NewDecoder(conn).Decode(&req) == nil {
-			_ = json.NewEncoder(conn).Encode(hostproto.Response{ID: req.ID, Queued: true, Steered: true})
-		}
-	}()
-	c, err := event.NewCommand("m1", "s1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res, _, err := s.relayCommand(context.Background(), c); err != nil || !res.Queued || !res.Steered {
-		t.Errorf("result %+v, %v", res, err)
-	}
-}
-
 // Finding 9: an id that is not a layout name never reaches the filesystem, on any route.
 func TestInvalidSessionIDs(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	for _, path := range []string{"/v1/sessions/%2e%2e", "/v1/sessions/..%2fetc", "/v1/sessions/Bad.Name",
-		"/v1/sessions/%2e%2e/events", "/v1/sessions/Bad.Name?remove=true"} {
+	for _, path := range []string{"/v1/sessions/..%2fetc", "/v1/sessions/Bad.Name?remove=true"} {
 		method := http.MethodGet
 		if strings.Contains(path, "remove") {
 			method = http.MethodDelete

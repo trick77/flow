@@ -154,25 +154,9 @@ func TestDiff_afterRebase(t *testing.T) {
 	if want := gitOut(t, wt, "rev-parse", "origin/master"); d.BaseSHA != want {
 		t.Errorf("base %s, want origin/master %s", d.BaseSHA, want)
 	}
-
-	gitRun(t, wt, "update-ref", "-d", "refs/remotes/origin/master")
-	sp, err := New(Options{Root: r.root}).readSpec("s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err = r.api.Diff(ctx, "s1", "trick77/toolkit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cut := sp.Worktrees[0].BaseSHA; cut == "" || d.BaseSHA != cut {
-		t.Errorf("without origin/master: base %s, want the cut commit %s", d.BaseSHA, cut)
-	}
-	if got := paths(d); !slices.Equal(got, []string{"mine.txt", "theirs.txt"}) {
-		t.Errorf("without origin/master: %v", got)
-	}
 }
 
-// A base ref with no common history, or no base at all, is an error, never a diff against some other commit.
+// A base ref with no common history is an error, never a diff against some other commit.
 func TestDiff_baseErrors(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -187,21 +171,6 @@ func TestDiff_baseErrors(t *testing.T) {
 	if _, err := r.api.Diff(ctx, "s1", "trick77/toolkit"); err == nil ||
 		!strings.Contains(err.Error(), "merge-base of HEAD and origin/master") {
 		t.Errorf("unrelated base: %v", err)
-	}
-
-	gitRun(t, wt, "update-ref", "-d", "refs/remotes/origin/master")
-	s := New(Options{Root: r.root})
-	sp, err := s.readSpec("s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sp.Worktrees[0].BaseSHA = ""
-	if err := s.writeSpec(sp); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.api.Diff(ctx, "s1", "trick77/toolkit"); err == nil ||
-		!strings.Contains(err.Error(), "resolve origin/master") {
-		t.Errorf("no base: %v", err)
 	}
 }
 

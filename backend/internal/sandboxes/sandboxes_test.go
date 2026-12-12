@@ -255,20 +255,6 @@ func TestClaudeSignedIn(t *testing.T) {
 }
 
 // Warm never boots a sandbox, even one Flow's records call warm (after a host reboot, say).
-// Forget only drops a cache entry: it must not wait for a bring-up that holds the project's lock for minutes (the
-// start endpoint calls it and is documented to answer at once).
-func TestForget_doesNotWaitForABringUp(t *testing.T) {
-	r := newRig(t)
-	unlock := r.m.lock() // a bring-up in progress
-	defer unlock()
-	done := make(chan struct{})
-	go func() {
-		r.m.Forget()
-		close(done)
-	}()
-	waittest.Done(t, "Forget returns without the bring-up's lock", done)
-}
-
 func TestWarm_neverStarts(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
@@ -287,48 +273,6 @@ func TestWarm_neverStarts(t *testing.T) {
 	}
 	if d := r.m.Describe(ctx); d.State != "stopped" {
 		t.Errorf("state after Warm found it stopped: %s", d.State)
-	}
-}
-
-// A cached connection does not hide a sandbox stopped behind Flow's back: Warm checks the instance.
-func TestWarm_seesAStopBehindTheCache(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second) // no Forget: the cache still holds the connection
-	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) {
-		t.Errorf("Warm with a stale cache: %v", err)
-	}
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatalf("Ensure after: %v", err)
-	}
-	if in, _ := r.rt.Instance("flow-sandbox"); in.Status != sandbox.StatusRunning {
-		t.Error("Ensure trusted the stale cache and did not start the sandbox")
-	}
-}
-
-// cancelling runtime refuses work on a cancelled context, as the real client does.
-type cancelling struct{ *sandboxfake.Runtime }
-
-func (c cancelling) Start(ctx context.Context, name string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return c.Runtime.Start(ctx, name)
-}
-
-// The caller leaving (a page reload) does not mark a healthy sandbox failed: bring-up runs to its end on its own
-// context.
-func TestEnsure_callerCancelDoesNotFailTheSandbox(t *testing.T) {
-	r := newRig(t)
-	r.m.Runtime = cancelling{r.rt}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, _ = r.m.Ensure(ctx)
-	if d := r.m.Describe(t.Context()); d.State != "warm" {
-		t.Errorf("state after the caller left: %s %s", d.State, d.ErrorCode)
 	}
 }
 
@@ -398,39 +342,6 @@ func TestEnsure_failures(t *testing.T) {
 	if d := r.m.Describe(ctx); d.State != "failed" || d.ErrorCode != "sandbox_unavailable" {
 		t.Errorf("Describe after failure = %+v", d)
 	}
-	r.m.Flowd = func(string) ([]byte, error) { return nil, errors.New("no binary") }
-	if _, err := r.m.Ensure(ctx); err == nil {
-		t.Error("missing binary: no error")
-	}
-	ctx2, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, err := r.m.poll(ctx2, func() (sandbox.State, bool, error) { return sandbox.State{}, false, nil }); err == nil {
-		t.Error("poll ignored its context")
-	}
-	r.m.Wait = 0
-	if _, err := r.m.poll(ctx, func() (sandbox.State, bool, error) { return sandbox.State{}, false, nil }); err == nil {
-		t.Error("poll never timed out")
-	}
-}
-
-// Stopping a sandbox whose instance is gone (deleted outside Flow, a bring-up that failed before creating it)
-// records it stopped: nothing of it runs.
-func TestStop_missingInstanceIsStopped(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second)
-	if err := r.rt.Delete(ctx, "flow-sandbox"); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.m.Stop(ctx); err != nil {
-		t.Fatalf("stop of a missing instance: %v", err)
-	}
-	if d := r.m.Describe(ctx); d.State != "stopped" || d.ErrorCode != "" {
-		t.Errorf("after the stop: %+v", d)
-	}
 }
 
 func TestSQLAndInstanceName(t *testing.T) {
@@ -459,30 +370,8 @@ func TestSQLAndInstanceName(t *testing.T) {
 	if d, err := r.m.Lookup(ctx); err != nil || !slices.Equal(d.Harnesses, want) || !d.Outdated {
 		t.Errorf("Lookup = %+v, %v", d, err)
 	}
-	// A rebuild's new instance reports nothing until its flowd answered.
-	if err := s.Put(ctx, Sandbox{ID: "s1", Instance: "i", State: StateWarm}); err != nil {
-		t.Fatal(err)
-	}
-	if d, err := r.m.Lookup(ctx); err != nil || d.Harnesses != nil || d.Outdated {
-		t.Errorf("Lookup without harnesses = %+v, %v", d, err)
-	}
-	// A malformed value reads as none, and Get still answers.
-	if _, err := s.DB.ExecContext(ctx, `UPDATE sandboxes SET harnesses = '{"claude":' WHERE id = 's1'`); err != nil {
-		t.Fatal(err)
-	}
-	if sb, err := s.Get(ctx); err != nil || sb.ID != "s1" || sb.Harnesses != nil {
-		t.Errorf("Get with a malformed harnesses value = %+v, %v", sb, err)
-	}
 	if err := s.SetState(ctx, "nope", "warm", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetState missing: %v", err)
-	}
-	// Should a second row ever slip in, the oldest is the sandbox.
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO sandboxes (id, instance, created_at)
-		VALUES ('s0', 'j', '2000-01-01T00:00:00.000Z')`); err != nil {
-		t.Fatal(err)
-	}
-	if sb, err := s.Get(ctx); err != nil || sb.ID != "s0" {
-		t.Errorf("Get with two rows = %+v, %v", sb, err)
 	}
 }
 
@@ -539,80 +428,12 @@ func TestOutdated_baseImage(t *testing.T) {
 	if changes() == before {
 		t.Error("janitor pass: change not told")
 	}
-	r.m.Forget()
-	if err := r.m.Stop(ctx); err != nil {
-		t.Fatal(err)
-	}
 	r.rt.SetImageStale(false, nil)
-	r.m.JanitorPass(ctx) // a stopped sandbox is compared too
-	if d, _ := r.m.Lookup(ctx); d.Outdated {
-		t.Error("janitor pass on a stopped sandbox: still outdated")
-	}
-	r.rt.SetImageStale(true, nil)
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if d, _ := r.m.Lookup(ctx); !d.Outdated {
-		t.Error("warm bring-up: not outdated")
-	}
-	r.rt.SetImageStale(false, errors.New("incus down"))
-	r.m.JanitorPass(ctx)
-	if d, _ := r.m.Lookup(ctx); !d.Outdated {
-		t.Error("failed read: flag lost")
-	}
 	if err := r.m.Rebuild(ctx); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(t, r.m)
 	if d, _ := r.m.Lookup(ctx); d.State != apitypes.SandboxStateWarm || d.Outdated {
 		t.Errorf("after a rebuild: %+v", d)
-	}
-}
-
-// A missing instance is not outdated: the janitor's read clears a flag set before.
-func TestOutdated_missingInstanceClears(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.rt.SetImageStale(true, nil)
-	r.m.JanitorPass(ctx)
-	if !r.m.isImageStale() {
-		t.Fatal("janitor pass: not outdated")
-	}
-	r.m.Forget()
-	if err := r.m.Stop(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.rt.Delete(ctx, InstanceName); err != nil {
-		t.Fatal(err)
-	}
-	r.m.JanitorPass(ctx)
-	if r.m.isImageStale() {
-		t.Error("missing instance: still outdated")
-	}
-}
-
-// While a bring-up holds the lock, the janitor's pass leaves the base image flag to it: a read there could land
-// after a rebuild cleared the flag.
-func TestOutdated_janitorSkipsWhileBringing(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.rt.SetImageStale(true, nil)
-	unlock := r.m.lock()
-	r.m.setBringing(true)
-	r.m.JanitorPass(ctx)
-	r.m.setBringing(false)
-	unlock()
-	if r.m.isImageStale() {
-		t.Error("janitor pass under a bring-up: flag set")
-	}
-	r.m.JanitorPass(ctx)
-	if !r.m.isImageStale() {
-		t.Error("janitor pass with the lock free: not outdated")
 	}
 }

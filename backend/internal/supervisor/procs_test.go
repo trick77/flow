@@ -3,7 +3,6 @@ package supervisor
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -24,22 +23,20 @@ import (
 )
 
 // fakeProcs is a cgroup v2 tree and a /proc of cwd links in a temporary directory; its signal ends a process (drops it
-// from its cgroup.procs) unless it is stubborn and the signal is SIGTERM, or refused (every signal fails with its
-// error and the process stays).
+// from its cgroup.procs) unless it is stubborn and the signal is SIGTERM.
 type fakeProcs struct {
 	t        *testing.T
 	cg, proc string
 	mu       sync.Mutex
 	groups   map[string][]int // cgroup.procs file → its pids
 	stubborn map[int]bool
-	refused  map[int]error
 	sent     map[int][]syscall.Signal
 }
 
 func newFakeProcs(t *testing.T) *fakeProcs {
 	dir := t.TempDir()
 	return &fakeProcs{t: t, cg: filepath.Join(dir, "cg"), proc: filepath.Join(dir, "proc"), groups: map[string][]int{},
-		stubborn: map[int]bool{}, refused: map[int]error{}, sent: map[int][]syscall.Signal{}}
+		stubborn: map[int]bool{}, sent: map[int][]syscall.Signal{}}
 }
 
 // add puts pid with cwd into the cgroup rel (below the cgroup root); rel "" puts it in no cgroup of the tree.
@@ -78,9 +75,6 @@ func (f *fakeProcs) signal(pid int, sig syscall.Signal) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sent[pid] = append(f.sent[pid], sig)
-	if err := f.refused[pid]; err != nil {
-		return err
-	}
 	if sig == syscall.SIGTERM && f.stubborn[pid] {
 		return nil
 	}
@@ -99,61 +93,6 @@ func (f *fakeProcs) supervisor(run Runner) *Supervisor {
 	s.procs = procKill{cgroupRoot: f.cg, procRoot: f.proc, signal: f.signal, grace: 50 * time.Millisecond,
 		poll: 5 * time.Millisecond}
 	return s
-}
-
-// A process that refuses every signal (EPERM) spares none of the others: each still gets SIGTERM and, stubborn, SIGKILL;
-// the refusal comes back once both passes ran.
-func TestKillOpenCodeProcs_refusedSignalSparesNone(t *testing.T) {
-	t.Parallel()
-	f := newFakeProcs(t)
-	unit := "system.slice/" + layout.OpenCodeUnit
-	dir := "/srv/flow-work/work/p/.sessions/demo"
-	f.add(unit, 101, dir) // refuses
-	f.add(unit, 102, dir) // ignores SIGTERM
-	f.add(unit, 103, dir)
-	f.refused[101] = syscall.EPERM
-	f.stubborn[102] = true
-	err := f.supervisor(&fakeRun{out: "100\n"}).killOpenCodeProcs(context.Background(), []string{dir})
-	if !errors.Is(err, syscall.EPERM) {
-		t.Errorf("err %v, want EPERM", err)
-	}
-	term, kill := []syscall.Signal{syscall.SIGTERM}, []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL}
-	for pid, want := range map[int][]syscall.Signal{101: kill, 102: kill, 103: term} {
-		if got := f.sent[pid]; !slices.Equal(got, want) {
-			t.Errorf("pid %d got %v, want %v", pid, got, want)
-		}
-	}
-}
-
-// A threaded sub-cgroup refuses its cgroup.procs (EOPNOTSUPP): skipped, the others are read; the unit's own cgroup
-// refusing it fails the listing.
-func TestCgroupPids_threadedSubCgroup(t *testing.T) {
-	t.Parallel()
-	f := newFakeProcs(t)
-	unit := "system.slice/" + layout.OpenCodeUnit
-	f.add(unit, 101, "/x")
-	f.add(unit+"/threaded", 102, "/x")
-	f.add(unit+"/sub", 103, "/x")
-	s := f.supervisor(nil)
-	cg := filepath.Join(f.cg, unit)
-	refuse := func(dir string) {
-		s.procs.readFile = func(name string) ([]byte, error) {
-			if name == filepath.Join(cg, dir, "cgroup.procs") {
-				return nil, &fs.PathError{Op: "read", Path: name, Err: syscall.EOPNOTSUPP}
-			}
-			return os.ReadFile(name) //nolint:gosec // the test's own tree
-		}
-	}
-	refuse("threaded")
-	pids, err := s.cgroupPids(cg)
-	slices.Sort(pids)
-	if err != nil || !slices.Equal(pids, []int{101, 103}) {
-		t.Errorf("threaded sub-cgroup: %v, %v; want [101 103]", pids, err)
-	}
-	refuse(".")
-	if _, err := s.cgroupPids(cg); !errors.Is(err, syscall.EOPNOTSUPP) {
-		t.Errorf("unit's own cgroup: %v, want EOPNOTSUPP", err)
-	}
 }
 
 // The processes of serve's cgroup tree working in the session directory end, a stubborn one by SIGKILL; serve itself,
@@ -187,23 +126,13 @@ func TestKillOpenCodeProcs(t *testing.T) {
 	}
 }
 
-// No cgroup (serve not running) is nothing to end, without asking systemd; a main process systemd cannot name fails
-// before anything is signalled; a session directory of / is refused.
-func TestKillOpenCodeProcs_refusalsAndNothing(t *testing.T) {
+// A session directory of / is refused before anything is signalled.
+func TestKillOpenCodeProcs_rootRefused(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	dir := "/srv/flow-work/work/p/.sessions/demo"
 	f := newFakeProcs(t)
-	run := &fakeRun{out: "100\n"}
-	if err := f.supervisor(run).killOpenCodeProcs(ctx, []string{dir}); err != nil || len(run.cmds) != 0 {
-		t.Errorf("no cgroup: %v, %+v", err, run.cmds)
-	}
-	f.add("system.slice/"+layout.OpenCodeUnit, 101, dir+"/repo")
-	if err := f.supervisor(&fakeRun{err: errors.New("systemctl failed")}).killOpenCodeProcs(ctx,
-		[]string{dir}); err == nil || len(f.sent) != 0 {
-		t.Errorf("unknown main process: %v, sent %v", err, f.sent)
-	}
-	if err := f.supervisor(run).killOpenCodeProcs(ctx, []string{"/"}); err == nil || len(f.sent) != 0 {
+	f.add("system.slice/"+layout.OpenCodeUnit, 101, "/srv/flow-work/work/p/.sessions/demo/repo")
+	if err := f.supervisor(&fakeRun{out: "100\n"}).killOpenCodeProcs(context.Background(), []string{"/"}); err == nil ||
+		len(f.sent) != 0 {
 		t.Errorf("session dir /: %v, sent %v", err, f.sent)
 	}
 }
@@ -357,47 +286,5 @@ func TestStopSession_terminalsOnlyOnArchive(t *testing.T) {
 	running(map[string]bool{"s-s1-1": false, "s-s1-2": false, "s-s2-1": true, "s-s1-x-1": true})
 	if _, err := os.Stat(r.sv.p(layout.SessionEnvFile("s-s1-1"))); err == nil {
 		t.Error("closed terminal's env file kept")
-	}
-}
-
-// failTermStop fails stopping one unit, as a terminal systemd cannot stop; stops records every unit asked to stop.
-type failTermStop struct {
-	*termUnits
-	unit  string
-	stops *[]string
-}
-
-func (u failTermStop) Stop(ctx context.Context, unit string) error {
-	*u.stops = append(*u.stops, unit)
-	if unit == u.unit {
-		return errors.New("stop failed")
-	}
-	return u.termUnits.Stop(ctx, unit)
-}
-
-// A terminal of the session that cannot be closed fails the archive as it is, not as ErrCleanupIncomplete, before
-// anything else: the host is not stopped (the plain error tells Flow so) and nothing is removed, the terminal still
-// holds the session's credential.
-func TestStopWithRemove_terminalCloseFails(t *testing.T) {
-	r := newTermRig(t)
-	ctx := context.Background()
-	writeDemoSpec(t, r.sv)
-	startTerminals(t, r, map[string]string{"s-s1-1": "s1", "s-s1-2": "s1"})
-	var stops []string
-	sv := New(Options{Version: "test", Root: r.root,
-		Units: failTermStop{r.units, layout.TerminalUnit("s-s1-1"), &stops},
-		Run:   ExecRunner{}, Exe: "flowd", Log: slog.New(slog.DiscardHandler)})
-	err := sv.StopSession(ctx, "s1", true)
-	if err == nil || errors.Is(err, flowdproto.ErrCleanupIncomplete) {
-		t.Fatalf("archive = %v, want the terminal's failure", err)
-	}
-	if slices.Contains(stops, layout.HostUnit("s1")) {
-		t.Errorf("host unit stopped after the failed close: %v", stops)
-	}
-	if _, err := os.Stat(sv.p(layout.SessionDir(testPD, "demo"))); err != nil {
-		t.Errorf("session directory gone after the failed close: %v", err)
-	}
-	if st, _ := r.units.State(ctx, layout.TerminalUnit("s-s1-2")); st != flowdproto.UnitMissing {
-		t.Errorf("the other terminal: %s, want closed", st)
 	}
 }

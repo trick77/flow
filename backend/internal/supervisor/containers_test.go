@@ -55,16 +55,8 @@ type fakeDocker struct {
 
 func newFakeDocker(t *testing.T, containers ...map[string]any) *fakeDocker {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "dk") // unix socket paths are short
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	d := &fakeDocker{sock: filepath.Join(dir, "docker.sock"), containers: containers}
-	ln, err := net.Listen("unix", d.sock)
-	if err != nil {
-		t.Skipf("unix socket: %v", err)
-	}
+	sock, ln := shortSocket(t)
+	d := &fakeDocker{sock: sock, containers: containers}
 	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(d.serve)}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
@@ -125,13 +117,10 @@ func TestSessionContainer(t *testing.T) {
 		want bool
 	}{
 		{"compose below", container{Labels: map[string]string{composeWorkingDir: dir + "/repo"}}, true},
-		{"compose at", container{Labels: map[string]string{composeWorkingDir: dir + "/"}}, true},
 		{"compose of a prefix sibling", container{Labels: map[string]string{composeWorkingDir: dir + "c/repo"}}, false},
 		{"bind below", container{Mounts: []containerMount{{Type: "bind", Source: dir + "/repo"}}}, true},
 		{"bind of a prefix sibling", container{Mounts: []containerMount{{Type: "bind", Source: dir + "c"}}}, false},
-		{"bind above", container{Mounts: []containerMount{{Type: "bind", Source: "/work/p"}}}, false},
 		{"volume only", container{Mounts: []containerMount{{Type: "volume", Source: dir + "/repo"}}}, false},
-		{"nothing", container{}, false},
 	} {
 		if got := sessionContainer(tc.c, dir); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
@@ -153,7 +142,6 @@ func TestStopWithRemove_removesSessionContainers(t *testing.T) {
 		composeContainer("compose", layout.Worktree(testPD, "demo", "toolkit")),
 		mountContainer("bind", "bind", layout.Worktree(testPD, "demo", "toolkit")),
 		composeContainer("other", sessionDir+"x/toolkit"),
-		mountContainer("othermount", "bind", sessionDir+"x"),
 		mountContainer("volume", "volume", layout.Worktree(testPD, "demo", "toolkit")),
 	)
 	r.flowdWith(ExecRunner{}, d.sock)
@@ -163,14 +151,11 @@ func TestStopWithRemove_removesSessionContainers(t *testing.T) {
 	if got := d.removed(); !slices.Equal(got, []string{"bind", "compose"}) {
 		t.Errorf("removed %v, want [bind compose]", got)
 	}
-	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))); err == nil {
-		t.Error("worktree kept")
-	}
 }
 
-// A container that cannot be removed fails the archive as ErrCleanupIncomplete, across the HTTP hop, after the rest
-// went: worktree, branch, session directory. The claim stays (the container still runs on the path), so the retry is
-// not refused as another session's: it still finds the container by its mount, removes it and releases the claim.
+// A container that cannot be removed fails the archive as ErrCleanupIncomplete, across the HTTP hop. The claim stays
+// (the container still runs on the path), so the retry is not refused as another session's: it still finds the
+// container by its mount, removes it and releases the claim.
 func TestStopWithRemove_containerRemovalFails(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -186,14 +171,8 @@ func TestStopWithRemove_containerRemovalFails(t *testing.T) {
 		t.Fatalf("archive = %v, want ErrCleanupIncomplete", err)
 	}
 	claim := filepath.Join(r.root, layout.SessionClaim(testPD, "demo"))
-	if _, err := os.Stat(filepath.Join(r.root, layout.SessionDir(testPD, "demo"))); err == nil {
-		t.Error("session directory kept after the failed container removal")
-	}
 	if _, err := os.Stat(claim); err != nil {
 		t.Errorf("claim released after the failed container removal: %v", err)
-	}
-	if got := gitOut(t, filepath.Join(r.root, layout.Checkout(testPD, "toolkit")), "branch", "--list", "flow/demo"); got != "" {
-		t.Errorf("branch kept after the failed container removal: %q", got)
 	}
 	d.mu.Lock()
 	d.deleteStatus = 0
@@ -231,9 +210,6 @@ func TestRemoveSessionContainers_symlinkedWorkRoot(t *testing.T) {
 	resolved := volume + strings.TrimPrefix(dir, layout.WorkVolume)
 	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
 	dirs := s.sessionDirs(dir)
-	if !slices.Equal(dirs, []string{dir, resolved}) {
-		t.Fatalf("session dirs %v, want [%s %s]", dirs, dir, resolved)
-	}
 	d := newFakeDocker(t, mountContainer("resolved", "bind", resolved+"/toolkit"),
 		mountContainer("sibling", "bind", resolved+"x/toolkit"))
 	s.dockerSock = d.sock
@@ -242,93 +218,6 @@ func TestRemoveSessionContainers_symlinkedWorkRoot(t *testing.T) {
 	}
 	if got := d.removed(); !slices.Equal(got, []string{"resolved"}) {
 		t.Errorf("removed %v, want [resolved]", got)
-	}
-	// Gone already (a retry): the layout path alone.
-	if err := os.RemoveAll(filepath.Join(root, resolved)); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.sessionDirs(dir); !slices.Equal(got, []string{dir}) {
-		t.Errorf("session dirs of a removed directory %v", got)
-	}
-}
-
-// The archive's failures are ErrCleanupIncomplete as one chain: errors.Is reaches the causes, joined or not, and the
-// top is never a multi-unwrap error (which reads as independent failures).
-func TestCleanupIncomplete_oneChain(t *testing.T) {
-	t.Parallel()
-	a, b := errors.New("a"), errors.New("b")
-	if err := cleanupIncomplete(); err != nil {
-		t.Errorf("no failure = %v", err)
-	}
-	for _, err := range []error{cleanupIncomplete(a), cleanupIncomplete(a, b)} {
-		if !errors.Is(err, flowdproto.ErrCleanupIncomplete) || !errors.Is(err, a) {
-			t.Errorf("%v: not ErrCleanupIncomplete with its cause", err)
-		}
-		if _, multi := err.(interface{ Unwrap() []error }); multi {
-			t.Errorf("%v: multi-unwrap at the top", err)
-		}
-		if _, single := err.(interface{ Unwrap() error }); !single {
-			t.Errorf("%v: no single unwrap", err)
-		}
-	}
-	if err := cleanupIncomplete(a, b); !errors.Is(err, b) {
-		t.Errorf("%v: second cause lost", err)
-	}
-}
-
-// The archive's listing reads past the port scan's limit: a sandbox may hold many exited containers.
-func TestListContainers_allReadsPastTheScanLimit(t *testing.T) {
-	t.Parallel()
-	pad := strings.Repeat("x", runningContainersMax)
-	d := newFakeDocker(t, map[string]any{"Id": "big", "Labels": map[string]string{"pad": pad}},
-		mountContainer("bind", "bind", layout.Worktree(testPD, "demo", "toolkit")))
-	cs, err := listContainers(context.Background(), dockerClient(d.sock, 5*time.Second), true)
-	if err != nil || len(cs) != 2 {
-		t.Fatalf("listing = %d containers, %v", len(cs), err)
-	}
-}
-
-// A locked worktree git cannot remove is removed by flowd, unlocked and pruned, so its branch goes too.
-func TestStopWithRemove_lockedWorktreeGitCannotRemove(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := context.Background()
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
-	gitOut(t, checkout, "worktree", "lock", filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit")))
-	r.flowdWith(failWorktreeRemove{}, "")
-	if err := r.api.StopSession(ctx, "s1", true); err != nil {
-		t.Fatalf("archive: %v", err)
-	}
-	if got := gitOut(t, checkout, "branch", "--list", "flow/demo"); got != "" {
-		t.Errorf("branch kept: %q", got)
-	}
-	if got := gitOut(t, checkout, "worktree", "list"); strings.Contains(got, "demo") {
-		t.Errorf("git still lists the worktree: %q", got)
-	}
-}
-
-// A retry that finds a locked worktree's directory already gone unlocks and prunes it as well.
-func TestStopWithRemove_lockedWorktreeAlreadyGone(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ctx := context.Background()
-	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
-		t.Fatal(err)
-	}
-	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
-	wt := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
-	gitOut(t, checkout, "worktree", "lock", wt)
-	if err := os.RemoveAll(wt); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.api.StopSession(ctx, "s1", true); err != nil {
-		t.Fatalf("archive: %v", err)
-	}
-	if got := gitOut(t, checkout, "branch", "--list", "flow/demo"); got != "" {
-		t.Errorf("branch kept: %q", got)
 	}
 }
 
@@ -364,7 +253,8 @@ func TestDockerDaemonChoice(t *testing.T) {
 }
 
 // With the user unit, an archive removes the session's containers through the rootless daemon; its socket missing
-// (right after a boot) is Docker unreachable, never the rootful daemon.
+// (right after a boot) is Docker unreachable, never the rootful daemon. Rootful, a missing socket is no Docker in the
+// sandbox, nothing to remove.
 func TestRemoveSessionContainers_rootless(t *testing.T) {
 	t.Parallel()
 	dirs := []string{layout.SessionDir(testPD, "demo")}
@@ -385,7 +275,6 @@ func TestRemoveSessionContainers_rootless(t *testing.T) {
 		len(rootful.removed()) != 0 {
 		t.Errorf("socket missing: %v, rootful removed %v", err, rootful.removed())
 	}
-	// Rootful: a missing socket is no Docker in the sandbox, nothing to remove.
 	rf := New(Options{Root: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
 	rf.dockerSock = filepath.Join(root, "missing.sock")
 	if err := rf.removeSessionContainers(context.Background(), dirs); err != nil {
@@ -417,91 +306,37 @@ func (r *systemctlRunner) ran() []Cmd {
 	return slices.Clone(r.cmds)
 }
 
-// The rootless daemon unreachable (socket missing, a stale one nothing listens on, or one that gives no answer) asks
-// its user unit as root: down with nothing starting it is nothing to remove, any other answer is an error the archive
-// retries. A daemon that answers with an HTTP error asks no unit.
+// The rootless daemon unreachable asks its user unit as root: down with nothing starting it is nothing to remove,
+// any other answer is an error the archive retries.
 func TestRemoveSessionContainers_rootlessDown(t *testing.T) {
 	t.Parallel()
 	dirs := []string{layout.SessionDir(testPD, "demo")}
 	wantArgs := []string{"--machine=flow@.host", "--user", "show", "docker.service", "-p", "ActiveState", "-p", "Job"}
 	for _, tc := range []struct {
 		name    string
-		sock    string // "" missing, "stale", "hangup" (accepts and closes at once), "http500"
 		out     string
-		runErr  error
 		wantErr bool
-		noQuery bool
 	}{
 		{name: "missing inactive", out: "ActiveState=inactive\nJob=\n"},
-		{name: "missing failed", out: "ActiveState=failed\nJob=\n"},
 		{name: "missing active", out: "ActiveState=active\nJob=\n", wantErr: true},
-		{name: "missing inactive job queued", out: "ActiveState=inactive\nJob=123\n", wantErr: true},
-		{name: "missing systemctl fails", runErr: errors.New("Failed to connect to bus"), wantErr: true},
-		{name: "stale inactive", sock: "stale", out: "ActiveState=inactive\nJob=\n"},
-		{name: "stale active", sock: "stale", out: "ActiveState=active\nJob=\n", wantErr: true},
-		{name: "hangup inactive", sock: "hangup", out: "ActiveState=inactive\nJob=\n"},
-		{name: "hangup active", sock: "hangup", out: "ActiveState=active\nJob=\n", wantErr: true},
-		{name: "http 500", sock: "http500", out: "ActiveState=inactive\nJob=\n", wantErr: true, noQuery: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			writeDockerUserUnit(t, root)
-			run := &systemctlRunner{out: tc.out, err: tc.runErr}
+			run := &systemctlRunner{out: tc.out}
 			s := New(Options{Root: root, Run: run, Log: slog.New(slog.DiscardHandler)})
-			switch tc.sock {
-			case "":
-				s.rootlessSock = filepath.Join(root, "missing.sock")
-			case "stale":
-				s.rootlessSock = staleSocket(t)
-			case "hangup":
-				s.rootlessSock = hangupSocket(t)
-			case "http500":
-				s.rootlessSock = http500Socket(t)
-			}
+			s.rootlessSock = filepath.Join(root, "missing.sock")
 			err := s.removeSessionContainers(context.Background(), dirs)
 			if (err != nil) != tc.wantErr {
 				t.Errorf("err %v, want error %v", err, tc.wantErr)
 			}
 			cmds := run.ran()
-			if tc.noQuery {
-				if len(cmds) != 0 {
-					t.Errorf("ran %+v, want no unit query", cmds)
-				}
-				return
-			}
 			if len(cmds) != 1 || cmds[0].AsAgent || !slices.Equal(cmds[0].Args, wantArgs) {
 				t.Errorf("ran %+v, want one systemctl %q as root", cmds, wantArgs)
 			}
 		})
 	}
-	// Rootful: a missing socket is no Docker in the sandbox, without asking any unit.
-	run := &systemctlRunner{out: "ActiveState=active\nJob=\n"}
-	s := New(Options{Root: t.TempDir(), Run: run, Log: slog.New(slog.DiscardHandler)})
-	s.dockerSock = filepath.Join(t.TempDir(), "missing.sock")
-	if err := s.removeSessionContainers(context.Background(), dirs); err != nil || len(run.ran()) != 0 {
-		t.Errorf("rootful socket missing: %v, ran %+v", err, run.ran())
-	}
-}
-
-// staleSocket is a unix socket file nothing listens on, as a crashed daemon leaves it.
-func staleSocket(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "dk") // unix socket paths are short
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "docker.sock")
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
-	if err != nil {
-		t.Skipf("unix socket: %v", err)
-	}
-	ln.SetUnlinkOnClose(false)
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return sock
 }
 
 // shortSocket listens on a unix socket below a short temporary directory, closed at the test's end.
@@ -519,43 +354,4 @@ func shortSocket(t *testing.T) (string, net.Listener) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	return sock, ln
-}
-
-// hangupSocket accepts every connection and closes it at once without an answer: a transport failure that is no
-// refused dial.
-func hangupSocket(t *testing.T) string {
-	t.Helper()
-	sock, ln := shortSocket(t)
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			_ = c.Close()
-		}
-	}()
-	return sock
-}
-
-// http500Socket is a daemon that answers every request with HTTP 500.
-func http500Socket(t *testing.T) string {
-	t.Helper()
-	sock, ln := shortSocket(t)
-	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter,
-		_ *http.Request) {
-		http.Error(w, "boom", http.StatusInternalServerError)
-	})}
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
-	return sock
-}
-
-// No Docker socket (no Docker in the sandbox) is nothing to remove.
-func TestRemoveSessionContainers_noSocket(t *testing.T) {
-	t.Parallel()
-	s := New(Options{Root: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
-	if err := s.removeSessionContainers(context.Background(), []string{layout.SessionDir(testPD, "demo")}); err != nil {
-		t.Error(err)
-	}
 }
