@@ -152,7 +152,7 @@ export function now(
 ): Now | undefined {
   const c = session.course;
   if (!c) return undefined;
-  const step = current(c);
+  const step = shownCurrent(c);
   const idle = session.lastActivityAt;
   if (needs(session.status))
     return {
@@ -269,6 +269,14 @@ export function shownSteps(
       ? { id: s.id, round: s.round, state: "pending" }
       : s,
   );
+}
+
+// shownCurrent is the step the course stands at among the steps the station
+// list shows (shownSteps): where a station waits, works or comes next. A
+// hidden step (a fixes step with a round count kept from an earlier cycle)
+// is never where the course stands.
+export function shownCurrent(c: Course): CourseStep | undefined {
+  return current({ ...c, steps: shownSteps(c) });
 }
 
 // The newest mock round's files.
@@ -391,9 +399,11 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
       return parts.join(sep);
     }
     case "release:pending":
-      return current(c)?.id === "merge" ? t("sm.afterMerge") : undefined;
+      return shownCurrent(c)?.id === "merge" ? t("sm.afterMerge") : undefined;
+    // A host that sends no release: the step's own fact, with its time.
     case "release:done":
-      return c.release?.version
+      if (!c.release) return undefined;
+      return c.release.version
         ? t("sm.released", { version: c.release.version })
         : t("sm.releaseOk");
   }

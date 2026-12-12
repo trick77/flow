@@ -12,8 +12,8 @@ import { useFormatDuration, useNow } from "../timeline/time";
 import { assign, cycleOf, type Pieces, type Station } from "./assign";
 import { Dot, Mark as Sign } from "./Dot";
 import {
-  current,
   offState,
+  shownCurrent,
   shownSteps,
   summary,
   timeOf,
@@ -87,6 +87,10 @@ function Mark({ state, wait }: { state: CourseStep["state"]; wait: boolean }) {
 const shows = (n: ReactNode) => n !== undefined && n !== null && n !== false;
 
 const NONE: ReadonlySet<string> = new Set();
+
+// Said is what a station's conversation shows: a timeline item, or a plan's
+// decision whose time is not known (a bubble without one).
+type Said = TimelineItem | { type: "decided"; key: string; text: string };
 
 // Stations is an orchestrator session's content: the course's stations as one
 // accordion, a row per station in course order. A station's body holds, top
@@ -165,10 +169,7 @@ export function Stations({
     )
       ? stations[0]?.step.id
       : undefined;
-  const here = useMemo(
-    () => current({ ...course, steps: shownSteps(course) })?.id,
-    [course],
-  );
+  const here = useMemo(() => shownCurrent(course)?.id, [course]);
   const [choice, setChoice] = useState<{
     at?: CourseStepId;
     open: Partial<Record<CourseStepId, boolean>>;
@@ -226,13 +227,13 @@ export function Stations({
   );
 
   // A plan decided is the owner's answer: a bubble after the plan, as if
-  // said ("Approve", or the changes asked for), at the plan step's stamp.
-  // The same object while it reads the same (the timeline's Item is
-  // memoized).
-  const decision = (st: Station, plan: PlanItem): UserItem | undefined => {
+  // said ("Approve", or the changes asked for). The log keeps no time of the
+  // decision: the station's newest decided plan takes the plan step's stamp,
+  // an older one's bubble shows no time. The same object while it reads the
+  // same (the timeline's Item is memoized).
+  const decision = (st: Station, plan: PlanItem): Said | undefined => {
     const r = plan.resolved;
-    const ts = st.step.at;
-    if (!r || ts === undefined) return undefined;
+    if (!r) return undefined;
     const text =
       r.decision === "approved"
         ? t("act.approve")
@@ -241,6 +242,11 @@ export function Stations({
           : undefined;
     if (text === undefined) return undefined;
     const key = `${plan.key}:decision`;
+    const newest = [...st.items]
+      .reverse()
+      .find((it): it is PlanItem => it.type === "plan" && !!it.resolved);
+    const ts = newest === plan ? st.step.at : undefined;
+    if (ts === undefined) return { type: "decided", key, text };
     const had = decisions.get(key);
     if (had?.text === text && had.ts === ts) return had;
     const item: UserItem = { type: "user", key, text, ts, origin: "user" };
@@ -249,25 +255,34 @@ export function Stations({
   };
 
   // The talk the conversation shows: what the result does not, and the
-  // owner's plan decisions.
-  const said = (st: Station, talk: TimelineItem[]) =>
-    talk.flatMap((it) => {
-      const out = inResult?.(st, it) ? [] : [it];
+  // owner's plan decisions. An earlier cycle's station has no result: its
+  // conversation shows all of its talk.
+  const said = (st: Station, talk: TimelineItem[], older: boolean) =>
+    talk.flatMap((it): Said[] => {
+      const out = !older && inResult?.(st, it) ? [] : [it];
       const d = it.type === "plan" ? decision(st, it) : undefined;
       return d ? [...out, d] : out;
     });
+  const sayOne = (it: Said) =>
+    it.type === "decided" ? (
+      <div key={it.key} className="u-msg">
+        <div className="bubble">{it.text}</div>
+      </div>
+    ) : (
+      renderItem(it)
+    );
 
   // The conversation by pass, a divider before every later pass with items;
   // the first station before any span began holds its talk without one.
-  const thread = (st: Station) =>
+  const thread = (st: Station, older: boolean) =>
     st.passes.length === 0
-      ? said(st, st.talk).map(renderItem)
+      ? said(st, st.talk, older).map(sayOne)
       : st.passes.map((p, n) => (
           <Fragment key={`${p.span.seq}`}>
             {n > 0 &&
               p.talk.length + p.work.length > 0 &&
               divider(st, n, p.span.at)}
-            {said(st, p.talk).map(renderItem)}
+            {said(st, p.talk, older).map(sayOne)}
           </Fragment>
         ));
 
@@ -289,6 +304,8 @@ export function Stations({
       course?: Course;
       // The fresh course's first station: it stands for the agent at work.
       fresh?: boolean;
+      // A row of the earlier cycle: no result, all of its talk shows.
+      older?: boolean;
     },
   ) => {
     const step = st.step;
@@ -385,10 +402,10 @@ export function Stations({
           <div className="st-b" id={body}>
             {shows(o.result) && <div className="st-part">{o.result}</div>}
             {shows(o.line) && <div className="st-part">{o.line}</div>}
-            {said(st, st.talk).length > 0 && (
+            {said(st, st.talk, o.older === true).length > 0 && (
               <div className="st-thr">
                 <p className="st-sub">{t("st.talk")}</p>
-                {thread(st)}
+                {thread(st, o.older === true)}
               </div>
             )}
             {st.work.length > 0 && (
@@ -443,6 +460,7 @@ export function Stations({
     const can = st.items.length > 0;
     const open = can && olderOpen[sid] === true;
     return row(st, {
+      older: true,
       key: `earlier-${sid}`,
       open,
       openable: can,

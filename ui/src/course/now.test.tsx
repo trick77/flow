@@ -1,5 +1,6 @@
 import type { Course, CourseStep } from "../api/types.gen";
-import { now, stationed } from "./model";
+import { now, shownSteps, stationed } from "./model";
+import { waitOf } from "./WaitLine";
 
 const step = (
   id: CourseStep["id"],
@@ -62,6 +63,37 @@ describe("now", () => {
       step: { id: "units" },
       since: TURN,
     });
+  });
+
+  it("stands where the station list does when a fixes round count stays from an earlier cycle", () => {
+    // Cycle 1 ran fixes and merged; cycle 2's units, review (no findings)
+    // and gate are done, the session idle. Fixes is pending but not shown.
+    const c: Course = {
+      guard: true,
+      steps: [
+        step("plan", "none"),
+        step("units", "done"),
+        step("code_review", "done"),
+        step("fixes", "pending", { round: 1 }),
+        step("gate", "done"),
+        step("merge", "pending"),
+        step("release", "pending"),
+      ],
+      spans: [{ step: "units", seq: 200, at: TURN }],
+      pull: { number: 21 },
+    };
+    const n = now(session("idle", c), []);
+    expect(n).toMatchObject({ mode: "you", step: { id: "merge" } });
+    const merge = shownSteps(c).find((s) => s.id === "merge")!;
+    const st = {
+      step: merge,
+      spans: [],
+      items: [],
+      talk: [],
+      work: [],
+      passes: [],
+    };
+    expect(waitOf(st, c, n, { idle: true, sending: false })).toBe("merge");
   });
 
   it("waits for the owner at a refused merge, unless the agent is at it again", () => {

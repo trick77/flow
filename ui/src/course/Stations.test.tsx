@@ -15,6 +15,7 @@ import type {
 } from "../timeline/fold";
 import type { Station } from "./assign";
 import type { Now } from "./model";
+import { inResult as realInResult } from "./results";
 import { Stations } from "./Stations";
 
 const step = (
@@ -529,13 +530,13 @@ describe("Stations", () => {
       "Conversation",
       "go",
       "plan:q",
-      "plan:q:decision",
+      "Split Uri out.",
       "plan:p:decision",
     ]);
-    expect(asked.find((i) => i.key === "plan:q:decision")).toMatchObject({
-      type: "user",
-      text: "Split Uri out.",
-    });
+    // The older decision's time is not known: a bubble without one, not the
+    // plan step's stamp.
+    expect(asked.find((i) => i.key === "plan:q:decision")).toBeUndefined();
+    expect(talk.children[3].querySelector(".u-meta")).toBeNull();
     const bubble = asked.find((i) => i.key === "plan:p:decision");
     expect(bubble).toMatchObject({
       type: "user",
@@ -812,6 +813,47 @@ describe("Stations", () => {
       fireEvent.click(units);
       expect(units).toHaveAttribute("aria-expanded", "true");
       expect(screen.getByTestId("u")).toBeInTheDocument();
+    });
+
+    it("shows an earlier cycle's plan in its conversation, the decision after it", () => {
+      const plan: PlanItem = {
+        type: "plan",
+        key: "plan:old",
+        request: { requestId: "old", plan: "# P" },
+        open: false,
+        resolved: { requestId: "old", decision: "approved" },
+        seq: 34,
+      };
+      const withPlan = [...items.slice(0, 4), plan, ...items.slice(4)];
+      const c: Course = {
+        ...next,
+        earlier: [
+          next.earlier![0],
+          {
+            ...next.earlier![1],
+            steps: [
+              step("plan", "done", { at: "2026-12-12T09:00:00Z" }),
+              step("units", "done"),
+              step("merge", "done"),
+            ],
+          },
+        ],
+      };
+      const { container } = show(c, withPlan, { inResult: realInResult });
+      fireEvent.click(station("Earlier"));
+      const block = container.querySelectorAll(".st-acc")[0] as HTMLElement;
+      fireEvent.click(within(block).getByRole("button", { name: /^Plan: / }));
+      const body = within(block)
+        .getByRole("button", { name: /^Plan: / })
+        .closest("li")
+        ?.querySelector(".st-thr") as HTMLElement;
+      expect([...body.children].map((n) => n.textContent)).toEqual([
+        "Conversation",
+        "go",
+        "p",
+        "plan:old",
+        "plan:old:decision",
+      ]);
     });
 
     it("shows all of it as one thread when the newest entry kept no steps", () => {

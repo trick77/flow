@@ -49,14 +49,16 @@ export function MockResult({
           key={`${m.round}:${m.file}`}
           className={"rs-mockl" + (m.round < newest ? " old" : "")}
         >
-          <Mark kind={m.added === undefined ? "run" : "done"} size={12} />
+          <Mark kind={m.open ? "run" : "done"} size={12} />
           <span className="rs-rd">{t("res.round", { n: m.round })}</span>
           <span className="rs-fl">
             <code>{m.file}</code>
-            {m.added !== undefined && (
+            {!m.open && (
               <>
                 {t("res.sep")}
-                <span className="rs-add">+{formatNumber(m.added)}</span>{" "}
+                <span className="rs-add">
+                  +{formatNumber(m.added ?? 0)}
+                </span>{" "}
                 <span className="rs-del">−{formatNumber(m.removed ?? 0)}</span>
               </>
             )}

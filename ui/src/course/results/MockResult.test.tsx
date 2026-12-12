@@ -52,9 +52,28 @@ describe("MockResult", () => {
 
   it("shows no figures for a page still being written", () => {
     const { container } = render(
-      <MockResult sessionId="s1" mocks={[{ round: 1, file: "m.html" }]} />,
+      <MockResult
+        sessionId="s1"
+        mocks={[{ round: 1, file: "m.html", open: true }]}
+      />,
     );
     expect(container.querySelector(".rs-mockl")).not.toHaveTextContent("+");
+  });
+
+  it("marks a finished page with no lines added as done, not running", () => {
+    const { container } = render(
+      <MockResult
+        sessionId="s1"
+        mocks={[
+          { round: 1, file: "m.html", removed: 4 },
+          { round: 1, file: "n.html", open: true },
+        ]}
+      />,
+    );
+    const lines = [...container.querySelectorAll(".rs-mockl")];
+    expect(lines[0]).toHaveTextContent("+0 −4");
+    expect(lines[0].querySelector(".st-run")).toBeNull();
+    expect(lines[1].querySelector(".st-run")).not.toBeNull();
   });
 
   it("renders nothing without mock files", () => {

@@ -685,6 +685,56 @@ describe("earlier cycles", () => {
     ).toEqual(["go", "old", "fix"]);
   });
 
+  it("splits a work group that crosses the cut, the new round's part the current cycle's", () => {
+    const entry = {
+      seq: 210,
+      steps: [step("plan"), step("units"), step("merge")],
+      spans: [span("plan", 10), span("units", 20), span("merge", 200)],
+    };
+    const c: Course = {
+      ...course(
+        [
+          step("plan"),
+          step("units", "running"),
+          step("code_review", "pending"),
+        ],
+        [span("units", 210), span("code_review", 220)],
+      ),
+      earlier: [entry],
+    };
+    // One turn merges (200) and starts the next unit (210, the cut), with no
+    // text between, and runs on into the review (220).
+    const group = fold(
+      "turn",
+      [row("merge", 200), row("agent", 210), row("review", 220)],
+      { running: true, trigger: "cron" },
+    );
+    const items = [text("p", 11), group];
+    const pieces: Pieces = new Map();
+    const out = assign(items, c, pieces);
+    expect(keys(out.earlier)).toEqual(["p", "turn"]);
+    const old = out.earlier[1] as FoldItem;
+    expect(old.rows.map((r) => r.key)).toEqual(["merge"]);
+    expect(old.running).toBe(false);
+    expect(old.trigger).toBe("cron");
+    expect(keys(out.stations[1].items)).toEqual(["turn@210"]);
+    expect(keys(out.stations[2].items)).toEqual(["turn@220"]);
+    const tail = out.stations[2].items[0] as FoldItem;
+    expect(tail.running).toBe(true);
+    expect(tail.trigger).toBeUndefined();
+    // The older cycle files its piece by its own spans.
+    const older = cycleOf(out.earlier, entry);
+    expect(older.stations.map((s) => [s.step.id, keys(s.items)])).toEqual([
+      ["plan", ["p"]],
+      ["units", []],
+      ["merge", ["turn"]],
+    ]);
+    // Unchanged, the same pieces.
+    const again = assign(items, c, pieces);
+    expect(again.earlier[1]).toBe(out.earlier[1]);
+    expect(again.stations[1].items[0]).toBe(out.stations[1].items[0]);
+  });
+
   it("keeps all earlier items in one thread when the entry has no steps", () => {
     const items = [text("a", 2), text("b", 3)];
     expect(cycleOf(items, { seq: 50, pr: 3 })).toEqual({
