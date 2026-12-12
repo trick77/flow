@@ -359,6 +359,45 @@ func TestOpenCodeHoldEnds(t *testing.T) {
 	}
 }
 
+// A restarted flowd holds no set until Flow pushes: a sync before that (egress settling kicks one) must not read the
+// empty set as keys removed. It did, owed the running unit a stop, the push turned it into a restart, and ocHold later
+// that restart cut a running turn short, keys unchanged.
+func TestOpenCodeRestartedFlowd(t *testing.T) {
+	t.Parallel()
+	for _, busy := range []bool{true, false} {
+		o := newOCSandbox(t)
+		keys := map[string]string{"OPENROUTER_API_KEY": "sk-or-one"}
+		o.push(t, flowdproto.Env{Revision: 1, ProviderKeys: keys})
+		o.sync(t)
+		files, err := os.ReadFile(o.p(layout.ProviderEnv))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// The new flowd over the same sandbox, the unit running on.
+		r := &ocSandbox{units: o.units, log: o.log, busy: o.busy}
+		r.Supervisor = newOCSupervisor(t, o.o.Root, o.units, slog.New(slog.NewTextHandler(o.log, nil)))
+		r.ocBusy = func(context.Context) bool { return r.busy.Load() }
+		r.busy.Store(busy)
+		r.sync(t)
+		if _, err := os.Lstat(r.p(layout.OpenCodeRestart)); !os.IsNotExist(err) {
+			t.Errorf("busy %v: a restart owed before the first push (%v)", busy, err)
+		}
+		if b, _ := os.ReadFile(r.p(layout.ProviderEnv)); string(b) != string(files) {
+			t.Errorf("busy %v: providers.env before the first push: %q", busy, b)
+		}
+
+		r.push(t, flowdproto.Env{Revision: 2, ProviderKeys: keys})
+		r.sync(t)
+		if n := openCodeStarts(o.units); n != 1 || !openCodeActive(o.units) {
+			t.Errorf("busy %v: same keys pushed again: %d starts, active %v", busy, n, openCodeActive(o.units))
+		}
+		if _, err := os.Lstat(r.p(layout.OpenCodeRestart)); !os.IsNotExist(err) {
+			t.Errorf("busy %v: a restart owed after the push (%v)", busy, err)
+		}
+	}
+}
+
 // startOnlyUnits records what was started and runs nothing: an OpenCode host would connect to the sandbox's opencode
 // serve at once, which a test sandbox has no real one of. opencode serve itself stays on procUnits, so the sync can
 // start and stop it as the worker would.
