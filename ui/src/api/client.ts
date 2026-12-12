@@ -12,6 +12,9 @@ import {
   type ConfigSync,
   type Connections,
   type CourseOverride,
+  type DeployServer,
+  type DeployServerCreate,
+  type DeployServers,
   type DeviceFlow,
   type Diff,
   type EgressAnswer,
@@ -81,8 +84,9 @@ import {
 } from "./types.gen";
 
 // ApiError is a non-2xx answer (or no answer at all). code is one of the API's
-// error codes; the UI shows t(code, { ns: "errors" }), never the detail.
-// coded says the body carried one of the API's codes: the server's own answer.
+// error codes; the UI shows t(code, { ns: "errors" }), never the detail as
+// the message. detail is the server's English reason: a form may show it at
+// the field it names (the deploy server form does). coded says the body carried one of the API's codes: the server's own answer.
 // Without it (a reverse proxy's 502/504 page, no answer at all) code is
 // internal by default, and nothing says what became of the request.
 export class ApiError extends Error {
@@ -93,6 +97,7 @@ export class ApiError extends Error {
   // archiveCheck says what an archive refused with work_would_be_lost would
   // lose.
   readonly archiveCheck?: ArchiveCheck;
+  readonly detail?: string;
 
   constructor(
     code: ErrorCode,
@@ -100,6 +105,7 @@ export class ApiError extends Error {
     field?: string,
     coded = false,
     archiveCheck?: ArchiveCheck,
+    detail?: string,
   ) {
     super(code);
     this.name = "ApiError";
@@ -108,6 +114,7 @@ export class ApiError extends Error {
     this.field = field;
     this.coded = coded;
     this.archiveCheck = archiveCheck;
+    this.detail = detail;
   }
 }
 
@@ -140,16 +147,21 @@ async function failure(res: Response): Promise<ApiError> {
   const b = (body ?? {}) as {
     code?: unknown;
     field?: unknown;
+    detail?: unknown;
     archiveCheck?: unknown;
   };
   const coded = isErrorCode(b.code);
   const code = coded ? (b.code as ErrorCode) : "internal";
   const field = typeof b.field === "string" ? b.field : undefined;
+  const detail =
+    coded && typeof b.detail === "string" && b.detail !== ""
+      ? b.detail
+      : undefined;
   const check =
     typeof b.archiveCheck === "object" && b.archiveCheck !== null
       ? (b.archiveCheck as ArchiveCheck)
       : undefined;
-  return new ApiError(code, res.status, field, coded, check);
+  return new ApiError(code, res.status, field, coded, check, detail);
 }
 
 const unauthenticatedListeners = new Set<() => void>();
@@ -717,6 +729,23 @@ export function createApiToken(
 // deleteApiToken revokes a token: a request with it is refused from then on.
 export function deleteApiToken(id: string): Promise<void> {
   return request<void>("DELETE", `/api/tokens/${seg(id)}`);
+}
+
+// listDeployServers is every deploy server with what its agent says runs
+// there; a server that could not be asked carries its error instead.
+export function listDeployServers(): Promise<DeployServers> {
+  return request<DeployServers>("GET", "/api/deploy/servers");
+}
+
+// createDeployServer registers a deploy agent; the token is write-only.
+export function createDeployServer(
+  body: DeployServerCreate,
+): Promise<DeployServer> {
+  return request<DeployServer>("POST", "/api/deploy/servers", body);
+}
+
+export function deleteDeployServer(serverId: string): Promise<void> {
+  return request<void>("DELETE", `/api/deploy/servers/${seg(serverId)}`);
 }
 
 // listIdeas is every idea kept for a project, open and done, newest first.

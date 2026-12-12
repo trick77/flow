@@ -33,6 +33,7 @@ import { NotificationsSection } from "../notifications/NotificationsSection";
 import { clear, notify, show } from "../notify";
 import { Icon, type IconName } from "../shell";
 import { ApiTokens } from "./ApiTokens";
+import { DeployServers } from "./DeployServers";
 import {
   CompositionList,
   DefaultModelSelect,
@@ -276,6 +277,13 @@ export function SettingsPage({
                 onChange={setKeys}
               />
             </div>
+          </section>
+          <section className="set-sec" aria-labelledby="set-deploy">
+            <div>
+              <h2 id="set-deploy">{t("deploy")}</h2>
+              <p className="sec-hint">{t("deployHint")}</p>
+            </div>
+            <DeployServers />
           </section>
           <section className="set-sec" aria-labelledby="set-sandbox">
             <div>
