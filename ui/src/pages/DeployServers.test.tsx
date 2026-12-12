@@ -1,0 +1,281 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+
+import type { DeployServerView } from "../api/types.gen";
+import { formatDateTime } from "../i18n/format";
+import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
+import { DeployServers } from "./DeployServers";
+
+const en = resources.en.settings;
+const errors = resources.en.errors;
+
+const prod: DeployServerView = {
+  server: {
+    id: "d1",
+    name: "prod",
+    url: "https://deploy.example.org",
+    createdAt: "2026-12-01T09:00:00Z",
+  },
+  agentVersion: "0.3.1",
+  host: "docker-1",
+  targets: [
+    {
+      project: "shop",
+      service: "web",
+      container: "shop-web-1",
+      replicas: 1,
+      image: "ghcr.io/acme/shop:1.4.2",
+      version: "1.4.2",
+      state: "running",
+      health: "healthy",
+      startedAt: "2026-12-10T08:00:00Z",
+      deployable: true,
+      lastDeploy: {
+        id: "r1",
+        state: "done",
+        endedAt: "2026-12-10T08:01:00Z",
+      },
+    },
+    {
+      project: "tools",
+      service: "cron",
+      container: "tools-cron-1",
+      replicas: 1,
+      image: "alpine:3",
+      state: "running",
+      startedAt: "2026-12-09T08:00:00Z",
+      deployable: false,
+      reason: "no_label",
+    },
+  ],
+};
+
+const broken: DeployServerView = {
+  server: {
+    id: "d2",
+    name: "lab",
+    url: "https://lab.example.org",
+    createdAt: "2026-12-02T09:00:00Z",
+  },
+  targets: [],
+  error: "connection refused",
+};
+
+interface Call {
+  method: string;
+  url: string;
+  body?: unknown;
+}
+
+const json = (status: number, body?: unknown) =>
+  new Response(body === undefined ? null : JSON.stringify(body), { status });
+
+// serve answers each list read with the next of lists (the last one again
+// once they run out), each other call with the next queued response.
+function serve(lists: DeployServerView[][], answers: Response[] = []) {
+  const calls: Call[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({
+        method,
+        url,
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      if (method === "GET" && url === "/api/deploy/servers") {
+        const servers = lists.length > 1 ? lists.shift()! : lists[0];
+        return json(200, { servers });
+      }
+      const next = answers.shift();
+      if (!next) throw new Error("no answer queued for " + url);
+      return next;
+    }),
+  );
+  return calls;
+}
+
+function renderServers() {
+  render(
+    <>
+      <DeployServers />
+      <Notifications />
+    </>,
+  );
+}
+
+const fill = (name: string, url: string, token: string) => {
+  fireEvent.change(screen.getByLabelText(en.deployName), {
+    target: { value: name },
+  });
+  fireEvent.change(screen.getByLabelText(en.deployUrl), {
+    target: { value: url },
+  });
+  fireEvent.change(screen.getByLabelText(en.deployToken), {
+    target: { value: token },
+  });
+};
+
+const addButton = () => screen.getByRole("button", { name: en.deployAdd });
+
+const token = "t".repeat(40);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  act(() => resetNotices());
+});
+
+describe("DeployServers", () => {
+  it("lists each server with its targets, or its error", async () => {
+    serve([[prod, broken]]);
+    renderServers();
+    const row = await screen.findByRole("group", { name: "prod" });
+    expect(within(row).getByText("docker-1 · agent 0.3.1")).toBeInTheDocument();
+    expect(within(row).getByText("shop/web")).toBeInTheDocument();
+    expect(within(row).getByText("ghcr.io/acme/shop:1.4.2")).toHaveAttribute(
+      "title",
+      "ghcr.io/acme/shop:1.4.2",
+    );
+    expect(within(row).getByText("running · healthy")).toBeInTheDocument();
+    expect(
+      within(row).getByText(
+        `last deploy done, ${formatDateTime(new Date("2026-12-10T08:01:00Z"))}`,
+      ),
+    ).toBeInTheDocument();
+    expect(within(row).getByText("tools/cron")).toBeInTheDocument();
+    expect(within(row).getByText("–")).toBeInTheDocument();
+    expect(
+      within(row).getByText("not deployable: no ship.deploy label"),
+    ).toBeInTheDocument();
+
+    const lab = screen.getByRole("group", { name: "lab" });
+    expect(within(lab).getByRole("alert")).toHaveTextContent(
+      "connection refused",
+    );
+    expect(within(lab).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("says when no server is registered", async () => {
+    serve([[]]);
+    renderServers();
+    expect(await screen.findByText(en.deployEmpty)).toBeInTheDocument();
+    expect(addButton()).toBeDisabled();
+  });
+
+  it("keeps the form usable when the list fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json(500, { code: "internal" })),
+    );
+    renderServers();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      en.deployLoadFailed,
+    );
+    fill("prod", "https://deploy.example.org", token);
+    expect(addButton()).toBeEnabled();
+  });
+
+  it("adds a server, clears the form and reads the list again", async () => {
+    const calls = serve([[], [prod]], [json(201, prod.server)]);
+    renderServers();
+    await screen.findByText(en.deployEmpty);
+    fill(" prod ", "https://deploy.example.org", token);
+    fireEvent.click(addButton());
+    expect(await screen.findByRole("group", { name: "prod" })).toBeVisible();
+    expect(calls.filter((c) => c.method === "POST")).toEqual([
+      {
+        method: "POST",
+        url: "/api/deploy/servers",
+        body: { name: "prod", url: "https://deploy.example.org", token },
+      },
+    ]);
+    expect(
+      calls.filter(
+        (c) => c.method === "GET" && c.url === "/api/deploy/servers",
+      ),
+    ).toHaveLength(2);
+    expect(screen.getByLabelText(en.deployName)).toHaveValue("");
+    expect(screen.getByLabelText(en.deployToken)).toHaveValue("");
+  });
+
+  it("shows a refused field's reason at that field", async () => {
+    serve(
+      [[]],
+      [
+        json(400, {
+          code: "invalid_request",
+          field: "url",
+          detail: "must be https",
+        }),
+      ],
+    );
+    renderServers();
+    await screen.findByText(en.deployEmpty);
+    fill("prod", "http://deploy.example.org", token);
+    fireEvent.click(addButton());
+    const url = screen.getByLabelText(en.deployUrl);
+    await screen.findByText("must be https");
+    expect(url).toHaveAttribute("aria-invalid", "true");
+    expect(url).toHaveAccessibleDescription("must be https");
+    expect(url).toHaveValue("http://deploy.example.org");
+    expect(screen.getByLabelText(en.deployName)).not.toHaveAttribute(
+      "aria-invalid",
+    );
+  });
+
+  it("says a taken name at the name", async () => {
+    serve([[prod]], [json(409, { code: "conflict" })]);
+    renderServers();
+    await screen.findByRole("group", { name: "prod" });
+    fill("prod", "https://other.example.org", token);
+    fireEvent.click(addButton());
+    await screen.findByText(en.deployNameTaken);
+    expect(screen.getByLabelText(en.deployName)).toHaveAccessibleDescription(
+      en.deployNameTaken,
+    );
+  });
+
+  it("sends any other failure to the notices", async () => {
+    serve([[]], [json(502, { code: "upstream" })]);
+    renderServers();
+    await screen.findByText(en.deployEmpty);
+    fill("prod", "https://deploy.example.org", token);
+    fireEvent.click(addButton());
+    expect(await screen.findByText(errors.upstream)).toBeInTheDocument();
+    expect(screen.getByLabelText(en.deployName)).toHaveValue("prod");
+  });
+
+  it("removes the confirmed server, and only that one", async () => {
+    const calls = serve([[prod, broken]], [json(204)]);
+    renderServers();
+    const row = await screen.findByRole("group", { name: "prod" });
+    fireEvent.click(within(row).getByRole("button", { name: en.deployRemove }));
+    expect(within(row).getByRole("alertdialog")).toHaveTextContent(
+      'Remove "prod"?',
+    );
+    fireEvent.click(
+      within(within(row).getByRole("alertdialog")).getByRole("button", {
+        name: en.deployRemove,
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("group", { name: "prod" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(calls[calls.length - 1]).toEqual({
+      method: "DELETE",
+      url: "/api/deploy/servers/d1",
+      body: undefined,
+    });
+    expect(screen.getByRole("group", { name: "lab" })).toBeInTheDocument();
+  });
+});

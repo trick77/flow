@@ -1223,6 +1223,120 @@ button.set-row-head:focus-visible {
   color: var(--color-muted);
   font-size: 0.8125rem;
 }
+/* Deploy servers: each server with its compose targets below, the add form
+   last. */
+.dep > .page-error {
+  margin: 0 0 12px;
+}
+.dep-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.dep-none {
+  margin: 10px 0 0 42px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+/* The targets share one set of columns: each row a subgrid of the list. */
+.dep-targets {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto auto;
+  column-gap: 12px;
+  margin: 10px 0 0 42px;
+  padding: 0;
+  list-style: none;
+}
+.dep-t {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  grid-template-areas:
+    "nm img ver st"
+    "note note note note";
+  row-gap: 2px;
+  align-items: baseline;
+  padding: 6px 0;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+.dep-t + .dep-t {
+  border-top: 1px solid var(--color-border);
+}
+.dep-t-nm {
+  grid-area: nm;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-bright);
+}
+.dep-t-img {
+  grid-area: img;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.dep-t-ver {
+  grid-area: ver;
+  color: var(--color-ink-warm);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.dep-t-st {
+  grid-area: st;
+  color: var(--color-ink-warm);
+  white-space: nowrap;
+}
+.dep-t-note {
+  grid-area: note;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.dep-form {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.5fr) minmax(0, 3.2fr) minmax(0, 2.8fr)
+    auto;
+  align-items: start;
+  gap: 8px 10px;
+  margin-top: 10px;
+}
+.dep-form .field {
+  margin: 0;
+}
+/* The button sits on the inputs' line, below their labels. */
+.dep-submit {
+  margin-top: calc(0.75rem * 1.5 + 6px);
+}
+.dep-add .page-error {
+  margin: 10px 0 0;
+}
+@media (max-width: 760px) {
+  .dep-none,
+  .dep-targets {
+    margin-left: 0;
+  }
+  .dep-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dep-submit {
+    margin-top: 0;
+    justify-self: start;
+  }
+  .dep-targets {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .dep-t {
+    grid-template-areas:
+      "nm st"
+      "img ver"
+      "note note";
+  }
+}
 @media (max-width: 760px) {
   .set-sec {
     grid-template-columns: minmax(0, 1fr);

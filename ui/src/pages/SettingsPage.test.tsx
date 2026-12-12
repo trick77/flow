@@ -120,9 +120,12 @@ function serve(
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
-      // The API tokens, harnesses and notifications sections read on their
-      // own; left out of calls.
+      // The API tokens, deploy servers, harnesses and notifications sections
+      // read on their own; left out of calls.
       if (method === "GET" && url === "/api/tokens") return json(200, []);
+      if (method === "GET" && url === "/api/deploy/servers") {
+        return json(200, { servers: [] });
+      }
       if (method === "GET" && url === "/api/harnesses") return json(200, []);
       if (method === "GET" && url === "/api/push") {
         return json(200, { available: false, publicKey: "" });
