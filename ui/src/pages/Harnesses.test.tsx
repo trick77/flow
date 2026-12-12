@@ -35,6 +35,8 @@ describe("Harnesses", () => {
     );
     expect(screen.getByText("Update 2.1.340 available")).toBeInTheDocument();
     expect(screen.getByText(en.harnessOutdated)).toBeInTheDocument();
+    expect(screen.queryByText(en.harnessUpdateHint)).not.toBeInTheDocument();
+    expect(screen.queryByText(en.harnessRebuild)).not.toBeInTheDocument();
   });
 
   it("shows why the list failed", async () => {

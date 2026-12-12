@@ -237,6 +237,15 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
           >
             {label}
           </span>
+          {sb.outdated && (
+            <span
+              className="label-pill pill-sun"
+              role="status"
+              title={t("sandboxOutdatedHint")}
+            >
+              {t("sandboxUpdate")}
+            </span>
+          )}
           {!confirm && !busy && (
             <div className="acts">
               {startable && (
@@ -288,9 +297,6 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
             {/* A setup left behind runs nothing: its log is not followed. */}
             {showLog && <SetupLog live={settingUp && busy} />}
           </div>
-        )}
-        {sb.outdated && (
-          <p className="conn-note ds">{t("sandboxOutdatedHint")}</p>
         )}
         {sb.state === "stopped" && !busy && (
           <p className="conn-note ds">{t("sandboxStoppedNote")}</p>

@@ -87,13 +87,13 @@ function HarnessRow({ harness: h }: { harness: Harness }) {
               </span>
             ))}
           </div>
-          {rebuild && <div className="ds">{rebuild}</div>}
-          {h.updateAvailable && !rebuild && (
-            <div className="ds">{t("harnessUpdateHint")}</div>
-          )}
         </div>
         {h.updateAvailable ? (
-          <span className="label-pill pill-sun" role="status">
+          <span
+            className="label-pill pill-sun"
+            role="status"
+            title={t("harnessUpdateHint")}
+          >
             {t("harnessUpdate", { version: h.latest })}
           </span>
         ) : h.latest !== undefined ? (

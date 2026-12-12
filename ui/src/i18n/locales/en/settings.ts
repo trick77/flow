@@ -141,6 +141,7 @@ export const settings = {
   // sandbox_setup_failed here: the log is right below.
   sandboxSetupFailed:
     "A setup script failed. Its setup log says why; fix the script, then retry setup on the project's card.",
+  sandboxUpdate: "Update available",
   sandboxOutdatedHint:
     "The sandbox was built from an older base image, or runs older agent CLIs than this Flow release pins. Rebuild it to bring it up to date.",
   sandboxStart: "Start",
