@@ -210,7 +210,7 @@ describe("Stations", () => {
     expect(rowOf("Code review")).toHaveTextContent("2 passes");
   });
 
-  it("puts the follow marker after the current station's header when it has no items", () => {
+  it("opens the last station with items before an empty current one, the follow marker at its end", () => {
     const { container } = show(underWay, underWayItems, {
       mode: "you",
       why: "stopped",
@@ -219,10 +219,93 @@ describe("Stations", () => {
     const merge = rowOf("Merge");
     expect(merge).toHaveAttribute("aria-current", "step");
     expect(merge).toHaveClass("st-wait");
+    expect(station("Gate")).toHaveAttribute("aria-expanded", "true");
+    expect(station("Code review")).toHaveAttribute("aria-expanded", "false");
     expect(container.querySelectorAll("[data-follow-end]")).toHaveLength(1);
-    expect(merge.querySelector(":scope > [data-follow-end]")).not.toBeNull();
-    // Nothing current with items: every station with items stays closed.
-    expect(station("Gate")).toHaveAttribute("aria-expanded", "false");
+    const mark = container.querySelector("[data-follow-end]");
+    expect(mark?.closest(".st-b")).toBe(rowOf("Gate").querySelector(".st-b"));
+    expect(mark?.previousElementSibling).toContainElement(
+      screen.getByTestId("g"),
+    );
+    // Closed by the owner: the marker stays with the station, after its
+    // header.
+    fireEvent.click(station("Gate"));
+    expect(
+      rowOf("Gate").querySelector(":scope > [data-follow-end]"),
+    ).not.toBeNull();
+  });
+
+  it("puts the follow marker after the current station's header when nothing before it has items", () => {
+    const c: Course = {
+      guard: true,
+      steps: [step("plan", "running"), step("units", "pending")],
+      spans: [span("plan", 10)],
+    };
+    const { container } = show(c, [text("before", 2)]);
+    expect(station("Plan")).toBeDisabled();
+    expect(container.querySelectorAll("[data-follow-end]")).toHaveLength(1);
+    expect(
+      rowOf("Plan").querySelector(":scope > [data-follow-end]"),
+    ).not.toBeNull();
+  });
+
+  it("puts the follow marker after a later station holding a waiting card", () => {
+    const c: Course = {
+      guard: true,
+      steps: [step("plan", "running"), step("units", "pending")],
+      spans: [span("plan", 10), span("units", 20)],
+    };
+    const { container } = show(c, [
+      user("go", 5),
+      text("p", 11),
+      question("q", 21),
+    ]);
+    expect(station("Plan")).toHaveAttribute("aria-expanded", "true");
+    expect(station("Units")).toHaveAttribute("aria-expanded", "true");
+    const mark = container.querySelector("[data-follow-end]");
+    expect(mark?.closest(".st-b")).toBe(rowOf("Units").querySelector(".st-b"));
+  });
+
+  it("sets a station's later passes apart, each with its number and time", () => {
+    show(mockLoop, mockItems, {
+      mode: "you",
+      why: "stopped",
+      step: mockLoop.steps[1],
+    });
+    const review = rowOf("Mock review");
+    const dividers = review.querySelectorAll(".st-div");
+    expect(dividers).toHaveLength(1);
+    expect(dividers[0].firstElementChild).toHaveTextContent(/^Round 2$/);
+    // Its time: today's as hh:mm, another day's with the date.
+    expect(dividers[0].querySelector(".st-div-tm")).toHaveTextContent(/09:12$/);
+    // Between the first round's items and the second's.
+    const thread = [...(review.querySelector(".st-thr")?.children ?? [])];
+    expect(thread.map((c) => c.textContent)).toEqual([
+      "r1",
+      "again",
+      expect.stringMatching(/^Round 2/),
+      "r2",
+    ]);
+  });
+
+  it("numbers the later passes of a station that is not the mock's", () => {
+    show(
+      {
+        guard: true,
+        steps: [step("units", "done"), step("code_review", "running")],
+        spans: [
+          span("units", 10),
+          span("code_review", 20),
+          span("units", 30, "2026-12-12T08:30:00Z"),
+          span("code_review", 40),
+        ],
+      },
+      [user("go", 5), text("a", 11), text("b", 31)],
+    );
+    // The current station has no items: the units are open.
+    const div = rowOf("Units").querySelector(".st-div");
+    expect(div?.firstElementChild).toHaveTextContent(/^Pass 2$/);
+    expect(div?.querySelector(".st-div-tm")).toHaveTextContent(/09:30$/);
   });
 
   it("opens the last station with items once the course is through", () => {
@@ -326,7 +409,7 @@ describe("Stations", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("renders a split group's last piece as its group would", () => {
+  it("hands a split group's pieces to renderItem as they are", () => {
     const c: Course = {
       guard: true,
       steps: [step("units", "done"), step("code_review", "running")],
@@ -344,9 +427,9 @@ describe("Stations", () => {
     const last = seen.find((i) => i.key === "g@20") as FoldItem;
     expect(last.rows.map((r) => r.key)).toEqual(["b"]);
     expect(last).not.toBe(group);
-    // Asked for the group itself: the timeline knows its live line by it.
-    expect(asked).toContain(group);
-    expect(asked).not.toContain(last);
+    // The piece itself: the timeline knows the live one by its key.
+    expect(asked).toContain(last);
+    expect(asked).not.toContain(group);
     expect(screen.getByTestId("g@20")).toBeInTheDocument();
   });
 });

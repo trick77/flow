@@ -1244,6 +1244,89 @@ describe("Timeline with items its parent lays out", () => {
     expect(el.scrollTop).toBe(900);
   });
 
+  it("keeps the marker's end clear of the dock's fade, its height read from the style", () => {
+    const geo: Geo = { mark: 1200, dock: 100 };
+    place(geo);
+    const original = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) =>
+      pseudo === "::before" && el.classList.contains("dock")
+        ? ({ height: "32px" } as CSSStyleDeclaration)
+        : original(el, pseudo),
+    );
+    const view = (n: number) => (
+      <Timeline
+        sessionId="s1"
+        folded={running(n)}
+        working
+        dock={composer}
+        renderItems={stations()}
+      />
+    );
+    const { container, rerender } = render(view(2));
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2000 };
+    layout(el, height);
+    // The marker's bottom (1200) sits above the dock (100) and its fade
+    // (32): 500 - 132 above the view's bottom.
+    rerender(view(3));
+    expect(el.scrollTop).toBe(832);
+    geo.mark = 1500;
+    height.scroll = 2400;
+    rerender(view(4));
+    expect(el.scrollTop).toBe(1132);
+  });
+
+  it("shows the live line on the running group's last piece the parent split off", () => {
+    // The parent splits the running group in two: the first piece ends,
+    // the last keeps the group's state and its key with "@".
+    const split = (
+      items: TimelineItem[],
+      renderItem: (item: TimelineItem) => ReactNode,
+    ): ReactNode =>
+      items.flatMap((item): ReactNode[] => {
+        if (item.type !== "fold" || !item.running) return [renderItem(item)];
+        const head = {
+          ...item,
+          running: false,
+          latest: false,
+          rows: item.rows.slice(0, 1),
+        };
+        const rest = {
+          ...item,
+          key: `${item.key}@9`,
+          rows: item.rows.slice(1),
+        };
+        return [
+          <section key="a" className="first">
+            {renderItem(head)}
+          </section>,
+          <section key="b" className="last">
+            {renderItem(rest)}
+          </section>,
+        ];
+      });
+    render(
+      <Timeline
+        sessionId="s1"
+        folded={running(3)}
+        working
+        renderItems={split}
+      />,
+    );
+    const first = document.querySelector(".first") as HTMLElement;
+    const last = document.querySelector(".last") as HTMLElement;
+    expect(
+      within(last).getByRole("button", { name: /^Working for / }),
+    ).toBeInTheDocument();
+    expect(
+      within(first).queryByRole("button", { name: /^Working for / }),
+    ).toBeNull();
+    // One live indication: none at the bottom besides.
+    expect(
+      screen.getAllByRole("button", { name: /^Working for / }),
+    ).toHaveLength(1);
+  });
+
   describe("at a waiting card inside the parent's markup", () => {
     const events = (cards: TypedEvent[]) => [
       mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),

@@ -12,6 +12,9 @@ export const course = {
     label: "{{name}}: {{fact}}",
     round: "round {{n}}",
     passes: "{{n}} passes",
+    // The divider before a station's later pass, inside its body.
+    roundN: "Round {{n}}",
+    passN: "Pass {{n}}",
   },
   // Where the course stands: the card above the composer.
   mode: {

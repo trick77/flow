@@ -40,7 +40,7 @@ import {
   UserMessage,
   WorkingIndicator,
 } from "./Cards";
-import type { Folded, Thinking, TimelineItem } from "./fold";
+import type { FoldItem, Folded, Thinking, TimelineItem } from "./fold";
 import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { PreviewCard } from "./PreviewCard";
@@ -167,9 +167,27 @@ function atBottom(el: HTMLElement): boolean {
 }
 
 // An element in the content marked so is what following keeps in view instead
-// of the content's end: its bottom edge just above the dock. The last one in
-// document order counts. Content below it stays reachable by scrolling.
+// of the content's end: its bottom edge just above the dock and the fade the
+// dock lays over the content above it. The last one in document order counts.
+// Content below it stays reachable by scrolling.
 const FOLLOW_END = "[data-follow-end]";
+
+// fadeOf is the height of the fade above the dock: its ::before (index.css),
+// read from the style so the CSS stays its only source.
+function fadeOf(dock: HTMLElement | null): number {
+  if (!dock) return 0;
+  const h = parseFloat(getComputedStyle(dock, "::before").height);
+  return Number.isFinite(h) ? h : 0;
+}
+
+// liveOf: the item shows the running turn's live line. A parent that splits
+// the running group (renderItems) hands out its last piece, keyed by the
+// group's key and "@": the piece still running is the live one.
+function liveOf(item: TimelineItem, tail: FoldItem | undefined): boolean {
+  if (tail === undefined || item.type !== "fold") return false;
+  if (item === tail) return true;
+  return item.running && item.latest && item.key.startsWith(`${tail.key}@`);
+}
 
 // quoted: a value as a quoted CSS attribute selector string.
 function quoted(value: string): string {
@@ -321,7 +339,8 @@ function useFollow(
   const lastTop = useRef(0);
 
   // markTop is the scroll position that puts the follow-end marker's bottom
-  // edge just above the dock; undefined without a marker (the content's end).
+  // edge just above the dock's fade; undefined without a marker (the
+  // content's end).
   const markTop = useCallback((): number | undefined => {
     const sc = scroller.current;
     const marks = content.current?.querySelectorAll<HTMLElement>(FOLLOW_END);
@@ -331,7 +350,9 @@ function useFollow(
       mark.getBoundingClientRect().bottom -
       sc.getBoundingClientRect().top +
       sc.scrollTop;
-    const dockHeight = dock.current?.getBoundingClientRect().height ?? 0;
+    const dockHeight =
+      (dock.current?.getBoundingClientRect().height ?? 0) +
+      fadeOf(dock.current);
     const max = sc.scrollHeight - sc.clientHeight;
     return Math.max(0, Math.min(bottom + dockHeight - sc.clientHeight, max));
   }, []);
@@ -918,23 +939,26 @@ export function Timeline({
       turnOpen ?? folded.turnOpen,
       turnOpen === undefined ? folded.turnOrigin : turnOrigin,
     );
-  const renderItem = (item: TimelineItem) => (
-    <Item
-      key={item.key}
-      item={item}
-      sessionId={sessionId}
-      provider={provider ?? folded.provider}
-      // Only a group shows a stop: a turn's start or end leaves the
-      // other memoised items alone.
-      taskStop={!previewing && item.type === "fold" && taskStop}
-      readOnly={readOnly || previewing}
-      live={item === tail}
-      thinking={item === tail ? view.thinking : undefined}
-      modes={ctx.modes}
-      modeCap={ctx.modeCap}
-      onAnswerInComposer={onAnswerInComposer}
-    />
-  );
+  const renderItem = (item: TimelineItem) => {
+    const isLive = liveOf(item, tail);
+    return (
+      <Item
+        key={item.key}
+        item={item}
+        sessionId={sessionId}
+        provider={provider ?? folded.provider}
+        // Only a group shows a stop: a turn's start or end leaves the
+        // other memoised items alone.
+        taskStop={!previewing && item.type === "fold" && taskStop}
+        readOnly={readOnly || previewing}
+        live={isLive}
+        thinking={isLive ? view.thinking : undefined}
+        modes={ctx.modes}
+        modeCap={ctx.modeCap}
+        onAnswerInComposer={onAnswerInComposer}
+      />
+    );
+  };
   return (
     <div
       className={visible ? "timeline" : "timeline timeline-pending"}
