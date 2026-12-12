@@ -25,6 +25,14 @@ const clean: CoursePass = {
 const running: CoursePass = { level: "high", at: "2026-12-12T20:41:30Z" };
 
 describe("ReviewResult", () => {
+  // The fixtures are stamped 2026-12-12: a stamp of today reads as its time
+  // of day only.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
   it("lists one pass's findings without tabs and without a fixed mark", () => {
     render(<ReviewResult passes={[first]} />);
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();

@@ -6,6 +6,14 @@ import { MergeResult } from "./MergeResult";
 const S = " · ";
 
 describe("MergeResult", () => {
+  // The fixtures are stamped 2026-12-12: a stamp of today reads as its time
+  // of day only.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
   it("names the open pull request, its branch, commits and the gate", () => {
     const { container } = render(
       <MergeResult

@@ -5,6 +5,14 @@ import { ReleaseResult, runId } from "./ReleaseResult";
 const RUN = "https://github.com/acme/app/actions/runs/48876781539";
 
 describe("ReleaseResult", () => {
+  // The fixtures are stamped 2026-12-12: a stamp of today reads as its time
+  // of day only.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
   it("shows the version large, that the command ended ok, its start and run", () => {
     const { container } = render(
       <ReleaseResult

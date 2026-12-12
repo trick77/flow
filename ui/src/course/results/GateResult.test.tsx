@@ -13,6 +13,14 @@ const gate = (more: Partial<CourseStep> = {}): CourseStep => ({
 });
 
 describe("GateResult", () => {
+  // The fixtures are stamped 2026-12-12: a stamp of today reads as its time
+  // of day only.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
   it("says the gate passed on HEAD, its own line, time and when", () => {
     const { container } = render(
       <GateResult step={gate()} line="lint, tests, 45 goldens" ms={400_000} />,
