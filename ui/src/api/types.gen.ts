@@ -1184,6 +1184,8 @@ export interface CourseEarlier {
   version?: string;
   mergedAt?: string;
   releasedAt?: string;
+  steps?: CourseStep[];
+  spans?: CourseSpan[];
 }
 
 export interface Course {

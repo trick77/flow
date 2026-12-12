@@ -10,6 +10,9 @@ import (
 // maxEarlier bounds Fold.earlier: beyond it the oldest finished cycle goes.
 const maxEarlier = 8
 
+// maxEarlierSpans bounds the spans the newest finished cycle keeps: beyond it the oldest go.
+const maxEarlierSpans = 32
+
 // satisfied: a step in this state holds nothing up. none is a step the cycle does without (no plan this round).
 func satisfied(s event.CourseState) bool {
 	return s == event.CourseStateDone || s == event.CourseStateOff || s == event.CourseStateNone
@@ -119,6 +122,16 @@ func (f *Fold) closeCycle(seq int) {
 	} else if rel.state == event.CourseStateDone && !rel.at.IsZero() {
 		e.ReleasedAt = timeAt(rel.at)
 	}
+	// Its stations, as the strip showed them last (the gate as git last said), and where its passes began: only the
+	// newest entry carries them, the ones before stay summaries.
+	e.Steps = f.Steps(f.git)
+	e.Spans = slices.Clone(f.spans[max(len(f.spans)-maxEarlierSpans, 0):])
+	if len(e.Spans) == 0 {
+		e.Spans = nil
+	}
+	if i := len(f.earlier) - 1; i >= 0 {
+		f.earlier[i].Steps, f.earlier[i].Spans = nil, nil
+	}
 	f.earlier = append(f.earlier, e)
 	if n := len(f.earlier) - maxEarlier; n > 0 {
 		f.earlier = slices.Delete(f.earlier, 0, n)
@@ -132,5 +145,8 @@ func (f *Fold) Earlier() []event.CourseEarlier {
 	if len(f.earlier) == 0 {
 		return nil
 	}
-	return slices.Clone(f.earlier) // the times are fresh copies, never written after
+	out := slices.Clone(f.earlier) // the times are fresh copies, never written after
+	last := &out[len(out)-1]
+	last.Steps, last.Spans = slices.Clone(last.Steps), slices.Clone(last.Spans)
+	return out
 }

@@ -1238,6 +1238,10 @@ export interface CourseEarlier {
   mergedAt?: string;
   /** When the release command ran; absent when the cycle was not released. */
   releasedAt?: string;
+  /** The cycle's steps as they stood when it closed; only on the newest entry. */
+  steps?: CourseStep[];
+  /** Where its passes began; only on the newest entry, at most 32, the oldest dropped. */
+  spans?: CourseSpan[];
 }
 
 /**

@@ -55,8 +55,10 @@ func wantFresh(t *testing.T, l *log) {
 	}
 }
 
+// wantEarlier checks the entries' summaries; the newest entry's steps and spans are checked on their own.
 func wantEarlier(t *testing.T, got []event.CourseEarlier, want ...event.CourseEarlier) {
 	t.Helper()
+	got = summaries(got)
 	if !reflect.DeepEqual(got, want) && (len(got) != 0 || len(want) != 0) {
 		t.Fatalf("earlier %s, want %s", earlierText(got), earlierText(want))
 	}
@@ -70,7 +72,114 @@ func earlierText(es []event.CourseEarlier) string {
 	return s + "]"
 }
 
+// summaries is the entries without their steps and spans.
+func summaries(es []event.CourseEarlier) []event.CourseEarlier {
+	es = slices.Clone(es)
+	for i := range es {
+		es[i].Steps, es[i].Spans = nil, nil
+	}
+	return es
+}
+
+// fromLog is the steps without what git reads gave them: the gate, and the commit a review or merge done without one
+// got from HEAD. Git reads are not in the log, a replay does not see them.
+func fromLog(steps []event.CourseStep) []event.CourseStep {
+	out := slices.DeleteFunc(slices.Clone(steps), func(s event.CourseStep) bool {
+		return s.ID == event.CourseStepIdGate
+	})
+	for i := range out {
+		if out[i].ID == event.CourseStepIdCodeReview || out[i].ID == event.CourseStepIdMerge {
+			out[i].Commit = ""
+		}
+	}
+	return out
+}
+
 func tp(t time.Time) *time.Time { return &t }
+
+func TestCycle_earlierKeepsTheNewestStations(t *testing.T) {
+	l, _ := mergedLog(t)
+	steps, spans := l.f.Steps(pushed), l.f.Spans()
+	l.agent("u2", "implementer")
+	start := l.seq()
+	e := l.f.Earlier()
+	if len(e) != 1 || !reflect.DeepEqual(e[0].Steps, steps) || !reflect.DeepEqual(e[0].Spans, spans) {
+		t.Fatalf("earlier %+v, want steps %+v spans %+v", e, steps, spans)
+	}
+	want(t, e[0].Steps, event.CourseStepIdPlan, event.CourseStateDone, 1)
+	if s := want(t, e[0].Steps, event.CourseStepIdUnits, event.CourseStateDone, 1); s.Count != 1 {
+		t.Fatalf("units %+v", s)
+	}
+	want(t, e[0].Steps, event.CourseStepIdCodeReview, event.CourseStateDone, 2)
+	if s := want(t, e[0].Steps, event.CourseStepIdFixes, event.CourseStateDone, 1); s.Count != 1 {
+		t.Fatalf("fixes %+v", s)
+	}
+	if s := want(t, e[0].Steps, event.CourseStepIdGate, event.CourseStateDone, 1); s.Commit != "c3" {
+		t.Fatalf("gate %+v", s)
+	}
+	if s := want(t, e[0].Steps, event.CourseStepIdMerge, event.CourseStateDone, 1); s.Pr != 7 {
+		t.Fatalf("merge %+v", s)
+	}
+	want(t, e[0].Steps, event.CourseStepIdRelease, event.CourseStatePending, 0)
+	if len(e[0].Spans) == 0 {
+		t.Fatal("no spans kept")
+	}
+	// What a caller does with the entry is its own.
+	e[0].Steps[0].State, e[0].Spans[0].Seq = event.CourseStateMissing, -1
+	if got := l.f.Earlier(); !reflect.DeepEqual(got[0].Steps, steps) || !reflect.DeepEqual(got[0].Spans, spans) {
+		t.Fatal("earlier written through")
+	}
+
+	// A replay folds the same entry but for what git reads gave it: its gate is what the log alone says (pending),
+	// the review's commit is unknown. Git read after the replay belongs to the cycle then open.
+	f := New()
+	f.Defaults = []string{"master"}
+	for _, ev := range l.events {
+		f.Apply(ev)
+	}
+	r := f.Earlier()
+	if len(r) != 1 || !reflect.DeepEqual(fromLog(r[0].Steps), fromLog(steps)) ||
+		!reflect.DeepEqual(r[0].Spans, spans) {
+		t.Fatalf("replay %+v, want steps %+v spans %+v", r, steps, spans)
+	}
+	want(t, r[0].Steps, event.CourseStepIdGate, event.CourseStatePending, 0)
+	if s := want(t, r[0].Steps, event.CourseStepIdCodeReview, event.CourseStateDone, 2); s.Commit != "" {
+		t.Fatalf("review %+v", s)
+	}
+
+	// The next finished cycle takes them over: the one before stays a summary.
+	l.done("u2").commit("c4").review("r3", twoFindings).bash("m2", "gh pr merge 8 --rebase", event.ToolStatusOk)
+	steps2 := l.f.Steps(pushed)
+	l.agent("u3", "implementer")
+	e = l.f.Earlier()
+	if len(e) != 2 || e[0].Steps != nil || e[0].Spans != nil || !reflect.DeepEqual(e[1].Steps, steps2) {
+		t.Fatalf("earlier %+v", e)
+	}
+	want(t, e[1].Steps, event.CourseStepIdPlan, event.CourseStateNone, 0)
+	if s := want(t, e[1].Steps, event.CourseStepIdMerge, event.CourseStateDone, 1); s.Pr != 8 {
+		t.Fatalf("merge %+v", s)
+	}
+	// u2's start, the review's start after its end and the commit, the merge's start.
+	wantSpans(t, e[1].Spans, sp{event.CourseStepIdUnits, start, true},
+		sp{event.CourseStepIdCodeReview, start + 3, true}, sp{event.CourseStepIdMerge, start + 5, true})
+}
+
+func TestCycle_earlierSpansBounded(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	for i := range 20 {
+		id := fmt.Sprint(i)
+		l.review("r"+id, twoFindings).agent("f"+id, "implementer").done("f" + id)
+	}
+	l.bash("m", "gh pr merge 5", event.ToolStatusOk)
+	spans := l.f.Spans()
+	if len(spans) <= maxEarlierSpans {
+		t.Fatalf("only %d spans", len(spans))
+	}
+	l.agent("u2", "implementer")
+	if e := l.f.Earlier(); len(e) != 1 || !reflect.DeepEqual(e[0].Spans, spans[len(spans)-maxEarlierSpans:]) {
+		t.Fatalf("earlier %+v", e)
+	}
+}
 
 func TestCycle_unitAfterTheMerge(t *testing.T) {
 	l, mergedAt := mergedLog(t)
@@ -107,7 +216,7 @@ func TestCycle_unitAfterTheMerge(t *testing.T) {
 	for _, e := range l.events {
 		f.Apply(e)
 	}
-	if !reflect.DeepEqual(f.Steps(nil), l.f.Steps(nil)) || !reflect.DeepEqual(f.Earlier(), l.f.Earlier()) ||
+	if !reflect.DeepEqual(f.Steps(nil), l.f.Steps(nil)) || !reflect.DeepEqual(summaries(f.Earlier()), summaries(l.f.Earlier())) ||
 		!reflect.DeepEqual(f.Units(), l.f.Units()) || !reflect.DeepEqual(f.Spans(), l.f.Spans()) ||
 		!reflect.DeepEqual(f.Backs(nil), l.f.Backs(nil)) {
 		t.Fatal("replay differs")
@@ -182,7 +291,9 @@ func TestCycle_planInARoundWithoutOne(t *testing.T) {
 	want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 2)
 	want(t, steps, event.CourseStepIdPlanCheck, event.CourseStatePending, 0)
 	want(t, steps, event.CourseStepIdUnits, event.CourseStatePending, 0)
-	wantEarlier(t, l.f.Earlier(), earlier...)
+	if got := l.f.Earlier(); !reflect.DeepEqual(got, earlier) {
+		t.Fatalf("earlier %+v, want %+v", got, earlier)
+	}
 	l.approved()
 	want(t, l.f.Steps(nil), event.CourseStepIdPlan, event.CourseStateDone, 2)
 }
