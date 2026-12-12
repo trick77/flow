@@ -272,13 +272,13 @@ export function NetworkPage({
             <ul className="eg-list">
               {data.overview.builtin.map((b) => (
                 <li key={b.pattern} className="eg-row">
-                  <code className="eg-host">{b.pattern}</code>
-                  <span className="eg-row-text">
-                    <span className="eg-why">{b.why}</span>
+                  <div className="eg-row-host">
+                    <code className="eg-host">{b.pattern}</code>
                     {b.description && (
-                      <span className="eg-what">{b.description}</span>
+                      <span className="eg-sub eg-what">{b.description}</span>
                     )}
-                  </span>
+                  </div>
+                  <span className="eg-why">{b.why}</span>
                 </li>
               ))}
             </ul>
@@ -357,10 +357,10 @@ function RuleTable({
                     {t("address")}
                   </span>
                 )}
-                <span className="eg-sub">{portText(t, r)}</span>
                 {r.description && (
                   <span className="eg-sub eg-what">{r.description}</span>
                 )}
+                <span className="eg-sub">{portText(t, r)}</span>
                 {confirming && (
                   <div
                     className="confirm"

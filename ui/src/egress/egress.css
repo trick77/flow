@@ -204,12 +204,17 @@
   margin-top: 2px;
   max-width: 60ch;
 }
-/* Built-in: the hand-written why first, the model's line under it. */
-.eg-row-text {
-  display: grid;
-  gap: 2px;
-  justify-items: end;
+/* Column flex: the host stays a flex item as it was without the model's
+   line, no line box adding height above it. */
+.eg-row-host {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
   min-width: 0;
+}
+.eg-row .eg-why {
+  flex: 0 0 auto;
   max-width: 420px;
   text-align: right;
 }
@@ -218,8 +223,8 @@
     flex-direction: column;
     gap: 4px;
   }
-  .eg-row-text {
-    justify-items: start;
+  .eg-row .eg-why {
+    max-width: none;
     text-align: left;
   }
 }

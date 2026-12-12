@@ -335,6 +335,15 @@ describe("NetworkPage", () => {
 
     const stripe = (await screen.findByText("api.stripe.com")).closest("tr")!;
     expect(stripe.querySelector(".eg-what")).toHaveTextContent("Payments API");
+    // Host, then what the host is, then the port line.
+    const port = [...stripe.cells[0].querySelectorAll(".eg-sub")].find(
+      (el) => !el.classList.contains("eg-what"),
+    )!;
+    expect(port).toHaveTextContent(/443/);
+    expect(
+      stripe.querySelector(".eg-what")!.compareDocumentPosition(port) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(what("plain.example")).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: /Recent 2/ }));
