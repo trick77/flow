@@ -223,12 +223,21 @@ func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 		return hostproto.CourseVerdict{}
 	}
 	h.append(event.KindCourseRefused, "", event.CourseRefused{Command: command, Missing: missing, Head: head})
-	return hostproto.CourseVerdict{Deny: true, Reason: refusal(missing, head, command)}
+	// The gate holds on every worktree with commits of its own whose HEAD is not pushed: name those, not head (the
+	// first such worktree, which may be pushed), so the agent pushes the branch that lacks it.
+	var unpushed []string
+	for _, g := range h.courseGit {
+		if g.Ahead > 0 && g.Head != "" && g.Hook && g.Pushed != g.Head {
+			unpushed = append(unpushed, short(g.Head)+" of "+g.Repo)
+		}
+	}
+	return hostproto.CourseVerdict{Deny: true, Reason: refusal(missing, head, unpushed, command)}
 }
 
 // refusal is the sentence the agent gets for a refused command: what is missing, what to do about it, and that the
-// owner decides otherwise.
-func refusal(missing []event.CourseStepId, head, command string) string {
+// owner decides otherwise. unpushed are the HEADs ("<sha> of <repo>") the gate waits on, empty when git did not say:
+// a merge in one repo may be held by another one's gate.
+func refusal(missing []event.CourseStepId, head string, unpushed []string, command string) string {
 	m, _ := course.Merging(command, nil)
 	var parts []string
 	for _, id := range missing {
@@ -239,7 +248,12 @@ func refusal(missing []event.CourseStepId, head, command string) string {
 			if m.NoVerify {
 				parts = append(parts, "git push --no-verify skips the pre-push gate (push without it)")
 			} else {
-				parts = append(parts, "the gate has not passed on HEAD "+short(head)+" (push the branch: the pre-push hook runs it)")
+				on := short(head)
+				if len(unpushed) > 0 {
+					on = strings.Join(unpushed, ", HEAD ")
+				}
+				parts = append(parts, "the gate has not passed on HEAD "+on+
+					" (push that branch: the pre-push hook runs it)")
 			}
 		}
 	}

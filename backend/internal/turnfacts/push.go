@@ -9,7 +9,9 @@ import (
 // PushState is what the merge guard reads from a worktree: HEAD, the commit the branch's remote-tracking ref
 // (refs/remotes/origin/<branch>) points at, empty when the branch was never pushed or HEAD is detached, whether a
 // pre-push hook is installed, and the commits on HEAD the base does not have (1 when the base does not resolve: the
-// guard then counts the worktree as one with work).
+// guard then counts the worktree as one with work). An unpushed HEAD whose changes the base already holds counts 0:
+// GitHub's rebase merge writes new SHAs, and the fetch after it drops the branch's remote-tracking ref, so a merged
+// branch would read as unpushed work and the guard would refuse every later merge of the session.
 type PushState struct {
 	Head   string
 	Pushed string
@@ -27,6 +29,12 @@ func Push(ctx context.Context, dir, base string) (PushState, error) {
 		return PushState{}, err
 	}
 	out := PushState{Head: s.Head, Ahead: 1}
+	if s.Branch != "" && !strings.HasPrefix(s.Branch, "-") {
+		if out.Pushed, err = answer(ctx, gitCall{dir: dir, limit: 1 << 10,
+			args: []string{"rev-parse", "--verify", "-q", "refs/remotes/origin/" + s.Branch + "^{commit}"}}); err != nil {
+			return PushState{}, err
+		}
+	}
 	if s.Head == "" {
 		out.Ahead = 0
 	} else if base != "" && !strings.HasPrefix(base, "-") {
@@ -38,12 +46,12 @@ func Push(ctx context.Context, dir, base string) (PushState, error) {
 			if out.Ahead, err = revCount(ctx, dir, b+"..HEAD", "--"); err != nil {
 				return PushState{}, err
 			}
-		}
-	}
-	if s.Branch != "" && !strings.HasPrefix(s.Branch, "-") {
-		if out.Pushed, err = answer(ctx, gitCall{dir: dir, limit: 1 << 10,
-			args: []string{"rev-parse", "--verify", "-q", "refs/remotes/origin/" + s.Branch + "^{commit}"}}); err != nil {
-			return PushState{}, err
+			// Only an unpushed HEAD is judged by its commits; a pushed one passes the gate anyway.
+			if out.Ahead > 0 && out.Pushed != out.Head {
+				if out.Ahead, err = taken(ctx, dir, b, out.Ahead); err != nil {
+					return PushState{}, err
+				}
+			}
 		}
 	}
 	hook, err := gitPath(ctx, dir, "--git-path", "hooks/pre-push")
@@ -54,4 +62,22 @@ func Push(ctx context.Context, dir, base string) (PushState, error) {
 		out.Hook = true
 	}
 	return out, nil
+}
+
+// taken is ahead, or 0 when base already holds HEAD's changes: merging HEAD into base gives base's own tree. Judged
+// by content, not patch-ids: a rebase onto a master that changed lines near the branch's hunks gives new patch-ids.
+// A merge with conflicts, or a git without merge-tree --write-tree, keeps ahead: the guard then asks for the gate.
+func taken(ctx context.Context, dir, base string, ahead int) (int, error) {
+	merged, err := answer(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"merge-tree", "--write-tree", base, "HEAD"}})
+	if err != nil {
+		return 0, err
+	}
+	tree, err := answer(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"rev-parse", "--verify", "-q", base + "^{tree}"}})
+	if err != nil {
+		return 0, err
+	}
+	if merged != "" && merged == tree {
+		return 0, nil
+	}
+	return ahead, nil
 }
