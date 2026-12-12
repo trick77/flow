@@ -9,8 +9,9 @@ export interface EgressAsks {
   asks: EgressAsk[];
   // drop takes a question away at once (its answer was taken).
   drop: (id: string) => void;
-  // described counts the egress.described frames: hosts got descriptions,
-  // whoever shows egress lists reads them again when it changes.
+  // described counts the egress.described frames and the stream's reopens:
+  // hosts got descriptions, whoever shows egress lists reads them again when
+  // it changes.
   described: number;
   // follower goes to useSessions: the app stream's frames and (re)opens.
   follower: StreamFollower;
@@ -71,6 +72,11 @@ export function useEgressAsks(): EgressAsks {
     setAsks((list) => list.filter((a) => a.id !== id));
   }, []);
 
+  // opened: the stream opened before. A reopen may have missed
+  // egress.described frames, so it counts as one; the first open does not
+  // (the lists were just read on mount).
+  const opened = useRef(false);
+
   const follower = useMemo<StreamFollower>(
     () => ({
       onEvent: (e) => {
@@ -83,7 +89,11 @@ export function useEgressAsks(): EgressAsks {
         during.current?.push(e);
         setAsks((list) => applyAskEvent(list, e));
       },
-      onOpen: reload,
+      onOpen: () => {
+        if (opened.current) setDescribed((n) => n + 1);
+        opened.current = true;
+        reload();
+      },
     }),
     [reload],
   );

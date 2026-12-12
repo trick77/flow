@@ -1354,8 +1354,12 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   Descriptions: each host or pattern gets a few words on what runs over it, from the helper model (task
   `egress_hosts`, 20 hosts a call) in the background, never on the hold; wanted on a question, a host rule put and
   every read of the lists (rules, recent log, built-ins, questions: the backfill). Kept in `egress_hosts` and
-  memory; an empty answer (the model does not know it) is kept and never asked again, a host left out or a failed
-  call is asked again after 10 min. `egress.described` (no payload) tells clients to re-read the lists. Hostnames go
+  memory; an empty (or null) answer (the model does not know it) is kept and never asked again, a host left out is
+  asked again after 10 min. A failed call stops the drain: its batch and every host still queued wait 10 min. At most
+  30 calls a rolling hour (the sandbox names the hosts, it must not buy unlimited helper calls); beyond that the
+  queue waits for the oldest call to age out. Hosts over 100 characters are not asked. At start, rows older than the
+  log's 30 days whose host is no rule, no log host and not built-in are pruned. `egress.described` (no payload)
+  tells clients to re-read the lists; a client re-reads on every stream reopen too (no replay). Hostnames go
   to the helper's provider; without `BACKEND_HELPER_MODEL` nothing is asked, stored texts are still served. Whatever the decision, the target check holds: Flow resolves the name itself (IPv4 only) and
   dials exactly the address it checked, over IPv4 only; IP literals are refused (the interception pool
   `198.18.0.0/15` with them), and so is a name with any address that is private, shared, loopback, link-local

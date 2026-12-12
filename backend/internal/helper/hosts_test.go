@@ -41,7 +41,12 @@ func TestDescribeHosts_keys(t *testing.T) {
 	}{
 		"other case":  {`{" Registry.NPMJS.org ": "npm package registry"}`, map[string]string{"registry.npmjs.org": "npm package registry"}},
 		"unasked key": {`{"registry.npmjs.org": "npm", "evil.example": "x"}`, map[string]string{"registry.npmjs.org": "npm"}},
-		"non-string":  {`{"registry.npmjs.org": 42}`, map[string]string{}},
+		"number":      {`{"registry.npmjs.org": 42}`, map[string]string{}},
+		"object":      {`{"registry.npmjs.org": {"a": "b"}}`, map[string]string{}},
+		"array":       {`{"registry.npmjs.org": ["npm"]}`, map[string]string{}},
+		"bool":        {`{"registry.npmjs.org": false}`, map[string]string{}},
+		"null":        {`{"registry.npmjs.org": null}`, map[string]string{"registry.npmjs.org": ""}},
+		"empty":       {`{"registry.npmjs.org": ""}`, map[string]string{"registry.npmjs.org": ""}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			notes, ok := service(&fakeChat{content: tc.answer}, &fakeMeter{}).
@@ -99,6 +104,24 @@ func TestDescribeHosts_empty(t *testing.T) {
 	}
 	if len(chat.reqs) != 0 || len(m.rows) != 0 {
 		t.Errorf("requests %d, rows %d; want none", len(chat.reqs), len(m.rows))
+	}
+}
+
+// A host longer than HostMaxLen is not sent, nor answered; one of exactly HostMaxLen is. Only long hosts: no call.
+func TestDescribeHosts_longHost(t *testing.T) {
+	long := strings.Repeat("a", HostMaxLen-len(".example")+1) + ".example"
+	fits := long[1:]
+	chat := &fakeChat{content: fmt.Sprintf(`{%q: "bucket", %q: "fits"}`, long, fits)}
+	notes, ok := service(chat, &fakeMeter{}).DescribeHosts(t.Context(), []string{long, fits})
+	if want := map[string]string{fits: "fits"}; !ok || !maps.Equal(notes, want) {
+		t.Errorf("notes %q, %v; want %q", notes, ok, want)
+	}
+	if text := chat.reqs[0].Messages[1].Text; strings.Contains(text, long) || !strings.Contains(text, fits+"\n") {
+		t.Errorf("user message %q", text)
+	}
+	if notes, ok := service(chat, &fakeMeter{}).DescribeHosts(t.Context(), []string{long}); !ok || notes != nil ||
+		len(chat.reqs) != 1 {
+		t.Errorf("only a long host: notes %q, %v, %d requests", notes, ok, len(chat.reqs))
 	}
 }
 

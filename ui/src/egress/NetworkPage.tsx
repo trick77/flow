@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -81,13 +87,20 @@ export function NetworkPage({
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Reads come in quick succession (egress.described, own changes): only
+  // the newest one's answer counts, an older one never overwrites it.
+  const generation = useRef(0);
   const load = useCallback(() => {
+    const gen = ++generation.current;
     Promise.all([getEgress(), listEgressRules(), listEgressLog()]).then(
       ([overview, rules, log]) => {
+        if (gen !== generation.current) return;
         setData({ overview, rules, log });
         setError(null);
       },
-      (err: unknown) => setError(errorCode(err)),
+      (err: unknown) => {
+        if (gen === generation.current) setError(errorCode(err));
+      },
     );
   }, []);
   useEffect(() => {

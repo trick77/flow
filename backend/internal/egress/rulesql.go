@@ -3,8 +3,10 @@ package egress
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/trick77/flow/internal/store"
 )
@@ -160,6 +162,25 @@ func (s SQL) PutHosts(ctx context.Context, rows []HostRow) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// PruneHosts implements HostStore.
+func (s SQL) PruneHosts(ctx context.Context, before time.Time, keep []string) (int64, error) {
+	if keep == nil {
+		keep = []string{}
+	}
+	kept, err := json.Marshal(keep)
+	if err != nil {
+		return 0, err
+	}
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM egress_hosts WHERE asked_at < ?
+		AND host NOT IN (SELECT pattern FROM egress_rules)
+		AND host NOT IN (SELECT host FROM egress_log)
+		AND host NOT IN (SELECT value FROM json_each(?))`, store.Format(before), string(kept))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // LogSince implements RuleStore, newest first.
