@@ -513,6 +513,13 @@ func (c *Client) DropPreviewLog(ctx context.Context, sessionID string) error {
 		flowdproto.RoutePreviewLogDrop)
 }
 
+// PutFlakyTests implements flowdproto.API: the text is the raw body; a flowd that predates the route (404) is
+// ErrUnsupported.
+func (c *Client) PutFlakyTests(ctx context.Context, projectDir string, text []byte) error {
+	return previewLogErr(c.call(ctx, http.MethodPut, "/v1/projects/"+url.PathEscape(projectDir)+"/flaky-tests",
+		rawBody(text), nil), flowdproto.RouteFlakyTestsPut)
+}
+
 func previewLogPath(sessionID string) string {
 	return "/v1/sessions/" + url.PathEscape(sessionID) + "/preview-log"
 }

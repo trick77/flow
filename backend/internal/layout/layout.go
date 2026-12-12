@@ -334,6 +334,17 @@ func Checkout(projectDir, repo string) string { return path.Join(ProjectWork(pro
 // session of the project greps it when asked about past work. It goes with the project's directory.
 func HistoryDir(projectDir string) string { return path.Join(ProjectWork(projectDir), ".history") }
 
+// ChecksDir holds what Flow knows of the project's gate runs for its agents (FlakyTestsFile), beside .sessions. A
+// directory, not a file there: Claude Code reads a directory it is handed without asking (an additional directory),
+// a file outside its working directory only with a permission request. It goes with the project's directory.
+func ChecksDir(projectDir string) string { return path.Join(ProjectWork(projectDir), ".checks") }
+
+// FlakyTestsFile is the project's flaky tests as Flow lists them (checks area): an agent told to fix them reads it.
+// Flow rewrites it whole after each gate run.
+func FlakyTestsFile(projectDir string) string {
+	return path.Join(ChecksDir(projectDir), "flaky-tests.md")
+}
+
 // HistoryFile is one archived session's thread in HistoryDir: <yyyy-mm-dd>-<slug>-<session id>.md, the date the
 // archive's, the slug from the title (HistorySlug). The id keeps two sessions of one day and title apart.
 func HistoryFile(projectDir, date, slug, sessionID string) string {
