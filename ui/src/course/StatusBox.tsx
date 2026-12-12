@@ -222,7 +222,10 @@ export function StatusBox({
           {now.step && <>&ensp;·&ensp;{t(`step.${now.step.id}`)}</>}
         </b>
         {since && <span className="sb-since">{since}</span>}
-        <span className="sb-why">{t(`nowWhy.${now.why}`)}</span>
+        {/* The orchestrator at work needs no sentence: mode and actors say it. */}
+        {now.why !== "working" && (
+          <span className="sb-why">{t(`nowWhy.${now.why}`)}</span>
+        )}
         {acts.length > 0 && (
           <span className="sb-acts">
             {acts.map((a) => {
