@@ -695,7 +695,8 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 			create.Model = cmp.Or(in.Model, table.keyedDefault(create.Provider, keyed))
 		}
 	}
-	// The composition's model, not the agent's choice: without its key flowd would refuse the start, after the row.
+	// The composition's model, not the agent's choice: without its key the session would start (flowd refuses only
+	// when no provider key is stored at all) and fail its first turn.
 	if s.Keys != nil && (inWorktree || orchestrates) {
 		if via := table.missingKey(create.Provider, create.Model, keyed); via != "" {
 			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,

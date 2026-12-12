@@ -396,6 +396,18 @@ func TestChildCreate_providerAndModel(t *testing.T) {
 	}
 }
 
+// Another provider without a model gets the default of the keys stored: with only the xiaomi key, MiMo.
+func TestChildCreate_keyedDefault(t *testing.T) {
+	r, par := childRig(t, parentAuto, func(s *Service) {
+		s.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}}
+	})
+	c := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Provider: event.ProviderOpencode})
+	if c.Provider != "opencode" || c.Model != "xiaomi-token-plan-sgp/mimo-v2.6-pro" {
+		t.Errorf("child %+v", c)
+	}
+}
+
 // A message to a started session is queued in its log with the parent as origin under the request's id; an archived
 // session takes none.
 func TestChildSend(t *testing.T) {
