@@ -1,5 +1,5 @@
 import type { Course, CourseStep } from "../api/types.gen";
-import { now } from "./model";
+import { now, stationed } from "./model";
 
 const step = (
   id: CourseStep["id"],
@@ -76,5 +76,37 @@ describe("now", () => {
     expect(now(session("working", refused), [])).toMatchObject({
       mode: "work",
     });
+  });
+});
+
+describe("stationed", () => {
+  const fresh = (gate: CourseStep["state"]) =>
+    course(
+      step("plan", "pending"),
+      step("units", "pending"),
+      step("gate", gate),
+      step("merge", "pending"),
+    );
+
+  it("keeps a fresh course stationed whatever git says of the gate", () => {
+    expect(stationed(fresh("pending"))).toBe(true);
+    expect(stationed(fresh("done"))).toBe(true);
+    expect(stationed(fresh("stale"))).toBe(true);
+  });
+
+  it("lets a begun course without spans go flat, one with spans not", () => {
+    const begun = course(step("plan", "running"), step("units", "pending"));
+    expect(stationed(begun)).toBe(false);
+    expect(
+      stationed({
+        ...begun,
+        spans: [{ step: "plan", seq: 3, at: "2026-12-11T19:00:00Z" }],
+      }),
+    ).toBe(true);
+  });
+
+  it("does not station a course without steps or no course", () => {
+    expect(stationed(course())).toBe(false);
+    expect(stationed(undefined)).toBe(false);
   });
 });

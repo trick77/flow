@@ -1137,7 +1137,8 @@ function MainView({
     ],
   );
   // A course that can file the items is the content: them in its stations.
-  const course = stationed(session.course) ? session.course : undefined;
+  const course =
+    session.course && stationed(session.course) ? session.course : undefined;
   const renderStations = useMemo(
     () =>
       course &&
@@ -1145,6 +1146,7 @@ function MainView({
         items: TimelineItem[],
         renderItem: (i: TimelineItem) => ReactNode,
         waiting: ReadonlySet<string>,
+        working: ReactNode,
       ) => (
         <Stations
           course={course}
@@ -1152,6 +1154,7 @@ function MainView({
           renderItem={renderItem}
           now={courseNow}
           waiting={waiting}
+          working={working}
         />
       )),
     [course, courseNow],

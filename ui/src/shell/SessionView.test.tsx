@@ -235,9 +235,10 @@ describe("SessionView", () => {
       round: 1,
     });
     const steps = [pending("plan"), pending("units"), pending("merge")];
-    const lead = (course: Course) =>
-      ({ ...session, id: "lead", status: "working", course }) as SessionSummary;
-    const run = (s: SessionSummary) => {
+    // Its own id per test: the stream's state outlives a test's mount.
+    const lead = (course: Course, id = "lead") =>
+      ({ ...session, id, status: "working", course }) as SessionSummary;
+    const run = (s: SessionSummary, tool = true) => {
       const { container } = render(
         <SessionView
           session={s}
@@ -245,7 +246,7 @@ describe("SessionView", () => {
           EventSource={FakeEventSource}
         />,
       );
-      const es = FakeEventSource.forUrl("/api/sessions/lead/events")[0];
+      const es = FakeEventSource.forUrl(`/api/sessions/${s.id}/events`)[0];
       act(() => {
         es.open();
         es.emit(
@@ -260,14 +261,15 @@ describe("SessionView", () => {
           "flow",
           mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t1" }),
         );
-        es.emit(
-          "flow",
-          mk(
-            "tool.started",
-            { toolId: "x1", name: "Read", kind: "read", path: "a/b.go" },
-            { seq: 3, turn: "t1" },
-          ),
-        );
+        if (tool)
+          es.emit(
+            "flow",
+            mk(
+              "tool.started",
+              { toolId: "x1", name: "Read", kind: "read", path: "a/b.go" },
+              { seq: 3, turn: "t1" },
+            ),
+          );
         es.caughtUp();
       });
       return container;
@@ -287,6 +289,19 @@ describe("SessionView", () => {
       // The running group's live line, inside the station.
       expect(within(body).getByText(/b\.go/)).toBeInTheDocument();
       expect(container.querySelector(".st")).not.toBeNull();
+    });
+
+    it("shows the working row inside the first station, not after the last", async () => {
+      const container = run(lead({ guard: true, steps }, "thinking"), false);
+      const plan = await screen.findByRole("button", {
+        name: "Plan: Not yet",
+      });
+      const body = plan.closest("li")?.querySelector(".st-b") as HTMLElement;
+      expect(within(body).getByText("Build it")).toBeInTheDocument();
+      expect(container.querySelectorAll(".working")).toHaveLength(1);
+      const working = body.querySelector(".working");
+      expect(working).not.toBeNull();
+      expect(working?.nextElementSibling).toHaveAttribute("data-follow-end");
     });
 
     it("keeps the flat timeline for a begun course without spans", async () => {

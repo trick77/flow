@@ -2383,6 +2383,11 @@ says, and refuses the merge while a stamp is missing.
 - The session page shows the course as its content: a row per station, grouped Plan, Build, Ship, each holding the
   timeline items logged since its span began (`course.spans`); a status box above the composer says on whom it waits and sends the next step (merge, release)
   as a plain message to the orchestrator: the guard still judges the merge.
+- A course no step of which has begun (the gate aside: its state is git's) shows its stations from the start, the
+  whole conversation in the first one. A begun course without spans (older host, course known only from git) keeps
+  the flat timeline: nothing to sort its items by.
+- The working row ("Thinking…") sits at the end of the followed station, above its follow marker, not below the
+  last station.
 - Not a security boundary. The host and the agent run as the same uid, so the agent can reach the host socket, and
   the guard is a lock on the standard paths only: a merge through the terminal, `gh api` or a renamed binary passes.
   It catches the agent forgetting a step, not an agent working around it.

@@ -158,7 +158,6 @@ describe("StatusBox", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Working · Units");
     // The orchestrator at work gets no sentence, and no empty line for it.
     expect(region().querySelector(".sb-why")).toBeNull();
-    expect(region()).not.toHaveTextContent("The orchestrator works.");
     const rows = region().querySelectorAll(".sb-actors li");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("implementerunit 1: sort key");

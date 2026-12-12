@@ -321,8 +321,8 @@ function useReveal(folded: Folded): boolean {
 // then size changes keep the start on top.
 //
 // With a follow-end marker (only a parent's layout, renderItems, sets one)
-// following keeps the marker in view, or the working row below the parent's
-// layout when that ends later. Back to following: a scroll that ends at that
+// following keeps the marker in view (the parent's layout places the working
+// row above it). Back to following: a scroll that ends at that
 // target, or one going down that reaches or crosses it and stops within a
 // view's height below it or at the content's end (a wheel's steps jump over
 // the target). A scroll that begins below the target reads there: it stops
@@ -383,8 +383,7 @@ function useFollow(
     markCache.current = undefined;
   }, []);
   // markTop is the scroll position that puts the follow-end marker's bottom
-  // edge just above the dock's fade, or the working row's when it shows below
-  // the parent's layout and ends later; undefined without a marker (the
+  // edge just above the dock's fade; undefined without a marker (the
   // content's end). It scans and measures once per render or resize, not per
   // scroll (markCache).
   const markTop = useCallback((): number | undefined => {
@@ -400,11 +399,7 @@ function useFollow(
     const mark = lastMark();
     let top: number | undefined;
     if (mark !== undefined) {
-      let bottom = bottomOf(mark);
-      const working =
-        content.current?.querySelector<HTMLElement>(":scope > .working") ??
-        undefined;
-      if (working !== undefined) bottom = Math.max(bottom, bottomOf(working));
+      const bottom = bottomOf(mark);
       const dockHeight =
         (dock.current?.getBoundingClientRect().height ?? 0) +
         fadeOf(dock.current);
@@ -788,11 +783,14 @@ export function Timeline({
   // Renders the items in place of a plain list, so the parent can wrap groups
   // of them in its own markup; renderItem gives each item's element as the
   // list would; waiting holds the keys of the cards that wait on the owner
-  // now (the rest of the timeline's waiting cards rule).
+  // now (the rest of the timeline's waiting cards rule); working is the
+  // working indicator (null when none shows), placed by the parent's layout:
+  // the timeline then shows none of its own.
   renderItems?: (
     items: TimelineItem[],
     renderItem: (item: TimelineItem) => ReactNode,
     waiting: ReadonlySet<string>,
+    working: ReactNode,
   ) => ReactNode;
 } & CardContext) {
   const { t } = useTranslation("timeline");
@@ -1020,6 +1018,16 @@ export function Timeline({
   if (next !== heard) setHeard(next);
   // No turn runs and work of an earlier one does: the indicator says so.
   const late = !working && view.lateWork;
+  const indicator =
+    (working || late) && !tail ? (
+      <WorkingIndicator
+        tool={view.openTool}
+        thinking={view.thinking}
+        startedAt={view.turnStartedAt}
+        late={late}
+        lateCount={view.backgroundTasks.length}
+      />
+    ) : null;
   // One background task stops by its id now: the agent's capabilities and
   // the open turn, the same rule and turn state as the composer's background
   // chip. The app shell loads the catalog; until it has, the stop stays
@@ -1068,18 +1076,10 @@ export function Timeline({
         {previewing && <div className="tl-preview">{t("previewEarlier")}</div>}
         <SandboxWarm.Provider value={sandboxWarm}>
           {renderItems
-            ? renderItems(items, renderItem, waitingSet)
+            ? renderItems(items, renderItem, waitingSet, indicator)
             : items.map(renderItem)}
         </SandboxWarm.Provider>
-        {(working || late) && !tail && (
-          <WorkingIndicator
-            tool={view.openTool}
-            thinking={view.thinking}
-            startedAt={view.turnStartedAt}
-            late={late}
-            lateCount={view.backgroundTasks.length}
-          />
-        )}
+        {!renderItems && indicator}
         {!previewing && after}
       </div>
       {/* The state of work for screen readers, once per change: the steps

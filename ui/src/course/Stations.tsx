@@ -64,10 +64,14 @@ export function Stations({
   renderItem,
   now,
   waiting = NONE,
+  working = null,
 }: {
   course: Course;
   items: TimelineItem[];
   renderItem: (item: TimelineItem) => ReactNode;
+  // The timeline's working indicator (null when none shows): at the end of
+  // the followed station, above its follow marker.
+  working?: ReactNode;
   // Where the course stands: a station waiting on the owner says so.
   now?: Now;
   // The keys of the cards that wait on the owner now, as the timeline counts
@@ -151,8 +155,12 @@ export function Stations({
     const time = timeOf(latest?.end ?? latest?.at);
     const youWait = now?.mode === "you" && now.step?.id === sid;
     const body = `${id}-${sid}`;
+    // The followed station ends in the working row, then the marker.
     const mark = followed === sid && (
-      <i className="st-end" data-follow-end="" />
+      <>
+        {working}
+        <i className="st-end" data-follow-end="" />
+      </>
     );
     return (
       <li
@@ -251,6 +259,8 @@ export function Stations({
           <ul className="st-acc">{list.map(row)}</ul>
         </section>
       ))}
+      {/* No station followed (none open, the course through): at the end. */}
+      {!stations.some((s) => s.step.id === followed) && working}
     </div>
   );
 }

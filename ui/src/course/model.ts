@@ -47,12 +47,20 @@ export function stepOf(c: Course, id: CourseStepId): CourseStep | undefined {
 // stationed: the course's stations are the session's content. With spans the
 // items sort into them by where each station began. A fresh course, no step
 // begun yet, shows them from its first moment, the conversation in the first
-// station. A begun step without spans (a host on an older release, a course
-// known only from git) has nothing to sort the items by: the flat timeline.
-export function stationed(c: Course | undefined): c is Course {
+// station. The gate's state is git's (a push by hand) and begins nothing: a
+// fresh course stays stationed through it. A begun step without spans (a
+// course known only from git) has nothing to sort the items by: the flat
+// timeline. A host on an older release logs no spans: it flips once its plan
+// begins (accepted).
+export function stationed(c: Course | undefined): boolean {
   if (!c) return false;
   if (c.spans?.length) return true;
-  return c.steps.every((s) => s.state === "pending" || s.state === "off");
+  return (
+    c.steps.length > 0 &&
+    c.steps.every(
+      (s) => s.id === "gate" || s.state === "pending" || s.state === "off",
+    )
+  );
 }
 
 export type Phase = "plan" | "build" | "ship";
