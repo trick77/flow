@@ -1128,7 +1128,7 @@
     "CourseUpdated": {
       "type": "object",
       "description": "An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built from the log and git only, never from what the agent says.",
-      "required": ["steps", "guard"],
+      "required": ["steps"],
       "properties": {
         "steps": { "type": "array", "items": { "$ref": "#/$defs/CourseStep" } },
         "backs": { "type": "array", "items": { "$ref": "#/$defs/CourseBack" }, "description": "The ways back taken so far, in course order; absent while there is none." },
@@ -1143,8 +1143,7 @@
         "pulls": { "type": "array", "items": { "$ref": "#/$defs/CoursePull" }, "description": "The cycle's pull request per repository, each with its repo, in step order; only while more than one repository is in the cycle (pull is then the first repository's)." },
         "releases": { "type": "array", "items": { "$ref": "#/$defs/CourseRelease" }, "description": "The cycle's release per repository, each with its repo, in step order; only while more than one repository is in the cycle (release is then the first repository's)." },
         "earlier": { "type": "array", "items": { "$ref": "#/$defs/CourseEarlier" }, "description": "The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent while there is none." },
-        "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
-        "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." }
+        "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." }
       }
     },
     "CourseRefused": {

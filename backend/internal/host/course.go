@@ -15,10 +15,8 @@ import (
 
 	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/hostproto"
-	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/turnfacts"
 )
 
@@ -32,9 +30,6 @@ type PushReader func(ctx context.Context, dir, base string) (turnfacts.PushState
 
 // courseGitWait bounds one read of every worktree's push state: the guard holds the agent's command meanwhile.
 var courseGitWait = 5 * time.Second
-
-// courseGuardEvery is how often courseWrite reads the owner's merge guard switch again.
-const courseGuardEvery = 2 * time.Second
 
 // pushFor is the host's push reader: none for a replay session, git for every other.
 func pushFor(spec Spec) PushReader {
@@ -332,12 +327,7 @@ func (h *Host) courseWrite() {
 	if h.course == nil || h.stopped {
 		return
 	}
-	// The owner's switch reaches only projects.json, no event: read it again here, at most every courseGuardEvery,
-	// so the strip follows a switch without waiting for the next git read or merge.
-	if now := time.Now(); now.Sub(h.guardReadAt) >= courseGuardEvery {
-		h.guardReadAt, h.guardOff = now, h.readGuardOff()
-	}
-	c := event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Backs: h.course.Backs(h.courseGit), Guard: !h.guardOff,
+	c := event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Backs: h.course.Backs(h.courseGit),
 		Head: h.course.Head(h.courseGit), Spans: h.course.Spans(), Units: h.course.Units(), Mocks: h.course.Mocks(),
 		Objections: h.course.Objections(), Passes: h.course.Passes(), GateLine: h.course.GateLine(h.courseGit),
 		Pull: h.course.Pull(), Release: h.course.Release(), Pulls: h.course.Pulls(), Releases: h.course.Releases(),
@@ -388,7 +378,6 @@ func (h *Host) courseReadGit() {
 			began := time.Now()
 			git := h.readGit(wts)
 			h.mu.Lock()
-			h.guardOff = h.readGuardOff()
 			switch {
 			case h.course == nil:
 			case git != nil:
@@ -435,34 +424,13 @@ func (h *Host) readGit(wts []event.WorktreeAdded) []course.Git {
 	return out
 }
 
-// readGuardOff reads the owner's merge guard switch for the session's project from the project list flowd keeps
-// (layout.ProjectsFile), fresh: a switch takes effect at the next check, no restart. No list, no project in it: on.
-func (h *Host) readGuardOff() bool {
-	b, err := os.ReadFile(h.path(layout.ProjectsFile))
-	if err != nil {
-		return false
-	}
-	var doc struct {
-		Projects []flowdproto.ProjectRef `json:"projects"`
-	}
-	if json.Unmarshal(b, &doc) != nil {
-		return false
-	}
-	for _, p := range doc.Projects {
-		if p.ID == h.cfg.Spec.Session.ProjectID {
-			return p.MergeGuardOff
-		}
-	}
-	return false
-}
-
 // CourseCheck is CourseCheckIn for a command whose directory is not known: every repository's gate counts.
 func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 	return h.CourseCheckIn(command, "")
 }
 
 // CourseCheckIn is the merge guard: whether the agent may run command, started in cwd ("": unknown), now. A command
-// that merges nothing, a session without a course and a project with the guard off pass at once; a merge reads git
+// that merges nothing and a session without a course pass at once; a merge reads git
 // fresh and is refused while a stamp is missing for HEAD, logging course.refused: the session's code review, the gate
 // of the repository it merges in. The owner's override for HEAD lets it through.
 func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
@@ -496,18 +464,12 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 	wts := h.gitDirs()
 	h.mu.Unlock()
 
-	off := h.readGuardOff()
 	began := time.Now()
 	git := h.readGit(wts)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.course == nil { // closed meanwhile: the host goes, so does its agent
 		return hostproto.CourseVerdict{Deny: true, Reason: "Flow's session host is stopping; run the command again."}
-	}
-	h.guardOff = off
-	if off {
-		h.courseWrite()
-		return hostproto.CourseVerdict{}
 	}
 	if git == nil && h.cfg.Push != nil && len(wts) > 0 {
 		// What git said before may be a commit behind: a merge is judged on HEAD as it is, or not at all.

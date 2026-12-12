@@ -8,7 +8,7 @@ const step = (
   more: Partial<CourseStep> = {},
 ): CourseStep => ({ id, state, round: 1, ...more });
 
-const course = (...steps: CourseStep[]): Course => ({ guard: true, steps });
+const course = (...steps: CourseStep[]): Course => ({ steps });
 
 const IDLE = "2026-12-11T19:00:00Z";
 const TURN = "2026-12-11T19:05:00Z";
@@ -69,7 +69,6 @@ describe("now", () => {
     // Cycle 1 ran fixes and merged; cycle 2's units, review (no findings)
     // and gate are done, the session idle. Fixes is pending but not shown.
     const c: Course = {
-      guard: true,
       steps: [
         step("plan", "none"),
         step("units", "done"),

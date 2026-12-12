@@ -30,7 +30,6 @@ const plan = (open: boolean): PlanItem => ({
 
 // An older host: steps and spans, none of the results.
 const older: Course = {
-  guard: true,
   steps: [
     step("mock", "done"),
     step("mock_review", "running"),
@@ -103,18 +102,6 @@ describe("resultOf", () => {
     const open = station(step("plan", "running"), [plan(true)]);
     expect(shows(open, older)).toHaveTextContent("Awaiting your approval");
     expect(inResult(open, open.items[0])).toBe(true);
-  });
-
-  it("notes a merge guard that is off, with or without a pull request", () => {
-    const merge = station(step("merge", "pending"));
-    const note = (c: Course) => shows(merge, c).querySelector(".rs-guard");
-    expect(note({ ...older, guard: false })).toHaveTextContent(
-      "The merge guard is off for this project",
-    );
-    expect(
-      note({ ...older, guard: false, pull: { number: 20 } }),
-    ).toBeInTheDocument();
-    expect(note(older)).toBeNull();
   });
 
   it("keeps an older plan of the station, and a plan in another station, in the conversation", () => {

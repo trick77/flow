@@ -319,7 +319,6 @@ func TestAPI_UpdateProject(t *testing.T) {
 		{`{"name":"  renamed  "}`, func(p Project) bool { return p.Name == "renamed" }},
 		{`{"defaultModel":"claude-opus-5-5"}`, func(p Project) bool { return p.DefaultModel == "claude-opus-5-5" }},
 		{`{"color":"teal"}`, func(p Project) bool { return p.Color == "teal" }},
-		{`{"mergeGuard":false}`, func(p Project) bool { return !p.MergeGuard }},
 	} {
 		events = nil
 		w := patch("p1", c.body)

@@ -351,31 +351,6 @@ function ProjectCard({
     if (!inFlight.current) sendModel(v);
   };
 
-  // The merge guard: one change at a time, the box held while it is sent.
-  const [wantedGuard, setWantedGuard] = useState<boolean | null>(null);
-  const guardSlot = `project-guard-${project.id}`;
-  const chooseGuard = (on: boolean) => {
-    clear(guardSlot);
-    setWantedGuard(on);
-    const was = project.mergeGuard;
-    updateProject(project.id, { mergeGuard: on }).then(
-      (p) => {
-        setWantedGuard(null);
-        onEvent({
-          kind: "project.updated",
-          project: p,
-          projectId: p.id,
-          set: ["mergeGuard"],
-          was: { mergeGuard: was },
-        });
-      },
-      (err: unknown) => {
-        setWantedGuard(null);
-        failed(guardSlot, t(errorCode(err), { ns: "errors" }));
-      },
-    );
-  };
-
   // The badge colour saves on choice, as the default model does: the choice
   // shows at once (swatch and badge), arrow keys step from it, one request
   // at a time and the latest choice sent after it, never the same value
@@ -547,21 +522,6 @@ function ProjectCard({
             value={shownColor}
             onChange={chooseColor}
           />
-        </dd>
-        <dt>{t("mergeGuard")}</dt>
-        <dd className="pcard-guard">
-          <label className="check" title={t("mergeGuardHint")}>
-            <input
-              type="checkbox"
-              aria-label={t("mergeGuardLabel", { name: project.name })}
-              checked={wantedGuard ?? project.mergeGuard}
-              disabled={wantedGuard !== null}
-              onChange={(e) => chooseGuard(e.target.checked)}
-            />
-            <span className="box" aria-hidden="true">
-              <Icon name="check" />
-            </span>
-          </label>
         </dd>
         <dt>{t("flaky")}</dt>
         <dd className="pcard-flaky">

@@ -282,7 +282,7 @@ describe("SessionView", () => {
     };
 
     it("files a fresh course's conversation in its first station", async () => {
-      const container = run(lead({ guard: true, steps }));
+      const container = run(lead({ steps }));
       // Nothing stamped while the agent works: the first station stands for
       // it, running.
       const plan = await screen.findByRole("button", {
@@ -301,7 +301,7 @@ describe("SessionView", () => {
     });
 
     it("shows the working row inside the first station, not after the last", async () => {
-      const container = run(lead({ guard: true, steps }, "thinking"), false);
+      const container = run(lead({ steps }, "thinking"), false);
       const plan = await screen.findByRole("button", {
         name: "Plan: working",
       });
@@ -317,7 +317,6 @@ describe("SessionView", () => {
       run(
         lead(
           {
-            guard: true,
             steps: [
               { id: "plan", state: "done", round: 1 },
               { id: "units", state: "running", round: 1 },
@@ -349,7 +348,7 @@ describe("SessionView", () => {
     });
 
     it("says in the composer's bar that the agents work, with no status box", async () => {
-      const container = run(lead({ guard: true, steps }, "bar-working"));
+      const container = run(lead({ steps }, "bar-working"));
       await screen.findByRole("button", { name: "Plan: working" });
       const bar = container.querySelector(".comp-bar") as HTMLElement;
       expect(within(bar).getByText("working")).toHaveClass("who", "who-work");
@@ -361,7 +360,6 @@ describe("SessionView", () => {
 
     it("puts the merge's wait line in its station and says the course waits on the owner", async () => {
       const gated: Course = {
-        guard: true,
         steps: [
           { id: "units", state: "done", round: 1 },
           { id: "gate", state: "done", round: 1 },
@@ -425,7 +423,6 @@ describe("SessionView", () => {
     it("keeps the flat timeline for a begun course without spans", async () => {
       const container = run(
         lead({
-          guard: true,
           steps: [{ ...steps[0], state: "done" }, ...steps.slice(1)],
         }),
       );

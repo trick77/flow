@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 
 import type { Course, CourseStep } from "../../api/types.gen";
 import type { PlanItem, TimelineItem } from "../../timeline/fold";
@@ -30,12 +29,6 @@ function planShown(st: Station): PlanItem | undefined {
   return [...st.items]
     .reverse()
     .find((it): it is PlanItem => it.type === "plan");
-}
-
-// GuardOff says the project lets merges through without the stamps.
-function GuardOff() {
-  const { t } = useTranslation("course");
-  return <p className="rs-note rs-guard">{t("guardOffTitle")}</p>;
 }
 
 // first: the step is the first repository's, or the only one's.
@@ -94,8 +87,8 @@ export function resultOf(st: Station, ctx: ResultCtx): ReactNode {
       return runs.length ? <FixesResult runs={runs} /> : null;
     }
     // With several repositories each gate, merge and release reads its own
-    // repository's results; the gate's line and the guard note are the
-    // course's, under the first repository's.
+    // repository's results; the gate's line is the course's, under the first
+    // repository's.
     case "gate":
       return step.state === "done" && step.commit ? (
         <GateResult
@@ -106,17 +99,11 @@ export function resultOf(st: Station, ctx: ResultCtx): ReactNode {
       ) : null;
     case "merge": {
       const pull = pullOf(c, step.repo);
-      const guardOff = !c.guard && first(c, step);
-      return pull || guardOff ? (
-        <>
-          {pull && (
-            <MergeResult
-              pull={pull}
-              gated={stepOf(c, "gate", step.repo)?.state === "done"}
-            />
-          )}
-          {guardOff && <GuardOff />}
-        </>
+      return pull ? (
+        <MergeResult
+          pull={pull}
+          gated={stepOf(c, "gate", step.repo)?.state === "done"}
+        />
       ) : null;
     }
     case "release": {

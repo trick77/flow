@@ -138,7 +138,6 @@ const workLine = (name: string) =>
 
 // The mock loop: built twice, the second waits for the owner's look.
 const mockLoop: Course = {
-  guard: true,
   steps: [
     step("mock", "done", { round: 2 }),
     step("mock_review", "running", { round: 2 }),
@@ -168,7 +167,6 @@ const mockItems = [
 
 // Planned and building: the units run.
 const building: Course = {
-  guard: true,
   steps: [
     step("plan", "done"),
     step("plan_check", "done"),
@@ -190,7 +188,6 @@ const buildingItems = [
 
 // Through: merged and released.
 const through: Course = {
-  guard: true,
   steps: [
     step("plan", "done"),
     step("units", "done"),
@@ -270,7 +267,6 @@ describe("Stations", () => {
 
   it("keeps a station with a waiting card open, closing it does nothing", () => {
     const c: Course = {
-      guard: true,
       steps: [step("plan", "done"), step("units", "running")],
       spans: [span("plan", 10), span("units", 20)],
     };
@@ -289,7 +285,6 @@ describe("Stations", () => {
 
   it("opens a finished station on click until the course moves on", () => {
     const at = (here: "units" | "code_review"): Course => ({
-      guard: true,
       steps: [
         step("plan", "done"),
         step("units", here === "units" ? "running" : "done"),
@@ -334,7 +329,6 @@ describe("Stations", () => {
 
   it("shows a step without a plan this round as a dim row", () => {
     const c: Course = {
-      guard: true,
       steps: [
         step("plan", "none"),
         step("plan_check", "none"),
@@ -364,14 +358,13 @@ describe("Stations", () => {
     ];
     const items = [user("fix", 5), text("u", 11)];
     const { container, unmount } = show(
-      { guard: true, steps, spans: [span("units", 10)] },
+      { steps, spans: [span("units", 10)] },
       items,
     );
     expect(names(container)).toEqual(["Plan", "Units", "Code review", "Merge"]);
     unmount();
     const ran = show(
       {
-        guard: true,
         steps: steps.map((s) =>
           s.id === "mock" || s.id === "fixes" ? { ...s, state: "done" } : s,
         ),
@@ -399,7 +392,6 @@ describe("Stations", () => {
 
     it("gives a running station its time so far and no time of day, a done one its total and end", () => {
       const c: Course = {
-        guard: true,
         steps: [step("plan", "done"), step("units", "running")],
         spans: [
           span("plan", 10, "2026-12-12T07:00:00Z", "2026-12-12T07:08:04Z"),
@@ -419,7 +411,6 @@ describe("Stations", () => {
 
     it("stands a fresh course's first station for the agent at work", () => {
       const c: Course = {
-        guard: true,
         steps: [
           step("mock", "pending"),
           step("plan", "pending"),
@@ -441,7 +432,6 @@ describe("Stations", () => {
 
   it("names on whom a waiting station waits, a merge still to come too", () => {
     const c: Course = {
-      guard: true,
       steps: [step("units", "done"), step("merge", "pending")],
       spans: [
         span("units", 10, "2026-12-12T08:00:00Z", "2026-12-12T08:30:00Z"),
@@ -508,7 +498,6 @@ describe("Stations", () => {
       seq: 12,
     });
     const c: Course = {
-      guard: true,
       steps: [
         step("plan", "done", { at: "2026-12-12T08:07:00Z" }),
         step("units", "running"),
@@ -586,7 +575,6 @@ describe("Stations", () => {
 
   it("says one step in the singular", () => {
     const c: Course = {
-      guard: true,
       steps: [step("plan", "running")],
       spans: [span("plan", 10)],
     };
@@ -631,7 +619,6 @@ describe("Stations", () => {
   it("numbers the later passes of a station that is not the mock's", () => {
     show(
       {
-        guard: true,
         steps: [step("units", "running"), step("code_review", "pending")],
         spans: [
           span("units", 10),
@@ -670,7 +657,6 @@ describe("Stations", () => {
 
   it("follows the station holding the newest item when the current one is empty", () => {
     const c: Course = {
-      guard: true,
       steps: [
         step("plan", "done"),
         step("units", "done"),
@@ -703,7 +689,6 @@ describe("Stations", () => {
 
   it("holds a fresh course's conversation in its first station, the marker after the header when empty", () => {
     const fresh: Course = {
-      guard: true,
       steps: [step("plan", "pending"), step("units", "pending")],
     };
     const empty = show(fresh, []);
@@ -723,7 +708,6 @@ describe("Stations", () => {
 
   it("hands a split group's pieces to renderItem as they are", () => {
     const c: Course = {
-      guard: true,
       steps: [step("units", "done"), step("code_review", "running")],
       spans: [span("units", 10), span("code_review", 20)],
     };
@@ -741,7 +725,6 @@ describe("Stations", () => {
 
   describe("earlier", () => {
     const next: Course = {
-      guard: true,
       steps: [
         step("plan", "none"),
         step("units", "running"),
@@ -878,7 +861,6 @@ describe("Stations", () => {
       );
       unmount();
       const plain: Course = {
-        guard: true,
         steps: [step("plan", "done"), step("units", "running")],
         spans: [span("plan", 10), span("units", 20)],
       };

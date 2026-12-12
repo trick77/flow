@@ -18,7 +18,6 @@ export const project = (id: string, name: string, repo?: string): Project => ({
   setup: { state: "none", repos: [] },
   createdAt: "2026-11-20T10:00:00Z",
   defaultModel: "",
-  mergeGuard: true,
 });
 
 // target is a target with its times as the server sets them: started unless

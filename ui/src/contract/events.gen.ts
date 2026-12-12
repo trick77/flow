@@ -1333,8 +1333,6 @@ export interface CourseUpdated {
   earlier?: CourseEarlier[];
   /** HEAD of the session's first worktree when the course was last read. */
   head?: string;
-  /** The merge guard is on for the session's project. */
-  guard: boolean;
 }
 
 /** The merge guard stopped a command: the steps it lacked for head. */

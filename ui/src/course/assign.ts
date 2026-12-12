@@ -87,11 +87,7 @@ export function cycleOf(
     pieces.clear();
     return { before: [...items], stations: [] };
   }
-  const a = assign(
-    items,
-    { guard: false, steps: entry.steps, spans: entry.spans },
-    pieces,
-  );
+  const a = assign(items, { steps: entry.steps, spans: entry.spans }, pieces);
   return { before: a.earlier, stations: a.stations };
 }
 

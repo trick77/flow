@@ -31,7 +31,6 @@ const span = (s: CourseStep["id"], seq: number, repo?: string): CourseSpan => ({
 
 // Both merged; flow's release as given, ship's release cut by its CI.
 const twoRepos = (flowRelease: CourseStep["state"]): Course => ({
-  guard: true,
   head: "aaaaaaa1111",
   steps: [
     step("units", "done"),
@@ -154,7 +153,6 @@ describe("a course over two repositories", () => {
 
   it("names the repository on the merge buttons", () => {
     const c: Course = {
-      guard: true,
       steps: [
         step("units", "done"),
         step("gate", "done", { repo: F, commit: "aaaaaaa1111" }),
@@ -182,7 +180,6 @@ describe("a course over two repositories", () => {
 
   it("leaves a repository's gate as it is while another's merge is still to come", () => {
     const c: Course = {
-      guard: true,
       steps: [
         step("gate", "done", { repo: F, commit: "a" }),
         step("merge", "pending", { repo: F }),
@@ -213,7 +210,6 @@ describe("a course over two repositories", () => {
       "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
     });
     const c: Course = {
-      guard: true,
       head: "aaaaaaa1111",
       steps: [
         step("code_review", "done", { commit: "aaaaaaa1111" }),
@@ -242,7 +238,6 @@ describe("a course over two repositories", () => {
 
   it("names the repository on a refused merge of ship whose HEAD is not known", () => {
     const c: Course = {
-      guard: true,
       head: "aaaaaaa1111",
       steps: [
         step("code_review", "done", { commit: "aaaaaaa1111" }),
@@ -268,7 +263,6 @@ describe("a course over two repositories", () => {
 describe("a course over one repository", () => {
   it("shows no repository and offers the plain release", () => {
     const c: Course = {
-      guard: true,
       steps: [
         step("gate", "done", { commit: "a" }),
         step("merge", "done", { pr: 20 }),

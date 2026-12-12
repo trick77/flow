@@ -114,8 +114,6 @@ export const course = {
     nobody: "waiting on: nobody",
     working: "working",
   },
-  guardOffTitle:
-    "The merge guard is off for this project: merges run without the stamps.",
   step: {
     mock: "Mock",
     mock_review: "Mock review",

@@ -27,9 +27,9 @@ func TestCourse_mirrored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := event.CourseUpdated{Guard: true, Steps: []event.CourseStep{
+	first := event.CourseUpdated{Steps: []event.CourseStep{
 		{ID: event.CourseStepIdPlan, State: event.CourseStateDone, Round: 1}}}
-	last := event.CourseUpdated{Guard: true, Head: "5c1e0b2", Steps: []event.CourseStep{
+	last := event.CourseUpdated{Head: "5c1e0b2", Steps: []event.CourseStep{
 		{ID: event.CourseStepIdPlan, State: event.CourseStateDone, Round: 1},
 		{ID: event.CourseStepIdCodeReview, State: event.CourseStateMissing, Round: 0}},
 		Backs: []event.CourseBack{{From: event.CourseStepIdMerge, To: event.CourseStepIdCodeReview, Count: 1, Open: true}}}
@@ -42,7 +42,7 @@ func TestCourse_mirrored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := apitypes.Course{Guard: true, Head: "5c1e0b2", Steps: []apitypes.CourseStep{
+	want := apitypes.Course{Head: "5c1e0b2", Steps: []apitypes.CourseStep{
 		{ID: apitypes.CourseStepIdPlan, State: apitypes.CourseStateDone, Round: 1},
 		{ID: apitypes.CourseStepIdCodeReview, State: apitypes.CourseStateMissing}},
 		Backs: []apitypes.CourseBack{{From: apitypes.CourseStepIdMerge, To: apitypes.CourseStepIdCodeReview, Count: 1, Open: true}}}

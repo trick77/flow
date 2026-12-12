@@ -935,9 +935,6 @@ type Project struct {
 	Color ProjectColor `json:"color,omitempty"`
 	// Absent reads as standard; the server always sends it.
 	Kind ProjectKind `json:"kind,omitempty"`
-	// Orchestrator sessions of this project may merge only with the code review and the gate stamped for HEAD. On by
-	// default.
-	MergeGuard bool `json:"mergeGuard"`
 }
 
 // SetupState: none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every
@@ -1023,8 +1020,6 @@ type ProjectUpdate struct {
 	// refused. Empty string clears it.
 	DefaultModel string       `json:"defaultModel,omitempty"`
 	Color        ProjectColor `json:"color,omitempty"`
-	// Takes effect at the next merge check of the project's running sessions.
-	MergeGuard bool `json:"mergeGuard,omitempty"`
 }
 
 // ProjectRepoAdd is part of the contract.
@@ -1482,9 +1477,7 @@ type Course struct {
 	Pulls      []CoursePull      `json:"pulls,omitempty"`
 	Releases   []CourseRelease   `json:"releases,omitempty"`
 	Earlier    []CourseEarlier   `json:"earlier,omitempty"`
-	// The merge guard is on for the session's project.
-	Guard bool   `json:"guard"`
-	Head  string `json:"head,omitempty"`
+	Head       string            `json:"head,omitempty"`
 }
 
 // CourseOverride is part of the contract.
