@@ -1385,16 +1385,19 @@ type CourseUnit struct {
 	State CourseUnitState `json:"state"`
 	// A started session: its files and lines are not seen by this host.
 	Session bool `json:"session,omitempty"`
-	// Distinct paths its Edit/Write calls touched; absent for a started session.
+	// Distinct paths its Edit/Write calls touched; absent while it runs and for a started session.
 	Files int `json:"files,omitempty"`
-	// Lines its Edit/Write calls added; absent for a started session.
+	// Lines its Edit/Write calls added; absent while it runs and for a started session.
 	Added int `json:"added,omitempty"`
-	// Lines its Edit/Write calls removed; absent for a started session.
+	// Lines its Edit/Write calls removed; absent while it runs and for a started session.
 	Removed int `json:"removed,omitempty"`
 	// When it started.
 	At time.Time `json:"at"`
 	// How long it ran; absent while it runs.
 	Ms int `json:"ms,omitempty"`
+	// fixes: the findings of the code review pass that ended before it started; absent when that count is zero or
+	// unknown (the output was cut), and for a unit of step units.
+	After int `json:"after,omitempty"`
 }
 
 // CourseMockFile: An .html file written in a mock round.
@@ -1407,10 +1410,49 @@ type CourseMockFile struct {
 	// session's files preview serves it; absent when the file lies outside the session directory or the directory is
 	// unknown.
 	To string `json:"to,omitempty"`
-	// Lines added by the writes of this round.
+	// Lines added by the writes of this round; absent while a run or write call that writes it has not ended.
 	Added int `json:"added,omitempty"`
-	// Lines removed by the writes of this round.
+	// Lines removed by the writes of this round; absent while a run or write call that writes it has not ended.
 	Removed int `json:"removed,omitempty"`
+}
+
+// CourseObjection: One objection of a plan check, read from the reviewer's answer (<claim> → <why> → <what
+// to change>).
+type CourseObjection struct {
+	// The claim in the plan it objects to, cut to 300 bytes.
+	Claim string `json:"claim"`
+	// Why it is wrong, cut to 300 bytes; absent when the line had no such part.
+	Why string `json:"why,omitempty"`
+	// What to change, cut to 300 bytes; absent when the line had no such part.
+	Change string `json:"change,omitempty"`
+}
+
+// CourseFinding: One finding of a code review pass, read from the skill's JSON result.
+type CourseFinding struct {
+	// The file it is in, cut to 200 bytes; absent when none was given.
+	File string `json:"file,omitempty"`
+	// The line it anchors to; absent when none was given.
+	Line int `json:"line,omitempty"`
+	// What is wrong, cut to 300 bytes.
+	Summary string `json:"summary"`
+}
+
+// CoursePass: One code review pass of the current cycle: a code-review skill call.
+type CoursePass struct {
+	// The effort level it ran at; absent when none was given.
+	Level string `json:"level,omitempty"`
+	// The findings it reported; absent while it runs, when it had none, or when the output was cut before they could
+	// be counted.
+	Count int `json:"count,omitempty"`
+	// Its output was cut: findings holds what was readable.
+	Cut bool `json:"cut,omitempty"`
+	// When the pass began.
+	At time.Time `json:"at"`
+	// When the pass ended; absent while it runs.
+	End *time.Time `json:"end,omitempty"`
+	// Its findings in the order reported; at most 32, the first ones kept (count still says how many there were);
+	// absent while it runs or when it had none.
+	Findings []CourseFinding `json:"findings,omitempty"`
 }
 
 // CourseUpdated: An orchestrated session's course as the host sees it now, whole: written when a stamp changes.
@@ -1427,6 +1469,12 @@ type CourseUpdated struct {
 	// The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest dropped;
 	// absent while there is none.
 	Mocks []CourseMockFile `json:"mocks,omitempty"`
+	// The last finished plan check's objections, in its order; at most 5; absent when it had none or its answer was
+	// not readable.
+	Objections []CourseObjection `json:"objections,omitempty"`
+	// The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is
+	// none.
+	Passes []CoursePass `json:"passes,omitempty"`
 	// HEAD of the session's first worktree when the course was last read.
 	Head string `json:"head,omitempty"`
 	// The merge guard is on for the session's project.

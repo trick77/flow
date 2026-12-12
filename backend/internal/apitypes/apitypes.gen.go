@@ -1377,6 +1377,7 @@ type CourseUnit struct {
 	Removed int             `json:"removed,omitempty"`
 	At      time.Time       `json:"at"`
 	Ms      int             `json:"ms,omitempty"`
+	After   int             `json:"after,omitempty"`
 }
 
 // CourseMockFile: An .html file written in a mock round, as course.updated logs it (contract/events.schema.json,
@@ -1389,13 +1390,42 @@ type CourseMockFile struct {
 	Removed int    `json:"removed,omitempty"`
 }
 
+// CourseObjection: One objection of a plan check, as course.updated logs it (contract/events.schema.json,
+// CourseObjection).
+type CourseObjection struct {
+	Claim  string `json:"claim"`
+	Why    string `json:"why,omitempty"`
+	Change string `json:"change,omitempty"`
+}
+
+// CourseFinding: One finding of a code review pass, as course.updated logs it (contract/events.schema.json,
+// CourseFinding).
+type CourseFinding struct {
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Summary string `json:"summary"`
+}
+
+// CoursePass: One code review pass of the current cycle, as course.updated logs it (contract/events.schema.json,
+// CoursePass).
+type CoursePass struct {
+	Level    string          `json:"level,omitempty"`
+	Count    int             `json:"count,omitempty"`
+	Cut      bool            `json:"cut,omitempty"`
+	At       time.Time       `json:"at"`
+	End      *time.Time      `json:"end,omitempty"`
+	Findings []CourseFinding `json:"findings,omitempty"`
+}
+
 // Course is part of the contract.
 type Course struct {
-	Steps []CourseStep     `json:"steps"`
-	Backs []CourseBack     `json:"backs,omitempty"`
-	Spans []CourseSpan     `json:"spans,omitempty"`
-	Units []CourseUnit     `json:"units,omitempty"`
-	Mocks []CourseMockFile `json:"mocks,omitempty"`
+	Steps      []CourseStep      `json:"steps"`
+	Backs      []CourseBack      `json:"backs,omitempty"`
+	Spans      []CourseSpan      `json:"spans,omitempty"`
+	Units      []CourseUnit      `json:"units,omitempty"`
+	Mocks      []CourseMockFile  `json:"mocks,omitempty"`
+	Objections []CourseObjection `json:"objections,omitempty"`
+	Passes     []CoursePass      `json:"passes,omitempty"`
 	// The merge guard is on for the session's project.
 	Guard bool   `json:"guard"`
 	Head  string `json:"head,omitempty"`

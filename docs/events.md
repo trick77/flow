@@ -313,7 +313,7 @@ round (mock and mock review shown once a mock round ran). Other roles log none.
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the last plan check's), `passes` (the code review passes and their findings), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`; a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 
@@ -393,17 +393,34 @@ Agent call's tool id or the session id), `step` (`units` or `fixes`, what it cou
 `description` or `child.started.title`, at most 200 bytes), `state` (running; done or failed by the call's
 `tool.finished` status, or the session's done/failed report or a `wait_for_sessions` answer telling it at rest), `at`
 its start, `ms` once it ended (the call's `durationMs`, else end − start). An Agent call's `files` (distinct paths its
-subagent's Edit/Write calls touched, at most 64 kept) and `added`/`removed` (their `tool.finished.result` sums) count
-while it runs; a started session (`session`) has none, its writes are in its own log. A message handing a session its
-next unit adds no entry. At most 64, the oldest dropped; a new cycle clears them.
+subagent's Edit/Write calls touched, at most 64 kept) and `added`/`removed` (their `tool.finished.result` sums) are
+absent while it runs and come with its end, so its writes do not write a `course.updated` each; a started session (`session`) has none, its writes are in its own log. A unit of step `fixes` carries `after`:
+the `count` of the code review pass that ended before it started (absent when zero, or unknown because that pass's
+output was cut). A message handing a session its next unit adds no entry. At most 64, the oldest dropped; a new cycle
+clears them.
 
 Mock pages (`mocks`) list the `.html` files the mock rounds wrote: per round (`round`, the mock step's round then) and
 path (`file`, as the tool gave it), `added`/`removed` summed over that round's writes of it (a run's from its
-subagent's calls, the orchestrator's own from its write's `tool.finished`). A run still read as a mock round lists its
-pages; one that turns out a unit takes them out. `to` is the path below the session directory (the parent of a
-worktree, `worktree.added.path`), a relative path read against `session.started.cwd`: `/<worktree dir>/<path>`, which
-the session's files preview serves; absent outside it. At most 32, the oldest dropped; a new cycle keeps them exactly
-when it keeps the mock step.
+subagent's calls, the orchestrator's own from its write's `tool.finished`), absent while a run or write call that
+writes the page has not ended. A run still read as a mock round lists its pages; one that turns out a unit takes them
+out. `to` is the path below the session directory (the parent of a worktree, `worktree.added.path`), a relative path
+read against `session.started.cwd`: `/<worktree dir>/<path>`, which the session's files preview serves; absent
+outside it. At most 32, the oldest dropped; a new cycle keeps them exactly when it keeps the mock step.
+
+Objections (`objections`) are the last finished plan check's, read from the reviewer's answer in the block
+`PlanReviewerPrompt` asks for (`OBJECTIONS: <n>`, then `<k>. <claim> → <why> → <change>`; text around the block, an
+objection wrapped over lines and `->` tolerated): a `plan-reviewer` Agent call's output when it ends `ok`, or a review
+session's last text in a `wait_for_sessions` answer telling it at rest (the indented lines under its head line). Each
+part at most 300 bytes, a missing `why`/`change` absent; at most 5. A new check's start clears them; an answer without
+an `OBJECTIONS:` line leaves none. A new cycle keeps them exactly when it keeps the plan check step. This is the
+reviewer's word, relayed: no stamp depends on it.
+
+Passes (`passes`) list the cycle's code review passes in order, one per `code-review` Skill call that counts for the
+step: `level` (its args' first word), `at` its start, `end`, `count` and `cut` once it ended `ok` (`count`/`cut` as the
+step gets them), `findings` read from the JSON array after `Result:` (`file` at most 200 bytes, `line`, `summary` at
+most 300 bytes; at most 32, the first ones kept, `count` still the whole). A cut output keeps the complete objects
+before the cut, no `count`. `count` is the array's length when the whole array parsed, else the `"summary":` keys
+counted. A call that failed or was stopped drops its pass. At most 8, the oldest dropped; a new cycle clears them.
 
 ## Mock elements
 
