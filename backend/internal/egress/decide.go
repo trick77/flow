@@ -151,6 +151,7 @@ var Builtin = Rules{
 	{Pattern: "registry.npmjs.org", Allow: true, Why: "npm"},
 	{Pattern: "proxy.golang.org", Allow: true, Why: "Go modules"},
 	{Pattern: "sum.golang.org", Allow: true, Why: "Go checksums"},
+	{Pattern: "vuln.go.dev", Allow: true, Why: "govulncheck"},
 	{Pattern: "pypi.org", Allow: true, Why: "pip, uv"},
 	{Pattern: "files.pythonhosted.org", Allow: true, Why: "pip, uv"},
 	{Pattern: "deb.debian.org", Allow: true, Why: "apt"},
