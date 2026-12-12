@@ -472,3 +472,20 @@ func idsOf(list []Session) string {
 	}
 	return strings.Join(ids, ",")
 }
+
+// A plan's report carries the plan the turn proposed, not an earlier turn's.
+func TestReport_lastTextPlan(t *testing.T) {
+	r, se, _ := noteRig(t)
+	ctx := t.Context()
+	plan := func(seq int64, s string) event.Event {
+		return ev(t, seq, 0, event.KindPlanProposed, event.PlanProposed{RequestID: "p", Plan: s})
+	}
+	evs := []event.Event{turnStarted(t, 1), plan(2, "old plan"), turnEnded(t, 3, event.TurnOutcomeCompleted),
+		turnStarted(t, 4), plan(5, "# Plan\n\nstep one"), status(t, 6, event.SessionStatusPlan)}
+	api := scripted{API: r.sb.api, evs: evs}
+	r.svc.mirror(ctx, api, se, map[string]bool{}, map[string]toolInfo{})
+	want := "Waits for the owner: plan approval.\n\n# Plan\n\nstep one"
+	if sum := r.svc.reportSummary(ctx, api, row(t, r, "s1")); sum != want {
+		t.Errorf("summary %q", sum)
+	}
+}

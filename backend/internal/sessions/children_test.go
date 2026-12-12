@@ -765,3 +765,73 @@ func TestMirror_turnPrompt(t *testing.T) {
 		t.Errorf("a provider's turn: %q", got)
 	}
 }
+
+// Repositories are named by id, full name or bare name; an unknown one is refused, none named takes the caller's.
+func TestChildCreate_repos(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	for i, tc := range []struct {
+		repos []string
+		want  []string
+	}{
+		{[]string{"r2"}, []string{"trick77/ship"}},
+		{[]string{"trick77/ship", "toolkit"}, []string{"trick77/ship", "trick77/toolkit"}},
+		{nil, []string{"trick77/toolkit"}},
+	} {
+		got := info(t, ask(t, r, fmt.Sprint("c", i), par, flowdproto.ControlChildCreate,
+			flowdproto.ChildCreate{Title: "t", Prompt: "p", Repos: tc.repos}))
+		if !slices.Equal(got.Repos, tc.want) {
+			t.Errorf("%v: %v, want %v", tc.repos, got.Repos, tc.want)
+		}
+	}
+	refused(t, ask(t, r, "bad", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Repos: []string{"nope"}}), apitypes.ErrorCodeInvalidRequest)
+}
+
+// child.list of the default scope: task and cut recap, no project, filtered by the query.
+func TestChildList_startedQuery(t *testing.T) {
+	r, par, _ := waitRig(t, true, "c1", "c2")
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET recap = ?, turn_prompt = 'Do it'
+		WHERE id = 'c1'`, strings.Repeat("x", listRecapMax+1)); err != nil {
+		t.Fatal(err)
+	}
+	list := infos(t, ask(t, r, "a", par, flowdproto.ControlChildList, flowdproto.ChildList{Query: "DO it"}))
+	if len(list) != 1 || list[0].Session != "c1" || list[0].Task != "Do it" || list[0].Project != "" ||
+		len(list[0].Recap) != listRecapMax {
+		t.Errorf("list %+v", list)
+	}
+	rep := ask(t, r, "n", par, flowdproto.ControlChildList, flowdproto.ChildList{Query: "no such text"})
+	if rep.Error != "" || string(rep.Data) != "[]" {
+		t.Errorf("no match: %s %s", rep.Error, rep.Data)
+	}
+}
+
+// A wait flowd drops (its caller left) stops at once: its holds go, nothing counts as told, and the report it held
+// goes out.
+func TestControl_droppedWait(t *testing.T) {
+	r, par := reportRig(t, "c1", "c2")
+	ch := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1", "c2"},
+		TimeoutSeconds: 600})
+	eventually(t, "the wait never held c1's report", func() bool { return r.svc.reportHeld("c1") })
+	move(t, r, "c1", "failed", 3, "x")
+	eventually(t, "the wait never read c1 failed", func() bool {
+		se, err := r.svc.Store.Get(t.Context(), "c1")
+		return err == nil && se.Status == "failed"
+	})
+	if n := len(reportsIn(t, r, par)); n != 0 {
+		t.Fatalf("%d reports while the wait ran", n)
+	}
+	if !r.sb.api.Drop("w1") {
+		t.Fatal("w1 was not pending")
+	}
+	if rep := <-ch; rep.Error != "request" {
+		t.Errorf("dropped wait answered %+v", rep)
+	}
+	noHolds(t, r)
+	if got := waitReports(t, r, par, 1); got[0].cmd != "report-c1-3" {
+		t.Errorf("report %+v", got[0])
+	}
+	waitInflight(t, r, 0)
+	if _, rep := seqs(t, r, "c2"); rep != 0 {
+		t.Errorf("c2 reported_seq %d", rep)
+	}
+}

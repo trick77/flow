@@ -297,3 +297,57 @@ func TestScheduled_recoveredAtStart(t *testing.T) {
 	cancel()
 	r.svc.recovering.Wait()
 }
+
+// A recovery read that fails keeps the host (its schedule stays unknown) and is tried again only after a backoff
+// that doubles up to its bound.
+func TestIdleStop_failedRecoveryBacksOff(t *testing.T) {
+	r, now := idleRig(t)
+	id := newSession(t, r)
+	r.svc.mu.Lock()
+	r.svc.scheduled = nil
+	r.svc.mu.Unlock()
+	*now = now.Add(2 * time.Hour)
+	reads := 0
+	api := failingLog{API: r.sb.api, reads: &reads}
+	pass := func() bool {
+		t.Helper()
+		stopped, err := r.svc.idleStopOne(t.Context(), api, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.svc.recovering.Wait()
+		return stopped
+	}
+	for i, step := range []struct {
+		advance time.Duration
+		reads   int
+	}{{0, 1}, {0, 1}, {recoverRetryFirst, 2}, {recoverRetryFirst, 2}} {
+		*now = now.Add(step.advance)
+		if pass() || reads != step.reads {
+			t.Fatalf("pass %d: reads %d, want %d", i, reads, step.reads)
+		}
+	}
+	for range 10 {
+		*now = now.Add(recoverRetryMax)
+		pass()
+	}
+	r.svc.mu.Lock()
+	wait := r.svc.recoverRetry[id].wait
+	r.svc.mu.Unlock()
+	if wait != recoverRetryMax || hostUnit(t, r, id) != flowdproto.UnitActive {
+		t.Errorf("backoff %v, want bounded at %v; unit %s", wait, recoverRetryMax, hostUnit(t, r, id))
+	}
+}
+
+// RunIdle ends with ctx, the rule on or off (off it still sweeps); GoIdle is held for WaitIdle.
+func TestRunIdle_endsWithCtx(t *testing.T) {
+	r, _ := idleRig(t)
+	r.svc.IdleTick = time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	r.svc.GoIdle(ctx)
+	time.Sleep(5 * time.Millisecond)
+	cancel()
+	r.svc.WaitIdle()
+	r.svc.IdleStopAfter = 0
+	r.svc.RunIdle(ctx)
+}

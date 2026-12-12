@@ -291,6 +291,31 @@ func TestSettleIf(t *testing.T) {
 	})
 }
 
+// CheckSettings answers the effort a schedule's settings run with, or the field it refuses.
+func TestCheckSettings(t *testing.T) {
+	r := newRig(t)
+	for _, tc := range []struct{ provider, auth, model, effort, mode, field, want string }{
+		{"claude", "", "opus", "", "auto", "", "default"},
+		{"claude", "subscription_token", "opus", "high", "auto", "", "high"},
+		{"opencode", "", "deepseek/deepseek-flash", "xhigh", "auto", "", "default"},
+		{"nope", "", "opus", "", "auto", "provider", ""},
+		{"claude", "nope", "opus", "", "auto", "claudeAuth", ""},
+		{"claude", "", "", "", "auto", "model", ""},
+		{"claude", "", apitypes.Orchestrated, "", "auto", "model", ""},
+		{"claude", "", "opus", "nope", "auto", "effort", ""},
+		{"claude", "", "opus", "", "nope", "mode", ""},
+	} {
+		effort, err := r.svc.CheckSettings(tc.provider, tc.auth, tc.model, tc.effort, tc.mode)
+		var ae *apitypes.Error
+		switch {
+		case tc.field == "" && (err != nil || effort != tc.want):
+			t.Errorf("%+v: %q, %v", tc, effort, err)
+		case tc.field != "" && (!errors.As(err, &ae) || ae.Field != tc.field):
+			t.Errorf("%+v: %v, want invalid %s", tc, err, tc.field)
+		}
+	}
+}
+
 // wroteAtCommand is a flowd that notes, for every command it is sent, whether the session's row says by then that
 // the owner wrote.
 type wroteAtCommand struct {
