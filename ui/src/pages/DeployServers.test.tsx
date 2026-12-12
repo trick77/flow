@@ -44,6 +44,52 @@ const prod: DeployServerView = {
       },
     },
     {
+      project: "shop",
+      service: "stage",
+      container: "shop-stage-1",
+      replicas: 1,
+      image: "ghcr.io/acme/shop:latest",
+      state: "running",
+      startedAt: "2026-12-09T08:00:00Z",
+      deployable: false,
+      reason: "outside_stacks",
+    },
+    {
+      project: "tools",
+      service: "backup",
+      container: "tools-backup-1",
+      replicas: 1,
+      image: "alpine:3",
+      state: "exited",
+      startedAt: "2026-12-09T08:00:00Z",
+      deployable: false,
+      reason: "not_running",
+    },
+    {
+      project: "shop",
+      service: "worker",
+      container: "shop-worker-1",
+      replicas: 1,
+      image: "ghcr.io/acme/shop-worker:1.4.2",
+      version: "1.4.2",
+      state: "exited",
+      startedAt: "2026-12-10T08:00:00Z",
+      deployable: false,
+      reason: "not_running",
+      lastDeploy: { id: "r2", state: "failed" },
+    },
+    {
+      project: "ship",
+      service: "agent",
+      container: "ship-agent-1",
+      replicas: 1,
+      image: "ghcr.io/trick77/ship-agent:latest",
+      state: "running",
+      startedAt: "2026-12-09T08:00:00Z",
+      deployable: false,
+      reason: "self",
+    },
+    {
       project: "tools",
       service: "cron",
       container: "tools-cron-1",
@@ -150,10 +196,21 @@ describe("DeployServers", () => {
         `last deploy done, ${formatDateTime(new Date("2026-12-10T08:01:00Z"))}`,
       ),
     ).toBeInTheDocument();
-    expect(within(row).getByText("tools/cron")).toBeInTheDocument();
+    expect(within(row).getByText("shop/stage")).toBeInTheDocument();
     expect(within(row).getByText("–")).toBeInTheDocument();
     expect(
-      within(row).getByText("not deployable: no ship.deploy label"),
+      within(row).getByText("not deployable: outside the stacks directory"),
+    ).toBeInTheDocument();
+    // A stopped service that was deployed stays: its failed deploy in sight.
+    expect(within(row).getByText("shop/worker")).toBeInTheDocument();
+    expect(
+      within(row).getByText("not deployable: not running · last deploy failed"),
+    ).toBeInTheDocument();
+    for (const hidden of ["tools/cron", "tools/backup", "ship/agent"]) {
+      expect(within(row).queryByText(hidden)).not.toBeInTheDocument();
+    }
+    expect(
+      within(row).getByText("3 services without a ship.deploy label"),
     ).toBeInTheDocument();
 
     const lab = screen.getByRole("group", { name: "lab" });
@@ -161,6 +218,28 @@ describe("DeployServers", () => {
       en.deployErrorUnreachable,
     );
     expect(within(lab).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("says nothing labelled runs on a server with only unlabelled services", async () => {
+    const unlabeled = prod.targets.filter((t) => t.reason === "no_label")[0];
+    serve([
+      [
+        {
+          ...prod,
+          targets: [
+            unlabeled,
+            { ...unlabeled, service: "mail", container: "tools-mail-1" },
+          ],
+        },
+      ],
+    ]);
+    renderServers();
+    const row = await screen.findByRole("group", { name: "prod" });
+    expect(within(row).getByText(en.deployNoTargets)).toBeInTheDocument();
+    expect(
+      within(row).getByText("2 services without a ship.deploy label"),
+    ).toBeInTheDocument();
+    expect(within(row).queryByRole("list")).not.toBeInTheDocument();
   });
 
   it("words each error code, and an unknown one as could not be asked", async () => {
