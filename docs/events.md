@@ -357,8 +357,11 @@ still missing; units, code review, fixes, merge or release → plan = a new plan
 of them the cycle had reached. Which ways exist at all is the UI's list (`ui/src/course/model.ts`), held to these.
 
 Spans (`spans`) place each step in the log, so the UI hangs timeline items on the step they belong to: one per pass
-of a step in the current cycle, `seq` = the event that began it (a step ending with no pass open, a merge or a
-release command, a refusal: that event, `at` = `end`), `at` its time, `end` once the pass ended. Sorted by `seq`; a
+of a step in the current cycle, `seq` = the event that began it, `at` its time, `end` once the pass ended. A pass a
+tool call makes begins at that call's `tool.started`, not at the event that told: a plan at the call `plan.proposed`
+names, a merge or a release at its command's start (`end` its `tool.finished`), a refusal at the refused command's
+start when logged before it (else the refusal, `at` = `end`); a step ending with no pass open and no call behind it:
+that event, `at` = `end`. Sorted by `seq`; a
 new cycle clears them; at most 64, the oldest dropped. A run counted later (as unit or mock round) spans from its
 Agent call; a mock round that takes back a short plan's approval turns that plan's span into its own (proposal and
 approval belong to the mock), and a run that turns out a unit puts the spans back as before. Gate: from the push

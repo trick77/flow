@@ -44,14 +44,72 @@ func TestSpans_fullCourse(t *testing.T) {
 		sp{event.CourseStepIdCodeReview, 8, true},
 		sp{event.CourseStepIdFixes, 10, true},
 		sp{event.CourseStepIdGate, 13, true},
-		sp{event.CourseStepIdMerge, 16, true},
-		sp{event.CourseStepIdRelease, 18, true})
+		sp{event.CourseStepIdMerge, 15, true},
+		sp{event.CourseStepIdRelease, 17, true})
 	spans := l.f.Spans()
 	if p := spans[0]; !p.At.Equal(l.events[0].TS) || !p.End.Equal(l.events[3].TS) {
 		t.Fatalf("plan span %+v", p)
 	}
-	if m := spans[6]; !m.At.Equal(*m.End) {
-		t.Fatalf("merge span %+v: begun and ended at once", m)
+	// A merge and a release run from their command's start to its end.
+	for _, i := range []int{6, 7} {
+		if s := spans[i]; !s.At.Equal(l.events[s.Seq-1].TS) || !s.End.After(s.At) || !s.End.Equal(l.events[s.Seq].TS) {
+			t.Fatalf("%s span %+v", s.Step, s)
+		}
+	}
+}
+
+// The plan's span begins with the call that proposed it, not with the proposal it logged later.
+func TestSpans_planFromItsCall(t *testing.T) {
+	l := newLog(t).agent("pr1", "plan-reviewer").done("pr1")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "x1", Name: "ExitPlanMode", Kind: event.ToolKindPlan})
+	call := l.seq()
+	l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "p1", ToolID: "x1", Plan: "x"}).approved().done("x1")
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlanCheck, 1, true},
+		sp{event.CourseStepIdPlan, call, true})
+	if p := l.f.Spans()[1]; !p.At.Equal(l.events[call-1].TS) || !p.End.After(p.At) {
+		t.Fatalf("plan span %+v, want from the call's start %v", p, l.events[call-1].TS)
+	}
+	// A proposal whose call the fold never saw begins where it was logged.
+	l = newLog(t).proposed()
+	wantSpans(t, l.f.Spans(), sp{event.CourseStepIdPlan, 1, false})
+}
+
+// A refused merge whose call was logged before the refusal spans from that call.
+func TestSpans_refusalFromItsCall(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c1")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "m", Name: "Bash", Kind: event.ToolKindBash,
+		Command: "gh pr merge 3"})
+	call := l.seq()
+	l.add(event.KindCourseRefused, event.CourseRefused{Command: "gh pr merge 3",
+		Missing: []event.CourseStepId{event.CourseStepIdCodeReview}})
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlan, 1, true},
+		sp{event.CourseStepIdUnits, 3, true},
+		sp{event.CourseStepIdMerge, call, true})
+}
+
+// The starts the fold keeps are bounded: a call that never ended is forgotten, and its pass begins at its end.
+func TestSpans_startsBounded(t *testing.T) {
+	l := newLog(t).proposed().approved()
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "m", Name: "Bash", Kind: event.ToolKindBash,
+		Command: "gh pr merge 3"})
+	for i := range maxStarts {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: fmt.Sprintf("r%d", i), Name: "Read", Kind: event.ToolKindRead})
+	}
+	if len(l.f.starts) != maxStarts {
+		t.Fatalf("%d starts kept, want %d", len(l.f.starts), maxStarts)
+	}
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "m", Status: event.ToolStatusOk})
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlan, 1, true},
+		sp{event.CourseStepIdMerge, l.seq(), true})
+	if len(l.f.starts) != maxStarts {
+		t.Fatalf("%d starts kept after an unknown call's end", len(l.f.starts))
+	}
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "r0", Status: event.ToolStatusOk})
+	if len(l.f.starts) != maxStarts-1 {
+		t.Fatalf("%d starts kept, want an ended call forgotten", len(l.f.starts))
 	}
 }
 
