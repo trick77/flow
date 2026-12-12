@@ -1141,12 +1141,17 @@ function MainView({
   const renderStations = useMemo(
     () =>
       course &&
-      ((items: TimelineItem[], renderItem: (i: TimelineItem) => ReactNode) => (
+      ((
+        items: TimelineItem[],
+        renderItem: (i: TimelineItem) => ReactNode,
+        waiting: ReadonlySet<string>,
+      ) => (
         <Stations
           course={course}
           items={items}
           renderItem={renderItem}
           now={courseNow}
+          waiting={waiting}
         />
       )),
     [course, courseNow],

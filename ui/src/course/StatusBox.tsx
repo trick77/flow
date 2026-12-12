@@ -8,6 +8,7 @@ import { useFormatDuration, useNow } from "../timeline/time";
 import { Dot } from "./Dot";
 import {
   actorsOf,
+  current,
   doneCount,
   refused,
   stepOf,
@@ -93,6 +94,14 @@ export function StatusBox({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  // A message went out at this current step: the buttons stay off until the
+  // stream shows the turn it starts (no longer idle) or the course moves on,
+  // so a second click does not send it again.
+  const cur = current(course);
+  const at = cur ? `${cur.id}:${cur.state}` : "";
+  const [sent, setSent] = useState<string | null>(null);
+  if (sent !== null && (!idle || sent !== at)) setSent(null);
+  const sending = useRef(false);
   // The button its first click armed: the next click on it sends.
   const [armed, setArmed] = useState<Act["key"] | null>(null);
   const armedRef = useRef<HTMLButtonElement | null>(null);
@@ -124,15 +133,22 @@ export function StatusBox({
       setArmed(a.key);
       return;
     }
+    if (sending.current) return;
+    sending.current = true;
     setArmed(null);
     setBusy(true);
     setFailed(false);
+    const from = at;
     sendMessage(sessionId, {
       clientId: crypto.randomUUID(),
       text: t(`boxText.${a.key}`),
     })
+      .then(() => setSent(from))
       .catch(() => setFailed(true))
-      .finally(() => setBusy(false));
+      .finally(() => {
+        sending.current = false;
+        setBusy(false);
+      });
   };
 
   const guard = course.guard ? null : (
@@ -216,7 +232,7 @@ export function StatusBox({
                   className={
                     "sb-btn" + (a.primary ? " pri" : "") + (arm ? " arm" : "")
                   }
-                  disabled={busy}
+                  disabled={busy || sent !== null}
                   onClick={() => say(a)}
                   onBlur={arm ? () => setArmed(null) : undefined}
                 >

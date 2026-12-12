@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import type { Course, CourseStepId } from "../api/types.gen";
 import type { TimelineItem } from "../timeline/fold";
 import { useFormatDuration } from "../timeline/time";
-import { waits } from "../timeline/Timeline";
 import { assign, type Pieces, type Station } from "./assign";
 import { Dot } from "./Dot";
 import { current, PHASES, phaseOf, summary, timeOf, type Now } from "./model";
@@ -22,23 +21,58 @@ function took(st: Station): number | undefined {
   return sum;
 }
 
+// holderOf is the station holding the timeline's last item (its last piece,
+// when assign split it); undefined when none does (it came before the cycle).
+// Items are filed by their place in the log, the stations listed in course
+// order: the newest conversation may sit in a station before others with
+// items.
+function holderOf(
+  stations: Station[],
+  items: readonly TimelineItem[],
+): CourseStepId | undefined {
+  const last = items[items.length - 1];
+  if (last === undefined) return undefined;
+  // A later piece's key is the group's and its span's seq after "@".
+  const rank = (key: string) =>
+    key === last.key
+      ? -Infinity
+      : key.startsWith(`${last.key}@`)
+        ? Number(key.slice(last.key.length + 1))
+        : undefined;
+  let best: { id: CourseStepId; rank: number } | undefined;
+  for (const st of stations)
+    for (const it of st.items) {
+      const r = rank(it.key);
+      if (r !== undefined && (best === undefined || r >= best.rank))
+        best = { id: st.step.id, rank: r };
+    }
+  return best?.id;
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
 // Stations is an orchestrator session's content: the course's stations as an
 // accordion in its three parts, each holding the timeline items that belong
 // to it (assign), a divider before every pass after the first. Open: the
-// last station with items at or before the one the course stands at (any,
-// with none current), and every station with a card that waits on the owner.
-// The owner's toggles hold until the course moves on.
+// station holding the timeline's last item (else the last station with items
+// at or before the one the course stands at, any with none current), and
+// every station with a card that waits on the owner. The owner's toggles hold
+// until the course moves on.
 export function Stations({
   course,
   items,
   renderItem,
   now,
+  waiting = NONE,
 }: {
   course: Course;
   items: TimelineItem[];
   renderItem: (item: TimelineItem) => ReactNode;
   // Where the course stands: a station waiting on the owner says so.
   now?: Now;
+  // The keys of the cards that wait on the owner now, as the timeline counts
+  // them (a request of a turn that went on does not).
+  waiting?: ReadonlySet<string>;
 }) {
   const { t } = useTranslation("course");
   const duration = useFormatDuration();
@@ -58,18 +92,23 @@ export function Stations({
   const chosen = choice.at === here ? choice.open : {};
   const [earlierOpen, setEarlierOpen] = useState(false);
 
-  // Open by default: the last station with items up to the current one (the
-  // current one itself when it has items), and those holding a waiting card.
+  // Open by default: the station holding the newest item; without one, the
+  // last station with items up to the current one (the current one itself
+  // when it has items). And those holding a waiting card.
+  const holder = holderOf(stations, items);
   const upTo = stations.findIndex((s) => s.step.id === here);
-  const anchor = stations
-    .slice(0, upTo < 0 ? stations.length : upTo + 1)
-    .reverse()
-    .find((s) => s.items.length > 0)?.step.id;
-  const byDefault = (st: Station) =>
-    st.step.id === anchor || st.items.some(waits);
-  // The station following keeps in view: the last open by default, else the
-  // current one's header.
-  const followed = [...stations].reverse().find(byDefault)?.step.id ?? here;
+  const anchor =
+    holder ??
+    stations
+      .slice(0, upTo < 0 ? stations.length : upTo + 1)
+      .reverse()
+      .find((s) => s.items.length > 0)?.step.id;
+  const held = (st: Station) => st.items.some((it) => waiting.has(it.key));
+  const byDefault = (st: Station) => st.step.id === anchor || held(st);
+  // The station following keeps in view: the one holding the newest item;
+  // without one, the last open by default, else the current one's header.
+  const followed =
+    holder ?? [...stations].reverse().find(byDefault)?.step.id ?? here;
 
   // A station's items by pass, a divider before every later one with items.
   const thread = (st: Station) =>
@@ -93,8 +132,8 @@ export function Stations({
     const step = st.step;
     const sid = step.id;
     const has = st.items.length > 0;
-    const held = st.items.some(waits);
-    const open = has && (held || (chosen[sid] ?? byDefault(st)));
+    const pinned = held(st);
+    const open = has && (pinned || (chosen[sid] ?? byDefault(st)));
     const name = t(`step.${sid}`);
     const fact = summary(t, step);
     const n = st.spans.length;
@@ -128,10 +167,10 @@ export function Stations({
           disabled={!has}
           aria-expanded={has ? open : undefined}
           aria-controls={open ? body : undefined}
-          aria-disabled={held || undefined}
+          aria-disabled={pinned || undefined}
           aria-label={t("st.label", { name, fact })}
           onClick={() => {
-            if (held) return;
+            if (pinned) return;
             setChoice({ at: here, open: { ...chosen, [sid]: !open } });
           }}
         >

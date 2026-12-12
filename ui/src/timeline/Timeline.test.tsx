@@ -1031,7 +1031,10 @@ describe("Timeline with a preview of the log's end", () => {
 });
 
 describe("Timeline with items its parent lays out", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
   // jsdom has no layout: the scroller's sizes are set by hand.
   function layout(el: HTMLElement, height: { scroll: number }) {
     let top = 0;
@@ -1062,6 +1065,8 @@ describe("Timeline with items its parent lays out", () => {
     mark?: number;
     dock?: number;
     cards?: Record<string, number>;
+    // The working row's bottom edge.
+    working?: number;
   }
   function place(geo: Geo) {
     const original = HTMLElement.prototype.getBoundingClientRect;
@@ -1078,6 +1083,13 @@ describe("Timeline with items its parent lays out", () => {
         }
         if (this.classList.contains("dock")) {
           return { ...rect, height: geo.dock ?? 0 } as DOMRect;
+        }
+        if (this.classList.contains("working") && geo.working !== undefined) {
+          return {
+            ...rect,
+            top: geo.working - 40 - scrolled,
+            bottom: geo.working - scrolled,
+          } as DOMRect;
         }
         const card =
           this.dataset.testid !== undefined
@@ -1242,6 +1254,159 @@ describe("Timeline with items its parent lays out", () => {
     geo.mark = 1300;
     rerender(view(5, 1));
     expect(el.scrollTop).toBe(900);
+  });
+
+  it("follows again after a wheel down in steps that jump over the marker, the rest still reachable", () => {
+    const geo: Geo = { mark: 1200, dock: 100 };
+    place(geo);
+    const view = (n: number) => (
+      <Timeline
+        sessionId="s1"
+        folded={running(n)}
+        working
+        dock={composer}
+        renderItems={stations()}
+      />
+    );
+    const { container, rerender } = render(view(2));
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2400 };
+    layout(el, height);
+    rerender(view(3));
+    expect(el.scrollTop).toBe(800);
+    fireEvent.wheel(el, { deltaY: -120 });
+    scrollTo(el, 350);
+    rerender(view(4));
+    expect(el.scrollTop).toBe(350);
+    // 100 px a step: 750, then 850, never the target (800) itself.
+    for (const top of [450, 550, 650, 750, 850]) {
+      fireEvent.wheel(el, { deltaY: 100 });
+      scrollTo(el, top);
+    }
+    geo.mark = 1300;
+    rerender(view(5));
+    expect(el.scrollTop).toBe(900);
+    // Below the target, a scroll from there reads on: nothing pulls back.
+    fireEvent.wheel(el, { deltaY: 100 });
+    scrollTo(el, 1000);
+    rerender(view(6));
+    expect(el.scrollTop).toBe(1000);
+    fireEvent.wheel(el, { deltaY: 100 });
+    scrollTo(el, 1500);
+    rerender(view(7));
+    expect(el.scrollTop).toBe(1500);
+  });
+
+  it("keeps the working row below the parent's layout in view with the marker", () => {
+    const geo: Geo = { mark: 1200, dock: 100, working: 1500 };
+    place(geo);
+    // The turn runs, its last item is text: the working row shows at the
+    // bottom, below the stations.
+    const text = (n: number) =>
+      running(2, [
+        mk(
+          "assistant.text",
+          { blockId: `after${n}`, text: `After ${n}.` },
+          { seq: 100 + n, turn: "t" },
+        ),
+      ]);
+    const view = (n: number) => (
+      <Timeline
+        sessionId="s1"
+        folded={text(n)}
+        working
+        dock={composer}
+        renderItems={stations()}
+      />
+    );
+    const { container, rerender } = render(view(1));
+    const el = container.querySelector(".timeline") as HTMLElement;
+    expect(el.querySelector(":scope > .tl > .working")).not.toBeNull();
+    const height = { scroll: 2400 };
+    layout(el, height);
+    rerender(view(2));
+    // The row's bottom (1500) at the dock's top, not the marker's (1200).
+    expect(el.scrollTop).toBe(1100);
+  });
+
+  it("rests at a waiting card the after slot shows below the marker", () => {
+    // The after slot changes without a render of the timeline: its
+    // ResizeObserver sees it.
+    const resized: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resized.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const resize = () => act(() => resized.forEach((cb) => cb()));
+    const geo: Geo = { mark: 1200, dock: 100, cards: { asks: 1600 } };
+    place(geo);
+    const card = (
+      <div data-waits="c1" data-testid="asks">
+        A started session asks
+      </div>
+    );
+    const view = (n: number, waits: boolean) => (
+      <Timeline
+        sessionId="s1"
+        folded={running(n)}
+        working
+        dock={composer}
+        renderItems={stations()}
+        after={waits ? card : undefined}
+      />
+    );
+    const { container, rerender } = render(view(2, false));
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2400 };
+    layout(el, height);
+    rerender(view(3, false));
+    expect(el.scrollTop).toBe(800);
+    // The card's start at the view's top, below the marker's target.
+    rerender(view(4, true));
+    resize();
+    expect(el.scrollTop).toBe(1560);
+    rerender(view(5, true));
+    resize();
+    expect(el.scrollTop).toBe(1560);
+    // Answered: back to following the marker.
+    rerender(view(6, false));
+    resize();
+    expect(el.scrollTop).toBe(800);
+  });
+
+  it("looks for the marker once per scroll, and not at all without a parent's layout", () => {
+    const spy = vi.spyOn(Element.prototype, "querySelectorAll");
+    const scans = () =>
+      spy.mock.calls.filter(([sel]) => sel === "[data-follow-end]").length;
+    const plain = render(
+      <Timeline sessionId="s1" folded={running(3)} working />,
+    );
+    const el = plain.container.querySelector(".timeline") as HTMLElement;
+    layout(el, { scroll: 2000 });
+    spy.mockClear();
+    scrollTo(el, 400);
+    expect(scans()).toBe(0);
+    plain.unmount();
+
+    const laid = render(
+      <Timeline
+        sessionId="s1"
+        folded={running(3)}
+        working
+        renderItems={stations()}
+      />,
+    );
+    const el2 = laid.container.querySelector(".timeline") as HTMLElement;
+    layout(el2, { scroll: 2000 });
+    spy.mockClear();
+    scrollTo(el2, 400);
+    expect(scans()).toBe(1);
   });
 
   it("keeps the marker's end clear of the dock's fade, its height read from the style", () => {

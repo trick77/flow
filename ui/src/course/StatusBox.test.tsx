@@ -1,10 +1,24 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
-import type { Course, CourseStep, SessionSummary } from "../api/types.gen";
+import * as api from "../api";
+import type {
+  Course,
+  CourseStep,
+  MessageAccepted,
+  SessionSummary,
+} from "../api/types.gen";
 import { json, routeFetch } from "../test/routeFetch";
 import type { BackgroundTask } from "../timeline/fold";
 import { now, type Now } from "./model";
 import { StatusBox } from "./StatusBox";
+
+vi.mock("../api", { spy: true });
 
 const step = (
   id: CourseStep["id"],
@@ -230,11 +244,54 @@ describe("StatusBox", () => {
     fireEvent.click(screen.getByRole("button", { name: "Merge" }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toMatchObject({ text: "Merge the PR." });
-    // The button is back once the message went out: nothing more was sent.
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Merge" })).toBeEnabled(),
+  });
+
+  it("sends once for two quick clicks, the buttons off until the turn shows", async () => {
+    const accepted = Promise.resolve<MessageAccepted>({
+      messageId: "m1",
+      queued: false,
+    });
+    const send = vi
+      .mocked(api.sendMessage)
+      .mockReturnValueOnce(accepted)
+      .mockReturnValueOnce(accepted);
+    const view = (c: Course, idle: boolean) => (
+      <StatusBox
+        sessionId="s1"
+        course={c}
+        now={now({ status: "idle", course: c, lastActivityAt: IDLE }, [])}
+        tasks={[]}
+        running={[]}
+        idle={idle}
+      />
     );
-    expect(calls).toHaveLength(1);
+    const through = () =>
+      act(async () => {
+        for (let i = 0; i < 10; i++) await accepted;
+      });
+    const { rerender } = render(view(gated, true));
+    const merge = () => screen.getByRole("button", { name: "Merge" });
+    fireEvent.click(merge());
+    // The send is through (its promise and what hangs on it ran), the
+    // stream has not shown its turn yet.
+    await through();
+    expect(merge()).toBeDisabled();
+    fireEvent.click(merge());
+    expect(
+      screen.getByRole("button", { name: "Merge and release" }),
+    ).toBeDisabled();
+    expect(send).toHaveBeenCalledTimes(1);
+    // The turn it started runs, then ends where it was: offered again.
+    rerender(view(gated, false));
+    rerender(view(gated, true));
+    expect(merge()).toBeEnabled();
+    // The course moving on frees them too.
+    fireEvent.click(merge());
+    await through();
+    expect(merge()).toBeDisabled();
+    rerender(view(merged, true));
+    expect(screen.getByRole("button", { name: "Release" })).toBeEnabled();
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it("merges and releases only on a second click", async () => {
