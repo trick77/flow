@@ -4,6 +4,7 @@ import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
 import type {
   ActivityRow,
   FoldItem,
+  PermissionItem,
   QuestionItem,
   TextItem,
   TimelineItem,
@@ -70,13 +71,26 @@ const renderItem = (item: TimelineItem) => {
   return <Shown key={item.key} item={item} />;
 };
 
-function show(course: Course, items: TimelineItem[], now?: Now) {
+const permission = (key: string, seq: number): PermissionItem => ({
+  type: "permission",
+  key,
+  request: {} as PermissionItem["request"],
+  seq,
+});
+
+function show(
+  course: Course,
+  items: TimelineItem[],
+  now?: Now,
+  waiting: ReadonlySet<string> = new Set(),
+) {
   return render(
     <Stations
       course={course}
       items={items}
       renderItem={renderItem}
       now={now}
+      waiting={waiting}
     />,
   );
 }
@@ -255,12 +269,15 @@ describe("Stations", () => {
       steps: [step("plan", "running"), step("units", "pending")],
       spans: [span("plan", 10), span("units", 20)],
     };
-    const { container } = show(c, [
-      user("go", 5),
-      text("p", 11),
-      question("q", 21),
-    ]);
-    expect(station("Plan")).toHaveAttribute("aria-expanded", "true");
+    const { container } = show(
+      c,
+      [user("go", 5), text("p", 11), question("q", 21)],
+      undefined,
+      new Set(["q"]),
+    );
+    // The newest item is the card: its station is the open one, the current
+    // station's older items stay folded.
+    expect(station("Plan")).toHaveAttribute("aria-expanded", "false");
     expect(station("Units")).toHaveAttribute("aria-expanded", "true");
     const mark = container.querySelector("[data-follow-end]");
     expect(mark?.closest(".st-b")).toBe(rowOf("Units").querySelector(".st-b"));
@@ -371,7 +388,7 @@ describe("Stations", () => {
       steps: [step("plan", "running"), step("units", "pending")],
       spans: [span("plan", 10)],
     };
-    show(c, [user("go", 5), question("q", 12)]);
+    show(c, [user("go", 5), question("q", 12)], undefined, new Set(["q"]));
     const plan = station("Plan");
     expect(plan).toHaveAttribute("aria-expanded", "true");
     expect(plan).toHaveAttribute("aria-disabled", "true");
@@ -386,9 +403,102 @@ describe("Stations", () => {
       steps: [step("plan", "done"), step("units", "running")],
       spans: [span("plan", 10), span("units", 20)],
     };
-    show(c, [user("go", 5), question("q", 12), text("u", 21)]);
+    show(
+      c,
+      [user("go", 5), question("q", 12), text("u", 21)],
+      undefined,
+      new Set(["q"]),
+    );
     expect(station("Plan")).toHaveAttribute("aria-expanded", "true");
     expect(station("Units")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("holds open only for cards the timeline counts as waiting", () => {
+    // An undecided permission of a turn that went on: no wait of the
+    // owner's, so no pinned station and no follow marker there.
+    const c: Course = {
+      guard: true,
+      steps: [step("plan", "done"), step("units", "running")],
+      spans: [span("plan", 10), span("units", 20)],
+    };
+    const { container } = show(c, [
+      user("go", 5),
+      permission("perm", 12),
+      text("u", 21),
+    ]);
+    const plan = station("Plan");
+    expect(plan).toHaveAttribute("aria-expanded", "false");
+    expect(plan).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(plan);
+    expect(plan).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(plan);
+    expect(plan).toHaveAttribute("aria-expanded", "false");
+    const mark = container.querySelector("[data-follow-end]");
+    expect(mark?.closest(".st-b")).toBe(rowOf("Units").querySelector(".st-b"));
+  });
+
+  it("opens and follows the station holding the newest item, not a later one in course order", () => {
+    // Pushed before the review, the review ended: the gate's span began
+    // first, the review's items and the owner's next message are the
+    // newest; the merge waits, empty.
+    const c: Course = {
+      guard: true,
+      steps: [
+        step("plan", "done"),
+        step("units", "done"),
+        step("code_review", "done"),
+        step("gate", "done"),
+        step("merge", "pending"),
+      ],
+      spans: [
+        span("plan", 10),
+        span("units", 20),
+        span("gate", 30, "2026-12-12T08:00:00Z", "2026-12-12T08:04:00Z"),
+        span("code_review", 40),
+      ],
+    };
+    const { container } = show(c, [
+      user("go", 5),
+      text("p", 11),
+      text("u", 21),
+      text("g", 31),
+      text("r", 41),
+      user("next", 50),
+      text("live", 51),
+    ]);
+    expect(station("Code review")).toHaveAttribute("aria-expanded", "true");
+    expect(station("Gate")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("live")).toBeInTheDocument();
+    expect(container.querySelectorAll("[data-follow-end]")).toHaveLength(1);
+    const mark = container.querySelector("[data-follow-end]");
+    expect(mark?.closest(".st-b")).toBe(
+      rowOf("Code review").querySelector(".st-b"),
+    );
+  });
+
+  it("follows a split group's last piece to its station", () => {
+    const c: Course = {
+      guard: true,
+      steps: [
+        step("units", "done"),
+        step("code_review", "running"),
+        step("gate", "running"),
+      ],
+      spans: [span("units", 10), span("gate", 20), span("code_review", 30)],
+    };
+    const group: FoldItem = {
+      type: "fold",
+      key: "g",
+      running: true,
+      latest: true,
+      rows: [row("a", 11), row("b", 21), row("c", 31)],
+      seq: 11,
+    };
+    const { container } = show(c, [user("go", 5), group]);
+    const mark = container.querySelector("[data-follow-end]");
+    expect(mark?.closest(".st-b")).toBe(
+      rowOf("Code review").querySelector(".st-b"),
+    );
   });
 
   it("folds what came before the cycle into an Earlier row", () => {
