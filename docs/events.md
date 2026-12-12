@@ -324,13 +324,15 @@ round (the way back), the next plan proposal or the approval. A short plan appro
 mock: the approval is taken back, the plan is still to come, and the next proposal opens no new cycle. The price of
 reading writes, not declarations: until a cycle's first counted unit, an implementer run counts nothing until its
 first write (a non-HTML write makes it and every other such run a unit from its start, and puts back what a page it
-wrote changed; a run that wrote nothing is a unit at its end); a first run that changes only HTML reads as a mock
+wrote changed; a run that wrote nothing is a unit at its end; a round whose own run ended is built when the runs that
+joined it turn out units); a first run that changes only HTML reads as a mock
 round; once a unit counted in the cycle, every run is a unit. Plan = the owner's approval; plan check =
 a `plan-reviewer` run (Claude composition) or the review session's report (Mixed); units = implementer runs after
 the approval, a started session's ending only on its done or failed report or a `wait_for_sessions` answer telling
 it at rest (the answer withdraws the report), a delivered `send_message` to an implementer at rest running it again
 (across cycles too); code review = the orchestrator's own
-`code-review` Skill call that ended `ok` after the latest approval (a unit started after it takes it back; a failed
+`code-review` Skill call that ended `ok` after the latest approval or a mock round of the cycle (its work is merged
+too; a unit started after it takes it back; a failed
 re-review keeps the earlier stamp); fixes = implementer runs after that review (shown, never blocking: one review per
 build); merge = a `gh pr merge` (not `--auto`) or a push to the default branch that ended ok; a refusal shows what it
 found missing, and the card lists only that; release = a release command of the orchestrator that ended ok (`gh
@@ -362,11 +364,13 @@ tool call makes begins at that call's `tool.started`, not at the event that told
 names, a merge or a release at its command's start (`end` its `tool.finished`), a refusal at the refused command's
 start when logged before it (else the refusal, `at` = `end`); a step ending with no pass open and no call behind it:
 that event, `at` = `end`. Sorted by `seq`; a
-new cycle clears them; at most 64, the oldest dropped. A run counted later (as unit or mock round) spans from its
+new cycle clears them but those of a plan check or mock round it keeps (begun since the approval, an open one
+too); at most 64, the oldest dropped. A run counted later (as unit or mock round) spans from its
 Agent call; a mock round that takes back a short plan's approval turns that plan's span into its own (proposal and
 approval belong to the mock), and a run that turns out a unit puts the spans back as before. Gate: from the push
 call's event to its end (a background push: until git says passed); a gate git says passed with no push of the
-session's spans from the last event logged.
+session's spans from the last event logged, unless the first git read after a host restart finds it (when it
+passed is in no event: no span, the station shows its fact alone).
 
 ## Mock elements
 

@@ -102,6 +102,7 @@ type mockWas struct {
 	steps      map[event.CourseStepId]step
 	approved   bool
 	approvedAt time.Time
+	mockRan    bool
 	back       bool               // it counted the way mock review → mock
 	spans      []event.CourseSpan // the spans then: those of the steps above are put back
 }
@@ -160,6 +161,8 @@ type Fold struct {
 	pushRead   bool   // git not read since that push ended (SawGit): the gate shows running meanwhile
 	gateHead   string // the HEAD the gate was last seen passed on (SawGit), and when (zero: unknown)
 	gateAt     time.Time
+	gateBase   bool        // the next git read only learns the gate as it stands (after a replay): no pass of the gate's
+	mockRan    bool        // a mock round ran in this cycle: a review counts with the approval taken back
 	backs      map[way]int // the ways back taken, each with how often
 	pushFailed bool        // the last push call failed: a unit that starts now goes back from the gate
 	refusedCmd string      // the command the guard refused last: its call's end is no failed gate
@@ -278,14 +281,17 @@ func (f *Fold) SawGit(git []Git, began time.Time) {
 		end = f.pushEnd
 	}
 	g := gateStep(event.CourseStep{}, git)
+	base := f.gateBase
+	f.gateBase = false
 	if g.State == event.CourseStateDone && g.Commit != f.gateHead {
 		f.gateHead, f.gateAt = g.Commit, time.Time{}
 		if f.pushRead {
 			f.gateAt = f.pushEnd
 		}
 		// A gate passed with no push of this session's in the cycle (a unit's, by hand): its span is where the log
-		// stood when git told.
-		if !f.pushRead && !slices.ContainsFunc(f.spans, func(s event.CourseSpan) bool {
+		// stood when git told. Not the first read after a replay: when that gate passed is in no event, and a span at
+		// the log's end would file everything after it under the gate.
+		if !base && !f.pushRead && !slices.ContainsFunc(f.spans, func(s event.CourseSpan) bool {
 			return s.Step == event.CourseStepIdGate
 		}) {
 			f.addSpan(event.CourseStepIdGate, mark{f.seq, began})
@@ -303,8 +309,9 @@ func (f *Fold) SawGit(git []Git, began time.Time) {
 func (f *Fold) GitUnread() { f.pushRead = false }
 
 // Recovered tells the fold the log is replayed. A push in it was read long ago, or never will be: none of it is due
-// any more (the gate's time does not survive a restart).
-func (f *Fold) Recovered() { f.pushRead = false }
+// any more (the gate's time does not survive a restart). The next git read learns the gate as it stands: a pass it
+// finds is no pass of the gate's (no span), only one seen after it.
+func (f *Fold) Recovered() { f.pushRead, f.gateBase = false, true }
 
 // headOf is the HEAD a merge would take: the first worktree with commits of its own, else the first one, else
 // fallback.
@@ -477,6 +484,7 @@ func (f *Fold) Apply(e event.Event) {
 			// check since the approval was made for this new plan (the orchestrator checks a plan before proposing it).
 			f.reset(event.CourseStepIdUnits, event.CourseStepIdCodeReview, event.CourseStepIdFixes,
 				event.CourseStepIdMerge, event.CourseStepIdRelease)
+			var kept []event.CourseStepId
 			for _, id := range []event.CourseStepId{event.CourseStepIdMock, event.CourseStepIdMockReview,
 				event.CourseStepIdPlanCheck} {
 				if s := f.steps[id]; !s.at.After(f.approvedAt) {
@@ -484,15 +492,23 @@ func (f *Fold) Apply(e event.Event) {
 					if id == event.CourseStepIdPlanCheck {
 						f.checkTool, f.checkChild, f.checkOK = "", false, false
 					}
+				} else {
+					kept = append(kept, id)
 				}
 			}
+			f.mockRan = slices.Contains(kept, event.CourseStepIdMock)
 			// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its
 			// call or session: its end still counts. An implementer stays one: a message hands it the new plan's units.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
 			f.sends = map[string]send{}
 			f.runs, f.unitSeen = nil, false
 			f.refusedFor = nil
-			f.spans = nil // the spans are the cycle's
+			// The spans are the cycle's: those of a step kept above, begun since the approval, are the new plan's
+			// (an open one too: a check still running ends later).
+			approvedAt := f.approvedAt
+			f.spans = slices.DeleteFunc(f.spans, func(s event.CourseSpan) bool {
+				return !slices.Contains(kept, s.Step) || !s.At.After(approvedAt)
+			})
 		}
 		// The plan's pass begins with the call that proposed it.
 		f.beginAt(event.CourseStepIdPlan, f.startOf(p.ToolID, at), at)
@@ -648,8 +664,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		}
 		_ = json.Unmarshal(p.Input, &in)
 		// Any review after the approval counts: the orchestrator may commit a fix itself, no unit. A unit that starts
-		// after it takes the stamp back (unitStarted).
-		if !isReviewSkill(in.Skill) || (!f.approved && !f.built()) {
+		// after it takes the stamp back (unitStarted). After a mock round the approval is taken back, but the round's
+		// commits are work a merge takes: a review of them counts too.
+		if !isReviewSkill(in.Skill) || (!f.approved && !f.built() && !f.mockRan) {
 			break
 		}
 		f.reviewTool = p.ToolID
@@ -719,6 +736,7 @@ func (f *Fold) nextMock(m mark, at time.Time) (back bool) {
 		f.finish(event.CourseStepIdMockReview, at)
 		back = true
 	}
+	f.mockRan = true
 	f.beginAt(event.CourseStepIdMock, m, at)
 	return back
 }
@@ -763,7 +781,7 @@ func (f *Fold) childEvent(e event.Event) {
 	}
 	r := f.runs[i]
 	if !html(s.Path) {
-		f.decide()
+		f.decide(e.TS)
 		return
 	}
 	if r.mock {
@@ -775,7 +793,7 @@ func (f *Fold) childEvent(e event.Event) {
 	}
 	f.mockSeq++
 	was := &mockWas{seq: f.mockSeq, steps: map[event.CourseStepId]step{}, approved: f.approved,
-		approvedAt: f.approvedAt, spans: slices.Clone(f.spans)}
+		approvedAt: f.approvedAt, mockRan: f.mockRan, spans: slices.Clone(f.spans)}
 	for _, id := range mockSteps {
 		was.steps[id] = *f.steps[id]
 	}
@@ -799,8 +817,9 @@ func (f *Fold) childEvent(e event.Event) {
 var mockSteps = []event.CourseStepId{event.CourseStepIdPlan, event.CourseStepIdMock, event.CourseStepIdMockReview}
 
 // decide makes every run not yet known a unit, from its start: a mock round it began is taken back. From here every
-// run of the cycle is a unit.
-func (f *Fold) decide() {
+// run of the cycle is a unit. A round a run that already ended began stays a mock round: it waited only for these
+// runs, and it is built now (at).
+func (f *Fold) decide(at time.Time) {
 	runs := f.runs
 	f.runs = nil
 	f.unitSeen = true
@@ -815,7 +834,7 @@ func (f *Fold) decide() {
 		for id, s := range w.steps {
 			*f.steps[id] = s
 		}
-		f.approved, f.approvedAt = w.approved, w.approvedAt
+		f.approved, f.approvedAt, f.mockRan = w.approved, w.approvedAt, w.mockRan
 		if w.back {
 			f.unback(way{event.CourseStepIdMockReview, event.CourseStepIdMock})
 		}
@@ -834,6 +853,9 @@ func (f *Fold) decide() {
 		slices.SortStableFunc(spans, func(a, b event.CourseSpan) int { return a.Seq - b.Seq })
 		f.spans = spans[max(len(spans)-maxSpans, 0):]
 	}
+	if len(runs) > 0 && f.mockTurn == "" && f.steps[event.CourseStepIdMock].state == event.CourseStateRunning {
+		f.mockBuilt(at)
+	}
 	for _, r := range runs {
 		f.unitsOpen[r.tool] = true
 		f.unitStarted(r.start)
@@ -845,7 +867,7 @@ func (f *Fold) decide() {
 func (f *Fold) runEnded(at time.Time, tool string) {
 	i := slices.IndexFunc(f.runs, func(r *run) bool { return r.tool == tool })
 	if !f.runs[i].mock {
-		f.decide()
+		f.decide(at)
 		delete(f.unitsOpen, tool)
 		f.unitEnded(at)
 		return
@@ -865,7 +887,7 @@ func (f *Fold) built() bool {
 // from the gate it counted, if any: taken back when the run never came about (unstarted). Runs not yet known as unit
 // or mock are units from here, counted first.
 func (f *Fold) unitStarted(m mark) *way {
-	f.decide()
+	f.decide(m.at)
 	at := m.at
 	review := f.steps[event.CourseStepIdCodeReview]
 	id := event.CourseStepIdUnits

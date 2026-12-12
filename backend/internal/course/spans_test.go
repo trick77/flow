@@ -212,6 +212,58 @@ func TestSpans_newCycleClears(t *testing.T) {
 	wantSpans(t, l.f.Spans(), sp{event.CourseStepIdPlan, l.seq(), false})
 }
 
+// A plan checked before its proposal opens the new cycle: the check is the new plan's, its span stays, an open one
+// too.
+func TestSpans_newCycleKeepsTheNewPlansCheck(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c1")
+	check := l.seq() + 1
+	l.agent("pr1", "plan-reviewer").done("pr1").proposed()
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlanCheck, check, true},
+		sp{event.CourseStepIdPlan, l.seq(), false})
+
+	l = newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c1")
+	check = l.seq() + 1
+	l.agent("pr1", "plan-reviewer").proposed()
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlanCheck, check, false},
+		sp{event.CourseStepIdPlan, l.seq(), false})
+	l.done("pr1")
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlanCheck, check, true},
+		sp{event.CourseStepIdPlan, check + 1, false})
+}
+
+// A gate git says passed on the first read after a replay is no pass the log can place: no span. One seen passing
+// live after it is.
+func TestSpans_gateFromGitAfterReplay(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
+	f := New()
+	f.Defaults = []string{"master"}
+	for _, e := range l.events {
+		f.Apply(e)
+	}
+	f.Recovered()
+	l.f = f
+	l.saw(pushed)
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlan, 1, true},
+		sp{event.CourseStepIdUnits, 3, true})
+	l.saw(pushed)
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlan, 1, true},
+		sp{event.CourseStepIdUnits, 3, true})
+
+	u2 := l.seq() + 1
+	l.agent("u2", "implementer").done("u2").commit("c4")
+	l.saw([]Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 1}})
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlan, 1, true},
+		sp{event.CourseStepIdUnits, 3, true},
+		sp{event.CourseStepIdUnits, u2, true},
+		sp{event.CourseStepIdGate, l.seq(), true})
+}
+
 func TestSpans_capDropsTheOldest(t *testing.T) {
 	l := newLog(t).proposed()
 	for i := range maxSpans + 5 {
