@@ -36,8 +36,8 @@ type Proxy struct {
 	// Policy is read per connection; nil: no rules, ModeOff.
 	Policy func() Policy
 	// Preview reports a preview host (preview-<short>-<port>.<preview domain>); nil: previews are off. A preview
-	// host is Flow's own: allowed without a rule or a question, and dialed although it resolves to Flow's own
-	// address (Targets.Own).
+	// host on 443 or 80 is Flow's own: allowed without a rule or a question, and dialed although it resolves to
+	// Flow's own address (Targets.Own).
 	Preview func(host string) bool
 	// Project names a session's project; ok false for a session Flow does not know.
 	Project func(ctx context.Context, sessionID string) (projectID string, ok bool)
@@ -183,7 +183,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	origin := p.origin(r)
 	intercepted := r.Header.Get(InterceptHeader) != "" && origin.SessionID == ""
 	r.Header.Del(InterceptHeader)
-	own := p.Preview != nil && p.Preview(host)
+	// Only the front door's ports: any other port on Flow's own address stays refused.
+	own := (n == 443 || n == 80) && p.Preview != nil && p.Preview(host)
 	addrs, err := p.check(r.Context(), host, n, origin, intercepted, own)
 	if err != nil {
 		p.Log.Info("egress refused", "host", host, "port", n, "project", origin.ProjectID, "reason", err.Error())

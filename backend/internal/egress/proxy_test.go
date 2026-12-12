@@ -329,7 +329,8 @@ func TestProxy_previewHostIsAllowedWithoutAQuestion(t *testing.T) {
 	own := netip.MustParseAddr("93.184.216.99")
 	r := newRig(t, "127.0.0.1", func(p *Proxy) {
 		p.Policy = func() Policy {
-			return Policy{Mode: ModeAsk, Rules: []Rule{{Pattern: "*.flow.example"}, {Pattern: "flow.example", Allow: true}}}
+			return Policy{Mode: ModeAsk, Rules: []Rule{{Pattern: "*.flow.example"}, {Pattern: "*.flow.example", Port: 22},
+				{Pattern: "flow.example", Allow: true}}}
 		}
 		p.Asker = asker
 		p.Targets.Resolver = fakeResolver{
@@ -352,13 +353,16 @@ func TestProxy_previewHostIsAllowedWithoutAQuestion(t *testing.T) {
 	if _, _, code := r.connect(t, "flow.example:443", "s-known:"); code != http.StatusForbidden {
 		t.Errorf("Flow's public host: %d", code)
 	}
+	if _, _, code := r.connect(t, "preview-912f186a0200-0.flow.example:22", "s-known:"); code != http.StatusForbidden {
+		t.Errorf("preview host on another port: %d", code)
+	}
 	select {
 	case c := <-asker.calls:
 		t.Errorf("asked %+v", c)
 	default:
 	}
 	e := r.rec.all()
-	if len(e) != 3 || e[0].Verdict != Allow || e[1].Verdict != Deny || e[2].Verdict != Deny {
+	if len(e) != 4 || e[0].Verdict != Allow || e[1].Verdict != Deny || e[2].Verdict != Deny || e[3].Verdict != Deny {
 		t.Errorf("recorded %+v", e)
 	}
 }
