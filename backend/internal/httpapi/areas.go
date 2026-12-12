@@ -164,6 +164,11 @@ type Ideas interface {
 	DeleteIdea(w http.ResponseWriter, r *http.Request)
 }
 
+// Checks is the checks area: ship's gate runs per project and the flaky tests they show.
+type Checks interface {
+	ListFlakyTests(w http.ResponseWriter, r *http.Request)
+}
+
 // Notifications is the notifications area: push subscriptions of the owner's browsers and the tabs in front.
 type Notifications interface {
 	GetPush(w http.ResponseWriter, r *http.Request)
@@ -205,6 +210,7 @@ type Areas struct {
 	Logs          Logs
 	Tokens        Tokens
 	Ideas         Ideas
+	Checks        Checks
 	Notifications Notifications
 	Egress        Egress
 }
@@ -493,6 +499,9 @@ func (n NotImplemented) UpdateIdea(w http.ResponseWriter, _ *http.Request) { n.a
 
 // DeleteIdea answers not_implemented.
 func (n NotImplemented) DeleteIdea(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListFlakyTests answers not_implemented.
+func (n NotImplemented) ListFlakyTests(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // GetPush answers not_implemented.
 func (n NotImplemented) GetPush(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

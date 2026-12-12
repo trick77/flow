@@ -28,6 +28,7 @@ import (
 	"github.com/trick77/flow/internal/apitokens"
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/auth"
+	"github.com/trick77/flow/internal/checks"
 	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/configsync"
 	"github.com/trick77/flow/internal/credentials"
@@ -161,6 +162,7 @@ func serve(logs *logstore.Store) (err error) {
 		tokens = tokenSvc
 		opts.Areas.Tokens = &apitokens.API{Service: tokenSvc}
 		opts.Areas.Ideas = &ideas.API{Service: &ideas.Service{Store: ideas.SQL{DB: db}}}
+		opts.Areas.Checks = &checks.API{Service: &checks.Service{Store: checks.SQL{DB: db}}}
 		// Before db.Close (defers run last first): the final flush still has the database.
 		logs.Attach(base, db)
 		defer logs.Close()
@@ -903,13 +905,14 @@ func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error), publi
 	}
 }
 
-// sessionService is the sessions area, its follower and its started sessions' waits feeding the metering ledger on
-// the same database.
+// sessionService is the sessions area, its follower and its started sessions' waits feeding the metering ledger and
+// the checks area's gate runs on the same database.
 func sessionService(db *sql.DB, projectStore projects.SQL, sb sessions.Sandboxes,
 	hub *sse.Hub[apitypes.AppEvent]) *sessions.Service {
 	rec := &metering.Recorder{Store: metering.SQL{DB: db}}
+	meter := sessions.Meters{rec, &checks.Recorder{Store: checks.SQL{DB: db}}}
 	return &sessions.Service{Store: sessions.SQL{DB: db}, Projects: projectStore, Sandboxes: sb, Hub: hub,
-		Log: areaLog("sessions"), Meter: rec, RecordWait: rec.RecordWait}
+		Log: areaLog("sessions"), Meter: meter, RecordWait: rec.RecordWait}
 }
 
 // areaLog is the default logger with the area its records are filed under in the server's log.

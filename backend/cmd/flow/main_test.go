@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/checks"
 	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/github"
 	"github.com/trick77/flow/internal/httpapi"
@@ -58,16 +59,27 @@ func TestNewEgress_seedsTheRetiredDenyList(t *testing.T) {
 	}
 }
 
-// The running server's session service feeds the metering ledger on Flow's database.
+// The running server's session service feeds the metering ledger and the checks area's gate runs on Flow's database.
 func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	db := testDB(t)
 	svc := sessionService(db, projects.SQL{DB: db}, nil, nil)
-	rec, ok := svc.Meter.(*metering.Recorder)
+	ms, ok := svc.Meter.(sessions.Meters)
+	if !ok || len(ms) != 2 {
+		t.Fatalf("Meter = %T %v, want the ledger and the gate runs", svc.Meter, svc.Meter)
+	}
+	rec, ok := ms[0].(*metering.Recorder)
 	if !ok || rec == nil {
-		t.Fatalf("Meter = %T, want *metering.Recorder", svc.Meter)
+		t.Fatalf("Meter[0] = %T, want *metering.Recorder", ms[0])
 	}
 	if st, ok := rec.Store.(metering.SQL); !ok || st.DB != db {
 		t.Errorf("recorder store %T, not the server's database", rec.Store)
+	}
+	runs, ok := ms[1].(*checks.Recorder)
+	if !ok || runs == nil {
+		t.Fatalf("Meter[1] = %T, want *checks.Recorder", ms[1])
+	}
+	if st, ok := runs.Store.(checks.SQL); !ok || st.DB != db {
+		t.Errorf("checks store %T, not the server's database", runs.Store)
 	}
 }
 

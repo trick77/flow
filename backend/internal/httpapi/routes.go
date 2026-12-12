@@ -123,6 +123,8 @@ var Routes = []Route{
 	{"PATCH", "/api/ideas/{ideaId}", "updateIdea", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.UpdateIdea }},
 	{"DELETE", "/api/ideas/{ideaId}", "deleteIdea", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.DeleteIdea }},
 
+	{"GET", "/api/projects/{projectId}/flaky-tests", "listFlakyTests", "checks", false, false, func(a *Areas) http.HandlerFunc { return a.Checks.ListFlakyTests }},
+
 	{"GET", "/api/push", "getPush", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.GetPush }},
 	{"PUT", "/api/push/subscription", "savePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.SavePushSubscription }},
 	{"DELETE", "/api/push/subscription", "deletePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.DeletePushSubscription }},
@@ -193,6 +195,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Ideas == nil {
 		a.Ideas = n
+	}
+	if a.Checks == nil {
+		a.Checks = n
 	}
 	if a.Notifications == nil {
 		a.Notifications = n
