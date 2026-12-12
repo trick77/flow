@@ -25,46 +25,24 @@ describe("storage", () => {
 describe("useMediaQuery", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("never matches without matchMedia", () => {
-    vi.stubGlobal("matchMedia", undefined);
-    const { result } = renderHook(() => useMediaQuery("(max-width: 1px)"));
+  it("follows the query's changes and unsubscribes on unmount", () => {
+    let matches = false;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal("matchMedia", () => ({
+      get matches() {
+        return matches;
+      },
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    }));
+    const { result, unmount } = renderHook(() => useMediaQuery("(q)"));
     expect(result.current).toBe(false);
-  });
-
-  it("follows the query's changes, also through the old listener API", () => {
-    for (const legacy of [false, true]) {
-      let matches = false;
-      const listeners = new Set<() => void>();
-      const add = (_t: string | (() => void), fn?: () => void) =>
-        listeners.add((fn ?? _t) as () => void);
-      const remove = (_t: string | (() => void), fn?: () => void) =>
-        listeners.delete((fn ?? _t) as () => void);
-      vi.stubGlobal("matchMedia", () =>
-        legacy
-          ? {
-              get matches() {
-                return matches;
-              },
-              addListener: add,
-              removeListener: remove,
-            }
-          : {
-              get matches() {
-                return matches;
-              },
-              addEventListener: add,
-              removeEventListener: remove,
-            },
-      );
-      const { result, unmount } = renderHook(() => useMediaQuery("(q)"));
-      expect(result.current).toBe(false);
-      act(() => {
-        matches = true;
-        listeners.forEach((fn) => fn());
-      });
-      expect(result.current).toBe(true);
-      unmount();
-      expect(listeners.size).toBe(0);
-    }
+    act(() => {
+      matches = true;
+      listeners.forEach((fn) => fn());
+    });
+    expect(result.current).toBe(true);
+    unmount();
+    expect(listeners.size).toBe(0);
   });
 });

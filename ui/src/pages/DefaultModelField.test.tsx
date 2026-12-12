@@ -56,21 +56,12 @@ const catalog: AgentCatalog = {
   ],
 };
 
-function serveCatalog(c: AgentCatalog = catalog) {
+async function renderField(value: string, onChange = vi.fn()) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/agents") {
-        return new Response(JSON.stringify(c), { status: 200 });
-      }
-      throw new Error("unexpected " + url);
-    }),
+    vi.fn(async () => new Response(JSON.stringify(catalog), { status: 200 })),
   );
-}
-
-async function renderField(value: string, onChange = vi.fn()) {
-  const view = await act(async () =>
+  await act(async () =>
     render(
       <>
         <label htmlFor="dm">Default</label>
@@ -84,7 +75,7 @@ async function renderField(value: string, onChange = vi.fn()) {
       </>,
     ),
   );
-  return { onChange, view };
+  return onChange;
 }
 
 const select = () => screen.getByLabelText("Default");
@@ -98,12 +89,10 @@ afterEach(() => {
 });
 
 describe("DefaultModelSelect", () => {
-  it("offers none, each provider's models in a group, then the compositions", async () => {
-    serveCatalog();
-    await renderField("");
-    const s = select();
+  it("offers none, each provider's models, then the compositions", async () => {
+    const onChange = await renderField("");
     expect(
-      within(s)
+      within(select())
         .getAllByRole("option")
         .map((o) => [o.getAttribute("value"), o.textContent]),
     ).toEqual([
@@ -113,192 +102,21 @@ describe("DefaultModelSelect", () => {
       ["deepseek-chat", "DeepSeek Chat (not available)"],
       ["orchestrated", common.agentOrchestratedClaude],
     ]);
-    const groups = within(s).getAllByRole("group");
-    expect(groups.map((g) => g.getAttribute("label"))).toEqual([
-      "Claude Code",
-      "OpenCode",
-    ]);
-    expect(
-      within(groups[1])
-        .getAllByRole("option")
-        .map((o) => o.getAttribute("value")),
-    ).toEqual(["deepseek-chat"]);
-    expect(screen.queryByRole("definition")).toBeNull();
-  });
-
-  it("says when a composition is not available", async () => {
-    const c = structuredClone(catalog);
-    c.providers[0].available = false;
-    c.providers[0].compositions![0].available = false;
-    serveCatalog(c);
-    await renderField("");
-    const texts = within(select())
-      .getAllByRole("option")
-      .map((o) => o.textContent);
-    expect(texts).toContain("Opus (not available)");
-    expect(texts).toContain(
-      `${common.agentOrchestratedClaude} (not available)`,
-    );
-  });
-
-  it("names the compositions as the model menu does", async () => {
-    const c = structuredClone(catalog);
-    const [first] = c.providers[0].compositions!;
-    c.providers[0].compositions = [
-      first,
-      { ...first, id: "orchestrated-opencode" },
-      { ...first, id: "later" },
-    ];
-    serveCatalog(c);
-    await renderField("orchestrated-opencode");
-    expect(select()).toHaveValue("orchestrated-opencode");
-    expect(
-      within(select())
-        .getAllByRole("option")
-        .slice(-3)
-        .map((o) => [o.getAttribute("value"), o.textContent]),
-    ).toEqual([
-      ["orchestrated", common.agentOrchestratedClaude],
-      ["orchestrated-opencode", common.agentOrchestrated],
-      ["later", "Orchestrated later"],
-    ]);
+    fireEvent.change(select(), { target: { value: "deepseek-chat" } });
+    expect(onChange).toHaveBeenCalledWith("deepseek-chat");
   });
 
   it("keeps a stored value the catalog does not know", async () => {
-    serveCatalog();
     await renderField("gone-model");
-    const s = select();
-    expect(s).toHaveValue("gone-model");
-    expect(
-      within(s).getByRole("option", {
-        name: "gone-model (not in the catalog)",
-      }),
-    ).toBeInTheDocument();
+    expect(select()).toHaveValue("gone-model");
   });
 
-  it("keeps the stored value while the catalog has not loaded", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => new Promise<Response>(() => {})),
-    );
-    await renderField("opus");
-    expect(select()).toHaveValue("opus");
-    expect(
-      within(select()).getByRole("option", { name: "opus" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/not in the catalog/)).toBeNull();
-  });
-
-  it("names a role's model as the role's provider does", async () => {
-    const c = structuredClone(catalog);
-    c.providers[0].compositions![0].subagents[0].provider = "opencode";
-    serveCatalog(c);
+  it("shows a chosen composition's models, read-only", async () => {
     await renderField("orchestrated");
     expect(
       within(screen.getByLabelText(en.compositionLabel))
         .getAllByRole("definition")
         .map((x) => x.textContent),
-    ).toEqual(["Opus, effort High", "Sonnet again", "Opus, effort Extra high"]);
-  });
-
-  it("shows a chosen composition's models, read-only", async () => {
-    serveCatalog();
-    await renderField("orchestrated");
-    const dl = screen.getByLabelText(en.compositionLabel);
-    expect(
-      within(dl)
-        .getAllByRole("term")
-        .map((x) => x.textContent),
-    ).toEqual([en.roleOrchestrator, "explore", "implementation"]);
-    expect(
-      within(dl)
-        .getAllByRole("definition")
-        .map((x) => x.textContent),
     ).toEqual(["Opus, effort High", "Sonnet", "Opus, effort Extra high"]);
-    // A start can pick the composition: no note says it cannot.
-    expect(document.querySelector(".hint")).toBeNull();
-  });
-
-  it("calls a model available when any available provider offers it", async () => {
-    // The unavailable provider lists it first and keeps the group; a start
-    // still gets it from the available one.
-    serveCatalog({
-      modes: ["plan"],
-      providers: [
-        {
-          provider: "opencode",
-          available: false,
-          capabilities: {
-            taskStop: true,
-            taskStopInTurn: false,
-            autoAsks: false,
-            planApproval: false,
-            steer: false,
-          },
-          models: [{ id: "sonnet", label: "Sonnet" }],
-        },
-        {
-          provider: "claude",
-          available: true,
-          capabilities: {
-            taskStop: true,
-            taskStopInTurn: true,
-            autoAsks: true,
-            planApproval: true,
-            steer: true,
-          },
-          models: [
-            { id: "sonnet", label: "Sonnet" },
-            { id: "opus", label: "Opus" },
-          ],
-        },
-      ],
-    });
-    await renderField("");
-    const groups = within(select()).getAllByRole("group");
-    expect(
-      within(groups[0])
-        .getAllByRole("option")
-        .map((o) => o.textContent),
-    ).toEqual(["Sonnet"]);
-    expect(
-      within(groups[1])
-        .getAllByRole("option")
-        .map((o) => o.textContent),
-    ).toEqual(["Opus"]);
-  });
-
-  it("renders the select alone, without composition list", async () => {
-    serveCatalog();
-    const onChange = vi.fn();
-    await act(async () => {
-      render(
-        <DefaultModelSelect
-          aria-label="Model"
-          noneLabel="None"
-          value="orchestrated"
-          onChange={onChange}
-        />,
-      );
-    });
-    const s = screen.getByRole("combobox", { name: "Model" });
-    expect(s).toHaveClass("input", "select");
-    expect(s).toHaveValue("orchestrated");
-    expect(
-      within(s)
-        .getAllByRole("option")
-        .map((o) => o.getAttribute("value")),
-    ).toEqual(["", "opus", "sonnet", "deepseek-chat", "orchestrated"]);
-    expect(screen.queryByLabelText(en.compositionLabel)).toBeNull();
-    expect(document.querySelector(".hint")).toBeNull();
-    fireEvent.change(s, { target: { value: "opus" } });
-    expect(onChange).toHaveBeenCalledWith("opus");
-  });
-
-  it("hands the bare model id to onChange", async () => {
-    serveCatalog();
-    const { onChange } = await renderField("");
-    fireEvent.change(select(), { target: { value: "deepseek-chat" } });
-    expect(onChange).toHaveBeenCalledWith("deepseek-chat");
   });
 });

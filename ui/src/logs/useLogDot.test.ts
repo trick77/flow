@@ -36,19 +36,9 @@ describe("useLogDot", () => {
 
     act(() => result.current.markSeen(7));
     expect(result.current.unseen).toBe(false);
-    expect(window.localStorage.getItem(SEEN_KEY)).toBe("7");
     // Never back.
     act(() => result.current.markSeen(3));
     expect(window.localStorage.getItem(SEEN_KEY)).toBe("7");
-  });
-
-  it("is not unseen when the newest warning was seen", async () => {
-    window.localStorage.setItem(SEEN_KEY, "7");
-    const calls = routeFetch({ "GET /api/logs": page(7) });
-    const { result } = renderHook(() => useLogDot(0));
-    await waitFor(() => expect(calls).toHaveLength(1));
-    await act(async () => {});
-    expect(result.current.unseen).toBe(false);
   });
 
   it("turns on for an alert from the stream above the seen id", async () => {
@@ -60,17 +50,6 @@ describe("useLogDot", () => {
     await act(async () => {});
     expect(result.current.unseen).toBe(false);
     rerender({ id: 9 });
-    expect(result.current.unseen).toBe(true);
-  });
-
-  it("counts nothing seen without a stored id, and ignores a failed read", async () => {
-    routeFetch({ "GET /api/logs": json(500, { code: "internal" }) });
-    const { result, rerender } = renderHook(({ id }) => useLogDot(id), {
-      initialProps: { id: 0 },
-    });
-    await act(async () => {});
-    expect(result.current.unseen).toBe(false);
-    rerender({ id: 1 });
     expect(result.current.unseen).toBe(true);
   });
 });

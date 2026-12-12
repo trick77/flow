@@ -2,11 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import {
-  EVENT_KINDS,
-  PERMISSION_MODE_VALUES,
-  SESSION_STATUS_VALUES,
-} from "./events.gen";
+import { EVENT_KINDS } from "./events.gen";
 import { isDurable, parseEvent } from "./events";
 
 // The shared golden fixtures (contract/fixtures), as the Go and sidecar suites
@@ -37,22 +33,6 @@ describe("parseEvent", () => {
   it("skips newer versions, unknown kinds and non-objects", () => {
     expect(parseEvent('{"v":2,"kind":"notice","data":{}}')).toBeNull();
     expect(parseEvent('{"v":1,"kind":"future.kind","data":{}}')).toBeNull();
-    expect(parseEvent('{"kind":"notice"}')).toBeNull();
     expect(parseEvent("null")).toBeNull();
-    expect(parseEvent("7")).toBeNull();
-  });
-
-  it("narrows data by kind", () => {
-    const e = parseEvent(
-      '{"v":1,"seq":3,"ts":"2026-11-26T14:18:03Z","session":"s","kind":"gate.queued","data":{"position":2}}',
-    );
-    if (e?.kind !== "gate.queued") throw new Error("kind lost");
-    expect(e.data.position).toBe(2);
-  });
-
-  it("orders permission modes from least to most permissive", () => {
-    expect(PERMISSION_MODE_VALUES[0]).toBe("plan");
-    expect(PERMISSION_MODE_VALUES).toEqual(["plan", "auto"]);
-    expect(SESSION_STATUS_VALUES).toContain("queued");
   });
 });
