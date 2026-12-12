@@ -313,7 +313,7 @@ round (mock and mock review shown once a mock round ran). Other roles log none.
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the last plan check's), `passes` (the code review passes and their findings), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the last plan check's), `passes` (the code review passes and their findings), `gateLine` (the passing push's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`; a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 
@@ -421,6 +421,28 @@ step gets them), `findings` read from the JSON array after `Result:` (`file` at 
 most 300 bytes; at most 32, the first ones kept, `count` still the whole). A cut output keeps the complete objects
 before the cut, no `count`. `count` is the array's length when the whole array parsed, else the `"summary":` keys
 counted. A call that failed or was stopped drops its pass. At most 8, the oldest dropped; a new cycle clears them.
+
+The gate's line (`gateLine`) is the last non-empty line the orchestrator's last foreground push printed when it ended
+`ok` (`tool.finished.output`, ANSI escapes stripped, of a line rewritten with carriage returns what stood last, at most
+200 bytes), shown only while the gate step is `done` for the git state written with it. Only a push that is its
+command's last part counts (`git push && gh pr create …` prints the create's output last; `2>&1` joins nothing); a
+later push that fails or prints nothing, a push in the background, or a unit's start (it may push itself) clears it.
+
+The pull request (`pull`) is the one a call's `tool.finished.result.pullRequest` names (the adapters set it on a
+`gh pr create`): `number`; `title` from the create's `--title`/`-t` (`--title "a b"`, `'a b'`, `--title=a`, `-t a`,
+escapes inside double quotes read; absent when built from `$(…)`, backticks or `$VAR`), at most 200 bytes; `branch` the
+latest `worktree.added` of that repository (a rename comes as another); `base` the create's `--base`/`-B`, else that
+worktree's `baseRef` without `origin/`/`refs/heads/`; `commits` its repository's `ahead`, from `commits.added` and every
+git read, held once merged. A `gh pr merge` that ends `ok` (not `--auto`) sets `mergedAt` and `method` (`--merge`/`-m`,
+`--squash`/`-s`, `--rebase`/`-r`; absent when none named) on the pull request it names, or the created one when it names
+none; a number this log never created (or another than the created one) stands alone, with its number. The repositories
+kept for branch, base and ahead are the latest 16. A new create replaces it; a new cycle clears it.
+
+The release (`release`) is the last release command (the release step's) that ended `ok`: `at` its start, `run` the
+first `https://github.com/<owner>/<repo>/actions/runs/<id>` in its output, `version` the tag the command names
+(`gh release create <tag>`'s first argument that is no flag or a flag's value; a pushed `refs/tags/<tag>` or version
+tag), each absent when not there, never guessed. A merge that puts the release step back to pending clears it, so does
+a new cycle.
 
 ## Mock elements
 

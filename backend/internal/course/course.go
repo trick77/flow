@@ -199,6 +199,7 @@ type Fold struct {
 	starts []started          // main-thread tool calls not yet ended, oldest first: a pass a call makes begins there
 	fig    figures            // the cycle's runs and mock pages (Units, Mocks)
 	rv     reviews            // what the plan check and the code review answered (Objections, Passes)
+	sh     ship               // what the push, the pull request and the release printed or named (GateLine, Pull, Release)
 }
 
 // startOf is where the tool call began; the current event when the fold never saw its start.
@@ -290,6 +291,7 @@ func (f *Fold) GitMoved() bool {
 // SawGit takes what the host read from git, in a read that began at began: a finished review without its commit gets
 // HEAD as it is now, the gate its time.
 func (f *Fold) SawGit(git []Git, began time.Time) {
+	f.pullSaw(git)
 	for _, id := range []event.CourseStepId{event.CourseStepIdCodeReview, event.CourseStepIdMerge} {
 		if s := f.steps[id]; s.state == event.CourseStateDone && s.commit == "" {
 			s.commit = headOf(git, f.head())
@@ -571,6 +573,7 @@ func (f *Fold) Apply(e event.Event) {
 			f.mockRan = slices.Contains(kept, event.CourseStepIdMock)
 			f.newCycle(f.mockRan)
 			f.reviewsNewCycle(slices.Contains(kept, event.CourseStepIdPlanCheck))
+			f.shipNewCycle()
 			// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its
 			// call or session: its end still counts. An implementer stays one: a message hands it the new plan's units.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
@@ -655,6 +658,7 @@ func (f *Fold) Apply(e event.Event) {
 		}
 		f.heads[p.Repo] = p.Head
 		f.committed = true
+		f.aheadSeen(p.Repo, p.Ahead)
 	case *event.CourseRefused:
 		f.refusedCmd = p.Command
 		// A push --no-verify to a feature branch is refused for its gate, but no merge was tried.
@@ -679,6 +683,7 @@ func (f *Fold) Apply(e event.Event) {
 		f.sawCwd(p.Cwd)
 	case *event.WorktreeAdded:
 		f.sawWorktree(p.Path)
+		f.worktreeAdded(p)
 		if !slices.Contains(f.repos, p.Repo) {
 			f.repos = append(f.repos, p.Repo)
 		}
@@ -790,6 +795,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			if p.Background && pushes(p.Command) {
 				f.pushFailed = false
 				f.bgPushes[p.ToolID] = true
+				f.pushElsewhere()
 			}
 			if !p.Background && pushes(p.Command) {
 				f.pushing[p.ToolID] = at
@@ -1047,6 +1053,7 @@ func (f *Fold) built() bool {
 func (f *Fold) unitStarted(m mark) begun {
 	f.decide(m.at)
 	f.overByUnits()
+	f.pushElsewhere()
 	at := m.at
 	review := f.steps[event.CourseStepIdCodeReview]
 	id := event.CourseStepIdUnits
@@ -1137,6 +1144,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	defer f.ended(p.ToolID)
 	defer f.trackEnded(at, p) // after the course decided what the run was
 	f.mockWriteEnded(p)
+	f.pullCreated(p)
 	switch {
 	case slices.ContainsFunc(f.runs, func(r *run) bool { return r.tool == p.ToolID }):
 		f.runEnded(at, p.ToolID)
@@ -1262,6 +1270,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			if p.Status == event.ToolStatusOk {
 				f.pushStart, f.pushEnd, f.pushRead = start, at, true
 			}
+			f.pushEnded(cmd, p)
 			if len(f.pushing) == 0 {
 				f.closeSpan(event.CourseStepIdGate, at)
 			}
@@ -1283,6 +1292,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if found && ((m.PRMerge && !m.Auto) || m.DefaultPush) {
 			s := f.finishFrom(event.CourseStepIdMerge, f.startOf(p.ToolID, at), at)
 			s.pr, s.commit = m.PR, "" // from git (SawGit)
+			f.pullMerged(m, at)
 		}
 		// A new merge, now or by auto-merge later, is not in the release made before it, nor in its deploy.
 		if found && (m.PRMerge || m.DefaultPush) {
@@ -1290,6 +1300,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 				f.unreleased = true
 			}
 			f.resetBefore(at, event.CourseStepIdRelease, event.CourseStepIdDeploy)
+			f.unrelease()
 			f.forgetDeploys()
 		}
 		if Releasing(cmd) {
@@ -1297,7 +1308,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			f.resetBefore(at, event.CourseStepIdDeploy)
 			f.forgetDeploys()
 			f.unreleased = false
-			f.finishFrom(event.CourseStepIdRelease, f.startOf(p.ToolID, at), at)
+			start := f.startOf(p.ToolID, at)
+			f.finishFrom(event.CourseStepIdRelease, start, at)
+			f.released(cmd, p.Output, start.at)
 		}
 	}
 }

@@ -1073,6 +1073,35 @@
         "findings": { "type": "array", "items": { "$ref": "#/$defs/CourseFinding" }, "description": "Its findings in the order reported; at most 32, the first ones kept (count still says how many there were); absent while it runs or when it had none." }
       }
     },
+    "CourseMergeMethod": {
+      "type": "string",
+      "description": "How gh pr merge merged a pull request: the flag it was given (--merge, --squash, --rebase).",
+      "enum": ["merge", "squash", "rebase"]
+    },
+    "CoursePull": {
+      "type": "object",
+      "description": "The cycle's pull request: created by a gh pr create call of the session, or merged by its gh pr merge.",
+      "required": ["number"],
+      "properties": {
+        "number": { "type": "integer", "description": "Its number." },
+        "title": { "type": "string", "description": "The --title/-t argument of the gh pr create that opened it, cut to 200 bytes; absent when none was given or it was built from a substitution." },
+        "branch": { "type": "string", "description": "The head branch: the branch of the latest worktree added for its repository; absent when none was." },
+        "base": { "type": "string", "description": "The branch it merges into: the create call's --base/-B, else the base of the latest worktree added for its repository; absent when neither is known." },
+        "commits": { "type": "integer", "description": "Commits its repository's worktree has ahead of the base at the last git read, held at the merge; absent when zero or unknown." },
+        "method": { "$ref": "#/$defs/CourseMergeMethod", "description": "How it was merged; absent until merged, or when the merge command named no method." },
+        "mergedAt": { "type": "string", "format": "date-time", "description": "When the merge command ended ok; absent until merged." }
+      }
+    },
+    "CourseRelease": {
+      "type": "object",
+      "description": "The cycle's release: the last release command of the session that ended ok.",
+      "required": ["at"],
+      "properties": {
+        "at": { "type": "string", "format": "date-time", "description": "When the release command started." },
+        "run": { "type": "string", "description": "The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the command printed; absent when it printed none." },
+        "version": { "type": "string", "description": "The tag the command named (gh release create <tag>, a pushed tag); absent when it named none." }
+      }
+    },
     "CourseUpdated": {
       "type": "object",
       "description": "An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built from the log and git only, never from what the agent says.",
@@ -1085,6 +1114,9 @@
         "mocks": { "type": "array", "items": { "$ref": "#/$defs/CourseMockFile" }, "description": "The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest dropped; absent while there is none." },
         "objections": { "type": "array", "items": { "$ref": "#/$defs/CourseObjection" }, "description": "The last finished plan check's objections, in its order; at most 5; absent when it had none or its answer was not readable." },
         "passes": { "type": "array", "items": { "$ref": "#/$defs/CoursePass" }, "description": "The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is none." },
+        "gateLine": { "type": "string", "description": "The last non-empty line the push that passed the gate printed, ANSI escapes stripped, cut to 200 bytes; absent when that push ran in the background, printed nothing, ran other commands after it, or the gate is not done on the current HEAD." },
+        "pull": { "$ref": "#/$defs/CoursePull", "description": "The cycle's pull request; absent while there is none." },
+        "release": { "$ref": "#/$defs/CourseRelease", "description": "The cycle's release; absent while none ended ok." },
         "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
         "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." }
       }

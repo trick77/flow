@@ -1153,6 +1153,27 @@ export interface CoursePass {
   findings?: CourseFinding[];
 }
 
+export type CourseMergeMethod = "merge" | "squash" | "rebase";
+export const COURSE_MERGE_METHOD_VALUES: readonly CourseMergeMethod[] = ["merge", "squash", "rebase"];
+
+/** The cycle's pull request, as course.updated logs it (contract/events.schema.json, CoursePull). */
+export interface CoursePull {
+  number: number;
+  title?: string;
+  branch?: string;
+  base?: string;
+  commits?: number;
+  method?: CourseMergeMethod;
+  mergedAt?: string;
+}
+
+/** The cycle's release, as course.updated logs it (contract/events.schema.json, CourseRelease). */
+export interface CourseRelease {
+  at: string;
+  run?: string;
+  version?: string;
+}
+
 export interface Course {
   steps: CourseStep[];
   backs?: CourseBack[];
@@ -1161,6 +1182,9 @@ export interface Course {
   mocks?: CourseMockFile[];
   objections?: CourseObjection[];
   passes?: CoursePass[];
+  gateLine?: string;
+  pull?: CoursePull;
+  release?: CourseRelease;
   /** The merge guard is on for the session's project. */
   guard: boolean;
   head?: string;

@@ -1455,6 +1455,52 @@ type CoursePass struct {
 	Findings []CourseFinding `json:"findings,omitempty"`
 }
 
+// CourseMergeMethod: How gh pr merge merged a pull request: the flag it was given (--merge, --squash, --rebase).
+type CourseMergeMethod string
+
+// CourseMergeMethod values.
+const (
+	CourseMergeMethodMerge  CourseMergeMethod = "merge"
+	CourseMergeMethodSquash CourseMergeMethod = "squash"
+	CourseMergeMethodRebase CourseMergeMethod = "rebase"
+)
+
+// CourseMergeMethodValues lists every CourseMergeMethod.
+var CourseMergeMethodValues = []CourseMergeMethod{CourseMergeMethodMerge, CourseMergeMethodSquash, CourseMergeMethodRebase}
+
+// CoursePull: The cycle's pull request: created by a gh pr create call of the session, or merged by its gh pr
+// merge.
+type CoursePull struct {
+	// Its number.
+	Number int `json:"number"`
+	// The --title/-t argument of the gh pr create that opened it, cut to 200 bytes; absent when none was given or it
+	// was built from a substitution.
+	Title string `json:"title,omitempty"`
+	// The head branch: the branch of the latest worktree added for its repository; absent when none was.
+	Branch string `json:"branch,omitempty"`
+	// The branch it merges into: the create call's --base/-B, else the base of the latest worktree added for its
+	// repository; absent when neither is known.
+	Base string `json:"base,omitempty"`
+	// Commits its repository's worktree has ahead of the base at the last git read, held at the merge; absent when
+	// zero or unknown.
+	Commits int `json:"commits,omitempty"`
+	// How it was merged; absent until merged, or when the merge command named no method.
+	Method CourseMergeMethod `json:"method,omitempty"`
+	// When the merge command ended ok; absent until merged.
+	MergedAt *time.Time `json:"mergedAt,omitempty"`
+}
+
+// CourseRelease: The cycle's release: the last release command of the session that ended ok.
+type CourseRelease struct {
+	// When the release command started.
+	At time.Time `json:"at"`
+	// The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the command
+	// printed; absent when it printed none.
+	Run string `json:"run,omitempty"`
+	// The tag the command named (gh release create <tag>, a pushed tag); absent when it named none.
+	Version string `json:"version,omitempty"`
+}
+
 // CourseUpdated: An orchestrated session's course as the host sees it now, whole: written when a stamp changes.
 // Built from the log and git only, never from what the agent says.
 type CourseUpdated struct {
@@ -1475,6 +1521,14 @@ type CourseUpdated struct {
 	// The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is
 	// none.
 	Passes []CoursePass `json:"passes,omitempty"`
+	// The last non-empty line the push that passed the gate printed, ANSI escapes stripped, cut to 200 bytes; absent
+	// when that push ran in the background, printed nothing, ran other commands after it, or the gate is not done on
+	// the current HEAD.
+	GateLine string `json:"gateLine,omitempty"`
+	// The cycle's pull request; absent while there is none.
+	Pull *CoursePull `json:"pull,omitempty"`
+	// The cycle's release; absent while none ended ok.
+	Release *CourseRelease `json:"release,omitempty"`
 	// HEAD of the session's first worktree when the course was last read.
 	Head string `json:"head,omitempty"`
 	// The merge guard is on for the session's project.
