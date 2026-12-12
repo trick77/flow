@@ -1118,6 +1118,7 @@ export interface CourseMockFile {
   to?: string;
   added?: number;
   removed?: number;
+  open?: boolean;
 }
 
 /**

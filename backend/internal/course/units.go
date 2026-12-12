@@ -28,7 +28,7 @@ type figures struct {
 	units  []event.CourseUnit     // the cycle's runs counted as units, in start order
 	mocks  []event.CourseMockFile // pages of mock rounds that ended or the orchestrator wrote, in write order
 	tracks []*track               // implementer Agent calls running, oldest first
-	calls  map[string]mockKey     // the orchestrator's own mock writes not yet ended, by tool id
+	calls  map[string]mockCall    // the orchestrator's own mock writes not yet ended, by tool id
 	cwd    string                 // the session's working directory (session.started)
 	dirs   []string               // session directories: the parents of the worktrees
 }
@@ -46,16 +46,34 @@ type track struct {
 	pending map[string]int // its writes not yet ended, by tool id: the index in files (-1: beyond maxRunPaths)
 }
 
-// wrote is one path a run wrote, with the lines of its writes so far.
+// wrote is one path a run wrote, with the lines of its writes so far. ok: a write of it ended ok.
 type wrote struct {
 	path           string
 	added, removed int
+	ok             bool
+}
+
+// written is the number of paths a run wrote with a write that ended ok.
+func (t *track) written() int {
+	n := 0
+	for _, w := range t.files {
+		if w.ok {
+			n++
+		}
+	}
+	return n
 }
 
 // mockKey is one page of one mock round.
 type mockKey struct {
 	round int
 	file  string
+}
+
+// mockCall is the orchestrator's own write of a mock page not yet ended. added: the write made the page's entry.
+type mockCall struct {
+	mockKey
+	added bool
 }
 
 // cutTitle shortens s to at most n bytes, on a rune boundary.
@@ -156,7 +174,7 @@ func (f *Fold) trackEnded(at time.Time, p *event.ToolFinished) {
 			return // dropped beyond maxUnits
 		}
 		u := &f.fig.units[j]
-		u.Files, u.Added, u.Removed = len(t.files), t.added, t.removed
+		u.Files, u.Added, u.Removed = t.written(), t.added, t.removed
 		u.Ms = int(p.DurationMs)
 		if u.Ms <= 0 {
 			u.Ms = max(int(at.Sub(t.start).Milliseconds()), 0)
@@ -199,29 +217,50 @@ func (f *Fold) addMock(list []event.CourseMockFile, round int, file string, adde
 // mockWrite takes the orchestrator's own write of a mock page: an entry of the round now, its lines with its end.
 func (f *Fold) mockWrite(tool, file string) {
 	round := max(f.steps[event.CourseStepIdMock].rounds, 1)
+	k := mockKey{round, file}
+	added := f.mockAt(k) < 0
 	f.fig.mocks = f.addMock(f.fig.mocks, round, file, 0, 0)
 	if tool == "" || len(f.fig.calls) >= maxMockCall {
 		return
 	}
 	if f.fig.calls == nil {
-		f.fig.calls = map[string]mockKey{}
+		f.fig.calls = map[string]mockCall{}
 	}
-	f.fig.calls[tool] = mockKey{round, file}
+	f.fig.calls[tool] = mockCall{k, added}
 }
 
-// mockWriteEnded adds the lines of the orchestrator's own mock write to its page.
+// mockAt is the index of a page's entry in the mocks, -1: none.
+func (f *Fold) mockAt(k mockKey) int {
+	return slices.IndexFunc(f.fig.mocks, func(m event.CourseMockFile) bool { return m.Round == k.round && m.File == k.file })
+}
+
+// mockWriteEnded adds the lines of the orchestrator's own mock write to its page. A write that failed adds none; the
+// entry it made goes with it, unless another write of the page is still open (that one made it then).
 func (f *Fold) mockWriteEnded(p *event.ToolFinished) {
-	k, ok := f.fig.calls[p.ToolID]
+	c, ok := f.fig.calls[p.ToolID]
 	if !ok {
 		return
 	}
 	delete(f.fig.calls, p.ToolID)
-	if p.Result == nil {
+	i := f.mockAt(c.mockKey)
+	if i < 0 {
 		return
 	}
-	if i := slices.IndexFunc(f.fig.mocks, func(m event.CourseMockFile) bool {
-		return m.Round == k.round && m.File == k.file
-	}); i >= 0 {
+	if p.Status != event.ToolStatusOk {
+		if !c.added {
+			return
+		}
+		for id, o := range f.fig.calls {
+			if o.mockKey == c.mockKey {
+				o.added = true
+				f.fig.calls[id] = o
+				return
+			}
+		}
+		f.fig.mocks = slices.Delete(f.fig.mocks, i, i+1)
+		return
+	}
+	if p.Result != nil {
 		f.fig.mocks[i].Added += p.Result.Added
 		f.fig.mocks[i].Removed += p.Result.Removed
 	}
@@ -257,6 +296,9 @@ func (f *Fold) childFigures(e event.Event) {
 			return
 		}
 		delete(t.pending, p.ToolID)
+		if i >= 0 && p.Status == event.ToolStatusOk {
+			t.files[i].ok = true
+		}
 		if p.Result == nil {
 			return
 		}
@@ -348,12 +390,12 @@ func (f *Fold) Units() []event.CourseUnit {
 }
 
 // Mocks is the pages the cycle's mock rounds wrote (nil: none): those of a run still taken for a mock round too. A
-// page a run or write call still writes has no lines yet: they come with its end.
+// page a run or write call still writes is open and has no lines yet: they come with its end.
 func (f *Fold) Mocks() []event.CourseMockFile {
 	out := slices.Clone(f.fig.mocks)
 	var open []mockKey
-	for _, k := range f.fig.calls {
-		open = append(open, k)
+	for _, c := range f.fig.calls {
+		open = append(open, c.mockKey)
 	}
 	for _, r := range f.runs {
 		if t := f.trackOf(r.tool); r.mock && t != nil && t.round > 0 {
@@ -368,7 +410,7 @@ func (f *Fold) Mocks() []event.CourseMockFile {
 	}
 	for i := range out {
 		if slices.Contains(open, mockKey{out[i].Round, out[i].File}) {
-			out[i].Added, out[i].Removed = 0, 0
+			out[i].Added, out[i].Removed, out[i].Open = 0, 0, true
 		}
 	}
 	return out

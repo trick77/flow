@@ -1389,6 +1389,7 @@ type CourseMockFile struct {
 	To      string `json:"to,omitempty"`
 	Added   int    `json:"added,omitempty"`
 	Removed int    `json:"removed,omitempty"`
+	Open    bool   `json:"open,omitempty"`
 }
 
 // CourseObjection: One objection of a plan check, as course.updated logs it (contract/events.schema.json,

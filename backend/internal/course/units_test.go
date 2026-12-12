@@ -114,12 +114,12 @@ func TestMocks_rounds(t *testing.T) {
 		t.Fatalf("a mock run in units: %+v", u)
 	}
 	// The page is listed while its run writes it; its lines come with the run's end.
-	first := []event.CourseMockFile{{Round: 1, File: mockPage}}
+	first := []event.CourseMockFile{{Round: 1, File: mockPage, Open: true}}
 	if m := l.f.Mocks(); !reflect.DeepEqual(m, first) {
 		t.Fatalf("mocks while it runs %+v", m)
 	}
 	l.edit("m1", "e2", mockPage, 3, 1).done("m1")
-	first[0].Added, first[0].Removed = 43, 1
+	first[0].Added, first[0].Removed, first[0].Open = 43, 1, false
 	if m := l.f.Mocks(); !reflect.DeepEqual(m, first) {
 		t.Fatalf("mocks %+v", m)
 	}
@@ -148,7 +148,7 @@ func TestMocks_byTheOrchestrator(t *testing.T) {
 	}
 	// The page written again in the same round: no lines while that write runs, the sum with its end.
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w2", Name: "Edit", Kind: event.ToolKindEdit, Path: "m.html"})
-	if m := l.f.Mocks(); !reflect.DeepEqual(m, []event.CourseMockFile{{Round: 1, File: "m.html"}}) {
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, []event.CourseMockFile{{Round: 1, File: "m.html", Open: true}}) {
 		t.Fatalf("mocks while the write runs %+v", m)
 	}
 	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "w2", Status: event.ToolStatusOk,
@@ -156,6 +156,59 @@ func TestMocks_byTheOrchestrator(t *testing.T) {
 	want[0].Added, want[0].Removed = 9, 1
 	if m := l.f.Mocks(); !reflect.DeepEqual(m, want) {
 		t.Fatalf("mocks %+v", m)
+	}
+}
+
+func TestMocks_failedOrEmptyWrite(t *testing.T) {
+	write := func(l *log, id, path string, st event.ToolStatus, r *event.ToolResult) {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Write", Kind: event.ToolKindWrite, Path: path})
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: st, Result: r})
+	}
+	// A failed write of a new page leaves no entry.
+	l := newLog(t)
+	write(l, "w1", "m.html", event.ToolStatusError, nil)
+	if m := l.f.Mocks(); m != nil {
+		t.Fatalf("failed new page: %+v", m)
+	}
+	// A page that only lost lines ends closed, with no lines added.
+	write(l, "w2", "m.html", event.ToolStatusOk, &event.ToolResult{Removed: 4})
+	want := []event.CourseMockFile{{Round: 1, File: "m.html", Removed: 4}}
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, want) {
+		t.Fatalf("deleting edit: %+v", m)
+	}
+	// A failed write of a page written before closes it, its lines kept.
+	write(l, "w3", "m.html", event.ToolStatusError, nil)
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, want) {
+		t.Fatalf("failed write of a known page: %+v", m)
+	}
+	// Two writes of a new page at once: the one that failed leaves the entry to the other.
+	l = newLog(t)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "a", Name: "Write", Kind: event.ToolKindWrite, Path: "n.html"})
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "b", Name: "Edit", Kind: event.ToolKindEdit, Path: "n.html"})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "a", Status: event.ToolStatusError})
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, []event.CourseMockFile{{Round: 1, File: "n.html", Open: true}}) {
+		t.Fatalf("one of two failed: %+v", m)
+	}
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "b", Status: event.ToolStatusError})
+	if m := l.f.Mocks(); m != nil {
+		t.Fatalf("both failed: %+v", m)
+	}
+}
+
+func TestUnits_filesCountOnlyWrittenPaths(t *testing.T) {
+	l := newLog(t).proposed().approved().implement("u1", "x").edit("u1", "e1", "a.go", 3, 0)
+	l.parent = "u1"
+	// b.go: its only write failed. c.go: a failed write, then one that ended ok without lines.
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "e2", Name: "Edit", Kind: event.ToolKindEdit, Path: "b.go"})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "e2", Status: event.ToolStatusError})
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "e3", Name: "Edit", Kind: event.ToolKindEdit, Path: "c.go"})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "e3", Status: event.ToolStatusError})
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "e4", Name: "Edit", Kind: event.ToolKindEdit, Path: "c.go"})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "e4", Status: event.ToolStatusOk})
+	l.parent = ""
+	l.ended("u1", event.ToolStatusOk, 0)
+	if u := oneUnit(t, l); u.Files != 2 || u.Added != 3 {
+		t.Fatalf("unit %+v, want 2 files", u)
 	}
 }
 

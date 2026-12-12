@@ -313,7 +313,7 @@ round (mock and mock review shown once a mock round ran). Other roles log none.
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the last plan check's), `passes` (the code review passes and their findings), `gateLine` (the passing push's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `earlier` (the finished cycles before it), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the last plan check's), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `earlier` (the finished cycles before it), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`; a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 
@@ -415,7 +415,7 @@ Agent call's tool id or the session id), `step` (`units` or `fixes`, what it cou
 `description` or `child.started.title`, at most 200 bytes), `state` (running; done or failed by the call's
 `tool.finished` status, or the session's done/failed report or a `wait_for_sessions` answer telling it at rest), `at`
 its start, `ms` once it ended (the call's `durationMs`, else end − start). An Agent call's `files` (distinct paths its
-subagent's Edit/Write calls touched, at most 64 kept) and `added`/`removed` (their `tool.finished.result` sums) are
+subagent's Edit/Write calls wrote with at least one call that ended `ok`, at most 64 kept) and `added`/`removed` (their `tool.finished.result` sums) are
 absent while it runs and come with its end, so its writes do not write a `course.updated` each; a started session (`session`) has none, its writes are in its own log. A unit of step `fixes` carries `after`:
 the `count` of the code review pass that ended before it started (absent when zero, or unknown because that pass's
 output was cut). A message handing a session its next unit adds no entry. At most 64, the oldest dropped; a new cycle
@@ -424,7 +424,9 @@ clears them.
 Mock pages (`mocks`) list the `.html` files the mock rounds wrote: per round (`round`, the mock step's round then) and
 path (`file`, as the tool gave it), `added`/`removed` summed over that round's writes of it (a run's from its
 subagent's calls, the orchestrator's own from its write's `tool.finished`), absent while a run or write call that
-writes the page has not ended. A run still read as a mock round lists its pages; one that turns out a unit takes them
+writes the page has not ended and when zero. `open` is true exactly while such a run or call has not ended. The
+orchestrator's own write of a page with no entry yet that ends in an error drops the entry it made; a failed write of
+a page listed already only closes it. A run still read as a mock round lists its pages; one that turns out a unit takes them
 out. `to` is the path below the session directory (the parent of a worktree, `worktree.added.path`), a relative path
 read against `session.started.cwd`: `/<worktree dir>/<path>`, which the session's files preview serves; absent
 outside it. At most 32, the oldest dropped; a new cycle keeps them exactly when it keeps the mock step.
@@ -444,9 +446,12 @@ most 300 bytes; at most 32, the first ones kept, `count` still the whole). A cut
 before the cut, no `count`. `count` is the array's length when the whole array parsed, else the `"summary":` keys
 counted. A call that failed or was stopped drops its pass. At most 8, the oldest dropped; a new cycle clears them.
 
-The gate's line (`gateLine`) is the last non-empty line the orchestrator's last foreground push printed when it ended
-`ok` (`tool.finished.output`, ANSI escapes stripped, of a line rewritten with carriage returns what stood last, at most
-200 bytes), shown only while the gate step is `done` for the git state written with it. Only a push that is its
+The gate's line (`gateLine`) is the last non-empty line the pre-push hook of the orchestrator's last foreground push
+printed when that push ended `ok` (`tool.finished.output`, ANSI escapes stripped, of a line rewritten with carriage
+returns what stood last, at most 200 bytes). The hook prints before git's own report, so the output is cut at the
+remote's `To <url>` line and git's lines are skipped (`remote: …`, object counting and writing, `Total …`, ref updates
+`a..b  x -> y`, `branch '…' set up to track …`, `Everything up-to-date`); a push whose output holds only git's lines
+has none. Shown only while the gate step is `done` for the git state written with it. Only a push that is its
 command's last part counts (`git push && gh pr create …` prints the create's output last; `2>&1` joins nothing); a
 later push that fails or prints nothing, a push in the background, or a unit's start (it may push itself) clears it.
 

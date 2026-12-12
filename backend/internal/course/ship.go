@@ -40,20 +40,40 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 // runURL is the address of a GitHub Actions run, as gh prints it after a dispatch or a release.
 var runURL = regexp.MustCompile(`https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/actions/runs/[0-9]+`)
 
-// lastLine is the last non-empty line of a command's output, escapes stripped and cut: of a line a progress meter
-// rewrote with carriage returns, what stood last.
-func lastLine(out string) string {
-	lines := strings.Split(ansi.ReplaceAllString(out, ""), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		l := strings.TrimSpace(lines[i])
-		if j := strings.LastIndexByte(l, '\r'); j >= 0 {
-			l = strings.TrimSpace(l[j+1:])
-		}
-		if l != "" {
-			return cutTitle(l, maxGateLine)
+// gitProgress are the starts of the lines git itself prints while it sends the objects.
+var gitProgress = []string{"Enumerating objects", "Counting objects", "Delta compression", "Compressing objects",
+	"Writing objects", "Total ", "remote:", "Everything up-to-date", "branch '"}
+
+// gitOwn: a line of a push's output that git printed itself, not the pre-push hook. raw is the line before trimming:
+// a ref update ("   a..b  x -> y", " * [new branch] …", " + …") stands indented.
+func gitOwn(raw, l string) bool {
+	for _, p := range gitProgress {
+		if strings.HasPrefix(l, p) {
+			return true
 		}
 	}
-	return ""
+	return (strings.HasPrefix(raw, " ") || strings.HasPrefix(raw, "\t")) && strings.Contains(l, " -> ")
+}
+
+// gateLine is the hook's last non-empty line of a push's output, escapes stripped and cut: the pre-push hook prints
+// before git's own report, which begins at the remote's "To <url>" line and is cut off with git's progress lines. Of
+// a line a progress meter rewrote with carriage returns, what stood last. "": the hook printed nothing.
+func gateLine(out string) string {
+	last := ""
+	for _, raw := range strings.Split(ansi.ReplaceAllString(out, ""), "\n") {
+		raw = strings.TrimRight(raw, " \t\r")
+		if j := strings.LastIndexByte(raw, '\r'); j >= 0 {
+			raw = raw[j+1:]
+		}
+		l := strings.TrimSpace(raw)
+		if rest, ok := strings.CutPrefix(l, "To "); ok && rest != "" && !strings.ContainsAny(rest, " \t") {
+			break
+		}
+		if l != "" && !gitOwn(raw, l) {
+			last = l
+		}
+	}
+	return cutTitle(last, maxGateLine)
 }
 
 // pushLast: the command's last part runs the gated push, so its output ends with what the push printed. A redirect
@@ -69,7 +89,7 @@ func pushLast(command string) bool {
 func (f *Fold) pushEnded(cmd string, p *event.ToolFinished) {
 	f.sh.line = ""
 	if p.Status == event.ToolStatusOk && pushLast(cmd) {
-		f.sh.line = lastLine(p.Output)
+		f.sh.line = gateLine(p.Output)
 	}
 }
 

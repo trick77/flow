@@ -1020,7 +1020,7 @@
         "title": { "type": "string", "description": "What the run was briefed as (the Agent call's description, or the started session's title), cut to 200 bytes; absent when empty." },
         "state": { "$ref": "#/$defs/CourseUnitState" },
         "session": { "type": "boolean", "description": "A started session: its files and lines are not seen by this host." },
-        "files": { "type": "integer", "description": "Distinct paths its Edit/Write calls touched; absent while it runs and for a started session." },
+        "files": { "type": "integer", "description": "Distinct paths its Edit/Write calls wrote, each with at least one call that ended ok; absent while it runs and for a started session." },
         "added": { "type": "integer", "description": "Lines its Edit/Write calls added; absent while it runs and for a started session." },
         "removed": { "type": "integer", "description": "Lines its Edit/Write calls removed; absent while it runs and for a started session." },
         "at": { "type": "string", "format": "date-time", "description": "When it started." },
@@ -1036,8 +1036,9 @@
         "round": { "type": "integer", "description": "The mock round it was written in, from 1 (the mock step's round then)." },
         "file": { "type": "string", "description": "The path as the tool gave it." },
         "to": { "type": "string", "description": "The path below the session directory with a leading slash (/<worktree dir>/<path in the worktree>), as the session's files preview serves it; absent when the file lies outside the session directory or the directory is unknown." },
-        "added": { "type": "integer", "description": "Lines added by the writes of this round; absent while a run or write call that writes it has not ended." },
-        "removed": { "type": "integer", "description": "Lines removed by the writes of this round; absent while a run or write call that writes it has not ended." }
+        "added": { "type": "integer", "description": "Lines added by the writes of this round; absent while a run or write call that writes it has not ended, and when they added none." },
+        "removed": { "type": "integer", "description": "Lines removed by the writes of this round; absent while a run or write call that writes it has not ended, and when they removed none." },
+        "open": { "type": "boolean", "description": "True while the run or call writing it has not ended; absent otherwise." }
       }
     },
     "CourseObjection": {
@@ -1128,7 +1129,7 @@
         "mocks": { "type": "array", "items": { "$ref": "#/$defs/CourseMockFile" }, "description": "The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest dropped; absent while there is none." },
         "objections": { "type": "array", "items": { "$ref": "#/$defs/CourseObjection" }, "description": "The last finished plan check's objections, in its order; at most 5; absent when it had none or its answer was not readable." },
         "passes": { "type": "array", "items": { "$ref": "#/$defs/CoursePass" }, "description": "The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is none." },
-        "gateLine": { "type": "string", "description": "The last non-empty line the push that passed the gate printed, ANSI escapes stripped, cut to 200 bytes; absent when that push ran in the background, printed nothing, ran other commands after it, or the gate is not done on the current HEAD." },
+        "gateLine": { "type": "string", "description": "The last non-empty line the pre-push hook of the push that passed the gate printed (the output before git's own report from its To <url> line on, git's progress lines skipped), ANSI escapes stripped, cut to 200 bytes; absent when that push ran in the background, its hook printed nothing, ran other commands after it, or the gate is not done on the current HEAD." },
         "pull": { "$ref": "#/$defs/CoursePull", "description": "The cycle's pull request; absent while there is none." },
         "release": { "$ref": "#/$defs/CourseRelease", "description": "The cycle's release; absent while none ended ok." },
         "earlier": { "type": "array", "items": { "$ref": "#/$defs/CourseEarlier" }, "description": "The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent while there is none." },

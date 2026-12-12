@@ -66,6 +66,13 @@ func TestMergingMethod(t *testing.T) {
 		"gh pr merge 5 --merge":                  "merge",
 		"gh pr merge 5 -m":                       "merge",
 		"gh pr merge 5":                          "",
+		"gh pr merge 12 -rd":                     "rebase",
+		"gh pr merge 12 -sd":                     "squash",
+		"gh pr merge 12 -dm":                     "merge",
+		"gh pr merge 12 -dtsubject":              "",
+		"gh pr merge 12 -bmsg":                   "",
+		"gh pr merge 12 -dRo/r":                  "",
+		"gh pr merge 12 -d":                      "",
 		"git push origin top:master":             "",
 	} {
 		m, _ := Merging(cmd, []string{"master"})

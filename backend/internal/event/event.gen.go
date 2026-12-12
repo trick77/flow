@@ -1387,7 +1387,8 @@ type CourseUnit struct {
 	State CourseUnitState `json:"state"`
 	// A started session: its files and lines are not seen by this host.
 	Session bool `json:"session,omitempty"`
-	// Distinct paths its Edit/Write calls touched; absent while it runs and for a started session.
+	// Distinct paths its Edit/Write calls wrote, each with at least one call that ended ok; absent while it runs and
+	// for a started session.
 	Files int `json:"files,omitempty"`
 	// Lines its Edit/Write calls added; absent while it runs and for a started session.
 	Added int `json:"added,omitempty"`
@@ -1412,10 +1413,14 @@ type CourseMockFile struct {
 	// session's files preview serves it; absent when the file lies outside the session directory or the directory is
 	// unknown.
 	To string `json:"to,omitempty"`
-	// Lines added by the writes of this round; absent while a run or write call that writes it has not ended.
+	// Lines added by the writes of this round; absent while a run or write call that writes it has not ended, and
+	// when they added none.
 	Added int `json:"added,omitempty"`
-	// Lines removed by the writes of this round; absent while a run or write call that writes it has not ended.
+	// Lines removed by the writes of this round; absent while a run or write call that writes it has not ended, and
+	// when they removed none.
 	Removed int `json:"removed,omitempty"`
+	// True while the run or call writing it has not ended; absent otherwise.
+	Open bool `json:"open,omitempty"`
 }
 
 // CourseObjection: One objection of a plan check, read from the reviewer's answer (<claim> → <why> → <what
@@ -1542,9 +1547,10 @@ type CourseUpdated struct {
 	// The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is
 	// none.
 	Passes []CoursePass `json:"passes,omitempty"`
-	// The last non-empty line the push that passed the gate printed, ANSI escapes stripped, cut to 200 bytes; absent
-	// when that push ran in the background, printed nothing, ran other commands after it, or the gate is not done on
-	// the current HEAD.
+	// The last non-empty line the pre-push hook of the push that passed the gate printed (the output before git's
+	// own report from its To <url> line on, git's progress lines skipped), ANSI escapes stripped, cut to 200 bytes;
+	// absent when that push ran in the background, its hook printed nothing, ran other commands after it, or the
+	// gate is not done on the current HEAD.
 	GateLine string `json:"gateLine,omitempty"`
 	// The cycle's pull request; absent while there is none.
 	Pull *CoursePull `json:"pull,omitempty"`
