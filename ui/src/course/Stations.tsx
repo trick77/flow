@@ -1,19 +1,11 @@
-import {
-  cloneElement,
-  isValidElement,
-  useId,
-  useMemo,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Course, CourseStepId } from "../api/types.gen";
 import type { TimelineItem } from "../timeline/fold";
 import { useFormatDuration } from "../timeline/time";
 import { waits } from "../timeline/Timeline";
-import { assign, splitFrom, type Pieces, type Station } from "./assign";
+import { assign, type Pieces, type Station } from "./assign";
 import { Dot } from "./Dot";
 import { current, PHASES, phaseOf, summary, timeOf, type Now } from "./model";
 import "./course.css";
@@ -32,9 +24,10 @@ function took(st: Station): number | undefined {
 
 // Stations is an orchestrator session's content: the course's stations as an
 // accordion in its three parts, each holding the timeline items that belong
-// to it (assign). Open: the station the course stands at, every station with
-// a card that waits on the owner, and, with none current, the last with
-// items. The owner's toggles hold until the course moves on.
+// to it (assign), a divider before every pass after the first. Open: the
+// last station with items at or before the one the course stands at (any,
+// with none current), and every station with a card that waits on the owner.
+// The owner's toggles hold until the course moves on.
 export function Stations({
   course,
   items,
@@ -65,34 +58,43 @@ export function Stations({
   const chosen = choice.at === here ? choice.open : {};
   const [earlierOpen, setEarlierOpen] = useState(false);
 
-  const lastWithItems = [...stations].reverse().find((s) => s.items.length > 0)
-    ?.step.id;
-  // The station following keeps in view.
-  const followed = here ?? lastWithItems;
+  // Open by default: the last station with items up to the current one (the
+  // current one itself when it has items), and those holding a waiting card.
+  const upTo = stations.findIndex((s) => s.step.id === here);
+  const anchor = stations
+    .slice(0, upTo < 0 ? stations.length : upTo + 1)
+    .reverse()
+    .find((s) => s.items.length > 0)?.step.id;
+  const byDefault = (st: Station) =>
+    st.step.id === anchor || st.items.some(waits);
+  // The station following keeps in view: the last open by default, else the
+  // current one's header.
+  const followed = [...stations].reverse().find(byDefault)?.step.id ?? here;
 
-  // A last piece of a split group renders as its group would: the timeline
-  // knows the running group's live line by that object.
-  const show = (item: TimelineItem) => {
-    const from = splitFrom(item);
-    const el = from && renderItem(from);
-    return isValidElement(el)
-      ? cloneElement(el as ReactElement<{ item: TimelineItem }>, {
-          key: item.key,
-          item,
-        })
-      : renderItem(item);
-  };
+  // A station's items by pass, a divider before every later one with items.
+  const thread = (st: Station) =>
+    st.passes.map((p, n) => (
+      <Fragment key={`${p.span.seq}`}>
+        {n > 0 && p.items.length > 0 && (
+          <p className="st-div">
+            <span>
+              {st.step.id === "mock" || st.step.id === "mock_review"
+                ? t("st.roundN", { n: n + 1 })
+                : t("st.passN", { n: n + 1 })}
+            </span>
+            <span className="st-div-tm">{timeOf(p.span.at)}</span>
+          </p>
+        )}
+        {p.items.map(renderItem)}
+      </Fragment>
+    ));
 
   const row = (st: Station) => {
     const step = st.step;
     const sid = step.id;
     const has = st.items.length > 0;
     const held = st.items.some(waits);
-    const open =
-      has &&
-      (held ||
-        (chosen[sid] ??
-          (sid === here || (here === undefined && sid === lastWithItems))));
+    const open = has && (held || (chosen[sid] ?? byDefault(st)));
     const name = t(`step.${sid}`);
     const fact = summary(t, step);
     const n = st.spans.length;
@@ -150,7 +152,7 @@ export function Stations({
         {!open && mark}
         {open && (
           <div className="st-b" id={body}>
-            <div className="st-thr">{st.items.map(show)}</div>
+            <div className="st-thr">{thread(st)}</div>
             {mark}
           </div>
         )}
@@ -193,7 +195,7 @@ export function Stations({
             </button>
             {earlierOpen && (
               <div className="st-b" id={earlierBody}>
-                <div className="st-thr">{earlier.map(show)}</div>
+                <div className="st-thr">{earlier.map(renderItem)}</div>
               </div>
             )}
           </li>

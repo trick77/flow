@@ -315,6 +315,27 @@
 .st-end {
   display: block;
 }
+/* A later pass of the station: a quiet rule with its number and time. */
+.st-div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.st-div::after {
+  content: "";
+  flex: 1 1 auto;
+  order: 1;
+  height: 1px;
+  background: var(--color-border-faint);
+}
+.st-div-tm {
+  order: 2;
+  font-variant-numeric: tabular-nums;
+}
 /* Narrow: no duration, the fact under the name. */
 @media (max-width: 900px) {
   .st-h {

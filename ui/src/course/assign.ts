@@ -1,12 +1,19 @@
 import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
 import type { ActivityRow, FoldItem, TimelineItem } from "../timeline/fold";
 
+// One pass of a station: its span and the items that belong to it.
+export interface Pass {
+  span: CourseSpan;
+  items: TimelineItem[];
+}
+
 // A station of the course with the spans it began and the timeline items that
-// belong to it, in timeline order.
+// belong to it, in timeline order, and the same items by pass (one per span).
 export interface Station {
   step: CourseStep;
   spans: CourseSpan[];
   items: TimelineItem[];
+  passes: Pass[];
 }
 
 export interface Assigned {
@@ -20,16 +27,6 @@ export interface Assigned {
 // next, so an unchanged piece stays the same object (the timeline's Item is
 // memoized). One map per view; each call keeps only the pieces it handed out.
 export type Pieces = Map<string, FoldItem>;
-
-// The last piece of a split group and the group it came from: the timeline
-// knows its running group by that object (its live line).
-const SOURCE = new WeakMap<FoldItem, FoldItem>();
-
-// splitFrom is the group a last piece was split from; undefined for any
-// other item.
-export function splitFrom(item: TimelineItem): FoldItem | undefined {
-  return item.type === "fold" ? SOURCE.get(item) : undefined;
-}
 
 // same: two pieces show the same, row by row.
 function same(a: FoldItem, b: FoldItem): boolean {
@@ -61,10 +58,14 @@ function defined(f: FoldItem): FoldItem {
 //    one without a seq goes where the item before it went.
 // 2. A work group whose rows cross a span's beginning is split there; its
 //    clock and outcome stay on the last piece.
-// 3. An owner message leads: it belongs to the next span when that begins
-//    before the next owner message.
+// 3. An owner message sent once the span it falls into had ended (the
+//    session stood between stations) leads: it and what follows it up to the
+//    next span's beginning belong to that next span. One sent while its span
+//    was open stays there with what follows (rule 1).
 // 4. The first span claims everything from the last owner message before it;
 //    what came before that is earlier.
+// Each station's items are grouped by pass: the span of that station their
+// slot falls to.
 export function assign(
   items: readonly TimelineItem[],
   course: Course,
@@ -72,23 +73,45 @@ export function assign(
 ): Assigned {
   const spans = course.spans ?? [];
   const index = new Map(course.steps.map((s, i) => [s.id, i]));
-  const stations: Station[] = course.steps.map((step) => ({
-    step,
-    spans: spans.filter((sp) => sp.step === step.id),
-    items: [],
-  }));
+  const stations: Station[] = course.steps.map((step) => {
+    const own = spans.filter((sp) => sp.step === step.id);
+    return {
+      step,
+      spans: own,
+      items: [],
+      passes: own.map((span) => ({ span, items: [] })),
+    };
+  });
   const earlier: TimelineItem[] = [];
   if (spans.length === 0) {
     pieces.clear();
     return { earlier: [...items], stations };
   }
-  // The station of each span; a step the course no longer lists keeps the
-  // span's items with the span before it.
+  // The station of each span and its pass there; a step the course no longer
+  // lists keeps the span's items with the span before it.
   const home: number[] = [];
-  spans.forEach((sp, k) => home.push(index.get(sp.step) ?? home[k - 1] ?? -1));
+  const pass: number[] = [];
+  const count = new Map<number, number>();
+  spans.forEach((sp, k) => {
+    const st = index.get(sp.step);
+    if (st === undefined) {
+      home.push(home[k - 1] ?? -1);
+      pass.push(pass[k - 1] ?? -1);
+      return;
+    }
+    const n = count.get(st) ?? 0;
+    count.set(st, n + 1);
+    home.push(st);
+    pass.push(n);
+  });
   const put = (slot: number, item: TimelineItem) => {
     const at = slot < 0 ? -1 : home[slot];
-    (at < 0 ? earlier : stations[at].items).push(item);
+    if (at < 0) {
+      earlier.push(item);
+      return;
+    }
+    stations[at].items.push(item);
+    stations[at].passes[pass[slot]].items.push(item);
   };
   const spanAt = (s: number) => {
     let k = -1;
@@ -106,9 +129,12 @@ export function assign(
   items.forEach((it, i) => {
     if (it.type === "user" && (pos[i] ?? -Infinity) < spans[0].seq) from = i;
   });
+  // Rule 3: an owner message between stations moves what follows it up to
+  // this slot's beginning there.
+  let lead = -1;
   const slotOf = (i: number, s: number) => {
     const k = spanAt(s);
-    return k >= 0 ? k : i >= from ? 0 : -1;
+    return Math.max(k >= 0 ? k : i >= from ? 0 : -1, lead);
   };
 
   const next: Pieces = new Map();
@@ -127,11 +153,16 @@ export function assign(
       if (s === undefined) {
         last = prev;
       } else {
-        let j = i + 1;
-        while (j < items.length && items[j].type !== "user") j++;
-        const until = j < items.length ? (pos[j] ?? Infinity) : Infinity;
-        const k = spans.findIndex((sp) => sp.seq > s);
-        last = k >= 0 && spans[k].seq < until ? k : slotOf(i, s);
+        const k = spanAt(s);
+        const end = k >= 0 ? spans[k].end : undefined;
+        const after = spans.findIndex((sp) => sp.seq > s);
+        if (
+          end !== undefined &&
+          after >= 0 &&
+          Date.parse(item.ts) >= Date.parse(end)
+        )
+          lead = after;
+        last = slotOf(i, s);
       }
       put(last, item);
       return;
@@ -168,6 +199,8 @@ export function assign(
       ...tail
     } = item;
     runs.forEach((run, n) => {
+      // A later piece's key is its group's and the slot's span: the timeline
+      // knows the running group's last piece by that prefix.
       const key = n === 0 ? item.key : `${item.key}@${spans[run.slot].seq}`;
       const seq = n === 0 ? item.seq : run.rows[0].seq;
       // The turn's start stays on the first piece, its clock on the last.
@@ -187,7 +220,6 @@ export function assign(
               },
         ),
       );
-      if (n === runs.length - 1) SOURCE.set(piece, item);
       put(run.slot, piece);
     });
     last = runs[runs.length - 1].slot;

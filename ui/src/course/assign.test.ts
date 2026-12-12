@@ -6,18 +6,19 @@ import type {
   TimelineItem,
   UserItem,
 } from "../timeline/fold";
-import { assign, splitFrom, type Pieces } from "./assign";
+import { assign, type Pieces } from "./assign";
 
 const step = (
   id: CourseStep["id"],
   state: CourseStep["state"] = "done",
 ): CourseStep => ({ id, state, round: 1 });
 
-const span = (s: CourseStep["id"], seq: number): CourseSpan => ({
-  step: s,
-  seq,
-  at: "2026-12-12T08:00:00Z",
-});
+const span = (
+  s: CourseStep["id"],
+  seq: number,
+  at = "2026-12-12T08:00:00Z",
+  end?: string,
+): CourseSpan => ({ step: s, seq, at, ...(end && { end }) });
 
 const course = (steps: CourseStep[], spans: CourseSpan[]): Course => ({
   guard: true,
@@ -25,11 +26,15 @@ const course = (steps: CourseStep[], spans: CourseSpan[]): Course => ({
   spans,
 });
 
-const user = (key: string, seq?: number): UserItem => ({
+const user = (
+  key: string,
+  seq?: number,
+  ts = "2026-12-12T08:00:00Z",
+): UserItem => ({
   type: "user",
   key,
   text: key,
-  ts: "2026-12-12T08:00:00Z",
+  ts,
   origin: "user",
   ...(seq !== undefined && { seq }),
 });
@@ -104,17 +109,86 @@ describe("assign", () => {
     ).toMatchObject({ plan: ["a", "b"], units: ["c", "d"] });
   });
 
-  it("lets an owner message lead into the span that begins after it", () => {
-    const c = course(build, [span("plan", 10), span("units", 20)]);
-    // The message comes before the units span, which begins before the
-    // next message: it belongs to the units.
+  it("lets an owner message sent between stations lead into the next, with what follows it", () => {
+    // Gate ended at 08:10; the owner's message after it leads into Merge
+    // with the rows before the merge command.
+    const c = course(
+      [step("gate"), step("merge"), step("release")],
+      [
+        span("gate", 10, "2026-12-12T08:00:00Z", "2026-12-12T08:10:00Z"),
+        span("merge", 20, "2026-12-12T08:20:00Z", "2026-12-12T08:20:04Z"),
+        span("release", 30, "2026-12-12T08:21:00Z", "2026-12-12T08:21:02Z"),
+      ],
+    );
+    const go = user("go", 15, "2026-12-12T08:15:00Z");
     expect(
-      by([text("a", 12), user("u1", 15), text("b", 17), text("c", 22)], c),
-    ).toMatchObject({ plan: ["a", "b"], units: ["u1", "c"] });
-    // Another message comes first: the first one stays where it is.
+      by(
+        [
+          user("push", 5, "2026-12-12T07:59:00Z"),
+          text("g", 11),
+          go,
+          fold("turn", [row("look", 16), row("merge", 20), row("rel", 30)]),
+          text("done", 33),
+        ],
+        c,
+      ),
+    ).toMatchObject({
+      gate: ["push", "g"],
+      merge: ["go", "turn"],
+      release: ["turn@30", "done"],
+    });
+    // Without a next span the message stays where rule 1 puts it.
     expect(
-      by([user("u1", 15), user("u2", 18), text("c", 22)], c),
-    ).toMatchObject({ plan: ["u1"], units: ["u2", "c"] });
+      by(
+        [user("push", 5), text("g", 11), go],
+        course(
+          [step("gate")],
+          [span("gate", 10, "2026-12-12T08:00:00Z", "2026-12-12T08:10:00Z")],
+        ),
+      ),
+    ).toMatchObject({ gate: ["push", "g", "go"] });
+  });
+
+  it("keeps an owner message in a station still open at its time, the reply with it", () => {
+    // Mock review waits for the owner; it ends only with the plan proposed
+    // later. The answer and the agent's reply stay in Mock review.
+    const c = course(
+      [step("mock_review"), step("plan_check"), step("plan")],
+      [
+        span("mock_review", 10, "2026-12-12T08:00:00Z", "2026-12-12T08:30:00Z"),
+        span("plan_check", 20, "2026-12-12T08:20:00Z", "2026-12-12T08:25:00Z"),
+        span("plan", 30, "2026-12-12T08:29:00Z"),
+      ],
+    );
+    expect(
+      by(
+        [
+          user("go", 5),
+          text("look", 11),
+          user("right", 15, "2026-12-12T08:10:00Z"),
+          text("writing", 16),
+          text("check", 21),
+          text("plan", 31),
+        ],
+        c,
+      ),
+    ).toMatchObject({
+      mock_review: ["go", "look", "right", "writing"],
+      plan_check: ["check"],
+      plan: ["plan"],
+    });
+    // An interjection while units run stays in the units; so does one into
+    // a span with no end at all.
+    const units = course(build, [
+      span("units", 10, "2026-12-12T08:00:00Z"),
+      span("code_review", 20),
+    ]);
+    expect(
+      by(
+        [user("go", 5), text("a", 11), user("also", 12), text("b", 13)],
+        units,
+      ),
+    ).toMatchObject({ units: ["go", "a", "also", "b"], code_review: [] });
   });
 
   it("gives the first span what came from the last owner message before it", () => {
@@ -176,8 +250,6 @@ describe("assign", () => {
       startedAt: "2026-12-12T08:00:00Z",
     });
     expect(pieces[3].selfStarted).toBeUndefined();
-    expect(splitFrom(pieces[3])).toBe(group);
-    expect(splitFrom(pieces[0])).toBeUndefined();
   });
 
   it("splits one turn's group over units, review and gate", () => {
@@ -239,6 +311,41 @@ describe("assign", () => {
     ).toMatchObject({ units: ["go", "u1", "u2"], code_review: ["r1", "r2"] });
   });
 
+  it("groups a station's items by pass, a split piece and a led message with the pass they went to", () => {
+    const c = course(build, [
+      span("units", 10),
+      span("code_review", 20, "2026-12-12T08:00:00Z", "2026-12-12T08:05:00Z"),
+      span("units", 30),
+      span("code_review", 40),
+    ]);
+    const out = assign(
+      [
+        user("go", 5),
+        text("u1", 11),
+        fold("g", [row("a", 12), row("b", 21)]),
+        // After the review's end: leads into the second units pass.
+        user("more", 25, "2026-12-12T08:06:00Z"),
+        text("x", 26),
+        text("u2", 31),
+        text("r2", 41),
+      ],
+      c,
+    );
+    const passes = (id: string) =>
+      out.stations
+        .find((s) => s.step.id === id)
+        ?.passes.map((p) => [p.span.seq, keys(p.items)]);
+    expect(passes("units")).toEqual([
+      [10, ["go", "u1", "g"]],
+      [30, ["more", "x", "u2"]],
+    ]);
+    expect(passes("code_review")).toEqual([
+      [20, ["g@20"]],
+      [40, ["r2"]],
+    ]);
+    expect(passes("gate")).toEqual([]);
+  });
+
   it("hands out the same pieces and items for an unchanged timeline", () => {
     const c = course(build, [span("units", 10), span("code_review", 20)]);
     const pieces: Pieces = new Map();
@@ -256,7 +363,6 @@ describe("assign", () => {
     // Unchanged again: the same last piece too.
     const third = assign([t, grown], c, pieces);
     expect(third.stations[2].items[0]).toBe(second.stations[2].items[0]);
-    expect(splitFrom(third.stations[2].items[0])).toBe(grown);
   });
 
   it("leaves everything earlier without spans", () => {
