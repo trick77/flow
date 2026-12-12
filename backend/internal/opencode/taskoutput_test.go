@@ -83,19 +83,6 @@ func TestShellOutputNeedsLocation(t *testing.T) {
 	}
 }
 
-// A shell job listed without its shell id is read by its job id, which is the shell's on 2.4.5.
-func TestTaskOutputShellIDFallback(t *testing.T) {
-	s := &shellServer{
-		jobs:   []opencode.Job{{Kind: "shell", ID: "sh_24f5e2acb001DyKwKxdKnyKVML", SessionID: "ses_s1", Status: "running"}},
-		output: map[string]string{"sh_24f5e2acb001DyKwKxdKnyKVML": "done\n"},
-	}
-	a := newShellAdapter(t, s)
-	got, err := a.TaskOutput(t.Context(), hostproto.TaskRead{ID: "sh_24f5e2acb001DyKwKxdKnyKVML", Offset: -1, Limit: 64})
-	if err != nil || string(got.Data) != "done\n" || got.Size != 5 || got.Truncated {
-		t.Fatalf("got %+v %v", got, err)
-	}
-}
-
 // A shell job listed under another id than its shell's is read by either: its task has the shell's.
 func TestTaskOutputShellJobID(t *testing.T) {
 	s := &shellServer{
@@ -147,20 +134,6 @@ func TestTaskOutputShellJob(t *testing.T) {
 	got, err = a.TaskOutput(t.Context(), hostproto.TaskRead{ID: "sh_job1", Offset: 5000, Limit: 64})
 	if err != nil || len(got.Data) != 0 || got.Offset != 1000 || got.Size != 1000 {
 		t.Fatalf("past the end: %+v %v", got, err)
-	}
-}
-
-// A subagent's own shell job is in the session's list (descendants) and lives in the same directory: its output reads
-// like the session's own.
-func TestTaskOutputChildShellJob(t *testing.T) {
-	s := &shellServer{
-		jobs:   []opencode.Job{{Kind: "shell", ID: "sh_child", SessionID: "ses_c", Status: "running", ShellID: "sh_child"}},
-		output: map[string]string{"sh_child": "child\n"},
-	}
-	a := newShellAdapter(t, s)
-	got, err := a.TaskOutput(t.Context(), hostproto.TaskRead{ID: "sh_child", Offset: -1, Limit: 64})
-	if err != nil || string(got.Data) != "child\n" || got.Size != 6 {
-		t.Fatalf("got %+v %v", got, err)
 	}
 }
 

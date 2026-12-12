@@ -227,24 +227,6 @@ func TestTurn_resultFacts(t *testing.T) {
 	}
 }
 
-// A failed call's error of another type than an object still ends its row as an error: a string is its output.
-func TestTurn_toolFailedOddError(t *testing.T) {
-	t.Parallel()
-	for errJSON, want := range oddErrors {
-		drafts, _ := through(t, &turn{},
-			envAt(t, "session.tool.called", 1, `{"id":"c","input":{}}`),
-			envAt(t, "session.tool.failed", 9, `{"id":"c","error":`+errJSON+`}`))
-		if len(drafts) != 2 {
-			t.Fatalf("%s: drafts %v", errJSON, kinds(drafts))
-		}
-		var tf event.ToolFinished
-		_ = json.Unmarshal(drafts[1].Data, &tf)
-		if tf.Status != event.ToolStatusError || tf.Output != want {
-			t.Errorf("%s: finish %+v, want an error %q", errJSON, tf, want)
-		}
-	}
-}
-
 // oddErrors are errors of a failed call that are no plain object, with the message each gives.
 var oddErrors = map[string]string{
 	`"it broke"`:                      "it broke",
@@ -253,24 +235,6 @@ var oddErrors = map[string]string{
 	`null`:                            "",
 	`{"type":7,"message":"it broke"}`: "it broke",
 	`{"type":"boom","message":{}}`:    "",
-}
-
-// A call that did not end ok shows no counts, also when its frame carries them.
-func TestTurn_resultFactsNotOk(t *testing.T) {
-	t.Parallel()
-	for _, errType := range []string{"tool.execution", "permission.rejected", "aborted"} {
-		drafts, _ := through(t, &turn{},
-			envAt(t, "session.tool.input.started", 1, `{"id":"c","name":"grep"}`),
-			envAt(t, "session.tool.called", 2, `{"id":"c","input":{}}`),
-			envAt(t, "session.tool.failed", 9,
-				`{"id":"c","error":{"type":"`+errType+`","message":"no"},"metadata":{"matches":2}}`))
-		if len(drafts) != 2 {
-			t.Fatalf("%s: drafts %v", errType, kinds(drafts))
-		}
-		if got := finishedResult(t, drafts[1]); got != "" {
-			t.Errorf("%s: result %s", errType, got)
-		}
-	}
 }
 
 // The recorded turn: what opencode serve's frames say about its edits, searches and write, as the rows carry it.

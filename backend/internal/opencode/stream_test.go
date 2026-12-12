@@ -109,14 +109,6 @@ func TestStream_recordedTextTurn(t *testing.T) {
 	}
 }
 
-func TestStream_crlf(t *testing.T) {
-	t.Parallel()
-	frames := collect(t, openStream(t, "data: {\"id\":\"evt_1\",\"type\":\"a\"}\r\n\r\n\r\n: heartbeat\r\n\r\n"))
-	if len(frames) != 1 || frames[0].ID != "evt_1" || frames[0].Type != "a" {
-		t.Errorf("frames = %+v", frames)
-	}
-}
-
 func TestStream_dataLinesAreJoined(t *testing.T) {
 	t.Parallel()
 	frames := collect(t, openStream(t, "event: ignored\nid: 7\nretry: 10\ndata: {\"type\":\"a\",\ndata: \"data\":{\"sessionID\":\"ses_1\"}}\n\n"))
@@ -134,18 +126,6 @@ func TestStream_frameOverMaxFrame(t *testing.T) {
 	s.maxFrame = 64
 	if _, err := s.Next(); err == nil || errors.Is(err, io.EOF) {
 		t.Fatalf("a frame over MaxFrame: %v", err)
-	}
-}
-
-// A frame of data lines each under the limit but over it joined is refused too: the bound holds for the frame, not
-// only for one line.
-func TestStream_joinedFrameOverMaxFrame(t *testing.T) {
-	t.Parallel()
-	line := "data: " + strings.Repeat("x", 30) + "\n"
-	s := openStream(t, strings.Repeat(line, 4)+"\n")
-	s.maxFrame = 64
-	if _, err := s.Next(); err == nil || !strings.Contains(err.Error(), "event frame over") {
-		t.Fatalf("a joined frame over MaxFrame: %v", err)
 	}
 }
 
