@@ -2391,6 +2391,7 @@ describe("lead calls", () => {
   const WAIT = "mcp__flow__wait_for_sessions";
   const STATUS = "mcp__flow__get_status";
   const END = "mcp__flow__end_session";
+  const DEPLOY = "mcp__flow__deploy";
 
   // call plays one tool call through to its end. The owner denies a request;
   // asked tells whether there was one.
@@ -2492,6 +2493,22 @@ describe("lead calls", () => {
     expect(c.finished?.data).toMatchObject({ status: "denied" });
   });
 
+  it("a subagent deploys nothing", async () => {
+    const c = await call(
+      { ...ROLE, mode: "auto" },
+      DEPLOY,
+      { server: "prod", project: "app", service: "web" },
+      "agent_1",
+    );
+    expect(c.asked).toBe(false);
+    expect(c.answer).toEqual({
+      behavior: "deny",
+      message: "Only the lead deploys.",
+    });
+    expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
+    expect(c.finished?.data).toMatchObject({ status: "denied" });
+  });
+
   it.each<
     [string, Record<string, unknown>, string, Record<string, unknown>, string?]
   >([
@@ -2515,6 +2532,12 @@ describe("lead calls", () => {
       {},
       CREATE,
       { prompt: "p", role: "plan-reviewer" },
+    ],
+    [
+      "the lead's deploy",
+      ROLE,
+      DEPLOY,
+      { server: "prod", project: "app", service: "web" },
     ],
   ])("ask the owner: %s", async (_, over, name, input, agentID) => {
     const c = await call({ ...over, mode: "plan" }, name, input, agentID);
