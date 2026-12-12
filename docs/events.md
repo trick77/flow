@@ -313,9 +313,12 @@ round (mock and mock review shown once a mock round ran). Other roles log none.
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the last plan check's), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `earlier` (the finished cycles before it), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
-| `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`; a recap item |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the last plan check's), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `earlier` (the finished cycles before it), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`, `repo` (the repository it merges in, when known); a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
+| `course.repo` | by the host when a shell command names a directory below the session directory whose git toplevel no worktree holds | `path` (the toplevel), `repo` (owner/name from origin's URL), `default` (origin/HEAD, else master, else main); from here on commands there count for it, a push to its default merges |
+| `course.pinned` | by the host right after a merge ended ok in a repository whose own CI releases it | `repo`, `commit` (origin's default branch then); a restart keeps it, never a fresh tip |
+| `course.tagged` | by the host when a version tag on origin holds that pinned commit | `repo`, `tag`; the repository's release is done |
 
 Facts, never claims: mock = a mock round being built: an implementer Agent run of a cycle with no unit yet whose
 subagent writes (Edit/Write) only `*.html` paths, from its start to its end, or the orchestrator's own `*.html` write
@@ -379,6 +382,28 @@ shows that cycle's stations and files its part of the log under them; a newer en
 stay summaries. Git reads are not in the log: a replay closes the cycle without them, so the replayed entry's gate is
 what the log alone says (`pending` when no read came) and a review or merge stamp holds no commit it only got from a
 read. The live entry is written to `course.updated`, so a restart's first update can show the less complete one.
+
+Repositories: gate, merge and release are kept per repository, every other step once for the session. A command
+counts for the repository it runs in: the directory of its segment that merges, pushes or releases, from the call's
+`tool.finished.cwd` (else the last one seen, else `session.started.cwd`) through the `cd <dir>` segments before it
+(absolute or relative; a target with `$`, a backtick, `~`, `*` or `?` makes it unknown), `git -C <dir>` for its own
+segment; `gh … -R/--repo owner/name` names the repository outright. A directory is a worktree's
+(`worktree.added.path`), or a clone below the session directory the host found (`git rev-parse --show-toplevel`,
+`remote.origin.url` as owner/name, default branch from `refs/remotes/origin/HEAD`, else master, else main; logged
+as `course.repo`, so a restart reads the same); any other counts for the session's first repository (worktree
+order). A push merges when it lands on the default branch of the repository it runs in; one in no known repository
+against any default the session knows. A `gh pr merge <n>` that names no repository in no known directory is the cycle's pull
+request `n`'s repository, else the first. A repository joins the cycle when a command pushes, merges or releases in
+it; the first one is always in it. With more than one in the cycle, `steps` lists gate, merge, release per
+repository (`repo`; worktree repositories in worktree order, then the others by first touch), `spans` of those
+steps carry `repo` too, and `pulls`/`releases` hold each repository's; `pull`/`release` stay the first one's. With
+one, no `repo` anywhere. A merge resets only its repository's release; the round is over once a repository merged,
+none of the cycle has commits of its own still to merge and no unit runs; deploy waits while a release a merge put back to pending in any repository is not done again. The
+guard checks the code review for the session and the gate only for the repository the command merges in (`repo` in
+`course.refused`); a repository whose HEAD is still the one the guard let through for its merge counts for no later
+merge of another; a command whose repository is unknown (an unread `cd`, `-R` or pull request URL, two
+repositories in one line) is checked against every repository with unmerged work, and refused on the first that
+lacks a stamp: `repo` and `head` that repository's, its merge `refused`, the owner's override of that head passes it.
 
 Ways back (`backs`), each counted where the fold already sees the case, never from a declared reason: plan check →
 plan = a further check before the approval, after a reviewer call that ended ok or a review session of an earlier
@@ -470,6 +495,15 @@ first `https://github.com/<owner>/<repo>/actions/runs/<id>` in its output, `vers
 (`gh release create <tag>`'s first argument that is no flag or a flag's value; a pushed `refs/tags/<tag>` or version
 tag), each absent when not there, never guessed. A merge that puts the release step back to pending clears it, so does
 a new cycle.
+
+A repository whose CI releases itself (on `origin/<default>` some `.github/workflows/*.yaml|yml` runs on a push to the
+default branch: `on: push`/`[push]`, or `on.push` whose `branches` globs take it, whose `branches-ignore` do not,
+or with neither and no tag filter; and has a job named `release` or one whose `uses:` names a release) shows its
+release step `ci` once merged, until a version tag (`v?1.2.3[-x]`, peeled) on origin holds the default branch's tip
+as the host read it right after the merge (`git ls-remote`, logged as `course.pinned`; the tag's commit fetched
+without touching any ref, `git merge-base --is-ancestor`): then `course.tagged`, the step `done` at its time,
+`version` that tag. Read right after the pin, at turn end and every 60 s while such a repository waits, at most 30
+min per merge; errors are read again on the next tick. A merge with no pin logged (the host went first) stays `ci`.
 
 ## Mock elements
 
@@ -591,7 +625,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `assistant` content `text` | `assistant.text` |
 | `assistant` content `thinking` | `assistant.thinking` |
 | `assistant` content `tool_use` | `tool.started` (`kind` from the tool name: Read→read, Edit/MultiEdit→edit, Write→write, Grep/Glob→search, Bash→bash, WebFetch/WebSearch→web, TodoWrite/Task*→todo, Agent/Task→subagent, AskUserQuestion→question, ExitPlanMode→plan, `mcp__*`→mcp) |
-| `user` content `tool_result` (`is_error`) | `tool.finished` (`ok`/`error`; `result` from the tool's structured output where present; a Bash error whose text starts with `Exit code N` gets `result.exitCode` N (Claude Code reports a non-zero exit only that way); any other Bash error carries none) |
+| `user` content `tool_result` (`is_error`) | `tool.finished` (`ok`/`error`; `result` from the tool's structured output where present; a Bash error whose text starts with `Exit code N` gets `result.exitCode` N (Claude Code reports a non-zero exit only that way); any other Bash error carries none; a Bash call's `cwd` is its PreToolUse hook input's `cwd`, kept per tool use id until its `tool.finished`, at most 256 at once; absent when no hook saw the call) |
 | any message with `parent_tool_use_id` | same mapping, `parentTool` set; its `thinking` blocks are not logged |
 | `tool_progress` | `tool.progress` |
 | `TodoWrite` input `todos[{content,status,activeForm}]`; `TaskCreate`/`TaskUpdate` | `todo.updated` (the sidecar keeps the list) |

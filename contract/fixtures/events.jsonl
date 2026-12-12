@@ -67,3 +67,6 @@
 {"v":1,"seq":57,"ts":"2026-11-26T14:40:30Z","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"course.refused","data":{"command":"gh pr merge 212 --rebase","missing":["gate"],"head":"5c1e0b2"}}
 {"v":1,"seq":58,"ts":"2026-11-26T14:41:00Z","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"course.overridden","cmd":"ovr-0193a8f2-1","data":{"head":"5c1e0b2"}}
 {"v":1,"seq":59,"ts":"2026-11-26T14:45:00Z","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"check.ran","turn":"t-0007","data":{"repo":"dev/riptide","head":"5c1e0b2","started":"2026-11-26T14:41:10Z","ended":"2026-11-26T14:44:50Z","result":"fail","steps":[{"name":"go build","status":"pass"},{"name":"go test","status":"fail"}],"failed":[{"step":"go test","scope":"github.com/dev/riptide/internal/store","name":"TestMigrate/concurrent"}]}}
+{"v":1,"seq":60,"ts":"2026-11-26T14:45:30Z","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"course.repo","data":{"path":"/home/flow/work/.sessions/demo/ship","repo":"dev/ship","default":"main"}}
+{"v":1,"seq":61,"ts":"2026-11-26T14:46:00Z","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"course.pinned","data":{"repo":"dev/riptide","commit":"5c1e0b2"}}
+{"v":1,"seq":62,"ts":"2026-11-26T14:52:00Z","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"course.tagged","data":{"repo":"dev/riptide","tag":"v0.4.2"}}

@@ -666,6 +666,9 @@ type ToolFinished struct {
 	// tail kept); OpenCode's repeats the first row's (Flow sees no later output there). When the host stops, a
 	// detached row gets no final tool.finished.
 	Detached bool `json:"detached,omitempty"`
+	// Shell calls only: the absolute directory the command started in, as the provider's hook saw it; absent when
+	// the adapter does not know it.
+	Cwd string `json:"cwd,omitempty"`
 }
 
 // PermissionKind is part of the contract.
@@ -1296,7 +1299,9 @@ var CourseStepIdValues = []CourseStepId{CourseStepIdMock, CourseStepIdMockReview
 // CourseState: A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs
 // it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through
 // without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in
-// this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing.
+// this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a
+// repository whose own CI releases on every push to its default branch, merged and no version tag on origin
+// holds the merge yet.
 type CourseState string
 
 // CourseState values.
@@ -1310,10 +1315,11 @@ const (
 	CourseStateOverridden CourseState = "overridden"
 	CourseStateOff        CourseState = "off"
 	CourseStateNone       CourseState = "none"
+	CourseStateCi         CourseState = "ci"
 )
 
 // CourseStateValues lists every CourseState.
-var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff, CourseStateNone}
+var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff, CourseStateNone, CourseStateCi}
 
 // CourseStep is part of the contract.
 type CourseStep struct {
@@ -1334,6 +1340,9 @@ type CourseStep struct {
 	Level string `json:"level,omitempty"`
 	// merge: the pull request merged.
 	Pr int `json:"pr,omitempty"`
+	// gate, merge, release: the repository (owner/name) the step is for; only while more than one repository is in
+	// the cycle, absent otherwise.
+	Repo string `json:"repo,omitempty"`
 }
 
 // CourseBack: A way back the course took: from a step to an earlier one. plan_check to plan: a further check of
@@ -1359,6 +1368,9 @@ type CourseSpan struct {
 	At time.Time `json:"at"`
 	// When the pass ended; absent while it runs.
 	End *time.Time `json:"end,omitempty"`
+	// gate, merge, release: the repository (owner/name) of the pass; only while more than one repository is in the
+	// cycle, absent otherwise.
+	Repo string `json:"repo,omitempty"`
 }
 
 // CourseUnitState: Where a unit run stands: running, done (its call finished ok, or its started session ended),
@@ -1495,6 +1507,8 @@ type CoursePull struct {
 	Method CourseMergeMethod `json:"method,omitempty"`
 	// When the merge command ended ok; absent until merged.
 	MergedAt *time.Time `json:"mergedAt,omitempty"`
+	// Its repository (owner/name); set only in course.updated pulls.
+	Repo string `json:"repo,omitempty"`
 }
 
 // CourseRelease: The cycle's release: the last release command of the session that ended ok.
@@ -1504,8 +1518,11 @@ type CourseRelease struct {
 	// The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the command
 	// printed; absent when it printed none.
 	Run string `json:"run,omitempty"`
-	// The tag the command named (gh release create <tag>, a pushed tag); absent when it named none.
+	// The tag the command named (gh release create <tag>, a pushed tag), or the version tag on origin that first
+	// held the merge of a repository whose CI releases itself; absent when it named none.
 	Version string `json:"version,omitempty"`
+	// Its repository (owner/name); set only in course.updated releases.
+	Repo string `json:"repo,omitempty"`
 }
 
 // CourseEarlier: A finished cycle before the current one: one whose merge was done when the next cycle began (a
@@ -1556,6 +1573,12 @@ type CourseUpdated struct {
 	Pull *CoursePull `json:"pull,omitempty"`
 	// The cycle's release; absent while none ended ok.
 	Release *CourseRelease `json:"release,omitempty"`
+	// The cycle's pull request per repository, each with its repo, in step order; only while more than one
+	// repository is in the cycle (pull is then the first repository's).
+	Pulls []CoursePull `json:"pulls,omitempty"`
+	// The cycle's release per repository, each with its repo, in step order; only while more than one repository is
+	// in the cycle (release is then the first repository's).
+	Releases []CourseRelease `json:"releases,omitempty"`
 	// The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent while there is
 	// none.
 	Earlier []CourseEarlier `json:"earlier,omitempty"`
@@ -1570,12 +1593,35 @@ type CourseRefused struct {
 	Command string         `json:"command"`
 	Missing []CourseStepId `json:"missing"`
 	Head    string         `json:"head,omitempty"`
+	// The repository (owner/name) the command merges in, when the host could tell; absent when not.
+	Repo string `json:"repo,omitempty"`
 }
 
 // CourseOverridden: The owner let a merge of head through without the missing stamps; holds for that commit
 // only.
 type CourseOverridden struct {
 	Head string `json:"head"`
+}
+
+// CourseRepo: A repository the session cloned below its directory, as the host found it: its toplevel,
+// owner/name and default branch. Commands there count for it.
+type CourseRepo struct {
+	Path    string `json:"path"`
+	Repo    string `json:"repo"`
+	Default string `json:"default"`
+}
+
+// CoursePinned: Where origin's default branch stood right after a merge in repo, whose own CI releases it: the
+// version tag that holds commit closes its release.
+type CoursePinned struct {
+	Repo   string `json:"repo"`
+	Commit string `json:"commit"`
+}
+
+// CourseTagged: A version tag on origin holds repo's pinned merge: its release is done, by its own CI.
+type CourseTagged struct {
+	Repo string `json:"repo"`
+	Tag  string `json:"tag"`
 }
 
 // CourseOverride: To the host: the owner lets a merge of head through without the missing stamps.
@@ -1711,6 +1757,9 @@ const (
 	KindCourseUpdated       EventKind = "course.updated"
 	KindCourseRefused       EventKind = "course.refused"
 	KindCourseOverridden    EventKind = "course.overridden"
+	KindCourseRepo          EventKind = "course.repo"
+	KindCoursePinned        EventKind = "course.pinned"
+	KindCourseTagged        EventKind = "course.tagged"
 	KindNotice              EventKind = "notice"
 	KindLiveSnapshot        EventKind = "live.snapshot"
 	KindStreamCaughtUp      EventKind = "stream.caught_up"
@@ -1771,6 +1820,9 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindCourseUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseUpdated) }},
 	{Kind: KindCourseRefused, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseRefused) }},
 	{Kind: KindCourseOverridden, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseOverridden) }},
+	{Kind: KindCourseRepo, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseRepo) }},
+	{Kind: KindCoursePinned, Ephemeral: false, Sidecar: false, New: func() any { return new(CoursePinned) }},
+	{Kind: KindCourseTagged, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseTagged) }},
 	{Kind: KindNotice, Ephemeral: false, Sidecar: false, New: func() any { return new(Notice) }},
 	{Kind: KindLiveSnapshot, Ephemeral: true, Sidecar: false, New: func() any { return new(LiveSnapshot) }},
 	{Kind: KindStreamCaughtUp, Ephemeral: true, Sidecar: false, New: func() any { return new(StreamCaughtUp) }},

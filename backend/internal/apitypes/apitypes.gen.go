@@ -1317,10 +1317,11 @@ const (
 	CourseStateOverridden CourseState = "overridden"
 	CourseStateOff        CourseState = "off"
 	CourseStateNone       CourseState = "none"
+	CourseStateCi         CourseState = "ci"
 )
 
 // CourseStateValues lists every CourseState.
-var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff, CourseStateNone}
+var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff, CourseStateNone, CourseStateCi}
 
 // CourseStep: One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep).
 type CourseStep struct {
@@ -1333,6 +1334,7 @@ type CourseStep struct {
 	Cut    bool         `json:"cut,omitempty"`
 	Level  string       `json:"level,omitempty"`
 	Pr     int          `json:"pr,omitempty"`
+	Repo   string       `json:"repo,omitempty"`
 }
 
 // CourseBack: A way back the course took, as course.updated logs it (contract/events.schema.json, CourseBack).
@@ -1350,6 +1352,7 @@ type CourseSpan struct {
 	Seq  int          `json:"seq"`
 	At   time.Time    `json:"at"`
 	End  *time.Time   `json:"end,omitempty"`
+	Repo string       `json:"repo,omitempty"`
 }
 
 // CourseUnitState is part of the contract.
@@ -1441,6 +1444,7 @@ type CoursePull struct {
 	Commits  int               `json:"commits,omitempty"`
 	Method   CourseMergeMethod `json:"method,omitempty"`
 	MergedAt *time.Time        `json:"mergedAt,omitempty"`
+	Repo     string            `json:"repo,omitempty"`
 }
 
 // CourseRelease: The cycle's release, as course.updated logs it (contract/events.schema.json, CourseRelease).
@@ -1448,6 +1452,7 @@ type CourseRelease struct {
 	At      time.Time `json:"at"`
 	Run     string    `json:"run,omitempty"`
 	Version string    `json:"version,omitempty"`
+	Repo    string    `json:"repo,omitempty"`
 }
 
 // CourseEarlier: A finished cycle before the current one, as course.updated logs it
@@ -1474,6 +1479,8 @@ type Course struct {
 	GateLine   string            `json:"gateLine,omitempty"`
 	Pull       *CoursePull       `json:"pull,omitempty"`
 	Release    *CourseRelease    `json:"release,omitempty"`
+	Pulls      []CoursePull      `json:"pulls,omitempty"`
+	Releases   []CourseRelease   `json:"releases,omitempty"`
 	Earlier    []CourseEarlier   `json:"earlier,omitempty"`
 	// The merge guard is on for the session's project.
 	Guard bool   `json:"guard"`

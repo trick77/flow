@@ -515,6 +515,11 @@ export interface ToolFinished {
    * no later output there). When the host stops, a detached row gets no final tool.finished.
    */
   detached?: boolean;
+  /**
+   * Shell calls only: the absolute directory the command started in, as the provider's hook saw it;
+   * absent when the adapter does not know it.
+   */
+  cwd?: string;
 }
 
 export type PermissionKind = "command" | "edit" | "write" | "read" | "web" | "mcp" | "secret" | "other";
@@ -1009,10 +1014,11 @@ export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["mock", "mock_rev
  * and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge
  * through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does
  * not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks
- * nothing.
+ * nothing. ci: release of a repository whose own CI releases on every push to its default branch,
+ * merged and no version tag on origin holds the merge yet.
  */
-export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none";
-export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none"];
+export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none" | "ci";
+export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci"];
 
 export interface CourseStep {
   id: CourseStepId;
@@ -1037,6 +1043,11 @@ export interface CourseStep {
   level?: string;
   /** merge: the pull request merged. */
   pr?: number;
+  /**
+   * gate, merge, release: the repository (owner/name) the step is for; only while more than one
+   * repository is in the cycle, absent otherwise.
+   */
+  repo?: string;
 }
 
 /**
@@ -1064,6 +1075,11 @@ export interface CourseSpan {
   at: string;
   /** When the pass ended; absent while it runs. */
   end?: string;
+  /**
+   * gate, merge, release: the repository (owner/name) of the pass; only while more than one repository
+   * is in the cycle, absent otherwise.
+   */
+  repo?: string;
 }
 
 /**
@@ -1210,6 +1226,8 @@ export interface CoursePull {
   method?: CourseMergeMethod;
   /** When the merge command ended ok; absent until merged. */
   mergedAt?: string;
+  /** Its repository (owner/name); set only in course.updated pulls. */
+  repo?: string;
 }
 
 /** The cycle's release: the last release command of the session that ended ok. */
@@ -1221,8 +1239,13 @@ export interface CourseRelease {
    * command printed; absent when it printed none.
    */
   run?: string;
-  /** The tag the command named (gh release create <tag>, a pushed tag); absent when it named none. */
+  /**
+   * The tag the command named (gh release create <tag>, a pushed tag), or the version tag on origin that
+   * first held the merge of a repository whose CI releases itself; absent when it named none.
+   */
   version?: string;
+  /** Its repository (owner/name); set only in course.updated releases. */
+  repo?: string;
 }
 
 /**
@@ -1294,6 +1317,16 @@ export interface CourseUpdated {
   /** The cycle's release; absent while none ended ok. */
   release?: CourseRelease;
   /**
+   * The cycle's pull request per repository, each with its repo, in step order; only while more than one
+   * repository is in the cycle (pull is then the first repository's).
+   */
+  pulls?: CoursePull[];
+  /**
+   * The cycle's release per repository, each with its repo, in step order; only while more than one
+   * repository is in the cycle (release is then the first repository's).
+   */
+  releases?: CourseRelease[];
+  /**
    * The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent
    * while there is none.
    */
@@ -1309,11 +1342,38 @@ export interface CourseRefused {
   command: string;
   missing: CourseStepId[];
   head?: string;
+  /** The repository (owner/name) the command merges in, when the host could tell; absent when not. */
+  repo?: string;
 }
 
 /** The owner let a merge of head through without the missing stamps; holds for that commit only. */
 export interface CourseOverridden {
   head: string;
+}
+
+/**
+ * A repository the session cloned below its directory, as the host found it: its toplevel, owner/name
+ * and default branch. Commands there count for it.
+ */
+export interface CourseRepo {
+  path: string;
+  repo: string;
+  default: string;
+}
+
+/**
+ * Where origin's default branch stood right after a merge in repo, whose own CI releases it: the
+ * version tag that holds commit closes its release.
+ */
+export interface CoursePinned {
+  repo: string;
+  commit: string;
+}
+
+/** A version tag on origin holds repo's pinned merge: its release is done, by its own CI. */
+export interface CourseTagged {
+  repo: string;
+  tag: string;
 }
 
 /** To the host: the owner lets a merge of head through without the missing stamps. */
@@ -1446,6 +1506,9 @@ export interface EventPayloads {
   "course.updated": CourseUpdated;
   "course.refused": CourseRefused;
   "course.overridden": CourseOverridden;
+  "course.repo": CourseRepo;
+  "course.pinned": CoursePinned;
+  "course.tagged": CourseTagged;
   "notice": Notice;
   "live.snapshot": LiveSnapshot;
   "stream.caught_up": StreamCaughtUp;
@@ -1504,6 +1567,9 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "course.updated",
   "course.refused",
   "course.overridden",
+  "course.repo",
+  "course.pinned",
+  "course.tagged",
   "notice",
   "live.snapshot",
   "stream.caught_up",

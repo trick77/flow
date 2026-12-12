@@ -28,3 +28,11 @@
 {"case":"env alone","command":"env | grep merge","defaults":["master"],"out":null}
 {"case":"behind timeout","command":"timeout 60 gh pr merge 5 --rebase","defaults":["master"],"out":{"prMerge":true,"pr":5}}
 {"case":"in a subshell","command":"(cd w && git push origin HEAD:master)","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"merge in a clone next to the worktree","command":"cd /w/s/ship && gh pr merge 130 --rebase","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/ship","out":{"prMerge":true,"pr":130}}
+{"case":"relative cd chain","command":"cd .. ; cd ship && git push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/ship","out":{"defaultPush":true}}
+{"case":"git -C for its own segment","command":"cd /w/s && git -C ship push origin agent:master","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/ship","out":{"defaultPush":true}}
+{"case":"a cd after the merge counts not","command":"gh pr merge 8 && cd /w/s/ship","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","out":{"prMerge":true,"pr":8}}
+{"case":"quoted directory","command":"cd \"/w/s/my repo\" && gh pr merge 4","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/my repo","out":{"prMerge":true,"pr":4}}
+{"case":"repo named with -R","command":"cd /w/s/flow && gh pr merge 7 -R trick77/ship --squash","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","repo":"trick77/ship","out":{"prMerge":true,"pr":7}}
+{"case":"cd into a variable","command":"cd $REPO && gh pr merge 3","defaults":["master"],"cwd":"/w/s/flow","dir":"","out":{"prMerge":true,"pr":3}}
+{"case":"cd home","command":"cd ~/ship && git push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"","out":{"defaultPush":true}}
