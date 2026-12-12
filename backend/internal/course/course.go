@@ -206,6 +206,11 @@ type Fold struct {
 	// git is what the last read of git said (SawGit), one entry per worktree: a closing cycle's gate is read from it.
 	// Not in the log: nil after a replay until the next read.
 	git []Git
+	// cycleHeads is each worktree's HEAD as the last git read said when this cycle opened (repo and head only, at
+	// most maxShipRepos): the old cycle's push. While every worktree with commits of its own is still there, the gate
+	// says nothing about this cycle (Steps shows it pending). Dropped for good by the first read that finds one moved;
+	// nil when none (no read before the cycle opened, as after a replay).
+	cycleHeads []Git
 }
 
 // startOf is where the tool call began; the current event when the fold never saw its start.
@@ -298,6 +303,9 @@ func (f *Fold) GitMoved() bool {
 // HEAD as it is now, the gate its time.
 func (f *Fold) SawGit(git []Git, began time.Time) {
 	f.git = slices.Clone(git)
+	if f.headsMoved(git) {
+		f.cycleHeads = nil // a later reset back to the old commit is this cycle's own doing
+	}
 	f.pullSaw(git)
 	for _, id := range []event.CourseStepId{event.CourseStepIdCodeReview, event.CourseStepIdMerge} {
 		if s := f.steps[id]; s.state == event.CourseStateDone && s.commit == "" {
@@ -363,6 +371,21 @@ func headOf(git []Git, fallback string) string {
 		return git[0].Head
 	}
 	return fallback
+}
+
+// headsMoved: a worktree with commits of its own stands elsewhere than when the cycle opened (cycleHeads).
+func (f *Fold) headsMoved(git []Git) bool {
+	if f.cycleHeads == nil {
+		return false
+	}
+	return slices.ContainsFunc(ahead(git), func(g Git) bool {
+		return !slices.ContainsFunc(f.cycleHeads, func(c Git) bool { return c.Repo == g.Repo && c.Head == g.Head })
+	})
+}
+
+// headsKept: every worktree with commits of its own (at least one) stands where it stood when the cycle opened.
+func (f *Fold) headsKept(git []Git) bool {
+	return f.cycleHeads != nil && len(ahead(git)) > 0 && !f.headsMoved(git)
 }
 
 // Head is the HEAD the course is about: the one a merge would take (headOf), else the log's.
@@ -1356,6 +1379,9 @@ func (f *Fold) Steps(git []Git) []event.CourseStep {
 					started = slices.MinFunc(slices.Collect(maps.Values(f.pushing)), time.Time.Compare)
 				}
 				cs.State, cs.Commit, cs.At = event.CourseStateRunning, "", &started
+			case cs.State == event.CourseStateDone && f.headsKept(git):
+				// HEAD is still what the old cycle pushed: this cycle has nothing through the gate yet.
+				cs.State, cs.Commit, cs.At = event.CourseStatePending, "", nil
 			case cs.State == event.CourseStateDone && cs.Commit == f.gateHead && !f.gateAt.IsZero():
 				gateAt := f.gateAt
 				cs.At = &gateAt
