@@ -19,7 +19,7 @@ import {
 } from "../i18n/format";
 import { AgentPill } from "../shell/AgentPill";
 import { Icon } from "../shell/Icon";
-import { useFormatDuration } from "../timeline/time";
+import { useFormatDuration, useNow } from "../timeline/time";
 import { anyModelLabel, modelLabel } from "./catalog";
 import {
   allTokens,
@@ -133,7 +133,7 @@ export function UsageButton({
             key={sessionId}
             sessionId={sessionId}
             role={role}
-            turnOpen={turn.open}
+            turn={turn}
             ends={ends}
             justEnded={justEnded}
             catalog={catalog}
@@ -148,14 +148,14 @@ export function UsageButton({
 function UsagePanel({
   sessionId,
   role,
-  turnOpen,
+  turn,
   ends,
   justEnded,
   catalog,
 }: {
   sessionId: string;
   role?: SessionRole;
-  turnOpen: boolean;
+  turn: UsageTurn;
   // The turn ends seen, before the panel opened too.
   ends: number;
   // A turn ended right before the panel opened.
@@ -180,7 +180,7 @@ function UsagePanel({
       usage={state.usage}
       stale={state.stale}
       role={role}
-      turnOpen={turnOpen}
+      turn={turn}
       catalog={catalog}
     />
   );
@@ -190,14 +190,14 @@ function UsageView({
   usage,
   stale,
   role,
-  turnOpen,
+  turn,
   catalog,
 }: {
   usage: SessionUsage;
   // The last turn may lack in it.
   stale: boolean;
   role?: SessionRole;
-  turnOpen: boolean;
+  turn: UsageTurn;
   catalog?: AgentCatalog;
 }) {
   const { t } = useTranslation("composer");
@@ -205,31 +205,27 @@ function UsageView({
   const [picked, setPicked] = useState<string | null>(null);
 
   const helpers = usage.helpers.calls > 0 && <Helpers usage={usage} />;
-  const hints = (
-    <>
-      {stale && (
-        <Hint icon="info" calm>
-          {t("usageStale")}
-        </Hint>
-      )}
-      {turnOpen && (
-        <Hint icon="info" calm>
-          {t("usageRunningTurn")}
-        </Hint>
-      )}
-    </>
+  const hints = stale && (
+    <Hint icon="info" calm>
+      {t("usageStale")}
+    </Hint>
   );
   if (usage.totals.turns === 0 && usage.started.length === 0) {
     return (
       <>
-        <section className="usage-sec">
-          <p className="usage-hero-s">{t("usageEmpty")}</p>
-          {hints}
-        </section>
+        {turn.open ? (
+          <Running turn={turn}>{hints}</Running>
+        ) : (
+          <section className="usage-sec">
+            <p className="usage-hero-s">{t("usageEmpty")}</p>
+            {hints}
+          </section>
+        )}
         {helpers}
       </>
     );
   }
+  const running = turn.open && <Running turn={turn} />;
 
   const rows = modelRows(usage);
   const row = rows.find((r) => rowKey(r) === picked);
@@ -238,6 +234,7 @@ function UsageView({
       <Head usage={usage} catalog={catalog}>
         {hints}
       </Head>
+      {running}
       <Models
         usage={usage}
         rows={rows}
@@ -281,6 +278,46 @@ export function Hint({
       <Icon name={icon} />
       <span>{children}</span>
     </div>
+  );
+}
+
+// Running: the open turn's work so far. Its cost comes only with its end;
+// the tokens are its subagents' alone, a lower bound.
+function Running({
+  turn,
+  children,
+}: {
+  turn: UsageTurn;
+  children?: ReactNode;
+}) {
+  const { t } = useTranslation("composer");
+  const duration = useFormatDuration();
+  const now = useNow();
+  const started =
+    turn.startedAt === undefined ? NaN : Date.parse(turn.startedAt);
+  const tools = turn.work?.tools ?? 0;
+  const tokens = turn.work?.tokens;
+  return (
+    <section className="usage-sec">
+      <div className="usage-hero-l">{t("usageRunningTitle")}</div>
+      <div className="usage-facts">
+        {!Number.isNaN(started) && (
+          <span>
+            {t("usageRunningFor", { duration: duration(now - started) })}
+          </span>
+        )}
+        <span>
+          {t("usageRunningTools", { count: tools, n: formatNumber(tools) })}
+        </span>
+        {tokens !== undefined && (
+          <span>{t("usageRunningTokens", { n: formatCompact(tokens) })}</span>
+        )}
+      </div>
+      <Hint icon="info" calm>
+        {t("usageRunningTurn")}
+      </Hint>
+      {children}
+    </section>
   );
 }
 

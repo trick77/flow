@@ -453,6 +453,14 @@ export interface Compaction {
   postTokens?: number;
 }
 
+// TurnWork is the open turn's work so far: its tool calls (subagents' own
+// included) and the tokens its subagent tasks reported. tokens is absent
+// when no task reported any; the main conversation's tokens are not in it.
+export interface TurnWork {
+  tools: number;
+  tokens?: number;
+}
+
 export interface Folded {
   items: TimelineItem[];
   thinking?: Thinking;
@@ -469,6 +477,8 @@ export interface Folded {
   turnFrom?: MessageOrigin;
   // The running turn's turn.started time, for the working indicator's clock.
   turnStartedAt?: string;
+  // What the open turn did so far, before its cost arrives with its end.
+  turnWork?: TurnWork;
   // The tool the open turn runs right now, for the working indicator.
   openTool?: ToolRow;
   // The open turn's running foreground calls: no background launch, no
@@ -1060,6 +1070,9 @@ function createFolder(): Folder {
   // read while no turn is open, so it may lead its turn.started.
   let turnFrom: MessageOrigin | undefined;
   let openTurn: string | undefined;
+  // The open turn's work so far: its tool calls and the tasks it started.
+  let turnTools = 0;
+  const turnTasks = new Set<string>();
   // The open turn while no group of it follows a message read inside it.
   let bubbleTurn: string | undefined;
   // The group a turn without a turn id started; its end ends that group,
@@ -1336,6 +1349,7 @@ function createFolder(): Folder {
     if (m.jobKind !== undefined) rec.jobKind = m.jobKind;
     if (name === TASK_STARTED) {
       rec.startedAt = e.ts;
+      if (turnOpen) turnTasks.add(m.taskId);
       if (m.taskType !== undefined) rec.taskType = m.taskType;
       if (m.workflowName !== undefined) rec.workflowName = m.workflowName;
       if (m.kind !== undefined) {
@@ -1566,6 +1580,8 @@ function createFolder(): Folder {
           turnlessFold = f;
         }
         turnOpen = true;
+        turnTools = 0;
+        turnTasks.clear();
         turnOrigin = e.data.origin ?? "user";
         if (self) turnFrom = undefined;
         break;
@@ -1681,6 +1697,7 @@ function createFolder(): Folder {
       }
       case "tool.started": {
         if (tools.has(e.data.toolId)) break;
+        if (turnOpen) turnTools++;
         const d = e.data;
         const row: ToolRow = {
           type: "tool",
@@ -2132,6 +2149,14 @@ function createFolder(): Folder {
     if (compactedNow !== undefined) out.compactedNow = compactedNow;
     if (turnOrigin !== undefined) out.turnOrigin = turnOrigin;
     if (turnOpen && turnFrom !== undefined) out.turnFrom = turnFrom;
+    if (turnOpen) {
+      const work: TurnWork = { tools: turnTools };
+      for (const id of turnTasks) {
+        const n = tasks.get(id)?.usage?.tokens;
+        if (n !== undefined) work.tokens = (work.tokens ?? 0) + n;
+      }
+      out.turnWork = work;
+    }
     const nextLive = new Map<string, TextItem>();
     for (const b of live) {
       if (texts.has(b.blockId) || notes.has(b.blockId)) continue;

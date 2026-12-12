@@ -1394,6 +1394,7 @@ function MainView({
                       usageTurn={{
                         open: folded.turnOpen,
                         startedAt: folded.turnStartedAt,
+                        work: folded.turnWork,
                       }}
                     />
                   </>

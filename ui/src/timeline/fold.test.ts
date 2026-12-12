@@ -1225,6 +1225,38 @@ describe("typed task events", () => {
   const done = (toolId: string, seq: number, turnId: string = t) =>
     mk("tool.finished", { toolId, status: "ok" }, { seq, turn: turnId });
 
+  describe("the open turn's work", () => {
+    it("counts its calls and its tasks' tokens, from zero each turn", () => {
+      const first = [
+        turn("t0", 1),
+        call("c0", 2, {}, "t0"),
+        start("old", {}, { seq: 3, turn: "t0" }),
+        update("old", { usage: { tokens: 999 } }, { seq: 4, turn: "t0" }),
+        turnEnd("t0", 5),
+      ];
+      expect(foldGrown(first).turnWork).toBeUndefined();
+      const f = foldGrown([
+        ...first,
+        turn(t, 6),
+        call("c1", 7),
+        start("a", {}, { seq: 8, turn: t }),
+        call("c2", 9, { name: "Bash", kind: "bash" }),
+        update("a", { usage: { tokens: 100 } }, { seq: 10, turn: t }),
+        start("b", {}, { seq: 11, turn: t }),
+        update("a", { usage: { tokens: 300 } }, { seq: 12, turn: t }),
+        end("b", "completed", { usage: { tokens: 50 } }, { seq: 13, turn: t }),
+        // A task of the turn before reports on: not this turn's.
+        update("old", { usage: { tokens: 2000 } }, { seq: 14, turn: t }),
+      ]);
+      expect(f.turnWork).toEqual({ tools: 2, tokens: 350 });
+    });
+
+    it("has no tokens before a task reports any", () => {
+      const f = foldGrown([turn(t, 1), call("c1", 2)]);
+      expect(f.turnWork).toEqual({ tools: 1 });
+    });
+  });
+
   describe("task bookends", () => {
     it("puts them on the row of the call that started the task", () => {
       const f = foldGrown([

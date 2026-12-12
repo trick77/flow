@@ -11,6 +11,7 @@ import {
 import { errorCode, getSessionUsage } from "../api";
 import type { ErrorCode, SessionUsage } from "../api/types.gen";
 import { usePopup } from "../shell/useMenu";
+import type { TurnWork } from "../timeline/fold";
 import { clipAncestor, popupRoom } from "./Picker";
 
 // The wait between the reads after a turn's end, and how many follow the
@@ -21,8 +22,12 @@ const RETRIES = 3;
 const SETTLE_MS = 3000;
 
 // The session's turn as its log has it. startedAt tells one turn from the
-// next.
-export type UsageTurn = { open: boolean; startedAt?: string };
+// next; work is what the open one did so far.
+export type UsageTurn = {
+  open: boolean;
+  startedAt?: string;
+  work?: TurnWork;
+};
 
 // useTurnEnds counts the turns seen to end: the open one closed, or another
 // is open in its place.
