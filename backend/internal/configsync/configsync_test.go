@@ -217,9 +217,9 @@ func TestStart_oneAtATime(t *testing.T) {
 		t.Errorf("state while running %s", p.ConfigSyncState)
 	}
 	close(r.jobs.release)
-	if res, err := r.svc.Sync(t.Context(), nil); err != nil || res.State != "synced" {
-		t.Fatalf("joined sync %+v %v", res, err)
-	}
+	// Waited on the recorded outcome, not by a Sync: one called after the release may find the job ended and run
+	// another, rightly.
+	waittest.For(t, "the outcome recorded", func() bool { return r.profile(t).ConfigSyncState == "synced" })
 	if n := r.jobs.runs.Load(); n != 1 {
 		t.Errorf("%d jobs ran, want 1", n)
 	}
