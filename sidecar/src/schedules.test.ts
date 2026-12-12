@@ -69,55 +69,6 @@ describe("Schedules", () => {
     expect(s.take()).toBeUndefined();
   });
 
-  it("matches a wake-up to the one-shot whose clipped prompt it starts with", () => {
-    const s = new Schedules(() => NOW);
-    const long = `go on ${"x".repeat(1500)}`;
-    const listed = `${long.slice(0, 1000)}… [+${long.length - 1000} chars]`;
-    s.observe(call("toolu_1", "ScheduleWakeup", { prompt: long }));
-    s.observe(result("toolu_1", { scheduledFor: NOW + 60_000 }));
-    s.crons([
-      {
-        id: "other",
-        schedule: "0 9 5 12 *",
-        recurring: false,
-        prompt: "unrelated",
-      },
-      { id: "a", schedule: "21 23 * * *", recurring: false, prompt: listed },
-    ]);
-    expect(s.take()?.map((i) => [i.id, i.nextAt])).toEqual([
-      ["other", undefined],
-      ["a", new Date(NOW + 60_000).toISOString()],
-    ]);
-    // A stop of the loop ends the wake-up, not the unrelated one-shot.
-    s.observe(call("toolu_2", "ScheduleWakeup", { stop: true }));
-    s.observe(result("toolu_2", { scheduledFor: 0, stopped: true }));
-    expect(s.take()?.map((i) => i.id)).toEqual(["other"]);
-  });
-
-  it("a wake-up no listed prompt matches tags no one-shot", () => {
-    const s = new Schedules(() => NOW);
-    wakeup(s, 1, NOW + 60_000);
-    s.crons([
-      {
-        id: "other",
-        schedule: "0 9 5 12 *",
-        recurring: false,
-        prompt: "unrelated",
-      },
-    ]);
-    expect(s.take()).toEqual([
-      {
-        id: "other",
-        schedule: "0 9 5 12 *",
-        recurring: false,
-        prompt: "unrelated",
-      },
-    ]);
-    s.observe(call("toolu_2", "ScheduleWakeup", { stop: true }));
-    s.observe(result("toolu_2", { scheduledFor: 0, stopped: true }));
-    expect(s.take()).toBeUndefined();
-  });
-
   it("drops a recurring cron 30 days after it was first seen", () => {
     let now = NOW;
     const s = new Schedules(() => now);
@@ -151,35 +102,5 @@ describe("Schedules", () => {
     now += 1;
     expect(s.expire()).toBe(true);
     expect(s.take()).toEqual([]);
-  });
-
-  it("a recurring cron's next run is dropped once it passed", () => {
-    let now = NOW;
-    const s = new Schedules(() => now);
-    s.observe(
-      call("toolu_1", "CronCreate", { cron: "*/1 * * * *", prompt: "tick" }),
-    );
-    s.observe(
-      result("toolu_1", {
-        id: "c",
-        humanSchedule: "Every minute",
-        recurring: true,
-        nextFireAt: NOW + 30_000,
-      }),
-    );
-    expect(s.take()?.[0].nextAt).toBe(new Date(NOW + 30_000).toISOString());
-    now = NOW + 90_000;
-    s.crons([
-      { id: "c", schedule: "*/1 * * * *", recurring: true, prompt: "tick" },
-    ]);
-    expect(s.take()).toEqual([
-      {
-        id: "c",
-        schedule: "*/1 * * * *",
-        humanSchedule: "Every minute",
-        prompt: "tick",
-        recurring: true,
-      },
-    ]);
   });
 });

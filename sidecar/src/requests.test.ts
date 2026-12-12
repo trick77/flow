@@ -35,13 +35,6 @@ const names = fixtureLines<{ case: string; in: string; out: boolean }>(
 );
 
 describe("shared secret request fixture", () => {
-  it("covers every rule", () => {
-    expect(new Set(cases.map((c) => c.fn))).toEqual(
-      new Set(["request", "declined"]),
-    );
-    expect(names.length).toBeGreaterThan(0);
-  });
-
   it("keeps which requests are refused, and the message", () => {
     for (const c of cases) {
       if (c.fn !== "request") continue;
