@@ -153,12 +153,22 @@ func TestPortProxyRefusals(t *testing.T) {
 	defer up.Close()
 	unlisted := upstreamPort(t, up)
 
+	// A listed port whose server hangs up without answering. Held open: a closed port is free for any process to take.
 	dead, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer dead.Close()
+	go func() {
+		for {
+			conn, err := dead.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
 	_, dp, _ := net.SplitHostPort(dead.Addr().String())
-	_ = dead.Close()
 	deadPort, _ := strconv.Atoi(dp)
 
 	srv := proxyServer(t, nil, deadPort)
