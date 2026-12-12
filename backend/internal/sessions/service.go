@@ -50,6 +50,27 @@ type Meter interface {
 	Forget(sessionID string)
 }
 
+// Meters hands each event to every Meter in turn; the first error stops the pass (each is idempotent, so the retry
+// repeats the ones before harmlessly).
+type Meters []Meter
+
+// Observe implements Meter.
+func (ms Meters) Observe(ctx context.Context, se metering.Session, e event.Event) error {
+	for _, m := range ms {
+		if err := m.Observe(ctx, se, e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Forget implements Meter.
+func (ms Meters) Forget(sessionID string) {
+	for _, m := range ms {
+		m.Forget(sessionID)
+	}
+}
+
 // Titler names a session from its first message's text (*helper.Service is one): ok false keeps the derived
 // title. It bounds its own call.
 type Titler interface {

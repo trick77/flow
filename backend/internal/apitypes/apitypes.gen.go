@@ -356,6 +356,24 @@ type Idea struct {
 	DoneAt *time.Time `json:"doneAt,omitempty"`
 }
 
+// FlakyTest is part of the contract.
+type FlakyTest struct {
+	// owner/name
+	Repo string `json:"repo"`
+	// The gate step that runs it (go test, ui test, a ship.yaml step).
+	Step string `json:"step"`
+	// Go package or test file.
+	Scope string `json:"scope"`
+	// The test; absent: the package or file failed without a test named.
+	Name string `json:"name,omitempty"`
+	// Runs it was red in.
+	Red int64 `json:"red"`
+	// Runs that reached its step from its first red on, red or green.
+	Runs int64 `json:"runs"`
+	// When its last red run started.
+	LastRedAt time.Time `json:"lastRedAt"`
+}
+
 // IdeaCreate is part of the contract.
 type IdeaCreate struct {
 	// 1 to 2000 characters after trimming.

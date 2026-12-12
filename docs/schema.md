@@ -2,7 +2,7 @@
 
 # Database schema
 
-38 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+40 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -23,6 +23,57 @@ Go types:
 Indexes:
 
 - `sqlite_autoindex_api_tokens_2` (`hash`) unique
+
+## check_failures
+
+Go types:
+
+- `checks.Failure` (internal/checks): Failure is one test a run saw fail; Name "" is its package or test file failing without a test named.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `run_id` | INTEGER | no |  | 1 |
+| `step` | TEXT | no |  | 2 |
+| `scope` | TEXT | no |  | 3 |
+| `name` | TEXT | no |  | 4 |
+
+Foreign keys:
+
+- `run_id` → `check_runs` (`id`), on delete CASCADE
+
+## check_runs
+
+Go types:
+
+- `checks.Run` (internal/checks): Run is one gate run in one of the project's sessions, from its check.ran (session, seq).
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER | no |  | 1 |
+| `project_id` | TEXT | no |  |  |
+| `session_id` | TEXT | no |  |  |
+| `seq` | INTEGER | no |  |  |
+| `repo` | TEXT | no |  |  |
+| `head` | TEXT | no |  |  |
+| `dirty` | INTEGER | no | `0` |  |
+| `started_at` | TEXT | no |  |  |
+| `ended_at` | TEXT | no |  |  |
+| `result` | TEXT | no |  |  |
+| `steps` | TEXT | no |  |  |
+
+Foreign keys:
+
+- `project_id` → `projects` (`id`), on delete CASCADE
+
+Indexes:
+
+- `check_runs_project` (`project_id`, `started_at`)
+- `sqlite_autoindex_check_runs_1` (`session_id`, `seq`) unique
+
+Checks:
+
+- `CHECK (dirty IN (0, 1))`
+- `CHECK (result IN ('pass', 'fail'))`
 
 ## credentials
 
@@ -1132,6 +1183,25 @@ erDiagram
         TEXT expires_at
         TEXT last_used_at
     }
+    check_failures {
+        INTEGER run_id PK, FK
+        TEXT step PK
+        TEXT scope PK
+        TEXT name PK
+    }
+    check_runs {
+        INTEGER id PK
+        TEXT project_id FK
+        TEXT session_id
+        INTEGER seq
+        TEXT repo
+        TEXT head
+        INTEGER dirty
+        TEXT started_at
+        TEXT ended_at
+        TEXT result
+        TEXT steps
+    }
     credentials {
         TEXT id PK
         TEXT kind
@@ -1645,6 +1715,8 @@ erDiagram
         INTEGER processes
         INTEGER process_limit
     }
+    check_failures }o--|| check_runs : "run_id"
+    check_runs }o--|| projects : "project_id"
     egress_log }o--o| projects : "project_id"
     egress_rules }o--o| projects : "project_id"
     project_ideas }o--|| projects : "project_id"

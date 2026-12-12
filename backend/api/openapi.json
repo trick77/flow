@@ -25,6 +25,7 @@
     { "name": "logs", "description": "The server's own log: stored records and the raw stderr lines." },
     { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
     { "name": "ideas", "description": "Thoughts the owner keeps for a project, never sent to an agent." },
+    { "name": "checks", "description": "ship's gate runs in a project's sessions and the flaky tests they show." },
     { "name": "notifications", "description": "Push notifications to the owner's browsers." },
     { "name": "egress", "description": "The sandbox's way out through Flow: mode, host rules, the target log and open questions." },
     { "name": "meta", "description": "The running build." }
@@ -728,6 +729,14 @@
         "responses": { "201": { "description": "Kept.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Idea" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/projects/{projectId}/flaky-tests": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
+      "get": {
+        "tags": ["checks"], "operationId": "listFlakyTests", "x-flow-area": "checks",
+        "summary": "A project's flaky tests", "description": "Tests the project's gate runs saw red in one run and green in another: a green run of the test's step on the code of one of its red runs (same commit, neither work tree dirty), or between two of its red runs when those came from more than one session. A test red once and green since is a fixed failure, one red in one session until fixed there a broken branch: neither is listed. Most often red first; from the newest 500 runs.",
+        "responses": { "200": { "description": "The flaky tests.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/FlakyTest" } } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/ideas/{ideaId}": {
       "parameters": [{ "$ref": "#/components/parameters/IdeaID" }],
       "patch": {
@@ -1088,6 +1097,18 @@
           "text": { "type": "string" },
           "createdAt": { "type": "string", "format": "date-time" },
           "doneAt": { "type": "string", "format": "date-time", "description": "When it was marked done; absent: open." }
+        }
+      },
+      "FlakyTest": {
+        "type": "object", "required": ["repo", "step", "scope", "red", "runs", "lastRedAt"],
+        "properties": {
+          "repo": { "type": "string", "description": "owner/name" },
+          "step": { "type": "string", "description": "The gate step that runs it (go test, ui test, a ship.yaml step)." },
+          "scope": { "type": "string", "description": "Go package or test file." },
+          "name": { "type": "string", "description": "The test; absent: the package or file failed without a test named." },
+          "red": { "type": "integer", "format": "int64", "description": "Runs it was red in." },
+          "runs": { "type": "integer", "format": "int64", "description": "Runs that reached its step from its first red on, red or green." },
+          "lastRedAt": { "type": "string", "format": "date-time", "description": "When its last red run started." }
         }
       },
       "IdeaCreate": {

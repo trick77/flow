@@ -262,6 +262,23 @@ export interface Idea {
   doneAt?: string;
 }
 
+export interface FlakyTest {
+  /** owner/name */
+  repo: string;
+  /** The gate step that runs it (go test, ui test, a ship.yaml step). */
+  step: string;
+  /** Go package or test file. */
+  scope: string;
+  /** The test; absent: the package or file failed without a test named. */
+  name?: string;
+  /** Runs it was red in. */
+  red: number;
+  /** Runs that reached its step from its first red on, red or green. */
+  runs: number;
+  /** When its last red run started. */
+  lastRedAt: string;
+}
+
 export interface IdeaCreate {
   /** 1 to 2000 characters after trimming. */
   text: string;
