@@ -26,6 +26,7 @@
     { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
     { "name": "ideas", "description": "Thoughts the owner keeps for a project, never sent to an agent." },
     { "name": "checks", "description": "ship's gate runs in a project's sessions and the flaky tests they show." },
+    { "name": "deploy", "description": "Deploy servers (Docker hosts running the deploy agent) and what runs on each." },
     { "name": "notifications", "description": "Push notifications to the owner's browsers." },
     { "name": "egress", "description": "The sandbox's way out through Flow: mode, host rules, the target log and open questions." },
     { "name": "meta", "description": "The running build." }
@@ -751,6 +752,27 @@
         "responses": { "204": { "description": "Deleted." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/deploy/servers": {
+      "get": {
+        "tags": ["deploy"], "operationId": "listDeployServers", "x-flow-area": "deploy",
+        "summary": "Deploy servers", "description": "Every registered deploy server with what runs there, asked live from each agent at once. A server that cannot be asked carries error and no targets; the list still answers.",
+        "responses": { "200": { "description": "The servers.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployServers" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "post": {
+        "tags": ["deploy"], "operationId": "createDeployServer", "x-flow-area": "deploy",
+        "summary": "Add a deploy server", "description": "Registers a deploy agent; its token is stored sealed and never shown again. invalid_request (field name) for a name other than 1-64 characters of a-z, 0-9 and - not starting with -, (field url) for a URL that is not absolute https without user info, query or fragment, (field token) for a token outside 32-4096 printable ASCII bytes; detail gives the reason. conflict for a name already in use.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployServerCreate" } } } },
+        "responses": { "201": { "description": "Added.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployServer" } } } }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/deploy/servers/{serverId}": {
+      "delete": {
+        "tags": ["deploy"], "operationId": "deleteDeployServer", "x-flow-area": "deploy",
+        "summary": "Remove a deploy server", "description": "Forgets the server and its token; nothing on the server changes.",
+        "parameters": [{ "$ref": "#/components/parameters/DeployServerID" }],
+        "responses": { "204": { "description": "Removed." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/push": {
       "get": {
         "tags": ["notifications"], "operationId": "getPush", "x-flow-area": "notifications",
@@ -873,6 +895,7 @@
       "KeyID": { "name": "keyId", "in": "path", "required": true, "description": "API key id.", "schema": { "type": "string" } },
       "TokenID": { "name": "tokenId", "in": "path", "required": true, "description": "API token id.", "schema": { "type": "string" } },
       "IdeaID": { "name": "ideaId", "in": "path", "required": true, "description": "Idea id.", "schema": { "type": "string" } },
+      "DeployServerID": { "name": "serverId", "in": "path", "required": true, "description": "Deploy server id.", "schema": { "type": "string" } },
       "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox; 0 is the files of the session's directory.", "schema": { "type": "integer" } },
       "RuleID": { "name": "ruleId", "in": "path", "required": true, "description": "Egress rule id.", "schema": { "type": "string" } },
       "AskID": { "name": "askId", "in": "path", "required": true, "description": "Egress question id.", "schema": { "type": "string" } }
@@ -1122,6 +1145,66 @@
         "properties": {
           "text": { "type": "string", "description": "1 to 2000 characters after trimming." },
           "done": { "type": "boolean", "description": "true marks it done, false opens it again." }
+        }
+      },
+      "DeployServer": {
+        "type": "object", "required": ["id", "name", "url", "createdAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "url": { "type": "string", "description": "The agent's base URL, https." },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "DeployServerCreate": {
+        "type": "object", "required": ["name", "url", "token"],
+        "properties": {
+          "name": { "type": "string", "description": "1 to 64 characters of a-z, 0-9 and -, not starting with -; lower-cased after trimming." },
+          "url": { "type": "string", "description": "The agent's base URL: absolute https, no user info, query or fragment." },
+          "token": { "type": "string", "description": "The agent's bearer token, 32 to 4096 printable ASCII bytes; write-only." }
+        }
+      },
+      "DeployLast": {
+        "type": "object", "required": ["id", "state"],
+        "properties": {
+          "id": { "type": "string", "description": "The agent's run id." },
+          "state": { "type": "string", "description": "queued, pulling, starting, done or failed." },
+          "endedAt": { "type": "string", "format": "date-time", "description": "Absent: still running." }
+        }
+      },
+      "DeployTarget": {
+        "type": "object", "required": ["project", "service", "container", "replicas", "image", "state", "startedAt", "deployable"],
+        "properties": {
+          "project": { "type": "string", "description": "The compose project." },
+          "service": { "type": "string", "description": "The compose service." },
+          "container": { "type": "string" },
+          "replicas": { "type": "integer" },
+          "image": { "type": "string" },
+          "digest": { "type": "string" },
+          "version": { "type": "string", "description": "The image's version label." },
+          "revision": { "type": "string", "description": "The image's revision label." },
+          "state": { "type": "string", "description": "The container's state as Docker reports it." },
+          "health": { "type": "string" },
+          "startedAt": { "type": "string", "format": "date-time" },
+          "deployable": { "type": "boolean", "description": "The agent would deploy it." },
+          "reason": { "type": "string", "description": "Why it is not deployable." },
+          "lastDeploy": { "$ref": "#/components/schemas/DeployLast", "description": "The agent's latest run for it; absent: none." }
+        }
+      },
+      "DeployServerView": {
+        "type": "object", "required": ["server", "targets"],
+        "properties": {
+          "server": { "$ref": "#/components/schemas/DeployServer" },
+          "agentVersion": { "type": "string", "description": "The agent's version; absent when it could not be asked." },
+          "host": { "type": "string", "description": "The agent's host name; absent when it could not be asked." },
+          "targets": { "type": "array", "items": { "$ref": "#/components/schemas/DeployTarget" }, "description": "What runs there; empty when it could not be asked." },
+          "error": { "type": "string", "description": "Why the server could not be asked, short; absent when it answered." }
+        }
+      },
+      "DeployServers": {
+        "type": "object", "required": ["servers"],
+        "properties": {
+          "servers": { "type": "array", "items": { "$ref": "#/components/schemas/DeployServerView" } }
         }
       },
       "PushConfig": {

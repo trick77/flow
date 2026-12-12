@@ -291,6 +291,73 @@ export interface IdeaUpdate {
   done?: boolean;
 }
 
+export interface DeployServer {
+  id: string;
+  name: string;
+  /** The agent's base URL, https. */
+  url: string;
+  createdAt: string;
+}
+
+export interface DeployServerCreate {
+  /** 1 to 64 characters of a-z, 0-9 and -, not starting with -; lower-cased after trimming. */
+  name: string;
+  /** The agent's base URL: absolute https, no user info, query or fragment. */
+  url: string;
+  /** The agent's bearer token, 32 to 4096 printable ASCII bytes; write-only. */
+  token: string;
+}
+
+export interface DeployLast {
+  /** The agent's run id. */
+  id: string;
+  /** queued, pulling, starting, done or failed. */
+  state: string;
+  /** Absent: still running. */
+  endedAt?: string;
+}
+
+export interface DeployTarget {
+  /** The compose project. */
+  project: string;
+  /** The compose service. */
+  service: string;
+  container: string;
+  replicas: number;
+  image: string;
+  digest?: string;
+  /** The image's version label. */
+  version?: string;
+  /** The image's revision label. */
+  revision?: string;
+  /** The container's state as Docker reports it. */
+  state: string;
+  health?: string;
+  startedAt: string;
+  /** The agent would deploy it. */
+  deployable: boolean;
+  /** Why it is not deployable. */
+  reason?: string;
+  /** The agent's latest run for it; absent: none. */
+  lastDeploy?: DeployLast;
+}
+
+export interface DeployServerView {
+  server: DeployServer;
+  /** The agent's version; absent when it could not be asked. */
+  agentVersion?: string;
+  /** The agent's host name; absent when it could not be asked. */
+  host?: string;
+  /** What runs there; empty when it could not be asked. */
+  targets: DeployTarget[];
+  /** Why the server could not be asked, short; absent when it answered. */
+  error?: string;
+}
+
+export interface DeployServers {
+  servers: DeployServerView[];
+}
+
 export interface PushConfig {
   /** The server sends push notifications; false without a configured seal key. */
   available: boolean;

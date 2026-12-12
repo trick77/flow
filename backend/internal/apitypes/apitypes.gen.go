@@ -388,6 +388,79 @@ type IdeaUpdate struct {
 	Done bool `json:"done,omitempty"`
 }
 
+// DeployServer is part of the contract.
+type DeployServer struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// The agent's base URL, https.
+	URL       string    `json:"url"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// DeployServerCreate is part of the contract.
+type DeployServerCreate struct {
+	// 1 to 64 characters of a-z, 0-9 and -, not starting with -; lower-cased after trimming.
+	Name string `json:"name"`
+	// The agent's base URL: absolute https, no user info, query or fragment.
+	URL string `json:"url"`
+	// The agent's bearer token, 32 to 4096 printable ASCII bytes; write-only.
+	Token string `json:"token"`
+}
+
+// DeployLast is part of the contract.
+type DeployLast struct {
+	// The agent's run id.
+	ID string `json:"id"`
+	// queued, pulling, starting, done or failed.
+	State string `json:"state"`
+	// Absent: still running.
+	EndedAt *time.Time `json:"endedAt,omitempty"`
+}
+
+// DeployTarget is part of the contract.
+type DeployTarget struct {
+	// The compose project.
+	Project string `json:"project"`
+	// The compose service.
+	Service   string `json:"service"`
+	Container string `json:"container"`
+	Replicas  int    `json:"replicas"`
+	Image     string `json:"image"`
+	Digest    string `json:"digest,omitempty"`
+	// The image's version label.
+	Version string `json:"version,omitempty"`
+	// The image's revision label.
+	Revision string `json:"revision,omitempty"`
+	// The container's state as Docker reports it.
+	State     string    `json:"state"`
+	Health    string    `json:"health,omitempty"`
+	StartedAt time.Time `json:"startedAt"`
+	// The agent would deploy it.
+	Deployable bool `json:"deployable"`
+	// Why it is not deployable.
+	Reason string `json:"reason,omitempty"`
+	// The agent's latest run for it; absent: none.
+	LastDeploy *DeployLast `json:"lastDeploy,omitempty"`
+}
+
+// DeployServerView is part of the contract.
+type DeployServerView struct {
+	Server DeployServer `json:"server"`
+	// The agent's version; absent when it could not be asked.
+	AgentVersion string `json:"agentVersion,omitempty"`
+	// The agent's host name; absent when it could not be asked.
+	Host string `json:"host,omitempty"`
+	// What runs there; empty when it could not be asked.
+	Targets []DeployTarget `json:"targets"`
+	// Why the server could not be asked, short; absent when it answered.
+	Error string `json:"error,omitempty"`
+}
+
+// DeployServers is part of the contract.
+type DeployServers struct {
+	Servers []DeployServerView `json:"servers"`
+}
+
 // PushConfig is part of the contract.
 type PushConfig struct {
 	// The server sends push notifications; false without a configured seal key.

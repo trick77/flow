@@ -125,6 +125,10 @@ var Routes = []Route{
 
 	{"GET", "/api/projects/{projectId}/flaky-tests", "listFlakyTests", "checks", false, false, func(a *Areas) http.HandlerFunc { return a.Checks.ListFlakyTests }},
 
+	{"GET", "/api/deploy/servers", "listDeployServers", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.ListDeployServers }},
+	{"POST", "/api/deploy/servers", "createDeployServer", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.CreateDeployServer }},
+	{"DELETE", "/api/deploy/servers/{serverId}", "deleteDeployServer", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.DeleteDeployServer }},
+
 	{"GET", "/api/push", "getPush", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.GetPush }},
 	{"PUT", "/api/push/subscription", "savePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.SavePushSubscription }},
 	{"DELETE", "/api/push/subscription", "deletePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.DeletePushSubscription }},
@@ -198,6 +202,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Checks == nil {
 		a.Checks = n
+	}
+	if a.Deploy == nil {
+		a.Deploy = n
 	}
 	if a.Notifications == nil {
 		a.Notifications = n
