@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,8 +27,19 @@ type LogStore interface {
 	Add(ctx context.Context, rows []LogRow) error
 	// Prune removes the days before day (YYYY-MM-DD).
 	Prune(ctx context.Context, day string) (int64, error)
-	// Forget removes every row of a host and port rules decides.
-	Forget(ctx context.Context, rules Rules) (int64, error)
+	// Forget removes the rows of every host and port match takes that were last seen at or before before.
+	Forget(ctx context.Context, match func(host string, port int) bool, before time.Time) (int64, error)
+}
+
+// forgetKeep is how long a forget still drops late entries: a connection decided before it is recorded after its
+// hold and its address lookup, well within this.
+const forgetKeep = 2 * time.Minute
+
+// forget is one Recorder.Forget: what it matches, from when back, and whether the store has done it yet.
+type forget struct {
+	match  func(host string, port int) bool
+	at     time.Time
+	stored bool
 }
 
 // Entry is one connection's decision.
@@ -58,33 +71,61 @@ type Recorder struct {
 	mu      sync.Mutex
 	pending map[logKey]*LogRow
 	dropped int
+	forgets []forget
 }
 
-// Forget drops the log of every host and port a rule of gone decides, what is pending and what is stored: a removed
-// rule's verdicts are no history the host is judged by (a host unblocked is not shown refused).
-func (r *Recorder) Forget(ctx context.Context, gone Rules) error {
-	if len(gone) == 0 {
-		return nil
-	}
+// Forget drops the log of every host and port match takes up to at, what is pending, what is stored and an entry
+// decided by then that comes late: a removed rule's verdicts, and those from before it, are no history the host is
+// judged by (a host unblocked is not shown refused). A row seen after at stays: its newest verdict is the policy's
+// since. A failed store delete is tried again at the next flush.
+func (r *Recorder) Forget(ctx context.Context, match func(host string, port int) bool, at time.Time) error {
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
 	r.mu.Lock()
-	for k := range r.pending {
-		if gone.match(k.host, k.port) {
+	r.forgets = slices.DeleteFunc(r.forgets, func(f forget) bool { return f.stored && at.Sub(f.at) > forgetKeep })
+	r.forgets = append(r.forgets, forget{match: match, at: at})
+	for k, row := range r.pending {
+		if !row.LastSeen.After(at) && match(k.host, k.port) {
 			delete(r.pending, k)
 		}
 	}
 	r.mu.Unlock()
-	_, err := r.Store.Forget(ctx, gone)
-	return err
+	return r.storeForgets(ctx)
 }
 
-// Record counts e.
+// storeForgets has the store do the forgets it has not done yet. wmu held: only its holder changes the list, so the
+// indexes stay; mu guards the flag against Record's reads.
+func (r *Recorder) storeForgets(ctx context.Context) error {
+	var errs []error
+	for i := range r.forgets {
+		r.mu.Lock()
+		f := r.forgets[i]
+		r.mu.Unlock()
+		if f.stored {
+			continue
+		}
+		if _, err := r.Store.Forget(ctx, f.match, f.at); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		r.mu.Lock()
+		r.forgets[i].stored = true
+		r.mu.Unlock()
+	}
+	return errors.Join(errs...)
+}
+
+// Record counts e. An entry a forget since its At takes is dropped.
 func (r *Recorder) Record(e Entry) {
 	at := e.At.UTC()
 	k := logKey{day: at.Format(time.DateOnly), host: e.Host, port: e.Port, verdict: e.Verdict, project: e.ProjectID}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for _, f := range r.forgets {
+		if !at.After(f.at) && f.match(e.Host, e.Port) {
+			return
+		}
+	}
 	if r.pending == nil {
 		r.pending = map[logKey]*LogRow{}
 	}
@@ -112,11 +153,14 @@ func (r *Recorder) Pending() []LogRow {
 	return out
 }
 
-// Flush writes what was recorded since the last flush. Rows a failed write held are kept for the next one.
+// Flush writes what was recorded since the last flush, and tries the forgets the store failed again. Rows a failed
+// write held are kept for the next one.
 func (r *Recorder) Flush(ctx context.Context) error {
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	ferr := r.storeForgets(ctx) // the pending rows are past every forget already: writing them stays right
 	r.mu.Lock()
+	r.forgets = slices.DeleteFunc(r.forgets, func(f forget) bool { return f.stored && time.Since(f.at) > forgetKeep })
 	batch, dropped := r.pending, r.dropped
 	r.pending, r.dropped = nil, 0
 	r.mu.Unlock()
@@ -124,7 +168,7 @@ func (r *Recorder) Flush(ctx context.Context) error {
 		r.Log.Warn("egress log: rows dropped, too many distinct targets between two writes", "dropped", dropped)
 	}
 	if len(batch) == 0 {
-		return nil
+		return ferr
 	}
 	rows := make([]LogRow, 0, len(batch))
 	for _, row := range batch {
@@ -136,9 +180,9 @@ func (r *Recorder) Flush(ctx context.Context) error {
 			r.mergeLocked(row)
 		}
 		r.mu.Unlock()
-		return err
+		return errors.Join(ferr, err)
 	}
-	return nil
+	return ferr
 }
 
 func (r *Recorder) mergeLocked(row LogRow) {
@@ -254,7 +298,7 @@ func (s SQL) Prune(ctx context.Context, day string) (int64, error) {
 }
 
 // Forget implements LogStore.
-func (s SQL) Forget(ctx context.Context, rules Rules) (int64, error) {
+func (s SQL) Forget(ctx context.Context, match func(host string, port int) bool, before time.Time) (int64, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -272,7 +316,7 @@ func (s SQL) Forget(ctx context.Context, rules Rules) (int64, error) {
 			_ = q.Close()
 			return 0, err
 		}
-		if rules.match(host, port) {
+		if match(host, port) {
 			gone = append(gone, hostPort{host, port})
 		}
 	}
@@ -281,7 +325,8 @@ func (s SQL) Forget(ctx context.Context, rules Rules) (int64, error) {
 	}
 	var n int64
 	for _, k := range gone {
-		res, err := tx.ExecContext(ctx, `DELETE FROM egress_log WHERE host = ? AND port = ?`, k.host, k.port)
+		res, err := tx.ExecContext(ctx, `DELETE FROM egress_log WHERE host = ? AND port = ? AND last_seen <= ?`,
+			k.host, k.port, store.Format(before))
 		if err != nil {
 			return 0, err
 		}

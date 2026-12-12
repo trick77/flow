@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -143,8 +144,8 @@ func TestAPI_recentAndQuestions(t *testing.T) {
 func TestAPI_recentForgetsRemovedRules(t *testing.T) {
 	r := newSvc(t, ModeAsk)
 	rec := &Recorder{Store: SQL{DB: r.db}, Log: slog.New(slog.DiscardHandler)}
-	r.svc.Forget = func(ctx context.Context, gone Rules) {
-		if err := rec.Forget(ctx, gone); err != nil {
+	r.svc.Forget = func(ctx context.Context, match func(string, int) bool, at time.Time) {
+		if err := rec.Forget(ctx, match, at); err != nil {
 			t.Error(err)
 		}
 	}
@@ -177,11 +178,15 @@ func TestAPI_recentForgetsRemovedRules(t *testing.T) {
 	put("gone.example", Deny, "p2")
 	rec.Record(Entry{Host: "gone.example", Port: 443, Verdict: Deny, At: t0}) // pending at the delete
 	rec.Record(Entry{Host: "other.example", Port: 443, Verdict: Deny, At: t0})
+	// A host another rule still decides keeps its log.
+	wild := put("*.wild.example", Deny, "")
+	put("api.wild.example", Deny, "")
+	rec.Record(Entry{Host: "api.wild.example", Port: 443, Verdict: Deny, At: t0})
 	if got := results(); got["blocked.example"] != apitypes.EgressResultBlocked ||
 		got["later.example"] != apitypes.EgressResultAllowed || got["gone.example"] != apitypes.EgressResultBlocked {
 		t.Fatalf("before %v", got)
 	}
-	for _, id := range []string{blocked, allowed} {
+	for _, id := range []string{blocked, allowed, wild} {
 		if c := call(t, a.DeleteEgressRule, "DELETE", "/", "", map[string]string{"ruleId": id}); c.Code != 204 {
 			t.Fatalf("delete %d", c.Code)
 		}
@@ -193,8 +198,8 @@ func TestAPI_recentForgetsRemovedRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := results()
-	if want := map[string]apitypes.EgressResult{"other.example": apitypes.EgressResultRefused}; len(got) != 1 ||
-		got["other.example"] != want["other.example"] {
+	if want := map[string]apitypes.EgressResult{"other.example": apitypes.EgressResultRefused,
+		"api.wild.example": apitypes.EgressResultBlocked}; !maps.Equal(got, want) {
 		t.Errorf("after %v, want %v", got, want)
 	}
 	// Refused again without a rule: refused it is.

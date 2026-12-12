@@ -308,9 +308,9 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 		return nil, err
 	}
 	eg.svc.Hosts = eg.hosts
-	eg.svc.Forget = func(ctx context.Context, gone egress.Rules) {
-		if err := eg.rec.Forget(ctx, gone); err != nil {
-			log.Warn("egress log: a removed rule's hosts not forgotten", "err", err)
+	eg.svc.Forget = func(ctx context.Context, match func(string, int) bool, at time.Time) {
+		if err := eg.rec.Forget(ctx, match, at); err != nil {
+			log.Warn("egress log: a removed rule's hosts not forgotten yet, again at the next write", "err", err)
 		}
 	}
 	if cfg.Egress.LegacyDenySet {

@@ -129,15 +129,19 @@ type Service struct {
 	Open time.Duration
 	// Hosts describes the hosts asked about and given a rule; nil: no descriptions.
 	Hosts *Describer
-	// Forget is handed the host rules a reload found gone (a removal, a project's delete), for the target log to
-	// drop what they decided; nil: kept. Called without the lock.
-	Forget func(ctx context.Context, gone Rules)
+	// Forget is handed, after a reload found host rules gone (a removal, a project's delete), the hosts and ports
+	// they decided that no rule left nor the built-in list decides, and when: the target log drops their verdicts
+	// up to then. nil: kept. Called without the lock.
+	Forget func(ctx context.Context, match func(host string, port int) bool, at time.Time)
 
-	mu    sync.Mutex
-	rules []RuleRow
-	mode  Mode
-	temp  map[hostPort]time.Time
-	asks  map[hostPort]*ask
+	// reloadMu orders the reloads: an older read swapped in after a newer one would take the newer one's rules for
+	// gone.
+	reloadMu sync.Mutex
+	mu       sync.Mutex
+	rules    []RuleRow
+	mode     Mode
+	temp     map[hostPort]time.Time
+	asks     map[hostPort]*ask
 }
 
 func (s *Service) now() time.Time {
@@ -173,22 +177,33 @@ func (s *Service) Load(ctx context.Context) error {
 
 // Reload reads the rules again after a change made elsewhere (a project's delete took its rules).
 func (s *Service) Reload(ctx context.Context) error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
 	rules, err := s.Store.Rules(ctx)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	var gone Rules
+	var gone, left Rules
 	for _, old := range s.rules {
 		if old.Kind != KindNet && !slices.ContainsFunc(rules, func(r RuleRow) bool { return r.ID == old.ID }) {
 			gone = append(gone, old.Rule())
 		}
 	}
+	for _, r := range rules {
+		if r.Kind != KindNet {
+			left = append(left, r.Rule())
+		}
+	}
 	s.rules = rules
 	s.resettleLocked()
+	at := s.now()
 	s.mu.Unlock()
 	if len(gone) > 0 && s.Forget != nil {
-		s.Forget(ctx, gone)
+		// Not the caller's context: a request gone away must not leave the log half forgotten.
+		s.Forget(context.WithoutCancel(ctx), func(host string, port int) bool {
+			return gone.match(host, port) && !left.match(host, port) && !Builtin.match(host, port)
+		}, at)
 	}
 	return nil
 }
