@@ -129,6 +129,9 @@ type Service struct {
 	Open time.Duration
 	// Hosts describes the hosts asked about and given a rule; nil: no descriptions.
 	Hosts *Describer
+	// Forget is handed the host rules a reload found gone (a removal, a project's delete), for the target log to
+	// drop what they decided; nil: kept. Called without the lock.
+	Forget func(ctx context.Context, gone Rules)
 
 	mu    sync.Mutex
 	rules []RuleRow
@@ -175,9 +178,18 @@ func (s *Service) Reload(ctx context.Context) error {
 		return err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var gone Rules
+	for _, old := range s.rules {
+		if old.Kind != KindNet && !slices.ContainsFunc(rules, func(r RuleRow) bool { return r.ID == old.ID }) {
+			gone = append(gone, old.Rule())
+		}
+	}
 	s.rules = rules
 	s.resettleLocked()
+	s.mu.Unlock()
+	if len(gone) > 0 && s.Forget != nil {
+		s.Forget(ctx, gone)
+	}
 	return nil
 }
 

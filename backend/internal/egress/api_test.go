@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -134,6 +135,72 @@ func TestAPI_recentAndQuestions(t *testing.T) {
 	}
 	if v := waittest.Recv(t, "verdict", held); v != Allow {
 		t.Errorf("verdict %s", v)
+	}
+}
+
+// A removed rule takes its hosts' log along, whether it blocked them (unblocked) or allowed hosts refused before it;
+// so does a project's delete. A host refused without a rule afterwards shows refused again.
+func TestAPI_recentForgetsRemovedRules(t *testing.T) {
+	r := newSvc(t, ModeAsk)
+	rec := &Recorder{Store: SQL{DB: r.db}, Log: slog.New(slog.DiscardHandler)}
+	r.svc.Forget = func(ctx context.Context, gone Rules) {
+		if err := rec.Forget(ctx, gone); err != nil {
+			t.Error(err)
+		}
+	}
+	a := &API{Service: r.svc, Now: r.clock, Pending: rec.Pending}
+	t0 := r.clock()
+	put := func(pattern string, v Verdict, project string) string {
+		t.Helper()
+		rule, err := r.svc.Put(t.Context(), RuleRow{Pattern: pattern, Verdict: v, ProjectID: project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strconv.FormatInt(rule.ID, 10)
+	}
+	results := func() map[string]apitypes.EgressResult {
+		t.Helper()
+		out := map[string]apitypes.EgressResult{}
+		for _, e := range decodeBody[[]apitypes.EgressLogEntry](t, call(t, a.ListEgressLog, "GET", "/", "", nil)) {
+			out[e.Host] = e.Result
+		}
+		return out
+	}
+	blocked := put("blocked.example", Deny, "")
+	rec.Record(Entry{Host: "blocked.example", Port: 443, Verdict: Deny, At: t0})
+	// Refused while unanswered, then allowed with no connection since.
+	rec.Record(Entry{Host: "later.example", Port: 443, Verdict: Deny, At: t0})
+	if err := rec.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	allowed := put("later.example", Allow, "")
+	put("gone.example", Deny, "p2")
+	rec.Record(Entry{Host: "gone.example", Port: 443, Verdict: Deny, At: t0}) // pending at the delete
+	rec.Record(Entry{Host: "other.example", Port: 443, Verdict: Deny, At: t0})
+	if got := results(); got["blocked.example"] != apitypes.EgressResultBlocked ||
+		got["later.example"] != apitypes.EgressResultAllowed || got["gone.example"] != apitypes.EgressResultBlocked {
+		t.Fatalf("before %v", got)
+	}
+	for _, id := range []string{blocked, allowed} {
+		if c := call(t, a.DeleteEgressRule, "DELETE", "/", "", map[string]string{"ruleId": id}); c.Code != 204 {
+			t.Fatalf("delete %d", c.Code)
+		}
+	}
+	if _, err := r.db.ExecContext(t.Context(), `DELETE FROM projects WHERE id = 'p2'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := results()
+	if want := map[string]apitypes.EgressResult{"other.example": apitypes.EgressResultRefused}; len(got) != 1 ||
+		got["other.example"] != want["other.example"] {
+		t.Errorf("after %v, want %v", got, want)
+	}
+	// Refused again without a rule: refused it is.
+	rec.Record(Entry{Host: "blocked.example", Port: 443, Verdict: Deny, At: t0.Add(time.Minute)})
+	if got := results(); got["blocked.example"] != apitypes.EgressResultRefused {
+		t.Errorf("refused again %v", got)
 	}
 }
 

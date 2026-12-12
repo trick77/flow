@@ -310,7 +310,8 @@ func (a *API) ListEgressLog(w http.ResponseWriter, r *http.Request) {
 }
 
 // result is a host's result now: what the policy says when a rule, the built-in list or an allowance names it, else
-// the newest logged verdict (unlisted: mode off let it through, or a rule allowed it that is gone now).
+// the newest logged verdict (unlisted: mode off let it through). A removed rule took its hosts' log along
+// (Recorder.Forget), so no verdict here is one a rule gone now made, nor one from before that rule.
 func result(k hostPort, last Verdict, waiting bool, p Policy) apitypes.EgressResult {
 	if waiting {
 		return apitypes.EgressResultWaiting
