@@ -277,12 +277,15 @@ describe("SessionView", () => {
 
     it("files a fresh course's conversation in its first station", async () => {
       const container = run(lead({ guard: true, steps }));
+      // Nothing stamped while the agent works: the first station stands for
+      // it, running.
       const plan = await screen.findByRole("button", {
-        name: "Plan: Not yet",
+        name: "Plan: working",
       });
       expect(plan).toHaveAttribute("aria-expanded", "true");
+      expect(plan.closest("li")).toHaveClass("running");
       expect(
-        screen.getByRole("button", { name: "Units: Not yet" }),
+        screen.getByRole("button", { name: "Units: not yet" }),
       ).toBeDisabled();
       const body = plan.closest("li")?.querySelector(".st-b") as HTMLElement;
       expect(within(body).getByText("Build it")).toBeInTheDocument();
@@ -294,7 +297,7 @@ describe("SessionView", () => {
     it("shows the working row inside the first station, not after the last", async () => {
       const container = run(lead({ guard: true, steps }, "thinking"), false);
       const plan = await screen.findByRole("button", {
-        name: "Plan: Not yet",
+        name: "Plan: working",
       });
       const body = plan.closest("li")?.querySelector(".st-b") as HTMLElement;
       expect(within(body).getByText("Build it")).toBeInTheDocument();
@@ -302,6 +305,41 @@ describe("SessionView", () => {
       const working = body.querySelector(".working");
       expect(working).not.toBeNull();
       expect(working?.nextElementSibling).toHaveAttribute("data-follow-end");
+    });
+
+    it("shows what a station produced on top of its body", async () => {
+      run(
+        lead(
+          {
+            guard: true,
+            steps: [
+              { id: "plan", state: "done", round: 1 },
+              { id: "units", state: "running", round: 1 },
+              pending("merge"),
+            ],
+            spans: [{ step: "units", seq: 1, at: "2026-12-12T08:00:00Z" }],
+            units: [
+              {
+                id: "u1",
+                step: "units",
+                title: "ZH: Zurich",
+                state: "running",
+                at: "2026-12-12T08:00:00Z",
+              },
+            ],
+          },
+          "result",
+        ),
+      );
+      const units = await screen.findByRole("button", {
+        name: "Units: 1 running",
+      });
+      const body = units.closest("li")?.querySelector(".st-b") as HTMLElement;
+      const table = within(body).getByRole("table");
+      expect(within(table).getByText("Zurich")).toBeInTheDocument();
+      // The result comes before the conversation.
+      expect(body.firstElementChild).toContainElement(table);
+      expect(within(body).getByText("Build it")).toBeInTheDocument();
     });
 
     it("keeps the flat timeline for a begun course without spans", async () => {

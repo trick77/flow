@@ -1,25 +1,38 @@
 import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { Course, CourseStep, CourseStepId } from "../api/types.gen";
+import type {
+  Course,
+  CourseSpan,
+  CourseStep,
+  CourseStepId,
+} from "../api/types.gen";
 import type { TimelineItem } from "../timeline/fold";
-import { useFormatDuration } from "../timeline/time";
+import { useFormatDuration, useNow } from "../timeline/time";
 import { assign, cycleOf, type Pieces, type Station } from "./assign";
-import { Dot } from "./Dot";
-import { current, summary, timeOf, type Now } from "./model";
+import { Dot, Mark as Sign } from "./Dot";
+import {
+  current,
+  offState,
+  shownSteps,
+  summary,
+  timeOf,
+  took,
+  type Now,
+} from "./model";
 import { Work } from "./Work";
 import "./course.css";
 
-// took is the time the station's finished passes took, in ms; undefined
-// while none finished.
-function took(st: Station): number | undefined {
-  let sum: number | undefined;
-  for (const sp of st.spans) {
-    if (sp.end === undefined) continue;
-    const ms = Date.parse(sp.end) - Date.parse(sp.at);
-    if (!Number.isNaN(ms)) sum = (sum ?? 0) + Math.max(0, ms);
-  }
-  return sum;
+// Elapsed is a running station's time, ticking: its ended passes and the
+// open one up to now, or the time since since.
+function Elapsed({ spans, since }: { spans: CourseSpan[]; since?: string }) {
+  const clock = useNow();
+  const duration = useFormatDuration();
+  const ms =
+    since !== undefined ? clock - Date.parse(since) : took(spans, clock);
+  return ms === undefined || Number.isNaN(ms) ? null : (
+    <>{duration(Math.max(0, ms))}</>
+  );
 }
 
 // holderOf is the station holding the timeline's last item (its last piece,
@@ -55,70 +68,17 @@ function holderOf(
 // a struck ring when it does not happen, an empty ring still to come; a
 // stamp that wants a look keeps the course's own sign.
 function Mark({ state, wait }: { state: CourseStep["state"]; wait: boolean }) {
-  if (wait)
-    return (
-      <svg className="st-mk" viewBox="0 0 16 16" aria-hidden="true">
-        <circle
-          cx="8"
-          cy="8"
-          r="6.4"
-          fill="none"
-          stroke="#e0b46a"
-          strokeWidth="1.6"
-        />
-        <circle cx="8" cy="8" r="3" fill="#e0b46a" />
-      </svg>
-    );
+  if (wait) return <Sign kind="wait" />;
   switch (state) {
     case "done":
-      return (
-        <svg className="st-mk" viewBox="0 0 16 16" aria-hidden="true">
-          <circle cx="8" cy="8" r="7" fill="#5fa97a" />
-          <path
-            d="M4.9 8.3l2.1 2.1 4.2-4.5"
-            fill="none"
-            stroke="#1b1b1a"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
+      return <Sign kind="done" />;
     case "running":
-      return <span className="st-mk st-run" aria-hidden="true" />;
+      return <Sign kind="run" />;
     case "off":
     case "none":
-      return (
-        <svg className="st-mk" viewBox="0 0 16 16" aria-hidden="true">
-          <circle
-            cx="8"
-            cy="8"
-            r="6.2"
-            fill="none"
-            stroke="#3a3a37"
-            strokeWidth="1.5"
-          />
-          <path
-            d="M5.4 8h5.2"
-            stroke="#6f6d66"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
+      return <Sign kind="skip" />;
     case "pending":
-      return (
-        <svg className="st-mk" viewBox="0 0 16 16" aria-hidden="true">
-          <circle
-            cx="8"
-            cy="8"
-            r="6.2"
-            fill="none"
-            stroke="#4b4a46"
-            strokeWidth="1.5"
-          />
-        </svg>
-      );
+      return <Sign kind="pending" />;
   }
   return <Dot state={state} />;
 }
@@ -146,6 +106,7 @@ export function Stations({
   working = null,
   result,
   wait,
+  inResult,
 }: {
   course: Course;
   items: TimelineItem[];
@@ -163,22 +124,51 @@ export function Stations({
   result?: (st: Station) => ReactNode;
   // The line that waits on the owner, under the result.
   wait?: (st: Station) => ReactNode;
+  // The item shows in the station's result: its conversation leaves it out.
+  inResult?: (st: Station, item: TimelineItem) => boolean;
 }) {
   const { t } = useTranslation("course");
   const duration = useFormatDuration();
   const id = useId();
   const [pieces] = useState<Pieces>(() => new Map());
   const [olderPieces] = useState<Pieces>(() => new Map());
+  // Only the steps the list shows file items: a hidden one began nothing.
   const { earlier, stations } = useMemo(
-    () => assign(items, course, pieces),
+    () => assign(items, { ...course, steps: shownSteps(course) }, pieces),
     [items, course, pieces],
   );
   const newest = course.earlier?.[course.earlier.length - 1];
   const cycle = useMemo(
-    () => cycleOf(earlier, newest, olderPieces),
+    () =>
+      cycleOf(
+        earlier,
+        newest?.steps
+          ? {
+              ...newest,
+              steps: shownSteps({ steps: newest.steps, spans: newest.spans }),
+            }
+          : newest,
+        olderPieces,
+      ),
     [earlier, newest, olderPieces],
   );
-  const here = current(course)?.id;
+  // A fresh course while the agent works: nothing stamped, no span yet. The
+  // first station stands for where it is (the turn's start on).
+  const fresh =
+    now?.mode === "work" &&
+    !course.spans?.length &&
+    stations.every(
+      (s) =>
+        s.step.id === "gate" ||
+        s.step.state === "pending" ||
+        offState(s.step.state),
+    )
+      ? stations[0]?.step.id
+      : undefined;
+  const here = useMemo(
+    () => current({ ...course, steps: shownSteps(course) })?.id,
+    [course],
+  );
   const [choice, setChoice] = useState<{
     at?: CourseStepId;
     open: Partial<Record<CourseStepId, boolean>>;
@@ -234,17 +224,21 @@ export function Stations({
     </p>
   );
 
+  // The talk the conversation shows: what the result does not.
+  const said = (st: Station, talk: TimelineItem[]) =>
+    inResult ? talk.filter((it) => !inResult(st, it)) : talk;
+
   // The conversation by pass, a divider before every later pass with items;
   // the first station before any span began holds its talk without one.
   const thread = (st: Station) =>
     st.passes.length === 0
-      ? st.talk.map(renderItem)
+      ? said(st, st.talk).map(renderItem)
       : st.passes.map((p, n) => (
           <Fragment key={`${p.span.seq}`}>
             {n > 0 &&
               p.talk.length + p.work.length > 0 &&
               divider(st, n, p.span.at)}
-            {p.talk.map(renderItem)}
+            {said(st, p.talk).map(renderItem)}
           </Fragment>
         ));
 
@@ -262,28 +256,69 @@ export function Stations({
       result?: ReactNode;
       line?: ReactNode;
       live?: TimelineItem;
+      // A row of the current cycle: its fact reads the course's results.
+      course?: Course;
+      // The fresh course's first station: it stands for the agent at work.
+      fresh?: boolean;
     },
   ) => {
     const step = st.step;
     const sid = step.id;
     const name = t(`step.${sid}`);
-    const fact = summary(t, step);
+    const fact = o.fresh
+      ? t("st.working")
+      : summary(t, step, { course: o.course, wait: o.wait });
     const n = st.spans.length;
+    // The pill: the mock's round, the review's passes, another station's
+    // passes when it ran more than once.
+    const reviews = o.course?.passes?.length ?? n;
+    const rounds = Math.max(step.round, n);
     const passes =
-      n > 1
-        ? sid === "mock" || sid === "mock_review"
-          ? t("st.round", { n })
-          : t("st.passes", { n })
-        : "";
-    const ms = took(st);
+      sid === "mock" || sid === "mock_review"
+        ? rounds > 1
+          ? t("st.round", { n: rounds })
+          : ""
+        : sid === "code_review"
+          ? reviews > 1
+            ? t("st.passes", { n: reviews })
+            : ""
+          : n > 1
+            ? t("st.passes", { n })
+            : "";
+    // Running: the time so far, ticking, and no time of day. Waiting on the
+    // owner: the time its passes took up to the wait, and since when it
+    // waits. Else what its passes took and when the last ended. The mock
+    // review's time is the owner's: no duration.
+    const running = o.fresh || (step.state === "running" && !o.wait);
     const latest = st.spans[n - 1];
-    const time = timeOf(latest?.end ?? latest?.at);
+    const stopped = o.wait && now?.since ? Date.parse(now.since) : undefined;
+    const spent =
+      sid === "mock_review"
+        ? undefined
+        : took(st.spans, Number.isNaN(stopped) ? undefined : stopped);
+    // A wait stamped as it began (the plan at its proposal) took nothing
+    // worth a figure.
+    const ms =
+      o.wait && spent !== undefined && spent < 1000 ? undefined : spent;
+    const du = running ? (
+      <Elapsed spans={st.spans} since={o.fresh ? now?.since : undefined} />
+    ) : ms === undefined ? (
+      ""
+    ) : (
+      duration(ms)
+    );
+    const time = running
+      ? ""
+      : o.wait
+        ? timeOf(now?.since ?? latest?.at)
+        : timeOf(latest?.end ?? latest?.at);
     const body = `${id}-${o.key}`;
+    const state = o.fresh ? "running" : step.state;
     return (
       <li
         key={o.key}
         className={
-          `st-row ${step.state}` +
+          `st-row ${state}` +
           (o.open ? " open" : "") +
           (o.wait ? " st-wait" : "")
         }
@@ -301,7 +336,7 @@ export function Stations({
             if (!o.pinned) o.toggle();
           }}
         >
-          <Mark state={step.state} wait={o.wait === true} />
+          <Mark state={state} wait={o.wait === true} />
           <span className="st-nm">{name}</span>
           <span className="st-sm">
             <span className="st-fact" title={fact}>
@@ -309,7 +344,7 @@ export function Stations({
             </span>
             {passes && <span className="st-note">{passes}</span>}
           </span>
-          <span className="st-du">{ms === undefined ? "" : duration(ms)}</span>
+          <span className="st-du">{du}</span>
           <span className="st-tm">{time}</span>
           <i
             className={o.openable ? "st-chev" : "st-nochev"}
@@ -321,7 +356,7 @@ export function Stations({
           <div className="st-b" id={body}>
             {shows(o.result) && <div className="st-part">{o.result}</div>}
             {shows(o.line) && <div className="st-part">{o.line}</div>}
-            {st.talk.length > 0 && (
+            {said(st, st.talk).length > 0 && (
               <div className="st-thr">
                 <p className="st-sub">{t("st.talk")}</p>
                 {thread(st)}
@@ -352,6 +387,8 @@ export function Stations({
         : undefined;
     return row(st, {
       live,
+      course,
+      fresh: sid === fresh,
       key: sid,
       open,
       openable: can,

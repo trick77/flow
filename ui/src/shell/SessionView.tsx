@@ -84,6 +84,7 @@ import { now as nowOf, stationed } from "../course/model";
 import { RefusalCard } from "../course/RefusalCard";
 import { StatusBox } from "../course/StatusBox";
 import { Stations } from "../course/Stations";
+import { inResult, resultOf } from "../course/results";
 import { RecapBar } from "./Recap";
 import { useSessionTitle } from "./sessionTitle";
 import { useMarkSeen } from "./useMarkSeen";
@@ -1139,6 +1140,7 @@ function MainView({
   // A course that can file the items is the content: them in its stations.
   const course =
     session.course && stationed(session.course) ? session.course : undefined;
+  const sessionId = session.id;
   const renderStations = useMemo(
     () =>
       course &&
@@ -1155,9 +1157,11 @@ function MainView({
           now={courseNow}
           waiting={waiting}
           working={working}
+          result={(st) => resultOf(st, { sessionId, course })}
+          inResult={inResult}
         />
       )),
-    [course, courseNow],
+    [course, courseNow, sessionId],
   );
   // One poll of the session's ports for the header, the cards and the
   // links (PreviewProvider); phones list them in the More menu.

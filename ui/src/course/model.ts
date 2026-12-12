@@ -2,12 +2,14 @@ import type { TFunction } from "i18next";
 
 import type {
   Course,
+  CourseSpan,
   CourseState,
   CourseStep,
   CourseStepId,
+  CourseUnit,
   SessionSummary,
 } from "../api/types.gen";
-import { formatDateTime, formatTime } from "../i18n/format";
+import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
 import type { BackgroundTask } from "../timeline/fold";
 
 // short is a commit id as git shows it short.
@@ -249,8 +251,203 @@ export function timeOf(iso: string | undefined): string {
 
 const at = (s: CourseStep) => timeOf(s.at);
 
-// summary is the step's short line under its label.
-export function summary(t: T, s: CourseStep): string {
+// took is the time spans took, in ms: the ended ones, and an open one up to
+// until when given; undefined while none counts.
+export function took(
+  spans: readonly CourseSpan[],
+  until?: number,
+): number | undefined {
+  let sum: number | undefined;
+  for (const sp of spans) {
+    const end = sp.end !== undefined ? Date.parse(sp.end) : until;
+    if (end === undefined) continue;
+    const ms = end - Date.parse(sp.at);
+    if (!Number.isNaN(ms)) sum = (sum ?? 0) + Math.max(0, ms);
+  }
+  return sum;
+}
+
+// unitsOf is the course's runs counted for a station (units or fixes), in
+// the order they started.
+export function unitsOf(
+  c: Course | undefined,
+  step: "units" | "fixes",
+): CourseUnit[] {
+  return (c?.units ?? []).filter((u) => u.step === step);
+}
+
+// ran: the step began in this cycle (a state past pending, or a span).
+function ran(c: Pick<Course, "steps" | "spans">, id: CourseStepId): boolean {
+  const s = c.steps.find((p) => p.id === id);
+  return (
+    (s !== undefined && s.state !== "pending" && !offState(s.state)) ||
+    (c.spans ?? []).some((sp) => sp.step === id)
+  );
+}
+
+// shownSteps are the steps the station list shows: the mock and its review
+// only when a mock ran in this cycle (a round count kept from an earlier
+// cycle shows nothing), the fixes only once a fix run began. The gate's
+// state is git's: while a step before it is still to come or runs, a pass
+// it shows is an earlier push's, and the gate is still to come.
+export function shownSteps(
+  c: Pick<Course, "steps" | "spans" | "mocks" | "units">,
+): CourseStep[] {
+  const mocked =
+    ran(c, "mock") || ran(c, "mock_review") || (c.mocks?.length ?? 0) > 0;
+  const fixed =
+    ran(c, "fixes") || (c.units ?? []).some((u) => u.step === "fixes");
+  const shown = c.steps.filter((s) =>
+    s.id === "mock" || s.id === "mock_review"
+      ? mocked
+      : s.id === "fixes"
+        ? fixed
+        : true,
+  );
+  return shown.map((s, i) =>
+    s.id === "gate" &&
+    (s.state === "done" || s.state === "stale") &&
+    shown
+      .slice(0, i)
+      .some((p) => p.state === "pending" || p.state === "running")
+      ? { id: s.id, round: s.round, state: "pending" }
+      : s,
+  );
+}
+
+// The newest mock round's files.
+function newestMocks(c: Course): string[] {
+  const mocks = c.mocks ?? [];
+  const round = Math.max(0, ...mocks.map((m) => m.round));
+  return mocks.filter((m) => m.round === round).map((m) => m.file);
+}
+
+// FactOf is what the fact may read besides the step: the course's results
+// (absent on an older host, then the step's own fact), and whether the
+// course waits on the owner at this station.
+export interface FactOf {
+  course?: Course;
+  wait?: boolean;
+}
+
+// richer is the fact the course's results give, the wait's included;
+// undefined when they give none.
+function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
+  const c = o.course;
+  const sep = t("sm.sep");
+  if (o.wait) {
+    if (s.id === "mock_review") return t("sm.mockReviewWait");
+    if (s.id === "plan") return t("sm.planWait");
+    if (s.id === "merge" && s.state !== "done")
+      return c?.pull
+        ? t("sm.mergeWait", { pr: c.pull.number })
+        : t("sm.mergeWaitNoPr");
+  }
+  if (!c) return undefined;
+  switch (`${s.id}:${s.state}`) {
+    case "mock:done": {
+      const files = newestMocks(c);
+      return files.length > 0 ? files.join(", ") : undefined;
+    }
+    case "plan_check:done": {
+      const n = c.objections?.length ?? 0;
+      return n > 0 ? t("sm.objections", { count: n }) : t("sm.noObjections");
+    }
+    case "units:running": {
+      const units = unitsOf(c, "units");
+      if (units.length === 0) return undefined;
+      const done = units.filter((u) => u.state === "done").length;
+      const running = units.filter((u) => u.state === "running").length;
+      const failed = units.filter((u) => u.state === "failed").length;
+      const parts: string[] = [];
+      if (done > 0) parts.push(t("sm.unitsOf", { done, total: units.length }));
+      if (running > 0) parts.push(t("sm.unitsRunningN", { count: running }));
+      if (failed > 0) parts.push(t("sm.unitsFailedN", { count: failed }));
+      return parts.join(sep);
+    }
+    case "units:done": {
+      const units = unitsOf(c, "units");
+      if (units.length === 0) return undefined;
+      const seen = units.filter((u) => !u.session);
+      const files = seen.reduce((n, u) => n + (u.files ?? 0), 0);
+      const added = seen.reduce((n, u) => n + (u.added ?? 0), 0);
+      const removed = seen.reduce((n, u) => n + (u.removed ?? 0), 0);
+      const parts: string[] = [
+        t("sm.unitsDoneN", {
+          count: units.filter((u) => u.state === "done").length,
+        }),
+      ];
+      if (seen.length > 0) {
+        parts.push(t("sm.files", { count: files }));
+        parts.push(
+          removed > 0
+            ? t("sm.linesBoth", {
+                added: formatNumber(added),
+                removed: formatNumber(removed),
+              })
+            : t("sm.lines", { added: formatNumber(added) }),
+        );
+      }
+      return parts.join(sep);
+    }
+    case "code_review:running":
+    case "code_review:done": {
+      const passes = c.passes ?? [];
+      const level = s.level ?? passes[passes.length - 1]?.level;
+      const parts = level ? [level] : [];
+      if (s.state === "running") {
+        if (passes.length === 0 && !level) return undefined;
+        parts.push(t("sm.passRunning", { n: Math.max(1, passes.length) }));
+        return parts.join(sep);
+      }
+      if (passes.length === 0) return undefined;
+      const count = passes.reduce((n, p) => n + (p.count ?? 0), 0);
+      parts.push(
+        count > 0
+          ? t("sm.findings", { count })
+          : passes.some((p) => p.cut)
+            ? t("sm.findingsCut")
+            : t("sm.noFindings"),
+      );
+      return parts.join(sep);
+    }
+    case "fixes:running":
+    case "fixes:done": {
+      const runs = unitsOf(c, "fixes");
+      if (runs.length === 0) return undefined;
+      const after = runs.reduce((n, u) => n + (u.after ?? 0), 0);
+      const parts: string[] = [t("sm.runs", { count: runs.length })];
+      if (after > 0) parts.push(t("sm.afterFindings", { count: after }));
+      return parts.join(sep);
+    }
+    case "gate:done":
+      return s.commit ? t("sm.gateOn", { commit: short(s.commit) }) : undefined;
+    case "merge:done": {
+      const p = c.pull;
+      if (!p) return undefined;
+      const parts: string[] = [
+        p.method
+          ? t("sm.mergedBy", { pr: p.number, method: p.method })
+          : t("sm.merged", { pr: p.number }),
+      ];
+      if (p.commits) parts.push(t("sm.commits", { count: p.commits }));
+      return parts.join(sep);
+    }
+    case "release:pending":
+      return current(c)?.id === "merge" ? t("sm.afterMerge") : undefined;
+    case "release:done":
+      return c.release?.version
+        ? t("sm.released", { version: c.release.version })
+        : t("sm.releaseOk");
+  }
+  return undefined;
+}
+
+// summary is the step's short line under its label: what its results say
+// when the course carries them, else what the stamp says.
+export function summary(t: T, s: CourseStep, o: FactOf = {}): string {
+  const rich = richer(t, s, o);
+  if (rich !== undefined) return rich;
   const count = s.count ?? 0;
   switch (`${s.id}:${s.state}`) {
     case "plan:done":
@@ -288,8 +485,6 @@ export function summary(t: T, s: CourseStep): string {
       return t("sm.gateRunning", { at: at(s) });
     case "gate:stale":
       return t("sm.gateStale");
-    case "gate:pending":
-      return t("sm.gatePending");
     case "gate:off":
       return t("sm.gateOff");
     case "merge:done":
