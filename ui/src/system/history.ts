@@ -1,5 +1,5 @@
 // Pure helpers of the system page's charts: gap-free runs of points, a
-// window's extremes, the y scale, and the server's uptime.
+// window's extremes, the y scale, and flow's uptime.
 
 export interface Point {
   t: number;
@@ -95,7 +95,7 @@ export function nearest(times: readonly number[], t: number): number {
   return lo;
 }
 
-// uptime is how long the server has run and since when; null for a start
+// uptime is how long the flow process has run and since when; null for a start
 // time that does not parse.
 export function uptime(
   startedAt: string,

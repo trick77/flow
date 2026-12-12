@@ -38,7 +38,8 @@ export const system = {
   stateFailed: "Failed",
   lastUsedAgo: "last used {{ago}} ago",
   lastUsedNow: "last used just now",
-  uptime: "Server uptime",
+  // Since the flow process started, not the host's uptime.
+  uptime: "Flow uptime",
   since: "since {{at}}",
 
   resources: "Sandbox resources",
