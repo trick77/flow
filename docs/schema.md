@@ -765,7 +765,6 @@ Go types:
 | `color` | TEXT | no | `'auto'` |  |
 | `dir` | TEXT | no | `''` |  |
 | `kind` | TEXT | no | `'standard'` |  |
-| `merge_guard` | INTEGER | no | `1` |  |
 
 Indexes:
 
@@ -1564,7 +1563,6 @@ erDiagram
         TEXT color
         TEXT dir
         TEXT kind
-        INTEGER merge_guard
     }
     push_subscriptions {
         TEXT id PK

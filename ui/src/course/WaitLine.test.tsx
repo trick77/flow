@@ -14,7 +14,6 @@ const step = (
 ): CourseStep => ({ id, state, round: 1, ...more });
 
 const course = (steps: CourseStep[], more: Partial<Course> = {}): Course => ({
-  guard: true,
   steps,
   ...more,
 });

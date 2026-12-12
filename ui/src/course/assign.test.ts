@@ -21,7 +21,6 @@ const span = (
 ): CourseSpan => ({ step: s, seq, at, ...(end && { end }) });
 
 const course = (steps: CourseStep[], spans: CourseSpan[]): Course => ({
-  guard: true,
   steps,
   spans,
 });

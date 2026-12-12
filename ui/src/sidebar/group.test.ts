@@ -53,7 +53,6 @@ const proj = (id: string, createdAt = "2026-11-26T10:00:00Z"): Project => ({
   setup: { state: "none", repos: [] },
   createdAt,
   defaultModel: "",
-  mergeGuard: true,
 });
 
 const ids = (rows: readonly Row[]) =>

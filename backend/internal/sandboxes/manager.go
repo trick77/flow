@@ -1192,8 +1192,7 @@ func (m *Manager) projectRefs(ctx context.Context) ([]flowdproto.ProjectRef, err
 		if err != nil {
 			return nil, fmt.Errorf("repos of project %s: %w", p.ID, err)
 		}
-		ref := flowdproto.ProjectRef{ID: p.ID, Name: p.Name, Repos: make([]flowdproto.RepoRef, 0, len(repos)),
-			MergeGuardOff: !p.MergeGuard}
+		ref := flowdproto.ProjectRef{ID: p.ID, Name: p.Name, Repos: make([]flowdproto.RepoRef, 0, len(repos))}
 		for _, r := range repos {
 			ref.Repos = append(ref.Repos, flowdproto.RepoRef{FullName: r.FullName, DefaultBranch: r.DefaultBranch})
 		}
@@ -1223,7 +1222,7 @@ func (m *Manager) PushProjects(ctx context.Context) {
 }
 
 func sameProjectRef(a, b flowdproto.ProjectRef) bool {
-	return a.ID == b.ID && a.Name == b.Name && slices.Equal(a.Repos, b.Repos) && a.MergeGuardOff == b.MergeGuardOff
+	return a.ID == b.ID && a.Name == b.Name && slices.Equal(a.Repos, b.Repos)
 }
 
 // PushEnv pushes the current set to the sandbox when it is warm, never starting it (a stopped sandbox gets it at its

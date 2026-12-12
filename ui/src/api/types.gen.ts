@@ -765,11 +765,6 @@ export interface Project {
   color?: ProjectColor;
   /** Absent reads as standard; the server always sends it. */
   kind?: ProjectKind;
-  /**
-   * Orchestrator sessions of this project may merge only with the code review and the gate stamped for
-   * HEAD. On by default.
-   */
-  mergeGuard: boolean;
 }
 
 /**
@@ -826,8 +821,6 @@ export interface ProjectUpdate {
    */
   defaultModel?: string;
   color?: ProjectColor;
-  /** Takes effect at the next merge check of the project's running sessions. */
-  mergeGuard?: boolean;
 }
 
 export interface ProjectRepoAdd {
@@ -1207,8 +1200,6 @@ export interface Course {
   pulls?: CoursePull[];
   releases?: CourseRelease[];
   earlier?: CourseEarlier[];
-  /** The merge guard is on for the session's project. */
-  guard: boolean;
   head?: string;
 }
 

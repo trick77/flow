@@ -184,7 +184,6 @@ describe("NewSession without a git identity", () => {
           setup: { state: "none" as const, repos: [] },
           createdAt: "2026-11-01T00:00:00Z",
           defaultModel: "",
-          mergeGuard: true,
         },
       ],
       onCreated: vi.fn(),

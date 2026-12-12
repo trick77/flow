@@ -260,15 +260,12 @@ type Host struct {
 
 	// course is an orchestrator session's course (course.go), nil for every other session. courseGit is what git
 	// said last about the worktrees, courseLast the last course.updated logged (its data); courseReading: a git read
-	// runs, courseAgain: another was asked for meanwhile. guardOff is the project's merge guard switch as last read,
-	// at guardReadAt.
+	// runs, courseAgain: another was asked for meanwhile.
 	course        *course.Fold
 	courseGit     []course.Git
 	courseLast    []byte
 	courseReading bool
 	courseAgain   bool
-	guardOff      bool
-	guardReadAt   time.Time
 	// clones are the repositories found below the session directory (discover), read with the worktrees; tops the
 	// toplevels looked at already; repoDirs each repository's directory and default branch (worktrees first), where
 	// tags waits for its tag.
@@ -331,7 +328,6 @@ func New(cfg Config) (*Host, error) {
 	h.loadSecrets()
 	if courseOn(cfg.Spec) {
 		h.course = course.New() // default branches from the logged worktree.added events
-		h.guardOff = h.readGuardOff()
 		h.tops, h.repoDirs, h.asked, h.pinning = map[string]bool{}, map[string][2]string{}, map[string]bool{}, map[string]bool{}
 		if cfg.Repos != nil {
 			h.tags = newStamper(cfg.Repos, h.courseTagged, cfg.Log)

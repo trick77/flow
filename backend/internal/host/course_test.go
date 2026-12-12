@@ -3,7 +3,6 @@ package host
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,9 +10,7 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
-	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/turnfacts"
 	"github.com/trick77/ship/kit/waittest"
 )
@@ -58,9 +55,7 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	f := newFake()
 	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
 		Push: g.read})
-	if c := lastCourse(t, r.waitKind(event.KindCourseUpdated, 1)); !c.Guard {
-		t.Fatalf("guard off by default: %+v", c)
-	}
+	r.waitKind(event.KindCourseUpdated, 1)
 
 	// Anything but a merge never asks.
 	if v := r.h.CourseCheck("go test ./..."); v.Deny {
@@ -104,22 +99,6 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	if v := r.h.CourseCheck("gh pr merge 12 --rebase"); !v.Deny ||
 		!strings.Contains(v.Reason, "HEAD c2 of trick77/toolkit") {
 		t.Fatalf("verdict %+v", v)
-	}
-
-	// The owner turns the guard off for the project: let through, the course says so.
-	b, _ := json.Marshal(map[string]any{"projects": []flowdproto.ProjectRef{{ID: "p1", Name: "p", MergeGuardOff: true}}})
-	p := filepath.Join(r.root, layout.ProjectsFile)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if v := r.h.CourseCheck("gh pr merge 12"); v.Deny {
-		t.Fatalf("guard off still refused: %+v", v)
-	}
-	if c := lastCourse(t, r.events()); c.Guard {
-		t.Fatalf("course after the switch: %+v", c)
 	}
 }
 

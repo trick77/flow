@@ -15,7 +15,6 @@ const step = (
 ): CourseStep => ({ id, state, round: 1, ...more });
 
 const refusedCourse: Course = {
-  guard: true,
   head: HEAD,
   steps: [
     step("plan", "done", { at: "2026-12-11T09:00:00Z" }),
@@ -27,7 +26,6 @@ const refusedCourse: Course = {
 };
 
 const fullCourse = (more: Partial<Course> = {}): Course => ({
-  guard: true,
   steps: [
     step("plan", "done", { round: 2 }),
     step("plan_check", "done", { round: 2 }),
@@ -43,7 +41,6 @@ const fullCourse = (more: Partial<Course> = {}): Course => ({
 });
 
 const shipped = (deploy: CourseStep["state"]): Course => ({
-  guard: true,
   steps: [
     step("plan", "done"),
     step("units", "done"),
@@ -61,7 +58,6 @@ describe("current", () => {
     expect(current(refusedCourse)?.id).toBe("merge");
     expect(
       current({
-        guard: true,
         steps: [step("plan", "done"), step("units", "pending")],
       })?.id,
     ).toBe("units");
@@ -103,7 +99,6 @@ describe("summary", () => {
 
   it("counts the units done, running and failed, files and lines", () => {
     const course: Course = {
-      guard: true,
       steps: [],
       units: [
         unit("a", { files: 6, added: 1412, removed: 4 }),
@@ -131,7 +126,7 @@ describe("summary", () => {
       { level: "high", count: 8, at, end: at },
       { level: "high", at, end: at },
     ];
-    const course: Course = { guard: true, steps: [], passes };
+    const course: Course = { steps: [], passes };
     expect(
       summary(t, step("code_review", "done", { level: "high" }), { course }),
     ).toBe(dot("high", "8 findings"));
@@ -149,7 +144,6 @@ describe("summary", () => {
 
   it("reads the mock's page, the objections, the fixes, the gate, the merge and the release", () => {
     const course: Course = {
-      guard: true,
       steps: [step("merge", "pending")],
       mocks: [
         { round: 1, file: "web/mock/old.html" },
@@ -220,7 +214,7 @@ describe("summary", () => {
   });
 
   it("says what the owner is waited on for", () => {
-    const course: Course = { guard: true, steps: [], pull: { number: 20 } };
+    const course: Course = { steps: [], pull: { number: 20 } };
     expect(summary(t, step("mock_review", "running"), { wait: true })).toBe(
       dot("waiting on you", "look at the mock"),
     );

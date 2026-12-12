@@ -55,8 +55,7 @@ agent's own word. A step the agent only claims gets no stamp.
 ## Built: course stamps and merge guard
 
 The stamps without the floor are built (`docs/architecture.md` "Course and merge guard", mock
-`mocks/merge-guard.html`): the station list as the session's content, the sidebar's bars, a refusal card, a
-per-project switch.
+`mocks/merge-guard.html`): the station list as the session's content, the sidebar's bars, a refusal card.
 Stamps come from the orchestrator's own log (the `code-review` Skill call, plan approval, implementer runs) and from
 git at check time for the gate; no agent declaration, no MCP budget. Mock round = a cycle's first implementer runs
 that write only HTML; mock accepted = the next plan proposal or approval.

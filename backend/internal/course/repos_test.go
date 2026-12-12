@@ -263,7 +263,7 @@ func TestCourse_aCloneBesideTheWorktree(t *testing.T) {
 	}
 	// It all goes on the wire with the repo fields, and the first repository's pull and release stay where they were.
 	b, err := json.Marshal(event.CourseUpdated{Steps: steps, Spans: l.f.Spans(), Pull: l.f.Pull(), Release: l.f.Release(),
-		Pulls: l.f.Pulls(), Releases: l.f.Releases(), Guard: true})
+		Pulls: l.f.Pulls(), Releases: l.f.Releases()})
 	if err != nil {
 		t.Fatal(err)
 	}

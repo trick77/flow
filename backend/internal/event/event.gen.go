@@ -1584,8 +1584,6 @@ type CourseUpdated struct {
 	Earlier []CourseEarlier `json:"earlier,omitempty"`
 	// HEAD of the session's first worktree when the course was last read.
 	Head string `json:"head,omitempty"`
-	// The merge guard is on for the session's project.
-	Guard bool `json:"guard"`
 }
 
 // CourseRefused: The merge guard stopped a command: the steps it lacked for head.

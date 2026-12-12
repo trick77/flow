@@ -2415,7 +2415,7 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   every 60 s while one waits, up to 30 min per merge.
 - The owner's pass: `course.override {head}` holds for that commit; a new commit needs the stamps again. It is keyed
   on the HEAD of the repository the command merges in (unknown: the first with commits of its own).
-- Project switch `mergeGuard` (default on), pushed to flowd in the project list; off → the host allows everything.
+- The guard is a default, not a setting: the owner's pass is the one way past it, per commit.
 - The session page shows the course as its content: a row per station, grouped Plan, Build, Ship, each holding the
   timeline items logged since its span began (`course.spans`); a status box above the composer says on whom it waits and sends the next step (merge, release)
   as a plain message to the orchestrator: the guard still judges the merge.
