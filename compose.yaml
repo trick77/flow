@@ -40,6 +40,8 @@ services:
         ipv4_address: ${CONTAINER_ADDRESS:-172.30.1.2}
       proxy: {}
     labels:
+      # A deploy agent on this host may update Flow itself (docs/deploy.md, Deploy servers).
+      ship.deploy: "true"
       traefik.enable: "true"
       # Flow is on two networks: the proxy must reach it on its own, never over the sandbox network.
       traefik.docker.network: ${PROXY_NETWORK:-traefik}
