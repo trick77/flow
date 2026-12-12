@@ -319,6 +319,7 @@ function harness(
     recordPath?: string;
     env?: Record<string, string>;
     now?: () => number;
+    interruptGraceMs?: number;
   } = {},
 ) {
   const stdin = new PassThrough();
@@ -339,7 +340,8 @@ function harness(
     {
       query,
       env: { PATH: "/usr/bin", ANTHROPIC_API_KEY: SECRET },
-      interruptGraceMs: 500,
+      // Must not run out under load; a test that needs it to passes a short one with the fake never answering.
+      interruptGraceMs: 20_000,
       ...extra,
     },
   );
@@ -2281,7 +2283,8 @@ describe("stdio loop against a stand-in SDK", () => {
         }
       },
     ]);
-    const h = harness(sdk.query);
+    // A grace the stop's steps beat under load, waited out below.
+    const h = harness(sdk.query, { interruptGraceMs: 3_000 });
     h.start({ attachmentsDir: dir });
     h.send("message.send", { messageId: "m0", text: "first", origin: "user" });
     await h.kind("turn.ended");
@@ -2311,8 +2314,8 @@ describe("stdio loop against a stand-in SDK", () => {
     expect((await h.kind("turn.ended")).data).toMatchObject({
       outcome: "completed",
     });
-    // Past the 500 ms grace: it closed nothing.
-    await settle(600);
+    // Past the grace: it closed nothing.
+    await settle(3_100);
     expect(sdk.calls[0].closed).toBe(false);
     await h.close();
     expect(got.map(messageText)).toEqual(["first", "again"]);
@@ -3888,7 +3891,7 @@ describe("stdio loop against a stand-in SDK", () => {
         await new Promise(() => {}); // never answers
       },
     ]);
-    const h = harness(sdk.query);
+    const h = harness(sdk.query, { interruptGraceMs: 200 }); // must run out: the fake never ends the turn
     h.start();
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await waitFor(() => running, "the turn running");
@@ -4199,8 +4202,8 @@ describe("turns Claude Code begins itself", () => {
         await ctx.interrupted();
         const u = await ctx.next();
         // The interrupted run's own result, unstamped, then the joined
-        // message's, which takes longer than the interrupt's grace (500ms in
-        // the harness).
+        // message's, which takes longer than the interrupt's grace (3 s: long
+        // enough that the steps before the joined message beat it under load).
         ctx.emit(
           result(undefined, {
             subtype: "error_during_execution",
@@ -4209,13 +4212,13 @@ describe("turns Claude Code begins itself", () => {
           }),
         );
         ctx.emit(requesting(u));
-        await settle(700);
+        await settle(3_500);
         if (ctx.closed) return;
         ctx.emit(result(u, { total_cost_usd: 0.4 }));
         await ctx.next();
       },
     ]);
-    const h = harness(sdk.query);
+    const h = harness(sdk.query, { interruptGraceMs: 3_000 });
     h.start();
     h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
     await h.kind("turn.ended");
