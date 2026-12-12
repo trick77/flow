@@ -204,9 +204,17 @@ describe("useSessionOptions", () => {
       label: en.common.agentOrchestrated,
       disabled: false,
     });
-    // An available OpenCode model shows its label only, not its key provider.
-    expect(
-      options.find((o) => o.value === "opencode:qwen")?.description,
-    ).toBeUndefined();
+  });
+
+  it("lists an available OpenCode model without a description", () => {
+    const { result } = renderHook(() => useSessionOptions());
+    const option = result.current
+      .models(withMixed, { compositions: true })
+      .find((o) => o.value === "opencode:qwen");
+    expect(option).toBeDefined();
+    expect(option).toEqual(
+      expect.objectContaining({ label: "Qwen3 Coder", disabled: false }),
+    );
+    expect(option?.description).toBeUndefined();
   });
 });
