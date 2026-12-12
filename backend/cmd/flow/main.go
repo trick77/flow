@@ -33,6 +33,7 @@ import (
 	"github.com/trick77/flow/internal/configsync"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/dbbackup"
+	"github.com/trick77/flow/internal/deploy"
 	"github.com/trick77/flow/internal/egress"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
@@ -650,6 +651,9 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Profile = &profile.API{Store: profile.SQL{DB: db}, Changed: creds.Changed, Publish: publish,
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
+	deploySvc := &deploy.Service{Store: deploy.SQL{DB: db}, Sealer: sealer, Repos: deploy.ProjectRepos{Store: projectStore},
+		Log: areaLog("deploy")}
+	areas.Deploy = &deploy.API{Service: deploySvc}
 	projectsAPI := &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
 		ActiveSessions: active, Retry: manager.RetrySetup, Publish: func(e apitypes.AppEvent) {
 			publish(e)
