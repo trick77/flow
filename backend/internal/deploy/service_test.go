@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -61,6 +62,8 @@ func newAgent(t *testing.T, targets ...Target) *agent {
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		// Added by host alone, the agent sits at DefaultPath; a row stored directly has none.
+		r.URL.Path = strings.TrimPrefix(r.URL.Path, DefaultPath)
 		switch {
 		case r.URL.Path == "/v1/inventory":
 			_ = json.NewEncoder(w).Encode(Inventory{Host: "h", Targets: a.targets})
@@ -131,7 +134,6 @@ func TestAdd_validation(t *testing.T) {
 		{"box_1", ok, testToken, "name"},
 		{strings.Repeat("a", 65), ok, testToken, "name"},
 		{"box", "http://deploy.example.com", testToken, "url"},
-		{"box", "deploy.example.com", testToken, "url"},
 		{"box", "https://", testToken, "url"},
 		{"box", "https://u:p@deploy.example.com", testToken, "url"},
 		{"box", "https://deploy.example.com/?a=1", testToken, "url"},
@@ -169,6 +171,62 @@ func TestAdd_validation(t *testing.T) {
 	}
 	if _, err := s.Add(t.Context(), "box-1", ok, testToken); !errors.Is(err, ErrNameTaken) {
 		t.Errorf("name taken: %v", err)
+	}
+}
+
+func TestCleanURL(t *testing.T) {
+	for raw, want := range map[string]string{
+		"flow.example.org":                  "https://flow.example.org/ship-agent",
+		" flow.example.org ":                "https://flow.example.org/ship-agent",
+		"flow.example.org/x":                "https://flow.example.org/x",
+		"flow.example.org:8443":             "https://flow.example.org:8443/ship-agent",
+		"https://flow.example.org":          "https://flow.example.org/ship-agent",
+		"https://flow.example.org/":         "https://flow.example.org/ship-agent",
+		"https://flow.example.org//":        "https://flow.example.org/ship-agent",
+		"https://deploy.example.org/agent/": "https://deploy.example.org/agent",
+		"https://h/ship-agent":              "https://h/ship-agent",
+	} {
+		if got, err := cleanURL(raw); err != nil || got != want {
+			t.Errorf("cleanURL(%q) = %q %v, want %q", raw, got, err, want)
+		}
+	}
+	for raw, reason := range map[string]string{
+		"http://x":       ReasonURLHTTPS,
+		"ftp://x":        ReasonURLHTTPS,
+		"https://user@x": ReasonURLPlain,
+		"https://x?y":    ReasonURLPlain,
+		"https://":       ReasonURLHost,
+		"":               ReasonURLHost,
+	} {
+		_, err := cleanURL(raw)
+		var ie *InvalidError
+		if !errors.As(err, &ie) || ie.Reason != reason {
+			t.Errorf("cleanURL(%q) = %v, want %s", raw, err, reason)
+		}
+	}
+}
+
+// A server that cannot be asked logs the cause beside the code, never the token.
+func TestOverview_logsTheCause(t *testing.T) {
+	s, _ := newTestService(t)
+	var buf bytes.Buffer
+	s.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	none := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(none.Close)
+	if _, err := s.Add(t.Context(), "wrong", none.URL, testToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Overview(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	line := buf.String()
+	for _, want := range []string{"server=wrong", "code=" + ErrorNotAgent, "error=", ErrNotAgent.Error()} {
+		if !strings.Contains(line, want) {
+			t.Errorf("log %q lacks %q", line, want)
+		}
+	}
+	if strings.Contains(line, testToken) {
+		t.Errorf("token in log %q", line)
 	}
 }
 

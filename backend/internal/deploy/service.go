@@ -170,9 +170,17 @@ func (s *Service) Add(ctx context.Context, name, rawURL, token string) (ServerIn
 	return info(sv), nil
 }
 
+// DefaultPath is the path the agent's documented Traefik labels route.
+const DefaultPath = "/ship-agent"
+
+// cleanURL takes a bare host as https and a URL without a path as one at DefaultPath.
 func cleanURL(raw string) (string, error) {
 	bad := func(reason string) error { return &InvalidError{Field: "url", Reason: reason} }
-	u, err := url.Parse(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
 	if err != nil {
 		return "", bad(ReasonURLFormat)
 	}
@@ -183,6 +191,9 @@ func cleanURL(raw string) (string, error) {
 		return "", bad(ReasonURLHost)
 	case u.User != nil, u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "":
 		return "", bad(ReasonURLPlain)
+	}
+	if strings.Trim(u.Path, "/") == "" {
+		u.Path, u.RawPath = DefaultPath, ""
 	}
 	return strings.TrimRight(u.String(), "/"), nil
 }
@@ -238,7 +249,8 @@ func (s *Service) ask(ctx context.Context, list []Server) []ServerView {
 				}
 			}
 			out[i].Error = short(err)
-			s.log().Warn("deploy server could not be asked", "server", sv.Name, "error", out[i].Error)
+			s.log().Warn("deploy server could not be asked", "server", sv.Name, "code", out[i].Error,
+				"error", err.Error())
 		})
 	}
 	wg.Wait()
