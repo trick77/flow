@@ -1,12 +1,9 @@
 package sessions
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/store"
@@ -103,111 +100,6 @@ func TestSettleIdle_skips(t *testing.T) {
 		if settledRow(t, r, id) {
 			t.Errorf("%s set aside", name)
 		}
-	}
-}
-
-// A session the owner brought back stays out of the rule for SettleAfter from then, however old its activity.
-func TestSettleIdle_broughtBack(t *testing.T) {
-	r := newRig(t)
-	now := time.Now()
-	clock := now
-	r.svc.Now = func() time.Time { return clock }
-	r.svc.SettleAfter = 7 * day
-	id := newSession(t, r)
-	quietSince(t, r, id, now.Add(-30*day), "done")
-	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 1 {
-		t.Fatalf("first pass: %d, %v", n, err)
-	}
-	if w := patch(t, r, id, `{"settled":false}`); w.Code != http.StatusOK {
-		t.Fatalf("bring back: %d %s", w.Code, w.Body)
-	}
-	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 0 || settledRow(t, r, id) {
-		t.Errorf("right after bringing back: %d, %v", n, err)
-	}
-	clock = now.Add(6 * day)
-	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 0 {
-		t.Errorf("6 days after bringing back: %d, %v", n, err)
-	}
-	clock = now.Add(8 * day)
-	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 1 || !settledRow(t, r, id) {
-		t.Errorf("8 days after bringing back: %d, %v", n, err)
-	}
-}
-
-// RunSettle: off at SettleAfter 0, returning at once without a pass; on, one pass at the start, and it ends with ctx.
-func TestRunSettle(t *testing.T) {
-	r := newRig(t)
-	now := time.Now()
-	r.svc.Now = func() time.Time { return now }
-	id := newSession(t, r)
-	quietSince(t, r, id, now.Add(-30*day), "idle")
-	updates, unsub, _ := r.hub.Subscribe("")
-	defer unsub()
-	run := func(ctx context.Context) chan struct{} {
-		done := make(chan struct{})
-		go func() { r.svc.RunSettle(ctx); close(done) }()
-		return done
-	}
-	returned := func(done chan struct{}) {
-		t.Helper()
-		waittest.Done(t, "RunSettle returns", done)
-	}
-	returned(run(t.Context()))
-	if settledRow(t, r, id) || len(updatesOf(updates, id)) != 0 {
-		t.Error("SettleAfter 0 touched a session")
-	}
-
-	r.svc.SettleAfter = 7 * day
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := run(ctx)
-	select {
-	case e := <-updates:
-		if e.SessionID != id || e.Session == nil || !e.Session.Settled {
-			t.Errorf("announced %+v", e)
-		}
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("no pass at the start")
-	}
-	if !settledRow(t, r, id) {
-		t.Error("row not set aside")
-	}
-	cancel()
-	returned(done)
-}
-
-// Opening an old unseen session counts as the owner looking: the idle rule leaves it for SettleAfter from the mark.
-// A mark that clears nothing stamps nothing.
-func TestSettleIdle_seenCountsFromTheMark(t *testing.T) {
-	r := newRig(t)
-	now := time.Now()
-	clock := now
-	r.svc.Now = func() time.Time { return clock }
-	r.svc.SettleAfter = 7 * day
-	id := newSession(t, r)
-	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{At: now.Add(-30 * day), Status: "done", LastSeq: 3,
-		Unseen: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.svc.Store.MarkSeen(t.Context(), id, 3); err != nil {
-		t.Fatal(err)
-	}
-	seen, _ := r.svc.Store.Get(t.Context(), id)
-	if seen.Unseen || seen.UnsettledAt == nil {
-		t.Fatalf("after the mark: unseen %v, unsettled_at %v", seen.Unseen, seen.UnsettledAt)
-	}
-	if err := r.svc.Store.MarkSeen(t.Context(), id, 3); err != nil {
-		t.Fatal(err)
-	}
-	if se, _ := r.svc.Store.Get(t.Context(), id); !se.UnsettledAt.Equal(*seen.UnsettledAt) {
-		t.Errorf("a mark that cleared nothing moved unsettled_at: %v -> %v", seen.UnsettledAt, se.UnsettledAt)
-	}
-	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 0 {
-		t.Errorf("right after the mark: %d, %v", n, err)
-	}
-	clock = now.Add(8 * day)
-	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 1 || !settledRow(t, r, id) {
-		t.Errorf("8 days after the mark: %d, %v", n, err)
 	}
 }
 

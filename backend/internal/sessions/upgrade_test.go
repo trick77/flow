@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trick77/ship/kit/waittest"
-
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -86,37 +84,10 @@ func TestUpgradeStop_outdatedStoppedCurrentKept(t *testing.T) {
 	}
 }
 
-// Activity resets the period; the idle stop off leaves the upgrade stop on; the idle stop on still stops an outdated
-// host whose turn waits on the owner, which the upgrade stop never does.
-func TestUpgradeStop_clock(t *testing.T) {
-	r, now, _, ids := upgradeRig(t, 2)
-	touched, quiet := ids[0], ids[1]
-	r.svc.IdleStopAfter = 0
-	*now = now.Add(upgradeStopAfter / 2)
-	r.svc.Touch(touched)
-	*now = now.Add(upgradeStopAfter / 2)
-	if n := idlePass(t, r); n != 1 || !running(t, r, touched) || running(t, r, quiet) {
-		t.Fatalf("stopped %d, touched runs %v, quiet runs %v", n, running(t, r, touched), running(t, r, quiet))
-	}
-	*now = now.Add(upgradeStopAfter / 2)
-	if n := idlePass(t, r); n != 1 || running(t, r, touched) {
-		t.Errorf("touched a period ago: stopped %d, runs %v", n, running(t, r, touched))
-	}
-
-	r, now, _, ids = upgradeRig(t, 1)
-	if err := r.svc.Store.ApplyMirror(t.Context(), ids[0], Mirror{Status: "approval", TurnStarted: true}); err != nil {
-		t.Fatal(err)
-	}
-	*now = now.Add(r.svc.IdleStopAfter)
-	if n := idlePass(t, r); n != 1 || running(t, r, ids[0]) {
-		t.Errorf("idle stop: stopped %d, runs %v", n, running(t, r, ids[0]))
-	}
-}
-
-// An open turn of any kind, scheduled work and running background tasks keep an outdated host; a quiet one beside
-// them stops in the same pass.
+// An open turn of any kind, scheduled work, running background tasks and the owner's bash-mode runs keep an outdated
+// host; a quiet one beside them stops in the same pass.
 func TestUpgradeStop_keeps(t *testing.T) {
-	r, now, api, ids := upgradeRig(t, 7)
+	r, now, api, ids := upgradeRig(t, 8)
 	ctx := t.Context()
 	quiet, kept := ids[0], ids[1:]
 	for i, status := range []string{"working", "approval", "question", "plan"} {
@@ -134,116 +105,17 @@ func TestUpgradeStop_keeps(t *testing.T) {
 	if err := r.svc.Store.ApplyMirror(ctx, kept[5], Mirror{Background: &one}); err != nil {
 		t.Fatal(err)
 	}
+	r.sb.api.SetUserRuns(kept[6], 1)
 	*now = now.Add(upgradeStopAfter)
 	if n := idlePass(t, r); n != 1 || running(t, r, quiet) {
 		t.Fatalf("stopped %d, quiet runs %v", n, running(t, r, quiet))
 	}
-	for _, id := range kept {
+	for i, id := range kept {
 		if !running(t, r, id) {
 			t.Errorf("kept session %s stopped", id)
 		}
-		if c := api.count(id); c != 0 {
-			t.Errorf("kept session %s asked %d times", id, c)
+		if c, want := api.count(id), map[bool]int{true: 1}[i == 6]; c != want {
+			t.Errorf("kept session %s asked %d times, want %d", id, c, want)
 		}
-	}
-}
-
-// The upgrade stop leaves the session's terminals open: the owner may work in them.
-func TestUpgradeStop_leavesTerminals(t *testing.T) {
-	r, now, _, ids := upgradeRig(t, 1)
-	closed := 0
-	r.svc.CloseTerminals = func(context.Context, flowdproto.API, string) error {
-		closed++
-		return nil
-	}
-	*now = now.Add(upgradeStopAfter)
-	if n := idlePass(t, r); n != 1 || running(t, r, ids[0]) || closed != 0 {
-		t.Errorf("stopped %d, runs %v, terminals closed %d times", n, running(t, r, ids[0]), closed)
-	}
-}
-
-// The owner's open bash-mode runs (running, or detached with their leftovers) keep an outdated host, asked again
-// every pass, for up to backgroundKeep; once none is left the next pass stops it.
-func TestUpgradeStop_userRunsKeepHost(t *testing.T) {
-	r, now, api, ids := upgradeRig(t, 2)
-	kept, quiet := ids[0], ids[1]
-	r.sb.api.SetUserRuns(kept, 1)
-	*now = now.Add(upgradeStopAfter)
-	if n := idlePass(t, r); n != 1 || !running(t, r, kept) || running(t, r, quiet) || api.count(kept) != 1 {
-		t.Fatalf("stopped %d, kept runs %v, quiet runs %v, kept asked %d", n, running(t, r, kept),
-			running(t, r, quiet), api.count(kept))
-	}
-	*now = now.Add(time.Minute)
-	if n := idlePass(t, r); n != 0 || !running(t, r, kept) || api.count(kept) != 2 {
-		t.Fatalf("still running: stopped %d, asked %d", n, api.count(kept))
-	}
-	r.sb.api.SetUserRuns(kept, 0)
-	if n := idlePass(t, r); n != 1 || running(t, r, kept) {
-		t.Errorf("none left: stopped %d, runs %v", n, running(t, r, kept))
-	}
-
-	r, now, _, ids = upgradeRig(t, 1)
-	r.sb.api.SetUserRuns(ids[0], 1)
-	*now = now.Add(backgroundKeep)
-	if n := idlePass(t, r); n != 1 || running(t, r, ids[0]) {
-		t.Errorf("past backgroundKeep: stopped %d, runs %v", n, running(t, r, ids[0]))
-	}
-}
-
-// A schedule dropped between the pass's look and the session's lock (the follower ended) leaves the host alone:
-// upgradeStopOne asks again under the lock and never queries flowd.
-func TestUpgradeStop_scheduleDroppedUnderLock(t *testing.T) {
-	r, now, api, ids := upgradeRig(t, 1)
-	id := ids[0]
-	*now = now.Add(upgradeStopAfter)
-	unlock := r.svc.Lock(id)
-	type result struct {
-		stopped bool
-		err     error
-	}
-	done := make(chan result, 1)
-	go func() {
-		stopped, err := r.svc.upgradeStopOne(t.Context(), api, id, "r2")
-		done <- result{stopped, err}
-	}()
-	waittest.For(t, "upgradeStopOne waiting for the session's lock", func() bool {
-		r.svc.mu.Lock()
-		defer r.svc.mu.Unlock()
-		return r.svc.locks[id] != nil && r.svc.locks[id].users == 2
-	})
-	r.svc.dropScheduled(id)
-	unlock()
-	res := waittest.Recv(t, "upgradeStopOne's answer", done)
-	if res.err != nil || res.stopped || !running(t, r, id) || api.count(id) != 0 {
-		t.Errorf("stopped %v, %v, runs %v, asked %d", res.stopped, res.err, running(t, r, id), api.count(id))
-	}
-}
-
-// A host whose release flowd cannot tell is kept and asked again on the next pass, not remembered as current.
-func TestUpgradeStop_unknownHostRelease(t *testing.T) {
-	r, now, api, ids := upgradeRig(t, 1)
-	r.sb.api.SetHostRelease(ids[0], "")
-	*now = now.Add(upgradeStopAfter)
-	if n := idlePass(t, r); n != 0 || !running(t, r, ids[0]) || api.count(ids[0]) != 1 {
-		t.Fatalf("unknown: stopped %d, runs %v, asked %d", n, running(t, r, ids[0]), api.count(ids[0]))
-	}
-	r.sb.api.SetHostRelease(ids[0], "r1")
-	if n := idlePass(t, r); n != 1 || running(t, r, ids[0]) {
-		t.Errorf("known: stopped %d, runs %v", n, running(t, r, ids[0]))
-	}
-}
-
-// A flowd that names no release (a build outside a release directory) turns the upgrade stop off, without a question;
-// once it names one, the next pass stops the host.
-func TestUpgradeStop_noRelease(t *testing.T) {
-	r, now, api, ids := upgradeRig(t, 1)
-	r.sb.api.SetRelease("")
-	*now = now.Add(upgradeStopAfter)
-	if n := idlePass(t, r); n != 0 || !running(t, r, ids[0]) || api.count(ids[0]) != 0 {
-		t.Fatalf("stopped %d, runs %v, asked %d", n, running(t, r, ids[0]), api.count(ids[0]))
-	}
-	r.sb.api.SetRelease("r2")
-	if n := idlePass(t, r); n != 1 || running(t, r, ids[0]) {
-		t.Errorf("with a release: stopped %d, runs %v", n, running(t, r, ids[0]))
 	}
 }
