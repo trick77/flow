@@ -1052,8 +1052,8 @@ export interface SessionSummary {
 export type CourseStepId = "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
 export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
 
-export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none";
-export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none"];
+export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none" | "ci";
+export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci"];
 
 /** One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep). */
 export interface CourseStep {
@@ -1066,6 +1066,7 @@ export interface CourseStep {
   cut?: boolean;
   level?: string;
   pr?: number;
+  repo?: string;
 }
 
 /** A way back the course took, as course.updated logs it (contract/events.schema.json, CourseBack). */
@@ -1085,6 +1086,7 @@ export interface CourseSpan {
   seq: number;
   at: string;
   end?: string;
+  repo?: string;
 }
 
 export type CourseUnitState = "running" | "done" | "failed";
@@ -1166,6 +1168,7 @@ export interface CoursePull {
   commits?: number;
   method?: CourseMergeMethod;
   mergedAt?: string;
+  repo?: string;
 }
 
 /** The cycle's release, as course.updated logs it (contract/events.schema.json, CourseRelease). */
@@ -1173,6 +1176,7 @@ export interface CourseRelease {
   at: string;
   run?: string;
   version?: string;
+  repo?: string;
 }
 
 /**
@@ -1200,6 +1204,8 @@ export interface Course {
   gateLine?: string;
   pull?: CoursePull;
   release?: CourseRelease;
+  pulls?: CoursePull[];
+  releases?: CourseRelease[];
   earlier?: CourseEarlier[];
   /** The merge guard is on for the session's project. */
   guard: boolean;

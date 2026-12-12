@@ -51,6 +51,9 @@
         { "kind": "course.updated", "payload": "CourseUpdated" },
         { "kind": "course.refused", "payload": "CourseRefused" },
         { "kind": "course.overridden", "payload": "CourseOverridden" },
+        { "kind": "course.repo", "payload": "CourseRepo" },
+        { "kind": "course.pinned", "payload": "CoursePinned" },
+        { "kind": "course.tagged", "payload": "CourseTagged" },
         { "kind": "notice", "payload": "Notice" },
         { "kind": "live.snapshot", "payload": "LiveSnapshot", "ephemeral": true },
         { "kind": "stream.caught_up", "payload": "StreamCaughtUp", "ephemeral": true },
@@ -505,7 +508,8 @@
         "durationMs": { "type": "integer", "format": "int64" },
         "rawResult": { "description": "The tool's result as the provider returned it when it is structured (not plain text): an unknown tool's or an MCP tool's result object. Over 16 KiB of encoded JSON: the first 16 KiB of that JSON as a string, and rawResultTruncated set." },
         "rawResultTruncated": { "type": "boolean" },
-        "detached": { "type": "boolean", "description": "Only on rows with origin user: a user's bash-mode command exited, but processes it started still run in its process group. A later tool.finished of the same toolId without detached says they are gone (ended, or killed by a stop or the host's end); it repeats status and result of the first (status interrupted when a stop killed them). Its output: Claude's is the command's full output, including what its leftovers wrote since (head and tail kept); OpenCode's repeats the first row's (Flow sees no later output there). When the host stops, a detached row gets no final tool.finished." }
+        "detached": { "type": "boolean", "description": "Only on rows with origin user: a user's bash-mode command exited, but processes it started still run in its process group. A later tool.finished of the same toolId without detached says they are gone (ended, or killed by a stop or the host's end); it repeats status and result of the first (status interrupted when a stop killed them). Its output: Claude's is the command's full output, including what its leftovers wrote since (head and tail kept); OpenCode's repeats the first row's (Flow sees no later output there). When the host stops, a detached row gets no final tool.finished." },
+        "cwd": { "type": "string", "description": "Shell calls only: the absolute directory the command started in, as the provider's hook saw it; absent when the adapter does not know it." }
       }
     },
     "PermissionKind": { "type": "string", "enum": ["command", "edit", "write", "read", "web", "mcp", "secret", "other"] },
@@ -965,8 +969,8 @@
     },
     "CourseState": {
       "type": "string",
-      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing.",
-      "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none"]
+      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a repository whose own CI releases on every push to its default branch, merged and no version tag on origin holds the merge yet.",
+      "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci"]
     },
     "CourseStep": {
       "type": "object",
@@ -980,7 +984,8 @@
         "count": { "type": "integer", "description": "units: implementer runs; code_review: findings (unknown when cut is set); fixes: implementer runs after the review; plan_check: review runs." },
         "cut": { "type": "boolean", "description": "code_review: its output was cut, so the findings were not counted." },
         "level": { "type": "string", "description": "code_review: the level it ran at (high, medium, ...)." },
-        "pr": { "type": "integer", "description": "merge: the pull request merged." }
+        "pr": { "type": "integer", "description": "merge: the pull request merged." },
+        "repo": { "type": "string", "description": "gate, merge, release: the repository (owner/name) the step is for; only while more than one repository is in the cycle, absent otherwise." }
       }
     },
     "CourseBack": {
@@ -1002,7 +1007,8 @@
         "step": { "$ref": "#/$defs/CourseStepId" },
         "seq": { "type": "integer", "description": "The seq of the event that began the pass." },
         "at": { "type": "string", "format": "date-time", "description": "When the pass began." },
-        "end": { "type": "string", "format": "date-time", "description": "When the pass ended; absent while it runs." }
+        "end": { "type": "string", "format": "date-time", "description": "When the pass ended; absent while it runs." },
+        "repo": { "type": "string", "description": "gate, merge, release: the repository (owner/name) of the pass; only while more than one repository is in the cycle, absent otherwise." }
       }
     },
     "CourseUnitState": {
@@ -1090,7 +1096,8 @@
         "base": { "type": "string", "description": "The branch it merges into: the create call's --base/-B, else the base of the latest worktree added for its repository; absent when neither is known." },
         "commits": { "type": "integer", "description": "Commits its repository's worktree has ahead of the base at the last git read, held at the merge; absent when zero or unknown." },
         "method": { "$ref": "#/$defs/CourseMergeMethod", "description": "How it was merged; absent until merged, or when the merge command named no method." },
-        "mergedAt": { "type": "string", "format": "date-time", "description": "When the merge command ended ok; absent until merged." }
+        "mergedAt": { "type": "string", "format": "date-time", "description": "When the merge command ended ok; absent until merged." },
+        "repo": { "type": "string", "description": "Its repository (owner/name); set only in course.updated pulls." }
       }
     },
     "CourseRelease": {
@@ -1100,7 +1107,8 @@
       "properties": {
         "at": { "type": "string", "format": "date-time", "description": "When the release command started." },
         "run": { "type": "string", "description": "The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the command printed; absent when it printed none." },
-        "version": { "type": "string", "description": "The tag the command named (gh release create <tag>, a pushed tag); absent when it named none." }
+        "version": { "type": "string", "description": "The tag the command named (gh release create <tag>, a pushed tag), or the version tag on origin that first held the merge of a repository whose CI releases itself; absent when it named none." },
+        "repo": { "type": "string", "description": "Its repository (owner/name); set only in course.updated releases." }
       }
     },
     "CourseEarlier": {
@@ -1132,6 +1140,8 @@
         "gateLine": { "type": "string", "description": "The last non-empty line the pre-push hook of the push that passed the gate printed (the output before git's own report from its To <url> line on, git's progress lines skipped), ANSI escapes stripped, cut to 200 bytes; absent when that push ran in the background, its hook printed nothing, ran other commands after it, or the gate is not done on the current HEAD." },
         "pull": { "$ref": "#/$defs/CoursePull", "description": "The cycle's pull request; absent while there is none." },
         "release": { "$ref": "#/$defs/CourseRelease", "description": "The cycle's release; absent while none ended ok." },
+        "pulls": { "type": "array", "items": { "$ref": "#/$defs/CoursePull" }, "description": "The cycle's pull request per repository, each with its repo, in step order; only while more than one repository is in the cycle (pull is then the first repository's)." },
+        "releases": { "type": "array", "items": { "$ref": "#/$defs/CourseRelease" }, "description": "The cycle's release per repository, each with its repo, in step order; only while more than one repository is in the cycle (release is then the first repository's)." },
         "earlier": { "type": "array", "items": { "$ref": "#/$defs/CourseEarlier" }, "description": "The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent while there is none." },
         "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
         "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." }
@@ -1144,7 +1154,8 @@
       "properties": {
         "command": { "type": "string" },
         "missing": { "type": "array", "items": { "$ref": "#/$defs/CourseStepId" } },
-        "head": { "type": "string" }
+        "head": { "type": "string" },
+        "repo": { "type": "string", "description": "The repository (owner/name) the command merges in, when the host could tell; absent when not." }
       }
     },
     "CourseOverridden": {
@@ -1152,6 +1163,24 @@
       "description": "The owner let a merge of head through without the missing stamps; holds for that commit only.",
       "required": ["head"],
       "properties": { "head": { "type": "string" } }
+    },
+    "CourseRepo": {
+      "type": "object",
+      "description": "A repository the session cloned below its directory, as the host found it: its toplevel, owner/name and default branch. Commands there count for it.",
+      "required": ["path", "repo", "default"],
+      "properties": { "path": { "type": "string" }, "repo": { "type": "string" }, "default": { "type": "string" } }
+    },
+    "CoursePinned": {
+      "type": "object",
+      "description": "Where origin's default branch stood right after a merge in repo, whose own CI releases it: the version tag that holds commit closes its release.",
+      "required": ["repo", "commit"],
+      "properties": { "repo": { "type": "string" }, "commit": { "type": "string" } }
+    },
+    "CourseTagged": {
+      "type": "object",
+      "description": "A version tag on origin holds repo's pinned merge: its release is done, by its own CI.",
+      "required": ["repo", "tag"],
+      "properties": { "repo": { "type": "string" }, "tag": { "type": "string" } }
     },
     "CourseOverride": {
       "type": "object",
