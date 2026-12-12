@@ -3,54 +3,23 @@
 export const course = {
   label: "Course",
   stamped: "{{done}} of {{total}}",
-  guardOff: "Merge guard off",
-  guardOffTitle:
-    "The merge guard is off for this project: merges run without the stamps.",
-  roundRow: "Round",
-  // The course's three parts, over the steps.
+  // The course's three parts, over the stations.
   phase: { plan: "Plan", build: "Build", ship: "Ship" },
-  pass: "pass {{n}}",
-  // The ways back between the steps.
-  ways: "Ways back",
-  times: "×{{n}}",
-  wayOpen: "open",
-  wayState: {
-    possible: "not taken",
-    taken: "taken ×{{n}}",
-    open: "open now",
+  // The station list: a row per station, the session's items inside.
+  st: {
+    earlier: "Earlier",
+    earlierFact: "Before this cycle",
+    label: "{{name}}: {{fact}}",
+    round: "round {{n}}",
+    passes: "{{n}} passes",
   },
-  wayShort: {
-    objections: "objections",
-    mock: "your look",
-    rereview: "re-review",
-    pushFailed: "push failed",
-    noReview: "no review",
-    noGate: "gate not on HEAD",
-    newPlan: "new plan",
-  },
-  wayWhy: {
-    objections: "the plan check objects and the plan is checked again",
-    mock: "your look at the mock asks for another round",
-    rereview: "the fixes get a review of their own",
-    pushFailed: "the push fails and a unit mends it",
-    noReview: "the merge guard finds no review after the last unit",
-    noGate: "the merge guard finds the gate not passed on HEAD",
-    newPlan: "you approve a new plan: a new cycle",
-  },
-  // Where the course stands: the line in the session's head and the card.
+  // Where the course stands: the card above the composer.
   mode: {
     you: "Waits for you",
     machine: "Waits for the gate",
     work: "Working",
   },
-  modeShort: {
-    you: "You",
-    machine: "Gate",
-    work: "Working",
-  },
   since: "for {{d}}",
-  showCourse: "Show the course",
-  hideCourse: "Fold the course away",
   nowWhy: {
     approval: "A tool call waits for your approval.",
     plan: "The plan waits for your approval.",
@@ -73,8 +42,6 @@ export const course = {
   perBrief: "per brief",
   perBriefFine:
     "«per brief» is the orchestrator's wording of the task, not something Flow saw.",
-  wayTitle: "{{from}} → {{to}}: when {{why}}",
-  wayFrom: "Back to {{to}} when {{why}}",
   step: {
     mock: "Mock",
     mock_review: "Mock review",
@@ -97,7 +64,7 @@ export const course = {
     overridden: "Overridden by you",
     off: "No gate",
   },
-  // The step's short line in the strip; the state word when none fits.
+  // The station's fact; the state word when none fits.
   sm: {
     planDone: "approved {{at}}",
     planRunning: "being drafted",
@@ -129,36 +96,6 @@ export const course = {
     mergeOverridden: "your pass, merge next",
     releaseDone: "started {{at}}",
   },
-  // The popover's rows.
-  fact: "Fact",
-  source: "Source",
-  commit: "Commit",
-  time: "Time",
-  level: "Level",
-  nothingYet: "Nothing seen yet.",
-  sourceOf: {
-    mock: "A cycle's first implementer runs that wrote only HTML pages, or an HTML page the orchestrator wrote before the approval",
-    mock_review:
-      "The mock's end, then your next plan, approval or another mock round",
-    plan: "Your plan approval",
-    plan_check: "The plan-reviewer run",
-    units: "Implementer runs since the approval",
-    code_review: "The code-review skill call and its end",
-    fixes: "Implementer runs after the review",
-    gate: "git: the branch's remote ref at HEAD, with a pre-push hook installed",
-    merge: "The merge command and its exit",
-    release:
-      "The release command and its exit (a workflow run, a release or tag push); not the run on GitHub",
-  },
-  why: {
-    fixes:
-      "Fixes after the review are shown, not reviewed again: one review per build.",
-    gateStale: "Commits came after this push. The gate never saw HEAD.",
-    gateOff:
-      "The repository has no pre-push hook, so a push runs no gate. Only the review is required.",
-  },
-  footnote:
-    "A stamp is what Flow saw: your approvals, the agent's tool calls with their result, git. Never what the agent says it did.",
   // The refusal card.
   cardTitle_one: "Merge refused: {{count}} stamp missing for {{head}}",
   cardTitle_other: "Merge refused: {{count}} stamps missing for {{head}}",

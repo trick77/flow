@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -69,6 +70,7 @@ import {
   shownSchedule,
   withPreviews,
   type Folded,
+  type TimelineItem,
   type UserItem,
 } from "../timeline/fold";
 import { OpenDiff } from "../timeline/OpenDiff";
@@ -78,12 +80,10 @@ import { ChildRequests } from "./ChildRequests";
 import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
-import { CourseLoops } from "../course/CourseLoops";
-import { CourseNow } from "../course/CourseNow";
 import { now as nowOf } from "../course/model";
 import { NowCard } from "../course/NowCard";
-import { useCourseFold } from "../course/useCourseFold";
 import { RefusalCard } from "../course/RefusalCard";
+import { Stations } from "../course/Stations";
 import { RecapBar } from "./Recap";
 import { useSessionTitle } from "./sessionTitle";
 import { useMarkSeen } from "./useMarkSeen";
@@ -1115,8 +1115,7 @@ function MainView({
   const overlay = useMediaQuery(OVERLAY);
   const narrow = useMediaQuery(NARROW);
   const compact = useMediaQuery(COMPACT);
-  // Where the course stands, from the status the view shows; folded away by
-  // default where the drawing has no room and would scroll.
+  // Where the course stands, from the status the view shows.
   const courseNow = useMemo(
     () =>
       nowOf(
@@ -1137,7 +1136,21 @@ function MainView({
       down,
     ],
   );
-  const [courseFolded, toggleCourse] = useCourseFold(session.id, narrow);
+  // A course with spans is the content: the items in their stations.
+  const course = session.course?.spans?.length ? session.course : undefined;
+  const renderStations = useMemo(
+    () =>
+      course &&
+      ((items: TimelineItem[], renderItem: (i: TimelineItem) => ReactNode) => (
+        <Stations
+          course={course}
+          items={items}
+          renderItem={renderItem}
+          now={courseNow}
+        />
+      )),
+    [course, courseNow],
+  );
   // One poll of the session's ports for the header, the cards and the
   // links (PreviewProvider); phones list them in the More menu.
   const previewsOn = warm && !hidden;
@@ -1180,14 +1193,6 @@ function MainView({
             onOpenRepo={diff.openRepo}
             actions={
               <>
-                {session.course && (
-                  <CourseNow
-                    now={courseNow}
-                    folded={courseFolded}
-                    onToggle={toggleCourse}
-                    short={compact}
-                  />
-                )}
                 {!compact && (
                   <PreviewButton
                     sessionId={session.id}
@@ -1254,21 +1259,6 @@ function MainView({
             session={session}
             pinned={Boolean(downState)}
           />
-          {session.course && !courseFolded && (
-            <CourseLoops
-              key={`course-${session.id}`}
-              course={session.course}
-              now={courseNow}
-            >
-              {courseNow && (
-                <NowCard
-                  now={courseNow}
-                  tasks={backgroundTasks}
-                  running={runningChildren}
-                />
-              )}
-            </CourseLoops>
-          )}
           {asking && onConfirmArchive && onCancelArchive && (
             <ArchiveConfirm
               title={titleOf(session)}
@@ -1300,6 +1290,7 @@ function MainView({
                 modeCap={session.modeCap}
                 pinAt={sent}
                 preview={previewShown}
+                renderItems={renderStations}
                 onAnswerInComposer={(requestId) => {
                   // The box takes the focus; text already typed in it is
                   // the answer, sent as the composer would send it. Only
@@ -1325,6 +1316,15 @@ function MainView({
                 }
                 dock={
                   <>
+                    {session.course && courseNow && (
+                      <div className="dock-in">
+                        <NowCard
+                          now={courseNow}
+                          tasks={backgroundTasks}
+                          running={runningChildren}
+                        />
+                      </div>
+                    )}
                     {session.course && (
                       <div className="dock-in">
                         <RefusalCard

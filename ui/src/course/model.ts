@@ -43,69 +43,17 @@ export function stepOf(c: Course, id: CourseStepId): CourseStep | undefined {
   return c.steps.find((s) => s.id === id);
 }
 
-// WAYS: every way back the course is drawn with before it took any. The
-// server counts the ones taken (docs/events.md "Course") and may name others
-// (a new plan from any later step): those appear once taken.
-const WAYS: readonly (readonly [CourseStepId, CourseStepId])[] = [
-  ["mock_review", "mock"],
-  ["plan_check", "plan"],
-  ["units", "plan"],
-  ["fixes", "code_review"],
-  ["gate", "fixes"],
-  ["merge", "code_review"],
-  ["merge", "gate"],
-  ["release", "plan"],
+export type Phase = "plan" | "build" | "ship";
+
+// PHASES are the course's three parts and the steps each holds, in order.
+export const PHASES: readonly (readonly [Phase, readonly CourseStepId[]])[] = [
+  ["plan", ["mock", "mock_review", "plan", "plan_check"]],
+  ["build", ["units", "code_review", "fixes", "gate"]],
+  ["ship", ["merge", "release"]],
 ];
 
-// A way back as drawn: possible, taken (count times), or open: a refused
-// merge still points down it.
-export interface Way {
-  from: CourseStepId;
-  to: CourseStepId;
-  count: number;
-  state: "possible" | "taken" | "open";
-}
-
-// WayKind is why a way is taken, by its ends.
-export type WayKind =
-  | "objections"
-  | "mock"
-  | "rereview"
-  | "pushFailed"
-  | "noReview"
-  | "noGate"
-  | "newPlan";
-
-export function wayKind(w: Pick<Way, "from" | "to">): WayKind {
-  if (w.from === "mock_review") return "mock";
-  if (w.to === "plan")
-    return w.from === "plan_check" ? "objections" : "newPlan";
-  if (w.from === "merge") return w.to === "gate" ? "noGate" : "noReview";
-  return w.from === "gate" ? "pushFailed" : "rereview";
-}
-
-// ways is the course's ways back between the steps it shows: the known ones,
-// with the server's counts, and any other the server saw taken. A step that
-// does not apply (no gate) has none.
-export function ways(c: Course): Way[] {
-  const at = new Map(c.steps.map((s, i) => [s.id, i]));
-  const off = (id: CourseStepId) => stepOf(c, id)?.state === "off";
-  const out = new Map<string, Way>();
-  for (const [from, to] of WAYS)
-    if (at.has(from) && at.has(to) && !off(from) && !off(to))
-      out.set(`${from}>${to}`, { from, to, count: 0, state: "possible" });
-  for (const b of c.backs ?? []) {
-    const from = at.get(b.from);
-    const to = at.get(b.to);
-    if (from === undefined || to === undefined || to >= from) continue;
-    out.set(`${b.from}>${b.to}`, {
-      from: b.from,
-      to: b.to,
-      count: b.count,
-      state: b.open ? "open" : "taken",
-    });
-  }
-  return [...out.values()];
+export function phaseOf(id: CourseStepId): Phase {
+  return PHASES.find(([, ids]) => ids.includes(id))?.[0] ?? "build";
 }
 
 // reach is how far the course got: the index of the furthest step no longer
@@ -231,15 +179,17 @@ export function now(
 
 type T = TFunction<"course">;
 
-// at is the step's time of day, with the date when it is not today: a stamp
-// from yesterday must not read as today's.
-const at = (s: CourseStep) => {
-  if (!s.at) return "";
-  const d = new Date(s.at);
+// timeOf is an ISO time as its time of day, with the date when it is not
+// today: a stamp from yesterday must not read as today's.
+export function timeOf(iso: string | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
   return d.toDateString() === new Date().toDateString()
     ? formatTime(d)
     : formatDateTime(d);
-};
+}
+
+const at = (s: CourseStep) => timeOf(s.at);
 
 // summary is the step's short line under its label.
 export function summary(t: T, s: CourseStep): string {
@@ -296,12 +246,4 @@ export function summary(t: T, s: CourseStep): string {
       return t("sm.releaseDone", { at: at(s) });
   }
   return t(`state.${s.state}`);
-}
-
-// why is the popover's explanation, where a step needs one.
-export function why(t: T, s: CourseStep): string | undefined {
-  if (s.id === "fixes") return t("why.fixes");
-  if (s.id === "gate" && s.state === "stale") return t("why.gateStale");
-  if (s.id === "gate" && s.state === "off") return t("why.gateOff");
-  return undefined;
 }
