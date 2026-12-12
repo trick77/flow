@@ -27,6 +27,13 @@ describe("SandboxSection", () => {
     expect(buttons()).toEqual([en.sandboxStop, en.sandboxRebuild]);
   });
 
+  it("shows an outdated sandbox as an update pill, without prose", () => {
+    render(<SandboxSection sandbox={{ state: "warm", outdated: true }} />);
+    const pill = within(row()).getByText(en.sandboxUpdate);
+    expect(pill).toHaveAttribute("title", en.sandboxOutdatedHint);
+    expect(screen.queryByText(en.sandboxOutdatedHint)).not.toBeInTheDocument();
+  });
+
   it("offers nothing that would wait while busy", async () => {
     routeFetch({
       "GET /api/sandbox/setup-log": json(200, {
