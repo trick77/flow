@@ -322,11 +322,18 @@ func (s *Supervisor) openCodeHeld(ctx context.Context) (held bool, over time.Dur
 // turn, which a restart would cut short. An owed restart or stop is recorded in the marker layout.OpenCodeRestart before
 // a file is written, so a call that fails and a flowd that restarts find it and carry it out. The worker calls it, and
 // the tests do, and it serializes itself.
+//
+// Before the first push it does nothing: a restarted flowd holds no set, and its empty key list would read as keys
+// removed, owing the running unit a stop that the push then turns into a restart, carried out over a running turn once
+// ocHold passed (egress settling at start kicks the worker before Flow pushes). The first push kicks it anyway.
 func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 	s.ocMu.Lock()
 	defer s.ocMu.Unlock()
 	if s.o.Units == nil {
 		return nil // a supervisor without units manages none
+	}
+	if s.envReady() != nil {
+		return nil
 	}
 	dir, err := s.rootDir(layout.Credentials, 0o711)
 	if err != nil {
