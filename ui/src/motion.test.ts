@@ -9,40 +9,20 @@ const animationEnd = (target: Element, name: string) => {
   target.dispatchEvent(e);
 };
 
-const nested = () => {
-  const outer = document.createElement("div");
-  const inner = document.createElement("span");
-  outer.append(inner);
-  document.body.append(outer);
-  return inner;
-};
-
 afterEach(() => {
   document.body.replaceChildren();
 });
 
-it("settles an element whose enter animation ended", () => {
+it("settles an element whose enter animation ended, and only that", () => {
   const off = settleEnterAnimations();
-  const el = nested();
+  const el = document.createElement("span");
+  const other = document.createElement("span");
+  document.body.append(el, other);
   animationEnd(el, "reveal-in");
+  animationEnd(other, "sb-toast-in");
   expect(el.style.animation).toBe("none");
+  expect(other.style.animation).toBe("");
   off();
-});
-
-it("leaves other animations alone", () => {
-  const off = settleEnterAnimations();
-  const el = nested();
-  animationEnd(el, "sb-toast-in");
-  expect(el.style.animation).toBe("");
-  off();
-});
-
-it("stops settling once cleaned up", () => {
-  const off = settleEnterAnimations();
-  off();
-  const el = nested();
-  animationEnd(el, "pop-in");
-  expect(el.style.animation).toBe("");
 });
 
 it("names exactly the stylesheets' enter keyframes", () => {

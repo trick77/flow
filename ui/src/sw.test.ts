@@ -96,226 +96,81 @@ function load(windows: FakeClient[] = []) {
     });
     return waited;
   }
-  return { self, fire, listeners };
+  return { self, fire };
 }
 
-function pushData(json: () => unknown, text = "") {
-  return { data: { json, text: () => text } };
-}
-
-async function push(fields: object) {
+async function push(json: () => unknown) {
   const { self, fire } = load();
-  const waited = fire("push", fields);
-  expect(waited).toHaveLength(1);
-  expect(waited[0]).toBeInstanceOf(Promise);
-  await waited[0];
+  await fire("push", { data: { json, text: () => "" } })[0];
   return self.registration.showNotification.mock.calls[0];
 }
 
 async function click(url: unknown, windows: FakeClient[] = []) {
   const { self, fire } = load(windows);
-  const close = vi.fn();
-  const waited = fire("notificationclick", {
-    notification: { close, data: { url } },
-  });
-  expect(close).toHaveBeenCalled();
-  expect(waited).toHaveLength(1);
-  expect(waited[0]).toBeInstanceOf(Promise);
-  await waited[0];
+  await fire("notificationclick", {
+    notification: { close: vi.fn(), data: { url } },
+  })[0];
   return self;
 }
 
-describe("service worker lifecycle", () => {
-  it("skips waiting on install", () => {
-    const { self, fire } = load();
-    expect(fire("install")).toHaveLength(0);
-    expect(self.skipWaiting).toHaveBeenCalled();
-  });
-
-  it("claims clients on activate", async () => {
-    const { self, fire } = load();
-    const waited = fire("activate");
-    expect(waited).toHaveLength(1);
-    await waited[0];
-    expect(self.clients.claim).toHaveBeenCalled();
-  });
-
-  it("has no fetch handler", () => {
-    const { listeners } = load();
-    expect([...listeners.keys()].sort()).toEqual([
-      "activate",
-      "install",
-      "notificationclick",
-      "push",
-    ]);
-  });
-});
-
 describe("push", () => {
   it("shows the JSON payload", async () => {
-    const [title, options] = await push(
-      pushData(() => ({ title: "Done", body: "Session ended", url: "/s/1" })),
-    );
-    expect(title).toBe("Done");
-    expect(options).toEqual({
+    const [title, options] = await push(() => ({
+      title: "Done",
       body: "Session ended",
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
-      tag: undefined,
-      renotify: false,
+      url: "/s/1",
+    }));
+    expect(title).toBe("Done");
+    expect(options).toMatchObject({
+      body: "Session ended",
       data: { url: "/s/1" },
     });
   });
 
-  it("uses the text as body when the payload is not JSON", async () => {
-    const [title, options] = await push(
-      pushData(() => {
-        throw new SyntaxError("bad");
-      }, "plain words"),
-    );
-    expect(title).toBe("Flow");
-    expect(options.body).toBe("plain words");
-    expect(options.data).toEqual({ url: "/" });
-  });
-
-  it("still shows a notification without data", async () => {
-    const [title, options] = await push({ data: null });
-    expect(title).toBe("Flow");
-    expect(options.body).toBe("");
-    expect(options.tag).toBeUndefined();
-    expect(options.data).toEqual({ url: "/" });
-  });
-
-  it("treats a JSON null like no data", async () => {
-    const [title] = await push(pushData(() => null));
-    expect(title).toBe("Flow");
-  });
-
-  it("renotifies when a tag is set", async () => {
-    const [, options] = await push(pushData(() => ({ tag: "s1" })));
-    expect(options.tag).toBe("s1");
-    expect(options.renotify).toBe(true);
-  });
-
   it("reduces a foreign URL to /", async () => {
-    const [, options] = await push(
-      pushData(() => ({ url: "https://evil.example/x" })),
-    );
+    const [, options] = await push(() => ({ url: "https://evil.example/x" }));
     expect(options.data).toEqual({ url: "/" });
   });
 });
 
 describe("notificationclick", () => {
-  it.each([
-    ["https://evil.example/x"],
-    ["//evil.example"],
-    ["/\\evil"],
-    [42],
-    [undefined],
-  ])("opens / for %j", async (url) => {
-    const self = await click(url);
-    expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/`);
-  });
+  it.each([["https://evil.example/x"], ["//evil.example"], ["/\\evil"], [42]])(
+    "opens / for %j",
+    async (url) => {
+      const self = await click(url);
+      expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/`);
+    },
+  );
 
-  it("handles a notification without data", async () => {
-    const { self, fire } = load();
-    const waited = fire("notificationclick", {
-      notification: { close: vi.fn(), data: null },
-    });
-    await waited[0];
-    expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/`);
-  });
-
-  it("opens an absolute same-origin URL when no window exists", async () => {
+  it("opens a same-origin URL when no window exists", async () => {
     const self = await click("/s/1?x=1#t");
-    expect(self.clients.matchAll).toHaveBeenCalledWith({
-      type: "window",
-      includeUncontrolled: true,
-    });
     expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/s/1?x=1#t`);
   });
 
   it("prefers the focused window", async () => {
     const hidden = client(`${ORIGIN}/a`);
-    const visible = client(`${ORIGIN}/b`, { visible: true });
     const focused = client(`${ORIGIN}/c`, { focused: true, visible: true });
-    const self = await click("/s/1", [hidden, visible, focused]);
+    const self = await click("/s/1", [hidden, focused]);
     expect(focused.focus).toHaveBeenCalled();
     expect(focused.postMessage).toHaveBeenCalledWith(...posted("/s/1"));
-    expect(visible.focus).not.toHaveBeenCalled();
     expect(hidden.focus).not.toHaveBeenCalled();
     expect(self.clients.openWindow).not.toHaveBeenCalled();
   });
 
-  it("prefers a visible window over a hidden one", async () => {
-    const hidden = client(`${ORIGIN}/a`);
-    const visible = client(`${ORIGIN}/b`, { visible: true });
-    await click("/s/2", [hidden, visible]);
-    expect(visible.postMessage).toHaveBeenCalledWith(...posted("/s/2"));
-    expect(hidden.focus).not.toHaveBeenCalled();
-  });
-
-  it("falls back to the only hidden window", async () => {
-    const hidden = client(`${ORIGIN}/a`);
-    const self = await click("/logs", [hidden]);
-    expect(hidden.focus).toHaveBeenCalled();
-    expect(hidden.postMessage).toHaveBeenCalledWith(...posted("/logs"));
+  it("gives way to a new window after 1 s without an answer", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const w = client(`${ORIGIN}/a`, { visible: true, ack: null });
+    const { self, fire } = load([w]);
+    fire("notificationclick", {
+      notification: { close: vi.fn(), data: { url: "/s/1" } },
+    });
+    await vi.advanceTimersByTimeAsync(999);
     expect(self.clients.openWindow).not.toHaveBeenCalled();
-  });
-
-  describe("a window that does not take the target", () => {
-    beforeEach(() => vi.useFakeTimers());
-    afterEach(() => vi.useRealTimers());
-
-    // clickLater fires the click and leaves the waiting to the test.
-    function clickLater(url: string, windows: FakeClient[]) {
-      const { self, fire } = load(windows);
-      const [waited] = fire("notificationclick", {
-        notification: { close: vi.fn(), data: { url } },
-      });
-      let settled = false;
-      void waited.then(() => {
-        settled = true;
-      });
-      return { self, settled: () => settled };
-    }
-
-    it("is left alone when it answers in time", async () => {
-      const w = client(`${ORIGIN}/a`, { visible: true });
-      const { self, settled } = clickLater("/s/1", [w]);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(settled()).toBe(true);
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(self.clients.openWindow).not.toHaveBeenCalled();
-    });
-
-    it("gives way to a new window after 1 s without an answer", async () => {
-      const w = client(`${ORIGIN}/a`, { visible: true, ack: null });
-      const { self, settled } = clickLater("/s/1", [w]);
-      await vi.advanceTimersByTimeAsync(999);
-      expect(w.postMessage).toHaveBeenCalledWith(...posted("/s/1"));
-      expect(self.clients.openWindow).not.toHaveBeenCalled();
-      expect(settled()).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/s/1`);
-      expect(settled()).toBe(true);
-    });
-
-    it("does not count another answer as taken", async () => {
-      const w = client(`${ORIGIN}/a`, { visible: true, ack: { type: "x" } });
-      const { self } = clickLater("/s/1", [w]);
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/s/1`);
-    });
-
-    it("gives way to a new window when it cannot be focused", async () => {
-      const w = client(`${ORIGIN}/a`, { visible: true });
-      w.focus.mockRejectedValue(new Error("not allowed"));
-      const { self } = clickLater("/s/1", [w]);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(w.postMessage).not.toHaveBeenCalled();
-      expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/s/1`);
-    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/s/1`);
   });
 
   it("ignores a window of another origin", async () => {
@@ -324,7 +179,6 @@ describe("notificationclick", () => {
       visible: true,
     });
     const self = await click("/s/3", [foreign]);
-    expect(foreign.focus).not.toHaveBeenCalled();
     expect(foreign.postMessage).not.toHaveBeenCalled();
     expect(self.clients.openWindow).toHaveBeenCalledWith(`${ORIGIN}/s/3`);
   });

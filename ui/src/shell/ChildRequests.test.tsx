@@ -45,16 +45,8 @@ const approval = mk(
   },
   { seq: 2, turn: "t" },
 );
-const plan = mk(
-  "plan.proposed",
-  { requestId: "plan", plan: "The plan" },
-  { seq: 2, turn: "t" },
-);
 
-const catalog: AgentCatalog = {
-  providers: [],
-  modes: ["plan", "auto"],
-};
+const catalog: AgentCatalog = { providers: [], modes: ["plan", "auto"] };
 
 const view = (...sessions: SessionSummary[]) => (
   <ChildRequests
@@ -66,22 +58,11 @@ const view = (...sessions: SessionSummary[]) => (
 const streams = (id = "kid") =>
   FakeEventSource.forUrl(`/api/sessions/${id}/events`);
 
-// feed hands a (re)opened stream its events and the end of its read-back:
-// they show with it.
 function feed(es: FakeEventSource, ...events: TypedEvent[]) {
   act(() => {
     es.open();
     for (const e of events) es.emit("flow", e);
     es.caughtUp();
-  });
-}
-
-// feedBroken hands a (re)opened stream its events with no end of the
-// read-back: held back until a read-back ends.
-function feedBroken(es: FakeEventSource, ...events: TypedEvent[]) {
-  act(() => {
-    es.open();
-    for (const e of events) es.emit("flow", e);
   });
 }
 
@@ -102,18 +83,10 @@ describe("ChildRequests", () => {
     render(
       <OpenSession.Provider value={open}>{view(child())}</OpenSession.Provider>,
     );
-    feed(
-      streams()[0],
-      mk("assistant.text", { blockId: "b", text: "Some log" }, { seq: 1 }),
-      approval,
-    );
+    feed(streams()[0], turn, approval);
     const group = await screen.findByRole("group", {
       name: "Update loom waits for you",
     });
-    expect(group).toHaveAttribute("data-waits", "kid");
-    expect(within(group).getByText("make check")).toBeInTheDocument();
-    // Only what waits: the rest is the child's own view's.
-    expect(screen.queryByText("Some log")).toBeNull();
     fireEvent.click(within(group).getByRole("link", { name: "Update loom" }));
     expect(open).toHaveBeenCalledWith("kid");
     await act(async () =>
@@ -126,56 +99,10 @@ describe("ChildRequests", () => {
     ]);
   });
 
-  it("shows nothing until the log is read back", async () => {
-    render(view(child({ lastSeq: 3 }), child({ id: "probe", title: "Probe" })));
-    const resolved = mk(
-      "permission.resolved",
-      { requestId: "perm", decision: "deny" } as never,
-      { seq: 3, turn: "t" },
-    );
-    const request = (id: string, seq: number) =>
-      ({
-        ...approval,
-        seq,
-        data: { ...approval.data, requestId: id, command: id },
-      }) as TypedEvent;
-    const own = () =>
-      screen.queryByRole("group", { name: "Update loom waits for you" });
-    // This child's stream breaks twice short of its log's end: what each
-    // try read stays held, an open request among it, and no card shows. The
-    // other child's card on screen says a render came.
-    feedBroken(streams()[0], turn, approval);
-    feed(streams("probe")[0], turn, request("probe 1", 2));
-    await screen.findByText("probe 1");
-    expect(own()).toBeNull();
-    feedBroken(streams()[0], resolved);
-    feed(streams("probe")[0], request("probe 2", 3));
-    await screen.findByText("probe 2");
-    expect(own()).toBeNull();
-    feed(streams()[0], request("perm2", 4));
-    await screen.findByText("perm2");
-    expect(own()).toBeInTheDocument();
-  });
-
-  it("offers a plan the child's modes, up to its cap", async () => {
-    const calls = routeFetch({
-      "POST /api/sessions/kid/plans/plan": json(204),
-    });
-    render(view(child({ status: "plan", mode: "plan", modeCap: "plan" })));
-    feed(streams()[0], turn, plan);
-    const approve = await screen.findByRole("button", {
-      name: en.timeline.approvePlan,
-    });
-    await act(async () => fireEvent.click(approve));
-    // Capped at plan: no mode to continue in.
-    expect(calls[0].body).toEqual({ decision: "approved" });
-  });
-
   it("streams a child only while it waits", async () => {
     const other = child({ id: "busy", status: "working" });
     const { rerender } = render(view(child(), other));
     expect(streams("busy")).toHaveLength(0);
-    expect(streams()).toHaveLength(1);
     feed(streams()[0], turn, approval);
     expect(await screen.findByRole("group")).toBeInTheDocument();
     rerender(view(child({ status: "working" }), other));

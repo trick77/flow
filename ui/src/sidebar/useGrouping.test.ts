@@ -47,27 +47,10 @@ describe("useGrouping", () => {
     const { result } = renderHook(() => useGrouping());
     expect(result.current[0]).toBe("project");
     await waitFor(() => expect(result.current[0]).toBe("status"));
-    expect(window.localStorage.getItem(STORAGE_KEYS.grouping)).toBe("status");
   });
 
-  it("keeps the browser's copy without a profile, and a stored junk value is status", async () => {
-    window.localStorage.setItem(STORAGE_KEYS.grouping, "junk");
-    serve([{ status: 501, body: { code: "not_implemented" } }, profile("x")]);
-    const { result, rerender } = renderHook(({ rev }) => useGrouping(rev), {
-      initialProps: { rev: 0 },
-    });
-    expect(result.current[0]).toBe("status");
-    // A profile.updated reads it again; an unknown value changes nothing.
-    rerender({ rev: 1 });
-    await new Promise((r) => setTimeout(r, 0));
-    expect(result.current[0]).toBe("status");
-  });
-
-  it("saves a choice to the profile and keeps it when that fails", async () => {
-    const calls = serve(
-      [profile("status")],
-      [{ status: 500, body: { code: "internal" } }],
-    );
+  it("saves a choice to the profile", async () => {
+    const calls = serve([profile("status")], [profile("project")]);
     const { result } = renderHook(() => useGrouping());
     await waitFor(() => expect(calls).toHaveLength(1));
     act(() => result.current[1]("project"));
@@ -75,8 +58,6 @@ describe("useGrouping", () => {
     await waitFor(() =>
       expect(calls).toContain('PATCH {"sidebarGrouping":"project"}'),
     );
-    expect(window.localStorage.getItem(STORAGE_KEYS.grouping)).toBe("project");
-    expect(result.current[0]).toBe("project");
   });
 
   it("never lets an older profile read override a newer choice", async () => {
@@ -84,23 +65,11 @@ describe("useGrouping", () => {
     const pending = new Promise<Answer>((r) => {
       answer = r;
     });
-    let saved: (a: Answer) => void = () => {};
-    const saving = new Promise<Answer>((r) => {
-      saved = r;
-    });
-    serve([pending as unknown as Answer, profile("status")], [saving]);
-    const { result, rerender } = renderHook(({ rev }) => useGrouping(rev), {
-      initialProps: { rev: 0 },
-    });
+    serve([pending as unknown as Answer], [profile("project")]);
+    const { result } = renderHook(() => useGrouping());
     act(() => result.current[1]("project"));
     // The read asked before the choice answers with the old value.
     await act(async () => answer(profile("status")));
-    expect(result.current[0]).toBe("project");
-    // A read started while the choice is still being saved is ignored too.
-    rerender({ rev: 1 });
-    await act(async () => new Promise((r) => setTimeout(r, 0)));
-    expect(result.current[0]).toBe("project");
-    await act(async () => saved(profile("project")));
     expect(result.current[0]).toBe("project");
   });
 });

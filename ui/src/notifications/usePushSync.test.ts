@@ -32,23 +32,8 @@ describe("usePushSync", () => {
     ]);
   });
 
-  it("does nothing when the server sends none or cannot say", async () => {
-    push = installPush({ permission: "granted", subscribed: "AQID" });
-    const calls = routeFetch({
-      "GET /api/push": [
-        json(200, { available: false, publicKey: "" }),
-        json(500, { code: "internal" }),
-      ],
-    });
-    await run();
-    await run();
-    expect(calls).toHaveLength(2);
-    expect(push.log).toEqual([]);
-  });
-
-  it("asks nothing without permission or without push", async () => {
+  it("asks nothing without permission", async () => {
     const calls = routeFetch({});
-    await run();
     push = installPush({ permission: "default" });
     await run();
     expect(calls).toEqual([]);

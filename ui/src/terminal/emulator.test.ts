@@ -20,24 +20,7 @@ describe("createXterm", () => {
     vi.unstubAllGlobals();
   });
 
-  it("mounts xterm with the app's tokens and wires input and output", () => {
-    const el = document.createElement("div");
-    el.style.setProperty("--term-bg", "#151514");
-    el.style.setProperty("--color-ink-warm", "#d5d2c9");
-    document.body.appendChild(el);
-    const emu = createXterm(el);
-    expect(el.querySelector(".xterm")).not.toBeNull();
-    const got: string[] = [];
-    emu.onData((d) => got.push(d));
-    emu.write(new TextEncoder().encode("hello"));
-    emu.reset();
-    expect(emu.fit()).toBeNull();
-    emu.focus();
-    emu.dispose();
-    el.remove();
-  });
-
-  it("pastes with Ctrl+Shift+V and leaves Ctrl+C to the shell", async () => {
+  it("mounts xterm, pastes with Ctrl+Shift+V and leaves Ctrl+C to the shell", async () => {
     const readText = vi.fn(() => Promise.resolve("pasted"));
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", {
@@ -47,6 +30,8 @@ describe("createXterm", () => {
     const el = document.createElement("div");
     document.body.appendChild(el);
     const emu = createXterm(el);
+    expect(el.querySelector(".xterm")).not.toBeNull();
+    expect(emu.fit()).toBeNull();
     const got: string[] = [];
     emu.onData((d) => got.push(d));
     const area = el.querySelector("textarea");

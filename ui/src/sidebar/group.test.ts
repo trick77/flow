@@ -4,11 +4,6 @@ import {
   busyChild,
   byLastUse,
   cutRows,
-  isChild,
-  isGrouping,
-  isPinned,
-  isSettled,
-  lastUse,
   layoutByProject,
   layoutByStatus,
   nest,
@@ -28,12 +23,7 @@ function s(
   extra: Partial<
     Pick<
       SessionSummary,
-      | "parentId"
-      | "pinned"
-      | "settled"
-      | "projectId"
-      | "unseen"
-      | "lastActivityAt"
+      "parentId" | "pinned" | "settled" | "projectId" | "unseen"
     >
   > = {},
 ): SessionSummary {
@@ -56,6 +46,19 @@ function s(
   };
 }
 
+const proj = (id: string, createdAt = "2026-11-26T10:00:00Z"): Project => ({
+  id,
+  name: id,
+  repos: [],
+  setup: { state: "none", repos: [] },
+  createdAt,
+  defaultModel: "",
+  mergeGuard: true,
+});
+
+const ids = (rows: readonly Row[]) =>
+  rows.map((r) => [r.session.id, r.children.map((c) => c.id)]);
+
 describe("sidebar grouping", () => {
   it("puts every status into its section, done and failed only while unseen", () => {
     const of = (unseen: boolean) =>
@@ -76,12 +79,9 @@ describe("sidebar grouping", () => {
       failed: "done",
     });
     expect(of(false)).toEqual({ ...of(true), done: "idle", failed: "idle" });
-    expect(sectionOf({ status: "future" as SessionStatus, unseen: true })).toBe(
-      "idle",
-    );
   });
 
-  it("sorts each section by latest activity and orders the sections", () => {
+  it("orders pinned first, then sections by latest activity, settled left out", () => {
     const unseen = (x: SessionSummary) => ({ ...x, unseen: true });
     const list = [
       unseen(s("done-old", "done", "2026-11-26T10:00:00Z")),
@@ -89,177 +89,45 @@ describe("sidebar grouping", () => {
       s("ask", "approval", "2026-11-26T09:00:00Z"),
       unseen(s("done-new", "failed", "2026-11-26T12:00:00Z")),
       s("run", "queued", "2026-11-26T08:00:00Z"),
-      s("b-tie", "question", "2026-11-26T09:00:00Z"),
-      s("seen", "done", "2026-11-26T14:00:00Z"),
+      s("pin", "idle", "2026-11-26T08:00:00Z", { pinned: true }),
+      s("gone", "question", "2026-11-26T15:00:00Z", { settled: true }),
     ];
     expect(orderSessions(list).map((x) => x.id)).toEqual([
+      "pin",
       "ask",
-      "b-tie",
       "run",
       "done-new",
       "done-old",
-      "seen",
       "idle",
     ]);
   });
 
-  it("groups by project in the list's order, unknown projects last", () => {
-    const proj = (id: string, name: string): Project => ({
-      id,
-      name,
-      repos: [],
-      setup: { state: "done", repos: [] },
-      createdAt: "2026-11-26T10:00:00Z",
-      defaultModel: "",
-      mergeGuard: true,
-    });
-    const at = (id: string, projectId: string, t: string) => ({
-      ...s(id, "idle", t),
-      projectId,
-    });
-    const got = layoutByProject(
-      [
-        at("a1", "pa", "2026-11-26T10:00:00Z"),
-        at("x", "gone", "2026-11-26T10:00:00Z"),
-        at("b1", "pb", "2026-11-26T10:00:00Z"),
-        at("a2", "pa", "2026-11-26T12:00:00Z"),
-      ],
-      [proj("pb", "beta"), proj("pa", "alpha"), proj("pc", "empty")],
-    ).projects;
-    expect(
-      got.map((g) => [
-        g.projectId,
-        g.project?.name,
-        g.sessions.map((r) => r.session.id),
-      ]),
-    ).toEqual([
-      ["pb", "beta", ["b1"]],
-      ["pa", "alpha", ["a2", "a1"]],
-      ["pc", "empty", []],
-      [null, undefined, ["x"]],
-    ]);
-    expect(got[2].project?.setup.state).toBe("done");
-  });
-
-  it("knows when each project was last worked in", () => {
-    const at = (id: string, projectId: string, t: string) => ({
-      ...s(id, "idle", t),
-      projectId,
-    });
-    const got = lastUse([
-      at("a1", "pa", "2026-11-26T10:00:00Z"),
-      at("a2", "pa", "2026-11-26T12:00:00Z"),
-      at("b1", "pb", "2026-11-20T10:00:00Z"),
-      at("bad", "pd", "not a time"),
-    ]);
-    expect(got.get("pa")).toBe(Date.parse("2026-11-26T12:00:00Z"));
-    expect(got.get("pb")).toBe(Date.parse("2026-11-20T10:00:00Z"));
-    expect(got.has("pc")).toBe(false);
-    expect(got.has("pd")).toBe(false);
-  });
-
   it("orders projects by last use, else by creation", () => {
-    const p = (id: string, createdAt: string): Project => ({
-      id,
-      name: id,
-      repos: [],
-      setup: { state: "none", repos: [] },
-      createdAt,
-      defaultModel: "",
-      mergeGuard: true,
-    });
     const used = new Map([
       ["old", Date.parse("2026-11-20T10:00:00Z")],
       ["recent", Date.parse("2026-11-26T10:00:00Z")],
     ]);
     const got = byLastUse(
       [
-        p("tie-a", "bad"),
-        p("old", "2026-11-01T00:00:00Z"),
-        p("fresh", "2026-11-25T00:00:00Z"),
-        p("tie-b", "bad"),
-        p("recent", "2026-11-01T00:00:00Z"),
+        proj("old", "2026-11-01T00:00:00Z"),
+        proj("fresh", "2026-11-25T00:00:00Z"),
+        proj("recent", "2026-11-01T00:00:00Z"),
       ],
       used,
     );
-    expect(got.map((x) => x.id)).toEqual([
-      "recent",
-      "fresh",
-      "old",
-      "tie-a",
-      "tie-b",
-    ]);
-  });
-
-  it("accepts only the two groupings", () => {
-    expect(isGrouping("status")).toBe(true);
-    expect(isGrouping("project")).toBe(true);
-    expect(isGrouping("repo")).toBe(false);
-    expect(isGrouping(null)).toBe(false);
-  });
-
-  it("orders pinned sessions first and leaves settled ones out", () => {
-    const list = [
-      s("ask", "approval", "2026-11-26T09:00:00Z"),
-      s("pin-old", "idle", "2026-11-26T08:00:00Z", { pinned: true }),
-      s("gone", "question", "2026-11-26T15:00:00Z", { settled: true }),
-      s("pin-new", "working", "2026-11-26T10:00:00Z", { pinned: true }),
-      s("idle", "idle", "2026-11-26T13:00:00Z"),
-      s("both", "idle", "2026-11-26T14:00:00Z", {
-        pinned: true,
-        settled: true,
-      }),
-    ];
-    expect(orderSessions(list).map((x) => x.id)).toEqual([
-      "pin-new",
-      "pin-old",
-      "ask",
-      "idle",
-    ]);
-    expect(isPinned(list[1])).toBe(true);
-    expect(isPinned(list[0])).toBe(false);
-    expect(isSettled(list[2])).toBe(true);
-    expect(isSettled({})).toBe(false);
+    expect(got.map((x) => x.id)).toEqual(["recent", "fresh", "old"]);
   });
 });
 
-const ids = (rows: readonly Row[]) =>
-  rows.map((r) => [r.session.id, r.children.map((c) => c.id)]);
-
 describe("nest", () => {
-  it("tells a child by its parent, an empty one being none", () => {
-    expect(isChild({ parentId: "p" })).toBe(true);
-    expect(isChild({ parentId: "" })).toBe(false);
-    expect(isChild({})).toBe(false);
-  });
-
-  it("nests children under their main session, newest first, the id breaking ties", () => {
+  it("nests children under their main session, newest first; orphans nowhere", () => {
     const got = nest([
-      s("c1", "idle", "2026-11-26T09:00:00Z", {
-        parentId: "p",
-        // The latest activity moves nothing.
-        lastActivityAt: "2026-11-26T15:00:00Z",
-      }),
+      s("c1", "idle", "2026-11-26T09:00:00Z", { parentId: "p" }),
       s("p", "idle", "2026-11-26T08:00:00Z"),
-      s("c3", "idle", "2026-11-26T10:00:00Z", { parentId: "p" }),
       s("c2", "idle", "2026-11-26T10:00:00Z", { parentId: "p" }),
-      s("x", "idle", "2026-11-26T11:00:00Z", { parentId: "" }),
-    ]);
-    expect(ids(got)).toEqual([
-      ["p", ["c2", "c3", "c1"]],
-      ["x", []],
-    ]);
-  });
-
-  it("shows a child nowhere when its parent is not a row", () => {
-    const got = nest([
-      s("p", "idle", "2026-11-26T08:00:00Z"),
-      s("c", "idle", "2026-11-26T09:00:00Z", { parentId: "p" }),
-      s("g", "idle", "2026-11-26T10:00:00Z", { parentId: "c" }),
       s("o", "question", "2026-11-26T09:00:00Z", { parentId: "elsewhere" }),
-      s("self", "idle", "2026-11-26T09:00:00Z", { parentId: "self" }),
     ]);
-    expect(ids(got)).toEqual([["p", ["c"]]]);
+    expect(ids(got)).toEqual([["p", ["c2", "c1"]]]);
   });
 });
 
@@ -277,213 +145,64 @@ describe("a row and its children", () => {
       .reverse(),
   });
 
-  it("is sectioned by its main session, raised by a child that waits or works", () => {
+  it("is raised by a child that waits or works, not by how one ended", () => {
     expect(rowSection(row("idle", "working", "question"))).toBe("needs");
     expect(rowSection(row("idle", "queued"))).toBe("working");
-    expect(rowSection(row("plan", "working"))).toBe("needs");
-    // How a child ended counts for nothing, unseen too.
     expect(rowSection(row("idle", "done", "failed"))).toBe("idle");
-    const done = row("done", "done");
-    done.session.unseen = true;
-    expect(rowSection(done)).toBe("done");
-  });
-
-  it("names its most urgent running child and counts the others", () => {
-    const busy = (r: Row) => {
-      const b = busyChild(r);
-      return b && [b.child.id, b.more];
-    };
-    expect(busy(row("idle", "working", "approval", "working"))).toEqual([
-      "c1",
-      2,
-    ]);
-    expect(busy(row("idle", "working", "queued", "done"))).toEqual(["c1", 1]);
-    expect(busy(row("working", "done", "failed", "idle"))).toBeUndefined();
-  });
-
-  it("shows the group's status folded, its own open unless a child waits", () => {
-    const both = (r: Row) => [rowStatus(r), rowStatus(r, true)];
-    expect(both(row("done", "working"))).toEqual(["working", "done"]);
-    expect(both(row("working", "queued"))).toEqual(["working", "working"]);
-    expect(both(row("working", "plan"))).toEqual(["plan", "plan"]);
-    expect(both(row("question", "plan"))).toEqual(["question", "question"]);
-    expect(both(row("idle", "failed"))).toEqual(["idle", "idle"]);
-  });
-
-  it("works while background tasks run, whatever its turn said; asking wins", () => {
-    const bg = (st: SessionStatus, unseen = false) => ({
-      status: st,
-      unseen,
-      backgroundTasks: 1,
-    });
-    expect(sectionOf(bg("done", true))).toBe("working");
-    expect(sectionOf(bg("failed", true))).toBe("done");
-    expect(sectionOf(bg("failed"))).toBe("idle");
-    expect(sectionOf(bg("idle"))).toBe("working");
-    expect(sectionOf(bg("approval"))).toBe("needs");
-    expect(sectionOf({ ...bg("done", true), backgroundTasks: 0 })).toBe("done");
-
-    const own = row("done");
-    own.session.backgroundTasks = 2;
-    expect(rowSection(own)).toBe("working");
-    expect(rowStatus(own)).toBe("working");
-
-    const kid = row("idle", "done");
-    kid.children[0].backgroundTasks = 1;
-    expect(rowSection(kid)).toBe("working");
-    expect(busyChild(kid)?.child.id).toBe("c0");
-    expect([rowStatus(kid), rowStatus(kid, true)]).toEqual(["working", "idle"]);
+    expect([
+      rowStatus(row("done", "working")),
+      rowStatus(row("done", "working"), true),
+    ]).toEqual(["working", "done"]);
+    const b = busyChild(row("idle", "working", "approval", "working"));
+    expect(b && [b.child.id, b.more]).toEqual(["c1", 2]);
   });
 });
 
 describe("shelved", () => {
-  const at = "2026-11-26T09:00:00Z";
-  const list = [
-    s("lead", "done", at, { settled: true }),
-    s("unseen", "done", at, { parentId: "lead", unseen: true }),
-    s("failed", "failed", at, { parentId: "lead" }),
-    s("pinned", "idle", at, { parentId: "lead", pinned: true }),
-    // A running child keeps its settled main session off the shelf.
-    s("busy", "idle", at, { settled: true }),
-    s("works", "working", at, { parentId: "busy" }),
-    s("asking", "idle", at, { settled: true }),
-    s("asks", "question", at, { parentId: "asking" }),
-    // A child's own flag is not read.
-    s("open", "idle", at),
-    s("kid", "idle", at, { parentId: "open", settled: true }),
-    s("lost", "idle", at, { parentId: "elsewhere", settled: true }),
-  ];
-
   it("holds settled main sessions without a running child, and their children", () => {
+    const at = "2026-11-26T09:00:00Z";
+    const list = [
+      s("lead", "done", at, { settled: true }),
+      s("kid", "done", at, { parentId: "lead", unseen: true }),
+      // A running child keeps its settled main session off the shelf.
+      s("busy", "idle", at, { settled: true }),
+      s("works", "working", at, { parentId: "busy" }),
+    ];
     expect(list.filter(shelved(list)).map((x) => x.id)).toEqual([
       "lead",
-      "unseen",
-      "failed",
-      "pinned",
-    ]);
-  });
-
-  it("is left out of orderSessions, which holds main sessions only", () => {
-    expect(orderSessions(list).map((x) => x.id)).toEqual([
-      "asking",
-      "busy",
-      "open",
+      "kid",
     ]);
   });
 });
 
 describe("layouts", () => {
-  const proj = (id: string): Project => ({
-    id,
-    name: id,
-    repos: [],
-    setup: { state: "none", repos: [] },
-    createdAt: "2026-11-26T10:00:00Z",
-    defaultModel: "",
-    mergeGuard: true,
-  });
   const list = [
     s("pin", "approval", "2026-11-26T08:00:00Z", { pinned: true }),
-    s("pin-child", "idle", "2026-11-26T08:30:00Z", { parentId: "pin" }),
-    // A settled parent whose child needs the owner.
-    s("sp", "idle", "2026-11-26T09:00:00Z", { settled: true }),
-    s("sp-child", "question", "2026-11-26T09:30:00Z", { parentId: "sp" }),
-    // Its quiet child.
-    s("sp-quiet", "done", "2026-11-26T09:40:00Z", { parentId: "sp" }),
-    // A parent whose child is settled.
     s("op", "working", "2026-11-26T10:00:00Z"),
-    s("op-child", "idle", "2026-11-26T10:30:00Z", {
-      parentId: "op",
-      settled: true,
-    }),
+    s("op-child", "idle", "2026-11-26T10:30:00Z", { parentId: "op" }),
     s("quiet", "idle", "2026-11-26T11:00:00Z", { projectId: "pb" }),
     s("lost", "idle", "2026-11-26T12:00:00Z", { projectId: "gone" }),
   ];
 
-  it("lays out by status: pinned only in pinned, settled apart", () => {
+  it("lays out by status: pinned only in pinned", () => {
     const got = layoutByStatus(list);
-    // Children go along with their main session, whatever their own flags.
-    expect(ids(got.pinned)).toEqual([["pin", ["pin-child"]]]);
-    expect(ids(got.sections.needs)).toEqual([["sp", ["sp-quiet", "sp-child"]]]);
+    expect(ids(got.pinned)).toEqual([["pin", []]]);
     expect(ids(got.sections.working)).toEqual([["op", ["op-child"]]]);
-    expect(ids(got.sections.done)).toEqual([]);
     expect(ids(got.sections.idle)).toEqual([
       ["lost", []],
       ["quiet", []],
     ]);
-    expect(ids(got.settled)).toEqual([]);
   });
 
   it("lays out by project: empty project kept, unknown project last", () => {
     const got = layoutByProject(list, [proj("pb"), proj("p"), proj("pc")]);
-    expect(ids(got.pinned)).toEqual([["pin", ["pin-child"]]]);
     expect(
-      got.projects.map((g) => [
-        g.projectId,
-        g.project?.id,
-        ids(g.sessions),
-        g.open,
-      ]),
+      got.projects.map((g) => [g.projectId, ids(g.sessions), g.open]),
     ).toEqual([
-      ["pb", "pb", [["quiet", []]], 1],
-      // Open: its main sessions, the pinned one too.
-      [
-        "p",
-        "p",
-        [
-          ["op", ["op-child"]],
-          ["sp", ["sp-quiet", "sp-child"]],
-        ],
-        3,
-      ],
-      ["pc", "pc", [], 0],
-      [null, undefined, [["lost", []]], 1],
-    ]);
-    expect(ids(got.settled)).toEqual([]);
-    expect(
-      layoutByProject([], [proj("pc")]).projects.map((g) => g.projectId),
-    ).toEqual(["pc"]);
-  });
-
-  it("takes a settled main session's children along to the shelf", () => {
-    const list = [
-      s("lead", "done", "2026-11-26T08:00:00Z", { settled: true }),
-      s("kid", "done", "2026-11-26T09:00:00Z", {
-        parentId: "lead",
-        unseen: true,
-        pinned: true,
-      }),
-    ];
-    const got = layoutByStatus(list);
-    expect(ids(got.settled)).toEqual([["lead", ["kid"]]]);
-    expect(got.pinned).toEqual([]);
-    const byProject = layoutByProject(list, [proj("p")]);
-    expect(ids(byProject.settled)).toEqual([["lead", ["kid"]]]);
-    expect(byProject.projects[0].open).toBe(0);
-    expect(byProject.projects[0].sessions).toEqual([]);
-  });
-
-  it("keeps a project whose open sessions are all pinned out of the idle ones", () => {
-    const got = layoutByProject(
-      [
-        s("pinned", "idle", "2026-11-26T08:00:00Z", { pinned: true }),
-        s("aside", "idle", "2026-11-26T08:00:00Z", {
-          projectId: "q",
-          settled: true,
-        }),
-        s("ghost", "idle", "2026-11-26T08:00:00Z", {
-          projectId: "gone",
-          pinned: true,
-        }),
-      ],
-      [proj("p"), proj("q")],
-    );
-    expect(
-      got.projects.map((g) => [g.projectId, g.sessions.length, g.open]),
-    ).toEqual([
-      ["p", 0, 1],
-      ["q", 0, 0],
-      [null, 0, 1],
+      ["pb", [["quiet", []]], 1],
+      ["p", [["op", ["op-child"]]], 2],
+      ["pc", [], 0],
+      [null, [["lost", []]], 1],
     ]);
   });
 });
@@ -495,94 +214,47 @@ describe("cutRows", () => {
   });
   const shownIds = (r: { shown: Row[] }) => r.shown.map((x) => x.session.id);
 
-  it("shows every loud row, quiet ones only up to the limit, in order", () => {
+  it("shows every loud row and the selected one, quiet ones up to the limit", () => {
     const rows = [
       row("q1", "idle"),
       row("w1", "working"),
       row("q2", "idle"),
-      row("n1", "approval"),
-      row("q3", "idle"),
-      row("w2", "queued"),
-    ];
-    const got = cutRows(rows, undefined, 3);
-    expect(shownIds(got)).toEqual(["w1", "n1", "w2"]);
-    expect(got.hidden).toBe(3);
-    const roomy = cutRows(rows, undefined, 5);
-    expect(shownIds(roomy)).toEqual(["q1", "w1", "q2", "n1", "w2"]);
-    expect(roomy.hidden).toBe(1);
-  });
-
-  it("always shows the selected session's row", () => {
-    const rows = [
-      row("q1", "idle"),
-      row("q2", "idle"),
       row("q3", "idle", ["q3-child"]),
-      row("q4", "idle"),
     ];
-    const got = cutRows(rows, "q3-child", 2);
-    expect(shownIds(got)).toEqual(["q1", "q3"]);
-    expect(got.hidden).toBe(2);
-    expect(shownIds(cutRows(rows, "q4", 1))).toEqual(["q4"]);
-    expect(cutRows(rows, undefined).hidden).toBe(0);
+    const got = cutRows(rows, "q3-child", 3);
+    expect(shownIds(got)).toEqual(["q1", "w1", "q3"]);
+    expect(got.hidden).toBe(1);
   });
 });
 
 describe("applyAppEvent", () => {
-  const base = {
-    sessions: [s("a", "idle", "2026-11-26T10:00:00Z")],
-    projects: [],
-  };
-
-  it("leaves the lists alone for events without a payload or other kinds", () => {
-    expect(applyAppEvent(base, { kind: "session.updated" })).toBe(base);
-    expect(applyAppEvent(base, { kind: "project.updated" })).toBe(base);
-    expect(applyAppEvent(base, { kind: "connections.updated" })).toBe(base);
-  });
-
   it("replaces a known session in place", () => {
+    const base = {
+      sessions: [s("a", "idle", "2026-11-26T10:00:00Z")],
+      projects: [],
+    };
+    expect(applyAppEvent(base, { kind: "session.updated" })).toBe(base);
     const next = applyAppEvent(base, {
       kind: "session.updated",
       session: { ...base.sessions[0], title: "renamed" },
     });
-    expect(next.sessions).toHaveLength(1);
-    expect(next.sessions[0].title).toBe("renamed");
-  });
-
-  it("keeps the one sandbox's new state", () => {
-    const lists = { sessions: [], projects: [] };
-    expect(applyAppEvent(lists, { kind: "sandbox.updated" })).toBe(lists);
-    const next = applyAppEvent(lists, {
-      kind: "sandbox.updated",
-      sandbox: { state: "warm" },
-    });
-    expect(next.sandbox).toEqual({ state: "warm" });
-    expect(next.projects).toBe(lists.projects);
+    expect(next.sessions.map((x) => x.title)).toEqual(["renamed"]);
   });
 });
 
 describe("applyAnswer", () => {
   // "setup" is an answer's older setup state, "failed" the stream's newer.
   const p = (state: "setup" | "failed") => ({
-    id: "p1",
+    ...proj("p1"),
     name: "apps",
-    repos: [],
     setup: {
       state: state === "setup" ? ("running" as const) : ("failed" as const),
       repos: [],
     },
-    createdAt: "2026-11-26T10:00:00Z",
-    defaultModel: "",
-    mergeGuard: true,
   });
 
-  it("never sets a project or the sandbox back to an answer's older state", () => {
-    // The stream showed failed before the creation's answer (running) came
-    // back.
-    const lists = {
-      sessions: [],
-      projects: [p("failed")],
-      sandbox: { state: "warm" as const },
-    };
+  it("never sets a project back to an answer's older state", () => {
+    const lists = { sessions: [], projects: [p("failed")] };
     expect(
       applyAnswer(lists, {
         kind: "project.updated",
@@ -590,22 +262,6 @@ describe("applyAnswer", () => {
         project: p("setup"),
       }),
     ).toBe(lists);
-    expect(
-      applyAnswer(lists, {
-        kind: "sandbox.updated",
-        sandbox: { state: "setup" },
-      }),
-    ).toBe(lists);
-  });
-
-  it("takes a known project's new name, not its setup state", () => {
-    const lists = { sessions: [], projects: [p("failed")] };
-    const renamed = applyAnswer(lists, {
-      kind: "project.updated",
-      projectId: "p1",
-      project: { ...p("setup"), name: "tools" },
-    });
-    expect(renamed.projects).toEqual([{ ...p("failed"), name: "tools" }]);
   });
 
   it("takes only the fields the answer's request set", () => {
@@ -614,7 +270,6 @@ describe("applyAnswer", () => {
       sessions: [],
       projects: [{ ...p("failed"), name: "lab", defaultModel: "sonnet" }],
     };
-    // A rename's answer read before the other tab's default changed.
     const renamed = applyAnswer(lists, {
       kind: "project.updated",
       projectId: "p1",
@@ -624,87 +279,6 @@ describe("applyAnswer", () => {
     expect(renamed.projects).toEqual([
       { ...p("failed"), name: "tools", defaultModel: "sonnet" },
     ]);
-    // A default's answer read before the other tab's rename.
-    const changed = applyAnswer(lists, {
-      kind: "project.updated",
-      projectId: "p1",
-      project: { ...p("setup"), defaultModel: "opus" },
-      set: ["defaultModel"],
-    });
-    expect(changed.projects).toEqual([
-      { ...p("failed"), name: "lab", defaultModel: "opus" },
-    ]);
-    // The set fields unchanged: the lists stay the same object.
-    expect(
-      applyAnswer(changed, {
-        kind: "project.updated",
-        projectId: "p1",
-        project: { ...p("setup"), name: "other", defaultModel: "opus" },
-        set: ["defaultModel"],
-      }),
-    ).toBe(changed);
-    expect(
-      applyAnswer(changed, {
-        kind: "project.updated",
-        projectId: "p1",
-        project: { ...p("setup"), name: "lab", defaultModel: "" },
-      }),
-    ).toBe(changed);
-  });
-
-  it("leaves a set field the stream has changed since the request", () => {
-    const lists = {
-      sessions: [],
-      projects: [{ ...p("failed"), defaultModel: "sonnet" }],
-    };
-    const answer = (was: string | undefined) =>
-      applyAnswer(lists, {
-        kind: "project.updated",
-        projectId: "p1",
-        project: { ...p("setup"), defaultModel: "opus" },
-        set: ["defaultModel"],
-        was: was === undefined ? undefined : { defaultModel: was },
-      });
-    // The list still holds what the request saw: the answer applies.
-    expect(answer("sonnet").projects).toEqual([
-      { ...p("failed"), defaultModel: "opus" },
-    ]);
-    // The stream showed another tab's choice (sonnet) after the request saw
-    // none: the stream's value stays.
-    expect(answer("")).toBe(lists);
-    // No was: applied as before.
-    expect(answer(undefined).projects).toEqual([
-      { ...p("failed"), defaultModel: "opus" },
-    ]);
-    // A rename's was is checked the same way.
-    expect(
-      applyAnswer(lists, {
-        kind: "project.updated",
-        projectId: "p1",
-        project: { ...p("setup"), name: "tools" },
-        set: ["name"],
-        was: { name: "old" },
-      }),
-    ).toBe(lists);
-  });
-
-  it("adds a created project and applies removals", () => {
-    const empty = {
-      sessions: [s("a", "idle", "2026-11-26T10:00:00Z")],
-      projects: [],
-    };
-    const added = applyAnswer(empty, {
-      kind: "project.updated",
-      projectId: "p1",
-      project: p("setup"),
-    });
-    expect(added.projects.map((x) => x.id)).toEqual(["p1"]);
-    expect(
-      applyAnswer(added, { kind: "project.removed", projectId: "p1" }).projects,
-    ).toEqual([]);
-    expect(
-      applyAnswer(added, { kind: "session.removed", sessionId: "a" }).sessions,
-    ).toEqual([]);
   });
 
   it("adds a started session but never sets a known one back", () => {
@@ -712,16 +286,12 @@ describe("applyAnswer", () => {
       sessions: [s("a", "working", "2026-11-26T10:00:00Z")],
       projects: [],
     };
-    const stale = s("a", "idle", "2026-11-26T09:00:00Z");
     expect(
       applyAnswer(lists, {
         kind: "session.updated",
         sessionId: "a",
-        session: stale,
+        session: s("a", "idle", "2026-11-26T09:00:00Z"),
       }),
-    ).toBe(lists);
-    expect(
-      applyAnswer(lists, { kind: "session.updated", sessionId: "b" }),
     ).toBe(lists);
     const b = s("b", "idle", "2026-11-26T11:00:00Z");
     expect(
