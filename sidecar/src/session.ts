@@ -220,9 +220,12 @@ interface Trigger {
 
 const END_SESSION = "mcp__flow__end_session";
 
-// END_FROM_SUBAGENT is the reason a subagent reads when its end_session is
-// refused.
-const END_FROM_SUBAGENT = "Only the lead ends sessions.";
+// LEAD_ONLY is the flow tools a subagent of any type, Claude Code's own too,
+// never calls, each with the reason it reads when refused.
+const LEAD_ONLY: ReadonlyMap<string, string> = new Map([
+  [END_SESSION, "Only the lead ends sessions."],
+  ["mcp__flow__deploy", "Only the lead deploys."],
+]);
 
 // PLAN_FROM_SUBAGENT is the reason a subagent of a session with a role reads
 // when its ExitPlanMode is refused.
@@ -1844,10 +1847,12 @@ export class Session {
         p.resolve({ behavior: "deny", message: BAD_SECRET_REQUEST });
         return;
       }
-      // A subagent of any type, Claude Code's own too, ends no session.
-      if (!p.main && toolName === END_SESSION) {
+      // A subagent of any type, Claude Code's own too, ends no session and
+      // deploys nothing: both are the lead's call.
+      const leadOnly = LEAD_ONLY.get(toolName);
+      if (!p.main && leadOnly !== undefined) {
         this.turn?.denied.add(opts.toolUseID);
-        p.resolve({ behavior: "deny", message: END_FROM_SUBAGENT });
+        p.resolve({ behavior: "deny", message: leadOnly });
         return;
       }
       // With a role, the plan the owner sees is the main thread's alone.
