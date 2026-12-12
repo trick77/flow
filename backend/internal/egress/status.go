@@ -31,11 +31,25 @@ type Watch struct {
 	// OwnKnown reports whether Flow knows its own public address (Own.Known); not known, the proxy cannot keep the
 	// sandbox off Flow's front door: proxy_down. nil: known.
 	OwnKnown func() bool
-	Log      *slog.Logger
+	// Warm returns the sandbox's flowd for CheckNow, an error while it is not warm (never starting it); nil:
+	// CheckNow asks nothing.
+	Warm func(context.Context) (StatusAPI, error)
+	// NotWarm tells Warm's "the sandbox is not running" from its other errors (a bring-up under way, the manager
+	// busy past CheckNow's limit): only that one marks flowd's side unknown, the others leave the last answer
+	// standing. nil: every error is one.
+	NotWarm func(error) bool
+	// Life closes when Flow shuts down: an owner's check under way ends with it, not with its request. nil: never.
+	Life <-chan struct{}
+	Log  *slog.Logger
 	// Now is the clock (tests); nil: time.Now.
 	Now func() time.Time
 
-	mu      sync.Mutex
+	// asking lets one question to flowd run at a time (the ticker's, a bring-up's, the owner's): an older answer
+	// cannot land after a newer one.
+	asking sync.Mutex
+	mu     sync.Mutex
+	// probe is the owner's check under way; nil: none runs.
+	probe   *probe
 	checked bool
 	stopped bool
 	st      flowdproto.EgressStatus
@@ -108,17 +122,96 @@ func (w *Watch) CheckLater(ctx context.Context, api StatusAPI, d time.Duration) 
 
 // Check asks flowd how the sandbox's way out stands (15 s at most) and keeps the answer.
 func (w *Watch) Check(ctx context.Context, api StatusAPI) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	_ = w.check(ctx, api)
+}
+
+// check is Check; it keeps nothing when ctx ended (waiting its turn, or cutting flowd's answer short): the end of
+// the caller's own context says nothing about the sandbox. Then it returns ctx's error.
+func (w *Watch) check(ctx context.Context, api StatusAPI) error {
+	w.asking.Lock()
+	defer w.asking.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	asked, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	direct := ""
 	if w.Direct != nil {
-		direct = w.Direct(ctx)
+		direct = w.Direct(asked)
 	}
-	st, err := api.EgressStatus(ctx, direct)
+	st, err := api.EgressStatus(asked, direct)
+	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return ctx.Err()
+	}
 	w.mu.Lock()
 	w.checked, w.stopped, w.st, w.err, w.at = true, false, st, err, w.now()
 	w.mu.Unlock()
 	w.changed()
+	return nil
+}
+
+// probe is an owner's check under way: done closes when it ended, err is then why it kept no answer (nil: it kept
+// one, flowd's failure to answer included).
+type probe struct {
+	done chan struct{}
+	err  error
+	// callers counts the CheckNow calls it answers (under Watch.mu).
+	callers int
+}
+
+// CheckNow checks flowd's side at once, for the owner: one check at a time, a call while one runs waits for that one
+// and gets its outcome (a button pressed twice, two tabs, asks flowd once). The check outlives a caller that gives
+// up (its ctx ends), so the next caller still finds it. An error says the check kept no answer: the last one stands,
+// unless the sandbox is not running (NotWarm). Off or without Warm nothing is asked.
+func (w *Watch) CheckNow(ctx context.Context) error {
+	if !w.On || w.Warm == nil {
+		return nil
+	}
+	w.mu.Lock()
+	p := w.probe
+	if p == nil {
+		p = &probe{done: make(chan struct{})}
+		w.probe = p
+		go w.runProbe(context.WithoutCancel(ctx), p)
+	}
+	p.callers++
+	w.mu.Unlock()
+	select {
+	case <-p.done:
+		return p.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (w *Watch) runProbe(ctx context.Context, p *probe) {
+	defer func() {
+		w.mu.Lock()
+		w.probe = nil
+		w.mu.Unlock()
+		close(p.done)
+	}()
+	// check bounds the question to flowd; this bounds finding flowd and waiting for a check under way too.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if w.Life != nil {
+		go func() {
+			select {
+			case <-w.Life:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	api, err := w.Warm(ctx)
+	switch {
+	case err == nil:
+		p.err = w.check(ctx, api)
+	case w.NotWarm == nil || w.NotWarm(err):
+		w.Stopped()
+	default:
+		p.err = err
+	}
 }
 
 // Stopped notes that the sandbox is not warm: flowd's side is unknown until the next check.

@@ -1,7 +1,9 @@
 package egress
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -223,5 +225,28 @@ func TestAPI_recentAndQuestions(t *testing.T) {
 		if rec := call(t, h, "GET", "/", "", nil); rec.Code != 500 {
 			t.Errorf("%s on a closed database: %d", name, rec.Code)
 		}
+	}
+}
+
+func TestAPI_checkNow(t *testing.T) {
+	a, _ := newAPI(t)
+	a.Watch.Warm = func(context.Context) (StatusAPI, error) {
+		return &fakeStatus{st: withDirect(flowdproto.DirectReached)}, nil
+	}
+	rec := call(t, a.CheckEgress, "POST", "/api/egress/check", "", nil)
+	if o := decodeBody[apitypes.EgressOverview](t, rec); rec.Code != 200 ||
+		o.State != apitypes.EgressStateNotLocked || o.CheckedAt == nil {
+		t.Errorf("check %d %+v", rec.Code, o)
+	}
+	// No answer to be had: sandbox_unavailable, the last state stands.
+	a.Watch.Warm = func(context.Context) (StatusAPI, error) { return nil, errors.New("being brought up") }
+	a.Watch.NotWarm = func(error) bool { return false }
+	rec = call(t, a.CheckEgress, "POST", "/api/egress/check", "", nil)
+	if e := decodeBody[apitypes.Error](t, rec); rec.Code != 503 || e.Code != apitypes.ErrorCodeSandboxUnavailable {
+		t.Errorf("busy %d %+v", rec.Code, e)
+	}
+	if o := decodeBody[apitypes.EgressOverview](t, call(t, a.GetEgress, "GET", "/", "", nil)); o.State !=
+		apitypes.EgressStateNotLocked {
+		t.Errorf("after busy %+v", o)
 	}
 }

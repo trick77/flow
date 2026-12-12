@@ -786,6 +786,13 @@
         "responses": { "200": { "description": "The overview.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressOverview" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/egress/check": {
+      "post": {
+        "tags": ["egress"], "operationId": "checkEgress", "x-flow-area": "egress",
+        "summary": "Check the lock now", "description": "Asks the sandbox's flowd at once how its way out stands (as the check every 10 minutes does) and answers the overview with the fresh state and checkedAt. One check runs at a time: a request while one runs waits for it and gets its outcome. Off (BACKEND_EGRESS_PROXY) or the sandbox not running: nothing is asked, the overview says why. sandbox_unavailable when no answer could be had otherwise (a bring-up under way, the sandbox busy): the last state stands.",
+        "responses": { "200": { "description": "The overview.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressOverview" } } } }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/egress/mode": {
       "put": {
         "tags": ["egress"], "operationId": "setEgressMode", "x-flow-area": "egress",

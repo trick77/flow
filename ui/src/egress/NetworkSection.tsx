@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { errorCode, getEgress, setEgressMode } from "../api";
+import { checkEgress, errorCode, getEgress, setEgressMode } from "../api";
 import type {
   EgressMode,
   EgressOverview,
@@ -43,19 +43,61 @@ const modes = [
 ] as const satisfies readonly (readonly [EgressMode, string, string])[];
 
 // EgressStatus is the lock's state as a pill with its one-line explanation
-// and when it was checked.
-export function EgressStatus({ o }: { o: EgressOverview }) {
+// and when it was checked. With the switch on, Check now asks the sandbox at
+// once; the overview it answers goes to onChecked.
+export function EgressStatus({
+  o,
+  onChecked,
+}: {
+  o: EgressOverview;
+  onChecked: (o: EgressOverview) => void;
+}) {
   const { t } = useTranslation("egress");
+  const [checking, setChecking] = useState(false);
+  const [failed, setFailed] = useState<ErrorCode | null>(null);
+  const check = () => {
+    setChecking(true);
+    setFailed(null);
+    checkEgress().then(
+      (v) => {
+        setChecking(false);
+        onChecked(v);
+      },
+      (err: unknown) => {
+        setChecking(false);
+        setFailed(errorCode(err));
+      },
+    );
+  };
   return (
     <div className="eg-status">
-      <span className={`label-pill ${statePill[o.state]}`}>
-        {t("lock")}&ensp;·&ensp;{t(stateText[o.state])}
+      <span className="eg-status-line">
+        <span className={`label-pill ${statePill[o.state]}`}>
+          {t("lock")}&ensp;·&ensp;{t(stateText[o.state])}
+        </span>
+        {o.enabled && (
+          <button
+            type="button"
+            className="btn sm"
+            aria-busy={checking || undefined}
+            disabled={checking}
+            onClick={check}
+          >
+            <Icon name="reload" />
+            {t(checking ? "checking" : "checkNow")}
+          </button>
+        )}
       </span>
       <p className="eg-hint">
         {t(stateHint[o.state], { reason: o.reason ?? t("none") })}
         {o.checkedAt &&
           ` ${t("checked", { time: formatDateTime(new Date(o.checkedAt)) })}`}
       </p>
+      {failed && (
+        <p className="page-error">
+          {t("checkFailed", { reason: t(failed, { ns: "errors" }) })}
+        </p>
+      )}
     </div>
   );
 }
@@ -121,7 +163,7 @@ export function NetworkSection({
 
   return (
     <div className="eg-sec">
-      <EgressStatus o={o} />
+      <EgressStatus o={o} onChecked={setO} />
       <p className="eg-today">
         {t("today", {
           connections: formatNumber(o.today.connections),

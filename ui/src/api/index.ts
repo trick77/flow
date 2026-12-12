@@ -8,6 +8,7 @@ export {
   answerLost,
   ApiError,
   archiveSession,
+  checkEgress,
   createApiKey,
   createApiToken,
   createEgressRule,

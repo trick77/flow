@@ -67,6 +67,18 @@ func (a *API) GetEgress(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusOK, o)
 }
 
+// CheckEgress implements httpapi.Egress.
+func (a *API) CheckEgress(w http.ResponseWriter, r *http.Request) {
+	if a.Watch != nil {
+		// No answer kept: sandbox_unavailable, the last state still stands (GET /api/egress).
+		if err := a.Watch.CheckNow(r.Context()); err != nil {
+			httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
+			return
+		}
+	}
+	a.GetEgress(w, r)
+}
+
 func (a *API) overview(ctx context.Context) (apitypes.EgressOverview, error) {
 	o := apitypes.EgressOverview{Mode: apitypes.EgressMode(a.Service.Mode()), State: apitypes.EgressStateOff,
 		Builtin: make([]apitypes.EgressBuiltin, 0, len(Builtin)), Own: []apitypes.EgressOwnAddress{}}

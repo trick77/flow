@@ -744,6 +744,12 @@ export function getEgress(): Promise<EgressOverview> {
   return request<EgressOverview>("GET", "/api/egress");
 }
 
+// checkEgress asks the sandbox at once how its way out stands; the overview
+// with the fresh state. One check runs at a time (the server's).
+export function checkEgress(): Promise<EgressOverview> {
+  return request<EgressOverview>("POST", "/api/egress/check");
+}
+
 // setEgressMode sets what happens to a host no rule names.
 export function setEgressMode(mode: EgressMode): Promise<EgressOverview> {
   const body: EgressModeUpdate = { mode };
