@@ -5,8 +5,9 @@
 // changes and asks Check before a merge command runs (docs/architecture.md, "Course and merge guard").
 //
 // The course is not a line: the owner's look at a mock asks for another round, a plan check's objections send the
-// plan back, a new plan approval after units opens a new cycle. A step that begins again counts a round. The merge
-// guard reads only the latest cycle.
+// plan back, a new plan approval after units opens a new cycle, and so does a unit that starts after the merge (a
+// round of work without a plan: plan and plan check are none in it). A step that begins again counts a round. The
+// merge guard reads only the latest cycle; the finished ones before it are kept small (Earlier).
 package course
 
 import (
@@ -200,6 +201,8 @@ type Fold struct {
 	fig    figures            // the cycle's runs and mock pages (Units, Mocks)
 	rv     reviews            // what the plan check and the code review answered (Objections, Passes)
 	sh     ship               // what the push, the pull request and the release printed or named (GateLine, Pull, Release)
+	// earlier is the finished cycles before this one, oldest first (Earlier); never cleared.
+	earlier []event.CourseEarlier
 }
 
 // startOf is where the tool call began; the current event when the fold never saw its start.
@@ -273,7 +276,7 @@ func (f *Fold) Backs(git []Git) []event.CourseBack {
 	for _, w := range ways {
 		b := event.CourseBack{From: w.from, To: w.to, Count: f.backs[w]}
 		if s := state(w.to); w.from == event.CourseStepIdMerge && refused && slices.Contains(f.refusedFor, w.to) {
-			b.Open = s != event.CourseStateDone && s != event.CourseStateOff
+			b.Open = !satisfied(s)
 		}
 		out = append(out, b)
 	}
@@ -546,47 +549,7 @@ func (f *Fold) Apply(e event.Event) {
 		}
 		if f.approved {
 			// The course came back to the plan after an approval: a new cycle, from the furthest step it had reached.
-			f.approved, f.pushFailed, f.fixed = false, false, false
-			for _, id := range []event.CourseStepId{event.CourseStepIdDeploy, event.CourseStepIdRelease,
-				event.CourseStepIdMerge, event.CourseStepIdFixes, event.CourseStepIdCodeReview, event.CourseStepIdUnits} {
-				if f.steps[id].state != event.CourseStatePending {
-					f.back(id, event.CourseStepIdPlan)
-					break
-				}
-			}
-			// The new plan has its own mock and check, or none: the old cycle's stamps say nothing about it. A mock or
-			// check since the approval was made for this new plan (the orchestrator checks a plan before proposing it).
-			f.reset(event.CourseStepIdUnits, event.CourseStepIdCodeReview, event.CourseStepIdFixes,
-				event.CourseStepIdMerge, event.CourseStepIdRelease, event.CourseStepIdDeploy)
-			var kept []event.CourseStepId
-			for _, id := range []event.CourseStepId{event.CourseStepIdMock, event.CourseStepIdMockReview,
-				event.CourseStepIdPlanCheck} {
-				if s := f.steps[id]; !s.at.After(f.approvedAt) {
-					f.reset(id)
-					if id == event.CourseStepIdPlanCheck {
-						f.checkTool, f.checkChild, f.checkOK = "", false, false
-					}
-				} else {
-					kept = append(kept, id)
-				}
-			}
-			f.mockRan = slices.Contains(kept, event.CourseStepIdMock)
-			f.newCycle(f.mockRan)
-			f.reviewsNewCycle(slices.Contains(kept, event.CourseStepIdPlanCheck))
-			f.shipNewCycle()
-			// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its
-			// call or session: its end still counts. An implementer stays one: a message hands it the new plan's units.
-			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
-			f.sends = map[string]send{}
-			f.forgetDeploys()
-			f.runs, f.unitSeen = nil, false
-			f.refusedFor = nil
-			// The spans are the cycle's: those of a step kept above, begun since the approval, are the new plan's
-			// (an open one too: a check still running ends later).
-			approvedAt := f.approvedAt
-			f.spans = slices.DeleteFunc(f.spans, func(s event.CourseSpan) bool {
-				return !slices.Contains(kept, s.Step) || !s.At.After(approvedAt)
-			})
+			f.openCycle(mark{f.seq, at}, true)
 		}
 		// The plan's pass begins with the call that proposed it.
 		f.beginAt(event.CourseStepIdPlan, f.startOf(p.ToolID, at), at)
@@ -702,8 +665,11 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 	case toolAgent, toolTask:
 		switch p.AgentType {
 		case agentImplementer:
+			// A run after the merge begins the next round: a unit from its start. Before follow: the new cycle
+			// forgets the old one's runs.
+			fresh := f.nextRound(here)
 			f.follow(p.ToolID, p.Description, at)
-			if !f.unitSeen {
+			if !f.unitSeen && !fresh {
 				// The cycle's first runs may build a mock: their writes tell (childWrote, runEnded).
 				f.runs = append(f.runs, &run{tool: p.ToolID, turn: e.Turn, start: here})
 				break
@@ -728,6 +694,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			f.checkChild = true
 			break
 		}
+		f.nextRound(here)
 		fixed := f.fixed
 		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, begun: f.unitStarted(here), fixed: fixed,
 			at: at})
@@ -742,7 +709,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			break
 		}
 		// Runs not yet known are units from here, whether the message goes out or not: counted before the steps are
-		// kept, so a message not delivered does not take them back.
+		// kept, so a message not delivered does not take them back. So is a new round it begins after the merge.
+		f.nextRound(here)
 		f.decide(at)
 		was := map[event.CourseStepId]step{}
 		for _, id := range []event.CourseStepId{event.CourseStepIdUnits, event.CourseStepIdFixes,
@@ -1049,8 +1017,9 @@ func (f *Fold) built() bool {
 // unitStarted counts an implementer run: a unit before the cycle's review, a fix after it. It returns the way back
 // from the gate it counted, if any, and the pass it opened: taken back when the run never came about (unstarted).
 // Runs not yet known as unit or mock are units from here, counted first. A mock round and the owner's look at it end
-// here: the course builds.
+// here: the course builds. A unit that starts once the merge is done begins a new cycle (nextRound).
 func (f *Fold) unitStarted(m mark) begun {
+	f.nextRound(m)
 	f.decide(m.at)
 	f.overByUnits()
 	f.pushElsewhere()
@@ -1418,7 +1387,7 @@ func (f *Fold) settled(out []event.CourseStep) []event.CourseStep {
 	open := false
 	for j := range out {
 		s := &out[j]
-		if !slices.Contains(f.refusedFor, s.ID) || s.State == event.CourseStateDone || s.State == event.CourseStateOff {
+		if !slices.Contains(f.refusedFor, s.ID) || satisfied(s.State) {
 			continue
 		}
 		open = true

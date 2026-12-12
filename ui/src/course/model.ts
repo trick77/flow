@@ -18,6 +18,12 @@ export function short(sha: string | undefined): string {
 // LOOK: the states that want the owner's eye.
 const LOOK: CourseState[] = ["stale", "missing", "refused", "overridden"];
 
+// offState: the step does not apply (no gate) or does not happen in this
+// cycle (none: a round without a plan).
+export function offState(s: CourseState): boolean {
+  return s === "off" || s === "none";
+}
+
 export function needsLook(s: CourseStep): boolean {
   return LOOK.includes(s.state);
 }
@@ -58,7 +64,7 @@ export function stationed(c: Course | undefined): boolean {
   return (
     c.steps.length > 0 &&
     c.steps.every(
-      (s) => s.id === "gate" || s.state === "pending" || s.state === "off",
+      (s) => s.id === "gate" || s.state === "pending" || offState(s.state),
     )
   );
 }
@@ -83,7 +89,7 @@ export function phaseOf(id: CourseStepId): Phase {
 export function reach(c: Course): number {
   let last = 0;
   c.steps.forEach((s, i) => {
-    if (s.state === "pending" || s.state === "off") return;
+    if (s.state === "pending" || offState(s.state)) return;
     const open = c.steps.slice(last + 1, i).some((p) => p.state === "pending");
     if (s.id !== "gate" || !open) last = i;
   });

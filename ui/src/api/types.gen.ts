@@ -1052,8 +1052,8 @@ export interface SessionSummary {
 export type CourseStepId = "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
 export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
 
-export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off";
-export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off"];
+export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none";
+export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none"];
 
 /** One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep). */
 export interface CourseStep {
@@ -1174,6 +1174,18 @@ export interface CourseRelease {
   version?: string;
 }
 
+/**
+ * A finished cycle before the current one, as course.updated logs it (contract/events.schema.json,
+ * CourseEarlier).
+ */
+export interface CourseEarlier {
+  seq: number;
+  pr?: number;
+  version?: string;
+  mergedAt?: string;
+  releasedAt?: string;
+}
+
 export interface Course {
   steps: CourseStep[];
   backs?: CourseBack[];
@@ -1185,6 +1197,7 @@ export interface Course {
   gateLine?: string;
   pull?: CoursePull;
   release?: CourseRelease;
+  earlier?: CourseEarlier[];
   /** The merge guard is on for the session's project. */
   guard: boolean;
   head?: string;

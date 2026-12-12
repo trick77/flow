@@ -1657,7 +1657,7 @@
         }
       },
       "CourseStepId": { "type": "string", "enum": ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"] },
-      "CourseState": { "type": "string", "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off"] },
+      "CourseState": { "type": "string", "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none"] },
       "CourseStep": {
         "type": "object", "required": ["id", "state", "round"],
         "description": "One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep).",
@@ -1775,6 +1775,17 @@
           "version": { "type": "string" }
         }
       },
+      "CourseEarlier": {
+        "type": "object", "required": ["seq"],
+        "description": "A finished cycle before the current one, as course.updated logs it (contract/events.schema.json, CourseEarlier).",
+        "properties": {
+          "seq": { "type": "integer" },
+          "pr": { "type": "integer" },
+          "version": { "type": "string" },
+          "mergedAt": { "type": "string", "format": "date-time" },
+          "releasedAt": { "type": "string", "format": "date-time" }
+        }
+      },
       "Course": {
         "type": "object", "required": ["steps", "guard"],
         "properties": {
@@ -1788,6 +1799,7 @@
           "gateLine": { "type": "string" },
           "pull": { "$ref": "#/components/schemas/CoursePull" },
           "release": { "$ref": "#/components/schemas/CourseRelease" },
+          "earlier": { "type": "array", "items": { "$ref": "#/components/schemas/CourseEarlier" } },
           "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." },
           "head": { "type": "string" }
         }

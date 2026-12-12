@@ -85,6 +85,7 @@ export const course = {
     refused: "Refused",
     overridden: "Overridden by you",
     off: "No gate",
+    none: "no plan this round",
   },
   // The station's fact; the state word when none fits.
   sm: {

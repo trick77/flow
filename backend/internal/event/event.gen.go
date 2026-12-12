@@ -1295,7 +1295,8 @@ var CourseStepIdValues = []CourseStepId{CourseStepIdMock, CourseStepIdMockReview
 
 // CourseState: A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs
 // it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through
-// without it. off: the step does not apply (no pre-push hook, so no gate).
+// without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in
+// this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing.
 type CourseState string
 
 // CourseState values.
@@ -1308,10 +1309,11 @@ const (
 	CourseStateRefused    CourseState = "refused"
 	CourseStateOverridden CourseState = "overridden"
 	CourseStateOff        CourseState = "off"
+	CourseStateNone       CourseState = "none"
 )
 
 // CourseStateValues lists every CourseState.
-var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff}
+var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff, CourseStateNone}
 
 // CourseStep is part of the contract.
 type CourseStep struct {
@@ -1501,6 +1503,21 @@ type CourseRelease struct {
 	Version string `json:"version,omitempty"`
 }
 
+// CourseEarlier: A finished cycle before the current one: one whose merge was done when the next cycle began (a
+// new plan, or a unit started after the merge).
+type CourseEarlier struct {
+	// The log seq at which the cycle after it began: everything before it belongs to this or an older cycle.
+	Seq int `json:"seq"`
+	// The merged pull request; absent when no number was seen.
+	Pr int `json:"pr,omitempty"`
+	// The released tag; absent when none was seen.
+	Version string `json:"version,omitempty"`
+	// When the merge command ended ok; absent when unknown.
+	MergedAt *time.Time `json:"mergedAt,omitempty"`
+	// When the release command ran; absent when the cycle was not released.
+	ReleasedAt *time.Time `json:"releasedAt,omitempty"`
+}
+
 // CourseUpdated: An orchestrated session's course as the host sees it now, whole: written when a stamp changes.
 // Built from the log and git only, never from what the agent says.
 type CourseUpdated struct {
@@ -1529,6 +1546,9 @@ type CourseUpdated struct {
 	Pull *CoursePull `json:"pull,omitempty"`
 	// The cycle's release; absent while none ended ok.
 	Release *CourseRelease `json:"release,omitempty"`
+	// The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent while there is
+	// none.
+	Earlier []CourseEarlier `json:"earlier,omitempty"`
 	// HEAD of the session's first worktree when the course was last read.
 	Head string `json:"head,omitempty"`
 	// The merge guard is on for the session's project.

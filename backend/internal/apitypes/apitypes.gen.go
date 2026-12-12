@@ -1316,10 +1316,11 @@ const (
 	CourseStateRefused    CourseState = "refused"
 	CourseStateOverridden CourseState = "overridden"
 	CourseStateOff        CourseState = "off"
+	CourseStateNone       CourseState = "none"
 )
 
 // CourseStateValues lists every CourseState.
-var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff}
+var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff, CourseStateNone}
 
 // CourseStep: One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep).
 type CourseStep struct {
@@ -1448,6 +1449,16 @@ type CourseRelease struct {
 	Version string    `json:"version,omitempty"`
 }
 
+// CourseEarlier: A finished cycle before the current one, as course.updated logs it
+// (contract/events.schema.json, CourseEarlier).
+type CourseEarlier struct {
+	Seq        int        `json:"seq"`
+	Pr         int        `json:"pr,omitempty"`
+	Version    string     `json:"version,omitempty"`
+	MergedAt   *time.Time `json:"mergedAt,omitempty"`
+	ReleasedAt *time.Time `json:"releasedAt,omitempty"`
+}
+
 // Course is part of the contract.
 type Course struct {
 	Steps      []CourseStep      `json:"steps"`
@@ -1460,6 +1471,7 @@ type Course struct {
 	GateLine   string            `json:"gateLine,omitempty"`
 	Pull       *CoursePull       `json:"pull,omitempty"`
 	Release    *CourseRelease    `json:"release,omitempty"`
+	Earlier    []CourseEarlier   `json:"earlier,omitempty"`
 	// The merge guard is on for the session's project.
 	Guard bool   `json:"guard"`
 	Head  string `json:"head,omitempty"`

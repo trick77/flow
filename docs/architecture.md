@@ -2385,7 +2385,10 @@ nothing (owner decision).
 
 An orchestrated task has a fixed course: mock and mock review (when UI is involved), plan, plan check, units, code review,
 fixes, gate, merge, release, deploy. Flow stamps each step from what it saw (`docs/events.md` "Course"), never from what the agent
-says, and refuses the merge while a stamp is missing.
+says, and refuses the merge while a stamp is missing. The course runs in cycles: a new plan after an approval opens
+one, and so does a unit that starts after the merge (iterative work: the next round, plan and plan check `none` in
+it, never blocking). The guard reads only the current cycle; the finished ones before it stay as small entries
+(`earlier`: pull request, version, merge and release time).
 
 - One source: the orchestrator's session host. Every fact is in its own log or its worktrees' git, so no Flow→flowd
   push and nothing waits on Flow being up. The host folds after each applied event, re-reads git (5 s bound) after
