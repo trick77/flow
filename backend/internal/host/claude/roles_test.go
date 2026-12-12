@@ -72,6 +72,17 @@ func TestRole_deployRules(t *testing.T) {
 	}
 }
 
+// Both orchestrator texts start independent units together: an allowance alone left them running one by one.
+func TestRole_independentUnitsTogether(t *testing.T) {
+	t.Parallel()
+	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
+		prompt, _, _ := Role(RoleOrchestrator, agents)
+		if !strings.Contains(prompt, "need nothing of each other (the plan says which needs which) run at once") {
+			t.Errorf("agents %v: prompt %q", agents, prompt)
+		}
+	}
+}
+
 // Agents without an implementer (a composition that implements by started sessions): the sessions text and no plan
 // reviewer subagent, even if sent; with one, both subagents and the subagent text.
 func TestRole_composition(t *testing.T) {

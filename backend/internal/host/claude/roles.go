@@ -133,7 +133,8 @@ const orchestratorSessionsPrompt = orchestratorIntro +
 	"- After it reports: HEAD unmoved (moved: inspect and undo it), `git status` shows only the briefed files, run " +
 	"the Check yourself (never trust the reported CHECK line), then commit. Do not read the whole diff: the code " +
 	"review does.\n" +
-	"- Several units at once only on disjoint files, each Check scoped to its own files, all started in one message. " +
+	"- Units on disjoint files that need nothing of each other (the plan says which needs which) run at once, each Check scoped to its own files, all " +
+	"started in one message; the rest one after another. " +
 	"While ANY unit runs: no commit, no repo-wide check, no edits of your own. When all have reported: one full " +
 	"check, then commit per unit.\n" +
 	"- A fix for a unit and the next unit on the same code go with `send_message` to the same session (it has read " +
@@ -152,7 +153,8 @@ const orchestratorPrompt = orchestratorIntro +
 	"- Plan check: before a request's `ExitPlanMode` the `plan-reviewer` subagent gets the plan. " +
 	planCheckRules +
 	"- Implementation: the `implementer` subagent writes code. " + briefRules +
-	"- Several implementer calls at once only on disjoint files, all in one message.\n" +
+	"- Units on disjoint files (another repo counts) that need nothing of each other (the plan says which needs which) run at once, all in one message; " +
+	"the rest one after another.\n" +
 	"- After each run: confirm HEAD is unmoved, only the briefed files changed and the check passed, then commit. " +
 	"Do not read the whole diff: the code review does.\n" +
 	"- Defects you find in a unit's diff go back as ONE follow-up brief, and so do the findings of the code review. " +
