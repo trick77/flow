@@ -393,7 +393,7 @@ type IdeaUpdate struct {
 type DeployServer struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// The agent's base URL, https.
+	// The agent's base URL, https; https://<host>/ship-agent for a server added by host name alone.
 	URL       string    `json:"url"`
 	CreatedAt time.Time `json:"createdAt"`
 }
@@ -402,7 +402,8 @@ type DeployServer struct {
 type DeployServerCreate struct {
 	// 1 to 64 characters of a-z, 0-9 and -, not starting with -; lower-cased after trimming.
 	Name string `json:"name"`
-	// The agent's base URL: absolute https, no user info, query or fragment.
+	// A host name alone, stored as https://<host>/ship-agent, or the agent's base URL: https, no user info, query or
+	// fragment, kept as typed.
 	URL string `json:"url"`
 	// The agent's bearer token, 32 to 4096 printable ASCII bytes; write-only.
 	Token string `json:"token"`

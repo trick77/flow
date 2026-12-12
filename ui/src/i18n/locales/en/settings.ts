@@ -246,8 +246,8 @@ export const settings = {
   // Why the add form refuses a field, by the server's code.
   deployInvalidName: "1–64 characters of a–z, 0–9 and -, not starting with -.",
   deployInvalidUrlFormat: "Not a URL.",
-  deployInvalidUrlHttps: "Must start with https://.",
-  deployInvalidUrlHost: "Must be a full URL with a host name.",
+  deployInvalidUrlHttps: "Only https is supported.",
+  deployInvalidUrlHost: "Needs a host name.",
   deployInvalidUrlPlain: "Must not carry a user, a query or a fragment.",
   deployInvalidTokenLength: "Must be 32 to 4096 characters long.",
   deployInvalidTokenChars:

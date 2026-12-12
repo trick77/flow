@@ -760,7 +760,7 @@
       },
       "post": {
         "tags": ["deploy"], "operationId": "createDeployServer", "x-flow-area": "deploy",
-        "summary": "Add a deploy server", "description": "Registers a deploy agent; its token is stored sealed and never shown again. invalid_request (field name) for a name other than 1-64 characters of a-z, 0-9 and - not starting with -, (field url) for a URL that is not absolute https without user info, query or fragment, (field token) for a token outside 32-4096 printable ASCII bytes; detail is the rule's code, for the UI to word: name_format; url_format (no URL), url_https, url_host (not absolute with a host), url_plain (user info, query or fragment); token_length, token_chars. conflict for a name already in use.",
+        "summary": "Add a deploy server", "description": "Registers a deploy agent; its token is stored sealed and never shown again. A host name alone (optionally with port and path) is taken as https; without a path it is stored as https://<host>/ship-agent. A URL with a scheme is kept as typed, trailing slashes trimmed. invalid_request (field name) for a name other than 1-64 characters of a-z, 0-9 and - not starting with -, (field url) for a URL that is not https or carries user info, a query or a fragment, (field token) for a token outside 32-4096 printable ASCII bytes; detail is the rule's code, for the UI to word: name_format; url_format (no URL), url_https, url_host (no host name), url_plain (user info, query or fragment); token_length, token_chars. conflict for a name already in use.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployServerCreate" } } } },
         "responses": { "201": { "description": "Added.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployServer" } } } }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -1152,7 +1152,7 @@
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
-          "url": { "type": "string", "description": "The agent's base URL, https." },
+          "url": { "type": "string", "description": "The agent's base URL, https; https://<host>/ship-agent for a server added by host name alone." },
           "createdAt": { "type": "string", "format": "date-time" }
         }
       },
@@ -1160,7 +1160,7 @@
         "type": "object", "required": ["name", "url", "token"],
         "properties": {
           "name": { "type": "string", "description": "1 to 64 characters of a-z, 0-9 and -, not starting with -; lower-cased after trimming." },
-          "url": { "type": "string", "description": "The agent's base URL: absolute https, no user info, query or fragment." },
+          "url": { "type": "string", "description": "A host name alone, stored as https://<host>/ship-agent, or the agent's base URL: https, no user info, query or fragment, kept as typed." },
           "token": { "type": "string", "description": "The agent's bearer token, 32 to 4096 printable ASCII bytes; write-only." }
         }
       },

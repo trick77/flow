@@ -297,7 +297,7 @@ export interface IdeaUpdate {
 export interface DeployServer {
   id: string;
   name: string;
-  /** The agent's base URL, https. */
+  /** The agent's base URL, https; https://<host>/ship-agent for a server added by host name alone. */
   url: string;
   createdAt: string;
 }
@@ -305,7 +305,10 @@ export interface DeployServer {
 export interface DeployServerCreate {
   /** 1 to 64 characters of a-z, 0-9 and -, not starting with -; lower-cased after trimming. */
   name: string;
-  /** The agent's base URL: absolute https, no user info, query or fragment. */
+  /**
+   * A host name alone, stored as https://<host>/ship-agent, or the agent's base URL: https, no user
+   * info, query or fragment, kept as typed.
+   */
   url: string;
   /** The agent's bearer token, 32 to 4096 printable ASCII bytes; write-only. */
   token: string;
