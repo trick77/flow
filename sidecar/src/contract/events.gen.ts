@@ -1171,6 +1171,53 @@ export interface CoursePass {
   findings?: CourseFinding[];
 }
 
+/** How gh pr merge merged a pull request: the flag it was given (--merge, --squash, --rebase). */
+export type CourseMergeMethod = "merge" | "squash" | "rebase";
+export const COURSE_MERGE_METHOD_VALUES: readonly CourseMergeMethod[] = ["merge", "squash", "rebase"];
+
+/**
+ * The cycle's pull request: created by a gh pr create call of the session, or merged by its gh pr
+ * merge.
+ */
+export interface CoursePull {
+  /** Its number. */
+  number: number;
+  /**
+   * The --title/-t argument of the gh pr create that opened it, cut to 200 bytes; absent when none was
+   * given or it was built from a substitution.
+   */
+  title?: string;
+  /** The head branch: the branch of the latest worktree added for its repository; absent when none was. */
+  branch?: string;
+  /**
+   * The branch it merges into: the create call's --base/-B, else the base of the latest worktree added
+   * for its repository; absent when neither is known.
+   */
+  base?: string;
+  /**
+   * Commits its repository's worktree has ahead of the base at the last git read, held at the merge;
+   * absent when zero or unknown.
+   */
+  commits?: number;
+  /** How it was merged; absent until merged, or when the merge command named no method. */
+  method?: CourseMergeMethod;
+  /** When the merge command ended ok; absent until merged. */
+  mergedAt?: string;
+}
+
+/** The cycle's release: the last release command of the session that ended ok. */
+export interface CourseRelease {
+  /** When the release command started. */
+  at: string;
+  /**
+   * The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the
+   * command printed; absent when it printed none.
+   */
+  run?: string;
+  /** The tag the command named (gh release create <tag>, a pushed tag); absent when it named none. */
+  version?: string;
+}
+
 /**
  * An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built
  * from the log and git only, never from what the agent says.
@@ -1204,6 +1251,16 @@ export interface CourseUpdated {
    * there is none.
    */
   passes?: CoursePass[];
+  /**
+   * The last non-empty line the push that passed the gate printed, ANSI escapes stripped, cut to 200
+   * bytes; absent when that push ran in the background, printed nothing, ran other commands after it, or
+   * the gate is not done on the current HEAD.
+   */
+  gateLine?: string;
+  /** The cycle's pull request; absent while there is none. */
+  pull?: CoursePull;
+  /** The cycle's release; absent while none ended ok. */
+  release?: CourseRelease;
   /** HEAD of the session's first worktree when the course was last read. */
   head?: string;
   /** The merge guard is on for the session's project. */

@@ -1417,6 +1417,37 @@ type CoursePass struct {
 	Findings []CourseFinding `json:"findings,omitempty"`
 }
 
+// CourseMergeMethod is part of the contract.
+type CourseMergeMethod string
+
+// CourseMergeMethod values.
+const (
+	CourseMergeMethodMerge  CourseMergeMethod = "merge"
+	CourseMergeMethodSquash CourseMergeMethod = "squash"
+	CourseMergeMethodRebase CourseMergeMethod = "rebase"
+)
+
+// CourseMergeMethodValues lists every CourseMergeMethod.
+var CourseMergeMethodValues = []CourseMergeMethod{CourseMergeMethodMerge, CourseMergeMethodSquash, CourseMergeMethodRebase}
+
+// CoursePull: The cycle's pull request, as course.updated logs it (contract/events.schema.json, CoursePull).
+type CoursePull struct {
+	Number   int               `json:"number"`
+	Title    string            `json:"title,omitempty"`
+	Branch   string            `json:"branch,omitempty"`
+	Base     string            `json:"base,omitempty"`
+	Commits  int               `json:"commits,omitempty"`
+	Method   CourseMergeMethod `json:"method,omitempty"`
+	MergedAt *time.Time        `json:"mergedAt,omitempty"`
+}
+
+// CourseRelease: The cycle's release, as course.updated logs it (contract/events.schema.json, CourseRelease).
+type CourseRelease struct {
+	At      time.Time `json:"at"`
+	Run     string    `json:"run,omitempty"`
+	Version string    `json:"version,omitempty"`
+}
+
 // Course is part of the contract.
 type Course struct {
 	Steps      []CourseStep      `json:"steps"`
@@ -1426,6 +1457,9 @@ type Course struct {
 	Mocks      []CourseMockFile  `json:"mocks,omitempty"`
 	Objections []CourseObjection `json:"objections,omitempty"`
 	Passes     []CoursePass      `json:"passes,omitempty"`
+	GateLine   string            `json:"gateLine,omitempty"`
+	Pull       *CoursePull       `json:"pull,omitempty"`
+	Release    *CourseRelease    `json:"release,omitempty"`
 	// The merge guard is on for the session's project.
 	Guard bool   `json:"guard"`
 	Head  string `json:"head,omitempty"`

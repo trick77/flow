@@ -20,7 +20,13 @@ type Merge struct {
 	DefaultPush bool
 	// NoVerify: a git push --no-verify, which skips the pre-push gate.
 	NoVerify bool
+	// Method: how the gh pr merge merges, by its flag (merge, squash, rebase; "": none named).
+	Method string
 }
+
+// mergeMethods are gh pr merge's method flags.
+var mergeMethods = map[string]string{"--merge": "merge", "-m": "merge", "--squash": "squash", "-s": "squash",
+	"--rebase": "rebase", "-r": "rebase"}
 
 // Merging reads a command line for the commands the guard stops: gh pr merge, a git push whose refspec names one of
 // defaults as its target (git push origin top:master, HEAD:main), and a git push --no-verify. Not a shell parser:
@@ -38,6 +44,9 @@ func Merging(command string, defaults []string) (Merge, bool) {
 			for _, w := range words[3:] {
 				if w == "--auto" {
 					m.Auto = true
+				}
+				if method, ok := mergeMethods[w]; ok {
+					m.Method = method
 				}
 				if n, err := strconv.Atoi(strings.TrimPrefix(w, "#")); err == nil && n > 0 && m.PR == 0 {
 					m.PR = n
@@ -155,6 +164,257 @@ func Releasing(command string) bool {
 		}
 	}
 	return false
+}
+
+// releaseTag is the tag a release command names: gh release create <tag> (its first argument that is no flag or a
+// flag's value), or a tag a git push sends as Releasing reads it (refs/tags/<tag>, a version tag). "" when it names
+// none or the name is built at run time: never a guess.
+func releaseTag(command string) string {
+	for _, seg := range adapterkit.Segments(command) {
+		w := launched(strings.Fields(seg))
+		if len(w) < 2 {
+			continue
+		}
+		switch w[0] {
+		case "gh":
+			plain := ghPlain(w[1:])
+			if len(plain) < 2 || plain[0] != "release" || plain[1] != "create" || slices.Contains(w, "--draft") {
+				continue
+			}
+			if i := strings.Index(command, seg); i >= 0 {
+				if t := ghReleaseTag(command[i:]); t != "" {
+					return t
+				}
+			}
+		case "git":
+			args, ok := pushArgs(w[1:])
+			if !ok || slices.ContainsFunc(args, skipsGate) {
+				continue
+			}
+			var refs []string
+			for _, a := range args {
+				if !strings.HasPrefix(a, "-") {
+					refs = append(refs, a)
+				}
+			}
+			for _, r := range refs[min(1, len(refs)):] {
+				_, dst, ok := strings.Cut(strings.TrimPrefix(r, "+"), ":")
+				if !ok {
+					dst = strings.TrimPrefix(r, "+")
+				}
+				tag, isRef := strings.CutPrefix(dst, "refs/tags/")
+				if (isRef || version.MatchString(dst)) && plainName(tag) {
+					return tag
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// releaseValueFlags are gh release create's flags that take a value as the next word.
+var releaseValueFlags = map[string]bool{"-t": true, "--title": true, "-n": true, "--notes": true, "-F": true,
+	"--notes-file": true, "--target": true, "--discussion-category": true, "--notes-start-tag": true, "-R": true,
+	"--repo": true}
+
+// ghReleaseTag is the tag of the gh release create the command begins with: the first word after create that is no
+// flag or a flag's value.
+func ghReleaseTag(command string) string {
+	words := shellWords(command)
+	i := slices.IndexFunc(words, func(w shellWord) bool { return w.text == "create" })
+	if i < 0 {
+		return ""
+	}
+	for i++; i < len(words); i++ {
+		w := words[i]
+		switch {
+		case w.text == "--":
+			if i+1 < len(words) && words[i+1].readable && plainName(words[i+1].text) {
+				return words[i+1].text
+			}
+			return ""
+		case strings.HasPrefix(w.text, "-"):
+			if releaseValueFlags[w.text] {
+				i++
+			}
+		case w.readable && plainName(w.text):
+			return w.text
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+// plainName: a tag name as written, with nothing a shell would still expand or a reader could not take as one word.
+func plainName(s string) bool { return s != "" && !strings.ContainsAny(s, " \t\r\n\"'`$\\") }
+
+// shellWord is one word of a command as a shell hands it over: quotes taken off, escapes resolved. readable is false
+// when it holds a substitution (an unquoted or double-quoted $NAME, ${…}, $(…), `…`) or an unclosed quote: its text
+// is not what the command got.
+type shellWord struct {
+	text     string
+	readable bool
+}
+
+// shellWords reads the words of the first command in a command line, up to an unquoted ;, &, |, newline or comment.
+// Not a shell: no aliases, globs, brace or tilde expansion; enough to read a flag's quoted value.
+func shellWords(s string) []shellWord {
+	var out []shellWord
+	var b strings.Builder
+	open, readable := false, true
+	flush := func() {
+		if open {
+			out = append(out, shellWord{b.String(), readable})
+		}
+		b.Reset()
+		open, readable = false, true
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\r':
+			flush()
+		case c == ';' || c == '&' || c == '|' || c == '\n':
+			flush()
+			return out
+		case c == '#' && !open:
+			return out
+		case c == '\\':
+			open = true
+			if i+1 < len(s) {
+				i++
+				if s[i] != '\n' {
+					b.WriteByte(s[i])
+				}
+			}
+		case c == '\'':
+			open = true
+			j := strings.IndexByte(s[i+1:], '\'')
+			if j < 0 {
+				b.WriteString(s[i+1:])
+				readable = false
+				flush()
+				return out
+			}
+			b.WriteString(s[i+1 : i+1+j])
+			i += j + 1
+		case c == '"':
+			open = true
+			for i++; i < len(s) && s[i] != '"'; i++ {
+				switch {
+				case s[i] == '\\' && i+1 < len(s) && strings.IndexByte("\"\\$`\n", s[i+1]) >= 0:
+					i++
+					if s[i] != '\n' {
+						b.WriteByte(s[i])
+					}
+				case s[i] == '`' || (s[i] == '$' && expands(s, i)):
+					readable = false
+					j := substEnd(s, i)
+					b.WriteString(s[i : j+1])
+					i = j
+				default:
+					b.WriteByte(s[i])
+				}
+			}
+			if i >= len(s) {
+				readable = false
+			}
+		case c == '`' || (c == '$' && expands(s, i)):
+			open, readable = true, false
+			j := substEnd(s, i)
+			b.WriteString(s[i : j+1])
+			i = j
+		default:
+			open = true
+			b.WriteByte(c)
+		}
+	}
+	flush()
+	return out
+}
+
+// expands: the $ at i begins an expansion ($NAME, ${…}, $(…), $1, $?), not a literal dollar.
+func expands(s string, i int) bool {
+	if i+1 >= len(s) {
+		return false
+	}
+	c := s[i+1]
+	return c == '_' || c == '{' || c == '(' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		(c >= '0' && c <= '9') || strings.IndexByte("@*#?$!-", c) >= 0
+}
+
+// substEnd is the index of the last byte of the substitution beginning at i: the closing backtick, parenthesis or
+// brace (nesting counted), or the end of a $NAME; the input's end when it is not closed.
+func substEnd(s string, i int) int {
+	if s[i] == '`' {
+		if j := strings.IndexByte(s[i+1:], '`'); j >= 0 {
+			return i + 1 + j
+		}
+		return len(s) - 1
+	}
+	if open := s[i+1]; open == '(' || open == '{' {
+		closer := byte(')')
+		if open == '{' {
+			closer = '}'
+		}
+		depth := 0
+		for j := i + 1; j < len(s); j++ {
+			switch s[j] {
+			case open:
+				depth++
+			case closer:
+				if depth--; depth == 0 {
+					return j
+				}
+			}
+		}
+		return len(s) - 1
+	}
+	j := i + 1
+	if c := s[j]; c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+		return j // $1, $?, $@: one character
+	}
+	for j+1 < len(s) && (s[j+1] == '_' || (s[j+1] >= 'a' && s[j+1] <= 'z') || (s[j+1] >= 'A' && s[j+1] <= 'Z') ||
+		(s[j+1] >= '0' && s[j+1] <= '9')) {
+		j++
+	}
+	return j
+}
+
+// flagValue is the value the first command of a command line gives a flag, read quote-aware (shellWords): --title
+// "a b", --title 'a b', --title=a, -t "a b", -ta. When the flag comes more than once the last one counts, as gh takes
+// it. false when the flag is not there, has no value, or its value is built from a substitution the reader cannot
+// know ($(…), `…`, $VAR): no wrong value is shown for it.
+func flagValue(command string, names ...string) (string, bool) {
+	words := shellWords(command)
+	value, ok := "", false
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+	names:
+		for _, n := range names {
+			short := len(n) == 2 && n[0] == '-' && n[1] != '-'
+			switch {
+			case w.text == n:
+				if i+1 >= len(words) {
+					return "", false
+				}
+				i++
+				value, ok = words[i].text, words[i].readable
+				break names
+			case strings.HasPrefix(w.text, n+"="):
+				value, ok = w.text[len(n)+1:], w.readable
+				break names
+			case short && len(w.text) > 2 && strings.HasPrefix(w.text, n):
+				value, ok = strings.TrimPrefix(w.text[2:], "="), w.readable
+				break names
+			}
+		}
+	}
+	if !ok {
+		return "", false
+	}
+	return value, true
 }
 
 // ghPlain are gh's words without its flags and their values (-R owner/repo, --ref master, -f k=v).

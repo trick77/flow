@@ -1,0 +1,256 @@
+package course
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/trick77/flow/internal/adapterkit"
+	"github.com/trick77/flow/internal/event"
+)
+
+// Bounds of what the fold keeps of the gate, the pull request and the release.
+const (
+	maxGateLine  = 200 // bytes of the gate's closing line
+	maxPullTitle = 200 // bytes of a pull request's title
+	maxShipRepos = 16  // repositories whose latest worktree is kept: beyond it the one seen longest ago goes
+)
+
+// ship is what the fold keeps for GateLine, Pull and Release: what the push, the pull request and the release printed
+// or named. Nothing here changes a step.
+type ship struct {
+	line     string               // the last line of the last foreground push that ended ok as its command's last part
+	repos    []shipRepo           // the latest worktree per repository, the one seen last at the end
+	pull     *event.CoursePull    // the cycle's pull request
+	pullRepo string               // its repository (owner/name; "": not known)
+	release  *event.CourseRelease // the cycle's release
+}
+
+// shipRepo is a repository's latest worktree: its branch, the branch it was cut from, and its commits ahead of that
+// base as last read (commits.added or git).
+type shipRepo struct {
+	repo, branch, base string
+	ahead              int
+}
+
+// ansi is an ANSI escape sequence a hook prints for colour or cursor moves.
+var ansi = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+
+// runURL is the address of a GitHub Actions run, as gh prints it after a dispatch or a release.
+var runURL = regexp.MustCompile(`https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/actions/runs/[0-9]+`)
+
+// lastLine is the last non-empty line of a command's output, escapes stripped and cut: of a line a progress meter
+// rewrote with carriage returns, what stood last.
+func lastLine(out string) string {
+	lines := strings.Split(ansi.ReplaceAllString(out, ""), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if j := strings.LastIndexByte(l, '\r'); j >= 0 {
+			l = strings.TrimSpace(l[j+1:])
+		}
+		if l != "" {
+			return cutTitle(l, maxGateLine)
+		}
+	}
+	return ""
+}
+
+// pushLast: the command's last part runs the gated push, so its output ends with what the push printed. A redirect
+// of one stream into another (2>&1) joins no command.
+func pushLast(command string) bool {
+	command = strings.ReplaceAll(strings.ReplaceAll(command, ">&", "> "), "<&", "< ")
+	segs := adapterkit.Segments(command)
+	return len(segs) > 0 && pushes(segs[len(segs)-1])
+}
+
+// pushEnded takes the end of a foreground push: one that passed leaves its closing line, when the push ended the
+// command; any other end leaves none.
+func (f *Fold) pushEnded(cmd string, p *event.ToolFinished) {
+	f.sh.line = ""
+	if p.Status == event.ToolStatusOk && pushLast(cmd) {
+		f.sh.line = lastLine(p.Output)
+	}
+}
+
+// pushElsewhere forgets the gate's line: a push in the background, or a unit that may push itself, passes the gate
+// with output this log never shows.
+func (f *Fold) pushElsewhere() { f.sh.line = "" }
+
+// shipRepoOf is the kept entry of a repository, nil when none.
+func (f *Fold) shipRepoOf(repo string) *shipRepo {
+	if i := slices.IndexFunc(f.sh.repos, func(r shipRepo) bool { return r.repo == repo }); repo != "" && i >= 0 {
+		return &f.sh.repos[i]
+	}
+	return nil
+}
+
+// shipRepoSeen is the entry of a repository, made the one seen last; a new one beyond maxShipRepos drops the one seen
+// longest ago.
+func (f *Fold) shipRepoSeen(repo string) *shipRepo {
+	r := shipRepo{repo: repo}
+	if i := slices.IndexFunc(f.sh.repos, func(r shipRepo) bool { return r.repo == repo }); i >= 0 {
+		r = f.sh.repos[i]
+		f.sh.repos = slices.Delete(f.sh.repos, i, i+1)
+	}
+	f.sh.repos = append(f.sh.repos, r)
+	if n := len(f.sh.repos) - maxShipRepos; n > 0 {
+		f.sh.repos = slices.Delete(f.sh.repos, 0, n)
+	}
+	return &f.sh.repos[len(f.sh.repos)-1]
+}
+
+// baseBranch is the branch a worktree's base ref names: origin/<b>, refs/heads/<b>, refs/remotes/origin/<b>, or a
+// plain name; "" for a commit id or nothing.
+func baseBranch(ref string) string {
+	for _, p := range []string{"refs/remotes/origin/", "refs/heads/", "origin/"} {
+		if b, ok := strings.CutPrefix(ref, p); ok {
+			return b
+		}
+	}
+	if commitID.MatchString(ref) {
+		return ""
+	}
+	return ref
+}
+
+// commitID is a full or abbreviated commit id.
+var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// worktreeAdded keeps a repository's latest worktree: a rename comes as another worktree.added with the new branch.
+func (f *Fold) worktreeAdded(p *event.WorktreeAdded) {
+	if p.Repo == "" {
+		return
+	}
+	r := f.shipRepoSeen(p.Repo)
+	r.branch = p.Branch
+	if b := baseBranch(p.BaseRef); b != "" {
+		r.base = b
+	}
+}
+
+// aheadSeen takes a repository's commits ahead of its base: the open pull request of that repository follows them
+// until it is merged.
+func (f *Fold) aheadSeen(repo string, n int) {
+	if repo != "" {
+		f.shipRepoSeen(repo).ahead = n
+	}
+	if pl := f.sh.pull; pl != nil && pl.MergedAt == nil && f.sh.pullRepo != "" && f.sh.pullRepo == repo {
+		pl.Commits = n
+	}
+}
+
+// pullSaw takes a git read's commits ahead per worktree.
+func (f *Fold) pullSaw(git []Git) {
+	for _, g := range git {
+		f.aheadSeen(g.Repo, g.Ahead)
+	}
+}
+
+// prCreateCall is the command from its gh pr create on, false when it runs none.
+func prCreateCall(command string) (string, bool) {
+	for _, seg := range adapterkit.Segments(command) {
+		if rest, ok := strings.CutPrefix(seg, "gh pr create"); ok && (rest == "" || rest[0] == ' ' || rest[0] == '\t') {
+			if i := strings.Index(command, seg); i >= 0 {
+				return command[i:], true
+			}
+		}
+	}
+	return "", false
+}
+
+// pullCreated takes a call's end that names the pull request it created: the cycle's pull request from now on.
+func (f *Fold) pullCreated(p *event.ToolFinished) {
+	if p.Result == nil || p.Result.PullRequest == nil || p.Result.PullRequest.Number <= 0 {
+		return
+	}
+	ref := p.Result.PullRequest
+	pl := &event.CoursePull{Number: ref.Number}
+	if r := f.shipRepoOf(ref.Repo); r != nil {
+		pl.Branch, pl.Base, pl.Commits = r.branch, r.base, r.ahead
+	}
+	if call, ok := prCreateCall(f.bash[p.ToolID]); ok {
+		if t, ok := flagValue(call, "--title", "-t"); ok {
+			pl.Title = cutTitle(strings.TrimSpace(t), maxPullTitle)
+		}
+		if b, ok := flagValue(call, "--base", "-B"); ok && strings.TrimSpace(b) != "" {
+			pl.Base = strings.TrimSpace(b)
+		}
+	}
+	f.sh.pull, f.sh.pullRepo = pl, ref.Repo
+}
+
+// pullMerged takes a gh pr merge that ended ok: the pull request it names, or the cycle's when it names none, is
+// merged now. One it names that this log never created stands with its number alone.
+func (f *Fold) pullMerged(m Merge, at time.Time) {
+	if !m.PRMerge || m.Auto {
+		return
+	}
+	pl := f.sh.pull
+	if pl == nil || (m.PR != 0 && m.PR != pl.Number) {
+		if m.PR == 0 {
+			return
+		}
+		pl = &event.CoursePull{Number: m.PR}
+		f.sh.pull, f.sh.pullRepo = pl, ""
+	}
+	end := at
+	pl.MergedAt, pl.Method = &end, event.CourseMergeMethod(m.Method)
+}
+
+// released takes a release command that ended ok: when it began, the run it printed, the tag it named.
+func (f *Fold) released(cmd, output string, at time.Time) {
+	f.sh.release = &event.CourseRelease{At: at, Run: runURL.FindString(output), Version: releaseTag(cmd)}
+}
+
+// unrelease forgets the release once its step is back to pending (a new merge after it).
+func (f *Fold) unrelease() {
+	if f.steps[event.CourseStepIdRelease].state == event.CourseStatePending {
+		f.sh.release = nil
+	}
+}
+
+// shipNewCycle forgets the old cycle's pull request and release; the worktrees stay.
+func (f *Fold) shipNewCycle() { f.sh.pull, f.sh.pullRepo, f.sh.release = nil, "", nil }
+
+// GateLine is the last line the push that passed the gate printed, while the gate is done given what git says now
+// ("": none).
+func (f *Fold) GateLine(git []Git) string {
+	if f.sh.line == "" {
+		return ""
+	}
+	if g, ok := stepOfID(f.Steps(git), event.CourseStepIdGate); !ok || g.State != event.CourseStateDone {
+		return ""
+	}
+	return f.sh.line
+}
+
+// stepOfID is the step of id in a step list.
+func stepOfID(steps []event.CourseStep, id event.CourseStepId) (event.CourseStep, bool) {
+	if i := slices.IndexFunc(steps, func(s event.CourseStep) bool { return s.ID == id }); i >= 0 {
+		return steps[i], true
+	}
+	return event.CourseStep{}, false
+}
+
+// Pull is the cycle's pull request (nil: none).
+func (f *Fold) Pull() *event.CoursePull {
+	if f.sh.pull == nil {
+		return nil
+	}
+	pl := *f.sh.pull
+	if pl.MergedAt != nil {
+		at := *pl.MergedAt
+		pl.MergedAt = &at
+	}
+	return &pl
+}
+
+// Release is the cycle's release (nil: none).
+func (f *Fold) Release() *event.CourseRelease {
+	if f.sh.release == nil {
+		return nil
+	}
+	r := *f.sh.release
+	return &r
+}
