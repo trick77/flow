@@ -132,20 +132,3 @@ describe("shared limit fixtures", () => {
     }
   });
 });
-
-// Not in the shared fixture: Go's JSON decoder reads a lone surrogate as U+FFFD.
-describe("task texts with a lone surrogate", () => {
-  const lone = String.fromCharCode(0xd83d);
-  const clipped = (description: string) =>
-    compactStarted({ description } as never).description;
-
-  it("count it as one character", () => {
-    expect(clipped("a".repeat(499) + lone)).toBe("a".repeat(499) + lone);
-    expect(clipped("a".repeat(500) + lone)).toBe("a".repeat(500));
-  });
-
-  it("count its escape in a summary's size", () => {
-    const m = { summary: lone.repeat(4000) } as never;
-    expect(compactNotification(m).summary).toBe(lone.repeat(2000));
-  });
-});

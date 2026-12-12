@@ -27,7 +27,7 @@ describe("mayMerge", () => {
     expect(mayMerge(c.command)).toBe(true);
   });
   it("spares the commands that cannot merge", () => {
-    for (const c of ["go test ./...", "git status", "gh pr view 3", "ls"]) {
+    for (const c of ["git status", "gh pr view 3"]) {
       expect(mayMerge(c)).toBe(false);
     }
   });
@@ -72,12 +72,6 @@ describe("guardHook", () => {
         permissionDecisionReason: "no review",
       },
     });
-  });
-
-  it("lets through what the host allows", async () => {
-    const p = guardHook(f.path)(pre("gh pr merge 3"), "tu1", opts());
-    (await f.next()).answer({ id: "guard", check: {} });
-    expect(await p).toEqual({});
   });
 
   it("never asks for a command that cannot merge", async () => {

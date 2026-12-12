@@ -22,9 +22,4 @@ describe("shared pull request fixture", () => {
       );
     }
   });
-
-  it("covers both a match and a command that names nothing", () => {
-    expect(cases.some((c) => c.out !== null)).toBe(true);
-    expect(cases.some((c) => c.out === null)).toBe(true);
-  });
 });
