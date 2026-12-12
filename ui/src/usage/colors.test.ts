@@ -13,6 +13,17 @@ describe("seriesColors", () => {
     expect(seriesColors([...keys].reverse())).toEqual(colors);
   });
 
+  it("gives MiMo its own slot", () => {
+    const colors = seriesColors([
+      "opencode/xiaomi-token-plan-sgp/mimo-v2.6-pro",
+      "openai/mini",
+    ]);
+    expect(colors.get("opencode/xiaomi-token-plan-sgp/mimo-v2.6-pro")).toBe(
+      "var(--color-series-6)",
+    );
+    expect(colors.get("openai/mini")).toBe("var(--color-series-1)");
+  });
+
   it("shares the other colour past the seventh model", () => {
     const colors = seriesColors([
       "claude/claude-fable-5-2",
@@ -42,6 +53,20 @@ describe("stackOrder", () => {
       "claude/claude-fable-5-2",
       "openai/a",
       "openai/z",
+    ]);
+  });
+
+  it("stacks MiMo on DeepSeek", () => {
+    expect(
+      stackOrder([
+        "openai/a",
+        "opencode/xiaomi-token-plan-sgp/mimo-v2.6-pro",
+        "opencode/deepseek/deepseek-flash",
+      ]),
+    ).toEqual([
+      "opencode/deepseek/deepseek-flash",
+      "opencode/xiaomi-token-plan-sgp/mimo-v2.6-pro",
+      "openai/a",
     ]);
   });
 });

@@ -8,7 +8,7 @@ import type {
   ProviderInfo,
 } from "../api/types.gen";
 import {
-  ORCHESTRATED_OPENCODE,
+  ORCHESTRATED,
   useAgentName,
   useCompositionName,
 } from "../shell/AgentPill";
@@ -51,8 +51,9 @@ export function useSessionOptions() {
           label: compositionName(c.id),
           description: c.available
             ? compositionModels(catalog, c).join(", ")
-            : // With Claude there, only OpenCode's key can be missing.
-              p.available && c.id === ORCHESTRATED_OPENCODE
+            : // With Claude there, only a mixed composition's OpenCode key
+              // can be missing.
+              p.available && c.id !== ORCHESTRATED
               ? t("agentNoKey")
               : unavailable,
           disabled: !p.available || !c.available,

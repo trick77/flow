@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 import type { AgentCatalog } from "../api/types.gen";
 import { resources } from "../i18n/resources";
@@ -7,6 +13,7 @@ import {
   useSessionSettings,
   type SettingsPatch,
 } from "./SessionPickers";
+import { useSessionOptions } from "./sessionOptions";
 
 const en = resources.en;
 
@@ -143,5 +150,50 @@ describe("SessionPickers", () => {
     await waitFor(() =>
       expect(props.onUpdated).toHaveBeenCalledWith({ mode: "auto" }),
     );
+  });
+});
+
+describe("useSessionOptions", () => {
+  // Claude signed in, both mixed compositions listed; MiMo's has no key.
+  const mixed = (id: string, model: string, available: boolean) => ({
+    id,
+    available,
+    orchestrator: { name: "orchestrator", model: "claude-opus-5-5" },
+    subagents: [{ name: "implementer", provider: "opencode" as const, model }],
+  });
+  const withMixed: AgentCatalog = {
+    ...catalog,
+    providers: [
+      {
+        ...catalog.providers[0],
+        compositions: [
+          mixed("orchestrated-opencode", "qwen", true),
+          mixed(
+            "orchestrated-mimo",
+            "xiaomi-token-plan-sgp/mimo-v2.6-pro",
+            false,
+          ),
+        ],
+      },
+      catalog.providers[1],
+    ],
+  };
+
+  it("lists a mixed composition without its key disabled, saying so", () => {
+    const { result } = renderHook(() => useSessionOptions());
+    const options = result.current.models(withMixed, { compositions: true });
+    expect(
+      options.find((o) => o.value === "claude:orchestrated-mimo"),
+    ).toMatchObject({
+      label: en.common.agentOrchestratedMimo,
+      description: en.composer.agentNoKey,
+      disabled: true,
+    });
+    expect(
+      options.find((o) => o.value === "claude:orchestrated-opencode"),
+    ).toMatchObject({
+      label: en.common.agentOrchestrated,
+      disabled: false,
+    });
   });
 });

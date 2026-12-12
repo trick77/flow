@@ -52,6 +52,16 @@ const deepseek: ApiKey = {
   createdAt: "2026-11-28T08:00:00Z",
 };
 
+// The Xiaomi MiMo key OpenCode runs on, the same kind as DeepSeek's.
+const xiaomi: ApiKey = {
+  id: "k7",
+  kind: "opencode_provider",
+  provider: "xiaomi",
+  label: "",
+  envName: "XIAOMI_API_KEY",
+  createdAt: "2026-11-29T10:30:00Z",
+};
+
 // The agent catalog the default model is picked from.
 const catalog: AgentCatalog = {
   modes: ["plan", "auto"],
@@ -411,6 +421,63 @@ describe("SettingsPage", () => {
     });
     expect(within(claude).getByText(en.notStored)).toBeInTheDocument();
     expect(within(ds).getByText(en.stored)).toBeInTheDocument();
+  });
+
+  it("stores a Xiaomi MiMo key as an OpenCode provider key", async () => {
+    const calls = serve(profile, [], [json(201, xiaomi)]);
+    await renderPage();
+    const mimo = row(en.xiaomiKey);
+    expect(within(mimo).getByText(en.notStored)).toBeInTheDocument();
+    fireEvent.click(within(mimo).getByRole("button", { name: en.add }));
+    fireEvent.change(within(mimo).getByLabelText(en.xiaomiKey), {
+      target: { value: "mimo-one" },
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(mimo).getByRole("button", { name: en.storeAction }),
+      );
+    });
+    expect(calls[calls.length - 1]).toEqual({
+      method: "POST",
+      url: "/api/connections/api-keys",
+      body: {
+        kind: "opencode_provider",
+        provider: "xiaomi",
+        value: "mimo-one",
+      },
+    });
+    expect(within(mimo).getByText(en.stored)).toBeInTheDocument();
+    expect(
+      within(row(en.deepseekKey)).getByText(en.notStored),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a stored Xiaomi MiMo key and a stored DeepSeek key apart", async () => {
+    const calls = serve(profile, [deepseek, xiaomi], [json(204)]);
+    await renderPage();
+    const ds = row(en.deepseekKey);
+    const mimo = row(en.xiaomiKey);
+    expect(
+      within(ds).getByText("Stored 28.11.2026, 09:00"),
+    ).toBeInTheDocument();
+    expect(
+      within(mimo).getByText("Stored 29.11.2026, 11:30"),
+    ).toBeInTheDocument();
+    // Deleting the DeepSeek key, after confirmation, keeps the MiMo key's row.
+    fireEvent.click(within(ds).getByRole("button", { name: en.remove }));
+    await act(async () => {
+      fireEvent.click(
+        within(within(ds).getByRole("alertdialog")).getByRole("button", {
+          name: en.remove,
+        }),
+      );
+    });
+    expect(calls[calls.length - 1]).toMatchObject({
+      method: "DELETE",
+      url: "/api/connections/api-keys/k4",
+    });
+    expect(within(ds).getByText(en.notStored)).toBeInTheDocument();
+    expect(within(mimo).getByText(en.stored)).toBeInTheDocument();
   });
 
   describe("config repository", () => {

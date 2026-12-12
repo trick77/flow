@@ -185,7 +185,7 @@ export const composer = {
   agentUnavailable: "Not logged in",
   agentNoKey: "No key stored",
   noAgent:
-    "No agent can run yet: store a Claude token, an Anthropic API key or a DeepSeek API key in Settings.",
+    "No agent can run yet: store a Claude token, an Anthropic API key, a DeepSeek API key or a Xiaomi MiMo API key in Settings.",
   openSettings: "Open Settings",
   noIdentity:
     "No git identity: the agent's commits will fail until git name and email are both set.",
