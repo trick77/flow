@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,7 +47,16 @@ func pushFor(spec Spec) PushReader {
 // courseOn reports whether the session keeps a course: an orchestrator session's host does.
 func courseOn(spec Spec) bool { return spec.Session.Role == claude.RoleOrchestrator }
 
-// courseApply folds one event; course.updated is the fold's own output and changes nothing. Callers hold mu (or run
+// reposFor is the host's git for the course's repositories: none for a replay session.
+func reposFor(spec Spec) turnfacts.RepoGit {
+	if spec.Session.Replay {
+		return nil
+	}
+	return turnfacts.Repos{}
+}
+
+// courseApply folds one event; course.updated is the fold's own output and changes nothing. A repository the
+// event's command names below the session directory is looked for first (courseDiscover). Callers hold mu (or run
 // before the host serves, during recovery).
 func (h *Host) courseApply(e event.Event) {
 	if h.course == nil {
@@ -54,7 +66,265 @@ func (h *Host) courseApply(e event.Event) {
 		h.courseLast = bytes.Clone(e.Data)
 		return
 	}
+	h.courseDiscover(e)
 	h.course.Apply(e)
+}
+
+// courseDiscover reads what the fold cannot from the log alone: whether a worktree's repository releases itself, and
+// which repository a directory a shell command names below the session directory is (a clone of the session's own).
+// Read again on every start: a clone gone since counts for the first repository. During recovery at once; once the
+// host serves, off mu (discoverRun): the event is folded before the answer, a later one counts with it. Callers
+// hold mu.
+func (h *Host) courseDiscover(e event.Event) {
+	if h.cfg.Repos == nil {
+		return
+	}
+	var jobs []discoverJob
+	switch e.Kind {
+	case event.KindWorktreeAdded:
+		p, err := e.Payload()
+		wt, ok := p.(*event.WorktreeAdded)
+		if err != nil || !ok || wt.Repo == "" || wt.Path == "" {
+			return
+		}
+		def, _ := strings.CutPrefix(wt.BaseRef, "origin/")
+		h.repoDirs[wt.Repo] = [2]string{wt.Path, def}
+		jobs = append(jobs, discoverJob{dir: wt.Path, repo: wt.Repo, def: def})
+	case event.KindCourseRepo:
+		p, err := e.Payload()
+		c, ok := p.(*event.CourseRepo)
+		if err != nil || !ok || c.Repo == "" || c.Path == "" {
+			return
+		}
+		h.tops[c.Path] = true
+		if _, ok := h.repoDirs[c.Repo]; !ok {
+			h.repoDirs[c.Repo] = [2]string{c.Path, c.Default}
+		}
+		if !slices.ContainsFunc(h.clones, func(w event.WorktreeAdded) bool { return w.Path == c.Path }) {
+			h.clones = append(h.clones, event.WorktreeAdded{Repo: c.Repo, Path: c.Path, BaseRef: "origin/" + c.Default})
+		}
+		jobs = append(jobs, discoverJob{dir: c.Path, repo: c.Repo, def: c.Default})
+	case event.KindToolStarted, event.KindToolFinished:
+		if !h.courseLive {
+			return // a clone found is in the log (course.repo): a restart reads the same
+		}
+		for _, d := range h.course.Dirs(e) {
+			if !h.asked[d] {
+				h.asked[d] = true
+				jobs = append(jobs, discoverJob{dir: d})
+			}
+		}
+	}
+	if len(jobs) == 0 {
+		return
+	}
+	if !h.courseLive {
+		h.discoverApply(h.discoverRead(h.discoverRoots(), h.knownTops(), jobs))
+		return
+	}
+	h.discoverQ = append(h.discoverQ, jobs...)
+	if !h.discovering {
+		h.discovering = true
+		go h.discoverRun()
+	}
+}
+
+// discoverJob is a read for the course: the repository a directory lies in, or (repo set) whether a repository's
+// CI releases it.
+type discoverJob struct{ dir, repo, def string }
+
+// discovered is a job's answer. ok: the directory's repository was identified; final: no answer will differ (not a
+// deadline's), the directory is not asked again.
+type discovered struct {
+	job          discoverJob
+	top          string
+	id           turnfacts.RepoID
+	ok, final    bool
+	self, selfOK bool
+}
+
+// discoverRun reads the queued jobs off mu, applies their answers under it, and goes on while jobs came meanwhile.
+func (h *Host) discoverRun() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for len(h.discoverQ) > 0 && !h.stopped && h.course != nil {
+		jobs, roots, tops := h.discoverQ, h.discoverRoots(), h.knownTops()
+		h.discoverQ = nil
+		h.mu.Unlock()
+		res := h.discoverRead(roots, tops, jobs)
+		h.mu.Lock()
+		if h.stopped || h.course == nil {
+			break
+		}
+		if h.discoverApply(res) {
+			h.courseWrite()
+			h.courseReadGit() // the clone found joins the git reads
+			h.courseTags()
+		}
+	}
+	h.discoverQ = nil
+	h.discovering = false
+}
+
+// discoverRoots are the directories below which the session's own clones lie: each worktree's parent. Callers hold
+// mu.
+func (h *Host) discoverRoots() []string {
+	var roots []string
+	for _, wt := range h.worktrees {
+		roots = append(roots, filepath.Dir(filepath.Clean(wt.Path)))
+	}
+	return roots
+}
+
+// knownTops are the toplevels looked at already. Callers hold mu.
+func (h *Host) knownTops() map[string]bool { return maps.Clone(h.tops) }
+
+// discoverRead runs the jobs' git, without mu.
+func (h *Host) discoverRead(roots []string, tops map[string]bool, jobs []discoverJob) []discovered {
+	var out []discovered
+	for _, j := range jobs {
+		if h.jobsCtx.Err() != nil {
+			break
+		}
+		d := discovered{job: j}
+		if j.repo == "" {
+			d.top = gitTop(roots, j.dir)
+			if d.top == "" || tops[d.top] {
+				// No repository there yet (the command may clone it): asked again with the call's end or the next.
+				d.final = d.top != ""
+				out = append(out, d)
+				continue
+			}
+			ctx, cancel := context.WithTimeout(h.jobsCtx, courseGitWait)
+			id, err := h.cfg.Repos.Identify(ctx, d.top)
+			d.final = err == nil || ctx.Err() == nil // no repository with an origin: not asked again
+			cancel()
+			if err != nil {
+				out = append(out, d)
+				continue
+			}
+			d.id, d.ok = id, true
+			tops[d.top] = true
+			out = append(out, d) // its workflows are read once it is logged (course.repo)
+			continue
+		}
+		ctx, cancel := context.WithTimeout(h.jobsCtx, courseGitWait)
+		self, err := h.cfg.Repos.SelfRelease(ctx, j.dir, j.def)
+		cancel()
+		if err != nil {
+			h.cfg.Log.Warn("course: workflows not read", "dir", j.dir, "err", err)
+		}
+		d.self, d.selfOK = self, err == nil
+		out = append(out, d)
+	}
+	return out
+}
+
+// discoverApply hands the fold what the jobs found; true when it learned something. Callers hold mu.
+func (h *Host) discoverApply(res []discovered) bool {
+	learned := false
+	for _, d := range res {
+		j := d.job
+		if j.repo != "" {
+			if d.selfOK {
+				h.course.SelfRelease(j.repo, d.self)
+				learned = true
+			}
+			continue
+		}
+		if !d.ok {
+			if d.final && d.top != "" {
+				h.tops[d.top] = true
+			} else if !d.final {
+				delete(h.asked, j.dir) // a deadline: asked again with its next command
+			}
+			continue
+		}
+		if h.tops[d.top] {
+			continue
+		}
+		// Logged, so a restart folds the clone where this run did; its fold (courseDiscover) takes it in.
+		h.append(event.KindCourseRepo, "", event.CourseRepo{Path: d.top, Repo: d.id.Repo, Default: d.id.Default})
+	}
+	return learned
+}
+
+// gitTop is the directory at or above dir, still below one of roots, that holds .git; "" when none.
+func gitTop(roots []string, dir string) string {
+	for p := filepath.Clean(dir); ; p = filepath.Dir(p) {
+		if !slices.ContainsFunc(roots, func(r string) bool { return strings.HasPrefix(p, r+string(filepath.Separator)) }) {
+			return ""
+		}
+		if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
+			return p
+		}
+	}
+}
+
+// gitDirs are the directories whose push state the course reads: the worktrees, then the clones found.
+func (h *Host) gitDirs() []event.WorktreeAdded {
+	return append(append([]event.WorktreeAdded(nil), h.worktrees...), h.clones...)
+}
+
+// courseTags hands the tag watch the repositories waiting for a tag now. Callers hold mu.
+func (h *Host) courseTags() {
+	if h.tags == nil || h.course == nil {
+		return
+	}
+	waiting := map[string]tagWait{}
+	for _, a := range h.course.AwaitingTag() {
+		d, ok := h.repoDirs[a.Repo]
+		switch {
+		case !ok:
+		case a.Pin != "":
+			waiting[a.Repo] = tagWait{dir: d[0], def: d[1], merged: a.Merged, pin: a.Pin}
+		case h.courseLive && !a.Merged.Before(h.liveSince):
+			h.coursePin(a, d[0], d[1]) // a merge of this run: never a fresh tip for one the log holds unpinned
+		}
+	}
+	h.tags.await(waiting)
+}
+
+// coursePin reads origin's default branch right after a merge, off mu, and logs it as course.pinned. A read that
+// fails is tried again with the next event. Callers hold mu.
+func (h *Host) coursePin(a course.Awaiting, dir, def string) {
+	key := a.Repo + "\x00" + a.Merged.String()
+	if h.pinning[key] {
+		return
+	}
+	h.pinning[key] = true
+	go func() {
+		ctx, cancel := context.WithTimeout(h.jobsCtx, tagReadWait)
+		tip, err := h.cfg.Repos.Tip(ctx, dir, def)
+		cancel()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if err != nil || tip == "" {
+			if h.jobsCtx.Err() == nil {
+				h.cfg.Log.Warn("course: origin's tip not read", "repo", a.Repo, "err", err)
+			}
+			delete(h.pinning, key)
+			return
+		}
+		if h.course == nil || h.stopped || !slices.ContainsFunc(h.course.AwaitingTag(), func(w course.Awaiting) bool {
+			return w.Repo == a.Repo && w.Merged.Equal(a.Merged) && w.Pin == ""
+		}) {
+			return
+		}
+		h.append(event.KindCoursePinned, "", event.CoursePinned{Repo: a.Repo, Commit: tip})
+	}()
+}
+
+// courseTagged logs a tag the watch found holding a repository's pinned merge, while it still waits for one.
+func (h *Host) courseTagged(repo, tag string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.course == nil || h.stopped || !slices.ContainsFunc(h.course.AwaitingTag(), func(w course.Awaiting) bool {
+		return w.Repo == repo && w.Pin != ""
+	}) {
+		return
+	}
+	h.append(event.KindCourseTagged, "", event.CourseTagged{Repo: repo, Tag: tag})
 }
 
 // courseWrite logs course.updated when the steps differ from the last one logged. Callers hold mu.
@@ -70,7 +340,8 @@ func (h *Host) courseWrite() {
 	c := event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Backs: h.course.Backs(h.courseGit), Guard: !h.guardOff,
 		Head: h.course.Head(h.courseGit), Spans: h.course.Spans(), Units: h.course.Units(), Mocks: h.course.Mocks(),
 		Objections: h.course.Objections(), Passes: h.course.Passes(), GateLine: h.course.GateLine(h.courseGit),
-		Pull: h.course.Pull(), Release: h.course.Release(), Earlier: h.course.Earlier()}
+		Pull: h.course.Pull(), Release: h.course.Release(), Pulls: h.course.Pulls(), Releases: h.course.Releases(),
+		Earlier: h.course.Earlier()}
 	b, err := json.Marshal(c)
 	if err != nil || bytes.Equal(b, h.courseLast) {
 		return
@@ -94,6 +365,10 @@ func (h *Host) courseAfter(e event.Event) {
 		}
 	}
 	h.courseWrite()
+	h.courseTags()
+	if e.Kind == event.KindTurnEnded && h.tags != nil {
+		h.tags.poke()
+	}
 }
 
 // courseReadGit reads the worktrees' push state off the lock and logs the course again with it. One read at a time;
@@ -107,7 +382,7 @@ func (h *Host) courseReadGit() {
 		return
 	}
 	h.courseReading = true
-	wts := append([]event.WorktreeAdded(nil), h.worktrees...)
+	wts := h.gitDirs()
 	go func() {
 		for {
 			began := time.Now()
@@ -125,7 +400,7 @@ func (h *Host) courseReadGit() {
 			h.courseWrite()
 			again := h.courseAgain && !h.stopped
 			h.courseAgain = false
-			wts = append(wts[:0], h.worktrees...)
+			wts = h.gitDirs()
 			if !again {
 				h.courseReading = false
 				h.mu.Unlock()
@@ -181,10 +456,16 @@ func (h *Host) readGuardOff() bool {
 	return false
 }
 
-// CourseCheck is the merge guard: whether the agent may run command now. A command that merges nothing, a session
-// without a course and a project with the guard off pass at once; a merge reads git fresh and is refused while a
-// stamp is missing for HEAD, logging course.refused. The owner's override for HEAD lets it through.
+// CourseCheck is CourseCheckIn for a command whose directory is not known: every repository's gate counts.
 func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
+	return h.CourseCheckIn(command, "")
+}
+
+// CourseCheckIn is the merge guard: whether the agent may run command, started in cwd ("": unknown), now. A command
+// that merges nothing, a session without a course and a project with the guard off pass at once; a merge reads git
+// fresh and is refused while a stamp is missing for HEAD, logging course.refused: the session's code review, the gate
+// of the repository it merges in. The owner's override for HEAD lets it through.
+func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 	h.mu.Lock()
 	if h.course == nil {
 		h.mu.Unlock()
@@ -194,7 +475,25 @@ func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 		h.mu.Unlock()
 		return hostproto.CourseVerdict{}
 	}
-	wts := append([]event.WorktreeAdded(nil), h.worktrees...)
+	// The directories the merge names, read now: a clone the background read has not answered for yet counts too.
+	var jobs []discoverJob
+	if h.cfg.Repos != nil {
+		for _, d := range h.course.CommandDirs(command, cwd) {
+			jobs = append(jobs, discoverJob{dir: d})
+		}
+	}
+	if len(jobs) > 0 {
+		roots, tops := h.discoverRoots(), h.knownTops()
+		h.mu.Unlock()
+		res := h.discoverRead(roots, tops, jobs)
+		h.mu.Lock()
+		if h.course == nil {
+			h.mu.Unlock()
+			return hostproto.CourseVerdict{Deny: true, Reason: "Flow's session host is stopping; run the command again."}
+		}
+		h.discoverApply(res)
+	}
+	wts := h.gitDirs()
 	h.mu.Unlock()
 
 	off := h.readGuardOff()
@@ -219,21 +518,23 @@ func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 		h.courseGit = git
 		h.course.SawGit(git, began)
 	}
-	missing, head, _ := h.course.Check(command, h.courseGit)
-	if len(missing) == 0 {
+	v := h.course.CheckIn(command, cwd, h.courseGit)
+	if len(v.Missing) == 0 {
 		h.courseWrite()
 		return hostproto.CourseVerdict{}
 	}
-	h.append(event.KindCourseRefused, "", event.CourseRefused{Command: command, Missing: missing, Head: head})
+	h.append(event.KindCourseRefused, "", event.CourseRefused{Command: command, Missing: v.Missing, Head: v.Head,
+		Repo: v.Repo})
 	// The gate holds on every worktree with commits of its own whose HEAD is not pushed: name those, not head (the
-	// first such worktree, which may be pushed), so the agent pushes the branch that lacks it.
+	// first such worktree, which may be pushed), so the agent pushes the branch that lacks it. Only the repository the
+	// command merges in, when the guard knew it.
 	var unpushed []string
 	for _, g := range h.courseGit {
-		if g.Ahead > 0 && g.Head != "" && g.Hook && g.Pushed != g.Head {
+		if g.Ahead > 0 && g.Head != "" && g.Hook && g.Pushed != g.Head && (v.Repo == "" || g.Repo == v.Repo) {
 			unpushed = append(unpushed, short(g.Head)+" of "+g.Repo)
 		}
 	}
-	return hostproto.CourseVerdict{Deny: true, Reason: refusal(missing, head, unpushed, command)}
+	return hostproto.CourseVerdict{Deny: true, Reason: refusal(v.Missing, v.Head, unpushed, command)}
 }
 
 // refusal is the sentence the agent gets for a refused command: what is missing, what to do about it, and that the

@@ -101,7 +101,7 @@ func (h *Host) serveConn(ctx context.Context, conn net.Conn) {
 				resp.Error = hostproto.CodeInvalid
 				break
 			}
-			v := h.CourseCheck(req.Check.Command)
+			v := h.CourseCheckIn(req.Check.Command, req.Check.Cwd)
 			resp.Check = &v
 		case hostproto.OpTaskOutput:
 			if req.Task == nil || req.Task.ID == "" || req.Task.Limit <= 0 {

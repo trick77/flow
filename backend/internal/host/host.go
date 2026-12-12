@@ -128,6 +128,9 @@ type Config struct {
 	// Push reads a worktree's push state for an orchestrator session's course and merge guard (course.go); nil reads
 	// no git: the gate stays as the log left it.
 	Push PushReader
+	// Repos is the git the course runs for its repositories beyond the push state (course.go): a clone found below
+	// the session directory, whether a repository's CI releases it, origin's tags. nil runs none.
+	Repos turnfacts.RepoGit
 }
 
 // Host is one session's host.
@@ -266,6 +269,21 @@ type Host struct {
 	courseAgain   bool
 	guardOff      bool
 	guardReadAt   time.Time
+	// clones are the repositories found below the session directory (discover), read with the worktrees; tops the
+	// toplevels looked at already; repoDirs each repository's directory and default branch (worktrees first), where
+	// tags waits for its tag.
+	clones   []event.WorktreeAdded
+	tops     map[string]bool
+	repoDirs map[string][2]string
+	tags     *stamper
+	// asked: directories handed to discovery already; discoverQ the jobs waiting for discoverRun, discovering: it
+	// runs; courseLive: the host serves (recovery reads at once).
+	asked       map[string]bool
+	discoverQ   []discoverJob
+	discovering bool
+	courseLive  bool
+	liveSince   time.Time       // when the host began to serve: a merge since gets its pin read (coursePin)
+	pinning     map[string]bool // merges whose pin is read or logged, by repo and merge time
 }
 
 // beginReply marks a command reply as in flight; call the result once it is written.
@@ -314,6 +332,11 @@ func New(cfg Config) (*Host, error) {
 	if courseOn(cfg.Spec) {
 		h.course = course.New() // default branches from the logged worktree.added events
 		h.guardOff = h.readGuardOff()
+		h.tops, h.repoDirs, h.asked, h.pinning = map[string]bool{}, map[string][2]string{}, map[string]bool{}, map[string]bool{}
+		if cfg.Repos != nil {
+			h.tags = newStamper(cfg.Repos, h.courseTagged, cfg.Log)
+			go h.tags.run(h.jobsCtx)
+		}
 	}
 	h.recover(events)
 	if h.course != nil {
@@ -321,6 +344,8 @@ func New(cfg Config) (*Host, error) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.courseLive, h.liveSince = true, h.cfg.Now()
+	defer h.courseTags()    // a merge the log holds still waits for its tag
 	defer h.courseReadGit() // the course as git has it now, once the host's own start is logged
 	// The provider process that ran the logged tasks is gone: the new one reports its own, never the old count.
 	h.setBackground(0)
