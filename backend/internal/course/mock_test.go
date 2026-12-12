@@ -67,15 +67,19 @@ func TestMockRoundBySubagent(t *testing.T) {
 	wantBacks(t, l.f.Backs(nil))
 }
 
-// Further rounds before the final plan: each one a way back from the owner's look.
+// Further rounds before the final plan, each in a later turn: each one a way back from the owner's look.
 func TestMockRoundsAgain(t *testing.T) {
 	l := newLog(t).proposed().approved()
 	mockRound(l, "m1")
+	l.turnEnded()
+	l.turn = "t2"
 	mockRound(l, "m2")
 	steps := l.f.Steps(nil)
 	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 2)
 	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 2)
 	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdMockReview, event.CourseStepIdMock, 1))
+	l.turnEnded()
+	l.turn = "t3"
 	mockRound(l, "m3")
 	steps = l.f.Steps(nil)
 	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 3)
@@ -108,17 +112,99 @@ func TestMockRoundTakenBack(t *testing.T) {
 	l.done("u1")
 	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 1)
 
-	// After an earlier round awaiting its look: the way back from it is taken back too.
+	// After an earlier round awaiting its look: the way back from it is taken back too. The unit ends that look.
 	l2 := newLog(t).proposed().approved()
 	mockRound(l2, "m1")
+	l2.turnEnded()
+	l2.turn = "t2"
 	l2.agent("u1", "implementer").wrote("u1", "w1", mockPage)
 	wantBacks(t, l2.f.Backs(nil), back(event.CourseStepIdMockReview, event.CourseStepIdMock, 1))
 	l2.wrote("u1", "w2", "a.go")
 	wantBacks(t, l2.f.Backs(nil))
 	steps = l2.f.Steps(nil)
 	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
-	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
 	want(t, steps, event.CourseStepIdUnits, event.CourseStateRunning, 1)
+}
+
+// After a mock round the orchestrator builds without a new plan: the first unit ends the owner's look, and the course
+// goes on to its review and merge.
+func TestUnitsAfterAMockEndItsLook(t *testing.T) {
+	l := newLog(t).proposed().approved()
+	mockRound(l, "m1")
+	l.turnEnded()
+	l.turn = "t2"
+	l.agent("u1", "implementer").wrote("u1", "w1", "a.go")
+	steps := l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	if u := want(t, steps, event.CourseStepIdUnits, event.CourseStateRunning, 1); u.Count != 1 {
+		t.Fatalf("units %+v", u)
+	}
+	wantBacks(t, l.f.Backs(nil))
+	l.done("u1")
+	want(t, l.f.Steps(nil), event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	if s := l.f.Spans(); s[len(s)-1].Step != event.CourseStepIdUnits || s[len(s)-2].Step != event.CourseStepIdMockReview ||
+		s[len(s)-2].End == nil {
+		t.Fatalf("spans %+v", s)
+	}
+
+	// The orchestrator's own mock still being written when a unit counts: built and looked at, both over.
+	l2 := newLog(t)
+	l2.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "Write", Kind: event.ToolKindEdit, Path: "m.html"})
+	want(t, l2.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	l2.agent("u1", "implementer").wrote("u1", "w2", "a.go")
+	steps = l2.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdUnits, event.CourseStateRunning, 1)
+	l2.turnEnded()
+	notRunning(t, l2.f.Steps(nil), event.CourseStepIdMockReview)
+}
+
+func notRunning(t *testing.T, steps []event.CourseStep, id event.CourseStepId) {
+	t.Helper()
+	if s, ok := stepOf(steps, id); ok && s.State == event.CourseStateRunning {
+		t.Fatalf("%s still running: %+v", id, s)
+	}
+}
+
+// A second run that writes a mock in the turn of the first, before the owner has seen it: one round, no way back.
+// Its look begins when the last run of the turn ends. One in a later turn is the next round.
+func TestMockRunsOfOneTurnAreOneRound(t *testing.T) {
+	l := newLog(t).proposed().approved()
+	mockRound(l, "m1")
+	l.agent("m2", "implementer").wrote("m2", "m2w", mockPage)
+	steps := l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateRunning, 1)
+	notShown(t, steps, event.CourseStepIdMockReview)
+	wantBacks(t, l.f.Backs(nil))
+	wantSpans(t, l.f.Spans(), sp{event.CourseStepIdMock, 1, false})
+	l.done("m2")
+	steps = l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	wantBacks(t, l.f.Backs(nil))
+	wantSpans(t, l.f.Spans(), sp{event.CourseStepIdMock, 1, true}, sp{event.CourseStepIdMockReview, l.seq(), false})
+
+	// A later turn: the owner saw it, this is round 2.
+	l.turnEnded()
+	l.turn = "t2"
+	mockRound(l, "m3")
+	steps = l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 2)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 2)
+	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdMockReview, event.CourseStepIdMock, 1))
+
+	// A further run of that turn joins round 2: the look it had taken back (done, round 1) stays as it was.
+	l.agent("m4", "implementer").wrote("m4", "m4w", mockPage)
+	steps = l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateRunning, 2)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	l.done("m4")
+	steps = l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 2)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 2)
+	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdMockReview, event.CourseStepIdMock, 1))
 }
 
 // Runs side by side: one that writes code makes both units, the one that only wrote a page too.
@@ -179,7 +265,8 @@ func TestReviewAfterAMockRoundCounts(t *testing.T) {
 	}
 }
 
-// A run that joined another's mock round and then writes code is a unit; the round, whose own run ended, is built.
+// A run that joined another's mock round and then writes code is a unit; the round, whose own run ended, is built,
+// and the unit ends the owner's look at it.
 func TestMockRoundBuiltWhenTheJoinedRunTurnsUnit(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("a", "implementer").agent("b", "implementer")
 	l.wrote("a", "w1", "docs/a.html").wrote("b", "w2", "docs/b.html").done("a")
@@ -187,8 +274,55 @@ func TestMockRoundBuiltWhenTheJoinedRunTurnsUnit(t *testing.T) {
 	l.wrote("b", "w3", "b.go")
 	steps := l.f.Steps(nil)
 	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
-	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
 	if u := want(t, steps, event.CourseStepIdUnits, event.CourseStateRunning, 1); u.Count != 1 {
+		t.Fatalf("units %+v", u)
+	}
+}
+
+// The short plan's check belongs to the mock round, like its approval: the real plan's first check is its first, no
+// way back. A run that turns out a unit puts the check back as it was.
+func TestShortPlanCheckBelongsToTheMock(t *testing.T) {
+	l := newLog(t).proposed().agent("pr0", "plan-reviewer").done("pr0").approved()
+	mockRound(l, "m1")
+	if s := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStatePending, 1); s.Count != 0 {
+		t.Fatalf("plan check %+v", s)
+	}
+	l.turnEnded()
+	l.turn = "t2"
+	l.proposed().agent("pr1", "plan-reviewer").done("pr1")
+	if s := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1); s.Count != 1 {
+		t.Fatalf("plan check %+v", s)
+	}
+	wantBacks(t, l.f.Backs(nil))
+
+	l2 := newLog(t).proposed().agent("pr0", "plan-reviewer").done("pr0").approved()
+	before := l2.f.Spans()
+	l2.agent("u1", "implementer").wrote("u1", "w1", mockPage).wrote("u1", "w2", "a.go")
+	if s := want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1); s.Count != 1 || !l2.f.checkOK {
+		t.Fatalf("plan check not put back: %+v", s)
+	}
+	wantSpans(t, before, sp{event.CourseStepIdPlan, 1, true}, sp{event.CourseStepIdPlanCheck, 2, true})
+	wantSpans(t, l2.f.Spans(), sp{event.CourseStepIdPlan, 1, true}, sp{event.CourseStepIdPlanCheck, 2, true},
+		sp{event.CourseStepIdUnits, 5, false})
+}
+
+// A message not delivered takes back only its own unit: a run counted as a unit with it stays one.
+func TestFailedMessageKeepsARunItCounted(t *testing.T) {
+	l := newLog(t).proposed().approved()
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "unit"})})
+	l.add(event.KindChildStarted, event.ChildStarted{Session: "a"})
+	l.add(event.KindChildReported, event.ChildReported{Session: "a", Outcome: event.ReportOutcomeDone})
+	l.proposed().approved().agent("u2", "implementer")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "m1", Name: "mcp__flow__send_message",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"session": "a", "text": "next"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "m1", Status: event.ToolStatusError})
+	if u := want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 0); u.Count != 1 {
+		t.Fatalf("units %+v", u)
+	}
+	l.wrote("u2", "w1", "a.go").done("u2")
+	if u := want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 0); u.Count != 1 {
 		t.Fatalf("units %+v", u)
 	}
 }

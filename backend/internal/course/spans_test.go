@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -153,6 +154,8 @@ func TestSpans_mockRounds(t *testing.T) {
 	if m := l.f.Spans()[0]; !m.At.Equal(l.events[0].TS) {
 		t.Fatalf("mock span %+v, want the short plan's proposal", m)
 	}
+	l.turnEnded()
+	l.turn = "t2"
 	second := l.seq() + 1
 	mockRound(l, "m2")
 	wantSpans(t, l.f.Spans(),
@@ -191,10 +194,8 @@ func TestSpans_gateFromGit(t *testing.T) {
 		sp{event.CourseStepIdGate, l.seq(), true})
 
 	l = newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "p", Name: "Bash", Kind: event.ToolKindBash,
-		Command: "git push origin x", Background: true})
+	bgPush(l, "p")
 	push := l.seq()
-	l.saw([]Git{{Repo: "o/r", Head: "c3", Hook: true, Ahead: 1}})
 	wantSpans(t, l.f.Spans(),
 		sp{event.CourseStepIdPlan, 1, true},
 		sp{event.CourseStepIdUnits, 3, true},
@@ -204,6 +205,81 @@ func TestSpans_gateFromGit(t *testing.T) {
 		sp{event.CourseStepIdPlan, 1, true},
 		sp{event.CourseStepIdUnits, 3, true},
 		sp{event.CourseStepIdGate, push, true})
+}
+
+func bgPush(l *log, id string) {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash", Kind: event.ToolKindBash,
+		Command: "git push origin x", Background: true})
+}
+
+// A push in the background whose gate fails: its pass ends at the push's logged end, else at a git read that says
+// the gate is not passed, else with the turn. The next push begins a pass of its own.
+func TestSpans_failedBackgroundPush(t *testing.T) {
+	start := func() *log {
+		return newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
+	}
+	unpushed := []Git{{Repo: "o/r", Head: "c3", Pushed: "c2", Hook: true, Ahead: 1}}
+	for name, fail := range map[string]func(l *log){
+		"end logged": func(l *log) {
+			l.add(event.KindToolFinished, event.ToolFinished{ToolID: "p1", Status: event.ToolStatusError})
+		},
+		"git read": func(l *log) { l.saw(unpushed) },
+		"turn end": func(l *log) { l.turnEnded() },
+	} {
+		l := start()
+		bgPush(l, "p1")
+		first := l.seq()
+		fail(l)
+		wantSpans(t, l.f.Spans(),
+			sp{event.CourseStepIdPlan, 1, true},
+			sp{event.CourseStepIdUnits, 3, true},
+			sp{event.CourseStepIdGate, first, true})
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: "p2", Name: "Bash", Kind: event.ToolKindBash,
+			Command: "git push origin x"})
+		second := l.seq()
+		if first == second {
+			t.Fatal(name)
+		}
+		wantSpans(t, l.f.Spans(),
+			sp{event.CourseStepIdPlan, 1, true},
+			sp{event.CourseStepIdUnits, 3, true},
+			sp{event.CourseStepIdGate, first, true},
+			sp{event.CourseStepIdGate, second, false})
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "p2", Status: event.ToolStatusOk})
+		if g := l.f.Spans()[2]; g.End == nil || !g.End.After(g.At) {
+			t.Fatalf("%s: first gate span %+v", name, g)
+		}
+	}
+
+	// A read begun before the push: says nothing of it.
+	l := start()
+	bgPush(l, "p1")
+	l.f.SawGit(unpushed, l.at.Add(-time.Millisecond))
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlan, 1, true},
+		sp{event.CourseStepIdUnits, 3, true},
+		sp{event.CourseStepIdGate, l.seq(), false})
+}
+
+// A unit's start taken back (a message not delivered, a session never started) leaves no pass behind.
+func TestSpans_unitStartTakenBack(t *testing.T) {
+	l := newLog(t).proposed().approved()
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "unit"})})
+	l.add(event.KindChildStarted, event.ChildStarted{Session: "a"})
+	l.add(event.KindChildReported, event.ChildReported{Session: "a", Outcome: event.ReportOutcomeDone})
+	once := []sp{{event.CourseStepIdPlan, 1, true}, {event.CourseStepIdUnits, 3, true}}
+	wantSpans(t, l.f.Spans(), once...)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "m1", Name: "mcp__flow__send_message",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"session": "a", "text": "next"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "m1", Status: event.ToolStatusError})
+	wantSpans(t, l.f.Spans(), once...)
+	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 1)
+
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c2", Name: "mcp__flow__create_session",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "unit"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "c2", Status: event.ToolStatusError})
+	wantSpans(t, l.f.Spans(), once...)
 }
 
 func TestSpans_newCycleClears(t *testing.T) {
