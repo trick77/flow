@@ -117,6 +117,25 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) apitypes.ErrorCode 
 	return e.Code
 }
 
+// concrete fills a pattern's wildcards.
+func concrete(path string) string {
+	r := strings.NewReplacer("{projectId}", "p1", "{repoId}", "r1", "{sessionId}", "s1", "{scheduleId}", "c1", "{messageId}", "m1",
+		"{requestId}", "q1", "{terminalId}", "t1", "{keyId}", "k1", "{tokenId}", "a1", "{port}", "5173")
+	return r.Replace(path)
+}
+
+func TestEveryRouteAnswersNotImplemented(t *testing.T) {
+	for _, guard := range []Guard{nil, passGuard{}} {
+		h := New(Options{Static: http.NotFoundHandler(), Guard: guard})
+		for _, r := range Routes {
+			rec := call(t, h, r.Method, concrete(r.Path), nil)
+			if rec.Code != http.StatusNotImplemented || errorCode(t, rec) != apitypes.ErrorCodeNotImplemented {
+				t.Errorf("%s %s (guard %T) = %d %s", r.Method, r.Path, guard, rec.Code, rec.Body)
+			}
+		}
+	}
+}
+
 // An area's implementation is reached through the table, behind the Guard.
 type projectsImpl struct{ NotImplemented }
 

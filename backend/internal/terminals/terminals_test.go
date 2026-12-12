@@ -245,3 +245,17 @@ func TestAttachRefusals(t *testing.T) {
 		t.Errorf("unknown id: close %d, want %d", code, wsGone)
 	}
 }
+
+// Refusals name the field at fault.
+func TestFieldNames(t *testing.T) {
+	r := newRig(t)
+	for body, field := range map[string]string{
+		`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":0,"rows":24}`:   "cols",
+		`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":999}`: "rows",
+		`{"projectId":"` + pid + `","sessionId":"Bad.Session","cols":80,"rows":24}`:  "sessionId",
+	} {
+		if _, out := r.post(body); out["code"] != "invalid_request" || out["field"] != field {
+			t.Errorf("%s: %v, want field %s", body, out, field)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -356,5 +357,47 @@ func TestSandboxWideCalls(t *testing.T) {
 	files.ServeHTTP(rec, httptest.NewRequest("GET", "/repo/index.html", nil))
 	if b, _ := io.ReadAll(rec.Body); string(b) != "<p>mock</p>" {
 		t.Errorf("file served %q", b)
+	}
+}
+
+func TestJournal(t *testing.T) {
+	f := New()
+	ctx := context.Background()
+	f.SetJournal("session:s1", []string{"a", "b", "c"})
+	if got, _ := f.Journal(ctx, flowdproto.JournalQuery{Unit: "session:s1", Lines: 2}); strings.Join(got, ",") != "b,c" {
+		t.Errorf("newest 2 = %q", got)
+	}
+	if got, err := f.Journal(ctx, flowdproto.JournalQuery{Unit: "flowd"}); err != nil || len(got) != 0 {
+		t.Errorf("unset unit = %q, %v", got, err)
+	}
+	if _, err := f.Journal(ctx, flowdproto.JournalQuery{Unit: "session:../x"}); !errors.Is(err, flowdproto.ErrInvalid) {
+		t.Errorf("bad unit: %v, want ErrInvalid", err)
+	}
+}
+
+func TestInjectedCommands(t *testing.T) {
+	f := newSession(t)
+	for i, c := range []event.Command{
+		cmd(t, "1", event.CmdSettingsSet, event.SettingsSet{Mode: event.PermissionModeAuto}),
+		cmd(t, "2", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateQueued, ToolID: "t1", Position: 2}),
+		cmd(t, "3", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", WaitedMs: 5}),
+		cmd(t, "5", event.CmdChildStart, event.ChildStart{Session: "c1", Title: "t", Mode: event.PermissionModeAuto}),
+		cmd(t, "6", event.CmdChildReport, event.ChildReport{Session: "c1", Outcome: event.ReportOutcomeDone}),
+		cmd(t, "7", event.CmdReportSent, event.ReportSent{ParentSession: "p", Outcome: event.ReportOutcomeDone}),
+		cmd(t, "8", event.CmdWorktreeAdd, event.WorktreeAdd{Repo: "dev/loom", Branch: "b", Path: "/p", BaseRef: "origin/master"}),
+		cmd(t, "9", event.CmdPullRequestsSet, event.PullRequestsSet{Items: []event.PullRequestItem{{Repo: "dev/loom", Order: 1, State: event.PullRequestStateOpen}}}),
+	} {
+		if r := send(t, f, c); r.Duplicate || r.ID != c.ID {
+			t.Errorf("command %d: %+v", i, r)
+		}
+	}
+	got := kinds(t, f)
+	for _, k := range []string{"session.settings", "gate.started", "child.reported", "session.reported", "pull_requests.updated"} {
+		if !slices.Contains(got, k) {
+			t.Errorf("no %s in %v", k, got)
+		}
+	}
+	if _, err := f.Command(context.Background(), event.Command{V: 1, ID: "x", Session: sid, Kind: "nope"}); err == nil {
+		t.Error("an unknown command kind was accepted")
 	}
 }

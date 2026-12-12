@@ -77,6 +77,18 @@ type noteText struct {
 	Urgent                bool
 }
 
+// Every system note carries a title, a link and the tag that folds its repeats.
+func TestSystemNotes(t *testing.T) {
+	for _, n := range []Note{SandboxFailedNote(), SandboxStoppedNote(), SetupFailedNote("p1", "dev/alpha", "demo"),
+		SetupFailedNote("p1", "dev/alpha", ""), GitHubLostNote(), EgressAlarmNote(true), EgressAlarmNote(false),
+		EgressAskNote("a.example", 443, "demo", "Fix the build"), EgressAskNote("a.example", 80, "demo", ""),
+		EgressAskNote("a.example", 22, "", "")} {
+		if n.Title == "" || n.Body == "" || n.URL == "" || n.Tag == "" || n.Still != nil {
+			t.Errorf("%+v", n)
+		}
+	}
+}
+
 func text(n Note) noteText {
 	return noteText{Kind: n.Kind, Title: n.Title, Body: n.Body, URL: n.URL, Tag: n.Tag, Urgent: n.Urgent}
 }

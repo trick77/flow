@@ -53,6 +53,29 @@ func TestBacks_unitAfterAFailedPush(t *testing.T) {
 	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdGate, event.CourseStepIdFixes, 1))
 }
 
+// A unit that never came about took no way back, and the push it was to mend is still failed.
+func TestBacks_unitThatNeverStarted(t *testing.T) {
+	l := newLog(t).proposed().approved()
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "unit"})})
+	l.add(event.KindChildStarted, event.ChildStarted{Session: "a"})
+	l.add(event.KindChildReported, event.ChildReported{Session: "a", Outcome: event.ReportOutcomeDone})
+	l.bash("p", "git push origin x", event.ToolStatusError)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "m1", Name: "mcp__flow__send_message",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"session": "a", "text": "mend it"})})
+	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdGate, event.CourseStepIdUnits, 1))
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "m1", Status: event.ToolStatusError})
+	wantBacks(t, l.f.Backs(nil))
+
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c2", Name: "mcp__flow__create_session",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "unit"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "c2", Status: event.ToolStatusError})
+	wantBacks(t, l.f.Backs(nil))
+
+	l.agent("u2", "implementer").done("u2")
+	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdGate, event.CourseStepIdUnits, 1))
+}
+
 // A refused merge points at what it missed, open until that is there.
 func TestBacks_refusedMergeIsOpenUntilStamped(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")

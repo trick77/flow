@@ -210,14 +210,17 @@ func TestMaxWaitAdmits(t *testing.T) {
 	})
 }
 
-// Cancel ends the session's waiters with ErrCanceled, nobody else's.
+// Cancel ends the session's waiters with ErrCanceled, nobody else's; a waiter whose context ends leaves the queue.
 func TestCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t)
 		first := mustAdmit(t, r, r.req("a", heavyCmd))
+		ctx, cancel := context.WithCancel(t.Context())
+		chD := r.admitAsync(ctx, r.req("d", heavyCmd))
 		chB := r.admitAsync(t.Context(), r.req("b", heavyCmd))
 		chC := r.admitAsync(t.Context(), r.req("c", heavyCmd))
 		synctest.Wait()
+		cancel()
 		if n := r.a.Cancel("b"); n != 1 {
 			t.Errorf("canceled %d", n)
 		}
@@ -225,8 +228,11 @@ func TestCancel(t *testing.T) {
 		if res := recv(t, chB); !errors.Is(res.err, ErrCanceled) {
 			t.Errorf("b: %v", res.err)
 		}
-		if !pending(chC) {
-			t.Error("c ended too")
+		if res := recv(t, chD); !errors.Is(res.err, context.Canceled) {
+			t.Errorf("d: %v", res.err)
+		}
+		if w := r.a.Waiting(); len(w) != 1 || w[0].Session != "c" || w[0].Position != 1 {
+			t.Errorf("waiting %+v", w)
 		}
 		first.Release()
 		synctest.Wait()

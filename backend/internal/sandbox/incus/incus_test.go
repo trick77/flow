@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"maps"
@@ -16,7 +17,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +45,8 @@ type fake struct {
 	// answers 403 as Incus does to a certificate without access. resourceGets counts the requests.
 	threads      []map[int]bool
 	resourceGets int
+	// memTotal is the host RAM /1.0/resources reports in memory.total.
+	memTotal int64
 	// aliases are the image aliases and the fingerprints they name.
 	aliases map[string]string
 }
@@ -120,7 +125,8 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			sockets = append(sockets, map[string]any{"cores": cores})
 		}
-		sync200(w, map[string]any{"cpu": map[string]any{"sockets": sockets}})
+		sync200(w, map[string]any{"cpu": map[string]any{"sockets": sockets},
+			"memory": map[string]any{"used": f.memTotal / 2, "total": f.memTotal}})
 	case parts[0] == "operations" && len(parts) == 3 && parts[2] == "wait":
 		op, ok := f.ops[parts[1]]
 		if !ok {
@@ -502,5 +508,49 @@ func TestCPUReserve(t *testing.T) {
 				t.Errorf("/1.0/resources asked %d times", f.resourceGets)
 			}
 		})
+	}
+}
+
+func TestNew_readsTheFiles(t *testing.T) {
+	dir := t.TempDir()
+	cert, der := selfSigned(t, "flow-backend")
+	keyDER, _ := x509.MarshalECPrivateKey(cert.PrivateKey.(*ecdsa.PrivateKey))
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	files := map[string][]byte{"client.crt": certPEM, "server.crt": certPEM,
+		"client.key": pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), "bad.crt": []byte("x")}
+	for name, b := range files {
+		_ = os.WriteFile(filepath.Join(dir, name), b, 0o600)
+	}
+	cfg := Config{URL: "https://127.0.0.1:8443/", Project: "flow", CertFile: filepath.Join(dir, "client.crt"),
+		KeyFile: filepath.Join(dir, "client.key"), ServerCertFile: filepath.Join(dir, "server.crt")}
+	if c, err := New(cfg); err != nil || c.base != "https://127.0.0.1:8443" || c.pool != "default" {
+		t.Fatalf("New = %+v, %v", c, err)
+	}
+	for _, mod := range []func(*Config){
+		func(c *Config) { c.CertFile = "missing" },
+		func(c *Config) { c.ServerCertFile = filepath.Join(dir, "bad.crt") },
+	} {
+		bad := cfg
+		mod(&bad)
+		if _, err := New(bad); err == nil {
+			t.Errorf("New(%+v) succeeded", bad)
+		}
+	}
+}
+
+func TestHostMemory(t *testing.T) {
+	f := newFake()
+	_, c := serve(t, f)
+	ctx := context.Background()
+	if _, err := c.HostMemory(ctx); err == nil {
+		t.Error("refused resources: no error")
+	}
+	f.threads = []map[int]bool{{0: true}}
+	if _, err := c.HostMemory(ctx); err == nil {
+		t.Error("no memory.total: no error")
+	}
+	f.memTotal = 16816517120
+	if got, err := c.HostMemory(ctx); err != nil || got != 16816517120 {
+		t.Errorf("HostMemory = %d, %v", got, err)
 	}
 }
