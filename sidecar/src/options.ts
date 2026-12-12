@@ -24,6 +24,7 @@ import {
   type PermissionMode,
 } from "./contract/events.gen.js";
 import type { Admission } from "./admit.js";
+import type { BashCwds } from "./cwds.js";
 import { guardMatcher } from "./guard.js";
 import { toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
@@ -308,6 +309,8 @@ export interface QueryState {
   stderr: (data: string) => void;
   // admission: the query's load admission hooks (Bash), with an admitSocket.
   admission?: Admission;
+  // cwds notes where each Bash call runs (cwds.ts).
+  cwds?: BashCwds;
 }
 
 // systemAppend is what goes after Claude Code's own system prompt: Flow's
@@ -481,6 +484,18 @@ function admitHooks(
   return out;
 }
 
+// cwdHooks adds the matcher that notes each Bash call's cwd, last.
+function cwdHooks(
+  hooks: Partial<Record<HookEvent, HookCallbackMatcher[]>>,
+  cwds: BashCwds | undefined,
+): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+  if (cwds === undefined) return hooks;
+  return {
+    ...hooks,
+    PreToolUse: [...(hooks.PreToolUse ?? []), cwds.matcher()],
+  };
+}
+
 export function buildOptions(spec: StartSpec, st: QueryState): Options {
   const o: Options = {
     cwd: spec.cwd,
@@ -502,17 +517,20 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     // The merge guard: Claude Code runs matching hooks side by side, so a
     // refused merge may still take an admission ticket; its result releases
     // it (Admission.toolResults).
-    hooks: admitHooks(
-      {
-        PreToolUse: [
-          ...(spec.guardSocket !== undefined
-            ? [guardMatcher(spec.guardSocket)]
-            : []),
-          subagentMatcher(spec, st.lostAgents),
-        ],
-        Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
-      },
-      st.admission,
+    hooks: cwdHooks(
+      admitHooks(
+        {
+          PreToolUse: [
+            ...(spec.guardSocket !== undefined
+              ? [guardMatcher(spec.guardSocket)]
+              : []),
+            subagentMatcher(spec, st.lostAgents),
+          ],
+          Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
+        },
+        st.admission,
+      ),
+      st.cwds,
     ),
     // A turn's interrupt spares the background tasks (workflows, background
     // agents, shells), as Flow's stop rule says: without it Claude Code kills

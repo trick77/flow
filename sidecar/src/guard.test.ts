@@ -59,10 +59,12 @@ describe("guardHook", () => {
   it("denies with the host's sentence", async () => {
     const p = guardHook(f.path)(pre("gh pr merge 3"), "tu1", opts());
     const c = await f.next();
+    // The hook's cwd goes along: the host checks the gate of the repository
+    // the command merges in.
     expect(c.req).toEqual({
       id: "guard",
       op: "course_check",
-      check: { command: "gh pr merge 3" },
+      check: { command: "gh pr merge 3", cwd: "/w" },
     });
     c.answer({ id: "guard", check: { deny: true, reason: "no review" } });
     expect(await p).toEqual({
@@ -89,9 +91,16 @@ describe("guardHook", () => {
     expect(out).toMatchObject({
       hookSpecificOutput: { permissionDecision: "deny" },
     });
-    // An old host's answer to an op it does not know.
+    // An old host's answer to an op it does not know. Without a cwd none is
+    // sent.
     const p = check(f.path, "gh pr merge 1", new AbortController().signal);
-    (await f.next()).answer({ id: "guard", error: "invalid" });
+    const c = await f.next();
+    expect(c.req).toEqual({
+      id: "guard",
+      op: "course_check",
+      check: { command: "gh pr merge 1" },
+    });
+    c.answer({ id: "guard", error: "invalid" });
     expect((await p).deny).toBe(true);
   });
 

@@ -15,6 +15,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 
 import { Admission } from "./admit.js";
+import { BashCwds } from "./cwds.js";
 import { loadImages, type ImageBlock } from "./attachments.js";
 import type {
   Attachment,
@@ -296,6 +297,8 @@ export class Session {
   // admission: the query's load admission tickets (admit.ts), with an
   // admitSocket.
   private admission: Admission | undefined;
+  // cwds: where each Bash call runs, from its hook to its tool.finished.
+  private readonly cwds = new BashCwds();
   // contextLimit: where the conversation compacts (or the model's window),
   // as Claude Code last answered; a new query keeps it until its own answer.
   private contextLimit: number | undefined;
@@ -399,6 +402,7 @@ export class Session {
       resumed: spec.resume,
       mode: () => this.mode,
       contextLimit: () => this.contextLimit,
+      bashCwd: (id) => this.cwds.take(id),
       ...(spec.resume
         ? spec.priorCostUsd !== undefined && { priorCostUsd: spec.priorCostUsd }
         : { priorCostUsd: 0 }),
@@ -956,6 +960,7 @@ export class Session {
     };
     const options = buildOptions(this.spec, {
       ...(admission !== undefined && { admission }),
+      cwds: this.cwds,
       resume: this.resumeNext,
       mode: this.mode,
       ...(this.modeCap !== undefined && { modeCap: this.modeCap }),

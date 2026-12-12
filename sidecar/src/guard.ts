@@ -49,12 +49,15 @@ export interface Verdict {
   reason?: string;
 }
 
-// check asks the host at socket; a deny with UNREACHABLE on any failure.
+// check asks the host at socket; a deny with UNREACHABLE on any failure. cwd
+// is where the command starts: the host checks the gate of the repository
+// it merges in ("": unknown, every repository's).
 export function check(
   socket: string,
   command: string,
   signal: AbortSignal,
   deadlineMs = GUARD_DEADLINE_MS,
+  cwd = "",
 ): Promise<Verdict> {
   const unreachable: Verdict = { deny: true, reason: UNREACHABLE };
   return new Promise((resolve) => {
@@ -68,7 +71,7 @@ export function check(
       JSON.stringify({
         id: "guard",
         op: "course_check",
-        check: { command },
+        check: { command, ...(cwd !== "" && { cwd }) },
       }) + "\n";
     if (Buffer.byteLength(line) > MAX_LINE) {
       resolve({ deny: true, reason: TOO_LONG });
@@ -130,7 +133,7 @@ export function guardHook(socket: string, deadlineMs?: number): HookCallback {
     if (input.tool_name !== "Bash") return {};
     const command = str(obj(input.tool_input)?.command);
     if (command === undefined || !mayMerge(command)) return {};
-    const v = await check(socket, command, o.signal, deadlineMs);
+    const v = await check(socket, command, o.signal, deadlineMs, input.cwd);
     if (!v.deny) return {};
     return {
       hookSpecificOutput: {
