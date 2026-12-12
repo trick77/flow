@@ -760,7 +760,7 @@
       },
       "post": {
         "tags": ["deploy"], "operationId": "createDeployServer", "x-flow-area": "deploy",
-        "summary": "Add a deploy server", "description": "Registers a deploy agent; its token is stored sealed and never shown again. invalid_request (field name) for a name other than 1-64 characters of a-z, 0-9 and - not starting with -, (field url) for a URL that is not absolute https without user info, query or fragment, (field token) for a token outside 32-4096 printable ASCII bytes; detail gives the reason. conflict for a name already in use.",
+        "summary": "Add a deploy server", "description": "Registers a deploy agent; its token is stored sealed and never shown again. invalid_request (field name) for a name other than 1-64 characters of a-z, 0-9 and - not starting with -, (field url) for a URL that is not absolute https without user info, query or fragment, (field token) for a token outside 32-4096 printable ASCII bytes; detail is the rule's code, for the UI to word: name_format; url_format (no URL), url_https, url_host (not absolute with a host), url_plain (user info, query or fragment); token_length, token_chars. conflict for a name already in use.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployServerCreate" } } } },
         "responses": { "201": { "description": "Added.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployServer" } } } }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -930,7 +930,7 @@
         "properties": {
           "code": { "$ref": "#/components/schemas/ErrorCode" },
           "field": { "type": "string", "description": "The request field at fault, for invalid_request." },
-          "detail": { "type": "string", "description": "For logs and bug reports only; the UI never shows it as the message." },
+          "detail": { "type": "string", "description": "For logs and bug reports only, unless an operation documents it as a code the UI words; the UI never shows it as the message." },
           "archiveCheck": { "$ref": "#/components/schemas/ArchiveCheck", "description": "What the archive would lose, for work_would_be_lost." }
         }
       },
@@ -1198,7 +1198,7 @@
           "agentVersion": { "type": "string", "description": "The agent's version; absent when it could not be asked." },
           "host": { "type": "string", "description": "The agent's host name; absent when it could not be asked." },
           "targets": { "type": "array", "items": { "$ref": "#/components/schemas/DeployTarget" }, "description": "What runs there; empty when it could not be asked." },
-          "error": { "type": "string", "description": "Why the server could not be asked, short; absent when it answered." }
+          "error": { "type": "string", "description": "Why the server could not be asked, a code for the UI to word; absent when it answered. token_unreadable (the stored token no longer opens with the seal key), token_refused (the agent answered 401), unreachable (no connection), timeout, bad_status (another non-2xx answer), not_agent (404: no deploy agent API at this URL), bad_answer (an answer Flow cannot read). Other codes may come later." }
         }
       },
       "DeployServers": {

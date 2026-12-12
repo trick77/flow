@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const testToken = "tok-0123456789abcdef0123456789abcdef"
@@ -63,13 +64,13 @@ func TestClient_inventoryAndRuns(t *testing.T) {
 		inv.Targets[0].LastDeploy.EndedAt == nil || inv.Targets[0].StartedAt.IsZero() || !inv.Targets[0].Deployable {
 		t.Errorf("inventory %+v", inv)
 	}
-	r, err := c.Start(ctx, srv.URL, testToken, "flow", "flow", "0.2")
+	r, err := c.Start(ctx, srv.URL, testToken, "flow", "flow", "0.2", "q-1")
 	if err != nil || r.ID != "r1" || r.State != StateQueued || r.Ended() || r.Before.ImageID != "sha256:1" {
 		t.Errorf("start %+v %v", r, err)
 	}
 	var body map[string]string
 	if _, raw, _ := seen(); json.Unmarshal([]byte(raw), &body) != nil || body["project"] != "flow" ||
-		body["service"] != "flow" || body["expect_version"] != "0.2" {
+		body["service"] != "flow" || body["expect_version"] != "0.2" || body["request_id"] != "q-1" {
 		t.Errorf("start body %q", raw)
 	}
 	r, err = c.Status(ctx, srv.URL, testToken, "r1")
@@ -137,6 +138,75 @@ func TestClient_errors(t *testing.T) {
 		}
 		if n := hits.Load(); n != 1 {
 			t.Errorf("%d: %d requests, want 1 (no redirect followed)", c.code, n)
+		}
+	}
+}
+
+// A start with a request id is idempotent at the agent: a repeat answers 200 with the run the first started, which
+// is taken like a new run's 202; the id used for another target is its own 409.
+func TestClient_startRequestID(t *testing.T) {
+	var mu sync.Mutex
+	runs := map[string]string{} // request id → target
+	srv, c := newAgentServer(t, func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Project   string `json:"project"`
+			Service   string `json:"service"`
+			RequestID string `json:"request_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		defer mu.Unlock()
+		target, seen := runs[b.RequestID]
+		switch {
+		case seen && target != b.Project+"/"+b.Service:
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"request_id was used for another target"}`)
+		case seen:
+			_, _ = io.WriteString(w, `{"id":"r-`+b.RequestID+`","state":"pulling"}`)
+		default:
+			runs[b.RequestID] = b.Project + "/" + b.Service
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"id":"r-`+b.RequestID+`","state":"queued"}`)
+		}
+	})
+	ctx := t.Context()
+	for _, want := range []string{StateQueued, StatePulling} {
+		r, err := c.Start(ctx, srv.URL, testToken, "app", "web", "1", "q-1")
+		if err != nil || r.ID != "r-q-1" || r.State != want {
+			t.Errorf("start: %+v %v, want state %s", r, err, want)
+		}
+	}
+	if _, err := c.Start(ctx, srv.URL, testToken, "app", "worker", "1", "q-1"); !errors.Is(err, ErrRequestIDTaken) {
+		t.Errorf("reused id: %v", err)
+	}
+	for _, id := range []string{"a b", strings.Repeat("x", 129), "é", "a\x01"} {
+		if _, err := c.Start(ctx, srv.URL, testToken, "app", "web", "1", id); err == nil {
+			t.Errorf("request id %q taken", id)
+		}
+	}
+	if _, err := c.Start(ctx, srv.URL, testToken, "app", "web", "1", strings.Repeat("x", 128)); err != nil {
+		t.Errorf("128 bytes: %v", err)
+	}
+}
+
+// A run is over with an end time or a state outside queued, pulling and starting.
+func TestRun_ended(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		r    Run
+		want bool
+	}{
+		{Run{State: StateQueued}, false},
+		{Run{State: StatePulling}, false},
+		{Run{State: StateStarting}, false},
+		{Run{State: StateDone}, true},
+		{Run{State: StateFailed}, true},
+		{Run{State: "cancelled"}, true},
+		{Run{State: ""}, true},
+		{Run{State: StatePulling, EndedAt: &now}, true},
+	} {
+		if got := c.r.Ended(); got != c.want {
+			t.Errorf("%+v: Ended %v", c.r, got)
 		}
 	}
 }

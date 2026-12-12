@@ -51,7 +51,6 @@ func released(t *testing.T) *log {
 // The deploy follows the release: done only by a deploy call whose run the server's agent reported done.
 func TestDeployStampedByADoneRun(t *testing.T) {
 	l := released(t)
-	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 	l.deploy("d0", event.ToolStatusOk, "prod app/web ghcr.io/o/app:1 version=1 running")
 	l.deploy("d1", event.ToolStatusOk, "deploy r1 running prod app/web\nstill running")
 	l.deploy("d2", event.ToolStatusOk, "deploy r1 failed prod app/web 1 -> ?\nerror: pull failed")
@@ -66,14 +65,82 @@ func TestDeployStampedByADoneRun(t *testing.T) {
 	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 1)
 }
 
-// A status query by id that reports done stamps the step the same way.
+// query is a deploy status call by id.
+func (l *log) query(tool, id, out string) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"server": "prod", "id": id})})
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusOk, Output: out})
+}
+
+// A status query by id that reports done stamps the step the same way, at the query's time, for a run this
+// session's start answered.
 func TestDeployStampedByAQuery(t *testing.T) {
 	l := released(t)
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "q", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
-		Input: raw(map[string]string{"server": "prod", "id": "r1"})})
-	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "q", Status: event.ToolStatusOk,
-		Output: "deploy r1 done prod app/web 1 -> 2"})
-	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+	l.deploy("d", event.ToolStatusOk, "deploy r1 running prod app/web\nstill running")
+	l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+	s := want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+	if s.At == nil || !s.At.Equal(l.at) {
+		t.Fatalf("deploy at %v, want the query's end %v", s.At, l.at)
+	}
+}
+
+// A run this session did not start stamps nothing: a query by an id another session (or the owner) started, done or
+// not.
+func TestDeployForeignRunStampsNothing(t *testing.T) {
+	l := released(t)
+	l.query("q", "r9", "deploy r9 done prod app/web 1 -> 2")
+	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	// A start that answers another run does not make r9 this session's.
+	l.deploy("d", event.ToolStatusOk, "deploy r1 running prod app/web\nstill running")
+	l.query("q2", "r9", "deploy r9 done prod app/web 1 -> 2")
+	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+}
+
+// A run started before the current release deploys an older build: it stamps nothing, whether its start ends before
+// the release and a query reads it done after, or its start is still running when the release is made.
+func TestDeployOlderThanTheRelease(t *testing.T) {
+	t.Run("queried after", func(t *testing.T) {
+		l := released(t)
+		l.deploy("d", event.ToolStatusOk, "deploy r1 running prod app/web\nstill running")
+		l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("start running across", func(t *testing.T) {
+		l := released(t)
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: "d", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+			Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web"})})
+		l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusOk,
+			Output: "deploy r1 done prod app/web 1 -> 2"})
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+		// A start after the release stamps.
+		l.deploy("d2", event.ToolStatusOk, "deploy r2 done prod app/web 2 -> 3")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+	})
+	t.Run("a new cycle forgets", func(t *testing.T) {
+		l := released(t)
+		l.deploy("d", event.ToolStatusOk, "deploy r1 running prod app/web\nstill running").proposed()
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+}
+
+// The deploy step shows once the session called deploy, in any form; a reset leaves it shown, pending.
+func TestDeployHiddenUntilCalled(t *testing.T) {
+	l := released(t)
+	if _, ok := stepOf(l.f.Steps(pushed), event.CourseStepIdDeploy); ok {
+		t.Fatal("deploy shown before any deploy call")
+	}
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "ls", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{})})
+	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk,
+		Output: "no target of this project runs on a deploy server"})
+	l.proposed()
+	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 }
 
 func TestDeployBackToPending(t *testing.T) {
@@ -96,9 +163,10 @@ func TestDeployBackToPending(t *testing.T) {
 	})
 }
 
-// Deploy is the course's last step, always shown, and never part of the merge guard.
+// Deploy is the course's last step, and never part of the merge guard.
 func TestDeployLastAndUnguarded(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
+	l.deploy("d", event.ToolStatusOk, "deploy r1 running prod app/web")
 	steps := l.f.Steps(pushed)
 	ids := make([]event.CourseStepId, 0, len(steps))
 	for _, s := range steps {

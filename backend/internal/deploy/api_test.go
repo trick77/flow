@@ -126,21 +126,25 @@ func TestAPI_create(t *testing.T) {
 		status     int
 		code       apitypes.ErrorCode
 		field      string
+		reason     string
 	}{
-		{"invalid name", body("-box", ok, testToken), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "name"},
-		{"http url", body("box2", "http://deploy.example.com", testToken), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "url"},
-		{"short token", body("box2", ok, "short"), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "token"},
-		{"token with a space", body("box2", ok, testToken[:20]+" "+testToken[20:]), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "token"},
-		{"name taken", body("box", ok, testToken), http.StatusConflict, apitypes.ErrorCodeConflict, ""},
-		{"unknown field", `{"name":"box2","url":"` + ok + `","token":"` + testToken + `","x":1}`, http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, ""},
+		{"invalid name", body("-box", ok, testToken), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "name", "name_format"},
+		{"http url", body("box2", "http://deploy.example.com", testToken), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "url", "url_https"},
+		{"url with a query", body("box2", ok+"/?a=1", testToken), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "url", "url_plain"},
+		{"url without host", body("box2", "https://", testToken), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "url", "url_host"},
+		{"short token", body("box2", ok, "short"), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "token", "token_length"},
+		{"token with a space", body("box2", ok, testToken[:20]+" "+testToken[20:]), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "token", "token_chars"},
+		{"name taken", body("box", ok, testToken), http.StatusConflict, apitypes.ErrorCodeConflict, "", ""},
+		{"unknown field", `{"name":"box2","url":"` + ok + `","token":"` + testToken + `","x":1}`, http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "", ""},
 	} {
 		rec := call(t, a.CreateDeployServer, http.MethodPost, c.body, "")
 		e := decodeAs[apitypes.Error](t, rec)
 		if rec.Code != c.status || e.Code != c.code || e.Field != c.field {
 			t.Errorf("%s: %d %s", c.name, rec.Code, rec.Body)
 		}
-		if c.field != "" && e.Detail == "" {
-			t.Errorf("%s: no reason in %s", c.name, rec.Body)
+		// A field's refusal is the rule's code, never prose: the UI words it.
+		if c.field != "" && e.Detail != c.reason {
+			t.Errorf("%s: detail %q, want %q", c.name, e.Detail, c.reason)
 		}
 		// The token's halves: a token split by a space must not come back either.
 		if strings.Contains(rec.Body.String(), testToken[:20]) {

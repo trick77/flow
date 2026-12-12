@@ -51,7 +51,8 @@ type Error struct {
 	Code ErrorCode `json:"code"`
 	// The request field at fault, for invalid_request.
 	Field string `json:"field,omitempty"`
-	// For logs and bug reports only; the UI never shows it as the message.
+	// For logs and bug reports only, unless an operation documents it as a code the UI words; the UI never shows it
+	// as the message.
 	Detail string `json:"detail,omitempty"`
 	// What the archive would lose, for work_would_be_lost.
 	ArchiveCheck *ArchiveCheck `json:"archiveCheck,omitempty"`
@@ -452,7 +453,10 @@ type DeployServerView struct {
 	Host string `json:"host,omitempty"`
 	// What runs there; empty when it could not be asked.
 	Targets []DeployTarget `json:"targets"`
-	// Why the server could not be asked, short; absent when it answered.
+	// Why the server could not be asked, a code for the UI to word; absent when it answered. token_unreadable (the
+	// stored token no longer opens with the seal key), token_refused (the agent answered 401), unreachable (no
+	// connection), timeout, bad_status (another non-2xx answer), not_agent (404: no deploy agent API at this URL),
+	// bad_answer (an answer Flow cannot read). Other codes may come later.
 	Error string `json:"error,omitempty"`
 }
 

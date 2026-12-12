@@ -84,9 +84,10 @@ import {
 } from "./types.gen";
 
 // ApiError is a non-2xx answer (or no answer at all). code is one of the API's
-// error codes; the UI shows t(code, { ns: "errors" }), never the detail as
-// the message. detail is the server's English reason: a form may show it at
-// the field it names (the deploy server form does). coded says the body carried one of the API's codes: the server's own answer.
+// error codes; the UI shows t(code, { ns: "errors" }), never the detail.
+// detailCode is the body's detail where an operation documents it as a code
+// (the deploy server form's rules): the UI words it, never shows it as is.
+// coded says the body carried one of the API's codes: the server's own answer.
 // Without it (a reverse proxy's 502/504 page, no answer at all) code is
 // internal by default, and nothing says what became of the request.
 export class ApiError extends Error {
@@ -97,7 +98,7 @@ export class ApiError extends Error {
   // archiveCheck says what an archive refused with work_would_be_lost would
   // lose.
   readonly archiveCheck?: ArchiveCheck;
-  readonly detail?: string;
+  readonly detailCode?: string;
 
   constructor(
     code: ErrorCode,
@@ -105,7 +106,7 @@ export class ApiError extends Error {
     field?: string,
     coded = false,
     archiveCheck?: ArchiveCheck,
-    detail?: string,
+    detailCode?: string,
   ) {
     super(code);
     this.name = "ApiError";
@@ -114,7 +115,7 @@ export class ApiError extends Error {
     this.field = field;
     this.coded = coded;
     this.archiveCheck = archiveCheck;
-    this.detail = detail;
+    this.detailCode = detailCode;
   }
 }
 
@@ -153,7 +154,7 @@ async function failure(res: Response): Promise<ApiError> {
   const coded = isErrorCode(b.code);
   const code = coded ? (b.code as ErrorCode) : "internal";
   const field = typeof b.field === "string" ? b.field : undefined;
-  const detail =
+  const detailCode =
     coded && typeof b.detail === "string" && b.detail !== ""
       ? b.detail
       : undefined;
@@ -161,7 +162,7 @@ async function failure(res: Response): Promise<ApiError> {
     typeof b.archiveCheck === "object" && b.archiveCheck !== null
       ? (b.archiveCheck as ArchiveCheck)
       : undefined;
-  return new ApiError(code, res.status, field, coded, check, detail);
+  return new ApiError(code, res.status, field, coded, check, detailCode);
 }
 
 const unauthenticatedListeners = new Set<() => void>();

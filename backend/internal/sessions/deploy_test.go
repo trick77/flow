@@ -12,6 +12,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/deploy"
@@ -55,10 +56,11 @@ func (f *fakeDeployer) Targets(_ context.Context, projectID string) ([]deploy.Pr
 	return f.targets, f.failed, f.targetsErr
 }
 
-func (f *fakeDeployer) Deploy(_ context.Context, projectID, server, composeProject, service, expectVersion string) (
-	deploy.ServerInfo, deploy.Run, error) {
+func (f *fakeDeployer) Deploy(_ context.Context, projectID, server, composeProject, service, expectVersion,
+	requestID string) (deploy.ServerInfo, deploy.Run, error) {
 	f.mu.Lock()
-	f.calls = append(f.calls, strings.Join([]string{"deploy", projectID, server, composeProject, service, expectVersion}, " "))
+	f.calls = append(f.calls, strings.Join([]string{"deploy", projectID, server, composeProject, service, expectVersion,
+		requestID}, " "))
 	on := f.onDeploy
 	f.mu.Unlock()
 	if on != nil {
@@ -105,8 +107,15 @@ func (f *fakeDeployer) statusCalls() int {
 	return n
 }
 
-func deploySvc(f *fakeDeployer) *Service {
-	return &Service{Deploy: f, Log: slog.New(slog.DiscardHandler)}
+// deployTool asks the deploy tool as a request flowd created just now, id q1.
+type deployTool struct{ svc *Service }
+
+func deploySvc(f *fakeDeployer) deployTool {
+	return deployTool{&Service{Deploy: f, Log: slog.New(slog.DiscardHandler)}}
+}
+
+func (d deployTool) deploy(ctx context.Context, projectID string, in flowdproto.Deploy) (string, error) {
+	return d.svc.deploy(ctx, flowdproto.ControlRequest{ID: "q1", Created: time.Now()}, projectID, in)
 }
 
 func run(id, state string) deploy.Run {
@@ -256,7 +265,7 @@ func TestDeploy_pollsToDone(t *testing.T) {
 		if err != nil || got != "deploy d1 done edge app/web 1.2.2 -> 1.2.3" {
 			t.Errorf("answer %q, %v", got, err)
 		}
-		if f.calls[0] != "deploy p1 edge app web 1.2.3" || f.statusCalls() != 3 || f.calls[1] != "status sv1 d1" {
+		if f.calls[0] != "deploy p1 edge app web 1.2.3 q1" || f.statusCalls() != 3 || f.calls[1] != "status sv1 d1" {
 			t.Errorf("calls %v", f.calls)
 		}
 		if d := time.Since(start); d != 3*deployPoll {
@@ -335,8 +344,159 @@ func askDeploy(t *testing.T, r *rig, session string, in flowdproto.Deploy) flowd
 		t.Fatal(err)
 	}
 	rep, _ := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "q-" + session, Session: session,
-		Kind: flowdproto.ControlDeploy, Data: raw})
+		Kind: flowdproto.ControlDeploy, Data: raw, Created: time.Now()})
 	return rep
+}
+
+// The control request's id goes to the agent as the start's request id: flowd sends an unanswered request again on
+// a new stream (after a Flow restart, a failed reply), and the same id attaches to the run the first one started.
+func TestControlDeploy_requestID(t *testing.T) {
+	r := newRig(t)
+	if err := r.svc.Store.Create(t.Context(), Session{ID: "lead", ProjectID: "p1", Name: "l", Provider: "claude",
+		Model: "m", Mode: "auto", Role: "orchestrator"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeDeployer{started: run("d1", deploy.StateDone)}
+	r.svc.Deploy = f
+	for range 2 {
+		rep := askDeploy(t, r, "lead", deployWeb)
+		var out flowdproto.DeployReply
+		if rep.Error != "" || json.Unmarshal(rep.Data, &out) != nil || out.Text != "deploy d1 done edge app/web" {
+			t.Errorf("reply %s %s", rep.Error, rep.Data)
+		}
+	}
+	if len(f.calls) != 2 || f.calls[0] != "deploy p1 edge app web 1.2.3 q-lead" || f.calls[1] != f.calls[0] {
+		t.Errorf("calls %v", f.calls)
+	}
+	f.deployErr = deploy.ErrRequestIDTaken
+	refused(t, askDeploy(t, r, "lead", deployWeb), apitypes.ErrorCodeConflict)
+}
+
+// The follow counts from the request's creation in flowd, not from its dispatch: flowd's 300 s hold does.
+func TestDeploy_waitCountsFromCreated(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", deploy.StatePulling)}}
+		start := time.Now()
+		q := flowdproto.ControlRequest{ID: "q1", Created: start.Add(-200 * time.Second)}
+		got, err := deploySvc(f).svc.deploy(t.Context(), q, "p1", deployWeb)
+		if err != nil || got != "deploy d1 running edge app/web\n"+deployStillRuns {
+			t.Errorf("answer %q, %v", got, err)
+		}
+		if d := time.Since(start); d != 80*time.Second {
+			t.Errorf("took %v, want 80s", d)
+		}
+	})
+	// Older than the follow already: it starts (or attaches) and answers running at once.
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", deploy.StatePulling)}}
+		start := time.Now()
+		q := flowdproto.ControlRequest{ID: "q1", Created: start.Add(-290 * time.Second)}
+		got, err := deploySvc(f).svc.deploy(t.Context(), q, "p1", deployWeb)
+		if err != nil || got != "deploy d1 running edge app/web\n"+deployStillRuns {
+			t.Errorf("answer %q, %v", got, err)
+		}
+		if d := time.Since(start); d != 0 || f.statusCalls() != 0 || f.calls[0] != "deploy p1 edge app web 1.2.3 q1" {
+			t.Errorf("took %v, calls %v", d, f.calls)
+		}
+	})
+	// A status call out at the bound ends at 295 s from the creation.
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statusBlocks: true}
+		start := time.Now()
+		q := flowdproto.ControlRequest{ID: "q1", Created: start.Add(-100 * time.Second)}
+		if _, err := deploySvc(f).svc.deploy(t.Context(), q, "p1", deployWeb); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); d != deployBound-100*time.Second {
+			t.Errorf("took %v, want %v", d, deployBound-100*time.Second)
+		}
+	})
+}
+
+// A run that ended in a state Flow does not know reads failed, with the agent's word on a line of its own; an end
+// time ends a run whatever its state.
+func TestDeploy_unknownEndedState(t *testing.T) {
+	ended := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name string
+		run  deploy.Run
+		want string
+	}{
+		{"cancelled", deploy.Run{ID: "d1", Project: "app", Service: "web", State: "cancelled", Log: "stopped\n"},
+			"deploy d1 failed edge app/web\nstate: cancelled\nstopped"},
+		{"end time", deploy.Run{ID: "d1", Project: "app", Service: "web", State: deploy.StatePulling, EndedAt: &ended},
+			"deploy d1 failed edge app/web\nstate: pulling"},
+		{"done", deploy.Run{ID: "d1", Project: "app", Service: "web", State: deploy.StateDone, EndedAt: &ended},
+			"deploy d1 done edge app/web"},
+	} {
+		if got := runText(edge, c.run, deployWeb); got != c.want {
+			t.Errorf("%s:\n%s\nwant\n%s", c.name, got, c.want)
+		}
+	}
+	// The follow stops at such a run.
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", "cancelled")}}
+		got, err := deploySvc(f).deploy(t.Context(), "p1", deployWeb)
+		if err != nil || got != "deploy d1 failed edge app/web\nstate: cancelled" || f.statusCalls() != 1 {
+			t.Errorf("answer %q, %v, %d status calls", got, err, f.statusCalls())
+		}
+	})
+}
+
+// What an agent sends is capped: each string 200 bytes, a log line 400, the log tail 4 KiB, cut at a rune, CRs as
+// line breaks; the whole answer stays under 8 KiB.
+func TestDeploy_agentTextCapped(t *testing.T) {
+	long := strings.Repeat("é", 300) // 600 bytes
+	var log strings.Builder
+	for i := range 30 {
+		log.WriteString(strconv.Itoa(i) + strings.Repeat("x", 600) + "\r")
+	}
+	r := deploy.Run{ID: "d1", Project: "app", Service: "web", State: deploy.StateFailed, Error: long + "\r\nforged line",
+		Log: log.String()}
+	got := runText(edge, r, deployWeb)
+	lines := strings.Split(got, "\n")
+	if !strings.HasPrefix(lines[1], "error: ") || len(lines[1]) > len("error: ")+200 || !utf8.ValidString(got) {
+		t.Errorf("error line %q", lines[1])
+	}
+	if strings.Contains(got, "\r") || strings.Contains(got, "\nforged line") {
+		t.Errorf("a CR or LF of the agent's split the answer: %q", got)
+	}
+	tail := lines[2:]
+	size := 0
+	for _, l := range tail {
+		if len(l) > 400 {
+			t.Errorf("log line of %d bytes", len(l))
+		}
+		size += len(l) + 1
+	}
+	if size > 4<<10 || len(tail) == 0 || !strings.HasPrefix(tail[len(tail)-1], "29x") {
+		t.Errorf("log tail: %d lines, %d bytes, last %.10q", len(tail), size, tail[len(tail)-1])
+	}
+	if len(got) >= 8<<10 {
+		t.Errorf("answer of %d bytes", len(got))
+	}
+	// A not-deployable reason, a target's fields.
+	_, err := deploySvc(&fakeDeployer{deployErr: &deploy.NotDeployableError{Reason: long}}).deploy(t.Context(), "p1",
+		deployWeb)
+	var ae *apitypes.Error
+	if !errors.As(err, &ae) || len(ae.Detail) > len("not deployable: ")+200 || !utf8.ValidString(ae.Detail) {
+		t.Errorf("reason: %v", err)
+	}
+	var targets []deploy.ProjectTarget
+	for range 100 {
+		targets = append(targets, deploy.ProjectTarget{Server: edge, Target: deploy.Target{Project: "app",
+			Service: "web", Image: long, Reason: long + "\nforged", State: "running"}})
+	}
+	list, err := deploySvc(&fakeDeployer{targets: targets}).deploy(t.Context(), "p1", flowdproto.Deploy{})
+	if err != nil || len(list) >= 8<<10 || !strings.HasSuffix(list, "more lines cut") || strings.Contains(list,
+		"\nforged") {
+		t.Errorf("list of %d bytes: %v, ends %q", len(list), err, list[max(0, len(list)-40):])
+	}
+	for l := range strings.SplitSeq(list, "\n") {
+		if len(l) > 2+3*200+40 {
+			t.Errorf("target line of %d bytes", len(l))
+		}
+	}
 }
 
 // Only an orchestrator no session started deploys, for its own project; without a Deployer nothing is decided.

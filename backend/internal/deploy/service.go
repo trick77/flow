@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/url"
 	"regexp"
@@ -35,32 +34,65 @@ var (
 	ErrTokenUnreadable = errors.New("deploy: token unreadable")
 )
 
-// InvalidError is a field Add refuses.
+// InvalidError is a field Add refuses. Reason is a code per rule (the Reason* constants), which the API answers as
+// the error's detail and the UI words.
 type InvalidError struct{ Field, Reason string }
 
 func (e *InvalidError) Error() string { return "deploy: invalid " + e.Field + ": " + e.Reason }
 
-// Repos lists a project's GitHub repos as "owner/name".
+// Reasons Add refuses a field for.
+const (
+	ReasonNameFormat = "name_format" // name: not 1-64 of a-z, 0-9 and -, starting with no -
+	ReasonURLFormat  = "url_format"  // url: not a URL
+	ReasonURLHTTPS   = "url_https"   // url: not https
+	ReasonURLHost    = "url_host"    // url: not absolute with a host
+	ReasonURLPlain   = "url_plain"   // url: carries user info, a query or a fragment
+	ReasonTokenLen   = "token_length"
+	ReasonTokenChars = "token_chars" // token: whitespace, control or non-ASCII characters
+)
+
+// Codes a server's ServerView.Error is: why it could not be asked.
+const (
+	ErrorTokenUnreadable = "token_unreadable"
+	ErrorTokenRefused    = "token_refused"
+	ErrorUnreachable     = "unreachable"
+	ErrorTimeout         = "timeout"
+	ErrorBadStatus       = "bad_status"
+	ErrorNotAgent        = "not_agent"
+	ErrorBadAnswer       = "bad_answer"
+)
+
+// Repos lists every project's GitHub repos: project id → "owner/name". Which project an image belongs to is
+// decided across all of them (Owners).
 type Repos interface {
-	ProjectRepos(ctx context.Context, projectID string) ([]string, error)
+	AllRepos(ctx context.Context) (map[string][]string, error)
 }
 
 // ProjectRepos is Repos on the projects area's Store.
 type ProjectRepos struct {
 	Store interface {
+		List(ctx context.Context) ([]projects.Project, error)
 		Repos(ctx context.Context, projectID string) ([]projects.Repo, error)
 	}
 }
 
-// ProjectRepos implements Repos.
-func (p ProjectRepos) ProjectRepos(ctx context.Context, projectID string) ([]string, error) {
-	rs, err := p.Store.Repos(ctx, projectID)
+// AllRepos implements Repos.
+func (p ProjectRepos) AllRepos(ctx context.Context) (map[string][]string, error) {
+	list, err := p.Store.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(rs))
-	for _, r := range rs {
-		out = append(out, r.FullName)
+	out := make(map[string][]string, len(list))
+	for _, pr := range list {
+		rs, err := p.Store.Repos(ctx, pr.ID)
+		if err != nil {
+			return nil, err
+		}
+		names := make([]string, 0, len(rs))
+		for _, r := range rs {
+			names = append(names, r.FullName)
+		}
+		out[pr.ID] = names
 	}
 	return out, nil
 }
@@ -80,7 +112,7 @@ type ServerInfo struct {
 	CreatedAt     time.Time
 }
 
-// ServerView is a server with what runs there; Error is a short text when it could not be asked.
+// ServerView is a server with what runs there; Error is a code (Error*) when it could not be asked.
 type ServerView struct {
 	Server    ServerInfo
 	Inventory *Inventory
@@ -110,7 +142,7 @@ var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 func (s *Service) Add(ctx context.Context, name, rawURL, token string) (ServerInfo, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if !nameRE.MatchString(name) {
-		return ServerInfo{}, &InvalidError{Field: "name", Reason: "1-64 characters of a-z, 0-9 and -, not starting with -"}
+		return ServerInfo{}, &InvalidError{Field: "name", Reason: ReasonNameFormat}
 	}
 	u, err := cleanURL(rawURL)
 	if err != nil {
@@ -136,17 +168,15 @@ func cleanURL(raw string) (string, error) {
 	bad := func(reason string) error { return &InvalidError{Field: "url", Reason: reason} }
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		return "", bad("not a URL")
+		return "", bad(ReasonURLFormat)
 	}
 	switch {
 	case u.Scheme != "https":
-		return "", bad("must be https")
+		return "", bad(ReasonURLHTTPS)
 	case u.Opaque != "" || u.Host == "" || u.Hostname() == "":
-		return "", bad("must be absolute with a host")
-	case u.User != nil:
-		return "", bad("must not carry user info")
-	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "":
-		return "", bad("must not carry a query or fragment")
+		return "", bad(ReasonURLHost)
+	case u.User != nil, u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "":
+		return "", bad(ReasonURLPlain)
 	}
 	return strings.TrimRight(u.String(), "/"), nil
 }
@@ -154,11 +184,11 @@ func cleanURL(raw string) (string, error) {
 // checkToken keeps the token to printable ASCII: it goes into a header as is. Its text never reaches the error.
 func checkToken(token string) error {
 	if n := len(token); n < 32 || n > 4096 {
-		return &InvalidError{Field: "token", Reason: "must be 32-4096 bytes"}
+		return &InvalidError{Field: "token", Reason: ReasonTokenLen}
 	}
 	for i := 0; i < len(token); i++ {
 		if c := token[i]; c <= ' ' || c >= 0x7f {
-			return &InvalidError{Field: "token", Reason: "must not contain whitespace, control or non-ASCII characters"}
+			return &InvalidError{Field: "token", Reason: ReasonTokenChars}
 		}
 	}
 	return nil
@@ -209,26 +239,25 @@ func (s *Service) ask(ctx context.Context, list []Server) []ServerView {
 	return out
 }
 
-// short is an error as a server's Error text.
+// short is an error as a server's Error code (the Error* constants); the UI words it.
 func short(err error) string {
 	var se *StatusError
+	var ue *url.Error
 	switch {
 	case errors.Is(err, ErrTokenUnreadable):
-		return "token unreadable"
+		return ErrorTokenUnreadable
 	case errors.Is(err, ErrUnauthorized):
-		return "token refused"
+		return ErrorTokenRefused
 	case errors.Is(err, ErrNotFound):
-		return "no deploy agent API at this URL"
+		return ErrorNotAgent
 	case errors.Is(err, context.DeadlineExceeded):
-		return "timed out"
-	case errors.As(err, &se):
-		return fmt.Sprintf("answered %d", se.Code)
+		return ErrorTimeout
+	case errors.As(err, &se), errors.Is(err, ErrBusy), errors.Is(err, ErrRequestIDTaken):
+		return ErrorBadStatus
+	case errors.As(err, &ue):
+		return ErrorUnreachable
 	}
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return "unreachable"
-	}
-	return "unreadable answer"
+	return ErrorBadAnswer
 }
 
 func (s *Service) token(sv Server) (string, error) {
@@ -239,10 +268,10 @@ func (s *Service) token(sv Server) (string, error) {
 	return string(plain), nil
 }
 
-// Targets is what runs for a project: targets whose image Matches its repos, by server name, compose project and
-// service. The second value lists the servers that could not be asked.
+// Targets is what runs for a project: targets whose image it Owns, by server name, compose project and service. The
+// second value lists the servers that could not be asked.
 func (s *Service) Targets(ctx context.Context, projectID string) ([]ProjectTarget, []ServerView, error) {
-	repos, err := s.Repos.ProjectRepos(ctx, projectID)
+	repos, err := s.Repos.AllRepos(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -258,7 +287,7 @@ func (s *Service) Targets(ctx context.Context, projectID string) ([]ProjectTarge
 			continue
 		}
 		for _, t := range v.Inventory.Targets {
-			if Matches(t.Image, repos) {
+			if Owns(t.Image, projectID, repos) {
 				out = append(out, ProjectTarget{Server: v.Server, Target: t})
 			}
 		}
@@ -288,9 +317,11 @@ func (s *Service) find(ctx context.Context, server string) (Server, error) {
 	return Server{}, ErrNoServer
 }
 
-// Deploy starts a deploy of a compose service on a server, by its name or id. Only a target whose image is
-// published from the project's repos: a session of one project must not deploy another's containers.
-func (s *Service) Deploy(ctx context.Context, projectID, server, composeProject, service, expectVersion string) (ServerInfo, Run, error) {
+// Deploy starts a deploy of a compose service on a server, by its name or id. Only a target whose image the project
+// Owns: a session of one project must not deploy another's containers. requestID makes the start idempotent: the
+// agent answers a repeat with the same id (the control request sent again) with the run it started for it.
+func (s *Service) Deploy(ctx context.Context, projectID, server, composeProject, service, expectVersion,
+	requestID string) (ServerInfo, Run, error) {
 	sv, err := s.find(ctx, server)
 	if err != nil {
 		return ServerInfo{}, Run{}, err
@@ -307,14 +338,14 @@ func (s *Service) Deploy(ctx context.Context, projectID, server, composeProject,
 	if i < 0 {
 		return info(sv), Run{}, ErrNotFound
 	}
-	repos, err := s.Repos.ProjectRepos(ctx, projectID)
+	repos, err := s.Repos.AllRepos(ctx)
 	if err != nil {
 		return info(sv), Run{}, err
 	}
-	if !Matches(inv.Targets[i].Image, repos) {
+	if !Owns(inv.Targets[i].Image, projectID, repos) {
 		return info(sv), Run{}, ErrNotYours
 	}
-	r, err := s.Client.Start(ctx, sv.URL, token, composeProject, service, expectVersion)
+	r, err := s.Client.Start(ctx, sv.URL, token, composeProject, service, expectVersion, requestID)
 	return info(sv), r, err
 }
 

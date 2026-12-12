@@ -159,18 +159,20 @@ type Fold struct {
 	mockSeq    int             // mock rounds that changed the course (mockWas.seq)
 	committed  bool            // the session added commits (commits.added), in any cycle
 	bash       map[string]string
-	sends      map[string]send      // send_message calls that started a unit, by tool id
-	waits      map[string]bool      // wait_for_sessions calls running, by tool id
-	deploys    map[string]bool      // deploy calls running, by tool id
-	heads      map[string]string    // HEAD by repo from commits.added
-	repos      []string             // repos in the order their worktrees were added (head)
-	overrides  map[string]bool      // heads the owner let through
-	refusedFor []event.CourseStepId // what the last refusal found missing
-	gitMoved   bool                 // git may have moved, or a stamp waits for its commit (GitMoved)
-	approvedAt time.Time            // the latest plan approval
-	pushing    map[string]time.Time // git push calls running (the pre-push gate runs inside), by tool id: start
-	bgPushes   map[string]bool      // git push calls in the background whose end is not logged yet, by tool id
-	pushStart  time.Time            // the last push call that ended ok: its start and end
+	sends      map[string]send       // send_message calls that started a unit, by tool id
+	waits      map[string]bool       // wait_for_sessions calls running, by tool id
+	deploys    map[string]deployCall // deploy calls running, by tool id
+	deployRuns map[string]time.Time  // runs a start call of this session answered first, by run id: the call's begin
+	deploySeen bool                  // the session called deploy: the step is shown from then on
+	heads      map[string]string     // HEAD by repo from commits.added
+	repos      []string              // repos in the order their worktrees were added (head)
+	overrides  map[string]bool       // heads the owner let through
+	refusedFor []event.CourseStepId  // what the last refusal found missing
+	gitMoved   bool                  // git may have moved, or a stamp waits for its commit (GitMoved)
+	approvedAt time.Time             // the latest plan approval
+	pushing    map[string]time.Time  // git push calls running (the pre-push gate runs inside), by tool id: start
+	bgPushes   map[string]bool       // git push calls in the background whose end is not logged yet, by tool id
+	pushStart  time.Time             // the last push call that ended ok: its start and end
 	pushEnd    time.Time
 	pushRead   bool   // git not read since that push ended (SawGit): the gate shows running meanwhile
 	gateHead   string // the HEAD the gate was last seen passed on (SawGit), and when (zero: unknown)
@@ -362,8 +364,9 @@ func (f *Fold) work(git []Git) bool {
 // New is an empty course.
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
-		implement: map[string]bool{}, sends: map[string]send{}, waits: map[string]bool{}, deploys: map[string]bool{},
-		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
+		implement: map[string]bool{}, sends: map[string]send{}, waits: map[string]bool{}, deploys: map[string]deployCall{},
+		deployRuns: map[string]time.Time{},
+		bash:       map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
@@ -564,7 +567,8 @@ func (f *Fold) Apply(e event.Event) {
 			// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its
 			// call or session: its end still counts. An implementer stays one: a message hands it the new plan's units.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
-			f.sends, f.deploys = map[string]send{}, map[string]bool{}
+			f.sends = map[string]send{}
+			f.forgetDeploys()
 			f.runs, f.unitSeen = nil, false
 			f.refusedFor = nil
 			// The spans are the cycle's: those of a step kept above, begun since the approval, are the new plan's
@@ -729,7 +733,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 	case toolWait:
 		f.waits[p.ToolID] = true
 	case toolDeploy:
-		f.deploys[p.ToolID] = true
+		f.deploys[p.ToolID] = deployStarted(p.Input, at)
+		f.deploySeen = true
 	case toolSkill:
 		var in struct {
 			Skill string `json:"skill"`
@@ -1171,13 +1176,13 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if ended {
 			f.unitEnded(at)
 		}
-	case f.deploys[p.ToolID]:
+	case f.deploying(p.ToolID):
+		c := f.deploys[p.ToolID]
 		delete(f.deploys, p.ToolID)
-		// Only a run the server's agent reported done stamps: a failed one leaves the step as it was (pending, or done
-		// from an earlier run of this release), a running one has not ended yet.
-		if state, ok := DeployEnded(p.Output); ok && p.Status == event.ToolStatusOk && state == deployDone {
-			f.finishFrom(event.CourseStepIdDeploy, f.startOf(p.ToolID, at), at)
-		}
+		// Only a run of this session the server's agent reported done stamps: a failed one leaves the step as it was
+		// (pending, or done from an earlier run of this release), a running one has not ended yet. Its pass begins
+		// with the call.
+		f.deployFinished(c, p.Status == event.ToolStatusOk, p.Output, f.startOf(p.ToolID, at), at)
 	case p.Status != event.ToolStatusOk && f.createWaiting(p.ToolID):
 		// A create_session call that failed before its child.started: no session ran. One that ended ok waits on: its
 		// child.started may come after the call's end.
@@ -1237,10 +1242,12 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		// A new merge, now or by auto-merge later, is not in the release made before it, nor in its deploy.
 		if found && (m.PRMerge || m.DefaultPush) {
 			f.resetBefore(at, event.CourseStepIdRelease, event.CourseStepIdDeploy)
+			f.forgetDeploys()
 		}
 		if Releasing(cmd) {
 			// A new release is not deployed yet.
 			f.resetBefore(at, event.CourseStepIdDeploy)
+			f.forgetDeploys()
 			f.finishFrom(event.CourseStepIdRelease, f.startOf(p.ToolID, at), at)
 		}
 	}
@@ -1282,7 +1289,8 @@ func findings(out string) int {
 
 // Steps is the course to show, given what git says now (nil: not read, the gate stays as the log left it) and
 // whether the guard is on. A step the course never reached in a way the owner would look for stays out: the mock
-// and its review unless a mock round ran, the fixes unless any ran.
+// and its review unless a mock round ran, the fixes unless any ran, the deploy until the session called deploy (in any
+// form; shown from then on, pending again after a reset).
 func (f *Fold) Steps(git []Git) []event.CourseStep {
 	head := headOf(git, f.head())
 	out := make([]event.CourseStep, 0, len(event.CourseStepIdValues))
@@ -1290,6 +1298,9 @@ func (f *Fold) Steps(git []Git) []event.CourseStep {
 		s := *f.steps[id]
 		if (id == event.CourseStepIdMock || id == event.CourseStepIdMockReview || id == event.CourseStepIdFixes) &&
 			s.rounds == 0 {
+			continue
+		}
+		if id == event.CourseStepIdDeploy && !f.deploySeen {
 			continue
 		}
 		cs := event.CourseStep{ID: id, State: s.state, Round: max(s.rounds, 1), Commit: s.commit, Count: s.count,

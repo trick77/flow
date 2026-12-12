@@ -232,6 +232,25 @@ export const settings = {
   deployAdd: "Add",
   deployAdding: "Adding…",
   deployNameTaken: "That name is taken.",
+  // Why a server could not be asked, by the server's code.
+  deployErrorTokenUnreadable:
+    "Its token can no longer be read: remove the server and add it again.",
+  deployErrorTokenRefused: "The agent refused the token.",
+  deployErrorUnreachable: "The server could not be reached.",
+  deployErrorTimeout: "The agent did not answer in time.",
+  deployErrorBadStatus: "The agent answered with an error.",
+  deployErrorNotAgent: "No deploy agent answers at this URL.",
+  deployErrorBadAnswer: "The agent's answer could not be read.",
+  deployErrorOther: "The server could not be asked ({{code}}).",
+  // Why the add form refuses a field, by the server's code.
+  deployInvalidName: "1–64 characters of a–z, 0–9 and -, not starting with -.",
+  deployInvalidUrlFormat: "Not a URL.",
+  deployInvalidUrlHttps: "Must start with https://.",
+  deployInvalidUrlHost: "Must be a full URL with a host name.",
+  deployInvalidUrlPlain: "Must not carry a user, a query or a fragment.",
+  deployInvalidTokenLength: "Must be 32 to 4096 characters long.",
+  deployInvalidTokenChars:
+    "Must not contain spaces, control or non-ASCII characters.",
   deployRemove: "Remove",
   deployRemoving: "Removing…",
   confirmRemoveServer:

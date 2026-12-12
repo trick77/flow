@@ -65,7 +65,7 @@ const broken: DeployServerView = {
     createdAt: "2026-12-02T09:00:00Z",
   },
   targets: [],
-  error: "connection refused",
+  error: "unreachable",
 };
 
 interface Call {
@@ -158,9 +158,40 @@ describe("DeployServers", () => {
 
     const lab = screen.getByRole("group", { name: "lab" });
     expect(within(lab).getByRole("alert")).toHaveTextContent(
-      "connection refused",
+      en.deployErrorUnreachable,
     );
     expect(within(lab).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("words each error code, and an unknown one as could not be asked", async () => {
+    const as = (id: string, error: string): DeployServerView => ({
+      ...broken,
+      server: { ...broken.server, id, name: id },
+      error,
+    });
+    serve([
+      [
+        as("a", "token_unreadable"),
+        as("b", "token_refused"),
+        as("c", "timeout"),
+        as("d", "bad_status"),
+        as("e", "not_agent"),
+        as("f", "bad_answer"),
+        as("g", "tls_mismatch"),
+      ],
+    ]);
+    renderServers();
+    const alert = async (name: string) =>
+      within(await screen.findByRole("group", { name })).getByRole("alert");
+    expect(await alert("a")).toHaveTextContent(en.deployErrorTokenUnreadable);
+    expect(await alert("b")).toHaveTextContent(en.deployErrorTokenRefused);
+    expect(await alert("c")).toHaveTextContent(en.deployErrorTimeout);
+    expect(await alert("d")).toHaveTextContent(en.deployErrorBadStatus);
+    expect(await alert("e")).toHaveTextContent(en.deployErrorNotAgent);
+    expect(await alert("f")).toHaveTextContent(en.deployErrorBadAnswer);
+    expect(await alert("g")).toHaveTextContent(
+      "The server could not be asked (tls_mismatch).",
+    );
   });
 
   it("says when no server is registered", async () => {
@@ -206,14 +237,14 @@ describe("DeployServers", () => {
     expect(screen.getByLabelText(en.deployToken)).toHaveValue("");
   });
 
-  it("shows a refused field's reason at that field", async () => {
+  it("words a refused field's rule at that field, from its code", async () => {
     serve(
       [[]],
       [
         json(400, {
           code: "invalid_request",
           field: "url",
-          detail: "must be https",
+          detail: "url_https",
         }),
       ],
     );
@@ -222,13 +253,37 @@ describe("DeployServers", () => {
     fill("prod", "http://deploy.example.org", token);
     fireEvent.click(addButton());
     const url = screen.getByLabelText(en.deployUrl);
-    await screen.findByText("must be https");
+    await screen.findByText(en.deployInvalidUrlHttps);
     expect(url).toHaveAttribute("aria-invalid", "true");
-    expect(url).toHaveAccessibleDescription("must be https");
+    expect(url).toHaveAccessibleDescription(en.deployInvalidUrlHttps);
     expect(url).toHaveValue("http://deploy.example.org");
     expect(screen.getByLabelText(en.deployName)).not.toHaveAttribute(
       "aria-invalid",
     );
+  });
+
+  it("never shows the server's detail: an unknown code is the generic text", async () => {
+    serve(
+      [[]],
+      [
+        json(400, {
+          code: "invalid_request",
+          field: "token",
+          detail: "the server's own English",
+        }),
+      ],
+    );
+    renderServers();
+    await screen.findByText(en.deployEmpty);
+    fill("prod", "https://deploy.example.org", token);
+    fireEvent.click(addButton());
+    expect(await screen.findByText(errors.invalid_request)).toBeInTheDocument();
+    expect(screen.getByLabelText(en.deployToken)).toHaveAccessibleDescription(
+      errors.invalid_request,
+    );
+    expect(
+      screen.queryByText("the server's own English"),
+    ).not.toBeInTheDocument();
   });
 
   it("says a taken name at the name", async () => {
@@ -271,11 +326,72 @@ describe("DeployServers", () => {
         screen.queryByRole("group", { name: "prod" }),
       ).not.toBeInTheDocument(),
     );
-    expect(calls[calls.length - 1]).toEqual({
-      method: "DELETE",
-      url: "/api/deploy/servers/d1",
-      body: undefined,
-    });
+    expect(calls.filter((c) => c.method === "DELETE")).toEqual([
+      { method: "DELETE", url: "/api/deploy/servers/d1", body: undefined },
+    ]);
+    // The list is read again after the removal.
+    await waitFor(() =>
+      expect(calls[calls.length - 1]).toMatchObject({
+        method: "GET",
+        url: "/api/deploy/servers",
+      }),
+    );
     expect(screen.getByRole("group", { name: "lab" })).toBeInTheDocument();
+  });
+
+  it("keeps a removed server gone when a read from before answers late", async () => {
+    const added: DeployServerView = {
+      ...broken,
+      server: { ...broken.server, id: "d3", name: "edge" },
+      error: undefined,
+    };
+    // Each list read waits for the test to answer it.
+    const reads: ((servers: DeployServerView[]) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (method === "GET")
+          return new Promise<Response>((resolve) =>
+            reads.push((servers) => resolve(json(200, { servers }))),
+          );
+        if (method === "POST") return json(201, added.server);
+        return json(204);
+      }),
+    );
+    renderServers();
+    await waitFor(() => expect(reads).toHaveLength(1));
+    act(() => reads[0]([prod, broken]));
+    const row = await screen.findByRole("group", { name: "prod" });
+
+    // An add reads the list again; that read is still out when prod goes.
+    fill("edge", "https://edge.example.org", token);
+    fireEvent.click(addButton());
+    await waitFor(() => expect(reads).toHaveLength(2));
+    fireEvent.click(within(row).getByRole("button", { name: en.deployRemove }));
+    fireEvent.click(
+      within(within(row).getByRole("alertdialog")).getByRole("button", {
+        name: en.deployRemove,
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("group", { name: "prod" }),
+      ).not.toBeInTheDocument(),
+    );
+    // The removal reads the list again too.
+    await waitFor(() => expect(reads).toHaveLength(3));
+
+    // The read from before the removal answers late, with prod in it: dropped.
+    await act(async () => reads[1]([prod, broken, added]));
+    expect(
+      screen.queryByRole("group", { name: "prod" }),
+    ).not.toBeInTheDocument();
+    // The read after it, from an agent list still holding prod, leaves it out.
+    await act(async () => reads[2]([prod, broken, added]));
+    expect(await screen.findByRole("group", { name: "edge" })).toBeVisible();
+    expect(
+      screen.queryByRole("group", { name: "prod" }),
+    ).not.toBeInTheDocument();
   });
 });
