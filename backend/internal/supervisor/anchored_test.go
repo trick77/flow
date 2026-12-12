@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -391,4 +392,66 @@ func TestCheckEventLog_links(t *testing.T) {
 	if err := checkEventLog("s1", lfi, fi); !errors.Is(err, os.ErrNotExist) || errors.Is(err, errEventLog) {
 		t.Errorf("no name left = %v, want os.ErrNotExist", err)
 	}
+}
+
+// listFirst lists unit before the units the wrapped ones run, whatever order they come in.
+type listFirst struct {
+	Units
+	unit string
+}
+
+func (u listFirst) List(ctx context.Context, glob string) ([]string, error) {
+	units, err := u.Units.List(ctx, glob)
+	return append([]string{u.unit}, slices.DeleteFunc(units, func(x string) bool { return x == u.unit })...), err
+}
+
+// A regular file in place of the session's log directory does not wedge the archive: the session archives as one
+// without a spec, and the drop removes the file.
+func TestPlantedLogFile_doesNotWedgeTheArchive(t *testing.T) {
+	t.Parallel()
+	r := newAnchorRig(t, nil, false)
+	if err := os.WriteFile(r.s.p(layout.SessionLogDir("s1")), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.seal(t)
+	if _, err := r.s.readSpec("s1"); !errors.Is(err, errPlantedPath) {
+		t.Errorf("readSpec below a file = %v, want errPlantedPath", err)
+	}
+	s := New(Options{Root: r.root, Units: listFirst{newUnits(), layout.HostUnit("s1")}, Run: &fakeRun{},
+		Log: slog.New(slog.DiscardHandler)})
+	ctx := context.Background()
+	claude := filepath.Join(r.root, layout.ClaudeConfig)
+	transcript := filepath.Join(claude, "projects", "-cwd", "s1.jsonl")
+	sessionEnv := filepath.Join(claude, "session-env", "s1")
+	for _, p := range []string{transcript, sessionEnv} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if loss, err := s.ArchiveCheck(ctx, "s1"); err != nil || !loss.Empty() {
+		t.Errorf("archive check = %+v, %v; want nothing lost", loss, err)
+	}
+	if s.openCodeBusy(ctx) {
+		t.Error("a session without a readable spec counted as busy")
+	}
+	s.log("s1")
+	s.warnRefusedLog("s1", errEventLog)
+	if err := s.StopSession(ctx, "s1", true); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("archive = %v, want ErrNotFound", err)
+	}
+	for _, p := range []string{transcript, sessionEnv} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s kept: %v", p, err)
+		}
+	}
+	if err := s.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); err != nil {
+		t.Errorf("log drop = %v", err)
+	}
+	if _, err := os.Lstat(r.s.p(layout.SessionLogDir("s1"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("planted log file kept: %v", err)
+	}
+	r.unchanged(t)
 }

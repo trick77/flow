@@ -203,6 +203,23 @@ func TestSetup_failureThenStartRetry(t *testing.T) {
 	}
 }
 
+// A sandbox in setup whose flowd does not answer has no lines and no run: a reader holding lines keeps them, it is
+// no new run's empty log.
+func TestSetupLog_flowdNotAnsweringDuringSetup(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if err := r.m.Store.Put(ctx, Sandbox{ID: "s1", Instance: InstanceName, State: StateSetup}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tail := range []int{0, 1000} {
+		log, err := r.m.setupLog(ctx, 0, tail)
+		if err != nil || log.State != apitypes.SandboxStateSetup || log.Lines == nil || len(log.Lines) != 0 ||
+			log.Run != "" {
+			t.Errorf("tail %d: %+v, %v", tail, log, err)
+		}
+	}
+}
+
 // A token reader gets the setup lines redacted; the owner's cookie request gets them as printed.
 func TestGetSetupLog_redactedViaToken(t *testing.T) {
 	fastSetupPoll(t)

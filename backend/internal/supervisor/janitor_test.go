@@ -465,3 +465,24 @@ func TestJanitor_refusesATrashItDidNotMake(t *testing.T) {
 		t.Errorf("moved through the link: %v", entries)
 	}
 }
+
+// A trash entry that cannot be deleted stays, counts only what went and reports the cache it came from deferred, so
+// the server tries again.
+func TestJanitor_trashNotDeletedIsDeferred(t *testing.T) {
+	root := t.TempDir()
+	fillCache(t, root, layout.CacheTrash+"/golangci-lint-1700000000000000000", 40, "")
+	if err := os.Chmod(filepath.Join(root, layout.CacheTrash), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prev := removeTrashEntry
+	removeTrashEntry = func(*os.Root, string) error { return errors.New("device busy") }
+	t.Cleanup(func() { removeTrashEntry = prev })
+	s := New(Options{Root: root, Units: janitorUnits{byGlob: map[string][]string{}}, Log: slog.New(slog.DiscardHandler)})
+	r, err := s.Janitor(context.Background(), cachesOnly)
+	if err != nil || r.FreedBytes != 0 || !slices.Equal(r.CachesDeferred, []string{"golangci-lint"}) {
+		t.Errorf("report %+v, %v", r, err)
+	}
+	if left := cacheEntries(t, root, layout.CacheTrash); len(left) != 1 {
+		t.Errorf("trash left %v", left)
+	}
+}

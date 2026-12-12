@@ -169,6 +169,30 @@ func TestReconcile_reportsOrphansWithTheJanitorOff(t *testing.T) {
 	}
 }
 
+// With the janitor off (BACKEND_JANITOR_HOURS=0) a bring-up calls no janitor; on, it makes the releases call.
+func TestJanitorHook_offAtZero(t *testing.T) {
+	for every, want := range map[time.Duration]int{0: 0, time.Hour: 1} {
+		r := newRig(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		r.m.JanitorEvery, r.m.JanitorDelay = every, time.Hour
+		done := make(chan struct{})
+		hook := r.m.GoJanitor(ctx)
+		r.m.Warmed = func(api flowdproto.API) {
+			defer close(done)
+			hook(api)
+		}
+		if _, err := r.m.Ensure(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		waittest.Done(t, "the Warmed hook ended", done)
+		if got := r.d.fake.Janitors(); len(got) != want {
+			t.Errorf("every %s: janitor calls %+v, want %d", every, got, want)
+		}
+		cancel()
+		r.m.WaitJanitor()
+	}
+}
+
 // RunJanitor is off at 0; otherwise it passes after its delay, then on every tick until ctx ends.
 func TestRunJanitor(t *testing.T) {
 	r := newRig(t)

@@ -50,6 +50,7 @@ func (s *syncBuffer) String() string {
 }
 
 type opts struct {
+	flags   []string // fake sidecar flags, after the dump
 	auth    event.ClaudeAuth
 	logPath string
 	dump    string
@@ -94,7 +95,7 @@ func newRig(t *testing.T, o opts) *rig {
 		o.dump = filepath.Join(dir, "dump.jsonl")
 	}
 	if o.argv == nil {
-		o.argv = []string{os.Args[0], "-test.run=^TestFakeSidecar$", "--", fakeMarker, o.dump}
+		o.argv = append([]string{os.Args[0], "-test.run=^TestFakeSidecar$", "--", fakeMarker, o.dump}, o.flags...)
 	}
 	env, _ := claude.Env(baseEnviron(), o.auth)
 	journal := &syncBuffer{}
@@ -943,5 +944,83 @@ func TestCrash_backgroundTasksEnded(t *testing.T) {
 	_ = json.Unmarshal(ends[0].Data, &e)
 	if e.TaskID != "bash_1" || e.Status != event.TaskEndStatusStopped || ends[0].ParentTool != "toolu_bash_1" {
 		t.Errorf("end %+v on %q, want bash_1 stopped on toolu_bash_1", e, ends[0].ParentTool)
+	}
+}
+
+// A steered message carries the context of the bash-mode commands before it. Handed back unread, the context goes with
+// the next message instead, once.
+func TestSteer_shellContext(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{})
+	r.send("m1", "steerable")
+	r.waitCmds("message.send", 1)
+	r.shell("sh1", "echo out")
+	r.waitKind(event.KindToolFinished, 1)
+	const context = "<bash-input>echo out</bash-input>\n<bash-stdout>out\n</bash-stdout><bash-stderr></bash-stderr>\n\n"
+	sent := func(n int, want string) {
+		t.Helper()
+		var m event.MessageSend
+		if err := json.Unmarshal(r.waitCmds("message.send", n)[n-1].Data, &m); err != nil || m.Text != want {
+			t.Errorf("message %d to Claude Code %q, want %q (%v)", n, m.Text, want, err)
+		}
+	}
+	r.steer("m2", "hold")
+	sent(2, context+"hold")
+	if _, err := r.h.Command(command(t, "x1", event.CmdMessageRemove, event.MessageRemove{MessageID: "m2"})); err != nil {
+		t.Fatal(err)
+	}
+	r.waitKind(event.KindMessageDequeued, 1)
+	r.steer("m3", "hold")
+	sent(3, context+"hold")
+	r.steer("m4", "hold")
+	sent(4, "hold")
+}
+
+// The sidecar dies in a turn Claude Code began by itself: the turn fails as adapter_exited, or ends interrupted
+// after an interrupt, and no message is reported as not run: the owner sent none.
+func TestCrash_inProviderTurn(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		text    string
+		outcome event.TurnOutcome
+		code    string
+	}{
+		{"self", event.TurnOutcomeError, adapterkit.CodeExited},
+		{"self-interrupt", event.TurnOutcomeInterrupted, ""},
+	} {
+		t.Run(c.text, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, opts{})
+			r.send("m1", c.text)
+			r.waitKind(event.KindTurnStarted, 2)
+			if c.outcome == event.TurnOutcomeInterrupted {
+				if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			evs := r.waitKind(event.KindTurnEnded, 2)
+			if te, _ := lastTurnEnded(t, evs); te.Outcome != c.outcome || te.ErrorCode != c.code {
+				t.Errorf("provider turn ended %+v", te)
+			}
+			for _, n := range notices(evs) {
+				if strings.HasPrefix(n, adapterkit.NoticeNotRun) {
+					t.Errorf("notice %q for a turn the owner did not start", n)
+				}
+			}
+		})
+	}
+}
+
+// A sidecar that refuses its start line is stopped; the turn fails instead of hanging.
+func TestStart_refusedStartLine(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{flags: []string{"refuse-start"}})
+	r.send("m1", "wait")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn ended %+v", te)
+	}
+	if got := notices(evs); !slices.Contains(got, "sidecar_bad_command") {
+		t.Errorf("the sidecar's notice is missing: %v", got)
 	}
 }

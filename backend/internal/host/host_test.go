@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1204,5 +1205,116 @@ func TestReport_masked(t *testing.T) {
 	isMasked(t, last(t, evs, event.KindMessageUser), secretValue)
 	if m := nextSend(t, f); strings.Contains(m.Text, secretValue) || !strings.Contains(m.Text, "[redacted]") {
 		t.Errorf("adapter text not masked (%d bytes)", len(m.Text))
+	}
+}
+
+// A request the provider withdraws (the adapter's resolved draft with expired) frees the host's one request slot:
+// the session works again. Any other resolution from the adapter is dropped: the host alone resolves a request on
+// the owner's reply.
+func TestDraft_withdrawnRequestFreesTheSlot(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+		t.Fatal(err)
+	}
+	<-f.got
+	f.out <- draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "p1", Tool: "Bash",
+		Kind: event.PermissionKindCommand, Mode: event.PermissionModeAuto})
+	r.waitKind(event.KindPermissionRequested, 1)
+	f.out <- draft(event.KindPermissionResolved, event.PermissionResolved{RequestID: "p1",
+		Decision: event.PermissionDecisionExpired})
+	r.waitKind(event.KindPermissionResolved, 1)
+	if s := r.h.Hello(0).Status; s != event.SessionStatusWorking {
+		t.Errorf("status after the withdrawal %s, want working", s)
+	}
+	var ce *CommandError
+	_, err := r.h.Command(cmd(t, "r1", event.CmdPermissionReply, event.PermissionReply{RequestID: "p1",
+		Decision: "allow_once"}))
+	if !errors.As(err, &ce) || ce.Code != hostproto.CodeNotPending {
+		t.Errorf("reply to the withdrawn request: %v", err)
+	}
+
+	f.out <- draft(event.KindQuestionAsked, event.QuestionAsked{RequestID: "q1", Questions: []event.Question{
+		{ID: "q0", Text: "Which?", Options: []event.QuestionOption{{ID: "o0", Label: "A"}, {ID: "o1", Label: "B"}}}}})
+	r.waitKind(event.KindQuestionAsked, 1)
+	for _, d := range []event.EventDraft{
+		draft(event.KindQuestionResolved, event.QuestionResolved{RequestID: "q1", Outcome: event.QuestionOutcomeAnswered}),
+		draft(event.KindQuestionResolved, event.QuestionResolved{RequestID: "q0", Outcome: event.QuestionOutcomeExpired}),
+		draft(event.KindPlanResolved, event.PlanResolved{RequestID: "q1", Decision: event.PlanDecisionExpired}),
+		{Kind: event.KindQuestionResolved, Data: []byte(`not json`)},
+	} {
+		f.out <- d
+	}
+	f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: "b", Text: "after"})
+	evs := r.waitKind(event.KindAssistantText, 1)
+	if n := count(evs, event.KindQuestionResolved) + count(evs, event.KindPlanResolved); n != 0 {
+		t.Errorf("%d foreign resolutions logged", n)
+	}
+	// A reply naming a question or option the request does not have is refused and leaves it open.
+	for i, answers := range [][]event.Answer{
+		{{QuestionID: "q9", OptionIds: []string{"o0"}}},
+		{{QuestionID: "q0", OptionIds: []string{"o7"}}},
+	} {
+		_, err := r.h.Command(cmd(t, "bad"+strconv.Itoa(i), event.CmdQuestionReply,
+			event.QuestionReply{RequestID: "q1", Answers: answers}))
+		if !errors.As(err, &ce) || ce.Code != hostproto.CodeInvalid {
+			t.Errorf("answers %+v: %v, want invalid", answers, err)
+		}
+	}
+	if _, err := r.h.Command(cmd(t, "ok", event.CmdQuestionReply, event.QuestionReply{RequestID: "q1",
+		Answers: []event.Answer{{QuestionID: "q0", OptionIds: []string{"o1"}}}})); err != nil {
+		t.Errorf("the open question lost its slot: %v", err)
+	}
+	r.waitKind(event.KindQuestionResolved, 1)
+}
+
+// The replay answers a shell run with a canned row of the user's, so the UI can be demoed.
+func TestReplay_shellRun(t *testing.T) {
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), replay(t))
+	if _, err := r.h.Command(cmd(t, "sh1", event.CmdShellRun, event.ShellRun{RunID: "sh1", Command: "ls -la"})); err != nil {
+		t.Fatal(err)
+	}
+	evs := r.waitKind(event.KindToolFinished, 1)
+	var p event.ToolFinished
+	_ = json.Unmarshal(last(t, evs, event.KindToolFinished).Data, &p)
+	if p.ToolID != "shell-sh1" || p.Status != event.ToolStatusOk || p.Output != "replayed: ls -la\n" {
+		t.Errorf("tool.finished %+v", p)
+	}
+	if n := count(evs, event.KindTurnStarted) + count(evs, event.KindMessageUser); n != 0 {
+		t.Errorf("a shell run wrote %d turn or message events", n)
+	}
+}
+
+// Reports queued one behind the other go in one turn: each is dequeued, both cards follow the one message, the
+// logged text holds a block per report, and the adapter a header per report.
+func TestReport_consecutiveShareATurn(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	openTurn(t, r, f)
+	for _, c := range []event.Command{
+		report(t, "r1", "c1", event.ReportOutcomeDone, "one", "a"),
+		report(t, "r2", "c2", event.ReportOutcomeNeedsUser, "two", "b"),
+	} {
+		if _, err := r.h.Command(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	endTurn(f, event.TurnOutcomeCompleted)
+	r.waitKind(event.KindTurnStarted, 2)
+	r.waitKind(event.KindChildReported, 2)
+	evs := r.events()
+	ended := slices.IndexFunc(evs, func(e event.Event) bool { return e.Kind == event.KindTurnEnded })
+	want := []event.EventKind{event.KindTurnEnded, event.KindMessageDequeued, event.KindMessageDequeued,
+		event.KindMessageUser, event.KindChildReported, event.KindChildReported, event.KindTurnStarted}
+	if got := durable(evs, ended); !slices.Equal(got, want) {
+		t.Errorf("after the turn: %v", got)
+	}
+	if u := userMessage(t, last(t, evs, event.KindMessageUser)); u.Text != "\"one\" (done)\na\n\n\"two\" (needs_user)\nb" {
+		t.Errorf("message.user %+v", u)
+	}
+	m := nextSend(t, f)
+	if !strings.Contains(m.Text, reportHeader("one", "c1", event.ReportOutcomeDone)+"\na\n\n") ||
+		!strings.Contains(m.Text, reportHeader("two", "c2", event.ReportOutcomeNeedsUser)) {
+		t.Errorf("adapter text %q", m.Text)
 	}
 }
