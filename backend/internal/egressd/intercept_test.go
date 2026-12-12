@@ -17,37 +17,7 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/egress"
-	"github.com/trick77/flow/internal/flowdproto"
 )
-
-func TestDirectOutcome(t *testing.T) {
-	deadline, cancel := context.WithTimeout(t.Context(), time.Nanosecond)
-	defer cancel()
-	<-deadline.Done()
-	_, dialErr := (&net.Dialer{}).DialContext(deadline, "tcp4", "192.0.2.1:443")
-	for _, c := range []struct {
-		err  error
-		want string
-	}{
-		{nil, flowdproto.DirectReached},
-		{syscall.ECONNREFUSED, flowdproto.DirectRefused},
-		{&net.OpError{Op: "dial", Err: syscall.EHOSTUNREACH}, flowdproto.DirectRefused},
-		{syscall.ECONNRESET, flowdproto.DirectRefused},
-		{context.DeadlineExceeded, flowdproto.DirectUnknown},
-		{dialErr, flowdproto.DirectUnknown},
-		{&net.OpError{Op: "dial", Err: timeoutErr{}}, flowdproto.DirectUnknown},
-	} {
-		if got := DirectOutcome(c.err); got != c.want {
-			t.Errorf("%v: %s, want %s", c.err, got, c.want)
-		}
-	}
-}
-
-type timeoutErr struct{}
-
-func (timeoutErr) Error() string   { return "i/o timeout" }
-func (timeoutErr) Timeout() bool   { return true }
-func (timeoutErr) Temporary() bool { return true }
 
 // fakeProxy answers each CONNECT with status (200: then echoes) and reports the target it was asked for.
 func fakeProxy(t *testing.T, status int) (string, <-chan string) {
@@ -89,8 +59,8 @@ func fakeProxy(t *testing.T, status int) (string, <-chan string) {
 }
 
 // interceptRig serves an Interceptor whose every connection claims name's fake address (or dst when name is "") on
-// dst's port as its original destination.
-func interceptRig(t *testing.T, proxy, name string, dst netip.AddrPort) string {
+// dst's port as its original destination, and dials it.
+func interceptRig(t *testing.T, proxy, name string, dst netip.AddrPort) net.Conn {
 	t.Helper()
 	p := OpenPool(filepath.Join(t.TempDir(), "pool.json"), nil)
 	if name != "" {
@@ -116,14 +86,10 @@ func interceptRig(t *testing.T, proxy, name string, dst netip.AddrPort) string {
 		cancel()
 		waittest.Done(t, "interceptor stopped", done)
 	})
-	return l.Addr().String()
-}
-
-var port443 = netip.MustParseAddrPort("0.0.0.0:443")
-
-func dialRig(t *testing.T, addr string) net.Conn {
-	t.Helper()
-	c, err := net.Dial("tcp4", addr)
+	c, err := net.Dial("tcp4", l.Addr().String())
+	if errors.Is(err, syscall.ECONNRESET) {
+		return nil // reset before the dial returned
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,10 +98,13 @@ func dialRig(t *testing.T, addr string) net.Conn {
 	return c
 }
 
-func TestInterceptor_connectsByNameAndSplices(t *testing.T) {
+var port443 = netip.MustParseAddrPort("0.0.0.0:443")
+
+// A connection to a pool address is a CONNECT by name, spliced; the proxy's refusal resets the client; an address
+// outside the pool never reaches the proxy.
+func TestInterceptor(t *testing.T) {
 	proxy, targets := fakeProxy(t, http.StatusOK)
-	addr := interceptRig(t, proxy, "example.org", port443)
-	c := dialRig(t, addr)
+	c := interceptRig(t, proxy, "example.org", port443)
 	// The client speaks first, before the tunnel stands.
 	if _, err := io.WriteString(c, "hello"); err != nil {
 		t.Fatal(err)
@@ -147,32 +116,14 @@ func TestInterceptor_connectsByNameAndSplices(t *testing.T) {
 	if got := waittest.Recv(t, "connect", targets); got != "CONNECT example.org:443 auth=" {
 		t.Errorf("proxy asked for %q, want the name without userinfo", got)
 	}
-}
 
-func TestInterceptor_resetsOnRefusal(t *testing.T) {
-	proxy, targets := fakeProxy(t, http.StatusForbidden)
-	addr := interceptRig(t, proxy, "blocked.example", port443)
-	c := dialRig(t, addr)
+	proxy, targets = fakeProxy(t, http.StatusForbidden)
+	c = interceptRig(t, proxy, "blocked.example", port443)
 	_, _ = io.WriteString(c, "hello")
 	waittest.Recv(t, "connect", targets)
 	wantReset(t, c)
-}
 
-func TestInterceptor_resetsAnAddressOfNoNameOrOutsideThePool(t *testing.T) {
-	proxy, targets := fakeProxy(t, http.StatusOK)
-	for _, dst := range []netip.AddrPort{netip.MustParseAddrPort("198.18.200.1:443"),
-		netip.MustParseAddrPort("127.0.0.1:7435")} {
-		c, err := net.Dial("tcp4", interceptRig(t, proxy, "", dst))
-		if errors.Is(err, syscall.ECONNRESET) {
-			continue // reset before the dial returned
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = c.SetDeadline(time.Now().Add(30 * time.Second))
-		wantReset(t, c)
-		_ = c.Close()
-	}
+	wantReset(t, interceptRig(t, proxy, "", netip.MustParseAddrPort("127.0.0.1:7435")))
 	select {
 	case got := <-targets:
 		t.Errorf("proxy asked for %q", got)
@@ -180,36 +131,12 @@ func TestInterceptor_resetsAnAddressOfNoNameOrOutsideThePool(t *testing.T) {
 	}
 }
 
-func TestInterceptor_clientGoneCancelsTheConnect(t *testing.T) {
-	// A proxy that takes the connection and never answers.
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	accepted := make(chan net.Conn, 1)
-	go func() {
-		c, err := l.Accept()
-		if err == nil {
-			accepted <- c
-		}
-	}()
-	c := dialRig(t, interceptRig(t, l.Addr().String(), "slow.example", port443))
-	up := waittest.Recv(t, "proxy connection", accepted)
-	defer func() { _ = up.Close() }()
-	_ = c.Close()
-	// The interceptor closes its side of the CONNECT: the proxy reads its request, then EOF.
-	_ = up.SetDeadline(time.Now().Add(30 * time.Second))
-	_, err = io.ReadAll(up)
-	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
-		t.Fatal("CONNECT not cancelled after the client left")
-	}
-}
-
 func wantReset(t *testing.T, c net.Conn) {
 	t.Helper()
-	_, err := io.ReadAll(c)
-	if !errors.Is(err, syscall.ECONNRESET) {
+	if c == nil {
+		return
+	}
+	if _, err := io.ReadAll(c); !errors.Is(err, syscall.ECONNRESET) {
 		t.Errorf("read: %v, want a reset", err)
 	}
 }

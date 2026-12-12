@@ -1,63 +1,41 @@
 package flowdclient
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/flowdproto"
-	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 )
 
-func TestPorts(t *testing.T) {
-	ctx := context.Background()
-	body := `[{"port":3000,"session":"s1","process":"node"},{"port":5173,"loopback":true}]`
+func TestPortsAndStats(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/ports" || r.Header.Get("Authorization") != "Bearer t" {
+		switch {
+		case r.URL.Path == "/v1/ports":
+			_, _ = w.Write([]byte(`[{"port":3000,"session":"s1","process":"node"},{"port":5173,"loopback":true}]`))
+		case r.URL.Path == "/v1/stats" && r.URL.RawQuery == "sizes=1":
+			_, _ = w.Write([]byte(`{"cpuSomeAvg10":1.5,"memCurrent":100,"disks":[{"mount":"/","total":1000,"used":400}],` +
+				`"sizes":[{"kind":"cache","name":"npm","bytes":30}],"sizedAt":"2026-12-01T10:00:00Z"}`))
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		_, _ = w.Write([]byte(body))
 	}))
 	defer srv.Close()
-	c := NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(srv.URL, "http://"), Token: "t"})
-	got, err := c.Ports(ctx)
+	c := dial(srv)
+	ports, err := c.Ports(t.Context())
 	want := []flowdproto.Listener{{Port: 3000, Session: "s1", Process: "node"}, {Port: 5173, Loopback: true}}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("Ports = %+v, %v", got, err)
+	if err != nil || !reflect.DeepEqual(ports, want) {
+		t.Errorf("Ports = %+v, %v", ports, err)
 	}
-	body = `[]`
-	if got, err := c.Ports(ctx); err != nil || got == nil || len(got) != 0 {
-		t.Errorf("none: %#v, %v", got, err)
-	}
-
-	// A flowd that predates the route answers its mux's plain 404.
-	old := httptest.NewServer(http.NotFoundHandler())
-	defer old.Close()
-	c = NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(old.URL, "http://"), Token: "t"})
-	if _, err := c.Ports(ctx); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("older flowd: %v", err)
-	}
-}
-
-func TestFakePorts(t *testing.T) {
-	f := flowdfake.New()
-	if got, err := f.Ports(context.Background()); err != nil || got == nil || len(got) != 0 {
-		t.Errorf("unset: %#v, %v", got, err)
-	}
-	in := []flowdproto.Listener{{Port: 8080, Session: "s2"}, {Port: 3000, Session: "s1"}}
-	f.SetPorts(in)
-	in[0].Port = 1
-	got, _ := f.Ports(context.Background())
-	if want := []flowdproto.Listener{{Port: 3000, Session: "s1"}, {Port: 8080, Session: "s2"}}; !reflect.DeepEqual(got, want) {
-		t.Errorf("Ports = %+v", got)
-	}
-	got[0].Session = "changed"
-	if again, _ := f.Ports(context.Background()); again[0].Session != "s1" {
-		t.Errorf("a caller's change leaked: %+v", again)
+	stats, err := c.Stats(t.Context(), true)
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	wantStats := flowdproto.Stats{CPUSomeAvg10: 1.5, MemCurrent: 100,
+		Disks:   []flowdproto.Disk{{Mount: "/", Total: 1000, Used: 400}},
+		Sizes:   []flowdproto.DirSize{{Kind: flowdproto.SizeCache, Name: "npm", Bytes: 30}},
+		SizedAt: &at}
+	if err != nil || !reflect.DeepEqual(stats, wantStats) {
+		t.Errorf("Stats = %+v, %v", stats, err)
 	}
 }

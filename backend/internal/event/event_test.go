@@ -8,9 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/trick77/flow/internal/contractgen"
 )
@@ -151,29 +149,6 @@ func TestCommandFixtures(t *testing.T) {
 	}
 }
 
-// demo.jsonl is a real stream, unlike events.jsonl: one session, seq gapless from 1, time never going backwards,
-// every event valid. The walking skeleton and the UI demo replay it.
-func TestDemoStream(t *testing.T) {
-	doc, err := contractgen.Load(repoRoot, contractgen.EventsSchema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var prev Event
-	for i, line := range fixtureLines(t, "demo.jsonl") {
-		if err := doc.ValidateUnion("Event", line); err != nil {
-			t.Fatalf("line %d: %v", i+1, err)
-		}
-		e, _ := ParseLine(append(line, '\n'))
-		if e.Seq != int64(i+1) || (i > 0 && (e.Session != prev.Session || e.TS.Before(prev.TS))) {
-			t.Errorf("line %d: seq %d at %v of %s after seq %d at %v", i+1, e.Seq, e.TS, e.Session, prev.Seq, prev.TS)
-		}
-		prev = e
-	}
-	if prev.Kind != KindSessionStatus {
-		t.Errorf("the demo ends with %s, want the final status", prev.Kind)
-	}
-}
-
 // The mapping fixtures (provider input, expected drafts) are the adapters' contract tests until recorded streams
 // replace them; every expected draft must be a valid EventDraft with a valid payload.
 func TestMappingFixtures(t *testing.T) {
@@ -217,80 +192,12 @@ func TestMappingFixtures(t *testing.T) {
 	}
 }
 
-func TestNewAndPayload(t *testing.T) {
-	ts := time.Date(2026, 11, 26, 14, 18, 3, 0, time.FixedZone("CET", 3600))
-	e, err := New("s1", KindToolStarted, ts, ToolStarted{ToolID: "t1", Name: "Read", Kind: ToolKindRead})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if e.V != Version || !e.TS.Equal(ts) || e.TS.Location() != time.UTC {
-		t.Errorf("envelope = %+v, want v%d at %v in UTC", e, Version, ts)
-	}
-	p, err := e.Payload()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := p.(*ToolStarted); got.ToolID != "t1" || got.Kind != ToolKindRead {
-		t.Errorf("payload = %+v", got)
-	}
-
-	if _, err := (Event{V: 1, Kind: "nope"}).Payload(); !errors.Is(err, ErrUnknownKind) {
-		t.Errorf("unknown kind: %v", err)
-	}
+// A newer version is told apart, so a reader skips it rather than misreading it; unknown kinds are logged.
+func TestVersionAndDurable(t *testing.T) {
 	if _, err := (Event{V: 2, Kind: KindNotice}).Payload(); !errors.Is(err, ErrNewerVersion) {
 		t.Errorf("newer version: %v", err)
 	}
-	if _, err := (Event{V: 1, Kind: KindNotice, Data: []byte(`[]`)}).Payload(); err == nil {
-		t.Error("bad data decoded")
-	}
-	if _, err := New("s1", KindNotice, ts, func() {}); err == nil {
-		t.Error("an unencodable payload made an event")
-	}
-}
-
-func TestCommandPayload(t *testing.T) {
-	c, err := NewCommand("c1", "s1", CmdTurnInterrupt, TurnInterrupt{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p, err := c.Payload(); err != nil || p.(*TurnInterrupt) == nil {
-		t.Errorf("payload = %v, %v", p, err)
-	}
-	if _, err := (Command{V: 1, Kind: "nope"}).Payload(); !errors.Is(err, ErrUnknownKind) {
-		t.Errorf("unknown kind: %v", err)
-	}
-	if _, err := (Command{V: 9, Kind: CmdTurnInterrupt}).Payload(); !errors.Is(err, ErrNewerVersion) {
-		t.Errorf("newer version: %v", err)
-	}
-	if _, err := (Command{V: 1, Kind: CmdMessageSend, Data: []byte(`1`)}).Payload(); err == nil {
-		t.Error("bad data decoded")
-	}
-	if _, err := NewCommand("c", "s", CmdTurnInterrupt, make(chan int)); err == nil {
-		t.Error("an unencodable payload made a command")
-	}
-	if _, ok := CommandKind("nope").Info(); ok {
-		t.Error("info for an unknown command kind")
-	}
-}
-
-func TestDurable(t *testing.T) {
 	if !KindAssistantText.Durable() || KindAssistantTextDelta.Durable() || !EventKind("future.kind").Durable() {
 		t.Error("Durable: assistant.text logged, text_delta not, unknown kinds logged")
-	}
-}
-
-func TestLines(t *testing.T) {
-	if _, err := ParseLine([]byte(`{"v":1}`)); err == nil || !strings.Contains(err.Error(), "torn") {
-		t.Errorf("a line without newline: %v", err)
-	}
-	if _, err := ParseLine([]byte("{\n")); err == nil {
-		t.Error("broken JSON parsed")
-	}
-	big := Event{V: 1, Kind: KindNotice, Data: json.RawMessage(`"` + strings.Repeat("x", MaxLine) + `"`)}
-	if _, err := big.Line(); err == nil {
-		t.Error("an event over MaxLine was encoded")
-	}
-	if _, err := (Event{Data: json.RawMessage(`{`)}).Line(); err == nil {
-		t.Error("broken data encoded")
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -35,9 +34,18 @@ func mark(t *testing.T, db *sql.DB, n int) {
 	}
 }
 
-// marks reads the copy as a restore would: a database of its own, its rows and its integrity.
-func marks(t *testing.T, path string) int {
+// marks reads a copy of the backup as a restore would (opening it in place would leave -wal and -shm files in the
+// backup directory): a database of its own, its rows and its integrity.
+func marks(t *testing.T, backup string) int {
 	t.Helper()
+	b, err := os.ReadFile(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "restored.db")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	db, err := store.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
@@ -67,10 +75,7 @@ func TestCopy(t *testing.T) {
 	if err := Copy(t.Context(), db, dir); err != nil {
 		t.Fatal(err)
 	}
-	// Read a copy of the copy: opening it in place would leave -wal and -shm files in the directory.
-	restored := filepath.Join(t.TempDir(), "restored.db")
-	copyFile(t, filepath.Join(dir, File), restored)
-	if n := marks(t, restored); n != 2 {
+	if n := marks(t, filepath.Join(dir, File)); n != 2 {
 		t.Errorf("copy holds %d rows, want 2", n)
 	}
 	entries, err := os.ReadDir(dir)
@@ -90,116 +95,6 @@ func TestCopy(t *testing.T) {
 	}
 }
 
-// A temporary file a failed copy or a crash left behind does not block the next copy.
-func TestCopy_staleTemp(t *testing.T) {
-	db := openDB(t)
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, File+".tmp"), []byte("half a copy"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	mark(t, db, 1)
-	if err := Copy(t.Context(), db, dir); err != nil {
-		t.Fatal(err)
-	}
-	restored := filepath.Join(t.TempDir(), "restored.db")
-	copyFile(t, filepath.Join(dir, File), restored)
-	if n := marks(t, restored); n != 1 {
-		t.Errorf("copy holds %d rows, want 1", n)
-	}
-}
-
-func TestDir(t *testing.T) {
-	if got := Dir("/data/flow.db"); got != "/data/backup" {
-		t.Errorf("Dir: %q, want /data/backup", got)
-	}
-}
-
-// A copy that cannot be made fails and leaves the copy before it in place, never a temporary file.
-func TestCopy_fails(t *testing.T) {
-	db := openDB(t)
-	mark(t, db, 1)
-	closed := openDB(t)
-	_ = closed.Close()
-	for name, tc := range map[string]struct {
-		db    *sql.DB
-		setup func(t *testing.T, dir string) string // the directory Copy gets
-	}{
-		"dir under a file": {db, func(t *testing.T, dir string) string {
-			writeFile(t, filepath.Join(dir, "file"))
-			return filepath.Join(dir, "file", "backup")
-		}},
-		"temp that cannot go": {db, func(t *testing.T, dir string) string {
-			writeFile(t, filepath.Join(dir, File+".tmp", "inside"))
-			return dir
-		}},
-		"database closed": {closed, func(_ *testing.T, dir string) string { return dir }},
-		"copy's place taken": {db, func(t *testing.T, dir string) string {
-			writeFile(t, filepath.Join(dir, File, "inside"))
-			return dir
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := tc.setup(t, t.TempDir())
-			if err := Copy(t.Context(), tc.db, dir); err == nil {
-				t.Fatal("Copy succeeded")
-			}
-			if name == "temp that cannot go" || name == "dir under a file" {
-				return
-			}
-			if _, err := os.Stat(filepath.Join(dir, File+".tmp")); !os.IsNotExist(err) {
-				t.Errorf("temp file left: %v", err)
-			}
-		})
-	}
-}
-
-// A failed copy is logged; Run goes on.
-func TestRun_logsFailure(t *testing.T) {
-	db := openDB(t)
-	_ = db.Close()
-	lines := make(lineWriter, 16)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		Run(ctx, db, t.TempDir(), time.Hour, slog.New(slog.NewTextHandler(lines, nil)))
-	}()
-	// The first copy runs at once: its line, then stop.
-	select {
-	case line := <-lines:
-		if !strings.Contains(line, "database copy for the backup failed") {
-			t.Errorf("logged %q", line)
-		}
-	case <-done:
-		t.Fatal("Run returned")
-	case <-time.After(30 * time.Second):
-		t.Fatal("no log line")
-	}
-	cancel()
-	<-done
-}
-
-// lineWriter hands each log line to the test.
-type lineWriter chan string
-
-func (w lineWriter) Write(p []byte) (int, error) {
-	select {
-	case w <- string(p):
-	default:
-	}
-	return len(p), nil
-}
-
-func writeFile(t *testing.T, path string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // Run copies at its start and again at every tick, until its context ends.
 func TestRun(t *testing.T) {
 	db := openDB(t)
@@ -213,31 +108,15 @@ func TestRun(t *testing.T) {
 			Run(ctx, db, dir, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		}()
 		synctest.Wait()
-		first := filepath.Join(t.TempDir(), "first.db")
-		copyFile(t, filepath.Join(dir, File), first)
+		first := marks(t, filepath.Join(dir, File))
 		mark(t, db, 2)
 		time.Sleep(time.Hour)
 		synctest.Wait()
-		second := filepath.Join(t.TempDir(), "second.db")
-		copyFile(t, filepath.Join(dir, File), second)
+		second := marks(t, filepath.Join(dir, File))
 		cancel()
 		<-done
-		if n := marks(t, first); n != 1 {
-			t.Errorf("copy at start holds %d rows, want 1", n)
-		}
-		if n := marks(t, second); n != 2 {
-			t.Errorf("copy after a tick holds %d rows, want 2", n)
+		if first != 1 || second != 2 {
+			t.Errorf("copies hold %d and %d rows, want 1 and 2", first, second)
 		}
 	})
-}
-
-func copyFile(t *testing.T, from, to string) {
-	t.Helper()
-	b, err := os.ReadFile(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(to, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
 }

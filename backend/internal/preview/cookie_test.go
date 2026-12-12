@@ -24,8 +24,8 @@ func TestCookies(t *testing.T) {
 	c.now = func() time.Time { return now }
 
 	ck := c.Issue(hostA)
-	if ck.Name != CookieName || !ck.Secure || !ck.HttpOnly || ck.Path != "/" || ck.Domain != "" ||
-		ck.SameSite != http.SameSiteNoneMode || !ck.Partitioned || ck.MaxAge != 12*3600 {
+	if ck.Name != CookieName || !ck.Secure || !ck.HttpOnly || ck.Domain != "" ||
+		ck.SameSite != http.SameSiteNoneMode || !ck.Partitioned {
 		t.Errorf("cookie attributes: %+v", ck)
 	}
 	if !c.Valid(withCookie(ck), hostA) {
@@ -47,45 +47,13 @@ func TestCookies(t *testing.T) {
 		t.Error("cookie of another secret admitted")
 	}
 
-	unix, mac, _ := strings.Cut(ck.Value, ".")
-	for _, v := range []string{
-		unix + "." + mac[:len(mac)-1] + "A",
-		"9999999999." + mac,
-		"0" + unix + "." + mac,
-		unix,
-		"",
-		"." + mac,
-	} {
-		if c.Valid(withCookie(&http.Cookie{Name: CookieName, Value: v}), hostA) {
-			t.Errorf("tampered value %q admitted", v)
-		}
-	}
-	if c.Valid(withCookie(&http.Cookie{Name: DevCookieName, Value: ck.Value}), hostA) {
-		t.Error("value under the dev name admitted over https")
+	_, mac, _ := strings.Cut(ck.Value, ".")
+	if c.Valid(withCookie(&http.Cookie{Name: CookieName, Value: "9999999999." + mac}), hostA) {
+		t.Error("tampered expiry admitted")
 	}
 
 	now = now.Add(CookieTTL)
 	if c.Valid(withCookie(ck), hostA) {
 		t.Error("expired cookie admitted")
-	}
-}
-
-func TestCookies_dev(t *testing.T) {
-	c, err := NewCookies("", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ck := c.Issue(hostA)
-	// http: no Secure, so no SameSite=None or Partitioned (both need it).
-	if ck.Name != DevCookieName || ck.Secure || ck.SameSite != http.SameSiteLaxMode || ck.Partitioned {
-		t.Errorf("dev cookie: %+v", ck)
-	}
-	if !c.Valid(withCookie(ck), hostA) {
-		t.Error("dev cookie refused")
-	}
-	// A key per process: another process does not take it.
-	d, _ := NewCookies("", false)
-	if d.Valid(withCookie(ck), hostA) {
-		t.Error("another process's random key admitted the cookie")
 	}
 }

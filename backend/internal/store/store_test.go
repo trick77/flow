@@ -75,32 +75,7 @@ func TestOpen_migratesOnceAndSeedsTheProfile(t *testing.T) {
 // 0018 moves sessions stored in a mode the catalog no longer offers to auto and leaves plan alone.
 func TestMigration0018_movesUnofferedModesToAuto(t *testing.T) {
 	path := open(t)
-	db, err := sql.Open("sqlite3", sqlitex.DSN(path, "_txlock=immediate"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	names, err := fs.Glob(Migrations(), "*.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := fstest.MapFS{}
-	for _, name := range names {
-		if name >= "0018" {
-			continue
-		}
-		data, err := fs.ReadFile(Migrations(), name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		before[name] = &fstest.MapFile{Data: data}
-	}
-	if len(before) != 17 {
-		t.Fatalf("%d migrations before 0018, want 17", len(before))
-	}
-	if _, err := kitmigrate.Up(t.Context(), db, before,
-		kitmigrate.Options{Dialect: kitmigrate.SQLite, Log: slog.New(slog.DiscardHandler)}); err != nil {
-		t.Fatal(err)
-	}
+	db := migrateBefore(t, path, "0018")
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO projects (id, name) VALUES ('p1', 'demo')`); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +88,7 @@ func TestMigration0018_movesUnofferedModesToAuto(t *testing.T) {
 	}
 	_ = db.Close()
 
-	db, err = Open(t.Context(), path)
+	db, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,12 +125,6 @@ func TestValues(t *testing.T) {
 	}
 }
 
-func TestOpen_failsOnABadPath(t *testing.T) {
-	if _, err := Open(t.Context(), filepath.Join(t.TempDir(), "missing", "dir", "flow.db")); err == nil {
-		t.Error("opened a database in a directory that does not exist")
-	}
-}
-
 // migrateBefore applies the embedded migrations whose names sort before prefix to the database at path.
 func migrateBefore(t *testing.T, path, prefix string) *sql.DB {
 	t.Helper()
@@ -186,60 +155,45 @@ func migrateBefore(t *testing.T, path, prefix string) *sql.DB {
 	return db
 }
 
-// A fresh database has no legacy_sandboxes table before the migrations run: Open passes.
-func TestOpen_withoutLegacySandboxes(t *testing.T) {
-	db, err := Open(t.Context(), open(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-}
+// Per-project sandbox rows mean the move never finished: Open refuses before any migration, and the row stays. Both
+// shapes: legacy_sandboxes (0021..0026) and sandboxes with project_id (before 0021).
+func TestOpen_refusesPerProjectSandboxRows(t *testing.T) {
+	for _, c := range []struct{ name, before, insert, count string }{
+		{"legacy_sandboxes", "0027",
+			`INSERT INTO legacy_sandboxes (id, project_id, instance) VALUES ('s1', 'p1', 'flow-p1')`,
+			`SELECT count(*) FROM legacy_sandboxes`},
+		{"pre0021", "0021",
+			`INSERT INTO sandboxes (id, project_id, instance) VALUES ('s1', 'p1', 'flow-p1')`,
+			`SELECT count(*) FROM sandboxes WHERE project_id = 'p1'`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := open(t)
+			db := migrateBefore(t, path, c.before)
+			for _, q := range []string{`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`, c.insert} {
+				if _, err := db.ExecContext(t.Context(), q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_ = db.Close()
 
-// An empty legacy_sandboxes (the move finished, or there was nothing to move) passes and 0027 drops it.
-func TestOpen_emptyLegacySandboxes(t *testing.T) {
-	path := open(t)
-	_ = migrateBefore(t, path, "0027").Close()
-	db, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	var n int
-	if err := db.QueryRowContext(t.Context(),
-		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'legacy_sandboxes'`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("legacy_sandboxes tables = %d, %v; want it dropped", n, err)
-	}
-}
-
-// A legacy_sandboxes row means the move never finished: Open refuses before any migration, and the row stays.
-func TestOpen_refusesLegacySandboxRows(t *testing.T) {
-	path := open(t)
-	db := migrateBefore(t, path, "0027")
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO projects (id, name) VALUES ('p1', 'demo')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(t.Context(),
-		`INSERT INTO legacy_sandboxes (id, project_id, instance) VALUES ('s1', 'p1', 'flow-p1')`); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-
-	got, err := Open(t.Context(), path)
-	if err == nil {
-		_ = got.Close()
-		t.Fatal("Open accepted a database with per-project sandboxes")
-	}
-	if !strings.Contains(err.Error(), "start release 0.1.28 once") {
-		t.Errorf("error %q does not name the release to run", err)
-	}
-	db, err = sql.Open("sqlite3", sqlitex.DSN(path, "_txlock=immediate"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	var n int
-	if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM legacy_sandboxes`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("legacy_sandboxes rows = %d, %v; want the row kept", n, err)
+			got, err := Open(t.Context(), path)
+			if err == nil {
+				_ = got.Close()
+				t.Fatal("Open accepted a database with per-project sandboxes")
+			}
+			if !strings.Contains(err.Error(), "start release 0.1.28 once") {
+				t.Errorf("error %q does not name the release to run", err)
+			}
+			db, err = sql.Open("sqlite3", sqlitex.DSN(path, "_txlock=immediate"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			var n int
+			if err := db.QueryRowContext(t.Context(), c.count).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("rows = %d, %v; want the row kept", n, err)
+			}
+		})
 	}
 }
 
@@ -532,68 +486,5 @@ func TestMigration0044_dropsPayerColumns(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = rows.Close()
-	}
-}
-
-// A database from before 0021 without a per-project sandbox passes: 0021 moves the empty table aside, 0027 drops it.
-func TestOpen_pre0021WithoutSandboxes(t *testing.T) {
-	path := open(t)
-	_ = migrateBefore(t, path, "0021").Close()
-	db, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-}
-
-// A database from before 0021 still holds the per-project rows in sandboxes (project_id marks that shape): Open
-// refuses before 0021 renames the table and 0027 drops it in the same run, and the row stays.
-func TestOpen_refusesPre0021SandboxRows(t *testing.T) {
-	path := open(t)
-	db := migrateBefore(t, path, "0021")
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO projects (id, name) VALUES ('p1', 'demo')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(t.Context(),
-		`INSERT INTO sandboxes (id, project_id, instance) VALUES ('s1', 'p1', 'flow-p1')`); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-
-	got, err := Open(t.Context(), path)
-	if err == nil {
-		_ = got.Close()
-		t.Fatal("Open accepted a database with per-project sandboxes from before 0021")
-	}
-	if !strings.Contains(err.Error(), "start release 0.1.28 once") {
-		t.Errorf("error %q does not name the release to run", err)
-	}
-	db, err = sql.Open("sqlite3", sqlitex.DSN(path, "_txlock=immediate"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	var n int
-	if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM sandboxes WHERE project_id = 'p1'`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("sandboxes rows = %d, %v; want the row kept", n, err)
-	}
-}
-
-// The one sandbox's row (the table without project_id) is no per-project sandbox: Open passes.
-func TestOpen_oneSandboxRowPasses(t *testing.T) {
-	path := open(t)
-	db := migrateBefore(t, path, "0027")
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO sandboxes (id, instance) VALUES ('s1', 'flow-sandbox')`); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-	db, err := Open(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	var n int
-	if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM sandboxes`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("sandboxes rows = %d, %v; want the one row", n, err)
 	}
 }

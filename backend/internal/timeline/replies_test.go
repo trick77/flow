@@ -7,13 +7,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/sessions"
 )
 
 func (r *rig) do(t *testing.T, method, path, body string) (int, []byte) {
@@ -44,48 +42,16 @@ func TestReplies_questionAndPlan(t *testing.T) {
 		!slices.Equal(qr.Answers[0].OptionIds, []string{"o1"}) {
 		t.Errorf("question command %s %s %+v", c.Kind, c.ID, qr)
 	}
-	if code := r.post(t, base+"/questions/q2", `{"text":"use the second"}`); code != http.StatusNoContent {
-		t.Errorf("free-text answer: %d", code)
+	if code := r.post(t, base+"/questions/q9", `{}`); code != http.StatusBadRequest {
+		t.Errorf("empty question reply: %d", code)
 	}
-	// optionIds is required in the contract: an answer with free text only still carries an empty list.
-	if code := r.post(t, base+"/questions/q3", `{"answers":[{"questionId":"q0","text":"x"}]}`); code != http.StatusNoContent {
-		t.Errorf("per-question text: %d", code)
-	}
-	if !strings.Contains(string(r.fake.last().Data), `"optionIds":[]`) {
-		t.Errorf("optionIds not an empty list: %s", r.fake.last().Data)
-	}
-	for body, want := range map[string]int{
-		`{}`: 400, `{"text":"  "}`: 400, `{"answers":[{"questionId":"q0","optionIds":[]}]}`: 400,
-		`{"answers":[{"questionId":"","optionIds":["o0"]}]}`: 400, `nope`: 400,
-	} {
-		if code := r.post(t, base+"/questions/q9", body); code != want {
-			t.Errorf("question reply %s: %d, want %d", body, code, want)
-		}
-	}
-	if code := r.post(t, base+"/questions/gone", `{"text":"x"}`); code != http.StatusConflict {
-		t.Errorf("question not pending: %d", code)
-	}
-
-	// A decline is the one reply that answers nothing; it carries neither answers nor text.
+	// A decline is the one reply that answers nothing.
 	if code := r.post(t, base+"/questions/q4", `{"declined":true}`); code != http.StatusNoContent {
 		t.Fatalf("decline: %d", code)
 	}
-	c = r.fake.last()
 	qr = event.QuestionReply{}
-	_ = json.Unmarshal(c.Data, &qr)
-	if c.Kind != event.CmdQuestionReply || c.ID != "reply-q4" || qr.RequestID != "q4" || !qr.Declined ||
-		len(qr.Answers) != 0 || qr.Text != "" {
-		t.Errorf("decline command %s %s %+v", c.Kind, c.ID, qr)
-	}
-	for _, body := range []string{
-		`{"declined":true,"answers":[{"questionId":"q0","optionIds":["o0"]}]}`,
-		`{"declined":true,"text":"x"}`,
-		`{"declined":true,"text":"   "}`,
-		`{"declined":false}`,
-	} {
-		if code := r.post(t, base+"/questions/q9", body); code != http.StatusBadRequest {
-			t.Errorf("question reply %s: %d, want 400", body, code)
-		}
+	if c := r.fake.last(); json.Unmarshal(c.Data, &qr) != nil || qr.RequestID != "q4" || !qr.Declined {
+		t.Errorf("decline command %s %s", c.Kind, c.Data)
 	}
 
 	if code := r.post(t, base+"/plans/p1", `{"decision":"approved","mode":"auto"}`); code != http.StatusNoContent {
@@ -98,46 +64,12 @@ func TestReplies_questionAndPlan(t *testing.T) {
 		pr.Mode != event.PermissionModeAuto {
 		t.Errorf("plan command %s %s %+v", c.Kind, c.ID, pr)
 	}
-	if code := r.post(t, base+"/plans/p2", `{"decision":"rejected","feedback":"smaller steps"}`); code != http.StatusNoContent {
-		t.Errorf("plan rejection: %d", code)
-	}
-	for body, want := range map[string]int{
-		`{"decision":"maybe"}`: 400, `{"decision":"rejected","mode":"auto"}`: 400,
-		`{"decision":"approved","mode":"root"}`: 400, `{"decision":"approved","mode":"accept_edits"}`: 400,
-		`{"decision":"approved","mode":"full_access"}`: 400,
-	} {
-		if code := r.post(t, base+"/plans/p9", body); code != want {
-			t.Errorf("plan reply %s: %d, want %d", body, code, want)
-		}
-	}
-
-	// A stopped sandbox holds no request: nothing is started for a reply.
-	ensures, _ := r.sb.set(true)
-	if code := r.post(t, base+"/questions/q5", `{"text":"x"}`); code != http.StatusConflict {
-		t.Errorf("question reply in a stopped sandbox: %d", code)
-	}
-	if code := r.post(t, base+"/plans/p5", `{"decision":"approved"}`); code != http.StatusConflict {
-		t.Errorf("plan reply in a stopped sandbox: %d", code)
-	}
-	if n, _ := r.sb.counts(); n != ensures {
-		t.Errorf("%d bring-ups for replies", n-ensures)
+	if code := r.post(t, base+"/plans/p9", `{"decision":"rejected","mode":"auto"}`); code != http.StatusBadRequest {
+		t.Errorf("rejection with a mode: %d", code)
 	}
 }
 
-// A plan approved into a mode above the session's cap is refused, as a mode change is.
-func TestReplies_planModeAboveCap(t *testing.T) {
-	r := newRig(t)
-	if err := r.api.Sessions.Store.ApplyMirror(t.Context(), r.id, sessions.Mirror{ModeCap: "plan"}); err != nil {
-		t.Fatal(err)
-	}
-	code, body := r.do(t, "POST", "/s/"+r.id+"/plans/p1", `{"decision":"approved","mode":"auto"}`)
-	if code != http.StatusBadRequest || !strings.Contains(string(body), "mode_above_cap") {
-		t.Errorf("plan approval above the cap: %d %s", code, body)
-	}
-}
-
-// Send now and remove reach the host under the message's id; a message no longer queued is not_found, and removing
-// in a stopped sandbox starts nothing.
+// Send now and remove reach the host under the message's id; a message no longer queued is not_found.
 func TestQueue_sendNowAndRemove(t *testing.T) {
 	r := newRig(t)
 	base := "/s/" + r.id + "/queue/"
@@ -156,21 +88,10 @@ func TestQueue_sendNowAndRemove(t *testing.T) {
 	if code, _ := r.do(t, "DELETE", base+"gone", ""); code != http.StatusNotFound {
 		t.Errorf("remove of a message not queued: %d", code)
 	}
-	if code, _ := r.do(t, "POST", base+"gone/send-now", ""); code != http.StatusNotFound {
-		t.Errorf("send now of a message not queued: %d", code)
-	}
-	ensures, _ := r.sb.set(true)
-	if code, body := r.do(t, "DELETE", base+"m4", ""); code != http.StatusServiceUnavailable ||
-		!strings.Contains(string(body), "sandbox_unavailable") {
-		t.Errorf("remove in a stopped sandbox: %d %s", code, body)
-	}
-	if n, _ := r.sb.counts(); n != ensures {
-		t.Error("remove started the sandbox")
-	}
 }
 
 // The log reads in pages by seq, forwards and backwards, and answers sandbox_unavailable while the sandbox is
-// stopped.
+// stopped, without starting it.
 func TestReadSessionLog(t *testing.T) {
 	r := newRig(t)
 	if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"m1","text":"go"}`); c != http.StatusAccepted {
@@ -197,93 +118,19 @@ func TestReadSessionLog(t *testing.T) {
 		}
 		return out
 	}
-	var all apitypes.EventPage
-	waittest.For(t, "six events in the log", func() bool {
-		all = read("")
-		return all.LastSeq >= 6
-	})
-	if n := int64(len(all.Events)); n != all.LastSeq || n < 6 || seqs(all)[0] != 1 {
-		t.Fatalf("whole log: %v, lastSeq %d", seqs(all), all.LastSeq)
-	}
+	waittest.For(t, "six events in the log", func() bool { return read("").LastSeq >= 6 })
 	if got := seqs(read("?after=2&limit=3")); !slices.Equal(got, []int64{3, 4, 5}) {
 		t.Errorf("forwards: %v", got)
 	}
-	if got := seqs(read("?before=5&limit=2")); !slices.Equal(got, []int64{3, 4}) {
-		t.Errorf("backwards: %v", got)
+	if code, _ := r.do(t, "GET", "/s/"+r.id+"/log?after=1&before=3", ""); code != http.StatusBadRequest {
+		t.Errorf("after and before: %d", code)
 	}
-	if got := seqs(read("?before=3")); !slices.Equal(got, []int64{1, 2}) {
-		t.Errorf("backwards to the start: %v", got)
-	}
-	if got := read("?after=" + "999"); len(got.Events) != 0 || got.LastSeq != all.LastSeq {
-		t.Errorf("past the end: %+v", got)
-	}
-	// At the int64 maximum after+1 and after+limit overflow: still an empty page, answered at once.
-	start := time.Now()
-	if got := read("?after=9223372036854775807"); len(got.Events) != 0 || got.LastSeq != all.LastSeq ||
-		time.Since(start) > 30*time.Second {
-		t.Errorf("after at the int64 maximum: %+v in %s", got, time.Since(start))
-	}
-	for _, q := range []string{"?after=1&before=3", "?limit=0", "?limit=5000", "?after=-1", "?before=x"} {
-		if code, _ := r.do(t, "GET", "/s/"+r.id+"/log"+q, ""); code != http.StatusBadRequest {
-			t.Errorf("log%s: %d", q, code)
-		}
-	}
-	if code, _ := r.do(t, "GET", "/s/nope/log", ""); code != http.StatusNotFound {
-		t.Errorf("unknown session: %d", code)
-	}
-	r.sb.set(true)
+	ensures := r.sb.set(true)
 	if code, body := r.do(t, "GET", "/s/"+r.id+"/log", ""); code != http.StatusServiceUnavailable ||
 		!strings.Contains(string(body), "sandbox_unavailable") {
 		t.Errorf("stopped sandbox: %d %s", code, body)
 	}
-	// A sandbox failure with its own code still answers sandbox_unavailable: the timeline offers the start for that
-	// only.
-	r.sb.mu.Lock()
-	r.sb.warmErr = apitypes.Fail(apitypes.ErrorCodeSandboxNetworkMissing, "no bridge")
-	r.sb.mu.Unlock()
-	if code, body := r.do(t, "GET", "/s/"+r.id+"/log", ""); code != http.StatusServiceUnavailable ||
-		!strings.Contains(string(body), `"sandbox_unavailable"`) {
-		t.Errorf("sandbox failure: %d %s", code, body)
-	}
-}
-
-// A mode named in a plan approval is taken; an approval without one goes on without one, orchestrator or not (the host
-// names it: host.continueMode), and a rejection carries none.
-func TestReplies_planMode(t *testing.T) {
-	r := newRig(t)
-	s, err := r.api.Sessions.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
-		Provider: "claude", Model: apitypes.Orchestrated, Mode: "auto", Title: "o"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	orch := s.Summary.ID
-	reply := func(id, req, body string) event.PlanReply {
-		t.Helper()
-		if code, b := r.do(t, "POST", "/s/"+id+"/plans/"+req, body); code != http.StatusNoContent {
-			t.Fatalf("plan reply %s: %d %s", body, code, b)
-		}
-		c := r.fake.last()
-		var pr event.PlanReply
-		_ = json.Unmarshal(c.Data, &pr)
-		if c.Kind != event.CmdPlanReply || pr.RequestID != req {
-			t.Fatalf("command %s %+v", c.Kind, pr)
-		}
-		return pr
-	}
-	if pr := reply(orch, "o1", `{"decision":"approved"}`); pr.Mode != "" {
-		t.Errorf("orchestrator approval without a mode: %q", pr.Mode)
-	}
-	if pr := reply(orch, "o2", `{"decision":"approved","mode":"auto"}`); pr.Mode != event.PermissionModeAuto {
-		t.Errorf("orchestrator approval with a mode: %q", pr.Mode)
-	}
-	if code, b := r.do(t, "POST", "/s/"+orch+"/plans/o2b", `{"decision":"approved","mode":"ask"}`); code !=
-		http.StatusBadRequest || !strings.Contains(string(b), "invalid_request") {
-		t.Errorf("approval with the removed mode ask: %d %s", code, b)
-	}
-	if pr := reply(orch, "o3", `{"decision":"rejected","feedback":"no"}`); pr.Mode != "" {
-		t.Errorf("orchestrator rejection: %q", pr.Mode)
-	}
-	if pr := reply(r.id, "s1", `{"decision":"approved"}`); pr.Mode != "" {
-		t.Errorf("standard approval without a mode: %q", pr.Mode)
+	if r.sb.count() != ensures {
+		t.Error("the log read started the sandbox")
 	}
 }

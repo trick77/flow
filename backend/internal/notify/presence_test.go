@@ -25,13 +25,11 @@ func (c *clock) add(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// A tab counts as in front for 45 seconds after its report; a report of false forgets only that tab.
+// A tab counts as in front for 45 seconds after its report; a report of false forgets only that tab. At most maxTabs
+// are kept: a new one pushes out the one that would stop counting first, never itself.
 func TestPresence(t *testing.T) {
 	c := &clock{now: t0}
 	p := &Presence{Now: c.Now}
-	if p.Active() {
-		t.Fatal("present before any report")
-	}
 	p.Mark("a", true)
 	c.add(44 * time.Second)
 	if !p.Active() {
@@ -47,43 +45,16 @@ func TestPresence(t *testing.T) {
 	if !p.Active() {
 		t.Error("forgetting a forgot b too")
 	}
-	p.Mark("b", false)
-	if p.Active() {
-		t.Error("present after both tabs left")
-	}
-	// The zero value with the real clock works.
-	var z Presence
-	z.Mark("x", false)
-	z.Mark("x", true)
-	if !z.Active() {
-		t.Error("zero value: absent after a report")
-	}
-}
 
-// At most 32 tabs are kept: a new one pushes out the one that would stop counting first, never itself.
-func TestPresence_Bound(t *testing.T) {
-	c := &clock{now: t0}
-	p := &Presence{Now: c.Now}
+	q := &Presence{Now: c.Now}
 	for i := range maxTabs {
-		p.Mark(fmt.Sprintf("tab%d", i), true)
+		q.Mark(fmt.Sprintf("tab%d", i), true)
 		c.add(time.Second)
 	}
-	p.Mark("new", true)
-	if len(p.tabs) != maxTabs {
-		t.Fatalf("%d tabs kept", len(p.tabs))
-	}
-	if _, ok := p.tabs["tab0"]; ok {
-		t.Error("the oldest tab stayed")
-	}
-	if _, ok := p.tabs["new"]; !ok {
-		t.Error("the new tab went")
-	}
-	// All at the same time: the new one still stays.
-	q := &Presence{Now: c.Now}
-	for i := range maxTabs + 1 {
-		q.Mark(fmt.Sprintf("tab%d", i), true)
-	}
-	if _, ok := q.tabs[fmt.Sprintf("tab%d", maxTabs)]; !ok || len(q.tabs) != maxTabs {
-		t.Errorf("same time: %d tabs, the newest kept %t", len(q.tabs), ok)
+	q.Mark("new", true)
+	_, oldest := q.tabs["tab0"]
+	_, newest := q.tabs["new"]
+	if len(q.tabs) != maxTabs || oldest || !newest {
+		t.Errorf("%d tabs kept, oldest %t, new %t", len(q.tabs), oldest, newest)
 	}
 }

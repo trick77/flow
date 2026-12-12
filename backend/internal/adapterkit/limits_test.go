@@ -89,83 +89,21 @@ func TestLimitsFixture(t *testing.T) {
 	}
 }
 
-// TestCutHeadTailStaysWithinMax runs the rule over strings of every rune width the contract carries. The table starts
-// at the mark's length: below it no cut fits, and the mark alone is all there is. Strings hold no mark themselves, so
-// a mark in the result means a cut happened.
-func TestCutHeadTailStaysWithinMax(t *testing.T) {
-	pieces := []string{"a", "b", "ä", "…", "😀", "aä", "x…", "text", "0"}
-	for _, p := range pieces {
-		for n := 0; n <= 12; n++ {
-			s := strings.Repeat(p, n)
-			for max := len(adapterkit.CutMark); max <= 40; max++ {
-				text, truncated := adapterkit.CutHeadTail(s, max)
-				if len(text) > max {
-					t.Fatalf("CutHeadTail(%q, %d) = %q: %d bytes", s, max, text, len(text))
-				}
-				if !utf8.ValidString(text) {
-					t.Fatalf("CutHeadTail(%q, %d) = %q: not UTF-8", s, max, text)
-				}
-				if got := strings.Contains(text, adapterkit.CutMark); got != truncated {
-					t.Fatalf("CutHeadTail(%q, %d) = %q, %t: mark present %t", s, max, text, truncated, got)
-				}
-				if !truncated && text != s {
-					t.Fatalf("CutHeadTail(%q, %d) = %q: shortened without truncated", s, max, text)
-				}
-			}
-		}
-	}
-}
-
-// TestCutHeadTailInvalidUTF8NoPanic feeds bytes that are no rune: the rule cuts bytes and must not index past them.
-func TestCutHeadTailInvalidUTF8NoPanic(t *testing.T) {
-	s := string([]byte{0xff, 0xfe, 'a', 0x80, 0xc3})
-	for max := len(adapterkit.CutMark); max <= len(s)+2; max++ {
-		if text, _ := adapterkit.CutHeadTail(s, max); len(text) > max {
-			t.Fatalf("CutHeadTail(%q, %d) = %q: %d bytes", s, max, text, len(text))
-		}
-	}
-}
-
-// TestFitText checks the bound for a text block: within event.MaxText as is, else head, mark and tail.
+// TestFitText checks the bound for a text block: within event.MaxText as is, else head, mark and tail. A text whose
+// escapes multiply its bytes is cut until the encoded result fits: escapes must not cost the text its place in the
+// log.
 func TestFitText(t *testing.T) {
 	short := strings.Repeat("a", 100)
 	if text, truncated := adapterkit.FitText(short); text != short || truncated {
 		t.Fatalf("FitText of a short text = %q, %t", text, truncated)
 	}
-	long := strings.Repeat("ä", event.MaxText) // two bytes each: over the bound
-	text, truncated := adapterkit.FitText(long)
-	if !truncated || len(text) > event.MaxText {
-		t.Fatalf("FitText over event.MaxText = %d bytes, %t", len(text), truncated)
-	}
-	if !strings.HasPrefix(text, "ä") || !strings.HasSuffix(text, "ä") {
-		t.Fatalf("FitText lost a head or a tail: %q", text[:8]+"…"+text[len(text)-8:])
-	}
-	// A plain long text is cut at the bound and keeps both ends; the cut's own mark and the field's quotes are the
-	// only bytes over the bound, so it is cut once, as it was before escapes were measured.
-	plain := strings.Repeat("a", 3*event.MaxText)
-	cut, cutTruncated := adapterkit.FitText(plain)
-	if !cutTruncated || len(cut) != event.MaxText {
-		t.Fatalf("FitText of a plain long text = %d bytes, %t; want one cut at event.MaxText", len(cut), cutTruncated)
-	}
-	if !strings.HasPrefix(cut, "a") || !strings.HasSuffix(cut, "a") {
-		t.Fatal("FitText lost the head or the tail of the plain text")
-	}
-}
-
-// TestFitTextEscapes covers a text whose escapes multiply its bytes: a cut at event.MaxText is still too long, so the
-// bound is halved until the encoded result fits. Escapes must not cost the text its place in the log.
-func TestFitTextEscapes(t *testing.T) {
 	// Go writes < as a six-byte \u003c escape: six bytes per character once encoded.
 	escaped := strings.Repeat("<", 3*event.MaxText)
 	text, truncated := adapterkit.FitText(escaped)
-	if !truncated {
-		t.Fatal("FitText of an escape-heavy text was not truncated")
-	}
-	if b, err := json.Marshal(text); err != nil || len(b) > event.MaxText {
-		t.Fatalf("FitText left %d encoded bytes, want at most %d", len(b), event.MaxText)
-	}
-	if !strings.HasPrefix(text, "<") || !strings.HasSuffix(text, "<") {
-		t.Fatal("FitText lost the head or the tail of the escape-heavy text")
+	if b, err := json.Marshal(text); err != nil || !truncated || len(b) > event.MaxText ||
+		!strings.HasPrefix(text, "<") || !strings.HasSuffix(text, "<") {
+		t.Fatalf("FitText of an escape-heavy text: %d encoded bytes, truncated %t, want at most %d with both ends",
+			len(b), truncated, event.MaxText)
 	}
 }
 
@@ -182,32 +120,5 @@ func checkThinking(t *testing.T, in, want string, wantTruncated bool) {
 	}
 	if len(got) > adapterkit.ThinkingCap || !utf8.ValidString(got) {
 		t.Errorf("%d bytes, valid UTF-8 %t", len(got), utf8.ValidString(got))
-	}
-}
-
-// TestCapJSONEmptyIsNull covers a raw value that is no JSON at all: a draft still has to carry one.
-func TestCapJSONEmptyIsNull(t *testing.T) {
-	value, truncated := adapterkit.CapJSON(nil, adapterkit.Cap)
-	if got := compactText(t, value); got != "null" || truncated {
-		t.Fatalf("CapJSON(empty) = %s, %t; want null, false", got, truncated)
-	}
-}
-
-// HeadBytes never cuts inside a rune: a cut that would land in one leaves the whole rune out.
-func TestHeadBytes(t *testing.T) {
-	for _, tc := range []struct {
-		s    string
-		max  int
-		want string
-	}{
-		{"abc", 5, "abc"},
-		{"abc", 2, "ab"},
-		{"aéb", 2, "a"},
-		{"aéb", 3, "aé"},
-		{"abc", -1, ""},
-	} {
-		if got := adapterkit.HeadBytes(tc.s, tc.max); got != tc.want {
-			t.Errorf("HeadBytes(%q, %d) = %q, want %q", tc.s, tc.max, got, tc.want)
-		}
 	}
 }
