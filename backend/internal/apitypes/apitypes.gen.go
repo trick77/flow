@@ -1004,7 +1004,8 @@ type ModelInfo struct {
 	Label string `json:"label"`
 	// i18n key of the one-line description.
 	DescriptionCode string `json:"descriptionCode,omitempty"`
-	// OpenCode provider the model runs through.
+	// Provider of the stored key the model runs on (sets its env var); can differ from the provider id in the model
+	// id.
 	Via string `json:"via,omitempty"`
 	// The effort levels this model takes, least to most, without default (always offered), in place of the
 	// provider's. Absent: the provider's efforts apply.

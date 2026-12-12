@@ -1443,7 +1443,7 @@
           "id": { "type": "string" },
           "label": { "type": "string" },
           "descriptionCode": { "type": "string", "description": "i18n key of the one-line description." },
-          "via": { "type": "string", "description": "OpenCode provider the model runs through." },
+          "via": { "type": "string", "description": "Provider of the stored key the model runs on (sets its env var); can differ from the provider id in the model id." },
           "efforts": { "type": "array", "items": { "$ref": "#/components/schemas/Effort" }, "description": "The effort levels this model takes, least to most, without default (always offered), in place of the provider's. Absent: the provider's efforts apply." },
           "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session on this model gets unless the owner picks another." }
         }

@@ -90,8 +90,9 @@ var providerSpecs = providerTable{
 		SyncsConfig: true,
 	},
 	apitypes.ProviderOpencode: {
-		// A model's id is "<providerID>/<modelID>" as the OpenCode adapter takes it, Via its OpenCode provider id. A key of
-		// a provider no model names runs nothing. A model's efforts are its variants in OpenCode: the adapter's variants
+		// A model's id is "<providerID>/<modelID>" as the OpenCode adapter takes it. Via is the provider of the stored key
+		// it runs on (its env var: xiaomi → XIAOMI_API_KEY), not always the id's providerID (xiaomi-token-plan-sgp). A
+		// key of a provider no model names runs nothing. A model's efforts are its variants in OpenCode: the adapter's variants
 		// table (backend/internal/opencode/modes.go) must name each; OpenCode has none for every model. deepseek-flash's
 		// default runs at high. MiMo has no variants in OpenCode: no efforts, it runs at the provider's default.
 		Models: []apitypes.ModelInfo{
