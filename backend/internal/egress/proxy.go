@@ -228,6 +228,8 @@ func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, inte
 			return nil, ctx.Err() // the client went away: nothing to answer, nothing to log
 		}
 	}
+	// Logged at the decision, not after the lookup: a rule removed meanwhile forgets it (Recorder.Forget).
+	decided := time.Now()
 	var addrs []netip.Addr
 	var err error
 	if !v.Allowed() {
@@ -236,7 +238,7 @@ func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, inte
 		v = Deny
 	}
 	if p.Recorder != nil {
-		p.Recorder.Record(Entry{Host: host, Port: port, Verdict: v, ProjectID: o.ProjectID, At: time.Now()})
+		p.Recorder.Record(Entry{Host: host, Port: port, Verdict: v, ProjectID: o.ProjectID, At: decided})
 	}
 	return addrs, err
 }

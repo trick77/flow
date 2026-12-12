@@ -27,7 +27,9 @@ func (f *failingStore) Add(_ context.Context, rows []LogRow) error {
 
 func (f *failingStore) Prune(context.Context, string) (int64, error) { return 0, nil }
 
-func (f *failingStore) Forget(context.Context, Rules) (int64, error) { return 0, nil }
+func (f *failingStore) Forget(context.Context, func(string, int) bool, time.Time) (int64, error) {
+	return 0, nil
+}
 
 // Entries add up per day, host, port, verdict and project; a failed flush keeps them for the next.
 func TestRecorder_aggregatesPerDayHostPortVerdictProject(t *testing.T) {
@@ -85,13 +87,29 @@ func (c *chanStore) Add(_ context.Context, rows []LogRow) error {
 
 func (c *chanStore) Prune(context.Context, string) (int64, error) { return 0, nil }
 
-func (c *chanStore) Forget(context.Context, Rules) (int64, error) { return 0, nil }
+func (c *chanStore) Forget(context.Context, func(string, int) bool, time.Time) (int64, error) {
+	return 0, nil
+}
 
-// Forget drops what a rule decides, pending and stored, as the rule matches: *.domain below it only, port 0 for 443
-// and 80. Other hosts and ports stay.
+// forgetOnce fails its first Forget.
+type forgetOnce struct {
+	SQL
+	failed bool
+}
+
+func (f *forgetOnce) Forget(ctx context.Context, match func(string, int) bool, before time.Time) (int64, error) {
+	if !f.failed {
+		f.failed = true
+		return 0, errors.New("disk full")
+	}
+	return f.SQL.Forget(ctx, match, before)
+}
+
+// Forget drops what match takes up to its time, pending and stored, and an entry decided by then that comes late; a
+// row seen after it, other hosts and other ports stay. A failed store delete is done at the next flush.
 func TestRecorder_forget(t *testing.T) {
-	db := openDB(t)
-	r := &Recorder{Store: SQL{DB: db}, Log: slog.New(slog.DiscardHandler)}
+	st := &forgetOnce{SQL: SQL{DB: openDB(t)}}
+	r := &Recorder{Store: st, Log: slog.New(slog.DiscardHandler)}
 	t0 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	for _, e := range []Entry{
 		{Host: "a.example", Port: 443, Verdict: Deny, At: t0},
@@ -107,13 +125,17 @@ func TestRecorder_forget(t *testing.T) {
 	}
 	r.Record(Entry{Host: "a.example", Port: 80, Verdict: Deny, At: t0})
 	r.Record(Entry{Host: "c.example", Port: 443, Verdict: Deny, At: t0})
-	if err := r.Forget(t.Context(), Rules{{Pattern: "a.example"}, {Pattern: "*.b.example", Allow: true}}); err != nil {
-		t.Fatal(err)
+	r.Record(Entry{Host: "x.b.example", Port: 443, Verdict: Unlisted, At: t0.Add(time.Minute)}) // after the forget
+	gone := Rules{{Pattern: "a.example"}, {Pattern: "*.b.example", Allow: true}}
+	at := t0.Add(30 * time.Second)
+	if err := r.Forget(t.Context(), gone.match, at); err == nil {
+		t.Fatal("forget into a failing store succeeded")
 	}
+	r.Record(Entry{Host: "a.example", Port: 443, Verdict: Allow, At: t0.Add(10 * time.Second)}) // decided before it
 	if err := r.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := SQL{DB: db}.Rows(t.Context())
+	rows, err := st.Rows(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +144,8 @@ func TestRecorder_forget(t *testing.T) {
 		left = append(left, row.Host+":"+strconv.Itoa(row.Port))
 	}
 	slices.Sort(left)
-	if want := []string{"a.example:8443", "b.example:443", "c.example:443"}; !slices.Equal(left, want) {
+	want := []string{"a.example:8443", "b.example:443", "c.example:443", "x.b.example:443"}
+	if !slices.Equal(left, want) {
 		t.Errorf("left %v, want %v", left, want)
 	}
 }
