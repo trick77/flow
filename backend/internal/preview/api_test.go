@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/sandboxes"
@@ -452,5 +453,34 @@ func TestRequestLog_idleSweep(t *testing.T) {
 	}
 	if logID, _ := r.s.requests(idA, 0, 0, false); logID != "" {
 		t.Error("an idle log kept")
+	}
+}
+
+type scanFails struct {
+	flowdproto.API
+	err error
+}
+
+func (f scanFails) Ports(context.Context) ([]flowdproto.Listener, error) { return nil, f.err }
+
+// flowd's own error answer on a warm sandbox is upstream; one that cannot be reached (or is busy) is
+// sandbox_unavailable, the answer that offers to start the sandbox.
+func TestListPreviews_scanErrors(t *testing.T) {
+	r := newRig(t)
+	api := r.s.API()
+	for _, tc := range []struct {
+		err  error
+		want apitypes.ErrorCode
+	}{
+		{&flowdclient.Error{Status: 500, Body: flowdproto.ErrorBody{Code: "internal"}}, apitypes.ErrorCodeUpstream},
+		{&flowdclient.Error{Status: 503, Body: flowdproto.ErrorBody{Code: flowdproto.CodeBusy}},
+			apitypes.ErrorCodeSandboxUnavailable},
+		{fmt.Errorf("%w: dial tcp: refused", flowdproto.ErrUnavailable), apitypes.ErrorCodeSandboxUnavailable},
+	} {
+		r.s.dropWarm(r.sb.api) // a new flowd, not the one the list cached
+		r.sb.api = scanFails{r.fake, tc.err}
+		if w := r.call(api.ListPreviews, "GET", idA, "", ""); errCode(t, w) != tc.want {
+			t.Errorf("%v: %d %s, want %s", tc.err, w.Code, w.Body, tc.want)
+		}
 	}
 }

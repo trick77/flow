@@ -144,3 +144,31 @@ func TestSendStaysOnTheEndpoint(t *testing.T) {
 		t.Errorf("non-allowed endpoint: %v, %d requests", err, ts.count.Load())
 	}
 }
+
+// A bad subscription or message is refused before any request goes out.
+func TestSendRefusesBeforeRequest(t *testing.T) {
+	ts := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) })
+	b := newBrowser()
+	good := b.subscription(ts.URL + secretPath)
+	badKey := good
+	badKey.Auth = "AAAA"
+	s := testSender(t, ts)
+	for name, c := range map[string]struct {
+		sub Subscription
+		msg Message
+	}{
+		"bad key":      {badKey, Message{}},
+		"urgency":      {good, Message{Urgency: "very-low"}},
+		"topic":        {good, Message{Topic: "a b"}},
+		"negative ttl": {good, Message{TTL: -time.Second}},
+		"oversized":    {good, Message{Payload: make([]byte, MaxPayload+1)}},
+		"bad url":      {b.subscription("https://x/%zz"), Message{}},
+	} {
+		if err := s.Send(context.Background(), c.sub, c.msg); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if n := ts.count.Load(); n != 0 {
+		t.Fatalf("%d requests made", n)
+	}
+}

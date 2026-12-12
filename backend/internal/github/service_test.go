@@ -49,8 +49,12 @@ type fakeGitHub struct {
 	// lookup knows.
 	installations map[int64][]Repo
 	// installs is GET /user/installations' list (app_slug, permissions, account per installation); nil answers
-	// installations 1 and 2 with ids only.
-	installs []map[string]any
+	// installations 1 and 2 with ids only. installsStatus answers it with a bare status.
+	installs       []map[string]any
+	installsStatus int
+	// userStatus answers every GET /user with this status; userFails answers that many with 502.
+	userStatus int
+	userFails  int
 }
 
 func newFake(t *testing.T) *fakeGitHub {
@@ -156,8 +160,21 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 func (f *fakeGitHub) rest(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/user":
+		if f.userStatus != 0 {
+			w.WriteHeader(f.userStatus)
+			return
+		}
+		if f.userFails > 0 {
+			f.userFails--
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"login": "octo", "id": 42})
 	case r.URL.Path == "/user/installations":
+		if f.installsStatus != 0 {
+			w.WriteHeader(f.installsStatus)
+			return
+		}
 		list := f.installs
 		if list == nil {
 			list = []map[string]any{{"id": 1}, {"id": 2}}
@@ -590,6 +607,48 @@ func allGranted() map[string]any {
 		"workflows": "write", "issues": "read"}
 }
 
+// GET /user failing right after the owner confirmed keeps the tokens with the flow: a brief outage is survived on the
+// next poll; a 4xx ends the code at once, an outage past accountWait ends it too.
+func TestDeviceFlow_userFails(t *testing.T) {
+	h := newHarness(t)
+	h.f.polls, h.f.userFails = []string{"ok"}, 1
+	call(t, h.s.StartDeviceFlow, http.MethodPost)
+	h.clock.add(5 * time.Second)
+	if c := pollState(t, h.s); c.State != apitypes.GitHubStatePending {
+		t.Fatalf("poll with /user failing: %+v", c)
+	}
+	h.clock.add(5 * time.Second)
+	if c := pollState(t, h.s); c.State != apitypes.GitHubStateConnected || h.f.pollCalls != 1 {
+		t.Fatalf("next poll: %+v (GitHub polled %d)", c, h.f.pollCalls)
+	}
+
+	h = newHarness(t)
+	h.f.polls, h.f.userStatus = []string{"ok"}, http.StatusForbidden
+	call(t, h.s.StartDeviceFlow, http.MethodPost)
+	h.clock.add(5 * time.Second)
+	if w := call(t, h.s.PollDeviceFlow, http.MethodPost); w.Code != http.StatusBadGateway {
+		t.Errorf("4xx: %d %s", w.Code, w.Body)
+	}
+
+	h = newHarness(t)
+	h.f.polls, h.f.userFails = []string{"ok"}, 1000
+	call(t, h.s.StartDeviceFlow, http.MethodPost)
+	h.clock.add(5 * time.Second)
+	if c := pollState(t, h.s); c.State != apitypes.GitHubStatePending {
+		t.Fatalf("outage: %+v", c)
+	}
+	h.clock.add(15 * time.Minute)
+	if c := h.s.Connection(t.Context()); c.State != apitypes.GitHubStateDisconnected {
+		t.Errorf("connection past accountWait: %+v", c)
+	}
+	if w := call(t, h.s.PollDeviceFlow, http.MethodPost); w.Code != http.StatusBadGateway {
+		t.Errorf("poll past accountWait: %d %s", w.Code, w.Body)
+	}
+	if c := pollState(t, h.s); c.State != apitypes.GitHubStateDisconnected || !c.NoCode {
+		t.Errorf("after: %+v", c)
+	}
+}
+
 func installation(id int64, slug, login, kind string, perms map[string]any) map[string]any {
 	return map[string]any{"id": id, "app_slug": slug, "permissions": perms, "suspended_at": nil,
 		"account": map[string]any{"login": login, "type": kind}}
@@ -627,6 +686,20 @@ func TestListInstallations(t *testing.T) {
 	}
 	if strings.Contains(body, "ghu_") {
 		t.Errorf("token in the answer: %s", body)
+	}
+	h.f.mu.Lock()
+	h.f.installsStatus = http.StatusBadGateway
+	h.f.mu.Unlock()
+	w = httptest.NewRecorder()
+	h.s.ListInstallations(w, httptest.NewRequest(http.MethodGet, "/api/github/installations", nil))
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "upstream") {
+		t.Errorf("GitHub 5xx: %d %s", w.Code, w.Body)
+	}
+	h = newHarness(t)
+	w = httptest.NewRecorder()
+	h.s.ListInstallations(w, httptest.NewRequest(http.MethodGet, "/api/github/installations", nil))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "github_not_connected") {
+		t.Errorf("not connected: %d %s", w.Code, w.Body)
 	}
 }
 

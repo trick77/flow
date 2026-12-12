@@ -339,6 +339,62 @@ func TestFacts_manyFiles(t *testing.T) {
 	}
 }
 
+// A turn over more files than git's list holds in one read still gives every listed file its own counts: the second
+// call over just their paths fills them in.
+func TestFacts_cutCounts(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	s := take(t, dir)
+	const n = 20
+	for i := range n {
+		write(t, dir, filepath.Join("many", fmt.Sprintf("f%02d.txt", i)), []byte("x\ny\n"))
+	}
+	old := diffLimit
+	diffLimit = 800 // low enough that the 20 files do not fit in one read
+	t.Cleanup(func() { diffLimit = old })
+
+	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
+	if files == nil {
+		t.Fatal("no files event")
+	}
+	if files.TotalFiles != n || files.Added != 2*n || len(files.Files) == 0 || len(files.Files) >= n {
+		t.Fatalf("total %d, +%d, %d listed", files.TotalFiles, files.Added, len(files.Files))
+	}
+	for _, f := range files.Files {
+		if f.Added != 2 || f.Removed != 0 {
+			t.Errorf("%s +%d -%d, want +2 -0", f.Path, f.Added, f.Removed)
+		}
+	}
+}
+
+// An add that exits 1 for a reason of its own is no snapshot: an object store it cannot write stages nothing, and the
+// tree write-tree would hand back is the one before the turn.
+func TestTake_fatalAdd(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a root process writes into a read-only directory")
+	}
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	st, err := openStore(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := filepath.Join(st.dir, "objects")
+	if err := os.Chmod(objects, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(objects, 0o700) })
+	write(t, dir, "a.txt", []byte("one\ntwo\n"))
+	// takeFrom, not Take: Take empties the side store first and so would make the directory writable again.
+	if _, err := takeFrom(ctx, dir, st, Snapshot{}); err == nil {
+		t.Fatal("an add that could not write its objects gave a tree")
+	}
+}
+
 func TestFacts_commits(t *testing.T) {
 	dir := repo(t)
 	write(t, dir, "a.txt", []byte("one\n"))
@@ -390,10 +446,12 @@ func TestFacts_rebased(t *testing.T) {
 }
 
 // The base branch gains a commit after the start snapshot (it edits a.txt, adds c.txt, deletes d.txt) and the work
-// branch edits b.txt in the turn. Whether the turn merged the base or never took it in, only b.txt is the turn's.
+// branch edits b.txt in the turn. Whether the turn merged the base, merged it keeping its own content (-s ours) or
+// never took it in, only b.txt is the turn's.
 func TestFacts_movedBase(t *testing.T) {
-	for _, merge := range [][]string{nil, {"merge", "-q", "--no-edit", "base"}} {
-		t.Run(fmt.Sprint(merge != nil), func(t *testing.T) {
+	for _, merge := range [][]string{nil, {"merge", "-q", "--no-edit", "base"},
+		{"merge", "-q", "-s", "ours", "--no-edit", "base"}} {
+		t.Run(fmt.Sprint(merge), func(t *testing.T) {
 			dir := repo(t)
 			write(t, dir, "a.txt", []byte("one\n"))
 			write(t, dir, "d.txt", []byte("d\n"))

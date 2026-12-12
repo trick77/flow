@@ -321,3 +321,19 @@ func TestProxy_asksTheOwnerHoldingByPath(t *testing.T) {
 		t.Errorf("intercepted hold %+v", c)
 	}
 }
+
+func TestProxy_statusFollowsTheListener(t *testing.T) {
+	p := &Proxy{Sandbox: netip.MustParseAddr("127.0.0.1"), Log: slog.New(slog.DiscardHandler)}
+	if on, _ := p.Status(); on {
+		t.Fatal("listening before Run")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.Run(ctx, "127.0.0.1:0")
+	}()
+	waittest.For(t, "listening", func() bool { on, _ := p.Status(); return on })
+	cancel()
+	waittest.Done(t, "run ended", done)
+}
