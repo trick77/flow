@@ -1,188 +1,10 @@
-/* An orchestrator session's course (CourseLoops.tsx): the steps and the ways
-   back between them under the recap line, the sidebar's bars (CourseLine.tsx)
-   and the refusal card (RefusalCard.tsx). Colours: done green, stale and
-   overridden sun, missing and refused red, running rain. */
-.course-bar {
-  position: relative;
-  flex: 0 0 auto;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--color-border-faint);
-  background: var(--color-panel);
-}
-/* Narrow, the drawing keeps its size and scrolls: scaled down further its
-   reasons would not be readable. */
-.cl-scroll {
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-.cl {
-  position: relative;
-  min-width: 860px;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 8px 0 4px;
-}
-.cl-phases,
-.cl-steps {
-  display: grid;
-}
-/* A part of the course: its name between two rules that turn down at the
-   part's ends. */
-.cl-phases span {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin: 0 12px;
-  color: var(--color-muted);
-  font-size: 0.625rem;
-  font-weight: 650;
-  line-height: 0.875rem;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.cl-phases span::before,
-.cl-phases span::after {
-  content: "";
-  flex: 1 1 0;
-  height: 5px;
-  margin-top: 5px;
-  border-top: 1px solid var(--color-border-strong);
-}
-.cl-phases span::before {
-  border-left: 1px solid var(--color-border-strong);
-}
-.cl-phases span::after {
-  border-right: 1px solid var(--color-border-strong);
-}
-.cl-steps {
-  margin-top: 9px;
-}
-.cl-st > button {
-  display: block;
-  width: 100%;
-  padding: 0 4px 3px;
-  border-radius: 6px;
-  text-align: center;
-}
-.cl-st > button:hover .cl-lb,
-.cl-st > button[aria-expanded="true"] .cl-lb {
-  text-decoration: underline;
-  text-decoration-color: var(--color-border-strong);
-  text-underline-offset: 3px;
-}
-.cl-lb,
-.cl-sm {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cl-lb {
-  color: var(--color-ink-bright);
-  font-size: 0.8125rem;
-  font-weight: 560;
-  line-height: 1.1rem;
-}
-.cl-sm {
-  color: var(--color-muted);
-  font-size: 0.6875rem;
-  line-height: 0.95rem;
-}
-.cl-st.pending .cl-lb,
-.cl-st.off .cl-lb {
-  color: var(--color-muted);
-  font-weight: 450;
-}
-.cl-st.pending .cl-sm,
-.cl-st.off .cl-sm {
-  color: var(--color-faint);
-}
-.cl-st.stale .cl-sm,
-.cl-st.overridden .cl-sm {
-  color: var(--color-sun);
-}
-.cl-st.missing .cl-sm,
-.cl-st.refused .cl-sm {
-  color: var(--color-danger);
-}
-.cl-svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-.cl-svg text {
-  font-family: var(--font-sans);
-}
-.cl-track {
-  fill: none;
-  stroke: var(--color-track);
-  stroke-width: 2;
-}
-.cl-track.on {
-  stroke: rgba(95, 169, 122, 0.6);
-}
-/* A step's mark. */
-.cl-nd {
-  --c: var(--color-border-strong);
-}
-.cl-nd.done {
-  --c: var(--color-success);
-}
-.cl-nd.running {
-  --c: var(--color-rain);
-}
-.cl-nd.stale,
-.cl-nd.overridden {
-  --c: var(--color-sun);
-}
-.cl-nd.missing,
-.cl-nd.refused {
-  --c: var(--color-danger);
-}
-.cl-fill {
-  fill: var(--c);
-}
-.cl-tick {
-  fill: none;
-  stroke: var(--color-panel);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.cl-ring {
-  fill: var(--color-panel);
-  stroke: var(--c);
-  stroke-width: 2;
-}
-.cl-nd.pending .cl-ring,
-.cl-nd.off .cl-ring {
-  stroke-width: 1.5;
-}
-.cl-nd.stale .cl-ring,
-.cl-nd.missing .cl-ring,
-.cl-nd.refused .cl-ring,
-.cl-nd.off .cl-ring {
-  stroke-dasharray: 3 3;
-}
-.cl-sign {
-  fill: none;
-  stroke: var(--c);
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-.cl-pulse {
-  fill: var(--c);
-  animation: cs-breathe 1.4s ease-in-out infinite;
-}
-.cl-halo {
-  fill: none;
-  stroke: var(--color-ink-dim);
-  stroke-width: 1.25;
-}
-/* Where the course stands (CourseNow.tsx, NowCard.tsx): amber waits for the
-   owner, rain for a machine, clay is work. The step it stands at takes that
-   colour: one mark, not two. */
+/* An orchestrator session's course: the station list that holds the session's
+   items (Stations.tsx), the card on whom it waits (NowCard.tsx), the sidebar's
+   bars (CourseLine.tsx) and the refusal card (RefusalCard.tsx). Colours: done
+   green, stale and overridden sun, missing and refused red, running rain. */
+
+/* Where the course stands (NowCard.tsx): amber waits for the owner, rain for
+   a machine, clay is work. */
 .m-you {
   --m: var(--color-sun);
 }
@@ -191,83 +13,6 @@
 }
 .m-work {
   --m: var(--color-accent-strong);
-}
-.cl-nd.here.running {
-  --c: var(--m, var(--color-rain));
-}
-.cl-nd.here .cl-halo {
-  stroke: var(--m, var(--color-ink-dim));
-}
-.cl-nd.m-you .cl-halo {
-  stroke-width: 2;
-}
-.cl-nd.m-work .cl-halo,
-.cl-nd.m-machine .cl-halo {
-  stroke-width: 2;
-  stroke-dasharray: 4.2 4.2;
-}
-.cl-nd.m-work .cl-halo {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: cl-turn 7s linear infinite;
-}
-.cl-nd.m-you .cl-pulse,
-.cl-nd.m-machine .cl-pulse {
-  animation: none;
-}
-@keyframes cl-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cl-nd.m-work .cl-halo {
-    animation: none;
-  }
-}
-.cn {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 7px;
-  padding: 3px 9px 3px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--m, var(--color-muted));
-  font-size: 0.8125rem;
-  white-space: nowrap;
-}
-.cn:hover,
-.cn[aria-expanded="true"] {
-  border-color: var(--color-border);
-  background: var(--color-raised);
-}
-.cn-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--m);
-}
-.cn-where {
-  color: var(--color-muted);
-}
-/* A narrow head keeps the session's title readable. */
-@media (max-width: 720px) {
-  .cn-where {
-    display: none;
-  }
-}
-.cn-chev {
-  width: 6px;
-  height: 6px;
-  margin: 0 1px 2px 2px;
-  border: solid var(--color-muted);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
-.cn[aria-expanded="true"] .cn-chev {
-  margin-bottom: -3px;
-  transform: rotate(-135deg);
 }
 .cn-card {
   max-width: 760px;
@@ -354,64 +99,6 @@
   color: var(--color-faint);
   font-size: 0.6875rem;
 }
-/* A way back: possible, taken, open now. */
-.cl-way {
-  --w: var(--color-faint);
-  transition: opacity 0.12s;
-}
-.cl-way.taken {
-  --w: var(--color-ink-dim);
-}
-.cl-way.open {
-  --w: var(--color-sun);
-}
-.cl-way.dim {
-  opacity: 0.15;
-}
-.cl-ln {
-  fill: none;
-  stroke: var(--w);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-}
-.cl-way.possible .cl-ln {
-  stroke-dasharray: 1.5 5;
-}
-.cl-way.open .cl-ln {
-  stroke-width: 2;
-  stroke-dasharray: 7 4;
-}
-.cl-head {
-  fill: var(--w);
-}
-.cl-chip rect {
-  fill: var(--color-panel);
-  stroke: var(--w);
-}
-.cl-chip text {
-  fill: var(--w);
-  font-size: 10.5px;
-  font-weight: 600;
-}
-.cl-why {
-  fill: var(--w);
-  font-size: 10.5px;
-}
-.cs-sha {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--color-ink-bright);
-}
-.cs-off {
-  width: fit-content;
-  margin: 0 12px 5px auto;
-  padding: 1px 7px;
-  border-radius: 6px;
-  background: var(--color-sun-tint);
-  color: var(--color-sun);
-  font-size: 0.6875rem;
-  white-space: nowrap;
-}
 .cs-dot {
   display: grid;
   place-items: center;
@@ -476,89 +163,194 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .running > button > .cs-dot::after,
-  .running > .cs-dot::after,
-  .cl-pulse {
+  .running > .cs-dot::after {
     animation: none;
   }
 }
 
-/* The step's popover: what Flow saw for it. */
-.cs-pop {
-  position: absolute;
-  top: calc(100% - 2px);
-  left: 50%;
-  z-index: 30;
-  width: min(420px, calc(100vw - 24px));
-  transform: translateX(-50%);
-  padding: 12px 14px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 10px;
-  background: var(--color-popover);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
-  font-size: 0.8125rem;
+/* The station list: the session's content, wider than a plain timeline. A
+   part's name over a panel of rows; a row opens to the station's thread. */
+.tl:has(> .st) {
+  max-width: 940px;
 }
-.cs-pop h4 {
+.st {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 6px;
-  color: var(--color-ink-bright);
-  font: 560 0.875rem/1.3 var(--font-sans);
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
-.cs-pop h4 .w {
-  margin-left: auto;
-  font-size: 0.75rem;
-  font-weight: 500;
+.st-ph {
+  margin: 0 0 8px 16px;
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  line-height: 1rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
 }
-.cs-pop dl {
-  display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
-  gap: 3px 10px;
+.st-acc {
   margin: 0;
-}
-.cs-pop dt {
-  color: var(--color-faint);
-}
-.cs-pop dd {
-  margin: 0;
-  color: var(--color-ink-dim);
-}
-.cs-why {
-  margin: 8px 0 0;
-  color: var(--color-ink-dim);
-  line-height: 1.25rem;
-}
-.cs-ways {
-  margin: 8px 0 0;
   padding: 0;
   list-style: none;
-  color: var(--color-ink-dim);
-  line-height: 1.25rem;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-panel);
 }
-.cs-ways li {
+.st-row {
+  border-top: 1px solid var(--color-border-faint);
+}
+.st-row:first-child {
+  border-top: 0;
+}
+.st-row.open {
+  background: var(--color-bg);
+}
+/* The panel clips nothing (a card's menu may reach out of it): the row and
+   its header round their own corners. */
+.st-row:first-child,
+.st-row:first-child > .st-h {
+  border-top-left-radius: 11px;
+  border-top-right-radius: 11px;
+}
+.st-row:last-child,
+.st-row:last-child:not(.open) > .st-h {
+  border-bottom-left-radius: 11px;
+  border-bottom-right-radius: 11px;
+}
+.st-h {
+  display: grid;
+  grid-template-columns:
+    16px 112px minmax(0, 1fr) 64px minmax(44px, max-content)
+    10px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 12px 16px;
+  text-align: left;
+}
+.st-h:hover:not(:disabled) {
+  background: var(--color-bg);
+}
+.st-h:disabled {
+  cursor: default;
+}
+/* Wide, the name and the fact are columns of the row. */
+.st-txt {
+  display: contents;
+}
+.st-nm {
+  overflow: hidden;
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-sm {
   display: flex;
-  gap: 10px;
-  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 0.8125rem;
 }
-.cs-ways li span {
+.st-fact {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-pass {
   flex: 0 0 auto;
   color: var(--color-faint);
   font-size: 0.75rem;
+  white-space: nowrap;
 }
-.cs-ways li.taken span {
-  color: var(--color-ink-dim);
+.st-du,
+.st-tm {
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
 }
-.cs-ways li.open span {
+.st-chev {
+  justify-self: end;
+  width: 6px;
+  height: 6px;
+  margin-bottom: 3px;
+  border: solid var(--color-faint);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.st-h[aria-expanded="true"] .st-chev {
+  margin: 3px 0 0;
+  transform: rotate(-135deg);
+}
+.st-wait .st-fact {
   color: var(--color-sun);
 }
-.cs-src {
-  margin: 10px 0 0;
-  padding-top: 8px;
-  border-top: 1px solid var(--color-border-strong);
-  color: var(--color-faint);
-  font-size: 0.6875rem;
-  line-height: 1rem;
+.st-row.pending .st-nm,
+.st-row.off .st-nm {
+  color: var(--color-muted);
+  font-weight: 450;
 }
+.st-row.pending .st-fact,
+.st-row.off .st-fact {
+  color: var(--color-faint);
+}
+.st-b {
+  padding: 4px 16px 24px 44px;
+}
+.st-thr {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-left: 16px;
+  border-left: 2px solid var(--color-border);
+}
+.st-thr > * {
+  min-width: 0;
+}
+.st-end {
+  display: block;
+}
+/* Narrow: no duration, the fact under the name. */
+@media (max-width: 900px) {
+  .st-h {
+    grid-template-columns: 16px minmax(0, 1fr) minmax(44px, max-content) 10px;
+    align-items: start;
+  }
+  .st-h > .cs-dot,
+  .st-h > .st-none {
+    margin-top: 2px;
+  }
+  .st-txt {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .st-fact {
+    white-space: normal;
+  }
+  .st-du {
+    display: none;
+  }
+  .st-tm {
+    padding-top: 2px;
+  }
+  .st-chev {
+    margin-top: 6px;
+  }
+  .st-b {
+    padding: 4px 12px 20px;
+  }
+  .st-thr {
+    padding-left: 12px;
+  }
+}
+
 .c-done {
   color: var(--color-success);
 }

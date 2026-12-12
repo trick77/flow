@@ -55,17 +55,17 @@ agent's own word. A step the agent only claims gets no stamp.
 ## Built: course stamps and merge guard
 
 The stamps without the floor are built (`docs/architecture.md` "Course and merge guard", mock
-`mocks/merge-guard.html`): a strip under the recap line, the sidebar's bars, a refusal card, a per-project switch.
+`mocks/merge-guard.html`): the station list as the session's content, the sidebar's bars, a refusal card, a
+per-project switch.
 Stamps come from the orchestrator's own log (the `code-review` Skill call, plan approval, implementer runs) and from
 git at check time for the gate; no agent declaration, no MCP budget. Mock round = a cycle's first implementer runs
 that write only HTML; mock accepted = the next plan proposal or approval.
 
-The strip has since become "Loops" (mock `mocks/course-views.html`, which also keeps the forms that lost: return
-arcs, network, passes, time lanes, ring). A course is a line with ways back, not a pipeline: two neighbouring
-steps that send work back and forth form an eye, a way back that skips a step runs as a line below, dotted while
-only possible, solid with a count once taken, amber while open. The ring showed the iteration well but had no
-place for a way back that lands in the middle. A line in the session head and a card under the drawing say where
-the course stands and on whom it waits: the owner, the gate, or agents at work.
+The course is the session page's content ("Process first", mock `mocks/session-views.html`; the drawings that
+lost are in `mocks/course-views.html`): a row per station in the parts Plan, Build, Ship, each opening to the
+timeline items logged since its span began, a second pass in the same row. Open by default: the current station
+and any holding a card that waits on the owner. A card above the composer says where the course stands and on
+whom it waits: the owner, the gate, or agents at work.
 
 ## Open before a plan
 

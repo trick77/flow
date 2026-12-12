@@ -2370,8 +2370,9 @@ says, and refuses the merge while a stamp is missing.
   with a guard socket (orchestrators) carry the hook; every other command never asks.
 - The owner's pass: `course.override {head}` holds for that commit; a new commit needs the stamps again. With several
   repos ahead it is keyed on the first one's HEAD.
-- Project switch `mergeGuard` (default on), pushed to flowd in the project list; off → the host allows everything,
-  the strip shows "guard off".
+- Project switch `mergeGuard` (default on), pushed to flowd in the project list; off → the host allows everything.
+- The session page shows the course as its content: a row per station, grouped Plan, Build, Ship, each holding the
+  timeline items logged since its span began (`course.spans`); a card above the composer says on whom it waits.
 - Not a security boundary. The host and the agent run as the same uid, so the agent can reach the host socket, and
   the guard is a lock on the standard paths only: a merge through the terminal, `gh api` or a renamed binary passes.
   It catches the agent forgetting a step, not an agent working around it.

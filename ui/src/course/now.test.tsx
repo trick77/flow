@@ -1,15 +1,5 @@
-import {
-  act,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-} from "@testing-library/react";
-
 import type { Course, CourseStep } from "../api/types.gen";
-import { CourseNow } from "./CourseNow";
-import { now, type Now } from "./model";
-import { useCourseFold } from "./useCourseFold";
+import { now } from "./model";
 
 const step = (
   id: CourseStep["id"],
@@ -86,37 +76,5 @@ describe("now", () => {
     expect(now(session("working", refused), [])).toMatchObject({
       mode: "work",
     });
-  });
-});
-
-describe("CourseNow", () => {
-  it("names on whom the course waits and folds it", () => {
-    const waits: Now = {
-      mode: "you",
-      why: "refused",
-      step: step("merge", "refused"),
-    };
-    const onToggle = vi.fn();
-    render(<CourseNow now={waits} folded={false} onToggle={onToggle} />);
-    const button = screen.getByRole("button", { name: /Waits for you/ });
-    expect(button).toHaveTextContent("Merge");
-    fireEvent.click(button);
-    expect(onToggle).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("useCourseFold", () => {
-  beforeEach(() => window.localStorage.clear());
-
-  it("keeps the owner's choice per session over the default, across mounts", () => {
-    const first = renderHook(() => useCourseFold("s1", false));
-    act(() => first.result.current[1]());
-    expect(first.result.current[0]).toBe(true);
-    expect(renderHook(() => useCourseFold("s2", true)).result.current[0]).toBe(
-      true,
-    );
-    expect(renderHook(() => useCourseFold("s1", false)).result.current[0]).toBe(
-      true,
-    );
   });
 });

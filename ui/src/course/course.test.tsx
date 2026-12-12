@@ -2,9 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { Course, CourseStep } from "../api/types.gen";
 import { json, routeFetch } from "../test/routeFetch";
-import { CourseLoops } from "./CourseLoops";
-import { place } from "./layout";
-import { current, ways } from "./model";
+import { current } from "./model";
 import { RefusalCard } from "./RefusalCard";
 
 const HEAD = "4f2a9c1d0e";
@@ -42,36 +40,6 @@ const fullCourse = (more: Partial<Course> = {}): Course => ({
   ...more,
 });
 
-describe("ways", () => {
-  it("draws the known ways between the steps shown, with the server's counts", () => {
-    const all = ways(
-      fullCourse({
-        backs: [
-          { from: "gate", to: "fixes", count: 2 },
-          // Not a way back: not drawn.
-          { from: "plan", to: "units", count: 1 },
-        ],
-      }),
-    );
-    const by = (key: string) => all.find((w) => `${w.from}>${w.to}` === key);
-    expect(by("gate>fixes")).toMatchObject({ state: "taken", count: 2 });
-    expect(by("merge>gate")).toMatchObject({ state: "possible", count: 0 });
-    expect(by("plan>units")).toBeUndefined();
-  });
-});
-
-describe("place", () => {
-  it("makes eyes of neighbours and lanes of the rest", () => {
-    const course = fullCourse();
-    const { eyes, lanes } = place(
-      course.steps.map((s) => s.id),
-      ways(course),
-    );
-    expect(eyes[0]?.from).toBe("plan_check");
-    expect(lanes).toBe(2);
-  });
-});
-
 describe("current", () => {
   it("is the furthest step running, else the refused merge, else the next to come", () => {
     expect(current(fullCourse())?.id).toBe("gate");
@@ -82,19 +50,6 @@ describe("current", () => {
         steps: [step("plan", "done"), step("units", "pending")],
       })?.id,
     ).toBe("units");
-  });
-});
-
-describe("CourseLoops", () => {
-  it("shows a mark per step and opens what Flow saw", () => {
-    render(<CourseLoops course={refusedCourse} />);
-    expect(screen.getAllByRole("listitem")).toHaveLength(5);
-    fireEvent.click(screen.getByRole("button", { name: /Gate/ }));
-    expect(screen.getByRole("region", { name: "Gate" })).toHaveTextContent(
-      "Commit4f2a9c1",
-    );
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("region", { name: "Gate" })).toBeNull();
   });
 });
 

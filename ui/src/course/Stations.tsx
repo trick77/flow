@@ -1,0 +1,212 @@
+import {
+  cloneElement,
+  isValidElement,
+  useId,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { useTranslation } from "react-i18next";
+
+import type { Course, CourseStepId } from "../api/types.gen";
+import type { TimelineItem } from "../timeline/fold";
+import { useFormatDuration } from "../timeline/time";
+import { waits } from "../timeline/Timeline";
+import { assign, splitFrom, type Pieces, type Station } from "./assign";
+import { Dot } from "./Dot";
+import { current, PHASES, phaseOf, summary, timeOf, type Now } from "./model";
+import "./course.css";
+
+// took is the time the station's finished passes took, in ms; undefined
+// while none finished.
+function took(st: Station): number | undefined {
+  let sum: number | undefined;
+  for (const sp of st.spans) {
+    if (sp.end === undefined) continue;
+    const ms = Date.parse(sp.end) - Date.parse(sp.at);
+    if (!Number.isNaN(ms)) sum = (sum ?? 0) + Math.max(0, ms);
+  }
+  return sum;
+}
+
+// Stations is an orchestrator session's content: the course's stations as an
+// accordion in its three parts, each holding the timeline items that belong
+// to it (assign). Open: the station the course stands at, every station with
+// a card that waits on the owner, and, with none current, the last with
+// items. The owner's toggles hold until the course moves on.
+export function Stations({
+  course,
+  items,
+  renderItem,
+  now,
+}: {
+  course: Course;
+  items: TimelineItem[];
+  renderItem: (item: TimelineItem) => ReactNode;
+  // Where the course stands: a station waiting on the owner says so.
+  now?: Now;
+}) {
+  const { t } = useTranslation("course");
+  const duration = useFormatDuration();
+  const id = useId();
+  const [pieces] = useState<Pieces>(() => new Map());
+  const { earlier, stations } = useMemo(
+    () => assign(items, course, pieces),
+    [items, course, pieces],
+  );
+  const here = current(course)?.id;
+  const [choice, setChoice] = useState<{
+    at?: CourseStepId;
+    open: Partial<Record<CourseStepId, boolean>>;
+  }>({ at: here, open: {} });
+  // The course moved on: the defaults apply again.
+  if (choice.at !== here) setChoice({ at: here, open: {} });
+  const chosen = choice.at === here ? choice.open : {};
+  const [earlierOpen, setEarlierOpen] = useState(false);
+
+  const lastWithItems = [...stations].reverse().find((s) => s.items.length > 0)
+    ?.step.id;
+  // The station following keeps in view.
+  const followed = here ?? lastWithItems;
+
+  // A last piece of a split group renders as its group would: the timeline
+  // knows the running group's live line by that object.
+  const show = (item: TimelineItem) => {
+    const from = splitFrom(item);
+    const el = from && renderItem(from);
+    return isValidElement(el)
+      ? cloneElement(el as ReactElement<{ item: TimelineItem }>, {
+          key: item.key,
+          item,
+        })
+      : renderItem(item);
+  };
+
+  const row = (st: Station) => {
+    const step = st.step;
+    const sid = step.id;
+    const has = st.items.length > 0;
+    const held = st.items.some(waits);
+    const open =
+      has &&
+      (held ||
+        (chosen[sid] ??
+          (sid === here || (here === undefined && sid === lastWithItems))));
+    const name = t(`step.${sid}`);
+    const fact = summary(t, step);
+    const n = st.spans.length;
+    const passes =
+      n > 1
+        ? sid === "mock" || sid === "mock_review"
+          ? t("st.round", { n })
+          : t("st.passes", { n })
+        : "";
+    const ms = took(st);
+    const latest = st.spans[n - 1];
+    const time = timeOf(latest?.end ?? latest?.at);
+    const youWait = now?.mode === "you" && now.step?.id === sid;
+    const body = `${id}-${sid}`;
+    const mark = followed === sid && (
+      <i className="st-end" data-follow-end="" />
+    );
+    return (
+      <li
+        key={sid}
+        className={
+          `st-row ${step.state}` +
+          (open ? " open" : "") +
+          (youWait ? " st-wait" : "")
+        }
+        aria-current={sid === here ? "step" : undefined}
+      >
+        <button
+          type="button"
+          className="st-h"
+          disabled={!has}
+          aria-expanded={has ? open : undefined}
+          aria-controls={open ? body : undefined}
+          aria-disabled={held || undefined}
+          aria-label={t("st.label", { name, fact })}
+          onClick={() => {
+            if (held) return;
+            setChoice({ at: here, open: { ...chosen, [sid]: !open } });
+          }}
+        >
+          <Dot state={step.state} />
+          <span className="st-txt">
+            <span className="st-nm">{name}</span>
+            <span className="st-sm">
+              <span className="st-fact" title={fact}>
+                {fact}
+              </span>
+              {passes && <span className="st-pass">{passes}</span>}
+            </span>
+          </span>
+          <span className="st-du">{ms === undefined ? "" : duration(ms)}</span>
+          <span className="st-tm">{time}</span>
+          <i className={has ? "st-chev" : undefined} aria-hidden="true" />
+        </button>
+        {!open && mark}
+        {open && (
+          <div className="st-b" id={body}>
+            <div className="st-thr">{st.items.map(show)}</div>
+            {mark}
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  const groups = PHASES.map(
+    ([phase]) =>
+      [phase, stations.filter((s) => phaseOf(s.step.id) === phase)] as const,
+  ).filter(([, list]) => list.length > 0);
+  const earlierBody = `${id}-earlier`;
+
+  return (
+    <div className="st" role="group" aria-label={t("label")}>
+      {earlier.length > 0 && (
+        <ul className="st-acc">
+          <li className={"st-row st-earlier" + (earlierOpen ? " open" : "")}>
+            <button
+              type="button"
+              className="st-h"
+              aria-expanded={earlierOpen}
+              aria-controls={earlierOpen ? earlierBody : undefined}
+              aria-label={t("st.label", {
+                name: t("st.earlier"),
+                fact: t("st.earlierFact"),
+              })}
+              onClick={() => setEarlierOpen((o) => !o)}
+            >
+              <span className="st-none" />
+              <span className="st-txt">
+                <span className="st-nm">{t("st.earlier")}</span>
+                <span className="st-sm">
+                  <span className="st-fact">{t("st.earlierFact")}</span>
+                </span>
+              </span>
+              <span className="st-du" />
+              <span className="st-tm" />
+              <i className="st-chev" aria-hidden="true" />
+            </button>
+            {earlierOpen && (
+              <div className="st-b" id={earlierBody}>
+                <div className="st-thr">{earlier.map(show)}</div>
+              </div>
+            )}
+          </li>
+        </ul>
+      )}
+      {groups.map(([phase, list]) => (
+        <section key={phase} aria-labelledby={`${id}-${phase}`}>
+          <h3 className="st-ph" id={`${id}-${phase}`}>
+            {t(`phase.${phase}`)}
+          </h3>
+          <ul className="st-acc">{list.map(row)}</ul>
+        </section>
+      ))}
+    </div>
+  );
+}

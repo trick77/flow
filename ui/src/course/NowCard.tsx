@@ -2,9 +2,19 @@ import { useTranslation } from "react-i18next";
 
 import type { BackgroundTask } from "../timeline/fold";
 import { useFormatDuration, useNow } from "../timeline/time";
-import { useSince } from "./CourseNow";
 import type { Now } from "./model";
 import "./course.css";
+
+// useSince is how long ago an ISO time was, as text; empty without one.
+function useSince(at: string | undefined): string {
+  const { t } = useTranslation("course");
+  const clock = useNow();
+  const duration = useFormatDuration();
+  const start = at === undefined ? NaN : Date.parse(at);
+  return Number.isNaN(start)
+    ? ""
+    : t("since", { d: duration(Math.max(0, clock - start)) });
+}
 
 // Actor is one that works for the course right now.
 export interface Actor {
@@ -53,7 +63,7 @@ export function actorsOf(
   return out;
 }
 
-// NowCard says where the course stands under its drawing: on whom it waits,
+// NowCard says where the course stands above the composer: on whom it waits,
 // at which step, why, and who works. It offers nothing to press: answers,
 // approvals and the merge pass stay where they are.
 export function NowCard({
