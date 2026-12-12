@@ -219,8 +219,7 @@ func TestFollow_survivesTransientStoreErrors(t *testing.T) {
 	})
 }
 
-// A follower whose sandbox does not run asks ever more rarely (each look takes the project's lock and asks Incus),
-// and at once when the sandbox changes; another app event does not wake it.
+// A follower whose sandbox does not run asks ever more rarely (each look takes the project's lock and asks Incus).
 func TestFollow_backsOffWhileTheSandboxIsDown(t *testing.T) {
 	r := newRig(t)
 	r.svc.Retry = 40 * time.Millisecond
@@ -237,25 +236,38 @@ func TestFollow_backsOffWhileTheSandboxIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Waits of 40, 80, 160, 320, 640, 1280 ms: the seventh look comes after about 2.5 s (a fixed 40 ms: about 250 ms).
+	// A lower bound only: slowness cannot fail it.
 	waittest.For(t, "seven looks", func() bool { return r.sb.warms.Load() >= 7 })
 	if el := time.Since(start); el < 1600*time.Millisecond {
 		t.Errorf("seven looks within %s: no backoff", el)
 	}
-	n := r.sb.warms.Load() // the next wait is 2.56 s
+}
+
+// A follower waiting for its sandbox asks at once when the sandbox changes; another app event does not wake it. With an
+// hour's wait no later look can be the timer's, so no wall-time bound decides the outcome.
+func TestFollow_sandboxChangeWakesTheFollower(t *testing.T) {
+	r := newRig(t)
+	r.svc.Retry = time.Hour
+	r.svc.MaxRetry = time.Hour
+	if err := r.svc.Store.Create(t.Context(), Session{ID: "s1", ProjectID: "p1", Name: "s1", Provider: "claude",
+		Model: "m", Mode: "auto", Branch: "b"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.sb.warmErr = sandboxes.ErrNotWarm
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := r.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waittest.For(t, "the first look", func() bool { return r.sb.warms.Load() >= 1 })
+	n := r.sb.warms.Load()
 	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, ProjectID: "p1"})
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(400 * time.Millisecond) // a window for a wrong wake-up, not a sync
 	if got := r.sb.warms.Load(); got != n {
 		t.Errorf("a project change woke the follower: %d looks, want %d", got, n)
 	}
 	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, Sandbox: &apitypes.Sandbox{}})
-	// Below the 2.16 s the natural wait has left: a later look could be that wait's, not the change's.
-	deadline := time.Now().Add(2 * time.Second)
-	for r.sb.warms.Load() == n {
-		if time.Now().After(deadline) {
-			t.Fatal("the sandbox change did not wake the follower")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "the sandbox change wakes the follower", func() bool { return r.sb.warms.Load() > n })
 }
 
 // A sandbox stopped mid-turn ends every unit without a turn.ended in the log: the follower, finding it stopped,

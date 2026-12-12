@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -376,10 +378,7 @@ func TestMirror_heldNoteSentWhenQuiet(t *testing.T) {
 		r.svc.mirrorPass(ctx, following{scripted{evs: []event.Event{oldStatus(t, 1, event.SessionStatusApproval)}}}, se,
 			map[string]bool{}, map[string]toolInfo{}, ns)
 	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(n.list()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "a notification", func() bool { return len(n.list()) > 0 })
 	cancel()
 	<-done
 	if got := n.list(); !slices.Equal(got, want(NoteApproval)) {
@@ -432,10 +431,7 @@ func TestMirror_doneAfterTheQuietTime(t *testing.T) {
 		r.svc.mirrorPass(ctx, following{scripted{evs: []event.Event{status(t, 1, event.SessionStatusDone)}}}, se,
 			map[string]bool{}, map[string]toolInfo{}, &noteState{})
 	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(n.list()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "a notification", func() bool { return len(n.list()) > 0 })
 	cancel()
 	<-done
 	if got := n.list(); !slices.Equal(got, want(NoteDone)) {
@@ -498,10 +494,7 @@ func TestMirror_heldNoteSurvivesAFailedRead(t *testing.T) {
 	flaky.mu.Unlock()
 	ns = &noteState{held: NoteApproval, heldStatus: "approval"}
 	r.svc.armHeld(t.Context(), "s1", ns)
-	deadline := time.Now().Add(5 * time.Second)
-	for len(n.list()) < 2 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "two notifications", func() bool { return len(n.list()) >= 2 })
 	ns.endPass()
 	if got := n.list(); len(got) != 2 {
 		t.Errorf("timer retry: notified %q", got)
