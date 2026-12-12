@@ -13,6 +13,14 @@ const run = (id: string, more: Partial<CourseUnit> = {}): CourseUnit => ({
 });
 
 describe("FixesResult", () => {
+  // The fixtures are stamped 2026-12-12: a stamp of today reads as its time
+  // of day only.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
   it("lists each run with the findings before it, its time and end", () => {
     render(
       <FixesResult
