@@ -441,7 +441,10 @@ tree while it is on disk.
 host turns each record into a `check.ran` and deletes it once written; a run in a background task or the owner's
 terminal lands with the next turn's end. Read from the record, not the push's output: agents pipe a push through
 `tail` and tool output is capped, both cut the FAIL lines. The checks area keeps them per project and lists the tests
-that were red in one run and green in another (`listFlakyTests`).
+that were red in one run and green in another (`listFlakyTests`). After each run it adds it writes that list to
+`.flaky-tests.md` beside the project's `.sessions/` (flowd's `PUT /v1/projects/{dir}/flaky-tests`), which the flow
+note names: an agent told to fix the flaky tests reads it there, with no tool in every request. A write that fails is
+logged; the next run writes the file whole again.
 
 A `tool.started` of kind `subagent` carries the type the call asked for (`agentType`: general-purpose, Explore, cut to
 100 bytes; the adapter reads it from the uncut `input`) and, where the provider reports one, `background` for a call

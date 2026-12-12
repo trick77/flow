@@ -17,14 +17,14 @@ var _ Store = SQL{}
 
 // Insert implements Store, in one transaction. The project's existence is part of the statement: a project deleted
 // meanwhile inserts nothing instead of failing on the foreign key.
-func (s SQL) Insert(ctx context.Context, r Run, failed []Failure, keep int) (err error) {
+func (s SQL) Insert(ctx context.Context, r Run, failed []Failure, keep int) (added bool, err error) {
 	steps, err := json.Marshal(r.Steps)
 	if err != nil {
-		return err
+		return false, err
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() {
 		if err != nil {
@@ -39,23 +39,35 @@ func (s SQL) Insert(ctx context.Context, r Run, failed []Failure, keep int) (err
 		r.SessionID, r.Seq, r.Repo, r.Head, r.Dirty, store.Format(r.StartedAt), store.Format(r.EndedAt),
 		string(r.Result), string(steps), r.ProjectID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return tx.Rollback() // there already, or no project: nothing to add
+		return false, tx.Rollback() // there already, or no project: nothing to add
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, f := range failed {
 		if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO check_failures (run_id, step, scope, name)
 			VALUES (?, ?, ?, ?)`, id, f.Step, f.Scope, f.Name); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM check_runs WHERE project_id = ?1 AND id NOT IN
 		(SELECT id FROM check_runs WHERE project_id = ?1 ORDER BY started_at DESC, id DESC LIMIT ?2)`,
 		r.ProjectID, keep); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Project implements Store.
+func (s SQL) Project(ctx context.Context, projectID string) (name, dir string, ok bool, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT name, dir FROM projects WHERE id = ?`, projectID).Scan(&name, &dir)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	return name, dir, err == nil && dir != "", err
 }
 
 // HasProject implements Store.

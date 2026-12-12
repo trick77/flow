@@ -7,10 +7,18 @@ package checks
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
 	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdclient"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/metering"
 )
 
@@ -20,17 +28,34 @@ const KeepRuns = 500
 
 // Store keeps the runs.
 type Store interface {
-	// Insert adds a run and its failures once: a run already there by (session, seq) adds nothing. A project gone
-	// meanwhile adds nothing either. It then drops the project's runs beyond the newest keep.
-	Insert(ctx context.Context, r Run, failed []Failure, keep int) error
+	// Insert adds a run and its failures once (added true): a run already there by (session, seq) adds nothing. A
+	// project gone meanwhile adds nothing either. It then drops the project's runs beyond the newest keep.
+	Insert(ctx context.Context, r Run, failed []Failure, keep int) (added bool, err error)
 	// HasProject says whether the project exists.
 	HasProject(ctx context.Context, projectID string) (bool, error)
+	// Project is the project's name and its directory in the sandbox; ok false when it is gone or has no directory yet.
+	Project(ctx context.Context, projectID string) (name, dir string, ok bool, err error)
 	// Runs is a project's runs, oldest first, with each run's failures by its id.
 	Runs(ctx context.Context, projectID string) ([]Run, map[int64][]Failure, error)
 }
 
-// Recorder takes check.ran from the sessions follower (sessions.Meter): idempotent by session and seq.
-type Recorder struct{ Store Store }
+// Sandbox is the sandbox's flowd when it runs (sessions.Sandboxes.Warm), never starting it.
+type Sandbox interface {
+	Warm(ctx context.Context) (flowdproto.API, error)
+}
+
+// fileTimeout bounds one write of the flaky tests file: the follower waits for it.
+const fileTimeout = 10 * time.Second
+
+// Recorder takes check.ran from the sessions follower (sessions.Meter): idempotent by session and seq. After a run
+// it adds, it writes the project's flaky tests to layout.FlakyTestsFile in the sandbox (Sandbox nil: no file), where
+// an agent told to fix them reads them. The file is a view: a write that fails is logged, never the follower's
+// error, and the next run writes it whole again.
+type Recorder struct {
+	Store   Store
+	Sandbox Sandbox
+	Log     *slog.Logger
+}
 
 // Observe implements sessions.Meter.
 func (r *Recorder) Observe(ctx context.Context, se metering.Session, e event.Event) error {
@@ -48,8 +73,88 @@ func (r *Recorder) Observe(ctx context.Context, se metering.Session, e event.Eve
 	for _, f := range c.Failed {
 		failed = append(failed, Failure{Step: f.Step, Scope: f.Scope, Name: f.Name})
 	}
-	return r.Store.Insert(ctx, run, failed, KeepRuns)
+	added, err := r.Store.Insert(ctx, run, failed, KeepRuns)
+	if err != nil || !added || r.Sandbox == nil {
+		return err
+	}
+	if err := r.writeFile(ctx, se.ProjectID); err != nil && ctx.Err() == nil {
+		r.log().Warn("flaky tests file", "project", se.ProjectID, "err", err)
+	}
+	return nil
 }
+
+func (r *Recorder) log() *slog.Logger {
+	if r.Log != nil {
+		return r.Log
+	}
+	return slog.Default()
+}
+
+// writeFile writes the project's flaky tests, as the API lists them, to its file in the sandbox.
+func (r *Recorder) writeFile(ctx context.Context, projectID string) error {
+	ctx, cancel := context.WithTimeout(ctx, fileTimeout)
+	defer cancel()
+	name, dir, ok, err := r.Store.Project(ctx, projectID)
+	if err != nil || !ok {
+		return err
+	}
+	runs, failed, err := r.Store.Runs(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	api, err := r.Sandbox.Warm(ctx)
+	if err != nil {
+		return err
+	}
+	err = api.PutFlakyTests(ctx, dir, []byte(render(name, flaky(runs, failed))))
+	if errors.Is(err, flowdclient.ErrUnsupported) {
+		return nil // a flowd older than the file: the next one after an update writes it
+	}
+	return err
+}
+
+// render is the file an agent reads: the tests grouped by repository, each with its step, package or file and how
+// often it was red.
+func render(project string, tests []apitypes.FlakyTest) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Flaky tests of %s\n\n", project)
+	b.WriteString("Tests ship's gate saw red in one run and green in another on the same code, from the project's " +
+		"last " + strconv.Itoa(KeepRuns) + " gate runs. Flow rewrites this file after every gate run.\n")
+	if len(tests) == 0 {
+		b.WriteString("\nNone seen.\n")
+		return b.String()
+	}
+	byRepo := map[string][]apitypes.FlakyTest{}
+	var repos []string
+	for _, t := range tests {
+		if _, ok := byRepo[t.Repo]; !ok {
+			repos = append(repos, t.Repo)
+		}
+		byRepo[t.Repo] = append(byRepo[t.Repo], t)
+	}
+	left := len(tests)
+	for _, repo := range repos {
+		fmt.Fprintf(&b, "\n## %s\n\n", repo)
+		for _, t := range byRepo[repo] {
+			name := "(the whole package or file: it failed without a test named)"
+			if t.Name != "" {
+				name = "`" + t.Name + "`"
+			}
+			line := fmt.Sprintf("- %s in `%s`, step `%s`: red in %d of %d runs, last %s\n", name, t.Scope, t.Step,
+				t.Red, t.Runs, t.LastRedAt.UTC().Format(time.DateOnly))
+			if b.Len()+len(line) > fileBudget {
+				fmt.Fprintf(&b, "\n%d more, left out for the file's size: the project page lists them all.\n", left)
+				return b.String()
+			}
+			b.WriteString(line)
+			left--
+		}
+	}
+	return b.String()
+}
+
+// fileBudget keeps the file within what flowd takes, with room for the closing line.
+const fileBudget = flowdproto.MaxFlakyTests - 256
 
 // Forget implements sessions.Meter: the Recorder keeps nothing per session.
 func (r *Recorder) Forget(string) {}
