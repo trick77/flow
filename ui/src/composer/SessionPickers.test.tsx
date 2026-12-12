@@ -126,6 +126,15 @@ describe("SessionPickers", () => {
     expect(props.onError).toHaveBeenLastCalledWith(null);
   });
 
+  it("lists an OpenCode model by its label only, not its key provider", () => {
+    view({ provider: "opencode", model: "qwen" });
+    fireEvent.click(screen.getByRole("button", { name: /^Model: / }));
+    expect(
+      screen.getByRole("menuitemradio", { name: /Qwen3 Coder/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("openrouter")).toBeNull();
+  });
+
   it("fixes an orchestrated session's model and effort, the mode still changes", async () => {
     fetchMock.mockResolvedValueOnce(
       json(200, { summary: { model: "claude-opus-5-5", mode: "auto" } }),
@@ -195,5 +204,9 @@ describe("useSessionOptions", () => {
       label: en.common.agentOrchestrated,
       disabled: false,
     });
+    // An available OpenCode model shows its label only, not its key provider.
+    expect(
+      options.find((o) => o.value === "opencode:qwen")?.description,
+    ).toBeUndefined();
   });
 });

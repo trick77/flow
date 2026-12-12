@@ -116,7 +116,7 @@ export function SessionPickers({
   const busy = settingsBusy(pending);
   const providerInfo = catalog?.providers.find((p) => p.provider === provider);
   const modelOptions: PickerOption<string>[] = (providerInfo?.models ?? []).map(
-    (m) => ({ value: m.id, label: m.label, description: m.via }),
+    (m) => ({ value: m.id, label: m.label }),
   );
   const modelInfo = providerInfo?.models.find((m) => m.id === shownModel);
   const offeredEfforts = efforts(providerInfo, modelInfo);
