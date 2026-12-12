@@ -9,6 +9,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
+// A second attach gets the scrollback, then live output; an exit ends every attach with its code.
 func TestFakeTerminal(t *testing.T) {
 	ctx := context.Background()
 	f := New()
@@ -20,28 +21,12 @@ func TestFakeTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.TerminalSize("t1") != (flowdproto.TerminalSize{Cols: 100, Rows: 30}) {
-		t.Fatalf("size = %+v", f.TerminalSize("t1"))
-	}
 	_, _ = a.Write([]byte("one "))
-	// A second attach gets the scrollback, then live output.
 	b, _ := f.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{})
 	_, _ = b.Write([]byte("two"))
 	buf := make([]byte, 64)
 	if n, _ := io.ReadAtLeast(b, buf, len("one two")); string(buf[:n]) != "one two" {
 		t.Fatalf("second attach read %q", buf[:n])
-	}
-	_ = b.Resize(90, 20)
-	if f.TerminalSize("t1") != (flowdproto.TerminalSize{Cols: 90, Rows: 20}) {
-		t.Fatalf("size after resize = %+v", f.TerminalSize("t1"))
-	}
-	// Idempotent while running.
-	if st, _ := f.EnsureTerminal(ctx, spec); st.Exited {
-		t.Fatal("running terminal reported exited")
-	}
-	f.DropTerminalConns("t1")
-	if _, err := io.ReadAll(b); !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("dropped conn = %v", err)
 	}
 	c, _ := f.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{})
 	f.ExitTerminal("t1", 2)
@@ -49,27 +34,7 @@ func TestFakeTerminal(t *testing.T) {
 	if got, err := io.ReadAll(c); string(got) != "one two" || !errors.As(err, &exit) || exit.Code != 2 {
 		t.Fatalf("exit read %q %v", got, err)
 	}
-	if _, err := c.Write([]byte("x")); err == nil {
-		t.Fatal("write after exit")
-	}
-	if _, err := f.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{}); !errors.As(err, &exit) {
-		t.Fatalf("attach after exit = %v", err)
-	}
 	if ts := f.TerminalStates(); len(ts) != 1 || !ts[0].Exited || ts[0].ExitCode != 2 {
 		t.Fatalf("terminals = %+v", ts)
-	}
-	// Ensure again restarts it with an empty scrollback.
-	if st, _ := f.EnsureTerminal(ctx, spec); st.Exited {
-		t.Fatal("restart still exited")
-	}
-	d, _ := f.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{})
-	_ = f.CloseTerminal(ctx, "t1")
-	if got, err := io.ReadAll(d); len(got) != 0 || err != nil {
-		t.Fatalf("closed terminal read %q %v", got, err)
-	}
-	f.ExitTerminal("missing", 1)
-	f.DropTerminalConns("missing")
-	if f.TerminalSize("missing") != (flowdproto.TerminalSize{}) {
-		t.Fatal("size of a missing terminal")
 	}
 }

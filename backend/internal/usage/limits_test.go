@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
-	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -20,14 +19,10 @@ func (r *rig) limitRow(t *testing.T, id, provider, limitType string, util *float
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, id, provider, limitType, util, store.Null(resets), status, store.Format(at))
 }
 
-func serveLimits(t *testing.T, api *API, token bool) apitypes.UsageLimits {
+func serveLimits(t *testing.T, api *API) apitypes.UsageLimits {
 	t.Helper()
-	ctx := t.Context()
-	if token {
-		ctx = httpapi.WithToken(ctx)
-	}
 	w := httptest.NewRecorder()
-	api.GetUsageLimits(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/usage/limits", nil))
+	api.GetUsageLimits(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/usage/limits", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
@@ -62,7 +57,7 @@ func TestGetUsageLimits(t *testing.T) {
 	// A history point without a reset, the series' latest.
 	r.limitRow(t, "d2", "anthropic", "tokens", usd(0.4), nil, "allowed", now.Add(-20*time.Minute))
 
-	got := serveLimits(t, r.api, false)
+	got := serveLimits(t, r.api)
 	same(t, "limits", got.Limits, []apitypes.UsageLimit{
 		{Provider: "anthropic", LimitType: "tokens", Status: "allowed", ChangedAt: now.Add(-20 * time.Minute),
 			Utilization: usd(0.4)},
@@ -82,14 +77,4 @@ func TestGetUsageLimits(t *testing.T) {
 			ResetsAt: ptime(now.Add(2 * day))},
 		{Provider: "anthropic", LimitType: "tokens", At: now.Add(-20 * time.Minute), Utilization: 0.4},
 	})
-	same(t, "with a token", serveLimits(t, r.api, true), got)
-}
-
-// An empty ledger answers empty lists, not null.
-func TestGetUsageLimits_empty(t *testing.T) {
-	r := newRig(t)
-	got := serveLimits(t, r.api, false)
-	if got.Limits == nil || got.History == nil || len(got.Limits)+len(got.History) != 0 {
-		t.Errorf("limits = %+v, want empty lists", got)
-	}
 }

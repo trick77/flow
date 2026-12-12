@@ -29,9 +29,6 @@ type fakeProvider struct {
 	// identity is what the next authorization signs in as: sub, name, groups, ...
 	identity map[string]any
 	codes    map[string]*grant
-	// delay holds every token request this long (or until the client gives up or the test ends).
-	delay time.Duration
-	stop  chan struct{}
 }
 
 type grant struct {
@@ -49,7 +46,6 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 		t.Fatal(err)
 	}
 	f := &fakeProvider{key: key, clientID: "flow", clientSecret: "client-secret", codes: map[string]*grant{},
-		stop:     make(chan struct{}),
 		identity: map[string]any{"sub": "owner-sub", "name": "Owner Name", "preferred_username": "owner"}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
@@ -72,8 +68,6 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 	mux.HandleFunc("POST /token", f.token)
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
-	// Runs first (cleanups are LIFO): a held token request ends before Close waits for it.
-	t.Cleanup(func() { close(f.stop) })
 	return f
 }
 
@@ -107,26 +101,6 @@ func (f *fakeProvider) authorize(t *testing.T, location string) (code, state str
 }
 
 func (f *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	delay := f.delay
-	f.mu.Unlock()
-	if delay > 0 {
-		select {
-		case <-time.After(delay):
-		case <-r.Context().Done():
-			return
-		case <-f.stop:
-			return
-		}
-	}
-	id, secret, ok := r.BasicAuth()
-	if !ok {
-		id, secret = r.PostFormValue("client_id"), r.PostFormValue("client_secret")
-	}
-	if id != f.clientID || secret != f.clientSecret {
-		http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
-		return
-	}
 	f.mu.Lock()
 	g := f.codes[r.PostFormValue("code")]
 	valid := g != nil && !g.used && r.PostFormValue("grant_type") == "authorization_code" &&

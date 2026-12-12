@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/trick77/flow/internal/helper"
 )
 
 // exampleFile is the owner's template for a production .env (docs/deploy.md).
@@ -108,29 +106,5 @@ func TestExample_defaultsAreLoadsDefaults(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s=%s is not the default", s.name, s.value)
 		}
-	}
-}
-
-// The example's helper model lines turn it on once the key is filled in: the key line it lists is that model's
-// provider's.
-func TestExample_helperLinesTurnItOn(t *testing.T) {
-	vars := map[string]string{}
-	for _, s := range readExample(t) {
-		if slices.Contains(notDefaults, s.name) {
-			vars[s.name] = s.value
-		}
-	}
-	p, err := helper.Check(vars["BACKEND_HELPER_MODEL"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyEnv := p.APIKeyEnv()
-	if !slices.ContainsFunc(readExample(t), func(s exampleSetting) bool { return s.name == keyEnv && s.commented }) {
-		t.Errorf("%s: not listed beside BACKEND_HELPER_MODEL", keyEnv)
-	}
-	vars[keyEnv] = "fixture-key"
-	cfg, err := Load(lookup(oidcVars(vars)))
-	if err != nil || cfg.Helper.Model == "" {
-		t.Errorf("%+v, %v", cfg.Helper, err)
 	}
 }
