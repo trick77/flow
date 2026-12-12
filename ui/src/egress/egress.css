@@ -213,9 +213,11 @@
   align-items: flex-start;
   min-width: 0;
 }
+/* Shrinks past its content so a sentence-long reason cannot squeeze the host. */
 .eg-row .eg-why {
-  flex: 0 0 auto;
-  max-width: 420px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(420px, 50%);
   text-align: right;
 }
 @media (max-width: 560px) {
