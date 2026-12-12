@@ -267,7 +267,8 @@ except one still running when the server shuts down: Flow ends it, waits up to 5
 Push notifications: with push on (`BACKEND_SEAL_KEY` set), the server posts to the push service of each subscribed
 browser (Google, Mozilla, Apple, Microsoft hosts). The payload (session title, project name, one fixed sentence) is
 encrypted for the browser; the push service sees the endpoint, the size and the time. Nothing is sent until the
-owner turns notifications on for a device. It needs egress to those hosts on 443.
+owner turns notifications on for a device. It needs egress to those hosts on 443, and to each deploy server's URL
+("Deploy servers") once one is registered.
 
 ## Previews
 
@@ -318,6 +319,37 @@ sandbox start and every 10 min; red and orange also send a push note.
 Switching back: `EGRESS_LOCK=0 sh deploy/host-setup.sh` removes the lock first, then `BACKEND_EGRESS_PROXY=0` with
 the listen address kept: sessions started while it was on keep using the proxy until they end. Switching off with
 the lock still in place cuts the sandbox off the internet. `host-teardown.sh` removes the lock with the rest.
+
+## Deploy servers
+
+A deploy server is a Docker host running the deploy agent (`ghcr.io/trick77/ship-agent`, from `trick77/ship`, set up
+as its `agent/README.md` says) behind Traefik, with a bearer token. The agent lists the compose services running
+there and updates one to the image its compose file names (`compose pull`, then `up -d --wait`). It writes nothing
+on the host. Only services labelled `ship.deploy=true` take part.
+
+Settings › Deploy servers registers one: a name, its `https` URL, the token. Flow stores only that (table
+`deploy_servers`, the token sealed with `BACKEND_SEAL_KEY` like the other secrets) and asks each server live what
+runs there: no static map of images to servers. A running image belongs to a project when its repository is
+`ghcr.io/<owner>/<repo>` or `ghcr.io/<owner>/<repo>-<suffix>` for one of the project's GitHub repos. Flow's server
+needs outbound HTTPS to every registered URL.
+
+While at least one server is registered, an orchestrator session gets the MCP tool `deploy` (OpenCode sessions do
+not). It is decided when the session's host starts: a server added later reaches a running session at its next host
+start. Its forms:
+
+- no arguments: the project's targets, per server;
+- `server`, `project` (the compose project), `service`, optionally `version` to expect: deploys and follows the run;
+- `server`, `id`: a run's status.
+
+Flow talks to the agent; the token never enters the sandbox. A session deploys only targets whose image belongs to
+its own project; subagents cannot call the tool. "Release and deploy" to an orchestrator: it starts the release,
+waits for the run, then calls `deploy` with the released version; the course shows `deploy` after `release`.
+
+Flow itself: run an agent on Flow's host and label Flow's own compose service `ship.deploy=true`. Flow restarts in
+the middle of the run; the session reads the result afterwards with `server` + `id`.
+
+Limits: no rollback (compose keeps naming `:latest`, the agent writes no files), public images only, the agent does
+not update itself.
 
 ## Backup
 
