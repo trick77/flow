@@ -311,3 +311,114 @@ func TestCycle_earlierBounded(t *testing.T) {
 		t.Fatalf("earlier %s", earlierText(e))
 	}
 }
+
+// shippedLog is a planned cycle whose push passed the gate on c3 (with a gate line) and whose merge of pull request 7
+// is done, git read after each.
+func shippedLog(t *testing.T) *log {
+	l := builtLog(t).review("r1", twoFindings).run("p1", "git push -u origin flow/a 2>&1", gateOut, event.ToolStatusOk)
+	l.saw(pushed)
+	l.bash("m", "gh pr merge 7 --rebase", event.ToolStatusOk)
+	l.saw(pushed)
+	if s := want(t, l.f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 1); s.Commit != "c3" || s.At == nil {
+		t.Fatalf("gate %+v", s)
+	}
+	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateDone, 1)
+	return l
+}
+
+// wantGatePending checks the gate says nothing yet: no commit, no time, no line.
+func wantGatePending(t *testing.T, l *log, git []Git) {
+	t.Helper()
+	if s := want(t, l.f.Steps(git), event.CourseStepIdGate, event.CourseStatePending, 0); s.Commit != "" || s.At != nil {
+		t.Fatalf("gate %+v", s)
+	}
+	if g := l.f.GateLine(git); g != "" {
+		t.Fatalf("gate line %q", g)
+	}
+}
+
+func TestCycle_gateWaitsForTheRoundsOwnHead(t *testing.T) {
+	l := shippedLog(t)
+	l.agent("u2", "implementer")
+	// HEAD is still what the merged cycle pushed: this round has passed no gate.
+	wantGatePending(t, l, pushed)
+	e := l.f.Earlier()
+	if len(e) != 1 {
+		t.Fatalf("earlier %+v", e)
+	}
+	if s := want(t, e[0].Steps, event.CourseStepIdGate, event.CourseStateDone, 1); s.Commit != "c3" {
+		t.Fatalf("earlier gate %+v", s)
+	}
+	l.done("u2")
+	l.saw(pushed)
+	wantGatePending(t, l, pushed)
+
+	// The guard judges a merge with nothing new as before: git says the gate passed, only the round's review lacks.
+	if missing, head, merge := l.f.Check("gh pr merge 8 --rebase", pushed); !merge || head != "c3" ||
+		!slices.Equal(missing, []event.CourseStepId{event.CourseStepIdCodeReview}) {
+		t.Fatalf("missing %v head %q", missing, head)
+	}
+
+	// A commit not pushed yet: the gate as git says, stale on the old push.
+	unpushed := []Git{{Repo: "o/r", Head: "c4", Pushed: "c3", Hook: true, Ahead: 2}}
+	l.commit("c4")
+	l.saw(unpushed)
+	if s := want(t, l.f.Steps(unpushed), event.CourseStepIdGate, event.CourseStateStale, 0); s.Commit != "c3" {
+		t.Fatalf("gate %+v", s)
+	}
+
+	// Its push passes the gate on the new HEAD, with the push's time and line.
+	next := []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}}
+	l.run("p2", "git push 2>&1", gateOut, event.ToolStatusOk)
+	end := l.at
+	l.saw(next)
+	if s := want(t, l.f.Steps(next), event.CourseStepIdGate, event.CourseStateDone, 0); s.Commit != "c4" ||
+		s.At == nil || !s.At.Equal(end) {
+		t.Fatalf("gate %+v", s)
+	}
+	if g := l.f.GateLine(next); g != "ship: check passed in 3m1s" {
+		t.Fatalf("gate line %q", g)
+	}
+
+	// Once moved, a reset back to the old commit is this round's own: the gate reads git as ever.
+	l.saw(pushed)
+	if s := want(t, l.f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0); s.Commit != "c3" {
+		t.Fatalf("gate %+v", s)
+	}
+}
+
+func TestCycle_gateWaitsInAPlannedCycle(t *testing.T) {
+	l := shippedLog(t)
+	l.proposed()
+	wantGatePending(t, l, pushed)
+	l.approved().agent("u2", "implementer").done("u2")
+	l.saw(pushed)
+	wantGatePending(t, l, pushed)
+
+	// A HEAD pushed outside the orchestrator's calls (by the unit) passes the gate without a time; a read not taken
+	// yet already counts.
+	next := []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}}
+	if s := want(t, l.f.Steps(next), event.CourseStepIdGate, event.CourseStateDone, 0); s.Commit != "c4" {
+		t.Fatalf("gate %+v", s)
+	}
+	l.saw(next)
+	if s := want(t, l.f.Steps(next), event.CourseStepIdGate, event.CourseStateDone, 0); s.Commit != "c4" || s.At != nil {
+		t.Fatalf("gate %+v", s)
+	}
+}
+
+// Git reads are not in the log: a replay remembers no HEAD for the open cycle, its gate reads git as ever.
+func TestCycle_gateAfterAReplay(t *testing.T) {
+	l := shippedLog(t)
+	l.agent("u2", "implementer")
+	f := New()
+	f.Defaults = []string{"master"}
+	for _, e := range l.events {
+		f.Apply(e)
+	}
+	f.Recovered()
+	f.SawGit(pushed, l.at.Add(time.Millisecond))
+	if s := want(t, f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0); s.Commit != "c3" {
+		t.Fatalf("gate %+v", s)
+	}
+}

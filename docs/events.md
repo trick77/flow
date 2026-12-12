@@ -362,7 +362,11 @@ merge is `done` and no unit runs: a round of work without a plan. Plan and plan 
 count; `none` blocks nothing, the guard judges such a merge like a planned one from units on: its review and gate),
 mock and mock review pending, the unit counts as the round's first unit (not a fix), everything after it pending, the
 approval stands, no way back is counted. A unit still running when the merge ran keeps its cycle. A plan proposed in
-such a round leaves `none` and runs as usual (the way back from the furthest step, as above).
+such a round leaves `none` and runs as usual (the way back from the furthest step, as above). In a new cycle, either
+way, the gate shows `pending` (no commit, no time, no `gateLine`) while every worktree with commits of its own still
+has the HEAD the last git read before the cycle opened found (the old cycle's push), until a read finds one moved (for
+good: a reset back to it later reads git as ever); the guard is not touched by this, a merge with nothing new committed
+is judged as git says (gate passed). A replay remembers no HEAD (git reads are not in the log): the gate reads git as ever.
 
 Earlier cycles (`earlier`): whenever a new cycle opens, either way, and the closing one's merge is `done`, that cycle is
 kept as one entry: `seq` the event that opened the next cycle (the plan's `plan.proposed`, the unit's `tool.started`),

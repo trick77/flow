@@ -38,6 +38,13 @@ func (f *Fold) nextRound(m mark) bool {
 // not return to planning). A closing cycle whose merge is done is kept in Earlier first.
 func (f *Fold) openCycle(m mark, planned bool) {
 	f.closeCycle(m.seq)
+	f.cycleHeads = nil
+	if f.git != nil {
+		f.cycleHeads = make([]Git, 0, min(len(f.git), maxShipRepos))
+		for _, g := range f.git[:min(len(f.git), maxShipRepos)] {
+			f.cycleHeads = append(f.cycleHeads, Git{Repo: g.Repo, Head: g.Head})
+		}
+	}
 	f.pushFailed, f.fixed = false, false
 	if planned {
 		f.approved = false
