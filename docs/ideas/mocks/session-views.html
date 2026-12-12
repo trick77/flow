@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: the course and the chat as one session page</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 300 700; }
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-border-faint: #252523; --color-border-strong: #4b4a46; --color-card: #242422; --color-raised: #2a2a28;
+  --color-ink: #faf9f5; --color-ink-bright: #f3f0e8; --color-ink-soft: #e8e6dc; --color-ink-warm: #d5d2c9;
+  --color-ink-dim: #c7c5bd; --color-ink-icon: #aaa79e; --color-muted: #9c9a92; --color-faint: #6f6d66;
+  --color-accent: #c6613f; --color-accent-strong: #d97757; --color-success: #5fa97a; --color-danger: #d9534f;
+  --color-sun: #e0b46a; --color-sun-tint: rgba(224, 180, 106, 0.1); --color-sun-line: rgba(224, 180, 106, 0.38);
+  --color-success-tint: rgba(95, 169, 122, 0.12); --color-bubble: #111110; --color-sel: #10100f;
+  --color-trace: #858178; --color-trace-hover: #b4b1a8; --color-trace-line: #4a4741; --color-track: #3a3a37;
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", Times, serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* one spacing scale: 4 8 12 16 24 32 */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #383837 transparent; }
+html { background: #141413; }
+body { margin: 0; min-width: 1000px; color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+button:focus-visible { outline: 2px solid var(--color-accent-strong); outline-offset: 2px; border-radius: 4px; }
+p { margin: 0; }
+code { font-family: var(--font-mono); font-size: .75rem; color: var(--color-ink-dim); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---------- mock controls: not part of the product ---------- */
+.mockbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s2) var(--s4); background: #141413; border-bottom: 1px dashed var(--color-border-strong); color: var(--color-muted); font-size: .8125rem; }
+.mockbar b { color: var(--color-ink-dim); font-weight: 560; }
+.mockbar .hint { margin-left: auto; color: var(--color-faint); font-size: .75rem; }
+.seg { display: inline-flex; border: 1px solid var(--color-border-strong); border-radius: 8px; overflow: hidden; }
+.seg button { padding: 3px 12px; color: var(--color-muted); }
+.seg button + button { border-left: 1px solid var(--color-border); }
+.seg button[aria-pressed="true"] { background: var(--color-active); color: var(--color-ink-bright); }
+.seg.big button { font-weight: 560; }
+.seg.big button[aria-pressed="true"] { background: var(--color-accent); color: #fff; }
+.notes { max-width: 1100px; margin: 0 auto; padding: var(--s5) var(--s5) var(--s6); color: var(--color-ink-dim); font-size: .875rem; }
+.notes h2 { margin: 0 0 var(--s3); font-size: .75rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--color-muted); }
+.notes p { margin: var(--s1) 0; }
+.notes p b { display: inline-block; min-width: 104px; color: var(--color-ink-bright); font-weight: 560; }
+
+/* ---------- the app frame ---------- */
+.frame { display: flex; flex-direction: column; min-height: calc(100vh - 41px); background: var(--color-bg); border-bottom: 1px dashed var(--color-border-strong); }
+.apphead { display: flex; align-items: center; gap: var(--s3); height: 52px; padding: 0 22px; border-bottom: 1px solid var(--color-border-faint); font-size: .9375rem; background: var(--color-bg); }
+.apphead .proj { color: var(--color-muted); }
+.apphead .title { color: var(--color-ink-bright); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.apphead .branch { flex: 0 0 auto; padding: 1px 8px; border: 1px solid var(--color-border); border-radius: 6px; color: var(--color-ink-dim); font: .75rem/1.5 var(--font-mono); }
+.apphead .date { flex: 0 0 auto; margin-left: auto; color: var(--color-faint); font-size: .75rem; }
+.content { flex: 1 1 auto; display: flex; flex-direction: column; }
+.col { width: 100%; max-width: 800px; margin: 0 auto; padding: var(--s5) var(--s5) var(--s6); }
+.col.wide { max-width: 940px; }
+
+/* ---------- chat items, as today ---------- */
+.u { display: flex; flex-direction: column; align-items: flex-end; margin: var(--s5) 0; }
+.bubble { max-width: min(85%, 600px); padding: 12px 16px; border-radius: 12px; background: var(--color-bubble); color: var(--color-ink-bright); font-size: 1rem; line-height: 1.4; }
+.u .meta { margin-top: 6px; color: var(--color-faint); font-size: .75rem; }
+.answer { margin: var(--s4) 0; font-family: var(--font-serif); font-weight: 360; font-size: 1rem; line-height: 1.55; color: var(--color-ink-bright); }
+.answer p + p { margin-top: .75rem; }
+.answer code { padding: .1rem .28rem; border-radius: .25rem; background: var(--color-raised); color: var(--color-ink-bright); font-size: .85em; }
+.answer strong { font-weight: 560; color: var(--color-ink); }
+.worked { margin: var(--s3) 0; color: var(--color-trace); font-size: .8125rem; line-height: 1.45rem; }
+.worked > button { display: inline-flex; align-items: center; gap: var(--s2); color: var(--color-trace); }
+.worked > button:hover { color: var(--color-trace-hover); }
+.chev { display: inline-block; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .16s ease; flex: 0 0 auto; }
+[aria-expanded="true"] .chev { transform: rotate(45deg); }
+.trace { margin: var(--s1) 0 0 3px; padding-left: var(--s3); border-left: 1px solid var(--color-trace-line); color: var(--color-trace); font-size: .8125rem; line-height: 1.6; }
+.card { border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-card); }
+.files { display: flex; align-items: center; gap: var(--s3); margin: var(--s3) 0; padding: 10px var(--s4); font-size: .875rem; color: var(--color-ink-dim); }
+.files .add { color: var(--color-success); } .files .del { color: var(--color-danger); }
+.files .go { margin-left: auto; color: var(--color-muted); font-size: .8125rem; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 var(--s3); border: 1px solid var(--color-border-strong); border-radius: 8px; color: var(--color-ink-bright); font-size: .8125rem; font-weight: 560; white-space: nowrap; }
+.btn:hover { background: var(--color-raised); }
+.btn.primary { border-color: var(--color-sun); background: var(--color-sun); color: #1b1b1a; }
+.btn.primary:hover { background: #e8c283; }
+a, .link { color: var(--color-accent-strong); text-decoration: underline; text-underline-offset: .18em; }
+
+/* marks */
+.mk { display: inline-block; flex: 0 0 auto; vertical-align: middle; }
+.mk svg { display: block; }
+
+/* artifacts shared by the variants */
+.plan { margin: var(--s3) 0; padding: var(--s4) 18px; }
+.plan .ph { display: flex; align-items: baseline; gap: var(--s3); margin-bottom: var(--s2); }
+.plan .ph b { color: var(--color-ink-bright); font-weight: 600; font-size: .9375rem; }
+.plan .ph .st { margin-left: auto; color: var(--color-success); font-size: .75rem; white-space: nowrap; }
+.plan ul { margin: 0; padding-left: 1.2rem; font-family: var(--font-serif); font-weight: 360; color: var(--color-ink-dim); font-size: .9375rem; line-height: 1.55; }
+.plan li + li { margin-top: 2px; }
+.list { margin: var(--s3) 0; padding: 0; list-style: none; font-size: .8125rem; color: var(--color-ink-dim); }
+.list li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: var(--s3); align-items: baseline; padding: 5px 0; border-top: 1px solid var(--color-border-faint); }
+.list li:first-child { border-top: 0; }
+.list .mk { align-self: center; }
+.list .tail { color: var(--color-faint); font-size: .75rem; white-space: nowrap; }
+.list .what code { margin-right: 6px; }
+.units > div > * + * { padding-left: var(--s3) !important; }
+.units { display: grid; grid-template-columns: 16px 40px minmax(0, 1fr) 76px 68px 76px; margin: var(--s3) 0; font-size: .8125rem; color: var(--color-ink-dim); }
+.units > div { display: contents; }
+.units > div > * { padding: 4px 0; border-top: 1px solid var(--color-border-faint); white-space: nowrap; }
+.units > div:first-child > * { border-top: 0; }
+.units .mk { align-self: center; padding: 0; border: 0; }
+.units > div:first-child .mk { border: 0; }
+.units .cd { color: var(--color-ink-bright); font-weight: 560; }
+.units .r { text-align: right; font-variant-numeric: tabular-nums; }
+.units .add { color: var(--color-success); }
+.units .th > * { color: var(--color-faint); font-size: .6875rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.units .tot > * { color: var(--color-ink-bright); }
+.line { display: flex; align-items: center; gap: var(--s3); margin: var(--s3) 0; font-size: .875rem; color: var(--color-ink-dim); }
+.line b { color: var(--color-ink-bright); font-weight: 560; }
+.line { flex-wrap: wrap; row-gap: 2px; }
+.line > span:nth-child(2) { white-space: nowrap; }
+.line .tail { margin-left: auto; color: var(--color-faint); font-size: .75rem; white-space: nowrap; }
+.waitline { display: flex; align-items: center; gap: var(--s3); margin: var(--s4) 0; padding: 10px var(--s4); border: 1px solid var(--color-sun-line); border-radius: 10px; background: var(--color-sun-tint); color: var(--color-sun); font-size: .875rem; font-weight: 560; }
+.waitline .acts { margin-left: auto; display: flex; gap: var(--s2); }
+.sub { color: var(--color-faint); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; margin: var(--s4) 0 var(--s1); }
+.sub:first-child { margin-top: 0; }
+
+/* ---------- the composer ---------- */
+.dock { position: sticky; bottom: 0; z-index: 4; padding: var(--s5) var(--s5) var(--s4); background: linear-gradient(to bottom, rgba(31,31,30,0), var(--color-bg) 24px); }
+.dock > .in { max-width: 752px; margin: 0 auto; padding: 0; }
+.col.wide + .dock > .in { max-width: 892px; }
+.composer { border: 1px solid var(--color-border-strong); border-radius: 20px; background: var(--color-raised); box-shadow: 0 14px 24px rgba(0,0,0,.22); }
+.composer .ta { padding: 18px 22px 10px; min-height: 56px; color: var(--color-ink-icon); font-size: 1rem; line-height: 1.4rem; }
+.comp-bar { display: flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 4px 12px 8px 14px; color: var(--color-ink-warm); font-size: .8125rem; }
+.comp-bar .grow { flex: 1 1 auto; }
+.comp-bar .mode { color: var(--color-muted); }
+.comp-bar .auto { padding: 2px 8px; border-radius: 6px; color: var(--color-ink-dim); }
+.comp-bar .send { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--color-accent); }
+.comp-bar .send svg { stroke: #fff; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--color-border-strong); border-radius: 6px; color: var(--color-ink-dim); font-size: .75rem; white-space: nowrap; }
+.chip b { color: var(--color-ink-bright); font-weight: 560; }
+.waiting-on { font-size: .75rem; color: var(--color-faint); white-space: nowrap; }
+.waiting-on.you { color: var(--color-sun); }
+
+/* ---------- 1 chapters ---------- */
+.idx { position: sticky; top: 0; z-index: 5; background: rgba(31,31,30,.94); border-bottom: 1px solid var(--color-border-faint); backdrop-filter: blur(6px); }
+.idx .in { display: flex; justify-content: space-between; gap: var(--s1); max-width: 800px; margin: 0 auto; padding: var(--s2) var(--s5); }
+.idx button { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px; color: var(--color-muted); font-size: .75rem; white-space: nowrap; }
+.idx button:hover { background: var(--color-raised); color: var(--color-ink-dim); }
+.idx button.cur { background: var(--color-active); color: var(--color-ink-bright); font-weight: 560; }
+.idx button.wait.cur { color: var(--color-sun); }
+.idx button.pending { color: var(--color-faint); }
+.ch { border-top: 1px solid var(--color-border-faint); scroll-margin-top: 48px; }
+.ch:first-child { border-top: 0; }
+.ch-h { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto 44px 10px; gap: var(--s3); align-items: center; width: 100%; padding: 14px 0; }
+.ch-h .nm { color: var(--color-ink-bright); font-size: .9375rem; font-weight: 600; }
+.ch-h .fact { color: var(--color-muted); font-size: .8125rem; white-space: nowrap; }
+.ch-h .tm { color: var(--color-faint); font-size: .75rem; text-align: right; font-variant-numeric: tabular-nums; }
+.ch-h .chev { color: var(--color-faint); }
+.ch-h:hover .nm { text-decoration: underline; text-decoration-color: var(--color-border-strong); text-underline-offset: 3px; }
+.ch.wait .ch-h .fact { color: var(--color-sun); }
+.ch.pending .ch-h { cursor: default; }
+.ch.pending .ch-h .nm { color: var(--color-muted); font-weight: 450; }
+.ch.pending .ch-h .fact { color: var(--color-faint); }
+.ch.pending .ch-h:hover .nm { text-decoration: none; }
+.ch-b { padding: 0 0 var(--s5) 28px; }
+.ch-b > :first-child { margin-top: 0; }
+.ch-b > :last-child { margin-bottom: 0; }
+.ch-b > .u:first-child { margin-top: var(--s1); }
+.pass-h { display: flex; align-items: center; gap: var(--s3); margin: var(--s5) 0 var(--s2); padding-bottom: 6px; border-bottom: 1px solid var(--color-border); color: var(--color-ink-dim); font-size: .8125rem; font-weight: 600; }
+.pass-h:first-child { margin-top: var(--s1); }
+.pass-h .tail { margin-left: auto; color: var(--color-faint); font-weight: 400; font-size: .75rem; }
+
+/* ---------- 2 stamped conversation ---------- */
+.thread { position: relative; }
+.thread::before { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 2px; background: var(--color-border); }
+.thread > * { margin-left: 40px; }
+.thread > .stamp { margin-left: 0; }
+.stamp { position: relative; margin: var(--s5) 0; }
+.stamp-r { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto 10px; gap: var(--s5); align-items: center; width: 100%; padding: 6px 0; font-size: .875rem; color: var(--color-muted); }
+.stamp-r .mk { position: relative; box-shadow: 0 0 0 4px var(--color-bg); border-radius: 50%; background: var(--color-bg); }
+.stamp-r b { color: var(--color-ink-bright); font-weight: 560; }
+.stamp-r .tm { color: var(--color-faint); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.stamp-r .chev { color: var(--color-faint); }
+button.stamp-r:hover b { text-decoration: underline; text-decoration-color: var(--color-border-strong); text-underline-offset: 3px; }
+.stamp-d { margin: var(--s1) 0 0 40px; padding: var(--s2) var(--s4); }
+.stamp-d .list { margin: 0; }
+.mergebox { margin-bottom: var(--s3); padding: var(--s3) var(--s4); border: 1px solid var(--color-border); border-radius: 14px; background: var(--color-panel); box-shadow: 0 10px 20px rgba(0,0,0,.18); }
+.mergebox.waiting { border-color: var(--color-sun-line); }
+.mb-top { display: flex; align-items: center; gap: var(--s3); font-size: .875rem; }
+.mb-top b { color: var(--color-ink-bright); font-weight: 600; }
+.mb-top .who { color: var(--color-sun); font-weight: 600; }
+.mb-top .next { color: var(--color-muted); }
+.mb-top .acts { margin-left: auto; display: flex; gap: var(--s2); }
+.mb-top > button.mb-sum { display: flex; align-items: center; gap: var(--s3); flex: 1 1 auto; }
+.mb-top .tail { margin-left: auto; color: var(--color-faint); font-size: .75rem; }
+.mb-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px var(--s4); margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--color-border-faint); font-size: .8125rem; }
+.mb-list div { display: flex; align-items: center; gap: var(--s2); min-width: 0; white-space: nowrap; }
+.mb-list .n { color: var(--color-ink-dim); }
+.mb-list .f { color: var(--color-faint); overflow: hidden; text-overflow: ellipsis; }
+.mb-list .wait .n, .mb-list .wait .f { color: var(--color-sun); }
+.mb-list .pending .n { color: var(--color-muted); }
+
+/* ---------- 3 process first ---------- */
+.acc { border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-panel); }
+.row { border-top: 1px solid var(--color-border-faint); }
+.row:first-child { border-top: 0; }
+.row-h { display: grid; grid-template-columns: 16px 112px minmax(0, 1fr) 64px 44px 10px; gap: var(--s3); align-items: center; width: 100%; padding: 12px var(--s4); }
+.row-h:hover { background: rgba(255,255,255,.015); }
+.row-h .nm { color: var(--color-ink-bright); font-size: .875rem; font-weight: 600; white-space: nowrap; }
+.row-h .sm { color: var(--color-muted); font-size: .8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-h .du, .row-h .tm { color: var(--color-faint); font-size: .75rem; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row-h .chev { color: var(--color-faint); }
+.row.wait .row-h .sm { color: var(--color-sun); }
+.row.pending .row-h .nm { color: var(--color-muted); font-weight: 450; }
+.row.pending .row-h .sm { color: var(--color-faint); }
+.row.open { background: var(--color-bg); }
+.row.open:first-child { border-radius: 12px 12px 0 0; }
+.row.open:last-child { border-radius: 0 0 12px 12px; }
+.row-b { padding: var(--s1) var(--s4) var(--s5) 44px; }
+.row-b > :first-child { margin-top: 0; }
+.tabs { display: flex; gap: var(--s1); margin: 0 0 var(--s2); }
+.tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid transparent; border-radius: 7px; color: var(--color-muted); font-size: .8125rem; }
+.tabs button[aria-selected="true"] { border-color: var(--color-border-strong); background: var(--color-raised); color: var(--color-ink-bright); }
+.thr { margin-top: var(--s5); padding-left: var(--s4); border-left: 2px solid var(--color-border); }
+.thr .u { margin: var(--s3) 0; }
+.thr .answer { margin: var(--s3) 0; }
+.thr .sub { margin-bottom: var(--s2); }
+.artifact-doc { padding: var(--s4) 18px; }
+.artifact-doc h4 { margin: 0 0 var(--s2); color: var(--color-ink-bright); font: 600 .9375rem/1.4 var(--font-sans); }
+.artifact-doc ul { margin: 0; padding-left: 1.2rem; font-family: var(--font-serif); font-weight: 360; font-size: .9375rem; line-height: 1.55; color: var(--color-ink-dim); }
+.release { display: flex; align-items: center; gap: var(--s4); margin: var(--s3) 0; }
+.release .ver { color: var(--color-ink-bright); font: 600 1.5rem/1 var(--font-sans); }
+.release .meta { font-size: .8125rem; color: var(--color-muted); line-height: 1.5; }
+.release .ok { color: var(--color-success); }
+
+/* ---------- 4 conversation + workpiece ---------- */
+.split { flex: 1 1 auto; display: grid; grid-template-columns: minmax(340px, 38fr) minmax(520px, 62fr); }
+.left { display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--color-border-faint); }
+.left .col { max-width: none; padding: var(--s5) var(--s5) var(--s4); flex: 1 1 auto; }
+.left .dock { padding: var(--s4) var(--s5) var(--s4); }
+.left .dock > .in { max-width: none; }
+.left .answer { font-size: .9375rem; }
+.left .bubble { max-width: 92%; font-size: .9375rem; }
+.pointer { display: flex; align-items: center; gap: var(--s2); margin: var(--s3) 0; color: var(--color-trace); font-size: .8125rem; }
+.pointer button { display: inline-flex; align-items: center; gap: 6px; color: var(--color-trace); }
+.pointer button:hover { color: var(--color-trace-hover); }
+.pointer::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--color-border-faint); }
+.approve { display: flex; align-items: center; gap: var(--s2); justify-content: flex-end; margin: var(--s3) 0 var(--s5); color: var(--color-muted); font-size: .8125rem; }
+.right { min-width: 0; }
+.wp-tabs { position: sticky; top: 0; z-index: 3; display: flex; gap: var(--s1); padding: var(--s3) var(--s5) 0; border-bottom: 1px solid var(--color-border-faint); background: var(--color-bg); }
+.wp-tabs button { display: inline-flex; align-items: center; gap: var(--s2); padding: 8px 14px 10px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--color-muted); font-size: .875rem; font-weight: 560; }
+.wp-tabs button:hover { color: var(--color-ink-dim); }
+.wp-tabs button[aria-selected="true"] { color: var(--color-ink-bright); border-bottom-color: var(--color-accent-strong); }
+.wp-tabs .ph { color: var(--color-faint); font-weight: 400; font-size: .75rem; }
+.wp-tabs button.wait .ph { color: var(--color-sun); }
+.wp { padding: var(--s5) var(--s5) var(--s6); max-width: 820px; }
+.sec { margin-bottom: var(--s6); }
+.sec-h { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s3); }
+.sec-h b { color: var(--color-ink-bright); font-size: .9375rem; font-weight: 600; }
+.sec-h .fact { color: var(--color-muted); font-size: .8125rem; }
+.sec-h .tm { margin-left: auto; color: var(--color-faint); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.sec.wait .sec-h .fact { color: var(--color-sun); }
+.sec.pending .sec-h b { color: var(--color-muted); font-weight: 450; }
+.sec.pending .sec-h .fact { color: var(--color-faint); }
+.sec-b { padding-left: 28px; }
+.sec-b > :first-child { margin-top: 0; }
+</style>
+</head>
+<body>
+<div class="mockbar">
+  <b>Variant</b><span class="seg big" id="vtabs"></span>
+  <b>State</b><span class="seg" id="stabs"></span>
+  <span class="hint">Mock controls, not part of the app. Keys 1-4 switch the variant.</span>
+</div>
+<div class="frame">
+  <div class="apphead">
+    <span class="proj">fyrabig /</span><span class="title">Capital withdrawal taxes: stage C3, 15 cantons</span>
+    <span class="branch">cantons-3</span>
+    <span class="date">11.12.2026</span>
+  </div>
+  <div class="content" id="content"></div>
+</div>
+<div class="notes" id="notes"></div>
+
+<script>
+// ---------- sample data ----------
+const MD = "&ensp;·&ensp;";
+const H = (t) => t.replaceAll(" · ", MD);
+const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, "'");
+
+const UNITS = [
+  ["ZH", "Zurich", 6, 412, "14m 12s"], ["BE", "Bern", 6, 398, "12m 40s"], ["LU", "Lucerne", 5, 336, "9m 55s"],
+  ["UR", "Uri", 4, 268, "6m 18s"], ["SZ", "Schwyz", 4, 281, "7m 02s"], ["OW", "Obwalden", 4, 254, "5m 41s"],
+  ["NW", "Nidwalden", 4, 251, "5m 37s"], ["GL", "Glarus", 4, 262, "6m 09s"], ["ZG", "Zug", 5, 309, "8m 26s"],
+  ["FR", "Fribourg", 6, 377, "11m 48s"], ["SO", "Solothurn", 5, 322, "9m 13s"], ["BS", "Basel-Stadt", 6, 401, "13m 21s"],
+  ["BL", "Basel-Landschaft", 5, 344, "10m 04s"], ["SH", "Schaffhausen", 4, 286, "7m 30s"], ["AR", "Appenzell Ausserrhoden", 4, 344, "6m 52s"],
+];
+const PLAN = {
+  title: "Stage C3: capital withdrawal taxes for 15 cantons",
+  points: [
+    "One file per canton under <code>cantons/</code>: its 2026 rate table, the splitting rule for married filers and the church tax share.",
+    "A shared helper in <code>taxcalc/round.go</code>: commercial rounding to 5 Rappen, used by every canton.",
+    "Golden tests per canton from the official calculators: single and married, three amounts each.",
+    "One registry entry per canton; the API does not change. 15 units, one per canton, run in parallel.",
+  ],
+};
+const OBJECTIONS = [
+  ["OW and NW publish their 2026 tables only in January.", "worked in: draft tables, marked in their golden files"],
+  ["The rounding helper must not move the results of the C1 and C2 cantons.", "worked in: the C1/C2 goldens run in every unit"],
+];
+const FINDINGS1 = [
+  ["cantons/be.go:112", "rounding of the rate tier uses floor, spec says commercial rounding"],
+  ["cantons/zh.go:58", "splitting factor applied twice for married filers"],
+  ["cantons/lu.go:204", "church tax share read from the 2025 table"],
+  ["cantons/fr.go:77", "minimum tax not applied below CHF 5'000"],
+  ["cantons/bs.go:141", "municipal multiplier fixed to Basel city, Riehen and Bettingen differ"],
+  ["cantons/sh.go:96", "rate table misses the last bracket above CHF 1'000'000"],
+  ["cantons/ar_test.go:33", "goldens cover single filers only"],
+  ["cantons/registry.go:21", "GL and ZG lookup depends on map order"],
+];
+const FINDINGS2 = [
+  ["cantons/be.go:118", "second tier still rounds with floor"],
+  ["cantons/bs.go:150", "Bettingen multiplier taken from the 2025 list"],
+];
+const TRACE = {
+  plan: ["Read docs/stages.md", "Searched cantons/ for the C1 and C2 layout", "Read taxcalc/tables.go", "Wrote the plan"],
+  check: ["Plan check by a second model", "Worked in 2 objections"],
+  units: ["15 implementer subagents, one per canton", "Each: rate table, splitting rule, church tax, goldens", "Ran the C1/C2 goldens after every unit"],
+  review: ["Code review, level high, whole diff vs master", "Checked every canton against its spec page"],
+  fixes: ["Implementer run on the findings", "go test ./... and the goldens"],
+  gate: ["git push: the pre-push gate", "lint, tests, 45 goldens"],
+  merge: ["gh pr merge 20 --rebase", "release command 0.0.9"],
+};
+
+const STATIONS = ["plan", "check", "units", "review", "fixes", "gate", "merge", "release"];
+const PHASE = { plan: "Plan", check: "Plan", units: "Build", review: "Build", fixes: "Build", gate: "Ship", merge: "Ship", release: "Ship" };
+
+function build(s) {
+  const u = s === "underway";
+  const st = {
+    plan: { name: "Plan", state: "done", fact: "approved 18:07", sum: "approved by you", time: "18:07", dur: "4m 10s" },
+    check: { name: "Plan check", state: "done", fact: "2 objections", sum: "2 objections worked in", time: "18:08", dur: "1m 12s" },
+    units: { name: "Units", state: "done", fact: "15 done", sum: "15 done · 72 files · +4'845 −38", time: "20:58", dur: "2h 49m" },
+    review: { name: "Code review", state: "done", fact: u ? "high · 3 passes" : "high · 8 findings",
+      sum: u ? "high · 3 passes · 8, 2, clean" : "high · 8 findings, all fixed", time: u ? "22:03" : "21:07", dur: u ? "20m" : "9m 02s" },
+    fixes: { name: "Fixes", state: "done", fact: u ? "2 runs" : "1 run", sum: u ? "2 runs · 10 findings fixed" : "1 run · 8 findings fixed",
+      time: u ? "21:58" : "21:41", dur: u ? "29m" : "22m 14s" },
+    gate: { name: "Gate", state: "done", fact: "passed on HEAD", sum: "passed on HEAD 9c41e7a", time: u ? "22:09" : "21:52", dur: "6m 40s" },
+    merge: { name: "Merge", state: u ? "wait" : "done", fact: u ? "waits on you" : "#20",
+      sum: u ? "waiting on you · #20 is ready" : "#20 by rebase · 14 commits", time: u ? "" : "22:11", dur: u ? "" : "1m 05s" },
+    release: { name: "Release", state: u ? "pending" : "done", fact: u ? "pending" : "0.0.9",
+      sum: u ? "after the merge" : "0.0.9 · release command ok", time: u ? "" : "22:12", dur: u ? "" : "2m 00s" },
+  };
+  const I = [];
+  const add = (o) => I.push(o);
+  add({ st: "plan", k: "user", t: "18:02", text: "Stage C3: capital withdrawal taxes for the remaining 15 cantons" });
+  add({ st: "plan", k: "worked", dur: "4m 10s", steps: "12 steps", min: 4, trace: TRACE.plan });
+  add({ st: "plan", k: "prose", dialog: true, html: "<p>Here is the plan for stage C3. Each canton gets its own file with the 2026 rate table, the splitting rule and the church tax share; rounding moves into one shared helper. Every canton is checked against the official calculator by golden tests.</p>" });
+  add({ st: "plan", k: "plan" });
+  add({ st: "plan", k: "approve", t: "18:07" });
+  add({ st: "plan", k: "stamp", text: "<b>Plan approved</b>", t: "18:07" });
+  add({ st: "check", k: "worked", dur: "1m 12s", steps: "2 steps", min: 1, trace: TRACE.check });
+  add({ st: "check", k: "objections" });
+  add({ st: "check", k: "prose", html: "<p>The plan check raised two objections, both are in the plan now: OW and NW use draft tables, marked in their golden files, and the C1/C2 goldens run in every unit.</p>" });
+  add({ st: "check", k: "stamp", text: "<b>Plan check</b> · 2 objections worked in", t: "18:08", detail: "objections" });
+  add({ st: "units", k: "worked", dur: "2h 49m", steps: "15 subagents", min: 169, trace: TRACE.units, units: true });
+  add({ st: "units", k: "units" });
+  add({ st: "units", k: "files" });
+  add({ st: "units", k: "prose", html: "<p>All 15 units are in. Every canton has its goldens, and the C1/C2 goldens still pass after each unit.</p>" });
+  add({ st: "units", k: "stamp", text: "<b>Units</b> · 15 done", t: "20:58" });
+  if (u) add({ st: "review", k: "pass", text: "Pass 1 · 8 findings", t: "21:07" });
+  add({ st: "review", k: "worked", dur: "9m 02s", steps: "4 steps", min: 9, trace: TRACE.review });
+  add({ st: "review", k: "findings", list: FINDINGS1 });
+  add({ st: "review", k: "prose", html: "<p>The review at level high found 8 findings, all in scope. One fix run takes them on.</p>" });
+  add({ st: "review", k: "stamp", text: "<b>Code review</b> · high · 8 findings", t: "21:07", detail: "f1" });
+  if (u) add({ st: "fixes", k: "pass", text: "Run 1 · 8 findings", t: "21:19" });
+  add({ st: "fixes", k: "worked", dur: "22m 14s", steps: "9 steps", min: 22, trace: TRACE.fixes });
+  add({ st: "fixes", k: "prose", html: u
+    ? "<p>All 8 findings are fixed. With 8 findings the course asks for a second review of the whole diff; it runs now.</p>"
+    : "<p>All 8 findings are fixed in one run; tests and goldens pass.</p>" });
+  add({ st: "fixes", k: "stamp", text: u ? "<b>Fixes</b> · run 1" : "<b>Fixes</b> · 1 run", t: "21:41" });
+  if (u) {
+    add({ st: "review", k: "pass", text: "Pass 2 · 2 findings", t: "21:44" });
+    add({ st: "review", k: "worked", dur: "5m 20s", steps: "3 steps", min: 5, trace: TRACE.review });
+    add({ st: "review", k: "findings", list: FINDINGS2 });
+    add({ st: "review", k: "stamp", text: "<b>Code review</b> · pass 2 · 2 findings", t: "21:49", detail: "f2", back: true });
+    add({ st: "fixes", k: "pass", text: "Run 2 · 2 findings", t: "21:51" });
+    add({ st: "fixes", k: "worked", dur: "7m 05s", steps: "4 steps", min: 7, trace: TRACE.fixes });
+    add({ st: "fixes", k: "stamp", text: "<b>Fixes</b> · run 2", t: "21:58" });
+    add({ st: "review", k: "pass", text: "Pass 3 · clean", t: "22:03" });
+    add({ st: "review", k: "worked", dur: "4m 48s", steps: "3 steps", min: 5, trace: TRACE.review });
+    add({ st: "review", k: "clean" });
+    add({ st: "review", k: "stamp", text: "<b>Code review</b> · pass 3 · clean", t: "22:03", back: true });
+  }
+  add({ st: "gate", k: "worked", dur: "6m 40s", steps: "3 steps", min: 7, trace: TRACE.gate });
+  add({ st: "gate", k: "gate" });
+  add({ st: "gate", k: "stamp", text: "<b>Gate passed</b> on HEAD", t: u ? "22:09" : "21:52" });
+  add({ st: "merge", k: "prose", dialog: true, ask: true, html: "<p>Gate is green on HEAD. Merge #20 and release?</p>" });
+  if (u) add({ st: "merge", k: "wait" });
+  else {
+    add({ st: "merge", k: "user", t: "22:09", text: "Merge and release" });
+    add({ st: "merge", k: "worked", dur: "3m 05s", steps: "6 steps", min: 3, trace: TRACE.merge });
+    add({ st: "merge", k: "pr" });
+    add({ st: "merge", k: "stamp", text: "<b>Merged #20</b> · by rebase · 14 commits", t: "22:11" });
+    add({ st: "release", k: "release" });
+    add({ st: "release", k: "stamp", text: "<b>Release 0.0.9</b> · release command ok", t: "22:12" });
+    add({ st: "release", k: "prose", dialog: true, html: "<p>Stage C3 is out. PR #20 is merged by rebase with 14 commits, and release 0.0.9 ran clean: all 15 cantons now compute the capital withdrawal tax from their 2026 tables.</p><p>OW and NW still run on the draft tables, marked in their golden files; they need a refresh once the two cantons publish in January.</p>" });
+  }
+  return { u, st, I, cur: u ? "merge" : null };
+}
+
+// ---------- shared pieces ----------
+function mk(state, size = 16) {
+  const v = `width="${size}" height="${size}" viewBox="0 0 16 16"`;
+  if (state === "done") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="7" fill="#5fa97a"/><path d="M4.9 8.3l2.1 2.1 4.2-4.5" fill="none" stroke="#1b1b1a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+  if (state === "wait") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="6.6" fill="none" stroke="#e0b46a" stroke-width="1.6"/><circle cx="8" cy="8" r="3.2" fill="#e0b46a"/></svg></span>`;
+  if (state === "back") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="7" fill="#3a3a37"/><path d="M10.8 6.2H6.4a2.2 2.2 0 0 0 0 4.4h3.2M8.4 4.4 6.3 6.2l2.1 1.8" fill="none" stroke="#c7c5bd" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+  if (state === "finding") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="3" fill="#9c9a92"/></svg></span>`;
+  return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="6.2" fill="none" stroke="#4b4a46" stroke-width="1.5"/></svg></span>`;
+}
+const chev = `<span class="chev" aria-hidden="true"></span>`;
+
+const userH = (it) => `<div class="u"><div class="bubble">${it.text}</div><div class="meta">${it.t}</div></div>`;
+const proseH = (it) => `<div class="answer">${it.html}</div>`;
+function workedH(it, key, open, unitsInside) {
+  const body = open ? (unitsInside && it.units ? `<div class="trace" style="border-left:0;padding-left:0;margin-left:0">${unitsH()}</div>` :
+    `<div class="trace">${it.trace.map((x) => `<div>${x}</div>`).join("")}</div>`) : "";
+  return `<div class="worked"><button data-tog="${key}" aria-expanded="${open}">Worked for ${it.dur} · ${it.steps} ${chev}</button>${body}</div>`;
+}
+const planH = () => `<div class="card plan"><div class="ph"><b>Plan</b><span style="color:var(--color-muted);font-size:.8125rem">${PLAN.title}</span><span class="st">Approved 18:07</span></div><ul>${PLAN.points.map((p) => `<li>${p}</li>`).join("")}</ul></div>`;
+const objectionsH = () => `<ul class="list">${OBJECTIONS.map(([o, w]) => `<li>${mk("done")}<span class="what">${o}</span><span class="tail">${w}</span></li>`).join("")}</ul>`;
+const objectionsBlockH = () => `<ul class="list">${OBJECTIONS.map(([o, w]) => `<li>${mk("done")}<span class="what">${o}<br><span style="color:var(--color-faint);font-size:.75rem">${w}</span></span><span></span></li>`).join("")}</ul>`;
+function unitsH(withHead) {
+  const rows = UNITS.map(([c, n, f, a, d]) => `<div>${mk("done", 12)}<span class="cd">${c}</span><span>${n}</span><span class="r">${f} files</span><span class="r add">+${fmt(a)}</span><span class="r" style="color:var(--color-muted)">${d}</span></div>`).join("");
+  const head = withHead ? `<div class="th"><span></span><span>Unit</span><span>Canton</span><span class="r">Files</span><span class="r">Lines</span><span class="r">Time</span></div>` : "";
+  const tot = withHead ? `<div class="tot"><span></span><span></span><span>15 units</span><span class="r">72 files</span><span class="r add">+4'845</span><span class="r">2h 49m</span></div>` : "";
+  return `<div class="units">${head}${rows}${tot}</div>`;
+}
+const filesH = () => `<div class="card files"><span>72 files changed</span><span class="add num">+4'845</span><span class="del num">−38</span><span class="go">View changes ›</span></div>`;
+const findingsH = (list, fixed = true) => `<ul class="list">${list.map(([f, w]) => `<li>${mk(fixed ? "done" : "finding", 12)}<span class="what"><code>${f}</code>${w}</span><span class="tail">${fixed ? "fixed" : ""}</span></li>`).join("")}</ul>`;
+const cleanH = () => `<div class="line">${mk("done")}<span><b>No findings.</b> The whole diff reads clean at level high.</span></div>`;
+const gateH = (u) => `<div class="line">${mk("done")}<span><b>Gate passed</b> on HEAD <code>9c41e7a</code> · lint, tests, 45 goldens</span><span class="tail">6m 40s · ${u ? "22:09" : "21:52"}</span></div>`;
+const prH = (u) => `<div class="line">${mk(u ? "pending" : "done")}<span><b>#20</b> Stage C3: capital withdrawal taxes, 15 cantons</span><span class="tail">cantons-3 → master · 14 commits · ${u ? "open, checks green" : "merged by rebase 22:11"}</span></div>`;
+const releaseH = () => `<div class="release"><span class="ver">0.0.9</span><span class="meta"><span class="ok">release command ok · 0.0.9</span><br>started 22:12 · <a href="#" data-noop>run 48876781539</a></span></div>`;
+const waitH = (btns = true) => `<div class="waitline">${mk("wait")}<span>Waiting on you · merge next</span>${btns ? `<span class="acts"><button class="btn">Merge and release</button><button class="btn primary">Merge #20</button></span>` : ""}</div>`;
+
+function composer(opts = {}) {
+  const pre = opts.to ? `<span class="chip">to: <b>${opts.to}</b></span>` : "";
+  const wo = opts.waiting ? `<span class="waiting-on ${opts.waiting === "you" ? "you" : ""}">waiting on: ${opts.waiting}</span>` : "";
+  return `<div class="composer"><div class="ta">Describe a task or ask a question</div><div class="comp-bar">${pre}<span class="mode">Orchestrated · Mixed</span><span class="grow"></span>${wo}<span class="auto">Auto</span><span class="send"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 12V2M3 6l4-4 4 4"/></svg></span></div></div>`;
+}
+
+// ---------- ui state ----------
+const S = { v: 1, s: "done", open: new Set(), tab4: null, pass3: null };
+const tog = (k) => (S.open.has(k) ? S.open.delete(k) : S.open.add(k));
+const isOpen = (k) => S.open.has(k);
+
+// ---------- 1 chapters ----------
+function v1(d) {
+  const by = {};
+  for (const k of STATIONS) by[k] = [];
+  d.I.forEach((it, i) => by[it.st].push([it, i]));
+  const cur = d.cur || "release";
+  const idx = STATIONS.map((k) => {
+    const s = d.st[k];
+    return `<button data-jump="${k}" class="${k === cur ? "cur" : ""} ${s.state}">${mk(s.state, 10)}${s.name}</button>`;
+  }).join("");
+  const chapters = STATIONS.map((k) => {
+    const s = d.st[k];
+    const key = "ch-" + k;
+    const open = s.state !== "pending" && (k === cur ? !isOpen(key + "-x") : isOpen(key));
+    const body = open ? `<div class="ch-b">${by[k].map(([it, i]) => itemV1(it, i, d)).join("")}</div>` : "";
+    const attrs = s.state === "pending" ? "disabled" : `data-tog="${k === cur ? key + "-x" : key}" aria-expanded="${open}"`;
+    return `<section class="ch ${s.state}" id="${key}"><button class="ch-h" ${attrs}>${mk(s.state)}<span class="nm">${s.name}</span><span class="fact">${s.fact}</span><span class="tm">${s.time}</span>${s.state === "pending" ? "<span></span>" : chev}</button>${body}</section>`;
+  }).join("");
+  return `<div class="idx"><div class="in">${idx}</div></div><div class="col">${chapters}</div><div class="dock"><div class="in">${composer()}</div></div>`;
+}
+function itemV1(it, i, d) {
+  switch (it.k) {
+    case "user": return userH(it);
+    case "prose": return proseH(it);
+    case "worked": return workedH(it, "w1-" + i, isOpen("w1-" + i));
+    case "plan": return planH();
+    case "objections": return objectionsH();
+    case "units": return unitsH();
+    case "files": return filesH();
+    case "findings": return findingsH(it.list);
+    case "clean": return cleanH();
+    case "pass": return `<div class="pass-h">${H(it.text)}<span class="tail">${it.t}</span></div>`;
+    case "gate": return gateH(d.u);
+    case "pr": return prH(d.u);
+    case "release": return releaseH();
+    case "wait": return waitH(false);
+    default: return "";
+  }
+}
+
+// ---------- 2 stamped conversation ----------
+function v2(d) {
+  const out = d.I.map((it, i) => {
+    switch (it.k) {
+      case "user": return userH(it);
+      case "prose": return proseH(it);
+      case "worked": return workedH(it, "w2-" + i, isOpen("w2-" + i), true);
+      case "plan": return planH();
+      case "files": return filesH();
+      case "stamp": {
+        const key = "s2-" + i;
+        const det = it.detail;
+        const open = det && isOpen(key);
+        const inner = det === "objections" ? objectionsBlockH() : det === "f1" ? findingsH(FINDINGS1) : det === "f2" ? findingsH(FINDINGS2) : "";
+        const row = det
+          ? `<button class="stamp-r" data-tog="${key}" aria-expanded="${open}">${mk(it.back ? "back" : "done")}<span>${H(it.text)}</span><span class="tm">${it.t}</span>${chev}</button>`
+          : `<div class="stamp-r">${mk(it.back ? "back" : "done")}<span>${H(it.text)}</span><span class="tm">${it.t}</span><span></span></div>`;
+        return `<div class="stamp">${row}${open ? `<div class="card stamp-d">${inner}</div>` : ""}</div>`;
+      }
+      default: return "";
+    }
+  }).join("");
+  let box;
+  if (d.u) {
+    const list = STATIONS.map((k) => { const s = d.st[k]; return `<div class="${s.state}">${mk(s.state, 12)}<span class="n">${s.name}</span><span class="f">${s.fact.replace("high · ", "")}</span></div>`; }).join("");
+    box = `<div class="mergebox waiting"><div class="mb-top">${mk("wait")}<span class="who">Waiting on you</span><span class="next">merge next · release after it</span><span class="acts"><button class="btn">Merge and release</button><button class="btn primary">Merge #20</button></span></div><div class="mb-list">${list}</div></div>`;
+  } else {
+    const open = isOpen("mb");
+    const list = open ? `<div class="mb-list">${STATIONS.map((k) => { const s = d.st[k]; return `<div class="${s.state}">${mk(s.state, 12)}<span class="n">${s.name}</span><span class="f">${s.fact.replace("high · ", "")}</span></div>`; }).join("")}</div>` : "";
+    box = `<div class="mergebox"><div class="mb-top"><button class="mb-sum" data-tog="mb" aria-expanded="${open}">${mk("done")}<b>${H("Course complete · merged #20 · released 0.0.9")}</b><span class="tail">waiting on nobody</span>${chev}</button></div>${list}</div>`;
+  }
+  return `<div class="col"><div class="thread">${out}</div></div><div class="dock"><div class="in">${box}${composer()}</div></div>`;
+}
+
+// ---------- 3 process first ----------
+function v3(d) {
+  const by = {};
+  for (const k of STATIONS) by[k] = [];
+  d.I.forEach((it) => by[it.st].push(it));
+  const defOpen = d.u ? ["merge"] : ["merge", "release"];
+  const rows = STATIONS.map((k) => {
+    const s = d.st[k];
+    const key = "r3-" + k;
+    const open = s.state !== "pending" && (defOpen.includes(k) ? !isOpen(key + "-x") : isOpen(key));
+    const thread = by[k].filter((it) => it.k === "user" || it.k === "prose" || it.k === "approve").map((it) =>
+      it.k === "approve" ? `<div class="approve">${mk("done", 12)}You approved the plan · ${it.t}</div>` : it.k === "user" ? userH(it) : proseH(it)).join("");
+    const body = open ? `<div class="row-b">${artifact3(k, d)}${thread ? `<div class="thr"><div class="sub">Conversation</div>${thread}</div>` : ""}</div>` : "";
+    const attrs = s.state === "pending" ? "disabled" : `data-tog="${defOpen.includes(k) ? key + "-x" : key}" aria-expanded="${open}"`;
+    return `<div class="row ${s.state} ${open ? "open" : ""}"><button class="row-h" ${attrs}>${mk(s.state)}<span class="nm">${s.name}</span><span class="sm">${s.sum}</span><span class="du">${s.dur}</span><span class="tm">${s.time}</span>${s.state === "pending" ? "<span></span>" : chev}</button>${body}</div>`;
+  }).join("");
+  const to = d.u ? "Merge" : "Release";
+  return `<div class="col wide"><div class="acc">${rows}</div></div><div class="dock"><div class="in">${composer({ to, waiting: d.u ? "you" : "nobody" })}</div></div>`;
+}
+function artifact3(k, d) {
+  switch (k) {
+    case "plan": return `<div class="card artifact-doc"><h4>${PLAN.title}</h4><ul>${PLAN.points.map((p) => `<li>${p}</li>`).join("")}</ul></div>`;
+    case "check": return objectionsBlockH();
+    case "units": return unitsH(true);
+    case "review": {
+      if (!d.u) return findingsH(FINDINGS1);
+      const p = S.pass3 || 3;
+      const tabs = [[1, "Pass 1 · 8"], [2, "Pass 2 · 2"], [3, "Pass 3 · clean"]].map(([n, l]) =>
+        `<button role="tab" data-pass="${n}" aria-selected="${p === n}">${mk(n === 3 ? "done" : "back", 12)}${H(l)}</button>`).join("");
+      const body = p === 1 ? findingsH(FINDINGS1) : p === 2 ? findingsH(FINDINGS2) : cleanH();
+      return `<div class="tabs" role="tablist">${tabs}</div>${body}`;
+    }
+    case "fixes": return `<ul class="list">${(d.u ? [["Run 1", "8 findings fixed", "22m 14s · 21:19"], ["Run 2", "2 findings fixed", "7m 05s · 21:51"]] : [["Run 1", "8 findings fixed", "22m 14s · 21:19"]])
+      .map(([a, b, c]) => `<li>${mk("done", 12)}<span class="what"><b style="color:var(--color-ink-bright);font-weight:560">${a}</b> · ${b}</span><span class="tail">${c}</span></li>`).join("")}</ul>`;
+    case "gate": return gateH(d.u);
+    case "merge": return prH(d.u) + (d.u ? waitH(true) : "");
+    case "release": return releaseH();
+  }
+  return "";
+}
+
+// ---------- 4 conversation + workpiece ----------
+const fmtMin = (m) => (m < 60 ? `${Math.max(1, Math.round(m))} min` : `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, "0")}m`);
+function v4(d) {
+  // left: dialogue only; consecutive machine work in one phase folds into one pointer line
+  const left = [];
+  let acc = null;
+  const flush = () => { if (acc) { left.push(`<div class="pointer"><button data-tab="${acc.ph}">worked ${fmtMin(acc.min)} in ${acc.ph} ›</button></div>`); acc = null; } };
+  for (const it of d.I) {
+    if (it.k === "worked") {
+      const ph = PHASE[it.st];
+      if (acc && acc.ph !== ph) flush();
+      acc = acc || { ph, min: 0 };
+      acc.min += it.min;
+    } else if (it.k === "user") { flush(); left.push(userH(it)); }
+    else if (it.k === "prose" && it.dialog) { flush(); left.push(proseH(it)); }
+    else if (it.k === "approve") { flush(); left.push(`<div class="approve">${mk("done", 12)}You approved the plan · ${it.t}</div>`); }
+    else if (it.k === "wait") { flush(); left.push(`<div class="pointer" style="color:var(--color-sun)"><button data-tab="Ship" style="color:var(--color-sun)">Waiting on you · merge in Ship ›</button></div>`); }
+  }
+  flush();
+  const phState = { Plan: "done", Build: "done", Ship: d.u ? "wait" : "done" };
+  const phSum = { Plan: "approved", Build: d.u ? "3 review passes" : "15 units", Ship: d.u ? "waits on you" : "0.0.9" };
+  const tab = S.tab4 || "Ship";
+  const tabs = ["Plan", "Build", "Ship"].map((p) =>
+    `<button role="tab" data-tab="${p}" aria-selected="${tab === p}" class="${phState[p]}">${mk(phState[p], 14)}${p}<span class="ph">${phSum[p]}</span></button>`).join("");
+  return `<div class="split"><div class="left"><div class="col">${left.join("")}</div><div class="dock"><div class="in">${composer()}</div></div></div>
+    <div class="right"><div class="wp-tabs" role="tablist">${tabs}</div><div class="wp">${workpiece(tab, d)}</div></div></div>`;
+}
+function sec(k, d, body) {
+  const s = d.st[k];
+  return `<section class="sec ${s.state}"><div class="sec-h">${mk(s.state)}<b>${s.name}</b><span class="fact">${s.fact}</span><span class="tm">${s.time}</span></div><div class="sec-b">${body}</div></section>`;
+}
+function workpiece(tab, d) {
+  if (tab === "Plan") return sec("plan", d, `<div class="card artifact-doc"><h4>${PLAN.title}</h4><ul>${PLAN.points.map((p) => `<li>${p}</li>`).join("")}</ul></div>`) + sec("check", d, objectionsBlockH());
+  if (tab === "Build") {
+    const review = d.u
+      ? `<div class="pass-h">${H("Pass 1 · 8 findings")}<span class="tail">21:07</span></div>${findingsH(FINDINGS1)}<div class="pass-h">${H("Pass 2 · 2 findings")}<span class="tail">21:49</span></div>${findingsH(FINDINGS2)}<div class="pass-h">${H("Pass 3 · clean")}<span class="tail">22:03</span></div>${cleanH()}`
+      : findingsH(FINDINGS1);
+    return sec("units", d, unitsH(true) + filesH()) + sec("review", d, review) + sec("fixes", d, artifact3("fixes", d));
+  }
+  return sec("gate", d, gateH(d.u)) + sec("merge", d, prH(d.u) + (d.u ? waitH(true) : "")) + sec("release", d, d.u ? `<div class="line" style="color:var(--color-faint)">Starts after the merge, on your word.</div>` : releaseH());
+}
+
+// ---------- notes ----------
+const NOTES = {
+  1: ["Chapters", "one order, the process is the table of contents of the chat; ways back read as passes.",
+      "side talk that belongs to no station needs a home (put it in the chapter that is open at that time); long chapters (Units) dominate.",
+      "each station anchored to turn ids (the fold knows them, the API does not emit them)."],
+  2: ["Stamped conversation", "smallest break, chat stays chat, status and next step sit where the owner types.",
+      "the overall shape of the process is only visible in the box; ways back are just repeated stamps.",
+      "per-station event anchors; findings as data, not only a count."],
+  3: ["Process first", "results before talk; nothing is said twice.",
+      "free questions without a station have no natural place; orchestrated and plain sessions look fundamentally different.",
+      "station artifacts (unit list, findings, PR) as data, and which turn belongs to which station."],
+  4: ["Conversation + workpiece", "the owner reads a short dialogue; machine work is inspectable but out of the way.",
+      "two places to look; narrow screens; what the agent did \"just now\" is one click away.",
+      "same artifacts as 3; a rule which transcript items count as dialogue."],
+};
+
+// ---------- wiring ----------
+const VNAMES = ["1 Chapters", "2 Stamped conversation", "3 Process first", "4 Conversation + workpiece"];
+function render() {
+  const d = build(S.s);
+  document.getElementById("vtabs").innerHTML = VNAMES.map((n, i) => `<button data-v="${i + 1}" aria-pressed="${S.v === i + 1}">${n}</button>`).join("");
+  document.getElementById("stabs").innerHTML = [["done", "done"], ["underway", "under way"]].map(([k, l]) => `<button data-s="${k}" aria-pressed="${S.s === k}">${l}</button>`).join("");
+  document.getElementById("content").innerHTML = [v1, v2, v3, v4][S.v - 1](d);
+  const n = NOTES[S.v];
+  document.getElementById("notes").innerHTML = `<h2>${n[0]}</h2><p><b>Good:</b> ${n[1]}</p><p><b>Costs:</b> ${n[2]}</p><p><b>Server needs:</b> ${n[3]}</p>`;
+}
+function readHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const v = Number(p.get("v"));
+  S.v = v >= 1 && v <= 4 ? v : 1;
+  S.s = p.get("s") === "underway" ? "underway" : "done";
+}
+function go(v, s) {
+  if (v !== S.v || s !== S.s) { S.open.clear(); S.tab4 = null; S.pass3 = null; }
+  S.v = v; S.s = s;
+  history.replaceState(null, "", `#v=${v}&s=${s}`);
+  render();
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button, a[data-noop]");
+  if (!b) return;
+  if (b.matches("a[data-noop]")) { e.preventDefault(); return; }
+  if (b.dataset.v) return go(Number(b.dataset.v), S.s);
+  if (b.dataset.s) return go(S.v, b.dataset.s);
+  if (b.dataset.tog) { tog(b.dataset.tog); return render(); }
+  if (b.dataset.tab) { S.tab4 = b.dataset.tab; render(); return window.scrollTo({ top: 0 }); }
+  if (b.dataset.pass) { S.pass3 = Number(b.dataset.pass); return render(); }
+  if (b.dataset.jump) {
+    const k = b.dataset.jump, key = "ch-" + k, d = build(S.s);
+    if (d.st[k].state !== "pending" && k !== (d.cur || "release") && !isOpen(key)) { S.open.add(key); render(); }
+    document.getElementById(key).scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (["1", "2", "3", "4"].includes(e.key)) go(Number(e.key), S.s);
+});
+window.addEventListener("hashchange", () => { const v = S.v, s = S.s; readHash(); if (v !== S.v || s !== S.s) { S.open.clear(); S.tab4 = null; S.pass3 = null; } render(); });
+readHash();
+history.replaceState(null, "", `#v=${S.v}&s=${S.s}`);
+render();
+</script>
+</body>
+</html>
