@@ -142,6 +142,10 @@ type Service struct {
 	MaxPeerMessages int
 	// RecordWait records a child.wait as a metering wait (metering.Recorder.RecordWait); nil: not recorded.
 	RecordWait func(ctx context.Context, w metering.Wait) error
+	// Keys lists the stored credentials (credentials.Service, as API.Keys): a started session without a model gets
+	// the default model the stored keys run, and an orchestrator's implementer or reviewer whose model's key is missing
+	// is refused. nil: keys not known, the catalog's default and no check.
+	Keys Keys
 	// childWaitTick, reportTick and requestStale override the consts of the same names (tests); 0: the const.
 	childWaitTick, reportTick, requestStale time.Duration
 	// providerTable overrides providerSpecs (tests), set before the service is used; nil: providerSpecs.

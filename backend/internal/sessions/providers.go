@@ -61,7 +61,7 @@ var providerSpecs = providerTable{
 				Subagents: []apitypes.CompositionRole{
 					exploreRole,
 					{Name: implementerName, Model: apitypes.ModelOpus, Effort: apitypes.EffortMedium},
-					{Name: "plan-reviewer", Model: apitypes.ModelOpus, Effort: apitypes.EffortMedium},
+					{Name: planReviewerName, Model: apitypes.ModelOpus, Effort: apitypes.EffortMedium},
 				},
 			},
 			{
@@ -71,8 +71,19 @@ var providerSpecs = providerTable{
 					exploreRole,
 					{Name: implementerName, Provider: apitypes.ProviderOpencode, Session: true,
 						Model: opencodeDefaultModel},
-					{Name: "plan-reviewer", Provider: apitypes.ProviderOpencode, Session: true,
+					{Name: planReviewerName, Provider: apitypes.ProviderOpencode, Session: true,
 						Model: opencodeDefaultModel},
+				},
+			},
+			{
+				ID:           apitypes.OrchestratedMimo,
+				Orchestrator: orchestratorRole,
+				Subagents: []apitypes.CompositionRole{
+					exploreRole,
+					{Name: implementerName, Provider: apitypes.ProviderOpencode, Session: true,
+						Model: opencodeMimoModel},
+					{Name: planReviewerName, Provider: apitypes.ProviderOpencode, Session: true,
+						Model: opencodeMimoModel},
 				},
 			},
 		},
@@ -82,11 +93,12 @@ var providerSpecs = providerTable{
 		// A model's id is "<providerID>/<modelID>" as the OpenCode adapter takes it, Via its OpenCode provider id. A key of
 		// a provider no model names runs nothing. A model's efforts are its variants in OpenCode: the adapter's variants
 		// table (backend/internal/opencode/modes.go) must name each; OpenCode has none for every model. deepseek-flash's
-		// default runs at high.
+		// default runs at high. MiMo has no variants in OpenCode: no efforts, it runs at the provider's default.
 		Models: []apitypes.ModelInfo{
 			{ID: opencodeDefaultModel, Label: "DeepSeek Flash", Via: "deepseek",
 				Efforts:       []apitypes.Effort{apitypes.EffortLow, apitypes.EffortHigh, apitypes.EffortMax},
 				DefaultEffort: apitypes.EffortDefault},
+			{ID: opencodeMimoModel, Label: "MiMo-V2.6-Pro", Via: "xiaomi"},
 		},
 		DefaultModel: opencodeDefaultModel,
 		// The adapter stops a background job by id, but drops that stop during the owner's turn
@@ -97,8 +109,12 @@ var providerSpecs = providerTable{
 	},
 }
 
-// opencodeDefaultModel is OpenCode's default model, which a composition's OpenCode roles run on too.
-const opencodeDefaultModel = "deepseek/deepseek-flash"
+// opencodeDefaultModel is OpenCode's default model while its key is stored or none is, which the
+// orchestrated-opencode composition's OpenCode roles run on too; opencodeMimoModel the orchestrated-mimo one's.
+const (
+	opencodeDefaultModel = "deepseek/deepseek-flash"
+	opencodeMimoModel    = "xiaomi-token-plan-sgp/mimo-v2.6-pro"
+)
 
 // The roles every composition has.
 var (
@@ -106,8 +122,11 @@ var (
 	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: apitypes.ModelSonnet, Effort: apitypes.EffortMedium}
 )
 
-// implementerName is the name of a composition's implementer role.
-const implementerName = "implementer"
+// The names of a composition's implementer and plan reviewer roles.
+const (
+	implementerName  = "implementer"
+	planReviewerName = "plan-reviewer"
+)
 
 // model is the provider's catalog entry of a model; ok false for one it does not list.
 func (s providerSpec) model(id string) (m apitypes.ModelInfo, ok bool) {
@@ -128,6 +147,22 @@ func (s *Service) providers() providerTable {
 
 // defaultModel is the catalog's default model of a provider ("" for one the catalog does not list).
 func (t providerTable) defaultModel(p apitypes.Provider) string { return t[p].DefaultModel }
+
+// keyedDefault is the model a new session of the provider gets with these provider keys stored (keyed: by provider id):
+// DefaultModel when it runs without a key or its key is stored, else the first model in table order whose key is
+// stored, else DefaultModel (nothing can run; the catalog says so).
+func (t providerTable) keyedDefault(p apitypes.Provider, keyed map[string]bool) string {
+	spec := t[p]
+	if m, _ := spec.model(spec.DefaultModel); m.Via == "" || keyed[m.Via] {
+		return spec.DefaultModel
+	}
+	for _, m := range spec.Models {
+		if m.Via != "" && keyed[m.Via] {
+			return m.ID
+		}
+	}
+	return spec.DefaultModel
+}
 
 // modelEfforts are the efforts a model takes: those its catalog entry names, else its provider's (a model the catalog
 // does not list included).

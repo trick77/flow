@@ -1095,8 +1095,8 @@ type CompositionRole struct {
 }
 
 // Composition: A fixed set of models a session runs with, chosen in place of a model by sending its id as model;
-// not configurable. orchestrated: code is written by a subagent. orchestrated-opencode: by OpenCode sessions the
-// orchestrator starts, which work in its worktrees.
+// not configurable. orchestrated: code is written by a subagent. orchestrated-opencode and orchestrated-mimo: by
+// OpenCode sessions the orchestrator starts, which work in its worktrees, on DeepSeek and MiMo.
 type Composition struct {
 	ID           string            `json:"id"`
 	Available    bool              `json:"available"`
@@ -1320,10 +1320,10 @@ type SessionCreate struct {
 	Provider  Provider `json:"provider"`
 	// For provider claude; default subscription_token. Never inferred from which credentials exist.
 	ClaudeAuth ClaudeAuth `json:"claudeAuth,omitempty"`
-	// A model id, or a composition's id (orchestrated, orchestrated-opencode), which the server resolves to the
-	// composition's orchestrator model and effort and the role orchestrator; with it, an absent effort, default or
-	// the composition's own effort is accepted and the session runs at the composition's effort, any other effort is
-	// invalid_request.
+	// A model id, or a composition's id (orchestrated, orchestrated-opencode, orchestrated-mimo), which the server
+	// resolves to the composition's orchestrator model and effort and the role orchestrator; with it, an absent
+	// effort, default or the composition's own effort is accepted and the session runs at the composition's effort,
+	// any other effort is invalid_request.
 	Model string `json:"model"`
 	// Absent: default.
 	Effort Effort `json:"effort,omitempty"`

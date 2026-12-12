@@ -168,8 +168,8 @@ against targeted escapes.
   session that started it (its worktree, or its session directory with several or none), resolved again at each start.
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
   model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row
-  records the id (`sessions.composition`; an orchestrator row without a known one counts as `orchestrated`). Two
-  compositions, fixed, not configurable. Both: the orchestrator runs on `claude-fable-5-2` at `medium` (plans, briefs,
+  records the id (`sessions.composition`; an orchestrator row without a known one counts as `orchestrated`). Three
+  compositions, fixed, not configurable. All: the orchestrator runs on `claude-fable-5-2` at `medium` (plans, briefs,
   checks, commits), subagent `Explore` on `claude-sonnet-5-5` at `medium` (search; tools Read, Grep, Glob, Bash); a
   `plan-reviewer` without tools checks the plan once, from its text alone (answers `OBJECTIONS:`); the code review is
   Claude Code's own `code-review` skill. Why: a fresh context per step re-read the code every time (measured: 19.5 min
@@ -177,11 +177,13 @@ against targeted escapes.
   context. A row keeps the model and effort it was created with; subagents and role text always come from the current
   composition. `orchestrated`: subagents `implementer` (one brief per call, no further subagents) and `plan-reviewer`,
   both on `claude-opus-5-5` at `medium`.
-  `orchestrated-opencode`: neither subagent; sessions the orchestrator starts implement, in its worktrees, and check the
-  plan (see 6, "Implementer sessions", "Review sessions"), on OpenCode's default model at that model's default effort;
-  available only with that model's provider key. The UI labels
-  `orchestrated` "Orchestrated · Claude only" and `orchestrated-opencode` "Orchestrated · Mixed": stored default models name the
-  id `orchestrated` and must keep their mode. The plan review session is started in a message of its
+  `orchestrated-opencode` and `orchestrated-mimo`: neither subagent; sessions the orchestrator starts implement, in its
+  worktrees, and check the plan (see 6, "Implementer sessions", "Review sessions"), at the model's default effort, on
+  `deepseek/deepseek-flash` and `xiaomi-token-plan-sgp/mimo-v2.6-pro`. A composition is available only with the
+  provider key of each of its session roles' models. The spec leaves a session role out of `agents`; `claude.Role`
+  reads "no `implementer` among them" as implementing in sessions. The UI labels `orchestrated`
+  "Orchestrated · Claude only", `orchestrated-opencode` "Orchestrated · Mixed (DeepSeek)" and `orchestrated-mimo`
+  "Orchestrated · Mixed (MiMo)": stored default models name the id `orchestrated` and must keep their mode. The plan review session is started in a message of its
   own: measured, in auto mode a `flow` tool call beside a subagent call gets no verdict, because the hook's rewrite of
   the Agent call's input voids the classifier's review of the other calls in that response.
   Path: the row's role → `SessionSpec.role`, `composition` and `agents` (name, model, effort per subagent), sent on
@@ -376,7 +378,8 @@ against targeted escapes.
   change the adapter takes an effort the new model has no variant for back to default and logs it
   (`session.settings`). A model runs at the variant its effort names when Flow knows the model's variants
   (`deepseek/deepseek-flash`: low, high, max; default is high, the owner's decision), every other model at its
-  provider's default.
+  provider's default. `xiaomi-token-plan-sgp/mimo-v2.6-pro` has no variants in OpenCode: no efforts offered, it runs
+  at the provider's default (the owner's decision).
 
 ### 2. Event log format
 
@@ -876,7 +879,10 @@ against targeted escapes.
   log, spec file or command line (tests scan the logs of a push; measured in the lab: only the session's
   `EnvironmentFile` and its host's environment hold it). The agent catalog (`GET /api/agents`, `internal/sessions`)
   always lists OpenCode's models, available once a stored provider key names one of their providers: its hand-kept
-  table knows `deepseek` (DeepSeek Flash) today, and a key of another provider leaves the entry unavailable.
+  table knows `deepseek` (DeepSeek Flash) and `xiaomi` (MiMo-V2.6-Pro, OpenCode's provider `xiaomi-token-plan-sgp`,
+  env `XIAOMI_API_KEY`), and a key of another provider leaves the entry unavailable. OpenCode's default model, in the
+  catalog and for a started session without one, is DeepSeek Flash while its key is stored or none is, else the
+  first model in table order whose key is.
 
   Each provider declares its `capabilities` in the catalog: `taskStop` (one background task stops by its id),
   `taskStopInTurn` (that stop works whatever turn is open; OpenCode's acts only with no turn open, or in a turn
@@ -1053,13 +1059,16 @@ write the address there.
   always has session role `standard` and runs on its composition's implementer (`implementer()`, read from the composition's
   table); the orchestrator may name neither provider nor model. Exception: `role` on `create_session` (only
   `plan-reviewer`), refused unless an orchestrator calls, and with it `provider`, `model` and `repos`. That session runs on
-  OpenCode's default model in mode `plan`, whatever mode was asked for, its `mode_cap` `plan` too, so nobody raises it,
+  the composition's `plan-reviewer` model when that role is a session, else (`orchestrated`) on OpenCode's default
+  model the stored keys run (`planReviewer()`), in mode `plan`, whatever mode was asked for, its `mode_cap` `plan` too, so nobody raises it,
   the owner included; it works in the orchestrator's worktrees (`sessions.works_in`, `sessions.review_role`). A refusal carries an API error code and one sentence for
   the agent (`ControlReply.data`, a JSON string; the tool prints `code: sentence`). Because every session's
   processes run as the same uid and can read each other's environment and files (see 3), the project rule, the
   mode cap, the own-sessions-only rule of waiting and the rules of messaging guard against mistakes, not against a deliberately hostile agent; the
   hard boundary is the sandbox.
-- **Implementer sessions.** What an orchestrator of `orchestrated-opencode` starts without `role`. `provider`, `model` and `repos`
+- **Implementer sessions.** What an orchestrator of `orchestrated-opencode` or `orchestrated-mimo` starts without
+  `role`. The start is refused (`provider_unavailable`, naming the provider) before any row when the key of the
+  composition's implementer model is not stored. `provider`, `model` and `repos`
   are refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message, the owner's
   own too: an implementer cannot write there. The owner's own text never goes to a started session
   (`parent_id`), with worktrees of its own or not: a message, an upload, a shell command, and sending now or removing
@@ -1095,17 +1104,17 @@ write the address there.
   the processes of opencode serve's unit in the session's directory.
   The API shows `worksIn`, the orchestrator's repositories and branch, read from its row so that a rename shows, no
   worktrees and no diff: the panel links to the orchestrator, which has it (or, without repositories, says so).
-- **Review sessions.** What an orchestrator starts with `role: plan-reviewer`: Flow takes it from either composition, only
-  `orchestrated-opencode`'s role text asks for it. The start is refused (`provider_unavailable`) only when no OpenCode
-  provider key is stored at all or opencode serve does not come up; with only another provider's key the session starts
-  and its turn fails. As an implementer session, except:
+- **Review sessions.** What an orchestrator starts with `role: plan-reviewer`: Flow takes it from every composition, only
+  the session compositions' role text asks for it. The start is refused (`provider_unavailable`): before any row when
+  the key of the model it runs on is not stored, naming the provider; by flowd when no OpenCode provider key is stored
+  at all or opencode serve does not come up. As an implementer session, except:
   it may start and get messages while the orchestrator is in plan, and the orchestrator's change to plan does not stop
   it. Its instruction entry is `flow-reviewer`, also mandatory: the role's text, the same source as the Claude subagent's
   (`adapterkit`); a stored role other than `plan-reviewer` fails its turn. Every tool is denied, in every mode, by its one
   rule `{*, *, deny}`; measured, opencode 2.4.5: the model's request then carries no tools. So it changes nothing and
   asks the owner nothing.
   Archived with its orchestrator, and once finished (as an implementer session is) after that one's next successful
-  `create_session` with a `role` (in `orchestrated-opencode`, any); none archives a working one.
+  `create_session` with a `role` (in `orchestrated-opencode` and `orchestrated-mimo`, any); none archives a working one.
   One waiting for the owner counts as finished: the orchestrator goes on without it, so nobody may ever answer. It needs no
   create: a loop beside the reports archives it once its waiting counts as reported and it is quiet for 3 s, so an
   owner's answer in flight is not cut off (a failure, and one left for a message in its queue, is tried again after a back-off, one no longer

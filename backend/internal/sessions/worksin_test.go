@@ -114,7 +114,7 @@ func failsWith(t *testing.T, what string, err error, code apitypes.ErrorCode) {
 	}
 }
 
-// Either composition's id makes an orchestrator in plan on the composition's model, with the id on the row and in the
+// Each composition's id makes an orchestrator in plan on the composition's model, with the id on the row and in the
 // API; the spec names it and only the roles that are subagents. A standard session has none of it.
 func TestComposition_createAndSpec(t *testing.T) {
 	explore := flowdproto.AgentSpec{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium}
@@ -126,6 +126,8 @@ func TestComposition_createAndSpec(t *testing.T) {
 			{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortMedium},
 			{Name: "plan-reviewer", Model: "claude-opus-5-5", Effort: event.EffortMedium}}},
 		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "claude-fable-5-2", "plan",
+			[]flowdproto.AgentSpec{explore}},
+		{"orchestrated-mimo", "orchestrated-mimo", "orchestrator", "claude-fable-5-2", "plan",
 			[]flowdproto.AgentSpec{explore}},
 		{"m", "", "standard", "m", "auto", nil},
 	} {
@@ -185,6 +187,30 @@ func TestChildCreate_worksIn(t *testing.T) {
 	}
 	if _, err := r.svc.Host(t.Context(), c.ID); err != nil || !slices.Equal(resumes(), []bool{true}) {
 		t.Errorf("start after a stop: %v, resumes %v", err, resumes())
+	}
+}
+
+// An orchestrated-mimo lead's implementer runs on MiMo at its default effort while the xiaomi key is stored; with only
+// another provider's key it is refused before any row is made.
+func TestChildCreate_worksInMimo(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedMimo)
+	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
+	_, err := r.svc.childCreate(t.Context(), "c0", lead, flowdproto.ChildCreate{Title: "Build it", Prompt: "do it"})
+	failsWith(t, "no xiaomi key", err, apitypes.ErrorCodeProviderUnavailable)
+	if err == nil || !strings.Contains(err.Error(), "xiaomi") {
+		t.Errorf("%v, want the missing key named", err)
+	}
+	if children, err := r.svc.Store.Children(t.Context(), lead.ID); err != nil || len(children) != 0 {
+		t.Errorf("children %+v, %v", children, err)
+	}
+	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}}
+	c := worker(t, r, "c1", lead)
+	if c.Provider != "opencode" || c.Model != "xiaomi-token-plan-sgp/mimo-v2.6-pro" || c.Effort != "default" ||
+		c.ClaudeAuth != "" || c.WorksIn == nil || *c.WorksIn != lead.ID {
+		t.Errorf("row %+v", c)
+	}
+	if sp, ok := r.sb.api.Spec(c.ID); !ok || sp.Model != c.Model || sp.Effort != event.EffortDefault {
+		t.Errorf("spec %+v", sp)
 	}
 }
 
