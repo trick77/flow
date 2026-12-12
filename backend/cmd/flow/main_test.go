@@ -66,7 +66,8 @@ func TestNewEgress_seedsTheRetiredDenyList(t *testing.T) {
 // The running server's session service feeds the metering ledger and the checks area's gate runs on Flow's database.
 func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	db := testDB(t)
-	svc := sessionService(db, projects.SQL{DB: db}, nil, nil)
+	sb := sandboxesStub{}
+	svc := sessionService(db, projects.SQL{DB: db}, sb, nil)
 	ms, ok := svc.Meter.(sessions.Meters)
 	if !ok || len(ms) != 2 {
 		t.Fatalf("Meter = %T %v, want the ledger and the gate runs", svc.Meter, svc.Meter)
@@ -85,7 +86,13 @@ func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	if st, ok := runs.Store.(checks.SQL); !ok || st.DB != db {
 		t.Errorf("checks store %T, not the server's database", runs.Store)
 	}
+	if runs.Sandbox != sb || runs.Log == nil {
+		t.Errorf("checks sandbox %v, log %v: the gate runs write no flaky tests file", runs.Sandbox, runs.Log)
+	}
 }
+
+// sandboxesStub stands for the sandboxes area where only its identity counts.
+type sandboxesStub struct{ sessions.Sandboxes }
 
 // The helper's "on" line names the model, its provider and the variable llmwire read the key from; never the key.
 // A missing key is an error that names the variable. llmwire reads a map here, never the machine's environment.

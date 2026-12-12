@@ -117,6 +117,8 @@ type Fake struct {
 	previewLogs     map[string]flowdproto.PreviewLog
 	previewLogPuts  int
 	previewLogDrops int
+	// flakyTests holds PutFlakyTests' last text by project directory.
+	flakyTests map[string]string
 	// attachments holds PutAttachment's images by session id and attachment id (attachmentKey); attachmentPuts
 	// counts calls.
 	attachments    map[string]*attachment

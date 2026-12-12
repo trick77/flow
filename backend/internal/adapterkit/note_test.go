@@ -12,7 +12,8 @@ func TestFlowNote(t *testing.T) {
 	const want = "`flow` MCP: `list_projects` when a task spans other repositories. " +
 		"Never ask for secrets in chat: `request_secret`. " +
 		"Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call `preview` and share " +
-		"its address. Archived sessions: `.history/*.md` beside `.sessions/`, grep them for past work. " +
+		"its address. Beside `.sessions/`: `.history/*.md`, archived sessions to grep for past work; " +
+		"`.flaky-tests.md`, the gate's flaky tests. " +
 		"A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow."
 	if adapterkit.FlowNote != want {
 		t.Errorf("FlowNote %q, want %q", adapterkit.FlowNote, want)
@@ -23,7 +24,7 @@ func TestFlowNote(t *testing.T) {
 // No slack: every character costs on every request, so any change in length needs the approved number moved.
 func TestFlowNoteBudget(t *testing.T) {
 	t.Parallel()
-	const approved = 420
+	const approved = 461
 	switch n := len(adapterkit.FlowNote); {
 	case n > approved:
 		t.Errorf("FlowNote %d chars, approved %d: a longer note needs the owner's word", n, approved)
