@@ -1085,16 +1085,21 @@ export interface CourseUnit {
   state: CourseUnitState;
   /** A started session: its files and lines are not seen by this host. */
   session?: boolean;
-  /** Distinct paths its Edit/Write calls touched; absent for a started session. */
+  /** Distinct paths its Edit/Write calls touched; absent while it runs and for a started session. */
   files?: number;
-  /** Lines its Edit/Write calls added; absent for a started session. */
+  /** Lines its Edit/Write calls added; absent while it runs and for a started session. */
   added?: number;
-  /** Lines its Edit/Write calls removed; absent for a started session. */
+  /** Lines its Edit/Write calls removed; absent while it runs and for a started session. */
   removed?: number;
   /** When it started. */
   at: string;
   /** How long it ran; absent while it runs. */
   ms?: number;
+  /**
+   * fixes: the findings of the code review pass that ended before it started; absent when that count is
+   * zero or unknown (the output was cut), and for a unit of step units.
+   */
+  after?: number;
 }
 
 /** An .html file written in a mock round. */
@@ -1109,10 +1114,61 @@ export interface CourseMockFile {
    * the directory is unknown.
    */
   to?: string;
-  /** Lines added by the writes of this round. */
+  /**
+   * Lines added by the writes of this round; absent while a run or write call that writes it has not
+   * ended.
+   */
   added?: number;
-  /** Lines removed by the writes of this round. */
+  /**
+   * Lines removed by the writes of this round; absent while a run or write call that writes it has not
+   * ended.
+   */
   removed?: number;
+}
+
+/**
+ * One objection of a plan check, read from the reviewer's answer (<claim> → <why> → <what to
+ * change>).
+ */
+export interface CourseObjection {
+  /** The claim in the plan it objects to, cut to 300 bytes. */
+  claim: string;
+  /** Why it is wrong, cut to 300 bytes; absent when the line had no such part. */
+  why?: string;
+  /** What to change, cut to 300 bytes; absent when the line had no such part. */
+  change?: string;
+}
+
+/** One finding of a code review pass, read from the skill's JSON result. */
+export interface CourseFinding {
+  /** The file it is in, cut to 200 bytes; absent when none was given. */
+  file?: string;
+  /** The line it anchors to; absent when none was given. */
+  line?: number;
+  /** What is wrong, cut to 300 bytes. */
+  summary: string;
+}
+
+/** One code review pass of the current cycle: a code-review skill call. */
+export interface CoursePass {
+  /** The effort level it ran at; absent when none was given. */
+  level?: string;
+  /**
+   * The findings it reported; absent while it runs, when it had none, or when the output was cut before
+   * they could be counted.
+   */
+  count?: number;
+  /** Its output was cut: findings holds what was readable. */
+  cut?: boolean;
+  /** When the pass began. */
+  at: string;
+  /** When the pass ended; absent while it runs. */
+  end?: string;
+  /**
+   * Its findings in the order reported; at most 32, the first ones kept (count still says how many there
+   * were); absent while it runs or when it had none.
+   */
+  findings?: CourseFinding[];
 }
 
 /**
@@ -1138,6 +1194,16 @@ export interface CourseUpdated {
    * dropped; absent while there is none.
    */
   mocks?: CourseMockFile[];
+  /**
+   * The last finished plan check's objections, in its order; at most 5; absent when it had none or its
+   * answer was not readable.
+   */
+  objections?: CourseObjection[];
+  /**
+   * The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while
+   * there is none.
+   */
+  passes?: CoursePass[];
   /** HEAD of the session's first worktree when the course was last read. */
   head?: string;
   /** The merge guard is on for the session's project. */

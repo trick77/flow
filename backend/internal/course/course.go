@@ -198,6 +198,7 @@ type Fold struct {
 	now    time.Time          // the time of the last event applied
 	starts []started          // main-thread tool calls not yet ended, oldest first: a pass a call makes begins there
 	fig    figures            // the cycle's runs and mock pages (Units, Mocks)
+	rv     reviews            // what the plan check and the code review answered (Objections, Passes)
 }
 
 // startOf is where the tool call began; the current event when the fold never saw its start.
@@ -569,6 +570,7 @@ func (f *Fold) Apply(e event.Event) {
 			}
 			f.mockRan = slices.Contains(kept, event.CourseStepIdMock)
 			f.newCycle(f.mockRan)
+			f.reviewsNewCycle(slices.Contains(kept, event.CourseStepIdPlanCheck))
 			// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its
 			// call or session: its end still counts. An implementer stays one: a message hands it the new plan's units.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
@@ -604,6 +606,7 @@ func (f *Fold) Apply(e event.Event) {
 		}
 		// A check still open checked the plan just approved: its later end belongs to no newer plan.
 		f.checkTool, f.checkChild = "", false
+		f.checkSessionsGone()
 	case *event.TurnEnded:
 		// The turn's own calls end with it, whether their tool.finished came or not (a lost turn, a dead adapter). A
 		// push's read still due (pushRead) stays: it may land after the turn's end.
@@ -635,6 +638,8 @@ func (f *Fold) Apply(e event.Event) {
 				f.children[p.Session] = true
 				f.implement[p.Session] = true
 				f.sessionBegan(p.Session, p.Title, c.begun.step, c.at)
+			} else {
+				f.checkSession(p.Session)
 			}
 		}
 	case *event.ChildReported:
@@ -704,6 +709,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			f.checkStarted(at, e.Turn)
 			// From here the calls tell how the check ends (checkOK): the session before it no longer stands for one.
 			f.checkTool, f.checkChild = p.ToolID, false
+			f.checkSessionsGone()
 		}
 	case toolCreate:
 		var in struct {
@@ -765,6 +771,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		f.reviewBack = f.fixed && f.reviewWas.state == event.CourseStateDone
 		s := f.begin(event.CourseStepIdCodeReview, at)
 		s.count, s.cut, s.level, s.commit = 0, false, firstWord(in.Args), ""
+		f.passBegan(s.level, at)
 	default:
 		switch p.Kind {
 		case event.ToolKindEdit, event.ToolKindWrite:
@@ -814,6 +821,7 @@ func (f *Fold) checkStarted(at time.Time, turn string) {
 	}
 	f.checkOK, f.checkTurn = false, turn
 	s.count++
+	f.checkBegan()
 }
 
 func html(path string) bool { return strings.HasSuffix(strings.ToLower(path), ".html") }
@@ -1138,6 +1146,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	case p.ToolID == f.checkTool:
 		f.checkTool, f.checkOK = "", p.Status == event.ToolStatusOk
 		f.finish(event.CourseStepIdPlanCheck, at)
+		if f.checkOK {
+			f.checkAnswered(p.Output)
+		}
 	case p.ToolID == f.reviewTool:
 		f.reviewTool = ""
 		s := f.steps[event.CourseStepIdCodeReview]
@@ -1149,6 +1160,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			if s.state == event.CourseStateRunning {
 				s.state = event.CourseStatePending
 			}
+			f.passGone()
 			break
 		}
 		if f.reviewBack {
@@ -1158,11 +1170,16 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		f.finish(event.CourseStepIdCodeReview, at)
 		s.commit, f.gitMoved = "", true // HEAD from git (SawGit): the log's lags a turn behind
-		if p.OutputTruncated {
+		list, n, full := reviewFindings(p.Output)
+		switch {
+		case p.OutputTruncated:
 			s.cut = true
-		} else {
+		case full:
+			s.count = n
+		default:
 			s.count = findings(p.Output)
 		}
+		f.passEnded(at, s.count, s.cut, list)
 	case f.sends[p.ToolID].session != "":
 		s := f.sends[p.ToolID]
 		delete(f.sends, p.ToolID)
@@ -1185,6 +1202,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 	case f.waits[p.ToolID]:
 		delete(f.waits, p.ToolID)
+		if p.Status == event.ToolStatusOk {
+			f.checkWaited(p.Output) // a plan review session's answer is only here
+		}
 		if p.Status != event.ToolStatusOk || p.OutputTruncated {
 			break
 		}

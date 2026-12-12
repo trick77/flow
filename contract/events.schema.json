@@ -1020,11 +1020,12 @@
         "title": { "type": "string", "description": "What the run was briefed as (the Agent call's description, or the started session's title), cut to 200 bytes; absent when empty." },
         "state": { "$ref": "#/$defs/CourseUnitState" },
         "session": { "type": "boolean", "description": "A started session: its files and lines are not seen by this host." },
-        "files": { "type": "integer", "description": "Distinct paths its Edit/Write calls touched; absent for a started session." },
-        "added": { "type": "integer", "description": "Lines its Edit/Write calls added; absent for a started session." },
-        "removed": { "type": "integer", "description": "Lines its Edit/Write calls removed; absent for a started session." },
+        "files": { "type": "integer", "description": "Distinct paths its Edit/Write calls touched; absent while it runs and for a started session." },
+        "added": { "type": "integer", "description": "Lines its Edit/Write calls added; absent while it runs and for a started session." },
+        "removed": { "type": "integer", "description": "Lines its Edit/Write calls removed; absent while it runs and for a started session." },
         "at": { "type": "string", "format": "date-time", "description": "When it started." },
-        "ms": { "type": "integer", "description": "How long it ran; absent while it runs." }
+        "ms": { "type": "integer", "description": "How long it ran; absent while it runs." },
+        "after": { "type": "integer", "description": "fixes: the findings of the code review pass that ended before it started; absent when that count is zero or unknown (the output was cut), and for a unit of step units." }
       }
     },
     "CourseMockFile": {
@@ -1035,8 +1036,41 @@
         "round": { "type": "integer", "description": "The mock round it was written in, from 1 (the mock step's round then)." },
         "file": { "type": "string", "description": "The path as the tool gave it." },
         "to": { "type": "string", "description": "The path below the session directory with a leading slash (/<worktree dir>/<path in the worktree>), as the session's files preview serves it; absent when the file lies outside the session directory or the directory is unknown." },
-        "added": { "type": "integer", "description": "Lines added by the writes of this round." },
-        "removed": { "type": "integer", "description": "Lines removed by the writes of this round." }
+        "added": { "type": "integer", "description": "Lines added by the writes of this round; absent while a run or write call that writes it has not ended." },
+        "removed": { "type": "integer", "description": "Lines removed by the writes of this round; absent while a run or write call that writes it has not ended." }
+      }
+    },
+    "CourseObjection": {
+      "type": "object",
+      "description": "One objection of a plan check, read from the reviewer's answer (<claim> → <why> → <what to change>).",
+      "required": ["claim"],
+      "properties": {
+        "claim": { "type": "string", "description": "The claim in the plan it objects to, cut to 300 bytes." },
+        "why": { "type": "string", "description": "Why it is wrong, cut to 300 bytes; absent when the line had no such part." },
+        "change": { "type": "string", "description": "What to change, cut to 300 bytes; absent when the line had no such part." }
+      }
+    },
+    "CourseFinding": {
+      "type": "object",
+      "description": "One finding of a code review pass, read from the skill's JSON result.",
+      "required": ["summary"],
+      "properties": {
+        "file": { "type": "string", "description": "The file it is in, cut to 200 bytes; absent when none was given." },
+        "line": { "type": "integer", "description": "The line it anchors to; absent when none was given." },
+        "summary": { "type": "string", "description": "What is wrong, cut to 300 bytes." }
+      }
+    },
+    "CoursePass": {
+      "type": "object",
+      "description": "One code review pass of the current cycle: a code-review skill call.",
+      "required": ["at"],
+      "properties": {
+        "level": { "type": "string", "description": "The effort level it ran at; absent when none was given." },
+        "count": { "type": "integer", "description": "The findings it reported; absent while it runs, when it had none, or when the output was cut before they could be counted." },
+        "cut": { "type": "boolean", "description": "Its output was cut: findings holds what was readable." },
+        "at": { "type": "string", "format": "date-time", "description": "When the pass began." },
+        "end": { "type": "string", "format": "date-time", "description": "When the pass ended; absent while it runs." },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/CourseFinding" }, "description": "Its findings in the order reported; at most 32, the first ones kept (count still says how many there were); absent while it runs or when it had none." }
       }
     },
     "CourseUpdated": {
@@ -1049,6 +1083,8 @@
         "spans": { "type": "array", "items": { "$ref": "#/$defs/CourseSpan" }, "description": "Where each pass of a step in the current cycle began, by seq; at most 64, the oldest dropped; absent while there is none." },
         "units": { "type": "array", "items": { "$ref": "#/$defs/CourseUnit" }, "description": "The runs of the current cycle, in start order; at most 64, the oldest dropped; absent while there is none." },
         "mocks": { "type": "array", "items": { "$ref": "#/$defs/CourseMockFile" }, "description": "The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest dropped; absent while there is none." },
+        "objections": { "type": "array", "items": { "$ref": "#/$defs/CourseObjection" }, "description": "The last finished plan check's objections, in its order; at most 5; absent when it had none or its answer was not readable." },
+        "passes": { "type": "array", "items": { "$ref": "#/$defs/CoursePass" }, "description": "The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is none." },
         "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
         "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." }
       }

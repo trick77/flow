@@ -109,6 +109,8 @@ func (f *Fold) sessionBegan(id, title string, step event.CourseStepId, at time.T
 func (f *Fold) addUnit(u event.CourseUnit) {
 	if u.Step != event.CourseStepIdFixes {
 		u.Step = event.CourseStepIdUnits
+	} else {
+		u.After = f.countBefore(u.At)
 	}
 	f.fig.units = append(f.fig.units, u)
 	if n := len(f.fig.units) - maxUnits; n > 0 {
@@ -336,32 +338,38 @@ func waitFailed(output string) []string {
 	return out
 }
 
-// Units is the cycle's runs, in start order (nil: none). A running one has its lines so far.
+// Units is the cycle's runs, in start order (nil: none). A running one has no files and lines yet: they come with its
+// end, so a run's writes do not change the course one by one.
 func (f *Fold) Units() []event.CourseUnit {
 	if len(f.fig.units) == 0 {
 		return nil
 	}
-	out := slices.Clone(f.fig.units)
-	for i := range out {
-		if u := &out[i]; !u.Session && u.State == event.CourseUnitStateRunning {
-			if t := f.trackOf(u.ID); t != nil {
-				u.Files, u.Added, u.Removed = len(t.files), t.added, t.removed
-			}
-		}
-	}
-	return out
+	return slices.Clone(f.fig.units) // trackEnded sets the figures, only at the end
 }
 
-// Mocks is the pages the cycle's mock rounds wrote (nil: none): those of a run still taken for a mock round too.
+// Mocks is the pages the cycle's mock rounds wrote (nil: none): those of a run still taken for a mock round too. A
+// page a run or write call still writes has no lines yet: they come with its end.
 func (f *Fold) Mocks() []event.CourseMockFile {
 	out := slices.Clone(f.fig.mocks)
+	var open []mockKey
+	for _, k := range f.fig.calls {
+		open = append(open, k)
+	}
 	for _, r := range f.runs {
 		if t := f.trackOf(r.tool); r.mock && t != nil && t.round > 0 {
 			out = f.mockPages(out, t)
+			for _, w := range t.files {
+				open = append(open, mockKey{t.round, w.path})
+			}
 		}
 	}
 	if len(out) == 0 {
 		return nil
+	}
+	for i := range out {
+		if slices.Contains(open, mockKey{out[i].Round, out[i].File}) {
+			out[i].Added, out[i].Removed = 0, 0
+		}
 	}
 	return out
 }

@@ -44,7 +44,8 @@ func TestUnits_doneWithFilesAndLines(t *testing.T) {
 	start := l.at
 	l.edit("u1", "e1", "a.go", 10, 2).edit("u1", "e2", "b.go", 5, 0).edit("u1", "e3", "a.go", 1, 1)
 	got := oneUnit(t, l)
-	if got.State != event.CourseUnitStateRunning || got.Ms != 0 || got.Files != 2 || got.Added != 16 {
+	// While it runs its writes change nothing: the figures come with its end.
+	if got.State != event.CourseUnitStateRunning || got.Ms != 0 || got.Files != 0 || got.Added != 0 || got.Removed != 0 {
 		t.Fatalf("running unit %+v", got)
 	}
 	l.ended("u1", event.ToolStatusOk, 4321)
@@ -112,7 +113,8 @@ func TestMocks_rounds(t *testing.T) {
 	if u := l.f.Units(); u != nil {
 		t.Fatalf("a mock run in units: %+v", u)
 	}
-	first := []event.CourseMockFile{{Round: 1, File: mockPage, Added: 40}}
+	// The page is listed while its run writes it; its lines come with the run's end.
+	first := []event.CourseMockFile{{Round: 1, File: mockPage}}
 	if m := l.f.Mocks(); !reflect.DeepEqual(m, first) {
 		t.Fatalf("mocks while it runs %+v", m)
 	}
@@ -141,6 +143,17 @@ func TestMocks_byTheOrchestrator(t *testing.T) {
 	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "w1", Status: event.ToolStatusOk,
 		Result: &event.ToolResult{Added: 7}})
 	want := []event.CourseMockFile{{Round: 1, File: "m.html", Added: 7}}
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, want) {
+		t.Fatalf("mocks %+v", m)
+	}
+	// The page written again in the same round: no lines while that write runs, the sum with its end.
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w2", Name: "Edit", Kind: event.ToolKindEdit, Path: "m.html"})
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, []event.CourseMockFile{{Round: 1, File: "m.html"}}) {
+		t.Fatalf("mocks while the write runs %+v", m)
+	}
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "w2", Status: event.ToolStatusOk,
+		Result: &event.ToolResult{Added: 2, Removed: 1}})
+	want[0].Added, want[0].Removed = 9, 1
 	if m := l.f.Mocks(); !reflect.DeepEqual(m, want) {
 		t.Fatalf("mocks %+v", m)
 	}

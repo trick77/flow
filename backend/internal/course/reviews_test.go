@@ -1,0 +1,201 @@
+package course
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/trick77/flow/internal/event"
+)
+
+// checked is a plan reviewer Agent call that answers answer.
+func (l *log) checked(id, answer string) *log {
+	l.agent(id, "plan-reviewer")
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk, Output: answer})
+}
+
+// reviewAt is a code-review skill call at level that ends with st and out.
+func (l *log) reviewAt(id, level, out string, st event.ToolStatus, cut bool) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Skill", Kind: event.ToolKindOther,
+		Input: raw(map[string]string{"skill": "code-review", "args": level + " origin/master...HEAD"})})
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: st, Output: out, OutputTruncated: cut})
+}
+
+// result is a code-review skill output with n findings.
+func result(n int) string {
+	var items []string
+	for i := range n {
+		items = append(items, fmt.Sprintf(`{"file": "f%d.go", "line": %d, "summary": "s%d"}`, i, i+1, i))
+	}
+	return "Result:\n```json\n[" + strings.Join(items, ",\n") + "]\n```"
+}
+
+func TestObjections_fromAnAgentCheck(t *testing.T) {
+	l := newLog(t).proposed().checked("pr1", "Some words first.\nOBJECTIONS: 2\n1. a → b → c\n2. d -> e")
+	want := []event.CourseObjection{{Claim: "a", Why: "b", Change: "c"}, {Claim: "d", Why: "e"}}
+	if got := l.f.Objections(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("objections %+v, want %+v", got, want)
+	}
+	// A second check replaces them; one with none leaves none.
+	l.checked("pr2", "OBJECTIONS: 1\n1. x → y → z")
+	if got := l.f.Objections(); !reflect.DeepEqual(got, []event.CourseObjection{{Claim: "x", Why: "y", Change: "z"}}) {
+		t.Fatalf("objections after the second check %+v", got)
+	}
+	l.checked("pr3", "OBJECTIONS: 0")
+	if got := l.f.Objections(); got != nil {
+		t.Fatalf("objections of a check with none %+v", got)
+	}
+}
+
+func TestObjections_cutTo300Bytes(t *testing.T) {
+	long := strings.Repeat("a", 299) + "é"
+	l := newLog(t).proposed().checked("pr1", "OBJECTIONS: 1\n1. "+long+" → b")
+	if got := l.f.Objections(); len(got) != 1 || got[0].Claim != strings.Repeat("a", 299) {
+		t.Fatalf("objections %+v", got)
+	}
+}
+
+func TestObjections_fromAReviewSession(t *testing.T) {
+	l := newLog(t).proposed().session("c1", "rv1", "plan-reviewer")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "mcp__flow__wait_for_sessions", Kind: event.ToolKindMCP})
+	out := "other \"x\" status=done mode=auto\n  OBJECTIONS: 1\n  1. not this → no → no\n" +
+		"rv1 \"plan check\" status=done mode=auto review=plan-reviewer\n  OBJECTIONS: 2\n  1. a long\n  claim → b → c\n  \n  2. d → e → f"
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "w1", Status: event.ToolStatusOk, Output: out})
+	want := []event.CourseObjection{{Claim: "a long claim", Why: "b", Change: "c"}, {Claim: "d", Why: "e", Change: "f"}}
+	if got := l.f.Objections(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("objections %+v, want %+v", got, want)
+	}
+}
+
+func TestObjections_aSessionStillRunningIsNotRead(t *testing.T) {
+	l := newLog(t).proposed().session("c1", "rv1", "plan-reviewer")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "mcp__flow__wait_for_sessions", Kind: event.ToolKindMCP})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "w1", Status: event.ToolStatusOk,
+		Output: "rv1 \"plan check\" status=running mode=auto\n  OBJECTIONS: 1\n  1. half → way"})
+	if got := l.f.Objections(); got != nil {
+		t.Fatalf("objections of a running check %+v", got)
+	}
+}
+
+func TestPasses_levelsAndFindings(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	l.reviewAt("r1", "high", twoFindings, event.ToolStatusOk, false)
+	l.agent("f1", "implementer").done("f1")
+	l.reviewAt("r2", "medium", result(1), event.ToolStatusOk, false)
+	p := l.f.Passes()
+	if len(p) != 2 {
+		t.Fatalf("passes %+v", p)
+	}
+	if p[0].Level != "high" || p[0].Count != 2 || p[0].Cut || p[0].End == nil ||
+		!reflect.DeepEqual(p[0].Findings, []event.CourseFinding{{File: "a.go", Line: 3, Summary: "x"}, {File: "b.go", Line: 4, Summary: "y"}}) {
+		t.Fatalf("first pass %+v", p[0])
+	}
+	if !p[1].At.Before(*p[1].End) || p[1].Level != "medium" || p[1].Count != 1 ||
+		!reflect.DeepEqual(p[1].Findings, []event.CourseFinding{{File: "f0.go", Line: 1, Summary: "s0"}}) {
+		t.Fatalf("second pass %+v", p[1])
+	}
+	if r := want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateDone, 2); r.Count != 1 || r.Level != "medium" {
+		t.Fatalf("review step %+v", r)
+	}
+}
+
+func TestPasses_runningHasNoEnd(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "r1", Name: "Skill", Kind: event.ToolKindOther,
+		Input: raw(map[string]string{"skill": "code-review"})})
+	p := l.f.Passes()
+	if len(p) != 1 || p[0].End != nil || p[0].Level != "" || !p[0].At.Equal(l.at) {
+		t.Fatalf("passes %+v", p)
+	}
+}
+
+func TestPasses_cutOutputKeepsWhatIsReadable(t *testing.T) {
+	cut := "Result:\n```json\n[{\"file\": \"a.go\", \"line\": 3, \"summary\": \"x\"}, {\"file\": \"b.go\", \"li\n…\n9, \"summary\": \"z\"}]\n```"
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").
+		reviewAt("r1", "high", cut, event.ToolStatusOk, true)
+	p := l.f.Passes()
+	if len(p) != 1 || !p[0].Cut || p[0].Count != 0 ||
+		!reflect.DeepEqual(p[0].Findings, []event.CourseFinding{{File: "a.go", Line: 3, Summary: "x"}}) {
+		t.Fatalf("passes %+v", p)
+	}
+	if r := want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateDone, 1); !r.Cut || r.Count != 0 {
+		t.Fatalf("review step %+v", r)
+	}
+}
+
+func TestPasses_failedReReviewLeavesThemAsBefore(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").
+		reviewAt("r1", "high", twoFindings, event.ToolStatusOk, false)
+	before := l.f.Passes()
+	l.reviewAt("r2", "high", "", event.ToolStatusError, false)
+	if got := l.f.Passes(); !reflect.DeepEqual(got, before) {
+		t.Fatalf("passes %+v, want %+v", got, before)
+	}
+}
+
+func TestPasses_findingsCapped(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").
+		reviewAt("r1", "high", result(maxFindings+1), event.ToolStatusOk, false)
+	p := l.f.Passes()
+	if len(p) != 1 || p[0].Count != maxFindings+1 || len(p[0].Findings) != maxFindings ||
+		p[0].Findings[maxFindings-1].Summary != fmt.Sprintf("s%d", maxFindings-1) {
+		t.Fatalf("passes %+v", p)
+	}
+}
+
+func TestPasses_capDropsTheOldest(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+	for i := range maxPasses + 1 {
+		l.reviewAt(fmt.Sprintf("r%d", i), fmt.Sprintf("l%d", i), result(1), event.ToolStatusOk, false)
+	}
+	p := l.f.Passes()
+	if len(p) != maxPasses || p[0].Level != "l1" || p[maxPasses-1].Level != fmt.Sprintf("l%d", maxPasses) {
+		t.Fatalf("passes %+v", p)
+	}
+}
+
+func TestPasses_fixCarriesTheCountBeforeIt(t *testing.T) {
+	l := newLog(t).proposed().approved().implement("u1", "x").done("u1").
+		reviewAt("r1", "high", twoFindings, event.ToolStatusOk, false).implement("f1", "fix").done("f1")
+	u := l.f.Units()
+	if len(u) != 2 || u[0].After != 0 || u[1].Step != event.CourseStepIdFixes || u[1].After != 2 {
+		t.Fatalf("units %+v", u)
+	}
+	// A pass whose output was cut has no count: the fix after it none either.
+	l.reviewAt("r2", "high", "Result: [", event.ToolStatusOk, true).implement("f2", "fix").done("f2")
+	if u := l.f.Units(); len(u) != 3 || u[2].Step != event.CourseStepIdFixes || u[2].After != 0 {
+		t.Fatalf("units %+v", u)
+	}
+}
+
+func TestPasses_newCycleClears(t *testing.T) {
+	l := newLog(t).proposed().checked("pr1", "OBJECTIONS: 1\n1. a → b → c").approved().
+		agent("u1", "implementer").done("u1").reviewAt("r1", "high", twoFindings, event.ToolStatusOk, false)
+	l.proposed()
+	if p := l.f.Passes(); p != nil {
+		t.Fatalf("passes of the old cycle %+v", p)
+	}
+	if o := l.f.Objections(); o != nil {
+		t.Fatalf("objections of the old cycle's check %+v", o)
+	}
+	// A check after the approval checked the next plan: the cycle that plan opens keeps it.
+	l.approved().agent("u2", "implementer").done("u2").checked("pr2", "OBJECTIONS: 1\n1. x → y → z").proposed()
+	if o := l.f.Objections(); len(o) != 1 || o[0].Claim != "x" {
+		t.Fatalf("objections of the kept check %+v", o)
+	}
+}
+
+func TestReviews_replay(t *testing.T) {
+	l := newLog(t).proposed().checked("pr1", "OBJECTIONS: 1\n1. a → b → c").approved().
+		implement("u1", "x").done("u1").reviewAt("r1", "high", twoFindings, event.ToolStatusOk, false).
+		implement("f1", "fix").done("f1").reviewAt("r2", "medium", result(0), event.ToolStatusOk, false)
+	f := New()
+	for _, e := range l.events {
+		f.Apply(e)
+	}
+	if !reflect.DeepEqual(f.Passes(), l.f.Passes()) || !reflect.DeepEqual(f.Objections(), l.f.Objections()) ||
+		!reflect.DeepEqual(f.Units(), l.f.Units()) {
+		t.Fatalf("replay %+v %+v, live %+v %+v", f.Passes(), f.Objections(), l.f.Passes(), l.f.Objections())
+	}
+}

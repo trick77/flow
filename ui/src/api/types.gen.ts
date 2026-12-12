@@ -1105,6 +1105,7 @@ export interface CourseUnit {
   removed?: number;
   at: string;
   ms?: number;
+  after?: number;
 }
 
 /**
@@ -1119,12 +1120,47 @@ export interface CourseMockFile {
   removed?: number;
 }
 
+/**
+ * One objection of a plan check, as course.updated logs it (contract/events.schema.json,
+ * CourseObjection).
+ */
+export interface CourseObjection {
+  claim: string;
+  why?: string;
+  change?: string;
+}
+
+/**
+ * One finding of a code review pass, as course.updated logs it (contract/events.schema.json,
+ * CourseFinding).
+ */
+export interface CourseFinding {
+  file?: string;
+  line?: number;
+  summary: string;
+}
+
+/**
+ * One code review pass of the current cycle, as course.updated logs it (contract/events.schema.json,
+ * CoursePass).
+ */
+export interface CoursePass {
+  level?: string;
+  count?: number;
+  cut?: boolean;
+  at: string;
+  end?: string;
+  findings?: CourseFinding[];
+}
+
 export interface Course {
   steps: CourseStep[];
   backs?: CourseBack[];
   spans?: CourseSpan[];
   units?: CourseUnit[];
   mocks?: CourseMockFile[];
+  objections?: CourseObjection[];
+  passes?: CoursePass[];
   /** The merge guard is on for the session's project. */
   guard: boolean;
   head?: string;

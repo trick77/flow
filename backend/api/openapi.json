@@ -1707,7 +1707,8 @@
           "added": { "type": "integer" },
           "removed": { "type": "integer" },
           "at": { "type": "string", "format": "date-time" },
-          "ms": { "type": "integer" }
+          "ms": { "type": "integer" },
+          "after": { "type": "integer" }
         }
       },
       "CourseMockFile": {
@@ -1721,6 +1722,36 @@
           "removed": { "type": "integer" }
         }
       },
+      "CourseObjection": {
+        "type": "object", "required": ["claim"],
+        "description": "One objection of a plan check, as course.updated logs it (contract/events.schema.json, CourseObjection).",
+        "properties": {
+          "claim": { "type": "string" },
+          "why": { "type": "string" },
+          "change": { "type": "string" }
+        }
+      },
+      "CourseFinding": {
+        "type": "object", "required": ["summary"],
+        "description": "One finding of a code review pass, as course.updated logs it (contract/events.schema.json, CourseFinding).",
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "summary": { "type": "string" }
+        }
+      },
+      "CoursePass": {
+        "type": "object", "required": ["at"],
+        "description": "One code review pass of the current cycle, as course.updated logs it (contract/events.schema.json, CoursePass).",
+        "properties": {
+          "level": { "type": "string" },
+          "count": { "type": "integer" },
+          "cut": { "type": "boolean" },
+          "at": { "type": "string", "format": "date-time" },
+          "end": { "type": "string", "format": "date-time" },
+          "findings": { "type": "array", "items": { "$ref": "#/components/schemas/CourseFinding" } }
+        }
+      },
       "Course": {
         "type": "object", "required": ["steps", "guard"],
         "properties": {
@@ -1729,6 +1760,8 @@
           "spans": { "type": "array", "items": { "$ref": "#/components/schemas/CourseSpan" } },
           "units": { "type": "array", "items": { "$ref": "#/components/schemas/CourseUnit" } },
           "mocks": { "type": "array", "items": { "$ref": "#/components/schemas/CourseMockFile" } },
+          "objections": { "type": "array", "items": { "$ref": "#/components/schemas/CourseObjection" } },
+          "passes": { "type": "array", "items": { "$ref": "#/components/schemas/CoursePass" } },
           "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." },
           "head": { "type": "string" }
         }
