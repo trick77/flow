@@ -38,16 +38,19 @@ interface Act {
 
 // actsOf is the next step the box offers: only while no turn runs and the
 // course waits on the owner at the station the step ends. A refused merge
-// offers nothing here: the refusal card below carries its buttons.
+// offers nothing here: the refusal card below carries its buttons. A repo
+// without a pre-push hook has no gate to pass (off): the merge waits on
+// nothing else.
 function actsOf(course: Course, now: Now | undefined, idle: boolean): Act[] {
   if (!idle || now?.mode !== "you" || refused(course)) return [];
   const at = now.step;
   if (at?.id === "mock_review" && at.state === "running")
     return [{ key: "lookGood", primary: true }];
+  const gate = stepOf(course, "gate")?.state;
   if (
     at?.id === "merge" &&
     at.state === "pending" &&
-    stepOf(course, "gate")?.state === "done"
+    (gate === "done" || gate === "off")
   )
     return [
       { key: "mergeRelease", confirm: "mergeReleaseConfirm" },
