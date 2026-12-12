@@ -89,6 +89,38 @@ func TestReview_create(t *testing.T) {
 	}
 }
 
+// A reviewer runs on its composition's plan-reviewer model, refused while that model's key is missing; where the
+// plan reviewer is a subagent (orchestrated), on OpenCode's default model the stored keys run.
+func TestReview_compositionModel(t *testing.T) {
+	deepseek := storedKey{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}
+	xiaomi := storedKey{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}
+	const mimo = "xiaomi-token-plan-sgp/mimo-v2.6-pro"
+
+	r, lead := leadRig(t, apitypes.OrchestratedMimo)
+	r.svc.Keys = keyList{deepseek}
+	_, err := r.svc.childCreate(t.Context(), "c0", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Role: flowdproto.ReviewRolePlan})
+	failsWith(t, "no xiaomi key", err, apitypes.ErrorCodeProviderUnavailable)
+	if children, err := r.svc.Store.Children(t.Context(), lead.ID); err != nil || len(children) != 0 {
+		t.Errorf("children %+v, %v", children, err)
+	}
+	r.svc.Keys = keyList{xiaomi}
+	if c := reviewer(t, r, "c1", lead); c.Provider != "opencode" || c.Model != mimo || c.Effort != "default" {
+		t.Errorf("orchestrated-mimo reviewer %+v", c)
+	}
+
+	r, lead = leadRig(t, apitypes.Orchestrated)
+	r.svc.Keys = keyList{xiaomi}
+	if c := reviewer(t, r, "c1", lead); c.Provider != "opencode" || c.Model != mimo {
+		t.Errorf("orchestrated reviewer with only xiaomi %+v", c)
+	}
+	r.svc.Keys = keyList{deepseek, xiaomi}
+	if c := reviewer(t, r, "c2", lead); c.Provider != "opencode" ||
+		c.Model != providerSpecs.defaultModel(apitypes.ProviderOpencode) {
+		t.Errorf("orchestrated reviewer with both keys %+v", c)
+	}
+}
+
 // Implementers and review sessions each have the limit to themselves; a review session done, failed or waiting for the
 // owner holds no place.
 func TestReview_limit(t *testing.T) {

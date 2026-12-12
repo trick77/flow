@@ -555,6 +555,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.MaxChildren = cfg.MaxChildSessions
 	svc.MaxPeerMessages = cfg.MaxPeerMessages
 	svc.IdleStopAfter = cfg.SessionIdleStop
+	svc.Keys = creds
 	if err := attachHelper(svc, sched, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
 		return nil, nil, nil, nil, err
 	}

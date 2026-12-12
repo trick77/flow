@@ -32,6 +32,7 @@ func (k keyList) Keys(context.Context) ([]apitypes.ApiKey, error) {
 // intended change: AGENTS_UPDATE=1 go test ./internal/sessions/ -run TestListAgents_golden
 func TestListAgents_golden(t *testing.T) {
 	deepseek := storedKey{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}
+	xiaomi := storedKey{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}
 	token := storedKey{kind: apitypes.ApiKeyKindClaudeToken}
 	var got strings.Builder
 	for _, tc := range []struct {
@@ -41,7 +42,9 @@ func TestListAgents_golden(t *testing.T) {
 		{nil, false},
 		{keyList{token}, false},
 		{keyList{deepseek}, false},
-		{keyList{token, deepseek, {kind: apitypes.ApiKeyKindAnthropic}}, true},
+		{keyList{xiaomi}, false},
+		{keyList{token, xiaomi}, false},
+		{keyList{token, deepseek, xiaomi, {kind: apitypes.ApiKeyKindAnthropic}}, true},
 	} {
 		w := httptest.NewRecorder()
 		(&API{Keys: tc.keys, ClaudeSignedIn: func(context.Context) bool { return tc.login }}).

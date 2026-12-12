@@ -68,6 +68,18 @@ func (t providerTable) implementer(c apitypes.Composition) (r apitypes.Compositi
 	return r, true
 }
 
+// planReviewer is what a review session started by an orchestrator of this composition runs on: its plan-reviewer role
+// when that is a session, else (a Claude subagent's, as in orchestrated) OpenCode's default model with these provider
+// keys stored (keyedDefault). No effort ("") is the model's default.
+func (t providerTable) planReviewer(c apitypes.Composition, keyed map[string]bool) apitypes.CompositionRole {
+	i := slices.IndexFunc(c.Subagents, func(r apitypes.CompositionRole) bool { return r.Name == planReviewerName })
+	if i >= 0 && c.Subagents[i].Session {
+		return c.Subagents[i]
+	}
+	return apitypes.CompositionRole{Name: planReviewerName, Provider: apitypes.ProviderOpencode,
+		Model: t.keyedDefault(apitypes.ProviderOpencode, keyed)}
+}
+
 // implementsInSessions reports whether the row is an orchestrator whose started sessions are its implementer and
 // work in its worktrees.
 func (t providerTable) implementsInSessions(se Session) bool {
@@ -87,22 +99,14 @@ type Keys interface {
 // catalog is the agent catalog: every provider's description and what the stored credentials make available. Claude comes with the credential modes the stored keys allow, and subscription_login when signedIn says
 // the home volume holds a login (flowd's Hello; nil: not known); OpenCode is available only when a stored provider key
 // runs one of its models. An unavailable provider still lists its models, so the picker can show them disabled and say
-// a key is missing: the contract's available=false means "no key", not "not built". A composition is available when
-// its leading provider is and its implementer's model is listed and can run.
+// a key is missing: the contract's available=false means "no key", not "not built". A provider's default model is the
+// one the stored keys run (keyedDefault). A composition is available when its leading provider is, its implementer's
+// model is listed and can run, and the key of every role's model that runs as a session is stored.
 func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (
 	apitypes.AgentCatalog, error) {
-	var list []apitypes.ApiKey
-	if keys != nil {
-		var err error
-		if list, err = keys.Keys(ctx); err != nil {
-			return apitypes.AgentCatalog{}, err
-		}
-	}
-	keyed := map[string]bool{}
-	for _, k := range list {
-		if k.Kind == apitypes.ApiKeyKindOpencodeProvider {
-			keyed[k.Provider] = true
-		}
+	list, keyed, err := storedKeys(ctx, keys)
+	if err != nil {
+		return apitypes.AgentCatalog{}, err
 	}
 	out := apitypes.AgentCatalog{Modes: catalogModes}
 	available := map[apitypes.Provider]bool{}
@@ -111,7 +115,7 @@ func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(con
 		if !ok {
 			continue
 		}
-		info := apitypes.ProviderInfo{Provider: p, Models: spec.Models, DefaultModel: spec.DefaultModel,
+		info := apitypes.ProviderInfo{Provider: p, Models: spec.Models, DefaultModel: t.keyedDefault(p, keyed),
 			Efforts: spec.Efforts, DefaultEffort: spec.DefaultEffort, Capabilities: spec.Capabilities}
 		if info.Models == nil {
 			info.Models = []apitypes.ModelInfo{} // required by the contract: never null
@@ -133,11 +137,39 @@ func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(con
 		for _, c := range t[info.Provider].Compositions {
 			r, known := t.implementer(c)
 			m, listed := t[r.Provider].model(r.Model)
-			c.Available = known && listed && info.Available && available[r.Provider] && (m.Via == "" || keyed[m.Via])
+			c.Available = known && listed && info.Available && available[r.Provider] && (m.Via == "" || keyed[m.Via]) &&
+				!slices.ContainsFunc(c.Subagents, func(r apitypes.CompositionRole) bool {
+					return r.Session && t.missingKey(r.Provider, r.Model, keyed) != ""
+				})
 			info.Compositions = append(info.Compositions, c)
 		}
 	}
 	return out, nil
+}
+
+// storedKeys are the stored credentials (none for nil keys) and, by provider id, the OpenCode provider keys among them.
+func storedKeys(ctx context.Context, keys Keys) (list []apitypes.ApiKey, keyed map[string]bool, err error) {
+	if keys != nil {
+		if list, err = keys.Keys(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
+	keyed = map[string]bool{}
+	for _, k := range list {
+		if k.Kind == apitypes.ApiKeyKindOpencodeProvider {
+			keyed[k.Provider] = true
+		}
+	}
+	return list, keyed, nil
+}
+
+// missingKey is the provider id of the key the model runs on when that key is not stored; "" for a model that runs on
+// its provider's own sign-in, or not listed, or whose key is stored.
+func (t providerTable) missingKey(p apitypes.Provider, model string, keyed map[string]bool) string {
+	if m, _ := t[p].model(model); m.Via != "" && !keyed[m.Via] {
+		return m.Via
+	}
+	return ""
 }
 
 // claudeAuths are the Claude credential modes the stored keys and a login on the home volume allow.

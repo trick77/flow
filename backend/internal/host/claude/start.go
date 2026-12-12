@@ -191,7 +191,7 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	if s.HistoryDir != "" {
 		spec.AdditionalDirectories = append(spec.AdditionalDirectories, s.HistoryDir)
 	}
-	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Composition, s.Agents)
+	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents)
 	if s.MCPCommand != "" {
 		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"},
 			Env: map[string]string{mcp.SessionIDVar: s.ID}}

@@ -655,10 +655,15 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, refuse("composition %s has no leading provider", comp.ID)
 	}
 	_, composed := table.compositionByID(in.Model)
+	_, keyed, err := storedKeys(ctx, s.Keys)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
 	switch {
 	case in.Role != "":
 		// No effort: the model's default.
-		create.Provider, create.Model = apitypes.ProviderOpencode, table.defaultModel(apitypes.ProviderOpencode)
+		r := table.planReviewer(comp, keyed)
+		create.Provider, create.Model = r.Provider, r.Model
 	case inWorktree:
 		if in.Provider != "" || in.Model != "" || len(in.Repos) > 0 {
 			return flowdproto.ChildInfo{}, refuse("leave provider, model and repos out: a session started here " +
@@ -687,7 +692,14 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 			create.Effort = apitypes.Effort(rowEffort(caller))
 			create.ClaudeAuth = apitypes.ClaudeAuth(caller.ClaudeAuth)
 		} else {
-			create.Model = cmp.Or(in.Model, table.defaultModel(create.Provider))
+			create.Model = cmp.Or(in.Model, table.keyedDefault(create.Provider, keyed))
+		}
+	}
+	// The composition's model, not the agent's choice: without its key flowd would refuse the start, after the row.
+	if s.Keys != nil && (inWorktree || orchestrates) {
+		if via := table.missingKey(create.Provider, create.Model, keyed); via != "" {
+			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+				fmt.Sprintf("no key of the provider %s is stored: %s cannot run", via, create.Model))
 		}
 	}
 	if !inWorktree {

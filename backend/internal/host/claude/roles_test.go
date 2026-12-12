@@ -14,7 +14,7 @@ import (
 // tools, an unknown agent skipped, and the policy for every other subagent. Any other role adds nothing.
 func TestRole(t *testing.T) {
 	t.Parallel()
-	prompt, defs, policy := Role(RoleOrchestrator, "", []flowdproto.AgentSpec{
+	prompt, defs, policy := Role(RoleOrchestrator, []flowdproto.AgentSpec{
 		{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium},
 		{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortHigh},
 		{Name: "summarizer", Model: "claude-haiku-5-5"},
@@ -39,7 +39,7 @@ func TestRole(t *testing.T) {
 		policy.Effort != event.EffortMedium {
 		t.Errorf("policy %+v", policy)
 	}
-	if p, d, pol := Role("standard", "", []flowdproto.AgentSpec{{Name: "Explore", Model: "m"}}); p != "" || d != nil ||
+	if p, d, pol := Role("standard", []flowdproto.AgentSpec{{Name: "Explore", Model: "m"}}); p != "" || d != nil ||
 		pol != nil {
 		t.Errorf("standard role: %q %+v %+v", p, d, pol)
 	}
@@ -56,15 +56,19 @@ func TestRole_onlyLeadEnds(t *testing.T) {
 	}
 }
 
-// orchestrated-opencode implements by started sessions: neither the implementer nor the plan reviewer subagent, even
-// if sent.
+// Agents without an implementer (a composition that implements by started sessions): the sessions text and no plan
+// reviewer subagent, even if sent; with one, both subagents and the subagent text.
 func TestRole_composition(t *testing.T) {
 	t.Parallel()
-	agents := []flowdproto.AgentSpec{{Name: "Explore", Model: "e", Effort: event.EffortLow},
-		{Name: "implementer", Model: "i", Effort: event.EffortHigh},
-		{Name: "plan-reviewer", Model: "p", Effort: event.EffortMedium}}
-	_, wantDefs, wantPolicy := Role(RoleOrchestrator, "", agents)
-	prompt, defs, policy := Role(RoleOrchestrator, "orchestrated-opencode", agents)
+	explore := flowdproto.AgentSpec{Name: "Explore", Model: "e", Effort: event.EffortLow}
+	reviewer := flowdproto.AgentSpec{Name: "plan-reviewer", Model: "p", Effort: event.EffortMedium}
+	all := []flowdproto.AgentSpec{explore, {Name: "implementer", Model: "i", Effort: event.EffortHigh}, reviewer}
+	subPrompt, wantDefs, wantPolicy := Role(RoleOrchestrator, all)
+	if len(wantDefs) != 3 || !strings.Contains(subPrompt, "the `implementer` subagent writes code") ||
+		strings.Contains(subPrompt, "YOUR worktree") {
+		t.Errorf("with an implementer: definitions %+v, prompt %q", wantDefs, subPrompt)
+	}
+	prompt, defs, policy := Role(RoleOrchestrator, []flowdproto.AgentSpec{explore, reviewer})
 	if len(defs) != 1 || !reflect.DeepEqual(defs["Explore"], wantDefs["Explore"]) ||
 		!reflect.DeepEqual(policy, wantPolicy) {
 		t.Errorf("definitions %+v, policy %+v", defs, policy)

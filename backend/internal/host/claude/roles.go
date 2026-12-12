@@ -53,16 +53,15 @@ var orchestratorAgents = map[string]roleAgent{
 
 // Role is what a session's role adds to its start: the role's text, its subagents' definitions (one per entry whose
 // name the role knows, with the entry's model and effort; an unknown name is skipped) and the policy for every other
-// subagent. Nothing for the standard role or an unknown one. Where the composition implements in started sessions, the
-// text says so and there is neither an implementer subagent nor a plan-reviewer one; with any other composition, none
-// or an unknown one, there are both.
-func Role(role, composition string, agents []flowdproto.AgentSpec) (prompt string, defs map[string]Agent,
-	policy *SubagentPolicy) {
+// subagent. Nothing for the standard role or an unknown one. agents without an implementer: the composition implements
+// in started sessions (the server leaves a role that runs as a session out), the text says so and there is neither an
+// implementer subagent nor a plan-reviewer one; with an implementer there are both.
+func Role(role string, agents []flowdproto.AgentSpec) (prompt string, defs map[string]Agent, policy *SubagentPolicy) {
 	if role != RoleOrchestrator {
 		return "", nil, nil
 	}
 	prompt = orchestratorPrompt
-	inSessions := composition == apitypes.OrchestratedOpencode
+	inSessions := !slices.ContainsFunc(agents, func(a flowdproto.AgentSpec) bool { return a.Name == "implementer" })
 	if inSessions {
 		prompt = orchestratorSessionsPrompt
 	}

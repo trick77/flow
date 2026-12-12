@@ -11,10 +11,11 @@ import (
 )
 
 // The catalog ids of the fixed compositions; not model ids. Orchestrated implements in a Claude subagent,
-// OrchestratedOpencode in OpenCode sessions the orchestrator starts.
+// OrchestratedOpencode and OrchestratedMimo in OpenCode sessions the orchestrator starts, on DeepSeek and MiMo.
 const (
 	Orchestrated         = "orchestrated"
 	OrchestratedOpencode = "orchestrated-opencode"
+	OrchestratedMimo     = "orchestrated-mimo"
 )
 
 // TitleMaxBytes bounds a session title, whether the owner gave it, it was derived from the first message or the

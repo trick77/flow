@@ -161,12 +161,19 @@ func TestVariantFor(t *testing.T) {
 		{ID: "deepseek-pro", ProviderID: "deepseek"},
 		{ID: "claude-sonnet-4-5", ProviderID: "anthropic"},
 		{ID: "deepseek-flash", ProviderID: "other"},
+		{ID: "mimo-v2.6-pro", ProviderID: "xiaomi-token-plan-sgp"},
 		{},
 	} {
 		for _, effort := range append([]event.Effort{""}, event.EffortValues...) {
 			if got := variantFor(m, effort); got != "" {
 				t.Errorf("variantFor(%+v, %q) = %q, want none", m, effort, got)
 			}
+		}
+	}
+	// MiMo has no variants in OpenCode: whatever the effort, the provider's default.
+	for _, effort := range append([]event.Effort{""}, event.EffortValues...) {
+		if got := Variant("xiaomi-token-plan-sgp/mimo-v2.6-pro", effort); got != "" {
+			t.Errorf("Variant(mimo, %q) = %q, want none", effort, got)
 		}
 	}
 }
