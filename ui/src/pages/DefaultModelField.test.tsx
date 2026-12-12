@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { AgentCatalog } from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
-import { DefaultModelField, DefaultModelSelect } from "./DefaultModelField";
+import { CompositionList, DefaultModelSelect } from "./DefaultModelField";
 
 const en = resources.en.settings;
 const common = resources.en.common;
@@ -72,14 +72,16 @@ function serveCatalog(c: AgentCatalog = catalog) {
 async function renderField(value: string, onChange = vi.fn()) {
   const view = await act(async () =>
     render(
-      <DefaultModelField
-        id="dm"
-        label="Default"
-        hint="Pick one"
-        noneLabel="None"
-        value={value}
-        onChange={onChange}
-      />,
+      <>
+        <label htmlFor="dm">Default</label>
+        <DefaultModelSelect
+          id="dm"
+          noneLabel="None"
+          value={value}
+          onChange={onChange}
+        />
+        <CompositionList value={value} />
+      </>,
     ),
   );
   return { onChange, view };
@@ -95,13 +97,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("DefaultModelField", () => {
+describe("DefaultModelSelect", () => {
   it("offers none, each provider's models in a group, then the compositions", async () => {
     serveCatalog();
     await renderField("");
     const s = select();
-    expect(s).toHaveAttribute("aria-describedby", "dm-hint");
-    expect(screen.getByText("Pick one")).toHaveAttribute("id", "dm-hint");
     expect(
       within(s)
         .getAllByRole("option")
@@ -216,9 +216,7 @@ describe("DefaultModelField", () => {
         .map((x) => x.textContent),
     ).toEqual(["Opus, effort High", "Sonnet", "Opus, effort Extra high"]);
     // A start can pick the composition: no note says it cannot.
-    expect(
-      [...document.querySelectorAll(".hint")].map((x) => x.textContent),
-    ).toEqual(["Pick one"]);
+    expect(document.querySelector(".hint")).toBeNull();
   });
 
   it("calls a model available when any available provider offers it", async () => {
@@ -270,7 +268,7 @@ describe("DefaultModelField", () => {
     ).toEqual(["Opus"]);
   });
 
-  it("renders the select alone, without hint or composition list", async () => {
+  it("renders the select alone, without composition list", async () => {
     serveCatalog();
     const onChange = vi.fn();
     await act(async () => {
