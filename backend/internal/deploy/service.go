@@ -32,6 +32,12 @@ var (
 	ErrNotYours = errors.New("deploy: target is not the project's")
 	// ErrTokenUnreadable is a stored token that no longer opens with the seal key.
 	ErrTokenUnreadable = errors.New("deploy: token unreadable")
+	// ErrNotAgent is a server whose URL answers the inventory with 404: no deploy agent there (a wrong URL), not a
+	// missing target.
+	ErrNotAgent = errors.New("deploy: no deploy agent answers at the server's URL")
+	// errNewRun is the agent starting a new run for a target its inventory lacked: it 404s an unknown service, so
+	// only a replay of a known request id may answer there.
+	errNewRun = errors.New("deploy: the agent started a target missing from its inventory")
 )
 
 // InvalidError is a field Add refuses. Reason is a code per rule (the Reason* constants), which the API answers as
@@ -225,7 +231,7 @@ func (s *Service) ask(ctx context.Context, list []Server) []ServerView {
 			token, err := s.token(sv)
 			if err == nil {
 				var inv Inventory
-				inv, err = s.Client.Inventory(ctx, sv.URL, token)
+				inv, err = s.inventory(ctx, sv, token)
 				if err == nil {
 					out[i].Inventory = &inv
 					return
@@ -248,7 +254,7 @@ func short(err error) string {
 		return ErrorTokenUnreadable
 	case errors.Is(err, ErrUnauthorized):
 		return ErrorTokenRefused
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, ErrNotAgent), errors.Is(err, ErrNotFound):
 		return ErrorNotAgent
 	case errors.Is(err, context.DeadlineExceeded):
 		return ErrorTimeout
@@ -258,6 +264,15 @@ func short(err error) string {
 		return ErrorUnreachable
 	}
 	return ErrorBadAnswer
+}
+
+// inventory asks a server's agent what runs there; a 404 is ErrNotAgent.
+func (s *Service) inventory(ctx context.Context, sv Server, token string) (Inventory, error) {
+	inv, err := s.Client.Inventory(ctx, sv.URL, token)
+	if errors.Is(err, ErrNotFound) {
+		err = ErrNotAgent
+	}
+	return inv, err
 }
 
 func (s *Service) token(sv Server) (string, error) {
@@ -320,6 +335,10 @@ func (s *Service) find(ctx context.Context, server string) (Server, error) {
 // Deploy starts a deploy of a compose service on a server, by its name or id. Only a target whose image the project
 // Owns: a session of one project must not deploy another's containers. requestID makes the start idempotent: the
 // agent answers a repeat with the same id (the control request sent again) with the run it started for it.
+//
+// A target missing from the inventory (compose recreating its container, a repeat arriving meanwhile) is still asked
+// with a request id: the agent answers the run it started for that id (a replay, whose first send passed the check
+// here) or 404s the unknown service. Only a replay is taken there: a new run would deploy a target unchecked.
 func (s *Service) Deploy(ctx context.Context, projectID, server, composeProject, service, expectVersion,
 	requestID string) (ServerInfo, Run, error) {
 	sv, err := s.find(ctx, server)
@@ -330,13 +349,25 @@ func (s *Service) Deploy(ctx context.Context, projectID, server, composeProject,
 	if err != nil {
 		return info(sv), Run{}, err
 	}
-	inv, err := s.Client.Inventory(ctx, sv.URL, token)
+	inv, err := s.inventory(ctx, sv, token)
 	if err != nil {
 		return info(sv), Run{}, err
 	}
 	i := slices.IndexFunc(inv.Targets, func(t Target) bool { return t.Project == composeProject && t.Service == service })
 	if i < 0 {
-		return info(sv), Run{}, ErrNotFound
+		if requestID == "" {
+			return info(sv), Run{}, ErrNotFound
+		}
+		r, replayed, err := s.Client.Start(ctx, sv.URL, token, composeProject, service, expectVersion, requestID)
+		switch {
+		case err != nil:
+			return info(sv), Run{}, err
+		case !replayed:
+			s.log().Error("deploy: a new run for a target missing from the inventory", "server", sv.Name,
+				"project", composeProject, "service", service, "run", r.ID)
+			return info(sv), Run{}, errNewRun
+		}
+		return info(sv), r, nil
 	}
 	repos, err := s.Repos.AllRepos(ctx)
 	if err != nil {
@@ -345,7 +376,7 @@ func (s *Service) Deploy(ctx context.Context, projectID, server, composeProject,
 	if !Owns(inv.Targets[i].Image, projectID, repos) {
 		return info(sv), Run{}, ErrNotYours
 	}
-	r, err := s.Client.Start(ctx, sv.URL, token, composeProject, service, expectVersion, requestID)
+	r, _, err := s.Client.Start(ctx, sv.URL, token, composeProject, service, expectVersion, requestID)
 	return info(sv), r, err
 }
 

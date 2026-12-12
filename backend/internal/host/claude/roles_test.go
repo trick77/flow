@@ -59,14 +59,15 @@ func TestRole_onlyLeadEnds(t *testing.T) {
 	}
 }
 
-// Both orchestrator texts tell when to deploy: on the owner's word, after the release's run.
+// Both orchestrator texts (subagents, started sessions) tell when to deploy: on the owner's word, after the release's
+// run.
 func TestRole_deployRules(t *testing.T) {
 	t.Parallel()
-	for _, comp := range []string{"", "orchestrated-opencode"} {
-		prompt, _, _ := Role(RoleOrchestrator, comp, nil)
+	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
+		prompt, _, _ := Role(RoleOrchestrator, agents)
 		if !strings.Contains(prompt, "\"release and deploy\"") || !strings.Contains(prompt, "`gh run watch`") ||
 			!strings.Contains(prompt, "`deploy` without arguments") {
-			t.Errorf("composition %q: prompt %q", comp, prompt)
+			t.Errorf("agents %v: prompt %q", agents, prompt)
 		}
 	}
 }

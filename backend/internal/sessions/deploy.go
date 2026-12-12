@@ -126,7 +126,9 @@ func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, proje
 // deployAndWait starts the deploy and polls its run every deployPoll until it ended or deployWait passed, both
 // counted from r's creation in flowd (flowd's hold counts from there; a request sent again after a Flow restart is
 // older than its dispatch). The start carries r's id: a request sent again attaches to the run its first send
-// started. A status call that fails once the run started still answers its id.
+// started. A failed status call is tried again at the next poll (the agent may be restarting, the network away); one
+// that cannot pass by trying again (pollFinal) ends the wait. A run answered with a status call failing still
+// carries its id.
 func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest, projectID string,
 	in flowdproto.Deploy) (string, error) {
 	start := time.Now()
@@ -140,6 +142,11 @@ func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest
 	server := cmp.Or(sv.ID, in.Server)
 	bounded, cancel := context.WithDeadline(ctx, start.Add(deployBound))
 	defer cancel()
+	unreadable := func(err error) string {
+		first, rest, _ := strings.Cut(runText(sv, run, in), "\n")
+		return answer([]string{first, "status unreadable: " + agentErr(err), rest})
+	}
+	var last error // the last status call's error, nil once one passed
 	for !run.Ended() && time.Since(start) < deployWait {
 		t := time.NewTimer(deployPoll)
 		select {
@@ -156,20 +163,30 @@ func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest
 			return runText(sv, run, in), nil // out of time: running
 		case err != nil:
 			s.Log.Warn("deploy: reading a run", "server", sv.Name, "run", run.ID, "err", err)
-			first, rest, _ := strings.Cut(runText(sv, run, in), "\n")
-			return answer([]string{first, "status unreadable: " + agentErr(err), rest}), nil
+			if pollFinal(err) {
+				return unreadable(err), nil
+			}
+			last = err
+			continue
 		}
-		run = next
+		run, last = next, nil
+	}
+	if last != nil {
+		return unreadable(last), nil
 	}
 	return runText(sv, run, in), nil
+}
+
+// pollFinal reports whether a failed status call fails the same when tried again: the token refused or unreadable,
+// the run unknown. Anything else (unreachable, a timeout, a 5xx) may pass at the next poll.
+func pollFinal(err error) bool {
+	return errors.Is(err, deploy.ErrUnauthorized) || errors.Is(err, deploy.ErrNotFound) ||
+		errors.Is(err, deploy.ErrTokenUnreadable)
 }
 
 // deployTargets lists the project's targets, then the servers that could not be asked (by their error code).
 func (s *Service) deployTargets(ctx context.Context, projectID string) (string, error) {
 	targets, failed, err := s.Deploy.Targets(ctx, projectID)
-	if errors.Is(err, deploy.ErrNoServer) {
-		return deployNoServer, nil
-	}
 	if err != nil {
 		return "", err
 	}
@@ -219,10 +236,10 @@ func runText(sv deploy.ServerInfo, run deploy.Run, in flowdproto.Deploy) string 
 			state, other = deploy.StateFailed, cmp.Or(word(run.State), "?")
 		}
 	}
-	l := fmt.Sprintf("deploy %s %s %s %s/%s", word(run.ID), state, word(cmp.Or(sv.Name, in.Server)),
+	l := fmt.Sprintf("deploy %s %s %s %s/%s", field(run.ID), state, word(cmp.Or(sv.Name, in.Server)),
 		word(cmp.Or(run.Project, in.Project)), word(cmp.Or(run.Service, in.Service)))
 	if run.Before.Version != "" || run.After.Version != "" {
-		l += " " + cmp.Or(word(run.Before.Version), "?") + " -> " + cmp.Or(word(run.After.Version), "?")
+		l += " " + field(run.Before.Version) + " -> " + field(run.After.Version)
 	}
 	lines := []string{l}
 	if other != "" {
@@ -260,6 +277,12 @@ var breaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 // word is a string an agent sent, as one line of the answer: its line breaks become spaces, at most deployFieldBytes.
 func word(s string) string {
 	return clip(strings.TrimSpace(strings.ReplaceAll(breaks.Replace(s), "\n", " ")), deployFieldBytes)
+}
+
+// field is a word that must stay one in the first line the course reads (a run id, a version): its whitespace
+// becomes _, empty is ?.
+func field(s string) string {
+	return cmp.Or(strings.Join(strings.Fields(word(s)), "_"), "?")
 }
 
 // logTail is the end of a run's log: its last deployLogLines lines, each at most deployLineBytes, deployLogBytes in
@@ -313,6 +336,8 @@ func (s *Service) deployErr(ctx context.Context, server string, err error) error
 		return apitypes.Fail(apitypes.ErrorCodeNotFound, "no deploy server "+word(server))
 	case errors.Is(err, deploy.ErrNotYours):
 		return apitypes.Fail(apitypes.ErrorCodeForbidden, "that target's image does not belong to this project")
+	case errors.Is(err, deploy.ErrNotAgent):
+		return apitypes.Fail(apitypes.ErrorCodeUpstream, "no deploy agent answers at that server's URL")
 	case errors.Is(err, deploy.ErrNotFound):
 		return apitypes.Fail(apitypes.ErrorCodeNotFound, "no such target or run")
 	case errors.Is(err, deploy.ErrBusy):

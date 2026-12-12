@@ -128,6 +128,58 @@ func TestDeployOlderThanTheRelease(t *testing.T) {
 	})
 }
 
+// A call with an id is a status query, as the server decides, even when it names a service too: a run it reads is not
+// this session's start.
+func TestDeployQueryNamingAService(t *testing.T) {
+	l := released(t)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "q", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"server": "prod", "id": "r9", "project": "app", "service": "web"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "q", Status: event.ToolStatusOk,
+		Output: "deploy r9 done prod app/web 1 -> 2"})
+	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	// A start naming only the project is one.
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "d", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"server": "prod", "project": "app"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusOk,
+		Output: "deploy r1 done prod app/web 1 -> 2"})
+	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+}
+
+// A merge that puts a done release back to pending holds the deploy until a new release is done; a session that
+// never released stamps its deploy.
+func TestDeployAfterAMergeWaitsForTheRelease(t *testing.T) {
+	l := released(t)
+	l.bash("m2", "gh pr merge 13 --rebase", event.ToolStatusOk)
+	l.deploy("d", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
+	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
+	l.deploy("d2", event.ToolStatusOk, "deploy r2 done prod app/web 2 -> 3")
+	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+
+	n := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
+	n.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk)
+	n.deploy("d", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
+	want(t, n.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+}
+
+// A deploy call running when a release comes stays known as a deploy call, stale: its answer records and stamps
+// nothing, and its end is matched as its own.
+func TestDeployCallStaleAcrossARelease(t *testing.T) {
+	l := released(t)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "d", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web"})})
+	l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
+	if c, ok := l.f.deploys["d"]; !ok || !c.stale {
+		t.Fatalf("call after the release: %+v, %v; want kept, stale", c, ok)
+	}
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusOk,
+		Output: "deploy r1 done prod app/web 1 -> 2"})
+	if l.f.deploying("d") || len(l.f.deployRuns) != 0 {
+		t.Fatalf("after its end: deploying %v, runs %v", l.f.deploying("d"), l.f.deployRuns)
+	}
+	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+}
+
 // The deploy step shows once the session called deploy, in any form; a reset leaves it shown, pending.
 func TestDeployHiddenUntilCalled(t *testing.T) {
 	l := released(t)
