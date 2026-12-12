@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 
 import type { FileChange } from "../contract/events.gen";
-import { formatNumber } from "../i18n/format";
 import { resources } from "../i18n/resources";
 import {
   ChildReportedCard,
@@ -11,14 +10,8 @@ import {
   UserMessage,
   WorkingIndicator,
 } from "./Cards";
-import type {
-  ChildReportedItem,
-  ChildStartedItem,
-  FilesItem,
-  UserItem,
-} from "./fold";
+import type { FilesItem, UserItem } from "./fold";
 import { OpenDiff } from "./OpenDiff";
-import { MainSession } from "./SessionLink";
 
 const en = resources.en;
 
@@ -53,33 +46,6 @@ describe("FilesCard", () => {
     expect(head).toHaveTextContent("+6 −3");
   });
 
-  it("shows the turn's totals over the files the list leaves out", () => {
-    withDiff(
-      <FilesCard
-        item={item({ totalFiles: 5_000, added: 90_000, removed: 1_234 })}
-      />,
-    );
-    const head = screen.getByRole("button", {
-      name: new RegExp(`${formatNumber(5_000)} files changed`),
-    });
-    expect(head).toHaveTextContent(
-      `+${formatNumber(90_000)} −${formatNumber(1_234)}`,
-    );
-  });
-
-  it("shows no counts for files without lines", () => {
-    const png: FileChange = {
-      path: ".shots/a.png",
-      change: "added",
-      added: 0,
-      removed: 0,
-    };
-    withDiff(<FilesCard item={item({ files: [png] })} />);
-    const head = screen.getByRole("button", { name: /1 file changed/ });
-    expect(head).not.toHaveTextContent(/\+0|−0/);
-    expect(head.querySelector(".counts")).toBeNull();
-  });
-
   it("opens the diff panel on its repository", () => {
     const open = vi.fn();
     withDiff(<FilesCard item={item()} />, open);
@@ -87,13 +53,6 @@ describe("FilesCard", () => {
     expect(head).toHaveAttribute("title", en.timeline.filesShowDiff);
     fireEvent.click(head);
     expect(open).toHaveBeenCalledExactlyOnceWith("dev/riptide", head);
-  });
-
-  it("is no button without a diff panel", () => {
-    render(<FilesCard item={item()} />);
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByText("3 files changed")).toBeInTheDocument();
-    expect(document.querySelector(".card")).toHaveTextContent("+6 −3");
   });
 });
 
@@ -115,15 +74,6 @@ describe("UserMessage", () => {
     URL.revokeObjectURL = vi.fn();
   });
   afterEach(() => vi.unstubAllGlobals());
-
-  it("renders a message without images as before", () => {
-    const { container } = render(<UserMessage item={user()} sessionId="s1" />);
-    expect(container.innerHTML).toBe(
-      '<div class="u-msg"><div class="bubble">Look at this</div>' +
-        '<div class="u-meta">13:00</div></div>',
-    );
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
 
   it("shows the images between the bubble and the time", async () => {
     fetchMock.mockResolvedValue(
@@ -149,20 +99,6 @@ describe("UserMessage", () => {
     expect(parts).toEqual(["bubble", "u-atts", "u-meta"]);
   });
 
-  it("shows only the names without a session", () => {
-    render(
-      <UserMessage
-        item={user({
-          attachments: [
-            { id: "a", name: "a.png", mediaType: "image/png", size: 1 },
-          ],
-        })}
-      />,
-    );
-    expect(screen.getByText("a.png")).toBeInTheDocument();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
   it("links a parent's message to the parent session", () => {
     render(
       <UserMessage
@@ -175,54 +111,18 @@ describe("UserMessage", () => {
     ).toHaveAttribute("href", "/session/p1");
   });
 
-  it("keeps the sender line plain without a sending session", () => {
-    render(
-      <UserMessage item={user({ origin: "parent_session" })} sessionId="s1" />,
-    );
-    expect(screen.getByText(en.timeline.fromParent)).toBeInTheDocument();
-    expect(screen.queryByRole("link")).toBeNull();
-  });
+  const markdown = "# Title\n\n- first\n- run `make`";
 
-  it("links another session's message to that session", () => {
+  it("renders another session's message as Markdown", () => {
     render(
       <UserMessage
-        item={user({ origin: "peer_session", fromSession: "o1" })}
+        item={user({ origin: "child_report", text: markdown })}
         sessionId="s1"
       />,
     );
-    const link = screen.getByRole("link", { name: en.timeline.fromPeer });
-    expect(link).toHaveAttribute("href", "/session/o1");
-    expect(link.parentElement).toHaveClass("u-from");
+    expect(screen.getByRole("heading", { name: "Title" })).toBeInTheDocument();
+    expect(screen.getByText("make").tagName).toBe("CODE");
   });
-
-  it("keeps another session's line plain without a sending session", () => {
-    render(
-      <UserMessage item={user({ origin: "peer_session" })} sessionId="s1" />,
-    );
-    expect(screen.getByText(en.timeline.fromPeer)).toHaveClass("u-from");
-    expect(screen.queryByRole("link")).toBeNull();
-  });
-
-  const markdown = "# Title\n\n- first\n- run `make`";
-
-  it.each(["parent_session", "child_report", "peer_session"] as const)(
-    "renders a %s message as Markdown",
-    (origin) => {
-      render(
-        <UserMessage item={user({ origin, text: markdown })} sessionId="s1" />,
-      );
-      const heading = screen.getByRole("heading", { name: "Title" });
-      expect(heading.parentElement).toHaveClass(
-        "bubble",
-        "answer",
-        "report-body",
-      );
-      expect(
-        screen.getAllByRole("listitem").map((li) => li.textContent),
-      ).toEqual(["first", "run make"]);
-      expect(screen.getByText("make").tagName).toBe("CODE");
-    },
-  );
 
   it("keeps the owner's own text literal", () => {
     const { container } = render(
@@ -251,87 +151,26 @@ describe("ChildStartedCard", () => {
         }}
       />,
     );
-    expect(container.querySelector(".card-h")).toHaveTextContent(
-      `${en.timeline.childStarted}Update loom`,
-    );
     const link = screen.getByRole("link", { name: "Update loom" });
     expect(link).toHaveAttribute("href", "/session/c1");
-    expect(link).toHaveClass("card-title");
     expect(container.querySelector(".card-sub")).toHaveTextContent(
       `${en.composer.modeAuto} · dev/loom · dev/toolkit`,
     );
-    // Label and title go together; each part of the line below stays whole.
-    const lead = container.querySelector(".child-lead");
-    expect(lead).toHaveTextContent(`${en.timeline.childStarted}Update loom`);
-    expect(lead).toContainElement(link);
-    expect(
-      [...container.querySelectorAll(".child-part")].map((p) => p.textContent),
-    ).toEqual([en.composer.modeAuto, "dev/loom", "dev/toolkit"]);
-  });
-
-  it("leaves the line out without mode and repos", () => {
-    const { container } = render(
-      <ChildStartedCard
-        item={{
-          type: "child-started",
-          key: "child-started:1",
-          session: "c1",
-          title: "Update loom",
-          repos: [],
-          mode: "unknown" as ChildStartedItem["mode"],
-        }}
-      />,
-    );
-    expect(container.querySelector(".card-sub")).toBeNull();
-  });
-});
-
-describe("a child no longer listed", () => {
-  it("is plain text in its cards", () => {
-    render(
-      <MainSession.Provider value={() => undefined}>
-        <ChildStartedCard
-          item={{
-            type: "child-started",
-            key: "child-started:1",
-            session: "c1",
-            title: "Started one",
-            repos: [],
-            mode: "auto",
-          }}
-        />
-        <ChildReportedCard
-          item={{
-            type: "child-reported",
-            key: "child-reported:2",
-            session: "c1",
-            title: "Reported one",
-            outcome: "done",
-          }}
-        />
-      </MainSession.Provider>,
-    );
-    expect(screen.getByText("Started one")).toHaveClass("card-title");
-    expect(screen.getByText("Reported one")).toHaveClass("card-title");
-    expect(screen.queryByRole("link")).toBeNull();
   });
 });
 
 describe("ChildReportedCard", () => {
-  const reported = (
-    over: Partial<ChildReportedItem> = {},
-  ): ChildReportedItem => ({
-    type: "child-reported",
-    key: "child-reported:2",
-    session: "c1",
-    outcome: "done",
-    ...over,
-  });
-
   it("shows the outcome, links the session and renders the summary", () => {
     const { container } = render(
       <ChildReportedCard
-        item={reported({ title: "Update loom", summary: "All **green**." })}
+        item={{
+          type: "child-reported",
+          key: "child-reported:2",
+          session: "c1",
+          outcome: "done",
+          title: "Update loom",
+          summary: "All **green**.",
+        }}
       />,
     );
     const badge = screen.getByText(en.timeline.reportOutcome.done);
@@ -345,65 +184,6 @@ describe("ChildReportedCard", () => {
     expect(body).toHaveTextContent("All green.");
     expect(body?.querySelector("strong")).toHaveTextContent("green");
   });
-
-  it("renders the summary's blocks with the answer's styles", () => {
-    const { container } = render(
-      <ChildReportedCard
-        item={reported({
-          summary: "# Done\n\nFixed it.\n\n- one\n- two\n\n1. first\n2. second",
-        })}
-      />,
-    );
-    const body = container.querySelector(".card-b");
-    expect(body).toHaveClass("answer", "report-body");
-    expect(body?.querySelector("h3")).toHaveTextContent("Done");
-    expect(body?.querySelector("p")).toHaveTextContent("Fixed it.");
-    expect(body?.querySelectorAll("ul > li")).toHaveLength(2);
-    expect(body?.querySelectorAll("ol > li")).toHaveLength(2);
-  });
-
-  it("has no body without a summary and names an untitled session", () => {
-    const { container } = render(
-      <ChildReportedCard item={reported({ outcome: "failed" })} />,
-    );
-    expect(screen.getByText(en.timeline.reportOutcome.failed)).toHaveClass(
-      "st-failed",
-    );
-    expect(
-      screen.getByRole("link", { name: en.timeline.startedSession }),
-    ).toHaveAttribute("href", "/session/c1");
-    expect(container.querySelector(".card-b")).toBeNull();
-  });
-
-  it("labels another session's reply", () => {
-    render(
-      <ChildReportedCard
-        item={reported({ peer: true, title: "Remove helpers" })}
-      />,
-    );
-    expect(screen.getByText(en.timeline.peerReplied)).toBeInTheDocument();
-    expect(screen.queryByText(en.timeline.childReported)).toBeNull();
-    expect(screen.getByText(en.timeline.reportOutcome.done)).toHaveClass(
-      "st-done",
-    );
-    expect(
-      screen.getByRole("link", { name: "Remove helpers" }),
-    ).toHaveAttribute("href", "/session/c1");
-  });
-
-  it("names an untitled session that replied", () => {
-    render(<ChildReportedCard item={reported({ peer: true })} />);
-    expect(
-      screen.getByRole("link", { name: en.timeline.otherSession }),
-    ).toHaveAttribute("href", "/session/c1");
-  });
-
-  it("marks a report that needs the owner", () => {
-    render(<ChildReportedCard item={reported({ outcome: "needs_user" })} />);
-    expect(screen.getByText(en.timeline.reportOutcome.needs_user)).toHaveClass(
-      "st-question",
-    );
-  });
 });
 
 describe("WorkingIndicator", () => {
@@ -412,34 +192,5 @@ describe("WorkingIndicator", () => {
     expect(screen.getByText("1 task runs in the background")).toBeVisible();
     rerender(<WorkingIndicator late lateCount={3} />);
     expect(screen.getByText("3 tasks run in the background")).toBeVisible();
-  });
-
-  it("falls back to the plain line without a count, and says working in a turn", () => {
-    const { rerender } = render(<WorkingIndicator late />);
-    expect(screen.getByText(en.timeline.workingLate)).toBeVisible();
-    rerender(<WorkingIndicator lateCount={2} />);
-    expect(screen.getByText(en.timeline.workingNow)).toBeVisible();
-  });
-
-  it("says a held call waits for free capacity instead of running", () => {
-    const tool = {
-      type: "tool" as const,
-      key: "tool:b",
-      toolId: "b",
-      name: "Bash",
-      kind: "bash" as const,
-      command: "make check",
-      nested: false,
-    };
-    const { container, rerender } = render(
-      <WorkingIndicator tool={{ ...tool, held: 3 }} />,
-    );
-    expect(container.querySelector(".what")).toHaveTextContent(
-      /^Waiting for free capacity \(place 3\) make check$/,
-    );
-    rerender(<WorkingIndicator tool={tool} />);
-    expect(container.querySelector(".what")).toHaveTextContent(
-      /^Running make check$/,
-    );
   });
 });

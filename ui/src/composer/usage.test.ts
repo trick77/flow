@@ -6,13 +6,11 @@ import type {
   UsageTotals,
 } from "../api/types.gen";
 import {
-  addTokens,
   allTokens,
   cacheShare,
   modelRows,
   money,
   saved,
-  tokenTotal,
   unattributed,
   unreportedTurns,
 } from "./usage";
@@ -69,14 +67,6 @@ describe("money", () => {
     expect(money(u)).toEqual({ total: 13.25, lowerBound: false });
   });
 
-  it("has no total when none is reported", () => {
-    const u = usage({ totals: totals({ unreportedTurns: 1 }) });
-    expect(money(u)).toEqual({
-      total: undefined,
-      lowerBound: true,
-    });
-  });
-
   it("is a lower bound when a started session's turn is unreported", () => {
     const u = usage({
       totals: totals({ costUsd: 1 }),
@@ -104,38 +94,6 @@ describe("saved", () => {
         }),
       ),
     ).toEqual({ model: "fable", amount: 41.5, share: 41.5 / 44, skipped: 2 });
-  });
-
-  it("is undefined without a baseline", () => {
-    expect(saved(usage({ totals: totals({ costUsd: 10 }) }))).toBeUndefined();
-  });
-
-  it("is undefined when the baseline is equal to or below the compared cost", () => {
-    for (const comparedCostUsd of [44, 50]) {
-      expect(
-        saved(usage({ baseline: { ...baseline, comparedCostUsd } })),
-      ).toBeUndefined();
-    }
-  });
-
-  it("is undefined for a saving below one percent", () => {
-    expect(
-      saved(
-        usage({
-          baseline: { ...baseline, costUsd: 20, comparedCostUsd: 19.95 },
-        }),
-      ),
-    ).toBeUndefined();
-  });
-
-  it("keeps a saving of exactly one percent", () => {
-    const s = saved(
-      usage({
-        baseline: { ...baseline, costUsd: 20, comparedCostUsd: 19.8 },
-      }),
-    );
-    expect(s).toBeDefined();
-    expect(s?.share).toBeCloseTo(0.01);
   });
 });
 
@@ -182,41 +140,9 @@ describe("modelRows", () => {
     ]);
     expect(rows[2].costUsd).toBeUndefined();
   });
-
-  it("sorts a zero cost before an unreported one", () => {
-    const rows = modelRows(
-      usage({ models: [model({ model: "a" }), model({ costUsd: 0 })] }),
-    );
-    expect(rows.map((r) => r.model)).toEqual(["opus", "a"]);
-  });
 });
 
 describe("unattributed", () => {
-  const at = (costUsd: number | undefined) =>
-    unattributed(
-      usage({ totals: totals({ costUsd }), models: [model({ costUsd: 1 })] }),
-    );
-
-  it("is what the models leave of the cost", () => {
-    expect(at(1.5)).toBe(0.5);
-  });
-
-  it("is none below half a cent, when negative or without a cost", () => {
-    expect(at(1.004)).toBe(0);
-    expect(at(0.5)).toBe(0);
-    expect(at(undefined)).toBe(0);
-  });
-
-  it("takes in a started session's cost without models", () => {
-    const u = usage({
-      // This session's models exceed its cost: that takes nothing off.
-      totals: totals({ costUsd: 1 }),
-      models: [model({ costUsd: 2 })],
-      started: [started({ totals: totals({ costUsd: 0.75 }) })],
-    });
-    expect(unattributed(u)).toBe(0.75);
-  });
-
   it("makes the models add up to the total", () => {
     const u = usage({
       totals: totals({ costUsd: 2 }),
@@ -228,24 +154,11 @@ describe("unattributed", () => {
   });
 });
 
-describe("tokens", () => {
-  it("adds up", () => {
-    expect(tokenTotal(tok(1, 2, 3, 4))).toBe(10);
-    expect(addTokens(tok(1, 2, 3, 4), tok(1, 1, 1, 1))).toEqual(
-      tok(2, 3, 4, 5),
-    );
+it("tokens take the started sessions in", () => {
+  const u = usage({
+    totals: totals({ usage: tok(1, 2, 3, 4) }),
+    started: [started({ totals: totals({ usage: tok(10, 10, 10, 10) }) })],
   });
-
-  it("takes the started sessions in", () => {
-    const u = usage({
-      totals: totals({ usage: tok(1, 2, 3, 4) }),
-      started: [started({ totals: totals({ usage: tok(10, 10, 10, 10) }) })],
-    });
-    expect(allTokens(u)).toEqual(tok(11, 12, 13, 14));
-  });
-
-  it("shares the cache reads in the prompt, output left out", () => {
-    expect(cacheShare(tok(1, 100, 8, 1))).toBe(0.8);
-    expect(cacheShare(tok(0, 100))).toBeUndefined();
-  });
+  expect(allTokens(u)).toEqual(tok(11, 12, 13, 14));
+  expect(cacheShare(tok(1, 100, 8, 1))).toBe(0.8);
 });

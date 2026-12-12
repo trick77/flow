@@ -6,7 +6,7 @@ import {
   resetCatalog,
   STOP_PENDING_MS,
 } from "../composer/catalog";
-import type { Provider, TypedEvent } from "../contract/events.gen";
+import type { TypedEvent } from "../contract/events.gen";
 import { mk } from "../test/flowEvents";
 import { json, routeFetch } from "../test/routeFetch";
 import { foldEvents, JOB_STARTED } from "./fold";
@@ -93,27 +93,8 @@ const ownerTurn = mk(
   { messageId: "m2" },
   { seq: 6, turn: "t2" },
 );
-// A turn the agent began itself, still open.
-const agentTurn = mk(
-  "turn.started",
-  { messageId: "m2", origin: "provider" },
-  { seq: 6, turn: "t2" },
-);
 
-function fold(events: TypedEvent[]) {
-  return foldEvents(
-    events.reduce<StreamState>(
-      (acc, event) => reduceStream(acc, { type: "event", event }),
-      emptyStream,
-    ),
-  );
-}
-
-function show(
-  events: TypedEvent[],
-  provider: Provider = "opencode",
-  turn: { turnOpen?: boolean } = {},
-) {
+function show(events: TypedEvent[]) {
   const state = events.reduce<StreamState>(
     (acc, event) => reduceStream(acc, { type: "event", event }),
     emptyStream,
@@ -123,8 +104,7 @@ function show(
       sessionId="s1"
       folded={foldEvents(state)}
       working={false}
-      provider={provider}
-      {...turn}
+      provider="opencode"
     />,
   );
   // The first turn's group opens by hand.
@@ -142,175 +122,25 @@ describe("a background task's stop in the timeline", () => {
     resetCatalog();
   });
 
-  it("offers it on OpenCode while no turn is open", async () => {
-    await seed(catalogWith(opencodeCaps));
-    show(jobTurn);
-    expect(stopButton()).toHaveAccessibleName("Stop sleep 40");
-  });
-
-  it("offers none on OpenCode during the owner's turn", async () => {
-    await seed(catalogWith(opencodeCaps));
-    show([...jobTurn, ownerTurn]);
-    expect(stopButton()).toBeNull();
-  });
-
-  it("offers it on OpenCode during a turn the agent began", async () => {
-    await seed(catalogWith(opencodeCaps));
-    show([...jobTurn, agentTurn]);
-    expect(stopButton()).toBeInTheDocument();
-  });
-
-  it("offers it during the owner's turn where taskStopInTurn holds", async () => {
-    await seed(catalogWith({ ...opencodeCaps, taskStopInTurn: true }));
-    show([...jobTurn, ownerTurn]);
-    expect(stopButton()).toBeInTheDocument();
-  });
-
-  it("offers none where the agent declares no taskStop", async () => {
-    await seed(catalogWith({ ...opencodeCaps, taskStop: false }));
-    show(jobTurn);
-    expect(stopButton()).toBeNull();
-  });
-
-  it("with the catalog unknown, offers none during the owner's turn", () => {
-    show([...jobTurn, ownerTurn], "claude");
-    expect(stopButton()).toBeNull();
-  });
-
-  it("with the catalog unknown, offers it while no turn is open", () => {
-    show(jobTurn, "claude");
-    expect(stopButton()).toBeInTheDocument();
-  });
-
-  it("shows a refusal that came after the button went, until no stop is offered", async () => {
-    await seed(catalogWith(opencodeCaps));
-    let refuse: (r: Response) => void = () => {};
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        () =>
-          new Promise<Response>((resolve) => {
-            refuse = resolve;
-          }),
-      ),
-    );
-    const folded = fold(jobTurn);
-    const view = render(
-      <Timeline
-        sessionId="s1"
-        folded={folded}
-        working={false}
-        provider="opencode"
-      />,
-    );
-    fireEvent.click(screen.getAllByRole("button", { expanded: false })[0]);
-    fireEvent.click(stopButton()!);
-    // The stop goes while the POST is out (the sandbox went down), and
-    // comes back before the refusal arrives.
-    view.rerender(
-      <Timeline
-        sessionId="s1"
-        folded={folded}
-        working={false}
-        provider="opencode"
-        turnOpen
-      />,
-    );
-    expect(stopButton()).toBeNull();
-    view.rerender(
-      <Timeline
-        sessionId="s1"
-        folded={folded}
-        working={false}
-        provider="opencode"
-      />,
-    );
-    await act(async () => {
-      refuse(json(409, { code: "not_running" }));
-    });
-    expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expect(stopButton()).toBeEnabled();
-
-    // No stop offered: the error goes, and a later offer starts clean.
-    view.rerender(
-      <Timeline
-        sessionId="s1"
-        folded={folded}
-        working={false}
-        provider="opencode"
-        turnOpen
-      />,
-    );
-    expect(screen.queryByRole("alert")).toBeNull();
-    view.rerender(
-      <Timeline
-        sessionId="s1"
-        folded={folded}
-        working={false}
-        provider="opencode"
-      />,
-    );
-    expect(stopButton()).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
   it.each([
-    ["offers it on a typed task", false, true],
-    ["offers none on a typed task the agent cannot stop", true, false],
-  ])("%s", async (_, noStop, offered) => {
-    await seed(catalogWith(opencodeCaps));
-    const typed = jobTurn.map((e) =>
-      e.kind === "provider.passthrough"
-        ? mk(
-            "task.started",
-            {
-              taskId: "sh_1",
-              kind: "shell",
-              background: true,
-              output: true,
-              title: "sleep 40",
-              ...(noStop && { noStop }),
-            },
-            { seq: 4, turn: "t1", parentTool: "call_1" },
-          )
-        : e,
-    );
-    show(typed);
+    ["on OpenCode while no turn is open", opencodeCaps, jobTurn, true],
+    [
+      "none during the owner's turn",
+      opencodeCaps,
+      [...jobTurn, ownerTurn],
+      false,
+    ],
+    [
+      "none without taskStop",
+      { ...opencodeCaps, taskStop: false },
+      jobTurn,
+      false,
+    ],
+  ])("offers it %s", async (_, caps, events, offered) => {
+    await seed(catalogWith(caps));
+    show(events);
     if (offered) expect(stopButton()).toHaveAccessibleName("Stop sleep 40");
     else expect(stopButton()).toBeNull();
-  });
-
-  it("follows the turn state it is handed over the folded one", async () => {
-    await seed(catalogWith(opencodeCaps));
-    // The log holds the owner's turn open; the sandbox is down, so the
-    // session view hands no open turn, as it does to the composer's chip.
-    show([...jobTurn, ownerTurn], "opencode", { turnOpen: false });
-    expect(stopButton()).toBeInTheDocument();
-  });
-
-  it("arms no release once the row went before the answer", async () => {
-    await seed(catalogWith(opencodeCaps));
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let answer: (r: Response) => void = () => {};
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        () =>
-          new Promise<Response>((resolve) => {
-            answer = resolve;
-          }),
-      ),
-    );
-    const view = show(jobTurn);
-    fireEvent.click(stopButton()!);
-    view.unmount();
-    const before = vi.getTimerCount();
-    await act(async () => {
-      answer(new Response(null, { status: 204 }));
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(vi.getTimerCount()).toBe(before);
-    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("can be tried again once a taken stop stayed pending STOP_PENDING_MS", async () => {

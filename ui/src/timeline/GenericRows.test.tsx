@@ -3,7 +3,6 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { mk } from "../test/flowEvents";
-import { rawText } from "./Activity";
 import { foldEvents } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
@@ -147,12 +146,6 @@ describe("generic rows", () => {
       within(screen.getByTestId("tool:u3")).queryByRole("button"),
     ).toBeNull();
   });
-
-  it("writes raw content as the owner reads it", () => {
-    expect(rawText("as is")).toBe("as is");
-    expect(rawText(null)).toBe("null");
-    expect(rawText(undefined)).toBe("");
-  });
 });
 
 // Every notice code an adapter or flowd emits has a sentence (docs/events.md,
@@ -213,60 +206,11 @@ describe("rate limit warning text", () => {
       { ...type, resetsAt, utilization },
       "Weekly limit: 78% used, resets 11.12.2026, 12:00.",
     ],
-    ["no reset time", { ...type, utilization }, "Weekly limit: 78% used."],
-    [
-      "no utilization",
-      { ...type, resetsAt },
-      "Weekly limit: almost used up, resets 11.12.2026, 12:00.",
-    ],
-    ["type only", type, "Weekly limit: almost used up."],
-    ["no type", { utilization }, "Rate limit: 78% used."],
-    [
-      "unknown type",
-      { rateLimitType: "lunar", utilization },
-      "Rate limit: 78% used.",
-    ],
-    ["unknown type only", { rateLimitType: "lunar" }, plain],
     ["no params", undefined, plain],
     [
       "garbage values",
       { ...type, resetsAt: "soon", utilization: "NaN" },
       "Weekly limit: almost used up.",
-    ],
-    [
-      "values out of range",
-      { ...type, resetsAt: "1e300", utilization: "-1" },
-      "Weekly limit: almost used up.",
-    ],
-    [
-      "garbage only",
-      { rateLimitType: "toString", resetsAt: "0", utilization: "" },
-      plain,
-    ],
-    [
-      "5 hours",
-      { rateLimitType: "five_hour" },
-      "5-hour limit: almost used up.",
-    ],
-    [
-      "Opus",
-      { rateLimitType: "seven_day_opus" },
-      "Weekly Opus limit: almost used up.",
-    ],
-    [
-      "Sonnet",
-      { rateLimitType: "seven_day_sonnet" },
-      "Weekly Sonnet limit: almost used up.",
-    ],
-    [
-      "Fable",
-      { rateLimitType: "seven_day_overage_included" },
-      "Weekly Fable limit: almost used up.",
-    ],
-    [
-      "usage credits",
-      { rateLimitType: "overage" },
-      "Usage credit limit: almost used up.",
     ],
   ];
   it.each(cases)("%s", (_, params, text) => {

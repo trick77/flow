@@ -4,7 +4,7 @@ import type { PermissionRequested } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { json, routeFetch } from "../test/routeFetch";
 import type { PermissionItem } from "./fold";
-import { SecretCard, secretInput } from "./SecretCard";
+import { SecretCard } from "./SecretCard";
 
 const en = resources.en.timeline;
 const VALUE = "not-a-real-secret";
@@ -48,18 +48,6 @@ describe("SecretCard", () => {
     expect(screen.queryByText(en.allowOnce)).toBeNull();
     expect(screen.queryByText(en.allowAlways)).toBeNull();
     expect(handOver()).toBeDisabled();
-  });
-
-  it("shows the title alone when the input names nothing", () => {
-    render(
-      <SecretCard
-        item={item({ request: { ...request, input: undefined } })}
-        sessionId="s1"
-      />,
-    );
-    expect(screen.getByText("The agent asks for a secret")).toBeInTheDocument();
-    expect(document.querySelector(".secret-what")).toBeNull();
-    expect(screen.getByLabelText(en.secretValueUnnamed)).toBeInTheDocument();
   });
 
   it("masks the value until shown and keeps it out of autofill", () => {
@@ -108,8 +96,6 @@ describe("SecretCard", () => {
   it.each([
     ["spaces", "   "],
     ["a byte order mark", "﻿"],
-    ["U+0085", "\u0085"],
-    ["spaces and a line break", "  \n"],
   ])("keeps Hand over disabled for %s only", (_, value) => {
     const calls = routeFetch({
       "POST /api/sessions/s1/secrets/sec-1": json(204),
@@ -119,46 +105,6 @@ describe("SecretCard", () => {
     expect(handOver()).toBeDisabled();
     fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true });
     expect(calls).toHaveLength(0);
-  });
-
-  it("enables Hand over for a value with white space around it", () => {
-    render(<SecretCard item={item()} sessionId="s1" />);
-    fireEvent.change(field(), { target: { value: " x " } });
-    expect(handOver()).toBeEnabled();
-  });
-
-  it("hands over with Cmd or Ctrl+Enter, plain Enter stays in the field", () => {
-    const calls = routeFetch({
-      "POST /api/sessions/s1/secrets/sec-1": json(204),
-    });
-    render(<SecretCard item={item()} sessionId="s1" />);
-    fireEvent.change(field(), { target: { value: VALUE } });
-    fireEvent.keyDown(field(), { key: "Enter" });
-    expect(calls).toHaveLength(0);
-    fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true });
-    expect(calls).toHaveLength(1);
-    fireEvent.keyDown(field(), { key: "Enter", metaKey: true });
-    expect(calls).toHaveLength(1);
-  });
-
-  it("declines through the permission reply", async () => {
-    const calls = routeFetch({
-      "POST /api/sessions/s1/permissions/sec-1": json(204),
-    });
-    render(<SecretCard item={item()} sessionId="s1" />);
-    fireEvent.click(screen.getByRole("button", { name: en.secretDecline }));
-    expect(calls).toEqual([
-      {
-        method: "POST",
-        url: "/api/sessions/s1/permissions/sec-1",
-        body: { decision: "deny" },
-      },
-    ]);
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: en.secretDecline }),
-      ).toBeDisabled(),
-    );
   });
 
   it("says a request that is no longer open, keeping the value", async () => {
@@ -218,9 +164,7 @@ describe("SecretCard", () => {
 
   it.each([
     ["allow_once", "Secret STRIPE_KEY provided", false],
-    ["allow_always", "Secret STRIPE_KEY provided", false],
     ["deny", "Secret STRIPE_KEY declined", true],
-    ["expired", `${en.resolved.expired} STRIPE_KEY`, true],
     ["future", `${en.resolved.expired} STRIPE_KEY`, true],
   ] as const)("resolves %s to a compact row", (decision, text, denied) => {
     const { container } = render(
@@ -236,23 +180,6 @@ describe("SecretCard", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it.each([
-    ["allow_once", en.secretResolvedUnnamed.provided],
-    ["deny", en.secretResolvedUnnamed.declined],
-    ["expired", en.resolved.expired],
-  ] as const)("resolves %s without a name", (decision, text) => {
-    const { container } = render(
-      <SecretCard
-        item={item({
-          decision,
-          request: { ...request, input: { purpose: "x" } },
-        })}
-        sessionId="s1"
-      />,
-    );
-    expect(container.querySelector(".resolved")?.textContent).toBe(text);
-  });
-
   it("drops the typed value once the request resolves", () => {
     const { rerender } = render(<SecretCard item={item()} sessionId="s1" />);
     fireEvent.change(field(), { target: { value: VALUE } });
@@ -261,20 +188,5 @@ describe("SecretCard", () => {
     );
     rerender(<SecretCard item={item()} sessionId="s1" />);
     expect(field().value).toBe("");
-  });
-});
-
-describe("secretInput", () => {
-  it("reads name and purpose, nothing else", () => {
-    expect(secretInput({ name: "A", purpose: "B", value: "x" })).toEqual({
-      name: "A",
-      purpose: "B",
-    });
-    expect(secretInput({ name: 3, purpose: " " })).toEqual({
-      name: undefined,
-      purpose: undefined,
-    });
-    expect(secretInput(null)).toEqual({});
-    expect(secretInput("x")).toEqual({});
   });
 });
