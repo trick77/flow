@@ -8,6 +8,7 @@ import type {
 import { fixtureEvents, mk } from "../test/flowEvents";
 import {
   foldEvents,
+  type Folded,
   type FoldItem,
   hostGone,
   type PermissionItem,
@@ -299,8 +300,8 @@ describe("foldEvents edge cases", () => {
     };
     const f = foldEvents(s);
     expect(f.items).toEqual([
-      { type: "text", key: "text:b1", text: "a", live: false },
-      { type: "text", key: "text:b2", text: "typing", live: true },
+      { type: "text", key: "text:b1", text: "a", live: false, seq: 1 },
+      { type: "text", key: "text:b2", text: "typing", live: true, seq: 1 },
     ]);
   });
 
@@ -570,6 +571,7 @@ describe("foldEvents on started sessions", () => {
         title: "Update loom",
         repos: ["dev/loom"],
         mode: "auto",
+        seq: 1,
       },
       {
         type: "child-reported",
@@ -578,6 +580,7 @@ describe("foldEvents on started sessions", () => {
         title: "Title c1",
         outcome: "done",
         summary: "All green.",
+        seq: 2,
       },
     ]);
   });
@@ -891,6 +894,7 @@ describe("a subagent's text", () => {
       key: "note:s:0",
       text: "Looking at the store.",
       nested: true,
+      seq: 4,
     });
     // The group is still the last item: the turn's live line.
     expect(f.items[f.items.length - 1].type).toBe("fold");
@@ -931,6 +935,7 @@ describe("the agent's thinking", () => {
       key: "thought:b",
       text: "Where is the store?\nMaybe in db.",
       truncated: false,
+      seq: 3,
     });
   });
 });
@@ -1124,6 +1129,8 @@ describe("preview cards from the agent's text", () => {
           url: `${host(0)}/web/b%20c.html?x=1`,
         },
       ],
+      // Where its text stands.
+      seq: 1,
     });
   });
 });
@@ -1403,5 +1410,149 @@ describe("typed task events", () => {
       ]);
       expect(hostGone(f).backgroundTasks).toEqual([]);
     });
+  });
+});
+
+describe("each item's place in the log", () => {
+  const t = "t";
+  const watch: TaskStarted = {
+    taskId: "w",
+    kind: "agent",
+    title: "watch",
+    background: true,
+    output: false,
+  };
+  const head: TypedEvent[] = [
+    mk(
+      "message.user",
+      { messageId: "m1", text: "Go", origin: "user" },
+      { seq: 1 },
+    ),
+    mk("turn.started", { messageId: "m1" }, { seq: 2, turn: t }),
+    mk(
+      "tool.started",
+      { toolId: "a", name: "Agent", kind: "subagent" },
+      { seq: 3, turn: t },
+    ),
+    mk(
+      "assistant.text",
+      { blockId: "n", text: "Sub says" },
+      { seq: 4, turn: t, parentTool: "a" },
+    ),
+    mk(
+      "assistant.thinking",
+      { blockId: "th", text: "Hmm" },
+      { seq: 5, turn: t },
+    ),
+    // The call's end makes no row: nothing takes seq 6.
+    mk("tool.finished", { toolId: "a", status: "ok" }, { seq: 6, turn: t }),
+    mk("assistant.text", { blockId: "x", text: "Done" }, { seq: 7, turn: t }),
+  ];
+  const tail: TypedEvent[] = [
+    // No seq: the group it opens and its row take the last one seen (7).
+    mk(
+      "tool.started",
+      { toolId: "b", name: "Read", kind: "read", path: "b.go" },
+      { turn: t },
+    ),
+    mk("task.started", watch, { seq: 9, turn: t }),
+    mk(
+      "question.asked",
+      {
+        requestId: "q",
+        questions: [
+          { id: "a", text: "Which?", multiSelect: false, options: [] },
+        ],
+      },
+      { seq: 10, turn: t },
+    ),
+    mk(
+      "plan.proposed",
+      { requestId: "p", plan: "1. Do" },
+      { seq: 11, turn: t },
+    ),
+    mk(
+      "files.changed",
+      {
+        repo: "dev/flow",
+        files: [{ path: "a.go", change: "modified", added: 1, removed: 0 }],
+      },
+      { seq: 12, turn: t },
+    ),
+    mk(
+      "child.started",
+      { session: "c1", title: "Kid", repos: ["dev/flow"], mode: "auto" },
+      { seq: 13, turn: t },
+    ),
+    // The call's end changes the row, not its place.
+    mk("tool.finished", { toolId: "b", status: "ok" }, { seq: 14, turn: t }),
+  ];
+  const seqs = (f: Folded) =>
+    Object.fromEntries(
+      f.items.flatMap((i) => [
+        [i.key, i.seq],
+        ...(i.type === "fold" ? i.rows.map((r) => [r.key, r.seq]) : []),
+      ]),
+    );
+
+  it("is the seq of the event that made it, else the last one seen", () => {
+    const f = foldGrown([...head, ...tail]);
+    expect(seqs(f)).toEqual({
+      "msg:m1:1": 1,
+      "turn:t": 3,
+      "tool:a": 3,
+      "note:n": 4,
+      "thought:th": 5,
+      "text:x": 7,
+      "turn:t:2": 7,
+      "tool:b": 7,
+      "task:w:9": 9,
+      "question:q": 10,
+      "plan:p": 11,
+      "files:12": 12,
+      "child-started:13": 13,
+    });
+  });
+
+  it("stays undefined before any seq, stays put while folding on", () => {
+    const early = foldRaw([
+      mk("message.user", { messageId: "m0", text: "Hi", origin: "user" }),
+    ]);
+    expect(early.items[0].seq).toBeUndefined();
+
+    const half = foldEvents({ ...emptyStream, events: head });
+    const all = foldEvents({ ...emptyStream, events: [...head, ...tail] });
+    // The rest folded on the same folder: untouched items are the same
+    // objects, every item of the first half keeps its seq.
+    expect(all.items[0]).toBe(half.items[0]);
+    for (const [key, seq] of Object.entries(seqs(half))) {
+      expect(seqs(all)[key]).toBe(seq);
+    }
+  });
+
+  it("is kept by a preview card (its text's) and by hostGone", () => {
+    const S = "0123456789ab";
+    const f = foldRaw([
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: t }),
+      mk("task.started", watch, { seq: 2, turn: t }),
+      mk(
+        "assistant.text",
+        {
+          blockId: "x",
+          text: `See https://preview-${S}-5173.example.com/`,
+        },
+        { seq: 3, turn: t },
+      ),
+    ]);
+    const shown = withPreviews(f, S);
+    expect(shown.items.map((i) => [i.type, i.seq])).toEqual([
+      ["fold", 2],
+      ["text", 3],
+      ["preview", 3],
+    ]);
+    const gone = hostGone(shown);
+    const rows = (gone.items[0] as FoldItem).rows;
+    expect(rows[0]).toMatchObject({ status: "stopped", seq: 2 });
+    expect(gone.items[0].seq).toBe(2);
   });
 });

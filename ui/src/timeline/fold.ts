@@ -35,8 +35,15 @@ import type {
 import { fileLabel, findUrls, parsePreviewLink } from "../preview/previewLink";
 import { sameLine, type StreamState } from "./state";
 
+// Every item and row knows its place in the log: the seq of the event that
+// created it, or of the last event with a seq before it (an event may lack
+// one); absent when no event before it had one. Set once, never changed.
+interface Placed {
+  seq?: number;
+}
+
 // One tool call: tool.started and, once there, its tool.finished.
-export interface ToolRow {
+export interface ToolRow extends Placed {
   type: "tool";
   key: string;
   toolId: string;
@@ -94,7 +101,7 @@ export interface ToolRow {
 
 // A provider message the adapter does not map (provider.passthrough): its
 // name and the message as received. Nothing an agent emits is invisible.
-export interface RawRow {
+export interface RawRow extends Placed {
   type: "raw";
   key: string;
   provider: Provider;
@@ -149,7 +156,7 @@ export interface ToolTask extends TaskFacts {
 
 // A task no tool call of its turn announced: what it was asked and how it
 // stands. Its later bookends update this row wherever it sits.
-export interface TaskRow extends TaskFacts {
+export interface TaskRow extends TaskFacts, Placed {
   type: "task";
   key: string;
   description?: string;
@@ -217,7 +224,7 @@ export interface BackgroundTask {
 
 // A subagent's text (assistant.text with parentTool): under its subagent's
 // row with the steps it narrates, not a step itself.
-export interface NoteRow {
+export interface NoteRow extends Placed {
   type: "note";
   key: string;
   text: string;
@@ -226,7 +233,7 @@ export interface NoteRow {
 
 // The agent's own thinking (assistant.thinking) in its turn's group: not a
 // step, and it closes no group.
-export interface ThoughtRow {
+export interface ThoughtRow extends Placed {
   type: "thought";
   key: string;
   text: string;
@@ -236,7 +243,7 @@ export interface ThoughtRow {
 
 export type ActivityRow = ToolRow | RawRow | TaskRow | NoteRow | ThoughtRow;
 
-export interface UserItem {
+export interface UserItem extends Placed {
   type: "user";
   key: string;
   text: string;
@@ -250,7 +257,7 @@ export interface UserItem {
 }
 
 // This session started another one (child.started).
-export interface ChildStartedItem {
+export interface ChildStartedItem extends Placed {
   type: "child-started";
   key: string;
   session: string;
@@ -260,7 +267,7 @@ export interface ChildStartedItem {
 }
 
 // A session this one started or wrote to reported back (child.reported).
-export interface ChildReportedItem {
+export interface ChildReportedItem extends Placed {
   type: "child-reported";
   key: string;
   session: string;
@@ -283,7 +290,7 @@ export interface ChildReportedItem {
 // land under its subagent's row, in that row's group (a subagent's text
 // without that row splits like the agent's). The turn's latest group carries
 // its clock, "Working for ..." / "Worked for ...".
-export interface FoldItem {
+export interface FoldItem extends Placed {
   type: "fold";
   key: string;
   // The turn runs (every group of it: rows still spin).
@@ -304,7 +311,7 @@ export interface FoldItem {
   rows: ActivityRow[];
 }
 
-export interface TextItem {
+export interface TextItem extends Placed {
   type: "text";
   key: string;
   text: string;
@@ -312,13 +319,13 @@ export interface TextItem {
   live: boolean;
 }
 
-export interface TodoListItem {
+export interface TodoListItem extends Placed {
   type: "todo";
   key: string;
   items: TodoItem[];
 }
 
-export interface PermissionItem {
+export interface PermissionItem extends Placed {
   type: "permission";
   key: string;
   request: PermissionRequested;
@@ -330,7 +337,7 @@ export interface PermissionItem {
 
 // The agent's questions (question.asked) and, once there, how they were
 // resolved (question.resolved).
-export interface QuestionItem {
+export interface QuestionItem extends Placed {
   type: "question";
   key: string;
   request: QuestionAsked;
@@ -343,7 +350,7 @@ export interface QuestionItem {
 
 // A plan the agent presents for approval (plan.proposed) and its outcome
 // (plan.resolved).
-export interface PlanItem {
+export interface PlanItem extends Placed {
   type: "plan";
   key: string;
   request: PlanProposed;
@@ -370,7 +377,7 @@ export interface QueuedMessage {
   };
 }
 
-export interface FilesItem {
+export interface FilesItem extends Placed {
   type: "files";
   key: string;
   repo: string;
@@ -383,13 +390,13 @@ export interface FilesItem {
   removed?: number;
 }
 
-export interface ResumedItem {
+export interface ResumedItem extends Placed {
   type: "resumed";
   key: string;
   ts: string;
 }
 
-export interface NoticeItem {
+export interface NoticeItem extends Placed {
   type: "notice";
   key: string;
   code: string;
@@ -401,7 +408,7 @@ export interface NoticeItem {
 // preview hosts in its text, below that text (withPreviews). ports: dev
 // servers, one entry per distinct address (port and to); files: port 0, the
 // files of the session's directory (to: path, query and fragment).
-export interface PreviewItem {
+export interface PreviewItem extends Placed {
   type: "preview";
   key: string;
   ports: { port: number; to: string; url: string }[];
@@ -1068,6 +1075,13 @@ function createFolder(): Folder {
   let compactions: Compaction[] = [];
   let compactedNow: Compaction | undefined;
   let fileTouches = 0;
+  // The last seq seen: an item or row an event without one creates takes it.
+  let seqNow: number | undefined;
+  // stamp gives a new item or row its place in the log (Placed).
+  const stamp = <T extends Placed>(x: T): T => {
+    if (seqNow !== undefined && x.seq === undefined) x.seq = seqNow;
+    return x;
+  };
   // The adapter reports a compaction's own figure after its notice, rounded.
   const reportContext = (c: ContextUsage) => {
     context = c;
@@ -1172,13 +1186,13 @@ function createFolder(): Folder {
   const foldFor = (e: TypedEvent): FoldItem => {
     const open = openFold(e);
     if (open) return open;
-    const f: FoldItem = {
+    const f = stamp<FoldItem>({
       type: "fold",
       key: `fold:${e.seq ?? items.length}`,
       running: false,
       latest: true,
       rows: [],
-    };
+    });
     items.push(f);
     if (e.turn !== undefined) {
       const gs = groups.get(e.turn) ?? [];
@@ -1204,13 +1218,13 @@ function createFolder(): Folder {
     let i = gs.length;
     while (i > 0 && items.indexOf(gs[i - 1]) > at) i--;
     if (i > 0) return gs[i - 1];
-    const f: FoldItem = {
+    const f = stamp<FoldItem>({
       type: "fold",
       key: `turn:${turn}:${card.key}`,
       running: false,
       latest: false,
       rows: [],
-    };
+    });
     items.splice(at, 0, f);
     gs.unshift(f);
     groups.set(turn, gs);
@@ -1252,6 +1266,7 @@ function createFolder(): Folder {
     if (row.key === "") {
       row.key = `${row.type}:${e.seq ?? `${f.key}:${f.rows.length}`}`;
     }
+    stamp(row);
     f.rows.splice(at, 0, row);
     rowFold.set(row, f);
     dirty.add(f);
@@ -1443,6 +1458,7 @@ function createFolder(): Folder {
       thinking = undefined;
     }
     const itemsBefore = items.length;
+    if (e.seq !== undefined) seqNow = e.seq;
     switch (e.kind) {
       case "session.started":
         provider = e.data.provider;
@@ -1489,7 +1505,7 @@ function createFolder(): Folder {
           break;
         }
         {
-          const u: TimelineItem = {
+          const u: TimelineItem = stamp<UserItem>({
             type: "user",
             key: `msg:${e.data.messageId}:${e.seq}`,
             text: e.data.text,
@@ -1501,7 +1517,7 @@ function createFolder(): Folder {
             ...(e.data.attachments?.length
               ? { attachments: e.data.attachments }
               : {}),
-          };
+          });
           items.push(u);
           // Its cards follow it: the first one takes the bubble's place.
           if (e.data.origin === "child_report") reportBubble = u;
@@ -1631,7 +1647,7 @@ function createFolder(): Folder {
           live: false,
         };
         texts.set(e.data.blockId, t);
-        items.push(t);
+        items.push(stamp(t));
         // Text closes its turn's group: the next step lands below it.
         closeTurnFold(e.turn);
         break;
@@ -1685,6 +1701,7 @@ function createFolder(): Folder {
           background: d.background || undefined,
           origin: d.origin,
         };
+        stamp(row);
         const early = heldEarly.get(d.toolId);
         if (early !== undefined) {
           row.held = early;
@@ -1700,13 +1717,13 @@ function createFolder(): Folder {
           for (const [turn, info] of turns) {
             if (info.running) closeTurnFold(turn);
           }
-          const f: FoldItem = {
+          const f = stamp<FoldItem>({
             type: "fold",
             key: `shell:${d.toolId}`,
             running: false,
             latest: false,
             rows: [row],
-          };
+          });
           items.push(f);
           shellFolds.add(f);
           rowFold.set(row, f);
@@ -1838,7 +1855,7 @@ function createFolder(): Folder {
           request: e.data,
         };
         perms.set(e.data.requestId, p);
-        items.push(p);
+        items.push(stamp(p));
         break;
       }
       case "permission.resolved": {
@@ -1864,7 +1881,7 @@ function createFolder(): Folder {
         // While it is open, the turn's rows still join the group above it,
         // as long as that group is open (a text or another card's
         // resolution closes it; the next rows then open one below the card).
-        items.push(q);
+        items.push(stamp(q));
         if (e.data.toolId !== undefined) cardCalls.set(e.data.toolId, q);
         break;
       }
@@ -1893,7 +1910,7 @@ function createFolder(): Folder {
         plans.set(e.data.requestId, p);
         // While it is open, the turn's rows still join the group above it,
         // as long as that group is open (as for a question).
-        items.push(p);
+        items.push(stamp(p));
         if (e.data.toolId !== undefined) cardCalls.set(e.data.toolId, p);
         break;
       }
@@ -1925,7 +1942,7 @@ function createFolder(): Folder {
           items: e.data.items,
         };
         todos.set(k, t);
-        items.push(t);
+        items.push(stamp(t));
         break;
       }
       case "files.changed": {
@@ -1938,7 +1955,7 @@ function createFolder(): Folder {
         if (e.data.totalFiles !== undefined) f.totalFiles = e.data.totalFiles;
         if (e.data.added !== undefined) f.added = e.data.added;
         if (e.data.removed !== undefined) f.removed = e.data.removed;
-        items.push(f);
+        items.push(stamp(f));
         break;
       }
       case "session.resumed":
@@ -1956,7 +1973,13 @@ function createFolder(): Folder {
         // Claude's schedules live in its process (session-only): they died
         // with the old host, whether or not its empty snapshot was written.
         schedule = undefined;
-        items.push({ type: "resumed", key: `resumed:${e.seq}`, ts: e.ts });
+        items.push(
+          stamp<ResumedItem>({
+            type: "resumed",
+            key: `resumed:${e.seq}`,
+            ts: e.ts,
+          }),
+        );
         break;
       case "schedule.updated":
         // A full snapshot: it replaces the last one.
@@ -1997,13 +2020,15 @@ function createFolder(): Folder {
           compactions = [...compactions, c];
           compactedNow = c;
         }
-        items.push({
-          type: "notice",
-          key: `notice:${e.seq}`,
-          code: e.data.code,
-          level: e.data.level,
-          params: e.data.params,
-        });
+        items.push(
+          stamp<NoticeItem>({
+            type: "notice",
+            key: `notice:${e.seq}`,
+            code: e.data.code,
+            level: e.data.level,
+            params: e.data.params,
+          }),
+        );
         break;
       case "gate.queued": {
         // A shell call the load admission holds: its own row says so, once
@@ -2027,14 +2052,16 @@ function createFolder(): Folder {
         break;
       }
       case "child.started":
-        items.push({
-          type: "child-started",
-          key: `child-started:${e.seq}`,
-          session: e.data.session,
-          title: e.data.title,
-          repos: e.data.repos,
-          mode: e.data.mode,
-        });
+        items.push(
+          stamp<ChildStartedItem>({
+            type: "child-started",
+            key: `child-started:${e.seq}`,
+            session: e.data.session,
+            title: e.data.title,
+            repos: e.data.repos,
+            mode: e.data.mode,
+          }),
+        );
         break;
       case "child.reported": {
         // The delivery logged right before its cards makes no bubble.
@@ -2056,7 +2083,7 @@ function createFolder(): Folder {
         if (e.data.title !== undefined) r.title = e.data.title;
         if (e.data.summary !== undefined) r.summary = e.data.summary;
         if (e.data.peer) r.peer = true;
-        items.push(r);
+        items.push(stamp(r));
         break;
       }
       default:
@@ -2110,12 +2137,16 @@ function createFolder(): Folder {
       if (texts.has(b.blockId) || notes.has(b.blockId)) continue;
       let t = liveSnaps.get(b.blockId);
       if (t?.text !== b.text) {
+        // A live block has no event of its own: the last seq when it first
+        // showed, kept while it grows.
+        const seq = t?.seq ?? seqNow;
         t = {
           type: "text",
           key: `text:${b.blockId}`,
           text: b.text,
           live: true,
         };
+        if (seq !== undefined) t.seq = seq;
       }
       nextLive.set(b.blockId, t);
       out.items.push(t);
@@ -2299,7 +2330,15 @@ export function previewOf(text: TextItem, short: string): PreviewItem | null {
     }
   }
   if (ports.length === 0 && files.length === 0) return null;
-  return { type: "preview", key: `preview:${text.key}`, ports, files };
+  const card: PreviewItem = {
+    type: "preview",
+    key: `preview:${text.key}`,
+    ports,
+    files,
+  };
+  // The card stands where its text does.
+  if (text.seq !== undefined) card.seq = text.seq;
+  return card;
 }
 
 // The preview card of each text seen, per short id: an unchanged text keeps

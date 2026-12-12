@@ -166,6 +166,11 @@ function atBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX;
 }
 
+// An element in the content marked so is what following keeps in view instead
+// of the content's end: its bottom edge just above the dock. The last one in
+// document order counts. Content below it stays reachable by scrolling.
+const FOLLOW_END = "[data-follow-end]";
+
 // quoted: a value as a quoted CSS attribute selector string.
 function quoted(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
@@ -315,12 +320,37 @@ function useFollow(
   const pending = useRef(false);
   const lastTop = useRef(0);
 
+  // markTop is the scroll position that puts the follow-end marker's bottom
+  // edge just above the dock; undefined without a marker (the content's end).
+  const markTop = useCallback((): number | undefined => {
+    const sc = scroller.current;
+    const marks = content.current?.querySelectorAll<HTMLElement>(FOLLOW_END);
+    if (!sc || marks === undefined || marks.length === 0) return undefined;
+    const mark = marks[marks.length - 1];
+    const bottom =
+      mark.getBoundingClientRect().bottom -
+      sc.getBoundingClientRect().top +
+      sc.scrollTop;
+    const dockHeight = dock.current?.getBoundingClientRect().height ?? 0;
+    const max = sc.scrollHeight - sc.clientHeight;
+    return Math.max(0, Math.min(bottom + dockHeight - sc.clientHeight, max));
+  }, []);
+  // atEnd: the view is where following keeps it, give or take rounding.
+  const atEnd = useCallback(
+    (el: HTMLElement): boolean => {
+      const mark = markTop();
+      if (mark === undefined) return atBottom(el);
+      return Math.abs(el.scrollTop - mark) <= BOTTOM_PX;
+    },
+    [markTop],
+  );
+
   const follow = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    if (stick.current) el.scrollTop = el.scrollHeight;
+    if (stick.current) el.scrollTop = markTop() ?? el.scrollHeight;
     lastTop.current = el.scrollTop;
-  }, []);
+  }, [markTop]);
   // pin follows again from the bottom, whatever input came before.
   const pin = useCallback(() => {
     stick.current = true;
@@ -331,34 +361,38 @@ function useFollow(
   }, [follow]);
   // rest puts a card's start at the view's top, but never below the end: a
   // card that fits leaves the view at the bottom and keeps following.
-  const rest = useCallback((el: HTMLElement, entry: WaitingEntry) => {
-    const sc = scroller.current;
-    if (!sc) return;
-    // No layout (hidden under a page): rest once the view shows again.
-    if (sc.clientHeight === 0) {
-      pending.current = true;
-      return;
-    }
-    const top =
-      el.getBoundingClientRect().top -
-      sc.getBoundingClientRect().top +
-      sc.scrollTop;
-    const end = sc.scrollHeight - sc.clientHeight;
-    const target = Math.min(Math.max(0, top - CARD_TOP_PX), end);
-    sc.scrollTop = target;
-    lastTop.current = sc.scrollTop;
-    pending.current = false;
-    untouched.current = true;
-    if (end - target > BOTTOM_PX) {
-      stick.current = false;
-      held.current = true;
-      heldCardRef.current = entry;
-    } else {
-      stick.current = true;
-      held.current = false;
-      heldCardRef.current = undefined;
-    }
-  }, []);
+  const rest = useCallback(
+    (el: HTMLElement, entry: WaitingEntry) => {
+      const sc = scroller.current;
+      if (!sc) return;
+      // No layout (hidden under a page): rest once the view shows again.
+      if (sc.clientHeight === 0) {
+        pending.current = true;
+        return;
+      }
+      const top =
+        el.getBoundingClientRect().top -
+        sc.getBoundingClientRect().top +
+        sc.scrollTop;
+      // The end is where following would keep the view.
+      const end = markTop() ?? sc.scrollHeight - sc.clientHeight;
+      const target = Math.min(Math.max(0, top - CARD_TOP_PX), end);
+      sc.scrollTop = target;
+      lastTop.current = sc.scrollTop;
+      pending.current = false;
+      untouched.current = true;
+      if (end - target > BOTTOM_PX) {
+        stick.current = false;
+        held.current = true;
+        heldCardRef.current = entry;
+      } else {
+        stick.current = true;
+        held.current = false;
+        heldCardRef.current = undefined;
+      }
+    },
+    [markTop],
+  );
   // restore applies a rest asked for without layout once there is one: the
   // first waiting card's start (or the end when no card waits).
   const restore = useCallback(() => {
@@ -395,7 +429,7 @@ function useFollow(
       // Waiting groups in the after slot change without a render; a held,
       // untouched card re-aligns here too.
       evaluate.current(false);
-      if (atBottom(sc) && !rollingDown()) {
+      if (atEnd(sc) && !rollingDown()) {
         stick.current = true;
         held.current = false;
         heldCardRef.current = undefined;
@@ -405,19 +439,27 @@ function useFollow(
     ro.observe(el);
     if (hasDock && dock.current) ro.observe(dock.current);
     return () => ro.disconnect();
-  }, [follow, hasDock, restore, evaluate]);
+  }, [follow, hasDock, restore, evaluate, atEnd]);
 
-  const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    if (atBottom(el)) {
-      stick.current = true;
-      held.current = false;
-      heldCardRef.current = undefined;
-    } else if (el.scrollTop < lastTop.current) {
-      stick.current = false;
-    }
-    lastTop.current = el.scrollTop;
-  }, []);
+  const onScroll = useCallback(
+    (e: UIEvent<HTMLDivElement>) => {
+      const el = e.currentTarget;
+      const mark = markTop();
+      if (atEnd(el)) {
+        stick.current = true;
+        held.current = false;
+        heldCardRef.current = undefined;
+      } else if (
+        el.scrollTop < lastTop.current ||
+        // Below the marker: reading what comes after it.
+        (mark !== undefined && el.scrollTop > mark + BOTTOM_PX)
+      ) {
+        stick.current = false;
+      }
+      lastTop.current = el.scrollTop;
+    },
+    [atEnd, markTop],
+  );
 
   const onClickCapture = useCallback((e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as Element;
@@ -441,6 +483,23 @@ function useFollow(
     held.current = false;
     heldCardRef.current = undefined;
   }, []);
+  // leaveDown stops following for input that scrolls down past the follow-end
+  // marker, when there is content below it to read. Without a marker the
+  // view follows at the content's end: there is nothing below.
+  const leaveDown = useCallback(
+    (target?: EventTarget | null) => {
+      const el = scroller.current;
+      if (!el) return;
+      const mark = markTop();
+      if (mark === undefined || el.scrollTop < mark - BOTTOM_PX) return;
+      if (el.scrollHeight - el.clientHeight - el.scrollTop <= BOTTOM_PX) return;
+      if (target !== undefined && nestedScrolls(target, el, false)) return;
+      stick.current = false;
+      held.current = false;
+      heldCardRef.current = undefined;
+    },
+    [markTop],
+  );
   // touch: the owner's own scroll input, either way; a rest no longer realigns.
   const touch = useCallback(() => {
     untouched.current = false;
@@ -454,8 +513,9 @@ function useFollow(
       if (nestedScrolls(e.target, el, up)) return;
       touch();
       if (up) leave();
+      else if (e.deltaY > 0) leaveDown();
     },
-    [leave, touch],
+    [leave, leaveDown, touch],
   );
   const onTouchStart = useCallback((e: TouchEvent<HTMLDivElement>) => {
     touchY.current = e.touches[0]?.clientY;
@@ -470,11 +530,12 @@ function useFollow(
         if (el && !nestedScrolls(e.target, el, up)) {
           touch();
           if (up) leave();
+          else if (y !== touchY.current) leaveDown();
         }
       }
       touchY.current = y;
     },
-    [leave, touch],
+    [leave, leaveDown, touch],
   );
   const onKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
@@ -482,8 +543,9 @@ function useFollow(
       if (!SCROLL_KEYS.has(e.key)) return;
       touch();
       if (UP_KEYS.has(e.key) || (e.key === " " && e.shiftKey)) leave();
+      else leaveDown();
     },
-    [leave, touch],
+    [leave, leaveDown, touch],
   );
   // A press on the scroller itself, not its content or the composer: its
   // scrollbar. A release at the bottom (a drag back down, a click that moved nothing)
@@ -512,7 +574,7 @@ function useFollow(
           untouched.current = wasUntouched;
           return;
         }
-        if (atBottom(sc)) {
+        if (atEnd(sc)) {
           stick.current = true;
           held.current = false;
           heldCardRef.current = undefined;
@@ -521,7 +583,7 @@ function useFollow(
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", up);
     },
-    [leave, touch],
+    [leave, touch, atEnd],
   );
 
   // keepFromEnd puts the view this far above the content's end, following
@@ -591,6 +653,7 @@ export function Timeline({
   dock,
   pinAt,
   preview,
+  renderItems,
   ...ctx
 }: {
   sessionId: string;
@@ -620,6 +683,13 @@ export function Timeline({
   // A change is the owner's own send: the view goes to the end and follows
   // again, wherever they read, unless a waiting card holds it.
   pinAt?: number;
+  // Renders the items in place of a plain list, so the parent can wrap groups
+  // of them in its own markup; renderItem gives each item's element as the
+  // list would.
+  renderItems?: (
+    items: TimelineItem[],
+    renderItem: (item: TimelineItem) => ReactNode,
+  ) => ReactNode;
 } & CardContext) {
   const { t } = useTranslation("timeline");
   const waitingRef = useRef<WaitingEntry | undefined>(undefined);
@@ -848,6 +918,23 @@ export function Timeline({
       turnOpen ?? folded.turnOpen,
       turnOpen === undefined ? folded.turnOrigin : turnOrigin,
     );
+  const renderItem = (item: TimelineItem) => (
+    <Item
+      key={item.key}
+      item={item}
+      sessionId={sessionId}
+      provider={provider ?? folded.provider}
+      // Only a group shows a stop: a turn's start or end leaves the
+      // other memoised items alone.
+      taskStop={!previewing && item.type === "fold" && taskStop}
+      readOnly={readOnly || previewing}
+      live={item === tail}
+      thinking={item === tail ? view.thinking : undefined}
+      modes={ctx.modes}
+      modeCap={ctx.modeCap}
+      onAnswerInComposer={onAnswerInComposer}
+    />
+  );
   return (
     <div
       className={visible ? "timeline" : "timeline timeline-pending"}
@@ -863,23 +950,7 @@ export function Timeline({
       >
         {previewing && <div className="tl-preview">{t("previewEarlier")}</div>}
         <SandboxWarm.Provider value={sandboxWarm}>
-          {items.map((item) => (
-            <Item
-              key={item.key}
-              item={item}
-              sessionId={sessionId}
-              provider={provider ?? folded.provider}
-              // Only a group shows a stop: a turn's start or end leaves the
-              // other memoised items alone.
-              taskStop={!previewing && item.type === "fold" && taskStop}
-              readOnly={readOnly || previewing}
-              live={item === tail}
-              thinking={item === tail ? view.thinking : undefined}
-              modes={ctx.modes}
-              modeCap={ctx.modeCap}
-              onAnswerInComposer={onAnswerInComposer}
-            />
-          ))}
+          {renderItems ? renderItems(items, renderItem) : items.map(renderItem)}
         </SandboxWarm.Provider>
         {(working || late) && !tail && (
           <WorkingIndicator
