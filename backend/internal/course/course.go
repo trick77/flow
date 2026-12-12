@@ -77,6 +77,7 @@ type create struct {
 	unit  bool  // an implementer, not a plan reviewer
 	begun begun // what its start counted, taken back when no session came of it
 	fixed bool  // Fold.fixed before it
+	at    time.Time
 }
 
 // send is a send_message call that started a unit: its session, and the steps it changed as they were before, put back
@@ -94,6 +95,7 @@ type begun struct {
 	mended *way               // the way back it counted
 	pass   event.CourseStepId // the step whose pass it opened ("": one ran already)
 	seq    int                // that pass's seq
+	step   event.CourseStepId // the step it counted for: units or fixes
 }
 
 // run is an implementer Agent call of a cycle with no unit yet: what it writes tells whether it builds a unit or a
@@ -195,6 +197,7 @@ type Fold struct {
 	seq    int                // the seq of the last event applied
 	now    time.Time          // the time of the last event applied
 	starts []started          // main-thread tool calls not yet ended, oldest first: a pass a call makes begins there
+	fig    figures            // the cycle's runs and mock pages (Units, Mocks)
 }
 
 // startOf is where the tool call began; the current event when the fold never saw its start.
@@ -565,6 +568,7 @@ func (f *Fold) Apply(e event.Event) {
 				}
 			}
 			f.mockRan = slices.Contains(kept, event.CourseStepIdMock)
+			f.newCycle(f.mockRan)
 			// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its
 			// call or session: its end still counts. An implementer stays one: a message hands it the new plan's units.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
@@ -630,12 +634,14 @@ func (f *Fold) Apply(e event.Event) {
 			if c.unit {
 				f.children[p.Session] = true
 				f.implement[p.Session] = true
+				f.sessionBegan(p.Session, p.Title, c.begun.step, c.at)
 			}
 		}
 	case *event.ChildReported:
 		// A started session reports on every stop; only done or failed ends its unit, waiting for the owner does not.
 		if !p.Peer && f.children[p.Session] && p.Outcome != event.ReportOutcomeNeedsUser {
 			delete(f.children, p.Session)
+			f.sessionEnded(p.Session, p.Outcome == event.ReportOutcomeFailed, at)
 			f.unitEnded(at)
 		}
 	case *event.CommitsAdded:
@@ -664,7 +670,10 @@ func (f *Fold) Apply(e event.Event) {
 		}
 	case *event.CourseOverridden:
 		f.overrides[p.Head] = true
+	case *event.SessionStarted:
+		f.sawCwd(p.Cwd)
 	case *event.WorktreeAdded:
+		f.sawWorktree(p.Path)
 		if !slices.Contains(f.repos, p.Repo) {
 			f.repos = append(f.repos, p.Repo)
 		}
@@ -683,13 +692,14 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 	case toolAgent, toolTask:
 		switch p.AgentType {
 		case agentImplementer:
+			f.follow(p.ToolID, p.Description, at)
 			if !f.unitSeen {
 				// The cycle's first runs may build a mock: their writes tell (childWrote, runEnded).
 				f.runs = append(f.runs, &run{tool: p.ToolID, turn: e.Turn, start: here})
 				break
 			}
 			f.unitsOpen[p.ToolID] = true
-			f.unitStarted(here)
+			f.unitBegan(p.ToolID, f.unitStarted(here).step)
 		case agentPlanReview:
 			f.checkStarted(at, e.Turn)
 			// From here the calls tell how the check ends (checkOK): the session before it no longer stands for one.
@@ -708,7 +718,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			break
 		}
 		fixed := f.fixed
-		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, begun: f.unitStarted(here), fixed: fixed})
+		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, begun: f.unitStarted(here), fixed: fixed,
+			at: at})
 	case toolSend:
 		// An orchestrator hands an implementer session that reported done its next unit by message, not a new
 		// session: it runs again until its next done or failed report. A message to one still running steers it.
@@ -761,6 +772,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			// turn are one round, built when the turn ends.
 			if html(p.Path) && !f.approved {
 				f.mockWrote(at, e.Turn)
+				f.mockWrite(p.ToolID, p.Path)
 			}
 		case event.ToolKindBash:
 			if p.Command != "" {
@@ -873,9 +885,17 @@ func (f *Fold) mockWrote(at time.Time, turn string) {
 	f.nextMock(mark{f.seq, at}, at)
 }
 
-// childEvent reads a subagent's own event: only a write of a run not yet known as unit or mock counts. An HTML page
-// makes it a mock round; anything else a unit, and every other such run with it.
+// childEvent reads a subagent's own event: its writes and their ends count for its run's figures; for the course
+// only a write of a run not yet known as unit or mock counts (childWrite).
 func (f *Fold) childEvent(e event.Event) {
+	f.childFigures(e)
+	f.childWrite(e)
+	f.runRound(e.ParentTool)
+}
+
+// childWrite reads a write of a run not yet known as unit or mock. An HTML page makes it a mock round; anything else a
+// unit, and every other such run with it.
+func (f *Fold) childWrite(e event.Event) {
 	i := slices.IndexFunc(f.runs, func(r *run) bool { return r.tool == e.ParentTool })
 	if i < 0 || e.Kind != event.KindToolStarted {
 		return
@@ -987,7 +1007,7 @@ func (f *Fold) decide(at time.Time) {
 	}
 	for _, r := range runs {
 		f.unitsOpen[r.tool] = true
-		f.unitStarted(r.start)
+		f.unitBegan(r.tool, f.unitStarted(r.start).step)
 	}
 }
 
@@ -1033,7 +1053,7 @@ func (f *Fold) unitStarted(m mark) begun {
 	if id == event.CourseStepIdFixes {
 		f.fixed = true
 	}
-	var b begun
+	b := begun{step: id}
 	if f.steps[id].state != event.CourseStateRunning {
 		b.pass, b.seq = id, m.seq
 	}
@@ -1107,6 +1127,8 @@ func (f *Fold) unitEnded(at time.Time) {
 
 func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	defer f.ended(p.ToolID)
+	defer f.trackEnded(at, p) // after the course decided what the run was
+	f.mockWriteEnded(p)
 	switch {
 	case slices.ContainsFunc(f.runs, func(r *run) bool { return r.tool == p.ToolID }):
 		f.runEnded(at, p.ToolID)
@@ -1168,9 +1190,11 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		// A wait's answer tells the sessions' state, and their reports are withdrawn for it: no child.reported comes.
 		ended := false
+		failed := waitFailed(p.Output)
 		for _, id := range WaitedEnded(p.Output) {
 			if f.children[id] {
 				delete(f.children, id)
+				f.sessionEnded(id, slices.Contains(failed, id), at)
 				ended = true
 			}
 		}

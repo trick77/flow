@@ -1,0 +1,216 @@
+package course
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/trick77/flow/internal/event"
+)
+
+// implement is an implementer Agent call briefed as title.
+func (l *log) implement(id, title string) *log {
+	return l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Agent", Kind: event.ToolKindSubagent,
+		AgentType: "implementer", Description: title})
+}
+
+// edit is a subagent's write of path and its end, with its lines.
+func (l *log) edit(parent, id, path string, added, removed int) *log {
+	l.parent = parent
+	defer func() { l.parent = "" }()
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Edit", Kind: event.ToolKindEdit, Path: path})
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk,
+		Result: &event.ToolResult{Added: added, Removed: removed}})
+}
+
+// ended is the end of a call with status and the duration the tool reported (0: none).
+func (l *log) ended(id string, st event.ToolStatus, ms int64) *log {
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: st, DurationMs: ms})
+}
+
+func oneUnit(t *testing.T, l *log) event.CourseUnit {
+	t.Helper()
+	u := l.f.Units()
+	if len(u) != 1 {
+		t.Fatalf("units %+v, want one", u)
+	}
+	return u[0]
+}
+
+func TestUnits_doneWithFilesAndLines(t *testing.T) {
+	l := newLog(t).proposed().approved().implement("u1", "server: add the thing")
+	start := l.at
+	l.edit("u1", "e1", "a.go", 10, 2).edit("u1", "e2", "b.go", 5, 0).edit("u1", "e3", "a.go", 1, 1)
+	got := oneUnit(t, l)
+	if got.State != event.CourseUnitStateRunning || got.Ms != 0 || got.Files != 2 || got.Added != 16 {
+		t.Fatalf("running unit %+v", got)
+	}
+	l.ended("u1", event.ToolStatusOk, 4321)
+	want := event.CourseUnit{ID: "u1", Step: event.CourseStepIdUnits, Title: "server: add the thing",
+		State: event.CourseUnitStateDone, Files: 2, Added: 16, Removed: 3, At: start, Ms: 4321}
+	if got := oneUnit(t, l); !reflect.DeepEqual(got, want) {
+		t.Fatalf("unit %+v, want %+v", got, want)
+	}
+}
+
+func TestUnits_failedAndRunning(t *testing.T) {
+	l := newLog(t).proposed().approved().implement("u1", "x").edit("u1", "e1", "a.go", 1, 0)
+	start := l.at.Add(-2 * time.Second)
+	l.ended("u1", event.ToolStatusError, 0)
+	if u := oneUnit(t, l); u.State != event.CourseUnitStateFailed || u.Ms != 3000 || !u.At.Equal(start) {
+		t.Fatalf("failed unit %+v (start %v)", u, start)
+	}
+	l.implement("u2", "y")
+	u := l.f.Units()
+	if len(u) != 2 || u[1].State != event.CourseUnitStateRunning || u[1].Ms != 0 || u[1].Files != 0 {
+		t.Fatalf("units %+v", u)
+	}
+}
+
+func TestUnits_titleCutOnARune(t *testing.T) {
+	title := strings.Repeat("a", 199) + "é"
+	l := newLog(t).proposed().approved().implement("u1", title).edit("u1", "e1", "a.go", 1, 0)
+	if u := oneUnit(t, l); u.Title != strings.Repeat("a", 199) {
+		t.Fatalf("title %q", u.Title)
+	}
+}
+
+func TestUnits_fixAfterAReview(t *testing.T) {
+	l := newLog(t).proposed().approved().implement("u1", "x").edit("u1", "e1", "a.go", 1, 0).done("u1").
+		review("rv", twoFindings).implement("f1", "fix").done("f1")
+	u := l.f.Units()
+	if len(u) != 2 || u[0].Step != event.CourseStepIdUnits || u[1].Step != event.CourseStepIdFixes {
+		t.Fatalf("units %+v", u)
+	}
+}
+
+func TestUnits_startedSession(t *testing.T) {
+	l := newLog(t).proposed().approved()
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"prompt": "unit"})})
+	start := l.at
+	l.add(event.KindChildStarted, event.ChildStarted{Session: "a", Title: "ui: the strip"})
+	if u := oneUnit(t, l); u.State != event.CourseUnitStateRunning || !u.Session || u.Title != "ui: the strip" {
+		t.Fatalf("session unit %+v", u)
+	}
+	l.add(event.KindChildReported, event.ChildReported{Session: "a", Outcome: event.ReportOutcomeNeedsUser})
+	if u := oneUnit(t, l); u.State != event.CourseUnitStateRunning {
+		t.Fatalf("ended while it waits for the owner: %+v", u)
+	}
+	l.add(event.KindChildReported, event.ChildReported{Session: "a", Outcome: event.ReportOutcomeFailed})
+	want := event.CourseUnit{ID: "a", Step: event.CourseStepIdUnits, Title: "ui: the strip",
+		State: event.CourseUnitStateFailed, Session: true, At: start, Ms: 3000}
+	if got := oneUnit(t, l); !reflect.DeepEqual(got, want) {
+		t.Fatalf("unit %+v, want %+v", got, want)
+	}
+}
+
+func TestMocks_rounds(t *testing.T) {
+	l := newLog(t).proposed().approved().implement("m1", "mock").edit("m1", "e1", mockPage, 40, 0)
+	if u := l.f.Units(); u != nil {
+		t.Fatalf("a mock run in units: %+v", u)
+	}
+	first := []event.CourseMockFile{{Round: 1, File: mockPage, Added: 40}}
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, first) {
+		t.Fatalf("mocks while it runs %+v", m)
+	}
+	l.edit("m1", "e2", mockPage, 3, 1).done("m1")
+	first[0].Added, first[0].Removed = 43, 1
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, first) {
+		t.Fatalf("mocks %+v", m)
+	}
+	l.turnEnded()
+	l.turn = "t2"
+	l.implement("m2", "mock again").edit("m2", "e3", mockPage, 2, 2).done("m2")
+	want := append(first, event.CourseMockFile{Round: 2, File: mockPage, Added: 2, Removed: 2})
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, want) || l.f.Units() != nil {
+		t.Fatalf("mocks %+v units %+v", m, l.f.Units())
+	}
+	// The final plan keeps the mock and its pages; its units follow.
+	l.proposed().approved().implement("u1", "x").edit("u1", "e4", "a.go", 1, 0).done("u1")
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, want) || len(l.f.Units()) != 1 {
+		t.Fatalf("after the plan: mocks %+v units %+v", m, l.f.Units())
+	}
+}
+
+func TestMocks_byTheOrchestrator(t *testing.T) {
+	l := newLog(t)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "Write", Kind: event.ToolKindWrite, Path: "m.html"})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "w1", Status: event.ToolStatusOk,
+		Result: &event.ToolResult{Added: 7}})
+	want := []event.CourseMockFile{{Round: 1, File: "m.html", Added: 7}}
+	if m := l.f.Mocks(); !reflect.DeepEqual(m, want) {
+		t.Fatalf("mocks %+v", m)
+	}
+}
+
+func TestMocks_previewPath(t *testing.T) {
+	l := newLog(t)
+	l.add(event.KindSessionStarted, event.SessionStarted{Provider: event.ProviderClaude, Model: "m",
+		Mode: event.PermissionModeAuto, Cwd: "/work/s1/flow"})
+	l.add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: "o/flow", Branch: "b", Path: "/work/s1/flow",
+		BaseRef: "origin/master"})
+	l.proposed().approved().implement("m1", "mock").
+		edit("m1", "e1", "docs/a.html", 1, 0).
+		edit("m1", "e2", "/work/s1/flow/docs/b.html", 1, 0).
+		edit("m1", "e3", "/tmp/c.html", 1, 0).
+		edit("m1", "e4", "../../x/d.html", 1, 0).
+		done("m1")
+	var to []string
+	for _, m := range l.f.Mocks() {
+		to = append(to, m.To)
+	}
+	if want := []string{"/flow/docs/a.html", "/flow/docs/b.html", "", ""}; !reflect.DeepEqual(to, want) {
+		t.Fatalf("to %q, want %q", to, want)
+	}
+}
+
+func TestMocks_pageThenCodeIsAUnit(t *testing.T) {
+	l := newLog(t).proposed().approved().implement("u1", "x").edit("u1", "e1", mockPage, 5, 0)
+	if len(l.f.Mocks()) != 1 {
+		t.Fatalf("mocks %+v", l.f.Mocks())
+	}
+	l.edit("u1", "e2", "a.go", 1, 0).done("u1")
+	if m := l.f.Mocks(); m != nil {
+		t.Fatalf("mocks %+v", m)
+	}
+	if u := oneUnit(t, l); u.Files != 2 || u.Added != 6 || u.State != event.CourseUnitStateDone {
+		t.Fatalf("unit %+v", u)
+	}
+}
+
+func TestUnits_newCycleClears(t *testing.T) {
+	l := newLog(t).proposed().approved().implement("u1", "x").edit("u1", "e1", "a.go", 1, 0).done("u1")
+	l.proposed()
+	if u := l.f.Units(); u != nil {
+		t.Fatalf("units of the old cycle %+v", u)
+	}
+}
+
+func TestUnits_capDropsTheOldest(t *testing.T) {
+	l := newLog(t).proposed().approved()
+	for i := range maxUnits + 1 {
+		id := fmt.Sprintf("u%d", i)
+		l.implement(id, id).edit(id, id+"e", "a.go", 1, 0).done(id)
+	}
+	u := l.f.Units()
+	if len(u) != maxUnits || u[0].ID != "u1" || u[len(u)-1].ID != fmt.Sprintf("u%d", maxUnits) {
+		t.Fatalf("%d units, first %s", len(u), u[0].ID)
+	}
+}
+
+func TestUnits_replay(t *testing.T) {
+	l := newLog(t).proposed().approved().implement("m1", "mock").edit("m1", "e1", mockPage, 4, 0).done("m1")
+	l.turnEnded()
+	l.turn = "t2"
+	l.implement("u1", "x").edit("u1", "e2", "a.go", 1, 0).done("u1")
+	f := New()
+	for _, e := range l.events {
+		f.Apply(e)
+	}
+	if !reflect.DeepEqual(f.Units(), l.f.Units()) || !reflect.DeepEqual(f.Mocks(), l.f.Mocks()) {
+		t.Fatalf("replay %+v %+v, live %+v %+v", f.Units(), f.Mocks(), l.f.Units(), l.f.Mocks())
+	}
+}

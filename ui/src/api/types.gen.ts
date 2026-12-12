@@ -1087,10 +1087,44 @@ export interface CourseSpan {
   end?: string;
 }
 
+export type CourseUnitState = "running" | "done" | "failed";
+export const COURSE_UNIT_STATE_VALUES: readonly CourseUnitState[] = ["running", "done", "failed"];
+
+/**
+ * One implementer run or started unit session of the current cycle, as course.updated logs it
+ * (contract/events.schema.json, CourseUnit).
+ */
+export interface CourseUnit {
+  id: string;
+  step: CourseStepId;
+  title?: string;
+  state: CourseUnitState;
+  session?: boolean;
+  files?: number;
+  added?: number;
+  removed?: number;
+  at: string;
+  ms?: number;
+}
+
+/**
+ * An .html file written in a mock round, as course.updated logs it (contract/events.schema.json,
+ * CourseMockFile).
+ */
+export interface CourseMockFile {
+  round: number;
+  file: string;
+  to?: string;
+  added?: number;
+  removed?: number;
+}
+
 export interface Course {
   steps: CourseStep[];
   backs?: CourseBack[];
   spans?: CourseSpan[];
+  units?: CourseUnit[];
+  mocks?: CourseMockFile[];
   /** The merge guard is on for the session's project. */
   guard: boolean;
   head?: string;

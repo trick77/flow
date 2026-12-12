@@ -313,7 +313,7 @@ round (mock and mock review shown once a mock round ran). Other roles log none.
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`; a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 
@@ -386,6 +386,24 @@ from the push call's event to its end (a background push: until its call's end i
 passed, stale or pending, or its turn ends, whichever comes first; the next push begins its own); a gate git says passed with no push of the
 session's spans from the last event logged, unless the first git read after a host restart finds it (when it
 passed is in no event: no span, the station shows its fact alone).
+
+Units (`units`) list the current cycle's runs in start order, one per implementer Agent call or started unit session
+counted as a unit (a run read as a mock round is none; one that turns out a unit is one from its start): `id` (the
+Agent call's tool id or the session id), `step` (`units` or `fixes`, what it counted for), `title` (the call's
+`description` or `child.started.title`, at most 200 bytes), `state` (running; done or failed by the call's
+`tool.finished` status, or the session's done/failed report or a `wait_for_sessions` answer telling it at rest), `at`
+its start, `ms` once it ended (the call's `durationMs`, else end − start). An Agent call's `files` (distinct paths its
+subagent's Edit/Write calls touched, at most 64 kept) and `added`/`removed` (their `tool.finished.result` sums) count
+while it runs; a started session (`session`) has none, its writes are in its own log. A message handing a session its
+next unit adds no entry. At most 64, the oldest dropped; a new cycle clears them.
+
+Mock pages (`mocks`) list the `.html` files the mock rounds wrote: per round (`round`, the mock step's round then) and
+path (`file`, as the tool gave it), `added`/`removed` summed over that round's writes of it (a run's from its
+subagent's calls, the orchestrator's own from its write's `tool.finished`). A run still read as a mock round lists its
+pages; one that turns out a unit takes them out. `to` is the path below the session directory (the parent of a
+worktree, `worktree.added.path`), a relative path read against `session.started.cwd`: `/<worktree dir>/<path>`, which
+the session's files preview serves; absent outside it. At most 32, the oldest dropped; a new cycle keeps them exactly
+when it keeps the mock step.
 
 ## Mock elements
 
