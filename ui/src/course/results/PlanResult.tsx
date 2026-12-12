@@ -44,7 +44,7 @@ export function PlanResult({ item, at }: { item: PlanItem; at?: string }) {
         </span>
       </div>
       {body !== "" && (
-        <div className="answer rs-doc-b">
+        <div className="answer plan-body rs-doc-b">
           <Markdown text={body} />
         </div>
       )}
