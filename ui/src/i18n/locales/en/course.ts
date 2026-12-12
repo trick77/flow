@@ -55,7 +55,6 @@ export const course = {
     stopped:
       "The orchestrator stopped here. The course goes on with your next message.",
     gate: "A git push runs, and the pre-push gate inside it.",
-    working: "The orchestrator works.",
     children:
       "The sessions it started work. The orchestrator goes on with their reports.",
   },
