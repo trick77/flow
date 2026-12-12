@@ -1,0 +1,229 @@
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// maxBody bounds every answer read from an agent.
+const maxBody = 1 << 20
+
+// maxMessage caps the agent's error text carried in a StatusError.
+const maxMessage = 200
+
+// Errors for the agent's answers 401, 404 and 409.
+var (
+	ErrUnauthorized = errors.New("deploy: agent refused the token")
+	ErrNotFound     = errors.New("deploy: not found")
+	ErrBusy         = errors.New("deploy: a deploy of this compose project is in progress")
+)
+
+// NotDeployableError is the agent's 422: the target exists but the agent will not deploy it.
+type NotDeployableError struct{ Reason string }
+
+func (e *NotDeployableError) Error() string { return "deploy: not deployable: " + e.Reason }
+
+// StatusError is any other non-2xx answer.
+type StatusError struct {
+	Code    int
+	Message string
+}
+
+func (e *StatusError) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("deploy: agent answered %d", e.Code)
+	}
+	return fmt.Sprintf("deploy: agent answered %d: %s", e.Code, e.Message)
+}
+
+// Target is one compose service on an agent's host.
+type Target struct {
+	Project    string      `json:"project"`
+	Service    string      `json:"service"`
+	Container  string      `json:"container"`
+	Replicas   int         `json:"replicas"`
+	Image      string      `json:"image"`
+	ImageID    string      `json:"image_id"`
+	Digest     string      `json:"digest,omitempty"`
+	Version    string      `json:"version,omitempty"`
+	Revision   string      `json:"revision,omitempty"`
+	State      string      `json:"state"`
+	Health     string      `json:"health,omitempty"`
+	StartedAt  time.Time   `json:"started_at"`
+	Deployable bool        `json:"deployable"`
+	Reason     string      `json:"reason,omitempty"`
+	LastDeploy *LastDeploy `json:"last_deploy,omitempty"`
+}
+
+// LastDeploy is the agent's latest run for a target.
+type LastDeploy struct {
+	ID      string     `json:"id"`
+	State   string     `json:"state"`
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+}
+
+// Inventory is what runs on an agent's host.
+type Inventory struct {
+	Version string   `json:"version"`
+	Host    string   `json:"host"`
+	Targets []Target `json:"targets"`
+}
+
+// Snapshot is a target's image before or after a run.
+type Snapshot struct {
+	ImageID string `json:"image_id"`
+	Digest  string `json:"digest,omitempty"`
+	Version string `json:"version,omitempty"`
+}
+
+// Run states.
+const (
+	StateQueued   = "queued"
+	StatePulling  = "pulling"
+	StateStarting = "starting"
+	StateDone     = "done"
+	StateFailed   = "failed"
+)
+
+// Run is one deploy on an agent.
+type Run struct {
+	ID            string     `json:"id"`
+	Project       string     `json:"project"`
+	Service       string     `json:"service"`
+	ExpectVersion string     `json:"expect_version"`
+	State         string     `json:"state"`
+	Error         string     `json:"error,omitempty"`
+	Before        Snapshot   `json:"before"`
+	After         Snapshot   `json:"after"`
+	Log           string     `json:"log,omitempty"`
+	QueuedAt      time.Time  `json:"queued_at"`
+	EndedAt       *time.Time `json:"ended_at,omitempty"`
+}
+
+// Ended reports whether the run is over.
+func (r Run) Ended() bool { return r.State == StateDone || r.State == StateFailed }
+
+// Client talks to deploy agents. The token travels only in the Authorization header; no error carries it.
+type Client struct {
+	// HTTP nil is a client with a 30 s timeout. Redirects are never followed, whichever client: the bearer token
+	// is meant for the agent only.
+	HTTP *http.Client
+}
+
+var defaultHTTP = &http.Client{Timeout: 30 * time.Second}
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func (c Client) http() *http.Client {
+	h := defaultHTTP
+	if c.HTTP != nil {
+		h = c.HTTP
+	}
+	cp := *h
+	cp.CheckRedirect = noRedirect
+	return &cp
+}
+
+// Inventory asks the agent what runs on its host.
+func (c Client) Inventory(ctx context.Context, baseURL, token string) (Inventory, error) {
+	var inv Inventory
+	err := c.do(ctx, http.MethodGet, baseURL, token, nil, &inv, "v1", "inventory")
+	return inv, err
+}
+
+// Start asks the agent to deploy a compose service.
+func (c Client) Start(ctx context.Context, baseURL, token, project, service, expectVersion string) (Run, error) {
+	body, err := json.Marshal(map[string]string{"project": project, "service": service, "expect_version": expectVersion})
+	if err != nil {
+		return Run{}, err
+	}
+	var r Run
+	err = c.do(ctx, http.MethodPost, baseURL, token, body, &r, "v1", "deploys")
+	return r, err
+}
+
+// Status asks the agent for one run.
+func (c Client) Status(ctx context.Context, baseURL, token, id string) (Run, error) {
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/?#") {
+		return Run{}, ErrNotFound
+	}
+	var r Run
+	err := c.do(ctx, http.MethodGet, baseURL, token, nil, &r, "v1", "deploys", url.PathEscape(id))
+	return r, err
+}
+
+func (c Client) do(ctx context.Context, method, baseURL, token string, body []byte, out any, path ...string) error {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Host == "" {
+		return errors.New("deploy: invalid server URL")
+	}
+	u = u.JoinPath(path...)
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxBody {
+		return fmt.Errorf("deploy: %s: answer over %d bytes", u.Path, maxBody)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return statusErr(resp.StatusCode, data, token)
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("deploy: %s: unreadable answer", u.Path)
+	}
+	return nil
+}
+
+// statusErr maps a non-2xx answer. Text from the agent is redacted: an agent echoing the request must not put the
+// token into Flow's errors and logs.
+func statusErr(code int, data []byte, token string) error {
+	var e struct {
+		Error  string `json:"error"`
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(data, &e)
+	if token != "" {
+		e.Error, e.Reason = strings.ReplaceAll(e.Error, token, "…"), strings.ReplaceAll(e.Reason, token, "…")
+	}
+	switch code {
+	case http.StatusUnauthorized:
+		return ErrUnauthorized
+	case http.StatusNotFound:
+		return ErrNotFound
+	case http.StatusConflict:
+		return ErrBusy
+	case http.StatusUnprocessableEntity:
+		return &NotDeployableError{Reason: e.Reason}
+	}
+	msg := e.Error
+	if len(msg) > maxMessage {
+		msg = strings.ToValidUTF8(msg[:maxMessage], "")
+	}
+	return &StatusError{Code: code, Message: msg}
+}
