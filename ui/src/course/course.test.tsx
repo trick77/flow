@@ -170,11 +170,12 @@ describe("summary", () => {
       "web/mock/withholding.html",
     );
     expect(summary(t, step("plan_check", "done"), o)).toBe("2 objections");
+    // No objections: the stamp's own fact, when the check ran.
     expect(
-      summary(t, step("plan_check", "done"), {
+      summary(t, step("plan_check", "done", { at }), {
         course: { ...course, objections: undefined },
       }),
-    ).toBe("no objections");
+    ).toMatch(/^reviewed .*\d\d:\d\d$/);
     expect(summary(t, step("fixes", "done"), o)).toBe(
       dot("1 run", "after 8 findings"),
     );

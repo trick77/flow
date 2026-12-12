@@ -82,8 +82,14 @@ import { Header } from "./Header";
 import { Icon } from "./Icon";
 import { now as nowOf, stationed } from "../course/model";
 import { RefusalCard } from "../course/RefusalCard";
-import { StatusBox } from "../course/StatusBox";
 import { Stations } from "../course/Stations";
+import {
+  openPlanOf,
+  useSay,
+  waitOf,
+  WaitingOn,
+  WaitLine,
+} from "../course/WaitLine";
 import { inResult, resultOf } from "../course/results";
 import { RecapBar } from "./Recap";
 import { useSessionTitle } from "./sessionTitle";
@@ -1141,6 +1147,14 @@ function MainView({
   const course =
     session.course && stationed(session.course) ? session.course : undefined;
   const sessionId = session.id;
+  // The wait line's messages: shown at once, as the composer's are.
+  const say = useSay(sessionId, session.course, !running, (e, outcome) => {
+    setSent((n) => n + 1);
+    send(e, outcome);
+  });
+  const sending = sentView.working;
+  const modes = catalog?.modes;
+  const modeCap = session.modeCap;
   const renderStations = useMemo(
     () =>
       course &&
@@ -1158,10 +1172,29 @@ function MainView({
           waiting={waiting}
           working={working}
           result={(st) => resultOf(st, { sessionId, course })}
+          wait={(st) => {
+            const kind = waitOf(st, course, courseNow, {
+              idle: !running && !sending,
+              sending,
+            });
+            return (
+              kind && (
+                <WaitLine
+                  kind={kind}
+                  sessionId={sessionId}
+                  course={course}
+                  plan={kind === "plan" ? openPlanOf(st) : undefined}
+                  modes={modes}
+                  modeCap={modeCap}
+                  say={say}
+                />
+              )
+            );
+          }}
           inResult={inResult}
         />
       )),
-    [course, courseNow, sessionId],
+    [course, courseNow, sessionId, running, sending, modes, modeCap, say],
   );
   // One poll of the session's ports for the header, the cards and the
   // links (PreviewProvider); phones list them in the More menu.
@@ -1330,18 +1363,6 @@ function MainView({
                   <>
                     {session.course && (
                       <div className="dock-in">
-                        <StatusBox
-                          sessionId={session.id}
-                          course={session.course}
-                          now={courseNow}
-                          tasks={backgroundTasks}
-                          running={runningChildren}
-                          idle={!running && !sentView.working}
-                        />
-                      </div>
-                    )}
-                    {session.course && (
-                      <div className="dock-in">
                         <RefusalCard
                           sessionId={session.id}
                           course={session.course}
@@ -1387,6 +1408,11 @@ function MainView({
                       onDraftTaken={onDraftTaken}
                       firstPending={firstPending}
                       onFailedTaken={(id) => takeFailed(session.id, id)}
+                      status={
+                        session.role === "orchestrator" && session.course ? (
+                          <WaitingOn now={courseNow} />
+                        ) : undefined
+                      }
                       running={running}
                       background={!down && folded.lateWork}
                       shellRunning={shown.shellRunning}

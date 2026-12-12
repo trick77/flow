@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { Course } from "../../api/types.gen";
 import type { PlanItem, TimelineItem } from "../../timeline/fold";
@@ -22,19 +23,19 @@ export interface ResultCtx {
   course: Course;
 }
 
-// An open plan is decided in its card in the conversation, which carries
-// the buttons: the document shows a plan once it is decided.
-const DOC_WHILE_OPEN = false;
-
 // planShown is the plan item the plan station's document shows: its newest
-// plan, once decided.
+// plan, open or decided. An open one is decided in the wait line under it.
 function planShown(st: Station): PlanItem | undefined {
   if (st.step.id !== "plan") return undefined;
-  const plan = [...st.items]
+  return [...st.items]
     .reverse()
     .find((it): it is PlanItem => it.type === "plan");
-  if (!plan || (plan.open && !DOC_WHILE_OPEN)) return undefined;
-  return plan;
+}
+
+// GuardOff says the project lets merges through without the stamps.
+function GuardOff() {
+  const { t } = useTranslation("course");
+  return <p className="rs-note rs-guard">{t("guardOffTitle")}</p>;
 }
 
 // inResult: the item shows in the station's result, so its conversation
@@ -92,11 +93,16 @@ export function resultOf(st: Station, ctx: ResultCtx): ReactNode {
         <GateResult step={step} line={c.gateLine} ms={took(st.spans)} />
       ) : null;
     case "merge":
-      return c.pull ? (
-        <MergeResult
-          pull={c.pull}
-          gated={stepOf(c, "gate")?.state === "done"}
-        />
+      return c.pull || !c.guard ? (
+        <>
+          {c.pull && (
+            <MergeResult
+              pull={c.pull}
+              gated={stepOf(c, "gate")?.state === "done"}
+            />
+          )}
+          {!c.guard && <GuardOff />}
+        </>
       ) : null;
     case "release":
       return c.release && step.state === "done" ? (

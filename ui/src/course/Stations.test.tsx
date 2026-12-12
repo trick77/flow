@@ -6,6 +6,7 @@ import { ActivityFold } from "../timeline/Activity";
 import type {
   ActivityRow,
   FoldItem,
+  PlanItem,
   QuestionItem,
   TextItem,
   TimelineItem,
@@ -491,6 +492,57 @@ describe("Stations", () => {
       [...(bodyOf("Plan") as HTMLElement).children].map((c) => c.className),
     ).toEqual(["st-thr", "st-work"]);
     expect(container.querySelectorAll(".st-part")).toHaveLength(2);
+  });
+
+  it("answers a decided plan with the owner's bubble after it", () => {
+    const decided = (
+      resolved: PlanItem["resolved"],
+      key = "plan:p",
+    ): PlanItem => ({
+      type: "plan",
+      key,
+      request: { requestId: key, plan: "# P" },
+      open: false,
+      resolved,
+      seq: 12,
+    });
+    const c: Course = {
+      guard: true,
+      steps: [
+        step("plan", "done", { at: "2026-12-12T08:07:00Z" }),
+        step("units", "running"),
+      ],
+      spans: [span("plan", 10), span("units", 20)],
+    };
+    const approved = decided({ requestId: "p", decision: "approved" });
+    const rejected = decided(
+      { requestId: "q", decision: "rejected", feedback: "Split Uri out." },
+      "plan:q",
+    );
+    show(c, [user("go", 5), rejected, approved, text("u", 21)], {
+      // The newest plan shows as the document.
+      inResult: (_st, it) => it === approved,
+    });
+    fireEvent.click(station("Plan"));
+    const talk = bodyOf("Plan")?.querySelector(".st-thr") as HTMLElement;
+    expect([...talk.children].map((c) => c.textContent)).toEqual([
+      "Conversation",
+      "go",
+      "plan:q",
+      "plan:q:decision",
+      "plan:p:decision",
+    ]);
+    expect(asked.find((i) => i.key === "plan:q:decision")).toMatchObject({
+      type: "user",
+      text: "Split Uri out.",
+    });
+    const bubble = asked.find((i) => i.key === "plan:p:decision");
+    expect(bubble).toMatchObject({
+      type: "user",
+      text: "Approve",
+      ts: "2026-12-12T08:07:00Z",
+      origin: "user",
+    });
   });
 
   it("opens an empty station a render prop gives something to", () => {

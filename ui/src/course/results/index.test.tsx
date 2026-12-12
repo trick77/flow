@@ -92,16 +92,29 @@ describe("resultOf", () => {
     expect(of("release")).toHaveTextContent("release command ok");
   });
 
-  it("shows a decided plan as the document, an open one stays in the conversation", () => {
+  it("shows the plan as the document, open or decided, out of the conversation", () => {
     const decided = station(step("plan", "done"), [plan(false)]);
     expect(shows(decided, older).querySelector("h4")).toHaveTextContent(
       "Stage C3",
     );
     expect(inResult(decided, decided.items[0])).toBe(true);
 
+    // Open: decided in the wait line under it.
     const open = station(step("plan", "running"), [plan(true)]);
-    expect(shows(open, older)).toBeEmptyDOMElement();
-    expect(inResult(open, open.items[0])).toBe(false);
+    expect(shows(open, older)).toHaveTextContent("Awaiting your approval");
+    expect(inResult(open, open.items[0])).toBe(true);
+  });
+
+  it("notes a merge guard that is off, with or without a pull request", () => {
+    const merge = station(step("merge", "pending"));
+    const note = (c: Course) => shows(merge, c).querySelector(".rs-guard");
+    expect(note({ ...older, guard: false })).toHaveTextContent(
+      "The merge guard is off for this project",
+    );
+    expect(
+      note({ ...older, guard: false, pull: { number: 20 } }),
+    ).toBeInTheDocument();
+    expect(note(older)).toBeNull();
   });
 
   it("keeps an older plan of the station, and a plan in another station, in the conversation", () => {

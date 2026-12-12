@@ -23,8 +23,8 @@ export const course = {
     work_one: "Work · {{count}} step",
     work_other: "Work · {{count}} steps",
   },
-  // What a station produced, on top of its body.   is an en space: one
-  // each side of a middot.
+  // What a station produced, on top of its body. An en space each side of
+  // a middot.
   res: {
     round: "Round {{n}}",
     openPreview: "Open preview",
@@ -79,53 +79,32 @@ export const course = {
     runLink: "run {{id}}",
     sep: " · ",
   },
-  // The status box above the composer: where the course stands, the
-  // checklist of its stations, the next step as buttons.
-  box: {
-    label: "Course status",
-    complete: "Course complete",
-    stations: "Stations · {{done}} of {{total}}",
+  // The line in the open station where the course waits on the owner, and
+  // its buttons. A button's label is also the message it sends. An en
+  // space each side of a middot.
+  wait: {
+    mockReview: "Waiting on you · look at the mock",
+    plan: "Waiting on you · approve the plan",
+    merge: "Waiting on you · merge next",
+    release: "Waiting on you · release next",
+  },
+  act: {
     lookGood: "Looks good, write the plan",
-    merge: "Merge",
+    askChanges: "Ask for changes",
+    approve: "Approve",
     mergeRelease: "Merge and release",
-    mergeReleaseConfirm: "Merge and release? Click again",
+    merge: "Merge #{{pr}}",
+    mergePlain: "Merge",
     release: "Release",
-    releaseConfirm: "Release? Click again",
   },
-  // What the box's buttons send to the orchestrator.
-  boxText: {
-    lookGood: "The mock looks good. Write the plan.",
-    merge: "Merge the PR.",
-    mergeRelease: "Merge the PR, then release.",
-    release: "Release.",
+  // In the composer's bar: on whom the course waits.
+  who: {
+    you: "waiting on: you",
+    nobody: "waiting on: nobody",
+    working: "working",
   },
-  guardOff: "Merge guard off",
   guardOffTitle:
     "The merge guard is off for this project: merges run without the stamps.",
-  mode: {
-    you: "Waits for you",
-    machine: "Waits for the gate",
-    work: "Working",
-  },
-  since: "for {{d}}",
-  nowWhy: {
-    approval: "A tool call waits for your approval.",
-    plan: "The plan waits for your approval.",
-    question: "A question waits for your answer.",
-    child: "A session the orchestrator started waits for you.",
-    refused:
-      "Flow refused the merge: a stamp is missing. It waits for the stamp or your pass.",
-    stopped:
-      "The orchestrator stopped here. The course goes on with your next message.",
-    gate: "A git push runs, and the pre-push gate inside it.",
-    children:
-      "The sessions it started work. The orchestrator goes on with their reports.",
-  },
-  actor: {
-    push: "git push",
-    pushWhat: "pre-push gate",
-    session: "session",
-  },
   step: {
     mock: "Mock",
     mock_review: "Mock review",
@@ -150,8 +129,8 @@ export const course = {
     off: "No gate",
     none: "no plan this round",
   },
-  // The station's fact; the state word when none fits.   is an en
-  // space: one each side of a middot.
+  // The station's fact; the state word when none fits. An en space each
+  // side of a middot.
   sm: {
     sep: " · ",
     mockReviewWait: "waiting on you · look at the mock",
@@ -160,7 +139,6 @@ export const course = {
     mergeWaitNoPr: "waiting on you · merge next",
     objections_one: "{{count}} objection",
     objections_other: "{{count}} objections",
-    noObjections: "no objections",
     unitsOf: "{{done}} of {{total}} done",
     unitsRunningN: "{{count}} running",
     unitsFailedN: "{{count}} failed",
