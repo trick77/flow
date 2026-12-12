@@ -42,7 +42,7 @@ export function useSessionOptions() {
         ...p.models.map((m) => ({
           value: choiceKey(p.provider, m.id),
           label: m.label,
-          description: p.available ? (m.via ?? undefined) : unavailable,
+          description: p.available ? undefined : unavailable,
           disabled: !p.available,
           group,
         })),
