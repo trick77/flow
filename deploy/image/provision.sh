@@ -361,6 +361,19 @@ if [ "$CACHED" = 1 ] && [ ! -d "$PW_CACHE" ]; then
 fi
 # The agent may add browser builds of other Playwright versions here (a repository pinning another one).
 chown -R "$AGENT:$AGENT" "$BROWSERS"
+# `chromium` on PATH: the browsers sit in versioned directories, so an agent looking for a browser with `which`
+# found none and concluded the sandbox had no browser.
+CHROMIUM="$(PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" NODE_PATH="$(npm root -g)" node -e \
+	'process.stdout.write(require("playwright").chromium.executablePath())')"
+[ -x "$CHROMIUM" ] || {
+	echo "provision: Playwright's Chromium not found at $CHROMIUM" >&2
+	exit 1
+}
+ln -sf "$CHROMIUM" /usr/local/bin/chromium
+# npm's global modules (prefix /usr/local) as /node_modules: Node's lookup walks every directory up to the root, so a
+# script anywhere resolves the global Playwright, import (ESM ignores NODE_PATH) and require alike. A repository's
+# own node_modules comes first on the way up and still wins.
+ln -sfn /usr/local/lib/node_modules /node_modules
 
 step "environment"
 # For every user and every way a process starts: systemd units (flowd's run as the agent user without a shell)
