@@ -94,7 +94,7 @@ install -d -o 65532 -g 65532 -m 0700 data
 Fill in `.env`. The lines a first installation needs:
 
 ```sh
-BACKEND_PUBLIC_FQDN=flow.example.com
+PUBLIC_FQDN=flow.example.com
 BACKEND_OIDC_ISSUER=https://auth.example.com
 BACKEND_OIDC_CLIENT_ID=flow
 BACKEND_OIDC_CLIENT_SECRET='...'
