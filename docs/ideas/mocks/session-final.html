@@ -1,0 +1,744 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: the session page of an orchestrator session, final</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 300 700; }
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-border-faint: #252523; --color-border-strong: #4b4a46; --color-border-side: #343432; --color-card: #242422; --color-raised: #2a2a28;
+  --color-ink: #faf9f5; --color-ink-bright: #f3f0e8; --color-ink-soft: #e8e6dc; --color-ink-warm: #d5d2c9;
+  --color-ink-dim: #c7c5bd; --color-ink-icon: #aaa79e; --color-muted: #9c9a92; --color-muted-2: #8f8b82; --color-faint: #6f6d66;
+  --color-accent: #c6613f; --color-accent-strong: #d97757; --color-success: #5fa97a; --color-danger: #d9534f;
+  --color-sun: #e0b46a; --color-sun-tint: rgba(224, 180, 106, 0.1); --color-sun-line: rgba(224, 180, 106, 0.38);
+  --color-bubble: #111110; --color-sel: #10100f; --color-track: #3a3a37;
+  --color-trace: #858178; --color-trace-hover: #b4b1a8; --color-trace-line: #4a4741; --color-trace-icon: #88857d; --color-trace-title: #d6d3ca;
+  --color-badge-amber: #e0b46a; --color-badge-teal: #5fb3a8;
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", Times, serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* one spacing scale: 4 8 12 16 24 32 40 */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 40px;
+  --bar-h: 40px;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #383837 transparent; }
+html { background: #141413; }
+body { margin: 0; color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+button:disabled { cursor: default; }
+button:focus-visible { outline: 2px solid var(--color-accent-strong); outline-offset: 2px; border-radius: 4px; }
+p { margin: 0; }
+code { font-family: var(--font-mono); font-size: .75rem; color: var(--color-ink-dim); }
+a { color: var(--color-accent-strong); text-decoration: underline; text-underline-offset: .18em; }
+.num { font-variant-numeric: tabular-nums; }
+svg.i { display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ================= mock controls: not part of the app ================= */
+.mockbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: var(--s3); height: var(--bar-h); padding: 0 var(--s4); overflow-x: auto; white-space: nowrap; background: #141413; border-bottom: 1px dashed var(--color-border-strong); color: var(--color-muted); font-size: .8125rem; }
+.mockbar b { color: var(--color-ink-dim); font-weight: 560; }
+.mockbar .hint { margin-left: auto; padding-left: var(--s4); color: var(--color-faint); font-size: .75rem; }
+.seg { display: inline-flex; flex: 0 0 auto; border: 1px solid var(--color-border-strong); border-radius: 8px; overflow: hidden; }
+.seg button { padding: 2px 10px; color: var(--color-muted); font-size: .75rem; }
+.seg button + button { border-left: 1px solid var(--color-border); }
+.seg button[aria-pressed="true"] { background: var(--color-accent); color: #fff; font-weight: 560; }
+.notes { padding: var(--s5) var(--s4) var(--s6); border-top: 1px dashed var(--color-border-strong); background: #141413; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.55; }
+.notes .in { max-width: 1080px; margin: 0 auto; }
+.notes h2 { margin: 0 0 var(--s2); color: var(--color-muted); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.notes p + p { margin-top: var(--s2); }
+.notes p b { color: var(--color-ink-bright); font-weight: 560; }
+
+/* ================= the app frame ================= */
+.app { display: grid; grid-template-columns: 360px minmax(0, 1fr); min-height: calc(100vh - var(--bar-h)); background: var(--color-bg); }
+
+/* sidebar, after ui/src/sidebar */
+.sidebar { min-width: 0; border-right: 1px solid var(--color-border-side); background: var(--color-panel); color: var(--color-ink-dim); font-size: .875rem; line-height: 1.25rem; }
+.sb-in { position: sticky; top: var(--bar-h); display: flex; flex-direction: column; height: calc(100vh - var(--bar-h)); overflow: hidden; }
+.sb-top { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 12px 0 14px; flex: 0 0 auto; }
+.wordmark { font-family: var(--font-serif); font-weight: 500; font-size: 1.3125rem; line-height: 1.75rem; color: var(--color-ink-bright); }
+.sb-btns { display: flex; gap: 2px; }
+.icon-btn { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--color-ink-icon); }
+.icon-btn:hover { background: var(--color-raised); color: var(--color-ink); }
+.icon-btn svg.i { width: 16px; height: 16px; }
+.sb-tools { padding: 2px 10px 4px; }
+.nav-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 6px; border-radius: 6px; color: var(--color-ink-dim); }
+.nav-row:hover { background: var(--color-raised); color: var(--color-ink); }
+.plus-disc { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--color-active); color: var(--color-ink-bright); }
+.plus-disc svg.i { width: 12px; height: 12px; stroke-width: 2; }
+.sb-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 10px 14px; }
+.sb-section { margin-top: 16px; }
+.sb-proj-head { display: flex; align-items: center; gap: 7px; height: 24px; margin-bottom: 6px; padding: 0 6px; color: var(--color-muted-2); font-size: .75rem; line-height: 1rem; }
+.sb-proj-head svg.i { width: 12px; height: 12px; color: var(--color-faint); }
+.sb-proj-head .nm { color: var(--color-ink-dim); font-size: .8125rem; }
+.sb-proj-head .n { display: inline-grid; place-items: center; min-width: 18px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--color-active); color: var(--color-muted); font-size: .6875rem; line-height: 1; }
+.mono-badge { display: grid; place-items: center; width: 16px; height: 16px; flex: 0 0 auto; border-radius: 4px; color: var(--color-sel); font-size: .5625rem; font-weight: 650; letter-spacing: .02em; line-height: 1; }
+.bc-amber { background: var(--color-badge-amber); } .bc-teal { background: var(--color-badge-teal); }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 20px 16px; row-gap: 2px; column-gap: 10px; width: 100%; padding: 8px; border-radius: 8px; color: var(--color-ink-dim); }
+.srow + .srow { margin-top: 2px; }
+.srow:hover { background: var(--color-raised); }
+.srow[aria-current="true"] { background: var(--color-sel); }
+.s-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-dim); font-size: .875rem; line-height: 20px; }
+.srow[aria-current="true"] .s-title { color: var(--color-ink); }
+.s-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: .75rem; line-height: 20px; white-space: nowrap; }
+.s-branch { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--color-muted-2); line-height: 16px; }
+.s-branch svg.i { width: 13px; height: 13px; color: var(--color-faint); flex: 0 0 auto; }
+.s-branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: .6875rem; }
+.s-time { color: var(--color-faint); font-variant-numeric: tabular-nums; }
+.prov { display: inline-grid; place-items: center; height: 15px; min-width: 20px; padding: 0 3px 1px; border-radius: 4px; font-family: var(--font-mono); font-size: .5625rem; letter-spacing: .04em; line-height: 1; border: 1px solid var(--color-accent); color: var(--color-accent-strong); }
+.status { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.st-approval { color: var(--color-sun); }
+.st-working { color: var(--color-ink-warm); }
+.st-working::before { animation: status-pulse 1.4s ease-in-out infinite; }
+.st-done { color: var(--color-success); }
+@keyframes status-pulse { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+
+/* main column */
+.main { display: flex; flex-direction: column; min-width: 0; }
+.hdr { position: sticky; top: var(--bar-h); z-index: 6; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--color-border-faint); background: var(--color-bg); min-width: 0; }
+.hdr .menu { display: none; margin-left: -6px; }
+.crumb { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: .875rem; line-height: 1.25rem; }
+.crumb .proj { display: inline-flex; align-items: center; gap: 7px; color: var(--color-muted); white-space: nowrap; }
+.crumb .sep { color: var(--color-faint); }
+.crumb .ttl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-bright); font-weight: 500; }
+.branch { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 22px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: 6px; color: var(--color-ink-dim); font: .6875rem/1 var(--font-mono); white-space: nowrap; }
+.branch svg.i { width: 12px; height: 12px; color: var(--color-faint); }
+.hdr .grow { flex: 1 1 auto; }
+.scroll { flex: 1 0 auto; display: flex; flex-direction: column; padding: 0 var(--s4); }
+.tl { flex: 1 0 auto; width: 100%; max-width: 760px; margin: 0 auto; padding: var(--s7) 0 var(--s6); }
+
+/* ================= the course: one accordion ================= */
+.acc { border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-panel); }
+.acc + .acc { margin-top: var(--s4); }
+.row { border-top: 1px solid var(--color-border-faint); }
+.row:first-child { border-top: 0; }
+.row-h { display: grid; grid-template-columns: 16px 104px minmax(0, 1fr) 64px 44px 10px; grid-template-areas: "mk nm sm du tm ch"; column-gap: var(--s3); align-items: center; width: 100%; min-height: 48px; padding: 12px var(--s4); }
+.row-h > .mk { grid-area: mk; } .row-h .nm { grid-area: nm; } .row-h .sm { grid-area: sm; } .row-h .du { grid-area: du; } .row-h .tm { grid-area: tm; } .row-h .chev, .row-h .nochev { grid-area: ch; }
+button.row-h:not(:disabled):hover { background: rgba(255,255,255,.018); }
+.row:first-child > .row-h { border-radius: 11px 11px 0 0; }
+.row:last-child:not(.open) > .row-h { border-radius: 0 0 11px 11px; }
+.row:only-child:not(.open) > .row-h { border-radius: 11px; }
+.row-h .nm { color: var(--color-ink-bright); font-size: .875rem; font-weight: 600; white-space: nowrap; }
+.row-h .sm { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; color: var(--color-muted); font-size: .8125rem; white-space: nowrap; }
+.row-h .sm .ft { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row-h .sm .note { flex: 0 0 auto; padding: 0 6px; border-radius: 5px; background: var(--color-active); color: var(--color-muted-2); font-size: .6875rem; line-height: 1.125rem; }
+.row-h .du, .row-h .tm { color: var(--color-faint); font-size: .75rem; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row-h .chev { color: var(--color-faint); justify-self: center; }
+.row.wait .row-h .sm .ft { color: var(--color-sun); }
+.row.run .row-h .sm .ft { color: var(--color-ink-warm); }
+.row.pending .row-h .nm, .row.skip .row-h .nm { color: var(--color-muted); font-weight: 450; }
+.row.pending .row-h .sm .ft, .row.skip .row-h .sm .ft { color: var(--color-faint); }
+.row.open { background: var(--color-bg); }
+.row.open:first-child { border-radius: 11px 11px 0 0; }
+.row.open:last-child { border-radius: 0 0 11px 11px; }
+.row.open:only-child { border-radius: 11px; }
+.row-b { padding: var(--s1) var(--s4) var(--s5) 44px; }
+.row-b > :first-child { margin-top: 0; }
+.row-b > :last-child { margin-bottom: 0; }
+
+.chev { display: inline-block; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .16s ease; flex: 0 0 auto; }
+[aria-expanded="true"] .chev { transform: rotate(45deg); }
+
+/* marks */
+.mk { display: inline-block; flex: 0 0 auto; vertical-align: middle; }
+.mk svg { display: block; }
+.mk.run { position: relative; border-radius: 50%; border: 1.5px solid var(--color-ink-warm); }
+.mk.run::after { content: ""; position: absolute; inset: 0; margin: auto; width: 46%; height: 46%; border-radius: 50%; background: var(--color-ink-warm); animation: status-pulse 1.4s ease-in-out infinite; }
+
+/* artifacts */
+.card { border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-card); }
+.doc { padding: var(--s4) 18px; }
+.doc-h { display: flex; align-items: baseline; gap: var(--s3); margin-bottom: var(--s2); }
+.doc-h h4 { margin: 0; min-width: 0; color: var(--color-ink-bright); font: 600 .9375rem/1.4 var(--font-sans); }
+.doc-h .st { margin-left: auto; flex: 0 0 auto; color: var(--color-success); font-size: .75rem; white-space: nowrap; }
+.doc-h .st.sun { color: var(--color-sun); font-weight: 560; }
+.doc ul { margin: 0; padding-left: 1.2rem; font-family: var(--font-serif); font-weight: 360; font-size: .9375rem; line-height: 1.55; color: var(--color-ink-dim); }
+.doc li + li { margin-top: 2px; }
+.doc code, .answer code { padding: .1rem .28rem; border-radius: .25rem; background: var(--color-raised); color: var(--color-ink-bright); font-size: .85em; }
+.list { margin: 0; padding: 0; list-style: none; font-size: .8125rem; color: var(--color-ink-dim); }
+.list li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: var(--s3); align-items: baseline; padding: 6px 0; border-top: 1px solid var(--color-border-faint); }
+.list li:first-child { border-top: 0; padding-top: 0; }
+.list .mk { align-self: start; margin-top: 2px; }
+.list .what code { margin-right: var(--s2); }
+.list .subl { display: block; color: var(--color-faint); font-size: .75rem; }
+.list .tail { color: var(--color-faint); font-size: .75rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.list b { color: var(--color-ink-bright); font-weight: 560; }
+.units { display: grid; grid-template-columns: 16px 52px minmax(0, 1fr) 60px 72px 76px; font-size: .8125rem; color: var(--color-ink-dim); }
+.units > div { display: contents; }
+.units > div > * { padding: 6px 0; border-top: 1px solid var(--color-border-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.units > div > * + * { padding-left: var(--s3); }
+.units > div:first-child > * { border-top: 0; padding-top: 0; }
+.units .mkc { display: flex; align-items: center; }
+.units .cd { color: var(--color-ink-bright); font-weight: 560; }
+.units .r { text-align: right; font-variant-numeric: tabular-nums; }
+.units .add { color: var(--color-success); }
+.units .dur { color: var(--color-muted); }
+.units .th > * { color: var(--color-faint); font-size: .6875rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.units .tot > * { color: var(--color-ink-bright); border-top-color: var(--color-border); }
+.units .tot .add { color: var(--color-success); }
+.units .runr > :not(.mkc) { color: var(--color-muted); }
+.line { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: var(--s3); row-gap: 2px; align-items: start; font-size: .875rem; line-height: 1.5rem; color: var(--color-ink-dim); }
+.line + .line { margin-top: var(--s2); }
+.line > .mk { margin-top: 6px; }
+.line b { color: var(--color-ink-bright); font-weight: 560; }
+.line .txt { min-width: 0; }
+.line.stack .tail { grid-column: 2; margin-top: 0; white-space: normal; }
+.row.erl.open { border-bottom: 1px solid var(--color-border); }
+.row.erl.open + .row { border-top: 0; }
+.line .tail { margin-top: 2px; color: var(--color-faint); font-size: .75rem; line-height: 1.25rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mockl { display: grid; grid-template-columns: 16px 56px minmax(0, 1fr) auto; column-gap: var(--s3); align-items: center; padding: 6px 0; border-top: 1px solid var(--color-border-faint); font-size: .8125rem; color: var(--color-ink-dim); }
+.mockl:first-child { border-top: 0; padding-top: 0; }
+.mockl .rd { color: var(--color-muted); }
+.mockl .fl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mockl .fl code { font-size: .8125rem; color: var(--color-ink-bright); }
+.mockl .add { color: var(--color-success); } .mockl .del { color: var(--color-danger); }
+.mockl.old { opacity: .55; }
+.mockl.old .fl code { color: var(--color-ink-dim); }
+.linkbtn { color: var(--color-accent-strong); font-size: .8125rem; text-decoration: underline; text-underline-offset: .18em; white-space: nowrap; }
+.linkbtn:hover { color: #e48a6c; }
+.tabs { display: flex; flex-wrap: wrap; gap: var(--s1); margin: 0 0 var(--s3) -11px; }
+.tabs button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; color: var(--color-muted); font-size: .8125rem; }
+.tabs button:hover { color: var(--color-ink-dim); }
+.tabs button[aria-selected="true"] { border-color: var(--color-border-strong); background: var(--color-raised); color: var(--color-ink-bright); }
+.release { display: flex; align-items: center; gap: var(--s4); }
+.release .ver { color: var(--color-ink-bright); font: 600 1.5rem/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.release .meta { font-size: .8125rem; color: var(--color-muted); line-height: 1.5; }
+.release .ok { color: var(--color-success); }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 var(--s3); border: 1px solid var(--color-border-strong); border-radius: 8px; color: var(--color-ink-bright); font-size: .8125rem; font-weight: 560; white-space: nowrap; }
+.btn:hover { background: var(--color-raised); }
+.btn.primary { border-color: var(--color-sun); background: var(--color-sun); color: #1b1b1a; }
+.btn.primary:hover { background: #e8c283; }
+.waitline { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s3); row-gap: var(--s2); padding: 9px var(--s3) 9px var(--s4); border: 1px solid var(--color-sun-line); border-radius: 10px; background: var(--color-sun-tint); color: var(--color-sun); font-size: .875rem; font-weight: 560; }
+.waitline .acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--s2); }
+.part + .part { margin-top: var(--s4); }
+
+/* conversation */
+.thr { margin-top: var(--s5); }
+.part + .thr, .thr:first-child { }
+.sub { margin: 0 0 var(--s1); color: var(--color-faint); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.u { display: flex; flex-direction: column; align-items: flex-end; margin: var(--s3) 0; }
+.bubble { max-width: min(85%, 560px); padding: 12px 16px; border-radius: 12px; background: var(--color-bubble); color: var(--color-ink-bright); font-size: 1rem; line-height: 1.4; }
+.u .meta { margin-top: 6px; color: var(--color-faint); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.answer { margin: var(--s3) 0; font-family: var(--font-serif); font-weight: 360; font-size: 1rem; line-height: 1.55; color: var(--color-ink-bright); }
+.answer p + p { margin-top: .75rem; }
+.answer strong { font-weight: 560; color: var(--color-ink); }
+.thr > :last-child { margin-bottom: 0; }
+.rdiv { display: flex; align-items: center; gap: var(--s3); margin: var(--s5) 0 var(--s3); color: var(--color-faint); font-size: .75rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rdiv::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--color-border); }
+
+/* the work line: the station's tool rows, as the app's "Worked for" group */
+.work { margin-top: var(--s4); color: var(--color-trace); font-size: .8125rem; line-height: 1.45rem; }
+.thr + .work { margin-top: var(--s5); }
+.work > button { display: inline-flex; align-items: center; gap: var(--s2); padding: 2px 0; color: var(--color-trace); }
+.work > button:hover { color: var(--color-trace-hover); }
+.trows { padding: var(--s2) 0 2px; }
+.trow { position: relative; display: flex; align-items: flex-start; gap: 14px; padding: 2px 0 10px; min-width: 0; }
+.trow:not(:last-child)::before { content: ""; position: absolute; left: calc(.5rem - .5px); top: 1.35rem; bottom: -.15rem; width: 1px; background: var(--color-trace-line); }
+.trow:last-child { padding-bottom: 2px; }
+.ticon { display: grid; place-items: center; width: 1rem; height: 1.45rem; flex: 0 0 auto; color: var(--color-trace-icon); }
+.ticon svg.i { width: 13px; height: 13px; stroke-width: 2; }
+.ttext { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-trace-title); }
+.ttext .verb { color: var(--color-trace); margin-right: 6px; }
+.ttext .mono { font-family: var(--font-mono); font-size: .75rem; }
+.ttext .cnt { color: var(--color-trace); margin-left: 6px; }
+.ttext .live { color: var(--color-ink-warm); margin-left: 6px; }
+
+/* ================= the composer ================= */
+.dock { position: sticky; bottom: 0; z-index: 4; margin: 0 calc(-1 * var(--s4)); padding: 0 var(--s4) var(--s4); background: var(--color-bg); }
+.dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 32px; background: linear-gradient(to top, var(--color-bg), transparent); pointer-events: none; }
+.dock-in { max-width: 776px; margin: 0 auto; }
+.composer { border: 1px solid var(--color-border-strong); border-radius: 20px; background: var(--color-raised); box-shadow: 0 14px 24px rgba(0,0,0,.22); }
+.composer .ta { padding: 18px 22px 10px; min-height: 56px; color: var(--color-faint); font-size: 1rem; line-height: 1.4rem; }
+.comp-bar { display: flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 4px 10px 8px 14px; color: var(--color-ink-warm); font-size: .8125rem; }
+.comp-bar .grow { flex: 1 1 auto; }
+.comp-bar .plus { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--color-ink-icon); }
+.comp-bar .plus svg.i { width: 16px; height: 16px; }
+.comp-bar .mode { color: var(--color-muted); white-space: nowrap; }
+.comp-bar .auto { padding: 2px 8px; border-radius: 6px; color: var(--color-ink-dim); }
+.comp-bar .send { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--color-accent); }
+.comp-bar .send svg { stroke: #fff; }
+.who { font-size: .75rem; white-space: nowrap; color: var(--color-faint); }
+.who.you { color: var(--color-sun); font-weight: 500; }
+.who.working { display: inline-flex; align-items: center; gap: 6px; color: var(--color-ink-warm); }
+.who.working::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: status-pulse 1.4s ease-in-out infinite; }
+
+/* ================= phone ================= */
+@media (max-width: 700px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { display: none; }
+  .hdr { padding: 0 12px; gap: 8px; }
+  .hdr .menu { display: grid; }
+  .crumb .proj, .crumb .sep { display: none; }
+  .scroll { padding: 0 var(--s3); }
+  .dock { margin: 0 calc(-1 * var(--s3)); padding: 0 var(--s3) var(--s3); }
+  .tl { padding: var(--s5) 0 var(--s6); }
+  .row-h { grid-template-columns: 16px minmax(0, 1fr) auto 10px; grid-template-areas: "mk nm tm ch" ". sm sm sm"; row-gap: 2px; padding: 12px var(--s3); }
+  .row-h .du { display: none; }
+  .row-h .sm { white-space: normal; flex-wrap: wrap; row-gap: 2px; }
+  .row-h .sm .ft { overflow: visible; }
+  .row-b { padding: var(--s1) var(--s3) var(--s5) 40px; }
+  .units { grid-template-columns: 16px 48px minmax(0, 1fr) 60px 64px; }
+  .units .fc { display: none; }
+  .units > div > * + * { padding-left: var(--s2); }
+  .mockl { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .mockl .rd { display: none; }
+  .mockl { align-items: start; }
+  .mockl > .mk { margin-top: 4px; }
+  .mockl .fl { white-space: normal; }
+  .mockl .fl code { font-size: .75rem; }
+  .line .tail { grid-column: 2; margin-top: 0; white-space: normal; }
+  .list li { grid-template-columns: 16px minmax(0, 1fr); }
+  .list .tail { grid-column: 2; }
+  .waitline .acts { margin-left: 0; flex-basis: 100%; padding-left: 28px; }
+  .release { align-items: flex-start; flex-direction: column; gap: var(--s2); }
+  .doc { padding: var(--s3) var(--s4); }
+  .doc-h { flex-wrap: wrap; row-gap: 2px; }
+  .doc-h .st { margin-left: 0; flex-basis: 100%; }
+  .bubble { max-width: 92%; }
+  .comp-bar .mode .mx { display: none; }
+  .mockbar .hint { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="mockbar" id="mockbar"><b>State</b><span class="seg" id="stabs"></span><span class="hint">Mock controls, not part of the app. Keys 1-9 switch the state.</span></div>
+<div class="app">
+  <aside class="sidebar"><div class="sb-in" id="sidebar"></div></aside>
+  <div class="main">
+    <div class="hdr" id="hdr"></div>
+    <div class="scroll">
+      <div class="tl" id="tl"></div>
+      <div class="dock"><div class="dock-in" id="dock"></div></div>
+    </div>
+  </div>
+</div>
+<div class="notes"><div class="in" id="notes"></div></div>
+
+<script>
+// ---------- helpers ----------
+const MD = "&ensp;·&ensp;";
+const H = (t) => t.replaceAll(" · ", MD);
+const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, "'");
+const chev = `<span class="chev" aria-hidden="true"></span>`;
+
+function mk(state, size = 16) {
+  const v = `width="${size}" height="${size}" viewBox="0 0 16 16"`;
+  if (state === "done") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="7" fill="#5fa97a"/><path d="M4.9 8.3l2.1 2.1 4.2-4.5" fill="none" stroke="#1b1b1a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+  if (state === "wait") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="6.4" fill="none" stroke="#e0b46a" stroke-width="1.6"/><circle cx="8" cy="8" r="3" fill="#e0b46a"/></svg></span>`;
+  if (state === "run") return `<span class="mk run" style="width:${size}px;height:${size}px"></span>`;
+  if (state === "skip") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="6.2" fill="none" stroke="#3a3a37" stroke-width="1.5"/><path d="M5.4 8h5.2" stroke="#6f6d66" stroke-width="1.5" stroke-linecap="round"/></svg></span>`;
+  if (state === "finding") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="3" fill="#9c9a92"/></svg></span>`;
+  return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="6.2" fill="none" stroke="#4b4a46" stroke-width="1.5"/></svg></span>`;
+}
+const ICON = {
+  read: `<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/>`,
+  edit: `<path d="M10.5 2.5l3 3L6 13H3v-3z"/>`,
+  write: `<path d="M4 2h5l3 3v9H4z"/><path d="M8 7v4M6 9h4"/>`,
+  bash: `<path d="M3 4l4 4-4 4"/><path d="M8.5 12H13"/>`,
+  search: `<circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/>`,
+  agent: `<circle cx="8" cy="5.5" r="2.5"/><path d="M3 14c.6-2.8 2.6-4.2 5-4.2s4.4 1.4 5 4.2"/>`,
+};
+const icon = (k) => `<svg class="i" viewBox="0 0 16 16">${ICON[k]}</svg>`;
+const UI = {
+  search: `<svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>`,
+  side: `<svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg>`,
+  plus: `<svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>`,
+  branch: `<svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.5-2 3-6 4"/></svg>`,
+  down: `<svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>`,
+  menu: `<svg class="i" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg>`,
+  more: `<svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></svg>`,
+};
+
+// ---------- sample data: fyrabig, stage C3, five cantons ----------
+const UNITS = [
+  ["ZH", "Zurich rate table and goldens", 6, 412, "48m 12s"],
+  ["BE", "Bern rate table and goldens", 6, 398, "41m 40s"],
+  ["LU", "Lucerne rate table and goldens", 5, 336, "36m 55s"],
+  ["UR", "Uri draft table and goldens", 3, 268, "27m 18s"],
+  ["SZ", "Schwyz rate table and goldens", 3, 281, "29m 02s"],
+];
+const PLAN = {
+  title: "Stage C3: capital withdrawal taxes for 5 cantons",
+  points: [
+    "One file per canton under <code>cantons/</code>: its 2026 rate table, the splitting rule for married filers and the church tax share.",
+    "A shared helper in <code>taxcalc/round.go</code>: commercial rounding to 5 Rappen, used by every canton.",
+    "Golden tests per canton from the official calculators: single and married, three amounts each.",
+    "One registry entry per canton, the API does not change. Five units, one per canton, three at a time.",
+  ],
+};
+const OBJECTIONS = [
+  ["Uri publishes its 2026 table only in January.", "worked in: a draft table, marked in its golden file"],
+  ["The rounding helper must not move the results of the C1 and C2 cantons.", "worked in: the C1 and C2 goldens run in every unit"],
+];
+const FINDINGS1 = [
+  ["cantons/be.go:112", "rate tier rounds with floor, the spec says commercial rounding"],
+  ["cantons/zh.go:58", "splitting factor applied twice for married filers"],
+  ["cantons/lu.go:204", "church tax share read from the 2025 table"],
+  ["cantons/ur.go:77", "minimum tax not applied below CHF 5'000"],
+  ["cantons/sz.go:141", "municipal multiplier fixed to Schwyz town, Einsiedeln differs"],
+  ["cantons/sz.go:96", "rate table misses the last bracket above CHF 1'000'000"],
+  ["cantons/ur_test.go:33", "goldens cover single filers only"],
+  ["cantons/registry.go:21", "UR and SZ lookup depends on map order"],
+];
+const W = {
+  mock: [["read", "Read", "docs/stages.md"], ["read", "Read", "web/mock/c2.html"], ["write", "Write", "web/mock/withholding.html"], ["bash", "Bash", "flow preview web/mock/withholding.html"],
+    ["read", "Read", "cantons/sz.go"], ["edit", "Edit", "web/mock/withholding.html"], ["edit", "Edit", "web/mock/withholding.html"], ["bash", "Bash", "flow preview web/mock/withholding.html"]],
+  planFresh: [["read", "Read", "docs/stages.md"], ["search", "Search", "cantons/*.go"], ["read", "Read", "taxcalc/tables.go"], ["read", "Read", "cantons/ag.go"], ["read", "Read", "cantons/ag_test.go"]],
+  plan: [["read", "Read", "docs/stages.md"], ["search", "Search", "cantons/*.go"], ["read", "Read", "taxcalc/tables.go"], ["read", "Read", "cantons/ag.go"], ["read", "Read", "cantons/ag_test.go"],
+    ["read", "Read", "cantons/registry.go"], ["search", "Search", "\"Rappen\" in taxcalc/"], ["read", "Read", "web/mock/withholding.html"], ["write", "Write", "plans/c3.md"]],
+  check: [["agent", "Plan check", "second model", "4 steps"], ["edit", "Edit", "plans/c3.md"], ["edit", "Edit", "plans/c3.md"]],
+  unitsRun: [["bash", "Bash", "git switch -c cantons-3"], ["agent", "Implementer", "ZH", "14 steps"], ["agent", "Implementer", "BE", "12 steps"], ["agent", "Implementer", "LU", "11 steps"],
+    ["agent", "Implementer", "UR", "", "running"], ["agent", "Implementer", "SZ", "", "running"]],
+  units: [["bash", "Bash", "git switch -c cantons-3"], ["agent", "Implementer", "ZH", "14 steps"], ["agent", "Implementer", "BE", "12 steps"], ["agent", "Implementer", "LU", "11 steps"],
+    ["agent", "Implementer", "UR", "9 steps"], ["agent", "Implementer", "SZ", "10 steps"], ["bash", "Bash", "go test ./..."]],
+  reviewRun: [["bash", "Bash", "git diff master...cantons-3"], ["agent", "Code review", "pass 1, high", "18 steps"], ["agent", "Code review", "pass 2, high", "", "running"]],
+  review: [["bash", "Bash", "git diff master...cantons-3"], ["agent", "Code review", "pass 1, high", "18 steps"], ["agent", "Code review", "pass 2, high", "11 steps"]],
+  fixes: [["agent", "Implementer", "8 findings", "21 steps"], ["edit", "Edit", "cantons/be.go"], ["edit", "Edit", "cantons/sz.go"], ["bash", "Bash", "go test ./..."]],
+  gate: [["bash", "Bash", "git push -u origin cantons-3"], ["bash", "Bash", "gh pr create --base master"]],
+  mergeWait: [["bash", "Bash", "gh pr view 20"], ["bash", "Bash", "gh pr checks 20"], ["bash", "Bash", "git log --oneline master..cantons-3"], ["read", "Read", "CHANGELOG.md"]],
+  merge: [["bash", "Bash", "gh pr view 20"], ["bash", "Bash", "gh pr checks 20"], ["bash", "Bash", "git log --oneline master..cantons-3"], ["read", "Read", "CHANGELOG.md"],["bash", "Bash", "gh pr merge 20 --rebase"], ["bash", "Bash", "git fetch origin"]],
+  release: [["bash", "Bash", "gh workflow run Release"], ["bash", "Bash", "gh run watch 48876781539"]],
+  nextUnits: [["read", "Read", "cantons/ur.go"], ["read", "Read", "cantons/ur_test.go"], ["agent", "Implementer", "UR", "", "running"]],
+};
+
+// ---------- the course per state ----------
+const STATES = [
+  ["fresh", "Fresh"], ["mockloop", "Mock loop"], ["plan", "Plan"], ["units", "Units"], ["review", "Review"],
+  ["merge", "Merge"], ["done", "Done"], ["done-noversion", "Done, no version"], ["next", "Next"],
+];
+const PROGRESS = { mockloop: 1, plan: 2, units: 3, review: 4, merge: 5, done: 6, "done-noversion": 6, next: 6 };
+
+const FIRST_MSG_MOCK = "Stage C3: capital withdrawal taxes for Zurich, Bern, Lucerne, Uri and Schwyz, same layout as C1 and C2. Before the plan, show me the withholding page as a mock.";
+const FIRST_MSG = "Stage C3: capital withdrawal taxes for Zurich, Bern, Lucerne, Uri and Schwyz, same layout as C1 and C2.";
+
+function course(s, P, opt = {}) {
+  const ver = opt.version !== false;
+  const R = [];
+  const add = (o) => R.push(o);
+  const fresh = s === "fresh";
+
+  if (!fresh) {
+    add({ k: "mock", name: "Mock", state: "done", fact: "web/mock/withholding.html", note: "round 2", du: "21m 40s", tm: "08:41",
+      art: "mock", convo: [{ u: FIRST_MSG_MOCK, t: "08:02" }], work: W.mock });
+    const mw = P === 1;
+    add({ k: "mreview", name: "Mock review", state: mw ? "wait" : "done",
+      fact: mw ? "waiting on you · look at the mock" : "accepted with the plan", note: "round 2", du: "", tm: mw ? "08:41" : "17:44",
+      art: mw ? null : "mreview", wait: mw ? "mreview" : null,
+      convo: [
+        { a: "<p>The mock is up at <code>web/mock/withholding.html</code>: one row per canton with its rate, the church tax share and the tax on a withdrawal of CHF 100'000, the five cantons side by side.</p>" },
+        { u: "Put the church tax in its own column and sort the cantons by the tax, not alphabetically.", t: "08:24" },
+        { div: "Round 2 · 08:30" },
+        { a: "<p>Round 2 is up: the church tax has its own column, and the cantons are sorted by the tax on CHF 100'000, the lowest first. Schwyz now leads, Bern is last.</p>" },
+        ...(mw ? [] : [{ u: "Looks good, write the plan", t: "17:44" }]),
+      ] });
+  }
+
+  // Plan
+  if (fresh) {
+    add({ k: "plan", name: "Plan", state: "run", fact: "being drafted", du: "3m 12s", tm: "",
+      convo: [{ u: FIRST_MSG, t: "17:44" }, { a: "<p>I am reading how C1 and C2 are laid out before I write the plan: one file per canton under <code>cantons/</code>, the rate tables in <code>taxcalc/tables.go</code>, the goldens next to each canton. The plan follows in a few minutes.</p>" }],
+      work: W.planFresh });
+  } else if (P < 2) {
+    add({ k: "plan", name: "Plan", state: "pending", fact: "not yet" });
+  } else {
+    const w = P === 2;
+    add({ k: "plan", name: "Plan", state: w ? "wait" : "done", fact: w ? "waiting on you · approve the plan" : "approved 18:07",
+      du: "8m 04s", tm: w ? "17:53" : "18:07", art: w ? "planWait" : "plan", wait: w ? "plan" : null,
+      convo: [
+        { a: "<p>Here is the plan for stage C3. Each canton gets its own file with the 2026 rate table, the splitting rule and the church tax share; rounding moves into one shared helper. Every canton is checked against the official calculator by golden tests.</p><p>The plan check raised two objections, both are in the plan now.</p>" },
+        ...(w ? [] : [{ u: "Approve", t: "18:07" }]),
+      ], work: W.plan });
+  }
+
+  // Plan check
+  if (P < 2) add({ k: "check", name: "Plan check", state: "pending", fact: "not yet" });
+  else add({ k: "check", name: "Plan check", state: "done", fact: "2 objections, worked in", du: "1m 12s", tm: "17:53", art: "check", work: W.check });
+
+  // Units
+  if (P < 3) add({ k: "units", name: "Units", state: "pending", fact: "not yet" });
+  else {
+    const r = P === 3;
+    add({ k: "units", name: "Units", state: r ? "run" : "done", fact: r ? "3 of 5 done · 2 running" : "5 done · 23 files · +1'695 −12",
+      du: r ? "1h 31m" : "2h 59m", tm: r ? "" : "21:08", art: r ? "unitsRun" : "units",
+      convo: [
+        { a: "<p>Starting the units: five cantons, three at a time. Each unit writes its rate table, the splitting rule and the church tax share, with goldens from the official calculator; the C1 and C2 goldens run after every unit.</p>" },
+        ...(r ? [] : [{ a: "<p>All five units are in. Every canton has its goldens, and the C1 and C2 goldens still pass after each unit.</p>" }]),
+      ], work: r ? W.unitsRun : W.units });
+  }
+
+  // Code review
+  if (P < 4) add({ k: "review", name: "Code review", state: "pending", fact: "not yet" });
+  else {
+    const r = P === 4;
+    add({ k: "review", name: "Code review", state: r ? "run" : "done", fact: r ? "high · pass 2 running" : "high · 8 findings, all fixed", note: "2 passes",
+      du: r ? "10m 14s" : "12m 14s", tm: r ? "" : "21:44", art: r ? "reviewRun" : "review",
+      convo: [
+        { a: "<p>Pass 1 at level high found 8 findings, all in scope. One fix run takes them on.</p>" },
+        { div: "Pass 2 · 21:41" },
+        { a: "<p>All 8 findings are fixed. With 8 findings the course asks for a second pass over the whole diff" + (r ? "; it runs now.</p>" : ".</p><p>Pass 2 reads clean at level high. The gate runs next.</p>") },
+      ], work: r ? W.reviewRun : W.review });
+  }
+
+  // Fixes: only once it ran
+  if (P >= 4) add({ k: "fixes", name: "Fixes", state: "done", fact: "1 run · 8 findings fixed", du: "22m 14s", tm: "21:41", art: "fixes", work: W.fixes });
+
+  // Gate
+  if (P < 5) add({ k: "gate", name: "Gate", state: "pending", fact: "not yet" });
+  else add({ k: "gate", name: "Gate", state: "done", fact: "passed on HEAD 9c41e7a", du: "6m 40s", tm: "21:52", art: "gate", work: W.gate });
+
+  // Merge
+  if (P < 5) add({ k: "merge", name: "Merge", state: "pending", fact: "not yet" });
+  else {
+    const w = P === 5;
+    add({ k: "merge", name: "Merge", state: w ? "wait" : "done", fact: w ? "waiting on you · #20 ready" : "#20 merged by rebase · 14 commits",
+      du: w ? "" : "2m 05s", tm: w ? "21:52" : "22:11", art: w ? "prWait" : "pr", wait: w ? "merge" : null,
+      convo: [
+        { a: "<p>The gate is green on HEAD <code>9c41e7a</code>. #20 is open with 14 commits from <code>cantons-3</code>, checks green. Merge it alone, or merge and release?</p>" },
+        ...(w ? [] : [{ u: "Merge and release", t: "22:09" }]),
+      ], work: w ? W.mergeWait : W.merge });
+  }
+
+  // Release
+  if (P < 6) add({ k: "release", name: "Release", state: "pending", fact: P === 5 ? "after the merge" : "not yet" });
+  else add({ k: "release", name: "Release", state: "done", fact: ver ? "0.0.9 · release command ok" : "release command ok", du: "48s", tm: "22:12",
+    art: ver ? "release" : "releaseNoVer",
+    convo: [{ a: ver
+      ? "<p>Stage C3 is out. #20 is merged by rebase with 14 commits, and release 0.0.9 ran clean: Zurich, Bern, Lucerne, Uri and Schwyz now compute the capital withdrawal tax from their 2026 tables.</p><p>Uri still runs on the draft table, marked in its golden file; it needs a refresh once the canton publishes in January.</p>"
+      : "<p>Stage C3 is out. #20 is merged by rebase with 14 commits, and the release command ran clean: Zurich, Bern, Lucerne, Uri and Schwyz now compute the capital withdrawal tax from their 2026 tables. The run did not report a version back; the run link has it.</p><p>Uri still runs on the draft table, marked in its golden file; it needs a refresh once the canton publishes in January.</p>" }],
+    work: W.release });
+  return R;
+}
+
+function nextCycle() {
+  return [
+    { k: "plan", name: "Plan", state: "skip", fact: "no plan this round" },
+    { k: "check", name: "Plan check", state: "skip", fact: "no plan this round" },
+    { k: "units", name: "Units", state: "run", fact: "1 running", du: "4m 10s", tm: "", art: "unitsNext",
+      convo: [
+        { u: "Uri: the minimum tax applies from CHF 5'000 on, not above it. Fix that, no new plan needed.", t: "22:31" },
+        { a: "<p>On it: one unit for Uri, the boundary at exactly CHF 5'000 and a golden for it. Review, gate and merge follow as before.</p>" },
+      ], work: W.nextUnits },
+    { k: "review", name: "Code review", state: "pending", fact: "not yet" },
+    { k: "gate", name: "Gate", state: "pending", fact: "not yet" },
+    { k: "merge", name: "Merge", state: "pending", fact: "not yet" },
+    { k: "release", name: "Release", state: "pending", fact: "not yet" },
+  ];
+}
+
+function build(s) {
+  const P = PROGRESS[s] || 0;
+  const d = { s, P, earlier: null };
+  if (s === "next") {
+    d.earlier = course("done", 6);
+    d.rows = nextCycle();
+    d.cur = "units";
+  } else {
+    d.rows = course(s, P, { version: s !== "done-noversion" });
+    d.cur = { fresh: "plan", mockloop: "mreview", plan: "plan", units: "units", review: "review", merge: "merge" }[s] || "release";
+  }
+  d.who = { fresh: "working", units: "working", review: "working", next: "working", done: "nobody", "done-noversion": "nobody" }[s] || "you";
+  return d;
+}
+
+// ---------- artifacts ----------
+const btnLink = (t) => `<button class="linkbtn" data-noop>${t}</button>`;
+function mockLines() {
+  return `<div class="mocks">${[["Round 2", "+41", "−17", false], ["Round 1", "+214", "−0", true]].map(([r, a, dl, old]) =>
+    `<div class="mockl ${old ? "old" : ""}">${mk("done", 12)}<span class="rd">${r}</span><span class="fl"><code>web/mock/withholding.html</code>&ensp;·&ensp;<span class="add num">${a}</span> <span class="del num">${dl}</span></span>${btnLink("Open preview")}</div>`).join("")}</div>`;
+}
+const planCard = (wait) => `<div class="card doc"><div class="doc-h"><h4>${PLAN.title}</h4><span class="st ${wait ? "sun" : ""}">${wait ? "Awaiting your approval" : "Approved 18:07"}</span></div><ul>${PLAN.points.map((p) => `<li>${p}</li>`).join("")}</ul></div>`;
+const objections = () => `<ul class="list">${OBJECTIONS.map(([o, w]) => `<li>${mk("done", 12)}<span class="what">${o}<span class="subl">${w}</span></span><span></span></li>`).join("")}</ul>`;
+function unitsTable(rows, total) {
+  const head = `<div class="th"><span></span><span>Unit</span><span>Title</span><span class="r fc">Files</span><span class="r">Lines</span><span class="r">Time</span></div>`;
+  const body = rows.map(([c, n, f, a, d, run]) => run
+    ? `<div class="runr"><span class="mkc">${mk("run", 12)}</span><span class="cd">${c}</span><span>${n}</span><span class="r fc"></span><span class="r"></span><span class="r"></span></div>`
+    : `<div><span class="mkc">${mk("done", 12)}</span><span class="cd">${c}</span><span>${n}</span><span class="r fc">${f}</span><span class="r add">+${fmt(a)}</span><span class="r dur">${d}</span></div>`).join("");
+  const tot = total ? `<div class="tot"><span></span><span></span><span>${total[0]}</span><span class="r fc">${total[1]}</span><span class="r add">${total[2]}</span><span class="r">${total[3]}</span></div>` : "";
+  return `<div class="units">${head}${body}${tot}</div>`;
+}
+const findings = (list) => `<ul class="list">${list.map(([f, w]) => `<li>${mk("done", 12)}<span class="what"><code>${f}</code>${w}</span><span class="tail">fixed</span></li>`).join("")}</ul>`;
+function reviewArt(running) {
+  const p = S.pass || 2;
+  const tabs = [[1, "Pass 1 · 8", "done"], [2, running ? "Pass 2 · running" : "Pass 2 · clean", running ? "run" : "done"]].map(([n, l, st]) =>
+    `<button role="tab" data-pass="${n}" aria-selected="${p === n}">${mk(st, 12)}${H(l)}</button>`).join("");
+  const body = p === 1 ? findings(FINDINGS1)
+    : running ? `<div class="line">${mk("run", 12)}<span class="txt" style="color:var(--color-muted)">Reading the whole diff against master at level high</span><span class="tail">since 21:41</span></div>`
+    : `<div class="line">${mk("done", 12)}<span class="txt"><b>No findings.</b> The whole diff reads clean at level high.</span><span class="tail">3m 12s · 21:44</span></div>`;
+  return `<div class="tabs" role="tablist">${tabs}</div>${body}`;
+}
+const fixesArt = () => `<ul class="list"><li>${mk("done", 12)}<span class="what">${H("<b>Run 1</b> · 8 findings fixed")}</span><span class="tail">22m 14s · 21:41</span></li></ul>`;
+const gateArt = () => `<div class="line">${mk("done", 12)}<span class="txt">${H("<b>Gate passed</b> on HEAD <code>9c41e7a</code> · lint, tests, 45 goldens")}</span><span class="tail">6m 40s · 21:52</span></div>`;
+const prArt = (wait) => `<div class="line stack">${mk(wait ? "pending" : "done", 12)}<span class="txt"><b>#20</b>&ensp;Stage C3: capital withdrawal taxes, 5 cantons</span><span class="tail">cantons-3 → master · 14 commits · ${wait ? "open, checks green" : "merged by rebase 22:11"}</span></div>`;
+const releaseArt = () => `<div class="release"><span class="ver">0.0.9</span><span class="meta"><span class="ok">release command ok</span><br>started 22:12 · <a href="#" data-noop>run 48876781539</a></span></div>`;
+const releaseNoVer = () => `<div class="line stack">${mk("done", 12)}<span class="txt" style="color:var(--color-success)">release command ok</span><span class="tail" style="font-size:.8125rem;color:var(--color-muted)">started 22:12 · <a href="#" data-noop>run 48876781539</a></span></div>`;
+
+function artifact(r) {
+  switch (r.art) {
+    case "mock": return mockLines();
+    case "mreview": return `<div class="line">${mk("done", 12)}<span class="txt">${H("<b>Accepted with the plan</b> · 2 rounds")}</span><span class="tail">17:44</span></div>`;
+    case "planWait": return planCard(true);
+    case "plan": return planCard(false);
+    case "check": return objections();
+    case "units": return unitsTable(UNITS, ["5 units", 23, "+1'695", "2h 59m"]);
+    case "unitsRun": return unitsTable([...UNITS.slice(0, 3), [...UNITS[3], true], [...UNITS[4], true]], ["3 of 5 done", 17, "+1'146", ""]);
+    case "unitsNext": return unitsTable([["UR", "Uri minimum tax from CHF 5'000", 0, 0, "", true]]);
+    case "reviewRun": return reviewArt(true);
+    case "review": return reviewArt(false);
+    case "fixes": return fixesArt();
+    case "gate": return gateArt();
+    case "prWait": return prArt(true);
+    case "pr": return prArt(false);
+    case "release": return releaseArt();
+    case "releaseNoVer": return releaseNoVer();
+  }
+  return "";
+}
+function waitLine(k) {
+  const [text, btns] = {
+    mreview: ["Waiting on you · look at the mock", [["Looks good, write the plan", true]]],
+    plan: ["Waiting on you · approve the plan", [["Ask for changes"], ["Approve", true]]],
+    merge: ["Waiting on you · merge next", [["Merge and release"], ["Merge #20", true]]],
+  }[k];
+  return `<div class="waitline">${mk("wait")}<span>${H(text)}</span><span class="acts">${btns.map(([t, p]) => `<button class="btn ${p ? "primary" : ""}" data-noop>${t}</button>`).join("")}</span></div>`;
+}
+function convo(items) {
+  if (!items || !items.length) return "";
+  return `<div class="thr"><div class="sub">Conversation</div>${items.map((it) =>
+    it.u ? `<div class="u"><div class="bubble">${it.u}</div><div class="meta">${it.t}</div></div>`
+    : it.div ? `<div class="rdiv">${H(it.div)}</div>`
+    : `<div class="answer">${it.a}</div>`).join("")}</div>`;
+}
+function workLine(steps, key) {
+  if (!steps || !steps.length) return "";
+  const open = S.open.has(key);
+  const rows = open ? `<div class="trows">${steps.map(([ic, verb, target, cnt, live]) =>
+    `<div class="trow"><span class="ticon">${icon(ic)}</span><span class="ttext"><span class="verb">${verb}</span><span class="${ic === "agent" ? "" : "mono"}">${target}</span>${cnt ? `<span class="cnt">· ${cnt}</span>` : ""}${live ? `<span class="live">· ${live}</span>` : ""}</span></div>`).join("")}</div>` : "";
+  return `<div class="work"><button data-tog="${key}" aria-expanded="${open}">${H(`Work · ${steps.length} ${steps.length === 1 ? "step" : "steps"}`)} ${chev}</button>${rows}</div>`;
+}
+
+// ---------- rows ----------
+function rowH(r, attrs) {
+  const fixed = r.state === "pending" || r.state === "skip";
+  return `<button class="row-h" ${attrs}>${mk(r.state)}<span class="nm">${r.name}</span><span class="sm"><span class="ft">${H(r.fact)}</span>${r.note ? `<span class="note">${r.note}</span>` : ""}</span><span class="du">${r.du || ""}</span><span class="tm">${r.tm || ""}</span>${fixed ? `<span class="nochev"></span>` : chev}</button>`;
+}
+function rowsH(rows, prefix, cur) {
+  return rows.map((r) => {
+    const key = prefix + r.k;
+    const fixed = r.state === "pending" || r.state === "skip";
+    const def = r.k === cur;
+    const open = !fixed && (def ? !S.open.has(key + "-x") : S.open.has(key));
+    const attrs = fixed ? "disabled" : `data-tog="${def ? key + "-x" : key}" aria-expanded="${open}"`;
+    let body = "";
+    if (open) {
+      const parts = [];
+      const a = artifact(r);
+      if (a) parts.push(`<div class="part">${a}</div>`);
+      if (r.wait) parts.push(`<div class="part">${waitLine(r.wait)}</div>`);
+      body = `<div class="row-b">${parts.join("")}${convo(r.convo)}${workLine(r.work, "w-" + key)}</div>`;
+    }
+    return `<div class="row ${r.state} ${open ? "open" : ""}">${rowH(r, attrs)}${body}</div>`;
+  }).join("");
+}
+function courseH(d) {
+  let out = "";
+  if (d.earlier) {
+    const open = S.open.has("earlier");
+    const head = `<div class="row done erl ${open ? "open" : ""}"><button class="row-h" data-tog="earlier" aria-expanded="${open}">${mk("done")}<span class="nm">Earlier</span><span class="sm"><span class="ft">${H("merged #20 · released 0.0.9")}</span></span><span class="du"></span><span class="tm">22:12</span>${chev}</button></div>`;
+    out += `<div class="acc earlier">${head}${open ? rowsH(d.earlier, "e-", null) : ""}</div>`;
+  }
+  out += `<div class="acc">${rowsH(d.rows, "r-", d.cur)}</div>`;
+  return out;
+}
+
+// ---------- frame ----------
+function sidebarH(d) {
+  const st = d.who === "working" ? `<span class="status st-working">Working</span>` : d.who === "you" ? `<span class="status st-approval">Approval</span>` : `<span class="status st-done">Done</span>`;
+  const srow = (title, branch, right, cur) => `<button class="srow" ${cur ? 'aria-current="true"' : ""}><span class="s-title">${title}</span><span class="s-right">${right}</span><span class="s-branch">${UI.branch}<span>${branch}</span></span></button>`;
+  return `<div class="sb-top"><span class="wordmark">flow</span><span class="sb-btns"><button class="icon-btn" data-noop>${UI.search}</button><button class="icon-btn" data-noop>${UI.side}</button></span></div>
+    <div class="sb-tools"><button class="nav-row" data-noop><span class="plus-disc">${UI.plus}</span>New session</button></div>
+    <div class="sb-list">
+      <div class="sb-section"><div class="sb-proj-head">${UI.down}<span class="mono-badge bc-amber">FY</span><span class="nm">fyrabig</span><span class="n">3</span></div>
+        ${srow("Capital withdrawal taxes: stage C3", "cantons-3", `<span class="prov">OR</span>${st}`, true)}
+        ${srow("Withholding tax for cross-border workers", "withholding-gr", `<span class="s-time">2h</span>`)}
+        ${srow("Pension fund buy-in limits", "buyin-limits", `<span class="s-time">3d</span>`)}
+      </div>
+      <div class="sb-section"><div class="sb-proj-head">${UI.down}<span class="mono-badge bc-teal">FL</span><span class="nm">flow</span><span class="n">2</span></div>
+        ${srow("Egress hosts show what runs over them", "egress-desc", `<span class="s-time">14m</span>`)}
+        ${srow("Limits page for the helper model", "helper-limits", `<span class="s-time">1d</span>`)}
+      </div>
+    </div>`;
+}
+const hdrH = () => `<button class="icon-btn menu" data-noop>${UI.menu}</button><div class="crumb"><span class="proj"><span class="mono-badge bc-amber">FY</span>fyrabig</span><span class="sep">/</span><span class="ttl">Capital withdrawal taxes: stage C3</span></div><span class="branch">${UI.branch}cantons-3</span><span class="grow"></span><button class="icon-btn" data-noop>${UI.more}</button>`;
+function composerH(d) {
+  const who = d.who === "working" ? `<span class="who working">working</span>` : `<span class="who ${d.who === "you" ? "you" : ""}">waiting on: ${d.who}</span>`;
+  return `<div class="composer"><div class="ta">Describe a task or ask a question</div><div class="comp-bar"><span class="plus">${UI.plus}</span><span class="mode">Orchestrated<span class="mx"> · Mixed</span></span><span class="grow"></span>${who}<span class="auto">Auto</span><span class="send"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 12V2M3 6l4-4 4 4"/></svg></span></div></div>`;
+}
+
+// ---------- notes: what the server knows ----------
+const NOTES = {
+  fresh: ["step states (all not yet, Plan running), the running turn, the owner's message, the agent's text, the tool rows and their count, spans (Plan for 3m 12s).",
+    "which turns and tool rows belong to which station (here: Plan while it is drafted, before any plan artifact exists)."],
+  mockloop: ["step states, the owner waited on, the agent's texts and the owner's messages, spans.",
+    "the Mock and Mock review stations; mock files per round with their line counts and preview path; the round count; which round a message belongs to (the Round 2 divider with its start)."],
+  plan: ["step states, the waiting-on-approval state, the plan text, the plan check's run, spans.",
+    "the plan as a document (title and points); plan check objections, each with what was worked in; the time the owner approved."],
+  units: ["step states, counts (3 of 5), spans per subagent, the agent's text.",
+    "the unit list with code, title, files and lines per unit and the running ones; totals; which subagent is which unit."],
+  review: ["step states, review level, the fix run and its span, pass count.",
+    "findings per pass (file:line and one line each) and whether each is fixed; the running pass and its start; the Pass 2 divider in the conversation."],
+  merge: ["step states, counts, spans, gate result on HEAD, the agent's question.",
+    "PR number and title before the merge, branch and target, commit count, check state; the merge buttons' actions."],
+  done: ["step states, spans, the PR number at the merge, the owner's message, the final report.",
+    "merge method, the release run id and link, the release start, the version when seen."],
+  "done-noversion": ["as Done: step states, spans, the PR number at the merge, the final report.",
+    "the release run link without a version: the artifact stands on the release command's result and the run id alone."],
+  next: ["the owner's new message and the running implementer, the earlier course's facts.",
+    "a new cycle without a plan (Plan and Plan check skipped), the cut between cycles with the earlier one's merge and release, one unit started from the chat."],
+};
+
+// ---------- ui state ----------
+const S = { s: "fresh", open: new Set(), pass: null };
+const KEYS = STATES.map(([k]) => k);
+function render() {
+  const d = build(S.s);
+  document.getElementById("stabs").innerHTML = STATES.map(([k, l], i) => `<button data-s="${k}" aria-pressed="${S.s === k}">${i + 1} ${l}</button>`).join("");
+  document.getElementById("sidebar").innerHTML = sidebarH(d);
+  document.getElementById("hdr").innerHTML = hdrH();
+  document.getElementById("tl").innerHTML = courseH(d);
+  document.getElementById("dock").innerHTML = composerH(d);
+  const n = NOTES[S.s];
+  document.getElementById("notes").innerHTML = `<h2>${STATES.find(([k]) => k === S.s)[1]}: what the page needs</h2><p><b>Server has today:</b> ${n[0]}</p><p><b>Server must learn:</b> ${n[1]}</p>`;
+}
+function readHash() {
+  const s = new URLSearchParams(location.hash.slice(1)).get("s");
+  S.s = KEYS.includes(s) ? s : "fresh";
+}
+function go(s) {
+  if (s !== S.s) { S.open.clear(); S.pass = null; }
+  S.s = s;
+  history.replaceState(null, "", `#s=${s}`);
+  render();
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button, a");
+  if (!b) return;
+  if (b.matches("a[data-noop]")) { e.preventDefault(); return; }
+  if (b.dataset.s) return go(b.dataset.s);
+  if (b.dataset.tog) { const k = b.dataset.tog; S.open.has(k) ? S.open.delete(k) : S.open.add(k); return render(); }
+  if (b.dataset.pass) { S.pass = Number(b.dataset.pass); return render(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const i = Number(e.key);
+  if (i >= 1 && i <= 9) go(KEYS[i - 1]);
+});
+window.addEventListener("hashchange", () => { const s = S.s; readHash(); if (s !== S.s) { S.open.clear(); S.pass = null; } render(); });
+readHash();
+history.replaceState(null, "", `#s=${S.s}`);
+render();
+</script>
+</body>
+</html>
