@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -29,9 +30,67 @@ const SettingsLayer = claude.BaseSettings + "\n"
 // flowd's socket as its option. OpenCode 2.4.5 collects `plugins` from every config document rather than letting the
 // later layer replace the list (ConfigPluginSource.scan flatMaps each document's plugins; measured on flow-dev: a
 // plugin in the global config and one in OPENCODE_CONFIG both load, each with its own options), so the owner's
-// plugins stay. docs/architecture.md, "Sandbox layout".
-const OpenCodeConfig = `{"share": "disabled", "autoupdate": false, "plugins": [{"package": "` + openCodePluginDir +
-	`", "options": {"socket": "` + layout.FlowdSocket + `"}}]}` + "\n"
+// plugins stay. `providers` sets apiPrices (below). docs/architecture.md, "Sandbox layout".
+var OpenCodeConfig = openCodeConfig()
+
+func openCodeConfig() string {
+	type cache struct {
+		Read float64 `json:"read"`
+	}
+	type cost struct {
+		Input  float64 `json:"input"`
+		Output float64 `json:"output"`
+		Cache  cache   `json:"cache"`
+	}
+	type model struct {
+		Cost cost `json:"cost"`
+	}
+	type provider struct {
+		Models map[string]model `json:"models"`
+	}
+	type plugin struct {
+		Package string            `json:"package"`
+		Options map[string]string `json:"options"`
+	}
+	providers := map[string]provider{}
+	for _, p := range apiPrices {
+		models := map[string]model{}
+		for id, c := range p.models {
+			models[id] = model{Cost: cost{Input: c[0], Output: c[1], Cache: cache{Read: c[2]}}}
+		}
+		for _, id := range p.providers {
+			providers[id] = provider{Models: models}
+		}
+	}
+	b, err := json.Marshal(struct {
+		Share      string              `json:"share"`
+		Autoupdate bool                `json:"autoupdate"`
+		Plugins    []plugin            `json:"plugins"`
+		Providers  map[string]provider `json:"providers"`
+	}{"disabled", false, []plugin{{openCodePluginDir, map[string]string{"socket": layout.FlowdSocket}}}, providers})
+	if err != nil {
+		panic(err)
+	}
+	return string(b) + "\n"
+}
+
+// apiPrices make OpenCode report a model's API cost, whatever plan the key is on: Flow always shows what a turn would
+// cost on the pay-as-you-go API. models.dev prices the Xiaomi token plan's models at 0 (a flat fee), in every region,
+// and an XIAOMI_API_KEY enables all three regions; their price is the pay-as-you-go `xiaomi` provider's. Prices are
+// models.dev's, USD per 1M tokens: input, output, cache read.
+var apiPrices = []struct {
+	providers []string
+	models    map[string][3]float64
+}{
+	{
+		providers: []string{"xiaomi-token-plan-sgp", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn"},
+		models: map[string][3]float64{
+			"mimo-v2.6-pro":            {0.435, 0.87, 0.0036},
+			"mimo-v2.6-pro-ultraspeed": {4.35, 8.7, 0.036},
+			"mimo-v2.6-flash":          {0.14, 0.28, 0.0028},
+		},
+	},
+}
 
 // openCodeConfigPath is where flowd writes OpenCodeConfig, next to the Claude settings layer.
 const openCodeConfigPath = "/etc/flow/opencode.json"
