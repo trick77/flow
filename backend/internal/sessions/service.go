@@ -139,6 +139,9 @@ type Service struct {
 	// flowdproto.RunOutcomeChanged or RunOutcomeNothing. ErrNoScheduleRun when the session has no open run. nil: no
 	// schedules, every report is refused.
 	ReportRun func(ctx context.Context, sessionID, outcome, summary string) error
+	// Deploy decides an orchestrator's deploy requests and, at each spec, whether its tool server offers deploy
+	// (*deploy.Service is one). nil: no deploys, every request refused as not implemented.
+	Deploy Deployer
 	// noteQuiet and doneQuiet override the consts of the same names (tests); 0: the const.
 	noteQuiet, doneQuiet time.Duration
 	// Now is the idle rule's and Notify's clock; nil: time.Now.
@@ -1974,6 +1977,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 			}
 			spec.Agents = append(spec.Agents, flowdproto.AgentSpec{Name: a.Name, Model: a.Model, Effort: event.Effort(a.Effort)})
 		}
+		spec.Deploy = spec.Role == string(apitypes.SessionRoleOrchestrator) && s.deployOffered(ctx)
 	}
 	// The preferences count only at a session's first start: flowd keeps those and ignores later ones. A session
 	// that has run goes on without them when the profile cannot be read, so a send, stop or command does not fail

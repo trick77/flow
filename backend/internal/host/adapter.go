@@ -66,7 +66,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 			SettingsPath: paths.Settings, Version: version, MCPCommand: exe, MCPToken: lookup(environ, claude.MCPTokenVar),
 			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role,
 			Composition: s.Composition, Agents: s.Agents, ScheduleRun: s.ScheduleRun,
-			AttachmentsDir: attachmentsDir(logPath), AdmitSocket: layout.FlowdSocket,
+			Deploy: s.Deploy, AttachmentsDir: attachmentsDir(logPath), AdmitSocket: layout.FlowdSocket,
 			HistoryDir: historyDir(s.ProjectDir)},
 		State: state,
 		Log:   log,

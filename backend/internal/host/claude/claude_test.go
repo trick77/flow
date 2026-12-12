@@ -718,8 +718,9 @@ func TestStartLine_admitSocket(t *testing.T) {
 	}
 }
 
-// The flow MCP server's environment names the session and its project; an orchestrator's has the lead switch, a
-// session a schedule started the report switch. The note is the same each way.
+// The flow MCP server's environment names the session and its project; an orchestrator's has the lead switch, and the
+// deploy switch while a deploy server is registered (no other session's), a session a schedule started the report
+// switch. The note is the same each way.
 func TestStartSpec_mcpEnv(t *testing.T) {
 	t.Parallel()
 	const exe = "/opt/flow/releases/1.2.3/flowd"
@@ -732,6 +733,12 @@ func TestStartSpec_mcpEnv(t *testing.T) {
 		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, Role: claude.RoleOrchestrator},
 			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_LEAD": "1"}},
 		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, ScheduleRun: true},
+			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_REPORT": "1"}},
+		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, Role: claude.RoleOrchestrator, Deploy: true},
+			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_LEAD": "1", "BACKEND_MCP_DEPLOY": "1"}},
+		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, Deploy: true},
+			map[string]string{"BACKEND_SESSION_ID": sid}},
+		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, ScheduleRun: true, Deploy: true},
 			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_REPORT": "1"}},
 	} {
 		s := claude.NewStartSpec(tc.s, adapterkit.AgentState{})

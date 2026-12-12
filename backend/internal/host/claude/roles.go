@@ -39,15 +39,18 @@ type roleAgent struct {
 	disallowedTools []string
 }
 
-// endSessionTool is what no subagent gets: only the lead ends sessions.
-const endSessionTool = "mcp__flow__end_session"
+// endSessionTool and deployTool are what no subagent gets: only the lead ends sessions and deploys.
+const (
+	endSessionTool = "mcp__flow__end_session"
+	deployTool     = "mcp__flow__deploy"
+)
 
 // orchestratorAgents are the subagents an orchestrator session may define, by the name the agent calls them.
 var orchestratorAgents = map[string]roleAgent{
 	"Explore": {description: exploreDescription, prompt: explorePrompt, tools: []string{"Read", "Grep", "Glob", "Bash"},
-		disallowedTools: []string{endSessionTool}},
+		disallowedTools: []string{endSessionTool, deployTool}},
 	"implementer": {description: implementerDescription, prompt: implementerPrompt,
-		disallowedTools: []string{"Agent", "Task", endSessionTool}},
+		disallowedTools: []string{"Agent", "Task", endSessionTool, deployTool}},
 	"plan-reviewer": {description: planReviewerDescription, prompt: adapterkit.PlanReviewerPrompt, tools: []string{}},
 }
 
@@ -106,6 +109,9 @@ const (
 		"the `code-review` skill, once per worktree with changes: name its path, `<base>...HEAD` and that the " +
 		"repository's AGENTS.md counts as rules. None for a branch holding only your own one-line changes. All findings " +
 		"that hold go out as ONE brief; their fixes get no new review unless the owner's rules ask for one.\n"
+	deployRules = "- Deploy (the `deploy` tool, when you have it): only on the owner's word (\"release and deploy\"). " +
+		"After starting the release wait for its run (`gh run watch`), then `deploy` with the released version. " +
+		"`deploy` without arguments shows what runs where.\n"
 	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call."
 )
 
@@ -138,6 +144,7 @@ const orchestratorSessionsPrompt = orchestratorIntro +
 	"Two failed fixes on the same defect: stop and tell the user. When you call the work done, no session you started " +
 	"is left open.\n" +
 	reviewRules +
+	deployRules +
 	orchestratorOutro
 
 // orchestratorPrompt is the text of an orchestrator whose implementer and plan reviewer are subagents.
@@ -156,6 +163,7 @@ const orchestratorPrompt = orchestratorIntro +
 	"`wait_for_sessions` only for a result this turn needs. Its work merged or pushed → `end_session`; that is refused while " +
 	"it holds work no remote has.\n" +
 	reviewRules +
+	deployRules +
 	orchestratorOutro
 
 const exploreDescription = "Read-only search across the codebase: finds code, patterns and facts, reports them " +

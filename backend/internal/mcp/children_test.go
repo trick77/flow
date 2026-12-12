@@ -94,7 +94,7 @@ func (f *fakeFlowd) requests() []flowdproto.SocketControl {
 
 // childServer is an orchestrator session's server with a token, talking to socket.
 func childServer(socket string) *server {
-	s := newServer("/nonexistent", "s1", "p1", "tok", false, true, false)
+	s := newServer("/nonexistent", "s1", "p1", "tok", false, true, false, false)
 	s.socket = socket
 	return s
 }
@@ -185,7 +185,7 @@ func TestChildRefused(t *testing.T) {
 // Without session or token, and with arguments that do not fit, nothing is asked of flowd.
 func TestChildNotRelayed(t *testing.T) {
 	f := startFlowd(t, `{"id":"r","data":[]}`)
-	s := newServer("/nonexistent", "s1", "", "", false, false, false)
+	s := newServer("/nonexistent", "s1", "", "", false, false, false, false)
 	s.socket = f.path
 	wantText(t, "no token", callWith(t, s, toolCall("list_sessions", `{}`)), true, childNoSession)
 

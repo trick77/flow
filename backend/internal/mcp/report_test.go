@@ -8,7 +8,7 @@ import (
 
 // reportServer is the server of a session a schedule started, with a token, talking to socket.
 func reportServer(socket string) *server {
-	s := newServer("/nonexistent", "s1", "p1", "tok", false, false, true)
+	s := newServer("/nonexistent", "s1", "p1", "tok", false, false, true, false)
 	s.socket = socket
 	return s
 }

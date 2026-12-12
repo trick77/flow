@@ -30,7 +30,7 @@ import (
 
 // controlHold bounds how long a caller waits for Flow's reply; controlWaitHold is child.wait's, which waits for a
 // child session by design; controlCreateHold is child.create's, which makes a session and its host before it answers,
-// and child.end's, which waits for a create under way.
+// child.end's, which waits for a create under way, and deploy's, which waits for the deploy agent's run.
 // Variables so tests can shorten them; New takes them over (controlQueue).
 var (
 	controlHold       = 120 * time.Second
@@ -81,7 +81,7 @@ func (q *controlQueue) holdFor(kind flowdproto.ControlKind) time.Duration {
 	switch kind {
 	case flowdproto.ControlChildWait:
 		return q.waitHold
-	case flowdproto.ControlChildCreate, flowdproto.ControlChildEnd:
+	case flowdproto.ControlChildCreate, flowdproto.ControlChildEnd, flowdproto.ControlDeploy:
 		return q.createHold
 	}
 	return q.hold

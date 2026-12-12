@@ -1,0 +1,424 @@
+package sessions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/deploy"
+	"github.com/trick77/flow/internal/flowdproto"
+)
+
+// fakeDeployer answers the deploy tool's calls from its fields; Status answers statuses one by one, the last again.
+type fakeDeployer struct {
+	mu         sync.Mutex
+	registered bool
+	anyErr     error
+	targets    []deploy.ProjectTarget
+	failed     []deploy.ServerView
+	targetsErr error
+	started    deploy.Run
+	deployErr  error
+	// onDeploy runs inside Deploy (a test's cancel).
+	onDeploy func()
+	statuses []deploy.Run
+	// statusErr answers every Status from the statusErrAfter-th call on (counted from 1); 0: never.
+	statusErr      error
+	statusErrAfter int
+	// statusBlocks has Status wait for its ctx to end.
+	statusBlocks bool
+	calls        []string
+}
+
+var edge = deploy.ServerInfo{ID: "sv1", Name: "edge", URL: "https://edge.example"}
+
+func (f *fakeDeployer) Any(context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "any")
+	return f.registered, f.anyErr
+}
+
+func (f *fakeDeployer) Targets(_ context.Context, projectID string) ([]deploy.ProjectTarget, []deploy.ServerView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "targets "+projectID)
+	return f.targets, f.failed, f.targetsErr
+}
+
+func (f *fakeDeployer) Deploy(_ context.Context, projectID, server, composeProject, service, expectVersion string) (
+	deploy.ServerInfo, deploy.Run, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, strings.Join([]string{"deploy", projectID, server, composeProject, service, expectVersion}, " "))
+	on := f.onDeploy
+	f.mu.Unlock()
+	if on != nil {
+		on()
+	}
+	return edge, f.started, f.deployErr
+}
+
+func (f *fakeDeployer) Status(ctx context.Context, server, id string) (deploy.ServerInfo, deploy.Run, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, "status "+server+" "+id)
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "status ") {
+			n++
+		}
+	}
+	blocks := f.statusBlocks
+	f.mu.Unlock()
+	if blocks {
+		<-ctx.Done()
+		return edge, deploy.Run{}, ctx.Err()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.statusErr != nil && n >= f.statusErrAfter {
+		return edge, deploy.Run{}, f.statusErr
+	}
+	if len(f.statuses) == 0 {
+		return edge, deploy.Run{}, deploy.ErrNotFound
+	}
+	return edge, f.statuses[min(n, len(f.statuses))-1], nil
+}
+
+func (f *fakeDeployer) statusCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "status ") {
+			n++
+		}
+	}
+	return n
+}
+
+func deploySvc(f *fakeDeployer) *Service {
+	return &Service{Deploy: f, Log: slog.New(slog.DiscardHandler)}
+}
+
+func run(id, state string) deploy.Run {
+	return deploy.Run{ID: id, Project: "app", Service: "web", State: state}
+}
+
+var deployWeb = flowdproto.Deploy{Server: "edge", Project: "app", Service: "web", Version: "1.2.3"}
+
+// The run's first line, byte for byte: state "running" until the run ended, the versions when either is known.
+func TestDeploy_runText(t *testing.T) {
+	failedLog := ""
+	for i := 1; i <= 25; i++ {
+		failedLog += "line " + strconv.Itoa(i) + "\n"
+	}
+	for _, c := range []struct {
+		name string
+		run  deploy.Run
+		want string
+	}{
+		{"done", deploy.Run{ID: "d1", Project: "app", Service: "web", State: deploy.StateDone,
+			Before: deploy.Snapshot{Version: "1.2.2"}, After: deploy.Snapshot{Version: "1.2.3"}},
+			"deploy d1 done edge app/web 1.2.2 -> 1.2.3"},
+		{"no versions", run("d1", deploy.StateDone), "deploy d1 done edge app/web"},
+		{"before unknown", deploy.Run{ID: "d1", Project: "app", Service: "web", State: deploy.StateDone,
+			After: deploy.Snapshot{Version: "1.2.3"}}, "deploy d1 done edge app/web ? -> 1.2.3"},
+		{"queued", deploy.Run{ID: "d2", Project: "app", Service: "web", State: deploy.StateQueued,
+			Before: deploy.Snapshot{Version: "1.2.2"}},
+			"deploy d2 running edge app/web 1.2.2 -> ?\n" + deployStillRuns},
+		{"pulling", run("d2", deploy.StatePulling), "deploy d2 running edge app/web\n" + deployStillRuns},
+		{"failed", deploy.Run{ID: "d3", Project: "app", Service: "web", State: deploy.StateFailed,
+			Error: "health check failed", Log: failedLog},
+			"deploy d3 failed edge app/web\nerror: health check failed\n" +
+				strings.TrimSuffix(strings.SplitN(failedLog, "\n", 6)[5], "\n")},
+		{"failed, short log", deploy.Run{ID: "d4", Project: "app", Service: "web", State: deploy.StateFailed,
+			Log: "pull failed\n"}, "deploy d4 failed edge app/web\npull failed"},
+	} {
+		if got := runText(edge, c.run, deployWeb); got != c.want {
+			t.Errorf("%s:\n%s\nwant\n%s", c.name, got, c.want)
+		}
+	}
+}
+
+// Form 1, an id: the run's status on the server named; the server is needed.
+func TestDeploy_status(t *testing.T) {
+	f := &fakeDeployer{statuses: []deploy.Run{run("d1", deploy.StateDone)}}
+	got, err := deploySvc(f).deploy(t.Context(), "p1", flowdproto.Deploy{Server: "edge", ID: "d1"})
+	if err != nil || got != "deploy d1 done edge app/web" {
+		t.Errorf("status: %q, %v", got, err)
+	}
+	if f.calls[0] != "status edge d1" {
+		t.Errorf("calls %v", f.calls)
+	}
+	_, err = deploySvc(f).deploy(t.Context(), "p1", flowdproto.Deploy{ID: "d1"})
+	failsWith(t, "no server", err, apitypes.ErrorCodeInvalidRequest)
+}
+
+// Form 2 needs server, project and service; the refusal names what is missing.
+func TestDeploy_missing(t *testing.T) {
+	f := &fakeDeployer{}
+	_, err := deploySvc(f).deploy(t.Context(), "p1", flowdproto.Deploy{Service: "web"})
+	failsWith(t, "missing", err, apitypes.ErrorCodeInvalidRequest)
+	var ae *apitypes.Error
+	if !errors.As(err, &ae) || !strings.HasSuffix(ae.Detail, "missing: server, project") {
+		t.Errorf("detail %v", err)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("calls %v", f.calls)
+	}
+}
+
+// Each error of the deploy servers is its refusal with its sentence, in both forms that name a server.
+func TestDeploy_errors(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		code   apitypes.ErrorCode
+		detail string
+	}{
+		{deploy.ErrNotYours, apitypes.ErrorCodeForbidden, "that target's image does not belong to this project"},
+		{deploy.ErrNotFound, apitypes.ErrorCodeNotFound, "no such target or run"},
+		{deploy.ErrBusy, apitypes.ErrorCodeConflict, "a deploy of that compose project is running"},
+		{&deploy.NotDeployableError{Reason: "no version label"}, apitypes.ErrorCodeConflict,
+			"not deployable: no version label"},
+		{deploy.ErrTokenUnreadable, apitypes.ErrorCodeInternal, "the server's token is unreadable"},
+		{deploy.ErrNoServer, apitypes.ErrorCodeNotFound, "no deploy server edge"},
+		{deploy.ErrUnauthorized, apitypes.ErrorCodeUpstream,
+			"the deploy server could not be asked; Flow's log has the details"},
+	} {
+		for _, in := range []flowdproto.Deploy{deployWeb, {Server: "edge", ID: "d1"}} {
+			f := &fakeDeployer{deployErr: c.err, statusErr: c.err, statusErrAfter: 1}
+			_, err := deploySvc(f).deploy(t.Context(), "p1", in)
+			var ae *apitypes.Error
+			if !errors.As(err, &ae) || ae.Code != c.code || ae.Detail != c.detail {
+				t.Errorf("%v, %+v: %v, want %s %q", c.err, in, err, c.code, c.detail)
+			}
+		}
+	}
+}
+
+// Form 3: the project's targets, one line each, then the servers that could not be asked; none at all says which
+// case it is.
+func TestDeploy_targets(t *testing.T) {
+	other := deploy.ServerInfo{ID: "sv2", Name: "lab"}
+	f := &fakeDeployer{registered: true, targets: []deploy.ProjectTarget{
+		{Server: edge, Target: deploy.Target{Project: "app", Service: "web", Image: "ghcr.io/o/app:1.2.2",
+			Version: "1.2.2", State: "running", Health: "healthy", Deployable: true,
+			LastDeploy: &deploy.LastDeploy{ID: "d1", State: "done"}}},
+		{Server: edge, Target: deploy.Target{Project: "app", Service: "worker", Image: "ghcr.io/o/app:latest",
+			State: "exited", Reason: "no version label"}},
+	}, failed: []deploy.ServerView{{Server: other, Error: "unreachable"}}}
+	got, err := deploySvc(f).deploy(t.Context(), "p1", flowdproto.Deploy{})
+	want := "edge app/web ghcr.io/o/app:1.2.2 version=1.2.2 running/healthy last deploy d1 done\n" +
+		"edge app/worker ghcr.io/o/app:latest version=? exited not deployable: no version label\n" +
+		"lab: unreachable"
+	if err != nil || got != want {
+		t.Errorf("targets:\n%s\nwant\n%s (%v)", got, want, err)
+	}
+	if f.calls[0] != "targets p1" {
+		t.Errorf("calls %v", f.calls)
+	}
+	for _, c := range []struct {
+		f    *fakeDeployer
+		want string
+	}{
+		{&fakeDeployer{registered: true}, deployNoTarget},
+		{&fakeDeployer{}, deployNoServer},
+		{&fakeDeployer{targetsErr: deploy.ErrNoServer}, deployNoServer},
+	} {
+		if got, err := deploySvc(c.f).deploy(t.Context(), "p1", flowdproto.Deploy{}); err != nil || got != c.want {
+			t.Errorf("%+v: %q, %v", c.f, got, err)
+		}
+	}
+	if _, err := deploySvc(&fakeDeployer{targetsErr: errors.New("db")}).deploy(t.Context(), "p1",
+		flowdproto.Deploy{}); err == nil {
+		t.Error("a failed read answered")
+	}
+}
+
+// A deploy is started for the caller's project and followed every 2 s until its run ended.
+func TestDeploy_pollsToDone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{
+			run("d1", deploy.StatePulling), run("d1", deploy.StateStarting),
+			{ID: "d1", Project: "app", Service: "web", State: deploy.StateDone,
+				Before: deploy.Snapshot{Version: "1.2.2"}, After: deploy.Snapshot{Version: "1.2.3"}}}}
+		start := time.Now()
+		got, err := deploySvc(f).deploy(t.Context(), "p1", deployWeb)
+		if err != nil || got != "deploy d1 done edge app/web 1.2.2 -> 1.2.3" {
+			t.Errorf("answer %q, %v", got, err)
+		}
+		if f.calls[0] != "deploy p1 edge app web 1.2.3" || f.statusCalls() != 3 || f.calls[1] != "status sv1 d1" {
+			t.Errorf("calls %v", f.calls)
+		}
+		if d := time.Since(start); d != 3*deployPoll {
+			t.Errorf("took %v, want %v", d, 3*deployPoll)
+		}
+	})
+}
+
+// A run that does not end is followed for 280 s, then answered as running with how to read the result.
+func TestDeploy_cutAt280s(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", deploy.StatePulling)}}
+		start := time.Now()
+		got, err := deploySvc(f).deploy(t.Context(), "p1", deployWeb)
+		if err != nil || got != "deploy d1 running edge app/web\n"+deployStillRuns {
+			t.Errorf("answer %q, %v", got, err)
+		}
+		if d := time.Since(start); d != 280*time.Second {
+			t.Errorf("took %v, want 280s", d)
+		}
+		if n := f.statusCalls(); n != 140 {
+			t.Errorf("%d status calls, want 140", n)
+		}
+	})
+}
+
+// A status call still out at the bound ends there: the run is answered as running, within flowd's hold.
+func TestDeploy_statusCallBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statusBlocks: true}
+		start := time.Now()
+		got, err := deploySvc(f).deploy(t.Context(), "p1", deployWeb)
+		if err != nil || got != "deploy d1 running edge app/web\n"+deployStillRuns {
+			t.Errorf("answer %q, %v", got, err)
+		}
+		if d := time.Since(start); d != deployBound {
+			t.Errorf("took %v, want %v", d, deployBound)
+		}
+	})
+}
+
+// A status call that fails once the run started still answers the run's id, with what failed.
+func TestDeploy_pollErrorKeepsTheID(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", deploy.StatePulling)},
+			statusErr: deploy.ErrUnauthorized, statusErrAfter: 2}
+		got, err := deploySvc(f).deploy(t.Context(), "p1", deployWeb)
+		want := "deploy d1 running edge app/web\nstatus unreadable: token refused\n" + deployStillRuns
+		if err != nil || got != want {
+			t.Errorf("answer %q, %v; want %q", got, err, want)
+		}
+	})
+}
+
+// A request flowd drops ends the wait at once.
+func TestDeploy_ctxEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", deploy.StatePulling)},
+			onDeploy: cancel}
+		if _, err := deploySvc(f).deploy(ctx, "p1", deployWeb); !errors.Is(err, context.Canceled) {
+			t.Errorf("err %v", err)
+		}
+		if n := f.statusCalls(); n != 0 {
+			t.Errorf("%d status calls", n)
+		}
+	})
+}
+
+// askDeploy decides a deploy request of session as the control loop does.
+func askDeploy(t *testing.T, r *rig, session string, in flowdproto.Deploy) flowdproto.ControlReply {
+	t.Helper()
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, _ := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "q-" + session, Session: session,
+		Kind: flowdproto.ControlDeploy, Data: raw})
+	return rep
+}
+
+// Only an orchestrator no session started deploys, for its own project; without a Deployer nothing is decided.
+func TestControlDeploy_callers(t *testing.T) {
+	r := newRig(t)
+	lead := "lead"
+	for _, se := range []Session{
+		{ID: lead, ProjectID: "p1", Name: "l", Provider: "claude", Model: "m", Mode: "auto", Role: "orchestrator"},
+		{ID: "plain", ProjectID: "p1", Name: "p", Provider: "claude", Model: "m", Mode: "auto"},
+		{ID: "child", ProjectID: "p1", ParentID: &lead, Name: "c", Provider: "claude", Model: "m", Mode: "auto",
+			Role: "orchestrator"},
+	} {
+		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused(t, askDeploy(t, r, lead, flowdproto.Deploy{}), apitypes.ErrorCodeNotImplemented)
+
+	f := &fakeDeployer{registered: true}
+	r.svc.Deploy = f
+	refused(t, askDeploy(t, r, "plain", flowdproto.Deploy{}), apitypes.ErrorCodeForbidden)
+	refused(t, askDeploy(t, r, "child", flowdproto.Deploy{}), apitypes.ErrorCodeForbidden)
+	refused(t, askDeploy(t, r, "nope", flowdproto.Deploy{}), apitypes.ErrorCodeNotFound)
+	if len(f.calls) != 0 {
+		t.Errorf("refused callers asked the servers: %v", f.calls)
+	}
+
+	rep := askDeploy(t, r, lead, flowdproto.Deploy{})
+	var out flowdproto.DeployReply
+	if rep.Error != "" || json.Unmarshal(rep.Data, &out) != nil || out.Text != deployNoTarget {
+		t.Errorf("reply %s %s", rep.Error, rep.Data)
+	}
+	if f.calls[0] != "targets p1" {
+		t.Errorf("calls %v", f.calls)
+	}
+}
+
+// An orchestrator's spec offers deploy while a deploy server is registered; no other session's, and none when the
+// register cannot be read.
+func TestSpec_deploy(t *testing.T) {
+	r := newRig(t)
+	spec := func(body string) flowdproto.SessionSpec {
+		t.Helper()
+		w := create(t, r, body)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create: %d %s", w.Code, w.Body)
+		}
+		var s apitypes.Session
+		_ = json.Unmarshal(w.Body.Bytes(), &s)
+		se, err := r.svc.Store.Get(t.Context(), s.Summary.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sp, err := r.svc.Spec(t.Context(), se)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sp
+	}
+	const lead = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`
+	const plain = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"p"}`
+	if sp := spec(lead); sp.Deploy {
+		t.Error("no Deployer: deploy offered")
+	}
+	f := &fakeDeployer{registered: true}
+	r.svc.Deploy = f
+	if sp := spec(lead); !sp.Deploy || sp.Role != "orchestrator" {
+		t.Errorf("orchestrator with a server: deploy %v, role %q", sp.Deploy, sp.Role)
+	}
+	if sp := spec(plain); sp.Deploy {
+		t.Error("standard session: deploy offered")
+	}
+	f.mu.Lock()
+	f.registered = false
+	f.mu.Unlock()
+	if sp := spec(lead); sp.Deploy {
+		t.Error("no server: deploy offered")
+	}
+	f.mu.Lock()
+	f.registered, f.anyErr = true, errors.New("db")
+	f.mu.Unlock()
+	if sp := spec(lead); sp.Deploy {
+		t.Error("unreadable register: deploy offered")
+	}
+}

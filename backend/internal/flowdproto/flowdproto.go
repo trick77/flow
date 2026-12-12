@@ -401,6 +401,9 @@ type SessionSpec struct {
 	// ScheduleRun is set for a session a schedule started: its flow tool server offers report_run. A row fact, sent
 	// on every start; an older flowd ignores it and the run ends without a report.
 	ScheduleRun bool `json:"scheduleRun,omitempty"`
+	// Deploy is set for an orchestrator session while a deploy server is registered: its flow tool server offers
+	// deploy. Read at each start; an older flowd ignores it and the session has no deploy tool.
+	Deploy bool `json:"deploy,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and
 	// demos (BACKEND_SESSION_REPLAY), whichever provider the session names. Provider decides the adapter otherwise:
 	// the Claude sidecar, or the OpenCode adapter over the sandbox's opencode serve.
@@ -531,7 +534,7 @@ type CommandResult struct {
 	Steered bool `json:"steered,omitempty"`
 }
 
-// ControlKind is a request flowd raises for Flow to decide: the child-session tools, and a schedule run's report.
+// ControlKind is a request flowd raises for Flow to decide: the child-session tools, a schedule run's report and the deploy tool.
 type ControlKind string
 
 // ControlKind values.
@@ -543,7 +546,24 @@ const (
 	ControlChildWait   ControlKind = "child.wait"
 	ControlChildEnd    ControlKind = "child.end"
 	ControlRunReport   ControlKind = "run.report"
+	ControlDeploy      ControlKind = "deploy"
 )
+
+// Deploy is the data of deploy: the deploy tool's input. ID set: the status of that run on Server. Project or
+// Service set: deploy Project/Service on Server, expecting Version, and wait for the end. Nothing set: list the
+// calling project's targets. Flow answers a DeployReply.
+type Deploy struct {
+	Server  string `json:"server,omitempty"`
+	Project string `json:"project,omitempty"`
+	Service string `json:"service,omitempty"`
+	Version string `json:"version,omitempty"`
+	ID      string `json:"id,omitempty"`
+}
+
+// DeployReply answers deploy: the tool's text as is.
+type DeployReply struct {
+	Text string `json:"text"`
+}
 
 // RunReport is the data of run.report: the report_run tool's input. Flow keeps it on the schedule run the calling
 // session was started for while that run is open, the last one of several; it answers no data.
