@@ -227,6 +227,17 @@
   background: #363632;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
 }
+/* The open drawer (narrow) is modal: the banner waits under its scrim, else
+   it covers the drawer's top, Needs you with its network row among it. */
+.app.nav-open .eg-banner {
+  z-index: 44;
+}
+/* Brought here from the sidebar's network row: :focus, not :focus-visible,
+   so a click on the row marks it too. */
+.eg-banner:focus {
+  outline: 2px solid var(--color-sun);
+  outline-offset: 2px;
+}
 .eg-banner-main {
   flex: 1 1 320px;
   min-width: 0;

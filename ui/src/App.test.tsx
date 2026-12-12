@@ -3245,6 +3245,36 @@ describe("App notifications", () => {
     expect(document.title).toBe("Flow");
   });
 
+  it("counts open network questions in the title and Needs you, the line focuses their banner", async () => {
+    const asks = ["a", "b"].map((id) => ({
+      id,
+      host: `${id}.example`,
+      port: 443,
+      askedAt: "2026-11-26T13:00:00Z",
+      expiresAt: "2099-01-01T00:00:00Z",
+    }));
+    serve({
+      sessions: two(),
+      projects: [project],
+      calls: [],
+      extra: (url) =>
+        url === "/api/egress/asks"
+          ? new Response(JSON.stringify(asks))
+          : undefined,
+    });
+    render(<App EventSource={FakeEventSource} />);
+    await waitFor(() => expect(document.title).toBe("(4) Flow"));
+    const needs = screen.getByRole("region", { name: "Needs you" });
+    expect(
+      within(needs).getByRole("button", { name: /^Needs you/ }),
+    ).toHaveTextContent("3");
+    fireEvent.click(
+      within(needs).getByRole("button", { name: "Network: 2 hosts waiting" }),
+    );
+    const banner = screen.getByRole("alert", { name: "Network questions" });
+    await waitFor(() => expect(banner).toHaveFocus());
+  });
+
   it("says the tab is in front", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const server: Server = { sessions: [], projects: [], calls: [] };

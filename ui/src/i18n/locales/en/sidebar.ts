@@ -58,6 +58,10 @@ export const sidebar = {
   // An idle row's last activity less than a minute ago.
   timeNow: "now",
   sectionNeeds: "Needs you",
+  // The first line of Needs you while network questions are open: it brings
+  // their banner into focus.
+  asksWaiting_one: "Network: {{n}} host waiting",
+  asksWaiting_other: "Network: {{n}} hosts waiting",
   sectionWorking: "Working",
   sectionDone: "Unseen",
   sectionIdle: "Seen",

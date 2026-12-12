@@ -910,6 +910,53 @@ describe("Sidebar", () => {
     expect(fold()).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("counts open network questions in Needs you, one line at its top", () => {
+    const needs = () => screen.getByRole("region", { name: en.sectionNeeds });
+    const fold = () => within(needs()).getByRole("button", { name: /^Needs/ });
+    const line = () =>
+      within(needs()).getByRole("button", { name: "Network: 2 hosts waiting" });
+    const onOpenAsks = vi.fn();
+    const { props } = renderSidebar({ asks: 2, onOpenAsks });
+    expect(fold()).toHaveTextContent("3");
+    const buttons = within(needs()).getAllByRole("button");
+    expect(buttons[1]).toBe(line());
+    expect(
+      within(needs()).getByRole("button", { name: /Needs an answer/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(line());
+    expect(onOpenAsks).toHaveBeenCalledTimes(1);
+    expect(props.onCloseDrawer).not.toHaveBeenCalled();
+    cleanup();
+
+    // No session waits: the section still opens, for the line alone.
+    const quiet = sessions.filter((x) => x.status !== "question");
+    const narrow = renderSidebar({
+      sessions: quiet,
+      asks: 1,
+      onOpenAsks,
+      narrow: true,
+      drawerOpen: true,
+    });
+    expect(fold()).not.toHaveAttribute("aria-disabled");
+    expect(fold()).toHaveAttribute("aria-expanded", "true");
+    expect(fold()).toHaveTextContent("1");
+    const one = within(needs()).getByRole("button", {
+      name: "Network: 1 host waiting",
+    });
+    expect(within(needs()).getAllByRole("button")).toEqual([fold(), one]);
+    fireEvent.click(one);
+    expect(narrow.props.onCloseDrawer).toHaveBeenCalledTimes(1);
+    expect(onOpenAsks).toHaveBeenCalledTimes(2);
+    cleanup();
+
+    // Answered: the line is gone, the empty section folds again.
+    renderSidebar({ sessions: quiet, asks: 0, onOpenAsks });
+    expect(fold()).toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.queryByRole("button", { name: /^Network:/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("folds a project, says what it hides, and keeps it folded", () => {
     const list = [
       ...sessions,
