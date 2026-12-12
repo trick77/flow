@@ -241,6 +241,9 @@ func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out
 		flowdproto.ControlChildList, flowdproto.ControlChildWait, flowdproto.ControlChildEnd:
 	case flowdproto.ControlRunReport:
 		return s.runReport(ctx, r)
+	case flowdproto.ControlDeploy:
+		out, err := s.controlDeploy(ctx, r)
+		return out, nil, err
 	default:
 		return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, string(r.Kind)+" is not decided by Flow yet")
 	}

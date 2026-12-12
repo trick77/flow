@@ -26,7 +26,7 @@ type reply struct {
 // replies, one per output line.
 func exchange(t *testing.T, projectsFile string, lines ...string) []reply {
 	t.Helper()
-	return exchangeWith(t, newServer(projectsFile, "", "", "", false, false, false), lines...)
+	return exchangeWith(t, newServer(projectsFile, "", "", "", false, false, false, false), lines...)
 }
 
 // exchangeWith feeds the lines to s and returns its replies, one per output line. The input stays open until every
@@ -171,7 +171,7 @@ func TestToolsList(t *testing.T) {
 func secretServer(t *testing.T, sessionID string) (*server, string) {
 	t.Helper()
 	root := t.TempDir()
-	s := newServer("/nonexistent", sessionID, "", "", false, false, false)
+	s := newServer("/nonexistent", sessionID, "", "", false, false, false, false)
 	s.secretFile = func(session, name string) string { return filepath.Join(root, session, name) }
 	return s, root
 }
@@ -227,7 +227,7 @@ func TestListProjects(t *testing.T) {
 		`{"id":"p1","name":"one","current":true,"repos":[{"fullName":"o/r","defaultBranch":"master"}]},`+
 		`{"id":"p2","name":"two","repos":[]}]}`)
 	const req = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects"}}`
-	res := callWith(t, newServer(path, "s1", "p2", "", false, false, false), req)
+	res := callWith(t, newServer(path, "s1", "p2", "", false, false, false, false), req)
 	const want = `{"projects":[{"id":"p1","name":"one","repos":[{"fullName":"o/r","defaultBranch":"master"}]},` +
 		`{"id":"p2","name":"two","current":true,"repos":[]}]}`
 	if res.IsError != nil || res.Content[0].Text != want {
@@ -303,7 +303,7 @@ func blockingTool(ended chan<- struct{}) tool {
 // A tools/call that blocks holds back no later request; the end of the input ends the call, and it writes no result.
 func TestSlowCallDoesNotBlock(t *testing.T) {
 	ended := make(chan struct{})
-	s := newServer("/nonexistent", "", "", "", false, false, false)
+	s := newServer("/nonexistent", "", "", "", false, false, false, false)
 	s.tools = []tool{blockingTool(ended)}
 	p := servePiped(s)
 	p.send(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`,

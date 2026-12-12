@@ -563,6 +563,10 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// A schedule's session that ends is told by its schedule, with what the agent reported, not as a turn that is done.
 	attachNotes(ctx, notes, svc, manager, gh, projectStore, sched.SessionEnded)
 	svc.ReportRun = reportRun(sched)
+	// Before the control loop and the first spec: the deploy tool's requests and its switch at each host start.
+	deploySvc := &deploy.Service{Store: deploy.SQL{DB: db}, Sealer: sealer, Repos: deploy.ProjectRepos{Store: projectStore},
+		Log: areaLog("deploy")}
+	svc.Deploy = deploySvc
 	svc.ProjectReady = manager.ProjectReady
 	svc.Limits = manager.SessionLimits
 	svc.Replay = cfg.SessionReplay
@@ -651,8 +655,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Profile = &profile.API{Store: profile.SQL{DB: db}, Changed: creds.Changed, Publish: publish,
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
-	deploySvc := &deploy.Service{Store: deploy.SQL{DB: db}, Sealer: sealer, Repos: deploy.ProjectRepos{Store: projectStore},
-		Log: areaLog("deploy")}
 	areas.Deploy = &deploy.API{Service: deploySvc}
 	projectsAPI := &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
 		ActiveSessions: active, Retry: manager.RetrySetup, Publish: func(e apitypes.AppEvent) {

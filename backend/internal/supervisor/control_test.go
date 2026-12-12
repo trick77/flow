@@ -308,3 +308,21 @@ func TestControlSlotsSpareCredentials(t *testing.T) {
 		t.Errorf("credential request with the control slots full: %q", errw)
 	}
 }
+
+// A deploy waits for the deploy agent's run as long as a create waits for its session; a wait as its own, the rest
+// the short hold.
+func TestControlHoldFor(t *testing.T) {
+	q := newControlQueue()
+	for kind, want := range map[flowdproto.ControlKind]time.Duration{
+		flowdproto.ControlDeploy:      controlCreateHold,
+		flowdproto.ControlChildCreate: controlCreateHold,
+		flowdproto.ControlChildEnd:    controlCreateHold,
+		flowdproto.ControlChildWait:   controlWaitHold,
+		flowdproto.ControlChildList:   controlHold,
+		flowdproto.ControlRunReport:   controlHold,
+	} {
+		if got := q.holdFor(kind); got != want {
+			t.Errorf("%s: hold %v, want %v", kind, got, want)
+		}
+	}
+}

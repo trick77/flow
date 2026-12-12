@@ -35,7 +35,7 @@ func TestProposePlan_call(t *testing.T) {
 		{`{"plan":"# Plan\n\n1. Do it."}`, "Approved. Implement the plan.", false},
 		{`{"plan":" \n"}`, "Give the plan.", true},
 	} {
-		res := callWith(t, newServer("/nonexistent", "", "", "", true, false, false),
+		res := callWith(t, newServer("/nonexistent", "", "", "", true, false, false, false),
 			toolCall("propose_plan", c.args))
 		if isError := res.IsError != nil && *res.IsError; isError != c.isError || res.Content[0].Text != c.want {
 			t.Errorf("%s: %q, error %v, want %q, error %v", c.args, res.Content[0].Text, isError, c.want, c.isError)

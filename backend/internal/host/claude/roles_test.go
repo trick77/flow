@@ -28,11 +28,11 @@ func TestRole(t *testing.T) {
 	ex, im := defs["Explore"], defs["implementer"]
 	if ex.Model != "claude-sonnet-5-5" || ex.Effort != event.EffortMedium ||
 		!slices.Equal(ex.Tools, []string{"Read", "Grep", "Glob", "Bash"}) ||
-		!slices.Equal(ex.DisallowedTools, []string{"mcp__flow__end_session"}) {
+		!slices.Equal(ex.DisallowedTools, []string{"mcp__flow__end_session", "mcp__flow__deploy"}) {
 		t.Errorf("Explore %+v", ex)
 	}
 	if im.Model != "claude-opus-5-5" || im.Effort != event.EffortHigh || im.Tools != nil ||
-		!slices.Equal(im.DisallowedTools, []string{"Agent", "Task", "mcp__flow__end_session"}) {
+		!slices.Equal(im.DisallowedTools, []string{"Agent", "Task", "mcp__flow__end_session", "mcp__flow__deploy"}) {
 		t.Errorf("implementer %+v", im)
 	}
 	if policy == nil || !slices.Equal(policy.Inherit, []string{"Plan"}) || policy.Model != "opus" ||
@@ -45,13 +45,28 @@ func TestRole(t *testing.T) {
 	}
 }
 
-// Only the lead ends sessions: no subagent gets end_session.
+// Only the lead ends sessions and deploys: no subagent gets end_session or deploy.
 func TestRole_onlyLeadEnds(t *testing.T) {
 	t.Parallel()
 	for name, a := range orchestratorAgents {
 		none := a.tools != nil && len(a.tools) == 0
 		if !none && !slices.Contains(a.disallowedTools, "mcp__flow__end_session") {
 			t.Errorf("%s may end sessions: %v", name, a.disallowedTools)
+		}
+		if !none && !slices.Contains(a.disallowedTools, "mcp__flow__deploy") {
+			t.Errorf("%s may deploy: %v", name, a.disallowedTools)
+		}
+	}
+}
+
+// Both orchestrator texts tell when to deploy: on the owner's word, after the release's run.
+func TestRole_deployRules(t *testing.T) {
+	t.Parallel()
+	for _, comp := range []string{"", "orchestrated-opencode"} {
+		prompt, _, _ := Role(RoleOrchestrator, comp, nil)
+		if !strings.Contains(prompt, "\"release and deploy\"") || !strings.Contains(prompt, "`gh run watch`") ||
+			!strings.Contains(prompt, "`deploy` without arguments") {
+			t.Errorf("composition %q: prompt %q", comp, prompt)
 		}
 	}
 }

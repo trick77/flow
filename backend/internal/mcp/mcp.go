@@ -63,6 +63,9 @@ const (
 	// ReportVar, set to anything, adds report_run to the tools. Both adapters set it for a session a schedule
 	// started (SessionSpec.ScheduleRun). LeadVar wins over it: the two are never offered together.
 	ReportVar = "BACKEND_MCP_REPORT"
+	// DeployVar, set to anything together with LeadVar, adds deploy to the tools. Only the Claude start spec of an
+	// orchestrator session sets it, while a deploy server is registered (SessionSpec.Deploy).
+	DeployVar = "BACKEND_MCP_DEPLOY"
 )
 
 // server holds what the tools read; tests point projectsFile, secretFile, previewFile, specFile and socket
@@ -83,7 +86,7 @@ type server struct {
 // Run is "flowd mcp": newline-delimited JSON-RPC 2.0 on stdin/stdout until stdin ends (exit status 0). stdout
 // carries only the protocol and nothing is logged (the environment may hold secrets); stderr only reports a failed
 // write to stdout, which ends the server with 1. Of the environment it reads SessionIDVar, ProjectIDVar, TokenVar,
-// PlanVar, LeadVar and ReportVar only.
+// PlanVar, LeadVar, ReportVar and DeployVar only.
 func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	s := serverFromEnv(layout.ProjectsFile, os.Getenv)
 	if err := s.serve(context.Background(), stdin, stdout); err != nil {
@@ -93,8 +96,8 @@ func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// serverFromEnv builds the server with session, project, token and the plan, lead and report switches from getenv,
-// asked for those six variables only.
+// serverFromEnv builds the server with session, project, token and the plan, lead, report and deploy switches from
+// getenv, asked for those seven variables only.
 func serverFromEnv(projectsFile string, getenv func(string) string) *server {
 	sessionID := getenv(SessionIDVar)
 	projectID := getenv(ProjectIDVar)
@@ -102,12 +105,14 @@ func serverFromEnv(projectsFile string, getenv func(string) string) *server {
 	plan := getenv(PlanVar) != ""
 	lead := getenv(LeadVar) != ""
 	report := getenv(ReportVar) != ""
-	return newServer(projectsFile, sessionID, projectID, token, plan, lead, report)
+	deploy := getenv(DeployVar) != ""
+	return newServer(projectsFile, sessionID, projectID, token, plan, lead, report, deploy)
 }
 
-// newServer builds the server; plan adds propose_plan to its tools, lead end_session, report report_run. With lead,
-// report adds nothing: a schedule starts no orchestrator, and every switch at once would pass the tool count agreed.
-func newServer(projectsFile, sessionID, projectID, token string, plan, lead, report bool) *server {
+// newServer builds the server; plan adds propose_plan to its tools, lead end_session, report report_run, deploy
+// with lead deploy. With lead, report adds nothing: a schedule starts no orchestrator, and every switch at once would
+// pass the tool count agreed. Without lead, deploy adds nothing: only an orchestrator deploys.
+func newServer(projectsFile, sessionID, projectID, token string, plan, lead, report, deploy bool) *server {
 	s := &server{projectsFile: projectsFile, secretFile: layout.SecretFile, previewFile: layout.PreviewFile,
 		specFile: layout.SessionSpecFile, socket: layout.FlowdSocket, sessionID: sessionID, projectID: projectID,
 		token: token}
@@ -116,6 +121,9 @@ func newServer(projectsFile, sessionID, projectID, token string, plan, lead, rep
 	switch {
 	case lead:
 		s.tools = append(s.tools, s.endSessionTool())
+		if deploy {
+			s.tools = append(s.tools, s.deployTool())
+		}
 	case report:
 		s.tools = append(s.tools, s.reportRunTool())
 	}
