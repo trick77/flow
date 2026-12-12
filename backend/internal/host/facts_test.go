@@ -36,6 +36,8 @@ type fakeFacts struct {
 	takeHook  func(ctx context.Context, dir string) (turnfacts.Snapshot, error)
 	taking    chan string   // the dir of each Take, sent before its hook runs
 	factCalls chan factCall // each Facts call
+	runs      map[string][]turnfacts.CheckRun
+	removed   []string
 }
 
 func newFakeFacts() *fakeFacts {
@@ -66,6 +68,30 @@ func (f *fakeFacts) Facts(_ context.Context, dir, repo string, start turnfacts.S
 		Change: event.FileChangeKindModified, Added: 1}}}
 	commits := &event.CommitsAdded{Repo: repo, Count: 1, Ahead: 1, Head: "commit"}
 	return files, commits, &turnfacts.Snapshot{Head: "end-head-" + dir, Tree: "end-tree-" + dir}, nil
+}
+
+// CheckRuns answers the runs the test set for dir, once.
+func (f *fakeFacts) CheckRuns(_ context.Context, dir, _ string) ([]turnfacts.CheckRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	runs := f.runs[dir]
+	delete(f.runs, dir)
+	return runs, nil
+}
+
+func (f *fakeFacts) RemoveCheckRuns(runs []turnfacts.CheckRun) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range runs {
+		f.removed = append(f.removed, r.Path)
+	}
+	return nil
+}
+
+func (f *fakeFacts) removedPaths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.removed)
 }
 
 // calls are the dirs Take ran on and the repos Facts ran on, in order.
@@ -185,6 +211,74 @@ func TestFacts_twoWorktrees(t *testing.T) {
 		if call.dir != want.dir || call.repo != want.repo || call.start.Tree != "tree-"+want.dir {
 			t.Errorf("call %d = %+v", i, call)
 		}
+	}
+}
+
+// The gate runs recorded in a worktree become check.ran at the turn's end, before turn.ended, and their records are
+// deleted once written; a record that did not read is deleted unwritten.
+func TestFacts_checkRuns(t *testing.T) {
+	ff := newFakeFacts()
+	dir := "/home/flow/work/.sessions/demo/toolkit"
+	ran := event.CheckRan{Repo: "trick77/toolkit", Head: "h1", Result: event.CheckResultFail,
+		Steps:  []event.CheckStep{{Name: "go test", Status: event.CheckStatusFail}},
+		Failed: []event.CheckFailure{{Step: "go test", Scope: "p", Name: "TestX"}}}
+	ff.runs = map[string][]turnfacts.CheckRun{dir: {{Event: ran, Path: "/g/1.json"}, {Path: "/g/2.json"}}}
+	f := newFake()
+	r := startFacts(t, spec(), f, ff)
+	_, _ = r.h.Command(send(t, "m1", "go"))
+	<-ff.taking
+	if c := <-f.got; c.Kind != event.CmdMessageSend {
+		t.Fatalf("adapter got %s", c.Kind)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	gapless(t, evs)
+	ks := kinds(evs)
+	i := slices.Index(ks, event.KindCheckRan)
+	if i < 0 || slices.Index(ks[i+1:], event.KindCheckRan) >= 0 || i > slices.Index(ks, event.KindTurnEnded) {
+		t.Fatalf("turn end reads %v", ks)
+	}
+	var got event.CheckRan
+	if err := json.Unmarshal(evs[i].Data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Head != "h1" || len(got.Failed) != 1 || got.Failed[0].Name != "TestX" || evs[i].Turn == "" {
+		t.Fatalf("check.ran %+v on turn %q", got, evs[i].Turn)
+	}
+	waittest.For(t, "both records removed", func() bool { return len(ff.removedPaths()) >= 2 })
+	if got := ff.removedPaths(); !slices.Equal(got, []string{"/g/1.json", "/g/2.json"}) {
+		t.Fatalf("removed %v", got)
+	}
+}
+
+// A worktree whose facts are off (its snapshot ran into the deadline once) still has its gate runs read; a run whose
+// event the log refuses (over the line limit) keeps its record for the next turn's end.
+func TestFacts_checkRunsFactsOffAndRefused(t *testing.T) {
+	ff := newFakeFacts()
+	dir := "/home/flow/work/.sessions/demo/toolkit"
+	ok := event.CheckRan{Repo: "trick77/toolkit", Head: "h1", Result: event.CheckResultPass, Steps: []event.CheckStep{}}
+	huge := ok
+	huge.Head = strings.Repeat("x", event.MaxLine)
+	ff.runs = map[string][]turnfacts.CheckRun{dir: {{Event: ok, Path: "/g/ok.json"}, {Event: huge, Path: "/g/huge.json"}}}
+	f := newFake()
+	r := startFacts(t, spec(), f, ff)
+	r.h.mu.Lock()
+	r.h.factsOff = map[string]bool{"trick77/toolkit": true}
+	r.h.mu.Unlock()
+	_, _ = r.h.Command(send(t, "m1", "go"))
+	if c := <-f.got; c.Kind != event.CmdMessageSend {
+		t.Fatalf("adapter got %s", c.Kind)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	gapless(t, evs)
+	ks := kinds(evs)
+	if slices.Contains(ks, event.KindFilesChanged) || !slices.Contains(ks, event.KindCheckRan) {
+		t.Fatalf("turn end reads %v", ks)
+	}
+	waittest.For(t, "the written record removed", func() bool { return len(ff.removedPaths()) >= 1 })
+	if got := ff.removedPaths(); !slices.Equal(got, []string{"/g/ok.json"}) {
+		t.Fatalf("removed %v", got)
 	}
 }
 

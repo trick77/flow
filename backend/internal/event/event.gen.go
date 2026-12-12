@@ -945,6 +945,66 @@ type CommitsAdded struct {
 	Head string `json:"head"`
 }
 
+// CheckStatus is part of the contract.
+type CheckStatus string
+
+// CheckStatus values.
+const (
+	CheckStatusPass    CheckStatus = "pass"
+	CheckStatusFail    CheckStatus = "fail"
+	CheckStatusSkipped CheckStatus = "skipped"
+)
+
+// CheckStatusValues lists every CheckStatus.
+var CheckStatusValues = []CheckStatus{CheckStatusPass, CheckStatusFail, CheckStatusSkipped}
+
+// CheckResult is part of the contract.
+type CheckResult string
+
+// CheckResult values.
+const (
+	CheckResultPass CheckResult = "pass"
+	CheckResultFail CheckResult = "fail"
+)
+
+// CheckResultValues lists every CheckResult.
+var CheckResultValues = []CheckResult{CheckResultPass, CheckResultFail}
+
+// CheckStep is part of the contract.
+type CheckStep struct {
+	// ship's step name (go test, ui test), a ship.yaml step by its own.
+	Name   string      `json:"name"`
+	Status CheckStatus `json:"status"`
+}
+
+// CheckFailure is part of the contract.
+type CheckFailure struct {
+	// The step that ran the test.
+	Step string `json:"step"`
+	// Go package or test file.
+	Scope string `json:"scope"`
+	// The test (a Go subtest with its parent's path, a vitest test with its suites, " > " between). Absent: the
+	// package or file failed without a test named (a panic or timeout outside one, a file that did not load).
+	Name string `json:"name,omitempty"`
+}
+
+// CheckRan: One run of ship's gate (pre-push hook or check) in one worktree, from the record ship leaves in the
+// git dir; written by the host at a turn's end for every run since the last.
+type CheckRan struct {
+	// owner/name, as in worktree.added.
+	Repo string `json:"repo"`
+	// The commit the run checked.
+	Head string `json:"head"`
+	// The work tree differed from head when the run began: it checked more than head.
+	Dirty   bool        `json:"dirty,omitempty"`
+	Started time.Time   `json:"started"`
+	Ended   time.Time   `json:"ended"`
+	Result  CheckResult `json:"result"`
+	// The steps reached, in order: one after the failing step is not there.
+	Steps  []CheckStep    `json:"steps"`
+	Failed []CheckFailure `json:"failed,omitempty"`
+}
+
 // PullRequestState is part of the contract.
 type PullRequestState string
 
@@ -1452,6 +1512,7 @@ const (
 	KindWorktreeAdded       EventKind = "worktree.added"
 	KindFilesChanged        EventKind = "files.changed"
 	KindCommitsAdded        EventKind = "commits.added"
+	KindCheckRan            EventKind = "check.ran"
 	KindPullRequestsUpdated EventKind = "pull_requests.updated"
 	KindGateQueued          EventKind = "gate.queued"
 	KindGateStarted         EventKind = "gate.started"
@@ -1511,6 +1572,7 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindWorktreeAdded, Ephemeral: false, Sidecar: false, New: func() any { return new(WorktreeAdded) }},
 	{Kind: KindFilesChanged, Ephemeral: false, Sidecar: false, New: func() any { return new(FilesChanged) }},
 	{Kind: KindCommitsAdded, Ephemeral: false, Sidecar: false, New: func() any { return new(CommitsAdded) }},
+	{Kind: KindCheckRan, Ephemeral: false, Sidecar: false, New: func() any { return new(CheckRan) }},
 	{Kind: KindPullRequestsUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsUpdated) }},
 	{Kind: KindGateQueued, Ephemeral: false, Sidecar: false, New: func() any { return new(GateQueued) }},
 	{Kind: KindGateStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(GateStarted) }},
