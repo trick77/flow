@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Course, CourseStep } from "../api/types.gen";
 import { json, routeFetch } from "../test/routeFetch";
 import i18n from "../i18n";
-import { current, summary } from "./model";
+import { current, shownSteps, summary } from "./model";
 import { RefusalCard } from "./RefusalCard";
 
 const HEAD = "4f2a9c1d0e";
@@ -78,7 +78,187 @@ describe("summary", () => {
     const s = shipped("done").steps.slice(-1)[0]!;
     const t = i18n.getFixedT(null, "course");
     expect(summary(t, s)).toMatch(/^deployed \S/);
-    expect(summary(t, { ...s, state: "pending" })).toBe("Not yet");
+    expect(summary(t, { ...s, state: "pending" })).toBe("not yet");
+  });
+
+  const t = i18n.getFixedT(null, "course");
+  const at = "2026-12-12T17:09:00Z";
+  // The en spaces around a middot.
+  const dot = (...parts: string[]) =>
+    parts.join(`${String.fromCharCode(0x2002)}·${String.fromCharCode(0x2002)}`);
+  const unit = (
+    id: string,
+    more: Partial<NonNullable<Course["units"]>[number]> = {},
+  ) => ({ id, step: "units" as const, state: "done" as const, at, ...more });
+
+  it("reads the step's own fact without the course's results", () => {
+    expect(summary(t, step("units", "done", { count: 3 }))).toBe(
+      "3 units done",
+    );
+    expect(summary(t, step("units", "running", { count: 5 }))).toBe(
+      "5 units started",
+    );
+    expect(summary(t, step("gate", "pending"))).toBe("not yet");
+  });
+
+  it("counts the units done, running and failed, files and lines", () => {
+    const course: Course = {
+      guard: true,
+      steps: [],
+      units: [
+        unit("a", { files: 6, added: 1412, removed: 4 }),
+        unit("b", { files: 3, added: 283, removed: 8 }),
+        unit("c", { state: "running" }),
+        unit("d", { state: "failed" }),
+        unit("f", { step: "fixes", files: 9, added: 9 }),
+      ],
+    };
+    expect(summary(t, step("units", "running"), { course })).toBe(
+      dot("2 of 4 done", "1 running", "1 failed"),
+    );
+    const done: Course = { ...course, units: course.units!.slice(0, 2) };
+    expect(summary(t, step("units", "done"), { course: done })).toBe(
+      dot("2 done", "9 files", "+1'695 −12"),
+    );
+    const one: Course = { ...course, units: [unit("c", { state: "running" })] };
+    expect(summary(t, step("units", "running"), { course: one })).toBe(
+      "1 running",
+    );
+  });
+
+  it("says what the review found, over all its passes, at its level", () => {
+    const passes = [
+      { level: "high", count: 8, at, end: at },
+      { level: "high", at, end: at },
+    ];
+    const course: Course = { guard: true, steps: [], passes };
+    expect(
+      summary(t, step("code_review", "done", { level: "high" }), { course }),
+    ).toBe(dot("high", "8 findings"));
+    expect(
+      summary(t, step("code_review", "done"), {
+        course: { ...course, passes: [passes[1]] },
+      }),
+    ).toBe(dot("high", "no findings"));
+    expect(
+      summary(t, step("code_review", "running", { level: "high" }), {
+        course: { ...course, passes: [passes[0], { level: "high", at }] },
+      }),
+    ).toBe(dot("high", "pass 2 running"));
+  });
+
+  it("reads the mock's page, the objections, the fixes, the gate, the merge and the release", () => {
+    const course: Course = {
+      guard: true,
+      steps: [step("merge", "pending")],
+      mocks: [
+        { round: 1, file: "web/mock/old.html" },
+        { round: 2, file: "web/mock/withholding.html" },
+      ],
+      objections: [{ claim: "a" }, { claim: "b" }],
+      units: [unit("f", { step: "fixes", after: 8 })],
+      pull: {
+        number: 20,
+        commits: 14,
+        method: "rebase",
+        mergedAt: at,
+      },
+      release: { at, version: "0.0.9" },
+    };
+    const o = { course };
+    expect(summary(t, step("mock", "done"), o)).toBe(
+      "web/mock/withholding.html",
+    );
+    expect(summary(t, step("plan_check", "done"), o)).toBe("2 objections");
+    expect(
+      summary(t, step("plan_check", "done"), {
+        course: { ...course, objections: undefined },
+      }),
+    ).toBe("no objections");
+    expect(summary(t, step("fixes", "done"), o)).toBe(
+      dot("1 run", "after 8 findings"),
+    );
+    expect(summary(t, step("gate", "done", { commit: HEAD }), o)).toBe(
+      "passed on HEAD 4f2a9c1",
+    );
+    expect(summary(t, step("merge", "done", { pr: 20 }), o)).toBe(
+      dot("#20 merged by rebase", "14 commits"),
+    );
+    expect(summary(t, step("release", "done"), o)).toBe(
+      dot("0.0.9", "release command ok"),
+    );
+    expect(
+      summary(t, step("release", "done"), {
+        course: { ...course, release: { at } },
+      }),
+    ).toBe("release command ok");
+    // The merge is where the course stands: the release follows it.
+    expect(summary(t, step("release", "pending"), o)).toBe("after the merge");
+  });
+
+  it("says what the owner is waited on for", () => {
+    const course: Course = { guard: true, steps: [], pull: { number: 20 } };
+    expect(summary(t, step("mock_review", "running"), { wait: true })).toBe(
+      dot("waiting on you", "look at the mock"),
+    );
+    expect(summary(t, step("plan", "running"), { wait: true })).toBe(
+      dot("waiting on you", "approve the plan"),
+    );
+    expect(summary(t, step("merge", "pending"), { course, wait: true })).toBe(
+      dot("waiting on you", "#20 ready"),
+    );
+    expect(summary(t, step("merge", "pending"), { wait: true })).toBe(
+      dot("waiting on you", "merge next"),
+    );
+  });
+});
+
+describe("shownSteps", () => {
+  const ids = (c: Parameters<typeof shownSteps>[0]) =>
+    shownSteps(c).map((s) => `${s.id}:${s.state}`);
+
+  it("shows the mock and its review only when a mock ran in this cycle", () => {
+    const steps = [
+      step("mock", "pending", { round: 2 }),
+      step("mock_review", "pending", { round: 2 }),
+      step("plan", "done"),
+    ];
+    expect(ids({ steps })).toEqual(["plan:done"]);
+    expect(ids({ steps, spans: [{ step: "mock", seq: 1, at: "x" }] })).toEqual([
+      "mock:pending",
+      "mock_review:pending",
+      "plan:done",
+    ]);
+    expect(ids({ steps, mocks: [{ round: 1, file: "m.html" }] })).toHaveLength(
+      3,
+    );
+  });
+
+  it("shows the fixes only once a fix run began", () => {
+    const steps = [step("code_review", "done"), step("fixes", "pending")];
+    expect(ids({ steps })).toEqual(["code_review:done"]);
+    expect(
+      ids({
+        steps,
+        units: [{ id: "f", step: "fixes", state: "running", at: "x" }],
+      }),
+    ).toEqual(["code_review:done", "fixes:pending"]);
+    expect(ids({ steps: [steps[0], step("fixes", "done")] })).toHaveLength(2);
+  });
+
+  it("shows a gate passed by an earlier push as still to come", () => {
+    expect(
+      ids({
+        steps: [
+          step("units", "running"),
+          step("code_review", "pending"),
+          step("gate", "done", { commit: HEAD }),
+        ],
+      }),
+    ).toEqual(["units:running", "code_review:pending", "gate:pending"]);
+    expect(
+      ids({ steps: [step("code_review", "done"), step("gate", "done")] }),
+    ).toEqual(["code_review:done", "gate:done"]);
   });
 });
 

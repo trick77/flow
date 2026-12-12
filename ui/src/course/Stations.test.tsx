@@ -113,6 +113,7 @@ function show(
     working?: ReactNode;
     result?: (st: Station) => ReactNode;
     wait?: (st: Station) => ReactNode;
+    inResult?: (st: Station, item: TimelineItem) => boolean;
   } = {},
 ) {
   return render(
@@ -248,7 +249,7 @@ describe("Stations", () => {
     expect(rowOf("Mock review")).toHaveAttribute("aria-current", "step");
     expect(rowOf("Mock review")).toHaveClass("st-wait");
     expect(station("Mock review")).toHaveAccessibleName(
-      "Mock review: awaiting your look",
+      /^Mock review: waiting on you\s·\slook at the mock$/,
     );
     expect(screen.getByTestId("r1")).toBeInTheDocument();
     expect(screen.getByTestId("r2")).toBeInTheDocument();
@@ -344,6 +345,127 @@ describe("Stations", () => {
     expect(station("Plan")).toBeDisabled();
     expect(rowOf("Plan")).toHaveClass("none");
     expect(station("Units")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  const names = (container: HTMLElement) =>
+    [...container.querySelectorAll(".st-row .st-nm")].map((n) => n.textContent);
+
+  it("shows the mock rows only when a mock ran in this cycle, the fixes only once one ran", () => {
+    const steps = [
+      step("mock", "pending", { round: 2 }),
+      step("mock_review", "pending", { round: 2 }),
+      step("plan", "none"),
+      step("units", "running"),
+      step("code_review", "pending"),
+      step("fixes", "pending"),
+      step("merge", "pending"),
+    ];
+    const items = [user("fix", 5), text("u", 11)];
+    const { container, unmount } = show(
+      { guard: true, steps, spans: [span("units", 10)] },
+      items,
+    );
+    expect(names(container)).toEqual(["Plan", "Units", "Code review", "Merge"]);
+    unmount();
+    const ran = show(
+      {
+        guard: true,
+        steps: steps.map((s) =>
+          s.id === "mock" || s.id === "fixes" ? { ...s, state: "done" } : s,
+        ),
+        spans: [span("units", 10)],
+      },
+      items,
+    );
+    expect(names(ran.container)).toEqual([
+      "Mock",
+      "Mock review",
+      "Plan",
+      "Units",
+      "Code review",
+      "Fixes",
+      "Merge",
+    ]);
+  });
+
+  describe("time", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-12T09:31:00Z"));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("gives a running station its time so far and no time of day, a done one its total and end", () => {
+      const c: Course = {
+        guard: true,
+        steps: [step("plan", "done"), step("units", "running")],
+        spans: [
+          span("plan", 10, "2026-12-12T07:00:00Z", "2026-12-12T07:08:04Z"),
+          span("units", 20, "2026-12-12T08:00:00Z"),
+        ],
+      };
+      show(c, [user("go", 5), text("p", 11), text("u", 21)]);
+      expect(rowOf("Units").querySelector(".st-du")).toHaveTextContent(
+        "1h 31m",
+      );
+      expect(rowOf("Units").querySelector(".st-tm")).toBeEmptyDOMElement();
+      expect(rowOf("Plan").querySelector(".st-du")).toHaveTextContent("8m 04s");
+      expect(rowOf("Plan").querySelector(".st-tm")).toHaveTextContent(
+        /\d\d:\d\d/,
+      );
+    });
+
+    it("stands a fresh course's first station for the agent at work", () => {
+      const c: Course = {
+        guard: true,
+        steps: [
+          step("mock", "pending"),
+          step("plan", "pending"),
+          step("units", "pending"),
+        ],
+      };
+      show(c, [user("go", 5), text("t", 6)], {
+        now: { mode: "work", why: "working", since: "2026-12-12T09:27:48Z" },
+      });
+      // No mock ran: the plan is the first station.
+      expect(station("Plan")).toHaveAccessibleName("Plan: working");
+      expect(rowOf("Plan")).toHaveClass("running");
+      expect(rowOf("Plan").querySelector(".st-run")).not.toBeNull();
+      expect(rowOf("Plan").querySelector(".st-du")).toHaveTextContent("3m 12s");
+      expect(station("Plan")).toHaveAttribute("aria-expanded", "true");
+      expect(station("Units")).toHaveAccessibleName("Units: not yet");
+    });
+  });
+
+  it("names on whom a waiting station waits, a merge still to come too", () => {
+    const c: Course = {
+      guard: true,
+      steps: [step("units", "done"), step("merge", "pending")],
+      spans: [
+        span("units", 10, "2026-12-12T08:00:00Z", "2026-12-12T08:30:00Z"),
+      ],
+      pull: { number: 20 },
+    };
+    show(c, [user("go", 5), text("u", 11)], {
+      now: { mode: "you", why: "stopped", step: c.steps[1] },
+    });
+    expect(station("Merge")).toHaveAccessibleName(
+      /^Merge: waiting on you\s·\s#20 ready$/,
+    );
+    expect(rowOf("Merge")).toHaveClass("pending", "st-wait");
+  });
+
+  it("leaves out of the conversation what the result shows", () => {
+    show(building, buildingItems, {
+      result: (st) =>
+        st.step.id === "units" ? <div data-testid="result" /> : null,
+      inResult: (st, it) => st.step.id === "units" && it.key === "u",
+    });
+    const body = bodyOf("Units") as HTMLElement;
+    expect(within(body).getByTestId("result")).toBeInTheDocument();
+    expect(within(body).queryByTestId("u")).toBeNull();
+    // With nothing else to say, no conversation.
+    expect(body.querySelector(".st-thr")).toBeNull();
   });
 
   it("orders a body: result, wait, conversation, work", () => {

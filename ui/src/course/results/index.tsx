@@ -1,0 +1,107 @@
+import type { ReactNode } from "react";
+
+import type { Course } from "../../api/types.gen";
+import type { PlanItem, TimelineItem } from "../../timeline/fold";
+import type { Station } from "../assign";
+import { stepOf, took, unitsOf } from "../model";
+import { CheckResult } from "./CheckResult";
+import { FixesResult } from "./FixesResult";
+import { GateResult } from "./GateResult";
+import { MergeResult } from "./MergeResult";
+import { MockResult } from "./MockResult";
+import { MockReviewResult } from "./MockReviewResult";
+import { PlanResult } from "./PlanResult";
+import { ReleaseResult } from "./ReleaseResult";
+import { ReviewResult } from "./ReviewResult";
+import { UnitsResult } from "./UnitsResult";
+
+// What a result needs besides its station: the session (a mock page opens
+// in its files preview) and the course with the cycle's results.
+export interface ResultCtx {
+  sessionId: string;
+  course: Course;
+}
+
+// An open plan is decided in its card in the conversation, which carries
+// the buttons: the document shows a plan once it is decided.
+const DOC_WHILE_OPEN = false;
+
+// planShown is the plan item the plan station's document shows: its newest
+// plan, once decided.
+function planShown(st: Station): PlanItem | undefined {
+  if (st.step.id !== "plan") return undefined;
+  const plan = [...st.items]
+    .reverse()
+    .find((it): it is PlanItem => it.type === "plan");
+  if (!plan || (plan.open && !DOC_WHILE_OPEN)) return undefined;
+  return plan;
+}
+
+// inResult: the item shows in the station's result, so its conversation
+// leaves it out.
+export function inResult(st: Station, item: TimelineItem): boolean {
+  return item.type === "plan" && planShown(st) === item;
+}
+
+// resultOf is what a station of the current cycle produced, from the
+// course's results; nothing when the course carries none for it (a host on
+// an older release).
+export function resultOf(st: Station, ctx: ResultCtx): ReactNode {
+  const c = ctx.course;
+  const step = st.step;
+  switch (step.id) {
+    case "mock":
+      return c.mocks?.length ? (
+        <MockResult sessionId={ctx.sessionId} mocks={c.mocks} />
+      ) : null;
+    case "mock_review": {
+      const rounds =
+        new Set((c.mocks ?? []).map((m) => m.round)).size ||
+        (stepOf(c, "mock")?.round ?? 0);
+      return step.state === "done" ? (
+        <MockReviewResult step={step} rounds={rounds} />
+      ) : null;
+    }
+    case "plan": {
+      const plan = planShown(st);
+      return plan ? <PlanResult item={plan} at={step.at} /> : null;
+    }
+    case "plan_check":
+      return c.objections?.length ? (
+        <CheckResult objections={c.objections} />
+      ) : null;
+    case "units": {
+      const units = unitsOf(c, "units");
+      return units.length ? (
+        <UnitsResult
+          units={units}
+          total={step.state === "done" ? took(st.spans) : undefined}
+        />
+      ) : null;
+    }
+    case "code_review":
+      return c.passes?.length ? (
+        <ReviewResult passes={c.passes} level={step.level} />
+      ) : null;
+    case "fixes": {
+      const runs = unitsOf(c, "fixes");
+      return runs.length ? <FixesResult runs={runs} /> : null;
+    }
+    case "gate":
+      return step.state === "done" && step.commit ? (
+        <GateResult step={step} line={c.gateLine} ms={took(st.spans)} />
+      ) : null;
+    case "merge":
+      return c.pull ? (
+        <MergeResult
+          pull={c.pull}
+          gated={stepOf(c, "gate")?.state === "done"}
+        />
+      ) : null;
+    case "release":
+      return c.release && step.state === "done" ? (
+        <ReleaseResult release={c.release} />
+      ) : null;
+  }
+  return null;
+}
