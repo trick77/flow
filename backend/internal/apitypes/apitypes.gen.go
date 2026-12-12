@@ -1351,11 +1351,51 @@ type CourseSpan struct {
 	End  *time.Time   `json:"end,omitempty"`
 }
 
+// CourseUnitState is part of the contract.
+type CourseUnitState string
+
+// CourseUnitState values.
+const (
+	CourseUnitStateRunning CourseUnitState = "running"
+	CourseUnitStateDone    CourseUnitState = "done"
+	CourseUnitStateFailed  CourseUnitState = "failed"
+)
+
+// CourseUnitStateValues lists every CourseUnitState.
+var CourseUnitStateValues = []CourseUnitState{CourseUnitStateRunning, CourseUnitStateDone, CourseUnitStateFailed}
+
+// CourseUnit: One implementer run or started unit session of the current cycle, as course.updated logs it
+// (contract/events.schema.json, CourseUnit).
+type CourseUnit struct {
+	ID      string          `json:"id"`
+	Step    CourseStepId    `json:"step"`
+	Title   string          `json:"title,omitempty"`
+	State   CourseUnitState `json:"state"`
+	Session bool            `json:"session,omitempty"`
+	Files   int             `json:"files,omitempty"`
+	Added   int             `json:"added,omitempty"`
+	Removed int             `json:"removed,omitempty"`
+	At      time.Time       `json:"at"`
+	Ms      int             `json:"ms,omitempty"`
+}
+
+// CourseMockFile: An .html file written in a mock round, as course.updated logs it (contract/events.schema.json,
+// CourseMockFile).
+type CourseMockFile struct {
+	Round   int    `json:"round"`
+	File    string `json:"file"`
+	To      string `json:"to,omitempty"`
+	Added   int    `json:"added,omitempty"`
+	Removed int    `json:"removed,omitempty"`
+}
+
 // Course is part of the contract.
 type Course struct {
-	Steps []CourseStep `json:"steps"`
-	Backs []CourseBack `json:"backs,omitempty"`
-	Spans []CourseSpan `json:"spans,omitempty"`
+	Steps []CourseStep     `json:"steps"`
+	Backs []CourseBack     `json:"backs,omitempty"`
+	Spans []CourseSpan     `json:"spans,omitempty"`
+	Units []CourseUnit     `json:"units,omitempty"`
+	Mocks []CourseMockFile `json:"mocks,omitempty"`
 	// The merge guard is on for the session's project.
 	Guard bool   `json:"guard"`
 	Head  string `json:"head,omitempty"`

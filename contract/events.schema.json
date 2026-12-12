@@ -1005,6 +1005,40 @@
         "end": { "type": "string", "format": "date-time", "description": "When the pass ended; absent while it runs." }
       }
     },
+    "CourseUnitState": {
+      "type": "string",
+      "description": "Where a unit run stands: running, done (its call finished ok, or its started session ended), failed (its call finished with an error, or its started session failed).",
+      "enum": ["running", "done", "failed"]
+    },
+    "CourseUnit": {
+      "type": "object",
+      "description": "One implementer run or started unit session of the current cycle.",
+      "required": ["id", "step", "state", "at"],
+      "properties": {
+        "id": { "type": "string", "description": "The Agent call's tool id, or the started session's id." },
+        "step": { "$ref": "#/$defs/CourseStepId", "description": "The station the run counted for: units or fixes." },
+        "title": { "type": "string", "description": "What the run was briefed as (the Agent call's description, or the started session's title), cut to 200 bytes; absent when empty." },
+        "state": { "$ref": "#/$defs/CourseUnitState" },
+        "session": { "type": "boolean", "description": "A started session: its files and lines are not seen by this host." },
+        "files": { "type": "integer", "description": "Distinct paths its Edit/Write calls touched; absent for a started session." },
+        "added": { "type": "integer", "description": "Lines its Edit/Write calls added; absent for a started session." },
+        "removed": { "type": "integer", "description": "Lines its Edit/Write calls removed; absent for a started session." },
+        "at": { "type": "string", "format": "date-time", "description": "When it started." },
+        "ms": { "type": "integer", "description": "How long it ran; absent while it runs." }
+      }
+    },
+    "CourseMockFile": {
+      "type": "object",
+      "description": "An .html file written in a mock round.",
+      "required": ["round", "file"],
+      "properties": {
+        "round": { "type": "integer", "description": "The mock round it was written in, from 1 (the mock step's round then)." },
+        "file": { "type": "string", "description": "The path as the tool gave it." },
+        "to": { "type": "string", "description": "The path below the session directory with a leading slash (/<worktree dir>/<path in the worktree>), as the session's files preview serves it; absent when the file lies outside the session directory or the directory is unknown." },
+        "added": { "type": "integer", "description": "Lines added by the writes of this round." },
+        "removed": { "type": "integer", "description": "Lines removed by the writes of this round." }
+      }
+    },
     "CourseUpdated": {
       "type": "object",
       "description": "An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built from the log and git only, never from what the agent says.",
@@ -1013,6 +1047,8 @@
         "steps": { "type": "array", "items": { "$ref": "#/$defs/CourseStep" } },
         "backs": { "type": "array", "items": { "$ref": "#/$defs/CourseBack" }, "description": "The ways back taken so far, in course order; absent while there is none." },
         "spans": { "type": "array", "items": { "$ref": "#/$defs/CourseSpan" }, "description": "Where each pass of a step in the current cycle began, by seq; at most 64, the oldest dropped; absent while there is none." },
+        "units": { "type": "array", "items": { "$ref": "#/$defs/CourseUnit" }, "description": "The runs of the current cycle, in start order; at most 64, the oldest dropped; absent while there is none." },
+        "mocks": { "type": "array", "items": { "$ref": "#/$defs/CourseMockFile" }, "description": "The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest dropped; absent while there is none." },
         "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
         "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." }
       }

@@ -1693,12 +1693,42 @@
           "end": { "type": "string", "format": "date-time" }
         }
       },
+      "CourseUnitState": { "type": "string", "enum": ["running", "done", "failed"] },
+      "CourseUnit": {
+        "type": "object", "required": ["id", "step", "state", "at"],
+        "description": "One implementer run or started unit session of the current cycle, as course.updated logs it (contract/events.schema.json, CourseUnit).",
+        "properties": {
+          "id": { "type": "string" },
+          "step": { "$ref": "#/components/schemas/CourseStepId" },
+          "title": { "type": "string" },
+          "state": { "$ref": "#/components/schemas/CourseUnitState" },
+          "session": { "type": "boolean" },
+          "files": { "type": "integer" },
+          "added": { "type": "integer" },
+          "removed": { "type": "integer" },
+          "at": { "type": "string", "format": "date-time" },
+          "ms": { "type": "integer" }
+        }
+      },
+      "CourseMockFile": {
+        "type": "object", "required": ["round", "file"],
+        "description": "An .html file written in a mock round, as course.updated logs it (contract/events.schema.json, CourseMockFile).",
+        "properties": {
+          "round": { "type": "integer" },
+          "file": { "type": "string" },
+          "to": { "type": "string" },
+          "added": { "type": "integer" },
+          "removed": { "type": "integer" }
+        }
+      },
       "Course": {
         "type": "object", "required": ["steps", "guard"],
         "properties": {
           "steps": { "type": "array", "items": { "$ref": "#/components/schemas/CourseStep" } },
           "backs": { "type": "array", "items": { "$ref": "#/components/schemas/CourseBack" } },
           "spans": { "type": "array", "items": { "$ref": "#/components/schemas/CourseSpan" } },
+          "units": { "type": "array", "items": { "$ref": "#/components/schemas/CourseUnit" } },
+          "mocks": { "type": "array", "items": { "$ref": "#/components/schemas/CourseMockFile" } },
           "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." },
           "head": { "type": "string" }
         }

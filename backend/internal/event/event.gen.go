@@ -1359,6 +1359,60 @@ type CourseSpan struct {
 	End *time.Time `json:"end,omitempty"`
 }
 
+// CourseUnitState: Where a unit run stands: running, done (its call finished ok, or its started session ended),
+// failed (its call finished with an error, or its started session failed).
+type CourseUnitState string
+
+// CourseUnitState values.
+const (
+	CourseUnitStateRunning CourseUnitState = "running"
+	CourseUnitStateDone    CourseUnitState = "done"
+	CourseUnitStateFailed  CourseUnitState = "failed"
+)
+
+// CourseUnitStateValues lists every CourseUnitState.
+var CourseUnitStateValues = []CourseUnitState{CourseUnitStateRunning, CourseUnitStateDone, CourseUnitStateFailed}
+
+// CourseUnit: One implementer run or started unit session of the current cycle.
+type CourseUnit struct {
+	// The Agent call's tool id, or the started session's id.
+	ID string `json:"id"`
+	// The station the run counted for: units or fixes.
+	Step CourseStepId `json:"step"`
+	// What the run was briefed as (the Agent call's description, or the started session's title), cut to 200 bytes;
+	// absent when empty.
+	Title string          `json:"title,omitempty"`
+	State CourseUnitState `json:"state"`
+	// A started session: its files and lines are not seen by this host.
+	Session bool `json:"session,omitempty"`
+	// Distinct paths its Edit/Write calls touched; absent for a started session.
+	Files int `json:"files,omitempty"`
+	// Lines its Edit/Write calls added; absent for a started session.
+	Added int `json:"added,omitempty"`
+	// Lines its Edit/Write calls removed; absent for a started session.
+	Removed int `json:"removed,omitempty"`
+	// When it started.
+	At time.Time `json:"at"`
+	// How long it ran; absent while it runs.
+	Ms int `json:"ms,omitempty"`
+}
+
+// CourseMockFile: An .html file written in a mock round.
+type CourseMockFile struct {
+	// The mock round it was written in, from 1 (the mock step's round then).
+	Round int `json:"round"`
+	// The path as the tool gave it.
+	File string `json:"file"`
+	// The path below the session directory with a leading slash (/<worktree dir>/<path in the worktree>), as the
+	// session's files preview serves it; absent when the file lies outside the session directory or the directory is
+	// unknown.
+	To string `json:"to,omitempty"`
+	// Lines added by the writes of this round.
+	Added int `json:"added,omitempty"`
+	// Lines removed by the writes of this round.
+	Removed int `json:"removed,omitempty"`
+}
+
 // CourseUpdated: An orchestrated session's course as the host sees it now, whole: written when a stamp changes.
 // Built from the log and git only, never from what the agent says.
 type CourseUpdated struct {
@@ -1368,6 +1422,11 @@ type CourseUpdated struct {
 	// Where each pass of a step in the current cycle began, by seq; at most 64, the oldest dropped; absent while
 	// there is none.
 	Spans []CourseSpan `json:"spans,omitempty"`
+	// The runs of the current cycle, in start order; at most 64, the oldest dropped; absent while there is none.
+	Units []CourseUnit `json:"units,omitempty"`
+	// The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest dropped;
+	// absent while there is none.
+	Mocks []CourseMockFile `json:"mocks,omitempty"`
 	// HEAD of the session's first worktree when the course was last read.
 	Head string `json:"head,omitempty"`
 	// The merge guard is on for the session's project.

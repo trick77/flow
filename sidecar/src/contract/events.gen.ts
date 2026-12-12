@@ -1065,6 +1065,57 @@ export interface CourseSpan {
 }
 
 /**
+ * Where a unit run stands: running, done (its call finished ok, or its started session ended), failed
+ * (its call finished with an error, or its started session failed).
+ */
+export type CourseUnitState = "running" | "done" | "failed";
+export const COURSE_UNIT_STATE_VALUES: readonly CourseUnitState[] = ["running", "done", "failed"];
+
+/** One implementer run or started unit session of the current cycle. */
+export interface CourseUnit {
+  /** The Agent call's tool id, or the started session's id. */
+  id: string;
+  /** The station the run counted for: units or fixes. */
+  step: CourseStepId;
+  /**
+   * What the run was briefed as (the Agent call's description, or the started session's title), cut to
+   * 200 bytes; absent when empty.
+   */
+  title?: string;
+  state: CourseUnitState;
+  /** A started session: its files and lines are not seen by this host. */
+  session?: boolean;
+  /** Distinct paths its Edit/Write calls touched; absent for a started session. */
+  files?: number;
+  /** Lines its Edit/Write calls added; absent for a started session. */
+  added?: number;
+  /** Lines its Edit/Write calls removed; absent for a started session. */
+  removed?: number;
+  /** When it started. */
+  at: string;
+  /** How long it ran; absent while it runs. */
+  ms?: number;
+}
+
+/** An .html file written in a mock round. */
+export interface CourseMockFile {
+  /** The mock round it was written in, from 1 (the mock step's round then). */
+  round: number;
+  /** The path as the tool gave it. */
+  file: string;
+  /**
+   * The path below the session directory with a leading slash (/<worktree dir>/<path in the worktree>),
+   * as the session's files preview serves it; absent when the file lies outside the session directory or
+   * the directory is unknown.
+   */
+  to?: string;
+  /** Lines added by the writes of this round. */
+  added?: number;
+  /** Lines removed by the writes of this round. */
+  removed?: number;
+}
+
+/**
  * An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built
  * from the log and git only, never from what the agent says.
  */
@@ -1077,6 +1128,16 @@ export interface CourseUpdated {
    * while there is none.
    */
   spans?: CourseSpan[];
+  /**
+   * The runs of the current cycle, in start order; at most 64, the oldest dropped; absent while there is
+   * none.
+   */
+  units?: CourseUnit[];
+  /**
+   * The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest
+   * dropped; absent while there is none.
+   */
+  mocks?: CourseMockFile[];
   /** HEAD of the session's first worktree when the course was last read. */
   head?: string;
   /** The merge guard is on for the session's project. */
