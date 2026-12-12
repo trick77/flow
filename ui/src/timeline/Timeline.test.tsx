@@ -1,10 +1,17 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { fixtureEvents, fixtureLines, mk } from "../test/flowEvents";
-import { foldEvents, type Folded, withPreviews } from "./fold";
+import {
+  foldEvents,
+  type Folded,
+  type TimelineItem,
+  withPreviews,
+} from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
 import { clearSessionStreamCache, useSessionStream } from "./useSessionStream";
@@ -1020,5 +1027,293 @@ describe("Timeline with a preview of the log's end", () => {
     expect(screen.getByText("the first answer")).toBeInTheDocument();
     expect(screen.queryByText(en.timeline.previewEarlier)).toBeNull();
     expect(screen.getByRole("log")).not.toHaveAttribute("aria-busy");
+  });
+});
+
+describe("Timeline with items its parent lays out", () => {
+  afterEach(() => vi.restoreAllMocks());
+  // jsdom has no layout: the scroller's sizes are set by hand.
+  function layout(el: HTMLElement, height: { scroll: number }) {
+    let top = 0;
+    Object.defineProperty(el, "clientHeight", {
+      value: 500,
+      configurable: true,
+    });
+    Object.defineProperty(el, "scrollHeight", {
+      get: () => height.scroll,
+      configurable: true,
+    });
+    Object.defineProperty(el, "scrollTop", {
+      get: () => top,
+      set: (v: number) => {
+        top = Math.max(0, Math.min(v, height.scroll - 500));
+      },
+      configurable: true,
+    });
+  }
+  const scrollTo = (el: HTMLElement, top: number) => {
+    el.scrollTop = top;
+    fireEvent.scroll(el);
+  };
+  // Places in the scroll content, in px: the follow-end marker's bottom edge,
+  // the dock's height, cards' tops by test id. Screen positions follow the
+  // scroller's scroll, as rendered ones would. Changed in place by a test.
+  interface Geo {
+    mark?: number;
+    dock?: number;
+    cards?: Record<string, number>;
+  }
+  function place(geo: Geo) {
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const rect = original.call(this);
+        const scrolled = this.closest<HTMLElement>(".timeline")?.scrollTop ?? 0;
+        if (this.hasAttribute("data-follow-end") && geo.mark !== undefined) {
+          return {
+            ...rect,
+            top: geo.mark - 100 - scrolled,
+            bottom: geo.mark - scrolled,
+          } as DOMRect;
+        }
+        if (this.classList.contains("dock")) {
+          return { ...rect, height: geo.dock ?? 0 } as DOMRect;
+        }
+        const card =
+          this.dataset.testid !== undefined
+            ? geo.cards?.[this.dataset.testid]
+            : undefined;
+        if (card !== undefined) {
+          return { ...rect, top: card - scrolled } as DOMRect;
+        }
+        return rect;
+      },
+    );
+  }
+  // The items in a station marked as the follow end, a later one below it.
+  const stations =
+    (marked = true) =>
+    (
+      items: TimelineItem[],
+      renderItem: (item: TimelineItem) => ReactNode,
+    ): ReactNode => (
+      <>
+        <section
+          className="station"
+          {...(marked ? { "data-follow-end": "" } : {})}
+        >
+          {items.map(renderItem)}
+        </section>
+        <section className="later">Later station</section>
+      </>
+    );
+  const composer = <textarea aria-label="Message" />;
+
+  it("hands its items to the parent, each rendered as in the list", () => {
+    const folded = running(3);
+    const seen: TimelineItem[][] = [];
+    render(
+      <Timeline
+        sessionId="s1"
+        folded={folded}
+        working
+        renderItems={(items, renderItem) => {
+          seen.push(items);
+          return stations()(items, renderItem);
+        }}
+      />,
+    );
+    expect(seen[seen.length - 1]).toEqual(folded.items);
+    const station = document.querySelector(".station") as HTMLElement;
+    expect(within(station).getByTestId("turn:t")).toBeInTheDocument();
+    expect(
+      within(station).getByText("Note before step 1."),
+    ).toBeInTheDocument();
+    expect(
+      within(station).getByRole("button", { name: /^Working for / }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Later station")).toBeInTheDocument();
+  });
+
+  it("follows with the marker's end above the dock, the rest below reachable", () => {
+    const geo: Geo = { mark: 1200, dock: 100 };
+    place(geo);
+    const view = (n: number) => (
+      <Timeline
+        sessionId="s1"
+        folded={running(n)}
+        working
+        dock={composer}
+        renderItems={stations()}
+      />
+    );
+    const { container, rerender } = render(view(2));
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2000 };
+    layout(el, height);
+    // The marker's bottom (1200) sits at the dock's top: 500 - 100 above
+    // the view's bottom.
+    rerender(view(3));
+    expect(el.scrollTop).toBe(800);
+    geo.mark = 1500;
+    height.scroll = 2400;
+    rerender(view(4));
+    expect(el.scrollTop).toBe(1100);
+
+    // A wheel down past it reads the later content, before its scroll event.
+    fireEvent.wheel(el, { deltaY: 120 });
+    el.scrollTop = 1200;
+    rerender(view(5));
+    expect(el.scrollTop).toBe(1200);
+    // Further down: still reading, nothing pulls the view back up.
+    scrollTo(el, 1500);
+    geo.mark = 1600;
+    rerender(view(6));
+    expect(el.scrollTop).toBe(1500);
+
+    // Back at the marker: following again.
+    scrollTo(el, 1200);
+    geo.mark = 1700;
+    rerender(view(7));
+    expect(el.scrollTop).toBe(1300);
+  });
+
+  it("follows the content's end without a marker, as without renderItems", () => {
+    const { container, rerender } = render(
+      <Timeline
+        sessionId="s1"
+        folded={running(2)}
+        working
+        renderItems={stations(false)}
+      />,
+    );
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2000 };
+    layout(el, height);
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={running(3)}
+        working
+        renderItems={stations(false)}
+      />,
+    );
+    expect(el.scrollTop).toBe(1500);
+    // A wheel down at the end leaves nothing: there is nothing below.
+    fireEvent.wheel(el, { deltaY: 120 });
+    height.scroll = 2400;
+    rerender(
+      <Timeline
+        sessionId="s1"
+        folded={running(4)}
+        working
+        renderItems={stations(false)}
+      />,
+    );
+    expect(el.scrollTop).toBe(1900);
+  });
+
+  it("goes back to the marker and follows it on the owner's send", () => {
+    const geo: Geo = { mark: 1200, dock: 100 };
+    place(geo);
+    const view = (n: number, pinAt: number) => (
+      <Timeline
+        sessionId="s1"
+        folded={running(n)}
+        working
+        dock={composer}
+        pinAt={pinAt}
+        renderItems={stations()}
+      />
+    );
+    const { container, rerender } = render(view(2, 0));
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2000 };
+    layout(el, height);
+    rerender(view(3, 0));
+    expect(el.scrollTop).toBe(800);
+    fireEvent.wheel(el, { deltaY: -120 });
+    scrollTo(el, 400);
+    rerender(view(4, 0));
+    expect(el.scrollTop).toBe(400);
+    // A send: to the marker, and following it from there.
+    rerender(view(4, 1));
+    expect(el.scrollTop).toBe(800);
+    geo.mark = 1300;
+    rerender(view(5, 1));
+    expect(el.scrollTop).toBe(900);
+  });
+
+  describe("at a waiting card inside the parent's markup", () => {
+    const events = (cards: TypedEvent[]) => [
+      mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+      ...Array.from({ length: 12 }, (_, i) =>
+        mk(
+          "assistant.text",
+          { blockId: `x${i}`, text: `Text ${i}` },
+          { seq: 2 + i, turn: "t" },
+        ),
+      ),
+      ...cards,
+      mk("session.status", { status: "question" }, { seq: 30, turn: "t" }),
+    ];
+    const question = mk(
+      "question.asked",
+      {
+        requestId: "q",
+        questions: [
+          { id: "a", text: "Which?", multiSelect: false, options: [] },
+        ],
+      },
+      { seq: 20, turn: "t" },
+    );
+    const hidden = (cards: TypedEvent[]) =>
+      foldEvents({ ...stateOf(events(cards)), replayTo: 999 });
+    const revealed = (cards: TypedEvent[]) => {
+      const s = stateOf(events(cards));
+      return foldEvents(
+        reduceStream(
+          { ...s, replayTo: 999 },
+          { type: "event", event: mk("stream.caught_up", { seq: s.lastSeq }) },
+        ),
+      );
+    };
+    // Every item in a wrapper of its own, inside a station.
+    const nested = (
+      items: TimelineItem[],
+      renderItem: (item: TimelineItem) => ReactNode,
+    ) => (
+      <section className="station">
+        {items.map((item) => (
+          <div key={item.key} className="wrap">
+            {renderItem(item)}
+          </div>
+        ))}
+      </section>
+    );
+    const view = (folded: Folded) => (
+      <Timeline
+        sessionId="s1"
+        folded={folded}
+        working={false}
+        renderItems={nested}
+      />
+    );
+
+    it("opens at the card's start and holds it until it is answered", () => {
+      place({ cards: { "question:q": 600 } });
+      const { container, rerender } = render(view(hidden([question])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([question])));
+      expect(screen.getByTestId("question:q").closest(".wrap")).not.toBeNull();
+      expect(el.scrollTop).toBe(560);
+      height.scroll = 2600;
+      rerender(view(revealed([question])));
+      expect(el.scrollTop).toBe(560);
+      rerender(view(revealed([])));
+      expect(el.scrollTop).toBe(2100);
+    });
   });
 });
